@@ -207,7 +207,11 @@ the owning track rather than requiring a player to reproduce it.
 - **P2P on phones**: a backgrounded phone guest is out after 10 s; a backgrounded phone *host* ends the room
   (Fable mobile ruling §2: P2P cannot reconnect). Compact layout will warn on "Host P2P".
 - **Firefox/Safari** P2P and client untested; **relay/P2P rematch** missing; `?room=` deep link only partial.
-- **Tactical bot planning is synchronous** in a frame (wasm hitch risk).
+- **Bots think in slices** (was: Tactical planning froze the page for 0.4 to 3.7 s). Watch for a hitch at the start of a bot's
+  turn, a bot that stands still for more than about six seconds, and a client that plans a bot it does not own: a plan may
+  depend on the speed of the computer, so only the seat's owner may make it.
+  On an emulated phone at a quarter of the speed the first four seconds of a match have frames of up to 0.44 s with a thinking
+  bot, and up to 0.29 s without.
 - **QA5 follow-ups** from the [original report](qa-report-5.md) include small floating debris acting as footing, roster suffix truncation on phones and the touch keyboard Done button. Keep checking the sudden-death banner and the intro timer after 222b924. Verify status-tick totals and remote conceding during damage over time.
 - **Party relay at the per-address cap (Party-1-Hardening, Fable review 2026-12-14):** an address at its cap on one
   Machine (96 sockets or 16 parties per IPv4 address) gets `429` before the sibling-Machine replay check, even when
