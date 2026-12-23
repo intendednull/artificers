@@ -3812,6 +3812,16 @@ impl ClientRooms {
                     out.push(UiAction::MatchBuildFailed(build_failure_reason(&e).into()));
                     return out;
                 }
+                // The seat is still theirs: a reload joins again.
+                (
+                    OnlinePhase::InRoom,
+                    SessionEvent::Failed(Failure::Refused(ErrorCode::RateLimited)),
+                ) if r.kind == OnlineKind::Relay => {
+                    self.close_room_keeping_storage();
+                    self.preserve_storage = true;
+                    out.push(UiAction::JoinFailed(ErrorCode::RateLimited));
+                    return out;
+                }
                 (OnlinePhase::InRoom, SessionEvent::Failed(f)) => {
                     let code = match f {
                         Failure::Refused(c) => c,
@@ -3876,7 +3886,10 @@ impl ClientRooms {
 /// error) wipe storage. `Failure::GaveUp` (temporary unreachable relay / timeout without refusal)
 /// and `Failure::ReplacedInAnotherTab` keep `artificers.seat.v1` intact.
 fn should_clear_seat_on_rejoin_failure(f: &Failure) -> bool {
-    !matches!(f, Failure::GaveUp | Failure::ReplacedInAnotherTab)
+    !matches!(
+        f,
+        Failure::GaveUp | Failure::ReplacedInAnotherTab | Failure::Refused(ErrorCode::RateLimited)
+    )
 }
 
 impl RoomService for ClientRooms {
@@ -8165,6 +8178,22 @@ pub(crate) mod tests {
 
     #[test]
     fn duplicate_tab_replaced_event_surfaces_another_tab_toast_on_title() {
+        assert_eq!(
+            toast_after(Failure::ReplacedInAnotherTab),
+            "Room is open in another tab"
+        );
+    }
+
+    #[test]
+    fn a_page_that_sends_too_much_is_told_to_reload() {
+        assert_eq!(
+            toast_after(Failure::Refused(ErrorCode::RateLimited)),
+            "Your connection could not keep up. Reload the page to rejoin the match"
+        );
+    }
+
+    /// Ends the session of a page in a relay room, and reads what the title then says.
+    fn toast_after(why: Failure) -> String {
         let mut c = Core::with_mode(Mode::Real);
         let mut host = RoomHost::new(
             RoomConfig::new(RoomCode("DUPTAB".into()), RoomKind::Relay),
@@ -8191,11 +8220,7 @@ pub(crate) mod tests {
         }
         assert_eq!(screen(&c), "screen.lobby_room");
 
-        // Simulate Session halting auto-reconnect with Failure::ReplacedInAnotherTab.
-        with_net(|n| {
-            n.events
-                .push(SessionEvent::Failed(Failure::ReplacedInAnotherTab))
-        });
+        with_net(|n| n.events.push(SessionEvent::Failed(why)));
         c.tick(16);
 
         assert_eq!(screen(&c), "screen.title");
@@ -8204,7 +8229,7 @@ pub(crate) mod tests {
             .nodes
             .get(&QaId::parse("toast.lobby.host_left").unwrap())
             .expect("toast.lobby.host_left");
-        assert_eq!(toast.label, "Room is open in another tab");
+        toast.label.clone()
     }
 
     #[test]
@@ -8254,6 +8279,9 @@ pub(crate) mod tests {
     #[test]
     fn rejoin_keeps_seat_alive_on_transient_reconnect_and_only_clears_on_terminal_failure() {
         assert!(!should_clear_seat_on_rejoin_failure(&Failure::GaveUp));
+        assert!(!should_clear_seat_on_rejoin_failure(&Failure::Refused(
+            ErrorCode::RateLimited
+        )));
         assert!(!should_clear_seat_on_rejoin_failure(
             &Failure::ReplacedInAnotherTab
         ));
