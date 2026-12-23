@@ -1490,14 +1490,12 @@ pub fn pointer_and_keys(
                                 op: CanvasOp::StrokeMove { x: px.0, y: px.1 },
                             });
                         }
-                        if press.streamed_paint {
-                            if press.last_painted != Some(px) {
-                                press.last_painted = Some(px);
-                                c.act(UiAction::Canvas {
-                                    id,
-                                    op: CanvasOp::StrokeMove { x: px.0, y: px.1 },
-                                });
-                            }
+                        if press.streamed_paint && press.last_painted != Some(px) {
+                            press.last_painted = Some(px);
+                            c.act(UiAction::Canvas {
+                                id,
+                                op: CanvasOp::StrokeMove { x: px.0, y: px.1 },
+                            });
                         }
                     }
                 }
