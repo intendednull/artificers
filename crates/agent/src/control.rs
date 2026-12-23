@@ -29,6 +29,7 @@ use crate::action::{
     Retreat, Step, TurnPlan, check_cast, check_cast_stroke, check_swift, reject_text, self_blast,
     swift_name,
 };
+use crate::footwork::{Brake, Footwork, Lift, brakes, can_rise};
 use crate::world::{near_edge, safe_ahead, top_left};
 use crate::{MatchInfo, angle_from_decideg};
 
@@ -130,30 +131,7 @@ struct RetreatRun {
     start_x: i32,
     start_y: i32,
     air_top: i32,
-}
-
-/// Fuel that no longer carries an Artificer over anything: from here on, going up is jumping.
-const LOW_FUEL: u8 = 20;
-
-/// Turns "up" held for many ticks into presses the sim can jump on. A held button only flies, so
-/// on the ground with a low tank it has to be let go for a tick first.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Lift {
-    held: bool,
-}
-
-impl Lift {
-    pub(crate) fn press(&mut self, me: &ArtificerView, buttons: u8) -> u8 {
-        let again = self.held && me.grounded && me.hover <= LOW_FUEL;
-        let buttons = if again { buttons & !HOVER } else { buttons };
-        self.held = buttons & HOVER != 0;
-        buttons
-    }
-}
-
-/// Pressing up takes the Artificer off the ground with any tank, and further up with fuel.
-fn can_rise(me: &ArtificerView) -> bool {
-    me.grounded || me.hover > 0
+    feet: Footwork,
 }
 
 /// Runs one seat's plan.
@@ -519,6 +497,7 @@ impl Controller {
                                 start_x: me.pos.x,
                                 start_y: me.pos.y,
                                 air_top: top_left(me).1,
+                                feet: Default::default(),
                             });
                             return TickInput {
                                 buttons: 0,
@@ -620,6 +599,7 @@ impl Controller {
                                 start_x: me.pos.x,
                                 start_y: me.pos.y,
                                 air_top: top_left(me).1,
+                                feet: Default::default(),
                             });
                             return TickInput {
                                 buttons: 0,
@@ -926,7 +906,7 @@ impl Controller {
                         } else {
                             coast(sim, me)
                         };
-                        let brake = me.hover > 0 && needs_fall_brake(me, p.air_top);
+                        let brake = me.hover > 0 && brakes(me, Brake::Early { air_top: p.air_top });
                         Seek::Go(h | if brake { HOVER } else { 0 })
                     }
                 } else if p.backoff > 0 {
@@ -948,7 +928,9 @@ impl Controller {
                     if near_edge(sim, top_left(me).0, -away) {
                         p.climb_past = None;
                     }
-                    let lift = p.stall >= 1 || me.vy > 0 || needs_fall_brake(me, p.air_top);
+                    let lift = p.stall >= 1
+                        || me.vy > 0
+                        || brakes(me, Brake::Early { air_top: p.air_top });
                     Seek::Go(dir_button(-away) | if lift { HOVER } else { 0 })
                 } else {
                     p.climb_past = None;
@@ -962,7 +944,8 @@ impl Controller {
                                     "target is in mid-air with no safe footing below".into(),
                                 )
                             } else {
-                                let brake = me.hover > 0 && needs_fall_brake(me, p.air_top);
+                                let brake =
+                                    me.hover > 0 && brakes(me, Brake::Early { air_top: p.air_top });
                                 Seek::Go(coast(sim, me) | if brake { HOVER } else { 0 })
                             }
                         }
@@ -1085,13 +1068,6 @@ fn landing_ahead(sim: &Sim, px: i32, py: i32, dir: i32, reach: i32) -> Option<i3
     })
 }
 
-/// Should an airborne controller pulse `HOVER` this tick to break a fall before `FALL_SAFE_PX`
-/// (70 px)? A single tick of hover resets the sim's `fall_top` and slows downward speed (QA3 R1).
-fn needs_fall_brake(me: &ArtificerView, air_top: i32) -> bool {
-    let (_, py) = top_left(me);
-    !me.grounded && me.vy > 0 && (py - air_top >= 35 || me.vy >= 448)
-}
-
 /// Greedy walk-and-hover towards `(x, y)` (hitbox centre). At a gap or ledge it hovers across
 /// when it can see footing on the far side within its fuel's reach (`crossing`).
 ///
@@ -1141,7 +1117,7 @@ fn seek(
             && (stall >= 1
                 || me.pos.y > y - 4
                 || (!footing_below(sim, me) && me.vy >= 64)
-                || needs_fall_brake(me, air_top));
+                || brakes(me, Brake::Early { air_top }));
         return Seek::Go(dir_button(dir) | if hover { HOVER } else { 0 });
     }
     // Airborne and below the target: climb (QA2 N11: bobbing within 10 px under a ledge lip
@@ -1149,7 +1125,7 @@ fn seek(
     let want_up = dy < -10
         || (!me.grounded && dir != 0 && dy < 0)
         || (dir != 0 && stall >= 3)
-        || needs_fall_brake(me, air_top);
+        || brakes(me, Brake::Early { air_top });
     let hover = want_up && can_rise(me);
     let lift = if hover { HOVER } else { 0 };
     if dir == 0 {
@@ -1265,6 +1241,11 @@ fn retreat_buttons(sim: &Sim, me: &ArtificerView, r: &mut RetreatRun) -> u8 {
                 r.dir = flee_dir(sim, me);
             }
             walk(r.dir, r)
+        }
+        // It minds walls and drops itself. In the air, `rescue` above looks after it.
+        Retreat::Dodge(care) => {
+            let brake = if brakes(me, Brake::Late) { HOVER } else { 0 };
+            r.feet.keys(sim, me, care) | brake
         }
         Retreat::To([x, y]) => {
             match seek(sim, me, x, y, r.stall, r.air_top, &mut r.crossing, false) {

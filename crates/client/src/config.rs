@@ -7,6 +7,7 @@
 //! | :--- | :--- | :--- |
 //! | `scene` | a starter map (`drowned_apothecary`, `gallows_bridges`), `cavern`, `storm`, `flat`, `synthetic-{low,high,max}` (see [`crate::scene::Scene`]) | `drowned_apothecary` |
 //! | `seed` | match seed | `1` |
+//! | `bot_books` | `fixed`: a bot brings the starter book of its seat number, for walks and benchmarks | a random one |
 //! | `upload` | `auto`, `rects`, `full`, `none` | `auto` |
 //! | `shading` | `0`, `1`: UA §1.3 auto-shading | `1` |
 //! | `backdrop` | `0`, `1`: parallax backdrop behind Air | `1` |
@@ -257,6 +258,7 @@ impl Config {
                 "lab" => c.lab_ui_only = v == "ui",
                 "scene" => c.scene = Scene::parse(&v).unwrap_or(c.scene),
                 "seed" => c.seed = v.parse().unwrap_or(c.seed),
+                "bot_books" if v == "fixed" => crate::play::fix_bot_books(),
                 "upload" => c.upload = UploadMode::parse(&v).unwrap_or(c.upload),
                 "shading" => c.shading = on(&v),
                 "backdrop" => c.backdrop = on(&v),

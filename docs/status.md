@@ -23,6 +23,10 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - [Recorded element sounds](superpowers/specs/2026-12-22-element-sound-composition-design.md) by CLyonsDev (PR #40). Each tick reports
   which materials touched and which liquids fell or landed (`TickStats::contacts`, `TickStats::liquids`; not part of the state hash).
 - A loading screen with a download bar and a ring that keeps turning, on top until the game's picture is finished (#7d93de4b).
+- Bots that look after themselves better. The Easy Bot leaves lava, fire and gas, jumps when it has to, misses close, and sometimes just
+  wanders; over 600 duels its share of the damage it does to itself is 37%, down from 61%, and it beats a beginner stand-in in 61.5%, up
+  from 54%. In Live Trials the Tactical Bot steps back from its own electric and burning clouds. Every bot match picks a starter book at
+  random. Hurting yourself stays part of the game.
 
 **v0.37.0 (SIM 37, protocol 8)** was deployed and tagged at `901662a6` on 2026-12-22. The desktop builds are published.
 
@@ -498,6 +502,19 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   scripts, `cast_census` and `guide_cost`. Do not add self-hit warnings for players.
 - **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
   flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
+  Left for a later release (2026-12-22): its own spells do only 0 to 3% of its lost health in duels. The fix belongs in how
+  `bot.rs` picks a retreat: also try `Retreat::Dodge`, which keeps looking around and walks out of a spill (`footwork.rs`).
+  It changes Tactical's plans, so it needs its own before/after round and a plan-time check.
+- **About seven in ten of the Easy Bot's shots cannot reach its rival at any aim** (2026-12-22): terrain is in the way, and it
+  casts from where it stands. The same before and after its new habits. Walking to a better spot first would make it stronger,
+  so it needs weakening elsewhere. Measured with the league runner's `--blame` log (`landed`).
+- **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
+  everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
+  (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of
+  self-harm to 0 in the test), but on the real maps Zephyr with four players still loses about 40 HP a life to its own arcs.
+  In a trace of 120 trials, 123 of 314 fogs struck their caster, which had moved a median 7 px, and 60% of those were
+  cast on a quarter of the fuel or less. Tried and dropped: no fog while Wet (26 HP a life, but half as many fogs), and no fog
+  with a wall behind and little fuel (no gain). What is left is choosing a place with a way out before casting.
 - **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
   regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
 - **A rival whose outline matches the gas around it is untested:** the orange player in fire, or the pink one in Hex Ooze.
