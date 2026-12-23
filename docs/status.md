@@ -29,6 +29,9 @@ everything listed under "in the browser on top of v0.38.0" below.
   as soon as the game file is in. Browsers that can't read WebP get the PNG.
 - The relay can stop itself after a set time without rooms, parties or sockets (`RELAY_IDLE_EXIT_SECS`, unset means never). It isn't switched on
   yet. Creating a room or party is tried once more if the server doesn't answer.
+- A turn survives a network stall. After about eight seconds without a network during your own turn, everything reached the room at once, it
+  refused part of it, and the turn sat still: 33 s on a real page, now 6.7 s, with the cast shown once and no reconnect. The page holds back
+  once 6.7 s of play is unconfirmed, and sends again what the room refuses, in P2P too (`crates/net/tests/lost_messages.rs`).
 
 **v0.38.0 (SIM 38, protocol 8)** was deployed and tagged at `26ed5e98` on 2026-12-22. The desktop builds are published.
 
@@ -110,9 +113,7 @@ builds are published.
 
 1. **Matches no longer cut off by Fly** (`feat/relay-sleeps-setting`). With two machines awake, Fly's proxy sets one aside about every six
    minutes, even with a match on it, and everyone there reconnects at once. The code is live; the setting waits for the operator.
-2. **A turn that survives an eight-second network stall** (`feat/no-lost-turns`). The room refuses part of what arrives at once, and the turn then
-   sits still for up to half a minute.
-3. **Smoother first seconds of a match on slow phones:** music unpacked in pieces, and the match's text prepared ahead of time.
+2. **Smoother first seconds of a match on slow phones:** music unpacked in pieces, and the match's text prepared ahead of time.
 
 League round 3 is played (SIM 39, 2026-12-23): [results](../playtests/league/README.md) and
 [what it says about the library](../playtests/league/organizer/sonnet-s1-after-round-3.md). The operator decided on 2026-12-22 that the
@@ -519,10 +520,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **League checker, from the round 3 entrants:** say why no shot was found (none in reach, or too risky); add a target behind a wall and one 30
   to 50 px away; keep measuring the other files when one is over budget; say that `damage_if_every_ray_lands` leaves out slams, falls and Gunpowder;
   and let the warning for a rune after a trigger say that the stage has no emitter.
-- **A turn-based match can stop when the room drops a message over its rate limit** (2026-12-23): an input or a turn hash that's lost that way isn't
-  sent again, so the match waits for the turn clock, or for good. Browsers send about 15 messages a second against a limit of 60;
-  `artificers-cli` was faster and is fixed. A resend, or telling the sender, would close it.
-- **Nobody has walked a brand-new player joining a running match** on two pages; the walks cover a rejoin.
 - **The first four seconds of a match have long frames on a slow phone** (2026-12-22, emulated at a quarter of the speed): 270 to
   290 ms with no bot thinking, so the cause is in the match opening itself. A thinking bot adds to them, up to 443 ms (accepted).
   See `scripts/bot-think.mjs`, which records every frame.
