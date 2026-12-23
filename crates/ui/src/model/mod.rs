@@ -634,7 +634,9 @@ impl UiModel {
             }
             UiAction::Key(key) => self.key(&key),
             UiAction::Drag { from, to } => {
-                if self.actionable(&from) && self.visible_node(&to).is_some() {
+                if (self.actionable(&from) || self.carried_rune(&from))
+                    && self.visible_node(&to).is_some()
+                {
                     self.drag(&from, &to)
                 } else {
                     Vec::new()
@@ -1307,6 +1309,17 @@ impl UiModel {
         }
         if key == "KeyM" && self.screen == Screen::Title && self.modals.is_empty() {
             return Some(ids::BTN_GLOBAL_MUTE.id());
+        }
+        if self.screen == Screen::Spellcraft
+            && self.modals.is_empty()
+            && self.combo().is_none()
+            && matches!(key, "ArrowLeft" | "ArrowRight")
+        {
+            return Some(if key == "ArrowLeft" {
+                ids::BTN_CRAFT_MOVE_LEFT.id()
+            } else {
+                ids::BTN_CRAFT_MOVE_RIGHT.id()
+            });
         }
         if !self.modals.is_empty() {
             return match (self.modals.last(), key) {

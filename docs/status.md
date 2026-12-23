@@ -27,6 +27,11 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   wanders; over 600 duels its share of the damage it does to itself is 37%, down from 61%, and it beats a beginner stand-in in 61.5%, up
   from 54%. In Live Trials the Tactical Bot steps back from its own electric and burning clouds. Every bot match picks a starter book at
   random. Hurting yourself stays part of the game.
+- Long spells are easier to build (#5fc21df6). The rail shows eight runes at once on a computer and six on a phone, up from five. It scrolls
+  while a rune is dragged near its end, a gold line marks the drop, and the arrow keys or the Move buttons shift the selected rune.
+- Bots think without freezing the page (part of #1538854a). A turn is planned a few milliseconds per frame. With the Tactical Bot on a desktop
+  page the longest frame around its turn fell from 453 to 41 ms and it still acts after 0.6 s, with no loss of strength. On a simulated
+  slow phone the longest frame fell from 2.2 s to 0.2 s; there it acts after about 4 s and deals 8% less damage.
 
 **v0.37.0 (SIM 37, protocol 8)** was deployed and tagged at `901662a6` on 2026-12-22. The desktop builds are published.
 
@@ -75,19 +80,14 @@ builds are published.
 
 **In progress:**
 
-1. **Better bots** (`feat/bot-self-care`). In [League round 2](../playtests/league/README.md) the first to act won 89 of 90
-   duels and one was a draw, and in 84 the loser never cast. The operator decided on 2026-12-22 that **the rules stay as they
-   are** and the bots should play better. This covers the league's guided scripts and the built-in bots, with no sim change.
-   Measured on 2026-12-22, as the share of the loser's lost health that came from their own spells: Easy Bot 63% with starter
-   books, Tactical Bot 31 to 36% in Live Trials and about 0 to 3% in duels, the round 2 scripts 6%. In 185 of 270 lava-heavy
-   duels the loser fell before their first turn, which better play can't change.
-   `proto/first-cast` stays an unmerged experiment. League round 3
-   follows with the better scripts.
-2. **Bots that think without freezing the page** (`feat/bot-thinks-in-slices`). The whole turn is planned inside one tick: for the
-   Tactical Bot a median of 0.38 s and up to 3.8 s in the browser, right at the start of its turn. It fits feedback #1538854a. The search
-   becomes resumable and runs a few milliseconds per frame. Ships with the better bots.
-3. **Easier long spells** (`feat/long-spells`), from feedback #5fc21df6: the rail scrolls while you drag, shows more of a long spell, and a
-   rune can be stepped along without dragging.
+1. **The map editor's Feedback button and gaps in practice painting** (`fix/map-editor-toolbar`, #6b3f45cf). A long validator message pushed
+   the button off the page at 1280x720, and a fast stroke painted one dab a frame.
+2. **A smaller download.** The game file has about 4 KB left under its limit. Unused engine features go first.
+3. **SIM 39** (`feat/warp-and-split`, `feat/paint-line`): Warp works in open air (#bbad1d24), the 100 points are the only limit on Split
+   (#68ba9c50), burning oil on moving water burns out, and a painted line keeps up with the pointer.
+
+League round 3 follows with the better guided scripts. The operator decided on 2026-12-22 that the first-turn rules stay as they are;
+`proto/first-cast` stays an unmerged experiment.
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
@@ -479,6 +479,13 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Gas is about 70% of what a Tactical Bot's thinking costs** (2026-12-22, `perf` on `bot_plans`): `GasField::step`, `project` and
+  the two `bilerp`s run on every rehearsed tick, against about 22% for the cell scan and almost nothing for the shot previews. A
+  faster gas step with the same results would shorten the bots' thinking and every real frame with gas in it.
+  It would also help the slow phone most: at a quarter of the speed 7 of 35 Tactical turns still used up their five seconds.
+- **The first four seconds of a match have long frames on a slow phone** (2026-12-22, emulated at a quarter of the speed): 270 to
+  290 ms with no bot thinking, so the cause is in the match opening itself. A thinking bot adds to them, up to 443 ms (accepted).
+  See `scripts/bot-think.mjs`, which records every frame.
 - **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
   your own turn ends, and nothing on screen says so. Today only the Burning description does, which every Lava tooltip shows.
 - **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form

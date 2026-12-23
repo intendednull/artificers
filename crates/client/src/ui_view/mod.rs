@@ -23,6 +23,7 @@ mod layout_check;
 mod lobby_art;
 mod metalwork;
 pub mod party;
+mod rail_drag;
 pub mod replay;
 mod testbox;
 pub mod theme;
@@ -63,7 +64,10 @@ impl Plugin for UiViewPlugin {
             .init_resource::<CanvasImages>()
             .init_resource::<crate::anvil::AnvilTextures>()
             .init_resource::<Synced>()
-            .add_systems(Startup, (setup, joystick::setup, tooltip::setup))
+            .add_systems(
+                Startup,
+                (setup, (joystick::setup, tooltip::setup, rail_drag::setup)).chain(),
+            )
             .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
             .add_systems(
                 Update,
@@ -72,7 +76,7 @@ impl Plugin for UiViewPlugin {
                     drain_clipboard,
                     clock,
                     sync,
-                    tooltip::update,
+                    (tooltip::update, rail_drag::update),
                     joystick::update,
                     audio_out,
                     visuals_out,
@@ -808,6 +812,11 @@ fn sync(
                 .and_then(|_| model.rune_menu()),
             opening: view::LobbyGuide::load(model, &theme),
             layout: snap.layout,
+            small_rail: snap.nodes.contains_key(&ui::ids::BTN_CRAFT_RAIL_NEXT.id())
+                || (snap.nodes.keys())
+                    .filter(|id| id.as_str().starts_with("slot.craft.rune."))
+                    .count()
+                    > 6,
             focus: c.focus.as_ref(),
             open_select: c.open_select.as_ref(),
             arena_grid: c.arena_grid,

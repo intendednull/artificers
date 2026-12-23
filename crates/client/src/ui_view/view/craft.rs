@@ -187,7 +187,7 @@ pub(super) fn socket<'a>(
     let mut slot = parent.spawn((
         Node {
             height: Val::Px(86.),
-            min_width: Val::Px(76.),
+            min_width: Val::Px(if ctx.small_rail { 60. } else { 76. }),
             max_width: Val::Px(126.),
             flex_basis: Val::Px(0.),
             flex_grow: 1.,
@@ -250,14 +250,17 @@ pub(super) fn socket<'a>(
         }
         bezel(b, t, n, 32.);
         b.spawn((
-            Text::new(compact_rune_name(&n.label, 14)),
+            Text::new(compact_rune_name(
+                &n.label,
+                if ctx.small_rail { 10 } else { 14 },
+            )),
             TextLayout::justify(Justify::Center),
-            t.body_font_px(12.),
+            t.body_font_px(if ctx.small_rail { 11. } else { 12. }),
             TextColor(if apex(n) { t.brass_bright } else { t.parchment }),
         ));
         if let Some(label) = n.value.as_deref().filter(|s| !s.is_empty()) {
             b.spawn((
-                Text::new(truncate_chars(label, 16)),
+                Text::new(truncate_chars(label, if ctx.small_rail { 10 } else { 16 })),
                 t.body_font_px(10.5),
                 TextColor(if label == "Idle" { t.amber } else { colour }),
             ));
@@ -266,10 +269,16 @@ pub(super) fn socket<'a>(
     slot
 }
 
-pub(super) fn bridge(row: &mut ChildSpawnerCommands, t: &Theme, tint: Color, lit: bool) {
+pub(super) fn bridge(
+    row: &mut ChildSpawnerCommands,
+    t: &Theme,
+    small: bool,
+    tint: Color,
+    lit: bool,
+) {
     let line = if lit { tint } else { t.brass.with_alpha(0.48) };
     row.spawn(Node {
-        width: Val::Px(12.),
+        width: Val::Px(if small { 6. } else { 12. }),
         height: Val::Px(12.),
         align_items: AlignItems::Center,
         justify_content: JustifyContent::Center,

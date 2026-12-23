@@ -67,6 +67,9 @@ pub struct Step {
     pub from: Option<QaId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<QaId>,
+    /// `drag` in the browser: held over this node until `to` comes into view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<QaId>,
     /// Canvas op: `click_at`, `tap_at` (a one-finger tap in the browser), `paint`, `drag_path`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub op: Option<String>,
