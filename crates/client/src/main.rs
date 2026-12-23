@@ -12,6 +12,8 @@ mod camera;
 mod churn;
 mod clipboard;
 mod config;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod console;
 mod early_input;
 #[cfg(not(target_arch = "wasm32"))]
 mod element_clips;
@@ -62,6 +64,8 @@ use config::Config;
 use world_render::{Probe, ProbeData};
 
 fn main() {
+    #[cfg(target_arch = "wasm32")]
+    console::install();
     let cfg = Config::load();
     let probe = Probe::default();
     if let Ok(mut p) = probe.0.lock() {

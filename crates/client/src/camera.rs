@@ -17,8 +17,10 @@
 //!
 //! `Msaa::Off` and no tonemapping on both cameras: cells are hard-edged pixels.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
+#[cfg(not(target_arch = "wasm32"))]
 use bevy::app::ScheduleRunnerPlugin;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
@@ -30,8 +32,9 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
 use bevy::sprite_render::SpriteMeshMaterial;
-use bevy::window::{ExitCondition, PrimaryWindow};
-use bevy::winit::WinitPlugin;
+use bevy::window::PrimaryWindow;
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::{window::ExitCondition, winit::WinitPlugin};
 use sim::TurnPhase;
 
 use crate::config::{BlitMode, Config};
@@ -200,6 +203,47 @@ impl CameraRig {
 }
 
 /// Window and runner plugins: a real window, or (native `--headless`) none plus a loop runner.
+/// Bevy's `DefaultPlugins` for this build's features, one by one: the group itself would bring its
+/// log plugin and with it a regular-expression engine (`console.rs` prints the messages instead).
+/// A new Bevy version can add to the group: compare with `bevy_internal/src/default_plugins.rs`.
+#[cfg(target_arch = "wasm32")]
+pub fn add_platform_plugins(app: &mut App, _: &Config) {
+    app.add_plugins((
+        bevy::app::PanicHandlerPlugin,
+        bevy::app::TaskPoolPlugin::default(),
+        bevy::diagnostic::FrameCountPlugin,
+        bevy::time::TimePlugin,
+        bevy::transform::TransformPlugin,
+        bevy::diagnostic::DiagnosticsPlugin,
+        bevy::input::InputPlugin,
+        WindowPlugin {
+            primary_window: Some(main_window()),
+            ..default()
+        },
+        bevy::a11y::AccessibilityPlugin,
+        // The browser serves finished assets. Probing for sidecar metadata
+        // would add a failing request on every visit to the Lab.
+        AssetPlugin {
+            meta_check: bevy::asset::AssetMetaCheck::Never,
+            ..default()
+        },
+    ));
+    app.add_plugins((
+        bevy::winit::WinitPlugin::default(),
+        bevy::render::RenderPlugin::default(),
+        ImagePlugin::default(),
+        bevy::mesh::MeshPlugin,
+        bevy::camera::CameraPlugin,
+        bevy::core_pipeline::CorePipelinePlugin,
+        bevy::sprite::SpritePlugin,
+        bevy::sprite_render::SpriteRenderPlugin,
+        bevy::text::TextPlugin,
+        bevy::ui::UiPlugin,
+        bevy::ui_render::UiRenderPlugin,
+    ));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn add_platform_plugins(app: &mut App, cfg: &Config) {
     if cfg.headless {
         let plugins = DefaultPlugins
@@ -208,33 +252,27 @@ pub fn add_platform_plugins(app: &mut App, cfg: &Config) {
                 exit_condition: ExitCondition::DontExit,
                 ..default()
             })
-            .disable::<WinitPlugin>();
-        #[cfg(not(target_arch = "wasm32"))]
-        let plugins = plugins.disable::<bevy::audio::AudioPlugin>();
+            .disable::<WinitPlugin>()
+            .disable::<bevy::audio::AudioPlugin>();
         app.add_plugins((plugins, ScheduleRunnerPlugin::run_loop(Duration::ZERO)));
     } else {
         let plugins = DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Artificers".into(),
-                // web/index.html provides this canvas; ignored natively.
-                canvas: Some("#artificers".into()),
-                fit_canvas_to_parent: true,
-                ..default()
-            }),
-            ..default()
-        });
-        // The browser serves finished assets. Probing for sidecar metadata
-        // would add a failing request on every visit to the Lab.
-        #[cfg(target_arch = "wasm32")]
-        let plugins = plugins.set(AssetPlugin {
-            meta_check: bevy::asset::AssetMetaCheck::Never,
+            primary_window: Some(main_window()),
             ..default()
         });
         // Speaker safety (native-spec §3.1): `DefaultPlugins` must never open an audio device
         // implicitly; `audio::AudioPlugin` adds `bevy::audio::AudioPlugin` only outside silent mode.
-        #[cfg(not(target_arch = "wasm32"))]
-        let plugins = plugins.disable::<bevy::audio::AudioPlugin>();
-        app.add_plugins(plugins);
+        app.add_plugins(plugins.disable::<bevy::audio::AudioPlugin>());
+    }
+}
+
+fn main_window() -> Window {
+    Window {
+        title: "Artificers".into(),
+        // web/index.html provides this canvas; ignored natively.
+        canvas: Some("#artificers".into()),
+        fit_canvas_to_parent: true,
+        ..default()
     }
 }
 
