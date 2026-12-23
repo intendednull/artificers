@@ -211,10 +211,7 @@ impl Bot {
                     None => pass,
                 }
             }
-            BotKind::Tactical => {
-                let plan = self.plan_tactical(sim, info, &me, max_slots, notes).await;
-                best_way_out(sim, info, self.seat, &me, plan).await
-            }
+            BotKind::Tactical => self.plan_tactical(sim, info, &me, max_slots, notes).await,
         }
     }
 
@@ -2548,86 +2545,6 @@ fn shortlist_candidates(cands: &[Candidate], earned: impl Fn(u8) -> bool) -> Vec
     // Keep deterministic score-first order for replay evaluation tie-breaking.
     shortlist.sort_by(rank);
     shortlist
-}
-
-/// How `plan` turns out by this seat's next turn if everyone else passes: the health it loses and
-/// the health its enemies lose.
-async fn aftermath(
-    sim: &Sim,
-    info: &MatchInfo,
-    seat: SeatId,
-    me: &ArtificerView,
-    plan: &TurnPlan,
-) -> (i32, i32) {
-    let mut s = sim.clone();
-    breathe().await;
-    let mut ctl = Controller::new(seat);
-    ctl.set_plan(&s, plan);
-    let (turn, mut ev) = (s.turn().turn, Vec::new());
-    for _ in 0..2 * VERIFY_TICKS {
-        let input = match s.needs() {
-            Needs::Input(x) if x == seat && s.turn().turn == turn => ctl.input(&s, info),
-            Needs::Input(x) if x == seat => break,
-            Needs::Input(_) => TickInput {
-                act: Some(sim::Act::EndTurn),
-                ..TickInput::default()
-            },
-            Needs::Finished(_) => break,
-            _ => TickInput::default(),
-        };
-        s.tick(input, &mut ev);
-        breathe().await;
-        ctl.observe(&ev);
-        ev.clear();
-    }
-    let hp = |a: &ArtificerView| if a.alive { i32::from(a.hp) } else { 0 };
-    let (mut own, mut dealt) = (0, 0);
-    for (b, a) in sim.artificers().iter().zip(&s.artificers()) {
-        if b.id == me.id {
-            own = hp(b) - hp(a);
-        } else if b.team != me.team {
-            dealt += hp(b) - hp(a);
-        }
-    }
-    (own, dealt)
-}
-
-/// `plan` with the retreat that costs least by the next turn. The retreat is picked before the
-/// spell is thrown, thus before anyone knows where it spills: when the cast hurts, try the same
-/// cast with the other ways out.
-async fn best_way_out(
-    sim: &Sim,
-    info: &MatchInfo,
-    seat: SeatId,
-    me: &ArtificerView,
-    plan: TurnPlan,
-) -> TurnPlan {
-    let Some(Step::Cast { retreat: usual, .. }) = plan.steps.last().copied() else {
-        return plan;
-    };
-    let (mut least, dealt) = aftermath(sim, info, seat, me, &plan).await;
-    let mut best = plan;
-    let dodge = Retreat::Dodge(Care {
-        delay: 6,
-        cover: false,
-    });
-    for way in [Retreat::Stay, dodge, Retreat::Right, Retreat::Left] {
-        if least <= 0 {
-            break;
-        }
-        if way == usual {
-            continue;
-        }
-        let mut other = best.clone();
-        if let Some(Step::Cast { retreat, .. }) = other.steps.last_mut() {
-            *retreat = way;
-        }
-        let (own, hit) = aftermath(sim, info, seat, me, &other).await;
-        if own < least && hit >= dealt {
-            (least, best) = (own, other);
-        }
-    }
-    best
 }
 
 /// `c` as a step, with the way to get clear afterwards.

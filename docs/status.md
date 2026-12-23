@@ -542,11 +542,13 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
   label are gone from matches and the practice cavern. `Sim::guide_warnings` stays for the league tools only: guided
   scripts, `cast_census` and `guide_cost`. Do not add self-hit warnings for players.
-- **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
-  flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
-  Left for a later release (2026-12-22): its own spells do only 0 to 3% of its lost health in duels. The fix belongs in how
-  `bot.rs` picks a retreat: also try `Retreat::Dodge`, which keeps looking around and walks out of a spill (`footwork.rs`).
-  It changes Tactical's plans, so it needs its own before/after round and a plan-time check.
+- **Tactical Bot rarely stops in acid** (measured 2026-12-23, left as it is): it picks its retreat before the throw, so it cannot
+  see where a spill will flow. With the starter books acid hurt it after 5 of 253 casts, and the best retreat every time would
+  have saved 8 HP of acid in all; with three acid-heavy books, after 31 of 293 casts, 105 HP. **Do not switch it to
+  `Retreat::Dodge`**, as this note used to suggest: over the same casts that costs 660 HP with the acid books against 272 now, and
+  830 against 437 with the starters. Every other fixed retreat is worse too. Rehearsing the chosen cast with several retreats
+  into the rival's turn would work, but took about 80 lines and more planning time. Measure with the league runner's
+  `--bot=tactical --retreats`.
 - **About seven in ten of the Easy Bot's shots cannot reach its rival at any aim** (2026-12-22): terrain is in the way, and it
   casts from where it stands. The same before and after its new habits. Walking to a better spot first would make it stronger,
   so it needs weakening elsewhere. Measured with the league runner's `--blame` log (`landed`).
