@@ -15,7 +15,7 @@ const GUIDE_STEPS: usize = 2_400;
 /// More markers than this only clutter the caster.
 const GUIDE_MARKS: usize = 12;
 /// Vents of later stages whose fall is drawn.
-const GUIDE_FALLS: usize = MAX_COPIES as usize;
+const GUIDE_FALLS: usize = 16;
 /// How far a Volcano's lava runs over level ground within eight seconds, and
 /// how far its droplets reach somebody standing above the vent. Measured with
 /// the `cast_census` example.
