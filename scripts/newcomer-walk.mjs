@@ -29,6 +29,7 @@ export async function walkNewcomer({host, guest, openPage, until, play, code, li
   // Not stuck: out of the form, and into a room of their own.
   await third.click('btn.join.cancel');
   await until(third, 'the form to close', 10, (s) => !s.open_modals.length);
+  await third.clickReal('station.hub.simulator');
   await third.clickReal('btn.title.create_room');
   await third.type('input.create.player_name', 'Circe');
   await third.click('btn.create.confirm');
