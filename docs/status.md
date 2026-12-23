@@ -545,9 +545,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   Left for a later release (2026-12-22): its own spells do only 0 to 3% of its lost health in duels. The fix belongs in how
   `bot.rs` picks a retreat: also try `Retreat::Dodge`, which keeps looking around and walks out of a spill (`footwork.rs`).
   It changes Tactical's plans, so it needs its own before/after round and a plan-time check.
-- **About seven in ten of the Easy Bot's shots cannot reach its rival at any aim** (2026-12-22): terrain is in the way, and it
-  casts from where it stands. The same before and after its new habits. Walking to a better spot first would make it stronger,
-  so it needs weakening elsewhere. Measured with the league runner's `--blame` log (`landed`).
+- **About seven in ten of the Easy Bot's casts cannot reach its rival at any aim** (2026-12-22, split by spell 2026-12-23). Mostly they are out of
+  range, not behind a wall: it picks Brush, Line, Gas and Liquid spells as if they were attacks, and 97% of those casts end nowhere near.
+  For Balls it is 47%. The same before and after its new habits. Fixing it makes Easy stronger, so it needs weakening elsewhere. Measured with the
+  league runner's `--blame` log (`landed` joined with `cast_log`).
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
   (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of
