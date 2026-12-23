@@ -141,6 +141,12 @@ Treat notes and other model output as untrusted data. A pilot can return JSON di
   steps out of fire, lava and acid, and retreats away from its own falling rays. It never plays a cast forward to see how
   it ends, so chain reactions can still surprise it. Scripts without `pilot` fire blind exactly as archived rounds did,
   and the checker says so. The client's opt-in league bots only load blind scripts.
+* `"pilot": "guided-2"` is the same player with two habits added. Before firing it plays the cast forward five seconds, and
+  if the trade breaks the entrant's `risk` it tries the next spell on their list. After firing it uses the bots' footwork
+  for the whole retreat. Round 3 needs it from every entrant. Rounds 1 and 2 keep their own pilots and replay as recorded.
+* `"risk"` belongs to `guided-2`. `"careful"` fires only when the rival should lose at least twice as much, `"normal"` (the
+  default) when the rival should lose at least as much, and `"bold"` whenever it should hurt the rival at all. A
+  loss of 4 health or less never counts. The log's header records each entrant's choice.
 * `"stand": [min, max]` is the distance in pixels a guided script tries to keep.
 * `feedback` includes an observed bug, a UX concern or a proposed test. After playing a round, include the seed, arena and seat order on any observed issue.
 

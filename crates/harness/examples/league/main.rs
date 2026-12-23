@@ -624,8 +624,11 @@ fn main() -> Result<(), String> {
             }
         }
     }
-    for (book, e) in books.iter_mut().zip(&entries) {
+    for ((book, e), script) in books.iter_mut().zip(&entries).zip(&entrants) {
         book["pilot"] = json!(e.pilot);
+        if e.pilot == "guided-2" {
+            book["risk"] = json!(script["risk"].as_str().unwrap_or("normal"));
+        }
     }
     if !check {
         let guided = entries.iter().filter(|e| e.script.guided()).count();
