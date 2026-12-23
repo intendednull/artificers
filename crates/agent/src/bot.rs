@@ -2598,15 +2598,29 @@ mod tests {
         assert_eq!(slots(heavy), [6, 5, 4, 3, 2, 1]);
     }
 
-    /// SB-2 (`artificer-spec.md` §6):
+    /// Runs `work` to the end and counts its pieces: one for every previewed shot and every rehearsed
+    /// tick. The same on every computer, however busy.
+    fn pieces<F: std::future::Future>(work: F) -> (F::Output, u64) {
+        use std::task::{Context, Poll, Waker};
+        let mut work = std::pin::pin!(work);
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut n = 0;
+        loop {
+            if let Poll::Ready(out) = work.as_mut().poll(&mut cx) {
+                return (out, n);
+            }
+            n += 1;
+        }
+    }
+
+    /// SB-2 (`artificer-spec.md` §6), counted in [`pieces`] of planning and not in time:
     /// 1. Slot-count scaling (apples-to-apples spell complexity, 4 ready slots vs 7 ready slots):
-    ///    angle thinning + 6-shot shortlist keeps 7-slot `plan()` within the 4-slot baseline.
+    ///    angle thinning + 6-shot shortlist keeps the work of a 7-slot plan within the 4-slot baseline.
     /// 2. Shipped seven-spell books (Ignis, Volta, Vial): preview-grid search (`candidates`) stays within
-    ///    budget across all 7 slots, and full `plan()` latency with real Ultimates is reported.
+    ///    budget across all 7 slots, and the full plan with real Ultimates is reported.
     #[test]
-    fn tactical_seven_slot_plan_time_stays_within_four_slot_baseline() {
+    fn tactical_seven_slot_plan_work_stays_within_four_slot_baseline() {
         use std::sync::Arc;
-        use std::time::Instant;
 
         let set = content::load(&content::builtin::files()).expect("content");
         let tables = Arc::new(content::compile(&set).expect("compile"));
@@ -2673,6 +2687,17 @@ mod tests {
             .iter()
             .find(|b| b.name.eq_ignore_ascii_case("Ignis"))
             .expect("Ignis");
+        // The bot looks at a repeated recipe once, so each copy has one level of Range more: another
+        // recipe with as many rays and stages.
+        let range = tables.modules.iter().position(|m| m.id == "range_up");
+        let copy = |k: usize| {
+            let mut spell = ignis.spells[k].clone();
+            spell.0.push(sim::ModuleRef {
+                module: range.expect("Range") as u8,
+                material: None,
+            });
+            spell
+        };
         let parity_book = sim::Spellbook {
             name: "Parity7".into(),
             spell_names: Default::default(),
@@ -2681,15 +2706,14 @@ mod tests {
                 ignis.spells[1].clone(),
                 ignis.spells[2].clone(),
                 ignis.spells[3].clone(),
-                ignis.spells[0].clone(),
+                copy(0),
             ],
-            ultimates: [ignis.spells[1].clone(), ignis.spells[3].clone()],
+            ultimates: [copy(2), copy(3)],
             swift: ignis.swift,
         };
         sim::validate_spellbook(&tables, &parity_book).expect("parity book valid");
 
-        let mut parity_4_us = 0u128;
-        let mut parity_7_us = 0u128;
+        let (mut parity_4, mut parity_7) = (0u64, 0u64);
         let mut parity_n = 0u32;
         for (_, level) in levels
             .iter()
@@ -2699,37 +2723,29 @@ mod tests {
                 let (sim, info) = round2_sim(level, &parity_book, seed);
                 let seat = sim.turn().active_seat.expect("seat");
                 let bot = Bot::new(BotKind::Tactical, seat);
-                let t0 = Instant::now();
-                let p4 = bot.plan_slots(&sim, &info, 4);
-                parity_4_us += t0.elapsed().as_micros();
-                let t1 = Instant::now();
-                let p7 = bot.plan_slots(&sim, &info, sim::SLOTS as u8);
-                parity_7_us += t1.elapsed().as_micros();
+                let notes = [Notes::default(), Notes::default()];
+                let (p4, n4) = pieces(bot.think_slots(&sim, &info, 4, &notes[0]));
+                let all = sim::SLOTS as u8;
+                let (p7, n7) = pieces(bot.think_slots(&sim, &info, all, &notes[1]));
+                parity_4 += n4;
+                parity_7 += n7;
                 assert!(!p4.steps.is_empty() && !p7.steps.is_empty());
                 parity_n += 1;
             }
         }
-        let parity_ratio = parity_7_us as f64 / parity_4_us.max(1) as f64;
         eprintln!(
             "Tactical slot-count scaling ({parity_n} parity states, same spell mix): \
-             4-slot total {} ms (mean {:.1} ms), 7-slot total {} ms (mean {:.1} ms), ratio {:.3}x",
-            parity_4_us / 1000,
-            parity_4_us as f64 / f64::from(parity_n) / 1000.0,
-            parity_7_us / 1000,
-            parity_7_us as f64 / f64::from(parity_n) / 1000.0,
-            parity_ratio
+             {parity_4} pieces with 4 slots, {parity_7} with 7"
         );
+        // At most 1.20 times the work.
         assert!(
-            parity_ratio <= 1.20,
-            "7-slot Tactical scaling regressed vs 4-slot baseline: {parity_ratio:.3}x \
-             ({parity_7_us} us vs {parity_4_us} us)"
+            parity_7 * 100 <= parity_4 * 120,
+            "7-slot Tactical scaling regressed: {parity_7} pieces vs {parity_4} with 4 slots"
         );
 
         // 2. Real shipped seven-spell books: preview-grid budget stays flat across all 7 slots; report
-        //    full plan latency (including 240-cell / 5-copy Ultimate CA replays).
-        let mut cand_4_us = 0u128;
-        let mut cand_7_us = 0u128;
-        let mut shipped_7_us = 0u128;
+        //    the full plan (including 240-cell / 5-copy Ultimate CA replays).
+        let (mut cand_4, mut cand_7, mut shipped_7) = (0u64, 0u64, 0u64);
         let mut shipped_n = 0u32;
         for (map_id, level) in levels
             .iter()
@@ -2747,56 +2763,31 @@ mod tests {
                         "{map_id} {} seed {seed}",
                         book.name
                     );
-                    // Min of 5 interleaved runs per state: wall-clock ratios of a few ms are
-                    // otherwise at the mercy of a loaded machine (1.39x seen under a parallel
-                    // nextest run vs 1.04x alone).
-                    let (mut best4, mut best7) = (u128::MAX, u128::MAX);
-                    let (mut c4, mut c7) = (Vec::new(), Vec::new());
-                    for _ in 0..5 {
-                        let tc4 = Instant::now();
-                        c4 = finish(candidates(
-                            &sim,
-                            &info,
-                            &me_view,
-                            BotKind::Tactical,
-                            4,
-                            &Notes::default(),
-                        ));
-                        best4 = best4.min(tc4.elapsed().as_micros());
-                        let tc7 = Instant::now();
-                        c7 = finish(candidates(
-                            &sim,
-                            &info,
-                            &me_view,
-                            BotKind::Tactical,
-                            sim::SLOTS as u8,
-                            &Notes::default(),
-                        ));
-                        best7 = best7.min(tc7.elapsed().as_micros());
-                    }
-                    cand_4_us += best4;
-                    cand_7_us += best7;
+                    let search = |slots| {
+                        let notes = Notes::default();
+                        let kind = BotKind::Tactical;
+                        pieces(candidates(&sim, &info, &me_view, kind, slots, &notes))
+                    };
+                    let ((c4, n4), (c7, n7)) = (search(4), search(sim::SLOTS as u8));
+                    cand_4 += n4;
+                    cand_7 += n7;
                     let bot = Bot::new(BotKind::Tactical, seat);
-                    let tp7 = Instant::now();
-                    let p7 = bot.plan(&sim, &info);
-                    shipped_7_us += tp7.elapsed().as_micros();
+                    let notes = Notes::default();
+                    let (p7, n) = pieces(bot.think_slots(&sim, &info, sim::SLOTS as u8, &notes));
+                    shipped_7 += n;
                     assert!(!c4.is_empty() && !c7.is_empty() && !p7.steps.is_empty());
                     shipped_n += 1;
                 }
             }
         }
-        let cand_ratio = cand_7_us as f64 / cand_4_us.max(1) as f64;
         eprintln!(
-            "Tactical shipped seven-spell books ({shipped_n} states): preview grid 4-slot {:.1} ms vs \
-             7-slot {:.1} ms (ratio {:.3}x); full 7-slot plan mean {:.1} ms",
-            cand_4_us as f64 / f64::from(shipped_n) / 1000.0,
-            cand_7_us as f64 / f64::from(shipped_n) / 1000.0,
-            cand_ratio,
-            shipped_7_us as f64 / f64::from(shipped_n) / 1000.0
+            "Tactical shipped seven-spell books ({shipped_n} states): preview grid {cand_4} pieces \
+             with 4 slots, {cand_7} with 7; full plans {shipped_7}"
         );
+        // At most 1.25 times the work.
         assert!(
-            cand_ratio <= 1.25,
-            "shipped seven-spell preview-grid time grew too much: {cand_ratio:.3}x"
+            cand_7 * 100 <= cand_4 * 125,
+            "shipped seven-spell preview grid grew too much: {cand_7} pieces vs {cand_4}"
         );
     }
 }

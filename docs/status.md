@@ -649,10 +649,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   a hover tooltip (invisible on touch) and the first join sends art saved earlier. F4 no "hide other players'
   artwork" setting (product decision). F5 (pre-existing) rooms do not cap skin blobs at 1024 B (up to 1 MiB forwarded,
   rejected at decode; bounded by the 8 MiB room budget).
-- **Load-sensitive bot timing test** (Wardrobe preview gate, 2026-12-14):
-  `agent::bot::tests::tactical_seven_slot_plan_time_stays_within_four_slot_baseline` compares wall-clock plan times
-  (limit 1.20x) and failed at 1.214x with load ~11-13; alone it measures ~1.06x. Make it load-independent (count
-  work units or compare min-of-N in the same process) so it stops flaking on a busy machine.
 - **Party-2: a link to a nonexistent party costs the current party** (Fable review, 2026-12-14). The invite-switch
   `Leave` goes out before the new join is known to work. Send the `Leave` only after the new party's `Welcome`, or add
   the optional "Switch party?" confirmation prompt.
