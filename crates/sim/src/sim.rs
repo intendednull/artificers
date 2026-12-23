@@ -1076,7 +1076,7 @@ impl Sim {
     }
 
     /// INV-5, INV-6, INV-8 and INV-12 (tech §5.5): HP, hover, stain gauges and spell cooldowns
-    /// within bounds; no living artificer inside terrain for over 30 ticks; at most 256 bodies;
+    /// within bounds; no living artificer inside terrain for over 30 ticks; at most `MAX_BODIES` bodies;
     /// in `Action`, the active artificer has at least one spell with cooldown 0 unless a status
     /// forbids casting. Returns the first violation.
     pub fn check_actors(&self) -> Result<(), &'static str> {

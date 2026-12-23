@@ -8,7 +8,7 @@
 mod workshop;
 use crate::tables::ModuleKind;
 use crate::{ModuleRef, SLOTS, Spellbook, Tables};
-pub use workshop::{match_book, rune_activity, split_info, workshop_book, workshop_rune};
+pub use workshop::{MAX_RAYS, match_book, rune_activity, split_info, workshop_book, workshop_rune};
 
 /// Transport ceiling, including hidden 8-byte stencils. A 100 point book
 /// can hold at most 16 stencils (144 entries) and four 1-point runes.
@@ -177,7 +177,7 @@ fn price_purchases(
                     continue;
                 };
                 if workshop::is_split(&m.id) {
-                    fan[owner] = (fan[owner] + 1).min(5);
+                    fan[owner] = (fan[owner] + 1).min(u16::from(workshop::MAX_RAYS));
                     continue;
                 }
                 for stat in &m.mods {

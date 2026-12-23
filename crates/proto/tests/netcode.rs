@@ -2022,3 +2022,125 @@ fn a_peer_from_before_act_respawn_is_refused_at_hello() {
     assert_eq!(proto::decode::<sim::TickInput>(&bytes).ok(), Some(pick));
     assert_eq!(encode(&sim::Act::Respawn { x: 1, y: 2 })[0], 5);
 }
+
+/// `PROTO_VERSION` can stay the same while a sim release appends an act that older clients cannot
+/// decode, because the room compares `sim_id` in the same breath. A tab from before the release
+/// gets the "reload" answer and nothing else: not on joining, not on coming back with its token in
+/// the middle of a match, and not after the room moved to another machine.
+#[test]
+fn a_client_of_the_previous_sim_is_told_to_reload_before_it_sees_any_act() {
+    let content = 0xC0FFEE;
+    let (now, before) = (
+        proto::replay_file::compute_sim_id(sim::SIM_VERSION, content),
+        proto::replay_file::compute_sim_id(sim::SIM_VERSION - 1, content),
+    );
+    assert_ne!(now, before);
+    let say = |name: &str, id: u64, token: Option<SeatToken>| {
+        let mut h = hello(name, Role::Player, token, Some(0));
+        if let ClientMsg::Hello { sim_id, .. } = &mut h {
+            *sim_id = id;
+        }
+        h
+    };
+    let told_to_reload = |outs: &[Out], conn: ConnId| {
+        assert_eq!(
+            outs,
+            [
+                Out::Send(
+                    conn,
+                    ServerMsg::Error {
+                        code: ErrorCode::VersionMismatch
+                    }
+                ),
+                Out::Close(conn)
+            ]
+        );
+    };
+    for live in [false, true] {
+        let mut room = new_room();
+        let mut token = None;
+        for (i, name) in ["Ada", "Bo"].into_iter().enumerate() {
+            let conn = ConnId(i as u16 + 1);
+            for out in room.handle(0, conn, say(name, now, None), [i as u8 + 1; 16]) {
+                if let Out::Send(_, ServerMsg::Welcome { token: t, .. }) = out
+                    && i == 0
+                {
+                    token = t;
+                }
+            }
+        }
+        let token = token.expect("Ada was welcomed");
+        // In the lobby, and again once the match runs and its log has acts.
+        told_to_reload(
+            &room.handle(1, ConnId(9), say("Cy", before, None), [9; 16]),
+            ConnId(9),
+        );
+        let op = |room: &mut RoomCore, conn: u16, op: LobbyOp| {
+            room.handle(2, ConnId(conn), ClientMsg::Lobby(op), [0; 16])
+        };
+        if live {
+            let mut cfg = room.lobby().config.clone();
+            cfg.mode = sim::MatchMode::Live;
+            op(&mut room, 1, LobbyOp::SetConfig(cfg));
+        }
+        op(&mut room, 1, LobbyOp::SetLevel(LEVEL));
+        for conn in [1, 2] {
+            op(&mut room, conn, LobbyOp::BlobOk(LEVEL));
+            op(&mut room, conn, LobbyOp::SetReady(true));
+        }
+        op(&mut room, 1, LobbyOp::Start);
+        assert_ne!(room.phase(), RoomPhase::Lobby, "live {live}: it started");
+        told_to_reload(
+            &room.handle(
+                3,
+                ConnId(8),
+                say("Ada", before, Some(token.clone())),
+                [8; 16],
+            ),
+            ConnId(8),
+        );
+        assert!(
+            room.lobby().seats[0].owner == Some(ConnId(1)),
+            "the refused tab takes nothing over"
+        );
+        // The current build comes back with the same token.
+        let outs = room.handle(4, ConnId(7), say("Ada", now, Some(token)), [7; 16]);
+        assert!(matches!(
+            outs.iter().find(|o| matches!(o, Out::Send(ConnId(7), _))),
+            Some(Out::Send(_, ServerMsg::Welcome { .. }))
+        ));
+    }
+}
+
+/// `SandboxOp::PaintStroke` came with SIM 39, last in its list. What older logs hold keeps its
+/// bytes, and the longest stroke fits easily in a message with a full bundle of them.
+#[test]
+fn a_paint_stroke_leaves_older_actions_as_they_were() {
+    use sim::{Act, MatId, SandboxOp};
+    let wire = |op| encode(&Act::Sandbox(op));
+    let paint = SandboxOp::Paint {
+        x: 1,
+        y: 2,
+        mat: MatId(3),
+        radius: 4,
+    };
+    assert_eq!(wire(paint), [3, 0, 1, 2, 3, 4]);
+    assert_eq!(wire(SandboxOp::SpawnDummy { x: 1, y: 2 }), [3, 1, 1, 2]);
+    assert_eq!(wire(SandboxOp::NoCooldowns(true)), [3, 2, 1]);
+    let artificer = sim::ArtificerId(5);
+    assert_eq!(wire(SandboxOp::Control { artificer }), [3, 3, 5]);
+
+    let far = [(1023, 511); sim::STROKE_MAX_PTS];
+    let input = sim::TickInput {
+        act: Some(Act::Sandbox(SandboxOp::PaintStroke {
+            stroke: sim::Stroke::from_slice(&far).unwrap(),
+            mat: MatId(3),
+            radius: 4,
+        })),
+        ..sim::TickInput::default()
+    };
+    let bytes = encode(&input);
+    assert_eq!(bytes[bytes.len() - 67 - 2..][..2], [3, 4]);
+    assert!(bytes.len() * proto::MAX_SEAT_QUEUE_TICKS < proto::MAX_MSG as usize);
+    assert_eq!(proto::decode::<sim::TickInput>(&bytes).ok(), Some(input));
+}

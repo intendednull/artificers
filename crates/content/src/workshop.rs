@@ -18,6 +18,7 @@ pub fn upgrade_workshop_book(
     t: &Tables,
     book: &mut Spellbook,
 ) -> Result<bool, WorkshopUpgradeError> {
+    drop_free_splits(t, book);
     sim::validate_spellbook(t, book).map_err(|_| Invalid)?;
     if sim::workshop_book(t, book) {
         return Ok(false);
@@ -133,6 +134,48 @@ pub fn upgrade_workshop_book(
     }
     *book = candidate;
     Ok(true)
+}
+
+/// Until SIM 39 a Split stopped at four levels, and further ones did nothing and cost nothing. Now
+/// they count. Takes them out of a book that they put over budget, so that every spell stays what it
+/// was. `true` if it changed. Call it on every book from storage, a share code or a file, before
+/// validating it.
+pub fn drop_free_splits(t: &Tables, book: &mut Spellbook) -> bool {
+    const PAID: usize = 4;
+    let over = |b: &Spellbook| sim::book_points(t, b) > sim::BOOK_MAX_PTS;
+    let known = |s: &sim::SpellRef| s.0.iter().all(|r| usize::from(r.module) < t.modules.len());
+    if !book.spells.iter().chain(&book.ultimates).all(known) || !over(book) {
+        return false;
+    }
+    let id = |r: &ModuleRef| t.modules[usize::from(r.module)].id.as_str();
+    let mut next = book.clone();
+    for spell in next.spells.iter_mut().chain(&mut next.ultimates) {
+        let targets = sim::rune_targets(t, &spell.0);
+        // Levels at launch and on a rebound are counted apart.
+        let mut levels = std::collections::BTreeMap::new();
+        let mut keep = Vec::with_capacity(spell.0.len());
+        for (i, r) in spell.0.iter().enumerate() {
+            let mut kept = true;
+            if matches!(id(r), "split" | "split_ring")
+                && let Some(owner) = targets.get(i).copied().flatten()
+            {
+                let rebound = spell.0[usize::from(owner)..i]
+                    .iter()
+                    .any(|r| id(r) == "on_bounce");
+                let n = levels.entry((owner, rebound)).or_insert(0);
+                *n += 1;
+                kept = *n <= PAID;
+            }
+            keep.push(kept);
+        }
+        let mut keep = keep.into_iter();
+        spell.0.retain(|_| keep.next().unwrap_or(true));
+    }
+    if next == *book || over(&next) {
+        return false;
+    }
+    *book = next;
+    true
 }
 
 /// `*` carries the original binding. Only named modern runes can be emitted.
@@ -382,5 +425,70 @@ mod tests {
         let original = b.clone();
         assert!(upgrade_workshop_book(t, &mut b).is_err());
         assert_eq!(b, original);
+    }
+
+    /// Two books that SIM 38 wrote and accepted. The first is worth 95 points there, with free
+    /// levels past the fourth in four spells. The second is worth 29.
+    const OLD_FULL: &str = "arb2.02084f6c64206f7665720b3a005b005b005b005b005c005c005c0042005a005a000b3a004400440020005b005b005b005b005b005b005c000c3b005b005b005b005b005b005b003f004c004c004c004c000f3a005b005b005b005b005b005b005b005b005b005b0009003c0041011042000a3a00550042004d004d004d004d004d0059005900063c0041011a4c004c004c004c00023d01024c0004";
+    const OLD_SMALL: &str = "arb2.02084f6c642066697473073a005b005b005b005b005b005c00013d0102023a004200023c00410110023b003f00013a00013a0004";
+
+    #[test]
+    fn an_old_book_loses_its_free_split_levels_only_where_they_would_not_fit() {
+        let t = tables();
+        let rails =
+            |b: &Spellbook| -> Vec<_> { (0..7).map(|i| b.slot(i).unwrap().0.0.clone()).collect() };
+        let recipe = |r: &str| crate::starter::recipe(t, 0, r).unwrap().0;
+        let full = crate::decode_spellbook_code(OLD_FULL, t).unwrap();
+        assert_eq!(sim::book_points(t, &full), 95, "worth what it was");
+        let fan = "split split split split";
+        let expect = [
+            // The fourth level set the shape, so the later Ring never showed.
+            format!("ball {fan} explosive power_up power_up"),
+            format!("ball bounce bounce on_bounce {fan}"),
+            format!("line {fan} dig range_up range_up range_up range_up"),
+            format!("ball {fan} on_impact gas element:Oil explosive"),
+        ];
+        for (rail, want) in rails(&full).iter().zip(&expect) {
+            assert_eq!(*rail, recipe(want), "{want}");
+        }
+        // Every way in gives the same book, and storage keeps the smaller one.
+        let hex = OLD_FULL.strip_prefix("arb2.").unwrap();
+        let bytes: Vec<u8> = (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect();
+        let doc = crate::decode_spellbook_doc(&bytes, t).unwrap();
+        assert_eq!(doc.book, full);
+        assert_eq!(
+            crate::profile::decode_stored_book(&bytes, t).unwrap().book,
+            full
+        );
+        assert_eq!(crate::decode_spellbook_doc_code(OLD_FULL, t).unwrap(), doc);
+
+        // With points to spare the levels stay, and count now.
+        let small = crate::decode_spellbook_code(OLD_SMALL, t).unwrap();
+        assert_eq!(
+            rails(&small)[0],
+            recipe("ball split split split split split split_ring")
+        );
+        assert_eq!(sim::book_points(t, &small), 31);
+        let mut again = small.clone();
+        assert!(!drop_free_splits(t, &mut again));
+    }
+
+    /// A book that is over budget for another reason is left as it is, to be refused as before.
+    #[test]
+    fn an_impossible_book_is_not_trimmed_into_a_legal_one() {
+        let t = tables();
+        let mut b = book(t, &format!("ball{}", " split".repeat(6)));
+        b.spells[1] = b.spells[0].clone();
+        b.spells[1].0.extend(
+            crate::starter::recipe(t, 0, &format!("ball{}", " power_up".repeat(110)))
+                .unwrap()
+                .0
+                .drain(1..),
+        );
+        let before = b.clone();
+        assert!(!drop_free_splits(t, &mut b));
+        assert_eq!(b, before);
     }
 }

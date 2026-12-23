@@ -250,9 +250,10 @@ fn check_spellbook_bytes(
     let Some((mut doc, name_repaired)) = parse_spellbook_item(bytes, slot) else {
         return SpellbookCheck::verdict(ItemContentVerdict::Malformed);
     };
+    let trimmed = crate::drop_free_splits(tables, &mut doc.book);
     let mut check = SpellbookCheck::verdict(book_verdict(&doc.book, tables));
     check.name_repaired = name_repaired;
-    let mut rewrite = name_repaired;
+    let mut rewrite = name_repaired || trimmed;
     if let Some(looks) = doc.looks.as_ref() {
         match classify_looks(looks) {
             LooksClass::UnknownKindOnly if mode == LooksMode::Stored => {
@@ -293,7 +294,8 @@ fn check_spellbook_bytes(
 /// [`ItemCodecError::InvalidLooks`]. An item that went through `decode` never has them.
 /// Format 2 bytes decode to `looks: None`.
 pub fn decode_stored_book(bytes: &[u8], tables: &Tables) -> Result<SpellbookDoc, ItemCodecError> {
-    let (doc, _) = parse_spellbook_item(bytes, 0).ok_or(ItemCodecError::Malformed)?;
+    let (mut doc, _) = parse_spellbook_item(bytes, 0).ok_or(ItemCodecError::Malformed)?;
+    crate::drop_free_splits(tables, &mut doc.book);
     validate_spellbook(tables, &doc.book).map_err(ItemCodecError::InvalidBook)?;
     if let Some(ref looks) = doc.looks
         && let LooksClass::BrokenPixels(err) = classify_looks(looks)

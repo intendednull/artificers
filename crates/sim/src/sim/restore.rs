@@ -1618,6 +1618,18 @@ mod tests {
                 radius: (rng.next() % 5) as u8,
             })),
             7 if sandbox => Some(Act::Sandbox(SandboxOp::NoCooldowns(rng.range(2) == 0))),
+            8 if sandbox => {
+                let mut stroke = crate::Stroke::from_slice(&[(0, 0)]).unwrap();
+                stroke.n = rng.range(18) as u8;
+                for p in &mut stroke.pts {
+                    *p = (rng.range(80) as u16, rng.range(80) as u16);
+                }
+                Some(Act::Sandbox(SandboxOp::PaintStroke {
+                    stroke,
+                    mat: MatId((rng.next() % 2) as u8),
+                    radius: (rng.next() % 5) as u8,
+                }))
+            }
             _ => None,
         };
         TickInput { buttons, aim, act }

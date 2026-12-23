@@ -73,6 +73,7 @@ const SALT_TICK: u64 = 0x4341_5354_4550;
 const SALT_NEW: u64 = 0x4E45_5743_454C_4C00;
 const SALT_SPAWN: u64 = 0x5350_4157_4E00_0000;
 const SALT_BURN: u64 = 0x4255_524E_0000_0000;
+const SALT_PUSHED: u64 = 0x5055_5348_4544_0000;
 const SALT_BLAST: u64 = 0x424C_4153_5400_0000;
 const SALT_STAMP: u64 = 0x5354_414D_5000_0000;
 
@@ -1436,11 +1437,43 @@ impl Sim {
                 }
             }
             if let Some(nx) = best {
+                let ni = i - usize::from(x) + usize::from(nx);
+                if self.state.cells[ni].flags.contains(CellFlags::BURNING) {
+                    self.burn_pushed(m, nx, y, r);
+                }
                 self.swap(x, y, nx, y);
                 return true;
             }
         }
         false
+    }
+
+    /// A liquid is about to push the burning cell at `(x, y)` aside, to where the scan has been. If
+    /// the scan had yet to reach it, this is its turn to burn. Without it, oil between moving water
+    /// lost its turn nearly every tick and burned for minutes.
+    #[cold]
+    #[inline(never)]
+    fn burn_pushed(&mut self, m: &[MatInfo; 256], x: u16, y: u16, r: u64) {
+        let i = self.idx(x, y);
+        let mut c = self.state.cells[i];
+        // `MOVED`: it came here in this scan, after its own turn.
+        if c.flags.contains(CellFlags::MOVED) || !self.ahead(x, y) {
+            return;
+        }
+        let Some(b) = m[usize::from(c.mat.0)].burn else {
+            return;
+        };
+        let r = mix64(r ^ SALT_PUSHED);
+        if c.aux <= 1 {
+            let fresh = self.new_cell(b.becomes, r);
+            self.put(x, y, fresh);
+            return;
+        }
+        c.aux -= 1;
+        self.state.cells[i] = c;
+        self.mark_changed(x, y);
+        let t = self.tables.clone();
+        self.burn_emit(&t, b, x, y, r);
     }
 
     /// The preferred horizontal direction: wind for materials that feel it, else `fallback`.

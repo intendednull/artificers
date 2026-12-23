@@ -54,9 +54,12 @@ artificers-cli host URL --dir D [--bot easy|tactical] [--llm-slots N] [--players
       seated and ready, and play to the end.
 Both exit 0 when the match is over, 1 on failure, 2 on bad usage.";
 
-/// Interactive ticks this client may send per second (2× real time): keeps input batches
-/// (one per 4 ticks) well under the room's 60 messages/s rate limit.
-const LOCAL_TICKS_PER_SEC: u64 = 120;
+/// Interactive ticks this client may send per second (over 3× real time): one input batch per 4
+/// ticks makes 50 messages a second, under the room's limit of 60. The room drops what is over the
+/// limit, and a match that lost an input or a turn hash stops for good.
+const LOCAL_TICKS_PER_SEC: u64 = 200;
+/// Unspent time counts for at most this many ticks.
+const MAX_CREDIT_TICKS: u64 = 24;
 /// Lingers this long after the outcome so the last turn hashes reach the room's quorum.
 const LINGER_MS: u64 = 1500;
 
@@ -667,15 +670,15 @@ impl Client {
         }
         let elapsed = now.saturating_sub(self.last_credit);
         self.last_credit = now;
-        self.credit = (self.credit + elapsed * LOCAL_TICKS_PER_SEC / 1000 + 1).min(24);
+        // In thousandths of a tick: this runs every few milliseconds, less than a tick each time.
+        self.credit = (self.credit + elapsed * LOCAL_TICKS_PER_SEC).min(MAX_CREDIT_TICKS * 1000);
         let seat = self.seat.ok_or("no seat")?;
         let mut events = Vec::new();
         let ls = self.session.lockstep_mut().ok_or("no lockstep")?;
         ls.advance(2000, &mut events);
         let info = self.info.as_ref().ok_or("no match info")?;
         let ctl = self.ctl.get_or_insert_with(|| Controller::new(seat));
-        let mut budget = self.credit;
-        while budget > 0 && ls.local_turn() == Some(seat) {
+        while self.credit >= 1000 && ls.local_turn() == Some(seat) {
             let turn = ls.sim().turn().turn;
             if ctl.wants_plan(ls.sim()) {
                 // A new decision: bot plan (threaded) or plan.json.
@@ -744,8 +747,7 @@ impl Client {
                 break;
             }
             ctl.observe(&events);
-            budget -= 1;
-            self.credit -= 1;
+            self.credit -= 1000;
         }
         // Our turn (or the one we were asked for) has resolved in the canonical log.
         let caught_up = ls.caught_up();

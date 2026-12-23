@@ -42,7 +42,7 @@ mod tests;
 #[cfg(test)]
 mod ugc_tests;
 mod workshop;
-pub use workshop::{WorkshopUpgradeError, upgrade_workshop_book};
+pub use workshop::{WorkshopUpgradeError, drop_free_splits, upgrade_workshop_book};
 
 pub use compile::{compile, spellbooks};
 pub use items::{

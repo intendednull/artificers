@@ -42,7 +42,8 @@ pub const STROKE_MAX_RADIUS: u16 = crate::enhancement::STROKE_RADIUS;
 /// Maximum ink budget for `DeliveryKind::Paint`, in pixels (`terrain-flux-spec.md` §5.3).
 pub const STROKE_MAX_INK: u16 = 600;
 /// Maximum simultaneously live pen strokes in sim state (INV-8, `terrain-flux-spec.md` §5.3, §7).
-pub const MAX_LIVE_STROKES: usize = 32;
+/// Every player of a full match can fly the most rays that one spell can have.
+pub const MAX_LIVE_STROKES: usize = 6 * crate::MAX_RAYS as usize;
 
 /// A player- or agent-drawn polyline for [`Act::CastStroke`] (`terrain-flux-spec.md` §5.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -107,4 +108,16 @@ pub enum SandboxOp {
     NoCooldowns(bool),
     /// Hands the controls to another living artificer (a dummy included).
     Control { artificer: ArtificerId },
+    /// [`SandboxOp::Paint`] along a line through the points of `stroke`: everything a pointer did
+    /// since the last tick. Its points must be on the map and its length at most
+    /// [`PAINT_MAX_LEN`]. Appended last so older logs still decode.
+    PaintStroke {
+        stroke: Stroke,
+        mat: MatId,
+        radius: u8,
+    },
 }
+
+/// Longest [`SandboxOp::PaintStroke`], in pixels: the longer of its width and height, summed over
+/// its segments.
+pub const PAINT_MAX_LEN: u32 = 512;

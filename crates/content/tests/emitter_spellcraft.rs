@@ -994,6 +994,7 @@ fn fans_only_change_shape_and_count_with_no_hidden_damage_tier() {
         "split split split",
         "split split split split",
         "split_ring split_ring split_ring split_ring",
+        "split split split split split split split split split split split split",
     ] {
         for levels in [0, 1, 3, 6, 18, 30] {
             let r = format!("ball {}", "power_up ".repeat(levels));
@@ -1010,26 +1011,28 @@ fn fans_only_change_shape_and_count_with_no_hidden_damage_tier() {
             );
         }
     }
-    let replaced = recipe(&t, "ball split split split split split_ring on_impact gas");
+    // Every level counts, and the last one sets the shape.
+    let mixed = recipe(&t, "ball split split split split split_ring on_impact gas");
     let single = recipe(&t, "ball split split split split on_impact gas");
+    // One for the level, one for the extra ray that releases Gas.
     assert_eq!(
-        sim::book_points(&t, &replaced),
-        sim::book_points(&t, &single)
+        sim::book_points(&t, &mixed),
+        sim::book_points(&t, &single) + 2
     );
-    assert_eq!(spec("ball split split split split split_ring").2, 5);
+    assert_eq!(spec("ball split split split split split_ring").2, 6);
     assert_eq!(
-        sim::split_info(&t, &replaced.spells[0].0, 1),
-        Some((5, false, false))
+        sim::split_info(&t, &mixed.spells[0].0, 1),
+        Some((6, true, false))
     );
-    assert!(!sim::rune_activity(&t, &replaced.spells[0].0)[5]);
+    assert!(sim::rune_activity(&t, &mixed.spells[0].0)[5]);
 }
 
 #[test]
 fn split_levels_follow_their_carrier_and_charge_each_released_ray() {
     let t = tables();
     for key in ["split", "split_ring"] {
-        for levels in 1..=5 {
-            let paid = levels.min(4);
+        for levels in [1, 2, 3, 4, 5, 9, 20, 40] {
+            let paid = levels;
             let rays = paid as u8 + 1;
             let stack = format!("{key} ").repeat(levels);
             let direct = recipe(&t, &format!("ball straight {stack}on_impact gas"));
@@ -1040,7 +1043,7 @@ fn split_levels_follow_their_carrier_and_charge_each_released_ray() {
                 Some((rays, key == "split_ring", false))
             );
             assert_eq!(sim::spell_shot_counts(&t, rail)[0], rays);
-            assert_eq!(active[levels + 1], levels <= 4);
+            assert!(active[levels + 1]);
             assert_eq!(sim::book_points(&t, &direct), 14 + 2 * paid as u16);
             let payload = recipe(&t, &format!("ball on_impact {stack}gas"));
             assert_eq!(sim::book_points(&t, &payload), 12 + paid as u16);

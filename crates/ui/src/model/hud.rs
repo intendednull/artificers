@@ -73,6 +73,8 @@ pub struct HudState {
     pub(super) readout: Option<String>,
     no_cooldowns: bool,
     paint_mat: u8,
+    /// The last sample of the brush stroke under way in practice.
+    painting: Option<(i32, i32)>,
     /// Show a current reason for the failed selection until the player picks a ready action.
     refused: Option<CastSelection>,
     /// Remaining ms on the 2-tap `Pass?` confirmation window (`CompactTouch`).
@@ -89,6 +91,7 @@ impl HudState {
             no_cooldowns: sandbox,
             net: self.net,
             paint_mat: 2,
+            painting: None,
             ..HudState::default()
         };
     }
@@ -866,9 +869,16 @@ impl UiModel {
                     target: Some((x, y)),
                 }]
             }
-            CanvasOp::Paint { x, y }
-            | CanvasOp::StrokeStart { x, y }
-            | CanvasOp::StrokeMove { x, y } => self.world_paint(&[(x, y)]),
+            CanvasOp::Paint { x, y } => self.world_paint(&[(x, y)]),
+            CanvasOp::StrokeStart { x, y } => {
+                self.hud.painting = Some((x, y));
+                self.world_paint(&[(x, y)])
+            }
+            // From the last sample to this one: a fast pointer skips everything between.
+            CanvasOp::StrokeMove { x, y } => {
+                let from = self.hud.painting.replace((x, y)).unwrap_or((x, y));
+                self.world_paint(&[from, (x, y)])
+            }
             CanvasOp::StrokeEnd { .. } => Vec::new(),
             CanvasOp::DragPath(p) => {
                 let p: Vec<_> = p.into_iter().take(1024).collect();
@@ -877,24 +887,19 @@ impl UiModel {
         }
     }
 
+    /// The points of a brush stroke, one cell each. The shell joins them.
     fn world_paint(&mut self, pts: &[(i32, i32)]) -> Vec<UiEffect> {
         if !self.hud.sandbox || !self.my_turn() {
             return Vec::new();
         }
-        let mut cells = Vec::new();
-        for &(x, y) in pts {
-            for dy in -2..=2 {
-                for dx in -2..=2 {
-                    if let (Ok(x), Ok(y)) = (u16::try_from(x + dx), u16::try_from(y + dy)) {
-                        cells.push(PaintedCell {
-                            x,
-                            y,
-                            v: self.hud.paint_mat,
-                        });
-                    }
-                }
-            }
-        }
+        let v = self.hud.paint_mat;
+        let cells: Vec<_> = pts
+            .iter()
+            .filter_map(|&(x, y)| {
+                let (x, y) = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
+                Some(PaintedCell { x, y, v })
+            })
+            .collect();
         if cells.is_empty() {
             return Vec::new();
         }
