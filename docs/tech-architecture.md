@@ -456,7 +456,7 @@ One static Rust binary, **one Fly app** (relay and static client together), N id
 | Room codes | Six characters, Crockford base32, random (UA §3.4: `?room=XXXXXX`). On create, the Machine asks its siblings whether the code exists and redraws on a hit. |
 | Room affinity | Rooms live in one Machine's memory. A Machine that receives a WebSocket request for a code it does not own asks the running siblings (`<app>.internal` lists them) who does, caches the answer, and replies **without upgrading** with `fly-replay: instance=<machine id>`. If nobody owns it the client gets `err.join.not_found`. No shared store. |
 | Horizontal scaling | `POST /api/rooms` lands wherever Fly Proxy balances it. Concurrency is `type = "connections"` with a soft limit, so the proxy starts another stopped Machine when running ones fill. A Machine that is draining or over its room cap answers creation with `fly-replay: elsewhere=true`. Capacity is added with `fly scale count`; the proxy starts Machines but never creates them. |
-| Scale to zero | `auto_stop_machines = "stop"`, `auto_start_machines = true`, `min_machines_running = 0`. **Open WebSockets don't keep a Machine up** (found live on 2026-12-22): with more than one awake, the proxy sets one aside every few minutes to save capacity, whatever is connected to it, and its players see close code 1012. The relay can stop itself instead (below). Idle footprint: zero running Machines, billed for stopped root filesystems only. |
+| Scale to zero | `RELAY_IDLE_EXIT_SECS = "300"`, `auto_stop_machines = "off"`, restart policy `on-failure`, `auto_start_machines = true`, `min_machines_running = 0`. **Open WebSockets don't keep a Machine up** (found live on 2026-12-22): with more than one awake, the proxy sets one aside every few minutes to save capacity, whatever is connected to it, and its players see close code 1012. So the relay stops itself instead (below). Idle footprint: zero running Machines, billed for stopped root filesystems only. |
 | Deploys | `SIGTERM` puts the Machine in draining: no new rooms, existing rooms get `Draining`. Built today: rooms run to completion within `kill_timeout = 300`, which is the Fly maximum and shorter than a match, and Fly Proxy routes no new connection to a stopping Machine, so a socket that drops during a drain cannot come back. Ruled, not yet built: **room handoff** (below). Because the relay does not care about `sim_id`, old and new client builds coexist during a rollout. |
 | Footprint | `shared-cpu-1x`, 256 MB. Soft cap 300 rooms / 1500 connections per Machine as a starting point, to be measured. |
 
@@ -471,7 +471,7 @@ kill_timeout = 300
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = "stop"
+  auto_stop_machines = "off"
   auto_start_machines = true
   min_machines_running = 0
   [http_service.concurrency]

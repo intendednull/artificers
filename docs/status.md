@@ -112,8 +112,8 @@ everything listed under "in the browser on top of v0.38.0" below.
 
 - The Lab's picture is a lossless WebP that the page decodes itself, 422 KB smaller, and the game file loses its picture reader. It's asked for
   as soon as the game file is in. Browsers that can't read WebP get the PNG.
-- The relay can stop itself after a set time without rooms, parties or sockets (`RELAY_IDLE_EXIT_SECS`, unset means never). It isn't switched on
-  yet. Creating a room or party is tried once more if the server doesn't answer.
+- The relay stops itself after five minutes without rooms, parties or sockets (`RELAY_IDLE_EXIT_SECS`), and Fly's own auto stop, which cut
+  running matches, is off. Creating a room or party is tried once more if the server doesn't answer.
 - A turn survives a network stall. After about eight seconds without a network during your own turn, everything reached the room at once, it
   refused part of it, and the turn sat still: 33 s on a real page, now 6.7 s, with the cast shown once and no reconnect. The page holds back
   once 6.7 s of play is unconfirmed, and sends again what the room refuses, in P2P too (`crates/net/tests/lost_messages.rs`).
