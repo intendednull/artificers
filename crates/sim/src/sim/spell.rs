@@ -1722,7 +1722,7 @@ impl Sim {
         self.tables.mat(m).map_or(MatTags::empty(), |p| p.tags)
     }
 
-    fn on_grid(&self, x: i32, y: i32) -> bool {
+    pub(super) fn on_grid(&self, x: i32, y: i32) -> bool {
         x >= 0 && y >= 0 && x < i32::from(self.state.w) && y < i32::from(self.state.h)
     }
 

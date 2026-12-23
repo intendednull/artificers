@@ -107,4 +107,16 @@ pub enum SandboxOp {
     NoCooldowns(bool),
     /// Hands the controls to another living artificer (a dummy included).
     Control { artificer: ArtificerId },
+    /// [`SandboxOp::Paint`] along a line through the points of `stroke`: everything a pointer did
+    /// since the last tick. Its points must be on the map and its length at most
+    /// [`PAINT_MAX_LEN`]. Appended last so older logs still decode.
+    PaintStroke {
+        stroke: Stroke,
+        mat: MatId,
+        radius: u8,
+    },
 }
+
+/// Longest [`SandboxOp::PaintStroke`], in pixels: the longer of its width and height, summed over
+/// its segments.
+pub const PAINT_MAX_LEN: u32 = 512;

@@ -987,7 +987,9 @@ impl Sim {
 
     fn live_sandbox_op(&mut self, seat: u8, op: SandboxOp) -> Result<(), RejectReason> {
         match op {
-            SandboxOp::Paint { .. } | SandboxOp::SpawnDummy { .. } => self.sandbox_op(op),
+            SandboxOp::Paint { .. }
+            | SandboxOp::PaintStroke { .. }
+            | SandboxOp::SpawnDummy { .. } => self.sandbox_op(op),
             SandboxOp::NoCooldowns(on) => {
                 let s_idx = usize::from(seat);
                 if s_idx >= MAX_SEATS {
