@@ -29,6 +29,8 @@ SIM_VERSION bump.
     parity, including the full-tide idle test and `harness::map_sizes_determinism`
     (`--run-ignored only`), which has not run on this commit.
 - This status note is the next commit on the same branch. Nothing here is pushed.
+- **2026-12-22: taken over by `feat/gas-step`**, which visits only the cells that can change in every
+  pass (`crates/sim/src/sim/gas/rows.rs`) and so replaces `advect_zero`. `ca_bench --forms` came along.
 
 ## Deferred follow-up
 
