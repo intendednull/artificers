@@ -106,8 +106,9 @@ builds are published.
    the operator.
 2. **The Lab's picture** (`feat/lab-picture`): lossless WebP, 422 KB smaller, decoded by the page itself.
 
-League round 3 follows with the better guided scripts. The operator decided on 2026-12-22 that the first-turn rules stay as they are;
-`proto/first-cast` stays an unmerged experiment.
+League round 3 is played (SIM 39, 2026-12-23): [results](../playtests/league/README.md) and
+[what it says about the library](../playtests/league/organizer/sonnet-s1-after-round-3.md). The operator decided on 2026-12-22 that the
+first-turn rules stay as they are; `proto/first-cast` stays an unmerged experiment.
 
 **After that:** relay metrics after a privacy review.
 
@@ -499,6 +500,17 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three
+  or more Splits, 17 points or more. In 270 duels at a 3 degree aim error the first to act won 72% and the loser never cast in 55%. The limit on
+  lingering damage doesn't cover blasts and direct hits. The [options](../playtests/league/organizer/first-cast-rules.md) need measuring again
+  with these books before anyone chooses. For the operator, who decided on 2026-12-22 to leave the first turn alone.
+- **League scripts can't use half the library** (league round 3): they only cast at opponents, so nobody bought Carry, walls, traps or
+  Repel. A pilot that may cast to move, shield or set up would let a round judge those runes.
+- **One Phase Step spoils a straight exploding Fan at 100 px** (sonnet-03, league round 3): `ball straight phase_step explosive` with four Splits
+  does 3 damage in the checker, against 185 with no step and 195 with two. Not explained yet.
+- **League checker, from the round 3 entrants:** say why no shot was found (none in reach, or too risky); add a target behind a wall and one 30
+  to 50 px away; keep measuring the other files when one is over budget; say that `damage_if_every_ray_lands` leaves out slams, falls and Gunpowder;
+  and let the warning for a rune after a trigger say that the stage has no emitter.
 - **A turn-based match can stop when the room drops a message over its rate limit** (2026-12-23): an input or a turn hash that's lost that way isn't
   sent again, so the match waits for the turn clock, or for good. Browsers send about 15 messages a second against a limit of 60;
   `artificers-cli` was faster and is fixed. A resend, or telling the sender, would close it.

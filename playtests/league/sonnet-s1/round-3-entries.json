@@ -1,0 +1,660 @@
+[
+  {
+    "entrant": "sonnet-01",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Knock Before Boom",
+    "spells": [
+      "ball element:Gunpowder on_impact ball explosive",
+      "ball on_impact ball explosive split split split",
+      "brush:Gunpowder on_impact gas element:Fire",
+      "ball straight dig element:Gunpowder on_impact ball straight explosive",
+      "brush:Gunpowder short_fuse ball explosive",
+      "brush:Gunpowder on_impact ball explosive",
+      ""
+    ],
+    "spell_names": [
+      "Special Delivery",
+      "Four Callers",
+      "Smoke at the Door",
+      "Through the Wall",
+      "Short Notice",
+      "Doorstep Keg",
+      ""
+    ],
+    "pilot": "guided-2",
+    "risk": "normal",
+    "near": 100,
+    "close": [
+      2,
+      1,
+      4,
+      3,
+      6,
+      5,
+      7
+    ],
+    "far": [
+      1,
+      2,
+      4,
+      3,
+      6,
+      5,
+      7
+    ],
+    "lift": 8,
+    "power": 75,
+    "aim": {
+      "3": {
+        "lift": 5,
+        "power": 75
+      },
+      "5": {
+        "lift": 3,
+        "power": 75
+      },
+      "6": {
+        "lift": 5,
+        "power": 75
+      }
+    },
+    "feedback": "Possible bug first (check.sh only, no match). These cost 11, 13, 15, 17, 17, 16, 18 in books of up to six: 'ball explosive' + 4 split + power_up; 'ball explosive' + 8 split; 'ball straight explosive' + 8 split; 'ball straight phase_step explosive' + 8 split; 'ball explosive' + 12 split; 'line explosive' + 8 split + 2 range_up; 'ball straight dig explosive' + 8 split. All seven together (107) report 79 points as 11,9,11,13,9,12,14, with no error. Expected: over budget. Balance: two-stage Gunpowder spells of 14-16 points measured 150-254 damage with 0 self-damage at 100 and 220 px, against 120 health. Brush casts are very sensitive to preferred lift (254 at lift 5, 0 at lift -10). A null cast should say why. Test idea: replay these on every map at both seats and see whether first turn still wins."
+  },
+  {
+    "entrant": "sonnet-02",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Powder Before Post",
+    "spells": [
+      "ball transmute:Gunpowder on_impact ball explosive split split",
+      "ball straight transmute:Gunpowder on_impact ball explosive",
+      "ball straight dig transmute:Gunpowder on_impact ball explosive",
+      "ball transmute:Gunpowder on_impact ball explosive",
+      "ball bounce transmute:Gunpowder on_impact ball explosive",
+      "",
+      ""
+    ],
+    "spell_names": [
+      "Three Kegs",
+      "Express Keg",
+      "Keg Under the Door",
+      "Parcel Bomb",
+      "Return to Sender",
+      "",
+      ""
+    ],
+    "pilot": "guided-2",
+    "risk": "normal",
+    "near": 180,
+    "close": [
+      1,
+      2,
+      4,
+      5,
+      3,
+      6,
+      7
+    ],
+    "far": [
+      1,
+      2,
+      4,
+      3,
+      5,
+      6,
+      7
+    ],
+    "lift": 6,
+    "power": 82,
+    "feedback": "Checker only; no matches run. (1) Balance: transmute:Gunpowder then on_impact ball explosive does more than 120 health to a standing target at both 100 and 220 px for 18-23 points, with no self damage reported. Ball split split version at lift 5 power 80: 183 and 211 for 20 points. The six or seven turn wait does not bind a book holding several of them. Test: replay with seats swapped and count first-turn wins; try a per-book or shared limit, weaker gunpowder blast, or a first-turn health floor. (2) The same recipe shows own_health_lost_at_your_feet of 250, but 0 in both range tests; a short-gap case (30-50 px) in the checker would show the real risk. (3) The checker's error for an over-budget file stops all files in a multi-file run; per-file errors would help when comparing candidates."
+  },
+  {
+    "entrant": "sonnet-03",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Seven Parting Gifts",
+    "spells": [
+      "ball on_impact ball explosive split split split split split split",
+      "ball airburst ball explosive split split split split",
+      "ball straight explosive split split split split",
+      "ball straight dig on_impact ball explosive split split split split",
+      "ball dig explosive split split split split power_up",
+      "ball bounce bounce explosive split split split split power_up",
+      ""
+    ],
+    "spell_names": [
+      "Gift That Unwraps",
+      "Overhead Present",
+      "Hand Delivery",
+      "Down the Chimney",
+      "Under the Tree",
+      "Return Policy",
+      "Lump of Coal"
+    ],
+    "pilot": "guided-2",
+    "risk": "normal",
+    "near": 100,
+    "close": [
+      3,
+      5,
+      1,
+      6,
+      4,
+      2,
+      7
+    ],
+    "far": [
+      1,
+      3,
+      2,
+      4,
+      5,
+      6,
+      7
+    ],
+    "lift": 35,
+    "power": 75,
+    "aim": {
+      "3": {
+        "lift": 0,
+        "power": 80
+      },
+      "4": {
+        "lift": 0,
+        "power": 80
+      },
+      "5": {
+        "lift": 30,
+        "power": 80
+      },
+      "6": {
+        "lift": 20,
+        "power": 85
+      }
+    },
+    "feedback": "Checker observations only; I played no matches. 1) On the level range a 20-point 'ball on_impact ball explosive' with six Split does 211 damage at both 100 and 220 px, against 120 health. Test idea: for round 3, count first-turn knockouts by the number of Split rays, and compare damage caps or a per-cast limit. 2) 'ball straight explosive' fans show NOCAST at 220 px with book lift 15 or aim lift 0, though the same recipe lands 185+ at 100 px. A reason for the null cast (no line, self-harm, range) would help. 3) 'ball straight phase_step explosive split x4' measured 1 damage at 100 px while two phase_step measured 280. The single step seems to place the launch awkwardly; worth a test. 4) The flights table lists 'ball straight' as 882 px at lift 0 only, and nulls elsewhere, which reads as broken until you see the range note."
+  },
+  {
+    "entrant": "sonnet-04",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "One Polite Spark",
+    "spells": [
+      "ball straight element:Gunpowder explosive cooldown_up",
+      "ball straight dig element:Gunpowder explosive cooldown_up",
+      "ball element:Gunpowder explosive",
+      "brush:Gunpowder explosive",
+      "ball straight pulse element:Gunpowder ball straight explosive",
+      "ball straight dig element:Gunpowder explosive split split",
+      "ball airburst ball element:Gunpowder explosive split split split"
+    ],
+    "spell_names": [
+      "After You",
+      "Excuse My Drill",
+      "Lobbed Regards",
+      "Doormat",
+      "String of Sorries",
+      "Three Apologies",
+      "From Upstairs"
+    ],
+    "pilot": "guided-2",
+    "risk": "normal",
+    "near": 130,
+    "close": [
+      1,
+      2,
+      4,
+      3,
+      6,
+      7,
+      5
+    ],
+    "far": [
+      1,
+      2,
+      3,
+      5,
+      6,
+      7,
+      4
+    ],
+    "lift": 8,
+    "power": 82,
+    "aim": {
+      "1": {
+        "lift": 5,
+        "power": 84
+      },
+      "2": {
+        "lift": 5,
+        "power": 84
+      },
+      "3": {
+        "lift": 18,
+        "power": 80
+      },
+      "4": {
+        "lift": 170,
+        "power": 27,
+        "max_distance": 140
+      },
+      "5": {
+        "lift": 3,
+        "power": 82
+      },
+      "6": {
+        "lift": 5,
+        "power": 84
+      },
+      "7": {
+        "lift": 20,
+        "power": 95
+      }
+    },
+    "feedback": "Level-range QA only (./check.sh, no matches played). (1) element:Gunpowder plus explosive is far ahead of the rest: 'ball element:Gunpowder explosive' costs 7 and measured 166 at 100 px and 236 at 220 px against 120 health; 'brush:Gunpowder explosive' costs 6 and measured 377 at 100 px. Test idea: count first-turn kills by seat in this round, split by whether the winning cast used Gunpowder. (2) Adding dig to 'ball straight element:Gunpowder explosive' cut own_health_lost_at_your_feet from 157 to 10 with the same target damage; worth checking that is intended. (3) Over the check limit, one book's error names points per shortcut, which helped. (4) The checker's level range cannot show which spells reach over or through terrain; a row with a wall in the way would help. (5) 'ball straight pulse element:Gunpowder on_impact ball straight explosive' warns that On Impact is misplaced, yet price (24) and damage match the recipe without it; the warning could say the rune is idle and free."
+  },
+  {
+    "entrant": "sonnet-05",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Matryoshka Mortar",
+    "spells": [
+      "ball straight on_impact ball explosive split split split split",
+      "ball straight dig on_impact ball explosive split split split split",
+      "ball on_impact ball explosive split split split split split",
+      "ball lob on_impact ball explosive split split split split",
+      "ball homing_drift on_impact ball explosive split split split",
+      "",
+      ""
+    ],
+    "spell_names": [
+      "Flat Parcel",
+      "Burrowing Doll",
+      "Arcing Nest",
+      "Over the Roof",
+      "Nosy Little One",
+      "",
+      ""
+    ],
+    "pilot": "guided-2",
+    "risk": "normal",
+    "near": 0,
+    "close": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "far": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "lift": 3,
+    "power": 85,
+    "aim": {
+      "1": {
+        "lift": 2,
+        "power": 90
+      },
+      "2": {
+        "lift": 2,
+        "power": 90
+      },
+      "3": {
+        "lift": 25,
+        "power": 80
+      },
+      "4": {
+        "lift": 38,
+        "power": 92
+      },
+      "5": {
+        "lift": 15,
+        "power": 85
+      }
+    },
+    "feedback": "Checker only, no matches. 1) A carrier Ball with On Impact releasing 'ball explosive split x4' costs about 20 points and measures 174-198 damage against 120 health at 100 and 220 px with 0 self-damage in the standing-target test; the same fan cast directly hurts its caster and often finds no shot at 220 px. Test whether first move now decides matches just as it did with round 2's lava; a cap on rays released at a payload, or a per-turn cap on blast damage like the lingering cap, would be worth trying. 2) Test idea: when a book's total passes 100, extra Split copies seem to be silently Idle (8 and 12 splits priced like 4 in a near-full book), with no warning. An explicit 'runes idled: over budget' warning would help. 3) The checker fires only on level stone at 100 and 220 px, so terrain-crossing spells (dig, lob) can't be compared; a test with a wall between the two would help."
+  },
+  {
+    "entrant": "sonnet-06",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Unlicensed Fireworks",
+    "spells": [
+      "ball black_hole on_impact ball split split split split split explosive",
+      "ball airburst ball split split split split split explosive",
+      "ball sticky timed_fuse ball split split split split explosive",
+      "ball lob split split split split explosive",
+      "ball bounce bounce explosive split split",
+      "ball straight airburst ball split split explosive",
+      ""
+    ],
+    "spell_names": [
+      "Grand Finale",
+      "Roman Candle",
+      "Slow Match",
+      "Jumping Jacks",
+      "Skipping Squib",
+      "Signal Rocket",
+      "The Dud"
+    ],
+    "pilot": "guided-2",
+    "risk": "normal",
+    "near": 80,
+    "close": [
+      2,
+      1,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "far": [
+      1,
+      2,
+      3,
+      6,
+      4,
+      5,
+      7
+    ],
+    "stand": [
+      100,
+      230
+    ],
+    "lift": 15,
+    "power": 70,
+    "aim": {
+      "2": {
+        "lift": 25,
+        "power": 75
+      },
+      "4": {
+        "lift": 20,
+        "power": 65
+      },
+      "6": {
+        "lift": 35,
+        "power": 75
+      }
+    },
+    "feedback": "Checker only, no matches played by me. 1) 'ball black_hole on_impact ball split x5 explosive' (25 pts) read 205 at 100 px and 225 at 220 px with 0 own health lost, against 120 health; 'ball airburst ball split x5 explosive' (19 pts) read 161 and 154. With all shortcuts ready, I expect the first actor to still decide most duels. Test idea: count first-turn wins by book and seat; if high, cap damage from one cast as lingering damage is capped. 2) 'ball airburst volcano' was priced at 2 points and measured like a plain ball; I guess the unsupported payload is Idle, but the checker gave no warning. 3) 'farthest_px' can be null for some recipes (ball straight split), which broke my parser."
+  },
+  {
+    "entrant": "sonnet-07",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Seven Late Arrivals",
+    "spells": [
+      "ball on_impact ball explosive split split split",
+      "ball lob on_impact ball explosive split split split",
+      "ball transmute:Gunpowder on_impact ball explosive split",
+      "ball airburst ball lob explosive split split split split",
+      "ball straight on_impact ball explosive split split split",
+      "ball explosive split split split",
+      ""
+    ],
+    "spell_names": [
+      "Parcel Post",
+      "High Drop",
+      "Powder Doorstep",
+      "Falling Guests",
+      "Express Delivery",
+      "Door Slam",
+      "Spare Pebble"
+    ],
+    "pilot": "guided-2",
+    "risk": "normal",
+    "near": 90,
+    "close": [
+      6,
+      1,
+      2,
+      3,
+      5,
+      4,
+      7
+    ],
+    "far": [
+      1,
+      3,
+      5,
+      2,
+      4,
+      6,
+      7
+    ],
+    "lift": 20,
+    "power": 85,
+    "aim": {
+      "1": {
+        "lift": 20,
+        "power": 85
+      },
+      "2": {
+        "lift": 25,
+        "power": 95
+      },
+      "3": {
+        "lift": 20,
+        "power": 85
+      },
+      "4": {
+        "lift": 15,
+        "power": 95
+      },
+      "5": {
+        "lift": 2,
+        "power": 70
+      },
+      "6": {
+        "lift": 0,
+        "power": 70
+      },
+      "7": {
+        "lift": 20,
+        "power": 70
+      }
+    },
+    "feedback": "QA notes from ./check.sh only; no matches seen for this book. (1) 'ball straight explosive split x8' (15 pts) measured 231 damage at 100 px but found no cast at 220 px, while 'ball on_impact ball explosive split split split' (17 pts) measured 175 at 220. A second stage looks far stronger than a wider fan. (2) Several four-ray clusters measure above the 120 health cap, so SIM 39's unlimited Split may keep first-turn kills common. Test: record how often the first actor wins round 3, next to round 2's 89 of 90. (3) 'ball transmute:Gunpowder on_impact ball explosive' measured 59 at 100 px with one aim preference and 122 with another: worth showing the spread across aims. (4) 'own_health_lost_at_your_feet' of 250 on a Gunpowder spell exceeds max health; capping it or saying it counts overkill would help. (5) A BookOverBudget error makes the checker exit 1 with no measurements; measuring anyway would speed up trimming."
+  },
+  {
+    "entrant": "sonnet-08",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Forwarding Address",
+    "spells": [
+      "ball homing_drift on_impact ball explosive split split split",
+      "ball on_impact ball explosive split split split split",
+      "ball straight on_impact ball explosive split split split",
+      "ball lob on_impact ball explosive split split split split",
+      "ball straight dig on_impact ball explosive split split",
+      "ball straight",
+      ""
+    ],
+    "spell_names": [
+      "Please Forward",
+      "Second Class",
+      "Express Post",
+      "Over the Wall",
+      "Through Channels",
+      "Postcard",
+      "Return Receipt"
+    ],
+    "pilot": "guided-2",
+    "risk": "normal",
+    "near": 100,
+    "close": [
+      2,
+      1,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "far": [
+      2,
+      1,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "lift": 12,
+    "power": 75,
+    "aim": {
+      "3": {
+        "lift": 3,
+        "power": 75
+      },
+      "4": {
+        "lift": 30,
+        "power": 90
+      },
+      "5": {
+        "lift": 3,
+        "power": 75
+      },
+      "6": {
+        "lift": 3,
+        "power": 75
+      }
+    },
+    "feedback": "Checker only, no matches played. 1) SIM 39 Split: check.sh silently trims to four Splits in some over-budget books instead of erroring. Repro: spells 'ball straight explosive' + 4 splits + 2 power_up, then +8 splits, +12 splits, 'ball straight' +12 and +20 splits, 'ball straight explosive size_up size_up' +6, 'ball explosive' +8. Expected an over-budget error; got 77 points, no warning, every spell 5 rays. Alone or under budget the 8-split spell is 15 points and 9 rays. Please check whether match compile can trim the same way. 2) 'ball on_impact ball explosive split x5' (19 points) measured 186-211 on a standing 120-health target at 100 and 220 px with no self-damage. The 6-turn wait hardly matters with several such spells. Test idea: count round 3 first-turn knockouts by this shape. 3) It also happened to this entry: a 102-point draft reported 100 points with two five-split spells cut to four. I changed them to four by hand."
+  },
+  {
+    "entrant": "sonnet-09",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Return Address",
+    "spells": [
+      "ball straight on_impact ball explosive split split split split",
+      "ball on_impact ball explosive power_up split split split",
+      "ball dig on_impact ball explosive split split split",
+      "ball lob on_impact ball explosive power_up split split split",
+      "ball homing_drift on_impact ball explosive power_up split split split",
+      "",
+      ""
+    ],
+    "spell_names": [
+      "Express Parcel",
+      "Airmail",
+      "Tunnel Post",
+      "Over the Wall",
+      "Forwarding Notice",
+      "Postcard",
+      "Stamp"
+    ],
+    "pilot": "guided-2",
+    "risk": "normal",
+    "near": 100,
+    "close": [
+      2,
+      1,
+      4,
+      5,
+      3,
+      6,
+      7
+    ],
+    "far": [
+      1,
+      2,
+      5,
+      4,
+      3,
+      6,
+      7
+    ],
+    "lift": 8,
+    "power": 88,
+    "aim": {
+      "2": {
+        "lift": 20,
+        "power": 85
+      },
+      "3": {
+        "lift": 15,
+        "power": 90
+      },
+      "4": {
+        "lift": 40,
+        "power": 95
+      },
+      "5": {
+        "lift": 20,
+        "power": 85
+      }
+    },
+    "feedback": "Balance, from check.sh only (I played no match): 19 points, `ball on_impact ball explosive power_up split split split`, measured 186-196 damage at a 220 px gap against 120 health with 0 own health lost at your feet. `ball straight on_impact ball explosive split split split split` (20) measured 184-194. The second stage fans out at the point of impact, so the rays all blast the same spot and Split scales almost as pure damage. I expect round 2's first-actor-wins to repeat with explosives instead of lava. Test idea: replay top books in both seat orders and count first-turn kills; try charging more for each Split on a stage after On Impact, or give damage falloff to overlapping blasts from one cast. Checker: `ball airburst ball` works with no on_impact, while `ball on_impact ball` needs it; an example of each in the rune cards would help. A trigger-less Sticky Fuse recipe gives five warnings for one mistake."
+  },
+  {
+    "entrant": "sonnet-10",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "name": "Nesting Dolls",
+    "spells": [
+      "ball on_impact ball split split split split split split split explosive",
+      "ball airburst ball split split split split split split explosive",
+      "ball lob on_impact ball split split split split split explosive",
+      "line on_impact ball split split split split explosive",
+      "ball warp on_impact ball split split split explosive",
+      "",
+      ""
+    ],
+    "spell_names": [
+      "Grandmother Doll",
+      "Sky Cradle",
+      "Tumbling Aunt",
+      "Long-Armed Cousin",
+      "Dollhouse Visitor",
+      "Littlest Doll",
+      "Littlest Twin"
+    ],
+    "pilot": "guided-2",
+    "near": 90,
+    "close": [
+      4,
+      1,
+      2,
+      5,
+      3,
+      6,
+      7
+    ],
+    "far": [
+      1,
+      2,
+      3,
+      5,
+      4,
+      6,
+      7
+    ],
+    "lift": 20,
+    "power": 70,
+    "aim": {
+      "3": {
+        "lift": 35,
+        "power": 70
+      },
+      "4": {
+        "lift": 0,
+        "power": 70
+      }
+    },
+    "feedback": "Checker QA (SIM 39): an over-budget book can be silently trimmed instead of rejected. Recipes: ball on_impact ball split*8 explosive; ball airburst ball split*6 explosive; ball lob on_impact ball split*5 explosive; line on_impact ball split*6 explosive; ball warp on_impact ball split*2 explosive; two empty. Alone they price 22,20,20,21,19 (102). Together ./check.sh reports 18,18,19,19,19 = 93, no error or warning, and damage matches four splits at most. Expected: BookOverBudget, or a warning naming the trimmed runes. Is the old five-ray cap still applied as a fallback, and does a match use the trimmed or the written recipe? Test: submit that book and compare ray counts in a replay.\nBalance, checker only: nested exploding Balls kill from 100 and 220 px on level stone at no self damage for about 20 points, so turn order may still decide games. Test mirrored seats and count first-turn wins."
+  }
+]

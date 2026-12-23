@@ -28,13 +28,13 @@ export async function filmReplay({file, from = 0, to = Infinity, every = 6, ui, 
   assert(result.objectId, 'the replay picker did not open');
   await send('DOM.setFileInputFiles', {objectId: result.objectId, files: [resolve(file)]});
   await wait((s) => s.active_screen === 'screen.replay', 'the replay did not open');
-  // "0:03 / 0:25" style text; the slider takes whole percents.
+  // "0:03 / 0:25" style text; the slider takes steps of 10%.
   log(`opened: ${await status()}`);
   const total = Number(process.env.STRIP_TOTAL ?? 0);
   let tick = 0;
   if (from > 0) {
     assert(total > 0, 'set STRIP_TOTAL to the length of the replay in ticks');
-    const pct = Math.floor(100 * from / total);
+    const pct = 10 * Math.floor(10 * from / total);
     await click('btn.replay.play_pause');
     await runStep({do: 'select', id: 'slider.replay.timeline', option: `${pct}%`});
     await synced();
