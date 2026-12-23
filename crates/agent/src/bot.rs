@@ -79,7 +79,7 @@ const EASY_NEAR: i32 = 60;
 /// Turns in a hundred on which Easy drops a spell that cannot get near for one that can.
 const EASY_SWITCH_PCT: u32 = 50;
 /// Turns in a hundred on which, with nothing that gets near, it walks closer first, and how far.
-const EASY_CLOSER_PCT: u32 = 60;
+const EASY_CLOSER_PCT: u32 = 30;
 const EASY_CLOSER_PX: i32 = 96;
 /// Ticks between Easy's looks around after a cast: a third of a second.
 const EASY_REACTION: u8 = 20;
