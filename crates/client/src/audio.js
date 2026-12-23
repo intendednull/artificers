@@ -527,7 +527,6 @@ function ensureContext() {
   const master = ctx.createGain();
   master.connect(limiter);
   const verb = ctx.createConvolver();
-  verb.buffer = cellarImpulse();
   verb.connect(master);
   bus.Master = { gain: master };
   // Dedicated SFX bus limiter (P0A Audio-Voice-Limit): guarantees stacked blasts/reactions
@@ -551,22 +550,37 @@ function ensureContext() {
   // Route streamed music strictly through Bus::Music -> Master (NEVER Bus::Ambience).
   musicGain.connect(bus.Music.gain);
   for (const b of ['Master', 'Music', 'Ambience', 'Sfx', 'Ui']) setBus(b);
-  noise = { White: noiseBuffer('White'), Pink: noiseBuffer('Pink'), Brown: noiseBuffer('Brown') };
+  noise = {};
   clicks = new Map();
-  // Build every click loop now, off any frame that plays an explosion: each is a 2 s buffer filled
-  // sample by sample, which used to land inside audio_apply on the first blast (P2-2).
-  setTimeout(prewarmClicks, 0);
+  afterFirstPicture([
+    () => { verb.buffer = cellarImpulse(); },
+    ...['White', 'Pink', 'Brown'].map((kind) => () => noiseFor(kind)),
+    // Every click loop too, off any frame that plays an explosion: each is a 2 s buffer filled
+    // sample by sample, which used to land inside audio_apply on the first blast (P2-2).
+    ...clickRates().map(([low, high]) => () => clickBuffer(low, high)),
+  ]);
   if (ctx.state === 'running') onContextUnlocked();
 }
 
-function prewarmClicks() {
-  if (!ctx) return;
-  for (const p of Object.values(patches)) {
-    for (const l of p.layers || []) {
-      const c = l.source && l.source.Clicks;
-      if (c && c.rate) clickBuffer(c.rate[0], c.rate[1]);
-    }
-  }
+// Work that can wait until the loading screen has gone: one piece at a time, with frames between.
+function afterFirstPicture(jobs) {
+  const next = () => {
+    const loading = document.getElementById && document.getElementById('artificers-loading');
+    if (!loading && ctx) jobs.shift()();
+    if (jobs.length) setTimeout(next, loading ? 250 : 50);
+  };
+  setTimeout(next, 0);
+}
+
+function clickRates() {
+  return Object.values(patches).flatMap((p) => p.layers || [])
+    .map((l) => l.source && l.source.Clicks && l.source.Clicks.rate).filter(Boolean);
+}
+
+// Made on first use, if a sound comes before `afterFirstPicture`.
+function noiseFor(kind) {
+  const known = kind in { White: 0, Pink: 0, Brown: 0 } ? kind : 'White';
+  return (noise[known] ??= noiseBuffer(known));
 }
 
 // Chromium decodes on a shared audio thread: two decodes at once stall node creation
@@ -1870,7 +1884,7 @@ function source(s, into, t, mul, looping) {
     made.push(o);
   } else if (s.Noise) {
     const n = ctx.createBufferSource();
-    n.buffer = noise[s.Noise] || noise.White;
+    n.buffer = noiseFor(s.Noise);
     n.loop = true;
     n.playbackRate.value = mul;
     n.connect(into);

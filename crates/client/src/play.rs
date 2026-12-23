@@ -258,6 +258,12 @@ pub fn real_catalog() -> Arc<Catalog> {
         .clone()
 }
 
+/// The shipped maps, unpacked once for the first scene, the catalog and the rooms.
+pub(crate) fn built_in_maps() -> &'static [(&'static str, content::LevelData)] {
+    static MAPS: OnceLock<Vec<(&'static str, content::LevelData)>> = OnceLock::new();
+    MAPS.get_or_init(|| content::builtin::levels().unwrap_or_else(|e| panic!("levels: {e:?}")))
+}
+
 fn build_catalog() -> Result<Catalog, String> {
     let data = crate::scene::GameData::load()?;
     let mut c = Catalog::stub();
@@ -289,8 +295,7 @@ fn build_catalog() -> Result<Catalog, String> {
         );
         c.presets.push(book);
     }
-    let levels = content::builtin::levels().map_err(|e| format!("levels: {e:?}"))?;
-    c.arenas = levels
+    c.arenas = built_in_maps()
         .iter()
         .map(|(_, l)| (l.meta.title.clone(), level_doc(l)))
         .collect();
@@ -378,10 +383,9 @@ pub(crate) fn level_table() -> &'static [(BlobHash, Vec<u8>)] {
     static T: OnceLock<Vec<(BlobHash, Vec<u8>)>> = OnceLock::new();
     T.get_or_init(|| {
         let cat = real_catalog();
-        let levels = content::builtin::levels().unwrap_or_default();
         cat.arenas
             .iter()
-            .zip(levels.iter())
+            .zip(built_in_maps())
             .filter_map(|((_, doc), (_, l))| {
                 Some((BlobHash::of(&doc.to_bytes()), l.to_blob().ok()?))
             })

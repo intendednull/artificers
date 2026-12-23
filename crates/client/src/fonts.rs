@@ -29,12 +29,49 @@ impl FromWorld for Fonts {
     }
 }
 
+thread_local! {
+    static DRAWN: std::cell::RefCell<std::collections::BTreeMap<String, usize>> = const {
+        std::cell::RefCell::new(std::collections::BTreeMap::new())
+    };
+}
+
+/// How many letters each font and size has in its atlases, for the walks.
+pub fn drawn_glyphs() -> std::collections::BTreeMap<String, usize> {
+    DRAWN.with_borrow(Clone::clone)
+}
+
+pub fn note_drawn_glyphs(atlases: Res<bevy::text::FontAtlasSet>, mut total: Local<usize>) {
+    let count = |a: &[bevy::text::FontAtlas]| a.iter().map(|a| a.glyph_to_atlas_index.len()).sum();
+    let now = atlases.values().map(|a| -> usize { count(a) }).sum();
+    if *total == now {
+        return;
+    }
+    *total = now;
+    DRAWN.set(
+        atlases
+            .iter()
+            .map(|(k, a)| {
+                (
+                    format!(
+                        "{} {}px {:?}",
+                        k.id,
+                        f32::from_bits(k.font_size_bits),
+                        k.font_smoothing
+                    ),
+                    count(a),
+                )
+            })
+            .collect(),
+    );
+}
+
 /// Printable ASCII plus the UI's few non-ASCII marks: what a first visit to a text-heavy screen
 /// (Spellcraft's 38 rune cards) would otherwise rasterize all at once.
 const WARM_GLYPHS: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~·—–…×▼";
 /// Seconds after the UI theme loads before warming (the Title is up by then). Wall time, not
 /// frames: a slow phone at 15 fps must still finish before the player's first click.
 const WARM_AFTER_S: f32 = 0.5;
+const UI_STYLES: usize = 15;
 
 /// Warms the UI glyph atlases while the Title sits idle (P1-4).
 ///
@@ -45,10 +82,15 @@ const WARM_AFTER_S: f32 = 0.5;
 /// already filled when the player clicks. Same fonts and sizes as [`Theme`]'s helpers, so the
 /// atlas keys match; nothing is drawn (transparent, far off-screen).
 ///
+/// A match draws two kinds of text that no other screen has: small names and the turn banner on a
+/// phone, and the outlined words and numbers in the arena. Without this the frame that opens the
+/// match had to draw those as well.
+///
 /// [`Theme`]: crate::ui_view::theme::Theme
 pub fn prewarm_glyph_atlases(
     mut commands: Commands,
     theme: Option<Res<crate::ui_view::theme::Theme>>,
+    windows: Query<&Window>,
     time: Res<Time<Real>>,
     mut since: Local<f32>,
     mut step: Local<usize>,
@@ -64,7 +106,31 @@ pub fn prewarm_glyph_atlases(
     if let Some(e) = last.take() {
         commands.entity(e).despawn();
     }
-    let styles = [
+    let (compact, ppc) = windows.iter().next().map_or((false, 1.0), |w| {
+        let fit = (w.width() / 514.0).min(w.height() / 290.0);
+        (w.height() < 500.0, fit.floor().max(1.0))
+    });
+    // What the arena says at that zoom: the "YOU" mark and the damage numbers (`juice.rs`).
+    let arena = [(6.0 * ppc).max(11.0), 13.0 * ppc * 1.28];
+    if let Some(&px) = step
+        .checked_sub(UI_STYLES + if compact { 2 } else { 0 })
+        .and_then(|i| arena.get(i))
+    {
+        *step += 1;
+        *last = Some(
+            commands
+                .spawn((
+                    Text2d::new("YOU KO!+-0123456789"),
+                    TextFont::from_font_size(px).with_font(theme.body.clone()),
+                    TextColor(Color::NONE),
+                    Transform::from_xyz(-10_000.0, -10_000.0, 0.0),
+                    bevy::camera::visibility::RenderLayers::layer(crate::camera::SCREEN_LAYER),
+                ))
+                .id(),
+        );
+        return;
+    }
+    let styles: [TextFont; UI_STYLES] = [
         theme.body_font(1.0),
         theme.body_font(0.75),
         theme.body_font_px(10.0),
@@ -81,7 +147,9 @@ pub fn prewarm_glyph_atlases(
         theme.header_font(36.0),
         theme.header_font(48.0),
     ];
-    let Some(font) = styles.into_iter().nth(*step) else {
+    let phone = [theme.body_font_px(10.5), theme.header_font_px(20.0)];
+    let phone = phone.into_iter().take(if compact { 2 } else { 0 });
+    let Some(font) = styles.into_iter().chain(phone).nth(*step) else {
         return;
     };
     *step += 1;

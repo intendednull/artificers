@@ -838,6 +838,8 @@ impl Core {
         json!({
             "hub": self.hub.report(),
             "station_prompt": self.station_prompt,
+            // Letters drawn so far, by font and size: a match should not have to draw many.
+            "glyphs": crate::fonts::drawn_glyphs(),
             "frame": self.frame,
             "synced": self.synced,
             "settled": self.shell.settled(),
