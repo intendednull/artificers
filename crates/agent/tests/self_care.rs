@@ -410,7 +410,10 @@ fn easy_stays_beatable_and_still_blunders() {
             }
         }
     };
-    let n = 24;
+    // With 24 duels the luck of the draw is larger than the difference this looks for: blocks of 24
+    // came to 97 to 151 dealt, and to 125 to 257 for a bot that is too strong. Blocks of 72 came to
+    // 115 to 137, and to 165 to 183.
+    let n = 72;
     let results: Vec<(u32, [u32; 2])> = std::thread::scope(|s| {
         let jobs: Vec<_> = (0..4)
             .map(|k| {
@@ -422,8 +425,9 @@ fn easy_stays_beatable_and_still_blunders() {
     });
     let turns = results.iter().map(|r| r.0).sum::<u32>() / 2;
     let [own, dealt] = [0, 1].map(|i| 100 * results.iter().map(|r| r.1[i]).sum::<u32>() / turns);
-    // Per hundred turns: 105 to itself and 84 to its rival. Without thinking ahead 166 to itself;
-    // with a steady hand, no wasted turns and no careless ones, 40 and 241.
+    // Per hundred turns over 240 duels on SIM 40: 78 to itself and 124 to its rival. Before it took
+    // spells that reach 67 and 76; with those always, a steady hand, no wasted turns and no careless
+    // ones, 83 and 182.
     assert!((60..=135).contains(&own), "{own} to itself");
     assert!((40..=150).contains(&dealt), "{dealt} to its rival");
 }
