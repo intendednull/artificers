@@ -21,11 +21,10 @@ ui.workspace = true
 audio.workspace = true
 # JSON for the `window.__artificers_ui` bridge (tech §5.6, §10.2).
 serde_json.workspace = true
-# The parts of Bevy the game uses, one by one (tech §6). Bevy's own groups (`default_app`, `2d_api`,
-# `ui_api`) also bring gizmos, animation, app states, post-processing, input focus, HDR pictures and
-# automatic type registration, which cost about 300 KB of the compressed download and are not used.
-# PNG is for the Lab's picture. WebAudio is handled via web-sys on wasm32; native audio
-# (`bevy_audio` + `vorbis`) is enabled under the native-only target table below.
+# The parts of Bevy the game uses, one by one (tech §6). Bevy's own groups also bring gizmos,
+# animation, app states, post-processing, input focus, HDR pictures and automatic type registration:
+# about 300 KB of the compressed web download. Only the native build adds the groups, below.
+# PNG is for the Lab's picture. WebAudio is handled via web-sys on wasm32.
 bevy = { workspace = true, features = [
     "std",
     "async_executor",
@@ -56,7 +55,14 @@ bevy = { workspace = true, features = [
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Native audio output (rodio on cpal) + OGG Vorbis (lewton) for native builds only (native-spec §3.2, §3.3).
-bevy = { workspace = true, features = ["bevy_audio", "vorbis"] }
+# Bevy's groups as well: its size has no limit, so it keeps the set it has always shipped with.
+bevy = { workspace = true, features = [
+    "bevy_audio",
+    "vorbis",
+    "default_app",
+    "2d_bevy_render",
+    "ui_bevy_render",
+] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Pinned with `=` to match the wasm-bindgen-cli attribute in flake.nix (scripts/check-wasm-bindgen.sh).
