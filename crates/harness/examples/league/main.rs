@@ -10,6 +10,7 @@ mod explain;
 mod film;
 mod live;
 mod measure;
+mod reach;
 mod shake;
 
 #[derive(Clone)]
@@ -27,6 +28,10 @@ struct Options {
     explain: bool,
     /// Record who made what hurt each player.
     blame: bool,
+    /// Record why the built-in bots' shots end far from the rival.
+    reach: bool,
+    /// Record what each way to retreat would have cost the built-in bots.
+    retreats: bool,
     shake: shake::Shake,
     /// Players in a Live Trial. 0 plays duels.
     live: usize,
@@ -349,6 +354,10 @@ fn duel(
     // With `--blame`: [turn, seat, pixels between the rival and where the aim line ends, the same for the
     // best aim that spell had].
     let mut landed: Vec<[i64; 4]> = Vec::new();
+    // With `--reach`: [turn, seat, and what `reach::chances` found].
+    let mut chances: Vec<Value> = Vec::new();
+    // With `--retreats`: [turn, seat, slot from 1, and what `reach::retreats` found].
+    let mut ways: Vec<Value> = Vec::new();
     // What was wrong with the last turn each seat got: could it have lived?
     let mut this_turn: Option<(Sim, Option<escape::Cast>)> = None;
     let mut history: Vec<explain::Before> = Vec::new();
@@ -380,6 +389,16 @@ fn duel(
                     this_turn = options.blame.then(|| (sim.clone(), None));
                     asked = Some(sim.turn().turn);
                     history.push(explain::Before::new(&sim, &scripts, seat));
+                    if options.retreats
+                        && let Pilot::Bot(bot, _) = &scripts[usize::from(seat.0)]
+                    {
+                        let plan = bot.plan(&sim, &info);
+                        if let Some(agent::Step::Cast { slot, .. }) = plan.steps.last()
+                            && let Some(found) = reach::retreats(&sim, &plan, &info)
+                        {
+                            ways.push(json!([sim.turn().turn + 1, seat.0, slot + 1, found]));
+                        }
+                    }
                 }
                 seat_input(&sim, &mut scripts, players, &info, options.shake)
             }
@@ -409,6 +428,12 @@ fn duel(
                 i64::from(off),
                 i64::from(best),
             ]);
+        }
+        if options.reach
+            && let Some(i) = acting.filter(|i| matches!(scripts[*i], Pilot::Bot(..)))
+            && let Some(found) = reach::chances(&sim, input, &info)
+        {
+            chances.push(json!([turn + 1, i, found]));
         }
         if casting && let Some((_, cast)) = &mut this_turn {
             *cast = Some(escape::Cast {
@@ -513,6 +538,12 @@ fn duel(
         row["landed"] = json!(landed);
         row["cast_log"] = json!(cast_log);
     }
+    if options.retreats {
+        row["retreats"] = json!(ways);
+    }
+    if options.reach {
+        row["reach"] = json!(chances);
+    }
     if options.explain {
         let ends = history.iter().skip(1).map(|h| &h.sim).chain([&sim]);
         row["trace"] = history
@@ -529,7 +560,7 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE, --range RECIPES or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+        .ok_or("use --catalog, --check FILE, --range RECIPES or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));
@@ -574,6 +605,8 @@ fn main() -> Result<(), String> {
             None if o == "--guided-2" => guided = Some(("guided-2", None)),
             Some(("--guided-2", risk)) => guided = Some(("guided-2", Some(risk.to_owned()))),
             None if o == "--blame" => options.blame = true,
+            None if o == "--reach" => options.reach = true,
+            None if o == "--retreats" => options.retreats = true,
             None if o == "--versus" => options.versus = true,
             None if o == "--beginner" => beginner = true,
             Some(("--replay", v)) => {
@@ -686,11 +719,22 @@ fn main() -> Result<(), String> {
         .ok_or("invalid repeats")?;
     let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
     let jobs = schedule(entries.len(), levels.len(), round, repeats);
+    // With `--versus` the later entry of a pair keeps its own script.
+    let who = |pair: [usize; 2]| {
+        let own = pair[0].max(pair[1]);
+        pair.map(|i| {
+            if options.versus && i == own {
+                &scripts[i]
+            } else {
+                &entries[i]
+            }
+        })
+    };
     if let Some((index, file)) = replay {
         // The one duel, by its line in the log (the first is 0), and the file to watch it from.
         let &(map, seed, pair) = jobs.get(index).ok_or("no such duel")?;
         let (name, level) = &levels[map];
-        let players = pair.map(|i| &entries[i]);
+        let players = who(pair);
         let mut inputs = Vec::new();
         let row = duel(&t, name, level, seed, players, options, &mut inputs);
         let mut init = opening(&t, level, seed);
@@ -718,14 +762,7 @@ fn main() -> Result<(), String> {
                 .iter()
                 .map(|&(map, seed, pair)| {
                     let (name, level) = &levels[map];
-                    let own = pair[0].max(pair[1]);
-                    let players = pair.map(|i| {
-                        if options.versus && i == own {
-                            &scripts[i]
-                        } else {
-                            &entries[i]
-                        }
-                    });
+                    let players = who(pair);
                     let t = &t;
                     let entries = &entries;
                     scope.spawn(move || {

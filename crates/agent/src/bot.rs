@@ -5,8 +5,10 @@
 //!
 //! - **Easy:** a random ready spell across all seven slots, the angle/power whose previewed impact
 //!   (`Sim::preview_shot`) lands closest to the nearest enemy but not within 40 px of itself, then
-//!   an error that mostly throws long. On most turns it first plays the shot forward and swaps a
-//!   spell that would hurt it, then keeps moving out of harm (`footwork`).
+//!   an error that mostly throws long. On about half of the turns it drops a spell that cannot get
+//!   near for one that can, and with none it sometimes walks closer first. On most turns it plays
+//!   the shot forward and swaps a spell that would hurt it, then keeps moving out of harm
+//!   (`footwork`).
 //! - **Tactical (`Bot-Terrain-1`):** terrain-first, chain-reaction-aware planner:
 //!   - Precomputes battlefield terrain & elemental intel once per position: enemy bridge/ledge
 //!     undercut vulnerability (abyss, lava, acid, oil, water, deep drops), nearby reactive clusters
@@ -74,6 +76,13 @@ const EASY_AIM_LONG: u32 = 100;
 const EASY_AIM_SHORT: u32 = 40;
 const EASY_POWER_LONG: u32 = 20;
 const EASY_POWER_SHORT: u32 = 6;
+/// An aim that ends this close to its rival, in pixels, is one Easy calls a shot.
+const EASY_NEAR: i32 = 60;
+/// Turns in a hundred on which Easy drops a spell that cannot get near for one that can.
+const EASY_SWITCH_PCT: u32 = 50;
+/// Turns in a hundred on which, with nothing that gets near, it walks closer first, and how far.
+const EASY_CLOSER_PCT: u32 = 30;
+const EASY_CLOSER_PX: i32 = 96;
 /// Ticks between Easy's looks around after a cast: a third of a second.
 const EASY_REACTION: u8 = 20;
 /// Ticks a verification replay may run before giving up (a turn is ~1 700 at most).
@@ -192,16 +201,14 @@ impl Bot {
                     return TurnPlan { steps };
                 }
                 let cands = candidates(sim, info, &me, BotKind::Easy, max_slots, notes).await;
+                if !cands.iter().any(comes_near)
+                    && let Some(steps) = easy_closer(sim, info, &me, max_slots, notes).await
+                {
+                    return TurnPlan { steps };
+                }
                 match easy(sim, info, &me, &cands).await {
                     Some(c) => TurnPlan {
-                        steps: vec![Step::Cast {
-                            slot: c.slot,
-                            aim: c.aim,
-                            power: c.power,
-                            retreat: easy_retreat(sim, info, &me),
-                            only_if_arrived: false,
-                            allow_self_blast: true,
-                        }],
+                        steps: vec![easy_cast(sim, info, &me, &c)],
                     },
                     None => pass,
                 }
@@ -773,6 +780,70 @@ async fn candidates(
     out
 }
 
+/// Easy would call this a shot at its rival.
+fn comes_near(c: &Candidate) -> bool {
+    c.score > -EASY_NEAR
+}
+
+fn easy_cast(sim: &Sim, info: &MatchInfo, me: &ArtificerView, c: &Candidate) -> Step {
+    Step::Cast {
+        slot: c.slot,
+        aim: c.aim,
+        power: c.power,
+        retreat: easy_retreat(sim, info, me),
+        only_if_arrived: false,
+        allow_self_blast: true,
+    }
+}
+
+/// With no shot from here, Easy walks towards its rival on some turns, and casts from there.
+async fn easy_closer(
+    sim: &Sim,
+    info: &MatchInfo,
+    me: &ArtificerView,
+    max_slots: u8,
+    notes: &Notes,
+) -> Option<Vec<Step>> {
+    if rand(info, sim, me, 11) % 100 >= EASY_CLOSER_PCT {
+        return None;
+    }
+    let foe = enemies(sim, me)
+        .into_iter()
+        .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
+    let gap = dist(foe.pos.x - me.pos.x, foe.pos.y - me.pos.y);
+    let toward = (foe.pos.x - me.pos.x).signum();
+    let room = walk_room(sim, me, toward, EASY_CLOSER_PX);
+    let walk = (room >= 24).then_some(Step::Walk {
+        dir: if toward > 0 { Dir::Right } else { Dir::Left },
+        px: room as u16, // <= EASY_CLOSER_PX
+    });
+    // A wall in the way: over it.
+    let x = me.pos.x + toward * EASY_CLOSER_PX * 2 / 3;
+    let climb = world::stand_below(sim, x, me.pos.y - 40).map(|y| Step::MoveTo {
+        x,
+        y,
+        max_ticks: 240,
+    });
+    for step in [walk, climb].into_iter().flatten() {
+        let Some(r) = crate::control::rehearse_slowly(sim, info, me.seat?, &[step]).await else {
+            continue;
+        };
+        let Some(there) = active_view(&r.sim).filter(|w| w.alive && w.hp >= me.hp) else {
+            continue;
+        };
+        if dist(foe.pos.x - there.pos.x, foe.pos.y - there.pos.y) > gap - 16 {
+            continue;
+        }
+        let cands = candidates(&r.sim, info, &there, BotKind::Easy, max_slots, notes).await;
+        let last = match easy(&r.sim, info, &there, &cands).await {
+            Some(c) => easy_cast(&r.sim, info, &there, &c),
+            None => Step::EndTurn,
+        };
+        return Some(vec![step, last]);
+    }
+    None
+}
+
 /// Easy does not mind its own blast this turn.
 fn easy_careless(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> bool {
     rand(info, sim, me, 4) % 100 < EASY_CARELESS_PCT
@@ -913,7 +984,16 @@ async fn easy(
     if slots.is_empty() {
         return None;
     }
-    let pick = (rand(info, sim, me, 1) as usize) % slots.len();
+    let near = |slot: u8| cands.iter().any(|c| c.slot == slot && comes_near(c));
+    let mut pick = (rand(info, sim, me, 1) as usize) % slots.len();
+    // It draws an ice wall for no reason often enough, but not every time.
+    if !near(slots[pick])
+        && slots.iter().any(|s| near(*s))
+        && rand(info, sim, me, 10) % 100 < EASY_SWITCH_PCT
+    {
+        slots.retain(|s| near(*s));
+        pick %= slots.len();
+    }
     let first = cands.iter().find(|c| c.slot == slots[pick])?;
     // Most turns it thinks the shot through, and takes another spell if this one would hurt it.
     // It does not look at what the shot does to anyone else: that would make it pick its best

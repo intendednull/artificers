@@ -34,7 +34,7 @@ fn main() {
     let books: Vec<_> = content::starter::books(&t).unwrap();
     let levels = content::builtin::levels().unwrap();
     let pieces = std::env::args().any(|a| a == "pieces");
-    let mut us: Vec<u128> = vec![];
+    let mut us: [Vec<u128>; 2] = Default::default();
     let mut states = 0u64;
     for (n, (name, level)) in levels.iter().enumerate() {
         let seed = base + n as u64;
@@ -64,18 +64,24 @@ fn main() {
                 }
                 if turn.phase == sim::TurnPhase::Action && seen != Some(turn.turn) {
                     seen = Some(turn.turn);
-                    if pieces {
-                        let bot = Bot::new(BotKind::Tactical, SeatId(seat));
+                    for (k, kind) in [BotKind::Easy, BotKind::Tactical].into_iter().enumerate() {
+                        if !pieces {
+                            break;
+                        }
+                        let bot = Bot::new(kind, SeatId(seat));
                         let mut mind = agent::Mind::new(vec![bot], &sim, &info).unwrap();
                         let mut last = Instant::now();
                         let mut piece = 0;
                         mind.work(|| {
                             let took = last.elapsed().as_micros();
                             if took > 4_000 {
-                                println!("{name:?} turn {} piece {piece}: {took} us", turn.turn);
+                                println!(
+                                    "{kind:?} {name:?} turn {} piece {piece}: {took} us",
+                                    turn.turn
+                                );
                             }
                             piece += 1;
-                            us.push(took);
+                            us[k].push(took);
                             last = Instant::now();
                             true
                         });
@@ -105,11 +111,14 @@ fn main() {
         }
         states = states.rotate_left(7) ^ sim.state_hash();
     }
-    if !us.is_empty() {
+    for (kind, us) in ["Easy", "Tactical"].into_iter().zip(&mut us) {
+        if us.is_empty() {
+            continue;
+        }
         us.sort_unstable();
         let at = |per_mille: usize| us[(us.len() - 1) * per_mille / 1000] as f64 / 1000.0;
         println!(
-            "{} pieces  median {:.2} ms  p99 {:.2} ms  p99.9 {:.2} ms  worst {:.2} ms",
+            "{kind}: {} pieces  median {:.2} ms  p99 {:.2} ms  p99.9 {:.2} ms  worst {:.2} ms",
             us.len(),
             at(500),
             at(990),

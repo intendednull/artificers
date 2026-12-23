@@ -35,6 +35,9 @@ everything listed under "in the browser on top of v0.38.0" below.
 - Music is unpacked four seconds at a time while it plays, sample for sample the same (`scripts/music-walk.mjs`). At match start the page needs
   339 MB, down from 485, and on a simulated slow phone the worst frame of the first three seconds fell from 160 to 218 ms to 120 to 167 ms.
   Chromium now loops a battle layer at the end its manifest gives; it used to jump back 6.5 ms early.
+- The Easy Bot looks less clueless and is as easy to beat: over 600 duels it wins 63.2% against the beginner stand-in, 64.2% before. When
+  another ready spell would reach, it takes that one on half of those turns, and when nothing reaches it sometimes walks closer first. Runs of
+  three or more pointless casts halved, from 31 to 16% of its casts.
 
 **v0.38.0 (SIM 38, protocol 8)** was deployed and tagged at `26ed5e98` on 2026-12-22. The desktop builds are published.
 
@@ -116,8 +119,8 @@ builds are published.
 
 1. **Matches no longer cut off by Fly** (`feat/relay-sleeps-setting`). With two machines awake, Fly's proxy sets one aside about every six
    minutes, even with a match on it, and everyone there reconnects at once. The code is live; the setting waits for the operator.
-2. **An Easy Bot that picks spells that reach** (`feat/bots-play-better`). 72% of its casts can't end near the rival, mostly because it picks
-   walls and support spells as attacks. It stays a beginner's bot.
+2. **v0.40.0 (SIM 40)** (`feat/sim-40`): arcs from electric clouds count towards the limit of 100, thrown Balls fly through airborne embers, and a
+   player entombed at the top edge gets out. In its last checks; the two rule changes wait for the operator.
 
 League round 3 is played (SIM 39, 2026-12-23): [results](../playtests/league/README.md) and
 [what it says about the library](../playtests/league/organizer/sonnet-s1-after-round-3.md). The operator decided on 2026-12-22 that the
@@ -565,15 +568,19 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
   label are gone from matches and the practice cavern. `Sim::guide_warnings` stays for the league tools only: guided
   scripts, `cast_census` and `guide_cost`. Do not add self-hit warnings for players.
-- **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
-  flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
-  Left for a later release (2026-12-22): its own spells do only 0 to 3% of its lost health in duels. The fix belongs in how
-  `bot.rs` picks a retreat: also try `Retreat::Dodge`, which keeps looking around and walks out of a spill (`footwork.rs`).
-  It changes Tactical's plans, so it needs its own before/after round and a plan-time check.
-- **About seven in ten of the Easy Bot's casts cannot reach its rival at any aim** (2026-12-22, split by spell 2026-12-23). Mostly they are out of
-  range, not behind a wall: it picks Brush, Line, Gas and Liquid spells as if they were attacks, and 97% of those casts end nowhere near.
-  For Balls it is 47%. The same before and after its new habits. Fixing it makes Easy stronger, so it needs weakening elsewhere. Measured with the
-  league runner's `--blame` log (`landed` joined with `cast_log`).
+- **Tactical Bot rarely stops in acid** (measured 2026-12-23, left as it is): it picks its retreat before the throw, so it cannot
+  see where a spill will flow. With the starter books acid hurt it after 5 of 253 casts, and the best retreat every time would
+  have saved 8 HP of acid in all; with three acid-heavy books, after 31 of 293 casts, 105 HP. **Do not switch it to
+  `Retreat::Dodge`**, as this note used to suggest: over the same casts that costs 660 HP with the acid books against 272 now, and
+  830 against 437 with the starters. Every other fixed retreat is worse too. Rehearsing the chosen cast with several retreats
+  into the rival's turn would work, but took about 80 lines and more planning time. Measure with the league runner's
+  `--bot=tactical --retreats`.
+- **The Easy Bot and shots that cannot reach** (mostly fixed 2026-12-23): 7 in 10 of its casts had no aim ending near its rival.
+  Half of all casts were out of range even with every wall gone, and a fifth were blocked by rock: it picked its spell blind. It now
+  takes a spell that reaches on half of the turns where one is ready, and walks closer first on 3 in 10 of those where nothing is.
+  On schedules 71 to 80 (600 duels each) it beats the beginner stand-in 63.2% of the time (64.2% before), and the spell it picks
+  reaches in 44% of casts (29%). Switching on 75% made it too strong (68% against 58% on schedules 51 to 54). Measure with the
+  league runner's `--bot=easy --versus --beginner --aim-error=8,8 --blame --reach`. In a quarter of its casts nothing ready reaches.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
   (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of
