@@ -32,6 +32,13 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - Bots think without freezing the page (part of #1538854a). A turn is planned a few milliseconds per frame. With the Tactical Bot on a desktop
   page the longest frame around its turn fell from 453 to 41 ms and it still acts after 0.6 s, with no loss of strength. On a simulated
   slow phone the longest frame fell from 2.2 s to 0.2 s; there it acts after about 4 s and deals 8% less damage.
+- Painting fast in practice leaves no gaps (#6b3f45cf), and a cast goes ahead of queued paint. In the map editor the Feedback button stays
+  on the page when a party is connected: the wider Party button used to push it off at 1280x720. The full desktop suites found that, and
+  from now on they and the phone suites run for every client release.
+- A smaller download: the game file is 390 KB smaller, 5,355,321 bytes compressed, with 394,679 left under the limit. The browser build leaves
+  out engine parts no game code used, and a small printer (`console.rs`) replaces the log plugin; engine errors and warnings still reach the
+  console. Desktop keeps its feature list. The next small step is the Lab's picture and the PNG reader (about 370 and 44 KB).
+- One command for all desktop and phone suites, once more with a party connected (`scripts/full-suites.mjs`, see `tests/ui/README.md`).
 
 **v0.37.0 (SIM 37, protocol 8)** was deployed and tagged at `901662a6` on 2026-12-22. The desktop builds are published.
 
@@ -80,16 +87,14 @@ builds are published.
 
 **In progress:**
 
-1. **The map editor's Feedback button and gaps in practice painting** (`fix/map-editor-toolbar`, #6b3f45cf). A long validator message pushed
-   the button off the page at 1280x720, and a fast stroke painted one dab a frame.
-2. **A smaller download.** The game file has about 4 KB left under its limit. Unused engine features go first.
-3. **SIM 39** (`feat/warp-and-split`, `feat/paint-line`): Warp works in open air (#bbad1d24), the 100 points are the only limit on Split
+1. **SIM 39** (`feat/warp-and-split`, `feat/paint-line`): Warp works in open air (#bbad1d24), the 100 points are the only limit on Split
    (#68ba9c50), burning oil on moving water burns out, and a painted line keeps up with the pointer.
+   Also in it: a gas step with the same results that halves the work of planning a bot's turn (`feat/gas-step`).
 
 League round 3 follows with the better guided scripts. The operator decided on 2026-12-22 that the first-turn rules stay as they are;
 `proto/first-cast` stays an unmerged experiment.
 
-**After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
+**After that:** relay metrics after a privacy review.
 
 **With the operator:** three Workshop design studies. The lead recommends the third, `design/workshop-look`.
 
@@ -479,10 +484,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **Gas is about 70% of what a Tactical Bot's thinking costs** (2026-12-22, `perf` on `bot_plans`): `GasField::step`, `project` and
-  the two `bilerp`s run on every rehearsed tick, against about 22% for the cell scan and almost nothing for the shot previews. A
-  faster gas step with the same results would shorten the bots' thinking and every real frame with gas in it.
-  It would also help the slow phone most: at a quarter of the speed 7 of 35 Tactical turns still used up their five seconds.
 - **The first four seconds of a match have long frames on a slow phone** (2026-12-22, emulated at a quarter of the speed): 270 to
   290 ms with no bot thinking, so the cause is in the match opening itself. A thinking bot adds to them, up to 443 ms (accepted).
   See `scripts/bot-think.mjs`, which records every frame.

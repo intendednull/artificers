@@ -21,27 +21,48 @@ ui.workspace = true
 audio.workspace = true
 # JSON for the `window.__artificers_ui` bridge (tech §5.6, §10.2).
 serde_json.workspace = true
-# Minimal 2D set (tech §6): app, 2D sprites, bevy_ui + text + picking, PNG, WebGL2, a native
-# window for dev. WebAudio is handled via web-sys on wasm32; native audio (`bevy_audio` +
-# `vorbis`) is enabled under the native-only target table below so the wasm build does not grow.
-# No 3D, gltf, gamepad, scenes.
+# The parts of Bevy the game uses, one by one (tech §6). Bevy's own groups also bring gizmos,
+# animation, app states, post-processing, input focus, HDR pictures and automatic type registration:
+# about 300 KB of the compressed web download. Only the native build adds the groups, below.
+# PNG is for the Lab's picture. WebAudio is handled via web-sys on wasm32.
 bevy = { workspace = true, features = [
     "std",
-    "default_app",
-    "2d_bevy_render",
-    "ui_bevy_render",
+    "async_executor",
+    "bevy_asset",
+    "bevy_log",
+    "bevy_color",
+    "bevy_image",
+    "bevy_mesh",
+    "bevy_camera",
+    "bevy_shader",
+    "bevy_material",
+    "bevy_window",
+    "bevy_winit",
+    "bevy_sprite",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_sprite_render",
+    "bevy_ui_render",
     "default_font",
     "png",
-    "bevy_winit",
-    "bevy_window",
     "webgl2",
+    # The window on Linux. Windows and macOS need no feature.
     "x11",
     "wayland",
 ] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Native audio output (rodio on cpal) + OGG Vorbis (lewton) for native builds only (native-spec §3.2, §3.3).
-bevy = { workspace = true, features = ["bevy_audio", "vorbis"] }
+# Bevy's groups as well: its size has no limit, so it keeps the set it has always shipped with.
+bevy = { workspace = true, features = [
+    "bevy_audio",
+    "vorbis",
+    "default_app",
+    "2d_bevy_render",
+    "ui_bevy_render",
+] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Pinned with `=` to match the wasm-bindgen-cli attribute in flake.nix (scripts/check-wasm-bindgen.sh).
