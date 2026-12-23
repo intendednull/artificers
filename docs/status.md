@@ -23,6 +23,10 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - [Recorded element sounds](superpowers/specs/2026-12-22-element-sound-composition-design.md) by CLyonsDev (PR #40). Each tick reports
   which materials touched and which liquids fell or landed (`TickStats::contacts`, `TickStats::liquids`; not part of the state hash).
 - A loading screen with a download bar and a ring that keeps turning, on top until the game's picture is finished (#7d93de4b).
+- Bots that look after themselves better. The Easy Bot leaves lava, fire and gas, jumps when it has to, misses close, and sometimes just
+  wanders; over 600 duels its share of the damage it does to itself is 37%, down from 61%, and it beats a beginner stand-in in 61.5%, up
+  from 54%. In Live Trials the Tactical Bot steps back from its own electric and burning clouds. Every bot match picks a starter book at
+  random. Hurting yourself stays part of the game.
 
 **v0.37.0 (SIM 37, protocol 8)** was deployed and tagged at `901662a6` on 2026-12-22. The desktop builds are published.
 
