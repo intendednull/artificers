@@ -31,14 +31,126 @@ pub struct PlannedStroke {
     pub end_dir: (i16, i16),
 }
 
-/// One active painted stroke in sim state (`terrain-flux-spec.md` §5.3, INV-8: at most 32).
+/// One active painted stroke in sim state (`terrain-flux-spec.md` §5.3, INV-8: at most `MAX_LIVE_STROKES`).
 /// Freed when its owning `Mode::Pen` body finishes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct LiveStroke {
     /// Matches the owning `Body::id`.
     pub id: u32,
-    /// Planned Bresenham pixel centres (`<= STROKE_MAX_INK + 1`).
+    /// Planned Bresenham pixel centres (`<= STROKE_MAX_INK + 1`), each beside the last.
+    #[serde(with = "steps")]
     pub pts: Vec<(u16, u16)>,
+}
+
+/// A planned stroke on the wire: its first pixel, then one of eight directions per step, two to a
+/// byte. Six players with a hundred strokes each would otherwise fill a snapshot by themselves.
+mod steps {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
+
+    const WAYS: [(i32, i32); 8] = [
+        (1, 0),
+        (1, 1),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+    ];
+    /// Fills the last byte of an odd number of steps.
+    const NONE: u8 = 8;
+
+    pub fn serialize<S: Serializer>(pts: &[(u16, u16)], s: S) -> Result<S::Ok, S::Error> {
+        let mut packed: Vec<u8> = Vec::with_capacity(pts.len() / 2);
+        for (i, pair) in pts.windows(2).enumerate() {
+            let step = (
+                i32::from(pair[1].0) - i32::from(pair[0].0),
+                i32::from(pair[1].1) - i32::from(pair[0].1),
+            );
+            let way =
+                WAYS.iter()
+                    .position(|w| *w == step)
+                    .ok_or_else(|| ser::Error::custom("a gap in a stroke"))? as u8;
+            if i % 2 == 0 {
+                packed.push(way | NONE << 4);
+            } else if let Some(last) = packed.last_mut() {
+                *last = *last & 15 | way << 4;
+            }
+        }
+        (pts.first(), packed).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<(u16, u16)>, D::Error> {
+        let (first, packed) = <(Option<(u16, u16)>, Vec<u8>)>::deserialize(d)?;
+        let bad = || de::Error::custom("a broken stroke");
+        let Some(mut at) = first else {
+            return if packed.is_empty() {
+                Ok(Vec::new())
+            } else {
+                Err(bad())
+            };
+        };
+        if packed.len() > usize::from(crate::STROKE_MAX_INK) {
+            return Err(bad());
+        }
+        let mut pts = vec![at];
+        for (i, byte) in packed.iter().enumerate() {
+            for way in [byte & 15, byte >> 4] {
+                if way == NONE && i + 1 == packed.len() && way == byte >> 4 {
+                    break;
+                }
+                let (dx, dy) = *WAYS.get(usize::from(way)).ok_or_else(bad)?;
+                let step = |v: u16, d: i32| u16::try_from(i32::from(v) + d).map_err(|_| bad());
+                at = (step(at.0, dx)?, step(at.1, dy)?);
+                pts.push(at);
+            }
+        }
+        Ok(pts)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::super::LiveStroke;
+
+        #[test]
+        fn a_stroke_survives_the_wire_in_an_eighth_of_the_bytes() {
+            for n in [1usize, 2, 3, 8, 199, 601] {
+                let mut at = (300u16, 200u16);
+                let mut pts = vec![at];
+                for i in 1..n {
+                    let (dx, dy) = super::WAYS[(i * i / 7) % 8];
+                    at = (
+                        at.0.wrapping_add_signed(dx as i16),
+                        at.1.wrapping_add_signed(dy as i16),
+                    );
+                    pts.push(at);
+                }
+                let live = LiveStroke { id: 70_000, pts };
+                let bytes = postcard::to_allocvec(&live).unwrap();
+                assert!(bytes.len() <= 12 + n / 2, "{n}: {}", bytes.len());
+                assert_eq!(postcard::from_bytes::<LiveStroke>(&bytes).unwrap(), live);
+            }
+        }
+
+        /// Bytes from another player are never trusted.
+        #[test]
+        fn a_broken_stroke_is_refused() {
+            let wire = |first: Option<(u16, u16)>, packed: Vec<u8>| {
+                let bytes = postcard::to_allocvec(&(7u32, first, packed)).unwrap();
+                postcard::from_bytes::<LiveStroke>(&bytes).is_ok()
+            };
+            assert!(wire(Some((5, 5)), vec![0x00, 0x80]));
+            assert!(
+                !wire(Some((5, 5)), vec![0x80, 0x00]),
+                "a hole in the middle"
+            );
+            assert!(!wire(Some((5, 5)), vec![0x08]), "a hole at the front");
+            assert!(!wire(Some((5, 5)), vec![0x90]), "no such way");
+            assert!(!wire(Some((0, 5)), vec![0x44]), "off the left edge");
+            assert!(!wire(None, vec![0x00]), "no start");
+            assert!(!wire(Some((5, 5)), vec![0; 700]), "too long");
+        }
+    }
 }
 
 /// Normalises `(x, y)` to Q14 length; falls back to `(Q14, 0)` on zero.

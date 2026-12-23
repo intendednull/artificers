@@ -76,7 +76,7 @@ pub(super) const SIDE_EDGES_RING_OUT: bool = false;
 /// a pocket it cannot fit out of (P2b F1).
 const SEALED_CHECK_TICKS: u32 = 15;
 /// Bodies alive at once (tech §3.4, INV-8).
-pub(super) const MAX_BODIES: usize = 256;
+pub(super) const MAX_BODIES: usize = super::MAX_SEATS * crate::MAX_RAYS as usize;
 /// Explosions reach this far beyond their crater radius (Juice-2: 8 → 12 px shockwave envelope).
 const BLAST_REACH: i32 = 12;
 /// Vine Grapple reel-in speed, Fx/tick (TUNE(neon)).

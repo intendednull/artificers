@@ -455,7 +455,8 @@ impl Workshop {
         match kind {
             ItemKind::Spellbook => {
                 let book = if let Some(raw) = store.load(&format!("{}{n}", keys::BOOK_PREFIX)) {
-                    let book = proto::decode::<sim::Spellbook>(&raw).ok()?;
+                    let mut book = proto::decode::<sim::Spellbook>(&raw).ok()?;
+                    content::drop_free_splits(&tables(), &mut book);
                     sim::validate_spellbook(&tables(), &book).ok()?;
                     book
                 } else {

@@ -133,10 +133,11 @@ pub fn spellbook_from_bytes(
         return Err(SpellbookCodeError::Malformed);
     }
     let (&format, body) = bytes.split_first().ok_or(SpellbookCodeError::Malformed)?;
-    let book = decode_format_body(format, body).ok_or(SpellbookCodeError::Malformed)?;
+    let mut book = decode_format_body(format, body).ok_or(SpellbookCodeError::Malformed)?;
     if !Spellbook::display_name_ok(&book.name) || !book.spell_names_ok() {
         return Err(SpellbookCodeError::Malformed);
     }
+    crate::drop_free_splits(tables, &mut book);
     validate_spellbook(tables, &book).map_err(SpellbookCodeError::Invalid)?;
     Ok(book)
 }

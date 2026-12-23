@@ -1017,7 +1017,7 @@ fn live1_cell_budget_rotation_and_inv4() {
 #[test]
 fn live1_per_seat_projectile_share_body_cap() {
     let t = tables();
-    // 6-seat open Sandbox -> per-seat cap = max(16, 256 / 6) = 42.
+    // 6-seat open Sandbox -> per-seat cap = max(16, 600 / 6) = 100.
     let mut book = t.default_spellbook.clone();
     // Put a 5-copy mine / lob spell in slot 0 so bodies stay alive cleanly.
     book.spells[0] = spell(&t, &[("starburst_ring", None), ("rune_mine", None)]);
@@ -1046,10 +1046,10 @@ fn live1_per_seat_projectile_share_body_cap() {
     };
     let mut sim = Sim::new(t, &init).expect("6-seat open sandbox");
     assert_eq!(sim.needs(), Needs::All);
-    assert_eq!(sim.seat_body_cap(), 42);
+    assert_eq!(sim.seat_body_cap(), 100);
 
     let mut ev = Vec::new();
-    // Enable NoCooldowns for seat 0 so it can spam mines until hitting its 42-body share!
+    // Enable NoCooldowns for seat 0 so it can spam mines until hitting its 100-body share!
     let mut ins = [TickInput::default(); 6];
     ins[0].act = Some(Act::Sandbox(SandboxOp::NoCooldowns(true)));
     sim.tick_multi(&ins, &mut ev);
@@ -1065,8 +1065,8 @@ fn live1_per_seat_projectile_share_body_cap() {
         };
         sim.tick_multi(&ins, &mut ev);
         assert!(
-            sim.seat_live_bodies(0) <= 42,
-            "seat 0 never exceeds its 42-body share"
+            sim.seat_live_bodies(0) <= 100,
+            "seat 0 never exceeds its 100-body share"
         );
         if ev.iter().any(|e| {
             matches!(
@@ -1083,7 +1083,7 @@ fn live1_per_seat_projectile_share_body_cap() {
     }
     assert!(
         saw_body_cap,
-        "seat 0 hit RejectReason::BodyCap at 42 bodies"
+        "seat 0 hit RejectReason::BodyCap at 100 bodies"
     );
 
     // Seat 1 is NOT starved and can still cast freely!
@@ -3182,7 +3182,7 @@ fn live1_lab1_inv2_determinism_trail() {
 
     let a = run_all();
     let b = run_all();
-    assert_eq!(SIM_VERSION, 38);
+    assert_eq!(SIM_VERSION, 39);
     assert_eq!(a, b, "INV-1: repeat runs must match");
     let line: Vec<String> = a.iter().map(|(k, h)| format!("{k}={h:016x}")).collect();
     eprintln!("INV2_TRAIL: sim_version={SIM_VERSION} {}", line.join(" "));

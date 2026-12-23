@@ -56,6 +56,11 @@ impl Infusion {
         self.species = Some(vapor);
     }
 
+    /// The source of a sustained cloud keeps its mark while the reserve lasts.
+    pub(super) fn held(self) -> bool {
+        self.hold > 0
+    }
+
     fn travels(self) -> bool {
         self.watch.is_some()
             || self.deposit.is_some()

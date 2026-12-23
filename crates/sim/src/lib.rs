@@ -55,8 +55,8 @@ pub use init::{
     TombstoneMask, ULTIMATE_SLOTS, UtilityId,
 };
 pub use input::{
-    Act, MAX_LIVE_STROKES, STROKE_MAX_INK, STROKE_MAX_PTS, STROKE_MAX_RADIUS, SandboxOp, Stroke,
-    TickInput, buttons,
+    Act, MAX_LIVE_STROKES, PAINT_MAX_LEN, STROKE_MAX_INK, STROKE_MAX_PTS, STROKE_MAX_RADIUS,
+    SandboxOp, Stroke, TickInput, buttons,
 };
 pub use sim::{
     CLOUD_DAMAGE, CastExtent, CastStats, CellViolation, DOWN_TICKS, DOWN_TOTAL_TICKS, DirtyRect,
@@ -69,7 +69,7 @@ pub use sim::{
 #[cfg(feature = "profile")]
 pub use sim::{PROFILE_PHASES, SpellProfile};
 pub use spellbook::{
-    BOOK_MAX_PTS, BOOK_WIRE_MAX_MODULES, MAX_COOLDOWN, MAX_TRIGGERS, SPELL_MAX_MODULES,
+    BOOK_MAX_PTS, BOOK_WIRE_MAX_MODULES, MAX_COOLDOWN, MAX_RAYS, MAX_TRIGGERS, SPELL_MAX_MODULES,
     SPELL_MAX_PTS, STAMP_PRESETS, SpellCost, SpellbookError, ULTIMATE_MAX_PTS, book_points,
     is_ultimate, legacy_ultimate, match_book, places_lava, rune_activity, rune_targets,
     set_terrain_stamp, spell_cooldown, spell_cooldown_turns, spell_points,
@@ -88,7 +88,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 38;
+pub const SIM_VERSION: u32 = 39;
 
 /// Most damage over time a player takes until their own turn ends: everything they stand in, cells
 /// and clouds together, and statuses such as Burning at turn start. Turn-based matches only: in a

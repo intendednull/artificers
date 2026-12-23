@@ -93,8 +93,19 @@ fn gas_nozzle(
 const DIRECT_CAP: u16 = 45;
 /// Direct-hit soft cap per cast for Ultimate slots (`5..=6`), split across copies (`artificer-spec.md` §2).
 pub(super) const ULTIMATE_DIRECT_CAP: u16 = 65;
-/// Maximum copies per cast (`artificer-spec.md` §2).
-pub(super) const MAX_COPIES: u8 = 5;
+/// Maximum copies per cast. The budget of a spell runs out before it.
+pub(super) const MAX_COPIES: u8 = crate::spellbook::MAX_RAYS;
+/// Rays, and what they set off at once, that one cast may launch. The same number is shared by
+/// everything that flying spells release in a tick.
+const CAST_EMISSIONS: u16 = 256;
+/// Streams of Liquid, Gas and Brush material that pour in one tick: any single cast. When several
+/// players fill the arena with them, they take turns, and each pours its full volume over a longer
+/// time. The stream that moves its caster never waits.
+const STREAMS_PER_TICK: u32 = crate::MAX_RAYS as u32;
+/// The same for the fixed fans of archived recipes.
+const OLD_COPIES: u8 = 5;
+/// The widest Fan, in degrees: all of the side the caster aims at. Reached at thirteen rays.
+const MAX_FAN: u32 = 176;
 /// Exact circular spacing, starting on the aim ray. This is outside the
 /// authored range of the old spread values.
 const RING: Angle = Angle::MAX;
@@ -712,8 +723,8 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
             let angle = if m.id == "split_ring" {
                 RING
             } else {
-                // V at two rays, widening to an 80-degree fan of five.
-                ((44 + 12 * u32::from(rays - 2)) * 65536 / 360) as Angle
+                // V at two rays, then twelve degrees wider with every ray.
+                ((44 + 12 * u32::from(rays - 2)).min(MAX_FAN) * 65536 / 360) as Angle
             };
             if terminal {
                 split = Some((rays, angle));
@@ -748,7 +759,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     }
                 })
                 .unwrap_or(0);
-            split = Some((count.min(MAX_COPIES), angle));
+            split = Some((count.min(OLD_COPIES), angle));
             continue;
         }
         match m.kind {
@@ -790,7 +801,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                         continue;
                     }
                     match *md {
-                        StatMod::Copies(n) => copies = n.clamp(1, MAX_COPIES),
+                        StatMod::Copies(n) => copies = n.clamp(1, OLD_COPIES),
                         StatMod::Spread(a) => spread = a,
                         StatMod::DamagePct(p) => dmg = dmg.saturating_mul(u32::from(p)) / 100,
                         StatMod::ImpulsePct(p) => imp = imp.saturating_mul(u32::from(p)) / 100,
@@ -1062,6 +1073,53 @@ fn fans(mut group: &[Node]) -> impl Iterator<Item = &[Node]> {
         group = tail;
         Some(fan)
     })
+}
+
+/// Which streams pour this tick when there are more than [`STREAMS_PER_TICK`]: those with the most
+/// left to pour, and among equals the first cast. So all streams of a crowd stay within one step of
+/// each other, whoever cast them, and the order comes from the state alone.
+struct StreamTurns {
+    /// Streams with more left than this pour.
+    above: u8,
+    /// How many with exactly this much left do.
+    level: u32,
+}
+
+impl StreamTurns {
+    fn waits(b: &Body) -> Option<u8> {
+        match b.mode {
+            Mode::Brush { left } if b.journey == 0 => Some(left),
+            _ => None,
+        }
+    }
+
+    fn of(bodies: &[Body]) -> StreamTurns {
+        let mut count = [0u32; BRUSH_TICKS as usize + 1];
+        for left in bodies.iter().filter_map(Self::waits) {
+            count[usize::from(left.min(BRUSH_TICKS))] += 1;
+        }
+        let mut room = STREAMS_PER_TICK;
+        for above in (0..=BRUSH_TICKS).rev() {
+            let n = count[usize::from(above)];
+            if n > room {
+                return StreamTurns { above, level: room };
+            }
+            room -= n;
+        }
+        StreamTurns { above: 0, level: 0 }
+    }
+
+    /// Whether `b` moves this tick. Anything but a waiting stream does.
+    fn take(&mut self, b: &Body) -> bool {
+        let Some(left) = Self::waits(b).filter(|left| *left <= self.above) else {
+            return true;
+        };
+        if left < self.above || self.level == 0 {
+            return self.above == 0;
+        }
+        self.level -= 1;
+        true
+    }
 }
 
 /// Number of shots each delivery rune contributes *per activation* of its
@@ -1685,8 +1743,17 @@ impl Sim {
         power: u8,
         out: &mut Vec<SimEvent>,
     ) {
+        // A cast has its own allowance: players who cast on the same tick would otherwise use up
+        // each other's. What a flying spell releases later shares one.
+        let shared = self.emissions_left;
+        if stage == 0 {
+            self.emissions_left = CAST_EMISSIONS;
+        }
         for (node, offset) in shots {
             self.launch(o, stage, node, rotate(dir, *offset), power, out);
+        }
+        if stage == 0 {
+            self.emissions_left = shared;
         }
     }
 
@@ -1701,6 +1768,7 @@ impl Sim {
         out: &mut Vec<SimEvent>,
     ) {
         if let Some(((node, off), rest)) = shots.split_first() {
+            let shared = std::mem::replace(&mut self.emissions_left, CAST_EMISSIONS);
             if *off == 0 {
                 self.launch_paint(o, 0, node, stroke, out);
             } else {
@@ -1714,6 +1782,7 @@ impl Sim {
                 );
                 self.launch_paint(o, 0, node, &turned, out);
             }
+            self.emissions_left = shared;
             self.launch_group(o, 0, rest, aim_dir(aim), 100, out);
         }
     }
@@ -1722,7 +1791,7 @@ impl Sim {
         self.tables.mat(m).map_or(MatTags::empty(), |p| p.tags)
     }
 
-    fn on_grid(&self, x: i32, y: i32) -> bool {
+    pub(super) fn on_grid(&self, x: i32, y: i32) -> bool {
         x >= 0 && y >= 0 && x < i32::from(self.state.w) && y < i32::from(self.state.h)
     }
 
@@ -1938,7 +2007,7 @@ impl Sim {
     /// - `copies` (`twin_fork`, `triple_cast`, `starburst_ring`, `cluster_nova`) rotate the stroke
     ///   about the caster by the fan angles.
     /// - `crater_pct` scales brush radius (capped at `STROKE_MAX_RADIUS`).
-    /// - Copies beyond `MAX_LIVE_STROKES` (32) or `MAX_BODIES` (256) are dropped.
+    /// - Copies beyond `MAX_LIVE_STROKES` or `MAX_BODIES` are dropped.
     pub(super) fn launch_paint(
         &mut self,
         o: Origin,
@@ -2777,11 +2846,16 @@ impl Sim {
         // Take the body cutoff before releasing any waiting payloads.
         self.step_pending_triggers(out);
         let mut wr = Writes::default();
+        let mut turns = StreamTurns::of(&self.state.bodies);
         let mut i = 0;
         while i < self.state.bodies.len() {
             let mut b = self.state.bodies[i];
             // Bodies spawned this tick (trigger payloads) first move next tick.
             if b.id >= first_new {
+                i += 1;
+                continue;
+            }
+            if !turns.take(&b) {
                 i += 1;
                 continue;
             }

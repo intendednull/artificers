@@ -25,7 +25,7 @@ const RIGHT: u16 = 0;
 const UP: u16 = 16_384;
 const LEFT: u16 = 32_768;
 const DOWN: u16 = 49_152;
-const MAX_BODIES: usize = 256;
+const MAX_BODIES: usize = 600;
 
 fn tables() -> Arc<Tables> {
     let set = content::load(&content::builtin::files()).expect("content loads");

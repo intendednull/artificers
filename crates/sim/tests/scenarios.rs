@@ -12,8 +12,8 @@ use sim::tables::{
 use sim::{
     Act, ArtificerId, DamageCause, DamageKind, FX_ONE, Level, MatId, MatchConfig, MatchInit,
     MatchMode, ModuleRef, Needs, Outcome, PhaseTicks, RejectReason, SandboxOp, SeatId, SeatInit,
-    Sim, SimEvent, SpellRef, Spellbook, Tables, TeamId, TickInput, TombstoneMask, TurnPhase,
-    UtilityId, buttons,
+    Sim, SimEvent, SpellRef, Spellbook, Stroke, Tables, TeamId, TickInput, TombstoneMask,
+    TurnPhase, UtilityId, buttons,
 };
 
 const BEDROCK: MatId = MatId(1);
@@ -654,6 +654,125 @@ fn conceding_while_not_active_ends_the_opponents_action() {
     assert!(ev.contains(&SimEvent::MatchEnded {
         outcome: Outcome::Win(TeamId(0))
     }));
+}
+
+fn paint(sim: &mut Sim, op: SandboxOp) -> Vec<SimEvent> {
+    run(sim, 1, |_| act(Act::Sandbox(op), 0), |_, _| true)
+}
+
+/// A stroke paints exactly the cells within its radius of the line through its points.
+#[test]
+fn a_paint_stroke_covers_its_line_and_nothing_else() {
+    let base = sandbox(Level::flat(512, 288));
+    for (pts, radius) in [
+        (&[(40, 40), (200, 90), (120, 150), (120, 60)][..], 4u8),
+        (&[(300, 20), (20, 200)][..], 0),
+        (&[(0, 0), (30, 3)][..], 16),
+        (&[(77, 88)][..], 7),
+    ] {
+        let mut sim = base.clone();
+        let stroke = Stroke::from_slice(pts).unwrap();
+        paint(
+            &mut sim,
+            SandboxOp::PaintStroke {
+                stroke,
+                mat: STONE,
+                radius,
+            },
+        );
+        for y in 0..288i32 {
+            for x in 0..512i32 {
+                // Within the radius of any segment, the plain way: squared, and times the
+                // segment's squared length twice over to stay in whole numbers.
+                let covered = (0..pts.len().max(2) - 1).any(|k| {
+                    let f = |(x, y): (u16, u16)| (i64::from(x), i64::from(y));
+                    let (a, b) = (f(pts[k]), f(pts[(k + 1).min(pts.len() - 1)]));
+                    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                    let (px, py) = (i64::from(x) - a.0, i64::from(y) - a.1);
+                    let l = (dx * dx + dy * dy).max(1);
+                    let t = (px * dx + py * dy).clamp(0, l);
+                    let (qx, qy) = (px * l - t * dx, py * l - t * dy);
+                    let r = i64::from(radius) * l;
+                    qx * qx + qy * qy <= r * r
+                });
+                let painted = sim.cells()[(y * 512 + x) as usize].mat == STONE;
+                assert_eq!(painted, covered, "({x}, {y}) of {pts:?}, radius {radius}");
+            }
+        }
+    }
+}
+
+/// One point is the same dab as before, cell for cell and tick for tick.
+#[test]
+fn a_stroke_of_one_point_is_a_dab() {
+    let mut a = sandbox(level(vec![(100, 286)]));
+    let mut b = a.clone();
+    let stroke = Stroke::from_slice(&[(100, 270)]).unwrap();
+    let (x, y, mat, radius) = (100, 270, WATER, 9);
+    paint(&mut a, SandboxOp::Paint { x, y, mat, radius });
+    paint(
+        &mut b,
+        SandboxOp::PaintStroke {
+            stroke,
+            mat,
+            radius,
+        },
+    );
+    for _ in 0..60 {
+        assert_eq!(a.state_hash(), b.state_hash());
+        for sim in [&mut a, &mut b] {
+            run(sim, 1, |_| TickInput::default(), |_, _| true);
+        }
+    }
+}
+
+/// It comes from the network: anything out of bounds is refused and changes nothing.
+#[test]
+fn a_bad_paint_stroke_is_refused() {
+    let stroke = |pts: &[(u16, u16)]| Stroke::from_slice(pts).unwrap();
+    let good = stroke(&[(10, 10), (60, 10)]);
+    let with_n = |n| Stroke { n, ..good };
+    let zigzag: Vec<_> = (0..16).map(|k| (100 + 40 * (k % 2), 100)).collect();
+    let bad = [
+        (with_n(0), WATER, 4),
+        (with_n(17), WATER, 4),
+        (with_n(255), WATER, 4),
+        (good, WATER, 17),
+        (good, MatId(250), 4),
+        (stroke(&[(10, 10), (512, 10)]), WATER, 4),
+        (stroke(&[(u16::MAX, u16::MAX)]), WATER, 4),
+        (stroke(&zigzag), WATER, 4),
+    ];
+    let base = sandbox(Level::flat(512, 288));
+    for (stroke, mat, radius) in bad {
+        let mut sim = base.clone();
+        let ev = paint(
+            &mut sim,
+            SandboxOp::PaintStroke {
+                stroke,
+                mat,
+                radius,
+            },
+        );
+        let reason = RejectReason::BadTarget;
+        let seat = SeatId(0);
+        assert!(
+            ev.contains(&SimEvent::InputRejected { seat, reason }),
+            "{stroke:?} {mat:?} {radius}"
+        );
+        assert!(sim.cells().iter().all(|c| c.mat != WATER));
+    }
+    // Not in a real match.
+    let mut sim = duel(level(vec![(100, 286), (400, 286)]), config(120, 1200));
+    settle(&mut sim);
+    let op = SandboxOp::PaintStroke {
+        stroke: good,
+        mat: WATER,
+        radius: 4,
+    };
+    let reason = RejectReason::NotSandbox;
+    let seat = SeatId(0);
+    assert!(paint(&mut sim, op).contains(&SimEvent::InputRejected { seat, reason }));
 }
 
 #[test]

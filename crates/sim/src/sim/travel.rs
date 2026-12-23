@@ -275,7 +275,8 @@ impl Sim {
         }
     }
 
-    fn warp_candidate(&self, wi: usize, p: Px) -> bool {
+    /// Whether the caster could stand at `p` on ground that does it no harm.
+    fn clean_footing(&self, wi: usize, p: Px) -> bool {
         let (x, y) = (p.x - W / 2, p.y - H / 2);
         if self.support_mat(x, y).is_none()
             || !self.travel_clear(wi, p)
@@ -298,28 +299,10 @@ impl Sim {
         })
     }
 
-    /// Pick the nearest legal standing centre in a small local search.
-    /// Deterministic ties prefer the highest footing, then leftmost column.
-    fn warp_landing(&self, wi: usize, at: Px, blocked: bool) -> WarpLanding {
-        let mut result = WarpLanding {
-            target: at,
-            centre: None,
-        };
-        if blocked
-            || at.x < W / 2
-            || at.x > i32::from(self.state.w) - W / 2
-            || at.y < 0
-            || at.y >= i32::from(self.state.h)
-            || self
-                .state
-                .artificers
-                .iter()
-                .enumerate()
-                .any(|(i, w)| i != wi && w.standing() && w.contains(at.x, at.y))
-        {
-            return result;
-        }
-        let mut best = i32::MAX;
+    /// The nearest centre to `at` that passes `fits`, within one body to the sides, one up and two
+    /// down. Ties go to the highest, then to the leftmost.
+    fn nearest_centre(&self, at: Px, fits: impl Fn(Px) -> bool) -> Option<Px> {
+        let (mut best, mut found) = (i32::MAX, None);
         for dy in -H..=2 * H {
             if dy * dy > best {
                 continue;
@@ -333,12 +316,42 @@ impl Sim {
                     x: at.x + dx,
                     y: at.y + dy,
                 };
-                if self.warp_candidate(wi, p) {
+                if fits(p) {
                     best = d;
-                    result.centre = Some(p);
+                    found = Some(p);
                 }
             }
         }
+        found
+    }
+
+    /// Where a Warp that ends at `at` puts the caster: on clean ground right beside it, or else
+    /// where it ended, in the air, under a ceiling or in the lava, and then they fall. Only a rival,
+    /// the edge of the map or a place too small for the body blocks it.
+    fn warp_landing(&self, wi: usize, at: Px, blocked: bool) -> WarpLanding {
+        let mut result = WarpLanding {
+            target: at,
+            centre: None,
+        };
+        if blocked
+            // It left the map, or stopped at its open side.
+            || at.x < W / 2
+            || at.x > i32::from(self.state.w) - W / 2
+            || at.y < 0
+            || at.y >= i32::from(self.state.h)
+            || self
+                .state
+                .artificers
+                .iter()
+                .enumerate()
+                .any(|(i, w)| i != wi && w.standing() && w.contains(at.x, at.y))
+        {
+            return result;
+        }
+        result.centre = self
+            .nearest_centre(at, |p| self.clean_footing(wi, p))
+            .or_else(|| self.travel_clear(wi, at).then_some(at))
+            .or_else(|| self.nearest_centre(at, |p| self.travel_clear(wi, p)));
         result
     }
 
@@ -391,7 +404,7 @@ impl Sim {
         })
     }
 
-    /// The same legal-footing query used during the actual arrival.
+    /// The same search as the actual arrival.
     pub(super) fn preview_landing(
         &self,
         id: crate::ArtificerId,

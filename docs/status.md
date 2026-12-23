@@ -94,7 +94,7 @@ builds are published.
 League round 3 follows with the better guided scripts. The operator decided on 2026-12-22 that the first-turn rules stay as they are;
 `proto/first-cast` stays an unmerged experiment.
 
-**After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
+**After that:** relay metrics after a privacy review.
 
 **With the operator:** three Workshop design studies. The lead recommends the third, `design/workshop-look`.
 
@@ -484,10 +484,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **Gas is about 70% of what a Tactical Bot's thinking costs** (2026-12-22, `perf` on `bot_plans`): `GasField::step`, `project` and
-  the two `bilerp`s run on every rehearsed tick, against about 22% for the cell scan and almost nothing for the shot previews. A
-  faster gas step with the same results would shorten the bots' thinking and every real frame with gas in it.
-  It would also help the slow phone most: at a quarter of the speed 7 of 35 Tactical turns still used up their five seconds.
 - **The first four seconds of a match have long frames on a slow phone** (2026-12-22, emulated at a quarter of the speed): 270 to
   290 ms with no bot thinking, so the cause is in the match opening itself. A thinking bot adds to them, up to 443 ms (accepted).
   See `scripts/bot-think.mjs`, which records every frame.
@@ -505,8 +501,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   or a lower sample rate on touch devices, which would about halve a battle track.
 - **`cast_seq` in the test bridge counts what a page showed** (2026-12-22), not what happened. After a freeze of more than three
   seconds, or a rejoin, older casts are left out on purpose (`play/catch_up.rs`). To check that pages agree, compare the turn's hash.
-- **Burning oil on water can burn without end** (found in PR #40): the water moves the cell before its burn timer advances. A fix changes
-  `SIM_VERSION`, so take it with the next sim release, and measure what it does to fires on water first.
 - **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
   knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its

@@ -130,9 +130,7 @@ impl Net {
                     {
                         *power = p;
                     }
-                    if session.queue_act(act)
-                        && matches!(act, Act::Sandbox(sim::SandboxOp::Paint { .. }))
-                    {
+                    if session.queue_act(act) && crate::hub_session::is_paint(&act) {
                         sb.paint_ops = sb.paint_ops.saturating_add(1);
                     }
                 }

@@ -2,7 +2,7 @@
 //! 10 000 seeded random seven-spell books, every slot cast in the flood scene.
 //! Verifies no panic, no integer overflow (all stacked `*Pct` arithmetic saturates), every
 //! invariant holds (INV-4/5/6/8), and reports worst tick time and peak body count against
-//! `MAX_BODIES` (256).
+//! `MAX_BODIES` (600).
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -19,7 +19,7 @@ const FULL_W: u16 = 512;
 const FULL_H: u16 = 288;
 const COMPACT_W: u16 = 224;
 const COMPACT_H: u16 = 128;
-const MAX_BODIES: usize = 256;
+const MAX_BODIES: usize = 600;
 const BOOK_COUNT: usize = 10_000;
 
 fn tables() -> Arc<Tables> {

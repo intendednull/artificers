@@ -1656,6 +1656,21 @@ mod tests {
         assert_eq!(view.seats().len(), 2);
         assert!(view.modal_message().contains("earlier version"));
         assert!(view.modal_message().contains("Match Summary"));
+
+        // The same for a tab from before a release that opens a replay from after it.
+        let mut new_file = view.file().clone();
+        new_file.sim_version = SIM_VERSION + 1;
+        new_file.replay.sim_id = compute_sim_id(new_file.sim_version, new_file.content_hash);
+        let OpenedReplay::Incompatible(view) = open_replay::<FakeSim>(
+            new_file,
+            tables.content_hash,
+            KeyframeBudget::Desktop,
+            |_r| Err("must not be called".into()),
+        )
+        .expect("shown, not refused") else {
+            panic!("expected Incompatible");
+        };
+        assert!(view.modal_message().contains("newer version"));
     }
 
     #[test]

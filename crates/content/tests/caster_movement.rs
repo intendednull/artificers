@@ -459,8 +459,8 @@ fn warp_guide_tracks_arrival_across_angles_and_trigger_directions() {
 }
 
 #[test]
-fn occupied_off_map_and_unsupported_warps_fail_in_preview_and_in_play() {
-    for reason in ["occupied", "edge", "air", "hazard"] {
+fn occupied_and_off_map_warps_fail_in_preview_and_in_play() {
+    for reason in ["occupied", "edge"] {
         let mut a = args(
             if reason == "edge" {
                 "line warp range_up range_up range_up range_up range_up range_up range_up range_up range_up"
@@ -472,23 +472,6 @@ fn occupied_off_map_and_unsupported_warps_fail_in_preview_and_in_play() {
         if reason == "occupied" {
             a.level.spawns[1].0 = 149;
         }
-        if reason == "hazard" {
-            let lava = MatId(
-                tables()
-                    .materials
-                    .iter()
-                    .position(|m| m.name == "Lava")
-                    .unwrap() as u8,
-            );
-            for row in a.level.cells.chunks_mut(W).take(FEET + 1).skip(FEET - 24) {
-                row[130..170].fill(lava);
-            }
-        }
-        if reason == "air" {
-            for row in a.level.cells.chunks_mut(W) {
-                row[70..236].fill(MatId::AIR);
-            }
-        }
         let mut s = Sim::new(tables(), &a).unwrap();
         let before = pos(&s);
         let landing = s.warp_guide(ME, 0, 0, 100, None).unwrap();
@@ -498,6 +481,104 @@ fn occupied_off_map_and_unsupported_warps_fail_in_preview_and_in_play() {
         assert_eq!(s.recent_warps().next().unwrap().1, landing);
         assert_eq!(s.artificers()[1].pos.x, i32::from(a.level.spawns[1].0));
     }
+}
+
+/// Feedback #bbad1d24. A Warp that ends in the air, under a ceiling, in lava or in a well used to
+/// do nothing.
+#[test]
+fn a_warp_with_no_clean_ground_beside_it_moves_the_caster_there_and_they_fall() {
+    let lava = MatId(
+        tables()
+            .materials
+            .iter()
+            .position(|m| m.name == "Lava")
+            .unwrap() as u8,
+    );
+    let stroke = Stroke::from_slice(&[(40, 60), (110, 60)]).unwrap();
+    for carrier in [
+        "line",
+        "ball straight",
+        "gas",
+        "liquid:Water",
+        "brush:Water",
+    ] {
+        for place in ["air", "ceiling", "lava"] {
+            let mut a = args(&format!("{carrier} warp"), MatchMode::Sandbox);
+            let stone = a.level.cells[(FEET + 1) * W];
+            for (y, row) in a.level.cells.chunks_mut(W).enumerate() {
+                // The caster stands on a ledge, and the ground is far below, under lava.
+                if y > FEET {
+                    row[70..316].fill(MatId::AIR);
+                }
+                if y >= 150 {
+                    row.fill(stone);
+                }
+                if place == "ceiling" && y < 40 {
+                    row.fill(stone);
+                }
+                if place == "lava" && (60..150).contains(&y) {
+                    row[100..316].fill(lava);
+                }
+                // A Ball needs something to hit in mid-air.
+                row[200] = stone;
+            }
+            let up = place == "ceiling" && !carrier.starts_with("brush");
+            let aim = if up { 6000 } else { 0 };
+            let mut s = Sim::new(tables(), &a).unwrap();
+            let from = pos(&s);
+            let drawn = carrier.starts_with("brush").then_some(&stroke);
+            let guide = s.warp_guide(ME, 0, aim, 100, drawn).unwrap();
+            let Some(there) = guide.centre else {
+                panic!("{carrier} {place}: {guide:?}");
+            };
+            let act = drawn.map_or(start().act.unwrap(), |s| Act::CastStroke {
+                slot: 0,
+                stroke: *s,
+            });
+            let input = TickInput {
+                aim,
+                act: Some(act),
+                ..Default::default()
+            };
+            cast(&mut s, input);
+            let mut landed = None;
+            for _ in 0..240 {
+                if let Some((_, l, _)) = s.recent_warps().next() {
+                    landed = Some(l);
+                    break;
+                }
+                step(&mut s, TickInput::default());
+            }
+            let landed = landed.unwrap_or_else(|| panic!("{carrier} {place} never arrived"));
+            // Moving lava may stop a jet elsewhere than the guide of a still world foresaw.
+            if place != "lava" {
+                assert_eq!(landed, guide, "{carrier} {place}");
+                assert_eq!(landed.centre, Some(there));
+            }
+            let at = landed.centre.unwrap();
+            assert!((at.x - from.x).abs() > 20, "{carrier} {place}: {at:?}");
+            assert_eq!(pos(&s), at, "{carrier} {place}");
+            assert!(!s.artificers()[0].grounded, "{carrier} {place}");
+            // Lava is thick, and turns to stone under a spell of Water.
+            if place != "lava" {
+                idle(&mut s, 12);
+                let now = &s.artificers()[0];
+                assert!(
+                    !now.alive || now.pos.y > at.y,
+                    "{carrier} {place}: it falls"
+                );
+            }
+        }
+    }
+}
+
+/// Clean ground right beside the end still wins over the air, and over lava.
+#[test]
+fn a_warp_prefers_clean_ground_beside_its_end() {
+    let s = sandbox("line warp");
+    let guide = s.warp_guide(ME, 0, 0, 100, None).unwrap();
+    let at = guide.centre.unwrap();
+    assert_eq!(at.y + 7, FEET as i32 + 1, "{guide:?}");
 }
 
 #[test]

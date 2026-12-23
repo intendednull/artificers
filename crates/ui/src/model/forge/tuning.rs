@@ -122,10 +122,7 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
         };
         let (after, _) = measurement(t, &trial, shifted, key);
         let (next, next_fee) = sim::spell_points_and_cooldown_fee(t, &trial);
-        let capped = enabled
-            && add
-            && (split_info.is_some_and(|(rays, _, _)| rays >= 5)
-                || (active || key == "cooldown_up") && next == current);
+        let capped = enabled && add && (active || key == "cooldown_up") && next == current;
         let mut extra = String::new();
         let change = if !enabled {
             "max · rail full".to_owned()

@@ -35,7 +35,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::hub_session::is_paint;
+use crate::hub_session::{is_paint, join_paint, paint_strokes};
 use crate::relay_link::{AnyTransport, with_endpoint};
 use agent::{Bot, Controller, Detail, EventLog, MatchInfo, TurnPlan};
 use bevy::platform::time::Instant;
@@ -1631,44 +1631,12 @@ impl Net {
             return;
         }
         let (w, h) = sb.live_sim().size();
-        // `hud.rs::world_paint` expands each painted point into a 5x5 block (25 cells).
-        // For a single click (<= 25 cells), queue one crisp brush stamp at the center so it lands
-        // on the very next tick; for a drag path, spatially subsample stamps >= 4 px apart.
-        if cells.len() <= 25 {
-            let c = cells[cells.len() / 2];
-            if c.x < w && c.y < h {
-                sb.queue.push_back(Act::Sandbox(sim::SandboxOp::Paint {
-                    x: c.x,
-                    y: c.y,
-                    mat: sb.paint_mat,
-                    radius: 4,
-                }));
-            }
-            return;
-        }
-        let mut last: Option<(u16, u16)> = None;
-        let mut pushed = 0usize;
-        for c in cells {
-            if c.x >= w || c.y >= h {
-                continue;
-            }
-            if let Some((lx, ly)) = last {
-                let dx = i32::from(c.x) - i32::from(lx);
-                let dy = i32::from(c.y) - i32::from(ly);
-                if dx * dx + dy * dy < 16 {
-                    continue;
-                }
-            }
-            sb.queue.push_back(Act::Sandbox(sim::SandboxOp::Paint {
-                x: c.x,
-                y: c.y,
-                mat: sb.paint_mat,
-                radius: 4,
-            }));
-            last = Some((c.x, c.y));
-            pushed += 1;
-            if pushed >= 16 {
-                break;
+        let pts: Vec<_> = (cells.iter().map(|c| (c.x, c.y)))
+            .filter(|&(x, y)| x < w && y < h)
+            .collect();
+        for act in paint_strokes(&pts, sb.paint_mat) {
+            if !(sb.queue.back_mut()).is_some_and(|last| join_paint(last, &act)) {
+                sb.queue.push_back(act);
             }
         }
     }
@@ -2650,7 +2618,7 @@ impl Net {
                 let Some(sb) = &mut self.sandbox else {
                     break;
                 };
-                if matches!(input.act, Some(Act::Sandbox(sim::SandboxOp::Paint { .. }))) {
+                if input.act.as_ref().is_some_and(is_paint) {
                     sb.paint_ops = sb.paint_ops.saturating_add(1);
                 }
                 sb.sim.tick(input, &mut ev);
@@ -5171,7 +5139,7 @@ pub(crate) mod tests {
     }
 
     /// Feedback 6b3f45cf: a fast stroke is a handful of pointer samples far apart. The brush must
-    /// cover everything between them, and be done within a second.
+    /// cover everything between them, on the next tick.
     #[test]
     fn a_fast_stroke_in_practice_leaves_no_gaps() {
         let mut c = Core::with_mode(Mode::Real);
@@ -5181,22 +5149,20 @@ pub(crate) mod tests {
         let stone = real_catalog().mat("Stone").expect("Stone");
         with_net(|n| n.sandbox.as_mut().unwrap().paint_mat = stone);
         let samples = [(60, 40), (190, 62), (330, 48)];
-        let mut last = samples[0];
-        for to in samples {
-            let dabs = std::iter::once(to).filter(|_| to == samples[0]);
-            for (x, y) in dabs.chain(crate::ui_view::input::dabs(last, to)) {
-                last = (x, y);
-                c.act(UiAction::Canvas {
-                    id: QaId::parse("canvas.hud.world").unwrap(),
-                    op: ui::CanvasOp::Paint { x, y },
-                });
-            }
+        for (k, (x, y)) in samples.into_iter().enumerate() {
+            c.act(UiAction::Canvas {
+                id: QaId::parse("canvas.hud.world").unwrap(),
+                op: if k == 0 {
+                    ui::CanvasOp::StrokeStart { x, y }
+                } else {
+                    ui::CanvasOp::StrokeMove { x, y }
+                },
+            });
         }
-        assert_eq!(last, samples[2], "right up to the pointer");
         // A cast goes ahead of the paint still waiting.
         with_net(|n| {
             let paint = n.sandbox.as_ref().unwrap().queue.len();
-            assert!(paint > proto::MAX_SEAT_QUEUE_TICKS, "{paint}");
+            assert_eq!(paint, 1, "all of it in one act");
         });
         let casts = with_net(|n| n.cast_seq).unwrap();
         click(&mut c, "btn.hud.spell.0");
@@ -5207,9 +5173,7 @@ pub(crate) mod tests {
         });
         c.tick(34);
         assert_eq!(with_net(|n| n.cast_seq), Some(casts + 1), "at once");
-        for _ in 0..60 {
-            c.tick(17);
-        }
+        c.tick(17);
         with_net(|n| {
             let sim = n.sim().unwrap();
             let w = usize::from(sim.size().0);

@@ -3971,7 +3971,9 @@ fn aim_marks(preview: &ShotPreview, size: (u16, u16), every: u8, marks: &mut Vec
         if preview.instant { every * 4 } else { every },
         24,
     );
-    for other in &preview.extra_paths {
+    // A Split of a hundred rays reads as well from sixteen of them, and costs a sixth to draw.
+    let skip = preview.extra_paths.len().div_ceil(16).max(1);
+    for other in preview.extra_paths.iter().step_by(skip) {
         path(other, AimMark::Companion { vertical: false }, every, 12);
     }
     let Some(impact) = preview.impact else { return };
@@ -4619,6 +4621,20 @@ mod tests {
             12
         );
         assert!(marks.iter().all(|(_, m)| *m != AimMark::Exit));
+
+        // The largest Split: the rays shown are spread over all of it.
+        preview.impact = None;
+        preview.extra_paths = (0..98).map(|x| vec![Px { x, y: 9 }; 40]).collect();
+        marks.clear();
+        aim_marks(&preview, (512, 288), 4, &mut marks);
+        let mut shown: Vec<i32> = (marks.iter())
+            .filter(|(_, m)| matches!(m, AimMark::Companion { .. }))
+            .map(|(p, _)| p.x as i32)
+            .collect();
+        shown.dedup();
+        assert!((14..=16).contains(&shown.len()), "{shown:?}");
+        assert!(shown.windows(2).all(|w| w[1] - w[0] == shown[1] - shown[0]));
+        assert!(marks.len() <= 24 + 16 * 12);
     }
 
     #[test]

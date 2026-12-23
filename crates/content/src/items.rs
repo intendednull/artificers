@@ -638,7 +638,8 @@ pub(crate) fn read_stored_document(
 ///
 /// Format 2 bytes are losslessly up-converted to `SpellbookDoc { book, looks: None }`.
 pub fn decode_spellbook_doc(bytes: &[u8], tables: &Tables) -> Result<SpellbookDoc, ItemCodecError> {
-    let doc = decode_spellbook_doc_raw(bytes)?;
+    let mut doc = decode_spellbook_doc_raw(bytes)?;
+    crate::drop_free_splits(tables, &mut doc.book);
     validate_spellbook(tables, &doc.book).map_err(ItemCodecError::InvalidBook)?;
     if let Some(ref looks) = doc.looks {
         validate_item_looks(looks).map_err(ItemCodecError::InvalidLooks)?;
@@ -655,6 +656,7 @@ pub fn decode_spellbook_doc_lenient(
     tables: &Tables,
 ) -> Result<SpellbookImportReport, ItemCodecError> {
     let mut doc = decode_spellbook_doc_raw(bytes)?;
+    crate::drop_free_splits(tables, &mut doc.book);
     validate_spellbook(tables, &doc.book).map_err(ItemCodecError::InvalidBook)?;
     let dropped_looks = match doc.looks.as_ref() {
         Some(looks) => match validate_item_looks(looks) {

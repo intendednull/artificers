@@ -155,9 +155,16 @@ fn water_does_not_douse_burning_oil_and_reports_no_contact() {
     let t = tables();
     let mut sim = pool(&t, "Bedrock", &[(110..FLOOR, "Water"), (108..110, "Oil")]);
     let [oil, fire, ember, water] = ["Oil", "Fire", "Ember", "Water"].map(|n| material(&t, n));
+    // A flame that touches water is doused, and that is a contact of its own.
     let flames = |sim: &Sim| {
-        let mut cells = sim.cells().iter();
-        cells.any(|c| c.mat == fire || c.mat == ember)
+        let (cells, w) = (sim.cells(), usize::from(WIDTH));
+        let wet = |i: usize| cells.get(i).is_some_and(|c| c.mat == water);
+        cells.iter().enumerate().any(|(i, c)| {
+            (c.mat == fire || c.mat == ember)
+                && [i + 1, i.wrapping_sub(1), i + w, i.wrapping_sub(w)]
+                    .into_iter()
+                    .any(wet)
+        })
     };
     let mut checked = 0;
     for n in 0..900 {
@@ -180,7 +187,61 @@ fn water_does_not_douse_burning_oil_and_reports_no_contact() {
             assert!(!contacts.iter().any(|c| c.a == water || c.b == water));
         }
     }
-    assert!(checked > 0, "no tick with burning oil and without flames");
+    assert!(
+        checked > 0,
+        "no tick with burning oil and no flame on the water"
+    );
+}
+
+/// Water that spread sideways pushed burning oil aside before its turn, tick after tick, so the oil
+/// never burned out (noted in PR #40).
+#[test]
+fn oil_burns_out_between_moving_water_as_it_does_on_stone() {
+    let t = tables();
+    let [oil, fire, water] = ["Oil", "Fire", "Water"].map(|n| material(&t, n));
+    // Ticks that a lit cell burns on average, with `wet` of ten cells of the surface row water.
+    let burn = |wet: u16, below: &str| {
+        let (mut lit, mut ticks) = (0, 0);
+        for seed in 0..6u16 {
+            let mut s = pool(&t, "Bedrock", &[(110..FLOOR, below)]);
+            for x in 0..SPAN {
+                let mat = if (x * 7 + seed) % 10 < wet {
+                    water
+                } else {
+                    oil
+                };
+                s.paint_cell(LEFT + x, 109, mat);
+                if x % 4 == 0 {
+                    s.paint_cell(LEFT + x, 108, fire);
+                }
+            }
+            let mut most = 0;
+            for tick in 0.. {
+                s.tick(TickInput::default(), &mut Vec::new());
+                let burning =
+                    |c: &&sim::Cell| c.mat == oil && c.flags.contains(sim::CellFlags::BURNING);
+                let n = s.cells().iter().filter(burning).count();
+                (most, ticks) = (most.max(n), ticks + n);
+                if tick > 60 && n == 0 {
+                    break;
+                }
+                assert!(
+                    tick < 900,
+                    "{wet} tenths of water, seed {seed}: it still burns"
+                );
+            }
+            lit += most;
+        }
+        ticks / lit.max(1)
+    };
+    let stone = burn(0, "Bedrock");
+    for wet in [0, 1, 3, 5] {
+        let n = burn(wet, "Water");
+        assert!(
+            n.abs_diff(stone) <= stone / 5,
+            "{wet}: {n} ticks, {stone} on stone"
+        );
+    }
 }
 
 /// The cells that land in `ticks` ticks.

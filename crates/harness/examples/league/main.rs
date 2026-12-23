@@ -143,6 +143,7 @@ fn parse(t: &Tables, v: &Value) -> Result<Entry, String> {
         *book.slot_mut(i as u8).ok_or("missing shortcut")?.0 =
             content::starter::recipe(t, i, recipe.as_str().ok_or("recipe must be text")?)?;
     }
+    content::drop_free_splits(t, &mut book);
     sim::validate_spellbook(t, &book).map_err(|e| {
         let prices: Vec<_> = book
             .spells
