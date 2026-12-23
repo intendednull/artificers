@@ -8,13 +8,16 @@
 use serde::{Deserialize, Serialize};
 
 use super::Sim;
+use super::ca::{cell_rng, tick_key};
 use super::status;
 use crate::tables::StatusKind;
 use crate::trig::isqrt;
 use crate::{
     ARTIFICER_H, ARTIFICER_W, ArtificerId, DamageCause, DamageKind, FOOTSTEP_PX, Fx, MatId, Phase,
-    Px, STATUS_KINDS, SeatId, SimEvent, Tables, TurnPhase,
+    Px, STATUS_KINDS, SeatId, SimEvent, StampKind, Tables, TurnPhase,
 };
+
+const SALT_CRUMBLE: u64 = 0x4352_554D_424C_4500;
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
 
@@ -68,6 +71,9 @@ const IMPACT_MAX: u16 = 20;
 pub(super) const REST_SPEED: Fx = 64;
 /// How far a buried artificer is lifted out of the terrain per tick, at most.
 const UNSTICK_PX: i32 = 24;
+/// Ticks inside solid rock, with nowhere to lift them, before it crumbles around a player at the
+/// top edge: a third of a second.
+const ENTOMBED_TICKS: u8 = 20;
 /// Map edges for artificers (QA1 F4, Neon's ruling): `false` = the left and right edges are walls
 /// (only the bottom is the abyss); `true` = walking or flying off a side rings out, as the
 /// bottom does. Bodies always leave through the sides and the bottom; the sky stays open to them.
@@ -578,6 +584,7 @@ impl Sim {
             self.count_hover(thrust);
             self.state.artificers[i] = w;
         }
+        self.free_the_entombed(out);
     }
 
     /// Moves every living artificer one tick using per-seat movement `intents` (Live / open Sandbox).
@@ -601,6 +608,65 @@ impl Sim {
             self.count_hover(thrust);
             self.state.artificers[i] = w;
         }
+        self.free_the_entombed(out);
+    }
+
+    /// Whoever was lifted all the way to the top edge and is still encased there gets a hole of their
+    /// own size, so they can walk, dig or fall out of it (INV-6). Rock that nothing can break moves them
+    /// to the nearest free place instead, wherever that is.
+    fn free_the_entombed(&mut self, out: &mut Vec<SimEvent>) {
+        for i in 0..self.state.artificers.len() {
+            let w = &self.state.artificers[i];
+            let (px, py) = w.px();
+            // The search below looks at the whole map, so a hopeless case retries only now and then.
+            let due = w.stuck == ENTOMBED_TICKS
+                || w.stuck > ENTOMBED_TICKS && self.state.tick.is_multiple_of(64);
+            if !w.alive || py > 0 || !due || !self.overlaps_solid(px, py) {
+                continue;
+            }
+            let key = tick_key(self.state.seed, self.state.tick, SALT_CRUMBLE);
+            for y in py..py + H {
+                for x in px..px + W {
+                    let breaks = self.cell_mat(x, y).is_some_and(|m| {
+                        let i = self.info(m);
+                        matches!(i.phase, Phase::Solid | Phase::Powder) && i.hardness < u8::MAX
+                    });
+                    if breaks {
+                        let air = self.new_cell(MatId::AIR, cell_rng(key, x as u16, y as u16));
+                        self.put(x as u16, y as u16, air); // on the grid (cell_mat)
+                    }
+                }
+            }
+            let at = self.state.artificers[i].centre();
+            out.push(SimEvent::Stamp {
+                kind: StampKind::Erase,
+                at,
+                to: at,
+                size: ARTIFICER_W,
+                mat: MatId::AIR,
+            });
+            if !self.free(px, py)
+                && let Some((nx, ny)) = self.nearest_free(px, py)
+            {
+                let w = &mut self.state.artificers[i];
+                (w.x, w.y) = ((nx << 8) | 0x80, (ny << 8) | 0x80);
+                (w.vx, w.vy) = (0, 0);
+                w.fall_top = ny;
+            }
+        }
+    }
+
+    /// The free hitbox position nearest to `(px, py)` on the map, ring by ring.
+    fn nearest_free(&self, px: i32, py: i32) -> Option<(i32, i32)> {
+        let (w, h) = (i32::from(self.state.w) - W, i32::from(self.state.h) - H);
+        let open =
+            |(x, y): &(i32, i32)| (0..=w).contains(x) && (0..=h).contains(y) && self.free(*x, *y);
+        (1..=w.max(h)).find_map(|r| {
+            let sides = (-r..=r).flat_map(|k| [(px + k, py + r), (px + k, py - r)]);
+            let ends = (-r..=r).flat_map(|k| [(px + r, py + k), (px - r, py + k)]);
+            let near = |&(x, y): &(i32, i32)| ((x - px).pow(2) + (y - py).pow(2), y, x);
+            sides.chain(ends).filter(open).min_by_key(near)
+        })
     }
 
     /// Counts one tick of hover thrust at column `x` for the tick's sound statistics.
