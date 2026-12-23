@@ -84,7 +84,7 @@ Two of these reasons are about our script and not the rune, so this is no case f
 | A book over 100 points passes with its Splits cut to four (sonnet-01, 05, 08, 10) | A real bug in the league runner. Fixed, with a test. No frozen book was cut |
 | A shot that isn't found gives no reason (sonnet-01, 03) | True. In the backlog |
 | `damage_if_every_ray_lands` is below the measured damage (sonnet-04, 08, 09) | True: it leaves out slams, falls and Gunpowder. In the backlog |
-| One Phase Step on a straight exploding Fan does 1 damage at 100 px, two do 280 (sonnet-03) | Seen again: 3 against 195, and 185 with none. Not explained yet. In the backlog |
+| One Phase Step on a straight exploding Fan does 1 damage at 100 px, two do 280 (sonnet-03) | Seen again: 3 against 195, and 185 with none. The first ray's blast throws up embers that set off the other rays, and each step moves that burst 48 px on. In the backlog |
 | One over-budget file fails the whole run, or gives no measurements (sonnet-02, 07) | True. In the backlog |
 | The level range can't show what Dig or Lob are for (sonnet-02, 04, 05, 09) | True. In the backlog: a row with a wall, and one at 30 to 50 px |
 | `ball airburst volcano` is priced at 2 with no warning (sonnet-06) | It does warn, but "Place this rune after an emitter" misled them. The stage has no emitter |
