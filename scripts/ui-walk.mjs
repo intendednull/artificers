@@ -863,7 +863,10 @@ async function runStep(step) {
 const layoutIssues = new Map();
 let reportedSafeArea = safeArea;
 function checkLayout(snap) {
+  const known = new Set(layoutIssues.keys());
   inspectLayout(snap, W, H, reportedSafeArea, layoutIssues);
+  // At once, with the walk's own output around it: a rare one must not wait for the summary.
+  for (const [k, issue] of layoutIssues) if (!known.has(k)) console.log('  layout: ' + issue);
 }
 // Shared walks have a different viewport and safe area in each browser context.
 function inspectLayout(snap, width, height, insets, issues) {
