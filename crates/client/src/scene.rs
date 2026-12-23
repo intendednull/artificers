@@ -4,7 +4,7 @@
 //! synthetic churn grid. Both expose the same flat `&[Cell]` array and `drain_render_dirty`
 //! contract, which is all the uploader ([`crate::world_render`]) sees.
 //!
-//! Starter maps come from `content::builtin::levels()` through the real match-start path
+//! Starter maps come from `play::built_in_maps` through the real match-start path
 //! (`content::local_start` → `content::resolve`), exactly as a local match will. The other sim
 //! scenes build a [`MatchInit`] here from a handmade cavern.
 
@@ -485,8 +485,9 @@ impl WorldSource {
 
 /// A starter level as a local 1v1 duel, through the real start path.
 fn starter(i: usize, seed: u64, tables: &Tables) -> Result<MatchInit, String> {
-    let levels = content::builtin::levels().map_err(|e| format!("starter levels: {e:?}"))?;
-    let (_, level) = levels.get(i).ok_or("no such starter level")?;
+    let (_, level) = crate::play::built_in_maps()
+        .get(i)
+        .ok_or("no such starter level")?;
     let seat = |team| content::LocalSeat {
         team: TeamId(team),
         spellbook: tables.default_spellbook.clone(),

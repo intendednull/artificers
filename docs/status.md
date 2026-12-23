@@ -32,6 +32,9 @@ everything listed under "in the browser on top of v0.38.0" below.
 - A turn survives a network stall. After about eight seconds without a network during your own turn, everything reached the room at once, it
   refused part of it, and the turn sat still: 33 s on a real page, now 6.7 s, with the cast shown once and no reconnect. The page holds back
   once 6.7 s of play is unconfirmed, and sends again what the room refuses, in P2P too (`crates/net/tests/lost_messages.rs`).
+- Music is unpacked four seconds at a time while it plays, sample for sample the same (`scripts/music-walk.mjs`). At match start the page needs
+  339 MB, down from 485, and on a simulated slow phone the worst frame of the first three seconds fell from 160 to 218 ms to 120 to 167 ms.
+  Chromium now loops a battle layer at the end its manifest gives; it used to jump back 6.5 ms early.
 
 **v0.38.0 (SIM 38, protocol 8)** was deployed and tagged at `26ed5e98` on 2026-12-22. The desktop builds are published.
 
@@ -113,7 +116,8 @@ builds are published.
 
 1. **Matches no longer cut off by Fly** (`feat/relay-sleeps-setting`). With two machines awake, Fly's proxy sets one aside about every six
    minutes, even with a match on it, and everyone there reconnects at once. The code is live; the setting waits for the operator.
-2. **Smoother first seconds of a match on slow phones:** music unpacked in pieces, and the match's text prepared ahead of time.
+2. **An Easy Bot that picks spells that reach** (`feat/bots-play-better`). 72% of its casts can't end near the rival, mostly because it picks
+   walls and support spells as attacks. It stays a beginner's bot.
 
 League round 3 is played (SIM 39, 2026-12-23): [results](../playtests/league/README.md) and
 [what it says about the library](../playtests/league/organizer/sonnet-s1-after-round-3.md). The operator decided on 2026-12-22 that the
@@ -520,9 +524,11 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **League checker, from the round 3 entrants:** say why no shot was found (none in reach, or too risky); add a target behind a wall and one 30
   to 50 px away; keep measuring the other files when one is over budget; say that `damage_if_every_ray_lands` leaves out slams, falls and Gunpowder;
   and let the warning for a rune after a trigger say that the stage has no emitter.
-- **The first four seconds of a match have long frames on a slow phone** (2026-12-22, emulated at a quarter of the speed): 270 to
-  290 ms with no bot thinking, so the cause is in the match opening itself. A thinking bot adds to them, up to 443 ms (accepted).
-  See `scripts/bot-think.mjs`, which records every frame.
+- **The opening frame of a match is still about 120 to 170 ms on a slow phone** (2026-12-23, emulated at a quarter of the speed; it was
+  160 to 218 ms, with four to six frames over 120 ms, and is now one or two). No single thing fills it. The first steps of the world are the
+  largest part, about 36 ms; moving one of them to the next frame would save about 20 ms, but it touches the match's timing.
+- **Preparing the shaders takes about 1.2 s of the loading time on a slow phone** (2026-12-23, emulated at a quarter of the speed). About half
+  of it is reading the shader source, so doing that when the game is built could remove it. That needs a new build step: a unit of its own.
 - **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
   your own turn ends, and nothing on screen says so. Today only the Burning description does, which every Lava tooltip shows.
 - **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form
