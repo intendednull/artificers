@@ -7,6 +7,7 @@ mod beginner;
 mod blame;
 mod escape;
 mod explain;
+mod film;
 mod live;
 mod measure;
 mod shake;
@@ -331,6 +332,7 @@ fn duel(
     seed: u64,
     players: [&Entry; 2],
     options: Options,
+    inputs: &mut film::Inputs,
 ) -> Value {
     let mut init = opening(t, level, seed);
     for (seat, entry) in init.seats.iter_mut().zip(players) {
@@ -387,6 +389,9 @@ fn duel(
             Needs::All => unreachable!(),
         };
         events.clear();
+        if let Needs::Input(seat) = sim.needs() {
+            inputs.push((seat, sim.turn().turn, input));
+        }
         // Read before the tick: a fall can end the turn it happened in.
         let acting = sim.turn().active_artificer.map(|a| usize::from(a.0));
         let turn = sim.turn().turn;
@@ -524,7 +529,7 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+        .ok_or("use --catalog, --check FILE or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));
@@ -538,6 +543,7 @@ fn main() -> Result<(), String> {
     };
     let mut options = Options::default();
     let (mut guided, mut bot, mut beginner) = (None, None, false);
+    let mut replay = None;
     for o in args.get(4..).unwrap_or_default() {
         let bad = || format!("unknown option {o}");
         match o.split_once('=') {
@@ -549,6 +555,10 @@ fn main() -> Result<(), String> {
             None if o == "--blame" => options.blame = true,
             None if o == "--versus" => options.versus = true,
             None if o == "--beginner" => beginner = true,
+            Some(("--replay", v)) => {
+                let (i, file) = v.split_once(',').ok_or_else(bad)?;
+                replay = Some((i.parse::<usize>().map_err(|_| bad())?, file.to_owned()));
+            }
             Some(("--aim-error", v)) => {
                 options.shake = shake::Shake::parse(v).ok_or_else(bad)?;
             }
@@ -655,6 +665,31 @@ fn main() -> Result<(), String> {
         .ok_or("invalid repeats")?;
     let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
     let jobs = schedule(entries.len(), levels.len(), round, repeats);
+    if let Some((index, file)) = replay {
+        // The one duel, by its line in the log (the first is 0), and the file to watch it from.
+        let &(map, seed, pair) = jobs.get(index).ok_or("no such duel")?;
+        let (name, level) = &levels[map];
+        let players = pair.map(|i| &entries[i]);
+        let mut inputs = Vec::new();
+        let row = duel(&t, name, level, seed, players, options, &mut inputs);
+        let mut init = opening(&t, level, seed);
+        for (seat, entry) in init.seats.iter_mut().zip(players) {
+            seat.spellbook = entry.book.clone();
+        }
+        let end = u64::from_str_radix(row["hash"].as_str().unwrap_or_default(), 16);
+        let names = players.map(|p| p.book.name.as_str());
+        let bytes = film::save(
+            &t,
+            level,
+            &init,
+            &inputs,
+            names,
+            end.map_err(|e| e.to_string())?,
+        )?;
+        std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+        println!("{row}");
+        return Ok(());
+    }
     // Fixed output order regardless of wall clock and worker count.
     for batch in jobs.chunks(4) {
         std::thread::scope(|scope| {
@@ -674,7 +709,7 @@ fn main() -> Result<(), String> {
                     let entries = &entries;
                     scope.spawn(move || {
                         if options.live == 0 {
-                            return duel(t, name, level, seed, players, options);
+                            return duel(t, name, level, seed, players, options, &mut Vec::new());
                         }
                         // The pair, then whoever follows them in the roster.
                         let first = pair[0].max(pair[1]) + 1;

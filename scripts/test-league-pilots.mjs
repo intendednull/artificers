@@ -258,6 +258,19 @@ test('a round played with an aim error says so in its log, and differs from one 
     assert.notDeepEqual(shaken.slice(1).map(g=>g.hash),exact.slice(1).map(g=>g.hash));
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
+test('one duel of a round can be saved as a replay that ends like the recorded one',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-replay-'));
+  try{
+    const runner=process.env.LEAGUE_RUNNER || join(process.env.CARGO_TARGET_DIR || 'target','release','examples','league');
+    const file=join(dir,'entries.json'), film=join(dir,'duel.artreplay');
+    writeFileSync(file,JSON.stringify(read('playtests/league/sonnet-s1/round-2-entries.json').slice(0,2)));
+    const play=(...more)=>execFileSync(runner,[file,'1','1','--aim-error=3,3',...more],{encoding:'utf8',stdio:'pipe'}).trim().split('\n').map(JSON.parse);
+    // The runner plays the file back itself and refuses one that ends differently.
+    assert.equal(play('--replay=1,'+film)[1].hash,play()[2].hash);
+    assert.equal(readFileSync(film).subarray(0,4).toString(),'ARRP');
+    assert.throws(()=>play('--replay=2,'+film),e=>/no such duel/.test(e.stderr));
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
 test('from round 2 on, collection names every script that would fire blind',()=>{
   const dir=mkdtempSync(join(tmpdir(),'artificers-blind-'));
   try{
