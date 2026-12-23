@@ -207,8 +207,11 @@ test('a handed out round works from its own folder and never carries organizer n
       for(const entry of readdirSync(root,{recursive:true,withFileTypes:true})) if(entry.isFile())
         assert.ok(!readFileSync(join(entry.parentPath,entry.name)).includes(secret),entry.name);
     assert.deepEqual(readdirSync(home('helium-01')).sort(),
-      ['brief.txt','catalog.json','check.sh','history.json','matches','packet.md','reactions.json']);
+      ['brief.txt','catalog.json','check.sh','history.json','matches','packet.md','reactions.json','start.txt']);
     assert.ok(!readFileSync(join(home('helium-01'),'check.sh'),'utf8').includes(process.cwd()));
+    const start=readFileSync(join(home('helium-02'),'start.txt'),'utf8');
+    assert.ok(start.startsWith('You are entrant helium-02 in round 1 ') && start.includes('Your folder is '+home('helium-02')+'\n'));
+    assert.ok(!start.includes(process.cwd()));
     assert.throws(()=>handout('give',dir,'1'),e=>/already handed out/.test(e.stderr));
     const [one,two]=read(sample);
     writeFileSync(join(home('helium-01'),'submission.json'),JSON.stringify(one));
@@ -230,6 +233,31 @@ test('a handed out round works from its own folder and never carries organizer n
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
+test('history counts the runner\'s reviews and leaves their duels in the matches file',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-reviews-'));
+  try{
+    invoke('prepare',dir,'1','2','playtests/league/sonnet-s1');
+    const round=read(join(dir,'build-1','history.json')).find(r=>r.round===2);
+    assert.equal(round.feedback.filter(f=>f.entrant).length,10);
+    assert.deepEqual(round.feedback.at(-1),{reviews:{'One side never cast':85}});
+    assert.ok(round.feedback.every(f=>!f.game));
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+test('a round played with an aim error says so in its log, and differs from one without',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-aim-'));
+  try{
+    const file=join(dir,'entries.json');
+    writeFileSync(file,JSON.stringify(read('playtests/league/sonnet-s1/round-2-entries.json').slice(0,2)));
+    const play=(name,...aim)=>{
+      execFileSync('node',['scripts/spell-league.mjs',join(dir,name),file,'1','1',...aim],{encoding:'utf8',stdio:'pipe'});
+      return readFileSync(join(dir,name,'round-1.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
+    };
+    const [exact,shaken]=[play('exact'),play('shaken','90,0')];
+    assert.equal(exact[0].aim_error,undefined);
+    assert.deepEqual(shaken[0].aim_error,{degrees:90,power:0});
+    assert.notDeepEqual(shaken.slice(1).map(g=>g.hash),exact.slice(1).map(g=>g.hash));
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
 test('from round 2 on, collection names every script that would fire blind',()=>{
   const dir=mkdtempSync(join(tmpdir(),'artificers-blind-'));
   try{

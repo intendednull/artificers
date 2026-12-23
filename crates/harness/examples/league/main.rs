@@ -634,11 +634,13 @@ fn main() -> Result<(), String> {
         let guided = entries.iter().filter(|e| e.script.guided()).count();
         eprintln!("Scripts: {guided} guided, {} blind", entries.len() - guided);
     }
-    println!(
-        "{}",
-        json!({"sim":sim::SIM_VERSION,"pilots":pilots(&entries),"content":format!("{:016x}",t.content_hash),
-        "round":round,"books":books})
-    );
+    let mut header = json!({"sim":sim::SIM_VERSION,"pilots":pilots(&entries),"content":format!("{:016x}",t.content_hash),
+        "round":round,"books":books});
+    let shake = options.shake;
+    if shake.aim > 0 || shake.power > 0 {
+        header["aim_error"] = json!({"degrees": shake.aim / 10, "power": shake.power});
+    }
+    println!("{header}");
     if check {
         return Ok(());
     }

@@ -4,9 +4,9 @@ import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {pilots} from './league-logs.mjs';
 
-const [, , directory, file, number, repeats = '5'] = process.argv;
-if (!directory || !file || !/^[1-9]\d?$/.test(repeats) || !/^[1-9]\d?$/.test(number))
-  throw Error('Usage: node scripts/spell-league.mjs SEASON ENTRIES.json ROUND [pairs per matchup]');
+const [, , directory, file, number, repeats = '5', aimError] = process.argv;
+if (!directory || !file || !/^[1-9]\d?$/.test(repeats) || !/^[1-9]\d?$/.test(number) || (aimError && !/^\d+,\d+$/.test(aimError)))
+  throw Error('Usage: node scripts/spell-league.mjs SEASON ENTRIES.json ROUND [pairs per matchup] [aim error as DEGREES,POWER]');
 const read = path => JSON.parse(readFileSync(path,'utf8'));
 const save = (path,value) => writeFileSync(path,JSON.stringify(value,null,2)+'\n',{flag:'wx'});
 const round=Number(number);
@@ -32,9 +32,10 @@ if(round>1 && JSON.stringify(identities(entries))!==JSON.stringify(identities(re
 if (existsSync(prefix+'-entries.json')) throw Error('That round is already archived');
 mkdirSync(directory,{recursive:true});
 const runner=process.env.LEAGUE_RUNNER || join(process.env.CARGO_TARGET_DIR || 'target','release','examples','league');
-const log=execFileSync(runner,[file,String(round),repeats],{encoding:'utf8',maxBuffer:64<<20});
+const log=execFileSync(runner,[file,String(round),repeats,...(aimError?['--aim-error='+aimError]:[])],{encoding:'utf8',maxBuffer:64<<20});
 const [header,...games]=log.trim().split('\n').map(line=>JSON.parse(line));
 if (games.length!==entries.length*(entries.length-1)*Number(repeats)) throw Error('Incomplete round');
+if (aimError && [header.aim_error?.degrees,header.aim_error?.power].join()!==aimError) throw Error('The runner did not record the aim error. Rebuild it from this checkout.');
 if (header.pilots!==played) throw Error('The runner did not record '+played+' scripts. Rebuild it from this checkout.');
 const table=entries.map(({name,provider,model,entrant,spells},i)=>({name,provider,model,entrant,points:header.books[i].points,wins:0,losses:0,draws:0,
   spells:spells.map(recipe=>({recipe,casts:0,damage:0,winningCasts:0}))}));
