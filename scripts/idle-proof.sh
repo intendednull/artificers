@@ -2,7 +2,7 @@
 # Shows on the live site that a quiet match keeps its connections and that the Machines then stop
 # by themselves:
 #
-#   scripts/idle-proof.sh APP TOKEN_PATH [MINUTES]     (run inside `nix develop .#headless`)
+#   scripts/idle-proof.sh TOKEN_PATH [MINUTES]     (run inside `nix develop .#headless`)
 #
 # 1. Both Machines must be awake. Right after a deploy they are; otherwise a plain page request to
 #    each wakes them, as any visitor does.
@@ -13,9 +13,9 @@
 # path. The app needs RELAY_IDLE_EXIT_SECS and `auto_stop_machines = "off"`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=${1:?usage: idle-proof.sh APP TOKEN_PATH [MINUTES]} token=${2:?TOKEN_PATH} minutes=${3:-20}
+app=artificers token=${1:?usage: idle-proof.sh TOKEN_PATH [MINUTES]} minutes=${2:-20}
 [[ -r $token ]] || { echo "idle-proof: cannot read the token file" >&2; exit 2; }
-url=${IDLE_PROOF_URL:-https://$app.fly.dev} # another address only to test this script
+url=${IDLE_PROOF_URL:-https://artificers.fly.dev} # another address only to test this script
 say() { echo "[$(date -u +%H:%M:%SZ)] $*"; }
 machines() { FLY_API_TOKEN="$(cat "$token")" flyctl machines list --app "$app" --json; }
 states() { machines | jq -r 'sort_by(.id) | map("\(.id) \(.state)") | join(", ")'; }
