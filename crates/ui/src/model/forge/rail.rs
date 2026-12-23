@@ -4,12 +4,21 @@
 use super::*;
 use std::ops::Range;
 
-const WINDOW: usize = 5;
+/// The row of sockets a legacy fixture always has.
+const SOCKETS: usize = 5;
 
-/// Before paging, two arrow targets can make room for the append tile.
-/// Keep the complete five-rune recipe visible on both layouts.
-pub(super) fn visible_len(len: usize) -> usize {
-    if len <= WINDOW + 1 { len } else { WINDOW }
+/// How many groups show beside the two arrows. A phone's stay 44 px wide, for a finger.
+fn window(layout: crate::LayoutMode) -> usize {
+    match layout {
+        crate::LayoutMode::Desktop => 8,
+        crate::LayoutMode::CompactTouch => 6,
+    }
+}
+
+/// Without the arrows there is room for one more.
+pub(super) fn visible_len(layout: crate::LayoutMode, len: usize) -> usize {
+    let most = window(layout);
+    if len <= most + 1 { len } else { most }
 }
 
 pub(super) fn id<'a>(t: &'a sim::Tables, r: &ModuleRef) -> &'a str {
@@ -65,7 +74,7 @@ pub(super) fn window_len(t: &sim::Tables, groups: &[Range<usize>]) -> usize {
     if t.modules.iter().any(|m| m.id == "ball") {
         groups.len() + usize::from(groups.last().is_none_or(|g| g.end < SPELL_MAX_MODULES))
     } else {
-        groups.len().max(WINDOW)
+        groups.len().max(SOCKETS)
     }
 }
 
@@ -228,7 +237,7 @@ impl UiModel {
         if let Some(ordinal) = groups.iter().position(|g| g.contains(&raw)) {
             self.forge.slot = u8::try_from(groups[ordinal].start).ok();
             let len = window_len(&self.cat.tables, &groups);
-            let width = visible_len(len);
+            let width = visible_len(self.layout, len);
             let end = if ordinal + 1 == groups.len() {
                 len
             } else {
@@ -245,18 +254,66 @@ impl UiModel {
 
     fn clamp_window(&mut self) {
         let len = window_len(&self.cat.tables, &self.rail_groups());
-        self.forge.start = self.forge.start.min(len - visible_len(len));
+        self.forge.start = self.forge.start.min(len - visible_len(self.layout, len));
     }
 
     pub(super) fn shift_window(&mut self, forward: bool) {
-        let window = &mut self.forge.start;
-        *window = if forward {
-            *window + WINDOW - 1
-        } else {
-            window.saturating_sub(WINDOW - 1)
-        };
-        self.clamp_window();
+        let page = window(self.layout) as i32 - 1;
+        self.scroll_rail(if forward { page } else { -page });
         self.forge.slot = None;
+    }
+
+    /// Moves the rail along by some groups, for a rune that is being dragged. Keeps the selection.
+    pub fn scroll_rail(&mut self, by: i32) {
+        self.forge.start = self.forge.start.saturating_add_signed(by as isize);
+        self.clamp_window();
+        self.bump_view();
+    }
+
+    /// Puts group `src` where `dst` is, past it when moving right. `dst` can be the open end.
+    pub(super) fn move_group(&mut self, src: usize, dst: usize) {
+        let groups = self.rail_groups();
+        let Some(span) = groups.get(src).cloned() else {
+            return;
+        };
+        let end = groups.last().map_or(0, |g| g.end);
+        let to = if src < dst {
+            groups.get(dst).map_or(end, |g| g.end) - span.len()
+        } else {
+            groups[dst].start
+        };
+        let w = self.forge.spell;
+        if src != dst
+            && let Some((spell, _)) = self.edit_book().slot_mut(w)
+        {
+            let runes: Vec<_> = spell.0.drain(span).collect();
+            spell.0.splice(to..to, runes);
+            self.focus_rune(to);
+        }
+    }
+
+    /// A rune of this spell whose slot has scrolled out of view: it can still be dropped.
+    pub(in crate::model) fn carried_rune(&self, from: &QaId) -> bool {
+        self.screen == Screen::Spellcraft
+            && self.modals.is_empty()
+            && (from.as_str().strip_prefix("slot.craft.rune."))
+                .and_then(|i| i.parse::<usize>().ok())
+                .is_some_and(|i| i < self.rail_groups().len())
+    }
+
+    /// The selected group and its neighbour on one side, if both exist.
+    pub(super) fn step_target(&self, right: bool) -> Option<(usize, usize)> {
+        let raw = usize::from(self.forge.slot?);
+        let groups = self.rail_groups();
+        let src = groups.iter().position(|g| g.contains(&raw))?;
+        let dst = if right { src + 1 } else { src.checked_sub(1)? };
+        (dst < groups.len()).then_some((src, dst))
+    }
+
+    pub(super) fn step_rune(&mut self, right: bool) {
+        if let Some((src, dst)) = self.step_target(right) {
+            self.move_group(src, dst);
+        }
     }
 
     pub(super) fn remove_rune(&mut self, raw: usize) {

@@ -71,7 +71,7 @@ async function serve(dist) {
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   cleanups.push(() => server.close());
-  return `http://127.0.0.1:${server.address().port}/index.html?light=${opt.light === 'on' ? 1 : 0}${opt.mobile ? '&layout=compact_touch' : ''}`;
+  return `http://127.0.0.1:${server.address().port}/index.html?bot_books=fixed&light=${opt.light === 'on' ? 1 : 0}${opt.mobile ? '&layout=compact_touch' : ''}`;
 }
 
 // Opens a build, casts the scene and leaves the game clock stopped.

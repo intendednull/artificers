@@ -320,7 +320,7 @@ fn retreat(sim: &Sim, info: &MatchInfo, me: &ArtificerView, shot: Shot) -> Retre
         Retreat::Flee => away,
         Retreat::Left | Retreat::HoverLeft => -1,
         Retreat::Right | Retreat::HoverRight => 1,
-        Retreat::Stay | Retreat::To(_) => return usual,
+        Retreat::Stay | Retreat::To(_) | Retreat::Dodge(_) => return usual,
     };
     let mut p = ShotPreview::default();
     let aim = angle_from_decideg(shot.aim);

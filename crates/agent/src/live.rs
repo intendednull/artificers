@@ -10,9 +10,13 @@
 //! way on every run of the same match.
 
 use sim::tables::DeliveryKind;
-use sim::{Act, ArtificerView, PreviewHit, SLOTS, SeatId, ShotPreview, Sim, TickInput, buttons};
+use sim::{
+    Act, ArtificerView, CastExtent, PreviewHit, SLOTS, SeatId, ShotPreview, Sim, TickInput, buttons,
+};
 
 use crate::aim::ShotParams;
+use crate::footwork::{Brake, Care, Footwork, brakes, room_beside};
+use crate::terrain::{GAS_BRINE_CONDUCT, MaterialRoles, SpellProfile, gas_at_artificer};
 use crate::{BotKind, MatchInfo, world};
 
 /// Shot previews a single decision may run (bounded work per decision).
@@ -21,6 +25,8 @@ pub const MAX_PREVIEWS: usize = 48;
 const PREVIEW_TICKS: u16 = 240;
 /// Never accept a shot that lands this close to the caster.
 const SELF_SAFE_PX: i32 = 36;
+/// Nor, for Tactical, inside its own blast or cloud, up to this far.
+const SELF_SAFE_MAX_PX: i32 = 80;
 
 /// Elevation offsets in tenths of a degree, tried in order from the direct bearing.
 const LIFTS: [i32; 6] = [0, 100, 200, 320, 450, 600];
@@ -29,6 +35,16 @@ const POWERS: [u8; 4] = [100, 80, 60, 45];
 /// A near miss within this many times the tolerance is still worth throwing: the party game
 /// rewards pressure, and blasts reshape the ground either way.
 const NEAR_MISS: i32 = 3;
+
+/// Ticks Tactical gets clear for after it lets out a cloud that turns on whoever stands in it. An
+/// electric one strikes 41 ticks after the cast.
+const CLEAR_TICKS: u32 = 48;
+
+/// Tactical looks around on every decision.
+const CARE: Care = Care {
+    delay: 1,
+    cover: false,
+};
 
 /// Tactical drops in about this far from the nearest enemy, in pixels.
 const RESPAWN_RANGE_PX: i32 = 160;
@@ -42,11 +58,14 @@ pub struct LiveBot {
     next: u32,
     /// Movement held until the next decision.
     held: u8,
-    lift: crate::control::Lift,
+    lift: crate::footwork::Lift,
     /// Decisions in a row that found no shot: the bot is out of position.
     stalled: u16,
     aim: u16,
     preview: ShotPreview,
+    feet: Footwork,
+    /// Getting out of its own cloud: until this tick, and which way.
+    clear: (u32, i32),
 }
 
 impl LiveBot {
@@ -60,6 +79,8 @@ impl LiveBot {
             stalled: 0,
             aim: 0,
             preview: ShotPreview::default(),
+            feet: Footwork::default(),
+            clear: (0, 0),
         }
     }
 
@@ -110,7 +131,31 @@ impl LiveBot {
             }
             None => self.stalled = self.stalled.saturating_add(1),
         }
-        self.held = movement(sim, me, foe, self.stalled);
+        if self.kind == BotKind::Tactical
+            && let Some((slot, aim, _)) = cast
+            && self.cloud(sim, info, slot).is_some()
+        {
+            let left = (900..2700).contains(&crate::decideg_from_angle(aim));
+            self.clear = (tick + CLEAR_TICKS, if left { 1 } else { -1 });
+        }
+        self.held = match self.kind {
+            BotKind::Easy => movement(sim, me, foe, self.stalled),
+            BotKind::Tactical => {
+                let keys = self.feet.keys(sim, me, CARE);
+                let walk = movement(sim, me, foe, self.stalled);
+                let dir =
+                    i32::from(walk & buttons::RIGHT != 0) - i32::from(walk & buttons::LEFT != 0);
+                if tick < self.clear.0 {
+                    self.step_clear(sim, me)
+                } else if self.feet.in_trouble() {
+                    keys
+                } else if dir != 0 && self.feet.trouble_ahead(dir) {
+                    0
+                } else {
+                    walk
+                }
+            }
+        };
         TickInput {
             buttons: self.lift.press(me, self.held | self.brake(me)),
             aim: self.aim,
@@ -120,8 +165,7 @@ impl LiveBot {
 
     /// A tap of hover in a fall that is about to hurt. Easy forgets, as people do.
     fn brake(&self, me: &ArtificerView) -> u8 {
-        let hurts = !me.grounded && me.hover > 0 && me.vy >= BRAKE_SPEED;
-        if hurts && self.kind == BotKind::Tactical {
+        if self.kind == BotKind::Tactical && brakes(me, Brake::Late) {
             buttons::HOVER
         } else {
             0
@@ -161,6 +205,41 @@ impl LiveBot {
         })
     }
 
+    /// Up and back from where the cloud went, or straight up with no room behind.
+    fn step_clear(&self, sim: &Sim, me: &ArtificerView) -> u8 {
+        let dir = self.clear.1;
+        let back = if !room_beside(sim, me, dir) {
+            0
+        } else if dir > 0 {
+            buttons::RIGHT
+        } else {
+            buttons::LEFT
+        };
+        buttons::HOVER | back
+    }
+
+    /// Whether the spell in `slot` lets out a cloud that hurts whoever is in it, and whether that
+    /// is an electric one.
+    fn cloud(&self, sim: &Sim, info: &MatchInfo, slot: u8) -> Option<bool> {
+        let roles = MaterialRoles::from_tables(sim.tables());
+        let (spell, _) = info.book(self.seat)?.slot(slot)?;
+        let p = SpellProfile::of_spell(sim.tables(), &roles, slot, &spell.0)?;
+        (p.places_gas && (p.electric || p.fire_igniter || p.places_oil || p.corrosive))
+            .then_some(p.electric)
+    }
+
+    /// How close to itself Tactical lets a spell land: outside its blast or cloud.
+    fn reach(&self, sim: &Sim, info: &MatchInfo, slot: u8) -> i32 {
+        let area = info
+            .book(self.seat)
+            .and_then(|book| sim::cast_stats(sim.tables(), &book.slot(slot)?.0.0))
+            .map_or(0, |stats| match stats.extent {
+                CastExtent::Blast(n) | CastExtent::Field(n) | CastExtent::Sensor(n) => i32::from(n),
+                _ => 0,
+            });
+        SELF_SAFE_PX.max((area + 12).min(SELF_SAFE_MAX_PX))
+    }
+
     /// The best ready spell and aim against `foe`, within [`MAX_PREVIEWS`] previews.
     fn pick_cast(
         &mut self,
@@ -187,6 +266,14 @@ impl LiveBot {
             })
             .collect();
         ready.sort_by_key(|&(w, s, _)| (core::cmp::Reverse(w), s));
+        // In an electric cloud, letting out another one strikes the whole of it.
+        if self.kind == BotKind::Tactical
+            && sim
+                .gas_snapshot()
+                .is_some_and(|g| gas_at_artificer(&g, sim.size(), me).brine >= GAS_BRINE_CONDUCT)
+        {
+            ready.retain(|&(_, s, _)| self.cloud(sim, info, s) != Some(true));
+        }
         let dx = foe.pos.x - me.pos.x;
         let up = me.pos.y - foe.pos.y;
         let base = crate::decideg_from_angle(crate::obs::bearing(dx, up));
@@ -202,6 +289,10 @@ impl LiveBot {
         let mut near: Option<(i32, u8, u16, u8)> = None;
         for (_, slot, params) in &ready {
             let tol = tolerance(params);
+            let clear = match self.kind {
+                BotKind::Easy => SELF_SAFE_PX,
+                BotKind::Tactical => self.reach(sim, info, *slot),
+            };
             for lift in LIFTS {
                 for power in POWERS {
                     if budget == 0 {
@@ -235,7 +326,7 @@ impl LiveBot {
                         PreviewHit::OutOfBounds if !instant => continue,
                         _ => world::dist(at.x - foe.pos.x, at.y - foe.pos.y),
                     };
-                    let safe = world::dist(at.x - me.pos.x, at.y - me.pos.y) >= SELF_SAFE_PX;
+                    let safe = world::dist(at.x - me.pos.x, at.y - me.pos.y) >= clear;
                     if !safe {
                         if instant {
                             break;
@@ -267,9 +358,6 @@ impl LiveBot {
         .map(|(_, s, a, p)| (s, a, p))
     }
 }
-
-/// Fall speed, Fx/tick, after about 50 px. A touch of hover from there on lands unhurt.
-const BRAKE_SPEED: i32 = 1_100;
 
 /// Approach to mid range, back off when crowded, hover over walls and away from hot ground.
 /// Out of position (`stalled` decisions without a shot) it closes in, and every few decisions it

@@ -356,7 +356,8 @@ mod web {
 
 #[cfg(target_arch = "wasm32")]
 pub use web::{
-    GuestHandshake, GuestPoll, HostHandle, invite_link, room_link, url_p2p_invite, url_room_code,
+    GuestHandshake, GuestPoll, HostHandle, crypto_entropy, invite_link, room_link, url_p2p_invite,
+    url_room_code,
 };
 
 #[cfg(test)]

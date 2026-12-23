@@ -13,6 +13,7 @@
 //   scripts/ui-walk.mjs --e2e --final-tide             idle desktop & reduced-flash phone, local relay only
 //   scripts/ui-walk.mjs --live-pick [--mobile]          Live Trial: zoom in, get knocked out, drop in on the far side of a Large map;
 //                                                       no rendered frame goes black or shows the old zoom (blank-frames.mjs)
+//   scripts/ui-walk.mjs --bot-strip TURNS --query seed=N --shots DIR   film the Easy Bot's turns in a duel
 //   scripts/ui-walk.mjs --jump [--mobile] [--shots DIR] a duel: tap, hold, second press and a jump on an empty tank
 //   scripts/ui-walk.mjs --e2e --own-body [--shots DIR] two pages at a 100 ms round trip: the guest's own body walks, falls,
 //                                                       is thrown, drops in again and is never drawn over 6 px from the room's
@@ -136,7 +137,7 @@ const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
 const livePick = !!opt['live-pick'];
-const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, opt['bot-strip'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -214,7 +215,8 @@ process.on('exit', stopRelay);
 const delay = ownBody
   ? await (await import('./delay-proxy.mjs')).startDelayProxy({port: Number(new URL(RELAY).port || 80), ms: 50}) : null;
 const baseUrl = relay ? `${delay ? `http://127.0.0.1:${delay.port}` : RELAY}/index.html` : `http://127.0.0.1:${port}/index.html`;
-const query = [mobile && 'layout=compact_touch', opt.query].filter(Boolean).join('&');
+// Bots bring a random starter book to a match; a walk meets the same rival every time.
+const query = [mobile && 'layout=compact_touch', !opt.query?.includes('bot_books=') && 'bot_books=fixed', opt.query].filter(Boolean).join('&');
 const pageUrl = query ? `${baseUrl}?${query}` : baseUrl;
 const hub = opt.hub ? await import('./hub-e2e.mjs') : null;
 const hubNetwork = hub?.monitorHubNetwork(pageUrl);
@@ -553,6 +555,36 @@ async function path(points) {
   await mouse('mouseReleased', points.at(-1));
   await synced();
 }
+/** Holds what it picked up at `a` over `via` until `to` comes into view, and drops it there. */
+async function dragVia(a, via, to) {
+  const id = nextTouchId++;
+  const put = (kind, p) => mobile
+    ? touchDispatch({ down: 'touchStart', move: 'touchMove', up: 'touchEnd' }[kind], [{ id, x: p.x, y: p.y }])
+    : kind === 'move'
+      ? send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, button: 'left', buttons: 1 })
+      : mouse(kind === 'down' ? 'mousePressed' : 'mouseReleased', p);
+  const at = async (key) => center((await node(key, { enabled: false })).bounds);
+  if (!mobile) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a.x, y: a.y });
+  await put('down', a);
+  await synced();
+  const hold = await at(via);
+  for (const i of [1, 2, 3, 4]) {
+    await put('move', { x: a.x + ((hold.x - a.x) * i) / 4, y: a.y + ((hold.y - a.y) * i) / 4 });
+    await synced();
+  }
+  for (const t0 = Date.now(); !(await ui('snapshot')).nodes[to]?.bounds; await synced())
+    if (Date.now() - t0 > STEP_TIMEOUT) throw new Error(`holding over ${via} never showed ${to}`);
+  const end = await at(to);
+  await put('move', end);
+  await synced();
+  if (shotDir) { // the marker, before the drop
+    const { data } = await send('Page.captureScreenshot', { format: 'png' });
+    await mkdir(shotDir, { recursive: true });
+    await writeFile(join(shotDir, `drag-to-${to}-${W}x${H}.png`), Buffer.from(data, 'base64'));
+  }
+  await put('up', end);
+  await synced();
+}
 const KEYS = {
   Escape: ['Escape', 27], Enter: ['Enter', 13], Space: [' ', 32], Comma: [',', 188], Period: ['.', 190],
   BracketLeft: ['[', 219], BracketRight: [']', 221], Backspace: ['Backspace', 8], Delete: ['Delete', 46],
@@ -786,6 +818,7 @@ async function runStep(step) {
     }
     case 'drag': {
       const a = center((await node(step.from)).bounds);
+      if (step.via) return dragVia(a, step.via, step.to);
       const b = center((await node(step.to, { enabled: false })).bounds);
       const pts = [a, ...[1, 2, 3, 4].map((i) => ({ x: a.x + ((b.x - a.x) * i) / 4, y: a.y + ((b.y - a.y) * i) / 4 }))];
       return path(pts);
@@ -1334,6 +1367,21 @@ if (livePick) {
       await mkdir(shotDir, {recursive: true});
       await writeFile(join(shotDir, 'FAIL-live-pick.png'), Buffer.from(data, 'base64'));
     }
+  }
+  await finishWalk();
+}
+if (opt['bot-strip']) {
+  try {
+    if (!shotDir) throw Error('--bot-strip needs --shots DIR');
+    const {filmBot} = await import('./bot-strip.mjs');
+    const n = await filmBot({turns: Number(opt['bot-strip']), arena: opt['bot-map'], ui, send, evaluate, runStep, synced, W, H, shotDir,
+      log: (m) => console.log('  bot: ' + m)});
+    console.log(`pass Bot strips (${n} turns)`);
+    results.push({suite: 'bot-strip', pass: true});
+  } catch (error) {
+    failed++;
+    console.log('FAIL Bot strips: ' + error.stack);
+    results.push({suite: 'bot-strip', pass: false, failure: error.message});
   }
   await finishWalk();
 }
@@ -1996,9 +2044,11 @@ async function walkEmitters(part) {
     if (!Object.values(tuned).some(n => n.role === 'Slot' && n.selected && n.label === 'Range' && n.value === '+60%'))
       throw Error('Stacked range did not show its total');
     await add('cooldown_up');
-    await hit('btn.craft.rail_prev');
+    // `suite_long_rail.json` pages a longer one.
+    const paged = !!(await ui('snapshot')).nodes['btn.craft.rail_prev'];
+    if (paged) await hit('btn.craft.rail_prev');
     if ((await node('slot.craft.rune.0')).label !== 'Line') throw Error('Long rail lost its first emitter');
-    await hit('btn.craft.rail_next');
+    if (paged) await hit('btn.craft.rail_next');
     if (!recipeSlots(await ui('snapshot')).some(([,n]) => n.label === 'Cooldown −1')) throw Error('Long rail lost its final enhancement');
     await workshopShot('rail');
   }

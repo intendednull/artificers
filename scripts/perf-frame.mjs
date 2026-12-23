@@ -249,7 +249,7 @@ class Page {
     return r.result?.value;
   }
   async goto(query) {
-    await this.cdp.send('Page.navigate', { url: `${origin}/index.html?${query}` }, this.sid);
+    await this.cdp.send('Page.navigate', { url: `${origin}/index.html?bot_books=fixed&${query}` }, this.sid);
     if (new URLSearchParams(query).has('bench')) return;
     await acceptWelcome({ send: this.cdp.send, evaluate: (e, sid) => this.eval(e), sid: this.sid });
   }

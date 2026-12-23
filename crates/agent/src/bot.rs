@@ -5,7 +5,8 @@
 //!
 //! - **Easy:** a random ready spell across all seven slots, the angle/power whose previewed impact
 //!   (`Sim::preview_shot`) lands closest to the nearest enemy but not within 40 px of itself, then
-//!   ±6° and ±12 % of noise. Flees after casting.
+//!   an error that mostly throws long. On most turns it first plays the shot forward and swaps a
+//!   spell that would hurt it, then keeps moving out of harm (`footwork`).
 //! - **Tactical (`Bot-Terrain-1`):** terrain-first, chain-reaction-aware planner:
 //!   - Precomputes battlefield terrain & elemental intel once per position: enemy bridge/ledge
 //!     undercut vulnerability (abyss, lava, acid, oil, water, deep drops), nearby reactive clusters
@@ -31,6 +32,7 @@ use sim::{
 
 use crate::action::{Dir, Retreat, Step, TurnPlan, check_cast, check_cast_stroke, check_swift};
 use crate::aim::{ShotParams, is_ultimate};
+use crate::footwork::Care;
 use crate::terrain::{
     BookCapabilities, GAS_DENSE_BRINE, GAS_DENSE_FLAME, MaterialRoles, SpellProfile, TacticalIntel,
     analyze_footing, angle_diff, angles_for_slot, build_intel, candidate_terrain_bonus,
@@ -44,6 +46,35 @@ use crate::{Controller, MatchInfo, angle_from_decideg, decideg_from_angle};
 const HORIZON: u16 = 300;
 /// Easy rejects shots landing closer than this to itself.
 const SELF_CLEARANCE: i32 = 40;
+/// Turns in a hundred on which Easy does not mind its own blast, or its feet.
+const EASY_CARELESS_PCT: u32 = 12;
+const EASY_CLUMSY_PCT: u32 = 15;
+/// Spells Easy thinks through before it settles for the least painful, one turn replay each.
+const EASY_SECOND_THOUGHTS: usize = 3;
+/// How far ahead it thinks about one spell, and about all of them together, in ticks. A cloud
+/// takes about three seconds to do its worst. The bot plans within one frame of the browser, so the
+/// second figure is also what a plan may cost.
+const EASY_FORESIGHT: u32 = 180;
+const EASY_PATIENCE: u32 = 270;
+/// Health it will lose to its own spell without a second thought.
+const EASY_SHRUG: i32 = 4;
+/// Room it leaves beside a blast it does mind: its aim is off by up to 6 degrees.
+const EASY_MARGIN: i32 = 24;
+/// Turns in a hundred on which Easy overcooks its throw, and by how many pixels.
+const EASY_WILD_PCT: u32 = 50;
+const EASY_WILD_PX: (i32, i32) = (45, 110);
+/// Its usual error is this many times smaller on those.
+const EASY_WILD_STEADY: i32 = 5;
+/// Turns in a hundred that Easy wastes, by wandering off or lobbing something at nobody.
+const EASY_IDLE_PCT: u32 = 12;
+/// Easy's error, in tenths of a degree and points of power. It mostly throws long, so a miss
+/// flies past the rival instead of landing at its own feet, and now and then it is dead on.
+const EASY_AIM_LONG: u32 = 100;
+const EASY_AIM_SHORT: u32 = 40;
+const EASY_POWER_LONG: u32 = 20;
+const EASY_POWER_SHORT: u32 = 6;
+/// Ticks between Easy's looks around after a cast: a third of a second.
+const EASY_REACTION: u8 = 20;
 /// Ticks a verification replay may run before giving up (a turn is ~1 700 at most).
 const VERIFY_TICKS: u32 = 2_400;
 /// Tactical discards shots that hit terrain this close to where they leave (point-blank into
@@ -141,6 +172,9 @@ impl Bot {
         };
         match self.kind {
             BotKind::Easy => {
+                if let Some(steps) = easy_idle(sim, info, &me, max_slots) {
+                    return TurnPlan { steps };
+                }
                 let cands = candidates(sim, info, &me, BotKind::Easy, max_slots);
                 match easy(sim, info, &me, &cands) {
                     Some(c) => TurnPlan {
@@ -148,7 +182,7 @@ impl Bot {
                             slot: c.slot,
                             aim: c.aim,
                             power: c.power,
-                            retreat: Retreat::Flee,
+                            retreat: easy_retreat(sim, info, &me),
                             only_if_arrived: false,
                             allow_self_blast: true,
                         }],
@@ -536,9 +570,14 @@ fn candidates(
                 }
             }
             let powers: &[u8] = &[45, 60, 75, 90, 100];
+            let careless = easy_careless(sim, info, me);
             for (slot, shot) in ready_easy {
                 let Some(preview) = sim.lead_previewer(me.id, slot, HORIZON) else {
                     continue;
+                };
+                let clearance = match shot.blast_radius {
+                    Some(r) if !careless => SELF_CLEARANCE.max(i32::from(r) + EASY_MARGIN),
+                    _ => SELF_CLEARANCE,
                 };
                 let slot_powers: &[u8] = if matches!(
                     shot.kind,
@@ -568,7 +607,7 @@ fn candidates(
                             // Even an Easy bot does not aim at its own feet.
                             Some(at)
                                 if shot.kind != DeliveryKind::Drill
-                                    && dist(at.x - me.pos.x, at.y - me.pos.y) < SELF_CLEARANCE =>
+                                    && dist(at.x - me.pos.x, at.y - me.pos.y) < clearance =>
                             {
                                 i32::MIN / 4
                             }
@@ -705,6 +744,123 @@ fn candidates(
     out
 }
 
+/// Easy does not mind its own blast this turn.
+fn easy_careless(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> bool {
+    rand(info, sim, me, 4) % 100 < EASY_CARELESS_PCT
+}
+
+/// Easy watches its step on most turns, a little late. On the others it trots off the way it
+/// always did, sometimes straight into its own lava: beginners meet this bot, and its blunders
+/// are part of the fun.
+fn easy_retreat(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> Retreat {
+    if rand(info, sim, me, 5) % 100 < EASY_CLUMSY_PCT {
+        Retreat::Flee
+    } else {
+        Retreat::Dodge(Care {
+            delay: EASY_REACTION,
+            cover: false,
+        })
+    }
+}
+
+/// Health `step` would cost Easy in the first [`EASY_FORESIGHT`] ticks after now, or as far as its
+/// `patience` lasts. It stops looking once that is more than `enough`.
+fn easy_harm(
+    sim: &Sim,
+    info: &MatchInfo,
+    me: &ArtificerView,
+    step: Step,
+    enough: i32,
+    patience: &mut u32,
+) -> i32 {
+    let seat = me.seat.unwrap_or(SeatId(0));
+    let mut s = sim.clone();
+    let mut ctl = Controller::new(seat);
+    ctl.set_plan(&s, &TurnPlan { steps: vec![step] });
+    let (turn, mut lost, mut ev) = (s.turn().turn, 0, Vec::new());
+    for _ in 0..EASY_FORESIGHT.min(*patience) {
+        *patience -= 1;
+        let input = match s.needs() {
+            Needs::Input(x) if x == seat => ctl.input(&s, info),
+            Needs::Finished(_) => break,
+            _ => TickInput::default(),
+        };
+        s.tick(input, &mut ev);
+        ctl.observe(&ev);
+        for e in ev.drain(..) {
+            if let sim::SimEvent::Damage {
+                artificer, amount, ..
+            } = e
+                && artificer == me.id
+            {
+                lost += i32::from(amount);
+            }
+        }
+        if lost > enough || s.turn().turn != turn {
+            break;
+        }
+    }
+    lost
+}
+
+/// Now and then Easy wastes its turn, and it shows: it lobs a spell away from everyone, or
+/// strolls off, hops and strolls some more. Never while something here burns it.
+fn easy_idle(sim: &Sim, info: &MatchInfo, me: &ArtificerView, max_slots: u8) -> Option<Vec<Step>> {
+    let hot = matches!(world::danger(sim, me), Some(Danger::Hot { .. }));
+    if hot || rand(info, sim, me, 8) % 100 >= EASY_IDLE_PCT {
+        return None;
+    }
+    let dice = rand(info, sim, me, 9);
+    let foes = enemies(sim, me);
+    let foe = foes
+        .iter()
+        .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id));
+    let away = foe.is_none_or(|w| w.pos.x < me.pos.x);
+    let ready: Vec<u8> = (0..max_slots.min(sim::SLOTS as u8))
+        .filter(|slot| check_cast(sim, info, me.id, *slot).is_ok())
+        .collect();
+    if dice.is_multiple_of(2) && !ready.is_empty() {
+        let slot = ready[(dice / 2) as usize % ready.len()];
+        let up = 350 + (dice / 16 % 250) as i32;
+        let step = Step::Cast {
+            slot,
+            aim: if away { up } else { 1800 - up },
+            power: 100,
+            retreat: easy_retreat(sim, info, me),
+            only_if_arrived: false,
+            allow_self_blast: true,
+        };
+        // A wasted turn, not a painful one.
+        if easy_harm(sim, info, me, step, EASY_SHRUG, &mut { EASY_FORESIGHT }) <= EASY_SHRUG {
+            return Some(vec![step]);
+        }
+    }
+    let (left, right) = (walk_room(sim, me, -1, 90), walk_room(sim, me, 1, 90));
+    let right = if left.min(right) > 30 {
+        dice & 2 != 0
+    } else {
+        right > left
+    };
+    let (there, back) = if right {
+        (Dir::Right, Dir::Left)
+    } else {
+        (Dir::Left, Dir::Right)
+    };
+    Some(vec![
+        Step::Walk {
+            dir: there,
+            px: 40 + (dice / 8 % 50) as u16,
+        },
+        Step::Hover {
+            dir: None,
+            ticks: 12,
+        },
+        Step::Wait { ticks: 30 },
+        Step::Walk { dir: back, px: 20 },
+        Step::EndTurn,
+    ])
+}
+
 fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) -> Option<Candidate> {
     let mut slots: Vec<u8> = cands
         .iter()
@@ -716,15 +872,84 @@ fn easy(sim: &Sim, info: &MatchInfo, me: &ArtificerView, cands: &[Candidate]) ->
     if slots.is_empty() {
         return None;
     }
-    let slot = slots[(rand(info, sim, me, 1) as usize) % slots.len()];
-    let best = cands.iter().find(|c| c.slot == slot)?;
-    let n_aim = (rand(info, sim, me, 2) % 121) as i32 - 60; // ±6.0°
-    let n_pow = (rand(info, sim, me, 3) % 25) as i32 - 12; // ±12 %
+    let pick = (rand(info, sim, me, 1) as usize) % slots.len();
+    let first = cands.iter().find(|c| c.slot == slots[pick])?;
+    // Most turns it thinks the shot through, and takes another spell if this one would hurt it.
+    // It does not look at what the shot does to anyone else: that would make it pick its best
+    // attack. Its aim still wobbles afterwards, so it is never quite safe.
+    let best = if easy_careless(sim, info, me) {
+        first
+    } else {
+        let mut patience = EASY_PATIENCE;
+        let mut harm = |c: &Candidate, enough: i32| {
+            let step = Step::Cast {
+                slot: c.slot,
+                aim: c.aim,
+                power: c.power,
+                retreat: easy_retreat(sim, info, me),
+                only_if_arrived: false,
+                allow_self_blast: true,
+            };
+            easy_harm(sim, info, me, step, enough, &mut patience)
+        };
+        let mut calm: Option<(i32, &Candidate)> = None;
+        for k in 0..slots.len().min(EASY_SECOND_THOUGHTS) {
+            let slot = slots[(pick + k) % slots.len()];
+            let Some(c) = cands.iter().find(|c| c.slot == slot) else {
+                continue;
+            };
+            let h = harm(c, calm.map_or(i32::MAX, |(least, _)| least));
+            if calm.is_none_or(|(least, _)| h < least) {
+                calm = Some((h, c));
+            }
+            if h <= EASY_SHRUG {
+                break;
+            }
+        }
+        calm.map_or(first, |(_, c)| c)
+    };
+    // Some turns it overcooks the throw: a scary near miss that sails past.
+    let mut wobble = 1;
+    let best = if rand(info, sim, me, 6) % 100 < EASY_WILD_PCT {
+        let in_band = |c: &&Candidate| {
+            c.slot == best.slot && (-EASY_WILD_PX.1..=-EASY_WILD_PX.0).contains(&c.score)
+        };
+        // Long if it can be. A spell already at full power, or a straight Line, goes wide.
+        let mut wide: Vec<_> = cands
+            .iter()
+            .filter(in_band)
+            .filter(|c| c.power > best.power)
+            .collect();
+        if wide.is_empty() {
+            wide = cands.iter().filter(in_band).collect();
+        }
+        let n = rand(info, sim, me, 7) as usize % wide.len().max(1);
+        // That is the miss. Much more wobble and it would only look aimless.
+        wide.get(n).copied().map_or(best, |c| {
+            wobble = EASY_WILD_STEADY;
+            c
+        })
+    } else {
+        best
+    };
+    let n_aim = (rand(info, sim, me, 2) % (EASY_AIM_LONG + EASY_AIM_SHORT + 1)) as i32
+        - EASY_AIM_SHORT as i32;
+    let n_pow = (rand(info, sim, me, 3) % (EASY_POWER_LONG + EASY_POWER_SHORT + 1)) as i32
+        - EASY_POWER_SHORT as i32;
     Some(Candidate {
-        aim: best.aim + n_aim,
-        power: (i32::from(best.power) + n_pow).clamp(20, 100) as u8, // clamped
+        aim: best.aim + n_aim * longer(best.aim) / wobble,
+        power: (i32::from(best.power) + n_pow / wobble).clamp(20, 100) as u8, // clamped
         ..*best
     })
+}
+
+/// Which way to turn an aim (tenths of a degree) so that a throw carries further: up below 45
+/// degrees, down above.
+fn longer(aim: i32) -> i32 {
+    match aim.rem_euclid(3600) {
+        450..=900 | 1350..=2700 => -1,
+        _ => 1,
+    }
 }
 
 /// Chooses a smart retreat policy for a cast: climbs/hovers away from rising Lava Tide or hot

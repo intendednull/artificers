@@ -1,0 +1,422 @@
+//! The bots look after themselves, and Easy still blunders (`agent::footwork`, `agent::bot`).
+//!
+//! The limits below were measured with each behaviour switched on and off; every test says what
+//! it reads without the change.
+
+use agent::action::Dir;
+use agent::footwork::{Care, Footwork};
+use agent::{
+    Bot, BotKind, Controller, LeaguePilot, LeagueStrategy, LiveBot, MatchInfo, Retreat, Step,
+    TurnPlan,
+};
+use sim::{
+    DamageCause, Level, MatId, MatchInit, Needs, SeatId, Sim, SimEvent, Spellbook, Tables,
+    TickInput, TurnPhase, WindPreset,
+};
+use std::sync::Arc;
+
+fn tables() -> Arc<Tables> {
+    Arc::new(content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap())
+}
+
+fn mat(t: &Tables, name: &str) -> MatId {
+    MatId(t.materials.iter().position(|m| m.name == name).unwrap() as u8)
+}
+
+fn starter(t: &Tables, name: &str) -> Spellbook {
+    let books = content::starter::books(t).unwrap();
+    books.into_iter().find(|(b, _)| b.name == name).unwrap().0
+}
+
+/// Two players on a long stone floor, `gap` px apart, at the first Action of seat 0.
+fn floor(t: &Arc<Tables>, book: &Spellbook, seed: u64, gap: u16) -> (Sim, MatchInfo) {
+    let mut init = MatchInit::duel(seed, t);
+    init.config.wind = WindPreset::Calm;
+    init.level = Level::flat(512, 288);
+    init.level.spawns = vec![(180, 199), (180 + gap, 199)];
+    for (y, row) in init.level.cells.chunks_mut(512).enumerate() {
+        row.fill(if y >= 200 {
+            mat(t, "Stone")
+        } else {
+            MatId::AIR
+        });
+    }
+    for s in &mut init.seats {
+        s.spellbook = book.clone();
+    }
+    let mut sim = Sim::new(t.clone(), &init).unwrap();
+    let pass = TickInput {
+        act: Some(sim::Act::EndTurn),
+        ..TickInput::default()
+    };
+    while sim.turn().active_seat != Some(SeatId(0)) || sim.turn().phase != TurnPhase::Action {
+        let act = sim.turn().phase == TurnPhase::Action;
+        sim.tick(if act { pass } else { TickInput::default() }, &mut vec![]);
+    }
+    (sim, MatchInfo::from_init(&init))
+}
+
+fn hp(sim: &Sim, seat: usize) -> i32 {
+    let a = sim.artificers()[seat];
+    if a.alive { i32::from(a.hp) } else { 0 }
+}
+
+/// Play `plan` until the next turn; how much health each player lost.
+fn play(sim: &Sim, info: &MatchInfo, plan: &TurnPlan) -> [i32; 2] {
+    let mut s = sim.clone();
+    let turn = s.turn().turn;
+    let mut feet = Controller::new(SeatId(0));
+    feet.set_plan(&s, plan);
+    let mut ev = vec![];
+    while s.turn().turn == turn {
+        let input = match s.needs() {
+            Needs::Input(_) => feet.input(&s, info),
+            Needs::Finished(_) => break,
+            _ => TickInput::default(),
+        };
+        s.tick(input, &mut ev);
+        feet.observe(&ev);
+        ev.clear();
+    }
+    [0, 1].map(|i| hp(sim, i) - hp(&s, i))
+}
+
+#[test]
+fn dodging_walks_out_of_lava_that_standing_still_would_sit_in() {
+    let t = tables();
+    let (mut sim, info) = floor(&t, &starter(&t, "Ignis"), 5, 160);
+    let at = sim.artificers()[0].pos;
+    // A pool that reaches further to the left, so the short way out is to the right.
+    for x in at.x - 60..at.x + 26 {
+        for y in 194..200 {
+            sim.paint_cell(x as u16, y as u16, mat(&t, "Lava"));
+        }
+    }
+    let lost = |retreat| {
+        // Stone Screen, away from everyone: only the pool hurts.
+        let cast = Step::Cast {
+            slot: 1,
+            aim: 900,
+            power: 100,
+            retreat,
+            only_if_arrived: false,
+            allow_self_blast: true,
+        };
+        play(&sim, &info, &TurnPlan { steps: vec![cast] })[0]
+    };
+    let still = lost(Retreat::Stay);
+    let nimble = lost(Retreat::Dodge(Care {
+        delay: 6,
+        cover: false,
+    }));
+    let late = lost(Retreat::Dodge(Care {
+        delay: 20,
+        cover: false,
+    }));
+    assert!(still >= 40, "the pool hurts: {still}");
+    assert!(nimble * 2 <= still, "{nimble} of {still}");
+    assert!(late * 2 <= still, "{late} of {still}");
+}
+
+/// The way out leads through the lava itself, and the hover gauge is empty: walk anyway.
+#[test]
+fn an_empty_gauge_does_not_leave_a_bot_standing_in_lava() {
+    let t = tables();
+    let (mut sim, _) = floor(&t, &starter(&t, "Ignis"), 5, 160);
+    let at = sim.artificers()[0].pos;
+    for x in at.x - 90..at.x + 50 {
+        for y in 196..200 {
+            sim.paint_cell(x as u16, y as u16, mat(&t, "Lava"));
+        }
+    }
+    let mut me = sim.artificers()[0];
+    me.hover = 0;
+    let keys = Footwork::default().keys(&sim, &me, Care::default());
+    assert!(
+        keys & sim::buttons::RIGHT != 0,
+        "the near bank is to the right"
+    );
+}
+
+/// A jump costs no fuel: with an empty tank a wall between the lava and dry ground is no wall.
+#[test]
+fn an_empty_gauge_still_jumps_the_wall_out_of_lava() {
+    let t = tables();
+    let (mut sim, _) = floor(&t, &starter(&t, "Ignis"), 5, 240);
+    let at = sim.artificers()[0].pos;
+    let mut ev = vec![];
+    // Burn the whole tank, and come back down.
+    while sim.artificers()[0].hover > 0 || !sim.artificers()[0].grounded {
+        let up = sim.artificers()[0].hover > 0 && sim.tick_count() % 10 < 6;
+        let buttons = if up { sim::buttons::HOVER } else { 0 };
+        sim.tick(
+            TickInput {
+                buttons,
+                ..TickInput::default()
+            },
+            &mut ev,
+        );
+    }
+    for x in at.x - 40..at.x + 36 {
+        for y in 174..200 {
+            let wall = !(at.x - 30..at.x + 26).contains(&x);
+            if wall || y >= 196 {
+                let m = if wall { "Stone" } else { "Lava" };
+                sim.paint_cell(x as u16, y as u16, mat(&t, m));
+            }
+        }
+    }
+    // The retreat puts some fuel back, so this is the action phase, on foot.
+    let (mut feet, mut out) = (Footwork::default(), false);
+    for _ in 0..240 {
+        let buttons = feet.keys(&sim, &sim.artificers()[0], Care::default());
+        sim.tick(
+            TickInput {
+                buttons,
+                ..TickInput::default()
+            },
+            &mut ev,
+        );
+        let me = sim.artificers()[0];
+        // On top of the wall counts.
+        out |= me.grounded && (me.pos.y < at.y - 15 || (me.pos.x - at.x).abs() > 44);
+    }
+    assert!(out, "still at {:?}", sim.artificers()[0].pos);
+}
+
+/// Electric fog hangs around whoever lets it out. Thinking the shot through, Easy takes something
+/// else when it could not get out in time, and on its careless turns it still doesn't.
+#[test]
+fn easy_thinks_twice_before_a_spell_that_mostly_hurts_itself() {
+    let t = tables();
+    let mut book = starter(&t, "Zephyr");
+    let recipes = [
+        "gas element:Electricity",
+        "gas element:Electricity range_up",
+        "gas element:Electricity duration_up",
+        "gas element:Electricity size_up",
+        "ball",
+        "ball straight",
+        "ball range_up",
+    ];
+    for (i, r) in recipes.iter().enumerate() {
+        *book.slot_mut(i as u8).unwrap().0 = content::starter::recipe(&t, i, r).unwrap();
+    }
+    let (mut fog, mut own) = (0, 0);
+    for seed in 0..60 {
+        let (sim, info) = floor(&t, &book, seed, 64);
+        let plan = Bot::new(BotKind::Easy, SeatId(0)).plan(&sim, &info);
+        // The rival is to the right: a shot to the left is a wasted turn.
+        let Some(Step::Cast { slot, aim, .. }) = plan.steps.last() else {
+            continue;
+        };
+        if (900..2700).contains(aim) {
+            continue;
+        }
+        fog += i32::from(*slot < 4);
+        own += play(&sim, &info, &plan)[0];
+    }
+    // Without the second thought: 244. It walks out of most fog, so it still casts it often.
+    assert!(own <= 200, "lost {own} health to itself");
+    // Its careless turns are part of the fun.
+    assert!(
+        fog >= 3 && own >= 60,
+        "never blunders: fog {fog}, lost {own}"
+    );
+}
+
+/// Easy watches its step on most turns and trots off without looking on a few.
+#[test]
+fn easy_minds_its_feet_on_most_turns_but_not_all() {
+    let t = tables();
+    let book = starter(&t, "Ignis");
+    let careful = (0..100)
+        .filter(|seed| {
+            let (sim, info) = floor(&t, &book, *seed, 160);
+            let plan = Bot::new(BotKind::Easy, SeatId(0)).plan(&sim, &info);
+            matches!(
+                plan.steps.last(),
+                Some(Step::Cast {
+                    retreat: Retreat::Dodge(_),
+                    ..
+                })
+            )
+        })
+        .count();
+    assert!((65..=95).contains(&careful), "{careful} of 100");
+}
+
+/// About one turn in eight Easy does something pointless, and it looks like something: it strolls
+/// about, or lobs a spell away from its rival. Not while it stands in lava.
+#[test]
+fn easy_wastes_a_turn_now_and_then_but_not_in_lava() {
+    let t = tables();
+    let book = starter(&t, "Ignis");
+    let count = |lava: bool| {
+        let (mut left, mut right, mut lobs) = (0, 0, 0);
+        for seed in 0..240 {
+            let (mut sim, info) = floor(&t, &book, seed, 160);
+            let at = sim.artificers()[0].pos;
+            if lava {
+                for x in at.x - 30..at.x + 30 {
+                    sim.paint_cell(x as u16, 199, mat(&t, "Lava"));
+                }
+            }
+            let plan = Bot::new(BotKind::Easy, SeatId(0)).plan(&sim, &info);
+            match plan.steps[..] {
+                [Step::Walk { dir, px }, .., Step::EndTurn] => {
+                    assert!(px >= 40, "seen to move");
+                    if dir == Dir::Left {
+                        left += 1
+                    } else {
+                        right += 1
+                    }
+                }
+                // The rival is to the right.
+                [Step::Cast { aim, .. }] if (900..2700).contains(&aim) => lobs += 1,
+                [Step::EndTurn] => panic!("stood there"),
+                _ => {}
+            }
+        }
+        (left, right, lobs)
+    };
+    let (left, right, lobs) = count(false);
+    let all = left + right + lobs;
+    assert!((12..=60).contains(&all), "{all} of 240");
+    assert!(left > 0 && right > 0 && lobs > 0, "{left} {right} {lobs}");
+    assert_eq!(count(true), (0, 0, 0), "it has better things to do");
+}
+
+/// Easy with the starter books against one fixed, badly aiming script. Beginners meet this bot:
+/// it should not get stronger, and it should not stop hurting itself.
+#[test]
+fn easy_stays_beatable_and_still_blunders() {
+    let t = tables();
+    let books: Vec<_> = content::starter::books(&t).unwrap();
+    let levels = content::builtin::levels().unwrap();
+    let script = LeagueStrategy::from_json(&serde_json::json!({"near": 0, "lift": 4, "power": 74,
+        "close": [1,2,3,4,5,6,7], "far": [1,2,3,4,5,6,7]}))
+    .unwrap();
+    let duel = |n: usize| {
+        let (_, level) = &levels[n % levels.len()];
+        let mut init = MatchInit::duel(700 + n as u64, &t);
+        init.level = level.to_sim();
+        init.config.gravity = level.meta.gravity().unwrap();
+        init.config.wind = level.meta.wind();
+        let easy = n % 2;
+        init.seats[easy].spellbook = books[n / 2 % books.len()].0.clone();
+        init.seats[1 - easy].spellbook = books[(n / 2 + 1) % books.len()].0.clone();
+        let mut sim = Sim::new(t.clone(), &init).unwrap();
+        let info = MatchInfo::from_init(&init);
+        let seat = SeatId(easy as u8);
+        let mut bot = Controller::new(seat);
+        let mut rival = LeaguePilot::new(SeatId(1 - easy as u8));
+        let mut ev = vec![];
+        // From Easy's own spells: to itself, and to its rival.
+        let mut blasts = [0; 2];
+        loop {
+            let input = match sim.needs() {
+                Needs::Finished(_) => return (sim.turn().turn, blasts),
+                Needs::Input(s) if s == seat => {
+                    if bot.wants_plan(&sim) {
+                        bot.set_plan(&sim, &Bot::new(BotKind::Easy, seat).plan(&sim, &info));
+                    }
+                    bot.input(&sim, &info)
+                }
+                Needs::Input(_) => rival.input(&sim, &info, &script),
+                _ => TickInput::default(),
+            };
+            sim.tick(input, &mut ev);
+            for e in ev.drain(..) {
+                if let SimEvent::Damage {
+                    artificer,
+                    amount,
+                    by: Some(by),
+                    cause: DamageCause::Hit | DamageCause::Blast | DamageCause::Arc,
+                    ..
+                } = e
+                    && by == seat
+                {
+                    let whose = usize::from(usize::from(artificer.0) != easy);
+                    blasts[whose] += u32::from(amount);
+                }
+            }
+        }
+    };
+    let n = 24;
+    let results: Vec<(u32, [u32; 2])> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..4)
+            .map(|k| {
+                let duel = &duel;
+                s.spawn(move || (k..n).step_by(4).map(duel).collect::<Vec<_>>())
+            })
+            .collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+    });
+    let turns = results.iter().map(|r| r.0).sum::<u32>() / 2;
+    let [own, dealt] = [0, 1].map(|i| 100 * results.iter().map(|r| r.1[i]).sum::<u32>() / turns);
+    // Per hundred turns: 105 to itself and 84 to its rival. Without thinking ahead 166 to itself;
+    // with a steady hand, no wasted turns and no careless ones, 40 and 241.
+    assert!((60..=135).contains(&own), "{own} to itself");
+    assert!((40..=150).contains(&dealt), "{dealt} to its rival");
+}
+
+/// An electric cloud strikes whoever still stands in it two thirds of a second later, its caster
+/// too. Tactical steps back and up in a Live Trial.
+#[test]
+fn tactical_gets_clear_of_its_own_electric_cloud_in_a_live_trial() {
+    let t = tables();
+    let (mut casts, mut own, mut dealt) = (0, 0, 0);
+    for (seed, gap) in [(1, 70u16), (2, 80), (3, 90), (4, 100)] {
+        let mut init = MatchInit::duel(seed, &t);
+        init.config.mode = sim::MatchMode::Live;
+        init.config.wind = WindPreset::Calm;
+        init.level = Level::flat(512, 288);
+        init.level.spawns = vec![(240, 199), (240 + gap, 199)];
+        for (y, row) in init.level.cells.chunks_mut(512).enumerate() {
+            row.fill(if y >= 200 {
+                mat(&t, "Stone")
+            } else {
+                MatId::AIR
+            });
+        }
+        // Electric fog and nothing else that reaches.
+        for s in &mut init.seats {
+            for i in 0..7 {
+                let recipe = if i == 0 {
+                    "gas element:Electricity"
+                } else {
+                    "brush:Stone"
+                };
+                *s.spellbook.slot_mut(i).unwrap().0 =
+                    content::starter::recipe(&t, usize::from(i), recipe).unwrap();
+            }
+        }
+        let info = MatchInfo::from_init(&init);
+        let mut sim = Sim::new(t.clone(), &init).unwrap();
+        let mut bot = LiveBot::new(BotKind::Tactical, SeatId(0));
+        let mut ev = vec![];
+        for _ in 0..600 {
+            let input = bot.input(&sim, &info);
+            sim.tick_multi(&[input, TickInput::default()], &mut ev);
+            for e in ev.drain(..) {
+                match e {
+                    SimEvent::Cast { slot: 0, .. } => casts += 1,
+                    SimEvent::Damage {
+                        artificer,
+                        amount,
+                        cause: DamageCause::Arc,
+                        ..
+                    } if artificer.0 == 0 => own += amount,
+                    SimEvent::Damage {
+                        artificer, amount, ..
+                    } if artificer.0 == 1 => dealt += amount,
+                    _ => {}
+                }
+            }
+        }
+    }
+    // Without stepping clear it takes 104 and deals the same 198.
+    assert!(casts >= 4 && dealt >= 100, "{casts} casts dealt {dealt}");
+    assert!(own <= 26, "struck itself for {own}");
+}

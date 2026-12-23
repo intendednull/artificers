@@ -2556,7 +2556,7 @@ mod tests {
             v: 1,
             sim_version: sim::SIM_VERSION,
             map: "drowned_apothecary".into(),
-            seed: 1,
+            seed: 2, // The human goes first: a bot may let out gas on its turn.
             seats: vec!["llm".into(), "bot:easy".into()],
             books: vec![Some("ignis".into()), Some("volta".into())],
             hp: sim::MatchConfig::duel().hp,
@@ -2564,6 +2564,7 @@ mod tests {
             joined: None,
         };
         let (live, _) = Live::create(&dir, file).expect("create match");
+        assert_eq!(live.sim().turn().turn, 0);
         assert!(live.sim().gas_snapshot().is_none());
         assert!(gas_clouds(live.sim(), MAX_GAS_CLOUDS).is_empty());
 

@@ -132,6 +132,8 @@ fn emitter_workshop(layout: LayoutMode) -> Coverage {
     click(CARD_CRAFT_RUNE.named("range_up").unwrap());
     click(BTN_CRAFT_TUNE_UP.id());
     click(BTN_CRAFT_TUNE_DOWN.id());
+    click(BTN_CRAFT_MOVE_LEFT.id());
+    click(BTN_CRAFT_MOVE_RIGHT.id());
     for _ in 2..sim::SPELL_MAX_MODULES {
         // Ordinary modifiers remain separate, unlike enhancement levels.
         click(CARD_CRAFT_RUNE.named("bounce").unwrap());
