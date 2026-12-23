@@ -504,7 +504,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   or more Splits, 17 points or more. In 270 duels at a 3 degree aim error the first to act won 72% and the loser never cast in 55%. The limit on
   lingering damage doesn't cover blasts and direct hits. The [options](../playtests/league/organizer/first-cast-rules.md) need measuring again
   with these books before anyone chooses. For the operator, who decided on 2026-12-22 to leave the first turn alone.
-- **Plan for league round 4: scripts that can move, build and set traps, then four players** (agreed with the lead, 2026-12-23; not started). In round 3
+- **Plan for league round 4: scripts that can move, build and set traps, then four players** (agreed with the lead, 2026-12-23; [design](../playtests/league/round-4-design.md), not built). In round 3
   scripts only cast at opponents, so 18 of 41 runes were in no book. First let a script spend a turn on a move, a wall or a trap when it has no good
   shot, as its entrant asks. Then play four at a table: longer matches and more than one threat give a wall or a trap time to pay off.
   Live Trials come later, because real-time play tests reactions more than book building.

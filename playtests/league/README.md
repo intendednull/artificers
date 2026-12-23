@@ -34,6 +34,8 @@ entrants chose these books without the facts below.
 
 Organizer notes are published after each round.
 
+The next round is [designed but not built](round-4-design.md): scripts that can move, build and set traps, four at a table.
+
 ```sh
 league=target/release/examples/league
 $league playtests/league/sonnet-s1/round-1-entries.json 1 1 --explain > blind.jsonl
