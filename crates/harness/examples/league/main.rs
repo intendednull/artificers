@@ -698,11 +698,22 @@ fn main() -> Result<(), String> {
         .ok_or("invalid repeats")?;
     let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
     let jobs = schedule(entries.len(), levels.len(), round, repeats);
+    // With `--versus` the later entry of a pair keeps its own script.
+    let who = |pair: [usize; 2]| {
+        let own = pair[0].max(pair[1]);
+        pair.map(|i| {
+            if options.versus && i == own {
+                &scripts[i]
+            } else {
+                &entries[i]
+            }
+        })
+    };
     if let Some((index, file)) = replay {
         // The one duel, by its line in the log (the first is 0), and the file to watch it from.
         let &(map, seed, pair) = jobs.get(index).ok_or("no such duel")?;
         let (name, level) = &levels[map];
-        let players = pair.map(|i| &entries[i]);
+        let players = who(pair);
         let mut inputs = Vec::new();
         let row = duel(&t, name, level, seed, players, options, &mut inputs);
         let mut init = opening(&t, level, seed);
@@ -730,14 +741,7 @@ fn main() -> Result<(), String> {
                 .iter()
                 .map(|&(map, seed, pair)| {
                     let (name, level) = &levels[map];
-                    let own = pair[0].max(pair[1]);
-                    let players = pair.map(|i| {
-                        if options.versus && i == own {
-                            &scripts[i]
-                        } else {
-                            &entries[i]
-                        }
-                    });
+                    let players = who(pair);
                     let t = &t;
                     let entries = &entries;
                     scope.spawn(move || {
