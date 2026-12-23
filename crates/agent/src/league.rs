@@ -30,6 +30,8 @@ pub struct LeagueStrategy {
     risk: Option<Risk>,
     /// Distances to stand between, for guided scripts.
     stand: Option<(u16, u16)>,
+    /// `guided-3`: shortcuts it never fires as a shot, and when it turns to them.
+    jobs: [Option<(Job, When)>; SLOTS],
 }
 
 /// How much of its own health a `guided-2` script stakes on a cast it has thought through, and how
@@ -67,6 +69,66 @@ impl Risk {
             Risk::Bold => 45,
         }
     }
+}
+
+/// What a `guided-3` script uses a shortcut for instead of a shot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    /// Get its caster somewhere better.
+    Move,
+    /// Put something between its caster and the rivals.
+    Wall,
+    /// Leave something that waits for whoever comes near.
+    Trap,
+}
+
+/// When a script turns to a job.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum When {
+    /// There is no good shot this turn.
+    #[default]
+    NoShot,
+    /// It has less health than this.
+    Hurt(u16),
+    /// On its first turn.
+    Opening,
+}
+
+/// Jobs by shortcut, `None` for a shot. The whole of `"jobs"` in a submission.
+fn jobs(v: &serde_json::Value) -> Option<[Option<(Job, When)>; SLOTS]> {
+    let mut out = [None; SLOTS];
+    for (key, rule) in v.as_object()? {
+        let slot = key
+            .parse::<usize>()
+            .ok()
+            .filter(|n| n.to_string() == *key)?;
+        let rule = rule.as_object()?;
+        if rule
+            .keys()
+            .any(|k| !matches!(k.as_str(), "job" | "when" | "below"))
+        {
+            return None;
+        }
+        let below = match rule.get("below") {
+            None => None,
+            Some(v) => Some(u16::try_from(v.as_u64()?).ok().filter(|n| *n > 0)?),
+        };
+        let when = match (rule.get("when").map(|v| v.as_str()), below) {
+            (None | Some(Some("no_shot")), None) => When::NoShot,
+            (Some(Some("opening")), None) => When::Opening,
+            (Some(Some("hurt")), Some(below)) => When::Hurt(below),
+            _ => return None,
+        };
+        let job = match rule.get("job")?.as_str()? {
+            "shot" if !rule.contains_key("when") && below.is_none() => None,
+            "move" => Some((Job::Move, when)),
+            "wall" => Some((Job::Wall, when)),
+            "trap" => Some((Job::Trap, when)),
+            _ => return None,
+        };
+        *out.get_mut(slot.checked_sub(1)?)? = job;
+    }
+    Some(out)
 }
 
 impl LeagueStrategy {
@@ -136,16 +198,22 @@ impl LeagueStrategy {
         }
         let guided = match entry.get("pilot") {
             None => false,
-            Some(v) if v == "guided" || v == "guided-2" => true,
+            Some(v) if v == "guided" || v == "guided-2" || v == "guided-3" => true,
             Some(_) => return None,
         };
-        let second = entry.get("pilot").is_some_and(|v| v == "guided-2");
+        let third = entry.get("pilot").is_some_and(|v| v == "guided-3");
+        let second = third || entry.get("pilot").is_some_and(|v| v == "guided-2");
         let risk = match entry.get("risk").map(|v| v.as_str()) {
             None => second.then(Risk::default),
             Some(_) if !second => return None,
             Some(Some("careful")) => Some(Risk::Careful),
             Some(Some("normal")) => Some(Risk::Normal),
             Some(Some("bold")) => Some(Risk::Bold),
+            Some(_) => return None,
+        };
+        let jobs = match entry.get("jobs") {
+            None => [None; SLOTS],
+            Some(v) if third => jobs(v)?,
             Some(_) => return None,
         };
         let stand = match entry.get("stand") {
@@ -163,6 +231,7 @@ impl LeagueStrategy {
             guided,
             risk,
             stand,
+            jobs,
             aim,
             close: priority("close")?,
             far: priority("far")?,
@@ -187,7 +256,9 @@ impl LeagueStrategy {
         };
         list.into_iter().filter(move |i| {
             let rule = self.aim[usize::from(*i)];
-            d2 >= square(rule.min_distance) && rule.max_distance.is_none_or(|far| d2 <= square(far))
+            self.jobs[usize::from(*i)].is_none()
+                && d2 >= square(rule.min_distance)
+                && rule.max_distance.is_none_or(|far| d2 <= square(far))
         })
     }
 
@@ -643,6 +714,64 @@ mod tests {
             entry["risk"] = bad;
             assert!(LeagueStrategy::from_json(&entry).is_none());
         }
+    }
+
+    fn third(jobs: serde_json::Value) -> Option<LeagueStrategy> {
+        let mut entry = guided_entry();
+        entry["pilot"] = "guided-3".into();
+        entry["jobs"] = jobs;
+        LeagueStrategy::from_json(&entry)
+    }
+
+    #[test]
+    fn jobs_are_read_as_written_and_nonsense_is_refused() {
+        use serde_json::json;
+        let script = third(json!({"5": {"job": "wall", "when": "hurt", "below": 60},
+            "6": {"job": "trap"}, "7": {"job": "move", "when": "opening"}, "1": {"job": "shot"}}));
+        let mut want = [None; SLOTS];
+        want[4] = Some((Job::Wall, When::Hurt(60)));
+        want[5] = Some((Job::Trap, When::NoShot));
+        want[6] = Some((Job::Move, When::Opening));
+        assert_eq!(script.unwrap().jobs, want);
+        for bad in [
+            json!({"8": {"job": "wall"}}),
+            json!({"0": {"job": "wall"}}),
+            json!({"5": {"job": "dance"}}),
+            json!({"5": {"when": "hurt", "below": 60}}),
+            json!({"5": {"job": "wall", "when": "hurt"}}),
+            json!({"5": {"job": "wall", "below": 60}}),
+            json!({"5": {"job": "wall", "when": "sometimes"}}),
+            json!({"5": {"job": "wall", "wen": "opening"}}),
+            json!({"5": {"job": "shot", "when": "opening"}}),
+            json!(["wall"]),
+        ] {
+            assert!(third(bad.clone()).is_none(), "{bad}");
+        }
+        let mut old = guided_entry();
+        old["pilot"] = "guided-2".into();
+        old["jobs"] = json!({"5": {"job": "wall"}});
+        assert!(
+            LeagueStrategy::from_json(&old).is_none(),
+            "round 3's pilot has no jobs"
+        );
+    }
+
+    #[test]
+    fn a_shortcut_with_a_job_is_never_fired_as_a_shot() {
+        let (mut sim, info) = range("ball explosive", 100, None);
+        let plain = third(serde_json::json!({})).unwrap();
+        let second = one_turn(&mut sim.clone(), &info, &second(None));
+        assert_eq!(
+            one_turn(&mut sim.clone(), &info, &plain),
+            second,
+            "no jobs, no difference"
+        );
+        assert!(second.0.is_some());
+        let all: serde_json::Map<_, _> = (1..=SLOTS)
+            .map(|n| (n.to_string(), serde_json::json!({"job": "trap"})))
+            .collect();
+        let none = third(all.into()).unwrap();
+        assert_eq!(one_turn(&mut sim, &info, &none), (None, [0, 0]));
     }
 
     #[test]

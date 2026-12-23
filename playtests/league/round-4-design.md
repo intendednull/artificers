@@ -1,6 +1,6 @@
 # League round 4: scripts that can move, build and set traps
 
-**A design, not built.** For the organizer and the lead. Don't show it to entrants: they get a packet and a brief.
+**Agreed with the lead, being built.** For the organizer and the lead. Don't show it to entrants: they get a packet and a brief.
 
 ## Why
 
@@ -73,7 +73,7 @@ Three details:
 - **Everyone for themselves.** No teams, one life, and the rising tide as in any match. The aim error stays at 3 degrees.
 
 **Score:** 3 points for the last one standing, then 2, 1 and 0 in the order the others fall. Those who fall on the same turn share the points of
-their places. Knockouts are reported beside the score and earn nothing. If they did, a book built on walls would be punished for doing
+their places. Knockouts are listed beside the score and earn nothing. If they did, a book built on walls would be punished for doing
 its job. The tide keeps hiding from winning by itself.
 
 A table of ten books after 24 matches each is still a rough guide, not a ranking. The report leads with the runes again.
@@ -128,14 +128,17 @@ question for the Workshop.
 
 The four-player runner exists on an experimental branch and needs tidying. Matches run headless on this machine.
 
-## Open questions
+## Decided with the lead (2026-12-23)
 
-1. **Does a wall or trap cost the turn's cast?** I assume yes, because that's the game's rule. It makes jobs expensive, and that is the point of the test.
-2. **Only four-player tables, or duels too?** I'd play the 60 four-player matches as the scored round, and the usual 90 duels beside it, unscored. Then we can
-   tell what the jobs changed from what the table changed.
-3. **Is placing alone the right score,** or should a knockout earn a point? I'd leave knockouts out.
-4. **May entrants see that 18 runes went unused?** It is in the round 3 records they get anyway. I'd state it in one sentence and add nothing.
-5. **The free Swift action** (one small extra per turn, such as a dash or a gust) isn't in league books at all. Adding it now would blur what the jobs do. I'd
-   leave it for a later round.
-6. **How long may a trap wait?** I'd credit it for the whole match.
-7. **Same ten entrants,** Sonnet 5.6 at medium effort? That keeps the season comparable.
+1. **A wall or trap uses the turn's cast.**
+2. **Both kinds of match:** the 60 table matches are scored, the usual 90 duels are played beside them, unscored.
+3. **No point for a knockout.** They are listed, the double ones too, because they make a round fun to read.
+4. **One neutral sentence** tells entrants that 18 runes went unused.
+5. **No free Swift action yet.** It would blur what the jobs do.
+6. **A trap counts for its owner for the whole match.**
+7. **The same ten entrants,** Sonnet 5.6 at medium effort.
+8. **Watch for hiding.** Scoring by who lasts longest can reward it. Report how often the winner dealt almost no damage: less than 30 health in the
+   whole match, a quarter of one player. If that is common in the dry run, tell the lead before any entrant starts.
+9. **The rules are v0.40.0's** if the operator approves them by then, otherwise v0.39.0's.
+
+No entrant starts before the lead has seen the dry run.
