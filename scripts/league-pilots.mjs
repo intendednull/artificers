@@ -81,6 +81,14 @@ function roster(source) {
   return rows.map(({entrant,provider,model})=>({entrant,provider,model}));
 }
 
+// The runner's own reviews each hold a whole duel, which is in the matches file already. Count them.
+function entrantsOnly(feedback) {
+  const reviews={};
+  for(const {review} of feedback) if(review) reviews[review]=(reviews[review]??0)+1;
+  const own=feedback.filter(f=>!f.review);
+  return Object.keys(reviews).length ? [...own,{reviews}] : own;
+}
+
 function history(dirs) {
   const records=[];
   const logs=[];
@@ -106,8 +114,8 @@ function history(dirs) {
       logs.push({matches,log});
       const entries=read(prefix+'-entries.json');
       records.push({season:basename(root),round:header.round,pilots:scriptKind(entries),sim:header.sim,content:header.content,
-        matches,games:rows.length,maps:Object.fromEntries(maps),
-        table:read(prefix+'-table.json'),entries,feedback:read(prefix+'-feedback.json')});
+        aim_error:header.aim_error,matches,games:rows.length,maps:Object.fromEntries(maps),
+        table:read(prefix+'-table.json'),entries,feedback:entrantsOnly(read(prefix+'-feedback.json'))});
     }
   }
   return {records,logs};

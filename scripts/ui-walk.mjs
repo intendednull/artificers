@@ -15,6 +15,7 @@
 //   scripts/ui-walk.mjs --live-pick [--mobile]          Live Trial: zoom in, get knocked out, drop in on the far side of a Large map;
 //                                                       no rendered frame goes black or shows the old zoom (blank-frames.mjs)
 //   scripts/ui-walk.mjs --bot-strip TURNS --query seed=N --shots DIR   film the Easy Bot's turns in a duel
+//   scripts/ui-walk.mjs --replay-strip FILE.artreplay --shots DIR [--strip-from TICK] [--strip-to TICK]   film a replay file
 //   scripts/ui-walk.mjs --p2p --hidden-host             a P2P host in another tab still plays its bots' turns
 //   scripts/ui-walk.mjs --bot-think TURNS [--bot easy] [--mobile] [--slow N] [--shots DIR]   longest frame while the bot thinks
 //   scripts/ui-walk.mjs --jump [--mobile] [--shots DIR] a duel: tap, hold, second press and a jump on an empty tank
@@ -141,7 +142,7 @@ const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
 const livePick = !!opt['live-pick'];
-const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, opt['bot-strip'], opt['bot-think'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, opt['bot-strip'], opt['replay-strip'], opt['bot-think'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -1407,6 +1408,21 @@ if (opt['bot-strip']) {
     failed++;
     console.log('FAIL Bot strips: ' + error.stack);
     results.push({suite: 'bot-strip', pass: false, failure: error.message});
+  }
+  await finishWalk();
+}
+if (opt['replay-strip']) {
+  try {
+    if (!shotDir) throw Error('--replay-strip needs --shots DIR');
+    const {filmReplay} = await import('./replay-strip.mjs');
+    const n = await filmReplay({file: opt['replay-strip'], from: Number(opt['strip-from'] ?? 0), to: Number(opt['strip-to'] ?? Infinity),
+      every: Number(opt['strip-every'] ?? 6), ui, send, runStep, synced, sleep, shotDir, log: (m) => console.log('  replay: ' + m)});
+    console.log(`pass Replay strip (${n} pictures)`);
+    results.push({suite: 'replay-strip', pass: true});
+  } catch (error) {
+    failed++;
+    console.log('FAIL Replay strip: ' + error.stack);
+    results.push({suite: 'replay-strip', pass: false, failure: error.message});
   }
   await finishWalk();
 }

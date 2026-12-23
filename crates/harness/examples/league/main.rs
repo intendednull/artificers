@@ -7,6 +7,7 @@ mod beginner;
 mod blame;
 mod escape;
 mod explain;
+mod film;
 mod live;
 mod measure;
 mod shake;
@@ -143,7 +144,11 @@ fn parse(t: &Tables, v: &Value) -> Result<Entry, String> {
         *book.slot_mut(i as u8).ok_or("missing shortcut")?.0 =
             content::starter::recipe(t, i, recipe.as_str().ok_or("recipe must be text")?)?;
     }
-    content::drop_free_splits(t, &mut book);
+    // Books from before SIM 39 may hold Split levels that did nothing then. A new one is taken at its
+    // word: cutting its Splits to fit would check and play a spell the entrant did not write.
+    if v["pilot"] != "guided-2" {
+        content::drop_free_splits(t, &mut book);
+    }
     sim::validate_spellbook(t, &book).map_err(|e| {
         let prices: Vec<_> = book
             .spells
@@ -327,6 +332,7 @@ fn duel(
     seed: u64,
     players: [&Entry; 2],
     options: Options,
+    inputs: &mut film::Inputs,
 ) -> Value {
     let mut init = opening(t, level, seed);
     for (seat, entry) in init.seats.iter_mut().zip(players) {
@@ -383,6 +389,9 @@ fn duel(
             Needs::All => unreachable!(),
         };
         events.clear();
+        if let Needs::Input(seat) = sim.needs() {
+            inputs.push((seat, sim.turn().turn, input));
+        }
         // Read before the tick: a fall can end the turn it happened in.
         let acting = sim.turn().active_artificer.map(|a| usize::from(a.0));
         let turn = sim.turn().turn;
@@ -520,7 +529,7 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+        .ok_or("use --catalog, --check FILE or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));
@@ -534,6 +543,7 @@ fn main() -> Result<(), String> {
     };
     let mut options = Options::default();
     let (mut guided, mut bot, mut beginner) = (None, None, false);
+    let mut replay = None;
     for o in args.get(4..).unwrap_or_default() {
         let bad = || format!("unknown option {o}");
         match o.split_once('=') {
@@ -545,6 +555,10 @@ fn main() -> Result<(), String> {
             None if o == "--blame" => options.blame = true,
             None if o == "--versus" => options.versus = true,
             None if o == "--beginner" => beginner = true,
+            Some(("--replay", v)) => {
+                let (i, file) = v.split_once(',').ok_or_else(bad)?;
+                replay = Some((i.parse::<usize>().map_err(|_| bad())?, file.to_owned()));
+            }
             Some(("--aim-error", v)) => {
                 options.shake = shake::Shake::parse(v).ok_or_else(bad)?;
             }
@@ -634,11 +648,13 @@ fn main() -> Result<(), String> {
         let guided = entries.iter().filter(|e| e.script.guided()).count();
         eprintln!("Scripts: {guided} guided, {} blind", entries.len() - guided);
     }
-    println!(
-        "{}",
-        json!({"sim":sim::SIM_VERSION,"pilots":pilots(&entries),"content":format!("{:016x}",t.content_hash),
-        "round":round,"books":books})
-    );
+    let mut header = json!({"sim":sim::SIM_VERSION,"pilots":pilots(&entries),"content":format!("{:016x}",t.content_hash),
+        "round":round,"books":books});
+    let shake = options.shake;
+    if shake.aim > 0 || shake.power > 0 {
+        header["aim_error"] = json!({"degrees": shake.aim / 10, "power": shake.power});
+    }
+    println!("{header}");
     if check {
         return Ok(());
     }
@@ -649,6 +665,31 @@ fn main() -> Result<(), String> {
         .ok_or("invalid repeats")?;
     let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
     let jobs = schedule(entries.len(), levels.len(), round, repeats);
+    if let Some((index, file)) = replay {
+        // The one duel, by its line in the log (the first is 0), and the file to watch it from.
+        let &(map, seed, pair) = jobs.get(index).ok_or("no such duel")?;
+        let (name, level) = &levels[map];
+        let players = pair.map(|i| &entries[i]);
+        let mut inputs = Vec::new();
+        let row = duel(&t, name, level, seed, players, options, &mut inputs);
+        let mut init = opening(&t, level, seed);
+        for (seat, entry) in init.seats.iter_mut().zip(players) {
+            seat.spellbook = entry.book.clone();
+        }
+        let end = u64::from_str_radix(row["hash"].as_str().unwrap_or_default(), 16);
+        let names = players.map(|p| p.book.name.as_str());
+        let bytes = film::save(
+            &t,
+            level,
+            &init,
+            &inputs,
+            names,
+            end.map_err(|e| e.to_string())?,
+        )?;
+        std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+        println!("{row}");
+        return Ok(());
+    }
     // Fixed output order regardless of wall clock and worker count.
     for batch in jobs.chunks(4) {
         std::thread::scope(|scope| {
@@ -668,7 +709,7 @@ fn main() -> Result<(), String> {
                     let entries = &entries;
                     scope.spawn(move || {
                         if options.live == 0 {
-                            return duel(t, name, level, seed, players, options);
+                            return duel(t, name, level, seed, players, options, &mut Vec::new());
                         }
                         // The pair, then whoever follows them in the roster.
                         let first = pair[0].max(pair[1]) + 1;
@@ -757,6 +798,25 @@ mod tests {
             copy["spell_names"][0] = json!(bad);
             assert!(parse(&t, &copy).is_err());
         }
+    }
+
+    /// Four of ten entrants in season 1, round 3 met this: a book of 101 to 107 points passed at 79 to 100.
+    #[test]
+    fn a_new_book_over_budget_is_refused_and_not_trimmed() {
+        let (t, _) = harness::play::content().unwrap();
+        let doll =
+            |to: &str, splits: usize| format!("{to} ball{} explosive", " split".repeat(splits));
+        let mut v = json!({
+            "name": "Nesting Dolls", "near": 80, "close": [1,2,3,4,5,6,7], "far": [1,2,3,4,5,6,7],
+            "lift": 0, "power": 90, "pilot": "guided-2", "spells": [
+                doll("ball on_impact", 8), doll("ball airburst", 6), doll("ball lob on_impact", 5),
+                doll("line on_impact", 6), doll("ball warp on_impact", 2), "", ""]
+        });
+        let refused = parse(&t, &v).err().expect("102 points");
+        assert!(refused.contains("BookOverBudget"), "{refused}");
+        // Written before SIM 39, the levels past the fourth never counted.
+        v["pilot"] = json!("guided");
+        assert!(sim::book_points(&t, &parse(&t, &v).unwrap().book) <= sim::BOOK_MAX_PTS);
     }
 
     #[test]
