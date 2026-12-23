@@ -2075,7 +2075,7 @@ fn a_client_of_the_previous_sim_is_told_to_reload_before_it_sees_any_act() {
             &room.handle(1, ConnId(9), say("Cy", before, None), [9; 16]),
             ConnId(9),
         );
-        let mut op = |room: &mut RoomCore, conn: u16, op: LobbyOp| {
+        let op = |room: &mut RoomCore, conn: u16, op: LobbyOp| {
             room.handle(2, ConnId(conn), ClientMsg::Lobby(op), [0; 16])
         };
         if live {
