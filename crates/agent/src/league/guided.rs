@@ -21,7 +21,7 @@ use sim::{
     Spellbook, TickInput,
 };
 
-use super::{LeagueStrategy, Risk, bearing};
+use super::{Job, LeagueStrategy, Risk, When, bearing, jobs};
 use crate::action::{Dir, Retreat, Step, TurnPlan, check_cast};
 use crate::aim::ShotParams;
 use crate::bot::choose_retreat;
@@ -32,7 +32,7 @@ use crate::world::{self, Danger, dist};
 use crate::{MatchInfo, angle_from_decideg};
 
 /// Whole flights: the longest the sim will preview.
-const HORIZON: u16 = 600;
+pub(super) const HORIZON: u16 = 600;
 /// Lifts tried around the line to the opponent, in tenths of a degree.
 const LIFTS: std::ops::RangeInclusive<i32> = -4..=17;
 const LIFT_STEP: i32 = 50;
@@ -295,10 +295,16 @@ fn pick(
 /// Health the caster and the rivals would lose to `step` in the next [`FORESIGHT`] ticks, the
 /// caster minding its feet and everyone else standing still.
 fn trial(sim: &Sim, info: &MatchInfo, me: &ArtificerView, step: Step) -> (i32, i32) {
-    let Some(seat) = me.seat else {
-        return (0, 0);
-    };
+    let (_, lost, dealt) = play(sim, info, me, step);
+    (lost, dealt)
+}
+
+/// [`trial`], with the world it ends in.
+pub(super) fn play(sim: &Sim, info: &MatchInfo, me: &ArtificerView, step: Step) -> (Sim, i32, i32) {
     let mut s = sim.clone();
+    let Some(seat) = me.seat else {
+        return (s, 0, 0);
+    };
     let mut feet = crate::Controller::new(seat);
     feet.set_plan(&s, &TurnPlan { steps: vec![step] });
     let (turn, mut lost, mut dealt) = (s.turn().turn, 0, 0);
@@ -327,7 +333,22 @@ fn trial(sim: &Sim, info: &MatchInfo, me: &ArtificerView, step: Step) -> (i32, i
             break;
         }
     }
-    (lost, dealt)
+    (s, lost, dealt)
+}
+
+/// A cast that is not a shot, and afterwards a place out of sight.
+pub(super) fn job_cast(script: &LeagueStrategy, slot: u8, aim: i32, power: u8) -> Step {
+    Step::Cast {
+        slot,
+        aim,
+        power,
+        retreat: Retreat::Dodge(Care {
+            delay: script.risk.unwrap_or_default().reaction(),
+            cover: true,
+        }),
+        only_if_arrived: true,
+        allow_self_blast: true,
+    }
 }
 
 /// Walks and hops to try, the preferred direction first.
@@ -454,6 +475,15 @@ fn turn(sim: &Sim, info: &MatchInfo, seat: SeatId, script: &LeagueStrategy) -> O
                 .max(0)
         })
     };
+    // Jobs the entrant wants before any shot: when hurt, or on the first turn.
+    let early = |_: Job, when: When| match when {
+        When::Hurt(below) => i32::from(me.hp) < i32::from(below),
+        When::Opening => sim.turn().round <= 1,
+        When::NoShot => false,
+    };
+    if !burning && let Some((_, step)) = jobs::find(sim, info, script, book, &me, early) {
+        return Some(vec![step]);
+    }
     let here = pick(sim, info, script, book, &me, &foe, true);
     let good = |shot: &Option<(i32, Shot)>| shot.is_some_and(|(off, _)| off <= 100);
     let off = |shot: &Option<(i32, Shot)>| shot.map_or(i32::MAX, |(off, _)| off.max(100));
@@ -513,6 +543,15 @@ fn turn(sim: &Sim, info: &MatchInfo, seat: SeatId, script: &LeagueStrategy) -> O
             cast(&r.sim, info, &there, script, shot)
         });
         best = Some((rank, vec![step, last]));
+    }
+    // Nowhere in reach has a good shot. Stuck in a fire, any way out will do.
+    if best.as_ref().is_none_or(|((off, ..), _)| *off > 100) {
+        let late = |job: Job, when: When| {
+            when == When::NoShot || burning && best.is_none() && job == Job::Move
+        };
+        if let Some((_, step)) = jobs::find(sim, info, script, book, &me, late) {
+            return Some(vec![step]);
+        }
     }
     Some(best.map_or(stay, |(_, steps)| steps))
 }

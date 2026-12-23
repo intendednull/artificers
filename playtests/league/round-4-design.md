@@ -60,9 +60,12 @@ A new pilot, `guided-3`, so rounds 1 to 3 replay as recorded. Each turn, in this
 comes true and the cost fits the entrant's `risk`. So a wall in the wrong place is never built, and a trap that would go off under
 its owner is not laid.
 
-Three details:
+Some details:
 
-- **What counts as a clear line:** a plain Ball thrown by that rival could reach me. The pilot doesn't peek into rivals' books.
+- **What counts as a clear line:** nothing stands on the straight line between that rival and me. A lob can still come over a wall. The pilot doesn't
+  peek into rivals' books.
+- **A wall has to be mine:** the ground as it was before must not have cut the line, so stepping behind an old rock doesn't count.
+- **A trap has to bite:** the pilot lets the next rival walk about in its head. If that costs them clearly more than standing still, the trap is good.
 - **Which rival:** a wall goes between the script and the rival with the clearest line. Shots still go to the nearest.
 - **It doesn't plan ahead.** It won't build a wall now to use a slow spell next turn. That's a later step, if ever.
 

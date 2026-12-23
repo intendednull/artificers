@@ -3,6 +3,7 @@
 //! season record. Only data from the bundled podium is loaded in clients.
 
 mod guided;
+mod jobs;
 
 use crate::{Controller, MatchInfo};
 use sim::{Act, ArtificerView, SLOTS, SeatId, Sim, Spellbook, Tables, TickInput, TurnPhase};
@@ -95,7 +96,7 @@ pub enum When {
 }
 
 /// Jobs by shortcut, `None` for a shot. The whole of `"jobs"` in a submission.
-fn jobs(v: &serde_json::Value) -> Option<[Option<(Job, When)>; SLOTS]> {
+fn read_jobs(v: &serde_json::Value) -> Option<[Option<(Job, When)>; SLOTS]> {
     let mut out = [None; SLOTS];
     for (key, rule) in v.as_object()? {
         let slot = key
@@ -213,7 +214,7 @@ impl LeagueStrategy {
         };
         let jobs = match entry.get("jobs") {
             None => [None; SLOTS],
-            Some(v) if third => jobs(v)?,
+            Some(v) if third => read_jobs(v)?,
             Some(_) => return None,
         };
         let stand = match entry.get("stand") {
@@ -260,6 +261,24 @@ impl LeagueStrategy {
                 && d2 >= square(rule.min_distance)
                 && rule.max_distance.is_none_or(|far| d2 <= square(far))
         })
+    }
+
+    /// Shortcuts whose job is wanted `now`, in the entrant's order for this distance.
+    fn jobs_in_order(
+        &self,
+        me: &ArtificerView,
+        foe: &ArtificerView,
+        now: impl Fn(Job, When) -> bool,
+    ) -> Vec<(u8, Job)> {
+        let near = i64::from(self.near).pow(2)
+            >= i64::from(foe.pos.x - me.pos.x).pow(2) + i64::from(foe.pos.y - me.pos.y).pow(2);
+        let list = if near { self.close } else { self.far };
+        list.into_iter()
+            .filter_map(|slot| {
+                let (job, when) = self.jobs[usize::from(slot)]?;
+                now(job, when).then_some((slot, job))
+            })
+            .collect()
     }
 
     /// The lift in degrees and power the entrant asked for. A Line aims straight by default.
@@ -772,6 +791,54 @@ mod tests {
             .collect();
         let none = third(all.into()).unwrap();
         assert_eq!(one_turn(&mut sim, &info, &none), (None, [0, 0]));
+    }
+
+    /// The only shortcut has a job, on open ground with a rival `gap` px away: the world before and after
+    /// the turn, and whether it was cast.
+    fn at_work(recipe: &str, job: &str, gap: u16) -> (Sim, Sim, bool) {
+        let (before, info) = range(recipe, gap, None);
+        let script = third(serde_json::json!({"1": {"job": job}})).unwrap();
+        let mut after = before.clone();
+        let (cast, _) = one_turn(&mut after, &info, &script);
+        (before, after, cast.is_some())
+    }
+
+    #[test]
+    fn a_wall_goes_up_between_the_script_and_its_rival() {
+        let wall = "ball create_terrain:Stone size_up size_up size_up";
+        let (before, after, cast) = at_work(wall, "wall", 160);
+        let at = |s: &Sim, i: usize| s.artificers()[i].pos;
+        let sees = |s: &Sim| crate::world::line_of_sight(s, at(s, 1), at(s, 0)).is_none();
+        assert!(cast && sees(&before) && !sees(&after));
+        // A shot has no business here, however good.
+        assert!(!at_work("ball explosive", "wall", 160).2);
+    }
+
+    #[test]
+    fn a_move_takes_the_script_somewhere_better() {
+        let (before, after, cast) = at_work("ball warp", "move", 60);
+        let gap = |s: &Sim| {
+            let [me, foe] = [0, 1].map(|i| s.artificers()[i].pos);
+            crate::world::dist(me.x - foe.x, me.y - foe.y)
+        };
+        assert!(
+            cast && gap(&after) >= gap(&before) + 24,
+            "{} to {}",
+            gap(&before),
+            gap(&after)
+        );
+        assert!(!at_work("ball explosive", "move", 60).2);
+    }
+
+    #[test]
+    fn a_trap_waits_for_a_rival_who_walks() {
+        let trap = "ball sticky when_near ball explosive size_up size_up";
+        let (_, after, cast) = at_work(trap, "trap", 160);
+        assert!(cast);
+        assert_eq!(after.artificers()[1].hp, 120, "it has not gone off yet");
+        assert!(!after.bodies().is_empty(), "it is still there");
+        // This one goes off at once and leaves nothing.
+        assert!(!at_work("ball straight explosive", "trap", 160).2);
     }
 
     #[test]
