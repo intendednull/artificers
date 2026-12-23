@@ -195,3 +195,47 @@ fn the_hole_is_no_digging_tool() {
         assert_eq!(crumbled(&events), 1, "keys {keys}");
     }
 }
+
+/// A save made inside the rock, before it crumbles, plays on the same way.
+#[test]
+fn a_save_inside_the_rock_plays_on_the_same() {
+    let mut sim = pocket("frozen_reliquary", "Stone", "ball");
+    let mut events = vec![];
+    bury(&mut sim, "Stone", &mut events);
+    for _ in 0..10 {
+        step(&mut sim, None, 0, &mut events);
+    }
+    assert!(in_rock(&sim) && crumbled(&events) == 0, "not yet");
+    let mut saved = Sim::restore(tables(), &sim.snapshot()).unwrap();
+    for _ in 0..60 {
+        step(&mut sim, None, 0, &mut events);
+        step(&mut saved, None, 0, &mut vec![]);
+        assert_eq!(sim.state_hash(), saved.state_hash());
+    }
+    assert_eq!(crumbled(&events), 1);
+}
+
+/// The only free place is one snug hole at the far end of the largest map. The search looks at part of the
+/// map at a time, and still finds it.
+#[test]
+fn the_only_free_place_on_a_huge_map_is_found_in_the_end() {
+    let mut level = Level::flat(1024, 576);
+    for (i, cell) in level.cells.iter_mut().enumerate() {
+        let (x, y) = (i % 1024, i / 1024);
+        let hole = (901..901 + usize::from(sim::ARTIFICER_W)).contains(&x)
+            && (503..503 + usize::from(sim::ARTIFICER_H)).contains(&y);
+        *cell = if hole { MatId::AIR } else { mat("Bedrock") };
+    }
+    level.spawns[0] = (100, 14);
+    let mut sim = sandbox(level, "ball");
+    let mut events = vec![];
+    for _ in 0..20 * 64 {
+        step(&mut sim, None, 0, &mut events);
+    }
+    assert!(
+        sim.artificers()[0].pos.y > 500,
+        "{:?}",
+        sim.artificers()[0].pos
+    );
+    sim.check_actors().unwrap();
+}

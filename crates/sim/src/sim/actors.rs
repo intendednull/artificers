@@ -74,6 +74,8 @@ const UNSTICK_PX: i32 = 24;
 /// Ticks inside solid rock, with nowhere to lift them, before it crumbles around a player at the
 /// top edge: a third of a second.
 const ENTOMBED_TICKS: u8 = 20;
+/// Ticks between later tries to find them a free place.
+const ENTOMBED_RETRY: u32 = 64;
 /// Map edges for artificers (QA1 F4, Neon's ruling): `false` = the left and right edges are walls
 /// (only the bottom is the abyss); `true` = walking or flying off a side rings out, as the
 /// bottom does. Bodies always leave through the sides and the bottom; the sky stays open to them.
@@ -620,7 +622,7 @@ impl Sim {
             let (px, py) = w.px();
             // The search below looks at the whole map, so a hopeless case retries only now and then.
             let due = w.stuck == ENTOMBED_TICKS
-                || w.stuck > ENTOMBED_TICKS && self.state.tick.is_multiple_of(64);
+                || w.stuck > ENTOMBED_TICKS && self.state.tick.is_multiple_of(ENTOMBED_RETRY);
             if !w.alive || py > 0 || !due || !self.overlaps_solid(px, py) {
                 continue;
             }
@@ -656,16 +658,28 @@ impl Sim {
         }
     }
 
-    /// The free hitbox position nearest to `(px, py)` on the map, ring by ring.
+    /// A free hitbox position near `(px, py)`, ring by ring over the whole map. Looks at one in
+    /// sixteen, others at each retry, so a map without any costs little per tick.
     fn nearest_free(&self, px: i32, py: i32) -> Option<(i32, i32)> {
+        const STEP: i32 = 4;
         let (w, h) = (i32::from(self.state.w) - W, i32::from(self.state.h) - H);
+        let retry = (self.state.tick / ENTOMBED_RETRY % 16) as i32;
+        let (cx, cy) = (px + retry % STEP, py + retry / STEP);
         let open =
             |(x, y): &(i32, i32)| (0..=w).contains(x) && (0..=h).contains(y) && self.free(*x, *y);
-        (1..=w.max(h)).find_map(|r| {
-            let sides = (-r..=r).flat_map(|k| [(px + k, py + r), (px + k, py - r)]);
-            let ends = (-r..=r).flat_map(|k| [(px + r, py + k), (px - r, py + k)]);
+        (0..=w.max(h) / STEP + 1).find_map(|ring| {
+            let r = ring * STEP;
+            let along = (-ring..=ring).flat_map(|k| {
+                let k = k * STEP;
+                [
+                    (cx + k, cy + r),
+                    (cx + k, cy - r),
+                    (cx + r, cy + k),
+                    (cx - r, cy + k),
+                ]
+            });
             let near = |&(x, y): &(i32, i32)| ((x - px).pow(2) + (y - py).pow(2), y, x);
-            sides.chain(ends).filter(open).min_by_key(near)
+            along.filter(open).min_by_key(near)
         })
     }
 
