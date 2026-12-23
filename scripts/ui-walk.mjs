@@ -2186,10 +2186,10 @@ async function walkEmitters(part) {
     }
     await pick('split_ring');
     const five = await check();
-    if (five[up]?.enabled || five[up]?.value !== 'max' || price(five) !== price(two)+6 ||
+    if (!five[up]?.enabled || five[up]?.value !== '5 to 6 rays' || price(five) !== price(two)+6 ||
         left(five) !== left(two)-6 || slots(five).length !== 4 || five['slot.craft.rune.1']?.value !== 'Ring · 5 rays')
-      throw Error('Ring did not preserve Split levels and price up to the five-ray cap');
-    await workshopShot('split-limit');
+      throw Error('Ring did not preserve Split levels and price, or stopped at five rays');
+    await workshopShot('split-ring');
     await hit(down);
     const four = await check();
     if (price(four) !== price(five)-2 || left(four) !== left(five)+2 || !four[up]?.enabled ||

@@ -500,8 +500,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   or a lower sample rate on touch devices, which would about halve a battle track.
 - **`cast_seq` in the test bridge counts what a page showed** (2026-12-22), not what happened. After a freeze of more than three
   seconds, or a rejoin, older casts are left out on purpose (`play/catch_up.rs`). To check that pages agree, compare the turn's hash.
-- **Burning oil on water can burn without end** (found in PR #40): the water moves the cell before its burn timer advances. A fix changes
-  `SIM_VERSION`, so take it with the next sim release, and measure what it does to fires on water first.
 - **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
   knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
