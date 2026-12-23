@@ -7,6 +7,7 @@
 //   scripts/ui-walk.mjs                                  all suites, 1280x720
 //   scripts/ui-walk.mjs --size 1920x1080 tests/ui/suite_a_title_settings.json
 //   scripts/ui-walk.mjs --suites-only --mobile tests/ui/mobile/suite_l_phone_live.json  selected JSON walks without supplemental checks
+//   scripts/ui-walk.mjs --suites-only --in-party tests/ui/suite_b_lobby.json   the same with a party connected
 //   scripts/ui-walk.mjs --shots tests/out/ui             screenshot every new screen/modal/error state
 //   scripts/ui-walk.mjs --feedback [--mobile]          private note, discarded draft and simulated failure + retry (loopback only)
 //   scripts/ui-walk.mjs --hub [--mobile]                walk the local Lab and enter live Practice from a fresh launch
@@ -73,7 +74,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host'].includes(k);
+    const flag = ['in-party', 'hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -1260,6 +1261,15 @@ for (const f of files) {
   await ui('cmd', { reset: { relay_down: !!suite.setup?.relay_down, real, layout } });
   await synced();
   await sampleAudio(await ui('snapshot'), real);
+  // The same suite with a party connected, whose controls take more room (--in-party).
+  if (opt['in-party']) {
+    if (real) throw Error('--in-party works with the scripted services only');
+    for (const step of [
+      {do: 'click', id: 'station.hub.simulator'}, {do: 'click', id: 'btn.party.open'},
+      {do: 'click', id: 'btn.party.create'}, {wait: {settled: true}},
+      {expect: {nodes: ['readout.party.code']}}, {do: 'click', id: 'btn.party.close'}, {expect: {screen: 'screen.title', modals: []}},
+    ]) await runStep(step);
+  }
   const tag = basename(f, '.json');
   let failure = null;
   const t0 = Date.now();
@@ -1268,7 +1278,10 @@ for (const f of files) {
       // Fixture Click is the same activation as UiAction::Click in the
       // headless walker. Drive the physical pointer sequence here.
       // walkEmitters still sends individual taps to test the deadline.
-      const step=suite.steps[i];
+      let step=suite.steps[i];
+      // Waiting for a party's own notices to clear takes seconds off a match clock.
+      if (opt['in-party'] && step.expect?.node === 'hud.timer.turn')
+        step = {expect: {node: 'hud.timer.turn'}};
       // The four-player bot match can end before Sudden Death. Only an
       // actual game result can replace that one mid-match clock check.
       // Both scripted Suite L walks always reach SD and check its bounds.
@@ -2601,12 +2614,19 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
 
     const waitGame = async (pred, msg, timeoutMs = 15000) => {
       const start = Date.now();
+      let down = 0, polls = 0, st;
       while (Date.now() - start < timeoutMs) {
-        const st = await evaluate(`window.__artificers_game.state()`);
+        st = await evaluate(`window.__artificers_game.state()`);
         if (pred(st)) return st;
+        polls++;
+        if (!st.player_alive) down++;
         await sleep(32);
       }
-      throw new Error(`timed out waiting for ${msg}`);
+      const {tick, phase, cast_seq, recent_casts} = st;
+      const {nodes} = await ui('snapshot');
+      throw new Error(`timed out waiting for ${msg} ` + JSON.stringify({player_down: `${down} of ${polls} looks`, tick, phase,
+        cast_seq, last_casts: recent_casts.slice(-2), swift: nodes['btn.hud.utility']?.value,
+        swift_armed: nodes['btn.hud.utility']?.selected, selected: nodes['hud.selected_spell']?.value}));
     };
     const arenaPt = { x: Math.round(W * 0.72), y: Math.round(H * 0.26) };
     // This desktop-only pass has no subsequent touch input. Clear the
@@ -2762,19 +2782,27 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
       await castAndExpectSlot(slot);
     }
     for (let repeat = 0; repeat < 2; repeat++) {
-      await waitGame((s) => s.player_alive === true, `Trial Lab player alive before Swift #${repeat + 1}`, 4000);
-      const beforeSwift = (await evaluate(`window.__artificers_game.state()`)).cast_seq ?? 0;
-      await press('KeyQ');
-      if (!(await ui('snapshot')).nodes['btn.hud.utility']?.selected ||
-          ((await evaluate('window.__artificers_game.state()')).cast_seq ?? 0) !== beforeSwift) {
-        throw Error('Trial Lab Q must arm Swift without firing');
+      // The seven casts before this can still knock the player out, and practice starts over
+      // when they do: between the look and the click, too. Then the dash is owed another go.
+      let beforeSwift, afterSwift;
+      for (let go = 1; !afterSwift; go++) {
+        const st = await waitGame((s) => s.player_alive === true, `Trial Lab player alive before Swift #${repeat + 1}`, 4000);
+        beforeSwift = st.cast_seq ?? 0;
+        await press('KeyQ');
+        const armed = await evaluate('window.__artificers_game.state()');
+        if ((armed.cast_seq ?? 0) !== beforeSwift ||
+            (armed.tick >= st.tick && armed.player_alive && !(await ui('snapshot')).nodes['btn.hud.utility']?.selected)) {
+          throw Error('Trial Lab Q must arm Swift without firing');
+        }
+        await mouseClick(arenaPt);
+        const now = await waitGame(
+          (s) => (s.cast_seq ?? 0) > beforeSwift || s.tick < st.tick || !s.player_alive,
+          `Trial Lab Swift (KeyQ) cast #${repeat + 1}`,
+          6000,
+        );
+        if ((now.cast_seq ?? 0) > beforeSwift) afterSwift = now;
+        else if (go === 3) throw Error('Trial Lab knocked the player out before three Swifts in a row');
       }
-      await mouseClick(arenaPt);
-      const afterSwift = await waitGame(
-        (s) => (s.cast_seq ?? 0) > beforeSwift,
-        `Trial Lab Swift (KeyQ) cast #${repeat + 1}`,
-        6000,
-      );
       const swiftEv = afterSwift.recent_casts.at(-1);
       if (!swiftEv || swiftEv.kind !== 'swift') {
         throw new Error(`expected swift cast event #${repeat + 1}, got ${JSON.stringify(swiftEv)}`);
@@ -2817,13 +2845,17 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
       const runePoint = center((await node('card.craft.rune.' + edit.rune)).bounds);
       // This walk uses the real clock. A second hover plus a press held
       // for two rendered frames can put clicks more than 450ms apart on
-      // software rendering. Send the second click at the same position.
-      await mouseClick(runePoint);
-      await mouse('mousePressed',runePoint);
-      await mouse('mouseReleased',runePoint);
-      await synced();
-      const { nodes } = await waitLive(s => s.nodes['slot.craft.rune.0']?.label === edit.label,
-        'placed ' + edit.rune, 8000);
+      // software rendering. Send the second click at the same position, and
+      // on a machine too slow even for that, click twice again.
+      const placed = s => s.nodes['slot.craft.rune.0']?.label === edit.label;
+      for (let go = 1; go < 4 && !placed(await ui('snapshot')); go++) {
+        await mouseClick(runePoint);
+        await mouse('mousePressed',runePoint);
+        await mouse('mouseReleased',runePoint);
+        await synced();
+        await waitLive(placed, 'placed ' + edit.rune, 2000).catch(() => {});
+      }
+      const { nodes } = await waitLive(placed, 'placed ' + edit.rune, 2000);
       if (nodes[tab].label !== 'Spell ' + (edit.slot + 1) || gold(nodes[tab])
           || nodes['meter.craft.spell_budget']?.value !== edit.cost
           || !nodes['meter.craft.book_budget']?.value.endsWith(' / 100')

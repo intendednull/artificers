@@ -22,6 +22,10 @@ Source: the Concierge (`30835b7b-da59-470f-b618-5a079c710fbf`), relayed by the p
   deploy (a quick smoke + cross-Machine join check, as evidence for retiring the old app), ship freely and
   iterate: no zero-live-rooms gate and no long post-deploy verification. Credentials, app scope, gitleaks and
   the critical security review for player-data/auth code still apply.
+- **Every client release runs the full suites** on the shipped web build (`--cargo-profile web`):
+  `node scripts/full-suites.mjs --out DIR` ([how](../tests/ui/README.md#browser-walker)). A chosen set of walks is not
+  enough: from 19 to 22 December 2026 the map editor pushed the Feedback button off the page for anyone in a party, and
+  only the full desktop suites looked there.
 - **Heavy builds:** local WASM/Docker builds are fine; offload via `fly-dispatch` if the box's
   load is high (keep 1-min load under ~12).
 
