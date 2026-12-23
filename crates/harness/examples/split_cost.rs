@@ -6,6 +6,8 @@
 //! cargo build --release -p harness --example split_cost --target wasm32-wasip1
 //! node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/split_cost.wasm
 //! ```
+//! `split_cost crowd` lets two, four and six players of a Live Trial all cast the dearest version
+//! at the same moment, whenever it is ready, for 70 seconds.
 //! `S` stands for the Split levels. Columns: rays, points, most bodies, tick times in ms (worst,
 //! mean of the 30 worst), the aim guide in ms, the snapshot in bytes beyond the map's cells, and
 //! the effects left waiting at the worst moment.
@@ -36,6 +38,91 @@ const RECIPES: &[&str] = &[
     "brush:Stone S",
 ];
 
+/// Everyone casts at once, again and again.
+fn crowd(t: &Arc<sim::Tables>, level: &content::LevelData, only: Option<&String>) {
+    println!(
+        "recipe | rays | players | casts | bodies | worst | 60 worst | mean | over 8 ms | snapshot+"
+    );
+    for (recipe, most) in [
+        ("liquid:Lava S", 98),
+        ("liquid:Water S", 98),
+        ("ball element:Lava S", 97),
+        ("ball explosive S", 96),
+        ("line shatter S", 95),
+        ("gas element:Oil S", 96),
+        ("brush:Stone S", 97),
+        // Half in rays, half in length.
+        (
+            "brush:Stone range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up S",
+            60,
+        ),
+        // What a book could buy before.
+        ("liquid:Lava S", 5),
+        (
+            "liquid:Lava size_up size_up size_up size_up size_up size_up size_up size_up size_up size_up size_up size_up size_up size_up size_up size_up size_up size_up size_up size_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up range_up S",
+            5,
+        ),
+    ] {
+        if only.is_some_and(|o| o != recipe) {
+            continue;
+        }
+        for players in [2u8, 4, 6] {
+            let mut config = MatchConfig::duel();
+            config.mode = MatchMode::Live;
+            let text = recipe.replace(" S", &" split_ring".repeat(most - 1));
+            let mut book = t.default_spellbook.clone();
+            for r in book.spells.iter_mut().chain(&mut book.ultimates) {
+                r.0.clear();
+            }
+            book.spells[0] = content::starter::recipe(t, 0, &text).unwrap();
+            let seats: Vec<_> = (0..players)
+                .map(|i| content::LocalSeat {
+                    team: TeamId(i),
+                    spellbook: book.clone(),
+                    skin: None,
+                })
+                .collect();
+            let (start, blobs) = content::local_start(7, config, level, &seats).unwrap();
+            let init = content::resolve(&start, &blobs, t).unwrap();
+            let mut sim = Sim::new(t.clone(), &init).unwrap();
+            let (w, h) = sim.size();
+            let cells = usize::from(w) * usize::from(h) * 4;
+            let (mut ev, mut ms) = (vec![], vec![]);
+            let (mut casts, mut bodies, mut extra) = (0, 0, 0);
+            for tick in 0..4_200u32 {
+                ev.clear();
+                let input = TickInput {
+                    aim: agent::angle_from_decideg(300),
+                    act: (tick >= 240 && tick % 10 == 0).then_some(Act::Cast {
+                        slot: 0,
+                        power: 100,
+                    }),
+                    ..Default::default()
+                };
+                let clock = Instant::now();
+                sim.tick_multi(&vec![input; usize::from(players)], &mut ev);
+                ms.push(clock.elapsed().as_secs_f64() * 1e3);
+                casts += (ev.iter())
+                    .filter(|e| matches!(e, sim::SimEvent::Cast { .. }))
+                    .count();
+                bodies = bodies.max(sim.bodies().len());
+                if tick % 60 == 0 {
+                    extra = extra.max(sim.snapshot().len().saturating_sub(cells));
+                }
+            }
+            let mean = ms.iter().sum::<f64>() / ms.len() as f64;
+            let slow = ms.iter().filter(|m| **m > 8.0).count();
+            ms.sort_by(|a, b| b.total_cmp(a));
+            println!(
+                "{:.40} | {most} | {players} | {casts} | {bodies} | {:.2} | {:.2} | {mean:.2} | {slow} | {extra}",
+                recipe,
+                ms[0],
+                ms[..60].iter().sum::<f64>() / 60.0
+            );
+        }
+    }
+}
+
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).collect();
     let t =
@@ -45,6 +132,9 @@ fn main() {
         .iter()
         .max_by_key(|(_, l)| (l.cells.len(), l.meta.title.len()))
         .unwrap();
+    if only.first().is_some_and(|a| a == "crowd") {
+        return crowd(&t, level, only.get(1));
+    }
     println!("recipe | rays | points | bodies | worst | 30 worst | guide | snapshot+ | hash");
     for recipe in RECIPES {
         if only.get(1).is_some_and(|o| o != recipe) {

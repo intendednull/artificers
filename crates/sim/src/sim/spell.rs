@@ -95,6 +95,13 @@ const DIRECT_CAP: u16 = 45;
 pub(super) const ULTIMATE_DIRECT_CAP: u16 = 65;
 /// Maximum copies per cast. The budget of a spell runs out before it.
 pub(super) const MAX_COPIES: u8 = crate::spellbook::MAX_RAYS;
+/// Rays, and what they set off at once, that one cast may launch. The same number is shared by
+/// everything that flying spells release in a tick.
+const CAST_EMISSIONS: u16 = 256;
+/// Streams of Liquid, Gas and Brush material that pour in one tick: any single cast. When several
+/// players fill the arena with them, they take turns, and each pours its full volume over a longer
+/// time. The stream that moves its caster never waits.
+const STREAMS_PER_TICK: u32 = crate::MAX_RAYS as u32;
 /// The same for the fixed fans of archived recipes.
 const OLD_COPIES: u8 = 5;
 /// The widest Fan, in degrees: all of the side the caster aims at. Reached at thirteen rays.
@@ -1689,8 +1696,17 @@ impl Sim {
         power: u8,
         out: &mut Vec<SimEvent>,
     ) {
+        // A cast has its own allowance: players who cast on the same tick would otherwise use up
+        // each other's. What a flying spell releases later shares one.
+        let shared = self.emissions_left;
+        if stage == 0 {
+            self.emissions_left = CAST_EMISSIONS;
+        }
         for (node, offset) in shots {
             self.launch(o, stage, node, rotate(dir, *offset), power, out);
+        }
+        if stage == 0 {
+            self.emissions_left = shared;
         }
     }
 
@@ -1705,6 +1721,7 @@ impl Sim {
         out: &mut Vec<SimEvent>,
     ) {
         if let Some(((node, off), rest)) = shots.split_first() {
+            let shared = std::mem::replace(&mut self.emissions_left, CAST_EMISSIONS);
             if *off == 0 {
                 self.launch_paint(o, 0, node, stroke, out);
             } else {
@@ -1718,6 +1735,7 @@ impl Sim {
                 );
                 self.launch_paint(o, 0, node, &turned, out);
             }
+            self.emissions_left = shared;
             self.launch_group(o, 0, rest, aim_dir(aim), 100, out);
         }
     }
@@ -1942,7 +1960,7 @@ impl Sim {
     /// - `copies` (`twin_fork`, `triple_cast`, `starburst_ring`, `cluster_nova`) rotate the stroke
     ///   about the caster by the fan angles.
     /// - `crater_pct` scales brush radius (capped at `STROKE_MAX_RADIUS`).
-    /// - Copies beyond `MAX_LIVE_STROKES` (32) or `MAX_BODIES` (256) are dropped.
+    /// - Copies beyond `MAX_LIVE_STROKES` or `MAX_BODIES` are dropped.
     pub(super) fn launch_paint(
         &mut self,
         o: Origin,
@@ -2781,6 +2799,11 @@ impl Sim {
         // Take the body cutoff before releasing any waiting payloads.
         self.step_pending_triggers(out);
         let mut wr = Writes::default();
+        // Streams take turns when there are more than may pour in one tick.
+        let pours = |b: &Body| matches!(b.mode, Mode::Brush { .. }) && b.journey == 0;
+        let streams = self.state.bodies.iter().filter(|b| pours(b)).count() as u32;
+        let first = self.state.tick.wrapping_mul(STREAMS_PER_TICK) % streams.max(1);
+        let mut stream = 0;
         let mut i = 0;
         while i < self.state.bodies.len() {
             let mut b = self.state.bodies[i];
@@ -2788,6 +2811,14 @@ impl Sim {
             if b.id >= first_new {
                 i += 1;
                 continue;
+            }
+            if pours(&b) {
+                let turn = (stream + streams - first) % streams;
+                stream += 1;
+                if turn >= STREAMS_PER_TICK {
+                    i += 1;
+                    continue;
+                }
             }
             if (b.node.carry || b.node.warp) && self.journey_owner(&b).is_none() {
                 b.node.carry = false;

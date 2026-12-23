@@ -42,7 +42,8 @@ pub const STROKE_MAX_RADIUS: u16 = crate::enhancement::STROKE_RADIUS;
 /// Maximum ink budget for `DeliveryKind::Paint`, in pixels (`terrain-flux-spec.md` §5.3).
 pub const STROKE_MAX_INK: u16 = 600;
 /// Maximum simultaneously live pen strokes in sim state (INV-8, `terrain-flux-spec.md` §5.3, §7).
-pub const MAX_LIVE_STROKES: usize = 32;
+/// Every player of a full match can fly the most rays that one spell can have.
+pub const MAX_LIVE_STROKES: usize = 6 * crate::MAX_RAYS as usize;
 
 /// A player- or agent-drawn polyline for [`Act::CastStroke`] (`terrain-flux-spec.md` §5.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
