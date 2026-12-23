@@ -9,7 +9,21 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.38.0 (SIM 38, protocol 8) is live**, deployed and tagged at `26ed5e98` on 2026-12-22. The desktop builds are published.
+**v0.39.0 (SIM 39, protocol 8)** ships on 2026-12-23, in the browser and for desktop. Its desktop builds also bring everything listed under
+"in the browser on top of v0.38.0" below.
+
+- **Split is limited only by the 100 points** (#68ba9c50), with a technical ceiling of 100 rays. Each cast has its own launch limit, so no
+  spell fizzles in a crowd, and at most 100 streams pour a tick, in turns. On a simulated slow phone two players with 20 to 40 rays each
+  leave it at most 0.3 s behind. Six players with 98 jets each leave it 4.7 s behind, and it catches up within 5 s.
+- **Warp works in open air** (#bbad1d24). It still prefers clear ground beside the end point; otherwise the caster appears in the air and falls.
+  Burning, charged and harmful cells no longer block it.
+- **Burning oil on moving water burns out.** Water spreading sideways used to take the oil's burning turn away.
+- **A painted line keeps up with the pointer** in practice (#6b3f45cf): one act carries the pointer's whole path since the last tick.
+- **A faster gas step** with the same results: 46% fewer instructions when a bot plans. On a simulated slow phone the Tactical Bot acts
+  about 30% sooner than before it.
+- Old books whose extra Split levels never did anything lose those levels only if counting them would pass 100 points.
+
+**v0.38.0 (SIM 38, protocol 8)** was deployed and tagged at `26ed5e98` on 2026-12-22. The desktop builds are published.
 
 - **A jump that always works** (#33ef8500). A new press on the ground jumps 35 px without fuel; a press in the air, or a held first press near
   the top, hovers. Under water each press is a stroke. In Instant Movement the start of a jump is eased over the measured delay, within the
@@ -87,9 +101,10 @@ builds are published.
 
 **In progress:**
 
-1. **SIM 39** (`feat/warp-and-split`, `feat/paint-line`): Warp works in open air (#bbad1d24), the 100 points are the only limit on Split
-   (#68ba9c50), burning oil on moving water burns out, and a painted line keeps up with the pointer.
-   Also in it: a gas step with the same results that halves the work of planning a bot's turn (`feat/gas-step`).
+1. **Matches no longer cut off by Fly** (`feat/relay-sleeps`). With two machines awake, Fly's proxy sets one aside about every six minutes, even
+   with a match on it, and everyone there reconnects at once. The relay will stop itself when it's idle instead. The setting waits for
+   the operator.
+2. **The Lab's picture** (`feat/lab-picture`): lossless WebP, 422 KB smaller, decoded by the page itself.
 
 League round 3 follows with the better guided scripts. The operator decided on 2026-12-22 that the first-turn rules stay as they are;
 `proto/first-cast` stays an unmerged experiment.
@@ -484,6 +499,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **A turn-based match can stop when the room drops a message over its rate limit** (2026-12-23): an input or a turn hash that's lost that way isn't
+  sent again, so the match waits for the turn clock, or for good. Browsers send about 15 messages a second against a limit of 60;
+  `artificers-cli` was faster and is fixed. A resend, or telling the sender, would close it.
+- **Nobody has walked a brand-new player joining a running match** on two pages; the walks cover a rejoin.
 - **The first four seconds of a match have long frames on a slow phone** (2026-12-22, emulated at a quarter of the speed): 270 to
   290 ms with no bot thinking, so the cause is in the match opening itself. A thinking bot adds to them, up to 443 ms (accepted).
   See `scripts/bot-think.mjs`, which records every frame.

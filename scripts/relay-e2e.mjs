@@ -30,12 +30,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const TRACK_WS = `(() => {
   const Orig = window.WebSocket;
   window.__sockets = [];
+  window.__closes = [];
   window.__blockWs = false;
   window.WebSocket = class {
     constructor(...a) {
       if (!window.__blockWs) {
         const ws = new Orig(...a);
         window.__sockets.push(ws);
+        const from = performance.now();
+        ws.addEventListener('close', (e) => window.__closes.push(
+          'code ' + e.code + ' "' + e.reason + '" clean=' + e.wasClean + ' after ' + ((performance.now() - from) / 1000).toFixed(1) + ' s'));
         return ws;
       }
       const et = new EventTarget();
@@ -348,6 +352,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         const [st, s] = live
           ? await p.eval('[window.__artificers_game.state(), window.__artificers_ui.snapshot()]')
           : [await play(p), await p.snap()];
+        for (const why of await p.eval('window.__closes.splice(0)')) log(`${p.name}: connection closed: ${why}`);
         if (s.open_modals.includes('modal.post_match')) {
           over.add(p.name);
           firstOverAt ??= Date.now();

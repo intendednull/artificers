@@ -41,12 +41,18 @@ function recordConnections() {
       return ws;
     },
   });
-  document.addEventListener('visibilitychange', () => note('tab ' + document.visibilityState));
-  let before = '', tick = performance.now();
-  setInterval(() => {
+  document.addEventListener('visibilitychange', () => { drawn = 0; note('tab ' + document.visibilityState); });
+  // A freeze is a gap between drawn frames. Timers are no measure of it: the browser holds them back
+  // for two seconds while keys arrive, and the game draws on. A hidden tab draws nothing.
+  let before = '', drawn = 0;
+  const frame = () => {
     const now = performance.now();
-    if (now - tick > 1500) note(`froze for ${Math.round(now - tick)} ms`);
-    tick = now;
+    if (drawn && now - drawn > 1500) note(`froze for ${Math.round(now - drawn)} ms`);
+    drawn = now;
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+  setInterval(() => {
     const p = window.__artificers_party ?? {}, room = window.__artificers_ui?.view()?.hub?.shared;
     const state = `party ${p.state}, idle ${!!p.afk}, idle disconnects ${p.idle_disconnects ?? 0}, room ${room ? `${room.kind} ${room.status}` : 'none'}`;
     if (state !== before) note(state);
