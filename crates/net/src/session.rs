@@ -162,6 +162,21 @@ pub const STABLE_WELCOME_MS: u64 = 3_000;
 /// halts with [`Failure::ReplacedInAnotherTab`].
 pub const RAPID_DROP_LIMIT: u8 = 3;
 
+/// A turn match gives up after the room refused messages this many times in a row
+/// ([`Failure::Refused`] with `RateLimited`): something keeps sending too much.
+pub const REFUSED_LIMIT: u32 = 5;
+/// This long without a refusal, and the count starts again.
+const REFUSED_RESET_MS: u64 = 10_000;
+/// Time between the pings that ask whether the room has read everything.
+const FENCE_PING_MS: u64 = 100;
+
+/// The room refused a message ([`Session::refused`]).
+struct Fence {
+    /// Pongs to wait for: one for each ping that was already under way, and one more.
+    pongs: u32,
+    next_ping: u64,
+}
+
 /// Initial join (before the first `Welcome`): total retry budget for transient transport errors
 /// (e.g. cold Machine wake / 502), kept well under the UI's 10 s join timeout.
 const INITIAL_JOIN_GIVE_UP_MS: u64 = 4_000;
@@ -378,6 +393,11 @@ pub struct Session<T, S, F> {
     /// `None`: ping at the next pump.
     last_ping: Option<u64>,
     ping_at: Option<u64>,
+    /// Pings sent on this connection and not answered (a refused one never is).
+    pings_out: u32,
+    fence: Option<Fence>,
+    /// Refusals in a row, and when the last one was.
+    refusals: (u32, u64),
     rtt: Option<u64>,
     /// Reconnect bookkeeping: when the connection was lost, attempts since, next try.
     lost_at: Option<u64>,
@@ -436,6 +456,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             last_sent: 0,
             last_ping: None,
             ping_at: None,
+            pings_out: 0,
+            fence: None,
+            refusals: (0, 0),
             rtt: None,
             lost_at: None,
             quiet: None,
@@ -850,14 +873,61 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             {
                 // Right after `Welcome`, then every `ping_ms` whatever else is sent: keeps RTT
                 // fresh and the room's silence rule satisfied.
-                self.last_ping = Some(now);
-                if self.ping_at.is_none() {
-                    self.ping_at = Some(now);
-                }
-                let _ = self.send_at(now, &ClientMsg::Ping);
+                self.ping(now);
             }
         }
+        if let Some(fence) = &mut self.fence
+            && now >= fence.next_ping
+        {
+            fence.next_ping = now + FENCE_PING_MS;
+            self.ping(now);
+        }
         self.flush_at(now);
+    }
+
+    fn ping(&mut self, now: u64) {
+        self.last_ping = Some(now);
+        if self.ping_at.is_none() {
+            self.ping_at = Some(now);
+        }
+        if self.send_at(now, &ClientMsg::Ping).is_ok() {
+            self.pings_out += 1;
+        }
+    }
+
+    /// The room refused a message of a turn match, over its rate limit. It says so once, not
+    /// what: an input, or a turn hash without which the match waits for ever. So play stops,
+    /// and pings follow until one sent after everything else is answered. By then the room has
+    /// read and echoed all it took, and [`Lockstep::resync`] sends the rest again, on this same
+    /// connection (a P2P guest has no other). Each time in a row it waits longer.
+    fn refused(&mut self, now: u64) {
+        let playing = self
+            .ls
+            .as_ref()
+            .is_some_and(|ls| !ls.is_live() && ls.outcome().is_none());
+        if !playing || self.fence.is_some() {
+            return;
+        }
+        let (n, last) = self.refusals;
+        let n = if now.saturating_sub(last) < REFUSED_RESET_MS {
+            n + 1
+        } else {
+            1
+        };
+        self.refusals = (n, now);
+        if n > REFUSED_LIMIT {
+            return self.fail(Failure::Refused(ErrorCode::RateLimited));
+        }
+        // What is queued goes first, so that every later ping comes after it.
+        self.flush_at(now);
+        let wait = if n == 1 { 0 } else { 250 << (n - 2) };
+        self.fence = Some(Fence {
+            pongs: self.pings_out + 1,
+            next_ping: now + wait,
+        });
+        if let Some(ls) = &mut self.ls {
+            ls.hold(true);
+        }
     }
 
     /// Sends what [`Lockstep`] queued (input batches, turn hashes). Call after playing a frame.
@@ -1069,6 +1139,11 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         self.last_sent = now;
         self.last_ping = None;
         self.ping_at = None;
+        self.pings_out = 0;
+        self.fence = None;
+        if let Some(ls) = &mut self.ls {
+            ls.hold(false);
+        }
     }
 
     fn hello(&mut self, now: u64) {
@@ -1290,6 +1365,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             }
             ServerMsg::Error { code } => {
                 self.events.push(SessionEvent::Error(code));
+                if code == ErrorCode::RateLimited {
+                    self.refused(now);
+                }
                 if is_fatal(code, self.welcomed) {
                     self.fatal = Some(code);
                 } else if self.leaving_after_concede.is_some() {
@@ -1304,6 +1382,17 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             ServerMsg::Pong => {
                 if let Some(at) = self.ping_at.take() {
                     self.rtt = Some(now.saturating_sub(at));
+                }
+                self.pings_out = self.pings_out.saturating_sub(1);
+                if let Some(fence) = &mut self.fence {
+                    fence.pongs -= 1;
+                    if fence.pongs == 0 {
+                        self.fence = None;
+                        if let Some(ls) = &mut self.ls {
+                            ls.hold(false);
+                            ls.resync();
+                        }
+                    }
                 }
             }
             ServerMsg::SnapshotWanted { transfer_id, tick } => {
