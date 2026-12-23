@@ -87,11 +87,14 @@ builds are published.
    browser build saves about 389 KB; engine errors and warnings still reach the console.
 2. **SIM 39** (`feat/warp-and-split`, `feat/paint-line`): Warp works in open air (#bbad1d24), the 100 points are the only limit on Split
    (#68ba9c50), burning oil on moving water burns out, and a painted line keeps up with the pointer.
+   With it ships `feat/gas-step`: each pass of the gas step visits only the coarse cells that can change (`gas/rows.rs`), and a field
+   with no gas left costs almost nothing. The Tactical Bot plans with 46% fewer instructions on wasm, Live Trial scenes run with 4%
+   fewer, and every result is the same, bit for bit.
 
 League round 3 follows with the better guided scripts. The operator decided on 2026-12-22 that the first-turn rules stay as they are;
 `proto/first-cast` stays an unmerged experiment.
 
-**After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
+**After that:** relay metrics after a privacy review.
 
 **With the operator:** three Workshop design studies. The lead recommends the third, `design/workshop-look`.
 
@@ -481,10 +484,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **Gas is about 70% of what a Tactical Bot's thinking costs** (2026-12-22, `perf` on `bot_plans`): `GasField::step`, `project` and
-  the two `bilerp`s run on every rehearsed tick, against about 22% for the cell scan and almost nothing for the shot previews. A
-  faster gas step with the same results would shorten the bots' thinking and every real frame with gas in it.
-  It would also help the slow phone most: at a quarter of the speed 7 of 35 Tactical turns still used up their five seconds.
 - **The first four seconds of a match have long frames on a slow phone** (2026-12-22, emulated at a quarter of the speed): 270 to
   290 ms with no bot thinking, so the cause is in the match opening itself. A thinking bot adds to them, up to 443 ms (accepted).
   See `scripts/bot-think.mjs`, which records every frame.
