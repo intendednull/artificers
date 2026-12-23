@@ -555,9 +555,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   830 against 437 with the starters. Every other fixed retreat is worse too. Rehearsing the chosen cast with several retreats
   into the rival's turn would work, but took about 80 lines and more planning time. Measure with the league runner's
   `--bot=tactical --retreats`.
-- **About seven in ten of the Easy Bot's shots cannot reach its rival at any aim** (2026-12-22): terrain is in the way, and it
-  casts from where it stands. The same before and after its new habits. Walking to a better spot first would make it stronger,
-  so it needs weakening elsewhere. Measured with the league runner's `--blame` log (`landed`).
+- **The Easy Bot and shots that cannot reach** (mostly fixed 2026-12-23): 7 in 10 of its casts had no aim ending near its rival.
+  Half of all casts were out of range even with every wall gone, and a fifth were blocked by rock: it picked its spell blind. It now
+  takes a spell that reaches on half of the turns where one is ready, and walks closer first on 3 in 10 of those where nothing is.
+  On schedules 71 to 80 (600 duels each) it beats the beginner stand-in 63.2% of the time (64.2% before), and the spell it picks
+  reaches in 44% of casts (29%). Switching on 75% made it too strong (68% against 58% on schedules 51 to 54). Measure with the
+  league runner's `--bot=easy --versus --beginner --aim-error=8,8 --blame --reach`. In a quarter of its casts nothing ready reaches.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
   (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of

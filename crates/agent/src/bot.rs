@@ -5,8 +5,10 @@
 //!
 //! - **Easy:** a random ready spell across all seven slots, the angle/power whose previewed impact
 //!   (`Sim::preview_shot`) lands closest to the nearest enemy but not within 40 px of itself, then
-//!   an error that mostly throws long. On most turns it first plays the shot forward and swaps a
-//!   spell that would hurt it, then keeps moving out of harm (`footwork`).
+//!   an error that mostly throws long. On about half of the turns it drops a spell that cannot get
+//!   near for one that can, and with none it sometimes walks closer first. On most turns it plays
+//!   the shot forward and swaps a spell that would hurt it, then keeps moving out of harm
+//!   (`footwork`).
 //! - **Tactical (`Bot-Terrain-1`):** terrain-first, chain-reaction-aware planner:
 //!   - Precomputes battlefield terrain & elemental intel once per position: enemy bridge/ledge
 //!     undercut vulnerability (abyss, lava, acid, oil, water, deep drops), nearby reactive clusters
