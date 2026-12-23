@@ -21,7 +21,8 @@ export function respawnWindow(st) {
   const seat = st.your_seats?.[0];
   const lives = st.lives?.[seat];
   if (st.your_seats?.length !== 1 || !Number.isInteger(seat) || !Number.isInteger(lives) || lives < 1)
-    throw Error('Missing guest seat or remaining lives at disconnect');
+    throw Error('Missing guest seat or remaining lives at disconnect: ' +
+      JSON.stringify({tick: st.tick, seats: st.your_seats, lives: st.lives, live: st.live, outcome: st.outcome, down: st.respawn?.down}));
   return {...window, seat, lives};
 }
 
