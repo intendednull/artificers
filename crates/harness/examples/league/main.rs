@@ -143,7 +143,11 @@ fn parse(t: &Tables, v: &Value) -> Result<Entry, String> {
         *book.slot_mut(i as u8).ok_or("missing shortcut")?.0 =
             content::starter::recipe(t, i, recipe.as_str().ok_or("recipe must be text")?)?;
     }
-    content::drop_free_splits(t, &mut book);
+    // Books from before SIM 39 may hold Split levels that did nothing then. A new one is taken at its
+    // word: cutting its Splits to fit would check and play a spell the entrant did not write.
+    if v["pilot"] != "guided-2" {
+        content::drop_free_splits(t, &mut book);
+    }
     sim::validate_spellbook(t, &book).map_err(|e| {
         let prices: Vec<_> = book
             .spells
@@ -759,6 +763,25 @@ mod tests {
             copy["spell_names"][0] = json!(bad);
             assert!(parse(&t, &copy).is_err());
         }
+    }
+
+    /// Four of ten entrants in season 1, round 3 met this: a book of 101 to 107 points passed at 79 to 100.
+    #[test]
+    fn a_new_book_over_budget_is_refused_and_not_trimmed() {
+        let (t, _) = harness::play::content().unwrap();
+        let doll =
+            |to: &str, splits: usize| format!("{to} ball{} explosive", " split".repeat(splits));
+        let mut v = json!({
+            "name": "Nesting Dolls", "near": 80, "close": [1,2,3,4,5,6,7], "far": [1,2,3,4,5,6,7],
+            "lift": 0, "power": 90, "pilot": "guided-2", "spells": [
+                doll("ball on_impact", 8), doll("ball airburst", 6), doll("ball lob on_impact", 5),
+                doll("line on_impact", 6), doll("ball warp on_impact", 2), "", ""]
+        });
+        let refused = parse(&t, &v).err().expect("102 points");
+        assert!(refused.contains("BookOverBudget"), "{refused}");
+        // Written before SIM 39, the levels past the fourth never counted.
+        v["pilot"] = json!("guided");
+        assert!(sim::book_points(&t, &parse(&t, &v).unwrap().book) <= sim::BOOK_MAX_PTS);
     }
 
     #[test]
