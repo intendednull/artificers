@@ -350,3 +350,56 @@ fn target(t: &Arc<Tables>, spell: &SpellRef, script: &agent::LeagueStrategy, gap
         "damage_if_they_stay_3_turns": later[1], "from": sources,
         "own_health_lost": first[0], "pushed_px": actor(&sim, 1).pos.x - from[1].pos.x})
 }
+
+/// One recipe on level stone (`--range FILE`, one recipe a line): what a normal `guided-2` script's
+/// cast does to an opponent `gap` px away, and what the very same cast does to one who has moved
+/// `moved` px either way since. Health lost in the turn of the cast.
+pub fn range(t: &Arc<Tables>, text: &str, gaps: &[u16], moved: u16) -> Result<Value, String> {
+    let spell = content::starter::recipe(t, 0, text)?;
+    let order: Vec<usize> = (1..=sim::SLOTS).collect();
+    let script = agent::LeagueStrategy::from_json(&json!({"pilot": "guided-2", "near": 0,
+        "close": order, "far": order, "lift": 10, "power": 80}))
+    .ok_or("script")?;
+    let mut init = MatchInit::duel(1, t);
+    init.config.hp = TARGET_HP;
+    for seat in &mut init.seats {
+        seat.spellbook = only(t, &spell);
+    }
+    let info = agent::MatchInfo::from_init(&init);
+    let rows: Vec<Value> = gaps
+        .iter()
+        .map(|&gap| {
+            let mut pilot = agent::LeaguePilot::new(SeatId(0));
+            let mut inputs = Vec::new();
+            let turn_at = |gap: u16, give: &mut dyn FnMut(&Sim, usize) -> TickInput| {
+                let mut sim = field(t, &spell, GravityPreset::Normal, 640, gap);
+                let from = [actor(&sim, 0).hp, actor(&sim, 1).hp];
+                let (turn, mut n) = (sim.turn().turn, 0);
+                while sim.turn().turn == turn && !matches!(sim.needs(), sim::Needs::Finished(_)) {
+                    let input = give(&sim, n);
+                    sim.tick(input, &mut Vec::new());
+                    n += 1;
+                }
+                [0, 1].map(|i| i32::from(from[i]) - i32::from(actor(&sim, i).hp))
+            };
+            let still = turn_at(gap, &mut |sim, _| {
+                let input = match sim.needs() {
+                    sim::Needs::Input(_) => pilot.input(sim, &info, &script),
+                    _ => TickInput::default(),
+                };
+                inputs.push(input);
+                input
+            });
+            let cast = inputs
+                .iter()
+                .any(|i| matches!(i.act, Some(sim::Act::Cast { .. })));
+            let shifted = [gap - moved, gap + moved].map(|gap| {
+                let mut replay = |_: &Sim, n: usize| inputs.get(n).copied().unwrap_or_default();
+                turn_at(gap, &mut replay)
+            });
+            json!({"gap": gap, "cast": cast, "still": still[1], "own": still[0],
+                "moved": shifted.map(|d| d[1]), "own_moved": shifted.map(|d| d[0])})
+        })
+        .collect();
+    Ok(json!({"recipe": text, "points": sim::spell_points(t, &spell.0), "rows": rows}))
+}
