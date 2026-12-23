@@ -7528,8 +7528,9 @@ fn readout<'a>(
         s,
         "readout.craft.spell_stats" | "readout.replay.status" | "readout.wardrobe.inks"
     ) || n.value.as_ref().is_some_and(|v| v.len() > 48)
-        // Two short complaints fill the map editor's toolbar and push Feedback off the page.
-        || is_canvas_validator && n.value.as_ref().is_some_and(|v| v.len() > 28);
+        // A complaint on one line fills the map editor's toolbar, and pushes Feedback off the page
+        // when the Party button beside it shows who is online.
+        || is_canvas_validator && !ctx.compact() && n.error_text.is_some();
     let border_px = if is_your_turn_callout || is_sudden_death_callout {
         2.0
     } else if badge {

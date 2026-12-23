@@ -1,0 +1,27 @@
+// node --test scripts/test-full-suites.mjs
+import assert from 'node:assert/strict';
+import {readdirSync} from 'node:fs';
+import {test} from 'node:test';
+import {plan, verdict} from './full-suites.mjs';
+
+const at = (d) => readdirSync(new URL(`../tests/ui/${d}`, import.meta.url)).filter((f) => /^suite_.*\.json$/.test(f)).map((f) => d + f.slice(0, -5));
+const found = [...at(''), ...at('real/'), ...at('mobile/')];
+
+test('every suite runs once without a party, a new one too', () => {
+  const parts = plan([...found, 'suite_z_brand_new']);
+  const alone = Object.values(parts).filter((p) => !p.inParty).flatMap((p) => p.suites);
+  assert.deepEqual([...alone].sort(), [...found, 'suite_z_brand_new'].sort());
+  assert(parts.rest.suites.includes('suite_z_brand_new'));
+  assert.throws(() => plan(found.filter((s) => s !== 'suite_k_anvil')), /no suite suite_k_anvil/);
+});
+
+test('only a complete, clean report passes', () => {
+  const part = {suites: ['real/suite_x'], extra: ['replay_e2e']};
+  const ok = {results: [{suite: 'suite_x', pass: true}, {suite: 'replay_e2e', pass: true}], layout: [], consoleErrors: []};
+  assert.deepEqual(verdict(part, ok, 0), []);
+  assert.deepEqual(verdict(part, null, 'time'), ['cut off at the time limit', 'suite_x did not run', 'replay_e2e did not run']);
+  assert.deepEqual(verdict(part, {...ok, results: ok.results.slice(0, 1)}, 0), ['replay_e2e did not run']);
+  assert.match(verdict(part, {...ok, results: [ok.results[1], {suite: 'suite_x', pass: false, failure: {msg: 'no'}}]}, 1)[0], /suite_x failed: no/);
+  assert.match(verdict(part, {...ok, layout: ['a outside']}, 1)[0], /layout: a outside/);
+  assert.match(verdict(part, ok, 1)[0], /ended with 1/);
+});
