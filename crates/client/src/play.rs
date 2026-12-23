@@ -5059,6 +5059,45 @@ pub(crate) mod tests {
         .unwrap();
     }
 
+    /// Feedback 6b3f45cf: a fast stroke is a handful of pointer samples far apart. The brush must
+    /// cover everything between them, and be done within a second.
+    #[test]
+    fn a_fast_stroke_in_practice_leaves_no_gaps() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.simulator");
+        click(&mut c, "btn.title.sandbox");
+        c.tick(32);
+        let stone = real_catalog().mat("Stone").expect("Stone");
+        with_net(|n| n.sandbox.as_mut().unwrap().paint_mat = stone);
+        let samples = [(60, 40), (190, 62), (330, 48)];
+        let mut last = samples[0];
+        for to in samples {
+            let dabs = std::iter::once(to).filter(|_| to == samples[0]);
+            for (x, y) in dabs.chain(crate::ui_view::input::dabs(last, to)) {
+                last = (x, y);
+                c.act(UiAction::Canvas {
+                    id: QaId::parse("canvas.hud.world").unwrap(),
+                    op: ui::CanvasOp::Paint { x, y },
+                });
+            }
+        }
+        assert_eq!(last, samples[2], "right up to the pointer");
+        for _ in 0..60 {
+            c.tick(17);
+        }
+        with_net(|n| {
+            let sim = n.sim().unwrap();
+            let w = usize::from(sim.size().0);
+            for s in samples.windows(2) {
+                for x in s[0].0..=s[1].0 {
+                    let y = s[0].1 + (s[1].1 - s[0].1) * (x - s[0].0) / (s[1].0 - s[0].0);
+                    let cell = sim.cells()[y as usize * w + x as usize];
+                    assert_eq!(cell.mat, stone, "a gap at ({x}, {y})");
+                }
+            }
+        });
+    }
+
     #[test]
     fn a_new_bot_brings_a_book_nobody_has_and_not_the_last_one() {
         for luck in 0..60 {

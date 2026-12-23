@@ -29,7 +29,9 @@ use crate::relay_link::AnyTransport;
 
 const MAX_RECORDS: usize = 240;
 const MAX_EVENTS: usize = 64;
-const MAX_ACTIONS: usize = proto::MAX_SEAT_QUEUE_TICKS;
+/// Acts waiting for a tick each. One sweep of the brush across the whole practice arena fits
+/// (`ui_view::input::dabs`), so none of it is dropped.
+const MAX_ACTIONS: usize = 120;
 const CATCHUP_TICKS: u32 = 64;
 const CATCHUP_SLICE_MS: u128 = 10;
 const REQUEST_TIMEOUT_MS: u64 = 3_000;
@@ -1794,6 +1796,32 @@ mod tests {
         assert_eq!(room.traces[1].borrow().enters, 2);
         assert_eq!(room.peers[0].sim().unwrap().artificers().len(), 3);
         room.assert_agree(&[0, 1], 2040);
+    }
+
+    /// One flick of the brush from corner to corner: every dab of it reaches the room.
+    #[test]
+    fn a_flick_across_the_arena_is_not_dropped() {
+        let mut room = Room::new();
+        room.add(120, config());
+        room.run(120);
+        let player = &mut room.peers[0];
+        let (w, h) = player.sim().unwrap().size();
+        let to = (i32::from(w) - 1, i32::from(h) - 1);
+        let dabs: Vec<_> = crate::ui_view::input::dabs((0, 0), to)
+            .map(|(x, y)| {
+                Act::Sandbox(SandboxOp::Paint {
+                    x: x as u16,
+                    y: y as u16,
+                    mat: MatId(2),
+                    radius: 4,
+                })
+            })
+            .collect();
+        for act in &dabs {
+            assert!(player.queue_act(*act));
+        }
+        let queued: Vec<_> = player.controls.actions.iter().map(|(a, _)| *a).collect();
+        assert_eq!(queued, dabs);
     }
 
     #[test]

@@ -277,6 +277,23 @@ fn push_canvas_px(path: &mut Vec<(i32, i32)>, px: (i32, i32), live_stroke: bool)
     }
 }
 
+/// Brush centres for a stroke painted from `last` to `to`, the pointer's next sample: at most
+/// [`DAB_PX`] apart, so that the 9 px brush leaves no gap however fast the pointer went. Empty
+/// until the pointer has gone 4 px.
+pub(crate) fn dabs(last: (i32, i32), to: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
+    let (dx, dy) = (to.0 - last.0, to.1 - last.1);
+    let far = dx * dx + dy * dy;
+    let n = if far < 16 {
+        0
+    } else {
+        ((far as f32).sqrt() / DAB_PX).ceil() as i32
+    };
+    (1..=n).map(move |k| (last.0 + dx * k / n, last.1 + dy * k / n))
+}
+
+/// The sim takes one dab a tick, so wide steps keep a fast stroke close behind the pointer.
+const DAB_PX: f32 = 6.0;
+
 fn finish_dangling_live_stroke(c: &mut core::Core, press: &mut Press) {
     if press.live_stroke
         && let Some(Hit::Node(id)) = press.hit.take()
@@ -1491,16 +1508,11 @@ pub fn pointer_and_keys(
                             });
                         }
                         if press.streamed_paint {
-                            let far_enough = press.last_painted.is_none_or(|(lx, ly)| {
-                                let dx = px.0 - lx;
-                                let dy = px.1 - ly;
-                                dx * dx + dy * dy >= 16
-                            });
-                            if far_enough {
-                                press.last_painted = Some(px);
+                            for dab in dabs(press.last_painted.unwrap_or(px), px) {
+                                press.last_painted = Some(dab);
                                 c.act(UiAction::Canvas {
-                                    id,
-                                    op: CanvasOp::Paint { x: px.0, y: px.1 },
+                                    id: id.clone(),
+                                    op: CanvasOp::Paint { x: dab.0, y: dab.1 },
                                 });
                             }
                         }
