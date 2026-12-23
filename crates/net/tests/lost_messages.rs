@@ -20,13 +20,16 @@ const ROOM: &str = "ABC123";
 /// On the way to the room. The way back takes a frame.
 const DELAY_MS: u64 = 100;
 
+/// Messages on their way, with the time each arrives.
+type Held = Rc<RefCell<VecDeque<(u64, Vec<u8>)>>>;
+
 /// A link that can hold everything back, as a mobile network does, and lose nothing: once it
 /// moves again, all of it arrives together.
 struct Link {
     inner: Loopback,
     stalled: Rc<Cell<bool>>,
     /// Sent, with the time each arrives.
-    held: Rc<RefCell<VecDeque<(u64, Vec<u8>)>>>,
+    held: Held,
     clock: Rc<Cell<u64>>,
     before: Rc<RefCell<Option<Junk>>>,
 }
@@ -91,7 +94,7 @@ struct Client {
     s: Sess,
     stalled: Rc<Cell<bool>>,
     junk: Rc<RefCell<Option<Junk>>>,
-    held: Rc<RefCell<VecDeque<(u64, Vec<u8>)>>>,
+    held: Held,
     events: Vec<SessionEvent>,
     /// Milliseconds of play owed, as the page counts them (`Net::step`).
     owed: u64,
@@ -154,7 +157,7 @@ impl World {
             Rc::clone(&junk),
         );
         let clock = Rc::clone(&self.clock);
-        let held: Rc<RefCell<VecDeque<(u64, Vec<u8>)>>> = Rc::default();
+        let held: Held = Rc::default();
         let way = Rc::clone(&held);
         let connect = Box::new(move || {
             let (inner, far) = Loopback::pair();
