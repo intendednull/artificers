@@ -95,6 +95,8 @@ const DIRECT_CAP: u16 = 45;
 pub(super) const ULTIMATE_DIRECT_CAP: u16 = 65;
 /// Maximum copies per cast. The budget of a spell runs out before it.
 pub(super) const MAX_COPIES: u8 = crate::spellbook::MAX_RAYS;
+/// The same for the fixed fans of archived recipes.
+const OLD_COPIES: u8 = 5;
 /// The widest Fan, in degrees: all of the side the caster aims at. Reached at thirteen rays.
 const MAX_FAN: u32 = 176;
 /// Exact circular spacing, starting on the aim ray. This is outside the
@@ -750,7 +752,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     }
                 })
                 .unwrap_or(0);
-            split = Some((count.min(MAX_COPIES), angle));
+            split = Some((count.min(OLD_COPIES), angle));
             continue;
         }
         match m.kind {
@@ -792,7 +794,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                         continue;
                     }
                     match *md {
-                        StatMod::Copies(n) => copies = n.clamp(1, MAX_COPIES),
+                        StatMod::Copies(n) => copies = n.clamp(1, OLD_COPIES),
                         StatMod::Spread(a) => spread = a,
                         StatMod::DamagePct(p) => dmg = dmg.saturating_mul(u32::from(p)) / 100,
                         StatMod::ImpulsePct(p) => imp = imp.saturating_mul(u32::from(p)) / 100,

@@ -18,6 +18,7 @@ pub fn upgrade_workshop_book(
     t: &Tables,
     book: &mut Spellbook,
 ) -> Result<bool, WorkshopUpgradeError> {
+    drop_free_splits(t, book);
     sim::validate_spellbook(t, book).map_err(|_| Invalid)?;
     if sim::workshop_book(t, book) {
         return Ok(false);
@@ -133,6 +134,48 @@ pub fn upgrade_workshop_book(
     }
     *book = candidate;
     Ok(true)
+}
+
+/// Until SIM 39 a Split stopped at four levels, and further ones did nothing and cost nothing. Now
+/// they count. Takes them out of a book that they put over budget, so that every spell stays what it
+/// was. `true` if it changed. Call it on every book from storage, a share code or a file, before
+/// validating it.
+pub fn drop_free_splits(t: &Tables, book: &mut Spellbook) -> bool {
+    const PAID: usize = 4;
+    let over = |b: &Spellbook| sim::book_points(t, b) > sim::BOOK_MAX_PTS;
+    let known = |s: &sim::SpellRef| s.0.iter().all(|r| usize::from(r.module) < t.modules.len());
+    if !book.spells.iter().chain(&book.ultimates).all(known) || !over(book) {
+        return false;
+    }
+    let id = |r: &ModuleRef| t.modules[usize::from(r.module)].id.as_str();
+    let mut next = book.clone();
+    for spell in next.spells.iter_mut().chain(&mut next.ultimates) {
+        let targets = sim::rune_targets(t, &spell.0);
+        // Levels at launch and on a rebound are counted apart.
+        let mut levels = std::collections::BTreeMap::new();
+        let mut keep = Vec::with_capacity(spell.0.len());
+        for (i, r) in spell.0.iter().enumerate() {
+            let mut kept = true;
+            if matches!(id(r), "split" | "split_ring")
+                && let Some(owner) = targets.get(i).copied().flatten()
+            {
+                let rebound = spell.0[usize::from(owner)..i]
+                    .iter()
+                    .any(|r| id(r) == "on_bounce");
+                let n = levels.entry((owner, rebound)).or_insert(0);
+                *n += 1;
+                kept = *n <= PAID;
+            }
+            keep.push(kept);
+        }
+        let mut keep = keep.into_iter();
+        spell.0.retain(|_| keep.next().unwrap_or(true));
+    }
+    if next == *book || over(&next) {
+        return false;
+    }
+    *book = next;
+    true
 }
 
 /// `*` carries the original binding. Only named modern runes can be emitted.
