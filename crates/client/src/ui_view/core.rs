@@ -189,6 +189,8 @@ pub struct Core {
     pub inspected_module: Option<QaId>,
     /// A deliberate first click can inspect without a second mouse move.
     pub inspect_on_release: Option<QaId>,
+    /// A rune being dragged, for the marker on the rail.
+    pub rail_drag: Option<super::rail_drag::Shown>,
     /// Live floating virtual joystick state mirrored from `Pointer` for bridge inspection (Mob-Joystick).
     pub joystick_state: Option<crate::pointer::JoystickState>,
     /// Preserved vertical scroll offsets (UI logical px) per `ScrollClip` container key across rebuilds.
@@ -272,6 +274,7 @@ impl Core {
             cancel_cast_pending: false,
             inspected_module: None,
             inspect_on_release: None,
+            rail_drag: None,
             joystick_state: None,
             scroll_offsets: BTreeMap::new(),
             active_tooltip: None,
