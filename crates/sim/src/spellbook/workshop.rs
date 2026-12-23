@@ -117,13 +117,15 @@ pub fn split_info(t: &Tables, rail: &[ModuleRef], index: usize) -> Option<(u8, b
     let owner = targets.get(index).copied().flatten()?;
     let terminal = bounce_joint(t, rail, owner, index).is_some();
     let active = activity(t, rail, &targets);
+    let first = bounce_joint(t, rail, owner, rail.len());
+    let after_joint = |j: usize| first.is_some_and(|b| b < j);
     let mut rays = 1;
     let mut ring = id(t, rail[index]) == "split_ring";
     for (j, r) in rail.iter().enumerate().take(SPELL_MAX_MODULES) {
         if active[j]
             && targets[j] == Some(owner)
             && is_split(id(t, *r))
-            && bounce_joint(t, rail, owner, j).is_some() == terminal
+            && after_joint(j) == terminal
         {
             rays += 1;
             ring = id(t, *r) == "split_ring";
@@ -166,6 +168,17 @@ pub(super) fn candidates(
         return active;
     }
     let rail = &rail[..rail.len().min(SPELL_MAX_MODULES)];
+    // A spell can have a hundred Split levels, and this runs many times a frame, so they are
+    // counted on the way: those before the emitter's first On Bounce, and those after it.
+    let mut levels = [[0u8; 2]; SPELL_MAX_MODULES];
+    let mut next_bounce = [None; SPELL_MAX_MODULES + 1];
+    for (i, r) in rail.iter().enumerate().rev() {
+        next_bounce[i] = if id(t, *r) == "on_bounce" {
+            Some(i)
+        } else {
+            next_bounce[i + 1]
+        };
+    }
     for (i, r) in rail.iter().enumerate() {
         let Some(owner) = targets[i] else { continue };
         let Some(props) = t.modules.get(usize::from(r.module)) else {
@@ -202,24 +215,40 @@ pub(super) fn candidates(
                     && matches!(id(t, *r), "carry" | "warp")
             })
         };
+        // Instant release has already consumed the Ball at contact.
+        // A trailing rebound split without a payload is different: Sticky
+        // takes away its bounces, leaving a standalone adhesive charge.
+        let sticky = || {
+            emitter == "ball"
+                && has("sticky")
+                && !owned().any(|(j, r)| {
+                    matches!(id(t, *r), "on_impact" | "airburst" | "pulse")
+                        || id(t, *r) == "on_bounce"
+                            && rail[j + 1..].iter().any(|r| {
+                                t.modules
+                                    .get(usize::from(r.module))
+                                    .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+                            })
+                })
+        };
+        if is_split(key) {
+            let joint = next_bounce[usize::from(owner) + 1].filter(|j| *j < i);
+            let n = &mut levels[usize::from(owner)][usize::from(joint.is_some())];
+            *n = n.saturating_add(1);
+            active[i] = *n < MAX_RAYS;
+            if let Some(j) = joint
+                && (emitter != "ball" || !has("bounce") || sticky())
+            {
+                active[i] = false;
+                active[j] = false;
+            }
+            continue;
+        }
+        let sticky = sticky();
         let element = owned()
             .rev()
             .find(|(_, m)| id(t, **m) == "element")
             .and_then(|(_, m)| m.material);
-        // Instant release has already consumed the Ball at contact.
-        // A trailing rebound split without a payload is different: Sticky
-        // takes away its bounces, leaving a standalone adhesive charge.
-        let sticky = emitter == "ball"
-            && has("sticky")
-            && !owned().any(|(j, r)| {
-                matches!(id(t, *r), "on_impact" | "airburst" | "pulse")
-                    || id(t, *r) == "on_bounce"
-                        && rail[j + 1..].iter().any(|r| {
-                            t.modules
-                                .get(usize::from(r.module))
-                                .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
-                        })
-            });
         let grows = || {
             let prior = owned().filter(|(j, m)| *j < i && id(t, **m) == key).count() as u16;
             crate::sim::enhancement_grows(t, rail[usize::from(owner)], key, prior, |k| {
@@ -244,21 +273,6 @@ pub(super) fn candidates(
             // Keep the entire unconnected branch editable and free instead.
             active[i..].fill(false);
             break;
-        }
-        if is_split(key) {
-            let joint = bounce_joint(t, rail, owner, i);
-            let first = joint.map_or(0, |j| j + 1);
-            let prior = owned()
-                .filter(|(j, m)| *j >= first && *j < i && is_split(id(t, **m)))
-                .count();
-            active[i] = prior + 1 < usize::from(MAX_RAYS);
-            if let Some(j) = joint
-                && (emitter != "ball" || !has("bounce") || sticky)
-            {
-                active[i] = false;
-                active[j] = false;
-            }
-            continue;
         }
         let cut = has("transmute") || has("shatter") || has("dig");
         active[i] = match family(key) {
