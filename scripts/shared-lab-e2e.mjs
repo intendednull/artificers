@@ -441,6 +441,46 @@ export async function runSharedLab({
     await shot(p, 'lab-while-others-practice');
   }
 
+  // A quick Shift-drag in shared Practice: painted here, seen there, and no spell goes off.
+  async function paintInPractice(painter, peer, baseline) {
+    const group = [painter, peer];
+    const look = () => Promise.all(group.map(async (p) => ({
+      ...await p.eval(`(({paint_ops, paint_mat_cells}) => ({paint_ops, paint_mat_cells}))(window.__artificers_game.state())`),
+      casts: (await p.shared()).casts,
+    })));
+    const before = await look();
+    const key = (type) => painter.send('Input.dispatchKeyEvent', {
+      type, key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, modifiers: type === 'keyUp' ? 0 : 8,
+    });
+    const pointer = (type, across, buttons) => painter.send('Input.dispatchMouseEvent', {
+      type, x: painter.width * across, y: painter.height * 0.34, modifiers: 8,
+      button: buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount: type === 'mouseMoved' ? 0 : 1,
+    });
+    await key('rawKeyDown');
+    try {
+      await pointer('mouseMoved', 0.4, 0);
+      await frames(painter);
+      await pointer('mousePressed', 0.4, 1);
+      await frames(painter);
+      for (const across of [0.5, 0.6]) {
+        await pointer('mouseMoved', across, 1);
+        await frames(painter);
+      }
+      await pointer('mouseReleased', 0.6, 0);
+      await frames(painter);
+    } finally {
+      await key('keyUp');
+    }
+    const after = await until('painted cells on both pages', async () => {
+      const now = await look();
+      return now[0].paint_ops > before[0].paint_ops
+        && now.every((s, i) => s.paint_mat_cells >= before[i].paint_mat_cells + 50) && now;
+    });
+    requireState(after.every((s, i) => s.casts === before[i].casts), 'Painting fired a spell');
+    log(`painted line: ${after.map((s, i) => s.paint_mat_cells - before[i].paint_mat_cells).join(' and ')} more cells on the two pages`);
+    return agree(group, 'practice', baseline);
+  }
+
   async function editInPractice(editor, peer, baseline) {
     const group = [editor, peer];
     const stepOut = async () => {
@@ -620,8 +660,10 @@ export async function runSharedLab({
       tick: async () => (await host.shared()).tick, capture: () => shot(host, 'practice-feedback'),
     }).catch(() => { throw new WalkFailure('The feedback form did not say that shared Practice keeps running'); });
     log('the feedback form says shared Practice keeps running');
+    phase('paint a line that the peer sees');
+    const painted = await paintInPractice(host, second, practice);
     phase('edit a book while a peer adds a dummy');
-    const edited = await editInPractice(host, second, practice);
+    const edited = await editInPractice(host, second, painted);
     if (mobile) {
       const [stillHere] = await seated([first], 'lab', staying);
       requireState(stillHere.seat === staying.seat && stillHere.casts === staying.casts,
