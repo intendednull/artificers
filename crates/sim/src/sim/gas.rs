@@ -12,7 +12,9 @@
 
 mod phenomena;
 mod reactions;
+mod rows;
 use phenomena::{Infusion, Phenomena};
+use rows::{Flow, INNER, Rows, grid_mut, moving, near, nonzero, pop, spread, union, visit};
 use serde::{Deserialize, Serialize};
 
 use crate::cell::{Cell, CellFlags};
@@ -140,14 +142,11 @@ impl GasSnapshot {
     }
 }
 
-// Test hooks: force a full resample on every sync, and count coarse cells a sync skipped; force
-// the full advection of all-zero scalar fields, and count the advections that took the shortcut.
+// Test hooks: force a full resample on every sync, and count coarse cells a sync skipped.
 #[cfg(test)]
 thread_local! {
     static FULL_GAS_SYNC: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
     static SKIPPED_GAS_CELLS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
-    static FULL_ADVECTION: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
-    static ZERO_ADVECTIONS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
 }
 
 /// Upper clamps of a back-trace source in fixed point (`GasField::sample_back_cell`).
@@ -231,7 +230,7 @@ pub struct GasField {
     #[serde(skip)]
     vy_tmp: Vec<i16>,
     #[serde(skip)]
-    div: Vec<i32>,
+    div: Vec<i16>,
     #[serde(skip)]
     curl: Vec<i32>,
     #[serde(skip)]
@@ -248,13 +247,16 @@ pub struct GasField {
     /// every chunk marked changed, so the first sync after either is full regardless.
     #[serde(skip)]
     mask_synced: bool,
-    /// `sample_back_cell` of every open interior cell, packed `[x0, y0, fx, fy]`, for the scalar
+    /// `sample_back_cell` of the open cells that can hold gas next tick, packed `[x0, y0, fx, fy]`, for the scalar
     /// advection passes of one `step`: velocity and walls do not change between them.
     #[serde(skip)]
     back: Vec<[u8; 4]>,
     /// `back` matches the current velocity and walls (set and cleared inside `step`).
     #[serde(skip)]
     back_valid: bool,
+    /// Which cells the solver still has to visit (`gas/rows.rs`).
+    #[serde(skip)]
+    flow: Flow,
 }
 
 impl PartialEq for GasField {
@@ -325,6 +327,7 @@ impl GasField {
             mask_synced: false,
             back: vec![[0; 4]; GAS_N],
             back_valid: false,
+            flow: Flow::default(),
             effects: Phenomena::default(),
         }
     }
@@ -1150,18 +1153,28 @@ impl GasField {
         let gw = usize::from(GAS_W);
         let gh = usize::from(GAS_H);
 
+        self.sync_walls();
+        // Anywhere the last tick left gas, or wind that has to slow down.
+        let gas = self.gas_rows();
+        if !self.demo && gas.iter().flatten().all(|&row| row == 0) {
+            return (self.settle(), Vec::new());
+        }
+        let flames = gas[Self::FLAME];
+        let mut busy = moving(&self.vx, &self.vy);
+        for channel in &gas[..Self::GUST] {
+            busy = union(&busy, channel);
+        }
+
         // Snapshot flames so a newly lit neighbour cannot propagate until the next tick.
         self.d2_tmp.copy_from_slice(&self.flame);
         self.vx_tmp.fill(0);
         self.vy_tmp.fill(0);
 
         let mut ignites = Vec::new();
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
+        for (gy, &busy) in busy.iter().enumerate() {
+            let mut cells = visit(busy, self.flow.open(gy));
+            while let Some(gx) = pop(&mut cells) {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] != 0 {
-                    continue;
-                }
                 let m = i32::from(self.miasma[i]);
                 let b = i32::from(self.brine[i]);
                 let e = i32::from(self.ether[i]);
@@ -1223,8 +1236,9 @@ impl GasField {
         // Finish all buoyancy and pressure sources before consuming neighbouring
         // fuel. Otherwise the later side of a flame wave expands less than the first.
         self.o_tmp.copy_from_slice(&self.owner);
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
+        for (gy, &flames) in flames.iter().enumerate().take(gh - 1).skip(1) {
+            let mut cells = visit(flames, INNER);
+            while let Some(gx) = pop(&mut cells) {
                 let i = Self::idx(gx, gy);
                 let f = self.d2_tmp[i];
                 if f > rules.flame_above {
@@ -1284,32 +1298,35 @@ impl GasField {
             }
         }
         // Apply accumulated symmetric impulses.
-        for i in 0..GAS_N {
-            if self.solid[i] == 0 {
+        let pushed = moving(&self.vx_tmp, &self.vy_tmp);
+        for (gy, &pushed) in pushed.iter().enumerate() {
+            let mut cells = visit(pushed, self.flow.air[gy]);
+            while let Some(gx) = pop(&mut cells) {
+                let i = Self::idx(gx, gy);
                 self.vx[i] = Self::clamp_vel(i32::from(self.vx[i]) + i32::from(self.vx_tmp[i]));
                 self.vy[i] = Self::clamp_vel(i32::from(self.vy[i]) + i32::from(self.vy_tmp[i]));
             }
         }
 
-        // 2. Vorticity confinement.
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
+        // 2. Vorticity confinement. Still air has no curl, and no curl is no force.
+        // `wind` holds at least every cell that can be moving, here and below.
+        let wind = union(&busy, &pushed);
+        let mut curls = [0; rows::H];
+        self.curl.fill(0);
+        for (gy, curls) in curls.iter_mut().enumerate().take(gh - 1).skip(1) {
+            let mut cells = visit(near(&wind, gy), self.flow.open(gy));
+            while let Some(gx) = pop(&mut cells) {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] != 0 {
-                    self.curl[i] = 0;
-                    continue;
-                }
                 let dv_y = i32::from(self.vy[i + 1]) - i32::from(self.vy[i - 1]);
                 let du_y = i32::from(self.vx[i + gw]) - i32::from(self.vx[i - gw]);
                 self.curl[i] = (dv_y - du_y) >> 1;
+                *curls |= u64::from(self.curl[i] != 0) << gx;
             }
         }
-        for gy in 2..gh - 2 {
-            for gx in 2..gw - 2 {
+        for (gy, &curls) in curls.iter().enumerate().take(gh - 2).skip(2) {
+            let mut cells = visit(curls, self.flow.open(gy)) & (INNER << 1 & INNER >> 1);
+            while let Some(gx) = pop(&mut cells) {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] != 0 {
-                    continue;
-                }
                 let dw_dx = self.curl[i + 1].abs() - self.curl[i - 1].abs();
                 let dw_dy = self.curl[i + gw].abs() - self.curl[i - gw].abs();
                 let mag = dw_dx.abs() + dw_dy.abs();
@@ -1326,32 +1343,43 @@ impl GasField {
         }
 
         // 3. Projection + velocity advection + re-projection.
-        self.project();
-        self.advect_vel();
+        let wind = self.project(&union(&wind, &curls));
+        self.advect_vel(&wind);
         core::mem::swap(&mut self.vx, &mut self.vx_tmp);
         core::mem::swap(&mut self.vy, &mut self.vy_tmp);
-        self.project();
+        let wind = self.project(&wind);
 
-        self.turn_corners();
-        self.fill_back_cache();
+        self.turn_corners(&wind);
 
-        // 4. Advect owner ONCE from dominant species (Opus S7), then advect each species.
-        self.advect_owner_dominant();
+        // 4. Advect owner ONCE from dominant species (Opus S7), then advect each species, only
+        // where the wind can carry some.
+        let reach = self.reach();
+        let gas = self.gas_rows().map(|channel| spread(&channel, reach));
+        let clouds = gas[..Self::GUST]
+            .iter()
+            .fold([0; rows::H], |all, channel| union(&all, channel));
+        self.fill_back_cache(&union(&clouds, &gas[Self::GUST]));
+        self.advect_owner_dominant(&clouds);
         // The scalar loops only overwrite interior cells. Clear the shared
         // scratch before the first swap so its border matches a fresh restore.
         self.d_tmp.fill(0);
-        self.advect_vapor(false);
-        if self.neutral.iter().any(|&d| d != 0) {
-            self.advect_vapor(true);
+        let [neutral, miasma, brine, ether, steam, flame, gust] = &gas;
+        self.advect_vapor(false, miasma);
+        if neutral.iter().any(|&row| row != 0) {
+            self.advect_vapor(true, neutral);
         }
-        self.advect_scalar_brine();
-        self.advect_scalar_ether();
-        self.advect_scalar_steam();
-        self.advect_scalar_flame();
-        self.advect_scalar_gust();
+        self.advect_scalar_brine(brine);
+        self.advect_scalar_ether(ether);
+        self.advect_scalar_steam(steam);
+        self.advect_scalar_flame(flame);
+        self.advect_scalar_gust(gust);
         self.back_valid = false;
 
         // 5. Sleep check.
+        let thick = |channel: &Vec<u16>| channel.iter().any(|&d| d >= SLEEP_DENS);
+        if self.channels().into_iter().any(thick) {
+            return (true, ignites);
+        }
         let mut max_d = 0u16;
         let mut max_v = 0i32;
         for i in 0..GAS_N {
@@ -1373,27 +1401,90 @@ impl GasField {
         if !self.demo && max_d == 0 {
             // Clear lingering residual velocity/pressure so the field sleeps promptly once
             // all visible gas and gust densities have decayed to zero.
-            self.vx.fill(0);
-            self.vy.fill(0);
-            self.press.fill(0);
+            self.still();
             return (false, ignites);
         }
-        let still_active = self.demo || max_d >= SLEEP_DENS || max_v >= SLEEP_VEL;
+        let still_active = self.demo || max_v >= SLEEP_VEL;
         (still_active, ignites)
+    }
+
+    /// The gas channels, in the order the constants below index.
+    fn channels(&self) -> [&Vec<u16>; 7] {
+        [
+            &self.neutral,
+            &self.miasma,
+            &self.brine,
+            &self.ether,
+            &self.steam,
+            &self.flame,
+            &self.gust,
+        ]
+    }
+    const FLAME: usize = 5;
+    const GUST: usize = 6;
+
+    /// The cells holding each channel.
+    fn gas_rows(&self) -> [Rows; 7] {
+        self.channels().map(|channel| nonzero(channel))
+    }
+
+    fn still(&mut self) {
+        self.vx.fill(0);
+        self.vy.fill(0);
+        self.press.fill(0);
+        self.flow.valid = false;
+    }
+
+    /// A whole tick of a field without gas or gust: the wind left in it dies at once, and marks
+    /// left by old clouds go. An anchored spell keeps such a field awake. Returns false: asleep.
+    fn settle(&mut self) -> bool {
+        self.advect_owner_dominant(&[0; rows::H]);
+        self.d_tmp.fill(0);
+        self.d2_tmp.fill(0);
+        self.still();
+        false
+    }
+
+    /// How many cells away the wind can carry anything this tick, at least the next cell.
+    fn reach(&self) -> usize {
+        let fastest = |v: &[i16]| v.iter().fold(0, |m, &v| v.unsigned_abs().max(m));
+        usize::from(fastest(&self.vx).max(fastest(&self.vy)) >> 8) + 1
+    }
+
+    /// Notices walls that came or went since the last projection, and recomputes everything then.
+    fn sync_walls(&mut self) {
+        let air = rows::zero_bytes(&self.solid);
+        if self.flow.valid && self.flow.air == air {
+            return;
+        }
+        self.flow = Flow {
+            valid: true,
+            air,
+            ..Flow::default()
+        };
+        self.div.fill(0);
+        for (gy, air) in air.into_iter().enumerate().take(rows::H - 1).skip(1) {
+            self.flow.stale[gy] = self.flow.open(gy);
+            self.flow.slope[gy] = self.flow.open(gy);
+            let mut walls = !air & INNER;
+            while let Some(gx) = pop(&mut walls) {
+                self.press[Self::idx(gx, gy)] = 0;
+            }
+        }
     }
 
     // At a convex corner the five-point pressure stencil cannot see the flow on the
     // other face. Carry tangential momentum round the lip through the open diagonal.
-    fn turn_corners(&mut self) {
+    fn turn_corners(&mut self, wind: &Rows) {
         self.vx_tmp.copy_from_slice(&self.vx);
         self.vy_tmp.copy_from_slice(&self.vy);
         let gw = usize::from(GAS_W);
+        // Only a wall with moving air beside it has a lip to turn round.
         for gy in 2..usize::from(GAS_H) - 2 {
-            for gx in 2..gw - 2 {
+            let walls = !self.flow.air[gy] & (INNER << 1 & INNER >> 1);
+            let mut cells = visit(near(wind, gy), walls);
+            while let Some(gx) = pop(&mut cells) {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] == 0 {
-                    continue;
-                }
                 for (a, sx) in [(i - 1, 1), (i + 1, -1)] {
                     if self.solid[a] != 0 {
                         continue;
@@ -1419,161 +1510,143 @@ impl GasField {
         }
     }
 
-    fn project(&mut self) {
-        let gw = usize::from(GAS_W);
-        let gh = usize::from(GAS_H);
-        // Fixed-length views: with the constant loop bounds below every `i ± 1` and `i ± gw`
-        // is provably in range, so the indexing carries no bounds checks. Same arithmetic.
+    /// Red-black pressure solve and its push on the wind. A cell is evaluated again only when its
+    /// divergence or a neighbour's pressure changed since its last evaluation: the same inputs
+    /// give the same pressure. That holds from one call to the next, so still air costs nothing.
+    /// `wind` holds every cell that may be moving. Returns the inner cells moving afterwards.
+    fn project(&mut self, wind: &Rows) -> Rows {
         let Self {
-            solid,
             vx,
             vy,
             div,
             press,
+            flow,
             ..
         } = self;
-        let solid: &[u8; GAS_N] = solid[..GAS_N].try_into().expect("GAS_N cells");
-        let fvx: &mut [i16; GAS_N] = (&mut vx[..GAS_N]).try_into().expect("GAS_N cells");
-        let fvy: &mut [i16; GAS_N] = (&mut vy[..GAS_N]).try_into().expect("GAS_N cells");
-        let div: &mut [i32; GAS_N] = (&mut div[..GAS_N]).try_into().expect("GAS_N cells");
-        let press: &mut [i16; GAS_N] = (&mut press[..GAS_N]).try_into().expect("GAS_N cells");
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
-                let i = Self::idx(gx, gy);
-                if solid[i] != 0 {
-                    div[i] = 0;
-                    press[i] = 0;
-                    continue;
+        let (vx, vy) = (grid_mut(vx), grid_mut(vy));
+        let (div, press) = (grid_mut(div), grid_mut(press));
+        // Set where the cell beside column `x` is air.
+        let beside = |air: &Rows, y: usize| (air[y] << 1, air[y] >> 1, air[y - 1], air[y + 1]);
+        let has = |bits: u64, x: usize| bits >> (x & 63) & 1 != 0;
+
+        for y in 1..rows::H - 1 {
+            let (l, r, u, d) = beside(&flow.air, y);
+            let open = flow.open(y);
+            let mut cells = visit(near(wind, y) | flow.div[y], open);
+            while let Some(x) = pop(&mut cells) {
+                let at = |air: u64, v: i16| if has(air, x) { i32::from(v) } else { 0 };
+                let across = at(r, vx[y][(x + 1) & 63]) - at(l, vx[y][(x - 1) & 63]);
+                let down = at(d, vy[y + 1][x & 63]) - at(u, vy[y - 1][x & 63]);
+                // Four speeds of at most MAX_VEL, halved.
+                let new = (-(across + down) >> 1) as i16;
+                let old = &mut div[y][x & 63];
+                if *old != new {
+                    *old = new;
+                    flow.stale[y] |= 1 << x;
+                    flow.div[y] = flow.div[y] & !(1 << x) | u64::from(new != 0) << x;
                 }
-                let vx_l = if solid[i - 1] != 0 {
-                    0
-                } else {
-                    i32::from(fvx[i - 1])
-                };
-                let vx_r = if solid[i + 1] != 0 {
-                    0
-                } else {
-                    i32::from(fvx[i + 1])
-                };
-                let vy_u = if solid[i - gw] != 0 {
-                    0
-                } else {
-                    i32::from(fvy[i - gw])
-                };
-                let vy_d = if solid[i + gw] != 0 {
-                    0
-                } else {
-                    i32::from(fvy[i + gw])
-                };
-                div[i] = -((vx_r - vx_l) + (vy_d - vy_u)) >> 1;
             }
         }
-        for _ in 0..GS_ITERS {
-            for color in 0..2 {
-                for gy in 1..gh - 1 {
-                    let start_x = 1 + ((gy + color) & 1);
-                    let mut gx = start_x;
-                    while gx < gw - 1 {
-                        let i = Self::idx(gx, gy);
-                        if solid[i] == 0 {
-                            let s_l = solid[i - 1];
-                            let s_r = solid[i + 1];
-                            let s_u = solid[i - gw];
-                            let s_d = solid[i + gw];
-                            let p = if (s_l | s_r | s_u | s_d) == 0 {
-                                (div[i]
-                                    + i32::from(press[i - 1])
-                                    + i32::from(press[i + 1])
-                                    + i32::from(press[i - gw])
-                                    + i32::from(press[i + gw]))
-                                    >> 2
-                            } else {
-                                let mut sum = div[i];
-                                let mut cnt = 0i32;
-                                if s_l == 0 {
-                                    sum += i32::from(press[i - 1]);
-                                    cnt += 1;
-                                }
-                                if s_r == 0 {
-                                    sum += i32::from(press[i + 1]);
-                                    cnt += 1;
-                                }
-                                if s_u == 0 {
-                                    sum += i32::from(press[i - gw]);
-                                    cnt += 1;
-                                }
-                                if s_d == 0 {
-                                    sum += i32::from(press[i + gw]);
-                                    cnt += 1;
-                                }
-                                if cnt > 0 { sum / cnt } else { 0 }
-                            };
-                            press[i] = p.clamp(-MAX_PRESS, MAX_PRESS) as i16;
+
+        let mut touched = [0; rows::H];
+        for color in 0..2 * GS_ITERS {
+            for y in 1..rows::H - 1 {
+                // Columns with (x + y + color) odd.
+                let half = 0xAAAA_AAAA_AAAA_AAAA_u64 >> ((y + color) & 1);
+                let open = flow.open(y) & half;
+                let mut cells = visit(flow.stale[y], open);
+                if cells == 0 {
+                    continue;
+                }
+                flow.stale[y] &= !cells;
+                let (l, r, u, d) = beside(&flow.air, y);
+                let clear = l & r & u & d;
+                let mut changed = 0u64;
+                let mut beside_wall = cells & !clear;
+                cells &= clear;
+                let mut store = |old: &mut i16, x: usize, p: i32| {
+                    let p = p.clamp(-MAX_PRESS, MAX_PRESS) as i16;
+                    changed |= u64::from(*old != p) << x;
+                    *old = p;
+                };
+                while let Some(x) = pop(&mut cells) {
+                    let sum = i32::from(div[y][x & 63])
+                        + i32::from(press[y][(x - 1) & 63])
+                        + i32::from(press[y][(x + 1) & 63])
+                        + i32::from(press[y - 1][x & 63])
+                        + i32::from(press[y + 1][x & 63]);
+                    store(&mut press[y][x & 63], x, sum >> 2);
+                }
+                while let Some(x) = pop(&mut beside_wall) {
+                    let mut sum = i32::from(div[y][x & 63]);
+                    let mut count = 0;
+                    for (p, air) in [
+                        (press[y][(x - 1) & 63], l),
+                        (press[y][(x + 1) & 63], r),
+                        (press[y - 1][x & 63], u),
+                        (press[y + 1][x & 63], d),
+                    ] {
+                        if has(air, x) {
+                            sum += i32::from(p);
+                            count += 1;
                         }
-                        gx += 2;
                     }
+                    store(
+                        &mut press[y][x & 63],
+                        x,
+                        if count > 0 { sum / count } else { 0 },
+                    );
                 }
+                flow.stale[y] |= changed << 1 | changed >> 1;
+                flow.stale[y - 1] |= changed;
+                flow.stale[y + 1] |= changed;
+                touched[y] |= changed;
             }
         }
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
-                let i = Self::idx(gx, gy);
-                if solid[i] != 0 {
-                    fvx[i] = 0;
-                    fvy[i] = 0;
-                    continue;
-                }
-                let p_c = i32::from(press[i]);
-                let p_l = if solid[i - 1] != 0 {
-                    p_c
-                } else {
-                    i32::from(press[i - 1])
-                };
-                let p_r = if solid[i + 1] != 0 {
-                    p_c
-                } else {
-                    i32::from(press[i + 1])
-                };
-                let p_u = if solid[i - gw] != 0 {
-                    p_c
-                } else {
-                    i32::from(press[i - gw])
-                };
-                let p_d = if solid[i + gw] != 0 {
-                    p_c
-                } else {
-                    i32::from(press[i + gw])
-                };
-                let vx = i32::from(fvx[i]) - ((p_r - p_l) >> 1);
-                let vy = i32::from(fvy[i]) - ((p_d - p_u) >> 1);
+
+        let mut moving = [0; rows::H];
+        for y in 1..rows::H - 1 {
+            let (l, r, u, d) = beside(&flow.air, y);
+            let open = flow.open(y);
+            let mut walls = wind[y] & INNER & !open;
+            while let Some(x) = pop(&mut walls) {
+                vx[y][x & 63] = 0;
+                vy[y][x & 63] = 0;
+            }
+            let mut cells = visit(wind[y] | flow.slope[y] | near(&touched, y), open);
+            while let Some(x) = pop(&mut cells) {
+                let here = press[y][x & 63];
+                let at = |air: u64, p: i16| i32::from(if has(air, x) { p } else { here });
+                let across = (at(r, press[y][(x + 1) & 63]) - at(l, press[y][(x - 1) & 63])) >> 1;
+                let down = (at(d, press[y + 1][x & 63]) - at(u, press[y - 1][x & 63])) >> 1;
+                flow.slope[y] = flow.slope[y] & !(1 << x) | u64::from(across | down != 0) << x;
                 // No through-flow at a face. Preserve the tangential component so that
                 // a jet hitting a pillar splits and runs along its sides.
-                fvx[i] = if (vx < 0 && solid[i - 1] != 0) || (vx > 0 && solid[i + 1] != 0) {
-                    0
-                } else {
-                    Self::clamp_vel(vx)
+                let face = |v: i32, before: u64, after: u64| {
+                    if (v < 0 && !has(before, x)) || (v > 0 && !has(after, x)) {
+                        0
+                    } else {
+                        Self::clamp_vel(v)
+                    }
                 };
-                fvy[i] = if (vy < 0 && solid[i - gw] != 0) || (vy > 0 && solid[i + gw] != 0) {
-                    0
-                } else {
-                    Self::clamp_vel(vy)
-                };
+                let to_x = face(i32::from(vx[y][x & 63]) - across, l, r);
+                let to_y = face(i32::from(vy[y][x & 63]) - down, u, d);
+                vx[y][x & 63] = to_x;
+                vy[y][x & 63] = to_y;
+                moving[y] |= u64::from(to_x | to_y != 0) << x;
             }
         }
+        moving
     }
 
     /// Fills `back` for the scalar advection passes that follow (`step` only).
-    fn fill_back_cache(&mut self) {
-        let gw = usize::from(GAS_W);
-        let gh = usize::from(GAS_H);
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
-                let i = Self::idx(gx, gy);
-                if self.solid[i] == 0 {
-                    let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
-                    // x0 < GAS_W, y0 < GAS_H, fx and fy in 0..256.
-                    self.back[i] = [x0 as u8, y0 as u8, fx as u8, fy as u8];
-                }
+    fn fill_back_cache(&mut self, reached: &Rows) {
+        for (gy, &reached) in reached.iter().enumerate() {
+            let mut cells = visit(reached, self.flow.open(gy));
+            while let Some(gx) = pop(&mut cells) {
+                let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
+                // x0 < GAS_W, y0 < GAS_H, fx and fy in 0..256.
+                self.back[Self::idx(gx, gy)] = [x0 as u8, y0 as u8, fx as u8, fy as u8];
             }
         }
         self.back_valid = true;
@@ -1706,17 +1779,14 @@ impl GasField {
         (num + 32768) >> 16
     }
 
-    fn advect_vel(&mut self) {
-        let gw = usize::from(GAS_W);
-        let gh = usize::from(GAS_H);
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
+    /// A cell at rest traces back to itself, so it stays at rest.
+    fn advect_vel(&mut self, wind: &Rows) {
+        Self::clear_inner(&mut self.vx_tmp);
+        Self::clear_inner(&mut self.vy_tmp);
+        for (gy, &wind) in wind.iter().enumerate() {
+            let mut cells = visit(wind, self.flow.open(gy));
+            while let Some(gx) = pop(&mut cells) {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] != 0 {
-                    self.vx_tmp[i] = 0;
-                    self.vy_tmp[i] = 0;
-                    continue;
-                }
                 let (x0, y0, fx, fy) = self.sample_back_cell(gx, gy);
                 let nvx = Self::bilerp_i16(&self.vx, &self.solid, x0, y0, fx, fy, 0);
                 let nvy = Self::bilerp_i16(&self.vy, &self.solid, x0, y0, fx, fy, 0);
@@ -1726,21 +1796,33 @@ impl GasField {
         }
     }
 
-    fn advect_owner_dominant(&mut self) {
-        let gw = usize::from(GAS_W);
-        let gh = usize::from(GAS_H);
+    /// `reached` holds every cell that a cloud is in or can enter this tick.
+    fn advect_owner_dominant(&mut self, reached: &Rows) {
         self.o_tmp.copy_from_slice(&self.owner);
         self.cloud_tmp.clone_from(&self.effects.clouds);
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
+        for (gy, &reached) in reached.iter().enumerate().take(rows::H - 1).skip(1) {
+            let open = self.flow.open(gy);
+            let mut walls = INNER & !open;
+            while let Some(gx) = pop(&mut walls) {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] != 0 {
-                    if let Some(c) = self.cloud_tmp.get_mut(i) {
+                if let Some(c) = self.cloud_tmp.get_mut(i) {
+                    *c = Infusion::default();
+                }
+                self.o_tmp[i] = NO_SEAT;
+            }
+            let mut cells = visit(reached, open);
+            // No gas here and none arriving: a cloud's mark goes unless it is held.
+            if !self.cloud_tmp.is_empty() {
+                let mut bare = open & !cells;
+                while let Some(gx) = pop(&mut bare) {
+                    let c = &mut self.cloud_tmp[Self::idx(gx, gy)];
+                    if !c.held() {
                         *c = Infusion::default();
                     }
-                    self.o_tmp[i] = NO_SEAT;
-                    continue;
                 }
+            }
+            while let Some(gx) = pop(&mut cells) {
+                let i = Self::idx(gx, gy);
                 let (x0, y0, _fx, _fy) = self.back_at(gx, gy, i);
                 let src = Self::idx(x0, y0);
                 self.advect_infusion(i, src);
@@ -1756,56 +1838,23 @@ impl GasField {
         core::mem::swap(&mut self.effects.clouds, &mut self.cloud_tmp);
     }
 
-    /// The advection of an all-zero scalar `field` into `tmp`, without tracing it.
-    ///
-    /// Each advection pass writes every interior cell of `tmp` (borders keep whatever the scratch
-    /// held) and then swaps. When every cell of `field` is zero, every bilinear sample, wall
-    /// fallback and diffusion term is zero, so each pass's decay ends at or below zero and
-    /// `clamp_dens` writes 0. Zeroing the interior and swapping gives the same arrays, border
-    /// cells included. Returns false, touching nothing, when some cell is not zero.
-    fn advect_zero(field: &mut Vec<u16>, tmp: &mut Vec<u16>) -> bool {
-        if field.iter().any(|&d| d != 0) {
-            return false;
+    /// Zeroes the interior of a scratch field. Its outer ring moves through the swaps as it is.
+    fn clear_inner<T: Copy + Default>(tmp: &mut [T]) {
+        for row in &mut grid_mut(tmp)[1..rows::H - 1] {
+            row[1..usize::from(GAS_W) - 1].fill(T::default());
         }
-        #[cfg(test)]
-        {
-            if FULL_ADVECTION.with(core::cell::Cell::get) {
-                return false;
-            }
-            ZERO_ADVECTIONS.with(|n| n.set(n.get() + 1));
-        }
-        let gw = usize::from(GAS_W);
-        for row in tmp
-            .chunks_exact_mut(gw)
-            .skip(1)
-            .take(usize::from(GAS_H) - 2)
-        {
-            row[1..gw - 1].fill(0);
-        }
-        core::mem::swap(field, tmp);
-        true
     }
 
-    /// Neutral vapor and Miasma share transport and diffusion only.
-    fn advect_vapor(&mut self, neutral: bool) {
-        let target = if neutral {
-            &mut self.neutral
-        } else {
-            &mut self.miasma
-        };
-        if Self::advect_zero(target, &mut self.d_tmp) {
-            return;
-        }
+    /// Neutral vapor and Miasma share transport and diffusion only. `reached`, here and in the
+    /// passes below, holds every cell the channel is in or can enter this tick.
+    fn advect_vapor(&mut self, neutral: bool, reached: &Rows) {
         let field = if neutral { &self.neutral } else { &self.miasma };
         let gw = usize::from(GAS_W);
-        let gh = usize::from(GAS_H);
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
+        Self::clear_inner(&mut self.d_tmp);
+        for (gy, &reached) in reached.iter().enumerate() {
+            let mut cells = visit(reached, self.flow.open(gy));
+            while let Some(gx) = pop(&mut cells) {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] != 0 {
-                    self.d_tmp[i] = 0;
-                    continue;
-                }
                 let (x0, y0, fx, fy) = self.back_at(gx, gy, i);
                 let fb = i32::from(field[i]);
                 let adv = Self::bilerp_u16(field, &self.solid, x0, y0, fx, fy, fb);
@@ -1826,19 +1875,12 @@ impl GasField {
         core::mem::swap(target, &mut self.d_tmp);
     }
 
-    fn advect_scalar_brine(&mut self) {
-        if Self::advect_zero(&mut self.brine, &mut self.d_tmp) {
-            return;
-        }
-        let gw = usize::from(GAS_W);
-        let gh = usize::from(GAS_H);
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
+    fn advect_scalar_brine(&mut self, reached: &Rows) {
+        Self::clear_inner(&mut self.d_tmp);
+        for (gy, &reached) in reached.iter().enumerate() {
+            let mut cells = visit(reached, self.flow.open(gy));
+            while let Some(gx) = pop(&mut cells) {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] != 0 {
-                    self.d_tmp[i] = 0;
-                    continue;
-                }
                 let (x0, y0, fx, fy) = self.back_at(gx, gy, i);
                 let fb = i32::from(self.brine[i]);
                 let adv = Self::bilerp_u16(&self.brine, &self.solid, x0, y0, fx, fy, fb);
@@ -1850,19 +1892,13 @@ impl GasField {
         core::mem::swap(&mut self.brine, &mut self.d_tmp);
     }
 
-    fn advect_scalar_ether(&mut self) {
-        if Self::advect_zero(&mut self.ether, &mut self.d_tmp) {
-            return;
-        }
+    fn advect_scalar_ether(&mut self, reached: &Rows) {
         let gw = usize::from(GAS_W);
-        let gh = usize::from(GAS_H);
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
+        Self::clear_inner(&mut self.d_tmp);
+        for (gy, &reached) in reached.iter().enumerate() {
+            let mut cells = visit(reached, self.flow.open(gy));
+            while let Some(gx) = pop(&mut cells) {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] != 0 {
-                    self.d_tmp[i] = 0;
-                    continue;
-                }
                 let (x0, y0, fx, fy) = self.back_at(gx, gy, i);
                 let fb = i32::from(self.ether[i]);
                 let adv = Self::bilerp_u16(&self.ether, &self.solid, x0, y0, fx, fy, fb);
@@ -1878,19 +1914,13 @@ impl GasField {
         core::mem::swap(&mut self.ether, &mut self.d_tmp);
     }
 
-    fn advect_scalar_steam(&mut self) {
-        if Self::advect_zero(&mut self.steam, &mut self.d_tmp) {
-            return;
-        }
+    fn advect_scalar_steam(&mut self, reached: &Rows) {
         let gw = usize::from(GAS_W);
-        let gh = usize::from(GAS_H);
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
+        Self::clear_inner(&mut self.d_tmp);
+        for (gy, &reached) in reached.iter().enumerate() {
+            let mut cells = visit(reached, self.flow.open(gy));
+            while let Some(gx) = pop(&mut cells) {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] != 0 {
-                    self.d_tmp[i] = 0;
-                    continue;
-                }
                 let (x0, y0, fx, fy) = self.back_at(gx, gy, i);
                 let fb = i32::from(self.steam[i]);
                 let adv = Self::bilerp_u16(&self.steam, &self.solid, x0, y0, fx, fy, fb);
@@ -1907,19 +1937,12 @@ impl GasField {
         core::mem::swap(&mut self.steam, &mut self.d_tmp);
     }
 
-    fn advect_scalar_flame(&mut self) {
-        if Self::advect_zero(&mut self.flame, &mut self.d2_tmp) {
-            return;
-        }
-        let gw = usize::from(GAS_W);
-        let gh = usize::from(GAS_H);
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
+    fn advect_scalar_flame(&mut self, reached: &Rows) {
+        Self::clear_inner(&mut self.d2_tmp);
+        for (gy, &reached) in reached.iter().enumerate() {
+            let mut cells = visit(reached, self.flow.open(gy));
+            while let Some(gx) = pop(&mut cells) {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] != 0 {
-                    self.d2_tmp[i] = 0;
-                    continue;
-                }
                 let (x0, y0, fx, fy) = self.back_at(gx, gy, i);
                 let fb = i32::from(self.flame[i]);
                 let adv = Self::bilerp_u16(&self.flame, &self.solid, x0, y0, fx, fy, fb);
@@ -1931,19 +1954,12 @@ impl GasField {
         core::mem::swap(&mut self.flame, &mut self.d2_tmp);
     }
 
-    fn advect_scalar_gust(&mut self) {
-        if Self::advect_zero(&mut self.gust, &mut self.d2_tmp) {
-            return;
-        }
-        let gw = usize::from(GAS_W);
-        let gh = usize::from(GAS_H);
-        for gy in 1..gh - 1 {
-            for gx in 1..gw - 1 {
+    fn advect_scalar_gust(&mut self, reached: &Rows) {
+        Self::clear_inner(&mut self.d2_tmp);
+        for (gy, &reached) in reached.iter().enumerate() {
+            let mut cells = visit(reached, self.flow.open(gy));
+            while let Some(gx) = pop(&mut cells) {
                 let i = Self::idx(gx, gy);
-                if self.solid[i] != 0 {
-                    self.d2_tmp[i] = 0;
-                    continue;
-                }
                 let (x0, y0, fx, fy) = self.back_at(gx, gy, i);
                 let fb = i32::from(self.gust[i]);
                 let adv = Self::bilerp_u16(&self.gust, &self.solid, x0, y0, fx, fy, fb);
@@ -3004,7 +3020,8 @@ mod tests {
         g.solid[i - 1] = 1;
         g.vx[i] = MAX_VEL as i16;
         g.miasma[i - 4] = GAS_DENS_MAX;
-        g.advect_vapor(false);
+        g.sync_walls();
+        g.advect_vapor(false, &[u64::MAX; rows::H]);
         assert_eq!(g.miasma[i], 0);
     }
 
@@ -3588,7 +3605,7 @@ mod tests {
     /// field's outer ring. Channels empty out and refill, so the all-zero shortcut and the full
     /// pass alternate. `full` disables the shortcut; `restore_at` round-trips a snapshot.
     fn advection_trail(full: bool, restore_at: Option<u32>) -> Vec<AdvectionTick> {
-        FULL_ADVECTION.with(|f| f.set(full));
+        rows::VISIT_ALL.with(|f| f.set(full));
         let (w, h) = (512u16, 288u16);
         let mut sim = test_sim_sized(w, h);
         let [oil, gunpowder, water, ice, acid, lava, fire] =
@@ -3663,20 +3680,20 @@ mod tests {
                 .map(|g| (g.clone(), g.d_tmp.clone(), g.d2_tmp.clone()));
             trail.push((sim.state_hash(), gas));
         }
-        FULL_ADVECTION.with(|f| f.set(false));
+        rows::VISIT_ALL.with(|f| f.set(false));
         trail
     }
 
     #[test]
-    fn zero_field_advection_matches_the_full_pass_every_tick() {
+    fn the_sparse_solver_matches_visiting_every_cell() {
         for restore_at in [None, Some(33)] {
+            let visited = || rows::VISITED.with(|n| n.replace(0));
+            visited();
             let reference = advection_trail(true, restore_at);
-            ZERO_ADVECTIONS.with(|n| n.set(0));
+            let all = visited();
             let fast = advection_trail(false, restore_at);
-            assert!(
-                ZERO_ADVECTIONS.with(core::cell::Cell::get) > 0,
-                "the all-zero shortcut must run"
-            );
+            let some = visited();
+            assert!(some < all, "visited {some} cells of {all}");
             assert_eq!(reference.len(), fast.len(), "both runs cover every tick");
             for (t, (a, b)) in reference.iter().zip(&fast).enumerate() {
                 assert_eq!(a, b, "restore {restore_at:?}: tick {t} differs");
