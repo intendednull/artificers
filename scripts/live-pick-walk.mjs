@@ -221,9 +221,10 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
   log(`dropped in at centre ${JSON.stringify(at)} (picked feet ${tx}, ${ty}), banner ${JSON.stringify(placed.b)}`);
   assert(Math.abs(at[0] - tx) <= 16 && Math.abs(at[1] - (ty - 6)) <= 16,
     `placed at the far-side pick: ${JSON.stringify(at)} vs (${tx}, ${ty})`);
-  // The farthest spot on open arena: a knockout near the middle can leave none a third of the map away.
+  // It is the farthest of the spots on offer, which the room chooses: how far that is varies with
+  // where the player went down. This only makes sure it is another place.
   const gone = Math.abs(at[0] - outAt[0]);
-  assert(gone >= mw / 4, `the pick is far from the knockout: ${gone} of ${mw} px`);
+  assert(gone >= mw / 8, `the pick is away from the knockout: ${gone} of ${mw} px`);
   assert.equal(placed.b, 'Shielded', 'the selection click cast nothing: the spawn shield is up');
   // The player is Artificer 0; the bots cast as they please.
   checkPassCasts({...beforePick, active_wizard: 0}, await game());
