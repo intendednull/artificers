@@ -67,7 +67,7 @@ impl Pilot {
     }
 }
 
-/// "guided", "blind" or "mixed" for everyone in a log.
+/// "guided-2", "guided", "blind" or "mixed" for everyone in a log.
 fn pilots(entries: &[Entry]) -> &'static str {
     match entries.first() {
         Some(first) if entries.iter().all(|e| e.pilot == first.pilot) => first.pilot,
@@ -159,11 +159,11 @@ fn parse(t: &Tables, v: &Value) -> Result<Entry, String> {
     Ok(Entry {
         book,
         script: agent::LeagueStrategy::from_json(v)
-            .ok_or("invalid priorities, power or aim overrides")?,
-        pilot: if v["pilot"] == "guided" {
-            "guided"
-        } else {
-            "blind"
+            .ok_or("invalid priorities, power, pilot, risk or aim overrides")?,
+        pilot: match v["pilot"].as_str() {
+            Some("guided-2") => "guided-2",
+            Some("guided") => "guided",
+            _ => "blind",
         },
     })
 }
@@ -520,7 +520,7 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE or FILE|--starters ROUND REPEATS [--guided] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+        .ok_or("use --catalog, --check FILE or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));
@@ -533,12 +533,15 @@ fn main() -> Result<(), String> {
         input
     };
     let mut options = Options::default();
-    let (mut guided, mut bot, mut beginner) = (false, None, false);
+    let (mut guided, mut bot, mut beginner) = (None, None, false);
     for o in args.get(4..).unwrap_or_default() {
         let bad = || format!("unknown option {o}");
         match o.split_once('=') {
             None if o == "--explain" => options.explain = true,
-            None if o == "--guided" => guided = true,
+            None if o == "--guided" => guided = Some(("guided", None)),
+            // `--guided-2=bold` overrides what the entrants chose.
+            None if o == "--guided-2" => guided = Some(("guided-2", None)),
+            Some(("--guided-2", risk)) => guided = Some(("guided-2", Some(risk.to_owned()))),
             None if o == "--blame" => options.blame = true,
             None if o == "--versus" => options.versus = true,
             None if o == "--beginner" => beginner = true,
@@ -563,12 +566,18 @@ fn main() -> Result<(), String> {
         serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?
     };
-    if guided {
-        // Compare frozen blind books with the same ones aimed by the guide.
-        for entry in &mut entrants {
-            entry["pilot"] = json!("guided");
+    let fly = |entry: &mut Value| {
+        // Compare frozen books with the same ones flown by another pilot.
+        if let Some((pilot, risk)) = &guided {
+            entry["pilot"] = json!(pilot);
+            match risk {
+                Some(risk) => entry["risk"] = json!(risk),
+                None if *pilot == "guided" => drop(entry.as_object_mut().map(|e| e.remove("risk"))),
+                None => {}
+            }
         }
-    }
+    };
+    entrants.iter_mut().for_each(fly);
     let mut entries = entrants
         .iter()
         .enumerate()
@@ -577,13 +586,17 @@ fn main() -> Result<(), String> {
     if input == "--starters" {
         // The books every new player gets, for the built-in bots.
         for (book, _) in content::starter::books(&t)? {
-            let script =
-                agent::LeagueStrategy::from_json(&json!({"near": 0, "lift": 0, "power": 80,
-                "close": [1,2,3,4,5,6,7], "far": [1,2,3,4,5,6,7], "pilot": "guided"}));
+            let mut entry = json!({"near": 0, "lift": 0, "power": 80, "pilot": "guided",
+                "close": [1,2,3,4,5,6,7], "far": [1,2,3,4,5,6,7]});
+            fly(&mut entry);
             entries.push(Entry {
                 book,
-                script: script.ok_or("starter script")?,
-                pilot: "guided",
+                script: agent::LeagueStrategy::from_json(&entry).ok_or("starter script")?,
+                pilot: if entry["pilot"] == "guided-2" {
+                    "guided-2"
+                } else {
+                    "guided"
+                },
             });
         }
     }
@@ -615,7 +628,7 @@ fn main() -> Result<(), String> {
         book["pilot"] = json!(e.pilot);
     }
     if !check {
-        let guided = entries.iter().filter(|e| e.pilot == "guided").count();
+        let guided = entries.iter().filter(|e| e.script.guided()).count();
         eprintln!("Scripts: {guided} guided, {} blind", entries.len() - guided);
     }
     println!(

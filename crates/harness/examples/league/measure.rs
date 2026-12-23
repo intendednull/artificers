@@ -252,8 +252,14 @@ pub fn spell(t: &Arc<Tables>, spell: &SpellRef, script: &Value, slot: usize) -> 
         aim[other.to_string()] = json!({"min_distance": 2048});
     }
     let order: Vec<usize> = (1..=sim::SLOTS).collect();
-    let trial = json!({"pilot": "guided", "near": 0, "close": order, "far": order,
+    let mut trial = json!({"pilot": "guided", "near": 0, "close": order, "far": order,
         "lift": script["lift"], "power": script["power"], "aim": aim});
+    if script["pilot"] == "guided-2" {
+        trial["pilot"] = json!("guided-2");
+        if let Some(risk) = script.get("risk") {
+            trial["risk"] = risk.clone();
+        }
+    }
     let Some(trial) = agent::LeagueStrategy::from_json(&trial) else {
         return Value::Null;
     };
@@ -294,7 +300,7 @@ pub fn spell(t: &Arc<Tables>, spell: &SpellRef, script: &Value, slot: usize) -> 
     })
 }
 
-/// Let the guided script fire once at an opponent `gap` px away who only passes.
+/// Let the entrant's script fire once at an opponent `gap` px away who only passes.
 fn target(t: &Arc<Tables>, spell: &SpellRef, script: &agent::LeagueStrategy, gap: u16) -> Value {
     let mut sim = field(t, spell, GravityPreset::Normal, 640, gap);
     let mut init = MatchInit::duel(1, t);

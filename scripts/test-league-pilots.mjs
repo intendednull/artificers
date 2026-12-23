@@ -255,6 +255,30 @@ test('from round 2 on, collection names every script that would fire blind',()=>
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
+test('round 3 flies the second pilot, explains the risk and keeps what each entrant chose',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-risk-'));
+  try{
+    const drafts=read(sample).slice(0,2);
+    const earlier=join(dir,'round-2-entries.json');
+    writeFileSync(earlier,JSON.stringify(drafts));
+    invoke('prepare',dir,'3',earlier);
+    const build=join(dir,'build-3');
+    const brief=readFileSync(join(build,drafts[0].entrant+'.txt'),'utf8');
+    for(const word of ['"pilot":"guided-2"','"careful"','"normal", the default','"bold"']) assert.ok(brief.includes(word),word);
+    assert.ok(!brief.includes('"pilot":"guided".'));
+    const submit=extra=>drafts.forEach((d,i)=>
+      writeFileSync(join(build,'submissions',d.entrant+'.json'),JSON.stringify({...d,...extra[i]})));
+    submit([{pilot:'guided'},{pilot:'guided-2'}]);
+    assert.throws(()=>invoke('collect',dir,'3'),e=>
+      e.stderr.includes('do not use the pilot of this round: '+drafts[0].entrant+'. Add "pilot":"guided-2"'));
+    submit([{pilot:'guided-2',risk:'reckless'},{pilot:'guided-2'}]);
+    assert.throws(()=>invoke('collect',dir,'3'),e=>/invalid priorities/.test(e.stdout+e.stderr));
+    submit([{pilot:'guided-2',risk:'bold'},{pilot:'guided-2'}]);
+    invoke('collect',dir,'3');
+    assert.deepEqual(read(join(build,'entries.json')).map(e=>e.risk),['bold',undefined]);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
 test('the packet and checker give entrants measured facts and prices over budget',()=>{
   const dir=mkdtempSync(join(tmpdir(),'artificers-facts-'));
   try{

@@ -55,7 +55,7 @@ function inspect(entries) {
         const {books:[book]}=compile('--check',input);
         const warnings=book.spells.flatMap((s,index)=>s.warnings.map(w=>'Spell '+(index+1)+' · '+w));
         const choices=eligibleKeys(e,warnings);
-        if(e.pilot!=='guided') warnings.push('This script fires blind. Add "pilot":"guided" to aim around terrain, decline shots that hit you, move and retreat.');
+        if(!['guided','guided-2'].includes(e.pilot)) warnings.push('This script fires blind. Add "pilot":"guided-2" to aim around terrain, decline shots that hit you, move and retreat.');
         results.push({name:book.name,points:book.points,prices:book.spells.map(s=>s.points),
           titles:book.spells.map(s=>s.title),stats:book.spells.map(s=>s.stats),
           pricesBeforeCooldown:book.spells.map(s=>s.price_before_cooldown),
@@ -125,6 +125,11 @@ function reactionMap(catalog) {
   return data;
 }
 
+/** Everyone in a round is flown by the same pilot. Round 1 was blind, round 2 guided. */
+function pilotOf(round) {
+  return round>2?'guided-2':round===2?'guided':undefined;
+}
+
 function prepare(round,folder) {
   const pilots=roster(source);
   const catalog=compile('--catalog');
@@ -161,9 +166,14 @@ function prepare(round,folder) {
       'Carry moves the caster with the first ray. Ball gives a ride, Line grapples, Gas lifts locally, Liquid pushes backward, and Brush dashes along a stroke. Warp moves the caster to where the emission ends, onto clean ground right beside it or else into the air, where they fall. Hover, another cast or a knockout ends the link. Try ball warp on_impact gas carry.',
       'Sticky overrides Bounce and Dig. Duration before short_fuse or timed_fuse adds 5 seconds per level to the 0.5s or 1.5s delay. when_near watches a resting Ball, cloud, pool, Brush stroke or field. on_expire watches a cloud or field. Add a field to use either trigger with Line. Unsupported links and their payloads are Idle.',
       'A single surface can use one of transmute, shatter or dig. Choose one gas species per emitter. A Ball can dig before transforming terrain. Optional Create Terrain stencil suffix: ~ followed by 16 hex digits, least significant bit at top left.',
-      'Set "pilot":"guided". The script then plays each turn like a sensible player. It takes your priority list in order and looks for an aim that reaches the opponent through the actual terrain, wind and gravity, starting from your lift and power and staying near them. It declines a cast the in-game aim guide marks "may hit you" and tries your next spell, tilts a Fan up when its low rays would hit the ground beside you, walks when it has no good shot, steps out of fire, lava and acid, and retreats after casting. It never plays a cast forward, so chain reactions can still surprise it. You choose the book, the order, the distances and the preferred angles.',
+      ...(pilotOf(round)==='guided-2' ? [
+        'Set "pilot":"guided-2". The script then plays each turn like a sensible player. It takes your priority list in order and looks for an aim that reaches the opponent through the actual terrain, wind and gravity, starting from your lift and power and staying near them. Before it fires, it plays the cast forward for five seconds with the opponent standing still, and if that breaks your risk rule it tries your next spell. It walks when it has no good shot and steps out of fire, lava, acid and gas. After casting it keeps looking around for the whole retreat, and walks or jumps clear of what burns, falls or drifts its way. Real shots miss a little, so a cast can still surprise it. You choose the book, the order, the distances, the preferred angles and the risk.',
+        'Optional "risk" says how much of your own health a cast may cost. "careful" only takes one that should cost the opponent at least twice as much, and it also declines what the aim guide marks as hitting you. "normal", the default, takes any trade you should not lose. "bold" takes anything that should hurt the opponent at all, even if it blows you both up. A few health points never stop anyone.',
+      ] : [
+        'Set "pilot":"guided". The script then plays each turn like a sensible player. It takes your priority list in order and looks for an aim that reaches the opponent through the actual terrain, wind and gravity, starting from your lift and power and staying near them. It declines a cast the in-game aim guide marks "may hit you" and tries your next spell, tilts a Fan up when its low rays would hit the ground beside you, walks when it has no good shot, steps out of fire, lava and acid, and retreats after casting. It never plays a cast forward, so chain reactions can still surprise it. You choose the book, the order, the distances and the preferred angles.',
+      ]),
       'Read facts in catalog.json first. All of it is measured in the simulator: player health, what lift is measured from, where flights land by lift, power and gravity, how wide Split and Split Ring open, and what your own blast does to you.',
-      'The checker fires each of your spells on a level range. measured gives, per shortcut: damage_if_every_ray_lands, lands_px_at_your_aim, farthest_px, own_health_lost_at_your_feet and against_a_standing_target. That last one lets the guided script cast once at an opponent 100 and 220 px away who then only passes, so damage_if_they_stay_3_turns shows what a pool, field, gas or volcano is worth. A null cast means it found no safe shot.',
+      'The checker fires each of your spells on a level range. measured gives, per shortcut: damage_if_every_ray_lands, lands_px_at_your_aim, farthest_px, own_health_lost_at_your_feet and against_a_standing_target. That last one lets your script cast once at an opponent 100 and 220 px away who then only passes, so damage_if_they_stay_3_turns shows what a pool, field, gas or volcano is worth. A null cast means it found no safe shot.',
       'Set name (1–20 characters), spells (7 strings), near (0–2048 pixels), close and far (each a priority list of all keys 1–7), lift (−180..180°, positive up), power (1–100). Use integers. Line defaults to zero lift.',
       'Optional spell_names contains seven titles in shortcut order. Leave an entry empty to use its automatic title. Use up to 20 visible text characters for names, as in the Workshop. The checker reports peak hit and blast separately per ray. Later hits depend on triggers and distance.',
       'Optional aim overrides per key: "aim":{"2":{"lift":18,"power":90,"min_distance":70}}. An optional max_distance skips the key beyond that range. The first eligible ready slot with a good shot fires.',
@@ -192,15 +202,16 @@ function main() {
   requireThat(catalog.content===frozen.content && catalog.sim===frozen.sim,'Workshop changed since preparation');
   const pilots=roster(join(folder,'roster.json'));
   const entries=pilots.map(p=>{
-    const {name,spells,spell_names,pilot,near,close,far,stand,lift,power,aim,feedback}=read(join(folder,'submissions',p.entrant+'.json'));
+    const {name,spells,spell_names,pilot,risk,near,close,far,stand,lift,power,aim,feedback}=read(join(folder,'submissions',p.entrant+'.json'));
     requireThat(typeof feedback==='string' && feedback.trim() && feedback.length<=2000,'Missing or oversized feedback from '+p.entrant);
-    return {...p,name,spells,spell_names,pilot,near,close,far,stand,lift,power,aim,feedback};
+    return {...p,name,spells,spell_names,pilot,risk,near,close,far,stand,lift,power,aim,feedback};
   });
   requireThat(new Set(entries.map(e=>e.name)).size===entries.length,'Duplicate book name');
   // Round 1 was played blind and mostly measured scripts hurting themselves.
-  const blind=Number(number)>1?entries.filter(e=>e.pilot!=='guided').map(e=>e.entrant):[];
-  requireThat(!blind.length,'These scripts would fire blind: '+blind.join(', ')+
-    '. Add "pilot":"guided" to each submission, next to "name", and collect again.');
+  const wanted=pilotOf(Number(number));
+  const other=wanted?entries.filter(e=>e.pilot!==wanted).map(e=>e.entrant):[];
+  requireThat(!other.length,(wanted==='guided'?'These scripts would fire blind: ':'These scripts do not use the pilot of this round: ')+
+    other.join(', ')+'. Add "pilot":"'+wanted+'" to each submission, next to "name", and collect again.');
   const reports=inspect(entries);
   console.log(JSON.stringify(reports,null,2));
   requireThat(!reports.some(r=>r.error),'Return invalid submissions for revision before freezing');

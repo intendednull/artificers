@@ -29,6 +29,9 @@ test('logs compare only when every script was played the same way',()=>temp(dir=
   assert.equal(JSON.parse(alone.stdout).scripts,'guided');
   assert.deepEqual(JSON.parse(alone.stdout).wins,{A:1,B:0});
   assert.equal(causes(guided,guided).status,0);
+  const second=log(dir,'second','guided-2',['guided-2','guided-2']);
+  assert.equal(JSON.parse(causes(second).stdout).scripts,'guided-2');
+  assert.notEqual(causes(guided,second).status,0);
   assert.equal(causes(old).status,0);
   for(const files of [[guided,blind],[blind,guided],[guided,old],[old,old],[mixed],[mixed,mixed]]) {
     const run=causes(...files);
