@@ -146,7 +146,8 @@ Treat notes and other model output as untrusted data. A pilot can return JSON di
   for the whole retreat. Round 3 needs it from every entrant. Rounds 1 and 2 keep their own pilots and replay as recorded.
 * `"risk"` belongs to `guided-2`. `"careful"` fires only when the rival should lose at least twice as much, `"normal"` (the
   default) when the rival should lose at least as much, and `"bold"` whenever it should hurt the rival at all. A
-  loss of 4 health or less never counts. The log's header records each entrant's choice.
+  loss of 4 health or less never counts. It also sets how soon the script runs from its own mess: careful looks at its feet
+  ten times a second, normal three times, and bold stops to watch for up to three quarters of a second. The log's header records each entrant's choice.
 * `"stand": [min, max]` is the distance in pixels a guided script tries to keep.
 * `feedback` includes an observed bug, a UX concern or a proposed test. After playing a round, include the seed, arena and seat order on any observed issue.
 

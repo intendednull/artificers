@@ -58,8 +58,6 @@ const TOUCH: i32 = 12;
 /// How far `guided-2` thinks a cast through: a throw across the map, and the three seconds a cloud
 /// or a pool takes to do its worst.
 const FORESIGHT: u32 = 300;
-/// Its feet look around this often, in ticks. A tenth of a second is a wide-awake player.
-const REACTION: u8 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Shot {
@@ -374,7 +372,7 @@ fn cast(
         retreat: match script.risk {
             None => retreat(sim, info, me, shot),
             Some(risk) => Retreat::Dodge(Care {
-                delay: REACTION,
+                delay: risk.reaction(),
                 cover: risk == Risk::Careful,
             }),
         },

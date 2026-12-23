@@ -32,7 +32,8 @@ pub struct LeagueStrategy {
     stand: Option<(u16, u16)>,
 }
 
-/// How much of its own health a `guided-2` script stakes on a cast it has thought through.
+/// How much of its own health a `guided-2` script stakes on a cast it has thought through, and how
+/// soon it runs from what it started.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Risk {
     /// Only when the rival should lose at least twice as much.
@@ -55,6 +56,16 @@ impl Risk {
                 Risk::Normal => lost <= dealt,
                 Risk::Bold => dealt > 0,
             }
+    }
+
+    /// Ticks between looks at its own feet after a cast. Careful is wide awake, normal is as quick
+    /// as Easy, and bold stops to admire its work: some of the best explosions take both players.
+    fn reaction(self) -> u8 {
+        match self {
+            Risk::Careful => 6,
+            Risk::Normal => 20,
+            Risk::Bold => 45,
+        }
     }
 }
 
@@ -590,6 +601,19 @@ mod tests {
         let (mut sim, info) = range(volcano, 60, None);
         let (_, lost) = one_turn(&mut sim, &info, &second(Some("careful")));
         assert!(lost[0] <= 4 && lost[1] > 0, "{lost:?}");
+    }
+
+    /// The same cloud of acid from the same spot. Normal walks out of it, bold is still watching.
+    #[test]
+    fn a_bold_script_stops_to_watch() {
+        let lost = |risk| {
+            let (mut sim, info) = range("gas element:Acid", 60, None);
+            let (cast, lost) = one_turn(&mut sim, &info, &second(Some(risk)));
+            (cast.unwrap(), lost)
+        };
+        let ((same, normal), (cast, bold)) = (lost("normal"), lost("bold"));
+        assert_eq!(cast, same);
+        assert!(normal[0] <= 4 && bold[0] >= 15, "{normal:?} {bold:?}");
     }
 
     /// Electric fog strikes whoever is still in it. The first guided pilot stays (29 lost).
