@@ -527,8 +527,22 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **The opening frame of a match is still about 120 to 170 ms on a slow phone** (2026-12-23, emulated at a quarter of the speed; it was
   160 to 218 ms, with four to six frames over 120 ms, and is now one or two). No single thing fills it. The first steps of the world are the
   largest part, about 36 ms; moving one of them to the next frame would save about 20 ms, but it touches the match's timing.
-- **Preparing the shaders takes about 1.2 s of the loading time on a slow phone** (2026-12-23, emulated at a quarter of the speed). About half
-  of it is reading the shader source, so doing that when the game is built could remove it. That needs a new build step: a unit of its own.
+- **Shaders made ready at build time: measured, and left as they are** (lead, 2026-12-23). On a slow phone (emulated at a quarter of the speed,
+  software drawing) preparing the shaders takes over a second of a load of almost seven. Reading 43 shader files and flattening them into the
+  19 variants the game uses is 0.57 s of that, and a build step could do it. The rest is parsing the result (about 0.19 s) and the
+  browser's own compiling and linking (0.2 to 0.3 s), which no build step removes.
+
+  | Way | Slow phone | Desktop | Engine crates changed | Risk on graphics chips we can't test |
+  |---|---|---|---|---|
+  | 1. Flattened text through a shader reader of our own | 0.24 s | 0.12 s | none | none expected |
+  | 2. Flattened text for all 19 variants | 0.57 s | 0.22 s | `bevy_shader`, a few dozen lines | none expected |
+  | 3. Already parsed | under 0.15 s more than 2 (estimate) | under 0.05 s more | `bevy_shader`, `bevy_render` | low |
+  | 4. Already translated for WebGL2 | about 0.2 s more than 2 (estimate) | about 0.07 s more | the graphics layer too | real: the translation depends on the chip |
+
+  With way 2 the Lab appeared after 6.26 s instead of 6.85 s (medians of 11 runs each, which overlap), for 16 KB more download. It isn't worth
+  a copy of an engine crate, since old flattened text on a newer Bevy could blank the page. Way 1 falls short because four files are used in two
+  variants each and a reader can return only one. Bevy flattens declarations in a different order on each load, so compare such texts sorted.
+  **Look again if Bevy ever lets a game hand over ready-made shaders for each variant.**
 - **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
   your own turn ends, and nothing on screen says so. Today only the Burning description does, which every Lava tooltip shows.
 - **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form
