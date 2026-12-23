@@ -290,7 +290,7 @@ fn easy_wastes_a_turn_now_and_then_but_not_in_lava() {
 /// A book of one Ball and five spells that draw something at arm's length.
 fn mostly_brushes(t: &Tables, first: &str) -> Spellbook {
     let mut book = starter(t, "Ignis");
-    let rest = ["Stone", "Ice", "Wood", "Glass", "BouncyShroom"].map(|m| format!("brush:{m}"));
+    let rest = ["Stone", "Ice", "Wood", "Crystal", "BouncyShroom"].map(|m| format!("brush:{m}"));
     for i in 0..7u8 {
         let recipe = match i {
             0 => first,
