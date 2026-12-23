@@ -504,8 +504,7 @@ fn a_warp_with_no_clean_ground_beside_it_moves_the_caster_there_and_they_fall() 
     ] {
         for place in ["air", "ceiling", "lava"] {
             let mut a = args(&format!("{carrier} warp"), MatchMode::Sandbox);
-            let rows = a.level.cells.chunks_mut(W).enumerate();
-            let stone = rows.map(|(_, r)| r).nth(FEET + 1).unwrap()[0];
+            let stone = a.level.cells[(FEET + 1) * W];
             for (y, row) in a.level.cells.chunks_mut(W).enumerate() {
                 // The caster stands on a ledge, and the ground is far below, under lava.
                 if y > FEET {
