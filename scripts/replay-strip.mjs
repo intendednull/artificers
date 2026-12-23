@@ -41,15 +41,23 @@ export async function filmReplay({file, from = 0, to = Infinity, every = 6, ui, 
     await click('btn.replay.play_pause');
     tick = Math.round(total * pct / 100);
     log(`at ${pct}%: ${await status()}`);
-    while (tick + 30 < from) { await advance(30); tick += 30; }
+    // Playback can fall behind the clock it is given, so go by what the viewer says (whole seconds).
+    const shown = async () => { const [m, sec] = (await status()).split(' ')[0].split(':').map(Number); return (m * 60 + sec) * 60; };
+    for (let k = 0; k < 2000 && await shown() < from - 60; k++) await advance(6);
+    tick = await shown();
+    log(`from ${await status()}`);
   }
+  // Leave the buttons, so that no tooltip covers the picture.
+  await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 640, y: 5});
+  await synced();
   await mkdir(shotDir, {recursive: true});
-  let n = 0;
-  for (; tick <= to && n < 600; tick += every, n++) {
+  let n = 0, over = 0;
+  for (; tick <= to && n < 900; tick += every, n++) {
     await synced();
     const {data} = await send('Page.captureScreenshot', {format: 'png'});
     await writeFile(join(shotDir, `f-${String(n).padStart(4, '0')}.png`), Buffer.from(data, 'base64'));
-    if (/Finished|Verified|Different/.test(await status() ?? '') && n > 3 && to === Infinity) break;
+    // Half a second more once it is over, and never stop before that.
+    if (/Finished|Verified|Different/.test(await status() ?? '') && ++over > 30 / every) break;
     await advance(every);
   }
   log(`${n} pictures, ends at ${await status()}`);
