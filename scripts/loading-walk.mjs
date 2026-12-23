@@ -32,7 +32,7 @@ const server = createServer(async (req, res) => {
   const file = join(DIST, pathname === '/' ? 'index.html' : pathname);
   const wasm = pathname.endsWith('.wasm');
   try {
-    if ((fault === 'missing' && wasm) || (fault === 'no script' && /\/client-[^/]*\.js$/.test(pathname))) throw Error('gone');
+    if ((fault === 'missing' && wasm) || (fault === 'no picture' && /\/sluice-[^/]*\.png$/.test(pathname)) || (fault === 'no script' && /\/client-[^/]*\.js$/.test(pathname))) throw Error('gone');
     const br = existsSync(`${file}.br`);
     const body = await readFile(br ? `${file}.br` : file);
     res.writeHead(200, { 'content-type': mime[extname(file)] ?? 'application/octet-stream', 'content-length': body.length,
@@ -64,13 +64,15 @@ const ws = new WebSocket(await new Promise((res, rej) => {
   proc.on('exit', () => rej(Error(`the browser stopped:\n${log}`)));
 }));
 await new Promise((r) => ws.addEventListener('open', r));
-let id = 0, sid, frames = [];
+let id = 0, sid, frames = [], said = [];
 const waiting = new Map();
 ws.addEventListener('message', (ev) => {
   const m = JSON.parse(ev.data);
   if (m.method === 'Page.screencastFrame') {
     frames.push({ at: m.params.metadata.timestamp * 1000, png: m.params.data });
     send('Page.screencastFrameAck', { sessionId: m.params.sessionId });
+  } else if (m.method === 'Runtime.consoleAPICalled') {
+    said.push(`${m.params.type}: ${m.params.args.map((a) => a.value ?? a.description ?? '').join(' ')}`);
   } else if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); }
 });
 const send = (method, params = {}, session = sid) => new Promise((res, rej) => {
@@ -85,6 +87,7 @@ const evaluate = async (expression) => {
 const { targetInfos } = await send('Target.getTargets', {}, '');
 sid = (await send('Target.attachToTarget', { targetId: targetInfos.find((t) => t.type === 'page').targetId, flatten: true }, '')).sessionId;
 await send('Page.enable');
+await send('Runtime.enable');
 await send('Network.enable');
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
   const w = window.__walk = { blocks: [], stages: [], origin: performance.timeOrigin, longest: 0 };
@@ -111,7 +114,7 @@ await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
 })()` });
 
 /** Loads the page and films it until `until` is true in the page. */
-async function load(name, { size = [1280, 720], kbps = 0, still = false, hash = '', meanwhile, until = '!!window.__walk?.stages.length && !document.getElementById("artificers-loading")', secs = 45 } = {}) {
+async function load(name, { size = [1280, 720], kbps = 0, still = false, hash = '', query = '', meanwhile, until = '!!window.__walk?.stages.length && !document.getElementById("artificers-loading")', secs = 45 } = {}) {
   await send('Page.navigate', { url: 'about:blank' });
   await send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: size[1] < 500 });
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: still ? 'reduce' : 'no-preference' }] });
@@ -119,7 +122,7 @@ async function load(name, { size = [1280, 720], kbps = 0, still = false, hash = 
   if (kbps || fault) await send('Network.clearBrowserCache');
   frames = [];
   await send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
-  await send('Page.navigate', { url: url + hash });
+  await send('Page.navigate', { url: url + query + hash });
   const beside = meanwhile?.();
   for (const end = Date.now() + secs * 1000; !(await evaluate(until)); await sleep(100)) assert(Date.now() < end, `${name}: timed out: ${JSON.stringify(await evaluate('window.__walk'))}`);
   await beside;
@@ -256,5 +259,16 @@ if (opt('only') !== 'films') {
     console.log(`  "${line}" and Reload brought the game back`);
   }
 }
+
+// The engine's own messages reach the console, where the walks look for them: a real one of each kind.
+fault = 'no picture';
+said = [];
+await load('messages', { query: '?no_such_option=1' });
+fault = '';
+const heard = (what, start) => assert(said.some((l) => l.startsWith(start)), `${what} did not reach the console: ${JSON.stringify(said)}`);
+heard('an error from the engine', 'error: ERROR bevy_asset');
+heard('a warning from the game', 'warning: WARN client::config: unknown option no_such_option=1');
+heard('information', 'log: INFO ');
+console.log(`  the console got ${said.length} lines, among them:\n    ${said.filter((l) => !l.startsWith('log')).slice(0, 4).join('\n    ').slice(0, 600)}`);
 console.log('loading: PASS');
 process.exit(0);
