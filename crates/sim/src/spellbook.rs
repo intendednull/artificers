@@ -177,7 +177,7 @@ fn price_purchases(
                     continue;
                 };
                 if workshop::is_split(&m.id) {
-                    fan[owner] = (fan[owner] + 1).min(5);
+                    fan[owner] = (fan[owner] + 1).min(u16::from(workshop::MAX_RAYS));
                     continue;
                 }
                 for stat in &m.mods {

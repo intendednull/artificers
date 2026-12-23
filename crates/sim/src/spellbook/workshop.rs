@@ -88,6 +88,10 @@ fn family(key: &str) -> &str {
     }
 }
 
+/// Rays one release can have. The 100 points of a book always run out first, thus a player never
+/// meets it. It bounds what a saved game or the network can ask for.
+pub const MAX_RAYS: u8 = 100;
+
 pub(super) fn is_split(key: &str) -> bool {
     matches!(key, "split" | "split_ring")
 }
@@ -247,7 +251,7 @@ pub(super) fn candidates(
             let prior = owned()
                 .filter(|(j, m)| *j >= first && *j < i && is_split(id(t, **m)))
                 .count();
-            active[i] = prior < 4;
+            active[i] = prior + 1 < usize::from(MAX_RAYS);
             if let Some(j) = joint
                 && (emitter != "ball" || !has("bounce") || sticky)
             {

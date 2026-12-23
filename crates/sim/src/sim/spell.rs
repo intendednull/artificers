@@ -93,8 +93,10 @@ fn gas_nozzle(
 const DIRECT_CAP: u16 = 45;
 /// Direct-hit soft cap per cast for Ultimate slots (`5..=6`), split across copies (`artificer-spec.md` §2).
 pub(super) const ULTIMATE_DIRECT_CAP: u16 = 65;
-/// Maximum copies per cast (`artificer-spec.md` §2).
-pub(super) const MAX_COPIES: u8 = 5;
+/// Maximum copies per cast. The budget of a spell runs out before it.
+pub(super) const MAX_COPIES: u8 = crate::spellbook::MAX_RAYS;
+/// The widest Fan, in degrees: all of the side the caster aims at. Reached at thirteen rays.
+const MAX_FAN: u32 = 176;
 /// Exact circular spacing, starting on the aim ray. This is outside the
 /// authored range of the old spread values.
 const RING: Angle = Angle::MAX;
@@ -712,8 +714,8 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
             let angle = if m.id == "split_ring" {
                 RING
             } else {
-                // V at two rays, widening to an 80-degree fan of five.
-                ((44 + 12 * u32::from(rays - 2)) * 65536 / 360) as Angle
+                // V at two rays, then twelve degrees wider with every ray.
+                ((44 + 12 * u32::from(rays - 2)).min(MAX_FAN) * 65536 / 360) as Angle
             };
             if terminal {
                 split = Some((rays, angle));
