@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // The full desktop and phone suites, in parts that run side by side, on a finished web build:
 //
-//   node scripts/full-suites.mjs --out DIR                    all parts, 4 at a time (16 cores: about 15 minutes)
+//   node scripts/full-suites.mjs --out DIR                    all parts, 4 at a time (16 cores: about 23 minutes)
 //   node scripts/full-suites.mjs --out DIR --jobs 1 --cores 8-11 --load 12     one after another, on a shared machine
-//   node scripts/full-suites.mjs --out DIR --part craft phone      only these
+//   node scripts/full-suites.mjs --out DIR --part party phone craft rest      only these (two machines: about 15 minutes)
 //   node scripts/full-suites.mjs --list
 //
 // It passes only when every suite in tests/ui, and every extra check listed below, reported a
@@ -20,19 +20,20 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** `suites`: file names under tests/ui. `extra`: what ui-walk checks besides, because of them. */
+/** `suites`: file names under tests/ui. `extra`: what ui-walk checks besides, because of
+ *  them. Longest first, 3 to 15 minutes each: that is the order they start in. */
 export const PARTS = {
-  craft: {suites: ['suite_c_spellforge'], extra: ['desktop_wheel_scroll']},
-  match: {suites: ['suite_a_title_settings', 'suite_f_match_hud', 'real/suite_f_real_match', 'real/suite_f_live_trial'],
-    extra: ['keys1_real_rebind_match', 'p0b_trial_lab_and_wand_isolation', 'replay_e2e']},
-  editors: {suites: ['suite_d_world_canvas', 'suite_m_editor_toolbar', 'suite_k_anvil', 'suite_e_wardrobe', 'real/suite_d_custom_map'],
-    extra: ['mm2_long_share_modal', 'world_canvas_library', 'live_drag_paint_before_release']},
-  // Whatever no other part names, so that a new suite is never forgotten.
-  rest: {rest: true, extra: []},
-  phone: {mobile: true, extra: ['mobile_rune_library', 'mobile_real_dom_touch', 'world_canvas_library', 'replay_e2e']},
   // The layouts again with a party connected: its button is wider then.
   party: {inParty: true, suites: ['suite_b_lobby', 'suite_c_spellforge', 'suite_d_world_canvas', 'suite_e_wardrobe', 'suite_k_anvil',
     'suite_l_live_trial', 'suite_m_editor_toolbar']},
+  phone: {mobile: true, extra: ['mobile_rune_library', 'mobile_real_dom_touch', 'world_canvas_library', 'replay_e2e']},
+  craft: {suites: ['suite_c_spellforge'], extra: ['desktop_wheel_scroll']},
+  // Whatever no other part names, so that a new suite is never forgotten.
+  rest: {rest: true, extra: []},
+  editors: {suites: ['suite_d_world_canvas', 'suite_m_editor_toolbar', 'suite_k_anvil', 'suite_e_wardrobe', 'real/suite_d_custom_map'],
+    extra: ['mm2_long_share_modal', 'world_canvas_library', 'live_drag_paint_before_release']},
+  match: {suites: ['suite_a_title_settings', 'suite_f_match_hud', 'real/suite_f_real_match', 'real/suite_f_live_trial'],
+    extra: ['keys1_real_rebind_match', 'p0b_trial_lab_and_wand_isolation', 'replay_e2e']},
   'party-phone': {mobile: true, inParty: true, suites: ['mobile/suite_l_phone_live', 'mobile/suite_w_touch_wardrobe',
     'mobile/suite_y_touch_canvas', 'mobile/suite_z_touch_anvil']},
 };

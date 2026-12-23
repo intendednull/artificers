@@ -26,7 +26,8 @@ node scripts/ui-walk.mjs --runes --mobile --size 800x360
 ```sh
 node scripts/full-suites.mjs --out DIR                                      # a quiet 16-core machine: 4 parts at a time
 node scripts/full-suites.mjs --out DIR --jobs 1 --cores 8-11 --load 12      # a shared machine: one part after another
-node scripts/full-suites.mjs --out DIR --part party party-phone             # only these parts; --list names them
+node scripts/full-suites.mjs --out DIR --part party phone craft rest        # on one of two machines, and
+node scripts/full-suites.mjs --out DIR --part editors match party-phone     # on the other; --list names the parts
 ```
 
 It runs the desktop and phone suites in independent parts, and the scripted ones once more with a
@@ -34,7 +35,8 @@ party connected (`ui-walk.mjs --in-party`), whose controls take more room. It pa
 every suite and extra check reported a pass, with no layout finding and no console error. A suite
 that didn't run or was cut off is a failure and is named. A new `suite_*.json` joins by itself.
 Each page draws with four threads (`--threads`): with one, checks in real time run too slowly to
-mean anything. A failure needs its reason before a rerun.
+mean anything. On one 16-core machine it takes about 23 minutes, on two about 15. A failure needs its
+reason before a rerun.
 
 The desktop Spellcraft suite and mobile walk include a pass through the shipped library.
 Use `--runes` to run only that pass. Each card must scroll into view, accept a real click

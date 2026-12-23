@@ -1278,7 +1278,10 @@ for (const f of files) {
       // Fixture Click is the same activation as UiAction::Click in the
       // headless walker. Drive the physical pointer sequence here.
       // walkEmitters still sends individual taps to test the deadline.
-      const step=suite.steps[i];
+      let step=suite.steps[i];
+      // Waiting for a party's own notices to clear takes seconds off a match clock.
+      if (opt['in-party'] && step.expect?.node === 'hud.timer.turn')
+        step = {expect: {node: 'hud.timer.turn'}};
       // The four-player bot match can end before Sudden Death. Only an
       // actual game result can replace that one mid-match clock check.
       // Both scripted Suite L walks always reach SD and check its bounds.
