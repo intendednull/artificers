@@ -464,6 +464,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Gas is about 70% of what a Tactical Bot's thinking costs** (2026-12-22, `perf` on `bot_plans`): `GasField::step`, `project` and
+  the two `bilerp`s run on every rehearsed tick, against about 22% for the cell scan and almost nothing for the shot previews. A
+  faster gas step with the same results would shorten the bots' thinking and every real frame with gas in it.
 - **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
   your own turn ends, and nothing on screen says so. Today only the Burning description does, which every Lava tooltip shows.
 - **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form
