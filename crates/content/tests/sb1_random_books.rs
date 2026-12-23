@@ -19,7 +19,7 @@ const FULL_W: u16 = 512;
 const FULL_H: u16 = 288;
 const COMPACT_W: u16 = 224;
 const COMPACT_H: u16 = 128;
-const MAX_BODIES: usize = 256;
+const MAX_BODIES: usize = 600;
 const BOOK_COUNT: usize = 10_000;
 
 fn tables() -> Arc<Tables> {

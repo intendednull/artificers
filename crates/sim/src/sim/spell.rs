@@ -1075,6 +1075,53 @@ fn fans(mut group: &[Node]) -> impl Iterator<Item = &[Node]> {
     })
 }
 
+/// Which streams pour this tick when there are more than [`STREAMS_PER_TICK`]: those with the most
+/// left to pour, and among equals the first cast. So all streams of a crowd stay within one step of
+/// each other, whoever cast them, and the order comes from the state alone.
+struct StreamTurns {
+    /// Streams with more left than this pour.
+    above: u8,
+    /// How many with exactly this much left do.
+    level: u32,
+}
+
+impl StreamTurns {
+    fn waits(b: &Body) -> Option<u8> {
+        match b.mode {
+            Mode::Brush { left } if b.journey == 0 => Some(left),
+            _ => None,
+        }
+    }
+
+    fn of(bodies: &[Body]) -> StreamTurns {
+        let mut count = [0u32; BRUSH_TICKS as usize + 1];
+        for left in bodies.iter().filter_map(Self::waits) {
+            count[usize::from(left.min(BRUSH_TICKS))] += 1;
+        }
+        let mut room = STREAMS_PER_TICK;
+        for above in (0..=BRUSH_TICKS).rev() {
+            let n = count[usize::from(above)];
+            if n > room {
+                return StreamTurns { above, level: room };
+            }
+            room -= n;
+        }
+        StreamTurns { above: 0, level: 0 }
+    }
+
+    /// Whether `b` moves this tick. Anything but a waiting stream does.
+    fn take(&mut self, b: &Body) -> bool {
+        let Some(left) = Self::waits(b).filter(|left| *left <= self.above) else {
+            return true;
+        };
+        if left < self.above || self.level == 0 {
+            return self.above == 0;
+        }
+        self.level -= 1;
+        true
+    }
+}
+
 /// Number of shots each delivery rune contributes *per activation* of its
 /// group. A later group may never activate or may fire repeatedly. Does not
 /// count echoes or terrain reactions. Non-deliveries have zero entries.
@@ -2799,11 +2846,7 @@ impl Sim {
         // Take the body cutoff before releasing any waiting payloads.
         self.step_pending_triggers(out);
         let mut wr = Writes::default();
-        // Streams take turns when there are more than may pour in one tick.
-        let pours = |b: &Body| matches!(b.mode, Mode::Brush { .. }) && b.journey == 0;
-        let streams = self.state.bodies.iter().filter(|b| pours(b)).count() as u32;
-        let first = self.state.tick.wrapping_mul(STREAMS_PER_TICK) % streams.max(1);
-        let mut stream = 0;
+        let mut turns = StreamTurns::of(&self.state.bodies);
         let mut i = 0;
         while i < self.state.bodies.len() {
             let mut b = self.state.bodies[i];
@@ -2812,13 +2855,9 @@ impl Sim {
                 i += 1;
                 continue;
             }
-            if pours(&b) {
-                let turn = (stream + streams - first) % streams;
-                stream += 1;
-                if turn >= STREAMS_PER_TICK {
-                    i += 1;
-                    continue;
-                }
+            if !turns.take(&b) {
+                i += 1;
+                continue;
             }
             if (b.node.carry || b.node.warp) && self.journey_owner(&b).is_none() {
                 b.node.carry = false;
