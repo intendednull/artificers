@@ -71,7 +71,6 @@ const WARM_GLYPHS: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRS
 /// Seconds after the UI theme loads before warming (the Title is up by then). Wall time, not
 /// frames: a slow phone at 15 fps must still finish before the player's first click.
 const WARM_AFTER_S: f32 = 0.5;
-const UI_STYLES: usize = 15;
 
 /// Warms the UI glyph atlases while the Title sits idle (P1-4).
 ///
@@ -110,27 +109,7 @@ pub fn prewarm_glyph_atlases(
         let fit = (w.width() / 514.0).min(w.height() / 290.0);
         (w.height() < 500.0, fit.floor().max(1.0))
     });
-    // What the arena says at that zoom: the "YOU" mark and the damage numbers (`juice.rs`).
-    let arena = [(6.0 * ppc).max(11.0), 13.0 * ppc * 1.28];
-    if let Some(&px) = step
-        .checked_sub(UI_STYLES + if compact { 2 } else { 0 })
-        .and_then(|i| arena.get(i))
-    {
-        *step += 1;
-        *last = Some(
-            commands
-                .spawn((
-                    Text2d::new("YOU KO!+-0123456789"),
-                    TextFont::from_font_size(px).with_font(theme.body.clone()),
-                    TextColor(Color::NONE),
-                    Transform::from_xyz(-10_000.0, -10_000.0, 0.0),
-                    bevy::camera::visibility::RenderLayers::layer(crate::camera::SCREEN_LAYER),
-                ))
-                .id(),
-        );
-        return;
-    }
-    let styles: [TextFont; UI_STYLES] = [
+    let styles = [
         theme.body_font(1.0),
         theme.body_font(0.75),
         theme.body_font_px(10.0),
@@ -148,8 +127,11 @@ pub fn prewarm_glyph_atlases(
         theme.header_font(48.0),
     ];
     let phone = [theme.body_font_px(10.5), theme.header_font_px(20.0)];
+    // The "YOU" mark and the damage numbers at that zoom (`juice.rs`).
+    let arena = [(6.0 * ppc).max(11.0), 13.0 * ppc * 1.28]
+        .map(|px| TextFont::from_font_size(px).with_font(theme.body.clone()));
     let phone = phone.into_iter().take(if compact { 2 } else { 0 });
-    let Some(font) = styles.into_iter().chain(phone).nth(*step) else {
+    let Some(font) = styles.into_iter().chain(arena).chain(phone).nth(*step) else {
         return;
     };
     *step += 1;
