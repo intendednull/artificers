@@ -75,6 +75,9 @@ pub(crate) struct Notes {
     pass: Cell<Option<(i32, i32)>>,
     /// Rehearsed plans that beat doing nothing, best first.
     good: RefCell<Vec<(i32, TurnPlan)>>,
+    /// The best rehearsed shot that does no better than nothing, and no harm: something to throw
+    /// when there is no time left to look for a better place.
+    harmless: Cell<Option<(i32, Step)>>,
 }
 
 impl Notes {
@@ -97,6 +100,12 @@ impl Notes {
         good.truncate(SPARES);
     }
 
+    pub(crate) fn no_use(&self, score: i32, step: Step) {
+        if self.harmless.get().is_none_or(|(best, _)| score > best) {
+            self.harmless.set(Some((score, step)));
+        }
+    }
+
     fn with_prefix(&self, steps: &[Step]) -> TurnPlan {
         let mut all = self.prefix.borrow().clone();
         all.extend_from_slice(steps);
@@ -107,7 +116,10 @@ impl Notes {
     fn plans(&self) -> Vec<TurnPlan> {
         let mut out: Vec<_> = self.good.borrow().iter().map(|(_, p)| p.clone()).collect();
         if out.is_empty()
-            && let Some(step) = self.guess.get()
+            && let Some(step) = self
+                .guess
+                .get()
+                .or(self.harmless.get().map(|(_, step)| step))
         {
             out.push(self.with_prefix(&[step]));
         }

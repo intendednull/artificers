@@ -2517,6 +2517,8 @@ async fn tactical(
         }
         if out.score > baseline.score {
             notes.rehearsed(out.score, &[step]);
+        } else if out.self_hurt <= baseline.self_hurt {
+            notes.no_use(out.score, step);
         }
         if best.is_none_or(|(_, _, bo)| out.score > bo.score) {
             best = Some((c, retreat, out));
