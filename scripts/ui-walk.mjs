@@ -686,7 +686,9 @@ async function canvasPoint(id, x, y) {
   return { x: b.x + ((x + 0.5) * b.w) / cw, y: b.y + ((y + 0.5) * b.h) / ch };
 }
 
+let lastStep = null;
 async function runStep(step) {
+  lastStep = step;
   if (step.expect) {
     const r = await ui('check', step.expect);
     if (!r.ok) throw new Error(r.error);
@@ -895,7 +897,10 @@ async function runStep(step) {
 const layoutIssues = new Map();
 let reportedSafeArea = safeArea;
 function checkLayout(snap) {
+  const known = new Set(layoutIssues.keys());
   inspectLayout(snap, W, H, reportedSafeArea, layoutIssues);
+  // At once, with the walk's own output around it: a rare one must not wait for the summary.
+  for (const [k, issue] of layoutIssues) if (!known.has(k)) console.log('  layout: ' + issue);
 }
 // Shared walks have a different viewport and safe area in each browser context.
 function inspectLayout(snap, width, height, insets, issues) {
@@ -907,7 +912,10 @@ function inspectLayout(snap, width, height, insets, issues) {
   for (const [id, n] of nodes) {
     const b = n.bounds;
     if (b.x < sa.left - 1 || b.y < sa.top - 1 || b.x + b.w > width - sa.right + 1 || b.y + b.h > height - sa.bottom + 1)
-      issues.set(`out:${id}`, `${id} outside ${width}x${height} (safe ${JSON.stringify(sa)}): ${JSON.stringify(b)}`);
+      // With the screen and its row, left to right: whatever grew there is the cause.
+      issues.set(`out:${id}`, `${id} outside ${width}x${height} (safe ${JSON.stringify(sa)}): ${JSON.stringify(b)} on ${snap.active_screen} after ${JSON.stringify(lastStep)}, row: ${nodes
+        .filter(([, m]) => m.bounds.y < b.y + b.h && m.bounds.y + m.bounds.h > b.y && m.bounds.h < 80).sort(([, m], [, n]) => m.bounds.x - n.bounds.x)
+        .map(([i, m]) => `${i} ${m.bounds.x}+${m.bounds.w}${m.value ? ` "${m.value}"` : ''}`).join(', ')}`);
     if (compact && n.enabled && actionable(id, n) && id !== 'canvas.hud.world') {
       const min = id.startsWith('station.hub.') ? 56 : id.startsWith('hold.hud.touch.') ? MIN_PAD_TARGET : MIN_TOUCH_TARGET;
       if (b.w < min - 1 || b.h < min - 1)
