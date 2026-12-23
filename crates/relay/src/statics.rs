@@ -69,6 +69,7 @@ fn content_type(p: &Path) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "json" | "map" => "application/json",
         "png" => "image/png",
+        "webp" => "image/webp",
         "svg" => "image/svg+xml",
         "ico" => "image/x-icon",
         "m4a" => "audio/mp4",

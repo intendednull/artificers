@@ -103,22 +103,12 @@ pub(crate) fn level() -> &'static content::LevelData {
     })
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(super) fn plate(assets: &AssetServer, _images: &mut Assets<Image>) -> Handle<Image> {
-    assets
-        .load_builder()
-        .with_settings(|settings: &mut bevy::image::ImageLoaderSettings| {
-            settings.sampler = ImageSampler::nearest();
-        })
-        .load("sluice-ccdffde559ca4db4.png")
-}
-
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn plate(_assets: &AssetServer, images: &mut Assets<Image>) -> Handle<Image> {
+pub(super) fn plate(images: &mut Assets<Image>, _: &mut Commands) -> Handle<Image> {
     use bevy::image::{CompressedImageFormats, ImageType};
     images.add(
         Image::from_buffer(
-            include_bytes!("../../../../web/assets/sluice-ccdffde559ca4db4.png"),
+            include_bytes!("../../assets/sluice.png"),
             ImageType::Extension("png"),
             CompressedImageFormats::NONE,
             true,
@@ -136,7 +126,7 @@ mod tests {
     fn plate_for_test() -> Image {
         use bevy::image::{CompressedImageFormats, ImageType};
         Image::from_buffer(
-            include_bytes!("../../../../web/assets/sluice-ccdffde559ca4db4.png"),
+            include_bytes!("../../assets/sluice.png"),
             ImageType::Extension("png"),
             CompressedImageFormats::NONE,
             true,

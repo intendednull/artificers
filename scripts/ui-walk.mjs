@@ -176,6 +176,7 @@ const mime = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.png': 'image/png',
+  '.webp': 'image/webp',
 };
 const feedbackTest = opt.feedback || checkWelcome
   ? await import('./feedback-e2e.mjs') : null;
