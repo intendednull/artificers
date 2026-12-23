@@ -58,6 +58,7 @@ else
   node scripts/test-party-storage.mjs
   node scripts/test-shell-kb.mjs
   node scripts/test-lifecycle.mjs
+  node --test scripts/test-full-suites.mjs
   node --test scripts/test-walk-input.mjs
   node --test scripts/test-own-body.mjs
   node scripts/test-audio-cache.mjs
