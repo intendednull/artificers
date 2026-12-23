@@ -9,8 +9,8 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.39.0 (SIM 39, protocol 8)** ships on 2026-12-23, in the browser and for desktop. Its desktop builds also bring everything listed under
-"in the browser on top of v0.38.0" below.
+**v0.39.0 (SIM 39, protocol 8) is live**, deployed and tagged at `f70d12ae` on 2026-12-23. The desktop builds are published. They also bring
+everything listed under "in the browser on top of v0.38.0" below.
 
 - **Split is limited only by the 100 points** (#68ba9c50), with a technical ceiling of 100 rays. Each cast has its own launch limit, so no
   spell fizzles in a crowd, and at most 100 streams pour a tick, in turns. On a simulated slow phone two players with 20 to 40 rays each
@@ -32,7 +32,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   Live Trials falls are 8.5% of damage, up from 7.1%. Only the Tactical Bot brakes.
 - **Balls take on the caster's speed** along each ray, forwards only (#988c09aa), so nobody runs into the back of their own shot.
 
-**In the browser since 2026-12-22, on top of v0.38.0** (same `sim_id`, so no tag; the next desktop build has it):
+**In the browser since 2026-12-22, on top of v0.38.0** (same `sim_id`, so no tag; the v0.39.0 desktop builds have it):
 
 - [Recorded element sounds](superpowers/specs/2026-12-22-element-sound-composition-design.md) by CLyonsDev (PR #40). Each tick reports
   which materials touched and which liquids fell or landed (`TickStats::contacts`, `TickStats::liquids`; not part of the state hash).
