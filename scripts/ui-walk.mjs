@@ -1266,7 +1266,7 @@ for (const f of files) {
     if (real) throw Error('--in-party works with the scripted services only');
     for (const step of [
       {do: 'click', id: 'station.hub.simulator'}, {do: 'click', id: 'btn.party.open'},
-      {do: 'type', id: 'input.party.name', text: 'Morgana'}, {do: 'click', id: 'btn.party.create'}, {wait: {settled: true}},
+      {do: 'click', id: 'btn.party.create'}, {wait: {settled: true}},
       {expect: {nodes: ['readout.party.code']}}, {do: 'click', id: 'btn.party.close'}, {expect: {screen: 'screen.title', modals: []}},
     ]) await runStep(step);
   }
