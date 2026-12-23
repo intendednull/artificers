@@ -55,8 +55,8 @@ pub use init::{
     TombstoneMask, ULTIMATE_SLOTS, UtilityId,
 };
 pub use input::{
-    Act, MAX_LIVE_STROKES, STROKE_MAX_INK, STROKE_MAX_PTS, STROKE_MAX_RADIUS, SandboxOp, Stroke,
-    TickInput, buttons,
+    Act, MAX_LIVE_STROKES, PAINT_MAX_LEN, STROKE_MAX_INK, STROKE_MAX_PTS, STROKE_MAX_RADIUS,
+    SandboxOp, Stroke, TickInput, buttons,
 };
 pub use sim::{
     CLOUD_DAMAGE, CastExtent, CastStats, CellViolation, DOWN_TICKS, DOWN_TOTAL_TICKS, DirtyRect,

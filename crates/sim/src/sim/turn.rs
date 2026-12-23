@@ -13,8 +13,8 @@ use crate::rng::rng;
 use crate::spellbook::{spell_cooldown_turns, validate_spellbook};
 use crate::tables::{CalamityProps, DeliveryKind};
 use crate::{
-    Act, ArtificerId, Calamity, MatchMode, Needs, Outcome, RejectReason, STROKE_MAX_PTS, SandboxOp,
-    SeatId, SimEvent, Stroke, TeamId, TickInput, TurnPhase, WindPreset,
+    Act, ArtificerId, Calamity, MatId, MatchMode, Needs, Outcome, PAINT_MAX_LEN, RejectReason,
+    STROKE_MAX_PTS, SandboxOp, SeatId, SimEvent, Stroke, TeamId, TickInput, TurnPhase, WindPreset,
 };
 
 /// Emergency hover burst on entering `Retreat` (CD §1.3: +30 units).
@@ -814,28 +814,7 @@ impl Sim {
                 if x >= w || y >= h || radius > PAINT_MAX_RADIUS || self.tables.mat(mat).is_none() {
                     return Err(RejectReason::BadTarget);
                 }
-                let r = i32::from(radius);
-                let key = super::ca::tick_key(self.state.seed, self.state.tick, 0x0050_4149_4E54);
-                for dy in -r..=r {
-                    for dx in -r..=r {
-                        let (xx, yy) = (i32::from(x) + dx, i32::from(y) + dy);
-                        if dx * dx + dy * dy > r * r
-                            || xx < 0
-                            || yy < 0
-                            || xx >= i32::from(w)
-                            || yy >= i32::from(h)
-                        {
-                            continue;
-                        }
-                        let (xx, yy) = (xx as u16, yy as u16); // on the grid
-                        let c = self.state.cells[self.idx(xx, yy)];
-                        if self.info(c.mat).hardness == u8::MAX && mat != c.mat {
-                            continue;
-                        }
-                        let fresh = self.new_cell(mat, super::ca::cell_rng(key, xx, yy));
-                        self.put(xx, yy, fresh);
-                    }
-                }
+                self.paint_along((x, y), (x, y), mat, radius);
                 Ok(())
             }
             SandboxOp::SpawnDummy { x, y } => {
@@ -895,6 +874,74 @@ impl Sim {
                 }
                 _ => Err(RejectReason::BadTarget),
             },
+            SandboxOp::PaintStroke {
+                stroke,
+                mat,
+                radius,
+            } => {
+                let pts = stroke.pts.get(..usize::from(stroke.n)).unwrap_or(&[]);
+                let long: u32 = pts
+                    .windows(2)
+                    .map(|s| u32::from(s[0].0.abs_diff(s[1].0).max(s[0].1.abs_diff(s[1].1))))
+                    .sum();
+                if pts.is_empty()
+                    || pts.iter().any(|&(x, y)| x >= w || y >= h)
+                    || long > PAINT_MAX_LEN
+                    || radius > PAINT_MAX_RADIUS
+                    || self.tables.mat(mat).is_none()
+                {
+                    return Err(RejectReason::BadTarget);
+                }
+                for k in 0..pts.len().saturating_sub(1).max(1) {
+                    self.paint_along(pts[k], pts[(k + 1).min(pts.len() - 1)], mat, radius);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Paints every cell within `radius` of the segment from `a` to `b`; a disc when they are the
+    /// same. It walks the segment's longer axis and looks at a band across it, so the work is
+    /// bounded by its length times about three radii.
+    fn paint_along(&mut self, a: (u16, u16), b: (u16, u16), mat: MatId, radius: u8) {
+        let r = i32::from(radius);
+        let key = super::ca::tick_key(self.state.seed, self.state.tick, 0x0050_4149_4E54);
+        let (a, b) = [a, b].map(|(x, y)| (i32::from(x), i32::from(y))).into();
+        // Along the longer axis `u`, across it `v`.
+        let steep = (b.1 - a.1).abs() >= (b.0 - a.0).abs();
+        let uv = |(x, y): (i32, i32)| if steep { (y, x) } else { (x, y) };
+        let ((au, av), (bu, bv)) = (uv(a), uv(b));
+        let (du, dv) = (bu - au, bv - av);
+        let len2 = i64::from(du * du + dv * dv).max(1);
+        let band = r * 3 / 2 + 1;
+        for u in au.min(bu) - r..=au.max(bu) + r {
+            let near = u.clamp(au.min(bu), au.max(bu));
+            let mid = if du == 0 {
+                av
+            } else {
+                av + dv * (near - au) / du
+            };
+            for v in mid - band..=mid + band {
+                // Squared distance to the segment, times its squared length.
+                let (pu, pv) = (i64::from(u - au), i64::from(v - av));
+                let t = (pu * i64::from(du) + pv * i64::from(dv)).clamp(0, len2);
+                let t = if du == 0 { 0 } else { t };
+                let (qu, qv) = (pu * len2 - t * i64::from(du), pv * len2 - t * i64::from(dv));
+                if qu * qu + qv * qv > i64::from(r * r) * len2 * len2 {
+                    continue;
+                }
+                let (x, y) = if steep { (v, u) } else { (u, v) };
+                if !self.on_grid(x, y) {
+                    continue;
+                }
+                let (x, y) = (x as u16, y as u16); // on the grid
+                let c = self.state.cells[self.idx(x, y)];
+                if self.info(c.mat).hardness == u8::MAX && mat != c.mat {
+                    continue;
+                }
+                let fresh = self.new_cell(mat, super::ca::cell_rng(key, x, y));
+                self.put(x, y, fresh);
+            }
         }
     }
 

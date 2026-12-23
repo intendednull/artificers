@@ -1467,7 +1467,7 @@ pub fn pointer_and_keys(
                             press.last_painted = Some(px);
                             c.act(UiAction::Canvas {
                                 id,
-                                op: CanvasOp::Paint { x: px.0, y: px.1 },
+                                op: CanvasOp::StrokeStart { x: px.0, y: px.1 },
                             });
                         } else if is_live_paint_canvas(&id)
                             && snap.nodes.get(&id).is_some_and(|n| n.enabled)
@@ -1525,19 +1525,12 @@ pub fn pointer_and_keys(
                                 op: CanvasOp::StrokeMove { x: px.0, y: px.1 },
                             });
                         }
-                        if press.streamed_paint {
-                            let far_enough = press.last_painted.is_none_or(|(lx, ly)| {
-                                let dx = px.0 - lx;
-                                let dy = px.1 - ly;
-                                dx * dx + dy * dy >= 16
+                        if press.streamed_paint && press.last_painted != Some(px) {
+                            press.last_painted = Some(px);
+                            c.act(UiAction::Canvas {
+                                id,
+                                op: CanvasOp::StrokeMove { x: px.0, y: px.1 },
                             });
-                            if far_enough {
-                                press.last_painted = Some(px);
-                                c.act(UiAction::Canvas {
-                                    id,
-                                    op: CanvasOp::Paint { x: px.0, y: px.1 },
-                                });
-                            }
                         }
                     }
                 }

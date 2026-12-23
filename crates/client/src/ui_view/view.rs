@@ -7527,7 +7527,9 @@ fn readout<'a>(
     let long = matches!(
         s,
         "readout.craft.spell_stats" | "readout.replay.status" | "readout.wardrobe.inks"
-    ) || n.value.as_ref().is_some_and(|v| v.len() > 48);
+    ) || n.value.as_ref().is_some_and(|v| v.len() > 48)
+        // Two short complaints fill the map editor's toolbar and push Feedback off the page.
+        || is_canvas_validator && n.value.as_ref().is_some_and(|v| v.len() > 28);
     let border_px = if is_your_turn_callout || is_sudden_death_callout {
         2.0
     } else if badge {

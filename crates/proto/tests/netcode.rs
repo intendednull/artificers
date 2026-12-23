@@ -2111,3 +2111,36 @@ fn a_client_of_the_previous_sim_is_told_to_reload_before_it_sees_any_act() {
         ));
     }
 }
+
+/// `SandboxOp::PaintStroke` came with SIM 39, last in its list. What older logs hold keeps its
+/// bytes, and the longest stroke fits easily in a message with a full bundle of them.
+#[test]
+fn a_paint_stroke_leaves_older_actions_as_they_were() {
+    use sim::{Act, MatId, SandboxOp};
+    let wire = |op| encode(&Act::Sandbox(op));
+    let paint = SandboxOp::Paint {
+        x: 1,
+        y: 2,
+        mat: MatId(3),
+        radius: 4,
+    };
+    assert_eq!(wire(paint), [3, 0, 1, 2, 3, 4]);
+    assert_eq!(wire(SandboxOp::SpawnDummy { x: 1, y: 2 }), [3, 1, 1, 2]);
+    assert_eq!(wire(SandboxOp::NoCooldowns(true)), [3, 2, 1]);
+    let artificer = sim::ArtificerId(5);
+    assert_eq!(wire(SandboxOp::Control { artificer }), [3, 3, 5]);
+
+    let far = [(1023, 511); sim::STROKE_MAX_PTS];
+    let input = sim::TickInput {
+        act: Some(Act::Sandbox(SandboxOp::PaintStroke {
+            stroke: sim::Stroke::from_slice(&far).unwrap(),
+            mat: MatId(3),
+            radius: 4,
+        })),
+        ..sim::TickInput::default()
+    };
+    let bytes = encode(&input);
+    assert_eq!(bytes[bytes.len() - 67 - 2..][..2], [3, 4]);
+    assert!(bytes.len() * proto::MAX_SEAT_QUEUE_TICKS < proto::MAX_MSG as usize);
+    assert_eq!(proto::decode::<sim::TickInput>(&bytes).ok(), Some(input));
+}
