@@ -529,10 +529,31 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+        .ok_or("use --catalog, --check FILE, --range RECIPES or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--explain] [--blame] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));
+        return Ok(());
+    }
+    if input == "--range" {
+        let file = args.get(2).ok_or("expected a file of recipes")?;
+        let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        let recipes: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+        for batch in recipes.chunks(4) {
+            std::thread::scope(|scope| {
+                let jobs: Vec<_> = batch
+                    .iter()
+                    .map(|r| scope.spawn(|| measure::range(&t, r, &[100, 160, 220], 30)))
+                    .collect();
+                for (job, r) in jobs.into_iter().zip(batch) {
+                    let row = job.join().unwrap();
+                    println!(
+                        "{}",
+                        row.unwrap_or_else(|e| json!({"recipe": r, "error": e}))
+                    );
+                }
+            });
+        }
         return Ok(());
     }
     let check = input == "--check";
@@ -817,6 +838,23 @@ mod tests {
         // Written before SIM 39, the levels past the fourth never counted.
         v["pilot"] = json!("guided");
         assert!(sim::book_points(&t, &parse(&t, &v).unwrap().book) <= sim::BOOK_MAX_PTS);
+    }
+
+    /// A fan that opens where it lands reaches a standing target. The same shot at one who has
+    /// stepped 200 px away does nothing, and the first of the two places it is tried is the nearer.
+    #[test]
+    fn the_range_fires_one_cast_at_a_target_that_stood_and_one_that_moved() {
+        let (t, _) = harness::play::content().unwrap();
+        let fan = "ball on_impact ball explosive split split split";
+        let row = |moved| measure::range(&t, fan, &[220], moved).unwrap()["rows"][0].clone();
+        assert_eq!(row(0)["moved"], json!([row(0)["still"], row(0)["still"]]));
+        let far = row(200);
+        assert!(
+            far["cast"] == true && far["still"].as_i64() > Some(120),
+            "{far}"
+        );
+        assert_eq!(far["moved"][1], 0);
+        assert!(measure::range(&t, "ball wibble", &[220], 0).is_err());
     }
 
     #[test]
