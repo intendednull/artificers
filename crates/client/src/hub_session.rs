@@ -29,7 +29,14 @@ use crate::relay_link::AnyTransport;
 
 const MAX_RECORDS: usize = 240;
 const MAX_EVENTS: usize = 64;
-const MAX_ACTIONS: usize = proto::MAX_SEAT_QUEUE_TICKS;
+/// Acts waiting for a tick each. One sweep of the brush across the whole practice arena fits
+/// (`ui_view::input::dabs`), so none of it is dropped.
+const MAX_ACTIONS: usize = 120;
+
+pub(crate) fn is_paint(act: &Act) -> bool {
+    matches!(act, Act::Sandbox(SandboxOp::Paint { .. }))
+}
+
 const CATCHUP_TICKS: u32 = 64;
 const CATCHUP_SLICE_MS: u128 = 10;
 const REQUEST_TIMEOUT_MS: u64 = 3_000;
@@ -600,15 +607,18 @@ impl HubSession {
         let queue = &mut self.controls.actions;
         if queue.len() == MAX_ACTIONS {
             // A stream of brush points must not crowd a cast out of the queue.
-            let Some(index) = queue
-                .iter()
-                .position(|(act, _)| matches!(act, Act::Sandbox(SandboxOp::Paint { .. })))
-            else {
+            let Some(index) = queue.iter().position(|(act, _)| is_paint(act)) else {
                 return false;
             };
             queue.remove(index);
         }
-        queue.push_back((action, aim));
+        // Paint can wait a second for its ticks. Nothing else waits behind it.
+        let at = if is_paint(&action) {
+            queue.len()
+        } else {
+            (queue.iter().position(|(act, _)| is_paint(act))).unwrap_or(queue.len())
+        };
+        queue.insert(at, (action, aim));
         true
     }
 }
@@ -1508,11 +1518,12 @@ mod tests {
             let t = trace.borrow();
             assert_eq!(t.input_messages - initial[i].0, 150);
             assert_eq!(t.samples - initial[i].1, 300);
-            assert_eq!(
-                t.actions.iter().filter_map(|x| x.act).collect::<Vec<_>>(),
-                actions
-            );
-            assert_eq!(t.actions[2].aim, 7100);
+            let sent: Vec<_> = t.actions.iter().filter_map(|x| x.act).collect();
+            assert_eq!(sent.len(), 3, "each one once");
+            assert_eq!(sent[0], actions[1], "the cast goes ahead of the paint");
+            assert!(sent.contains(&actions[0]));
+            let swift = t.actions.iter().find(|x| x.act == Some(actions[2]));
+            assert_eq!(swift.map(|x| x.aim), Some(7100));
             assert_eq!(t.enters, u32::from(i != 0));
             assert_eq!(t.connects, 1);
         }
@@ -1796,6 +1807,32 @@ mod tests {
         room.assert_agree(&[0, 1], 2040);
     }
 
+    /// One flick of the brush from corner to corner: every dab of it reaches the room.
+    #[test]
+    fn a_flick_across_the_arena_is_not_dropped() {
+        let mut room = Room::new();
+        room.add(120, config());
+        room.run(120);
+        let player = &mut room.peers[0];
+        let (w, h) = player.sim().unwrap().size();
+        let to = (i32::from(w) - 1, i32::from(h) - 1);
+        let dabs: Vec<_> = crate::ui_view::input::dabs((0, 0), to)
+            .map(|(x, y)| {
+                Act::Sandbox(SandboxOp::Paint {
+                    x: x as u16,
+                    y: y as u16,
+                    mat: MatId(2),
+                    radius: 4,
+                })
+            })
+            .collect();
+        for act in &dabs {
+            assert!(player.queue_act(*act));
+        }
+        let queued: Vec<_> = player.controls.actions.iter().map(|(a, _)| *a).collect();
+        assert_eq!(queued, dabs);
+    }
+
     #[test]
     fn bounded_action_queue_keeps_casts_and_clears_stale_paint() {
         let mut room = Room::new();
@@ -1817,7 +1854,11 @@ mod tests {
         }
         assert!(player.queue_act(cast));
         assert_eq!(player.controls.actions.len(), MAX_ACTIONS);
-        assert_eq!(player.controls.actions.back(), Some(&(cast, None)));
+        assert_eq!(
+            player.controls.actions.front(),
+            Some(&(cast, None)),
+            "a cast does not wait behind paint"
+        );
         player.step_out_for_crafting();
         assert!(player.controls.actions.is_empty());
         assert!(!player.queue_act(cast));

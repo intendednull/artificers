@@ -1,0 +1,20 @@
+{
+  "name": "Map editor toolbar with a long validator message",
+  "description": "One spawn on solid ground under a low ceiling: two short complaints on one line.",
+  "steps": [
+    {"do": "click", "id": "station.hub.worlds"},
+    {"expect": {"screen": "screen.world_canvas"}},
+    {"do": "click", "id": "palette.canvas.mat.2"},
+    {"do": "click", "id": "tool.canvas.line"},
+    {"do": "select", "id": "slider.canvas.brush_size", "option": "32"},
+    {"do": "canvas", "id": "canvas.canvas.level", "op": "drag_path", "path": [[0, 240], [511, 240]]},
+    {"do": "canvas", "id": "canvas.canvas.level", "op": "drag_path", "path": [[0, 272], [511, 272]]},
+    {"do": "canvas", "id": "canvas.canvas.level", "op": "drag_path", "path": [[200, 200], [312, 200]]},
+    {"expect": {"absent": ["err.canvas.terrain_density"]}},
+    {"do": "key", "key": "KeyV"},
+    {"do": "canvas", "id": "canvas.canvas.level", "op": "click_at", "x": 256, "y": 223},
+    {"expect": {"nodes": ["err.canvas.spawns", "err.canvas.spawn_clearance"], "absent": ["err.canvas.safe_footing"]}},
+    {"expect": {"node": "badge.canvas.validator", "value": "Needs 2+ spawns · Needs spawn headroom"}},
+    {"wait": {"settled": true}}
+  ]
+}
