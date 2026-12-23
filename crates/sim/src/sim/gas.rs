@@ -1432,6 +1432,8 @@ impl GasField {
         self.vx.fill(0);
         self.vy.fill(0);
         self.press.fill(0);
+        // A precaution without a test: no run found so far differs without it. What `flow` knows
+        // describes the pressure just erased, so the next tick computes it all again.
         self.flow.valid = false;
     }
 
