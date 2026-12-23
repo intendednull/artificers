@@ -29,12 +29,89 @@ use crate::relay_link::AnyTransport;
 
 const MAX_RECORDS: usize = 240;
 const MAX_EVENTS: usize = 64;
-/// Acts waiting for a tick each. One sweep of the brush across the whole practice arena fits
-/// (`ui_view::input::dabs`), so none of it is dropped.
-const MAX_ACTIONS: usize = 120;
+const MAX_ACTIONS: usize = proto::MAX_SEAT_QUEUE_TICKS;
+/// Radius of the practice brush.
+const BRUSH: u8 = 4;
 
 pub(crate) fn is_paint(act: &Act) -> bool {
-    matches!(act, Act::Sandbox(SandboxOp::Paint { .. }))
+    matches!(
+        act,
+        Act::Sandbox(SandboxOp::Paint { .. } | SandboxOp::PaintStroke { .. })
+    )
+}
+
+fn paint_len(pts: &[(u16, u16)]) -> u32 {
+    pts.windows(2)
+        .map(|s| u32::from(s[0].0.abs_diff(s[1].0).max(s[0].1.abs_diff(s[1].1))))
+        .sum()
+}
+
+/// The brush through `pts`, in as few acts as the sim takes.
+pub(crate) fn paint_strokes(pts: &[(u16, u16)], mat: sim::MatId) -> Vec<Act> {
+    let act = |pts: &[(u16, u16)]| {
+        sim::Stroke::from_slice(pts).map(|stroke| {
+            Act::Sandbox(SandboxOp::PaintStroke {
+                stroke,
+                mat,
+                radius: BRUSH,
+            })
+        })
+    };
+    let mut out: Vec<Act> = Vec::new();
+    out.extend(pts.first().and_then(|p| act(&[*p])));
+    for s in pts.windows(2) {
+        // A jump longer than an act may be goes in equal parts.
+        let parts = paint_len(s).div_ceil(sim::PAINT_MAX_LEN).max(1);
+        let at = |k: u32| {
+            let mid = |a: u16, b: u16| {
+                ((u32::from(a) * (parts - k) + u32::from(b) * k) / parts) as u16 // between a and b
+            };
+            (mid(s[0].0, s[1].0), mid(s[0].1, s[1].1))
+        };
+        for k in 0..parts {
+            let Some(next) = act(&[at(k), at(k + 1)]) else {
+                continue;
+            };
+            if !out.last_mut().is_some_and(|last| join_paint(last, &next)) {
+                out.push(next);
+            }
+        }
+    }
+    out
+}
+
+/// Adds `next` to `last` when it goes on from where that one ends and both fit in one act. Each
+/// act takes a tick, so this is what keeps the paint at the pointer on a fast display.
+pub(crate) fn join_paint(last: &mut Act, next: &Act) -> bool {
+    let stroke = |act: &Act| match act {
+        Act::Sandbox(SandboxOp::PaintStroke {
+            stroke,
+            mat,
+            radius,
+        }) => Some((*stroke, *mat, *radius)),
+        _ => None,
+    };
+    let (Some((a, mat, radius)), Some((b, m, r))) = (stroke(last), stroke(next)) else {
+        return false;
+    };
+    let mut pts = a.pts[..usize::from(a.n)].to_vec();
+    let more = &b.pts[..usize::from(b.n)];
+    if (mat, radius) != (m, r) || pts.last() != more.first() {
+        return false;
+    }
+    pts.extend(&more[1..]);
+    pts.dedup();
+    let Some(stroke) =
+        sim::Stroke::from_slice(&pts).filter(|_| paint_len(&pts) <= sim::PAINT_MAX_LEN)
+    else {
+        return false;
+    };
+    *last = Act::Sandbox(SandboxOp::PaintStroke {
+        stroke,
+        mat,
+        radius,
+    });
+    true
 }
 
 const CATCHUP_TICKS: u32 = 64;
@@ -605,6 +682,9 @@ impl HubSession {
             _ => {}
         }
         let queue = &mut self.controls.actions;
+        if (queue.back_mut()).is_some_and(|(last, _)| join_paint(last, &action)) {
+            return true;
+        }
         if queue.len() == MAX_ACTIONS {
             // A stream of brush points must not crowd a cast out of the queue.
             let Some(index) = queue.iter().position(|(act, _)| is_paint(act)) else {
@@ -1807,30 +1887,43 @@ mod tests {
         room.assert_agree(&[0, 1], 2040);
     }
 
-    /// One flick of the brush from corner to corner: every dab of it reaches the room.
+    /// Pointer samples between two ticks travel in one act, and a flick from corner to corner in
+    /// as few as fit, with nothing missing between them.
     #[test]
-    fn a_flick_across_the_arena_is_not_dropped() {
+    fn paint_waits_in_as_few_acts_as_fit() {
         let mut room = Room::new();
         room.add(120, config());
         room.run(120);
         let player = &mut room.peers[0];
-        let (w, h) = player.sim().unwrap().size();
-        let to = (i32::from(w) - 1, i32::from(h) - 1);
-        let dabs: Vec<_> = crate::ui_view::input::dabs((0, 0), to)
-            .map(|(x, y)| {
-                Act::Sandbox(SandboxOp::Paint {
-                    x: x as u16,
-                    y: y as u16,
-                    mat: MatId(2),
-                    radius: 4,
-                })
-            })
-            .collect();
-        for act in &dabs {
-            assert!(player.queue_act(*act));
+        let samples: Vec<_> = (0..10u16).map(|k| (40 + 9 * k, 100 + k * k)).collect();
+        for s in samples.windows(2) {
+            for act in paint_strokes(s, MatId(2)) {
+                assert!(player.queue_act(act));
+            }
         }
-        let queued: Vec<_> = player.controls.actions.iter().map(|(a, _)| *a).collect();
-        assert_eq!(queued, dabs);
+        let path = |player: &HubSession| -> Vec<Vec<(u16, u16)>> {
+            let acts = player.controls.actions.iter();
+            acts.map(|(act, _)| match act {
+                Act::Sandbox(SandboxOp::PaintStroke { stroke, .. }) => {
+                    stroke.pts[..usize::from(stroke.n)].to_vec()
+                }
+                _ => vec![],
+            })
+            .collect()
+        };
+        assert_eq!(path(player), [samples]);
+
+        // A new stroke elsewhere is not joined to it, and a long jump is cut in two.
+        let (w, _) = player.sim().unwrap().size();
+        assert!(w > 511);
+        for act in paint_strokes(&[(0, 0), (1023, 90)], MatId(2)) {
+            assert!(player.queue_act(act));
+        }
+        let path = path(player);
+        assert_eq!(path.len(), 3);
+        assert_eq!((path[1][0], path[2].last()), ((0, 0), Some(&(1023, 90))));
+        assert_eq!(path[1].last(), path[2].first());
+        assert!(path.iter().all(|p| paint_len(p) <= sim::PAINT_MAX_LEN));
     }
 
     #[test]
