@@ -32,6 +32,9 @@ everything listed under "in the browser on top of v0.38.0" below.
 - A turn survives a network stall. After about eight seconds without a network during your own turn, everything reached the room at once, it
   refused part of it, and the turn sat still: 33 s on a real page, now 6.7 s, with the cast shown once and no reconnect. The page holds back
   once 6.7 s of play is unconfirmed, and sends again what the room refuses, in P2P too (`crates/net/tests/lost_messages.rs`).
+- Music is unpacked four seconds at a time while it plays, sample for sample the same (`scripts/music-walk.mjs`). At match start the page needs
+  339 MB, down from 485, and on a simulated slow phone the worst frame of the first three seconds fell from 160 to 218 ms to 120 to 167 ms.
+  Chromium now loops a battle layer at the end its manifest gives; it used to jump back 6.5 ms early.
 
 **v0.38.0 (SIM 38, protocol 8)** was deployed and tagged at `26ed5e98` on 2026-12-22. The desktop builds are published.
 
@@ -113,7 +116,8 @@ builds are published.
 
 1. **Matches no longer cut off by Fly** (`feat/relay-sleeps-setting`). With two machines awake, Fly's proxy sets one aside about every six
    minutes, even with a match on it, and everyone there reconnects at once. The code is live; the setting waits for the operator.
-2. **Smoother first seconds of a match on slow phones:** music unpacked in pieces, and the match's text prepared ahead of time.
+2. **An Easy Bot that picks spells that reach** (`feat/bots-play-better`). 72% of its casts can't end near the rival, mostly because it picks
+   walls and support spells as attacks. It stays a beginner's bot.
 
 League round 3 is played (SIM 39, 2026-12-23): [results](../playtests/league/README.md) and
 [what it says about the library](../playtests/league/organizer/sonnet-s1-after-round-3.md). The operator decided on 2026-12-22 that the
