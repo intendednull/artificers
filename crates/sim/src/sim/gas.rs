@@ -1454,7 +1454,10 @@ impl GasField {
     /// Notices walls that came or went since the last projection, and recomputes everything then.
     fn sync_walls(&mut self) {
         let air = rows::zero_bytes(&self.solid);
-        if self.flow.valid && self.flow.air == air {
+        let known = self.flow.valid && self.flow.air == air;
+        #[cfg(test)]
+        let known = known && !rows::VISIT_ALL.with(core::cell::Cell::get);
+        if known {
             return;
         }
         self.flow = Flow {
