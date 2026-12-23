@@ -23,18 +23,21 @@ const DIST = resolve(opt('dist') ?? join(dirname(fileURLToPath(import.meta.url))
 const SHOTS = opt('shots');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm',
-  '.json': 'application/json', '.svg': 'image/svg+xml' };
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 
 // Serves as the relay does: hashed files are cached for good, brotli where there is a sibling.
-let fault = '';
+let fault = '', asked = [];
 const server = createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://x');
   const file = join(DIST, pathname === '/' ? 'index.html' : pathname);
   const wasm = pathname.endsWith('.wasm');
+  const picture = /\/sluice[^/]*\.(webp|png)$/.exec(pathname)?.[1];
+  if (picture) asked.push(picture);
   try {
-    if ((fault === 'missing' && wasm) || (fault === 'no picture' && /\/sluice-[^/]*\.png$/.test(pathname)) || (fault === 'no script' && /\/client-[^/]*\.js$/.test(pathname))) throw Error('gone');
+    if ((fault === 'missing' && wasm) || (fault === 'no picture' && picture) || (fault === 'no script' && /\/client-[^/]*\.js$/.test(pathname))) throw Error('gone');
     const br = existsSync(`${file}.br`);
-    const body = await readFile(br ? `${file}.br` : file);
+    const spoiled = picture === 'webp' ? /unreadable/.test(fault) : fault === 'both unreadable';
+    const body = picture && spoiled ? Buffer.from('not a picture') : await readFile(br ? `${file}.br` : file);
     res.writeHead(200, { 'content-type': mime[extname(file)] ?? 'application/octet-stream', 'content-length': body.length,
       'cache-control': /\/client-/.test(pathname) && !fault ? 'public, max-age=31536000, immutable' : 'no-store',
       ...(br ? { 'content-encoding': 'br' } : {}) });
@@ -196,8 +199,9 @@ async function moves(run) {
   assert.fail(`${run.name}: no block with frames in it: ${JSON.stringify(blocks)}`);
 }
 
-// `--only films` or `--only failures` runs one half.
-if (opt('only') !== 'failures') {
+// `--only films`, `--only failures` or `--only picture` runs one part.
+const part = (name) => !opt('only') || opt('only') === name;
+if (part('films')) {
   const slow = await load('slow', { kbps: 16_000 });
   const seen = slow.stages.filter((s) => s.stage === 'download').map((s) => s.done);
   assert(seen.length > 20 && seen.every((n, i) => !i || n >= seen[i - 1]), `the bar fills step by step: ${seen}`);
@@ -238,7 +242,7 @@ if (opt('only') !== 'failures') {
   await moves(still);
   await handsOver(still);
 }
-if (opt('only') !== 'films') {
+if (part('failures')) {
   const failed = 'document.getElementById("artificers-loading")?.dataset.stage === "failed"';
   for (const [what, size] of [['cut', [1280, 720]], ['missing', [800, 360]], ['no script', [1280, 720]]]) {
     fault = what;
@@ -260,15 +264,78 @@ if (opt('only') !== 'films') {
   }
 }
 
-// The engine's own messages reach the console, where the walks look for them: a real one of each kind.
-fault = 'no picture';
-said = [];
-await load('messages', { query: '?no_such_option=1' });
-fault = '';
+/** The graphics side is lost (a driver restart, a phone short of memory): "Reload" brings the picture back too. */
+async function contextLost() {
+  const button = `document.querySelector('[data-qa="btn.shell.context_lost.reload"]')`;
+  await evaluate(`window.__old = true, document.getElementById('artificers').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`);
+  for (const end = Date.now() + 5_000; !(await evaluate(`!!${button}?.getBoundingClientRect().width`)); await sleep(50)) assert(Date.now() < end, 'no way back after the graphics side was lost');
+  const [x, y] = await evaluate(`(() => { const r = ${button}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+  for (const end = Date.now() + 20_000; !(await evaluate('!window.__old && !!window.__artificers_ui').catch(() => false)); await sleep(100)) assert(Date.now() < end, 'the page did not reload');
+  const drawn = await practiceDrawn('after a lost context');
+  assert(drawn > 0.5, `after a lost context: ${Math.round(drawn * 100)}% of Practice's sky is painted`);
+  console.log(`  the graphics side was lost: Reload brought the game back with ${Math.round(drawn * 100)}% of the sky painted`);
+}
+
+// Practice's picture, which the page decodes: nothing the game can't do without. The game's own errors
+// and warnings reach the console, where the walks look for them.
 const heard = (what, start) => assert(said.some((l) => l.startsWith(start)), `${what} did not reach the console: ${JSON.stringify(said)}`);
-heard('an error from the engine', 'error: ERROR bevy_asset');
-heard('a warning from the game', 'warning: WARN client::config: unknown option no_such_option=1');
-heard('information', 'log: INFO ');
-console.log(`  the console got ${said.length} lines, among them:\n    ${said.filter((l) => !l.startsWith('log')).slice(0, 4).join('\n    ').slice(0, 600)}`);
+/** Goes from the Lab to Practice, which works without the picture too: how much of the sky there is painted. */
+async function practiceDrawn(what) {
+  const until = async (expression, why) => {
+    for (const end = Date.now() + 20_000; !(await evaluate(expression)); await sleep(100)) assert(Date.now() < end, `${what}: ${why}`);
+  };
+  const node = (id) => `window.__artificers_ui.snapshot().nodes['${id}']`;
+  await until('!!window.__artificers_ui && !document.getElementById("artificers-loading")', 'the game did not start');
+  // The welcome comes once, on a browser's first visit.
+  const first = await evaluate('window.__artificers_ui.snapshot().open_modals.includes("modal.welcome")');
+  for (const id of [...(first ? ['btn.welcome.guest'] : []), 'station.hub.simulator', 'btn.title.sandbox']) {
+    await until(`!!${node(id)}?.enabled`, `no ${id}`);
+    if (id.startsWith('station')) assert(await evaluate('window.__artificers_ui.view().hub.active'), `${what}: the Lab is not there`);
+    await evaluate(`window.__artificers_ui.act({ Click: '${id}' })`);
+    await sleep(300);
+  }
+  await until(`!!${node('toggle.sandbox.no_cooldowns')}`, 'Practice did not open');
+  await sleep(1_500);
+  const { data } = await send('Page.captureScreenshot', { format: 'png' });
+  if (SHOTS) await writeFile(join(SHOTS, `practice-${what.replaceAll(' ', '-')}.png`), Buffer.from(data, 'base64'));
+  // The upper middle of the arena: sky, moon and islands in the picture, near black without it.
+  return evaluate(`(async () => {
+    const img = await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob());
+    const [x, y, w, h] = [0.3, 0.2, 0.35, 0.3].map((f, i) => Math.round(f * (i % 2 ? img.height : img.width)));
+    const d = new OffscreenCanvas(w, h).getContext('2d');
+    d.drawImage(img, -x, -y);
+    const px = d.getImageData(0, 0, w, h).data;
+    let lit = 0;
+    for (let i = 0; i < px.length; i += 4) lit += Math.max(px[i], px[i + 1], px[i + 2]) > 50;
+    return lit / (w * h);
+  })()`);
+}
+
+if (part('picture')) {
+  for (const [what, wanted, wrong] of [['fine', ['webp'], null], ['no picture', ['webp'], '404 for assets/sluice-'],
+    ['webp unreadable', ['webp', 'png'], null], ['both unreadable', ['webp', 'png'], '']]) {
+    fault = what === 'fine' ? '' : what;
+    [said, asked] = [[], []];
+    await send('Network.clearBrowserCache');
+    await load(what, { query: '?no_such_option=1' });
+    assert.deepEqual(asked, wanted, `${what}: the page asked for ${asked}`);
+    const errors = said.filter((l) => /^error|ERROR|panicked/.test(l) && !/Failed to load resource/.test(l));
+    if (wrong === null) assert.deepEqual(errors, [], what);
+    else heard(`${what}: the reason`, `error: ERROR client::hub::picture: the Lab's picture: ${wrong ? `Error: ${wrong}` : ''}`);
+    heard('a warning', 'warning: WARN client::config: unknown option no_such_option=1');
+    heard('information', 'log: INFO ');
+    // The game file has all of the line to itself: the picture comes after it.
+    const [game, picture] = await evaluate(`['_bg.wasm', '.webp'].map((n) => performance.getEntriesByType('resource').find((r) => r.name.endsWith(n)))
+      .map((r) => [r.startTime, r.responseEnd].map(Math.round))`);
+    assert(picture[0] >= game[1], `the picture was asked for at ${picture[0]} ms, before the game was in at ${game[1]} ms`);
+    const drawn = await practiceDrawn(what);
+    assert(what === 'no picture' || what === 'both unreadable' ? drawn < 0.05 : drawn > 0.5,
+      `${what}: ${Math.round(drawn * 100)}% of Practice's sky is painted`);
+    console.log(`  the page asked for ${asked.join(', then ')}; ${errors[0]?.slice(0, 160) ?? 'no errors'}; game in at ${game[1]} ms, picture asked for at ${picture[0]} ms; ${Math.round(drawn * 100)}% of the sky painted`);
+    if (what === 'fine') await contextLost();
+  }
+}
+fault = '';
 console.log('loading: PASS');
 process.exit(0);

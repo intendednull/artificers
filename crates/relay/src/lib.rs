@@ -11,20 +11,21 @@
 //!   `POST /internal/adopt` (lobby rooms at once; mid-match rooms at the next turn-hash quorum
 //!   or 20 s after `SIGTERM`). If no sibling accepts, rooms fall back to running locally until
 //!   completion (`kill_timeout`).
-//! - Idle: the relay holds no connections of its own, so Fly's proxy can stop the Machine once
-//!   clients leave (`auto_stop_machines = "stop"`).
+//! - Idle ([`Relay::sleep_when_idle`], [`idle`]): with `RELAY_IDLE_EXIT_SECS` set, a relay that
+//!   has had no room, party or socket for that long stops accepting connections and exits 0.
 //!
 //! [`devproxy`] emulates Fly's replay handling for local two-relay runs and tests.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use proto::{
@@ -33,15 +34,19 @@ use proto::{
     encode, normalize_party_code, party_code_log_id, verify_party_secret,
 };
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
 
 pub mod chan;
 pub mod devproxy;
 mod feedback;
+pub mod idle;
 pub mod parties;
 pub mod rooms;
 pub mod siblings;
 pub mod statics;
 
+use idle::Activity;
 use parties::{
     FirstWsFrame, MAX_PARTY_ADOPT_BODY, MAX_REVIVE_BODY, OwnerState, PARTY_OWNER_STATE_HEADER,
     Parties, PartyConcurrentLimits, PartyLimiter, PartyOwners, PartyRateLimits, extract_client_ip,
@@ -124,6 +129,7 @@ struct App {
     static_dir: PathBuf,
     machine_id: String,
     max_rooms: usize,
+    activity: Activity,
 }
 
 /// A running relay.
@@ -135,6 +141,8 @@ pub struct Relay {
     parties: Arc<Parties>,
     party_limiter: Arc<PartyLimiter>,
     app: Arc<App>,
+    stop_serving: Arc<Notify>,
+    serving: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Relay {
@@ -170,6 +178,7 @@ impl Relay {
             static_dir: cfg.static_dir.clone(),
             machine_id: cfg.machine_id.clone(),
             max_rooms: cfg.max_rooms,
+            activity: Activity::default(),
         });
         let public = Router::new()
             .route("/healthz", get(healthz))
@@ -183,6 +192,10 @@ impl Relay {
             .route("/ws", get(ws))
             .route("/ws/party", get(ws_party))
             .fallback(statics_handler)
+            .layer(axum::middleware::from_fn_with_state(
+                Arc::clone(&app),
+                count_answer,
+            ))
             .with_state(Arc::clone(&app));
         // Private 6PN listener ONLY: `/internal/owns` and `/internal/adopt` (contains seat/party tokens).
         let internal = Router::new()
@@ -194,15 +207,8 @@ impl Relay {
             .with_state(Arc::clone(&app));
         let listener = TcpListener::bind(&cfg.addr).await?;
         let internal_listener = TcpListener::bind(&cfg.internal_addr).await?;
-        let relay = Relay {
-            addr: listener.local_addr()?,
-            internal_addr: internal_listener.local_addr()?,
-            machine_id: cfg.machine_id,
-            rooms,
-            parties,
-            party_limiter,
-            app: Arc::clone(&app),
-        };
+        let addr = listener.local_addr()?;
+        let internal_addr = internal_listener.local_addr()?;
         // Live input batches are tiny and latency-bound: send each at once rather than letting
         // Nagle's algorithm hold it for the previous segment's ack
         // (`docs/handoff/live-netcode-options.md` §2).
@@ -210,17 +216,30 @@ impl Relay {
             axum::serve::ListenerExt::tap_io(listener, |tcp: &mut tokio::net::TcpStream| {
                 let _ = tcp.set_nodelay(true);
             });
-        tokio::spawn(async move {
+        let stop_serving = Arc::new(Notify::new());
+        let stop = Arc::clone(&stop_serving);
+        let serving = tokio::spawn(async move {
             let _ = axum::serve(
                 listener,
                 public.into_make_service_with_connect_info::<SocketAddr>(),
             )
+            .with_graceful_shutdown(async move { stop.notified().await })
             .await;
         });
         tokio::spawn(async move {
             let _ = axum::serve(internal_listener, internal).await;
         });
-        Ok(relay)
+        Ok(Relay {
+            addr,
+            internal_addr,
+            machine_id: cfg.machine_id,
+            rooms,
+            parties,
+            party_limiter,
+            app,
+            stop_serving,
+            serving: Mutex::new(Some(serving)),
+        })
     }
 
     /// Enters draining (tech §4.5 deploys).
@@ -319,6 +338,42 @@ impl Relay {
         self.parties.count()
     }
 
+    /// WebSockets open on this Machine.
+    pub fn sockets(&self) -> usize {
+        self.app.activity.sockets.get()
+    }
+
+    /// Keeps the idle time that `/healthz` reports, and resolves with it once there has been no
+    /// room, party or socket for `after` (`None`: never). By then the relay takes no new rooms or
+    /// parties and accepts no connections, and the process should exit.
+    pub async fn sleep_when_idle(&self, after: Option<std::time::Duration>) -> std::time::Duration {
+        let activity = &self.app.activity;
+        let mut since = tokio::time::Instant::now();
+        loop {
+            if self.rooms.count() > 0 || self.parties.count() > 0 || activity.sockets.get() > 0 {
+                since = tokio::time::Instant::now();
+            }
+            let idle = since.elapsed();
+            activity.set_idle(idle);
+            if idle::due(idle, after, activity.answers.get())
+                && self.rooms.close_if_empty(&self.parties)
+            {
+                self.stop_serving(idle::CLOSE_GRACE).await;
+                return idle;
+            }
+            tokio::time::sleep(idle::look_every(after)).await;
+        }
+    }
+
+    /// Stops accepting connections and lets open answers finish, for at most `within`.
+    async fn stop_serving(&self, within: std::time::Duration) {
+        self.stop_serving.notify_one();
+        let serving = self.serving.lock().ok().and_then(|mut s| s.take());
+        if let Some(serving) = serving {
+            let _ = tokio::time::timeout(within, serving).await;
+        }
+    }
+
     /// Resolves once draining, all pending handoffs (rooms and parties) have finished or fallen
     /// back, and no room is mid-match: the process may exit.
     pub async fn drained(&self) {
@@ -363,12 +418,21 @@ fn client_ip(app: &App, headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
     )
 }
 
+/// Counts a request as being answered until its handler returns. A file download goes on after
+/// that and carries its own count ([`statics::serve`]).
+async fn count_answer(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    let _answer = app.activity.answers.open();
+    next.run(req).await
+}
+
 async fn healthz(State(app): State<Arc<App>>) -> String {
     format!(
-        "ok rooms={} playing={} parties={} draining={}\n",
+        "ok rooms={} playing={} parties={} sockets={} idle_s={} draining={}\n",
         app.rooms.count(),
         app.rooms.playing(),
         app.parties.count(),
+        app.activity.sockets.get(),
+        app.activity.idle().as_secs(),
         app.rooms.draining()
     )
 }
@@ -456,7 +520,9 @@ async fn ws(
         .max_frame_size(max.max_frame_size.unwrap_or(1 << 17));
     let rooms = Arc::clone(&app.rooms);
     let machine_id = app.machine_id.clone();
+    let open = app.activity.sockets.open();
     upgrade.on_upgrade(move |mut socket| async move {
+        let _open = open;
         match code.as_deref().and_then(|c| rooms.join(c)) {
             Some(ends) => {
                 ends.run_with_hook(socket, |msg| match msg {
@@ -782,7 +848,9 @@ async fn ws_party(
         .max_message_size((PARTY_MAX_MSG as usize) * 4)
         .max_frame_size((PARTY_MAX_MSG as usize) * 4);
     let app_bg = Arc::clone(&app);
+    let open = app.activity.sockets.open();
     upgrade.on_upgrade(move |mut socket| async move {
+        let _open = open;
         let _socket_guard = socket_guard;
         let code_str = code.as_ref().map(|c| c.0.as_str());
         let auth_blocked = app_bg.party_limiter.is_auth_blocked(ip);
@@ -1163,7 +1231,15 @@ fn adopt_party(app: Arc<App>, uri: Uri, body: Bytes) -> Response {
 }
 
 async fn statics_handler(State(app): State<Arc<App>>, req: Request) -> Response {
-    statics::serve(&app.static_dir, req.method(), req.uri(), req.headers()).await
+    let answer = app.activity.answers.open();
+    statics::serve(
+        &app.static_dir,
+        req.method(),
+        req.uri(),
+        req.headers(),
+        Some(answer),
+    )
+    .await
 }
 
 #[cfg(test)]

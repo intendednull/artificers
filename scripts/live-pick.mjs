@@ -14,15 +14,22 @@ function clickWindow(st) {
   return {start:st.tick, end:st.tick + remaining, sent:st.respawn.sent.count};
 }
 
-// The relay fixture has one Artificer per seat and exactly one local guest.
+// The guest's own seat. When the host's connection drops, the relay hands the bots to the guest,
+// whose page then lists their seats beside its own, so the bot's seat is no error.
+function ownSeat(st) {
+  const human = (st.your_seats ?? []).filter((s) => !(st.bot_seats ?? []).includes(s));
+  return human.length === 1 ? human[0] : undefined;
+}
+
+// The relay fixture has one Artificer per seat and exactly one person on the guest's page.
 // Lives are decremented at knockout, so they must match at placement.
 export function respawnWindow(st) {
   const window = clickWindow(st);
-  const seat = st.your_seats?.[0];
+  const seat = ownSeat(st);
   const lives = st.lives?.[seat];
-  if (st.your_seats?.length !== 1 || !Number.isInteger(seat) || !Number.isInteger(lives) || lives < 1)
+  if (!Number.isInteger(seat) || !Number.isInteger(lives) || lives < 1)
     throw Error('Missing guest seat or remaining lives at disconnect: ' +
-      JSON.stringify({tick: st.tick, seats: st.your_seats, lives: st.lives, live: st.live, outcome: st.outcome, down: st.respawn?.down}));
+      JSON.stringify({tick: st.tick, seats: st.your_seats, bots: st.bot_seats, lives: st.lives, live: st.live, outcome: st.outcome, down: st.respawn?.down}));
   return {...window, seat, lives};
 }
 
@@ -31,7 +38,7 @@ export function verifyRejoinPick(window, st, click) {
   if (p && p.tick > window.start) {
     if (p.tick > window.end || p.fallback !== false)
       throw Error('The original respawn window ended without a choice at tick ' + window.end);
-    if (st.your_seats?.length !== 1 || st.your_seats[0] !== window.seat ||
+    if (ownSeat(st) !== window.seat ||
         st.lives?.[window.seat] !== window.lives)
       throw Error('The placement is for a different guest seat or life');
     if (!click) return null; // the HUD can trail the simulation by a frame

@@ -18,7 +18,7 @@ export function monitorHubNetwork(pageUrl) {
       const url = new URL(req.url);
       if (url.protocol === 'data:' || url.protocol === 'blob:') return;
       if (req.url === pageUrl) documentSeen = true;
-      const asset = /\.(?:html|js|wasm|css|svg|ico|png|woff2?|ttf|m4a|ogg|opus)$/.test(url.pathname)
+      const asset = /\.(?:html|js|wasm|css|svg|ico|png|webp|woff2?|ttf|m4a|ogg|opus)$/.test(url.pathname)
         || url.pathname === '/music/manifest.json' || url.pathname === '/sfx/manifest.json';
       if (url.origin !== origin || req.method !== 'GET' || !asset || url.pathname.startsWith('/api/')) unexpected++;
     },

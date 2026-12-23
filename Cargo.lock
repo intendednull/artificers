@@ -2246,6 +2246,7 @@ dependencies = [
  "ui",
  "wasm-bindgen",
  "web-sys",
+ "wgpu-types",
 ]
 
 [[package]]

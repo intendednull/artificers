@@ -17,6 +17,7 @@
 //! | `RELAY_SIBLINGS` | — | comma-separated sibling internal `host:port`s (local runs) |
 //! | `FLY_APP_NAME` | — | without `RELAY_SIBLINGS`: siblings are `<app>.internal:8081` |
 //! | `RELAY_MAX_ROOMS` | `300` | soft cap; above it creation replays `elsewhere=true` |
+//! | `RELAY_IDLE_EXIT_SECS` | never | exit 0 after this long without a room, party or socket |
 //!
 //! `SIGTERM` (or Ctrl-C) starts draining; the process exits when no room is mid-match (Fly's
 //! `kill_timeout = 300` bounds the wait). No Fly commands until the deploy gate in
@@ -52,7 +53,22 @@ async fn main() {
         cfg.static_dir.display(),
         cfg.siblings,
     );
-    shutdown_signal().await;
+    let after = std::env::var("RELAY_IDLE_EXIT_SECS").ok();
+    let after = relay::idle::parse_after(after.as_deref()).unwrap_or_else(|e| {
+        eprintln!("relay: {e}");
+        None
+    });
+    match after {
+        Some(d) => println!("relay: idle exit after {} s", d.as_secs()),
+        None => println!("relay: idle exit never"),
+    }
+    tokio::select! {
+        () = shutdown_signal() => {}
+        idle = relay.sleep_when_idle(after) => {
+            println!("relay: idle for {} s, exiting", idle.as_secs());
+            return;
+        }
+    }
     let (rooms, playing) = relay.rooms();
     let parties = relay.parties();
     println!("relay: draining ({rooms} rooms, {playing} mid-match, {parties} parties)");

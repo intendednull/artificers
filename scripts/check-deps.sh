@@ -15,7 +15,7 @@ declare -A allowed=(
   [ui]="sim content proto agent serde"
   [harness]="sim content proto agent ui audio serde_json net tokio reqwest"
   [relay]="proto net tokio axum futures-core serde serde_json reqwest rustls webpki-roots aws-lc-rs"
-  [client]="sim content proto net agent ui audio bevy wasm-bindgen serde_json web-sys js-sys"
+  [client]="sim content proto net agent ui audio bevy wasm-bindgen serde_json web-sys js-sys wgpu-types"
 )
 
 meta=$(cargo metadata --no-deps --format-version 1 --offline 2>/dev/null || cargo metadata --no-deps --format-version 1)
@@ -43,6 +43,13 @@ for crate in $members; do
 done
 if cargo tree -q -p sim -e normal --prefix none | grep -qE '^(rand|rand_core|getrandom) v'; then
   echo "check-deps: sim reaches rand/getrandom (tech §2.2)" >&2; fail=1
+fi
+
+# The client names a type of the graphics library that Bevy brings. After a Bevy update the two must
+# still be one version, or the types no longer match and the game ships both.
+versions=$(grep -A1 '^name = "wgpu-types"$' Cargo.lock | grep '^version' | sort -u)
+if [[ $(wc -l <<<"$versions") -ne 1 ]]; then
+  echo "check-deps: more than one wgpu-types: ${versions//$'\n'/, }. Set crates/client to the one Bevy uses" >&2; fail=1
 fi
 
 if [[ $fail -ne 0 ]]; then exit 1; fi
