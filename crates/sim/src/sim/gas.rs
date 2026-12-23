@@ -1156,7 +1156,7 @@ impl GasField {
         self.sync_walls();
         // Anywhere the last tick left gas, or wind that has to slow down.
         let gas = self.gas_rows();
-        if !self.demo && gas.iter().flatten().all(|&row| row == 0) {
+        if !self.demo && gas.iter().flatten().all(|&row| visit(row, u64::MAX) == 0) {
             return (self.settle(), Vec::new());
         }
         let flames = gas[Self::FLAME];
@@ -3602,8 +3602,8 @@ mod tests {
     /// different identities (Oil and Gunpowder, the stub's stand-ins for Brimstone and Oil),
     /// steam, heavy and buoyant vapor, neutral and cold plumes, ignition by hot cells and a
     /// spark, boiling over lava, gust, cryo, an arc, an explosion, and gas written into the
-    /// field's outer ring. Channels empty out and refill, so the all-zero shortcut and the full
-    /// pass alternate. `full` disables the shortcut; `restore_at` round-trips a snapshot.
+    /// field's outer ring. Channels empty out and refill, so skipped and
+    /// computed passes alternate. `full` visits every cell; `restore_at` round-trips a snapshot.
     fn advection_trail(full: bool, restore_at: Option<u32>) -> Vec<AdvectionTick> {
         rows::VISIT_ALL.with(|f| f.set(full));
         let (w, h) = (512u16, 288u16);
@@ -3625,8 +3625,23 @@ mod tests {
                 m.map_or((Vapor::Neutral, Infusion::default()), |m| form(sim, m));
             sim.emit_cloud(vapor, x, y, r, amt, (0, infusion));
         };
-        for tick in 0..140u32 {
+        // A vortex keeps the field awake when the gas runs out, and still stirs the air.
+        let mut vortex = plume_node(&sim);
+        vortex.vortex_radius = 80;
+        vortex.vortex_strength = 96;
+        vortex.duration = 1000;
+        sim.anchor_phenomenon(&vortex, 256, 150, 0);
+        for tick in 0..420u32 {
+            // A wall goes up through the wind, and comes down again.
+            if tick == 40 || tick == 90 {
+                let mat = if tick == 40 { "Stone" } else { "Air" };
+                let mat = stub_mat(&sim, mat);
+                for (x, y) in (300..316).flat_map(|x| (60..200).map(move |y| (x, y))) {
+                    sim.put(x, y, cell(mat));
+                }
+            }
             match tick {
+                400 => cloud(&mut sim, Some(oil), 200, 120, 3, 2600),
                 0 => cloud(&mut sim, Some(water), 256, 100, 2, 2000),
                 3 | 70 => {
                     cloud(&mut sim, Some(oil), 150, 150, 3, 2600);
@@ -3657,7 +3672,7 @@ mod tests {
                 _ => {}
             }
             // Outer-ring gas moves to the next field in the swap chain; a flame ring value
-            // reaches Gust after Gust has emptied, through the shortcut's swap.
+            // reaches Gust after Gust has emptied, through a swap with nothing to visit.
             if let Some(g) = sim.state.gas.as_mut() {
                 if tick == 1 {
                     g.gust[GasField::idx(0, 5)] = 400;
@@ -3698,14 +3713,9 @@ mod tests {
             for (t, (a, b)) in reference.iter().zip(&fast).enumerate() {
                 assert_eq!(a, b, "restore {restore_at:?}: tick {t} differs");
             }
-            // Coverage: each channel carries gas on some tick (the full pass) and is empty on
-            // another tick while the field is still awake (the shortcut).
-            let channels = |g: &GasField| {
-                [
-                    &g.neutral, &g.miasma, &g.brine, &g.ether, &g.steam, &g.flame, &g.gust,
-                ]
-                .map(|c| c.iter().any(|&d| d != 0))
-            };
+            // Coverage: each channel carries gas on some tick and is empty on
+            // another tick while the field is still awake.
+            let channels = |g: &GasField| g.channels().map(|c| c.iter().any(|&d| d != 0));
             let mut full_seen = [false; 7];
             let mut zero_seen = [false; 7];
             for (_, gas) in &fast {
@@ -3718,6 +3728,11 @@ mod tests {
             }
             assert_eq!(full_seen, [true; 7], "every channel carries gas");
             assert_eq!(zero_seen, [true; 7], "every channel empties while awake");
+            let settled = fast.iter().filter_map(|(_, gas)| gas.as_ref());
+            let settled = settled
+                .filter(|(g, _, _)| !channels(g).contains(&true))
+                .count();
+            assert!(settled > 20, "the vortex keeps {settled} empty ticks awake");
             // The two fuels keep their identities apart.
             let flavors: std::collections::BTreeSet<u8> = fast
                 .iter()
