@@ -1151,6 +1151,16 @@ fn start_three_seat_bot_match(
     code: &str,
     bot_kind: proto::BotKind,
 ) -> (usize, usize, proto::SeatId, proto::SeatId) {
+    start_bot_match(t, addr, code, bot_kind, proto::MatchConfig::duel())
+}
+
+fn start_bot_match(
+    t: &mut Table,
+    addr: SocketAddr,
+    code: &str,
+    bot_kind: proto::BotKind,
+    config: proto::MatchConfig,
+) -> (usize, usize, proto::SeatId, proto::SeatId) {
     t.join(addr, code, "Ada", Role::Player);
     t.join(addr, code, "Bo", Role::Player);
     until_dynamic_bots(t, 10, "both humans seated", |t| {
@@ -1170,6 +1180,12 @@ fn start_three_seat_bot_match(
             .iter()
             .all(|c| c.s.lobby().is_some_and(|l| l.seats.len() == 3))
     });
+    if config != proto::MatchConfig::duel() {
+        t.clients[host_idx]
+            .s
+            .lobby_op(LobbyOp::SetConfig(config))
+            .unwrap();
+    }
     t.clients[host_idx].s.set_level(vec![7; 4_096]).unwrap();
     until_dynamic_bots(t, 10, "level acked", |t| {
         t.clients[host_idx]
@@ -1376,6 +1392,133 @@ fn host_disconnect_mid_bot_turn_migrates_bot_to_guest() {
         "active bot must not forfeit on mid-turn host disconnect"
     );
     assert_eq!(ls.desync(), None);
+}
+
+/// The one client that drives the bot, if exactly one does.
+fn bot_driver(t: &Table) -> Option<usize> {
+    let mut d = (0..t.clients.len()).filter(|&i| t.clients[i].s.drives_bots());
+    d.next().filter(|_| d.next().is_none())
+}
+
+fn reconnects(t: &Table, i: usize) -> usize {
+    t.clients[i]
+        .events
+        .iter()
+        .filter(|e| **e == SessionEvent::Reconnected)
+        .count()
+}
+
+/// Fly's proxy closed the host's and the guest's connection in the same moment, mid-match
+/// (2026-12-22). Both must come back to their own seats, one of them must drive the bot, and the
+/// match must go on. Then the bot moves to the other player and the match still ends in agreement.
+fn both_connections_drop_at_once(id: &str, config: proto::MatchConfig) {
+    let live = config.mode == proto::MatchMode::Live;
+    let rt = runtime();
+    let relay = start(&rt, id, Siblings::None);
+    let code = create_room(relay.addr);
+    let mut t = Table::new();
+    let (host, _, _, bot_seat) =
+        start_bot_match(&mut t, relay.addr, &code, proto::BotKind::Easy, config);
+    assert_eq!(bot_driver(&t), Some(host));
+    let human = |t: &Table, i: usize| -> Vec<proto::SeatId> {
+        let mut seats = t.clients[i].s.owned_seats();
+        seats.retain(|s| *s != bot_seat);
+        seats
+    };
+    let own = [human(&t, 0), human(&t, 1)];
+    let at = |t: &Table| {
+        t.clients
+            .iter()
+            .map(|c| {
+                let l = c.s.lockstep().unwrap();
+                if live {
+                    l.live_hash_trail().len() as u32
+                } else {
+                    l.turn()
+                }
+            })
+            .min()
+            .unwrap()
+    };
+    until_dynamic_bots(&mut t, 20, "the match under way", |t| at(t) >= 1);
+
+    for c in &t.clients {
+        c.cut.borrow().set(true);
+    }
+    step_with_dynamic_bots(&mut t);
+    assert!(t.all_in(&SessionState::Reconnecting));
+    let back = Instant::now();
+    until_dynamic_bots(&mut t, 10, "both back with one bot driver", |t| {
+        t.all_in(&SessionState::Playing) && bot_driver(t).is_some()
+    });
+    assert!(
+        back.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        back.elapsed()
+    );
+    assert_eq!(
+        [human(&t, 0), human(&t, 1)],
+        own,
+        "each has its own seat again"
+    );
+    let mark = at(&t);
+    until_dynamic_bots(&mut t, 20, "the match to go on", |t| at(t) > mark);
+
+    // The bot's driver drops alone: the bot moves to the other player, and stays there.
+    let first = bot_driver(&t).unwrap();
+    t.clients[first].cut.borrow().set(true);
+    until_dynamic_bots(&mut t, 10, "the bot to move over", |t| {
+        reconnects(t, first) == 2
+            && t.all_in(&SessionState::Playing)
+            && bot_driver(t) == Some(1 - first)
+    });
+    // And back again, when that one drops.
+    t.clients[1 - first].cut.borrow().set(true);
+    until_dynamic_bots(&mut t, 10, "the bot to move back", |t| {
+        reconnects(t, 1 - first) == 2
+            && t.all_in(&SessionState::Playing)
+            && bot_driver(t) == Some(first)
+    });
+    assert_eq!([human(&t, 0), human(&t, 1)], own);
+
+    until_dynamic_bots(&mut t, 60, "the end of the match", |t| {
+        let l = |i: usize| t.clients[i].s.lockstep().unwrap();
+        l(0).outcome().is_some()
+            && l(0).outcome() == l(1).outcome()
+            && l(0).hash_trail() == l(1).hash_trail()
+            && l(0).live_hash_trail() == l(1).live_hash_trail()
+    });
+    for c in &t.clients {
+        let ls = c.s.lockstep().unwrap();
+        assert_eq!(ls.desync(), None);
+        assert!(
+            !ls.log().iter().any(|e| matches!(
+                e,
+                proto::LogEntry::Ctl(proto::Ctl::Forfeit(_) | proto::Ctl::SeatLeft(_))
+            )),
+            "nobody lost a turn or a seat"
+        );
+        assert!(!c.events.iter().any(|e| matches!(
+            e,
+            SessionEvent::Desync(_) | SessionEvent::Error(_) | SessionEvent::Failed(_)
+        )));
+    }
+}
+
+#[test]
+fn both_connections_drop_at_once_in_a_turn_based_match() {
+    both_connections_drop_at_once("m-both-turns", proto::MatchConfig::duel());
+}
+
+#[test]
+fn both_connections_drop_at_once_in_a_live_trial() {
+    both_connections_drop_at_once(
+        "m-both-live",
+        proto::MatchConfig {
+            mode: proto::MatchMode::Live,
+            ..proto::MatchConfig::duel()
+        },
+    );
 }
 
 /// Two players through an already-running relay (the deploy image under `docker run`; see
