@@ -109,6 +109,11 @@ All rendering runs on WebGL2 / WebGPU in Bevy WASM and Vulkan/Metal/DX12 on Desk
 - **Desktop Native (`audio::synth` + `bevy_audio`/rodio, `native-spec.md` §3):** Bevy-free deterministic Rust synth executing `content/audio.ron` on the audio thread (zero allocation/lock/panic) + embedded **OGG Vorbis** (`.ogg`, `lewton` MIT/Apache-2.0 — no MPL AAC natively). **Mandatory speaker safety (`AGENTS.md` Rule 4):** `--no-audio`, `ARTIFICERS_NO_AUDIO=1` (exported by both flake dev shells and all scripts), `--headless`, `--bench`, and test builds skip adding the audio output plugin entirely.
 - **Voice Budgeting, Spatialization & Mix Buses:** Aggregated frame audio telemetry (`fire_intensity`, `acid_sizzle_count`, `explosion_events[]`, `lightning_arcs[]`), stereo horizontal pan `[-0.85, +0.85]`, and 3 independent mix buses (`Master`, `SFX`, `Music & Ambience`) plus global `M` mute toggle.
 
+- **Element sounds (recorded clips):** `content/element-sounds.ron` gives each element its own clips, and the director combines the clips of
+  the elements that touch. The simulation reports each contact and each liquid that falls or lands. The amount of material sets the size of the sound.
+  Browser files are in `web/sfx/` and native files are in `crates/client/assets/sfx/`. The patches in section 2.2 play until the clips are ready.
+  See the [design](superpowers/specs/2026-12-22-element-sound-composition-design.md) and the [credits](../web/sfx/CREDITS.md).
+
 ### 2.2 Material & Reaction Foley Palette (Procedural SFX — Preserved)
 | Event / Material | Acoustic Character | Procedural Synthesis Recipe | Voice Rule |
 | :--- | :--- | :--- | :--- |

@@ -122,6 +122,8 @@ pub struct Sim {
     cur: Vec<Span>,
     /// Scan position while the automaton runs; `None` outside the scan. Scratch.
     scan: Option<ca::ScanPos>,
+    /// The last liquid cell that moved down in each column. Scratch.
+    liquid_falls: Vec<ca::LiquidFall>,
     /// Flood-fill queue. Scratch.
     flood: Vec<(u16, u16)>,
     /// Continuous activity of the last tick. Not state.
@@ -544,6 +546,7 @@ impl Sim {
         let chunks = usize::from(cw) * usize::from(state.h.div_ceil(CHUNK));
         Sim {
             mats: ca::mat_infos(&tables),
+            liquid_falls: vec![ca::LiquidFall::default(); usize::from(state.w)],
             state,
             tables,
             cw,

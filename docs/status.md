@@ -9,7 +9,7 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.38.0 (SIM 38, protocol 8)** went to the browser on 2026-12-22.
+**v0.38.0 (SIM 38, protocol 8) is live**, deployed and tagged at `26ed5e98` on 2026-12-22. The desktop builds are published.
 
 - **A jump that always works** (#33ef8500). A new press on the ground jumps 35 px without fuel; a press in the air, or a held first press near
   the top, hovers. Under water each press is a stroke. In Instant Movement the start of a jump is eased over the measured delay, within the
@@ -18,7 +18,17 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   Live Trials falls are 8.5% of damage, up from 7.1%. Only the Tactical Bot brakes.
 - **Balls take on the caster's speed** along each ray, forwards only (#988c09aa), so nobody runs into the back of their own shot.
 
-**v0.37.0 (SIM 37, protocol 8)** was deployed and tagged at `901662a6` on 2026-12-22.
+**In the browser since 2026-12-22, on top of v0.38.0** (same `sim_id`, so no tag; the next desktop build has it):
+
+- [Recorded element sounds](superpowers/specs/2026-12-22-element-sound-composition-design.md) by CLyonsDev (PR #40). Each tick reports
+  which materials touched and which liquids fell or landed (`TickStats::contacts`, `TickStats::liquids`; not part of the state hash).
+- A loading screen with a download bar and a ring that keeps turning, on top until the game's picture is finished (#7d93de4b).
+- Bots that look after themselves better. The Easy Bot leaves lava, fire and gas, jumps when it has to, misses close, and sometimes just
+  wanders; over 600 duels its share of the damage it does to itself is 37%, down from 61%, and it beats a beginner stand-in in 61.5%, up
+  from 54%. In Live Trials the Tactical Bot steps back from its own electric and burning clouds. Every bot match picks a starter book at
+  random. Hurting yourself stays part of the game.
+
+**v0.37.0 (SIM 37, protocol 8)** was deployed and tagged at `901662a6` on 2026-12-22. The desktop builds are published.
 
 - **Slower lingering damage** (#01dd2369). Per second: Lava 30 to 15, flame cloud 90 to 12, Electricity 60 to 12, steam 30 to 10, brine 26
   to 8. Only the worst source counts. In turn-based matches lingering damage, with Burning, Corroding and Choking at turn start, stops at 100
@@ -73,6 +83,11 @@ builds are published.
    duels the loser fell before their first turn, which better play can't change.
    `proto/first-cast` stays an unmerged experiment. League round 3
    follows with the better scripts.
+2. **Bots that think without freezing the page** (`feat/bot-thinks-in-slices`). The whole turn is planned inside one tick: for the
+   Tactical Bot a median of 0.38 s and up to 3.8 s in the browser, right at the start of its turn. It fits feedback #1538854a. The search
+   becomes resumable and runs a few milliseconds per frame. Ships with the better bots.
+3. **Easier long spells** (`feat/long-spells`), from feedback #5fc21df6: the rail scrolls while you drag, shows more of a long spell, and a
+   rune can be stepped along without dragging.
 
 **After that:** the gas shortcut on its own with full parity checks, and relay metrics after a privacy review.
 
@@ -485,6 +500,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   or a lower sample rate on touch devices, which would about halve a battle track.
 - **`cast_seq` in the test bridge counts what a page showed** (2026-12-22), not what happened. After a freeze of more than three
   seconds, or a rejoin, older casts are left out on purpose (`play/catch_up.rs`). To check that pages agree, compare the turn's hash.
+- **Burning oil on water can burn without end** (found in PR #40): the water moves the cell before its burn timer advances. A fix changes
+  `SIM_VERSION`, so take it with the next sim release, and measure what it does to fires on water first.
 - **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
   knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
@@ -492,6 +509,19 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   scripts, `cast_census` and `guide_cost`. Do not add self-hit warnings for players.
 - **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
   flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
+  Left for a later release (2026-12-22): its own spells do only 0 to 3% of its lost health in duels. The fix belongs in how
+  `bot.rs` picks a retreat: also try `Retreat::Dodge`, which keeps looking around and walks out of a spill (`footwork.rs`).
+  It changes Tactical's plans, so it needs its own before/after round and a plan-time check.
+- **About seven in ten of the Easy Bot's shots cannot reach its rival at any aim** (2026-12-22): terrain is in the way, and it
+  casts from where it stands. The same before and after its new habits. Walking to a better spot first would make it stronger,
+  so it needs weakening elsewhere. Measured with the league runner's `--blame` log (`landed`).
+- **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
+  everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
+  (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of
+  self-harm to 0 in the test), but on the real maps Zephyr with four players still loses about 40 HP a life to its own arcs.
+  In a trace of 120 trials, 123 of 314 fogs struck their caster, which had moved a median 7 px, and 60% of those were
+  cast on a quarter of the fuel or less. Tried and dropped: no fog while Wet (26 HP a life, but half as many fogs), and no fog
+  with a wall behind and little fuel (no gain). What is left is choosing a place with a way out before casting.
 - **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
   regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
 - **A rival whose outline matches the gas around it is untested:** the orange player in fire, or the pink one in Hex Ooze.

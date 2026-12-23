@@ -13,6 +13,8 @@ mod churn;
 mod clipboard;
 mod config;
 mod early_input;
+#[cfg(not(target_arch = "wasm32"))]
+mod element_clips;
 mod elements;
 #[cfg(target_arch = "wasm32")]
 mod feedback;

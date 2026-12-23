@@ -121,7 +121,7 @@ listeners.push((msg) => {
   }
 });
 
-const url = `http://127.0.0.1:${port}/index.html?${args.query ?? ''}`;
+const url = `http://127.0.0.1:${port}/index.html?bot_books=fixed&${args.query ?? ''}`;
 console.log(`web-bench: ${chrome.split('/').slice(-3).join('/')} ${args.gpu ? 'host GPU' : 'SwiftShader'} ${w}x${h} ${url}`);
 await send('Page.navigate', { url }, sessionId);
 

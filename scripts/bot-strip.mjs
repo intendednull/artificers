@@ -1,7 +1,7 @@
-// The Easy Bot on film (`ui-walk.mjs --bot-strip TURNS --query seed=3 --shots DIR`): a real duel in
-// which the player passes. Every turn of the bot is saved as pictures cut round the place it
-// started from, with what happened in strips.json, to see what its footwork and its wasted turns
-// look like.
+// The Easy Bot on film: `ui-walk.mjs --bot-strip TURNS --query seed=3 --shots DIR`, with
+// `--bot-map 'Helix Laboratory'` to choose the map. A real duel in which the player passes.
+// Every turn of the bot is saved as pictures cut round the place it started from, with what
+// happened in strips.json, to see what its footwork and its wasted turns look like.
 import assert from 'node:assert/strict';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -9,27 +9,35 @@ import {cellToScreen} from './live-pick.mjs';
 
 const TICKS = 12; // between pictures
 
-export async function filmBot({turns, ui, send, evaluate, runStep, synced, W, H, shotDir, log}) {
+export async function filmBot({turns, arena, ui, send, evaluate, runStep, synced, W, H, shotDir, log}) {
   const game = () => evaluate('window.__artificers_game.state()');
+  // The bot, on its own turn: what the game observes is told from the side of whoever is playing.
   const rival = async () => {
     const o = await evaluate(`window.__artificers_game.observe('standard')`);
-    return (o?.artificers ?? o?.wizards)?.find((w) => !w.you);
+    return (o?.artificers ?? o?.wizards)?.find((w) => w.you);
   };
   const advance = async (ticks) => { await ui('cmd', {advance: Math.round(ticks * 1000 / 60)}); };
   for (const step of [
     {do: 'click', id: 'station.hub.simulator'},
     {do: 'click', id: 'btn.title.quick_duel'},
     {wait: {settled: true}},
+    ...(arena ? [{do: 'select', id: 'select.lobby.map', option: arena}] : []),
     {do: 'click', id: 'btn.lobby.toggle_ready'},
     {do: 'click', id: 'btn.lobby.start_match'},
     {wait: {settled: true}},
     {expect: {screen: 'screen.match_hud', modals: []}},
-  ]) await runStep(step);
+  ]) {
+    if (step.id === 'btn.lobby.toggle_ready') {
+      const book = (await ui('snapshot')).nodes['select.lobby.spellbook.1'];
+      log(`the bot brings ${book?.value}`);
+    }
+    await runStep(step);
+  }
   await mkdir(shotDir, {recursive: true});
   const strips = [];
   for (let n = 0; strips.length < turns && n < 4000; n++) {
     const st = await game();
-    if (st.outcome || (await ui('state'))?.active_screen !== 'screen.match_hud') break;
+    if (st.outcome || !st.running) break;
     if (st.phase === 'Action' && st.driver === 'human') {
       await evaluate(`window.__artificers_game.act({steps: ['end_turn']})`);
       await advance(6);

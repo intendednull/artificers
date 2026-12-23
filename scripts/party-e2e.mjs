@@ -157,7 +157,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       },
     };
     const w0 = Date.now();
-    while (!(await p.eval('!!window.__artificers_ui').catch(() => false))) {
+    while (!(await p.eval('!!window.__artificers_ui && !document.getElementById("artificers-loading")').catch(() => false))) {
       checkDeadline(`loading ${name}`);
       if (Date.now() - w0 > 120_000) throw new Error(`${name}: bridge never appeared`);
       await sleep(200);
@@ -355,7 +355,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     // 2. Seat 2 navigates via `#p=<code>` (hub-spec §4.3) with a stray `?secret=` to verify
     // defensive URL scrubbing strips `secret` and `#p=` without consuming `secret`!
     const straySecret = 'deadbeefdeadbeefdeadbeefdeadbeef';
-    const inviteUrl = `${pageUrl}?party_idle_ms=1500&secret=${straySecret}#p=${partyCode}`;
+    const inviteUrl = `${pageUrl}${pageUrl.includes("?") ? "&" : "?"}party_idle_ms=1500&secret=${straySecret}#p=${partyCode}`;
     const seat2 = await openPage('seat2', inviteUrl, { party:'fresh', displayName:'Sable' });
     log('seat2 loaded via #p=<code> invite link (with stray ?secret= for defensive scrub check)');
 

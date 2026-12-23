@@ -71,7 +71,7 @@ async function serve(dist) {
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   cleanups.push(() => server.close());
-  return `http://127.0.0.1:${server.address().port}/index.html?light=${opt.light === 'on' ? 1 : 0}${opt.mobile ? '&layout=compact_touch' : ''}`;
+  return `http://127.0.0.1:${server.address().port}/index.html?bot_books=fixed&light=${opt.light === 'on' ? 1 : 0}${opt.mobile ? '&layout=compact_touch' : ''}`;
 }
 
 // Opens a build, casts the scene and leaves the game clock stopped.
@@ -137,7 +137,7 @@ async function open(name, dist) {
   const advance = ms => ui('cmd', { advance: ms });
   const tickTo = async tick => { for (let now; (now = (await game()).tick) < tick;) { await advance(16 * Math.min(6, tick - now)); await synced(1); } };
 
-  await until(() => evaluate('!!window.__artificers_ui').catch(() => false), 'the game never started', 180000);
+  await until(() => evaluate('!!window.__artificers_ui && !document.getElementById("artificers-loading")').catch(() => false), 'the game never started', 180000);
   await acceptWelcome({ send, evaluate, mobile: opt.mobile });
   if (opt.mobile) await ui('cmd', { safe_area: { top: 0, right: 44, bottom: 16, left: 44 } });
   await hit('station.hub.simulator'); await hit('btn.title.sandbox'); await on('screen.match_hud');

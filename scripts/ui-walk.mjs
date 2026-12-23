@@ -218,7 +218,8 @@ process.on('exit', stopRelay);
 const delay = ownBody
   ? await (await import('./delay-proxy.mjs')).startDelayProxy({port: Number(new URL(RELAY).port || 80), ms: 50}) : null;
 const baseUrl = relay ? `${delay ? `http://127.0.0.1:${delay.port}` : RELAY}/index.html` : `http://127.0.0.1:${port}/index.html`;
-const query = [mobile && 'layout=compact_touch', opt.query].filter(Boolean).join('&');
+// Bots bring a random starter book to a match; a walk meets the same rival every time.
+const query = [mobile && 'layout=compact_touch', !opt.query?.includes('bot_books=') && 'bot_books=fixed', opt.query].filter(Boolean).join('&');
 const pageUrl = query ? `${baseUrl}?${query}` : baseUrl;
 const hub = opt.hub ? await import('./hub-e2e.mjs') : null;
 const hubNetwork = hub?.monitorHubNetwork(pageUrl);
@@ -423,7 +424,7 @@ if (p2p) {
 // Wait for the bridge and the first laid-out frame.
 {
   const t0 = Date.now();
-  while (!(await evaluate('!!window.__artificers_ui').catch(() => false))) {
+  while (!(await evaluate('!!window.__artificers_ui && !document.getElementById("artificers-loading")').catch(() => false))) {
     if (Date.now() - t0 > 180_000) throw new Error('bridge never appeared');
     await sleep(250);
   }
@@ -1345,7 +1346,7 @@ if (opt['bot-strip']) {
   try {
     if (!shotDir) throw Error('--bot-strip needs --shots DIR');
     const {filmBot} = await import('./bot-strip.mjs');
-    const n = await filmBot({turns: Number(opt['bot-strip']), ui, send, evaluate, runStep, synced, W, H, shotDir,
+    const n = await filmBot({turns: Number(opt['bot-strip']), arena: opt['bot-map'], ui, send, evaluate, runStep, synced, W, H, shotDir,
       log: (m) => console.log('  bot: ' + m)});
     console.log(`pass Bot strips (${n} turns)`);
     results.push({suite: 'bot-strip', pass: true});

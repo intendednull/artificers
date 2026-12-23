@@ -393,6 +393,9 @@ pub(crate) fn level_table() -> &'static [(BlobHash, Vec<u8>)] {
 
 thread_local! {
     static NET: RefCell<Option<Net>> = const { RefCell::new(None) };
+    /// See [`fix_bot_books`]. Tests ask for random books when they want them.
+    static BOT_BOOKS_FIXED: std::cell::Cell<bool> = const { std::cell::Cell::new(cfg!(test)) };
+    static LAST_BOT_BOOK: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     static HUMAN: RefCell<HumanFrame> = RefCell::new(HumanFrame::default());
     static RENDERED_WANDS: RefCell<Vec<RenderedWand>> = const { RefCell::new(Vec::new()) };
     #[cfg(target_arch = "wasm32")]
@@ -1264,6 +1267,40 @@ fn entropy() -> Box<dyn FnMut() -> [u8; 16]> {
     })
 }
 
+/// A number nobody can guess, for choices outside the sim.
+fn luck() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let b = crate::p2p_link::crypto_entropy()();
+        u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]])
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::hash::{BuildHasher, Hasher};
+        std::hash::RandomState::new().build_hasher().finish()
+    }
+}
+
+/// Which of `n` starter books a new bot brings: one that no other bot in the room holds and that
+/// was not the last one given out, as long as there are enough.
+fn bot_book(n: usize, held: &[usize], last: Option<usize>, luck: u64) -> usize {
+    let free = |k: &usize| !held.contains(k);
+    let mut choice: Vec<usize> = (0..n).filter(|k| free(k) && Some(*k) != last).collect();
+    if choice.is_empty() {
+        choice = (0..n).filter(free).collect();
+    }
+    if choice.is_empty() {
+        choice = (0..n).collect();
+    }
+    choice[(luck % choice.len().max(1) as u64) as usize]
+}
+
+/// Bots bring the starter book of their seat number instead of a random one (`?bot_books=fixed`),
+/// so that a walk or a benchmark meets the same rival every time.
+pub fn fix_bot_books() {
+    BOT_BOOKS_FIXED.set(true);
+}
+
 fn splitmix(x: u64) -> u64 {
     let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -1989,6 +2026,11 @@ impl Net {
         });
         let mut sent = false;
         let mut podium = league_roster().iter().cycle();
+        // The starter books that bots in this room hold already.
+        let mut held: Vec<usize> = (l.seats.iter())
+            .filter(|s| matches!(s.kind, SeatKind::Bot(_)))
+            .filter_map(|s| presets.iter().position(|b| Some(b) == s.spellbook.as_ref()))
+            .collect();
         for (i, s) in l.seats.iter().enumerate() {
             let seat = SeatId(i as u8); // ≤ MAX_SEATS
             let entry = match s.kind {
@@ -1996,9 +2038,17 @@ impl Net {
                 _ => None,
             };
             if s.spellbook.is_none() && s.owner == self.me() && !self.asked_books.contains(&seat) {
-                let book = entry
-                    .map_or(&presets[i % presets.len()], |(b, _)| b)
-                    .clone();
+                let book = match (entry, s.kind) {
+                    (Some((book, _)), _) => book,
+                    (None, SeatKind::Bot(_)) if !BOT_BOOKS_FIXED.get() => {
+                        let k = bot_book(presets.len(), &held, LAST_BOT_BOOK.get(), luck());
+                        LAST_BOT_BOOK.set(Some(k));
+                        held.push(k);
+                        &presets[k]
+                    }
+                    _ => &presets[i % presets.len()],
+                }
+                .clone();
                 if self
                     .session
                     .lobby_op(LobbyOp::SetSpellbook {
@@ -3458,7 +3508,10 @@ impl ClientRooms {
                     if c.owner != me {
                         continue;
                     }
-                    if let Some(b) = &s.spellbook {
+                    // A bot brings a new book to every match, unless its host picked one.
+                    let new_book =
+                        matches!(s.kind, SeatKind::Bot(_)) && !agent::league_bots_enabled();
+                    if let Some(b) = s.spellbook.as_ref().filter(|_| !new_book) {
                         let _ = n.session.lobby_op(LobbyOp::SetSpellbook {
                             seat,
                             spellbook: b.clone(),
@@ -5109,6 +5162,92 @@ pub(crate) mod tests {
             assert_eq!(n.post_match().unwrap().cast_log, before);
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_new_bot_brings_a_book_nobody_has_and_not_the_last_one() {
+        for luck in 0..60 {
+            let k = bot_book(5, &[], Some(1), luck);
+            assert!(k < 5 && k != 1);
+            assert_eq!(bot_book(5, &[0, 2, 4], Some(1), luck), 3);
+            // The last one again rather than one that another bot holds.
+            assert_eq!(bot_book(5, &[0, 2, 3, 4], Some(1), luck), 1);
+            assert!(bot_book(5, &[0, 1, 2, 3, 4], Some(1), luck) < 5);
+        }
+        let seen: std::collections::BTreeSet<_> =
+            (0..60).map(|luck| bot_book(5, &[], None, luck)).collect();
+        assert_eq!(seen.len(), 5);
+    }
+
+    /// Quick Duel after Quick Duel: the bot's book changes every time, on the rematch too, and the
+    /// player's never does. More bots bring different books.
+    #[test]
+    fn every_bot_match_brings_another_starter_book() {
+        if agent::league_bots_enabled() {
+            return;
+        }
+        BOT_BOOKS_FIXED.set(false);
+        let presets = &real_catalog().presets;
+        let mut last = None;
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..24 {
+            let mut n = Net::open("Player", MatchMode::Duel);
+            let _ = n.session.lobby_op(LobbyOp::AddBot(BotKind::Easy));
+            n.pump();
+            n.fill_spellbooks();
+            let book = |n: &Net, seat: usize| {
+                let l = n.session.lobby().unwrap();
+                let book = l.seats[seat].spellbook.clone();
+                presets
+                    .iter()
+                    .position(|b| Some(b) == book.as_ref())
+                    .unwrap()
+            };
+            let now = book(&n, 1);
+            assert_eq!(book(&n, 0), 0, "the player's own");
+            assert_ne!(Some(now), last, "twice in a row");
+            // Filling again leaves it alone.
+            n.fill_spellbooks();
+            assert_eq!(book(&n, 1), now);
+            seen.insert(now);
+            let _ = n.session.lobby_op(LobbyOp::AddBot(BotKind::Tactical));
+            n.pump();
+            n.fill_spellbooks();
+            assert_ne!(book(&n, 2), now, "two bots with one book");
+            last = Some(book(&n, 2));
+        }
+        assert!(seen.len() >= 4, "{seen:?}");
+    }
+
+    #[test]
+    fn a_rematch_brings_another_book_too() {
+        if agent::league_bots_enabled() {
+            return;
+        }
+        BOT_BOOKS_FIXED.set(false);
+        let mut c = Core::with_mode(Mode::Real);
+        quick_duel(&mut c, 0);
+        let books = |c: &Core| {
+            let l = &c.shell.model.room().unwrap().lobby;
+            [0, 1].map(|i| l.seats[i].spellbook.clone().unwrap())
+        };
+        let [mine, first] = books(&c);
+        for id in ["btn.hud.pause", "btn.pause.forfeit", "btn.forfeit.confirm"] {
+            click(&mut c, id);
+        }
+        for _ in 0..200 {
+            c.tick(16);
+            if modals(&c).iter().any(|m| m == "modal.post_match") {
+                break;
+            }
+        }
+        click(&mut c, "btn.post.rematch");
+        for _ in 0..10 {
+            c.tick(16);
+        }
+        let [still, second] = books(&c);
+        assert_eq!(still, mine, "the player keeps their own");
+        assert_ne!(second, first, "the bot brings another");
     }
 
     #[test]
