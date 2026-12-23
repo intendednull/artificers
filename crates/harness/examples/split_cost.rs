@@ -51,7 +51,7 @@ fn main() {
             continue;
         }
         let rail = |rays: usize| {
-            let text = recipe.replace('S', &vec!["split_ring"; rays - 1].join(" "));
+            let text = recipe.replace(" S", &" split_ring".repeat(rays - 1));
             content::starter::recipe(&t, 0, &text)
         };
         let points = |rays| rail(rays).ok().map(|r| sim::spell_weight(&t, &r.0));
