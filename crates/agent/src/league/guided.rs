@@ -7,18 +7,26 @@
 //! guide warns about, steps off hot ground and retreats after casting. It reads the same frozen
 //! world the guide draws and never plays a cast forward to see how it turns out.
 //!
+//! `guided-2` does play it forward, for [`FORESIGHT`] ticks: a cast that costs more than the
+//! entrant's [`Risk`] allows gives way to the next in their order. Afterwards it keeps looking
+//! where it stands ([`crate::footwork`]) instead of settling on one retreat.
+//!
 //! Integer-only and bounded: at most [`MAX_SPOTS`] walks are rehearsed per turn, each position
 //! tries at most seven spells, and each spell at most [`SHOTS_PER_SPELL`] single-ray previews
 //! and [`VOLLEYS`] plus 45 whole-volley ones.
 
 use sim::tables::DeliveryKind;
-use sim::{ArtificerView, CastExtent, PreviewHit, Px, SLOTS, SeatId, ShotPreview, Sim, Spellbook};
+use sim::{
+    ArtificerView, CastExtent, Needs, PreviewHit, Px, SLOTS, SeatId, ShotPreview, Sim, SimEvent,
+    Spellbook, TickInput,
+};
 
-use super::{LeagueStrategy, bearing};
+use super::{LeagueStrategy, Risk, bearing};
 use crate::action::{Dir, Retreat, Step, TurnPlan, check_cast};
 use crate::aim::ShotParams;
 use crate::bot::choose_retreat;
 use crate::control::RETREAT_MAX_PX;
+use crate::footwork::Care;
 use crate::terrain::{MaterialRoles, dense_gas_hazard_at};
 use crate::world::{self, Danger, dist};
 use crate::{MatchInfo, angle_from_decideg};
@@ -47,6 +55,9 @@ const MAX_SPOTS: usize = 6;
 const FOLLOW_UP_MARGIN: i32 = 14;
 /// Spells without a blast, field or sensor must land this close to count as aimed at someone.
 const TOUCH: i32 = 12;
+/// How far `guided-2` thinks a cast through: a throw across the map, and the three seconds a cloud
+/// or a pool takes to do its worst.
+const FORESIGHT: u32 = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Shot {
@@ -151,6 +162,8 @@ fn aim_spell(
     me: &ArtificerView,
     foe: &ArtificerView,
     slot: u8,
+    // `guided-2` weighs the harm itself, unless the entrant is careful.
+    warned: bool,
 ) -> Option<(i32, Shot)> {
     let params = ShotParams::of_spell(sim.tables(), &book.slot(slot)?.0.0)?;
     let reach = Reach::of(sim, book, slot, &params)?;
@@ -200,7 +213,8 @@ fn aim_spell(
         .find_map(|(_, m, l, power)| {
             let aim = base + side * l;
             let shot = Shot { slot, aim, power };
-            clean(sim, me, shot, reach.clear, &mut p).then_some((m * 100 / reach.hit, shot))
+            (!warned || clean(sim, me, shot, reach.clear, &mut p))
+                .then_some((m * 100 / reach.hit, shot))
         });
     if params.copies < 2 || lead.is_some_and(|(off, _)| off <= 100) {
         return lead;
@@ -211,7 +225,7 @@ fn aim_spell(
         for power in TILT_POWERS {
             let aim = base + side * tilt * 10;
             let shot = Shot { slot, aim, power };
-            if !clean(sim, me, shot, reach.clear, &mut p) {
+            if warned && !clean(sim, me, shot, reach.clear, &mut p) {
                 continue;
             }
             let rays = std::iter::once(&p.path).chain(&p.extra_paths);
@@ -240,7 +254,8 @@ fn aim_spell(
 }
 
 /// The first spell in the entrant's order with a good clean shot (at most 100 off), else the
-/// closest clean miss: behind a wall that opens the way for the next one.
+/// closest clean miss: behind a wall that opens the way for the next one. With `think`, only casts
+/// the entrant's risk allows.
 fn pick(
     sim: &Sim,
     info: &MatchInfo,
@@ -248,23 +263,71 @@ fn pick(
     book: &Spellbook,
     me: &ArtificerView,
     foe: &ArtificerView,
+    think: bool,
 ) -> Option<(i32, Shot)> {
+    let warned = script.risk.is_none_or(|r| r == Risk::Careful);
+    let risk = script.risk.filter(|_| think);
+    let fine = |shot: Shot| {
+        risk.is_none_or(|risk| {
+            let (lost, dealt) = trial(sim, info, me, cast(sim, info, me, script, shot));
+            risk.takes(lost, dealt)
+        })
+    };
     let mut near: Option<(i32, Shot)> = None;
     for slot in script.order(me, foe) {
         if check_cast(sim, info, me.id, slot).is_err() {
             continue;
         }
-        let Some((off, shot)) = aim_spell(sim, script, book, me, foe, slot) else {
+        let Some((off, shot)) = aim_spell(sim, script, book, me, foe, slot, warned) else {
             continue;
         };
         if off <= 100 {
-            return Some((off, shot));
-        }
-        if near.is_none_or(|(best, _)| off < best) {
+            if fine(shot) {
+                return Some((off, shot));
+            }
+        } else if near.is_none_or(|(best, _)| off < best) {
             near = Some((off, shot));
         }
     }
-    near
+    near.filter(|(_, shot)| fine(*shot))
+}
+
+/// Health the caster and the rivals would lose to `step` in the next [`FORESIGHT`] ticks, the
+/// caster minding its feet and everyone else standing still.
+fn trial(sim: &Sim, info: &MatchInfo, me: &ArtificerView, step: Step) -> (i32, i32) {
+    let Some(seat) = me.seat else {
+        return (0, 0);
+    };
+    let mut s = sim.clone();
+    let mut feet = crate::Controller::new(seat);
+    feet.set_plan(&s, &TurnPlan { steps: vec![step] });
+    let (turn, mut lost, mut dealt) = (s.turn().turn, 0, 0);
+    let mut ev = Vec::new();
+    for _ in 0..FORESIGHT {
+        let input = match s.needs() {
+            Needs::Input(x) if x == seat => feet.input(&s, info),
+            Needs::Finished(_) => break,
+            _ => TickInput::default(),
+        };
+        s.tick(input, &mut ev);
+        feet.observe(&ev);
+        for e in ev.drain(..) {
+            if let SimEvent::Damage {
+                artificer, amount, ..
+            } = e
+            {
+                if artificer == me.id {
+                    lost += i32::from(amount);
+                } else {
+                    dealt += i32::from(amount);
+                }
+            }
+        }
+        if s.turn().turn != turn {
+            break;
+        }
+    }
+    (lost, dealt)
 }
 
 /// Walks and hops to try, the preferred direction first.
@@ -295,12 +358,24 @@ fn moves(sim: &Sim, me: &ArtificerView, toward: i32, hot: bool) -> Vec<Step> {
     out
 }
 
-fn cast(sim: &Sim, info: &MatchInfo, me: &ArtificerView, shot: Shot) -> Step {
+fn cast(
+    sim: &Sim,
+    info: &MatchInfo,
+    me: &ArtificerView,
+    script: &LeagueStrategy,
+    shot: Shot,
+) -> Step {
     Step::Cast {
         slot: shot.slot,
         aim: shot.aim,
         power: shot.power,
-        retreat: retreat(sim, info, me, shot),
+        retreat: match script.risk {
+            None => retreat(sim, info, me, shot),
+            Some(risk) => Retreat::Dodge(Care {
+                delay: risk.reaction(),
+                cover: risk == Risk::Careful,
+            }),
+        },
         only_if_arrived: true,
         allow_self_blast: true,
     }
@@ -379,11 +454,11 @@ fn turn(sim: &Sim, info: &MatchInfo, seat: SeatId, script: &LeagueStrategy) -> O
                 .max(0)
         })
     };
-    let here = pick(sim, info, script, book, &me, &foe);
+    let here = pick(sim, info, script, book, &me, &foe, true);
     let good = |shot: &Option<(i32, Shot)>| shot.is_some_and(|(off, _)| off <= 100);
     let off = |shot: &Option<(i32, Shot)>| shot.map_or(i32::MAX, |(off, _)| off.max(100));
     if !burning && good(&here) && outside(&me) == 0 {
-        return here.map(|(_, shot)| vec![cast(sim, info, &me, shot)]);
+        return here.map(|(_, shot)| vec![cast(sim, info, &me, script, shot)]);
     }
     let closer = script
         .stand
@@ -396,7 +471,7 @@ fn turn(sim: &Sim, info: &MatchInfo, seat: SeatId, script: &LeagueStrategy) -> O
     // Lower is better: the closest shot, then the asked distance, then getting nearer.
     let rank = |shot: &Option<(i32, Shot)>, a: &ArtificerView| (off(shot), outside(a), gap(a));
     let stay = vec![match here {
-        Some((_, shot)) => cast(sim, info, &me, shot),
+        Some((_, shot)) => cast(sim, info, &me, script, shot),
         None => Step::EndTurn,
     }];
     let mut best = (!burning).then(|| (rank(&here, &me), stay.clone()));
@@ -418,12 +493,25 @@ fn turn(sim: &Sim, info: &MatchInfo, seat: SeatId, script: &LeagueStrategy) -> O
         {
             continue;
         }
-        let shot = pick(&r.sim, info, script, book, &there, &foe);
-        let rank = rank(&shot, &there);
-        if best.as_ref().is_some_and(|(b, _)| *b <= rank) {
+        // Aim first. Only a place that beats the others is worth thinking the cast through.
+        let beaten = |shot: &Option<(i32, Shot)>| {
+            let rank = rank(shot, &there);
+            best.as_ref().is_some_and(|(b, _)| *b <= rank)
+        };
+        let mut shot = pick(&r.sim, info, script, book, &there, &foe, false);
+        if beaten(&shot) {
             continue;
         }
-        let last = shot.map_or(Step::EndTurn, |(_, shot)| cast(&r.sim, info, &there, shot));
+        if script.risk.is_some() {
+            shot = pick(&r.sim, info, script, book, &there, &foe, true);
+            if beaten(&shot) {
+                continue;
+            }
+        }
+        let rank = rank(&shot, &there);
+        let last = shot.map_or(Step::EndTurn, |(_, shot)| {
+            cast(&r.sim, info, &there, script, shot)
+        });
         best = Some((rank, vec![step, last]));
     }
     Some(best.map_or(stay, |(_, steps)| steps))

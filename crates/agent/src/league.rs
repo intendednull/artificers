@@ -25,8 +25,48 @@ pub struct LeagueStrategy {
     aim: [Aim; SLOTS],
     /// Aim by the guide, decline harmful casts, move and retreat. Off for archived scripts.
     guided: bool,
+    /// `guided-2`: also thinks a cast through and minds its feet afterwards. `None` plays rounds 1
+    /// and 2 as they were recorded.
+    risk: Option<Risk>,
     /// Distances to stand between, for guided scripts.
     stand: Option<(u16, u16)>,
+}
+
+/// How much of its own health a `guided-2` script stakes on a cast it has thought through, and how
+/// soon it runs from what it started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Risk {
+    /// Only when the rival should lose at least twice as much.
+    Careful,
+    /// Any trade it should not lose.
+    #[default]
+    Normal,
+    /// Anything that should hurt the rival at all.
+    Bold,
+}
+
+impl Risk {
+    /// Health nobody thinks twice about.
+    const SHRUG: i32 = 4;
+
+    fn takes(self, lost: i32, dealt: i32) -> bool {
+        lost <= Self::SHRUG
+            || match self {
+                Risk::Careful => 2 * lost <= dealt,
+                Risk::Normal => lost <= dealt,
+                Risk::Bold => dealt > 0,
+            }
+    }
+
+    /// Ticks between looks at its own feet after a cast. Careful is wide awake, normal is as quick
+    /// as Easy, and bold stops to admire its work: some of the best explosions take both players.
+    fn reaction(self) -> u8 {
+        match self {
+            Risk::Careful => 6,
+            Risk::Normal => 20,
+            Risk::Bold => 45,
+        }
+    }
 }
 
 impl LeagueStrategy {
@@ -96,7 +136,16 @@ impl LeagueStrategy {
         }
         let guided = match entry.get("pilot") {
             None => false,
-            Some(v) if v == "guided" => true,
+            Some(v) if v == "guided" || v == "guided-2" => true,
+            Some(_) => return None,
+        };
+        let second = entry.get("pilot").is_some_and(|v| v == "guided-2");
+        let risk = match entry.get("risk").map(|v| v.as_str()) {
+            None => second.then(Risk::default),
+            Some(_) if !second => return None,
+            Some(Some("careful")) => Some(Risk::Careful),
+            Some(Some("normal")) => Some(Risk::Normal),
+            Some(Some("bold")) => Some(Risk::Bold),
             Some(_) => return None,
         };
         let stand = match entry.get("stand") {
@@ -112,6 +161,7 @@ impl LeagueStrategy {
         Some(Self {
             near,
             guided,
+            risk,
             stand,
             aim,
             close: priority("close")?,
@@ -516,6 +566,83 @@ mod tests {
         let (cast, lost) = one_turn(&mut sim, &info, &script);
         assert!(cast.is_some_and(|(aim, _)| aim > 450), "{cast:?}");
         assert!(lost[0] == 0 && lost[1] > 0, "{lost:?}");
+    }
+
+    fn second(risk: Option<&str>) -> LeagueStrategy {
+        let mut entry = guided_entry();
+        entry["pilot"] = "guided-2".into();
+        if let Some(risk) = risk {
+            entry["risk"] = risk.into();
+        }
+        LeagueStrategy::from_json(&entry).unwrap()
+    }
+
+    /// Every way to throw this ring blows up beside its caster too, for about as much.
+    #[test]
+    fn only_a_bold_script_blows_itself_up_with_its_rival() {
+        let ring = "ball straight explosive split_ring split_ring split_ring split_ring";
+        for risk in ["careful", "normal"] {
+            let (mut sim, info) = range(ring, 30, None);
+            let (cast, lost) = one_turn(&mut sim, &info, &second(Some(risk)));
+            assert_eq!((cast, lost), (None, [0, 0]), "{risk}");
+        }
+        let (mut sim, info) = range(ring, 30, None);
+        let (cast, lost) = one_turn(&mut sim, &info, &second(Some("bold")));
+        assert!(cast.is_some() && lost[0] >= 40 && lost[1] > 0, "{lost:?}");
+    }
+
+    /// The old pilot stands where its volcano comes down, and never risks one that close.
+    #[test]
+    fn a_normal_script_takes_a_winning_trade() {
+        let volcano = "ball lob on_impact line volcano";
+        let (mut sim, info) = range(volcano, 60, None);
+        let (_, lost) = one_turn(&mut sim, &info, &second(None));
+        assert!(lost[0] > 0 && lost[1] > lost[0], "{lost:?}");
+        let (mut sim, info) = range(volcano, 60, None);
+        let (_, lost) = one_turn(&mut sim, &info, &second(Some("careful")));
+        assert!(lost[0] <= 4 && lost[1] > 0, "{lost:?}");
+    }
+
+    /// The same cloud of acid from the same spot. Normal walks out of it, bold is still watching.
+    #[test]
+    fn a_bold_script_stops_to_watch() {
+        let lost = |risk| {
+            let (mut sim, info) = range("gas element:Acid", 60, None);
+            let (cast, lost) = one_turn(&mut sim, &info, &second(Some(risk)));
+            (cast.unwrap(), lost)
+        };
+        let ((same, normal), (cast, bold)) = (lost("normal"), lost("bold"));
+        assert_eq!(cast, same);
+        assert!(normal[0] <= 4 && bold[0] >= 15, "{normal:?} {bold:?}");
+    }
+
+    /// Electric fog strikes whoever is still in it. The first guided pilot stays (29 lost).
+    #[test]
+    fn the_second_pilot_gets_out_of_its_own_fog() {
+        let (sim, info) = range("gas element:Electricity", 60, None);
+        let first = LeagueStrategy::from_json(&guided_entry()).unwrap();
+        let (_, lost) = one_turn(&mut sim.clone(), &info, &first);
+        assert!(lost[0] >= 26, "{lost:?}");
+        let (cast, lost) = one_turn(&mut sim.clone(), &info, &second(None));
+        assert!(
+            cast.is_some() && lost[0] <= 4 && lost[1] >= 26,
+            "{cast:?} {lost:?}"
+        );
+    }
+
+    #[test]
+    fn only_the_second_pilot_has_a_risk() {
+        assert_eq!(second(None).risk, Some(Risk::Normal));
+        assert_eq!(second(Some("bold")).risk, Some(Risk::Bold));
+        let mut entry = guided_entry();
+        assert_eq!(LeagueStrategy::from_json(&entry).unwrap().risk, None);
+        entry["risk"] = "bold".into();
+        assert!(LeagueStrategy::from_json(&entry).is_none());
+        entry["pilot"] = "guided-2".into();
+        for bad in [serde_json::json!("reckless"), serde_json::json!(2)] {
+            entry["risk"] = bad;
+            assert!(LeagueStrategy::from_json(&entry).is_none());
+        }
     }
 
     #[test]
