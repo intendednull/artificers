@@ -15,7 +15,7 @@
 //                                                       no rendered frame goes black or shows the old zoom (blank-frames.mjs)
 //   scripts/ui-walk.mjs --bot-strip TURNS --query seed=N --shots DIR   film the Easy Bot's turns in a duel
 //   scripts/ui-walk.mjs --p2p --hidden-host             a P2P host in another tab still plays its bots' turns
-//   scripts/ui-walk.mjs --bot-think TURNS [--mobile] [--slow N] [--shots DIR]   longest frame while the Tactical Bot thinks
+//   scripts/ui-walk.mjs --bot-think TURNS [--bot easy] [--mobile] [--slow N] [--shots DIR]   longest frame while the bot thinks
 //   scripts/ui-walk.mjs --jump [--mobile] [--shots DIR] a duel: tap, hold, second press and a jump on an empty tank
 //   scripts/ui-walk.mjs --e2e --own-body [--shots DIR] two pages at a 100 ms round trip: the guest's own body walks, falls,
 //                                                       is thrown, drops in again and is never drawn over 6 px from the room's
@@ -1360,7 +1360,7 @@ if (opt['bot-strip']) {
 if (opt['bot-think']) {
   try {
     const {walkBotThink} = await import('./bot-think.mjs');
-    const rows = await walkBotThink({turns: Number(opt['bot-think']), slow: Number(opt.slow ?? 1), ui, send, evaluate, runStep, shotDir,
+    const rows = await walkBotThink({turns: Number(opt['bot-think']), slow: Number(opt.slow ?? 1), easy: opt.bot === 'easy', ui, send, evaluate, runStep, shotDir,
       log: (m) => console.log('  bot: ' + m)});
     console.log(`pass Bot thinking (${rows.length} turns)`);
     results.push({suite: 'bot-think', pass: true});

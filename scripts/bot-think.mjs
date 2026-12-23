@@ -1,5 +1,5 @@
 // Does a thinking bot hold the page up? (`ui-walk.mjs --bot-think TURNS [--mobile] [--slow N]
-// [--query seed=N] [--shots DIR]`). A duel against the Tactical Bot in real time, in which the
+// [--bot easy] [--query seed=N] [--shots DIR]`). A duel against the Tactical or the Easy Bot in real time, in which the
 // player passes. For every turn of the bot: the longest frame from the end of the player's turn
 // until the bot acts, how long after the start of its turn that was, and how much of its clock it
 // used. --slow N runs the page's processor N times slower. bot-think.json has every frame.
@@ -46,7 +46,7 @@ export function botTurns(frames, seen) {
   return rows;
 }
 
-export async function walkBotThink({turns, slow, ui, send, evaluate, runStep, shotDir, log}) {
+export async function walkBotThink({turns, slow, easy, ui, send, evaluate, runStep, shotDir, log}) {
   for (const step of [
     {do: 'click', id: 'station.hub.simulator'},
     {do: 'click', id: 'btn.title.quick_duel'},
@@ -54,13 +54,14 @@ export async function walkBotThink({turns, slow, ui, send, evaluate, runStep, sh
   ]) await runStep(step);
   // The button adds a player, an Easy Bot and a Tactical Bot in turn.
   const tactical = async () => (await ui('snapshot')).nodes['btn.lobby.team.1']?.label.includes('Tactical Bot');
-  for (let n = 0; !(await tactical()); n++) {
+  for (let n = 0; !easy && !(await tactical()); n++) {
     assert(n < 4, 'the lobby offers a Tactical Bot');
     await runStep({do: 'click', id: 'btn.lobby.kick.1'});
     await runStep({wait: {settled: true}});
     await runStep({do: 'click', id: 'btn.lobby.add_bot'});
     await runStep({wait: {settled: true}});
   }
+  const book = (await ui('snapshot')).nodes['select.lobby.spellbook.1']?.value;
   for (const step of [
     {do: 'click', id: 'btn.lobby.toggle_ready'},
     {do: 'click', id: 'btn.lobby.start_match'},
@@ -82,6 +83,7 @@ export async function walkBotThink({turns, slow, ui, send, evaluate, runStep, sh
   const {frames, seen} = await evaluate('window.__bot');
   const rows = botTurns(frames, seen);
   assert(rows.length, 'the bot had a turn');
+  log(`rival: ${easy ? 'Easy' : 'Tactical'}, its book: ${book}`);
   if (shotDir) {
     await mkdir(shotDir, {recursive: true});
     await writeFile(join(shotDir, 'bot-think.json'), JSON.stringify({slow, rows, frames, seen}));

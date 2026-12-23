@@ -83,9 +83,11 @@ builds are published.
    duels the loser fell before their first turn, which better play can't change.
    `proto/first-cast` stays an unmerged experiment. League round 3
    follows with the better scripts.
-2. **Bots that think without freezing the page** (`feat/bot-thinks-in-slices`). The whole turn is planned inside one tick: for the
-   Tactical Bot a median of 0.38 s and up to 3.8 s in the browser, right at the start of its turn. It fits feedback #1538854a. The search
-   becomes resumable and runs a few milliseconds per frame. Ships with the better bots.
+2. **Bots that think without freezing the page** (`feat/bot-thinks-in-slices`): done, waiting to be merged. The turn is planned in
+   small pieces, before and during the bot's turn (`docs/tech-architecture.md` §5.1). Around a Tactical turn the longest frame on a
+   desktop fell from 425 ms to 41 ms (medians), and the bot acts 0.6 s after its turn starts with nothing lost in strength. On a phone
+   at a quarter of the speed it fell from 2.2 s to 0.22 s, the bot acts after about 4 s and deals 8% less damage. It fits feedback
+   #1538854a. A P2P host in another tab plays its bots' turns too.
 3. **Easier long spells** (`feat/long-spells`), from feedback #5fc21df6: the rail scrolls while you drag, shows more of a long spell, and a
    rune can be stepped along without dragging.
 
