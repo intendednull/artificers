@@ -92,7 +92,7 @@ relay e2e tests with `relay dev-proxy` emulating Fly Proxy.
 2. **Health checks keeping a Machine awake:** none are configured. Confirm whether Fly's
    `http_service.checks` against `/healthz` count as traffic and block `auto_stop`; add them
    only if they do not.
-3. **Open WebSockets as load:** confirm the proxy never auto-stops a Machine with live
+3. **Open WebSockets as load** (answered 2026-12-22: it does stop them, tech §4.5)**:** confirm the proxy never auto-stops a Machine with live
    WebSockets but no new requests (a long turn), or matches would be cut mid-play.
 4. **Sibling discovery** over `<app>.internal` and the `fly-local-6pn` listener; cold start from
    stopped to first byte (expect 1–2 s).
