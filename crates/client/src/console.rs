@@ -133,7 +133,7 @@ mod tests {
             tracing::warn!(target: "wgpu_core::device", "slow");
             tracing::info!("ready");
             tracing::debug!("detail");
-            tracing::error!(target: "log", log.target = "wgpu_hal::gles", "from log");
+            tracing::error!(target: "log", { log.target = "wgpu_hal::gles" }, "from log");
             let _span = tracing::error_span!("a span").entered();
         });
         let seen: Vec<_> = seen.lock().unwrap().drain(..).collect();
