@@ -17,6 +17,12 @@
 //
 //   node scripts/perf-frame.mjs --secs 8 --scenarios cascade-cast-ball,cascade-cast-chain-plain
 //
+// `cascade-still-<spell>` takes pictures instead: from the start of practice on, a clock that this
+// script moves by one frame at a time and fixed random numbers make every run draw the same frames.
+// Two builds that draw alike give the same files (`--size 800x360` for a phone):
+//
+//   node scripts/perf-frame.mjs --dist dist --out tests/out/a/frame.json --scenarios cascade-still-ball
+//
 // The JSON has per-scenario: raf (frame count, gap/cb percentiles), gl deltas, wasm heap pages,
 // cpu_profile (self ms by function, wasm/js grouped) and trace (per-thread exclusive event ms).
 
@@ -72,7 +78,22 @@ const INIT_SCRIPT = `
       return r;
     };
   }
-  const origRAF = window.requestAnimationFrame.bind(window);
+  const realRAF = window.requestAnimationFrame.bind(window);
+  // The hand-moved clock of the still pictures. Until \`still()\` the page runs as usual.
+  let clock = null, waiting = [];
+  const origRAF = (cb) => clock === null
+    ? realRAF((ts) => { if (clock === null) cb(ts); else waiting.push(cb); })
+    : waiting.push(cb);
+  P.still = () => {
+    clock = 120000;
+    performance.now = () => clock;
+    Date.now = () => 1.8e12 + clock;
+    let seed = 1;
+    const next = () => { seed = (seed * 48271) % 2147483647; return seed; };
+    Math.random = () => next() / 2147483647;
+    crypto.getRandomValues = (a) => { const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let i = 0; i < b.length; i++) b[i] = next(); return a; };
+  };
+  P.step = (n) => { for (let i = 0; i < n; i++) { clock += 1000 / 60; const now = waiting; waiting = []; for (const cb of now) cb(clock); } };
   let lastEnd = 0;
   window.requestAnimationFrame = function(cb) {
     return origRAF(function(ts) {
@@ -543,6 +564,47 @@ async function openCascade(page, where, spell) {
   await sleep(1500);
 }
 
+/** One cast in practice, photographed at fixed frames. Every wait counts frames, not seconds. */
+async function stills(page, spell) {
+  await openCascade(page, 'workshop', spell);
+  await page.ui('act', { Click: 'btn.craft.save_back' });
+  await page.waitFor(`snap.active_screen === 'screen.title'`);
+  await sleep(1500);
+  await page.eval('window.__PF.still()');
+  await sleep(200);
+  const step = (n) => page.eval(`window.__PF.step(${n})`);
+  const until = async (expr) => {
+    for (let i = 0; i < 1200; i++) {
+      await step(1);
+      if (await page.eval(`(() => { const snap = window.__artificers_ui.snapshot(); return !!(${expr}); })()`)) return;
+    }
+    throw new Error(`still: never ${expr}`);
+  };
+  await page.ui('act', { Click: 'station.hub.simulator' });
+  await until(`snap.nodes?.['btn.title.sandbox']?.enabled`);
+  await page.ui('act', { Click: 'btn.title.sandbox' });
+  await until(`snap.nodes?.['hud.phase']?.value === 'sandbox'`);
+  await step(120);
+  const mouse = (type, buttons) => page.cdp.send('Input.dispatchMouseEvent', { type, x: Math.round(SIZE[0] * 0.5), y: Math.round(SIZE[1] * 0.3), button: buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 }, page.sid);
+  await mouse('mouseMoved', 0);
+  await step(2);
+  await mouse('mousePressed', 1);
+  await step(42);
+  await mouse('mouseReleased', 0);
+  const files = [];
+  let at = 0;
+  for (const frame of (args.frames ?? '20,45,80,120,180,300').split(',').map(Number)) {
+    await step(frame - at);
+    at = frame;
+    await sleep(400);
+    const { data } = await page.cdp.send('Page.captureScreenshot', { format: 'png' }, page.sid);
+    const file = join(dirname(OUT), `${spell}-${SIZE.join('x')}-${String(frame).padStart(3, '0')}.png`);
+    await writeFile(file, Buffer.from(data, 'base64'));
+    files.push(file);
+  }
+  return files;
+}
+
 async function runScenario(cdp, name) {
   const page = new Page(cdp);
   await page.open();
@@ -574,6 +636,8 @@ async function runScenario(cdp, name) {
       await page.goto(`bench=1&bench_scene=${encodeURIComponent(scene)}&secs=30`);
       await sleep(1200);
       await page.warm(400, 20, 1000, 20000);
+    } else if (name.startsWith('cascade-still-')) {
+      return { stills: await stills(page, name.slice('cascade-still-'.length)) };
     } else if (name.startsWith('cascade-')) {
       const [, where, spell] = name.match(/^cascade-(workshop|aim|cast)-(.+)$/) ?? [];
       if (!where) throw new Error(`unknown scenario ${name}`);
@@ -629,6 +693,7 @@ try {
     }
     await writeFile(OUT, JSON.stringify(out, null, 2));
     const s = out.scenarios[name];
+    if (s.stills) { process.stderr.write(`  ${s.stills.length} pictures\n`); continue; }
     process.stderr.write(`  frames=${s.frames} cpu_main=${s.cpu_ms?.renderer_main}ms (${s.cpu_main_ms_per_frame}ms/fr) gpu_cpu=${s.cpu_ms?.gpu}ms rAF cb p50=${s.raf.cb_ms?.p50}ms gap p50=${s.raf.gap_ms?.p50}ms profile=${s.cpu_profile.total_ms}ms wasm=${s.cpu_profile.groups.wasm}ms js=${s.cpu_profile.groups.js}ms trace=${s.trace_event_count} events\n`);
   }
 } finally {
