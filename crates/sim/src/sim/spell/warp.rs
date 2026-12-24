@@ -85,6 +85,7 @@ impl Sim {
         }
         let c = w.centre();
         let mut o = Origin {
+            ray: 0,
             owner: w.id,
             book: w.seat,
             slot,

@@ -754,7 +754,11 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
     // A ray of a Split may have less than the plainest spell, but never nothing. No other has a
     // share, and each stage multiplies it by its rays.
     let least = |base: u16| if n.share > 1 { 1 } else { base };
-    if n.share == 0 || (n.share > 1 && !n.emitter) {
+    if n.share == 0
+        || (n.share > 1 && !n.emitter)
+        || !super::spell::counts(n.ray, n.share)
+        || n.rest != (0, 0)
+    {
         return Err(RestoreError::Malformed);
     }
     let bomb = tables
@@ -814,6 +818,20 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
                 > u64::from(n.width + n.share.min(2) - 1)
                     * u64::from(n.range + n.share.min(2) - 1)
                     * u64::from(n.share).pow(2)
+        } else if n.ball {
+            // The material of an Element, or one ray's part of it.
+            let most = |pct| {
+                if n.element.is_some() {
+                    bounds::element_volume(pct)
+                } else {
+                    0
+                }
+            };
+            if n.share > 1 {
+                n.cells > most(bounds::MAX_PERCENT)
+            } else {
+                n.cells != most(n.size_pct)
+            }
         } else {
             n.cells > max_cells
         }
@@ -866,7 +884,8 @@ fn validate_effect(
                 || !(100..=bounds::MAX_PERCENT).contains(&power_pct)
                 || impulse_pct > caps.max_impulse_pct
                 || crater_pct > caps.max_crater_pct
-                || share == 0
+                || share.1 == 0
+                || !super::spell::counts(share.0, share.1)
                 || (by != NO_SEAT && usize::from(by) >= MAX_SEATS)
             {
                 return Err(RestoreError::Malformed);
@@ -1483,7 +1502,7 @@ mod tests {
                     impulse_pct: 100,
                     power_pct: 100,
                     crater_pct: 100,
-                    share: 1,
+                    share: (0, 1),
                     by: 0,
                 });
             })

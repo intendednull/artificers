@@ -157,8 +157,10 @@ fn staggered_landings_release_together_across_turns_and_restore() {
     let mut back: Option<Sim> = None;
     let mut landed = [None; 2];
     let mut events = Vec::new();
+    // Two charges share the ten seconds that Duration bought. The delay of the Fuse itself is flight
+    // time, which shrinks with the square root, so that both still go off at half the distance.
     let mut handover = None;
-    for elapsed in 1..=691u16 {
+    for elapsed in 1..=364u16 {
         events.clear();
         sim.tick(
             if elapsed == 1 {
@@ -178,7 +180,7 @@ fn staggered_landings_release_together_across_turns_and_restore() {
             assert_eq!(sim.state_hash(), back.state_hash(), "tick {elapsed}");
         }
         let charges = sim.pending_fuses().collect::<Vec<_>>();
-        if elapsed < 690 {
+        if elapsed < 363 {
             assert_eq!(charges.len(), 2);
             for (i, tip) in sim.body_adornments().enumerate() {
                 if tip.contact.is_some() {
@@ -186,7 +188,7 @@ fn staggered_landings_release_together_across_turns_and_restore() {
                 }
             }
             for (_, left, total) in charges {
-                assert_eq!((left, total), (690 - elapsed, 690));
+                assert_eq!((left, total), (363 - elapsed, 363));
             }
         } else {
             assert!(charges.is_empty());
@@ -196,7 +198,7 @@ fn staggered_landings_release_together_across_turns_and_restore() {
         }
         assert_eq!(
             launches(&events),
-            if elapsed == 1 || elapsed == 690 { 2 } else { 0 },
+            if elapsed == 1 || elapsed == 363 { 2 } else { 0 },
             "tick {elapsed}"
         );
     }

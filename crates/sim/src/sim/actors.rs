@@ -250,9 +250,9 @@ fn impact_damage(excess: i32, per: i32) -> u16 {
 
 // ------------------------------------------------------------------------ grid queries
 
-pub(super) fn blast_damage(base: u16, power_pct: u16, share: u16) -> u16 {
+pub(super) fn blast_damage(base: u16, power_pct: u16, (ray, share): (u16, u16)) -> u16 {
     let whole = u32::from(base) * u32::from(power_pct) / 100;
-    (whole / u32::from(share.max(1))).min(u32::from(u16::MAX)) as u16
+    super::spell::part_of(whole, ray, share).min(u32::from(u16::MAX)) as u16
 }
 
 /// The shockwave reaches farther than the crater. Actor damage and the
@@ -1014,7 +1014,7 @@ impl Sim {
         impulse_pct: u16,
         power_pct: u16,
         crater_pct: u16,
-        share: u16,
+        share: (u16, u16),
         by: u8,
         out: &mut Vec<SimEvent>,
     ) {
@@ -1023,7 +1023,7 @@ impl Sim {
             return;
         };
         let imp_pct = i64::from(impulse_pct);
-        let reach = blast_reach(b, crater_pct, share);
+        let reach = blast_reach(b, crater_pct, share.1);
         let reach64 = i64::from(reach);
         let (x, y) = (i32::from(x), i32::from(y));
         let push = |vx: &mut Fx, vy: &mut Fx, dx: i32, dy: i32, limit: Fx| -> Option<i32> {

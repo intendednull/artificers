@@ -292,6 +292,30 @@ pub(super) struct Node {
     /// How many rays share the spell, over this Split and every one before it. All the numbers
     /// above are one ray's part already. Blasts, clocks and fixed amounts divide by this.
     pub share: u16,
+    /// Which of those rays this is, counted through every stage. A number too large to count is
+    /// [`NO_PART`]: such a ray gets no damage and no material.
+    pub ray: u16,
+    /// Points of damage and cells of material that division left over. The rays get them as they
+    /// launch, evenly over the fan ([`Node::dealt`]), so a flying ray has none left.
+    pub rest: (u16, u16),
+}
+
+/// The ray number of anything past the last countable ray. It never adds to a spell.
+pub(super) const NO_PART: u16 = u16::MAX;
+
+/// Whether `ray` can be one of `share` rays. Only when there are too many to count is there a ray
+/// without a number.
+pub(super) fn counts(ray: u16, share: u16) -> bool {
+    ray < share || share == NO_PART
+}
+
+/// Part `i` of `whole` things dealt evenly to `n`: they add up to exactly `whole`.
+pub(super) fn part_of(whole: u32, i: u16, n: u16) -> u32 {
+    if i >= n {
+        return 0;
+    }
+    let up_to = |k: u64| k * u64::from(whole) / u64::from(n);
+    (up_to(u64::from(i) + 1) - up_to(u64::from(i))) as u32 // <= whole
 }
 
 /// First delivery as it will actually launch, including suffix modifiers.
@@ -404,6 +428,39 @@ pub fn power_values(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<(u16
         .and_then(|id| t.blasts.get(usize::from(id)))
         .map_or(0, |b| n.blast_damage(b));
     Some((n.damage, blast))
+}
+
+/// How the rays of a Split divide a number between them. The first ray has the least.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PowerShare {
+    pub least: u16,
+    pub most: u16,
+    /// Of all rays together, for one release of each trigger before them: exactly the number of
+    /// the same spell without its Splits.
+    pub total: u16,
+}
+
+/// Direct hit and center-of-blast damage for one emitter, over all of its rays. The least are
+/// [`power_values`].
+pub fn power_shares(
+    t: &Tables,
+    rail: &[ModuleRef],
+    owner: usize,
+) -> Option<(PowerShare, PowerShare)> {
+    let n = emitter_at(t, rail, owner)?;
+    let of = |total: u32| PowerShare {
+        least: (total / u32::from(n.share)).min(u32::from(u16::MAX)) as u16,
+        most: total.div_ceil(u32::from(n.share)).min(u32::from(u16::MAX)) as u16,
+        total: total.min(u32::from(u16::MAX)) as u16,
+    };
+    let blast = n
+        .blast
+        .and_then(|id| t.blasts.get(usize::from(id)))
+        .map_or(0, |b| {
+            u32::from(super::actors::blast_damage(b.damage, n.power_pct, (0, 1)))
+        });
+    let direct = u32::from(n.damage) * u32::from(n.share) + u32::from(n.rest.0);
+    Some((of(direct), of(blast)))
 }
 
 /// The principal distance in a cast comparison. A flying Ball has no fixed
@@ -643,6 +700,9 @@ impl Components {
                 .or(n.mat);
         }
         if n.ball {
+            if self.element.is_some() {
+                n.cells = element_volume(n.size_pct);
+            }
             if self.dig {
                 n.burrow_distance = n.range.min(BURROW_DIST_CAP);
                 n.burrow_width = scale(n.width, n.size_pct).min(BURROW_WIDTH_CAP);
@@ -1005,6 +1065,8 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     lightning: false,
                     volcano: false,
                     share: 1,
+                    ray: 0,
+                    rest: (0, 0),
                 });
                 parts.apply(t, nodes.last_mut()?);
                 parts = Components::default();
@@ -1489,10 +1551,12 @@ fn split_branch(mut b: Body, k: u8, branches: u8) -> Body {
     b.vy = b.node.velocity(vy);
     if b.node.emitter {
         let by = u16::from(branches.max(1));
-        b.node = b.node.shared(by);
+        let ray = u32::from(b.node.ray) * u32::from(by) + u32::from(k);
+        let ray = u16::try_from(ray).unwrap_or(NO_PART);
+        b.node = b.node.shared(by).with_rest(ray, (u16::from(k), by));
         b.vx = root_part(b.vx, by);
         b.vy = root_part(b.vy, by);
-        b.age = root_part(i32::from(b.age), by) as u16; // <= age
+        b.age = (root_part(i32::from(b.age), by) as u16).max(1); // <= age, which has begun
         b.trail_left /= by;
         b.burrow_left /= by;
     }
@@ -1556,8 +1620,9 @@ fn launch_velocity(node: &Node, dir: (i32, i32), power: u8) -> (Fx, Fx) {
 impl Node {
     /// One ray's part of this emission when `by` rays share it. Everything rounds down, which gives
     /// the same after five halvings as after one thirty-second. What a spell cannot do without
-    /// keeps one unit: a reach, a width, a percentage, a turn. Damage and volume may reach zero,
-    /// so many small rays never add up to more than the one. Counts stay whole: rebounds, rays.
+    /// keeps one unit: a reach, a width, a percentage, a turn. What is left over of the damage and
+    /// the material waits in `rest`, so that all rays together have exactly what one would.
+    /// Counts stay whole: rebounds, rays.
     fn shared(mut self, by: u16) -> Node {
         if by <= 1 {
             return self;
@@ -1570,16 +1635,19 @@ impl Node {
             *ticks = (base + bought / by).max(1);
         }
         self.share = self.share.saturating_mul(by);
+        self.rest = (self.damage % by, self.cells % by);
         self.damage /= by;
         if self.ball {
             self.speed = root_part(self.speed, by).max(1);
         }
         self.range = some(self.range);
-        self.cells = if self.kind == DeliveryKind::Paint {
-            some(self.cells)
+        if self.kind == DeliveryKind::Paint {
+            // Ink is the length of the line, thus a reach.
+            self.cells = some(self.cells);
+            self.rest.1 = 0;
         } else {
-            self.cells / by
-        };
+            self.cells /= by;
+        }
         if self.kind == DeliveryKind::Brush {
             self.width = some(self.width);
         }
@@ -1596,6 +1664,37 @@ impl Node {
         if let Some((_, _, radius)) = &mut self.gas_emit {
             *radius = some(u16::from(*radius)) as u8; // <= radius
         }
+        self
+    }
+
+    /// Ray `k` of this emission, released by a carrier that was ray `parent` itself. Every release
+    /// of a trigger deals the whole of its carrier's part again.
+    fn dealt(&self, parent: u16, k: u8) -> Node {
+        let ray = u32::from(parent) * u32::from(self.copies.max(1)) + u32::from(k);
+        let ray = u16::try_from(ray).unwrap_or(NO_PART);
+        self.with_rest(ray, (ray, self.share))
+    }
+
+    /// This ray as number `ray`, with part `i` of `n` of what was left over.
+    fn with_rest(mut self, ray: u16, (i, n): (u16, u16)) -> Node {
+        if !self.emitter {
+            return self;
+        }
+        self.ray = ray;
+        if i >= n || ray == NO_PART {
+            (self.damage, self.cells) = (
+                0,
+                if self.kind == DeliveryKind::Paint {
+                    self.cells
+                } else {
+                    0
+                },
+            );
+        } else {
+            self.damage += part_of(u32::from(self.rest.0), i, n) as u16; // <= the whole
+            self.cells += part_of(u32::from(self.rest.1), i, n) as u16; // <= the whole
+        }
+        self.rest = (0, 0);
         self
     }
 
@@ -1619,7 +1718,7 @@ impl Node {
 
     /// Damage at the centre of a ray's own blast.
     pub(super) fn blast_damage(&self, b: &crate::tables::BlastProps) -> u16 {
-        super::actors::blast_damage(b.damage, self.power_pct, self.share)
+        super::actors::blast_damage(b.damage, self.power_pct, (self.ray, self.share))
     }
 
     pub(super) fn blast_reach(&self, b: &crate::tables::BlastProps) -> i32 {
@@ -1685,6 +1784,8 @@ fn fill_guide(origin: &Origin, path: &mut Vec<Px>) {
 /// Where a cast is fired from.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Origin {
+    /// The ray that released this one, or 0 for a cast ([`Node::ray`]).
+    pub ray: u16,
     pub owner: u8,
     pub book: u8,
     pub slot: u8,
@@ -2043,7 +2144,7 @@ impl Sim {
             }
             self.emissions_left -= 1;
             let d = copy_dir(dir, node, k);
-            let (o, ray) = self.claim_journey(o, stage, *node, k);
+            let (o, ray) = self.claim_journey(o, stage, node.dealt(o.ray, k), k);
             let node = &ray;
             match node.kind {
                 DeliveryKind::Arc => {
@@ -2162,7 +2263,7 @@ impl Sim {
                 continue;
             };
             let last = *planned.pixels.last().unwrap_or(&first);
-            let (o, ray) = self.claim_journey(o, stage, *node, k);
+            let (o, ray) = self.claim_journey(o, stage, node.dealt(o.ray, k), k);
             let node = &ray;
             let mut b = self.new_body(
                 &o,
@@ -2298,6 +2399,7 @@ impl Sim {
         };
         let o = Origin {
             owner: b.owner,
+            ray: b.node.ray,
             journey: b.journey,
             book: b.book,
             slot: b.slot,
@@ -3161,6 +3263,7 @@ impl Sim {
         let (x, y) = b.px();
         let o = Origin {
             owner: b.owner,
+            ray: b.node.ray,
             journey: b.journey,
             book: b.book,
             slot: b.slot,
@@ -3453,7 +3556,7 @@ impl Sim {
                 impulse_pct: n.impulse_pct,
                 power_pct: n.power_pct,
                 crater_pct: n.crater_pct,
-                share: n.share,
+                share: (n.ray, n.share),
                 by: self.seat_byte(b.owner),
             });
         }
@@ -3464,8 +3567,7 @@ impl Sim {
             && let Some(mat) = n.element
         {
             // Element volume is a cell count. The blast radius cap does not apply.
-            let volume = element_volume(n.size_pct);
-            self.release(mat, x, y, volume, key);
+            self.release(mat, x, y, n.cells, key);
         }
         if (n.ball || n.kind == DeliveryKind::Drill)
             && let Some(mat) = n.deposit
@@ -4173,6 +4275,7 @@ impl Sim {
             if b.node.lightning {
                 let o = Origin {
                     owner: b.owner,
+                    ray: b.node.ray,
                     journey: b.journey,
                     book: b.book,
                     slot: b.slot,
@@ -4199,7 +4302,7 @@ impl Sim {
                     impulse_pct: b.node.impulse_pct,
                     power_pct: b.node.power_pct,
                     crater_pct: b.node.crater_pct,
-                    share: b.node.share,
+                    share: (b.node.ray, b.node.share),
                 });
             }
             self.place_field(b, end.0, end.1, by);
@@ -5220,6 +5323,7 @@ impl Sim {
                 (c.x, c.y)
             };
             let o = Origin {
+                ray: 0,
                 journey: 0,
                 owner: w.id,
                 book: w.seat,
@@ -5307,6 +5411,7 @@ impl Sim {
                 (c.x, c.y)
             };
             let o = Origin {
+                ray: 0,
                 journey: 0,
                 owner: w.id,
                 book,
@@ -5651,6 +5756,169 @@ mod tests {
         }
     }
 
+    /// A Ball, Split, On Impact, Power, and an Explode with a blast of 18.
+    fn split_tables() -> Tables {
+        let mut t = Tables::minimal();
+        let named = |id: &str, kind, damage| {
+            let mut m = module(kind, vec![], vec![]);
+            m.id = id.into();
+            m.stats = ModuleStats {
+                damage,
+                speed: if id == "ball" { 2_176 } else { 0 },
+                gravity_pct: 90,
+                range: 64,
+                width: 8,
+                ..ModuleStats::default()
+            };
+            m
+        };
+        t.blasts = vec![crate::tables::BlastProps {
+            radius: 17,
+            damage: 18,
+            name: "bomb".into(),
+            power: 125,
+            impulse: 9 * 256,
+            debris: None,
+            ignite_pct: 0,
+            halo_spawn: None,
+            shatter: false,
+        }];
+        let mut bomb = named("lobbed_bomb", ModuleKind::Delivery(DeliveryKind::Lob), 28);
+        bomb.stats.blast = Some(0);
+        t.modules = vec![
+            named("ball", ModuleKind::Delivery(DeliveryKind::Lob), 14),
+            named("split", ModuleKind::Modifier, 0),
+            named("on_impact", ModuleKind::Trigger(TriggerKind::OnImpact), 0),
+            named("power_up", ModuleKind::Modifier, 0),
+            named("explosive", ModuleKind::Modifier, 0),
+            bomb,
+        ];
+        t
+    }
+
+    /// Every ray of the last of `stages`, as they would launch one release after another.
+    fn last_stage(t: &Tables, rays: usize, stages: usize, power: usize) -> Vec<Node> {
+        let mut rail = vec![];
+        for k in 0..stages {
+            rail.extend(std::iter::repeat_n(2u8, usize::from(k > 0)));
+            rail.push(0);
+            rail.extend(std::iter::repeat_n(1, rays - 1));
+            rail.extend(std::iter::repeat_n(3, power));
+            rail.push(4);
+        }
+        let nodes = compile(t, &wand(&rail), false).unwrap();
+        assert_eq!(nodes.len(), stages);
+        let mut parents = vec![0u16];
+        let mut out = vec![];
+        for n in &nodes {
+            out = parents
+                .iter()
+                .flat_map(|p| (0..n.copies).map(|k| n.dealt(*p, k)))
+                .collect();
+            parents = out.iter().map(|n: &Node| n.ray).collect();
+        }
+        out
+    }
+
+    #[test]
+    fn all_rays_of_a_stage_add_up_to_exactly_one_spell() {
+        let t = split_tables();
+        let blast = &t.blasts[0];
+        for power in [0usize, 1, 7] {
+            for (stages, counts) in [
+                (1, vec![1usize, 2, 3, 5, 6, 10, 46, 99]),
+                (2, vec![2, 3, 6, 10, 28]),
+                (3, vec![2, 3, 7]),
+                (5, vec![2, 3]),
+            ] {
+                let one = &last_stage(&t, 1, 1, power)[0];
+                for rays in counts {
+                    if (rays + power + 3) * stages > crate::SPELL_MAX_MODULES {
+                        continue;
+                    }
+                    let all = last_stage(&t, rays, stages, power);
+                    let what = format!("{rays} rays, {stages} stages, {power} Power");
+                    assert_eq!(all.len(), rays.pow(stages as u32), "{what}");
+                    let direct: u32 = all.iter().map(|n| u32::from(n.damage)).sum();
+                    let burst: u32 = all.iter().map(|n| u32::from(n.blast_damage(blast))).sum();
+                    assert_eq!(direct, u32::from(one.damage), "{what}: direct");
+                    assert_eq!(burst, u32::from(one.blast_damage(blast)), "{what}: blast");
+                    // No ray has more than one point above another.
+                    let of = |f: &dyn Fn(&Node) -> u16| {
+                        let v: Vec<_> = all.iter().map(f).collect();
+                        (*v.iter().min().unwrap(), *v.iter().max().unwrap())
+                    };
+                    for (least, most) in [of(&|n| n.damage), of(&|n| n.blast_damage(blast))] {
+                        assert!(most - least <= 1, "{what}: {least} to {most}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The remainder is dealt over the whole fan, not to one edge of it.
+    #[test]
+    fn a_remainder_is_spread_evenly_over_the_fan() {
+        let t = split_tables();
+        let hits: Vec<_> = last_stage(&t, 28, 1, 0).iter().map(|n| n.damage).collect();
+        assert_eq!(hits.iter().sum::<u16>(), 14);
+        for pair in hits.chunks(2) {
+            assert_eq!(pair.iter().sum::<u16>(), 1, "{hits:?}");
+        }
+    }
+
+    /// 41 to the third is more rays than two bytes count. Those past the last number have nothing,
+    /// and neither has anything they release.
+    #[test]
+    fn more_rays_than_can_be_counted_only_lose() {
+        let t = split_tables();
+        let all = last_stage(&t, 28, 3, 0);
+        assert_eq!(all.len(), 21_952);
+        assert_eq!(all.iter().map(|n| u32::from(n.damage)).sum::<u32>(), 14);
+        let all = last_stage(&t, 41, 3, 0);
+        assert_eq!(all.len(), 68_921);
+        assert!(all.iter().map(|n| u32::from(n.damage)).sum::<u32>() <= 14);
+        let burst = |n: &Node| u32::from(n.blast_damage(&t.blasts[0]));
+        assert!(all.iter().map(burst).sum::<u32>() <= 18);
+        let last = all.last().unwrap();
+        assert_eq!(
+            (last.ray, last.share, last.damage, burst(last)),
+            (NO_PART, NO_PART, 0, 0)
+        );
+        assert_eq!(last.dealt(last.ray, 0).damage, 0);
+        // Rebounds go on dividing in the same way.
+        let mut b = last_stage(&t, 41, 3, 0)[1_000];
+        for _ in 0..3 {
+            b = b.shared(2).with_rest(NO_PART, (1, 2));
+            assert_eq!((b.damage, burst(&b)), (0, 0));
+        }
+    }
+
+    /// Two children of a rebound have exactly what their parent had, five times over.
+    #[test]
+    fn the_children_of_a_rebound_share_out_their_parent() {
+        let t = split_tables();
+        let one = last_stage(&t, 1, 1, 3)[0];
+        let mut balls = vec![one];
+        for generation in 1..=5u32 {
+            balls = balls
+                .iter()
+                .flat_map(|b| (0..2u16).map(|k| b.shared(2).with_rest(b.ray * 2 + k, (k, 2))))
+                .collect();
+            assert_eq!(balls.len(), 2usize.pow(generation));
+            assert!(balls.iter().all(|b| b.share == 1 << generation));
+            let direct: u32 = balls.iter().map(|b| u32::from(b.damage)).sum();
+            let burst: u32 = balls
+                .iter()
+                .map(|b| u32::from(b.blast_damage(&t.blasts[0])))
+                .sum();
+            assert_eq!(
+                (direct, burst),
+                (one.damage.into(), one.blast_damage(&t.blasts[0]).into())
+            );
+        }
+    }
+
     const MOD: u8 = 0;
     const BOLT: u8 = 1;
     const IMPACT: u8 = 2;
@@ -5729,6 +5997,7 @@ mod tests {
         }
         let sim = Sim::from_grid(t.into(), 1, level.w, level.h, &level.cells, 0);
         let o = Origin {
+            ray: 0,
             journey: 0,
             owner: 0,
             book: NO_SEAT,
@@ -5831,7 +6100,8 @@ mod tests {
                 }
                 assert!(sim.state.bodies.len() <= 32);
                 for b in &sim.state.bodies {
-                    assert_eq!(b.age, age);
+                    // The children share the flight time that is left.
+                    assert!(b.age <= age && b.node.share == 1 << (5 - b.bounces));
                     if b.id == 0
                         && let Some(p) = path.get(usize::from(age - 1))
                     {

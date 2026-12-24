@@ -3196,6 +3196,7 @@ mod tests {
         let mut events = Vec::new();
         sim.launch(
             Origin {
+                ray: 0,
                 journey: 0,
                 owner: 0,
                 book: 0,
@@ -3369,6 +3370,7 @@ mod tests {
             let mut n = s.node_of(0, 0, 0).unwrap();
             let a = s.state.artificers[0].centre();
             let origin = |x| Origin {
+                ray: 0,
                 journey: 0,
                 owner: 0,
                 book: 0,
@@ -3511,7 +3513,7 @@ mod tests {
                         blast: 0,
                         impulse_pct: 100,
                         power_pct: 100,
-                        share: 1,
+                        share: (0, 1),
                         crater_pct: 100,
                         by: NO_SEAT,
                     });

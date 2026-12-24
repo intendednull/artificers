@@ -91,8 +91,8 @@ pub(super) enum Effect {
         impulse_pct: u16,
         power_pct: u16,
         crater_pct: u16,
-        /// Rays of a Split that share this blast (1 for any other).
-        share: u16,
+        /// Which ray of a Split this is, of how many that share the blast. (0, 1) for any other.
+        share: (u16, u16),
         /// The seat that set it off (damage attribution), `actors::NO_SEAT` for none.
         by: u8,
     },
@@ -1583,7 +1583,7 @@ impl Sim {
             impulse_pct: 100,
             power_pct: 100,
             crater_pct: 100,
-            share: 1,
+            share: (0, 1),
             by,
         });
     }

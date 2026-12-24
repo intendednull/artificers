@@ -149,6 +149,7 @@ impl Sim {
                     at
                 };
                 let o = Origin {
+                    ray: 0,
                     journey: 0,
                     owner: w.id,
                     book: w.seat,
@@ -354,7 +355,7 @@ impl Sim {
             // Splash grows in rings, then spills into adjacent open cells.
             // Estimate the initial footprint from volume only. Predicting
             // subsequent flow would require changing the frozen terrain.
-            return touches(element_volume(n.size_pct).isqrt());
+            return touches(n.cells.isqrt());
         }
         if plume {
             return (n.burning_gas || matches!(n.gas_emit, Some((crate::GasSpecies::Brine, ..))))

@@ -206,29 +206,33 @@ fn shares_multiply_through_every_stage() {
                     (one.0 / balls, one.1 / balls),
                     "{blast} stage {k} of {stages}"
                 );
-                assert!(ray.0 * balls <= one.0 && ray.1 * balls <= one.1);
+                // And all of them together exactly what one would.
+                let (hit, burst) = sim::power_shares(&t, &r.0, owner).unwrap();
+                assert_eq!((hit.total, burst.total), one);
+                assert_eq!((hit.least, burst.least), ray);
+                assert!(hit.most - hit.least <= 1 && burst.most - burst.least <= 1);
             }
         }
     }
 }
 
-/// Hundreds of tiny Balls add up to no more than one of them, whatever they do on the way.
+/// Hundreds of tiny Balls add up to no more than one of them in each stage. A spread can still land
+/// a stage that a single Ball would have missed.
 #[test]
-fn a_cascade_of_splits_hurts_no_more_than_the_same_stages_unsplit() {
+fn no_stage_of_a_cascade_carries_more_than_one_ball() {
     let t = tables();
     for blast in ["", " explosive"] {
+        let (direct, burst) =
+            sim::power_values(&t, &spell(&t, &format!("ball{blast}")).0, 0).unwrap();
         for (stages, rays) in [(3usize, 3u16), (4, 3), (5, 2)] {
-            let cast = |n: u16| {
-                let stage = split(&format!("ball{blast} S"), n);
-                let s = arena(&t, &vec![stage; stages].join(" on_impact "), 60);
-                // The best of a sweep: a hit in the middle against a hit in the middle.
-                (0..=12).map(|k| hurts(&s, k * 910)).max().unwrap()
-            };
-            let (one, many) = (cast(1), cast(rays));
-            assert!(one > 0);
+            let stage = split(&format!("ball{blast} S"), rays);
+            let s = arena(&t, &vec![stage; stages].join(" on_impact "), 60);
+            let most = (0..=12).map(|k| hurts(&s, k * 910)).max().unwrap();
+            // Embers and falls are not the Balls' own.
+            let carried = u32::from(direct + burst) * stages as u32;
             assert!(
-                many <= one,
-                "{blast} {stages} stages of {rays}: {many} against {one}"
+                most <= carried,
+                "{blast} {stages} stages of {rays}: {most} of {carried}"
             );
         }
     }

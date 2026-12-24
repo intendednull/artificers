@@ -56,7 +56,8 @@ fn crowd(recipe: &str) -> Sim {
     sim
 }
 
-fn all_cast(sim: &mut Sim, aim: u16) {
+/// Returns how many rays set out.
+fn all_cast(sim: &mut Sim, aim: u16) -> usize {
     let input = TickInput {
         aim,
         act: Some(Act::Cast {
@@ -65,7 +66,10 @@ fn all_cast(sim: &mut Sim, aim: u16) {
         }),
         ..Default::default()
     };
-    sim.tick_multi(&[input; PLAYERS as usize], &mut Vec::new());
+    let mut events = Vec::new();
+    sim.tick_multi(&[input; PLAYERS as usize], &mut events);
+    let set_out = |e: &&sim::SimEvent| matches!(e, sim::SimEvent::BodySpawned { .. });
+    events.iter().filter(set_out).count()
 }
 
 fn flying(sim: &Sim) -> Vec<usize> {
@@ -82,8 +86,12 @@ fn six_players_who_cast_on_the_same_tick_all_get_every_ray_they_paid_for() {
     ] {
         // A Fan straight up, so that nothing meets the ground on the first tick.
         let mut sim = crowd(&rail(emitter, rays).replace("split_ring", "split"));
-        all_cast(&mut sim, 16_384);
-        assert_eq!(flying(&sim), [rays; PLAYERS as usize], "{emitter}");
+        let set_out = all_cast(&mut sim, 16_384);
+        assert_eq!(set_out, rays * usize::from(PLAYERS), "{emitter}");
+        // A 97th of a brush stroke is drawn within the tick.
+        if emitter != "brush:Stone" {
+            assert_eq!(flying(&sim), [rays; PLAYERS as usize], "{emitter}");
+        }
     }
 }
 

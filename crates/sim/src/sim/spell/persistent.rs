@@ -71,6 +71,8 @@ struct Watch {
     slot: u8,
     journey: u32,
     stage: u8,
+    /// The ray that left this trigger behind ([`Node::ray`]).
+    ray: u16,
     source: Footprint,
     at: Px,
     dir: (i16, i16),
@@ -171,7 +173,8 @@ impl Watches {
                 .nth(usize::from(w.stage))
                 .and_then(|g| g.last())
                 .ok_or(RestoreError::Malformed)?;
-            if node.on_expire != w.on_expire
+            if !super::counts(w.ray, node.share)
+                || node.on_expire != w.on_expire
                 || node.when_near == w.on_expire
                 || node.near_radius != w.radius
             {
@@ -452,6 +455,7 @@ impl Sim {
             slot: b.slot,
             journey: b.journey,
             stage: b.stage,
+            ray: b.node.ray,
             source,
             at,
             dir: (b.dx, b.dy),
@@ -588,6 +592,7 @@ impl Sim {
                 WatchResult::Discard => {}
                 WatchResult::Fire(at, dir) => {
                     let origin = Origin {
+                        ray: watch.ray,
                         owner: watch.owner,
                         book: watch.book,
                         slot: watch.slot,
