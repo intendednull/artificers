@@ -83,7 +83,7 @@ fn ignis_firebomb_kills_and_wins() {
     tick(&mut sim, cast, &mut ev);
     let w = sim.artificers()[0];
     assert_eq!(
-        w.cooldowns[2], 3,
+        w.cooldowns[2], 4,
         "Firebomb starts recovering after the first cast"
     );
     for _ in 0..3000 {

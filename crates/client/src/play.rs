@@ -300,7 +300,7 @@ fn build_catalog() -> Result<Catalog, String> {
         .map(|(_, l)| (l.meta.title.clone(), level_doc(l)))
         .collect();
     c.hazards = ["Lava", "Acid"].iter().filter_map(|n| c.mat(n)).collect();
-    Ok(c)
+    c.with_former_names()
 }
 
 /// Give real damage and self-owns priority. Even a miss can light the
