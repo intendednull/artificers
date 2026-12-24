@@ -667,14 +667,14 @@ mod tests {
     #[test]
     fn a_split_shows_the_total_and_what_each_ray_has() {
         let mut m = super::super::tests::workshop();
-        for key in ["ball", "explosive", "split", "split", "power_up"] {
+        for key in ["ball", "explosive", "split", "power_up"] {
             tap(&mut m, key)
         }
         let view = m.view();
         let summary = &view.nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()].label;
         // 16 and 21 without the Split.
         assert!(
-            summary.contains("16 (5 to 6 each) direct · 21 (7 each) center blast"),
+            summary.contains("16 (8 each) direct · 21 (10 to 11 each) center blast"),
             "{summary}"
         );
         let step = &view.nodes[&ids::BTN_CRAFT_TUNE_UP.id()];
