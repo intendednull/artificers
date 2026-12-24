@@ -3,60 +3,60 @@
     "name": "Ignis", "swift": "gust_wave",
     "spells": [
       ["Ember Dart", "ball straight trail cooldown_up"],
-      ["Stone Screen", "brush:Stone"],
-      ["Firebomb", "ball lob explosive size_up size_up"],
-      ["Fire Drill", "line dig element:Fire range_up range_up range_up range_up range_up"],
-      ["Burning Veil", "gas element:Oil explosive"],
-      ["Crater Fan", "ball split split explosive size_up"],
+      ["Stone Screen", "brush:Stone range_up"],
+      ["Firebomb", "ball lob element:Oil explosive size_up size_up cooldown_up"],
+      ["Fire Drill", "line dig element:Fire range_up range_up range_up range_up range_up range_up range_up"],
+      ["Burning Veil", "gas element:Oil explosive size_up size_up"],
+      ["Crater Fan", "ball on_impact ball split split explosive size_up size_up power_up"],
       ["Caldera", "ball lob bounce bounce on_impact line volcano"]
     ]
   },
   {
     "name": "Volta", "swift": "blink_step",
     "spells": [
-      ["Ice Pen", "brush:Ice"],
-      ["Flood", "liquid:Water range_up"],
-      ["Arc", "ball element:Electricity bounce"],
-      ["Wire Cutter", "line dig range_up"],
+      ["Ice Pen", "brush:Ice range_up"],
+      ["Flood", "liquid:Water range_up size_up size_up"],
+      ["Arc", "ball element:Electricity bounce power_up cooldown_up cooldown_up"],
+      ["Wire Cutter", "line dig element:Electricity range_up range_up"],
       ["Shock Flask", "ball airburst gas element:Electricity"],
-      ["Chain Fork", "ball bounce bounce bounce element:Electricity on_bounce split"],
-      ["Thunderhead", "ball weightless pulse ball lob element:Electricity"]
+      ["Chain Fork", "ball bounce on_bounce line element:Electricity range_up line element:Electricity range_up"],
+      ["Thunderhead", "ball weightless range_up pulse line element:Electricity"]
     ]
   },
   {
     "name": "Vial", "swift": "cleanse_splash",
     "spells": [
-      ["Springboard", "brush:BouncyShroom"],
+      ["Springboard", "brush:BouncyShroom range_up size_up"],
       ["Acid Drop", "ball element:Acid"],
-      ["Acid Trail", "ball element:Acid trail"],
-      ["Solvent", "gas dig range_up"],
-      ["Geyser", "ball on_impact liquid:Acid"],
-      ["Cavern Mist", "ball dig on_impact gas element:ArcaneFlux"],
-      ["Fuse Garden", "line transmute:Gunpowder trail short_fuse gas element:Fire"]
+      ["Acid Trail", "ball element:Acid trail cooldown_up"],
+      ["Solvent", "gas dig element:Acid range_up cooldown_up"],
+      ["Geyser", "ball on_impact liquid:Acid explosive size_up size_up"],
+      ["Cavern Mist", "ball dig on_impact gas element:ArcaneFlux size_up size_up"],
+      ["Fuse Garden", "line transmute:Gunpowder trail size_up size_up size_up range_up short_fuse gas element:Fire"]
     ]
   },
   {
     "name": "Geoclast", "swift": "vine_grapple",
     "spells": [
-      ["Stone Brush", "brush:Stone"],
-      ["Ice Rampart", "line create_terrain:Ice~1818181818181818"],
-      ["Drill Bit", "ball dig"],
-      ["Breach", "line dig range_up range_up"],
-      ["Sandfall", "gas create_terrain:Sand"],
-      ["Fault Seeds", "line pulse ball when_near line shatter"],
-      ["Bastion", "ball create_terrain:Stone~818181818142423c size_up size_up"]
+      ["Stone Brush", "brush:Stone range_up"],
+      ["Ice Rampart", "line create_terrain:Ice~1818181818181818 size_up"],
+      ["Drill Bit", "ball dig explosive cooldown_up"],
+      ["Breach", "line dig range_up range_up size_up"],
+      ["Sandfall", "gas create_terrain:Sand explosive size_up"],
+      ["Fault Seeds", "line explosive pulse ball when_near line shatter"],
+      ["Bastion", "ball create_terrain:Stone~818181818142423c explosive size_up size_up"]
     ]
   },
   {
     "name": "Zephyr", "swift": "gust_wave",
     "spells": [
-      ["Shock Fog", "gas element:Electricity"],
-      ["Updraft", "gas element:ArcaneFlux"],
+      ["Shock Fog", "gas element:Electricity cooldown_up"],
+      ["Updraft", "gas element:ArcaneFlux carry"],
       ["High Tide", "liquid:Water range_up"],
-      ["Scouring Mist", "gas dig"],
-      ["Windbreak", "ball repulsion force_up duration_up"],
-      ["Steam Engine", "ball on_impact gas element:Water size_up"],
-      ["Eye of the Storm", "ball black_hole duration_up duration_up size_up on_impact gas element:Snow"]
+      ["Scouring Mist", "gas dig element:Water range_up"],
+      ["Windbreak", "ball repulsion explosive force_up duration_up"],
+      ["Steam Engine", "ball on_impact gas element:Water size_up size_up cooldown_up"],
+      ["Eye of the Storm", "ball black_hole duration_up duration_up duration_up size_up size_up on_impact gas element:Water size_up"]
     ]
   }
 ]

@@ -85,7 +85,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Split",
-        summary: "Each level adds one ray at full Power. Choose Fan or Ring. Your points are the only limit.",
+        summary: "Each level adds one ray. The rays share the spell: two have half of it each. Choose Fan or Ring.",
     },
     KeywordEntry {
         key: "Trigger",
@@ -423,7 +423,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Enhancement"],
         ),
         "split" | "split_ring" => (
-            "Add one full-power ray per level, as many as your points allow. Choose a Fan or Ring. Try Split after On Bounce.",
+            "Add one ray per level. The rays share the spell: two have half of it each. Choose a Fan or Ring. Try Split after On Bounce.",
             &["Modifier", "Split"],
         ),
         "carry" => (

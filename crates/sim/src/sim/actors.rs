@@ -8,13 +8,16 @@
 use serde::{Deserialize, Serialize};
 
 use super::Sim;
+use super::ca::{cell_rng, tick_key};
 use super::status;
 use crate::tables::StatusKind;
 use crate::trig::isqrt;
 use crate::{
     ARTIFICER_H, ARTIFICER_W, ArtificerId, DamageCause, DamageKind, FOOTSTEP_PX, Fx, MatId, Phase,
-    Px, STATUS_KINDS, SeatId, SimEvent, Tables, TurnPhase,
+    Px, STATUS_KINDS, SeatId, SimEvent, StampKind, Tables, TurnPhase,
 };
+
+const SALT_CRUMBLE: u64 = 0x4352_554D_424C_4500;
 
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
 
@@ -68,6 +71,11 @@ const IMPACT_MAX: u16 = 20;
 pub(super) const REST_SPEED: Fx = 64;
 /// How far a buried artificer is lifted out of the terrain per tick, at most.
 const UNSTICK_PX: i32 = 24;
+/// Ticks inside solid rock, with nowhere to lift them, before it crumbles around a player at the
+/// top edge: a third of a second.
+const ENTOMBED_TICKS: u8 = 20;
+/// Ticks between later tries to find them a free place.
+const ENTOMBED_RETRY: u32 = 64;
 /// Map edges for artificers (QA1 F4, Neon's ruling): `false` = the left and right edges are walls
 /// (only the bottom is the abyss); `true` = walking or flying off a side rings out, as the
 /// bottom does. Bodies always leave through the sides and the bottom; the sky stays open to them.
@@ -242,14 +250,15 @@ fn impact_damage(excess: i32, per: i32) -> u16 {
 
 // ------------------------------------------------------------------------ grid queries
 
-pub(super) fn blast_damage(base: u16, power_pct: u16) -> u16 {
-    ((u32::from(base) * u32::from(power_pct) / 100).min(u32::from(u16::MAX))) as u16
+pub(super) fn blast_damage(base: u16, power_pct: u16, (ray, share): (u16, u16)) -> u16 {
+    let whole = u32::from(base) * u32::from(power_pct) / 100;
+    super::spell::part_of(whole, ray, share).min(u32::from(u16::MAX)) as u16
 }
 
 /// The shockwave reaches farther than the crater. Actor damage and the
 /// frozen-world aim guide both measure this from the actor's centre.
-pub(super) fn blast_reach(b: &crate::tables::BlastProps, crater_pct: u16) -> i32 {
-    i32::from(super::ca::scaled_blast_radius(b, crater_pct)) + BLAST_REACH
+pub(super) fn blast_reach(b: &crate::tables::BlastProps, crater_pct: u16, share: u16) -> i32 {
+    i32::from(super::ca::scaled_blast_radius(b, crater_pct)) + BLAST_REACH / i32::from(share.max(1))
 }
 
 impl Sim {
@@ -578,6 +587,7 @@ impl Sim {
             self.count_hover(thrust);
             self.state.artificers[i] = w;
         }
+        self.free_the_entombed(out);
     }
 
     /// Moves every living artificer one tick using per-seat movement `intents` (Live / open Sandbox).
@@ -601,6 +611,77 @@ impl Sim {
             self.count_hover(thrust);
             self.state.artificers[i] = w;
         }
+        self.free_the_entombed(out);
+    }
+
+    /// Whoever was lifted all the way to the top edge and is still encased there gets a hole of their
+    /// own size, so they can walk, dig or fall out of it (INV-6). Rock that nothing can break moves them
+    /// to the nearest free place instead, wherever that is.
+    fn free_the_entombed(&mut self, out: &mut Vec<SimEvent>) {
+        for i in 0..self.state.artificers.len() {
+            let w = &self.state.artificers[i];
+            let (px, py) = w.px();
+            // The search below looks at the whole map, so a hopeless case retries only now and then.
+            let due = w.stuck == ENTOMBED_TICKS
+                || w.stuck > ENTOMBED_TICKS && self.state.tick.is_multiple_of(ENTOMBED_RETRY);
+            if !w.alive || py > 0 || !due || !self.overlaps_solid(px, py) {
+                continue;
+            }
+            let key = tick_key(self.state.seed, self.state.tick, SALT_CRUMBLE);
+            for y in py..py + H {
+                for x in px..px + W {
+                    let breaks = self.cell_mat(x, y).is_some_and(|m| {
+                        let i = self.info(m);
+                        matches!(i.phase, Phase::Solid | Phase::Powder) && i.hardness < u8::MAX
+                    });
+                    if breaks {
+                        let air = self.new_cell(MatId::AIR, cell_rng(key, x as u16, y as u16));
+                        self.put(x as u16, y as u16, air); // on the grid (cell_mat)
+                    }
+                }
+            }
+            let at = self.state.artificers[i].centre();
+            out.push(SimEvent::Stamp {
+                kind: StampKind::Erase,
+                at,
+                to: at,
+                size: ARTIFICER_W,
+                mat: MatId::AIR,
+            });
+            if !self.free(px, py)
+                && let Some((nx, ny)) = self.nearest_free(px, py)
+            {
+                let w = &mut self.state.artificers[i];
+                (w.x, w.y) = ((nx << 8) | 0x80, (ny << 8) | 0x80);
+                (w.vx, w.vy) = (0, 0);
+                w.fall_top = ny;
+            }
+        }
+    }
+
+    /// A free hitbox position near `(px, py)`, ring by ring over the whole map. Looks at one in
+    /// sixteen, others at each retry, so a map without any costs little per tick.
+    fn nearest_free(&self, px: i32, py: i32) -> Option<(i32, i32)> {
+        const STEP: i32 = 4;
+        let (w, h) = (i32::from(self.state.w) - W, i32::from(self.state.h) - H);
+        let retry = (self.state.tick / ENTOMBED_RETRY % 16) as i32;
+        let (cx, cy) = (px + retry % STEP, py + retry / STEP);
+        let open =
+            |(x, y): &(i32, i32)| (0..=w).contains(x) && (0..=h).contains(y) && self.free(*x, *y);
+        (0..=w.max(h) / STEP + 1).find_map(|ring| {
+            let r = ring * STEP;
+            let along = (-ring..=ring).flat_map(|k| {
+                let k = k * STEP;
+                [
+                    (cx + k, cy + r),
+                    (cx + k, cy - r),
+                    (cx + r, cy + k),
+                    (cx - r, cy + k),
+                ]
+            });
+            let near = |&(x, y): &(i32, i32)| ((x - px).pow(2) + (y - py).pow(2), y, x);
+            along.filter(open).min_by_key(near)
+        })
     }
 
     /// Counts one tick of hover thrust at column `x` for the tick's sound statistics.
@@ -928,12 +1009,12 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn blast_actors(
         &mut self,
-        x: u16,
-        y: u16,
+        (x, y): (u16, u16),
         blast: u8,
         impulse_pct: u16,
         power_pct: u16,
         crater_pct: u16,
+        share: (u16, u16),
         by: u8,
         out: &mut Vec<SimEvent>,
     ) {
@@ -942,7 +1023,7 @@ impl Sim {
             return;
         };
         let imp_pct = i64::from(impulse_pct);
-        let reach = blast_reach(b, crater_pct);
+        let reach = blast_reach(b, crater_pct, share.1);
         let reach64 = i64::from(reach);
         let (x, y) = (i32::from(x), i32::from(y));
         let push = |vx: &mut Fx, vy: &mut Fx, dx: i32, dy: i32, limit: Fx| -> Option<i32> {
@@ -979,7 +1060,7 @@ impl Sim {
             }
             let c = w.centre();
             if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y, MAX_SPEED) {
-                let base = i64::from(blast_damage(b.damage, power_pct));
+                let base = i64::from(blast_damage(b.damage, power_pct, share));
                 let dmg = (base * i64::from(fall) + reach64 - 1) / reach64;
                 status::hurt(
                     &t,

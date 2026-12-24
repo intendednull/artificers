@@ -721,7 +721,7 @@ impl GasField {
     /// The slight alternating cross-current sheds a pair of eddies behind the advancing tip.
     pub(super) fn inject_gas_stream(
         &mut self,
-        (species, amount, radius, size_pct): (Vapor, u16, u8, u16),
+        (species, amount, radius, size_pct, share): (Vapor, u16, u8, u16, u16),
         from: (i32, i32),
         to: (i32, i32),
         (dx, dy): (i32, i32),
@@ -738,9 +738,10 @@ impl GasField {
         // four cells in the practice cavern. Keep fractional outer rings so
         // one purchase changes coverage on both small and large maps.
         let basic = Self::scale_ref_radius(2, w).clamp(1, 4);
-        let width_pct =
-            (basic * i32::from(size_pct)).clamp(100, i32::from(crate::enhancement::GAS_SIDE) * 100);
-        let legacy_width = Self::scale_ref_radius(i32::from(radius) / 2, w).clamp(1, 4);
+        let width_pct = (basic * i32::from(size_pct) * i32::from(share.max(1)))
+            .clamp(100, i32::from(crate::enhancement::GAS_SIDE) * 100);
+        let whole_radius = i32::from(radius) * i32::from(share.max(1));
+        let legacy_width = Self::scale_ref_radius(whole_radius / 2, w).clamp(1, 4);
         let denom = steps.max(1);
         for step in 0..=steps {
             let cx = sx + rx * step / denom;
@@ -753,7 +754,11 @@ impl GasField {
                 }
                 break;
             }
-            let radius_pct = if size_pct <= 100 {
+            let radius_pct = if share > 1 {
+                // One ray's part of the whole cone, as wide for its length as ever.
+                let whole = width_pct.max(legacy_width * 100);
+                (step * whole / denom / i32::from(share)).min(step * 50)
+            } else if size_pct <= 100 {
                 (step * legacy_width / denom).min(step / 2) * 100
             } else {
                 // Size widens the cone as well as the final cross-section.
@@ -1097,7 +1102,7 @@ impl GasField {
         }
         if t < 42 {
             self.inject_gas_stream(
-                (Vapor::Reactive(GasSpecies::Miasma), GAS_DENS_MAX, 5, 100),
+                (Vapor::Reactive(GasSpecies::Miasma), GAS_DENS_MAX, 5, 100, 1),
                 (384, 186),
                 (384 - ((t as i32 + 1) * 10).min(103), 186),
                 (-16384, 0),
@@ -2969,7 +2974,7 @@ mod tests {
         for tick in 1..=900 {
             if tick <= 42 {
                 sim.ensure_gas().inject_gas_stream(
-                    (Vapor::Reactive(GasSpecies::Miasma), GAS_DENS_MAX, 5, 100),
+                    (Vapor::Reactive(GasSpecies::Miasma), GAS_DENS_MAX, 5, 100, 1),
                     (140, 144),
                     (247, 144),
                     (16384, 0),
@@ -3191,6 +3196,7 @@ mod tests {
         let mut events = Vec::new();
         sim.launch(
             Origin {
+                ray: 0,
                 journey: 0,
                 owner: 0,
                 book: 0,
@@ -3364,6 +3370,7 @@ mod tests {
             let mut n = s.node_of(0, 0, 0).unwrap();
             let a = s.state.artificers[0].centre();
             let origin = |x| Origin {
+                ray: 0,
                 journey: 0,
                 owner: 0,
                 book: 0,
@@ -3506,6 +3513,7 @@ mod tests {
                         blast: 0,
                         impulse_pct: 100,
                         power_pct: 100,
+                        share: (0, 1),
                         crater_pct: 100,
                         by: NO_SEAT,
                     });

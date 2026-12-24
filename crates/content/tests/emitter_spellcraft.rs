@@ -985,7 +985,7 @@ fn one_surface_prefers_transmute_then_shatter_then_dig_in_any_order() {
 }
 
 #[test]
-fn fans_only_change_shape_and_count_with_no_hidden_damage_tier() {
+fn a_fan_shares_the_spell_with_no_hidden_damage_tier() {
     let t = tables();
     let spec = |r: &str| sim::opening_shot(&t, &recipe(&t, r).spells[0].0).unwrap();
     for fan in [
@@ -996,18 +996,19 @@ fn fans_only_change_shape_and_count_with_no_hidden_damage_tier() {
         "split_ring split_ring split_ring split_ring",
         "split split split split split split split split split split split split",
     ] {
+        let rays = fan.split(' ').count() as u16 + 1;
         for levels in [0, 1, 3, 6, 18, 30] {
             let r = format!("ball {}", "power_up ".repeat(levels));
             let stats = spec(&r).1;
             assert_eq!(stats.damage, 14 * (100 + 20 * levels as u16) / 100);
-            assert_eq!(spec(&format!("{r}{fan}")).1.damage, stats.damage);
+            assert_eq!(spec(&format!("{r}{fan}")).1.damage, stats.damage / rays);
             assert_eq!(
                 spec(&format!("{r}range_up bounce bounce")).1.damage,
                 stats.damage
             );
             assert_eq!(
                 spec(&format!("liquid:Water {fan}")).1.cells,
-                spec("liquid:Water").1.cells
+                spec("liquid:Water").1.cells / rays
             );
         }
     }
@@ -1197,7 +1198,13 @@ fn power_reaches_every_ray_and_the_blast_without_a_second_line_hit() {
                 &t,
                 &format!("ball {fan} explosive {}", "power_up ".repeat(levels)),
             );
-            assert_eq!(sim::power_values(&t, &b.spells[0].0, 0), Some(expected));
+            let rays = fan.split_whitespace().count() as u16 + 1;
+            let (hit, blast) = sim::power_shares(&t, &b.spells[0].0, 0).unwrap();
+            assert_eq!((hit.total, blast.total), expected);
+            assert_eq!(
+                sim::power_values(&t, &b.spells[0].0, 0),
+                Some((expected.0 / rays, expected.1 / rays))
+            );
         }
     }
     let mut init = MatchInit::duel(98, &t);

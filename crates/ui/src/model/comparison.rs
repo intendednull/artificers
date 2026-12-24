@@ -34,7 +34,12 @@ impl Comparison {
     pub fn chips(&self) -> Vec<String> {
         let mut chips = vec![crate::fmt_pts(self.price), wait(self.ticks)];
         if let Some(p) = self.power {
-            chips.push(format!("Peak hit {} · Blast {}", p.direct, p.blast));
+            chips.push(format!(
+                "{}Peak hit {} · Blast {}",
+                all_rays(&p),
+                p.direct_total,
+                p.blast_total
+            ));
             chips.push(extent(p.extent, false));
         }
         chips
@@ -50,16 +55,26 @@ impl Comparison {
         Some(if compact {
             format!(
                 "{price} · {turns}/{live} · Hit {} · Blast {} · {size}",
-                p.direct, p.blast
+                p.direct_total, p.blast_total
             )
         } else {
             format!(
-                "{price} · {} · Hit {} · Blast {} · {size}",
+                "{price} · {} · {}Hit {} · Blast {} · {size}",
                 wait(self.ticks),
-                p.direct,
-                p.blast
+                all_rays(&p),
+                p.direct_total,
+                p.blast_total
             )
         })
+    }
+}
+
+/// The numbers are those of all rays of a Split together. Say so where there is room.
+fn all_rays(p: &sim::CastStats) -> &'static str {
+    if p.direct_total > p.direct || p.blast_total > p.blast {
+        "All rays: "
+    } else {
+        ""
     }
 }
 

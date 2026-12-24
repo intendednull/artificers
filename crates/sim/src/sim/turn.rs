@@ -718,6 +718,7 @@ impl Sim {
         });
         let c = w.centre();
         let origin = Origin {
+            ray: 0,
             journey: self.begin_journey(wi, slot),
             owner: w.id,
             book: w.seat,
@@ -795,6 +796,7 @@ impl Sim {
             power: 100,
         });
         let origin = Origin {
+            ray: 0,
             journey: self.begin_journey(wi, slot),
             owner: w.id,
             book: w.seat,

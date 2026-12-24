@@ -10,9 +10,22 @@ struct Lesson {
     spells: [(String, String); sim::SLOTS],
 }
 
-pub fn books(t: &Tables) -> Result<Vec<(Spellbook, [String; sim::SLOTS])>, String> {
-    let lessons: Vec<Lesson> = serde_json::from_str(include_str!("../../../content/workshop.json"))
-        .map_err(|e| e.to_string())?;
+type Named = (Spellbook, [String; sim::SLOTS]);
+
+/// The five ready-made books, each worth the whole budget.
+pub fn books(t: &Tables) -> Result<Vec<Named>, String> {
+    read(t, include_str!("../../../content/workshop.json"))
+}
+
+/// Ready-made books as they were before a change to their recipes. A player's copy saves its recipes and
+/// not the authored titles, so this list is how an old copy keeps its spell names. Nothing else reads
+/// it: it never offers a book and never changes one. Add the old version here whenever a recipe changes.
+pub fn former_books(t: &Tables) -> Result<Vec<Named>, String> {
+    read(t, include_str!("../../../content/workshop-former.json"))
+}
+
+fn read(t: &Tables, json: &str) -> Result<Vec<Named>, String> {
+    let lessons: Vec<Lesson> = serde_json::from_str(json).map_err(|e| e.to_string())?;
     lessons
         .into_iter()
         .map(|lesson| {
@@ -85,6 +98,34 @@ pub fn recipe(t: &Tables, slot: usize, recipe: &str) -> Result<SpellRef, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// So a later change to a price or a rune can't quietly leave points over again.
+    #[test]
+    fn every_ready_made_book_spends_the_whole_budget_on_active_runes() {
+        let t = crate::compile(&crate::load(&crate::builtin::files()).unwrap()).unwrap();
+        for (book, names) in books(&t).unwrap() {
+            let prices: Vec<_> = book
+                .spells
+                .iter()
+                .chain(&book.ultimates)
+                .zip(&names)
+                .map(|(s, name)| {
+                    let active = sim::rune_activity(&t, &s.0);
+                    for (r, on) in s.0.iter().zip(active) {
+                        let id = &t.modules[usize::from(r.module)].id;
+                        assert!(on || id == "stamp_row", "{name}: {id} is Idle");
+                    }
+                    (name.as_str(), sim::spell_points(&t, &s.0))
+                })
+                .collect();
+            assert_eq!(
+                sim::book_points(&t, &book),
+                sim::BOOK_MAX_PTS,
+                "{}: {prices:?}",
+                book.name
+            );
+        }
+    }
+
     #[test]
     fn every_workshop_lesson_is_active_and_available_to_humans_and_bots() {
         let t = crate::compile(&crate::load(&crate::builtin::files()).unwrap()).unwrap();

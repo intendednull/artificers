@@ -721,10 +721,24 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
                 } else {
                     0
                 };
-                let Some(base @ 1..=600) = ticks.checked_sub(extra) else {
-                    return Err(RestoreError::Malformed);
-                };
-                TriggerKind::Timer { ticks: base }
+                if n.share > 1 {
+                    // A shared delay is rounded, thus only its ceiling can be checked: the longest
+                    // one an unshared spell could buy, already halved at least.
+                    let longest = super::spell::fuse_extension(bounds::MAX_DURATION_PERCENT) / 2;
+                    if ticks == 0 || ticks > 600 + longest {
+                        return Err(RestoreError::Malformed);
+                    }
+                    let any = tables.modules.iter().find_map(|m| match m.kind {
+                        ModuleKind::Trigger(k @ TriggerKind::Timer { .. }) => Some(k),
+                        _ => None,
+                    });
+                    any.ok_or(RestoreError::Malformed)?
+                } else {
+                    let Some(base @ 1..=600) = ticks.checked_sub(extra) else {
+                        return Err(RestoreError::Malformed);
+                    };
+                    TriggerKind::Timer { ticks: base }
+                }
             }
             other => other,
         };
@@ -737,6 +751,16 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
         }
     }
 
+    // A ray of a Split may have less than the plainest spell, but never nothing. No other has a
+    // share, and each stage multiplies it by its rays.
+    let least = |base: u16| if n.share > 1 { 1 } else { base };
+    if n.share == 0
+        || (n.share > 1 && !n.emitter)
+        || !super::spell::counts(n.ray, n.share)
+        || n.rest != (0, 0)
+    {
+        return Err(RestoreError::Malformed);
+    }
     let bomb = tables
         .modules
         .iter()
@@ -748,8 +772,8 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
         || ((n.neutral_gas || n.burning_gas) && (m.id != "gas" || n.gas_emit.is_none()))
         || !(bounds::PULSE_START..=bounds::PULSE_LIMIT).contains(&u16::from(n.pulse_limit))
         || n.split > MAX_COPIES
-        || !(100..=bounds::MAX_DURATION_PERCENT).contains(&n.duration)
-        || !(100..=bounds::MAX_PERCENT).contains(&n.size_pct)
+        || !(least(100)..=bounds::MAX_DURATION_PERCENT).contains(&n.duration)
+        || !(least(100)..=bounds::MAX_PERCENT).contains(&n.size_pct)
         || [n.deposit, n.element, n.transmute]
             .into_iter()
             .flatten()
@@ -757,19 +781,20 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
         || n.blast
             .is_some_and(|bi| usize::from(bi) >= tables.blasts.len())
         || !(100..=bounds::MAX_PERCENT).contains(&n.power_pct)
-        || !(100..=bounds::MAX_PERCENT).contains(&n.force_pct)
+        || !(least(100)..=bounds::MAX_PERCENT).contains(&n.force_pct)
         || (n.sticky && !n.ball)
         || ((n.carry || n.warp) && !n.emitter)
         || (n.pulse || n.when_near || n.on_expire) && n.trigger != Some(TriggerKind::OnImpact)
         || u8::from(n.pulse) + u8::from(n.when_near) + u8::from(n.on_expire) > 1
-        || (n.when_near && !(bounds::SENSOR_BASE..=bounds::WORLD_SPAN).contains(&n.near_radius))
+        || (n.when_near
+            && !(least(bounds::SENSOR_BASE)..=bounds::WORLD_SPAN).contains(&n.near_radius))
         || (!n.when_near && n.near_radius != 0)
         || (n.on_expire && m.id != "gas" && !n.volcano && n.vortex_radius == 0)
         || (n.wind_pct != m.stats.wind_pct && !(n.ball && n.wind_pct == 0))
         || n.range > max_range
         || (n.width != m.stats.width
             && !((m.id == "gas" && (1..=bounds::WIDTH).contains(&n.width))
-                || (m.id == "liquid" && (2..=bounds::WIDTH).contains(&n.width))))
+                || (m.id == "liquid" && (least(2)..=bounds::WIDTH).contains(&n.width))))
         || n.power != m.stats.power
         || (n.impulse != m.stats.impulse
             && !(m.id == "line" && n.impulse == super::spell::HIT_IMPULSE))
@@ -788,7 +813,25 @@ fn validate_node(tables: &Tables, caps: &TableCaps, n: &Node) -> Result<(), Rest
         || n.copies == 0
         || n.copies > MAX_COPIES
         || if m.id == "liquid" {
-            n.cells > n.width.saturating_mul(n.range)
+            // A shared jet has more volume than room in its shorter and thinner stream.
+            u64::from(n.cells) * u64::from(n.share)
+                > u64::from(n.width + n.share.min(2) - 1)
+                    * u64::from(n.range + n.share.min(2) - 1)
+                    * u64::from(n.share).pow(2)
+        } else if n.ball {
+            // The material of an Element, or one ray's part of it.
+            let most = |pct| {
+                if n.element.is_some() {
+                    bounds::element_volume(pct)
+                } else {
+                    0
+                }
+            };
+            if n.share > 1 {
+                n.cells > most(bounds::MAX_PERCENT)
+            } else {
+                n.cells != most(n.size_pct)
+            }
         } else {
             n.cells > max_cells
         }
@@ -832,6 +875,7 @@ fn validate_effect(
             impulse_pct,
             power_pct,
             crater_pct,
+            share,
             by,
         } => {
             if x >= w
@@ -840,6 +884,8 @@ fn validate_effect(
                 || !(100..=bounds::MAX_PERCENT).contains(&power_pct)
                 || impulse_pct > caps.max_impulse_pct
                 || crater_pct > caps.max_crater_pct
+                || share.1 == 0
+                || !super::spell::counts(share.0, share.1)
                 || (by != NO_SEAT && usize::from(by) >= MAX_SEATS)
             {
                 return Err(RestoreError::Malformed);
@@ -1456,6 +1502,7 @@ mod tests {
                     impulse_pct: 100,
                     power_pct: 100,
                     crater_pct: 100,
+                    share: (0, 1),
                     by: 0,
                 });
             })

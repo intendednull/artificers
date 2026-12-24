@@ -459,10 +459,11 @@ fn estimate(
         shot.blast
             .and_then(|b| sim.tables().blasts.get(usize::from(b))),
     ) {
-        let reach = i32::from(shot.blast_radius.unwrap_or(b.radius).min(88)) + 12;
+        let share = i32::from(shot.blast_share.max(1));
+        let reach = i32::from(shot.blast_radius.unwrap_or(b.radius).min(88)) + 12 / share;
         let d = dist(w.pos.x - at.x, w.pos.y - at.y);
         if d < reach {
-            dmg += (i32::from(b.damage) * (reach - d) + reach - 1) / reach;
+            dmg += (i32::from(b.damage) / share * (reach - d) + reach - 1) / reach;
         }
     }
     dmg.min(i32::from(w.hp))

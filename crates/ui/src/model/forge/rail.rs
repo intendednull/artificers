@@ -113,6 +113,15 @@ pub(super) fn carry_name(emitter: &str) -> &'static str {
     }
 }
 
+/// Damage of all rays together, and what one of them has: `14 (4 to 5 each)`.
+pub(super) fn shared(p: sim::PowerShare) -> String {
+    match p {
+        _ if p.rays <= 1 => p.total.to_string(),
+        _ if p.least == p.most => format!("{} ({} each)", p.total, p.least),
+        _ => format!("{} ({} to {} each)", p.total, p.least, p.most),
+    }
+}
+
 pub(super) fn bonus(name: &str, levels: usize) -> String {
     match name {
         "range_up" | "size_up" | "power_up" | "force_up" => format!("+{}%", 20 * levels),
@@ -219,7 +228,7 @@ pub(super) fn launch_readout(
         _ => return None,
     };
     if matches!(id(t, &r), "ball" | "line") && level(t, rail, targets, i, "create_terrain") > 0 {
-        let side = sim::enhancement::stamp_side(size as u16);
+        let side = sim::enhancement::stamp_side(size as u16 / sim::spell_share(t, rail, i)).max(1);
         text.push_str(&format!(" · stamp {side}×{side} px"));
     }
     Some((i as u8, text))

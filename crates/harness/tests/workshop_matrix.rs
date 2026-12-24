@@ -258,6 +258,8 @@ fn raw_retired_books_cannot_bypass_the_workshop_at_start_or_late_join() {
     let mut old = current[1].clone();
     let retired = t.modules.iter().position(|m| m.id == "brine").unwrap();
     old.spells[0] = content::starter::recipe(&t, 0, "gas").unwrap();
+    // The book is full. Make room for the retired rune.
+    old.spells[1].0.clear();
     old.spells[0].0.push(ModuleRef {
         module: retired as u8,
         material: None,
