@@ -2103,7 +2103,7 @@ mod tests {
                 let power = exploding.map(|i| sim::power_shares(&t, &spell.0, i).unwrap());
                 let blast = power.map_or(0, |p| p.1.total);
                 let all = if power.is_some_and(|p| p.1.rays > 1) {
-                    " in all"
+                    "All rays: "
                 } else {
                     ""
                 };
@@ -2120,7 +2120,7 @@ mod tests {
                 for s in [
                     cost.clone(),
                     clock,
-                    format!("Peak hit {hit} · Blast {blast}{all}"),
+                    format!("{all}Peak hit {hit} · Blast {blast}"),
                     reach.into(),
                 ] {
                     assert!(chips.contains(&s), "{spec}: {chips:?} missing {s}");
