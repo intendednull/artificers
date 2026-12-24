@@ -9,6 +9,21 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**v0.40.0 (SIM 40, protocol 8) is a release candidate** (2026-12-23), not deployed yet.
+
+- **Split shares the spell** (operator, 2026-12-23). Each of N rays has 1/N of the damage, reach, size, force, duration and material, through
+  every stage of a chain and at every rebound. The remainder is dealt out, so all rays of a stage carry exactly one spell
+  ([rule](emitter-spellcraft.md#split-shares-the-spell)). The strongest known cascade fell from 2,791 damage to 59; without its Splits it does
+  71. The price stays 1 point per ray. Hot material still hurts by touch.
+- **What that costs Split:** over 120 duels per cell, books with 2, 3 and 5 rays a spell win 5, 2 and 3 against the same points in Power with the
+  league scripts, and 11, 4 and 0 with the Tactical Bot (44, 23, 5 and 53, 39, 18 before). Sharing the reach by the square root, or not at all,
+  still leaves it far behind (`split_shares`, league runner).
+- **The five ready-made books spend all 100 points.** Copies that players saved keep their recipes.
+- **Nobody stays buried at the top edge of the map.** After a third of a second a hole of their own size opens round them. Rock that nothing
+  breaks moves them to the nearest free place.
+- **Not in it:** shots that fly through airborne embers, and the limit on cloud lightning. They wait for the operator.
+- **Still slow:** a cascade can still fill the arena with 600 balls. The benchmark is on `feat/split-cascade`.
+
 **v0.39.0 (SIM 39, protocol 8) is live**, deployed and tagged at `f70d12ae` on 2026-12-23. The desktop builds are published. They also bring
 everything listed under "in the browser on top of v0.38.0" below.
 
