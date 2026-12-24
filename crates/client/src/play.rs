@@ -7774,6 +7774,8 @@ pub(crate) mod tests {
     /// the room. Each is still shown, once, and the page goes on drawing their body.
     #[test]
     fn live_trial_a_frozen_players_own_cast_is_shown_once() {
+        // Early, before the two bots of this room have a shot at them.
+        const ACT: u32 = 32;
         for frozen in [0, 200, 400] {
             for act in [Act::Cast { slot: 5, power: 30 }, Act::Swift { power: 60 }] {
                 let (mut room, mut host, mut me) = live_trial_room("OWNCAST");
@@ -7790,27 +7792,28 @@ pub(crate) mod tests {
                     for (at, (_, ev)) in (first..).zip(host.records.drain(..)) {
                         truth.extend(ev.into_iter().map(|e| (at, e)));
                     }
-                    // Jump, act in the air, then freeze until after the landing.
-                    mine.buttons = if (50..70).contains(&f) {
+                    // Jump, act in the air, then freeze until after the landing. Only a tap: the room repeats
+                    // a frozen player's last input, and a held jump would keep them up.
+                    mine.buttons = if (8..13).contains(&f) {
                         sim::buttons::HOVER
                     } else {
                         0
                     };
-                    if f == 60 {
+                    if f == ACT {
                         me.m.as_mut().unwrap().pending = Some(act);
                     }
                     owed += 16;
-                    if (61..61 + frozen / 16).contains(&f) {
+                    if (ACT + 1..ACT + 1 + frozen / 16).contains(&f) {
                         continue;
                     }
                     me.step(owed, &mut mine);
                     owed = 0;
-                    if f == 60 || f == 61 + frozen / 16 {
+                    if f == ACT || f == ACT + 1 + frozen / 16 {
                         let all = me.sim().unwrap().artificers();
                         let seat = me.local_human_seat();
                         grounded.push(all.iter().any(|w| w.seat == seat && w.grounded));
                     }
-                    if !me.records.is_empty() && f > 61 && f < 120 {
+                    if !me.records.is_empty() && f > ACT + 1 && f < ACT + 60 {
                         let sim = me.sim().unwrap();
                         let id = sim
                             .artificers()
@@ -12040,7 +12043,9 @@ pub(crate) mod tests {
             );
             assert!(dots > 1_000, "first dots compared: {dots}");
             assert!(same * 100 >= dots * 90, "{same} of {dots}");
-            assert!(step <= 10 && old_step > step, "{step} {old_step}");
+            // The dot is where the Ball is after one tick: 8.5 px, or 10.2 for a Thunderhead with a level
+            // of Range, plus the pixel its caster runs.
+            assert!(step <= 11 && old_step > step, "{step} {old_step}");
             // A knockback slides the body for a moment; the guide does not wait for it.
             assert_eq!(pct(&slid, 0.95), 0, "the pose is inside the body on screen");
             let [on, .., off] = &missed;
