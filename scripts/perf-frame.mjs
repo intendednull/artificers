@@ -19,7 +19,7 @@
 //   node scripts/perf-frame.mjs --secs 8 --scenarios cascade-cast-ball,cascade-cast-most-balls
 //
 // `cascade-still-<spell>` takes pictures instead: from the start of practice on, a clock that this
-// script moves by one frame at a time and fixed random numbers make every run draw the same frames.
+// script moves by three ticks at a time and fixed random numbers make every run draw the same frames.
 // Two builds that draw alike give the same files (`--size 800x360` for a phone):
 //
 //   node scripts/perf-frame.mjs --dist dist --out tests/out/a/frame.json --scenarios cascade-still-ball
@@ -94,7 +94,8 @@ const INIT_SCRIPT = `
     Math.random = () => next() / 2147483647;
     crypto.getRandomValues = (a) => { const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); for (let i = 0; i < b.length; i++) b[i] = next(); return a; };
   };
-  P.step = (n) => { for (let i = 0; i < n; i++) { clock += 1000 / 60; const now = waiting; waiting = []; for (const cb of now) cb(clock); } };
+  // \`n\` ticks, three for each frame drawn.
+  P.step = (n) => { for (let i = 0; i < n; i += 3) { clock += 50; const now = waiting; waiting = []; for (const cb of now) cb(clock); } };
   let lastEnd = 0;
   window.requestAnimationFrame = function(cb) {
     return origRAF(function(ts) {
@@ -566,7 +567,7 @@ async function openCascade(page, where, spell) {
   await sleep(1500);
 }
 
-/** One cast in practice, photographed at fixed frames. Every wait counts frames, not seconds. */
+/** One cast in practice, photographed at fixed ticks. Every wait counts ticks, not seconds. */
 async function stills(page, spell) {
   await openCascade(page, 'workshop', spell);
   await page.ui('act', { Click: 'btn.craft.save_back' });
@@ -577,7 +578,7 @@ async function stills(page, spell) {
   const step = (n) => page.eval(`window.__PF.step(${n})`);
   const until = async (expr) => {
     for (let i = 0; i < 1200; i++) {
-      await step(1);
+      await step(3);
       if (await page.eval(`(() => { const snap = window.__artificers_ui.snapshot(); return !!(${expr}); })()`)) return;
     }
     throw new Error(`still: never ${expr}`);
@@ -589,13 +590,13 @@ async function stills(page, spell) {
   await step(120);
   const mouse = (type, buttons) => page.cdp.send('Input.dispatchMouseEvent', { type, x: Math.round(SIZE[0] * 0.5), y: Math.round(SIZE[1] * 0.3), button: buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 }, page.sid);
   await mouse('mouseMoved', 0);
-  await step(2);
+  await step(6);
   await mouse('mousePressed', 1);
   await step(42);
   await mouse('mouseReleased', 0);
   const files = [];
   let at = 0;
-  for (const frame of (args.frames ?? '20,45,80,120,180,300').split(',').map(Number)) {
+  for (const frame of (args.frames ?? '21,45,81,120,180,300').split(',').map(Number)) {
     await step(frame - at);
     at = frame;
     await sleep(400);
