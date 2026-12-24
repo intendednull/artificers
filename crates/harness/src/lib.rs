@@ -15,6 +15,7 @@
 //! (`artificers-cli run`, `artificers-cli observe`).
 
 pub mod arena;
+pub mod cascade;
 #[cfg(feature = "online")]
 pub mod join;
 pub mod live;
