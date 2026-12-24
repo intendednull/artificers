@@ -1,10 +1,10 @@
-//! `split_cost cascade`: spells that split, and whose pieces split again.
+//! `split_cost cascade`: the most expensive spells, whose pieces release or split again.
 //!
 //! ```sh
 //! split_cost cascade                     # counts and times the worst ones in every scene
 //! split_cost cascade counts              # the same without times, for a busy machine
 //! split_cost cascade one "RECIPE" SCENE [again]   # one spell: practice, duel, live2 or live6
-//! split_cost cascade search              # looks for the worst ones: a few minutes on 4 cores
+//! split_cost cascade search              # looks for the worst that split again: a few minutes on 4 cores
 //! split_cost cascade fire                # the same among spells that burn
 //! ```
 //! For instructions, compare `perf stat -e instructions:u split_cost cascade one ...` with the same

@@ -1,8 +1,8 @@
-//! Spells that split, and whose pieces split again: the most expensive thing one spell can do. A
+//! Spells whose pieces release or split again: the most expensive thing one spell can do. A
 //! player put a whole book into one such spell and their game lagged (operator, 2026-12-23).
 //!
-//! [`family`] writes the recipes, [`run`] casts one in a [`Scene`] and counts the work, and
-//! [`worst`] has the ones the search found (`split_cost cascade search`). The counts are the
+//! [`chain`] and [`rebound`] write recipes, [`run`] casts one in a [`Scene`] and counts the work,
+//! and [`WORST`] has the ones to watch. The counts are the
 //! same on every machine, so `tests/split_cascade.rs` can hold them. Times are for a quiet machine.
 
 use std::sync::{Arc, OnceLock};
@@ -12,40 +12,58 @@ use sim::{
     TickInput,
 };
 
-/// The worst spells there are, each for all 100 points: the two ways to split again and again, plain,
-/// with Explode, and with burning oil in the blasts.
+/// The worst spells there are, and two that must not get slow again. `bounce*3` is three Bounces.
 ///
-/// Picked on 2026-12-23 (SIM 39) from 2,106 spells by the work that one cast makes in the practice
-/// cavern (`split_cost cascade search` and `fire`). The leaders of each count, their neighbours and
-/// the same spells with points in Size were then compared by instructions for the whole cast: 30,
-/// 10, 0.7, 0.4, 70 and 26 billion for these six. The player whose game lagged had Balls that
-/// "either did explode or they were on fire", so the last one is probably closest to theirs.
-pub fn worst() -> [(&'static str, String); 6] {
-    let oil = "ball element:Oil explosive";
-    [
-        ("rebound blast", rebound(34, 20, "split_ring", Some(20))),
-        (
-            "chain blast",
-            chain(&[2, 2, 2, 2, 14], "on_bounce", "split", Explode::Last(2), 3),
-        ),
-        ("rebound plain", rebound(43, 54, "split_ring", None)),
-        (
-            "chain plain",
-            chain(&[2, 2, 2, 3, 12], "on_bounce", "split_ring", Explode::No, 3),
-        ),
-        (
-            "rebound fire",
-            rebound(22, 30, "split_ring", Some(20)).replacen("ball", "ball element:Oil", 1),
-        ),
-        (
-            "chain fire",
-            format!(
-                "{}{oil} trail{}",
-                "ball bounce bounce bounce split on_bounce ".repeat(4),
-                repeat("split", 13)
-            ),
-        ),
-    ]
+/// Since SIM 40 the rays of a Split share its strength, so splitting again and again is cheap. A
+/// chain of On Bounce isn't: each Ball releases up to three times, in every stage. The first five
+/// were found on 2026-12-23 by breeding spells from all runes and by trying 2,184 such chains, and
+/// picked by the instructions of one cast in the practice cavern: 24, 16, 14, 13 and 3 billion,
+/// where a plain Ball takes 0.4. Nothing proves that there are no worse ones. "most balls" costs
+/// the simulation little but fills the screen, and "chain fire" is close to what the player had
+/// whose game lagged: Balls that "either did explode or they were on fire".
+pub const WORST: [(&str, &str); 7] = [
+    (
+        "oil lake",
+        "ball bounce*3 on_bounce ball bounce*3 on_bounce ball explosive*2 bounce*3 on_bounce ball bounce*3 on_bounce range_up*4 ball bounce*3 on_bounce ball bounce*3 on_bounce liquid:Oil range_up size_up range_up*4 split range_up*10",
+    ),
+    (
+        "oil jets",
+        "ball range_up size_up bounce*3 on_bounce ball bounce*3 on_bounce ball explosive bounce*3 on_bounce ball bounce range_up bounce*2 on_bounce bounce*2 ball bounce on_bounce ball bounce*3 on_bounce liquid:Oil explosive range_up duration_up range_up*14",
+    ),
+    (
+        "oil balls",
+        "ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball element:Oil explosive trail split size_up*3",
+    ),
+    (
+        "split jets",
+        "ball bounce*3 on_bounce ball bounce*4 on_bounce ball bounce*3 on_bounce ball bounce*4 on_bounce ball bounce*3 explosive*2 bounce on_bounce liquid:Oil explosive split*4 range_up*6 explosive range_up*17",
+    ),
+    (
+        "rebound",
+        "ball range_up*2 shatter bounce*4 trail duration_up*2 transmute:Oil*6 duration_up trail*2 bounce power_up repulsion bounce*3 explosive size_up element:Brimstone*3 element:Acid size_up*3 split_ring range_up size_up*3 range_up*2 size_up*2 split size_up split_ring size_up*4 on_bounce split_ring*4 trail explosive",
+    ),
+    (
+        "most balls",
+        "ball bounce*3 split_ring on_bounce ball bounce*3 split_ring on_bounce ball bounce*3 split_ring on_bounce ball bounce*3 split_ring on_bounce ball split_ring*20",
+    ),
+    (
+        "chain fire",
+        "ball bounce*3 split on_bounce ball bounce*3 split on_bounce ball bounce*3 split on_bounce ball bounce*3 split on_bounce ball element:Oil explosive trail split*13",
+    ),
+];
+
+/// [`WORST`] as recipes.
+pub fn worst() -> [(&'static str, String); 7] {
+    WORST.map(|(name, short)| (name, written_out(short)))
+}
+
+/// `ball bounce*2` as `ball bounce bounce`.
+pub fn written_out(short: &str) -> String {
+    let words = short.split(' ').map(|word| match word.split_once('*') {
+        Some((rune, n)) => vec![rune; n.parse().expect("a number after the star")].join(" "),
+        None => word.to_owned(),
+    });
+    words.collect::<Vec<_>>().join(" ")
 }
 
 /// How long a cast is followed. The longest a Ball flies is 600 ticks, and each piece starts anew.

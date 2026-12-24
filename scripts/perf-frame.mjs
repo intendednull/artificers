@@ -10,12 +10,13 @@
 //
 // Each scenario opens a fresh page, settles, then records a V8 sampling profile and a Chrome
 // trace for `--secs` while collecting rAF callback/frame-gap and WebGL upload/draw counters.
-// `cascade-<where>-<spell>` measures the spells that split again and again (`harness::cascade`):
+// `cascade-<where>-<spell>` measures the most expensive spells (`harness::cascade`):
 // <where> is `workshop` (the preview of the open spell), `aim` (the aim guide in practice) or `cast`
-// (one cast in practice); <spell> is `rebound-blast`, `chain-blast`, `rebound-plain`,
-// `chain-plain`, `rebound-fire`, `chain-fire` or `ball` (a plain one, to compare). `--spell "ball bounce ..."` replaces the recipe.
+// (one cast in practice); <spell> is `oil-lake`, `oil-jets`, `oil-balls`, `split-jets`, `rebound`,
+// `most-balls`, `chain-fire` or `ball` (a plain one, to compare). `--spell "ball bounce*3 ..."`
+// replaces the recipe.
 //
-//   node scripts/perf-frame.mjs --secs 8 --scenarios cascade-cast-ball,cascade-cast-chain-plain
+//   node scripts/perf-frame.mjs --secs 8 --scenarios cascade-cast-ball,cascade-cast-most-balls
 //
 // `cascade-still-<spell>` takes pictures instead: from the start of practice on, a clock that this
 // script moves by one frame at a time and fixed random numbers make every run draw the same frames.
@@ -519,22 +520,23 @@ async function record(cdp, page, secs) {
   };
 }
 
-// The six of `harness::cascade::worst`; its test compares them.
-const times = (rune, n) => Array(n).fill(rune).join(' ');
+// The spells of `harness::cascade::WORST`; its test compares them. `bounce*3` is three Bounces.
 const CASCADES = {
-  'rebound-blast': `ball ${times('bounce', 34)} explosive ${times('size_up', 20)} on_bounce ${times('split_ring', 19)}`,
-  'chain-blast': `${times('ball bounce bounce bounce split on_bounce', 4)} ball explosive size_up size_up ${times('split', 13)}`,
-  'rebound-plain': `ball ${times('bounce', 43)} on_bounce ${times('split_ring', 53)}`,
-  'chain-plain': `${times('ball bounce bounce bounce split_ring on_bounce', 3)} ball bounce bounce bounce split_ring split_ring on_bounce ball ${times('split_ring', 11)}`,
-  'rebound-fire': `ball element:Oil ${times('bounce', 22)} explosive ${times('size_up', 20)} on_bounce ${times('split_ring', 29)}`,
-  'chain-fire': `${times('ball bounce bounce bounce split on_bounce', 4)} ball element:Oil explosive trail ${times('split', 13)}`,
+  'oil-lake': 'ball bounce*3 on_bounce ball bounce*3 on_bounce ball explosive*2 bounce*3 on_bounce ball bounce*3 on_bounce range_up*4 ball bounce*3 on_bounce ball bounce*3 on_bounce liquid:Oil range_up size_up range_up*4 split range_up*10',
+  'oil-jets': 'ball range_up size_up bounce*3 on_bounce ball bounce*3 on_bounce ball explosive bounce*3 on_bounce ball bounce range_up bounce*2 on_bounce bounce*2 ball bounce on_bounce ball bounce*3 on_bounce liquid:Oil explosive range_up duration_up range_up*14',
+  'oil-balls': 'ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball element:Oil explosive trail split size_up*3',
+  'split-jets': 'ball bounce*3 on_bounce ball bounce*4 on_bounce ball bounce*3 on_bounce ball bounce*4 on_bounce ball bounce*3 explosive*2 bounce on_bounce liquid:Oil explosive split*4 range_up*6 explosive range_up*17',
+  'rebound': 'ball range_up*2 shatter bounce*4 trail duration_up*2 transmute:Oil*6 duration_up trail*2 bounce power_up repulsion bounce*3 explosive size_up element:Brimstone*3 element:Acid size_up*3 split_ring range_up size_up*3 range_up*2 size_up*2 split size_up split_ring size_up*4 on_bounce split_ring*4 trail explosive',
+  'most-balls': 'ball bounce*3 split_ring on_bounce ball bounce*3 split_ring on_bounce ball bounce*3 split_ring on_bounce ball bounce*3 split_ring on_bounce ball split_ring*20',
+  'chain-fire': 'ball bounce*3 split on_bounce ball bounce*3 split on_bounce ball bounce*3 split on_bounce ball bounce*3 split on_bounce ball element:Oil explosive trail split*13',
   ball: 'ball',
 };
+const writtenOut = (short) => short.split(' ').flatMap((word) => { const [rune, n] = word.split('*'); return Array(Number(n ?? 1)).fill(rune); }).join(' ');
 
 /** Opens a spell from its link, puts it on the first shortcut and goes as far as `where`. */
 async function openCascade(page, where, spell) {
-  const recipe = args.spell ?? CASCADES[spell];
-  if (!recipe) throw new Error(`unknown cascade ${spell}`);
+  if (!args.spell && !CASCADES[spell]) throw new Error(`unknown cascade ${spell}`);
+  const recipe = writtenOut(args.spell ?? CASCADES[spell]);
   await page.goto('');
   await page.waitFor(`snap.active_screen === 'screen.title' && snap.nodes['station.hub.crafting']?.bounds`);
   await sleep(800);
