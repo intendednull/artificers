@@ -134,6 +134,8 @@ pub struct Sim {
     liquid_falls: Vec<ca::LiquidFall>,
     /// Flood-fill queue. Scratch.
     flood: Vec<(u16, u16)>,
+    /// One bit per cell for a search that has to know what it found. All zero between uses. Scratch.
+    flood_seen: Vec<u64>,
     /// Continuous activity of the last tick. Not state.
     stats: TickStats,
     /// Recent Line styles keyed by the matching BodySpawned event. Like
@@ -565,6 +567,7 @@ impl Sim {
             cur: Vec::with_capacity(chunks),
             scan: None,
             flood: Vec::new(),
+            flood_seen: Vec::new(),
             stats: TickStats::default(),
             line_flashes: VecDeque::new(),
             ball_traces: VecDeque::new(),
