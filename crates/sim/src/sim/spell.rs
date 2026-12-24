@@ -2103,12 +2103,20 @@ impl Sim {
 
     fn push_body(&mut self, mut b: Body, out: &mut Vec<SimEvent>) -> bool {
         if self.state.bodies.len() >= MAX_BODIES {
+            #[cfg(feature = "profile")]
+            {
+                self.spell_profile.over_bodies += 1;
+            }
             return false;
         }
         if self.state.live.is_some()
             && b.book != NO_SEAT
             && self.seat_live_bodies(b.book) >= self.seat_body_cap()
         {
+            #[cfg(feature = "profile")]
+            {
+                self.spell_profile.over_bodies += 1;
+            }
             return false;
         }
         b.id = self.state.next_body;
@@ -2177,10 +2185,18 @@ impl Sim {
             o.y = ny;
         }
         let lead = lead_copy(node);
+        #[cfg(feature = "profile")]
+        {
+            self.spell_profile.launches += u64::from(node.copies.max(1));
+        }
         for k in 0..node.copies.max(1) {
             // Instantaneous stages can trigger more instantaneous stages.
             // Bound the whole tick, including hot-swapped in-flight payloads.
             if self.emissions_left == 0 {
+                #[cfg(feature = "profile")]
+                {
+                    self.spell_profile.over_allowance += u64::from(node.copies.max(1) - k);
+                }
                 break;
             }
             self.emissions_left -= 1;
@@ -3356,6 +3372,10 @@ impl Sim {
                 branches,
             } => {
                 if branches > 1 {
+                    #[cfg(feature = "profile")]
+                    {
+                        self.spell_profile.launches += u64::from(branches) - 1;
+                    }
                     // Retain one child in the parent's slot. Siblings move next tick.
                     // Every branch inherits age, finite bounces and the same split rule.
                     for k in 0..branches {
@@ -3364,6 +3384,12 @@ impl Sim {
                             child.shed_left = 0;
                             child.journey = 0;
                             if !self.push_body(child, out) {
+                                // `push_body` counted this one. The rays after it are not tried.
+                                #[cfg(feature = "profile")]
+                                {
+                                    let after = (k + 1..branches).filter(|k| *k != branches / 2);
+                                    self.spell_profile.over_bodies += after.count() as u64;
+                                }
                                 break;
                             }
                         }

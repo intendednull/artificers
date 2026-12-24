@@ -10,6 +10,14 @@
 //
 // Each scenario opens a fresh page, settles, then records a V8 sampling profile and a Chrome
 // trace for `--secs` while collecting rAF callback/frame-gap and WebGL upload/draw counters.
+// `cascade-<where>-<spell>` measures the most expensive spells (`harness::cascade`):
+// <where> is `workshop` (the preview of the open spell), `aim` (the aim guide in practice) or `cast`
+// (one cast in practice); <spell> is `oil-lake`, `oil-jets`, `oil-balls`, `split-jets`, `rebound`,
+// `most-balls`, `chain-fire` or `ball` (a plain one, to compare). `--spell "ball bounce*3 ..."`
+// replaces the recipe.
+//
+//   node scripts/perf-frame.mjs --secs 8 --scenarios cascade-cast-ball,cascade-cast-most-balls
+//
 // The JSON has per-scenario: raf (frame count, gap/cb percentiles), gl deltas, wasm heap pages,
 // cpu_profile (self ms by function, wasm/js grouped) and trace (per-thread exclusive event ms).
 
@@ -491,6 +499,52 @@ async function record(cdp, page, secs) {
   };
 }
 
+// The spells of `harness::cascade::WORST`; its test compares them. `bounce*3` is three Bounces.
+const CASCADES = {
+  'oil-lake': 'ball bounce*3 on_bounce ball bounce*3 on_bounce ball explosive*2 bounce*3 on_bounce ball bounce*3 on_bounce range_up*4 ball bounce*3 on_bounce ball bounce*3 on_bounce liquid:Oil range_up size_up range_up*4 split range_up*10',
+  'oil-jets': 'ball range_up size_up bounce*3 on_bounce ball bounce*3 on_bounce ball explosive bounce*3 on_bounce ball bounce range_up bounce*2 on_bounce bounce*2 ball bounce on_bounce ball bounce*3 on_bounce liquid:Oil explosive range_up duration_up range_up*14',
+  'oil-balls': 'ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball bounce*3 on_bounce ball element:Oil explosive trail split size_up*3',
+  'split-jets': 'ball bounce*3 on_bounce ball bounce*4 on_bounce ball bounce*3 on_bounce ball bounce*4 on_bounce ball bounce*3 explosive*2 bounce on_bounce liquid:Oil explosive split*4 range_up*6 explosive range_up*17',
+  'rebound': 'ball range_up*2 shatter bounce*4 trail duration_up*2 transmute:Oil*6 duration_up trail*2 bounce power_up repulsion bounce*3 explosive size_up element:Brimstone*3 element:Acid size_up*3 split_ring range_up size_up*3 range_up*2 size_up*2 split size_up split_ring size_up*4 on_bounce split_ring*4 trail explosive',
+  'most-balls': 'ball bounce*3 split_ring on_bounce ball bounce*3 split_ring on_bounce ball bounce*3 split_ring on_bounce ball bounce*3 split_ring on_bounce ball split_ring*20',
+  'chain-fire': 'ball bounce*3 split on_bounce ball bounce*3 split on_bounce ball bounce*3 split on_bounce ball bounce*3 split on_bounce ball element:Oil explosive trail split*13',
+  ball: 'ball',
+};
+const writtenOut = (short) => short.split(' ').flatMap((word) => { const [rune, n] = word.split('*'); return Array(Number(n ?? 1)).fill(rune); }).join(' ');
+
+/** Opens a spell from its link, puts it on the first shortcut and goes as far as `where`. */
+async function openCascade(page, where, spell) {
+  if (!args.spell && !CASCADES[spell]) throw new Error(`unknown cascade ${spell}`);
+  const recipe = writtenOut(args.spell ?? CASCADES[spell]);
+  await page.goto('');
+  await page.waitFor(`snap.active_screen === 'screen.title' && snap.nodes['station.hub.crafting']?.bounds`);
+  await sleep(800);
+  await page.eval(`location.hash = '#spell=1.${recipe.replaceAll(':', '-').split(' ').join('.')}'`);
+  await page.waitFor(`snap.nodes['btn.combo.use']?.enabled`);
+  await page.ui('act', { Click: 'btn.combo.use' });
+  await page.waitFor(`snap.active_screen === 'screen.spellcraft' && snap.nodes['slot.craft.rune.0']`);
+  await sleep(300);
+  // The spell takes the whole book, so the other shortcuts go.
+  for (let n = 0; n < 7; n++) {
+    const tab = `tab.craft.spell.${n}`;
+    if (await page.eval(`window.__artificers_ui.snapshot().nodes['${tab}'].selected`) && !openCascade.own) { openCascade.own = tab; continue; }
+    await page.ui('act', { Click: tab });
+    await sleep(60);
+    if (await page.eval(`!!window.__artificers_ui.snapshot().nodes['btn.craft.clear_spell']?.enabled`)) await page.ui('act', { Click: 'btn.craft.clear_spell' });
+    await sleep(60);
+  }
+  await page.ui('act', { Click: openCascade.own });
+  await page.waitFor(`snap.nodes['btn.craft.save_back']?.enabled`);
+  await sleep(300);
+  const have = await page.eval(`window.__artificers_ui.snapshot().nodes['meter.craft.spell_budget']?.value`);
+  process.stderr.write(`  ${spell}: ${have}\n`);
+  if (where === 'workshop') return;
+  await page.ui('act', { Click: 'btn.craft.save_back' });
+  await page.startMatch('btn.title.sandbox');
+  await page.waitFor(`snap.nodes?.['hud.phase']?.value === 'sandbox'`);
+  await sleep(1500);
+}
+
 async function runScenario(cdp, name) {
   const page = new Page(cdp);
   await page.open();
@@ -522,10 +576,25 @@ async function runScenario(cdp, name) {
       await page.goto(`bench=1&bench_scene=${encodeURIComponent(scene)}&secs=30`);
       await sleep(1200);
       await page.warm(400, 20, 1000, 20000);
+    } else if (name.startsWith('cascade-')) {
+      const [, where, spell] = name.match(/^cascade-(workshop|aim|cast)-(.+)$/) ?? [];
+      if (!where) throw new Error(`unknown scenario ${name}`);
+      await openCascade(page, where, spell);
+      if (where === 'aim') await page.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(SIZE[0] * 0.5), y: Math.round(SIZE[1] * 0.3), button: 'none', buttons: 0 }, page.sid);
     } else {
       throw new Error(`unknown scenario ${name}`);
     }
     let castWork = null;
+    if (name.startsWith('cascade-cast-')) castWork = page.castAt(0.5, 0.3, 700);
+    if (name.startsWith('cascade-aim-')) {
+      // The guide is worked out again whenever the aim moves.
+      castWork = (async () => {
+        for (let t = 0; t < SECS * 1000; t += 50) {
+          await page.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(SIZE[0] * (0.5 + 0.1 * Math.sin(t / 300))), y: Math.round(SIZE[1] * 0.3), button: 'none', buttons: 0 }, page.sid);
+          await sleep(50);
+        }
+      })();
+    }
     if (name === 'chaos') {
       // Cast Hellfire Deluge then Powder Keg Barrage while the trace runs.
       const shots = [

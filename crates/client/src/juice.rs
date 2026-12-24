@@ -51,6 +51,8 @@ const Z_SCORCH: f32 = 2.0;
 /// Over the world cells, under clouds and actors.
 const Z_DYE: f32 = 4.0;
 const Z_PARTICLE: f32 = 12.0;
+/// Balls and the marks on them, over the particles.
+const Z_TIP: f32 = 12.01;
 const Z_CORE_FLASH: f32 = 12.6;
 const Z_ARC: f32 = 13.0;
 const Z_TEXT: f32 = 50.0;
@@ -804,11 +806,13 @@ fn setup(
 ) {
     let core_flash_img = images.add(core_flash_image());
     let scorch_img = images.add(scorch_decal_image());
+    let glass_img = images.add(crate::spell_fx::glass::image());
     let mut layer = |tex: Option<Handle<Image>>, z: f32| {
         QuadBatch::spawn(&mut commands, &mut meshes, &mut mats, tex, z)
     };
     let batches = FxBatches {
         parts: layer(None, Z_PARTICLE),
+        tips: layer(Some(glass_img), Z_TIP),
         dye: layer(None, Z_DYE),
         core: layer(Some(core_flash_img), Z_CORE_FLASH),
         scorch: layer(Some(scorch_img), Z_SCORCH),
@@ -3109,6 +3113,8 @@ struct SimFx<'w, 's> {
 #[derive(Resource)]
 struct FxBatches {
     parts: QuadBatch,
+    /// Flying Balls and other emitters, with their marks.
+    tips: QuadBatch,
     /// Element color on infused Liquid streams.
     dye: QuadBatch,
     core: QuadBatch,
@@ -3311,40 +3317,52 @@ fn simulate(
             },
         );
     });
-    let mut rect = |x: i32, y: i32, w: i32, h: i32, [r, g, b, a]: [u8; 4]| {
+    let place = |x: i32, y: i32, w: i32, h: i32| {
         let size = Vec2::new(w as f32, h as f32);
         let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
-        batches.parts.push(
-            cell_to_world(centre, actors.size),
-            size,
-            0.,
-            Color::srgba_u8(r, g, b, a),
-        );
+        (cell_to_world(centre, actors.size), size)
+    };
+    let mut rect = |x: i32, y: i32, w: i32, h: i32, colour: [u8; 4]| {
+        let (centre, size) = place(x, y, w, h);
+        batches.parts.push_rgba(centre, size, colour);
     };
     j.sweeps.draw(fx.reduced_flash, &mut rect);
     source.draw_travel(fx.reduced_flash, &mut rect);
-    source.for_each_emitter(|tip| {
-        crate::spell_fx::draw_tip(tip, &data.tables, actors.size, fx.reduced_flash, &mut rect);
-    });
     batches.parts.commit(meshes);
-    batches.dye.clear();
-    j.sweeps
-        .dye
-        .draw(
-            actors.size.0,
+    batches.tips.clear();
+    // Stamps and plain marks go into one layer, so each Ball covers the marks of those before it.
+    let tips = std::cell::RefCell::new(&mut batches.tips);
+    let [u, v] = crate::spell_fx::glass::WHITE;
+    let mut rect = |x: i32, y: i32, w: i32, h: i32, colour: [u8; 4]| {
+        let (centre, size) = place(x, y, w, h);
+        tips.borrow_mut()
+            .push_stamp(centre, size, [u, v, u, v], colour);
+    };
+    let mut stamp = |s: crate::spell_fx::glass::Stamp| {
+        let (centre, size) = place(s.at.0, s.at.1, s.side, s.side);
+        tips.borrow_mut().push_stamp(centre, size, s.uv, s.colour);
+    };
+    source.for_each_emitter(|tip| {
+        crate::spell_fx::draw_tip(
+            tip,
             &data.tables,
+            actors.size,
             fx.reduced_flash,
-            &mut |x, y, w, h, [r, g, b, a]| {
-                let size = Vec2::new(w as f32, h as f32);
-                let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
-                batches.dye.push(
-                    cell_to_world(centre, actors.size),
-                    size,
-                    0.,
-                    Color::srgba_u8(r, g, b, a),
-                );
-            },
+            Some(&mut stamp),
+            &mut rect,
         );
+    });
+    batches.tips.commit(meshes);
+    batches.dye.clear();
+    j.sweeps.dye.draw(
+        actors.size.0,
+        &data.tables,
+        fx.reduced_flash,
+        &mut |x, y, w, h, colour| {
+            let (centre, size) = place(x, y, w, h);
+            batches.dye.push_rgba(centre, size, colour);
+        },
+    );
     batches.dye.commit(meshes);
     sim_fx.load.particles = u32::try_from(j.parts.len() + ring_px.len()).unwrap_or(u32::MAX);
 
@@ -4437,6 +4455,7 @@ mod tests {
             let mut cmds = world.commands();
             let batches = FxBatches {
                 parts: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_PARTICLE),
+                tips: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_TIP),
                 dye: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_DYE),
                 core: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_CORE_FLASH),
                 scorch: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_SCORCH),
