@@ -1,6 +1,6 @@
 # League round 4: scripts that can move, build and set traps
 
-**Agreed with the lead. The pilot, runner, checker and brief are written. The dry run is next.** For the organizer and the lead. Don't show it to entrants: they get a packet and a brief.
+**On hold after the [dry run](organizer/round-4-dry-run.md).** The pilot, runner, checker and brief are written and work. For the organizer and the lead. Don't show it to entrants: they get a packet and a brief.
 
 ## Why
 
