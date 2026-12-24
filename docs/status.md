@@ -9,7 +9,7 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**Next in the browser, on top of v0.40.0** (`release/next`; same `sim_id`, so no tag):
+**On top of v0.40.0 in the browser** from 2026-12-24 (same `sim_id`, so no tag; desktop gets it with the next version):
 
 - **Spells that split again and again are lighter to run and to draw.** A liquid jet looks up its cells instead of searching a list: that search
   was 77% of the simulation in a spell with hundreds of jets. A release works out its colours once, a large Ball is drawn from three stamps,
