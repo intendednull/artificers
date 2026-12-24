@@ -315,6 +315,8 @@ fn burning() -> Vec<(String, String)> {
     out
 }
 
+type Count = fn(&Work) -> u64;
+
 fn search(all: Vec<(String, String)>) {
     eprintln!("{} spells", all.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -339,7 +341,7 @@ fn search(all: Vec<(String, String)>) {
     });
     let mut found = found.into_inner().unwrap();
     head(false);
-    let by: [(&str, fn(&Work) -> u64); 5] = [
+    let by: [(&str, Count); 5] = [
         ("bodies flown", |w| w.flown),
         ("rays asked for", |w| w.launches),
         ("explosions", |w| u64::from(w.explosions)),
