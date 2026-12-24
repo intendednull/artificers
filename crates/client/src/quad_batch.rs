@@ -19,6 +19,7 @@ use bevy::camera::visibility::NoFrustumCulling;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::sprite_render::AlphaMode2d;
+use std::sync::LazyLock;
 
 /// A layer of coloured (optionally textured) quads rebuilt every frame into one mesh.
 pub struct QuadBatch {
@@ -26,7 +27,8 @@ pub struct QuadBatch {
     pos: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     col: Vec<[f32; 4]>,
-    idx: Vec<u32>,
+    /// The last colour converted: rings and bursts repeat theirs.
+    last: ([f32; 3], [f32; 3]),
     /// The mesh holds only the degenerate placeholder quad (nothing to draw).
     mesh_empty: bool,
 }
@@ -37,6 +39,24 @@ const MIN_BUCKET: usize = 64;
 /// UVs for the corners `(-x,-y)`, `(+x,-y)`, `(+x,+y)`, `(-x,+y)` with the image's top row at
 /// the top of the quad (world y up), as a `Sprite` samples it.
 const QUAD_UV: [[f32; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+
+/// Linear light for each byte of an sRGB channel, by Bevy's own conversion.
+static LINEAR: LazyLock<[f32; 256]> =
+    LazyLock::new(|| std::array::from_fn(|i| Srgba::gamma_function(i as f32 / 255.0)));
+
+/// The same as `Color::srgba_u8(r, g, b, a).to_linear()`, without its three calls to `powf`.
+fn linear([r, g, b, a]: [u8; 4]) -> [f32; 4] {
+    let t = &*LINEAR;
+    let at = |c: u8| t[usize::from(c)];
+    [at(r), at(g), at(b), f32::from(a) / 255.0]
+}
+
+/// Two triangles for each quad.
+fn indices(quads: usize) -> Vec<u32> {
+    (0..quads as u32)
+        .flat_map(|q| [0, 1, 2, 0, 2, 3].map(|corner| q * 4 + corner))
+        .collect()
+}
 
 impl QuadBatch {
     /// Spawns the layer's entity at depth `z` (the z the per-particle sprites used).
@@ -52,7 +72,7 @@ impl QuadBatch {
             pos: Vec::new(),
             uv: Vec::new(),
             col: Vec::new(),
-            idx: Vec::new(),
+            last: Default::default(),
             mesh_empty: true,
         };
         b.push_placeholder();
@@ -85,13 +105,51 @@ impl QuadBatch {
         self.pos.clear();
         self.uv.clear();
         self.col.clear();
-        self.idx.clear();
     }
 
     /// Adds a `size` quad centred on `center` (world units), rotated by `rot` radians about its
     /// centre. Later quads draw over earlier ones.
     pub fn push(&mut self, center: Vec2, size: Vec2, rot: f32, color: Color) {
-        let base = self.pos.len() as u32;
+        let linear = match color {
+            Color::Srgba(c) => {
+                let srgb = [c.red, c.green, c.blue];
+                if self.last.0 != srgb {
+                    let l = LinearRgba::from(c);
+                    self.last = (srgb, [l.red, l.green, l.blue]);
+                }
+                let [r, g, b] = self.last.1;
+                [r, g, b, c.alpha]
+            }
+            _ => color.to_linear().to_f32_array(),
+        };
+        self.push_quad(center, size, rot, &QUAD_UV, linear);
+    }
+
+    /// Adds an upright quad in an 8-bit colour.
+    pub fn push_rgba(&mut self, center: Vec2, size: Vec2, color: [u8; 4]) {
+        self.push_quad(center, size, 0.0, &QUAD_UV, linear(color));
+    }
+
+    /// The same with the part `[left, top, right, bottom]` of the layer's texture.
+    pub fn push_stamp(
+        &mut self,
+        center: Vec2,
+        size: Vec2,
+        [left, top, right, bottom]: [f32; 4],
+        color: [u8; 4],
+    ) {
+        let uv = [[left, bottom], [right, bottom], [right, top], [left, top]];
+        self.push_quad(center, size, 0.0, &uv, linear(color));
+    }
+
+    fn push_quad(
+        &mut self,
+        center: Vec2,
+        size: Vec2,
+        rot: f32,
+        uv: &[[f32; 2]; 4],
+        linear: [f32; 4],
+    ) {
         let h = size * 0.5;
         let (s, c) = if rot == 0.0 {
             (0.0, 1.0)
@@ -107,11 +165,8 @@ impl QuadBatch {
             *dst = [center.x + dx * c - dy * s, center.y + dx * s + dy * c, 0.0];
         }
         self.pos.extend_from_slice(&corners);
-        self.uv.extend_from_slice(&QUAD_UV);
-        let linear = color.to_linear().to_f32_array();
+        self.uv.extend_from_slice(uv);
         self.col.extend_from_slice(&[linear; 4]);
-        self.idx
-            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
     /// One zero-area, transparent quad: keeps the mesh valid (never zero vertices) while it
@@ -128,10 +183,10 @@ impl QuadBatch {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col.clone())
-        .with_inserted_indices(Indices::U32(self.idx.clone()))
+        .with_inserted_indices(Indices::U32(indices(self.pos.len() / 4)))
     }
 
-    /// Uploads this frame's quads. An empty layer that was already empty touches nothing, so an
+    /// Uploads this frame's quads. A layer with the same quads as last time touches nothing, so an
     /// idle layer costs no upload at all.
     pub fn commit(&mut self, meshes: &mut Assets<Mesh>) {
         self.commit_with_minimum(meshes, MIN_BUCKET);
@@ -144,7 +199,7 @@ impl QuadBatch {
     }
 
     fn commit_with_minimum(&mut self, meshes: &mut Assets<Mesh>, minimum: usize) {
-        if self.idx.is_empty() {
+        if self.pos.is_empty() {
             if self.mesh_empty {
                 return;
             }
@@ -160,12 +215,23 @@ impl QuadBatch {
             }
             self.mesh_empty = false;
         }
+        if meshes.get(&self.mesh).is_some_and(|m| self.is_in(m)) {
+            return;
+        }
         let Some(mut m) = meshes.get_mut(&self.mesh) else {
             return;
         };
         if !self.write_into(&mut m) {
             *m = self.build_mesh();
         }
+    }
+
+    /// Whether the mesh holds exactly these quads already.
+    fn is_in(&self, m: &Mesh) -> bool {
+        use VertexAttributeValues::{Float32x2, Float32x3, Float32x4};
+        matches!(m.attribute(Mesh::ATTRIBUTE_POSITION), Some(Float32x3(v)) if *v == self.pos)
+            && matches!(m.attribute(Mesh::ATTRIBUTE_COLOR), Some(Float32x4(v)) if *v == self.col)
+            && matches!(m.attribute(Mesh::ATTRIBUTE_UV_0), Some(Float32x2(v)) if *v == self.uv)
     }
 
     /// Copies the scratch buffers into the mesh's own, reusing their capacity. False when the
@@ -186,9 +252,11 @@ impl QuadBatch {
         copy_attr!(Mesh::ATTRIBUTE_UV_0, Float32x2, &self.uv);
         copy_attr!(Mesh::ATTRIBUTE_COLOR, Float32x4, &self.col);
         match m.try_indices_mut() {
+            // They depend only on the number of quads.
             Ok(Indices::U32(v)) => {
-                v.clear();
-                v.extend_from_slice(&self.idx);
+                if v.len() != self.pos.len() / 4 * 6 {
+                    *v = indices(self.pos.len() / 4);
+                }
             }
             _ => return false,
         }
@@ -357,6 +425,52 @@ mod tests {
             .iter_current_update_messages()
             .filter(|e| matches!(e, AssetEvent::Modified { id: m } if *m == id))
             .count()
+    }
+
+    #[test]
+    fn a_layer_with_the_same_quads_as_last_time_is_not_uploaded_again() {
+        let mut app = app();
+        let mut b = spawn(&mut app, false);
+        let mesh = b.mesh.clone();
+        let frame = |b: &mut QuadBatch, app: &mut App, x: f32, uv: f32, blue: u8| {
+            modified_by(app, &mesh, |m| {
+                b.clear();
+                b.push_rgba(Vec2::new(x, 1.0), Vec2::ONE, [1, 2, blue, 255]);
+                b.push_stamp(Vec2::ONE, Vec2::ONE, [0.0, 0.0, uv, 1.0], [9; 4]);
+                b.commit(m);
+            })
+        };
+        assert_eq!(frame(&mut b, &mut app, 1.0, 0.5, 3), 1);
+        assert_eq!(frame(&mut b, &mut app, 1.0, 0.5, 3), 0, "nothing changed");
+        assert_eq!(frame(&mut b, &mut app, 2.0, 0.5, 3), 1, "a quad moved");
+        assert_eq!(frame(&mut b, &mut app, 2.0, 0.25, 3), 1, "another stamp");
+        assert_eq!(frame(&mut b, &mut app, 2.0, 0.25, 4), 1, "another colour");
+    }
+
+    #[test]
+    fn colours_are_the_ones_bevy_computes() {
+        let mut app = app();
+        let mut b = spawn(&mut app, false);
+        for i in 0..=255u8 {
+            let [r, g, blue, a] = [i, 255 - i, i / 2, i];
+            b.clear();
+            b.push_rgba(Vec2::ZERO, Vec2::ONE, [r, g, blue, a]);
+            // Twice each: the second takes the remembered colour, and only the alpha is new.
+            for alpha in [a, 255 - a] {
+                b.push(
+                    Vec2::ZERO,
+                    Vec2::ONE,
+                    0.0,
+                    Color::srgba_u8(r, g, blue, alpha),
+                );
+            }
+            let want = |alpha| {
+                Color::srgba_u8(r, g, blue, alpha)
+                    .to_linear()
+                    .to_f32_array()
+            };
+            assert_eq!(b.colors(), [want(a), want(a), want(255 - a)]);
+        }
     }
 
     #[test]
