@@ -2109,12 +2109,12 @@ fn lab1_r1_r2_and_promotion_regressions() {
     // (`Sim::tick`) still restores cleanly via `Sim::restore`!
     {
         let mut lv = flat_arena(&t, 128, 96, vec![(40, 13)]);
-        let stone = mat(&t, "Stone");
-        // Solid stone across the full top 48 rows so `unstick` (UNSTICK_PX = 25, including its
-        // downward fallback) cannot escape in any direction once (40, 13) is painted shut.
-        for y in 0usize..48 {
+        let bedrock = mat(&t, "Bedrock");
+        // Bedrock everywhere: `unstick` cannot escape in any direction, nothing crumbles round the
+        // Artificer, and there is no free place to move them to.
+        for y in 0usize..96 {
             for x in 0usize..128 {
-                lv.cells[y * 128 + x] = stone;
+                lv.cells[y * 128 + x] = bedrock;
             }
         }
         let mut sim = Sim::new(
@@ -2131,14 +2131,14 @@ fn lab1_r1_r2_and_promotion_regressions() {
             },
         )
         .unwrap();
-        // Paint Stone directly over the Artificer at (40, 7) -> encases hitbox at py = 0.
+        // The hitbox at (40, 7) is encased at py = 0.
         sim.tick(
             TickInput {
                 act: Some(Act::Sandbox(SandboxOp::Paint {
                     x: 40,
                     y: 7,
                     radius: 16,
-                    mat: stone,
+                    mat: bedrock,
                 })),
                 ..TickInput::default()
             },
@@ -2165,10 +2165,10 @@ fn lab1_r1_r2_and_promotion_regressions() {
     // still roundtrip cleanly through `Sim::restore` without rejection (minimal R2 restore fix).
     {
         let mut lv = flat_arena(&t, 128, 96, vec![(32, 13), (96, 65)]);
-        let stone = mat(&t, "Stone");
-        for y in 0usize..48 {
+        let bedrock = mat(&t, "Bedrock");
+        for y in 0usize..96 {
             for x in 0usize..128 {
-                lv.cells[y * 128 + x] = stone;
+                lv.cells[y * 128 + x] = bedrock;
             }
         }
         let mut sim = Sim::new_open_sandbox(
@@ -2193,7 +2193,7 @@ fn lab1_r1_r2_and_promotion_regressions() {
                 x: 32,
                 y: 7,
                 radius: 16,
-                mat: stone,
+                mat: bedrock,
             })),
             ..TickInput::default()
         };
@@ -3185,7 +3185,7 @@ fn live1_lab1_inv2_determinism_trail() {
 
     let a = run_all();
     let b = run_all();
-    assert_eq!(SIM_VERSION, 39);
+    assert_eq!(SIM_VERSION, 40);
     assert_eq!(a, b, "INV-1: repeat runs must match");
     let line: Vec<String> = a.iter().map(|(k, h)| format!("{k}={h:016x}")).collect();
     eprintln!("INV2_TRAIL: sim_version={SIM_VERSION} {}", line.join(" "));
