@@ -5,6 +5,7 @@
 //! split_cost cascade counts              # the same without times, for a busy machine
 //! split_cost cascade one "RECIPE" SCENE [again]   # one spell: practice, duel, live2 or live6
 //! split_cost cascade search              # looks for the worst ones: a few minutes on 4 cores
+//! split_cost cascade fire                # the same among spells that burn
 //! ```
 //! For instructions, compare `perf stat -e instructions:u split_cost cascade one ...` with the same
 //! for a plain `ball`. With `--features profile` the table also has the rays asked for and those the limits kept back.
@@ -58,7 +59,8 @@ fn row(name: &str, scene: &str, w: &Work) -> String {
 pub fn main(args: &[String]) {
     let t = tables();
     match args.first().map(String::as_str) {
-        Some("search") => search(),
+        Some("search") => search(candidates()),
+        Some("fire") => search(burning()),
         Some("one") => {
             let recipe = args.get(1).expect("a recipe");
             let scene = args.get(2).map_or("practice", String::as_str);
@@ -224,8 +226,96 @@ fn candidates() -> Vec<(String, String)> {
     out
 }
 
-fn search() {
-    let all = candidates();
+/// The spells of the family with fire in them: an element, a Trail, or both, with and without
+/// Explode, on every stage or only on the last.
+fn burning() -> Vec<(String, String)> {
+    let t = tables();
+    let fits = |r: &str| points(&t, r).is_some_and(|p| p <= 100);
+    let mut out = vec![];
+    let runes = [
+        "element:Fire",
+        "element:Lava",
+        "element:Oil",
+        "trail",
+        "element:Fire trail",
+        "element:Lava trail",
+        "element:Oil trail",
+        "element:Fire explosive",
+        "element:Lava explosive",
+        "element:Oil explosive",
+        "element:Fire trail explosive",
+        "element:Lava trail explosive",
+        "explosive",
+    ];
+    // Puts the runes after a Ball, which is where they belong to it.
+    let dress = |recipe: &str, runes: &str, every: bool| {
+        let parts: Vec<_> = recipe.split("ball").skip(1).collect();
+        let last = parts.len() - 1;
+        let mut s = String::new();
+        for (i, rest) in parts.iter().enumerate() {
+            s += "ball";
+            if every || i == last {
+                s += &format!(" {runes}");
+            }
+            s += rest;
+        }
+        s
+    };
+    for runes in runes {
+        for shape in ["split", "split_ring"] {
+            for every in [true, false] {
+                let build = |rays: &[usize]| {
+                    dress(
+                        &chain(rays, "on_bounce", shape, Explode::No, 3),
+                        runes,
+                        every,
+                    )
+                };
+                let fits = |rays: &[usize]| points(&t, &build(rays)).is_some_and(|p| p <= 100);
+                // The front stages, as in the worst chains found, and as many rays at the end as
+                // the points allow.
+                for front in [
+                    &[2usize, 2, 2, 2][..],
+                    &[2, 2, 2, 3],
+                    &[2, 2, 3, 2],
+                    &[2, 3, 2],
+                    &[3, 2, 4],
+                    &[2, 2, 2],
+                    &[2, 2, 5],
+                    &[3, 4],
+                    &[5, 6],
+                ] {
+                    let with = |n: usize| [front, &[n]].concat();
+                    if let Some(n) = (2..=60).take_while(|n| fits(&with(*n))).last() {
+                        let where_ = if every { "every" } else { "last" };
+                        let rays = with(n);
+                        out.push((
+                            format!("chain {shape} {rays:?} {runes} on {where_}"),
+                            build(&rays),
+                        ));
+                    }
+                }
+            }
+            for ways in [2usize, 3, 5, 9, 14, 20, 30, 42, 54] {
+                for size in [0usize, 10, 20] {
+                    let build = |b: usize| {
+                        let sized = format!("{runes}{}", " size_up".repeat(size));
+                        dress(&rebound(b, ways, shape, None), &sized, true)
+                    };
+                    if let Some(b) = (1..=95).take_while(|b| fits(&build(*b))).last() {
+                        let name = format!(
+                            "rebound {shape} {ways} ways, {b} bounces, size {size}, {runes}"
+                        );
+                        out.push((name, build(b)));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn search(all: Vec<(String, String)>) {
     eprintln!("{} spells", all.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let found = std::sync::Mutex::new(vec![]);

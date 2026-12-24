@@ -12,14 +12,16 @@ use sim::{
     TickInput,
 };
 
-/// The worst spells there are, each for all 100 points: the two ways to split again and again, plain
-/// and with Explode.
+/// The worst spells there are, each for all 100 points: the two ways to split again and again, plain,
+/// with Explode, and with burning oil in the blasts.
 ///
-/// Picked on 2026-12-23 (SIM 39) from 1,022 spells by the work that one cast makes in the practice
-/// cavern (`split_cost cascade search`). The leaders of each count, their neighbours and the same
-/// spells with points in Size were then compared by instructions for the whole cast: 30, 10, 0.7 and
-/// 0.4 billion for these four.
-pub fn worst() -> [(&'static str, String); 4] {
+/// Picked on 2026-12-23 (SIM 39) from 2,106 spells by the work that one cast makes in the practice
+/// cavern (`split_cost cascade search` and `fire`). The leaders of each count, their neighbours and
+/// the same spells with points in Size were then compared by instructions for the whole cast: 30,
+/// 10, 0.7, 0.4, 70 and 26 billion for these six. The player whose game lagged had Balls that
+/// "either did explode or they were on fire", so the last one is probably closest to theirs.
+pub fn worst() -> [(&'static str, String); 6] {
+    let oil = "ball element:Oil explosive";
     [
         ("rebound blast", rebound(34, 20, "split_ring", Some(20))),
         (
@@ -30,6 +32,18 @@ pub fn worst() -> [(&'static str, String); 4] {
         (
             "chain plain",
             chain(&[2, 2, 2, 3, 12], "on_bounce", "split_ring", Explode::No, 3),
+        ),
+        (
+            "rebound fire",
+            rebound(22, 30, "split_ring", Some(20)).replacen("ball", "ball element:Oil", 1),
+        ),
+        (
+            "chain fire",
+            format!(
+                "{}{oil} trail{}",
+                "ball bounce bounce bounce split on_bounce ".repeat(4),
+                repeat("split", 13)
+            ),
         ),
     ]
 }

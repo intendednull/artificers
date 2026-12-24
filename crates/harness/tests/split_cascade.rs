@@ -113,6 +113,36 @@ fn a_chain_of_splits_alone() {
     );
 }
 
+#[test]
+fn balls_of_burning_oil_that_split_at_every_bounce() {
+    hold(
+        4,
+        Most {
+            flown: 323_006,
+            spawned: 15_822,
+            explosions: 12_448,
+            chunks: 88_135,
+            cells: 87_751_680,
+            snapshot: 171_556,
+        },
+    );
+}
+
+#[test]
+fn a_chain_of_splits_that_ends_in_burning_oil() {
+    hold(
+        5,
+        Most {
+            flown: 92_697,
+            spawned: 7_114,
+            explosions: 6_259,
+            chunks: 78_467,
+            cells: 79_344_640,
+            snapshot: 134_913,
+        },
+    );
+}
+
 /// The browser benchmark has its own copy of the recipes.
 #[test]
 fn the_browser_benchmark_casts_the_same_spells() {
