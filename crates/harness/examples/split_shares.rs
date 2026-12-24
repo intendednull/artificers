@@ -205,7 +205,7 @@ fn cascade(t: &Arc<Tables>) {
                     continue;
                 };
                 for n in [2, 3, most] {
-                    if fits(&n) && (n == most || n < most) {
+                    if n <= most && fits(&n) {
                         chains.push((format!("{stages} x ball{blast} in {n}, {link}"), text(n)));
                     }
                 }
