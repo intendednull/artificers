@@ -271,6 +271,7 @@ pub fn run(tables: Arc<Tables>, src: &str) -> Result<Report, FixtureError> {
                     impulse_pct: 100,
                     power_pct: 100,
                     crater_pct: 100,
+                    share: 1,
                     by: super::actors::NO_SEAT,
                 });
             }

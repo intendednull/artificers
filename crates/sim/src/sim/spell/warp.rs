@@ -352,7 +352,7 @@ impl Sim {
             prev = end;
         }
         if gas && !n.pulse {
-            let start = gas_nozzle(origin, prev, dir, stage, n.phase_step);
+            let start = gas_nozzle(origin, prev, dir, stage, (n.phase_step, n.share));
             prev = ((start.0 + prev.0) / 2, (start.1 + prev.1) / 2);
         }
         let out = if !gas && release > ticks {

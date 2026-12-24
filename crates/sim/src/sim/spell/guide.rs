@@ -236,7 +236,9 @@ impl Sim {
         };
         if n.kind == DeliveryKind::Brush && self.hot(n.mat) {
             let crossing = path.iter().find(|p| stage > 0 && falls_on(p, 4));
-            let end = path.last().filter(|p| falls_on(p, BRUSH_START));
+            let end = path
+                .last()
+                .filter(|p| falls_on(p, i32::from(n.part(BRUSH_START as u16))));
             if let Some(&at) = crossing.or(end) {
                 return Some(at);
             }
@@ -302,7 +304,7 @@ impl Sim {
             .and_then(|id| self.tables.blasts.get(usize::from(id)));
         if let Some(b) = blast
             && (b.damage > 0 || b.impulse > 0)
-            && d2 < crate::sim::actors::blast_reach(b, n.crater_pct).pow(2)
+            && d2 < n.blast_reach(b).pow(2)
         {
             return true;
         }
@@ -312,13 +314,14 @@ impl Sim {
         let plume = n.kind == DeliveryKind::Brush && n.gas_emit.is_some();
         if n.cryo {
             let r = if plume {
-                PLUME_CRYO_RADIUS
+                n.part(PLUME_CRYO_RADIUS)
             } else {
-                blast.map_or(CRYO_RADIUS, |b| {
-                    scaled_blast_radius(b, n.crater_pct).clamp(CRYO_RADIUS, 16)
+                let plain = n.part(CRYO_RADIUS);
+                blast.map_or(plain, |b| {
+                    scaled_blast_radius(b, n.crater_pct).clamp(plain, 16)
                 })
             };
-            if d2 <= (i32::from(r) + CHILL_MARGIN).pow(2) {
+            if r > 0 && d2 <= (i32::from(r) + CHILL_MARGIN / i32::from(n.share.max(1))).pow(2) {
                 return true;
             }
         }
@@ -335,12 +338,14 @@ impl Sim {
             // ground and downhill, but only droplets climb to a ledge.
             let vent = self.vent_floor(at);
             let feet = y + i32::from(ARTIFICER_H) - 1;
+            let share = i32::from(n.share.max(1));
             let reach = if feet + 2 < vent.y {
-                VENT_SPLASH
+                VENT_SPLASH / share
             } else {
-                VENT_FLOW
+                VENT_FLOW / share
             };
-            if (vent.x - c.x).abs() < reach && (y - VENT_FLOW..=feet + VENT_PLUME).contains(&vent.y)
+            if (vent.x - c.x).abs() < reach
+                && (y - VENT_FLOW / share..=feet + VENT_PLUME / share).contains(&vent.y)
             {
                 return true;
             }

@@ -250,14 +250,15 @@ fn impact_damage(excess: i32, per: i32) -> u16 {
 
 // ------------------------------------------------------------------------ grid queries
 
-pub(super) fn blast_damage(base: u16, power_pct: u16) -> u16 {
-    ((u32::from(base) * u32::from(power_pct) / 100).min(u32::from(u16::MAX))) as u16
+pub(super) fn blast_damage(base: u16, power_pct: u16, share: u16) -> u16 {
+    let whole = u32::from(base) * u32::from(power_pct) / 100;
+    (whole / u32::from(share.max(1))).min(u32::from(u16::MAX)) as u16
 }
 
 /// The shockwave reaches farther than the crater. Actor damage and the
 /// frozen-world aim guide both measure this from the actor's centre.
-pub(super) fn blast_reach(b: &crate::tables::BlastProps, crater_pct: u16) -> i32 {
-    i32::from(super::ca::scaled_blast_radius(b, crater_pct)) + BLAST_REACH
+pub(super) fn blast_reach(b: &crate::tables::BlastProps, crater_pct: u16, share: u16) -> i32 {
+    i32::from(super::ca::scaled_blast_radius(b, crater_pct)) + BLAST_REACH / i32::from(share.max(1))
 }
 
 impl Sim {
@@ -1008,12 +1009,12 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn blast_actors(
         &mut self,
-        x: u16,
-        y: u16,
+        (x, y): (u16, u16),
         blast: u8,
         impulse_pct: u16,
         power_pct: u16,
         crater_pct: u16,
+        share: u16,
         by: u8,
         out: &mut Vec<SimEvent>,
     ) {
@@ -1022,7 +1023,7 @@ impl Sim {
             return;
         };
         let imp_pct = i64::from(impulse_pct);
-        let reach = blast_reach(b, crater_pct);
+        let reach = blast_reach(b, crater_pct, share);
         let reach64 = i64::from(reach);
         let (x, y) = (i32::from(x), i32::from(y));
         let push = |vx: &mut Fx, vy: &mut Fx, dx: i32, dy: i32, limit: Fx| -> Option<i32> {
@@ -1059,7 +1060,7 @@ impl Sim {
             }
             let c = w.centre();
             if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y, MAX_SPEED) {
-                let base = i64::from(blast_damage(b.damage, power_pct));
+                let base = i64::from(blast_damage(b.damage, power_pct, share));
                 let dmg = (base * i64::from(fall) + reach64 - 1) / reach64;
                 status::hurt(
                     &t,

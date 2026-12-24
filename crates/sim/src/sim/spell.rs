@@ -76,10 +76,14 @@ fn gas_nozzle(
     end: (i32, i32),
     dir: (i32, i32),
     stage: u8,
-    phase_step: u16,
+    (phase_step, share): (u16, u16),
 ) -> (i32, i32) {
     // Start clear of the caster where possible, but never past the first hit.
-    let offset = if stage == 0 && phase_step == 0 { 12 } else { 0 };
+    let offset = if stage == 0 && phase_step == 0 {
+        12 / i32::from(share.max(1))
+    } else {
+        0
+    };
     let nozzle = |a: i32, b: i32, d: i32| (a + d * offset / Q14).clamp(a.min(b), a.max(b));
     (
         nozzle(origin.0, end.0, dir.0),
@@ -285,6 +289,9 @@ pub(super) struct Node {
     pub size_pct: u16,
     pub volcano: bool,
     pub lightning: bool,
+    /// How many rays share the spell, over this Split and every one before it. All the numbers
+    /// above are one ray's part already. Blasts, clocks and fixed amounts divide by this.
+    pub share: u16,
 }
 
 /// First delivery as it will actually launch, including suffix modifiers.
@@ -395,7 +402,7 @@ pub fn power_values(t: &Tables, rail: &[ModuleRef], owner: usize) -> Option<(u16
     let blast = n
         .blast
         .and_then(|id| t.blasts.get(usize::from(id)))
-        .map_or(0, |b| super::actors::blast_damage(b.damage, n.power_pct));
+        .map_or(0, |b| n.blast_damage(b));
     Some((n.damage, blast))
 }
 
@@ -435,8 +442,8 @@ pub fn cast_stats(t: &Tables, rail: &[ModuleRef]) -> Option<CastStats> {
             sensor = sensor.max(n.near_radius);
         }
         if let Some(b) = n.blast.and_then(|i| t.blasts.get(usize::from(i))) {
-            let damage = super::actors::blast_damage(b.damage, n.power_pct);
-            let radius = super::actors::blast_reach(b, n.crater_pct) as u16;
+            let damage = n.blast_damage(b);
+            let radius = n.blast_reach(b) as u16;
             best = best.max(Some((damage, radius)));
         }
     }
@@ -997,6 +1004,7 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
                     size_pct: 100,
                     lightning: false,
                     volcano: false,
+                    share: 1,
                 });
                 parts.apply(t, nodes.last_mut()?);
                 parts = Components::default();
@@ -1046,7 +1054,22 @@ pub(super) fn compile(t: &Tables, wand: &[ModuleRef], ultimate: bool) -> Option<
             n.near_radius = 0;
         }
     }
+    // Every ray of a Split has its part of the spell, and so has all that it releases later.
+    let mut carried = 1u16;
+    for n in nodes.iter_mut().filter(|n| n.emitter) {
+        *n = n.shared(carried.saturating_mul(u16::from(n.copies)));
+        if n.trigger.is_some() {
+            carried = n.share;
+        }
+    }
     (!nodes.is_empty()).then_some(nodes)
+}
+
+/// `v` divided by the square root of `by`, rounded down. A lobbed shot flies as far as the square
+/// of its speed, so this is the speed, and the flight time, for a `by`th of the reach.
+fn root_part(v: i32, by: u16) -> i32 {
+    let part = isqrt((i64::from(v).pow(2) / i64::from(by.max(1))) as u64) as i32; // <= |v|
+    if v < 0 { -part } else { part }
 }
 
 /// Five seconds per Duration purchase, measured in simulation ticks.
@@ -1309,7 +1332,7 @@ impl Body {
     /// before gravity. An earlier peak counts once the shot is clear.
     fn peaked(&self, vy0: Fx) -> bool {
         let rose = self.dy < 0 || self.bounced;
-        match self.age.cmp(&APEX_MIN_TICKS) {
+        match self.age.cmp(&self.node.clock(APEX_MIN_TICKS)) {
             std::cmp::Ordering::Less => false,
             std::cmp::Ordering::Equal => rose && self.vy >= 0,
             std::cmp::Ordering::Greater => vy0 < 0 && self.vy >= 0,
@@ -1452,8 +1475,8 @@ fn contacts_actor(node: &Node, w: &Artificer, x: i32, y: i32) -> bool {
     dx * dx + dy * dy <= i32::from(radius).pow(2) / 10_000
 }
 
-/// Fan the reflected velocity using the selected launch pattern.
-/// Keep the reflection speed and remaining flight time, including in previews.
+/// Fan the reflected velocity using the selected launch pattern. The children share what is left of
+/// the Ball: its stats, its reach and its flight time, including in previews.
 fn split_branch(mut b: Body, k: u8, branches: u8) -> Body {
     let spread = if b.node.split_spread == 0 {
         44 * 65536 / 360
@@ -1464,6 +1487,15 @@ fn split_branch(mut b: Body, k: u8, branches: u8) -> Body {
     let (vx, vy) = rotate((b.vx, b.vy), off);
     b.vx = b.node.velocity(vx);
     b.vy = b.node.velocity(vy);
+    if b.node.emitter {
+        let by = u16::from(branches.max(1));
+        b.node = b.node.shared(by);
+        b.vx = root_part(b.vx, by);
+        b.vy = root_part(b.vy, by);
+        b.age = root_part(i32::from(b.age), by) as u16; // <= age
+        b.trail_left /= by;
+        b.burrow_left /= by;
+    }
     b
 }
 
@@ -1522,6 +1554,78 @@ fn launch_velocity(node: &Node, dir: (i32, i32), power: u8) -> (Fx, Fx) {
 }
 
 impl Node {
+    /// One ray's part of this emission when `by` rays share it. Everything rounds down, which gives
+    /// the same after five halvings as after one thirty-second. What a spell cannot do without
+    /// keeps one unit: a reach, a width, a percentage, a turn. Damage and volume may reach zero,
+    /// so many small rays never add up to more than the one. Counts stay whole: rebounds, rays.
+    fn shared(mut self, by: u16) -> Node {
+        if by <= 1 {
+            return self;
+        }
+        let some = |v: u16| if v == 0 { 0 } else { (v / by).max(1) };
+        if let Some(TriggerKind::Timer { ticks }) = &mut self.trigger {
+            // The delay itself is flight time. What Duration bought is shared like the rest.
+            let bought = fuse_extension(self.duration).min(*ticks);
+            let base = root_part(i32::from(*ticks - bought), by) as u16; // <= ticks
+            *ticks = (base + bought / by).max(1);
+        }
+        self.share = self.share.saturating_mul(by);
+        self.damage /= by;
+        if self.ball {
+            self.speed = root_part(self.speed, by).max(1);
+        }
+        self.range = some(self.range);
+        self.cells = if self.kind == DeliveryKind::Paint {
+            some(self.cells)
+        } else {
+            self.cells / by
+        };
+        if self.kind == DeliveryKind::Brush {
+            self.width = some(self.width);
+        }
+        self.crater_pct = some(self.crater_pct);
+        self.impulse_pct = some(self.impulse_pct);
+        self.size_pct = some(self.size_pct);
+        self.force_pct = some(self.force_pct);
+        self.duration = some(self.duration);
+        self.vortex_radius = some(self.vortex_radius);
+        self.vortex_strength = some(self.vortex_strength);
+        self.near_radius = some(self.near_radius);
+        self.burrow_distance = some(self.burrow_distance);
+        self.burrow_width = some(self.burrow_width);
+        if let Some((_, _, radius)) = &mut self.gas_emit {
+            *radius = some(u16::from(*radius)) as u8; // <= radius
+        }
+        self
+    }
+
+    /// A ray's part of a fixed amount.
+    fn part(&self, whole: u16) -> u16 {
+        whole / self.share.max(1)
+    }
+
+    /// Flight ends sooner for a slower shot, so that a straight one shares its reach too.
+    fn clock(&self, ticks: u16) -> u16 {
+        (root_part(i32::from(ticks), self.share) as u16).max(1) // <= ticks
+    }
+
+    /// Whether the trail drips on this tick of flight: as far apart as ever along a path that is
+    /// shorter, so all rays together lay what one would.
+    fn drips(&self, age: u16) -> bool {
+        let gap = i64::from(TRAIL_CADENCE).pow(2) * i64::from(self.share.max(1));
+        let drops = |age: u16| isqrt((i64::from(age).pow(2) / gap) as u64);
+        age > 0 && drops(age) != drops(age - 1)
+    }
+
+    /// Damage at the centre of a ray's own blast.
+    pub(super) fn blast_damage(&self, b: &crate::tables::BlastProps) -> u16 {
+        super::actors::blast_damage(b.damage, self.power_pct, self.share)
+    }
+
+    pub(super) fn blast_reach(&self, b: &crate::tables::BlastProps) -> i32 {
+        super::actors::blast_reach(b, self.crater_pct, self.share)
+    }
+
     /// Artificers use a much shorter walk and collision sweep than a
     /// projectile. Never decelerate a ranged Ball just for entering gas.
     pub(super) fn motion_limit(&self) -> Fx {
@@ -1831,7 +1935,11 @@ impl Sim {
             } else {
                 0
             },
-            trail_left: if node.trail.is_some() { TRAIL_MAX } else { 0 },
+            trail_left: if node.trail.is_some() {
+                node.part(TRAIL_MAX)
+            } else {
+                0
+            },
             hit: false,
             burrowing: false,
             burrow_left: if can_burrow(node.kind) {
@@ -2288,13 +2396,14 @@ impl Sim {
         b.vx = n.velocity(i64::from(b.vx) + dv_x + boom_ax);
 
         match n.trigger {
-            Some(TriggerKind::Apex) if b.peaked(vy0) || b.age >= APEX_TICKS => {
+            Some(TriggerKind::Apex) if b.peaked(vy0) || b.age >= n.clock(APEX_TICKS) => {
                 return Step::Apex;
             }
             Some(TriggerKind::Timer { ticks }) if b.age >= ticks => return Step::Fuse,
             _ => {}
         }
-        if b.age >= BODY_LIFETIME && !matches!(n.trigger, Some(TriggerKind::Timer { .. })) {
+        if b.age >= n.clock(BODY_LIFETIME) && !matches!(n.trigger, Some(TriggerKind::Timer { .. }))
+        {
             return Step::Expired;
         }
 
@@ -2332,7 +2441,7 @@ impl Sim {
                     && w.travel.next == b.stage + 1
                     && b.id >= w.travel.ticket - 1
             });
-        let mut trail_budget = usize::from(b.trail_left > 0 && b.age.is_multiple_of(TRAIL_CADENCE));
+        let mut trail_budget = usize::from(b.trail_left > 0 && n.drips(b.age));
         for k in 1..=steps {
             let (cx, cy) = (x0 + dx * k / steps, y0 + dy * k / steps);
             if cx < 0
@@ -2544,7 +2653,8 @@ impl Sim {
             b.burrowing = false;
             return Step::Fuse;
         }
-        if b.age >= BODY_LIFETIME && !matches!(n.trigger, Some(TriggerKind::Timer { .. })) {
+        if b.age >= n.clock(BODY_LIFETIME) && !matches!(n.trigger, Some(TriggerKind::Timer { .. }))
+        {
             b.burrowing = false;
             return Step::Expired;
         }
@@ -3073,9 +3183,15 @@ impl Sim {
         if b.age >= 6 && (b.age - 6).is_multiple_of(8) {
             let (x, y) = b.px();
             let gas_by = self.seat_byte(b.owner);
-            let puff = (amount * 3 / 4).clamp(2400, super::gas::GAS_DENS_MAX);
+            let puff = b
+                .node
+                .part((amount * 3 / 4).clamp(2400, super::gas::GAS_DENS_MAX));
             let vent = Node {
-                gas_emit: Some((species, puff, radius.clamp(3, 5))),
+                gas_emit: Some((
+                    species,
+                    puff,
+                    (radius.clamp(3, 5) / b.node.share.min(5) as u8).max(1),
+                )),
                 ..b.node
             };
             self.emit_spell_gas(&vent, (x, y), gas_by);
@@ -3256,6 +3372,13 @@ impl Sim {
         self.state.artificers[wi] = w;
     }
 
+    /// A blast shared by so many that nothing of it is left does not go off.
+    fn bursts(&self, n: &Node, blast: u8) -> bool {
+        self.tables.blasts.get(usize::from(blast)).is_some_and(|b| {
+            n.share <= 1 || n.blast_damage(b) > 0 || scaled_blast_radius(b, n.crater_pct) > 0
+        })
+    }
+
     /// A body's own payload where it ends: flask cells, blast, queued terrain stamps, sparks, frost.
     fn detonate(&mut self, b: &Body, (x, y): (i32, i32), terrain: bool, out: &mut Vec<SimEvent>) {
         let n = b.node;
@@ -3314,7 +3437,7 @@ impl Sim {
         if n.kind == DeliveryKind::Bolt && b.sparks > 0 {
             let clear = self.clear_of_owner(b.owner, x, y, TRAIL_GRACE_PX);
             if b.stage > 0 || (terrain && clear) {
-                self.spark_burst(x, y, key);
+                self.spark_burst(x, y, n.share, key);
             }
             if b.stage > 0 || !terrain || clear {
                 self.gas_on_spark(x, y, self.seat_byte(b.owner));
@@ -3322,7 +3445,7 @@ impl Sim {
         }
         // Queue impact blast BEFORE queued terrain stamps so Boulder's knockback resolves before
         // its Fill disc is written (`terrain-flux-spec.md` §4.1).
-        if let Some(blast) = n.blast {
+        if let Some(blast) = n.blast.filter(|b| self.bursts(&n, *b)) {
             self.enqueue(Effect::Explode {
                 x: x.clamp(0, i32::from(self.state.w) - 1) as u16, // clamped to the grid
                 y: y.clamp(0, i32::from(self.state.h) - 1) as u16,
@@ -3330,6 +3453,7 @@ impl Sim {
                 impulse_pct: n.impulse_pct,
                 power_pct: n.power_pct,
                 crater_pct: n.crater_pct,
+                share: n.share,
                 by: self.seat_byte(b.owner),
             });
         }
@@ -3389,7 +3513,7 @@ impl Sim {
                     }
                 }
             }
-            self.spark_burst(x, y, key);
+            self.spark_burst(x, y, n.share, key);
         }
         if let Some((radius, strength)) = n.gas_impulse {
             self.gas_impulse_radial(x, y, radius, strength, 1800, 3200, gas_by);
@@ -3483,13 +3607,14 @@ impl Sim {
             _ => {}
         }
         if n.cryo {
+            let plain = n.part(CRYO_RADIUS);
             let r = n
                 .blast
                 .and_then(|bl| self.tables.blasts.get(usize::from(bl)))
-                .map_or(CRYO_RADIUS, |bp| {
-                    scaled_blast_radius(bp, n.crater_pct).max(CRYO_RADIUS)
+                .map_or(plain, |bp| {
+                    scaled_blast_radius(bp, n.crater_pct).clamp(plain, 16.max(plain))
                 });
-            self.freeze(x, y, r.min(16), out);
+            self.freeze(x, y, r, n.share, out);
         }
     }
 
@@ -3537,7 +3662,7 @@ impl Sim {
             .unwrap_or(ay_clamped);
         let target_y = (start_y - i32::from(height) + 1).max(0);
         if b.node.cryo {
-            self.freeze(ax, start_y, CRYO_RADIUS, out);
+            self.freeze(ax, start_y, CRYO_RADIUS, 1, out);
         }
         out.push(SimEvent::Stamp {
             kind: StampKind::Fill,
@@ -3994,7 +4119,7 @@ impl Sim {
         let reach = b.node.range.min(b.age.saturating_mul(speed));
         let (end, hit) = self.ray(origin, dir, reach, b.owner, None);
         let by = self.seat_byte(b.owner);
-        let from = gas_nozzle(origin, end, dir, b.stage, b.node.phase_step);
+        let from = gas_nozzle(origin, end, dir, b.stage, (b.node.phase_step, b.node.share));
         let mut infusion = self.cloud_effect(&b.node);
         if b.node.watches_cloud() || b.node.carry {
             infusion.track(b.id, super::gas::Vapor::for_node(&b.node, gas.0));
@@ -4005,6 +4130,7 @@ impl Sim {
                 gas.1,
                 gas.2,
                 b.node.size_pct,
+                b.node.share,
             ),
             from,
             end,
@@ -4014,7 +4140,8 @@ impl Sim {
         );
         // Trail follows the moving tip. A fire trail lights a volatile plume.
         if let Some(mat) = b.node.trail
-            && b.age.is_multiple_of(TRAIL_CADENCE)
+            && b.age
+                .is_multiple_of(TRAIL_CADENCE.saturating_mul(b.node.share))
             && self.on_grid(end.0, end.1)
             && (b.stage > 0 || self.clear_of_owner(b.owner, end.0, end.1, TRAIL_GRACE_PX))
         {
@@ -4061,7 +4188,7 @@ impl Sim {
                 };
                 self.arc(&o, b.stage, &arc, dir, out);
             }
-            if let Some(blast) = b.node.blast
+            if let Some(blast) = b.node.blast.filter(|id| self.bursts(&b.node, *id))
                 && self.on_grid(end.0, end.1)
             {
                 self.enqueue(Effect::Explode {
@@ -4072,12 +4199,19 @@ impl Sim {
                     impulse_pct: b.node.impulse_pct,
                     power_pct: b.node.power_pct,
                     crater_pct: b.node.crater_pct,
+                    share: b.node.share,
                 });
             }
             self.place_field(b, end.0, end.1, by);
         }
         if b.node.cryo && (left.is_multiple_of(8) || left == 1) {
-            self.freeze(end.0, end.1, PLUME_CRYO_RADIUS, out);
+            self.freeze(
+                end.0,
+                end.1,
+                b.node.part(PLUME_CRYO_RADIUS),
+                b.node.share,
+                out,
+            );
         }
         if !b.node.neutral_gas
             && !b.hit
@@ -4097,7 +4231,7 @@ impl Sim {
             );
             let push = 180 * i32::from(b.node.force_pct) / 100;
             w.vx = clamp_speed(w.vx + dir.0 * push / Q14);
-            w.vy = clamp_speed(w.vy + dir.1 * push / Q14 - 40);
+            w.vy = clamp_speed(w.vy + dir.1 * push / Q14 - i32::from(b.node.part(40)));
             w.grounded = false;
         }
         if b.node.pulse {
@@ -4217,7 +4351,7 @@ impl Sim {
         if self.tables.modules[usize::from(b.node.module)].id == "brush" {
             self.detonate(b, (end_x, end_y), false, out);
         } else if b.node.cryo {
-            self.freeze(end_x, end_y, CRYO_RADIUS, out);
+            self.freeze(end_x, end_y, b.node.part(CRYO_RADIUS), b.node.share, out);
         }
         match b.node.trigger {
             Some(TriggerKind::Timer { ticks }) if b.age < ticks => {
@@ -4398,8 +4532,8 @@ impl Sim {
     /// A spark bolt's impact: up to [`SPARKS`] cells alight round `(x, y)`, nearest first
     /// (burnable cells before open air/flammable fluids so sparks touch the impacted surface —
     /// including explosives like Gunpowder — rather than floating off from `dy = -2`).
-    fn spark_burst(&mut self, x: i32, y: i32, key: u64) {
-        let mut left = SPARKS;
+    fn spark_burst(&mut self, x: i32, y: i32, share: u16, key: u64) {
+        let mut left = u16::from(SPARKS) / share.max(1);
         for pass in 0..2 {
             for ring in 0..=2i32 {
                 for dy in -ring..=ring {
@@ -4437,7 +4571,12 @@ impl Sim {
     /// Cryo (CD §3.3): within `r`, liquids freeze into the solid that melts into them, hot
     /// liquids quench into what water turns them into (Water → Ice, Lava → Stone), flames go
     /// out, and artificers are Chilled. The mapping is derived from the reaction table.
-    fn freeze(&mut self, x: i32, y: i32, r: u16, out: &mut Vec<SimEvent>) {
+    fn freeze(&mut self, x: i32, y: i32, r: u16, share: u16, out: &mut Vec<SimEvent>) {
+        if r == 0 {
+            return;
+        }
+        let share = share.max(1);
+        let chill = (100 / share) as u8; // <= 100
         self.gas_on_cryo(x, y, i32::from(r));
         let t = self.tables.clone();
         let fire = t.flags.burning_as;
@@ -4502,8 +4641,12 @@ impl Sim {
             self.state.artificers.iter().map(|w| w.stains).collect();
         for (i, w) in self.state.artificers.iter_mut().enumerate() {
             let c = w.centre();
-            if w.alive && (c.x - x).pow(2) + (c.y - y).pow(2) <= (r + CHILL_MARGIN).pow(2) {
-                w.stains[StatusKind::Chilled as usize] = 100;
+            if w.alive
+                && (c.x - x).pow(2) + (c.y - y).pow(2)
+                    <= (r + CHILL_MARGIN / i32::from(share)).pow(2)
+            {
+                let cold = &mut w.stains[StatusKind::Chilled as usize];
+                *cold = cold.saturating_add(chill).min(100);
                 w.stains[StatusKind::Burning as usize] = 0;
                 status::report(&t, w, &before[i], out);
             }
@@ -4681,7 +4824,7 @@ impl Sim {
             }
         }
         if node.cryo {
-            self.freeze(end.0, end.1, CRYO_RADIUS, out);
+            self.freeze(end.0, end.1, node.part(CRYO_RADIUS), node.share, out);
         }
         out.push(SimEvent::Impact {
             body: BodyId(id),
@@ -4753,6 +4896,7 @@ impl Sim {
                     ox + dir.0 * step / Q14,
                     oy + dir.1 * step / Q14,
                     CRYO_RADIUS,
+                    1,
                     out,
                 );
             }
@@ -4944,7 +5088,7 @@ impl Sim {
             let body = self.new_body(o, stage, node, dir, 100);
             self.detonate(&body, end, false, out);
         } else if node.cryo {
-            self.freeze(end.0, end.1, CRYO_RADIUS, out);
+            self.freeze(end.0, end.1, node.part(CRYO_RADIUS), node.share, out);
         }
         out.push(SimEvent::Impact {
             body: BodyId(id),
@@ -5320,7 +5464,8 @@ impl Sim {
                 let (end, hit) = self.ray((o.x, o.y), dir, len, o.owner, Some(path));
                 if node.mat.is_none() && node.gas_emit.is_some() {
                     // A cloud keeps its trigger in the heart of the stream.
-                    let from = gas_nozzle((o.x, o.y), end, dir, stage, node.phase_step);
+                    let from =
+                        gas_nozzle((o.x, o.y), end, dir, stage, (node.phase_step, node.share));
                     release(((from.0 + end.0) / 2, (from.1 + end.1) / 2), dir);
                 } else {
                     release(end, dir);
