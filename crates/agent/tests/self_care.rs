@@ -287,6 +287,73 @@ fn easy_wastes_a_turn_now_and_then_but_not_in_lava() {
     assert_eq!(count(true), (0, 0, 0), "it has better things to do");
 }
 
+/// [`floor`], where one player has first lost at least 45 health to lava that is gone again.
+fn wounded(t: &Arc<Tables>, book: &Spellbook, seed: u64, who: usize) -> (Sim, MatchInfo) {
+    let (mut sim, info) = floor(t, book, seed, 160);
+    let lava = mat(t, "Lava");
+    let at = sim.artificers()[who].pos.x;
+    for x in at - 8..at + 8 {
+        sim.paint_cell(x as u16, 199, lava);
+    }
+    let full = hp(&sim, who);
+    let mut ev = vec![];
+    while hp(&sim, who) > full - 45 {
+        sim.tick(TickInput::default(), &mut ev);
+        assert!(sim.tick_count() < 20_000, "the lava does not hurt");
+    }
+    let (w, _) = sim.size();
+    let left: Vec<_> = (0..sim.cells().len())
+        .filter(|&i| sim.cells()[i].mat == lava)
+        .map(|i| (i % usize::from(w), i / usize::from(w)))
+        .collect();
+    for (x, y) in left {
+        sim.paint_cell(x as u16, y as u16, MatId::AIR);
+    }
+    let turn = sim.turn().turn;
+    while sim.turn().turn == turn
+        || sim.turn().active_seat != Some(SeatId(0))
+        || sim.turn().phase != TurnPhase::Action
+    {
+        let act = (sim.turn().phase == TurnPhase::Action).then_some(sim::Act::EndTurn);
+        sim.tick(
+            TickInput {
+                act,
+                ..TickInput::default()
+            },
+            &mut ev,
+        );
+    }
+    (sim, info)
+}
+
+/// Well ahead, about every third turn of Easy's is wasted. That is for the player who is losing: with
+/// less health than its rival it wastes no more than usual.
+#[test]
+fn easy_shows_off_when_it_is_well_ahead() {
+    let t = tables();
+    let book = starter(&t, "Ignis");
+    let wasted = |who: usize| {
+        (0..120)
+            .filter(|&seed| {
+                let (sim, info) = wounded(&t, &book, seed, who);
+                let lead = hp(&sim, 1 - who) - hp(&sim, who);
+                assert!((40..120).contains(&lead), "{lead} ahead");
+                let plan = Bot::new(BotKind::Easy, SeatId(0)).plan(&sim, &info);
+                match plan.steps[..] {
+                    [Step::Walk { .. }, .., Step::EndTurn] => true,
+                    // The rival is to the right.
+                    [Step::Cast { aim, .. }] => (900..2700).contains(&aim),
+                    _ => false,
+                }
+            })
+            .count()
+    };
+    let (ahead, behind) = (wasted(1), wasted(0));
+    println!("wasted of 120: {ahead} ahead, {behind} behind");
+    assert!((28..=58).contains(&ahead), "{ahead} of 120 when ahead");
+    assert!(behind <= 26, "{behind} of 120 when behind");
+}
+
 /// A book of one Ball and five spells that draw something at arm's length.
 fn mostly_brushes(t: &Tables, first: &str) -> Spellbook {
     let mut book = starter(t, "Ignis");
