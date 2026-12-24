@@ -9,6 +9,8 @@ use sim::{
 };
 use std::sync::Arc;
 
+mod jobs;
+
 const GRAVITIES: [(&str, GravityPreset); 3] = [
     ("normal", GravityPreset::Normal),
     ("low", GravityPreset::Low),
@@ -20,11 +22,27 @@ const POWERS: [u8; 5] = [40, 55, 70, 85, 100];
 const FLIGHT: u16 = 600;
 /// Target distances for the test casts. Duel spawns are about 200 to 310 px apart.
 const TARGETS: [u16; 2] = [100, 220];
+/// A shot at arm's length, and the height of the wall in the way of another.
+const CLOSE: u16 = 40;
+const WALL: u16 = 60;
 /// Enough health to outlast any one spell, so a knockout never cuts a measurement short.
 const TARGET_HP: u16 = 5_000;
 
 /// Open, level stone with no wind. The caster stands left, the opponent `gap` to the right.
 fn field(t: &Arc<Tables>, spell: &SpellRef, gravity: GravityPreset, w: u16, gap: u16) -> Sim {
+    let books = [only(t, spell), only(t, spell)];
+    stage(t, books, gravity, w, gap, None)
+}
+
+/// The same with a book for each, and maybe a wall of stone this high halfway between them.
+fn stage(
+    t: &Arc<Tables>,
+    books: [Spellbook; 2],
+    gravity: GravityPreset,
+    w: u16,
+    gap: u16,
+    wall: Option<u16>,
+) -> Sim {
     let (h, floor) = (320u16, 256u16);
     // The seed decides who acts first. With this one it is the caster.
     let mut init = MatchInit::duel(2, t);
@@ -43,9 +61,13 @@ fn field(t: &Arc<Tables>, spell: &SpellRef, gravity: GravityPreset, w: u16, gap:
         usize::from(h - 1) * usize::from(w),
     );
     init.level.cells[top..bottom].fill(MatId(stone as u8));
+    for y in floor - wall.unwrap_or(0)..floor {
+        let from = usize::from(y) * usize::from(w) + usize::from(120 + gap / 2 - 3);
+        init.level.cells[from..from + 6].fill(MatId(stone as u8));
+    }
     init.level.spawns = vec![(120, floor - 1), (120 + gap, floor - 1)];
-    for seat in &mut init.seats {
-        seat.spellbook = only(t, spell);
+    for (seat, book) in init.seats.iter_mut().zip(books) {
+        seat.spellbook = book;
     }
     let mut sim = Sim::new(t.clone(), &init).expect("valid range");
     while sim.turn().phase == TurnPhase::TurnIntro {
@@ -57,6 +79,23 @@ fn field(t: &Arc<Tables>, spell: &SpellRef, gravity: GravityPreset, w: u16, gap:
         "the caster acts first"
     );
     sim
+}
+
+/// What a script knows of a match with these books on the range.
+fn info(t: &Tables, books: [Spellbook; 2]) -> agent::MatchInfo {
+    let mut init = MatchInit::duel(1, t);
+    init.config.hp = TARGET_HP;
+    for (seat, book) in init.seats.iter_mut().zip(books) {
+        seat.spellbook = book;
+    }
+    agent::MatchInfo::from_init(&init)
+}
+
+/// The range with one spell for both, for tests.
+#[cfg(test)]
+pub fn range_of(t: &Arc<Tables>, spell: &SpellRef, gap: u16) -> (Sim, agent::MatchInfo) {
+    let sim = field(t, spell, GravityPreset::Normal, 640, gap);
+    (sim, info(t, [only(t, spell), only(t, spell)]))
 }
 
 /// One spell in the first shortcut. The rest are free Balls. An empty recipe is a Ball too, but
@@ -254,11 +293,18 @@ pub fn spell(t: &Arc<Tables>, spell: &SpellRef, script: &Value, slot: usize) -> 
     let order: Vec<usize> = (1..=sim::SLOTS).collect();
     let mut trial = json!({"pilot": "guided", "near": 0, "close": order, "far": order,
         "lift": script["lift"], "power": script["power"], "aim": aim});
-    if script["pilot"] == "guided-2" {
-        trial["pilot"] = json!("guided-2");
+    if script["pilot"] == "guided-2" || script["pilot"] == "guided-3" {
+        trial["pilot"] = script["pilot"].clone();
         if let Some(risk) = script.get("risk") {
             trial["risk"] = risk.clone();
         }
+    }
+    let job = script["jobs"][(slot + 1).to_string()]["job"].as_str();
+    if let Some(job) = job.filter(|job| *job != "shot") {
+        if let Some(stand) = script.get("stand") {
+            trial["stand"] = stand.clone();
+        }
+        return jobs::measure(t, spell, trial, job);
     }
     let Some(trial) = agent::LeagueStrategy::from_json(&trial) else {
         return Value::Null;
@@ -289,46 +335,35 @@ pub fn spell(t: &Arc<Tables>, spell: &SpellRef, script: &Value, slot: usize) -> 
     }
     let trials: Vec<Value> = TARGETS
         .iter()
-        .map(|&gap| target(t, spell, &trial, gap))
+        .map(|&gap| target(t, spell, &trial, gap, None))
         .collect();
     let feet = field(t, spell, GravityPreset::Normal, 640, 300);
     json!({
         "opening_rays": rays, "damage_if_every_ray_lands": every_ray(t, spell),
         "lands_px_at_your_aim": lands, "farthest_px": farthest,
         "own_health_lost_at_your_feet": cast(&feet, -900, 100, 1).0[0],
-        "against_a_standing_target": trials
+        "against_a_standing_target": trials,
+        "against_a_target_at_arms_length": target(t, spell, &trial, CLOSE, None),
+        "against_a_target_behind_a_wall": target(t, spell, &trial, TARGETS[1], Some(WALL))
     })
 }
 
 /// Let the entrant's script fire once at an opponent `gap` px away who only passes.
-fn target(t: &Arc<Tables>, spell: &SpellRef, script: &agent::LeagueStrategy, gap: u16) -> Value {
-    let mut sim = field(t, spell, GravityPreset::Normal, 640, gap);
-    let mut init = MatchInit::duel(1, t);
-    init.config.hp = TARGET_HP;
-    for seat in &mut init.seats {
-        seat.spellbook = only(t, spell);
-    }
-    let info = agent::MatchInfo::from_init(&init);
-    let mut pilot = agent::LeaguePilot::new(SeatId(0));
+fn target(
+    t: &Arc<Tables>,
+    spell: &SpellRef,
+    script: &agent::LeagueStrategy,
+    gap: u16,
+    wall: Option<u16>,
+) -> Value {
+    let books = [only(t, spell), only(t, spell)];
+    let mut sim = stage(t, books.clone(), GravityPreset::Normal, 640, gap, wall);
+    let info = info(t, books);
+    let start = sim.clone();
     let from = [actor(&sim, 0), actor(&sim, 1)];
     let lost = |s: &Sim| [0, 1].map(|i| i32::from(from[i].hp) - i32::from(actor(s, i).hp));
     let mut events = Vec::new();
-    let mut fired = Value::Null;
-    let turn = sim.turn().turn;
-    while sim.turn().turn == turn {
-        let input = match sim.needs() {
-            sim::Needs::Input(_) => pilot.input(&sim, &info, script),
-            sim::Needs::Finished(_) => break,
-            _ => TickInput::default(),
-        };
-        if let Some(sim::Act::Cast { power, .. }) = input.act {
-            // Lift is measured from the line between the two, which is level here.
-            let lift = (agent::decideg_from_angle(input.aim) + 1800).rem_euclid(3600) - 1800;
-            fired = json!({"lift": f64::from(lift) / 10.0, "power": power,
-                "walked_px": actor(&sim, 0).pos.x - from[0].pos.x});
-        }
-        sim.tick(input, &mut events);
-    }
+    let fired = take_turn(&mut sim, &info, script, &mut events);
     let first = lost(&sim);
     // The opponent's turn, yours and theirs again: fields, pools and gas show up here.
     rest(&mut sim, 3, &mut events);
@@ -346,9 +381,74 @@ fn target(t: &Arc<Tables>, spell: &SpellRef, script: &agent::LeagueStrategy, gap
             }
             map
         });
-    json!({"gap_px": gap, "cast": fired, "damage_that_turn": first[1],
+    let mut row = json!({"gap_px": gap, "cast": fired, "damage_that_turn": first[1],
         "damage_if_they_stay_3_turns": later[1], "from": sources,
-        "own_health_lost": first[0], "pushed_px": actor(&sim, 1).pos.x - from[1].pos.x})
+        "own_health_lost": first[0], "pushed_px": actor(&sim, 1).pos.x - from[1].pos.x});
+    if fired.is_null() {
+        row["no_cast_because"] = json!(why_not(&start));
+    }
+    row
+}
+
+/// The script takes seat 0's turn. Its cast, or null.
+fn take_turn(
+    sim: &mut Sim,
+    info: &agent::MatchInfo,
+    script: &agent::LeagueStrategy,
+    events: &mut Vec<SimEvent>,
+) -> Value {
+    let mut pilot = agent::LeaguePilot::new(SeatId(0));
+    let mut fired = Value::Null;
+    let (turn, from) = (sim.turn().turn, actor(sim, 0).pos.x);
+    while sim.turn().turn == turn {
+        let input = match sim.needs() {
+            sim::Needs::Input(_) => pilot.input(sim, info, script),
+            sim::Needs::Finished(_) => break,
+            _ => TickInput::default(),
+        };
+        if let Some(sim::Act::Cast { power, .. }) = input.act {
+            // Lift is measured from the line between the two, which is level here.
+            let lift = (agent::decideg_from_angle(input.aim) + 1800).rem_euclid(3600) - 1800;
+            fired = json!({"lift": f64::from(lift) / 10.0, "power": power,
+                "walked_px": actor(sim, 0).pos.x - from});
+        }
+        sim.tick(input, events);
+    }
+    fired
+}
+
+/// A guided script fires its nearest miss when it has nothing better, so it only holds back when no aim
+/// ends anywhere or every one it liked was too dear.
+fn why_not(sim: &Sim) -> String {
+    let (me, foe) = (actor(sim, 0), actor(sim, 1));
+    let mut line = ShotPreview::default();
+    let mut nearest: Option<i32> = None;
+    for aim in (0..3600).step_by(50) {
+        for power in POWERS {
+            let aim = agent::angle_from_decideg(aim);
+            if sim
+                .preview_volley(me.id, 0, aim, power, FLIGHT, &mut line)
+                .is_err()
+            {
+                return "it cannot be cast".into();
+            }
+            let end = match line.impact {
+                Some(i) if i.hit == PreviewHit::OutOfBounds => None,
+                Some(i) => Some(i.at),
+                None if line.instant || line.path.len() < usize::from(FLIGHT) => {
+                    line.path.last().copied()
+                }
+                None => None,
+            };
+            if let Some(end) = end {
+                let off = agent::world::dist(end.x - foe.pos.x, end.y - foe.pos.y);
+                nearest = Some(nearest.map_or(off, |n| n.min(off)));
+            }
+        }
+    }
+    nearest.map_or("no aim ends anywhere on the map".into(), |px| {
+        format!("an aim ends {px} px from them, but played forward it cost you more than your risk allows")
+    })
 }
 
 /// One recipe on level stone (`--range FILE`, one recipe a line): what a normal `guided-2` script's

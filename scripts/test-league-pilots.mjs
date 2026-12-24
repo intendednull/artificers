@@ -320,6 +320,59 @@ test('round 3 flies the second pilot, explains the risk and keeps what each entr
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
+test('round 4 explains the jobs without naming a rune for them, and keeps what each entrant chose',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-jobs-'));
+  try{
+    const drafts=read(sample).slice(0,2);
+    const earlier=join(dir,'round-3-entries.json');
+    writeFileSync(earlier,JSON.stringify(drafts));
+    invoke('prepare',dir,'4',earlier);
+    const build=join(dir,'build-4');
+    const brief=readFileSync(join(build,drafts[0].entrant+'.txt'),'utf8');
+    for(const word of ['"pilot":"guided-3"','"careful"','"move"','"wall"','"trap"','"no_shot"','"hurt"','"opening"','"below"',
+      'Four scripts sit at a table','18 of the 41 runes were in no book']) assert.ok(brief.includes(word),word);
+    assert.ok(!brief.includes('"pilot":"guided-2"') && !brief.includes('undefined'));
+    // Which runes suit a job is what the round is meant to find out.
+    const catalog=read(join(build,'catalog.json'));
+    const about=brief.split('\n\n').filter(p=>p.includes('"trap"'));
+    for(const p of about) for(const {rune} of catalog.runes) if(rune.includes('_')) assert.ok(!p.includes(rune),rune);
+    assert.ok(catalog.maps.every(m=>m.table_spawns.length===4));
+    const submit=extra=>drafts.forEach((d,i)=>
+      writeFileSync(join(build,'submissions',d.entrant+'.json'),JSON.stringify({...d,pilot:'guided-3',...extra[i]})));
+    submit([{pilot:'guided-2'},{}]);
+    assert.throws(()=>invoke('collect',dir,'4'),e=>
+      e.stderr.includes('do not use the pilot of this round: '+drafts[0].entrant+'. Add "pilot":"guided-3"'));
+    submit([{jobs:{2:{job:'dance'}}},{}]);
+    assert.throws(()=>invoke('collect',dir,'4'),e=>/invalid priorities.*jobs/.test(e.stdout+e.stderr));
+    const jobs={2:{job:'wall',when:'hurt',below:45},4:{job:'trap'}};
+    submit([{jobs},{}]);
+    const [report]=JSON.parse(invoke('collect',dir,'4'));
+    // A shortcut with a job is no shot at any distance.
+    assert.ok(report.choices.every(c=>!c.slots.includes(2)&&!c.slots.includes(4)));
+    assert.deepEqual([1,3].map(i=>report.measured[i].job),['wall','trap']);
+    assert.deepEqual(read(join(build,'entries.json')).map(e=>e.jobs),[jobs,undefined]);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a draft over budget keeps the others measured and is named, and a job that never works is too',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'artificers-mixed-check-'));
+  try{
+    const [draft]=read(sample);
+    const file=join(dir,'drafts.json');
+    const dear={...draft,name:'Too dear',spells:Array(7).fill('ball explosive'+' power_up'.repeat(8))};
+    const fine={...draft,name:'Fine',pilot:'guided-3',spells:['ball explosive','ball explosive','','','','',''],jobs:{2:{job:'wall'}}};
+    writeFileSync(file,JSON.stringify([dear,fine]));
+    assert.throws(()=>invoke('check',file),e=>{
+      const [first,second]=JSON.parse(e.stdout);
+      assert.match(first.error,/Points by shortcut/);
+      assert.ok(second.measured[0].against_a_target_at_arms_length.gap_px===40);
+      assert.match(second.warnings.join(' '),/Shortcut 2 · never does its job \("wall"\)/);
+      assert.match(e.stderr,/entry 1 of 2.*The others are measured as usual/);
+      return true;
+    });
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
 test('the packet and checker give entrants measured facts and prices over budget',()=>{
   const dir=mkdtempSync(join(tmpdir(),'artificers-facts-'));
   try{

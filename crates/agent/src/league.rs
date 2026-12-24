@@ -93,6 +93,19 @@ pub enum When {
     Hurt(u16),
     /// On its first turn.
     Opening,
+    /// Not at all: the same script with its jobs switched off ([`LeagueStrategy::without_jobs`]).
+    Never,
+}
+
+/// How a guided script came to its turn, for the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Thought {
+    /// The rule that decided: `"shot"` for a good shot, `"hurt"`, `"opening"` or `"no_shot"` for a job,
+    /// `"burning"` to get out of harm, `"nearest"` for the closest miss, `"nothing"` when nothing was worth
+    /// casting.
+    pub why: &'static str,
+    /// It meant to walk or hop first.
+    pub moves: bool,
 }
 
 /// Jobs by shortcut, `None` for a shot. The whole of `"jobs"` in a submission.
@@ -241,6 +254,25 @@ impl LeagueStrategy {
         })
     }
 
+    /// What this shortcut (from 0) is for: `"shot"`, `"move"`, `"wall"` or `"trap"`.
+    pub fn job(&self, slot: u8) -> &'static str {
+        match self.jobs.get(usize::from(slot)).copied().flatten() {
+            None => "shot",
+            Some((Job::Move, _)) => "move",
+            Some((Job::Wall, _)) => "wall",
+            Some((Job::Trap, _)) => "trap",
+        }
+    }
+
+    /// The same script, never turning to a job. The shortcuts that have one stay idle, so the shots are the
+    /// same and only the jobs differ.
+    pub fn without_jobs(mut self) -> Self {
+        for (_, when) in self.jobs.iter_mut().flatten() {
+            *when = When::Never;
+        }
+        self
+    }
+
     /// Whether this script aims by the guide, moves and retreats.
     pub fn guided(&self) -> bool {
         self.guided
@@ -269,14 +301,14 @@ impl LeagueStrategy {
         me: &ArtificerView,
         foe: &ArtificerView,
         now: impl Fn(Job, When) -> bool,
-    ) -> Vec<(u8, Job)> {
+    ) -> Vec<(u8, Job, When)> {
         let near = i64::from(self.near).pow(2)
             >= i64::from(foe.pos.x - me.pos.x).pow(2) + i64::from(foe.pos.y - me.pos.y).pow(2);
         let list = if near { self.close } else { self.far };
         list.into_iter()
             .filter_map(|slot| {
                 let (job, when) = self.jobs[usize::from(slot)]?;
-                now(job, when).then_some((slot, job))
+                (when != When::Never && now(job, when)).then_some((slot, job, when))
             })
             .collect()
     }
@@ -337,6 +369,7 @@ impl LeagueStrategy {
 pub struct LeaguePilot {
     seat: SeatId,
     walker: Controller,
+    thought: Option<Thought>,
 }
 
 impl LeaguePilot {
@@ -344,7 +377,13 @@ impl LeaguePilot {
         Self {
             seat,
             walker: Controller::new(seat),
+            thought: None,
         }
+    }
+
+    /// How it came to the turn it planned last. `None` for a script that fires blind.
+    pub fn thought(&self) -> Option<Thought> {
+        self.thought
     }
 
     /// The input for this tick. Call only when the sim needs this seat's input.
@@ -355,8 +394,9 @@ impl LeaguePilot {
                 .map_or_else(TickInput::default, |book| script.input(sim, book));
         }
         if self.walker.wants_plan(sim) {
-            self.walker
-                .set_plan(sim, &guided::plan(sim, info, self.seat, script));
+            let (plan, thought) = guided::plan(sim, info, self.seat, script);
+            self.thought = Some(thought);
+            self.walker.set_plan(sim, &plan);
         }
         self.walker.input(sim, info)
     }
@@ -642,7 +682,7 @@ mod tests {
         entry["aim"].as_object_mut().unwrap().remove("2");
         let script = LeagueStrategy::from_json(&entry).unwrap();
         let (sim, info) = range(ring, 200, None);
-        let plan = guided::plan(&sim, &info, SeatId(0), &script);
+        let (plan, _) = guided::plan(&sim, &info, SeatId(0), &script);
         assert!(
             matches!(plan.steps[..], [crate::Step::Cast { slot: 1, .. }]),
             "{plan:?}"
@@ -803,6 +843,33 @@ mod tests {
         (before, after, cast.is_some())
     }
 
+    /// The log says which rule led to a turn, and a script with its jobs switched off never turns to one.
+    #[test]
+    fn a_turn_says_why_and_jobs_can_be_switched_off() {
+        let wall = "ball create_terrain:Stone size_up size_up size_up";
+        let (sim, info) = range(wall, 160, None);
+        let why = |script: &LeagueStrategy| guided::plan(&sim, &info, SeatId(0), script).1.why;
+        let entry = |when: &str| {
+            let mut job = serde_json::json!({"job": "wall", "when": when});
+            if when == "hurt" {
+                job["below"] = 200.into();
+            }
+            third(serde_json::json!({ "1": job })).unwrap()
+        };
+        for when in ["no_shot", "hurt", "opening"] {
+            let script = entry(when);
+            assert_eq!((why(&script), script.job(0)), (when, "wall"));
+            let off = script.without_jobs();
+            assert_eq!(off.job(0), "wall", "the log still knows what it was for");
+            let (cast, _) = one_turn(&mut sim.clone(), &info, &off);
+            assert_eq!((why(&off), cast), ("nothing", None));
+        }
+        let (sim, info) = range("ball explosive", 100, None);
+        let shot = third(serde_json::json!({})).unwrap();
+        assert_eq!(guided::plan(&sim, &info, SeatId(0), &shot).1.why, "shot");
+        assert_eq!(shot.job(0), "shot");
+    }
+
     #[test]
     fn a_wall_goes_up_between_the_script_and_its_rival() {
         let wall = "ball create_terrain:Stone size_up size_up size_up";
@@ -886,8 +953,8 @@ mod tests {
         ] {
             let (sim, info) = range(recipe, 90, None);
             let before = sim.snapshot();
-            let plan = guided::plan(&sim, &info, SeatId(0), &script);
-            assert_eq!(plan, guided::plan(&sim, &info, SeatId(0), &script));
+            let (plan, _) = guided::plan(&sim, &info, SeatId(0), &script);
+            assert_eq!(plan, guided::plan(&sim, &info, SeatId(0), &script).0);
             assert_eq!(before, sim.snapshot(), "planning only reads");
             assert!(
                 matches!(plan.steps.last(), Some(crate::Step::Cast { slot: 0, .. })),

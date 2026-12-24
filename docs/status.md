@@ -520,16 +520,15 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   or more Splits, 17 points or more. In 270 duels at a 3 degree aim error the first to act won 72% and the loser never cast in 55%. The limit on
   lingering damage doesn't cover blasts and direct hits. The [options](../playtests/league/organizer/first-cast-rules.md) need measuring again
   with these books before anyone chooses. For the operator, who decided on 2026-12-22 to leave the first turn alone.
-- **Plan for league round 4: scripts that can move, build and set traps, then four players** (agreed with the lead, 2026-12-23; [design](../playtests/league/round-4-design.md), not built). In round 3
+- **Plan for league round 4: scripts that can move, build and set traps, then four players** (agreed with the lead, 2026-12-23; [design](../playtests/league/round-4-design.md); written, not yet compiled or played). In round 3
   scripts only cast at opponents, so 18 of 41 runes were in no book. First let a script spend a turn on a move, a wall or a trap when it has no good
   shot, as its entrant asks. Then play four at a table: longer matches and more than one threat give a wall or a trap time to pay off.
   Live Trials come later, because real-time play tests reactions more than book building.
 - **Shots explode on airborne embers** (league round 3, 2026-12-23): a level exploding Fan's first blast throws up embers, and the other rays go off on
   those specks 10 to 25 px from the start. A Phase Step only moves that burst 48 px forward, which is why one step seemed to spoil a Fan at 100 px.
   A trial that lets shots pass is on `proto/ember-flight`. It would change the sim, so the operator decides.
-- **League checker, from the round 3 entrants:** say why no shot was found (none in reach, or too risky); add a target behind a wall and one 30
-  to 50 px away; keep measuring the other files when one is over budget; say that `damage_if_every_ray_lands` leaves out slams, falls and Gunpowder;
-  and let the warning for a rune after a trigger say that the stage has no emitter.
+- **League checker, from the round 3 entrants:** let the warning for a rune after a trigger say that the stage has no emitter. Their other wishes
+  come with round 4.
 - **The opening frame of a match is still about 120 to 170 ms on a slow phone** (2026-12-23, emulated at a quarter of the speed; it was
   160 to 218 ms, with four to six frames over 120 ms, and is now one or two). No single thing fills it. The first steps of the world are the
   largest part, about 36 ms; moving one of them to the next frame would save about 20 ms, but it touches the match's timing.

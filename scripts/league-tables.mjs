@@ -1,0 +1,120 @@
+// Matches with four scripts at a table: the standings, and what the organizer wants to know about them.
+//   node scripts/league-tables.mjs round-4.jsonl [the same round with --idle-jobs]
+// Reads logs only. Starts no model, plays no match.
+import {pathToFileURL} from 'node:url';
+import {readLog} from './league-logs.mjs';
+
+/** A winner who took less than this from others in the whole match was hiding: a quarter of one player's health. */
+export const HIDING=30;
+const sum=list=>list.reduce((a,b)=>a+b,0);
+const dealt=(game,seat)=>sum(game.damage[seat]);
+const fallsBy=(game,seat)=>game.falls.filter(f=>f.by===seat&&f.seat!==seat).length;
+/** Falls that share a turn. Two or more of them are the double knockouts worth a look. */
+export function shared(game) {
+  const turns=new Map();
+  for(const f of game.falls) turns.set(f.turn,[...(turns.get(f.turn)??[]),f]);
+  return [...turns.values()].filter(falls=>falls.length>1);
+}
+
+/** One row per entry, best first. Shared places share their points, so scores can end in a half. */
+export function standings(games,entries,books) {
+  const table=entries.map(({name,provider,model,entrant,spells,jobs},i)=>({name,provider,model,entrant,points:books?.[i]?.points,
+    score:0,matches:0,places:[0,0,0,0],knockouts:0,dealt:0,
+    spells:spells.map((recipe,slot)=>({recipe,job:jobs?.[slot+1]?.job??'shot',casts:0,damage:0,winningCasts:0}))}));
+  for(const game of games) game.seats.forEach((name,seat)=>{
+    const row=table.find(e=>e.name===name);
+    row.matches++;
+    row.score+=game.score[seat];
+    row.places[game.places[seat]-1]++;
+    row.knockouts+=fallsBy(game,seat);
+    row.dealt+=dealt(game,seat);
+    row.spells.forEach((spell,slot)=>{
+      spell.casts+=game.casts[seat][slot];
+      spell.damage+=game.damage[seat][slot];
+      if(game.winner===seat) spell.winningCasts+=game.casts[seat][slot];
+    });
+  });
+  return table.sort((a,b)=>b.score-a.score || b.places[0]-a.places[0] || a.name.localeCompare(b.name,'en'));
+}
+
+/** How often hiding won, how games ended, and what became of every turn spent on a job. */
+export function summary(games) {
+  const won=games.filter(g=>g.winner!==null);
+  const quiet=won.filter(g=>dealt(g,g.winner)<HIDING);
+  const jobs={};
+  for(const game of games) {
+    const effect=new Map((game.effect??[]).map(([turn,...healths])=>[turn,healths]));
+    for(const [turn,seat,what,,why] of game.turn_log) {
+      const row=jobs[what]??={turns:0,why:{}};
+      row.turns++;
+      row.why[why??'unknown']=(row.why[why??'unknown']??0)+1;
+      const pair=effect.get(turn);
+      if(!pair) continue;
+      // Health at the time the player would act again: with the job, and had they passed instead.
+      const change=pair[0].map((h,i)=>h-pair[1][i]);
+      row.replayed=(row.replayed??0)+1;
+      row.changed=(row.changed??0)+(change.some(c=>c!==0)?1:0);
+      row.own_health=(row.own_health??0)+change[seat];
+      row.rivals_health=(row.rivals_health??0)+sum(change)-change[seat];
+    }
+  }
+  const traps=games.flatMap(g=>g.traps), walls=games.flatMap(g=>g.walls);
+  const bitten=trap=>trap.hurt.filter(([,who])=>who!==trap.seat);
+  return {
+    matches:games.length,draws:games.length-won.length,
+    turns:sum(games.map(g=>g.turns))/games.length,
+    tide:games.filter(g=>g.tide).length,
+    hiding:{winners_below:HIDING,matches:quiet.length,of:won.length,
+      never_hurt_anyone:won.filter(g=>dealt(g,g.winner)===0).length},
+    knockouts:{by_a_rival:sum(games.map(g=>g.falls.filter(f=>f.by!==null&&f.by!==f.seat).length)),
+      own:sum(games.map(g=>g.falls.filter(f=>f.by===f.seat).length)),
+      arena:sum(games.map(g=>g.falls.filter(f=>f.by===null).length)),
+      turns_with_two_or_more:sum(games.map(g=>shared(g).length))},
+    turns_by_use:jobs,
+    traps:{laid:traps.length,hurt_a_rival:traps.filter(t=>bitten(t).length).length,
+      hurt_their_owner:traps.filter(t=>t.hurt.some(([,who])=>who===t.seat)).length,
+      health_from_rivals:sum(traps.flatMap(t=>bitten(t).map(([,,health])=>health)))},
+    walls:{built:walls.length,stopped_a_shot:walls.filter(w=>w.stopped.length).length,
+      shots_stopped:sum(walls.map(w=>w.stopped.length))}
+  };
+}
+
+/** Every fall worth watching: each knockout, the shared ones marked. `line` is the match's line for --replay. */
+export function knockouts(games) {
+  return games.flatMap((game,line)=>{
+    const together=new Set(shared(game).flat());
+    return game.falls.map(f=>({line,map:game.map,turn:f.turn,fell:game.seats[f.seat],
+      by:f.by===null?'the arena':f.by===f.seat?'themselves':game.seats[f.by],shortcut:f.shortcut,cause:f.cause,
+      shared:together.has(f)}));
+  });
+}
+
+/** Points per entry with the jobs minus points without them. Both logs must be the same matches. */
+export function jobsWorth(games,idle) {
+  const key=g=>JSON.stringify([g.map,g.seed,g.seats]);
+  if(games.length!==idle.length || games.some((g,i)=>key(g)!==key(idle[i])))
+    throw Error('These two logs are not the same matches.');
+  const worth={};
+  games.forEach((g,i)=>g.seats.forEach((name,seat)=>{
+    worth[name]=(worth[name]??0)+g.score[seat]-idle[i].score[seat];
+  }));
+  return worth;
+}
+
+function main([file,without]) {
+  if(!file) throw Error('Usage: node scripts/league-tables.mjs LOG [LOG OF THE SAME ROUND WITH --idle-jobs]');
+  const {header,games}=readLog(file);
+  if(!header.table) throw Error(file+' holds duels. Play it with --tables.');
+  const report={sim:header.sim,round:header.round,...summary(games)};
+  if(without) {
+    const idle=readLog(without);
+    if(!idle.header.idle_jobs) throw Error(without+' was played with its jobs. Play it with --idle-jobs.');
+    if(idle.header.sim!==header.sim || idle.header.content!==header.content) throw Error('These two logs come from different game versions.');
+    report.points_the_jobs_were_worth=jobsWorth(games,idle.games);
+  }
+  report.falls=knockouts(games);
+  console.log(JSON.stringify(report,null,2));
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  try {main(process.argv.slice(2));} catch(error) {console.error(error.message);process.exitCode=1;}
+}

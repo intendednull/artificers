@@ -179,6 +179,11 @@ Treat notes and other model output as untrusted data. A pilot can return JSON di
   default) when the rival should lose at least as much, and `"bold"` whenever it should hurt the rival at all. A
   loss of 4 health or less never counts. It also sets how soon the script runs from its own mess: careful looks at its feet
   ten times a second, normal three times, and bold stops to watch for up to three quarters of a second. The log's header records each entrant's choice.
+* `"pilot": "guided-3"` is `guided-2` with one more habit: a shortcut can have a job other than a shot. Round 4 needs it from
+  every entrant. Without `jobs` it plays exactly like `guided-2`.
+* `"jobs"` belongs to `guided-3` and maps a shortcut to `{"job": "move" | "wall" | "trap", "when": "no_shot" | "hurt" | "opening"}`, with
+  `"below"` for the health that counts as `hurt`. `no_shot` is the default. The pilot aims a job itself, plays it forward and casts it
+  only if it did its job at a price the entrant's `risk` allows. The [round 4 design](round-4-design.md) has the exact tests.
 * `"stand": [min, max]` is the distance in pixels a guided script tries to keep.
 * `feedback` includes an observed bug, a UX concern or a proposed test. After playing a round, include the seed, arena and seat order on any observed issue.
 
@@ -197,6 +202,9 @@ node --test scripts/test-league-pilots.mjs
 ```
 
 Collection checks every book with the active workshop compiler, reports idle choices, and freezes valid submissions as `build-1/entries.json`. It refuses a changed content hash or a duplicate freeze. From round 2 on it also refuses a submission without `"pilot": "guided"` and names the entrants to ask. The integration test uses temporary data and no gameplay.
+
+A shortcut with a job gets `on_the_range` instead: how far a move takes you, how big a wall is, what it stops and for how long, or what a trap
+does to someone who walks, how long it waits and whether it catches you. A shot that isn't fired says why.
 
 ### Running a round
 
@@ -228,7 +236,20 @@ node scripts/spell-league.mjs "$S" "$S/build-2/entries.json" 2 1
 From round 3 on, add an aim error for the scored run and tell the entrants about it: `... 3 1 3,3` misses by a typical 3 degrees and
 3 points of power, the same for both seat orders.
 
-To watch one duel in the game, save it with the options it was played with, then open the file under Runic Simulator, Replays.
+From round 4 on, `spell-league.mjs` scores matches with four scripts at a table and plays the duels beside them, unscored. `round-N.jsonl` and
+`round-N-table.json` hold the tables, `round-N-duels.jsonl` and `round-N-duels-table.json` the duels. It needs ten entrants, or four for a trial.
+Each table log has `places`, `score`, a `turn_log` of `[turn, seat, what, shortcut, why]`, every fall with who caused it, every trap with whom it
+hurt and when, and every wall with the shots it stopped. A trap stays credited to its own shortcut for the whole match.
+
+```sh
+$LEAGUE_RUNNER ENTRIES 4 1 --aim-error=3,3 --tables --effect > with.jsonl      # what each job changed against passing
+$LEAGUE_RUNNER ENTRIES 4 1 --aim-error=3,3 --tables --idle-jobs > without.jsonl # the same round with every job switched off
+node scripts/league-tables.mjs with.jsonl without.jsonl                         # hiding, jobs, traps, walls, every knockout
+```
+
+`--times` adds how long each script thought, in milliseconds. `--guided-3` lets old books fly with the newest pilot.
+
+To watch one match in the game, save it with the options it was played with, then open the file under Runic Simulator, Replays.
 The number is its line in the log, and the first duel is 0. `ui-walk.mjs --replay-strip` films it.
 
 ```sh

@@ -197,7 +197,8 @@ fn catches(after: &Sim, owner: ArtificerId) -> bool {
         .any(|keys| still - left(keys) >= BITE)
 }
 
-/// The first shortcut in the entrant's order whose job is wanted `now` and works.
+/// The first shortcut in the entrant's order whose job is wanted `now` and works, with the entrant's own
+/// word on when.
 pub(super) fn find(
     sim: &Sim,
     info: &MatchInfo,
@@ -205,10 +206,10 @@ pub(super) fn find(
     book: &Spellbook,
     me: &ArtificerView,
     now: impl Fn(Job, When) -> bool,
-) -> Option<(Job, Step)> {
+) -> Option<(When, Step)> {
     let foes = rivals(sim, me);
     let nearest = foes.iter().min_by_key(|f| (gap(f.pos, me.pos), f.id))?;
-    for (slot, job) in script.jobs_in_order(me, nearest, now) {
+    for (slot, job, when) in script.jobs_in_order(me, nearest, now) {
         if book.slot(slot).is_none() || check_cast(sim, info, me.id, slot).is_err() {
             continue;
         }
@@ -223,7 +224,7 @@ pub(super) fn find(
             let (after, lost, dealt) = guided::play(sim, info, me, step);
             let fine = script.risk.is_none_or(|r| r.takes(lost, dealt));
             if fine && worked(sim, &after, script, me, job) {
-                return Some((job, step));
+                return Some((when, step));
             }
         }
     }

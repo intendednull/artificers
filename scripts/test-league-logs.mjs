@@ -5,6 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync,writeFileSync,rmSync,readdirSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {standings,summary,knockouts,jobsWorth} from './league-tables.mjs';
 
 const node=(...args)=>spawnSync(process.execPath,args,{encoding:'utf8'});
 const temp=body=>{
@@ -59,4 +60,81 @@ test('a scored round refuses a mix, and a runner that does not say what it playe
   writeFileSync(stale,"#!/bin/sh\ncat <<'X'\n"+rows+'\nX\n',{mode:0o755});
   assert.match(run(['guided','guided'],stale).stderr,/did not record guided scripts/);
   assert.deepEqual(readdirSync(join(dir,'season')),[],'a refused round leaves no records');
+}));
+
+// Two matches with the same four, made up. B hides in the first and wins it. In the second, A and C fall together to B's trap.
+const none=()=>[0,0,0,0,0,0,0];
+const hit=(slot,health)=>none().map((_,i)=>i===slot-1?health:0);
+const seats=['A','B','C','D'];
+const tableGames=()=>[
+  {map:'m',seed:1,seats,winner:1,turns:9,tide:true,score:[2,3,0,1],places:[2,1,4,3],
+    casts:[hit(1,3),hit(2,1),none(),none()],damage:[hit(1,240),hit(2,12),none(),none()],
+    falls:[{turn:3,seat:2,by:0,shortcut:1,cause:'Blast'},{turn:6,seat:3,by:0,shortcut:1,cause:'Blast'},{turn:9,seat:0,by:null,shortcut:null,cause:'Tide'}],
+    turn_log:[[1,0,'shot',1,'shot'],[2,1,'trap',2,'no_shot']],effect:[[2,[100,120,0,60],[120,120,0,60]]],
+    traps:[{turn:2,seat:1,shortcut:2,armed:true,gone:5,hurt:[[5,0,12],[5,1,3]]}],walls:[]},
+  {map:'m',seed:1,seats:['B','C','D','A'],winner:0,turns:8,tide:false,score:[3,0.5,2,0.5],places:[1,3,2,3],
+    casts:[hit(2,2),none(),none(),none()],damage:[hit(2,300),none(),none(),none()],
+    falls:[{turn:4,seat:1,by:0,shortcut:2,cause:'Blast'},{turn:4,seat:3,by:0,shortcut:2,cause:'Blast'},{turn:8,seat:2,by:2,shortcut:1,cause:'Fall'}],
+    turn_log:[[1,0,'wall',3,'opening'],[2,1,'walk',null,'nothing']],
+    traps:[],walls:[{turn:1,seat:0,shortcut:3,px:90,stopped:[[2,1,4],[3,2,1]]}]}];
+
+test('a table round pays by place, finds hiding winners and lists shared falls',()=>{
+  const games=tableGames();
+  const entries=seats.map(name=>({name,provider:'p',model:'m',entrant:name.toLowerCase(),spells:Array(7).fill('ball'),
+    jobs:name==='B'?{2:{job:'trap'}}:undefined}));
+  const table=standings(games,entries);
+  assert.deepEqual(table.map(e=>[e.name,e.score,e.places]),
+    [['B',6,[2,0,0,0]],['D',3,[0,1,1,0]],['A',2.5,[0,1,1,0]],['C',0.5,[0,0,1,1]]]);
+  assert.deepEqual([table[0].knockouts,table[0].dealt,table[0].spells[1].job,table[0].spells[1].damage],[2,312,'trap',312]);
+  assert.equal(table[2].knockouts,2);
+  const s=summary(games);
+  assert.deepEqual(s.hiding,{winners_below:30,matches:1,of:2,never_hurt_anyone:0});
+  assert.deepEqual(s.knockouts,{by_a_rival:4,own:1,arena:1,turns_with_two_or_more:1});
+  assert.deepEqual(s.turns_by_use.trap,{turns:1,why:{no_shot:1},replayed:1,changed:1,own_health:0,rivals_health:-20});
+  assert.deepEqual(s.traps,{laid:1,hurt_a_rival:1,hurt_their_owner:1,health_from_rivals:12});
+  assert.deepEqual(s.walls,{built:1,stopped_a_shot:1,shots_stopped:2});
+  assert.deepEqual(knockouts(games).filter(k=>k.shared).map(k=>[k.line,k.fell,k.by]),[[1,'C','B'],[1,'A','B']]);
+});
+
+test('what the jobs were worth is only told for the same matches',()=>{
+  const games=tableGames(), idle=tableGames();
+  idle[0].score=[3,2,0,1];
+  assert.deepEqual(jobsWorth(games,idle),{A:-1,B:1,C:0,D:0});
+  idle[1].seed=2;
+  assert.throws(()=>jobsWorth(games,idle),/not the same matches/);
+  assert.throws(()=>jobsWorth(games,idle.slice(1)),/not the same matches/);
+});
+
+test('a round of guided-3 scores its tables and keeps the duels beside them',()=>temp(dir=>{
+  const books=JSON.parse(readFileSync('playtests/league/sonnet-s1/round-3-entries.json','utf8')).slice(0,4)
+    .map((b,i)=>({...b,name:seats[i],pilot:'guided-3',jobs:i===1?{2:{job:'trap'}}:undefined}));
+  const file=join(dir,'entries.json');
+  writeFileSync(file,JSON.stringify(books));
+  const jsonl=(header,rows)=>[header,...rows].map(r=>JSON.stringify(r)).join('\n')+'\n';
+  const header={sim:1,round:1,pilots:'guided-3',books:seats.map(name=>({name,points:90,code:'code-'+name}))};
+  const pilots=Array(4).fill('guided-3');
+  const tables=Array.from({length:30},tableGames).flat().map(g=>({...g,pilots}));
+  const duel={map:'m',seed:1,seats:['A','C'],winner:1,denied:0,solid_loss_pct:0,pilots:pilots.slice(2),
+    casts:[hit(1,1),hit(1,1)],damage:[none(),hit(1,120)],falls:[{seat:0,caused_by:'rival_spell'}]};
+  writeFileSync(join(dir,'tables'),jsonl({...header,table:4},tables));
+  writeFileSync(join(dir,'duels'),jsonl(header,Array(12).fill(duel)));
+  const runner=join(dir,'runner');
+  writeFileSync(runner,'#!/bin/sh\ncase "$*" in *--tables*) cat "'+dir+'/tables";; *) cat "'+dir+'/duels";; esac\n',{mode:0o755});
+  const season=join(dir,'season');
+  const run=spawnSync(process.execPath,['scripts/spell-league.mjs',season,file,'1','1'],
+    {encoding:'utf8',env:{...process.env,LEAGUE_RUNNER:runner}});
+  assert.equal(run.status,0,run.stderr);
+  assert.match(run.stdout,/less than 30 health from others: 30 of 60/);
+  const read=name=>JSON.parse(readFileSync(join(season,'round-1-'+name+'.json'),'utf8'));
+  assert.deepEqual(read('table').map(e=>[e.name,e.score,e.matches,e.points]),[['B',180,60,90],['D',90,60,90],['A',75,60,90],['C',15,60,90]]);
+  assert.equal(read('duels-table')[0].name,'C');
+  assert.equal(read('podium')[0].name,'B');
+  assert.deepEqual(read('podium')[0].jobs,{2:{job:'trap'}});
+  assert.equal(readFileSync(join(season,'round-1.jsonl'),'utf8').split('\n').length,62);
+  assert.equal(readFileSync(join(season,'round-1-duels.jsonl'),'utf8').split('\n').length,14);
+  // The report reads tables, and the one for duels says so.
+  const report=node('scripts/league-tables.mjs',join(season,'round-1.jsonl'));
+  assert.equal(JSON.parse(report.stdout).traps.laid,30);
+  assert.match(node('scripts/league-causes.mjs',join(season,'round-1.jsonl')).stderr,/league-tables\.mjs/);
+  assert.match(node('scripts/league-tables.mjs',join(season,'round-1-duels.jsonl')).stderr,/holds duels/);
 }));

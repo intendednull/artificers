@@ -39,7 +39,7 @@ for id in "${ids[@]}"; do
   cp -r "$build/matches" "$dir/"
   [[ ! -f $build/packet.md ]] || cp "$build/packet.md" "$dir/"
   cat > "$dir/start.txt" <<S
-You are entrant $id in round $round of the Artificers spell league. You design a book of seven spells and the script that casts them. The script then duels the other entrants' scripts without you.
+You are entrant $id in round $round of the Artificers spell league. You design a book of seven spells and the script that casts them. The script then plays the other entrants' scripts without you.
 
 Your folder is $dir
 Work only inside it. Don't open, list or search anything outside it: not other entrants' folders, not the folders above yours, and not the game's repository, its git history or its website. Don't use the web. Don't start other agents or contact other entrants. Everything you need is in your folder. The one exception is ./check.sh, which runs a checker kept elsewhere. Run it, but don't look inside the files it calls.
@@ -73,7 +73,7 @@ C
   chmod +x "$dir/check.sh"
   # Prove this folder works before anyone starts in it.
   sample=$dir/.sample.json
-  echo '{"name":"Sample","spells":["ball explosive","","","","","",""],"pilot":"guided-2","risk":"bold","near":90,"close":[1,2,3,4,5,6,7],"far":[1,2,3,4,5,6,7],"lift":10,"power":90}' > "$sample"
+  echo '{"name":"Sample","spells":["ball explosive","ball warp","","","","",""],"pilot":"guided-3","risk":"bold","jobs":{"2":{"job":"move"}},"near":90,"close":[1,2,3,4,5,6,7],"far":[1,2,3,4,5,6,7],"lift":10,"power":90}' > "$sample"
   "$dir/check.sh" "$sample" > /dev/null || { echo "The checker fails in $dir" >&2; exit 1; }
   rm "$sample"
 done

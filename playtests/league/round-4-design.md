@@ -1,6 +1,6 @@
 # League round 4: scripts that can move, build and set traps
 
-**Agreed with the lead, being built.** For the organizer and the lead. Don't show it to entrants: they get a packet and a brief.
+**Agreed with the lead. The pilot, runner, checker and brief are written. The dry run is next.** For the organizer and the lead. Don't show it to entrants: they get a packet and a brief.
 
 ## Why
 
@@ -87,7 +87,7 @@ For a shortcut with a job, `measured` answers the entrant's question instead of 
 
 | Job | The checker shows |
 | :--- | :--- |
-| `move` | How far it takes you, where you land on open ground and behind a wall, and what it costs you |
+| `move` | How far it takes you on open ground and with a wall between you, whether they still see you, and what it costs you |
 | `wall` | How wide and high it is, whether it stops a plain Ball and an exploding one, and how many turns it stands |
 | `trap` | How near someone has to come, what it does to them, how long it waits, and whether it can catch you |
 
@@ -97,10 +97,10 @@ behind a wall, a target at 40 px, and results for the other files when one is ov
 ## What changes in the log
 
 Each match gets `order`, `places` and a list of turns: `[turn, seat, what, shortcut, why]`. `what` is `shot`, `move`, `wall`, `trap`, `walk` or `pass`, and
-`why` is the rule above that led to it. Two things are followed after the turn, because walls and traps work later:
+`why` is the rule above that led to it: `shot`, `hurt`, `opening`, `no_shot`, `burning`, `nearest` or `nothing`. Two things are followed after the turn, because walls and traps work later:
 
 - **A trap that goes off:** when, on whom, and what it did. It is credited to its owner's shortcut and not to their last cast.
-- **A wall that is hit:** which shots ended on it that had a clear line without it.
+- **A wall that is hit:** which rival shots ended on ground that it put up. That ground was open before, so the shot would have gone on.
 
 ## Did the runes get a use?
 
@@ -110,8 +110,8 @@ Four questions, each harder than the one before:
 | :--- | :--- | :--- |
 | Are they bought? | How many of the 18 are in a book | 9 |
 | Are they used? | How many of those are cast in at least 10 matches | 6 |
-| Do they do something? | Replay each of those turns with a pass instead. Does anyone's health or place change? | A quarter of the turns |
-| Do they help? | Replay the round with every job turned off, same books and seeds. Does the book place worse? | Any book that clearly does |
+| Do they do something? | Replay each of those turns with a pass instead. Has anyone's health changed by the time that player would act again? | A quarter of the turns |
+| Do they help? | Replay the round with every job turned off, same books and seeds. A shortcut with a job then stays idle. Does the book place worse? | Any book that clearly does |
 
 The last one is a fair test of the jobs and not of the entrant's shots, because only the jobs differ. The goals are guesses, and we fix them before anyone plays.
 
@@ -142,6 +142,7 @@ The four-player runner exists on an experimental branch and needs tidying. Match
 7. **The same ten entrants,** Sonnet 5.6 at medium effort.
 8. **Watch for hiding.** Scoring by who lasts longest can reward it. Report how often the winner dealt almost no damage: less than 30 health in the
    whole match, a quarter of one player. If that is common in the dry run, tell the lead before any entrant starts.
-9. **The rules are v0.40.0's** if the operator approves them by then, otherwise v0.39.0's.
+9. **The rules are whatever is on `main` when it starts,** and not before the new Split rule is in: the rays of a Split share the spell's strength.
+   Nothing in the runner names a version. The log's header records it.
 
 No entrant starts before the lead has seen the dry run.
