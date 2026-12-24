@@ -911,7 +911,7 @@ async fn easy_harm(
 
 /// Now and then Easy wastes its turn, and it shows: it lobs a spell away from everyone, or
 /// strolls off, hops and strolls some more. Never while something here burns it. Well ahead, it does so
-/// about every third turn, which gives whoever is losing a way back.
+/// about every second turn, which gives whoever is losing a way back.
 async fn easy_idle(
     sim: &Sim,
     info: &MatchInfo,

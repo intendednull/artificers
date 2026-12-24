@@ -9,7 +9,17 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.40.0 (SIM 40, protocol 8) is live** from 2026-12-23. The desktop builds follow from the tag.
+**Next in the browser, on top of v0.40.0** (`release/next`; same `sim_id`, so no tag):
+
+- **Spells that split again and again are lighter to run and to draw.** A liquid jet looks up its cells instead of searching a list: that search
+  was 77% of the simulation in a spell with hundreds of jets. A release works out its colours once, a large Ball is drawn from three stamps,
+  and only layers that changed are uploaded. Results and pixels are the same. The most expensive known spells are a permanent test
+  (`crates/harness/tests/split_cascade.rs`). How much lag is left in play: not measured yet.
+- **Volta's Chain Fork forks.** One electric Line with a Split replaces two Lines that left 3 degrees apart. Saved copies keep the old recipe.
+- **A gentler Easy Bot.** The full books had raised it to 70.2% of 600 duels against the beginner stand-in; it now wins 65.0%. With 25 health
+  more than every rival it wastes half of its turns, and it swaps a spell that can't reach on 30% of turns instead of 50.
+
+**v0.40.0 (SIM 40, protocol 8) is live** from 2026-12-23. The desktop builds are published.
 
 - **Split shares the spell** (operator, 2026-12-23). Each of N rays has 1/N of the damage, reach, size, force, duration and material, through
   every stage of a chain and at every rebound. The remainder is dealt out, so all rays of a stage carry exactly one spell
@@ -23,9 +33,9 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   breaks moves them to the nearest free place.
 - **Not in it:** shots that fly through airborne embers, and the limit on cloud lightning. They wait for the operator.
 - **The Easy Bot plays the stronger books too.** It won 83 of 120 duels against the beginner stand-in, where 600 duels with the old books gave
-  63.2%. A gentler Easy Bot is next.
+  63.2%.
 - **Split cascades cost far less:** 26.1 to 1.2 billion instructions a cast for a chain of burning, exploding balls. Long On Bounce chains with
-  oil still cost up to 42. A faster jet step, faster ball drawing and a permanent stress test follow in their own update.
+  oil still cost up to 42.
 
 **v0.39.0 (SIM 39, protocol 8)** was deployed and tagged at `f70d12ae` on 2026-12-23. The desktop builds are published. They also bring
 everything listed under "in the browser on top of v0.38.0" below.
@@ -534,8 +544,14 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **Volta's Chain Fork doesn't fork** (2026-12-23): two Lines in one release leave only 3 degrees apart. One electric Line with a Split opens to 44
-  degrees for the same 27 points; it needs a picture and then new recorded replays.
+- **Open question for the operator: Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). May one 16-point spell knock out a
+  player at full health, on the first turn too, or should the chain of powder blasts be limited? In 90 duels between scripts, 33 were over on
+  turn 1 and 46 by turn 2. All 33 first-turn knockouts opened with a Gunpowder spell, and in 33 of the 89 duels with a winner the loser never
+  cast. At tables of four, all 155 knockouts by a rival in the first four turns, over 180 matches, opened with one too. The plainest recipe,
+  `ball element:Gunpowder on_impact ball explosive`, took 133 to 174 health from a target standing 100 and 220 px away, where players have 120.
+  Without the Gunpowder it takes 50 to 72. Measured on SIM 40 with `guided-3` scripts and an aim error of 3 degrees and 3 points of power, on
+  `feat/league-round-4` at `bc28327a`. Eight of the ten books held Gunpowder (five from round 3, five by the organizer), so this shows how strong
+  it is, not how often players will meet it.
 - **A low ray can waste the whole Fan** (2026-12-23): the league script fires `ball straight explosive split split` level and does no damage at 100
   and 220 px, because the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. SIM 39 does the
   same. Check whether the bots do it too.
