@@ -8,12 +8,16 @@
 //! ```
 //! `split_cost crowd` lets two, four and six players of a Live Trial all cast the dearest version
 //! at the same moment, whenever it is ready, for 70 seconds.
+//! `split_cost cascade` is about Splits that split again (`harness::cascade`): see that module.
 //! `S` stands for the Split levels. Columns: rays, points, most bodies, tick times in ms (worst,
 //! mean of the 30 worst), the aim guide in ms, the snapshot in bytes beyond the map's cells, and
 //! the effects left waiting at the worst moment.
 use sim::{Act, ArtificerId, MatchConfig, MatchMode, ShotPreview, Sim, TeamId, TickInput};
 use std::sync::Arc;
 use std::time::Instant;
+
+#[path = "split_cost/cascade.rs"]
+mod cascade;
 
 const RECIPES: &[&str] = &[
     "ball S",
@@ -125,6 +129,9 @@ fn crowd(t: &Arc<sim::Tables>, level: &content::LevelData, only: Option<&String>
 
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).collect();
+    if only.first().is_some_and(|a| a == "cascade") {
+        return cascade::main(&only[1..]);
+    }
     let t =
         Arc::new(content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap());
     let levels = content::builtin::levels().unwrap();

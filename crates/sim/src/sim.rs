@@ -14,6 +14,13 @@ pub struct SpellProfile {
     pub phenomena_ns: u64,
     pub jet_ns: u64,
     pub plume_ns: u64,
+    /// Rays asked for since the profiler was reset: casts, trigger releases and split rebounds.
+    /// Counted without a clock too, like the two below.
+    pub launches: u64,
+    /// Rays not launched because a cast's or a tick's allowance was used up.
+    pub over_allowance: u64,
+    /// Rays not launched because the arena or their player had no room for another body.
+    pub over_bodies: u64,
 }
 
 macro_rules! spell_profile {
