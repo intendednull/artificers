@@ -27,7 +27,7 @@ fn measurement(
             && !has("volcano");
         let base = if tripwire { 2 } else { 1 };
         return (
-            usize::from(sim::enhancement::duration_turns(base, count as u16)),
+            usize::from(sim::lasting_turns(t, rail, owner, base)),
             "turns",
         );
     }
@@ -41,7 +41,12 @@ fn measurement(
             "range_up" => return (usize::from(s.range), "px"),
             "size_up" if matches!(emitter, "line" | "ball") && has("create_terrain") => {
                 return (
-                    usize::from(sim::enhancement::stamp_side(scale as u16)),
+                    usize::from(
+                        sim::enhancement::stamp_side(
+                            scale as u16 / sim::spell_share(t, rail, owner),
+                        )
+                        .max(1),
+                    ),
                     "px",
                 );
             }
@@ -162,9 +167,15 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
         {
             format!("{radius} to {changed} px radius")
         } else if key == "power_up"
-            && let Some((direct, blast)) = sim::power_values(t, rail, owner)
-            && let Some((next_direct, next_blast)) = sim::power_values(t, &trial, shifted)
+            && let Some((direct, blast)) = sim::power_shares(t, rail, owner)
+            && let Some((next_direct, next_blast)) = sim::power_shares(t, &trial, shifted)
         {
+            // Of all rays together: one ray's part would hide what a level buys.
+            let (direct, blast) = (direct.total, blast.total);
+            let (next_direct, next_blast) = (next_direct.total, next_blast.total);
+            if sim::spell_share(t, rail, owner) > 1 {
+                extra.push_str(" All rays together.");
+            }
             if blast > 0 {
                 format!("{direct}/{blast} to {next_direct}/{next_blast}")
             } else {

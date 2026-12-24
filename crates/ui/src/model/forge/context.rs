@@ -53,10 +53,7 @@ impl Context<'_> {
         } else {
             return None;
         };
-        let turns = usize::from(sim::enhancement::duration_turns(
-            base,
-            self.active_level(owner, "duration_up") as u16,
-        ));
+        let turns = usize::from(sim::lasting_turns(self.t, self.rail, owner, base));
         if live {
             // A cloud sustains its source for the extra levels, then
             // disperses naturally. Fields and sensors have a fixed lifetime.
@@ -709,14 +706,21 @@ impl Context<'_> {
                     material: None,
                 });
             }
-            if let Some((direct, blast)) = sim::power_values(self.t, &trial, owner) {
+            if let Some((direct, blast)) = sim::power_shares(self.t, &trial, owner) {
                 let prefix = if index.is_none() {
                     "After adding"
                 } else {
                     "Current"
                 };
                 tip.summary.push_str(&format!(
-                    " {prefix} · {direct} direct, {blast} at blast center."
+                    " {prefix} · {} direct, {} at blast center{}.",
+                    direct.total,
+                    blast.total,
+                    if direct.rays > 1 {
+                        ", all rays together"
+                    } else {
+                        ""
+                    }
                 ));
             }
         }
@@ -860,12 +864,16 @@ impl Context<'_> {
             names.push(turns);
         }
         if (self.active_level(owner, "power_up") > 0 || self.has(owner, "explosive"))
-            && let Some((direct, blast)) = sim::power_values(self.t, self.rail, owner)
+            && let Some((direct, blast)) = sim::power_shares(self.t, self.rail, owner)
         {
-            names.push(if blast > 0 {
-                format!("{direct} direct · {blast} center blast")
+            names.push(if blast.total > 0 {
+                format!(
+                    "{} direct · {} center blast",
+                    rail::shared(direct),
+                    rail::shared(blast)
+                )
             } else {
-                format!("{direct} direct")
+                format!("{} direct", rail::shared(direct))
             });
         }
         if names.is_empty() {

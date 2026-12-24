@@ -343,6 +343,17 @@ pub fn opening_shot(
     ))
 }
 
+/// How many rays share the blast that [`opening_shot`] reports.
+pub fn blast_share(t: &Tables, rail: &[ModuleRef]) -> u16 {
+    let nodes = compile(t, rail, crate::spellbook::high_damage_cap(t, rail)).unwrap_or_default();
+    let damage = |id: u8| t.blasts.get(usize::from(id)).map_or(0, |b| b.damage);
+    nodes
+        .iter()
+        .filter_map(|n| n.blast.map(|id| (damage(id), id, n.share)))
+        .max()
+        .map_or(1, |best| best.2)
+}
+
 fn node_stats(t: &Tables, n: &Node) -> Option<crate::tables::ModuleStats> {
     let mut stats = t.modules.get(usize::from(n.module))?.stats;
     stats.speed = n.speed;
@@ -438,6 +449,8 @@ pub struct PowerShare {
     /// Of all rays together, for one release of each trigger before them: exactly the number of
     /// the same spell without its Splits.
     pub total: u16,
+    /// How many rays that is, over every stage so far. 1 without a Split.
+    pub rays: u16,
 }
 
 /// Direct hit and center-of-blast damage for one emitter, over all of its rays. The least are
@@ -452,15 +465,35 @@ pub fn power_shares(
         least: (total / u32::from(n.share)).min(u32::from(u16::MAX)) as u16,
         most: total.div_ceil(u32::from(n.share)).min(u32::from(u16::MAX)) as u16,
         total: total.min(u32::from(u16::MAX)) as u16,
+        rays: n.share,
     };
+    let (direct, blast) = totals(t, &n);
+    Some((of(direct), of(blast)))
+}
+
+/// Direct hit and center-of-blast damage of all rays of a compiled emission together.
+fn totals(t: &Tables, n: &Node) -> (u32, u32) {
     let blast = n
         .blast
         .and_then(|id| t.blasts.get(usize::from(id)))
         .map_or(0, |b| {
-            u32::from(super::actors::blast_damage(b.damage, n.power_pct, (0, 1)))
+            super::actors::blast_damage(b.damage, n.power_pct, (0, 1))
         });
     let direct = u32::from(n.damage) * u32::from(n.share) + u32::from(n.rest.0);
-    Some((of(direct), of(blast)))
+    (direct, blast.into())
+}
+
+/// How many rays share the emission of `owner`, over every stage so far.
+pub fn spell_share(t: &Tables, rail: &[ModuleRef], owner: usize) -> u16 {
+    emitter_at(t, rail, owner).map_or(1, |n| n.share)
+}
+
+/// Turns a field, a cloud or (`base` 2) a tripwire of `owner` lasts, with its share of Duration.
+pub fn lasting_turns(t: &Tables, rail: &[ModuleRef], owner: usize, base: u16) -> u16 {
+    let bought = emitter_at(t, rail, owner).map_or(1, |n| n.duration / 100);
+    (base.max(1) - 1)
+        .saturating_add(bought)
+        .clamp(1, bounds::MAX_DURATION)
 }
 
 /// The principal distance in a cast comparison. A flying Ball has no fixed
@@ -482,6 +515,9 @@ pub enum CastExtent {
 pub struct CastStats {
     pub direct: u16,
     pub blast: u16,
+    /// The same peaks of all rays together ([`PowerShare::total`]).
+    pub direct_total: u16,
+    pub blast_total: u16,
     pub extent: CastExtent,
 }
 
@@ -489,11 +525,14 @@ pub fn cast_stats(t: &Tables, rail: &[ModuleRef]) -> Option<CastStats> {
     let nodes = compile(t, rail, crate::spellbook::high_damage_cap(t, rail))?;
     let first = nodes.first()?;
     let mut best = None;
-    let mut direct = 0;
+    let (mut direct, mut direct_total, mut blast_total) = (0, 0, 0);
     let mut field = 0;
     let mut sensor = 0;
     for n in &nodes {
         direct = direct.max(n.damage);
+        let (hit, burst) = totals(t, n);
+        direct_total = direct_total.max(hit);
+        blast_total = blast_total.max(burst);
         field = field.max(n.vortex_radius);
         if n.when_near {
             sensor = sensor.max(n.near_radius);
@@ -520,6 +559,8 @@ pub fn cast_stats(t: &Tables, rail: &[ModuleRef]) -> Option<CastStats> {
     Some(CastStats {
         direct,
         blast: best.map_or(0, |p| p.0),
+        direct_total: direct_total.min(u32::from(u16::MAX)) as u16,
+        blast_total: blast_total.min(u32::from(u16::MAX)) as u16,
         extent,
     })
 }

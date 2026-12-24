@@ -1655,7 +1655,7 @@ impl UiModel {
             ids::READOUT_CRAFT_SPELL_STATS,
             UiNode::new(Role::Readout, brief).val(wait_label(t, rail)).tip_full(
                 self.cat.display_spell_name(&book, f.spell),
-                "Peak hit and blast are separate per-ray values. A follow-up must trigger first. Blasts weaken toward the wave edge.",
+                "Peak hit and blast are separate, each for all rays together. A follow-up must trigger first. Blasts weaken toward the wave edge.",
                 super::comparison::Comparison::read(t, rail).chips(),
                 std::iter::empty::<&str>(),
             ),

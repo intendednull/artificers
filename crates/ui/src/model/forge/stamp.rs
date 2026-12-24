@@ -85,9 +85,10 @@ impl UiModel {
             if let Some(i) = targets[usize::from(raw)] {
                 size_pct += sim::enhancement::STEP
                     * rail::level(t, &s.0, &targets, usize::from(i), "size_up") as u16;
+                size_pct = (size_pct / sim::spell_share(t, &s.0, usize::from(i))).max(1);
             }
         }
-        let size = sim::enhancement::stamp_side(size_pct);
+        let size = sim::enhancement::stamp_side(size_pct).max(1);
         v.put(
             ids::READOUT_STAMP_FOOTPRINT,
             UiNode::new(

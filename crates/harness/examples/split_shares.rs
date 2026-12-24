@@ -300,13 +300,16 @@ fn kept(t: &Arc<Tables>) {
             let r = content::starter::recipe(t, 0, &rays(recipe, n)).ok()?;
             (sim::spell_weight(t, &r.0) <= 100).then(|| sim::power_values(t, &r.0, last(&r)))?
         };
-        let stacks = recipe.matches(" S").count() as u32;
         let (direct, blast) = of(1).unwrap();
         let one = f64::from(direct) + f64::from(blast);
         // All balls of the last stage hit at once.
         let part = |n: usize| {
-            let (d, b) = of(n)?;
-            Some(100.0 * f64::from(n.pow(stacks) as u32) * (f64::from(d) + f64::from(b)) / one)
+            let r = content::starter::recipe(t, 0, &rays(recipe, n)).ok()?;
+            if sim::spell_weight(t, &r.0) > 100 {
+                return None;
+            }
+            let (d, b) = sim::power_shares(t, &r.0, last(&r))?;
+            Some(100.0 * (f64::from(d.total) + f64::from(b.total)) / one)
         };
         let shown: Vec<_> = [2, 3, 4, 6, 10, 20, 50]
             .map(|n| part(n).map_or("-".into(), |p| format!("{p:.0}%")))
