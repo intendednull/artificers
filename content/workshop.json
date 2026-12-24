@@ -19,7 +19,7 @@
       ["Arc", "ball element:Electricity bounce power_up cooldown_up cooldown_up"],
       ["Wire Cutter", "line dig element:Electricity range_up range_up"],
       ["Shock Flask", "ball airburst gas element:Electricity"],
-      ["Chain Fork", "ball bounce on_bounce line element:Electricity range_up line element:Electricity range_up"],
+      ["Chain Fork", "ball bounce on_bounce line element:Electricity split range_up range_up range_up range_up range_up power_up power_up power_up"],
       ["Thunderhead", "ball weightless range_up pulse line element:Electricity"]
     ]
   },

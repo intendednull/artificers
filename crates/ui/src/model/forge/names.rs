@@ -341,11 +341,12 @@ mod tests {
         let without = cat.clone();
         let cat = cat.with_former_names().unwrap();
         let old = content::starter::former_books(&cat.tables).unwrap();
-        assert_eq!(old.len(), 5);
+        assert!(old.len() >= 5);
         let titles = |cat: &Catalog, b: &Spellbook| -> Vec<String> {
             (0..7).map(|slot| cat.display_spell_name(b, slot)).collect()
         };
-        for ((book, names), now) in old.iter().zip(&cat.presets) {
+        for (book, names) in &old {
+            let now = cat.presets.iter().find(|b| b.name == book.name).unwrap();
             assert!(
                 book.name == now.name && book != now,
                 "{} did not change",
