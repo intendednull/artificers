@@ -8,7 +8,7 @@
 //!   an error that mostly throws long. On about half of the turns it drops a spell that cannot get
 //!   near for one that can, and with none it sometimes walks closer first. On most turns it plays
 //!   the shot forward and swaps a spell that would hurt it, then keeps moving out of harm
-//!   (`footwork`).
+//!   (`footwork`). Now and then it wastes a turn, and more often when it is well ahead.
 //! - **Tactical (`Bot-Terrain-1`):** terrain-first, chain-reaction-aware planner:
 //!   - Precomputes battlefield terrain & elemental intel once per position: enemy bridge/ledge
 //!     undercut vulnerability (abyss, lava, acid, oil, water, deep drops), nearby reactive clusters
@@ -70,6 +70,9 @@ const EASY_WILD_PX: (i32, i32) = (45, 110);
 const EASY_WILD_STEADY: i32 = 5;
 /// Turns in a hundred that Easy wastes, by wandering off or lobbing something at nobody.
 const EASY_IDLE_PCT: u32 = 12;
+/// With this much more health than every rival, it shows off instead: more of its turns are wasted.
+const EASY_AHEAD: u16 = 40;
+const EASY_AHEAD_IDLE_PCT: u32 = 35;
 /// Easy's error, in tenths of a degree and points of power. It mostly throws long, so a miss
 /// flies past the rival instead of landing at its own feet, and now and then it is dead on.
 const EASY_AIM_LONG: u32 = 100;
@@ -907,7 +910,8 @@ async fn easy_harm(
 }
 
 /// Now and then Easy wastes its turn, and it shows: it lobs a spell away from everyone, or
-/// strolls off, hops and strolls some more. Never while something here burns it.
+/// strolls off, hops and strolls some more. Never while something here burns it. Well ahead, it does so
+/// about every third turn, which gives whoever is losing a way back.
 async fn easy_idle(
     sim: &Sim,
     info: &MatchInfo,
@@ -915,11 +919,18 @@ async fn easy_idle(
     max_slots: u8,
 ) -> Option<Vec<Step>> {
     let hot = matches!(world::danger(sim, me), Some(Danger::Hot { .. }));
-    if hot || rand(info, sim, me, 8) % 100 >= EASY_IDLE_PCT {
+    let foes = enemies(sim, me);
+    let ahead = |w: &ArtificerView| me.hp >= w.hp.saturating_add(EASY_AHEAD);
+    let ahead = !foes.is_empty() && foes.iter().all(ahead);
+    let wasted = if ahead {
+        EASY_AHEAD_IDLE_PCT
+    } else {
+        EASY_IDLE_PCT
+    };
+    if hot || rand(info, sim, me, 8) % 100 >= wasted {
         return None;
     }
     let dice = rand(info, sim, me, 9);
-    let foes = enemies(sim, me);
     let foe = foes
         .iter()
         .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id));
