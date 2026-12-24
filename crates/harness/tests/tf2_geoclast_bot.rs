@@ -82,7 +82,7 @@ fn agent_obs_v6_paint_metadata_and_json_cast_stroke_controller() {
             p0.ink_px,
             p0.brush_radius
         ),
-        ("Stone", 110, 180, 5)
+        ("Stone", 132, 180, 5)
     );
     let p5 = obs.spells[5].paint.as_ref().unwrap();
     assert_eq!(

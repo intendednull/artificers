@@ -531,23 +531,30 @@ mod tests {
 
     #[test]
     fn a_guided_fan_is_tilted_clear_of_the_ground_a_blind_one_hits() {
-        let (mut sim, info) = range("ball straight explosive split split split split", 200, None);
+        let (mut sim, info) = range(&(strong("split") + &" range_up".repeat(9)), 60, None);
         let mut entry = guided_entry();
         let guided = LeagueStrategy::from_json(&entry).unwrap();
         entry.as_object_mut().unwrap().remove("pilot");
         let blind = LeagueStrategy::from_json(&entry).unwrap();
         let (cast, lost) = one_turn(&mut sim.clone(), &info, &blind);
         assert_eq!(cast, Some((0, 100)));
-        assert!(lost[0] > 30, "the low rays hit the ground: {lost:?}");
+        assert!(lost[0] > 20, "the low rays hit the ground: {lost:?}");
         let (cast, lost) = one_turn(&mut sim, &info, &guided);
         assert!(cast.is_some_and(|(aim, _)| (200..=600).contains(&aim)));
         assert!(lost[0] == 0 && lost[1] > 0, "{lost:?}");
     }
 
+    /// Five exploding rays that pay for their shares: each has the Power and Size of a whole spell. Their
+    /// reach is still shared.
+    fn strong(split: &str) -> String {
+        let (rays, whole) = ([split; 4].join(" "), " power_up size_up".repeat(20));
+        format!("ball straight explosive {rays}{whole}")
+    }
+
     #[test]
     fn a_spell_that_would_hit_its_caster_gives_way_to_the_next_one() {
         // However a five-way ring is turned, one ray explodes in the ground beside the caster.
-        let ring = "ball straight explosive split_ring split_ring split_ring split_ring";
+        let ring = &strong("split_ring");
         let mut entry = guided_entry();
         entry["aim"].as_object_mut().unwrap().remove("2");
         let script = LeagueStrategy::from_json(&entry).unwrap();
@@ -580,7 +587,7 @@ mod tests {
     /// Every way to throw this ring blows up beside its caster too, for about as much.
     #[test]
     fn only_a_bold_script_blows_itself_up_with_its_rival() {
-        let ring = "ball straight explosive split_ring split_ring split_ring split_ring";
+        let ring = &strong("split_ring");
         for risk in ["careful", "normal"] {
             let (mut sim, info) = range(ring, 30, None);
             let (cast, lost) = one_turn(&mut sim, &info, &second(Some(risk)));

@@ -30,6 +30,9 @@ pub struct Catalog {
     /// content. Preserve one complete group of seven in authored order for
     /// each starter. Different books may give the same recipe different names.
     pub spell_names: Vec<(sim::SpellRef, String)>,
+    /// Name, recipes and titles of ready-made books from before their recipes changed, so that a player's
+    /// old copy keeps its spell names. For names only (`content::starter::former_books`).
+    pub former_names: Vec<(String, Vec<(sim::SpellRef, String)>)>,
 }
 
 impl Catalog {
@@ -107,12 +110,13 @@ impl Catalog {
         if Spellbook::display_name_ok(title) {
             return Some(title);
         }
-        self.spell_names
-            .chunks_exact(sim::SLOTS)
-            .zip(&self.presets)
-            .find(|(set, preset)| {
-                book.name == preset.name
-                    || book.name.strip_suffix(" (Custom)") == Some(&preset.name)
+        let now = self.spell_names.chunks_exact(sim::SLOTS);
+        let now = now.zip(self.presets.iter().map(|p| p.name.as_str()));
+        let former = self.former_names.iter();
+        now.chain(former.map(|(name, set)| (set.as_slice(), name.as_str())))
+            .filter(|(set, name)| {
+                book.name == *name
+                    || book.name.strip_suffix(" (Custom)") == Some(*name)
                     || set
                         .iter()
                         .zip(book.spells.iter().chain(&book.ultimates))
@@ -120,7 +124,7 @@ impl Catalog {
                         .count()
                         > sim::SLOTS / 2
             })
-            .and_then(|(set, _)| {
+            .find_map(|(set, _)| {
                 if set[index].0 == *spell {
                     Some(set[index].1.as_str())
                 } else {
@@ -131,12 +135,26 @@ impl Catalog {
             })
     }
 
+    /// Remember the titles of ready-made books whose recipes have changed since.
+    pub fn with_former_names(mut self) -> Result<Catalog, String> {
+        self.former_names = content::starter::former_books(&self.tables)?
+            .into_iter()
+            .map(|(book, titles)| {
+                let spells = book.spells.into_iter().chain(book.ultimates);
+                (book.name, spells.zip(titles).collect())
+            })
+            .collect();
+        Ok(self)
+    }
+
     /// A custom title like “Breach” cannot give a plain Ball the
     /// starter's tunnelling instructions.
     pub(crate) fn breach_hint(&self, spell: &SpellRef, name: &str) -> Option<&'static str> {
         crate::keywords::breach_hint(name).filter(|_| {
+            let former = self.former_names.iter().flat_map(|(_, set)| set);
             self.spell_names
                 .iter()
+                .chain(former)
                 .any(|(s, label)| s == spell && label == name)
         })
     }
@@ -445,6 +463,7 @@ impl Catalog {
             skins,
             hazards,
             spell_names: Vec::new(),
+            former_names: Vec::new(),
         }
     }
 }
