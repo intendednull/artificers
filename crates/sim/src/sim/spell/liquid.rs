@@ -96,7 +96,7 @@ impl Sim {
         let node = b.node;
         let origin = (i32::from(b.ox), i32::from(b.oy));
         let dir = (i32::from(b.dx), i32::from(b.dy));
-        let width = i32::from(node.width.clamp(2, super::JET_WIDTH_CAP));
+        let width = i32::from(node.width.clamp(1, super::JET_WIDTH_CAP));
         let steps = u32::from(node.range.clamp(1, super::REACH_CAP));
         let volume = u32::from(node.cells).min(steps * width as u32);
         let k = u32::from(BRUSH_TICKS - left.min(BRUSH_TICKS));
@@ -109,6 +109,12 @@ impl Sim {
         );
         let caster_team = self.caster_team(b.owner);
         let muzzle = b.stage == 0 && node.phase_step == 0;
+        let nozzle = i32::from(node.part(BRUSH_START as u16));
+        let grace = i32::from(node.part(10)).max(1);
+        // A shorter and thinner jet has less room than its part of the volume. The rest runs out
+        // at the tip. An open jet lands about half of what it has.
+        let due = |tick: u32| u32::from(node.cells) * tick / (2 * u32::from(BRUSH_TICKS));
+        let mut landed = 0u32;
         let rule = surface(&node);
         // Only the last attempted step decides the landing. The jet can
         // resume if a player hit earlier moves clear of the stream.
@@ -141,9 +147,9 @@ impl Sim {
             // Ground, cover or a player closer than the nozzle gap stops the
             // jet before it opens. Pour from there instead of wasting the
             // cast, as close to the caster as their own hitbox allows.
-            let short = muzzle && i32::from(b.head) < BRUSH_START;
+            let short = muzzle && i32::from(b.head) < nozzle;
             let choked = short && hit.is_some();
-            let grace = if choked { 1 } else { 10 };
+            let grace = if choked { 1 } else { grace };
             if choked {
                 owed = owed.saturating_add(lanes.max(0) as u16);
             }
@@ -206,6 +212,7 @@ impl Sim {
                         key,
                     );
                     if fluid && self.cell_mat(p.x, p.y) == Some(mat) {
+                        landed += 1;
                         if choked {
                             owed = owed.saturating_sub(1);
                         }
@@ -218,7 +225,11 @@ impl Sim {
         }
         let end = tip(origin, dir, b.head);
         // An open jet lands about half its volume. A choked one matches it.
-        let owed = owed.div_ceil(2);
+        let owed = if node.share > 1 {
+            (due(k + 1) - due(k)).saturating_sub(landed) as u16 // <= cells
+        } else {
+            owed.div_ceil(2)
+        };
         if owed > 0 {
             self.spill_liquid(b, mat, end, owed, key);
         }

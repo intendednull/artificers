@@ -909,7 +909,11 @@ mod tests {
         let mut init = sim::MatchInit::duel(7, &tables);
         init.config.mode = sim::MatchMode::Sandbox;
         init.seats.truncate(1);
-        init.seats[0].spellbook.spells[0] =
+        let book = &mut init.seats[0].spellbook;
+        for spell in book.spells.iter_mut().chain(&mut book.ultimates) {
+            spell.0.clear();
+        }
+        book.spells[0] =
             content::starter::recipe(&tables, 0, "gas element:Oil timed_fuse gas element:Fire")
                 .unwrap();
         init.level = sim::Level::flat(1024, 576);

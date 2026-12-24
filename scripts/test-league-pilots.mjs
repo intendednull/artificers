@@ -333,15 +333,25 @@ test('the packet and checker give entrants measured facts and prices over budget
     assert.ok(best('low')>best('normal') && best('normal')>best('heavy'));
     const [draft]=read(sample);
     const file=join(dir,'book.json');
-    const spells=['ball straight explosive split split split split','ball straight on_impact liquid:Lava','gas','line','ball','ball','ball'];
+    const spells=['ball straight explosive split split split split','ball straight on_impact liquid:Lava','gas','ball straight explosive split',
+      'ball straight explosive','ball split on_impact ball split','ball on_impact ball'];
     writeFileSync(file,JSON.stringify([{...draft,pilot:'guided',lift:0,power:100,aim:{},spells}]));
     const [{measured}]=JSON.parse(invoke('check',file));
     assert.equal(measured.length,7);
     assert.equal(measured[0].opening_rays,5);
-    assert.equal(measured[0].damage_if_every_ray_lands,160);
-    // Level, the low rays of a Fan hit the ground beside the caster. The script tilts it.
-    for(const t of measured[0].against_a_standing_target) {
-      assert.ok(t.cast.lift>=20 && t.damage_that_turn>0);
+    // Split shares the spell: all rays together do what the spell does without its Splits.
+    assert.equal(measured[4].damage_if_every_ray_lands,32);
+    assert.equal(measured[0].damage_if_every_ray_lands,measured[4].damage_if_every_ray_lands);
+    assert.ok(measured[6].damage_if_every_ray_lands>0);
+    assert.equal(measured[5].damage_if_every_ray_lands,measured[6].damage_if_every_ray_lands);
+    // A Fan of five has a ray along the aim, and each blast is too small to reach the caster.
+    // The rays of a Fan of two pass either side of a level aim, so the script has to tilt it
+    // by about that angle. A body this close covers a few degrees.
+    const off=Math.max(...facts.fans.find(f=>f.rune==='split'&&f.copies===1).degrees_from_aim);
+    assert.ok(off>10);
+    for(const t of measured[3].against_a_standing_target) assert.ok(Math.abs(t.cast.lift-off)<=5);
+    for(const t of [0,3].flatMap(i=>measured[i].against_a_standing_target)) {
+      assert.ok(t.damage_that_turn>0);
       assert.equal(t.own_health_lost,0);
     }
     const [pool]=measured[1].against_a_standing_target;

@@ -108,7 +108,9 @@ fn aim_warning_matches_actual_blast_boundary_and_cast_still_fires() {
 
 #[test]
 fn aim_warning_is_per_ray_respects_power_and_outlasts_the_drawn_arc() {
-    let s = world(MatchMode::Duel, "ball straight split_ring explosive", 48, 0);
+    // Each of two rays has half of the blast: nine Size give it back its reach.
+    let spell = format!("ball straight split_ring explosive{}", " size_up".repeat(9));
+    let s = world(MatchMode::Duel, &spell, 48, 0);
     let (p, risk) = guide(&s, 0, 100);
     assert_eq!(p.impact.unwrap().hit, PreviewHit::Artificer(ArtificerId(1)));
     assert_eq!(risk, vec![*p.extra_paths[0].last().unwrap()]);

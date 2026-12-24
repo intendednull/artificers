@@ -9,6 +9,21 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**v0.40.0 (SIM 40, protocol 8) is a release candidate** (2026-12-23), not deployed yet.
+
+- **Split shares the spell** (operator, 2026-12-23). Each of N rays has 1/N of the damage, reach, size, force, duration and material, through
+  every stage of a chain and at every rebound. The remainder is dealt out, so all rays of a stage carry exactly one spell
+  ([rule](emitter-spellcraft.md#split-shares-the-spell)). The strongest known cascade fell from 2,791 damage to 59; without its Splits it does
+  71. The price stays 1 point per ray. Hot material still hurts by touch.
+- **What that costs Split:** over 120 duels per cell, books with 2, 3 and 5 rays a spell win 5, 2 and 3 against the same points in Power with the
+  league scripts, and 11, 4 and 0 with the Tactical Bot (44, 23, 5 and 53, 39, 18 before). Sharing the reach by the square root, or not at all,
+  still leaves it far behind (`split_shares`, league runner).
+- **The five ready-made books spend all 100 points.** Copies that players saved keep their recipes.
+- **Nobody stays buried at the top edge of the map.** After a third of a second a hole of their own size opens round them. Rock that nothing
+  breaks moves them to the nearest free place.
+- **Not in it:** shots that fly through airborne embers, and the limit on cloud lightning. They wait for the operator.
+- **Still slow:** a cascade can still fill the arena with 600 balls. The benchmark is on `feat/split-cascade`.
+
 **v0.39.0 (SIM 39, protocol 8) is live**, deployed and tagged at `f70d12ae` on 2026-12-23. The desktop builds are published. They also bring
 everything listed under "in the browser on top of v0.38.0" below.
 
@@ -581,6 +596,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   On schedules 71 to 80 (600 duels each) it beats the beginner stand-in 63.2% of the time (64.2% before), and the spell it picks
   reaches in 44% of casts (29%). Switching on 75% made it too strong (68% against 58% on schedules 51 to 54). Measure with the
   league runner's `--bot=easy --versus --beginner --aim-error=8,8 --blame --reach`. In a quarter of its casts nothing ready reaches.
+- **Tactical raises the same wall again and again** (2026-12-23). Far from its rival with nothing that reaches, it casts Stone Screen
+  on the same spot up to seven turns in a row while every other spell is ready. Twelve such repeats in 20 matches on Gallows
+  Bridges, all in two of them. It could walk closer, as the Easy Bot now does. `easy_vs_tactical_gallows_bridges` counts them.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
   (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of

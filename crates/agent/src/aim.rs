@@ -55,6 +55,8 @@ pub struct ShotParams {
     /// The largest blast the spell can set off: the delivery's own or a later module's (a
     /// trigger payload). Index into `Tables::blasts`.
     pub blast: Option<u8>,
+    /// Rays of a Split that share that blast (1 without one).
+    pub blast_share: u16,
     /// Real crater radius of the spell's largest blast, after `CraterPct` modifiers and the sim's
     /// crater cap (computed by `sim::spell_blast_radius`, the same source the sim uses).
     pub blast_radius: Option<u16>,
@@ -94,6 +96,7 @@ impl ShotParams {
             wind_pct: stats.wind_pct,
             damage: stats.damage,
             blast: stats.blast,
+            blast_share: sim::blast_share(t, spell),
             blast_radius: sim::spell_blast_radius(t, spell),
             copies,
             range: stats.range,

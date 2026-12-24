@@ -103,6 +103,8 @@ struct Anchor {
     left: u16,
     total: u16,
     eruption: u8,
+    /// Rays of a Split that share this field.
+    share: u16,
 }
 
 #[derive(Default, Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -134,6 +136,7 @@ impl Phenomena {
                     || a.eruption >= ERUPTION_INTERVAL
                     || a.radius > VORTEX_MAX_RADIUS
                     || a.strength > VORTEX_MAX_STRENGTH
+                    || a.share == 0
             })
             || (!self.clouds.is_empty() && self.clouds.len() != GAS_N)
             || self.clouds.iter().any(|c| {
@@ -363,6 +366,7 @@ impl Sim {
             left: total,
             total,
             eruption: 0,
+            share: n.share.max(1),
         };
         let anchors = &mut self.ensure_gas().effects.anchors;
         let evicted = (anchors.len() >= MAX_ANCHORS).then(|| anchors.remove(0));
@@ -372,7 +376,7 @@ impl Sim {
             self.cancel_watch(id);
         }
         if n.volcano {
-            self.raise_cone(at.x, at.y);
+            self.raise_cone(at.x, at.y, i32::from(n.share.max(1)));
         }
         at
     }
@@ -421,7 +425,7 @@ impl Sim {
         })
     }
 
-    fn raise_cone(&mut self, x: i32, y: i32) {
+    fn raise_cone(&mut self, x: i32, y: i32, share: i32) {
         let Some(id) = self.tables.materials.iter().position(|m| m.name == "Stone") else {
             return;
         };
@@ -431,14 +435,15 @@ impl Sim {
         };
         let key = tick_key(self.state.seed, self.state.tick, SALT_GAS ^ 6);
         // Leave a five-pixel open chimney down the centre.
-        for dx in 3..=23 {
+        let foot = 23 / share;
+        for dx in 3..=foot {
             for sx in [x - dx, x + dx] {
                 self.stamp(
                     StampShape::Column {
                         x0: sx,
                         x1: sx,
-                        y_top: y - (23 - dx) * 2 / 3,
-                        y_bot: y + 2,
+                        y_top: y - (foot - dx) * 2 / 3,
+                        y_bot: y + 2 / share,
                     },
                     rule,
                     key,
@@ -455,21 +460,27 @@ impl Sim {
                 mat: lava,
                 caster_team: None,
             };
-            // A central molten vent and an arc of descending droplets.
-            self.stamp(
-                StampShape::Column {
-                    x0: x - 2,
-                    x1: x + 2,
-                    y_top: y - 17,
-                    y_bot: y,
-                },
-                rule,
-                key,
-            );
-            for i in 0..9 {
+            // A central molten vent and an arc of descending droplets, or one ray's part of both.
+            let share = i32::from(a.share);
+            let vent = 90 / share;
+            let half = if share == 1 { 2 } else { (vent / 18).min(2) };
+            let tall = vent / (2 * half + 1);
+            if tall > 0 {
+                self.stamp(
+                    StampShape::Column {
+                        x0: x - half,
+                        x1: x + half,
+                        y_top: y - tall + 1,
+                        y_bot: y,
+                    },
+                    rule,
+                    key,
+                );
+            }
+            for i in 0..9 / a.share {
                 let noise = cell_rng(key, x as u16, y as u16 + i);
-                let dx = (noise % 51) as i32 - 25;
-                let top = y - 27 - ((noise >> 8) % 20) as i32 + dx * dx / 50;
+                let dx = ((noise % 51) as i32 - 25) / share;
+                let top = y - (27 + ((noise >> 8) % 20) as i32) / share + dx * dx / 50;
                 self.stamp(
                     StampShape::Disc {
                         cx: x + dx,
@@ -481,7 +492,16 @@ impl Sim {
                 );
             }
         }
-        self.gas_impulse_radial(x, y - 17, 3, 450, 1200, 1800, a.by);
+        let part = |whole: u16| whole / a.share.max(1);
+        self.gas_impulse_radial(
+            x,
+            y - 17 / i32::from(a.share.max(1)),
+            (part(3) as u8).max(1), // <= 3
+            part(450),
+            part(1200),
+            part(1800),
+            a.by,
+        );
     }
 
     /// One contact per sampled ray, limited globally. Only touch the first

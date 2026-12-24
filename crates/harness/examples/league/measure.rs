@@ -224,9 +224,13 @@ fn every_ray(t: &Tables, spell: &SpellRef) -> u32 {
                 rays = 0;
             }
             Some(sim::tables::ModuleKind::Delivery(_)) => {
-                let (hit, blast) = sim::power_values(t, &spell.0, i).unwrap_or_default();
                 let n = u32::from(counts[i]);
-                total += incoming * n * (u32::from(hit) + u32::from(blast));
+                // Split shares the spell: the total is for all its rays together, over every
+                // stage so far. An emitter that has only some of them deals its part.
+                if let Some((hit, blast)) = sim::power_shares(t, &spell.0, i) {
+                    let whole = u32::from(hit.total) + u32::from(blast.total);
+                    total += whole * incoming * n / u32::from(hit.rays).max(1);
+                }
                 rays += n;
             }
             _ => {}

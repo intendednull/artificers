@@ -10,7 +10,7 @@ pub(super) struct Group {
 
 const SPLIT: Group = Group {
     name: "Split",
-    summary: "Choose Fan or Ring. Use + for one more full-power ray, as many as your points allow. Put Split after On Bounce to split on each rebound.",
+    summary: "Choose Fan or Ring. Use + for one more ray. The rays share the spell: two have half of it each. Put Split after On Bounce to split on each rebound.",
     options: &[
         ("split", "Fan", "Spread across your aim"),
         ("split_ring", "Ring", "Spread in all directions"),

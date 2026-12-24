@@ -249,7 +249,7 @@ const LESSONS: &[Example] = &[
     Example {
         title: "Fan or ring",
         launch: (12, 85),
-        rule: "Two Split levels give three full-power rays. Change only the shape.",
+        rule: "Two Split levels give three rays with a third of the spell each. Change only the shape.",
         result: [
             "Aim three rays forward.",
             "Send three rays in all directions.",

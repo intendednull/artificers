@@ -1301,6 +1301,19 @@ fn flood_level(t: &Tables, w: u16, h: u16, seed: u64, seat_count: usize) -> Leve
 
 #[test]
 fn two_thousand_random_noita_combo_books_flood_stress_holds_invariants() {
+    noita_flood(0, usize::MAX);
+}
+
+/// Without the rock crumbling, each of these entombs a player for good. Found among 240 such floods on
+/// SIM 40. A rule change that alters the floods may need other numbers: look for them with the fix off.
+#[test]
+fn floods_that_entombed_a_player_hold_invariants() {
+    noita_flood(160, 40);
+    noita_flood(222, 40);
+}
+
+/// The first `groups` groups of four random books, with other spells for every `shift`.
+fn noita_flood(shift: u64, groups: usize) {
     let t = tables();
     let templates: &[&[u8]] = &[
         &[1],
@@ -1447,7 +1460,7 @@ fn two_thousand_random_noita_combo_books_flood_stress_holds_invariants() {
     let mut ev = Vec::new();
     let mut pv = ShotPreview::default();
 
-    for (bi, chunk) in books.chunks(4).enumerate() {
+    for (bi, chunk) in books.chunks(4).enumerate().take(groups) {
         let mut arena = lv.clone();
         arena.spawns.truncate(chunk.len());
         let seats: Vec<SeatInit> = chunk
@@ -1481,11 +1494,17 @@ fn two_thousand_random_noita_combo_books_flood_stress_holds_invariants() {
             );
             s
         };
-        let mut sim = make_sim(1000 + bi as u64);
+        let mut sim = make_sim(1000 + shift + bi as u64);
         for seat in 0..chunk.len() {
             let aid = ArtificerId(seat as u8);
             for slot in 0..sim::SLOTS as u8 {
-                let rr = rng(bi as u64, u32::from(slot), seat as u16, 0, 0x55);
+                let rr = rng(
+                    shift * 7919 + bi as u64,
+                    u32::from(slot),
+                    seat as u16,
+                    0,
+                    0x55,
+                );
                 let aim = (rr & 0xFFFF) as u16;
                 let power = 35 + ((rr >> 16) % 66) as u8;
                 let alive = sim.artificers().iter().any(|w| w.id == aid && w.alive);
@@ -1529,7 +1548,8 @@ fn two_thousand_random_noita_combo_books_flood_stress_holds_invariants() {
         sim.check_cells().expect("INV-4");
         sim.check_actors().expect("INV-5/6/8");
     }
-    assert_eq!(total_casts, BOOK_COUNT * sim::SLOTS);
+    let flown = BOOK_COUNT.min(groups.saturating_mul(4));
+    assert_eq!(total_casts, flown * sim::SLOTS);
     assert!(peak_bodies <= MAX_BODIES);
     eprintln!(
         "SB-5 Noita-combo flood stress: books={BOOK_COUNT}, casts={total_casts}, peak_bodies={peak_bodies}/{MAX_BODIES}"

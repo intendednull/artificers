@@ -263,8 +263,8 @@ fn anchored_field_takes_precedence_and_its_timer_survives_restore() {
 fn five_large_jets_share_the_bound_and_disappear_when_drained() {
     let spell = format!(
         "liquid:Water split split split split {}{}when_near ball",
-        "range_up ".repeat(15),
-        "size_up ".repeat(15)
+        "range_up ".repeat(20),
+        "size_up ".repeat(20)
     );
     let mut init = init(&spell);
     init.level = Level::flat(720, 512);
