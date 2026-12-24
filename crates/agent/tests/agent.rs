@@ -851,7 +851,11 @@ fn earned_power_follows_active_runes_in_observations_and_cast_lines() {
     for spell in heavy.spells.iter_mut().chain(&mut heavy.ultimates) {
         *spell = sim::SpellRef(vec![plain("cataclysm_charge"), plain("spark_bolt")]);
     }
-    init.seats[1].spellbook.spells[1] = sim::SpellRef(vec![plain("meteor_orb"); 5]);
+    let light = &mut init.seats[1].spellbook;
+    for spell in light.spells.iter_mut().chain(&mut light.ultimates) {
+        spell.0.clear();
+    }
+    light.spells[1] = sim::SpellRef(vec![plain("meteor_orb"); 5]);
     // Reverse the runes. The trailing Apex is idle even in the last storage slot.
     init.seats[1].spellbook.ultimates[1] =
         sim::SpellRef(vec![plain("spark_bolt"), plain("cataclysm_charge")]);

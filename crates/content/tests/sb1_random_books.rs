@@ -638,6 +638,8 @@ fn ten_thousand_random_legal_books_cast_in_flood_scene_hold_invariants() {
         .map(|(i, ult)| {
             let mut b = t.default_spellbook.clone();
             b.name = format!("Ext{i}");
+            // The book is full. The free Ball in one shortcut pays for the two heavy spells.
+            b.spells[3].0.clear();
             b.ultimates[0] = ult.clone();
             b.ultimates[1] = ult;
             sim::validate_spellbook(&t, &b).expect("extreme book valid");

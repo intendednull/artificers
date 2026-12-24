@@ -329,6 +329,49 @@ mod tests {
         assert_eq!(cat.display_spell_name(&copy, 1), "Desk");
     }
 
+    /// A copy saves its recipes and no authored titles. When a ready-made book changes, the copy keeps both.
+    #[test]
+    fn a_copy_of_an_old_ready_made_book_keeps_its_recipes_and_its_titles() {
+        let m = super::super::tests::workshop();
+        let mut cat = (*m.cat).clone();
+        for (b, names) in content::starter::books(&cat.tables).unwrap() {
+            cat.spell_names
+                .extend(b.spells.iter().chain(&b.ultimates).cloned().zip(names));
+        }
+        let without = cat.clone();
+        let cat = cat.with_former_names().unwrap();
+        let old = content::starter::former_books(&cat.tables).unwrap();
+        assert_eq!(old.len(), 5);
+        let titles = |cat: &Catalog, b: &Spellbook| -> Vec<String> {
+            (0..7).map(|slot| cat.display_spell_name(b, slot)).collect()
+        };
+        for ((book, names), now) in old.iter().zip(&cat.presets) {
+            assert!(
+                book.name == now.name && book != now,
+                "{} did not change",
+                book.name
+            );
+            for name in [format!("{} (Custom)", book.name), "Mine".into()] {
+                let mut copy = book.clone();
+                copy.name = name;
+                // As a browser saves and loads it.
+                let bytes = proto::encode(&copy);
+                let mut loaded: Spellbook = proto::decode(&bytes).unwrap();
+                content::upgrade_workshop_book(&cat.tables, &mut loaded).unwrap();
+                assert_eq!(loaded, copy, "the recipes stay as they were");
+                assert_eq!(titles(&cat, &loaded), names.as_slice());
+                assert_ne!(titles(&without, &loaded), names.as_slice());
+                // An edited spell is nobody's old one.
+                loaded.spells[0] =
+                    content::starter::recipe(&cat.tables, 0, "ball warp explosive").unwrap();
+                assert_eq!(titles(&cat, &loaded)[0], titles(&without, &loaded)[0]);
+                assert_eq!(titles(&cat, &loaded)[1..], names[1..]);
+            }
+            // The books on offer are the new ones, and are still called what they were.
+            assert_eq!(titles(&cat, now), names.as_slice());
+        }
+    }
+
     #[test]
     fn spell_names_are_edited_per_slot_and_empty_text_restores_auto() {
         let mut m = super::super::tests::workshop();

@@ -197,6 +197,7 @@ fn title_catalog(tables: Arc<Tables>) -> Result<ui::Catalog, String> {
         tables,
         presets,
         spell_names,
+        former_names: vec![],
         arenas: vec![],
         skins: vec![],
         hazards: vec![],
