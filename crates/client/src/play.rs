@@ -5735,6 +5735,17 @@ pub(crate) mod tests {
     /// [`live_trial_room`] with every Artificer starting at `hp` (a lobby config field), so a
     /// test can make a knockout certain without depending on a map or a spell.
     fn live_trial_room_with_hp(code: &str, hp: Option<u16>) -> (RoomHost<Loopback>, Net, Net) {
+        live_trial_room_with(code, hp, &[BotKind::Easy, BotKind::Tactical], None)
+    }
+
+    /// The same with other bots, or none for a test that nobody may interrupt, and with a book of the
+    /// test's own for the guest, so that no change to the ready-made ones moves it.
+    fn live_trial_room_with(
+        code: &str,
+        hp: Option<u16>,
+        bots: &[BotKind],
+        book: Option<sim::Spellbook>,
+    ) -> (RoomHost<Loopback>, Net, Net) {
         let mut room_host = RoomHost::new(
             RoomConfig::new(RoomCode(code.into()), RoomKind::Relay),
             entropy(),
@@ -5750,13 +5761,16 @@ pub(crate) mod tests {
             cfg.hp = hp;
         }
         host.session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
-        host.session
-            .lobby_op(LobbyOp::AddBot(BotKind::Easy))
-            .unwrap();
-        host.session
-            .lobby_op(LobbyOp::AddBot(BotKind::Tactical))
-            .unwrap();
+        for bot in bots {
+            host.session.lobby_op(LobbyOp::AddBot(*bot)).unwrap();
+        }
         pump_relay(&mut room_host, &mut [&mut host, &mut guest], 16);
+        if let Some(spellbook) = book {
+            let seat = SeatId(1);
+            let op = LobbyOp::SetSpellbook { seat, spellbook };
+            guest.session.lobby_op(op).unwrap();
+            pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
+        }
         host.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
         guest.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
         pump_relay(&mut room_host, &mut [&mut host, &mut guest], 8);
@@ -7774,16 +7788,34 @@ pub(crate) mod tests {
     /// the room. Each is still shown, once, and the page goes on drawing their body.
     #[test]
     fn live_trial_a_frozen_players_own_cast_is_shown_once() {
-        // Early, before the two bots of this room have a shot at them.
+        // Nothing here depends on the ready-made books: no bots that could hit the player as they come
+        // down, and a spell and a Swift of the test's own.
         const ACT: u32 = 32;
+        let tables = real_catalog().tables.clone();
+        let mut book = tables.default_spellbook.clone();
+        for spell in book.spells.iter_mut().chain(&mut book.ultimates) {
+            spell.0.clear();
+        }
+        book.spells[0] = content::starter::recipe(
+            &tables,
+            0,
+            "ball bounce on_bounce line element:Electricity range_up line element:Electricity range_up",
+        )
+        .unwrap();
+        let blink = tables.utilities.iter().position(|u| u.id == "blink_step");
+        book.swift = sim::UtilityId(blink.unwrap() as u8);
+        // The longest freeze ends when the room has the player on the ground, half a second at most.
+        const MOST: u32 = 30;
         for frozen in [0, 200, 400] {
-            for act in [Act::Cast { slot: 5, power: 30 }, Act::Swift { power: 60 }] {
-                let (mut room, mut host, mut me) = live_trial_room("OWNCAST");
+            for act in [Act::Cast { slot: 0, power: 30 }, Act::Swift { power: 60 }] {
+                let (mut room, mut host, mut me) =
+                    live_trial_room_with("OWNCAST", None, &[], Some(book.clone()));
                 let mut now = wall_ms();
                 let (mut other, mut mine) = (HumanFrame::default(), HumanFrame::default());
                 let tick = |net: &Net| net.sim().unwrap().tick_count();
                 let (mut truth, mut shown) = (Vec::new(), Vec::new());
                 let (mut owed, mut grounded) = (0, Vec::new());
+                let mut thaw = ACT + 1 + frozen / 16;
                 for f in 0..240u32 {
                     now += 16;
                     room.pump(now);
@@ -7803,15 +7835,21 @@ pub(crate) mod tests {
                         me.m.as_mut().unwrap().pending = Some(act);
                     }
                     owed += 16;
-                    if (ACT + 1..ACT + 1 + frozen / 16).contains(&f) {
+                    let seat = me.local_human_seat();
+                    let lands = |net: &Net| {
+                        let all = net.sim().unwrap().artificers();
+                        all.iter().any(|w| w.seat == seat && w.grounded)
+                    };
+                    if frozen == 400 && f == thaw && f < ACT + MOST && !lands(&host) {
+                        thaw += 1;
+                    }
+                    if (ACT + 1..thaw).contains(&f) {
                         continue;
                     }
                     me.step(owed, &mut mine);
                     owed = 0;
-                    if f == ACT || f == ACT + 1 + frozen / 16 {
-                        let all = me.sim().unwrap().artificers();
-                        let seat = me.local_human_seat();
-                        grounded.push(all.iter().any(|w| w.seat == seat && w.grounded));
+                    if f == ACT || f == thaw {
+                        grounded.push(lands(&me));
                     }
                     if !me.records.is_empty() && f > ACT + 1 && f < ACT + 60 {
                         let sim = me.sim().unwrap();

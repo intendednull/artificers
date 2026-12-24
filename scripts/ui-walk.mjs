@@ -2985,6 +2985,11 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
     await ui('cmd', { manual_clock: true });
   } catch (e) {
     p0bFailure = e.message;
+    if (shotDir) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' });
+      await mkdir(shotDir, { recursive: true });
+      await writeFile(join(shotDir, 'FAIL-p0b.png'), Buffer.from(data, 'base64'));
+    }
   }
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   if (p0bFailure) {

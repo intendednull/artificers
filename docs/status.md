@@ -9,7 +9,7 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.40.0 (SIM 40, protocol 8) is a release candidate** (2026-12-23), not deployed yet.
+**v0.40.0 (SIM 40, protocol 8) is live** from 2026-12-23. The desktop builds follow from the tag.
 
 - **Split shares the spell** (operator, 2026-12-23). Each of N rays has 1/N of the damage, reach, size, force, duration and material, through
   every stage of a chain and at every rebound. The remainder is dealt out, so all rays of a stage carry exactly one spell
@@ -22,9 +22,12 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **Nobody stays buried at the top edge of the map.** After a third of a second a hole of their own size opens round them. Rock that nothing
   breaks moves them to the nearest free place.
 - **Not in it:** shots that fly through airborne embers, and the limit on cloud lightning. They wait for the operator.
-- **Still slow:** a cascade can still fill the arena with 600 balls. The benchmark is on `feat/split-cascade`.
+- **The Easy Bot plays the stronger books too.** It won 83 of 120 duels against the beginner stand-in, where 600 duels with the old books gave
+  63.2%. A gentler Easy Bot is next.
+- **Split cascades cost far less:** 26.1 to 1.2 billion instructions a cast for a chain of burning, exploding balls. Long On Bounce chains with
+  oil still cost up to 42. A faster jet step, faster ball drawing and a permanent stress test follow in their own update.
 
-**v0.39.0 (SIM 39, protocol 8) is live**, deployed and tagged at `f70d12ae` on 2026-12-23. The desktop builds are published. They also bring
+**v0.39.0 (SIM 39, protocol 8)** was deployed and tagged at `f70d12ae` on 2026-12-23. The desktop builds are published. They also bring
 everything listed under "in the browser on top of v0.38.0" below.
 
 - **Split is limited only by the 100 points** (#68ba9c50), with a technical ceiling of 100 rays. Each cast has its own launch limit, so no
@@ -531,10 +534,17 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Volta's Chain Fork doesn't fork** (2026-12-23): two Lines in one release leave only 3 degrees apart. One electric Line with a Split opens to 44
+  degrees for the same 27 points; it needs a picture and then new recorded replays.
+- **A low ray can waste the whole Fan** (2026-12-23): the league script fires `ball straight explosive split split` level and does no damage at 100
+  and 220 px, because the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. SIM 39 does the
+  same. Check whether the bots do it too.
+- **CI never runs the tests inside the harness examples:** add `cargo nextest run -p harness --examples` (under a second once built).
 - **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three
   or more Splits, 17 points or more. In 270 duels at a 3 degree aim error the first to act won 72% and the loser never cast in 55%. The limit on
   lingering damage doesn't cover blasts and direct hits. The [options](../playtests/league/organizer/first-cast-rules.md) need measuring again
-  with these books before anyone chooses. For the operator, who decided on 2026-12-22 to leave the first turn alone.
+  with these books before anyone chooses. For the operator, who decided on 2026-12-22 to leave the first turn alone. Measured before SIM 40: a Split
+  now shares one spell's damage, so this recipe should no longer do it. Round 4 will show.
 - **Plan for league round 4: scripts that can move, build and set traps, then four players** (agreed with the lead, 2026-12-23; [design](../playtests/league/round-4-design.md), not built). In round 3
   scripts only cast at opponents, so 18 of 41 runes were in no book. First let a script spend a turn on a move, a wall or a trap when it has no good
   shot, as its entrant asks. Then play four at a table: longer matches and more than one threat give a wall or a trap time to pay off.

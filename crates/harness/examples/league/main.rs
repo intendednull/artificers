@@ -887,8 +887,9 @@ mod tests {
         let row = |moved| measure::range(&t, fan, &[220], moved).unwrap()["rows"][0].clone();
         assert_eq!(row(0)["moved"], json!([row(0)["still"], row(0)["still"]]));
         let far = row(200);
+        // More than the 14 of the Ball that carries it: the rays share what one Ball would do.
         assert!(
-            far["cast"] == true && far["still"].as_i64() > Some(120),
+            far["cast"] == true && far["still"].as_i64() > Some(14),
             "{far}"
         );
         assert_eq!(far["moved"][1], 0);
