@@ -136,7 +136,10 @@ fn main() {
         return crowd(&t, level, only.get(1));
     }
     println!("recipe | rays | points | bodies | worst | 30 worst | guide | snapshot+ | hash");
-    for recipe in RECIPES {
+    // A recipe of your own, with or without an S.
+    let own = only.get(1).map(String::as_str);
+    let own = own.filter(|o| !RECIPES.contains(o));
+    for recipe in RECIPES.iter().copied().chain(own) {
         if only.get(1).is_some_and(|o| o != recipe) {
             continue;
         }
