@@ -980,7 +980,7 @@ mod tests {
                 size_pct: 100 + level * 20,
                 age: level + k,
                 bounces: (k % 2) as u8 * 3,
-                explosive: k % 3 == 0,
+                explosive: k.is_multiple_of(3),
                 split: k as u8,
                 trail: k == 2,
                 trigger: Some(TriggerKind::OnBounce),
