@@ -603,7 +603,7 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE, --range RECIPES or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--guided-3] [--tables] [--effect] [--idle-jobs] [--times] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+        .ok_or("use --catalog, --check FILE, --range RECIPES or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--guided-3] [--tables] [--effect] [--part=FROM,COUNT] [--idle-jobs] [--times] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));
@@ -639,6 +639,7 @@ fn main() -> Result<(), String> {
     let mut options = Options::default();
     let (mut guided, mut bot, mut beginner) = (None, None, false);
     let (mut tables, mut idle_jobs) = (false, false);
+    let mut part: Option<(usize, usize)> = None;
     let mut replay = None;
     for o in args.get(4..).unwrap_or_default() {
         let bad = || format!("unknown option {o}");
@@ -651,6 +652,12 @@ fn main() -> Result<(), String> {
             // Four at a table instead of duels.
             None if o == "--tables" => tables = true,
             None if o == "--effect" => options.effect = true,
+            // Only these matches of the round, as FROM,COUNT. All parts together are the whole log.
+            Some(("--part", v)) => {
+                let (from, count) = v.split_once(',').ok_or_else(bad)?;
+                let n = |s: &str| s.parse::<usize>().map_err(|_| bad());
+                part = Some((n(from)?, n(count)?));
+            }
             None if o == "--idle-jobs" => idle_jobs = true,
             None if o == "--times" => options.times = true,
             Some(("--guided-2", risk)) => guided = Some(("guided-2", Some(risk.to_owned()))),
@@ -787,7 +794,8 @@ fn main() -> Result<(), String> {
         .ok_or("invalid repeats")?;
     let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
     if tables {
-        return table::run(&t, &levels, &entries, (round, repeats), options, replay);
+        let round = (round, repeats);
+        return table::run(&t, &levels, &entries, round, options, part, replay);
     }
     let jobs = schedule(entries.len(), levels.len(), round, repeats);
     // With `--versus` the later entry of a pair keeps its own script.
@@ -827,7 +835,7 @@ fn main() -> Result<(), String> {
         return Ok(());
     }
     // Fixed output order regardless of wall clock and worker count.
-    for batch in jobs.chunks(4) {
+    for batch in slice(&jobs, part).chunks(4) {
         std::thread::scope(|scope| {
             let results: Vec<_> = batch
                 .iter()
@@ -856,6 +864,13 @@ fn main() -> Result<(), String> {
         });
     }
     Ok(())
+}
+
+/// The matches a run is asked for, all of them without a `part`.
+fn slice<T>(jobs: &[T], part: Option<(usize, usize)>) -> &[T] {
+    let (from, count) = part.unwrap_or((0, jobs.len()));
+    let from = from.min(jobs.len());
+    &jobs[from..from.saturating_add(count).min(jobs.len())]
 }
 
 /// Each opponent pair continues around the roster next round. The two
@@ -1015,7 +1030,10 @@ mod tests {
         some(&rows[2], &|r| {
             r["damage_if_they_stand"] == 0 && more(&r["damage_if_they_walk"], 9)
         });
-        some(&rows[3], &|r| more(&r["moved_px"]["away_from_them"], 23));
+        some(&rows[3], &|r| {
+            more(&r["moved_px"]["sideways"], 23)
+                && r["gap_after_px"].as_i64() > r["gap_px"].as_i64()
+        });
         // An explosion is no wall. The checker says so by finding no place for it.
         let none = rows[4]["on_the_range"].as_array().unwrap();
         assert!(none.iter().all(|r| r["cast"].is_null()), "{}", rows[4]);

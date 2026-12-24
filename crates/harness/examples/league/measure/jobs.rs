@@ -35,7 +35,10 @@ pub fn measure(t: &Arc<Tables>, spell: &SpellRef, mut trial: Value, job: &str) -
             ("open ground", TARGETS[1], None),
             ("a wall between you", TARGETS[1], Some(WALL)),
         ],
-        _ => TARGETS.iter().map(|&gap| ("open ground", gap, None)).collect(),
+        _ => TARGETS
+            .iter()
+            .map(|&gap| ("open ground", gap, None))
+            .collect(),
     };
     let rows: Vec<Value> = places
         .into_iter()
@@ -89,7 +92,7 @@ fn sees(sim: &Sim) -> bool {
 
 fn moved(before: &Sim, after: &Sim) -> Value {
     let (from, to) = (actor(before, 0).pos, actor(after, 0).pos);
-    json!({"moved_px": {"away_from_them": from.x - to.x, "up": from.y - to.y},
+    json!({"moved_px": {"sideways": (to.x - from.x).abs(), "up": from.y - to.y},
         "gap_after_px": gap(to, actor(after, 1).pos),
         "they_see_you": {"before": sees(before), "after": sees(after)}})
 }
@@ -128,7 +131,12 @@ fn stands(t: &Tables, before: &Sim, after: &Sim) -> Value {
         rest(&mut later, 1, &mut Vec::new());
         ready(&mut later);
         let left = built(t, before, &later);
-        if 2 * cells.iter().filter(|i| left.binary_search(i).is_ok()).count() < cells.len() {
+        if 2 * cells
+            .iter()
+            .filter(|i| left.binary_search(i).is_ok())
+            .count()
+            < cells.len()
+        {
             break;
         }
         turns += 1;
@@ -178,7 +186,10 @@ fn stroll(sim: &Sim, seat: usize, keys: u8, spot: Option<Px>) -> (i32, Option<i3
 fn walks(sim: &Sim, seat: usize, spot: Option<Px>) -> (i32, i32, Option<i32>) {
     let (still, _) = stroll(sim, seat, 0, None);
     let ways = [buttons::LEFT, buttons::RIGHT].map(|keys| stroll(sim, seat, keys, spot));
-    let (lost, near) = ways.into_iter().max_by_key(|(lost, _)| *lost).unwrap_or((0, None));
+    let (lost, near) = ways
+        .into_iter()
+        .max_by_key(|(lost, _)| *lost)
+        .unwrap_or((0, None));
     (lost, still, near)
 }
 

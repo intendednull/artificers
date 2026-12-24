@@ -129,7 +129,7 @@ fn worked(
     let Some(now) = after.artificers().into_iter().find(|a| a.id == me.id) else {
         return false;
     };
-    if !now.alive || now.hp <= 0 {
+    if !now.alive || now.hp == 0 {
         return false;
     }
     let (was, foes) = (rivals(before, me), rivals(after, me));

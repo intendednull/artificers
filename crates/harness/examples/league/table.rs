@@ -9,8 +9,8 @@
 use super::turns;
 use super::{Entry, Options, Pilot, blame, explain, film, seat_input};
 use serde_json::{Value, json};
-use sim::{MatchConfig, MatchInit, MatchMode, Needs, Outcome, Phase, SLOTS, Sim, SimEvent, Tables};
 use sim::{Act, SeatId, TickInput};
+use sim::{MatchConfig, MatchInit, MatchMode, Needs, Outcome, Phase, SLOTS, Sim, SimEvent, Tables};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
@@ -224,7 +224,8 @@ fn play(
             log.close(&pilots, &players);
             if let Some((seat, slot, before)) = rising.take() {
                 let now = firm(t, &sim);
-                let cells: BTreeSet<_> = (0..now.len()).filter(|i| now[*i] && !before[*i]).collect();
+                let cells: BTreeSet<_> =
+                    (0..now.len()).filter(|i| now[*i] && !before[*i]).collect();
                 walls.push(Wall {
                     turn: asked.unwrap_or(turn) + 1,
                     seat,
@@ -438,6 +439,7 @@ pub fn run(
     entries: &[Entry],
     (round, repeats): (u64, usize),
     options: Options,
+    part: Option<(usize, usize)>,
     replay: Option<(usize, String)>,
 ) -> Result<(), String> {
     let jobs = schedule(entries.len(), levels.len(), round, repeats)
@@ -462,7 +464,7 @@ pub fn run(
         return Ok(());
     }
     // Fixed output order regardless of wall clock and worker count.
-    for batch in jobs.chunks(4) {
+    for batch in super::slice(&jobs, part).chunks(4) {
         std::thread::scope(|scope| {
             let one = &one;
             let matches: Vec<_> = batch
@@ -543,9 +545,21 @@ mod tests {
         let trap = "ball sticky when_near ball explosive size_up size_up";
         let entries: Vec<_> = [
             entry("Shots", [shot, "", ""], json!({})),
-            entry("Walls", [shot, wall, ""], json!({"2": {"job": "wall", "when": "opening"}})),
-            entry("Traps", [shot, trap, ""], json!({"2": {"job": "trap", "when": "opening"}})),
-            entry("Moves", [shot, "ball warp", ""], json!({"2": {"job": "move", "when": "opening"}})),
+            entry(
+                "Walls",
+                [shot, wall, ""],
+                json!({"2": {"job": "wall", "when": "opening"}}),
+            ),
+            entry(
+                "Traps",
+                [shot, trap, ""],
+                json!({"2": {"job": "trap", "when": "opening"}}),
+            ),
+            entry(
+                "Moves",
+                [shot, "ball warp", ""],
+                json!({"2": {"job": "move", "when": "opening"}}),
+            ),
         ]
         .iter()
         .map(|v| super::super::parse(&t, v).unwrap())
@@ -564,7 +578,12 @@ mod tests {
         assert_eq!(plain, close);
 
         assert_eq!(plain["order"].as_array().unwrap().len(), SEATS);
-        let score: f64 = plain["score"].as_array().unwrap().iter().filter_map(Value::as_f64).sum();
+        let score: f64 = plain["score"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_f64)
+            .sum();
         assert_eq!(score, 6.0);
         let log = plain["turn_log"].as_array().unwrap();
         let count = |what: &str| log.iter().filter(|r| r[2] == what).count();
@@ -613,29 +632,58 @@ mod tests {
                 Needs::Input(_) => pilot.input(&sim, &info, &script),
                 _ => TickInput::default(),
             };
-            step(&mut sim, &mut ledger, input, input.act.is_some_and(|a| matches!(a, Act::Cast { .. })));
+            step(
+                &mut sim,
+                &mut ledger,
+                input,
+                input.act.is_some_and(|a| matches!(a, Act::Cast { .. })),
+            );
         }
         assert!(ledger.waiting(0));
         // The rival passes, and the owner fires a free Ball straight up.
         while sim.turn().turn < 3 || !matches!(sim.needs(), Needs::Input(_)) {
             let act = match (sim.turn().phase, sim.turn().turn) {
-                (sim::TurnPhase::Action, 2) => Some(Act::Cast { slot: 1, power: 100 }),
+                (sim::TurnPhase::Action, 2) => Some(Act::Cast {
+                    slot: 1,
+                    power: 100,
+                }),
                 (sim::TurnPhase::Action, _) => Some(Act::EndTurn),
                 _ => None,
             };
             let aim = agent::angle_from_decideg(900);
-            step(&mut sim, &mut ledger, TickInput { aim, act, buttons: 0 }, false);
+            step(
+                &mut sim,
+                &mut ledger,
+                TickInput {
+                    aim,
+                    act,
+                    buttons: 0,
+                },
+                false,
+            );
         }
-        assert!(ledger.waiting(0), "a Ball is no longer in the air, the trap still waits");
+        assert!(
+            ledger.waiting(0),
+            "a Ball is no longer in the air, the trap still waits"
+        );
         let caught = [sim::buttons::LEFT, sim::buttons::RIGHT].map(|buttons| {
             let (mut sim, mut ledger) = (sim.clone(), blame::Ledger::clone(&ledger));
             let mut hurt = 0;
             for _ in 0..90 {
                 events.clear();
-                sim.tick(TickInput { buttons, ..TickInput::default() }, &mut events);
+                sim.tick(
+                    TickInput {
+                        buttons,
+                        ..TickInput::default()
+                    },
+                    &mut events,
+                );
                 ledger.saw(&sim, &events);
                 for harm in &ledger.harm {
-                    assert_eq!((ledger.trap_of(harm), ledger.seat_of(harm)), (Some(0), Some(0)));
+                    assert_eq!(
+                        (ledger.trap_of(harm), ledger.seat_of(harm)),
+                        (Some(0), Some(0))
+                    );
                     hurt += harm.amount;
                 }
             }
