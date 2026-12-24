@@ -5,8 +5,10 @@
 //!
 //! - **Easy:** a random ready spell across all seven slots, the angle/power whose previewed impact
 //!   (`Sim::preview_shot`) lands closest to the nearest enemy but not within 40 px of itself, then
-//!   an error that mostly throws long. On most turns it first plays the shot forward and swaps a
-//!   spell that would hurt it, then keeps moving out of harm (`footwork`).
+//!   an error that mostly throws long. On about half of the turns it drops a spell that cannot get
+//!   near for one that can, and with none it sometimes walks closer first. On most turns it plays
+//!   the shot forward and swaps a spell that would hurt it, then keeps moving out of harm
+//!   (`footwork`).
 //! - **Tactical (`Bot-Terrain-1`):** terrain-first, chain-reaction-aware planner:
 //!   - Precomputes battlefield terrain & elemental intel once per position: enemy bridge/ledge
 //!     undercut vulnerability (abyss, lava, acid, oil, water, deep drops), nearby reactive clusters
@@ -74,6 +76,13 @@ const EASY_AIM_LONG: u32 = 100;
 const EASY_AIM_SHORT: u32 = 40;
 const EASY_POWER_LONG: u32 = 20;
 const EASY_POWER_SHORT: u32 = 6;
+/// An aim that ends this close to its rival, in pixels, is one Easy calls a shot.
+const EASY_NEAR: i32 = 60;
+/// Turns in a hundred on which Easy drops a spell that cannot get near for one that can.
+const EASY_SWITCH_PCT: u32 = 50;
+/// Turns in a hundred on which, with nothing that gets near, it walks closer first, and how far.
+const EASY_CLOSER_PCT: u32 = 30;
+const EASY_CLOSER_PX: i32 = 96;
 /// Ticks between Easy's looks around after a cast: a third of a second.
 const EASY_REACTION: u8 = 20;
 /// Ticks a verification replay may run before giving up (a turn is ~1 700 at most).
@@ -192,16 +201,14 @@ impl Bot {
                     return TurnPlan { steps };
                 }
                 let cands = candidates(sim, info, &me, BotKind::Easy, max_slots, notes).await;
+                if !cands.iter().any(comes_near)
+                    && let Some(steps) = easy_closer(sim, info, &me, max_slots, notes).await
+                {
+                    return TurnPlan { steps };
+                }
                 match easy(sim, info, &me, &cands).await {
                     Some(c) => TurnPlan {
-                        steps: vec![Step::Cast {
-                            slot: c.slot,
-                            aim: c.aim,
-                            power: c.power,
-                            retreat: easy_retreat(sim, info, &me),
-                            only_if_arrived: false,
-                            allow_self_blast: true,
-                        }],
+                        steps: vec![easy_cast(sim, info, &me, &c)],
                     },
                     None => pass,
                 }
@@ -773,6 +780,70 @@ async fn candidates(
     out
 }
 
+/// Easy would call this a shot at its rival.
+fn comes_near(c: &Candidate) -> bool {
+    c.score > -EASY_NEAR
+}
+
+fn easy_cast(sim: &Sim, info: &MatchInfo, me: &ArtificerView, c: &Candidate) -> Step {
+    Step::Cast {
+        slot: c.slot,
+        aim: c.aim,
+        power: c.power,
+        retreat: easy_retreat(sim, info, me),
+        only_if_arrived: false,
+        allow_self_blast: true,
+    }
+}
+
+/// With no shot from here, Easy walks towards its rival on some turns, and casts from there.
+async fn easy_closer(
+    sim: &Sim,
+    info: &MatchInfo,
+    me: &ArtificerView,
+    max_slots: u8,
+    notes: &Notes,
+) -> Option<Vec<Step>> {
+    if rand(info, sim, me, 11) % 100 >= EASY_CLOSER_PCT {
+        return None;
+    }
+    let foe = enemies(sim, me)
+        .into_iter()
+        .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
+    let gap = dist(foe.pos.x - me.pos.x, foe.pos.y - me.pos.y);
+    let toward = (foe.pos.x - me.pos.x).signum();
+    let room = walk_room(sim, me, toward, EASY_CLOSER_PX);
+    let walk = (room >= 24).then_some(Step::Walk {
+        dir: if toward > 0 { Dir::Right } else { Dir::Left },
+        px: room as u16, // <= EASY_CLOSER_PX
+    });
+    // A wall in the way: over it.
+    let x = me.pos.x + toward * EASY_CLOSER_PX * 2 / 3;
+    let climb = world::stand_below(sim, x, me.pos.y - 40).map(|y| Step::MoveTo {
+        x,
+        y,
+        max_ticks: 240,
+    });
+    for step in [walk, climb].into_iter().flatten() {
+        let Some(r) = crate::control::rehearse_slowly(sim, info, me.seat?, &[step]).await else {
+            continue;
+        };
+        let Some(there) = active_view(&r.sim).filter(|w| w.alive && w.hp >= me.hp) else {
+            continue;
+        };
+        if dist(foe.pos.x - there.pos.x, foe.pos.y - there.pos.y) > gap - 16 {
+            continue;
+        }
+        let cands = candidates(&r.sim, info, &there, BotKind::Easy, max_slots, notes).await;
+        let last = match easy(&r.sim, info, &there, &cands).await {
+            Some(c) => easy_cast(&r.sim, info, &there, &c),
+            None => Step::EndTurn,
+        };
+        return Some(vec![step, last]);
+    }
+    None
+}
+
 /// Easy does not mind its own blast this turn.
 fn easy_careless(sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> bool {
     rand(info, sim, me, 4) % 100 < EASY_CARELESS_PCT
@@ -913,7 +984,16 @@ async fn easy(
     if slots.is_empty() {
         return None;
     }
-    let pick = (rand(info, sim, me, 1) as usize) % slots.len();
+    let near = |slot: u8| cands.iter().any(|c| c.slot == slot && comes_near(c));
+    let mut pick = (rand(info, sim, me, 1) as usize) % slots.len();
+    // It draws an ice wall for no reason often enough, but not every time.
+    if !near(slots[pick])
+        && slots.iter().any(|s| near(*s))
+        && rand(info, sim, me, 10) % 100 < EASY_SWITCH_PCT
+    {
+        slots.retain(|s| near(*s));
+        pick %= slots.len();
+    }
     let first = cands.iter().find(|c| c.slot == slots[pick])?;
     // Most turns it thinks the shot through, and takes another spell if this one would hurt it.
     // It does not look at what the shot does to anyone else: that would make it pick its best
@@ -2598,15 +2678,29 @@ mod tests {
         assert_eq!(slots(heavy), [6, 5, 4, 3, 2, 1]);
     }
 
-    /// SB-2 (`artificer-spec.md` §6):
+    /// Runs `work` to the end and counts its pieces: one for every previewed shot and every rehearsed
+    /// tick. The same on every computer, however busy.
+    fn pieces<F: std::future::Future>(work: F) -> (F::Output, u64) {
+        use std::task::{Context, Poll, Waker};
+        let mut work = std::pin::pin!(work);
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut n = 0;
+        loop {
+            if let Poll::Ready(out) = work.as_mut().poll(&mut cx) {
+                return (out, n);
+            }
+            n += 1;
+        }
+    }
+
+    /// SB-2 (`artificer-spec.md` §6), counted in [`pieces`] of planning and not in time:
     /// 1. Slot-count scaling (apples-to-apples spell complexity, 4 ready slots vs 7 ready slots):
-    ///    angle thinning + 6-shot shortlist keeps 7-slot `plan()` within the 4-slot baseline.
+    ///    angle thinning + 6-shot shortlist keeps the work of a 7-slot plan within the 4-slot baseline.
     /// 2. Shipped seven-spell books (Ignis, Volta, Vial): preview-grid search (`candidates`) stays within
-    ///    budget across all 7 slots, and full `plan()` latency with real Ultimates is reported.
+    ///    budget across all 7 slots, and the full plan with real Ultimates is reported.
     #[test]
-    fn tactical_seven_slot_plan_time_stays_within_four_slot_baseline() {
+    fn tactical_seven_slot_plan_work_stays_within_four_slot_baseline() {
         use std::sync::Arc;
-        use std::time::Instant;
 
         let set = content::load(&content::builtin::files()).expect("content");
         let tables = Arc::new(content::compile(&set).expect("compile"));
@@ -2673,6 +2767,17 @@ mod tests {
             .iter()
             .find(|b| b.name.eq_ignore_ascii_case("Ignis"))
             .expect("Ignis");
+        // The bot looks at a repeated recipe once, so each copy has one level of Range more: another
+        // recipe with as many rays and stages.
+        let range = tables.modules.iter().position(|m| m.id == "range_up");
+        let copy = |k: usize| {
+            let mut spell = ignis.spells[k].clone();
+            spell.0.push(sim::ModuleRef {
+                module: range.expect("Range") as u8,
+                material: None,
+            });
+            spell
+        };
         let parity_book = sim::Spellbook {
             name: "Parity7".into(),
             spell_names: Default::default(),
@@ -2681,15 +2786,14 @@ mod tests {
                 ignis.spells[1].clone(),
                 ignis.spells[2].clone(),
                 ignis.spells[3].clone(),
-                ignis.spells[0].clone(),
+                copy(0),
             ],
-            ultimates: [ignis.spells[1].clone(), ignis.spells[3].clone()],
+            ultimates: [copy(2), copy(3)],
             swift: ignis.swift,
         };
         sim::validate_spellbook(&tables, &parity_book).expect("parity book valid");
 
-        let mut parity_4_us = 0u128;
-        let mut parity_7_us = 0u128;
+        let (mut parity_4, mut parity_7) = (0u64, 0u64);
         let mut parity_n = 0u32;
         for (_, level) in levels
             .iter()
@@ -2699,37 +2803,29 @@ mod tests {
                 let (sim, info) = round2_sim(level, &parity_book, seed);
                 let seat = sim.turn().active_seat.expect("seat");
                 let bot = Bot::new(BotKind::Tactical, seat);
-                let t0 = Instant::now();
-                let p4 = bot.plan_slots(&sim, &info, 4);
-                parity_4_us += t0.elapsed().as_micros();
-                let t1 = Instant::now();
-                let p7 = bot.plan_slots(&sim, &info, sim::SLOTS as u8);
-                parity_7_us += t1.elapsed().as_micros();
+                let notes = [Notes::default(), Notes::default()];
+                let (p4, n4) = pieces(bot.think_slots(&sim, &info, 4, &notes[0]));
+                let all = sim::SLOTS as u8;
+                let (p7, n7) = pieces(bot.think_slots(&sim, &info, all, &notes[1]));
+                parity_4 += n4;
+                parity_7 += n7;
                 assert!(!p4.steps.is_empty() && !p7.steps.is_empty());
                 parity_n += 1;
             }
         }
-        let parity_ratio = parity_7_us as f64 / parity_4_us.max(1) as f64;
         eprintln!(
             "Tactical slot-count scaling ({parity_n} parity states, same spell mix): \
-             4-slot total {} ms (mean {:.1} ms), 7-slot total {} ms (mean {:.1} ms), ratio {:.3}x",
-            parity_4_us / 1000,
-            parity_4_us as f64 / f64::from(parity_n) / 1000.0,
-            parity_7_us / 1000,
-            parity_7_us as f64 / f64::from(parity_n) / 1000.0,
-            parity_ratio
+             {parity_4} pieces with 4 slots, {parity_7} with 7"
         );
+        // At most 1.20 times the work.
         assert!(
-            parity_ratio <= 1.20,
-            "7-slot Tactical scaling regressed vs 4-slot baseline: {parity_ratio:.3}x \
-             ({parity_7_us} us vs {parity_4_us} us)"
+            parity_7 * 100 <= parity_4 * 120,
+            "7-slot Tactical scaling regressed: {parity_7} pieces vs {parity_4} with 4 slots"
         );
 
         // 2. Real shipped seven-spell books: preview-grid budget stays flat across all 7 slots; report
-        //    full plan latency (including 240-cell / 5-copy Ultimate CA replays).
-        let mut cand_4_us = 0u128;
-        let mut cand_7_us = 0u128;
-        let mut shipped_7_us = 0u128;
+        //    the full plan (including 240-cell / 5-copy Ultimate CA replays).
+        let (mut cand_4, mut cand_7, mut shipped_7) = (0u64, 0u64, 0u64);
         let mut shipped_n = 0u32;
         for (map_id, level) in levels
             .iter()
@@ -2747,56 +2843,31 @@ mod tests {
                         "{map_id} {} seed {seed}",
                         book.name
                     );
-                    // Min of 5 interleaved runs per state: wall-clock ratios of a few ms are
-                    // otherwise at the mercy of a loaded machine (1.39x seen under a parallel
-                    // nextest run vs 1.04x alone).
-                    let (mut best4, mut best7) = (u128::MAX, u128::MAX);
-                    let (mut c4, mut c7) = (Vec::new(), Vec::new());
-                    for _ in 0..5 {
-                        let tc4 = Instant::now();
-                        c4 = finish(candidates(
-                            &sim,
-                            &info,
-                            &me_view,
-                            BotKind::Tactical,
-                            4,
-                            &Notes::default(),
-                        ));
-                        best4 = best4.min(tc4.elapsed().as_micros());
-                        let tc7 = Instant::now();
-                        c7 = finish(candidates(
-                            &sim,
-                            &info,
-                            &me_view,
-                            BotKind::Tactical,
-                            sim::SLOTS as u8,
-                            &Notes::default(),
-                        ));
-                        best7 = best7.min(tc7.elapsed().as_micros());
-                    }
-                    cand_4_us += best4;
-                    cand_7_us += best7;
+                    let search = |slots| {
+                        let notes = Notes::default();
+                        let kind = BotKind::Tactical;
+                        pieces(candidates(&sim, &info, &me_view, kind, slots, &notes))
+                    };
+                    let ((c4, n4), (c7, n7)) = (search(4), search(sim::SLOTS as u8));
+                    cand_4 += n4;
+                    cand_7 += n7;
                     let bot = Bot::new(BotKind::Tactical, seat);
-                    let tp7 = Instant::now();
-                    let p7 = bot.plan(&sim, &info);
-                    shipped_7_us += tp7.elapsed().as_micros();
+                    let notes = Notes::default();
+                    let (p7, n) = pieces(bot.think_slots(&sim, &info, sim::SLOTS as u8, &notes));
+                    shipped_7 += n;
                     assert!(!c4.is_empty() && !c7.is_empty() && !p7.steps.is_empty());
                     shipped_n += 1;
                 }
             }
         }
-        let cand_ratio = cand_7_us as f64 / cand_4_us.max(1) as f64;
         eprintln!(
-            "Tactical shipped seven-spell books ({shipped_n} states): preview grid 4-slot {:.1} ms vs \
-             7-slot {:.1} ms (ratio {:.3}x); full 7-slot plan mean {:.1} ms",
-            cand_4_us as f64 / f64::from(shipped_n) / 1000.0,
-            cand_7_us as f64 / f64::from(shipped_n) / 1000.0,
-            cand_ratio,
-            shipped_7_us as f64 / f64::from(shipped_n) / 1000.0
+            "Tactical shipped seven-spell books ({shipped_n} states): preview grid {cand_4} pieces \
+             with 4 slots, {cand_7} with 7; full plans {shipped_7}"
         );
+        // At most 1.25 times the work.
         assert!(
-            cand_ratio <= 1.25,
-            "shipped seven-spell preview-grid time grew too much: {cand_ratio:.3}x"
+            cand_7 * 100 <= cand_4 * 125,
+            "shipped seven-spell preview grid grew too much: {cand_7} pieces vs {cand_4}"
         );
     }
 }

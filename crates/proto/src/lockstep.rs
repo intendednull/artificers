@@ -126,6 +126,11 @@ impl LockstepSim for sim::Sim {
 /// Input ticks per `ClientMsg::Input` batch (tech §4.2: 15 messages per second at 60 Hz).
 pub const BATCH_TICKS: usize = 4;
 
+/// Local ticks that may wait for their echo, 6.7 s of play. Then the turn waits for the room, too:
+/// a stalled connection delivers everything at once when it moves again, and the room refuses
+/// more than 120 messages at once (`RoomConfig::rate`). These are 100, which leaves 20 for pings.
+pub const MAX_UNCONFIRMED_TICKS: usize = 400;
+
 /// Upper bound on ticks one rollback replay may run, so a broken sim cannot hang a client.
 const REPLAY_TICK_CAP: u32 = 1 << 22;
 
@@ -496,6 +501,8 @@ pub struct Lockstep<S> {
     /// Per-seat unsent local frames for Live / Open-Session (`BUNDLE_TICKS = 2` cadence).
     live_batches: [Vec<TickInput>; MAX_SEATS as usize],
     outbox: Vec<ClientMsg>,
+    /// No local play for now ([`Lockstep::hold`]).
+    held: bool,
     /// How many of `d.hashes` were released to the outbox (and form the hash trail).
     released: usize,
     /// How many of `d.live_hashes` were released to the outbox.
@@ -548,6 +555,7 @@ impl<S: LockstepSim> Lockstep<S> {
             batch_key: None,
             live_batches: core::array::from_fn(|_| Vec::new()),
             outbox: Vec::new(),
+            held: false,
             released: 0,
             released_live: 0,
             next_open_tick,
@@ -691,7 +699,7 @@ impl<S: LockstepSim> Lockstep<S> {
         // Unconfirmed input that the canonical log may still echo (it was sent, or is in
         // `batch`): simulate it again on top of the canonical state, if that seat's turn goes on.
         for input in spec.unconfirmed {
-            if self.local_turn() != Some(spec.seat) || self.d.turn != spec.turn {
+            if self.wanted() != Some(spec.seat) || self.d.turn != spec.turn {
                 // The turn ended canonically (forfeit): the rest, and unsent frames, are void.
                 self.batch.clear();
                 self.batch_key = None;
@@ -719,8 +727,22 @@ impl<S: LockstepSim> Lockstep<S> {
     }
 
     /// The local seat whose input the sim needs now, if any. Call [`Lockstep::push_local`] with
-    /// that seat's input for one tick.
+    /// that seat's input for one tick. None while [`MAX_UNCONFIRMED_TICKS`] wait for the room.
     pub fn local_turn(&self) -> Option<SeatId> {
+        let full = |spec: &Spec<S>| spec.unconfirmed.len() >= MAX_UNCONFIRMED_TICKS;
+        if self.held || self.spec.as_ref().is_some_and(full) {
+            return None;
+        }
+        self.wanted()
+    }
+
+    /// Stops local play, or lets it go on: the session is finding out what the room took.
+    pub fn hold(&mut self, held: bool) {
+        self.held = held;
+    }
+
+    /// The local seat whose input the sim needs now, whether or not it may play.
+    fn wanted(&self) -> Option<SeatId> {
         if self.desync.is_some() {
             return None;
         }
@@ -946,8 +968,8 @@ impl<S: LockstepSim> Lockstep<S> {
         out.append(&mut self.outbox);
     }
 
-    /// Call after reconnecting with `resume_seq`: input sent on the old connection may have been
-    /// lost, so every unconfirmed local tick and unsent input is dropped and the sim returns to
+    /// Call after reconnecting with `resume_seq`, or once the room has answered everything sent
+    /// before it refused a message: input may have been lost, so every unconfirmed local tick and unsent input is dropped and the sim returns to
     /// the canonical state. Queued `TurnHash`es / `LiveHash`es are kept (they are canonical) and
     /// recent ones are queued again.
     pub fn resync(&mut self) {

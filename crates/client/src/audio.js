@@ -127,7 +127,8 @@ function layerTargets(deck) {
   return Object.fromEntries(deck.layers.map((l) => [l.role, l.target]));
 }
 
-// Decoded music is big: a 2.5 min stereo track is ~55 MiB of float32 PCM (48 kHz). The cache
+// An Opus track stays packed ("music in pieces"), so it takes a few MB here. Any other file is
+// decoded whole, which is big: a 2.5 min stereo track is ~55 MiB of float32 PCM (48 kHz). The cache
 // keeps the playing track plus the most recent other slot(s) so Menu <-> Crafting <-> Match hops
 // skip the fetch + decode, but stays small on phones, where a tab is killed long before desktop:
 // 2 tracks on low-memory or touch devices (no more than a crossfade already holds), 3 elsewhere.
@@ -235,6 +236,9 @@ const dbg = {
   musicCacheHits: 0,
   musicCacheMisses: 0,
   musicCacheEvictions: 0,
+  musicReserveS: null, // the least that was ever queued ahead, once it had been full
+  musicGaps: 0,
+  musicPieceErrors: 0,
   musicFallback: false,
   resumeAttempted: false,
   preloadedSlot: null,
@@ -272,6 +276,9 @@ const dbg = {
       musicCacheBytes: this.musicCacheBytes,
       musicCacheHits: this.musicCacheHits, musicCacheMisses: this.musicCacheMisses,
       musicCacheEvictions: this.musicCacheEvictions,
+      musicReserveS: this.musicReserveS,
+      musicGaps: this.musicGaps,
+      musicPieceErrors: this.musicPieceErrors,
       musicFallback: this.musicFallback,
       resumeAttempted: this.resumeAttempted,
       preloadedSlot: this.preloadedSlot,
@@ -383,6 +390,7 @@ export function audio_init(patchesJson, tonesJson, clipNamesJson) {
   }
   loadManifest();
   document.addEventListener('visibilitychange', () => {
+    for (const source of playingPieces) source.fill();
     if (document.visibilityState === 'visible' && ctx && ctx.state !== 'running') {
       armUnlockListeners();
       ctx.resume().then(() => {
@@ -519,7 +527,6 @@ function ensureContext() {
   const master = ctx.createGain();
   master.connect(limiter);
   const verb = ctx.createConvolver();
-  verb.buffer = cellarImpulse();
   verb.connect(master);
   bus.Master = { gain: master };
   // Dedicated SFX bus limiter (P0A Audio-Voice-Limit): guarantees stacked blasts/reactions
@@ -543,22 +550,37 @@ function ensureContext() {
   // Route streamed music strictly through Bus::Music -> Master (NEVER Bus::Ambience).
   musicGain.connect(bus.Music.gain);
   for (const b of ['Master', 'Music', 'Ambience', 'Sfx', 'Ui']) setBus(b);
-  noise = { White: noiseBuffer('White'), Pink: noiseBuffer('Pink'), Brown: noiseBuffer('Brown') };
+  noise = {};
   clicks = new Map();
-  // Build every click loop now, off any frame that plays an explosion: each is a 2 s buffer filled
-  // sample by sample, which used to land inside audio_apply on the first blast (P2-2).
-  setTimeout(prewarmClicks, 0);
+  afterFirstPicture([
+    () => { verb.buffer = cellarImpulse(); },
+    ...['White', 'Pink', 'Brown'].map((kind) => () => noiseFor(kind)),
+    // Every click loop too, off any frame that plays an explosion: each is a 2 s buffer filled
+    // sample by sample, which used to land inside audio_apply on the first blast (P2-2).
+    ...clickRates().map(([low, high]) => () => clickBuffer(low, high)),
+  ]);
   if (ctx.state === 'running') onContextUnlocked();
 }
 
-function prewarmClicks() {
-  if (!ctx) return;
-  for (const p of Object.values(patches)) {
-    for (const l of p.layers || []) {
-      const c = l.source && l.source.Clicks;
-      if (c && c.rate) clickBuffer(c.rate[0], c.rate[1]);
-    }
-  }
+// Work that can wait until the loading screen has gone: one piece at a time, with frames between.
+function afterFirstPicture(jobs) {
+  const next = () => {
+    const loading = document.getElementById && document.getElementById('artificers-loading');
+    if (!loading && ctx) jobs.shift()();
+    if (jobs.length) setTimeout(next, loading ? 250 : 50);
+  };
+  setTimeout(next, 0);
+}
+
+function clickRates() {
+  return Object.values(patches).flatMap((p) => p.layers || [])
+    .map((l) => l.source && l.source.Clicks && l.source.Clicks.rate).filter(Boolean);
+}
+
+// Made on first use, if a sound comes before `afterFirstPicture`.
+function noiseFor(kind) {
+  const known = kind in { White: 0, Pink: 0, Brown: 0 } ? kind : 'White';
+  return (noise[known] ??= noiseBuffer(known));
 }
 
 // Chromium decodes on a shared audio thread: two decodes at once stall node creation
@@ -571,6 +593,314 @@ function decodeSerial(ab) {
   // The clips load after the first music track.
   decodeTail.then(loadClips);
   return run;
+}
+
+// ---------------------------------------------------------------------------- music in pieces
+//
+// Unpacked, a two-minute layer is 40 MB, and a browser holds the page up while it hands that over:
+// 125 ms on a slow phone, three times at the start of a match. So an Opus file stays packed and is
+// unpacked a few seconds at a time while it plays. Opus is a row of independent packets, thus the
+// page can wrap a run of them as a small file. A decoder that starts in the middle needs a run-up,
+// which is cut off again. After that each sample is the same as in the whole file. Files of
+// another kind are still unpacked whole.
+
+const PIECE_S = 4;
+// Unpacked ahead of the ear. A page in the background gets its timers late, so it keeps more.
+const PIECES_AHEAD_S = 12;
+const PIECES_AHEAD_HIDDEN_S = 30;
+// One second at 48 kHz, the rate of all Opus. Half of that is not enough for equal samples.
+const RUN_UP = 48000;
+// A source must be told a little before its first sample, or it starts late against the next piece.
+const PIECE_START_DELAY_S = 0.05;
+
+const OGG_CRC = Uint32Array.from({ length: 256 }, (_, i) => {
+  let r = i << 24;
+  for (let k = 0; k < 8; k++) r = r & 0x80000000 ? (r << 1) ^ 0x04c11db7 : r << 1;
+  return r >>> 0;
+});
+
+// Samples in a packet (RFC 6716, 3.1).
+function opusPacketSamples(p) {
+  const config = p[0] >> 3;
+  const frame = config < 12 ? [480, 960, 1920, 2880][config & 3]
+    : config < 16 ? [480, 960][config & 1]
+      : [120, 240, 480, 960][config & 3];
+  const code = p[0] & 3;
+  return frame * (code === 0 ? 1 : code < 3 ? 2 : p[1] & 63);
+}
+
+/** The packets of an Ogg Opus file with one stream, or null for any other file. */
+export function readOpus(ab) {
+  const bytes = new Uint8Array(ab);
+  const view = new DataView(ab);
+  const packets = [];
+  let parts = [];
+  let serial = null;
+  let end = 0;
+  for (let at = 0; at + 27 <= bytes.length;) {
+    if (view.getUint32(at) !== 0x4f676753) return null; // "OggS"
+    const count = bytes[at + 26];
+    let to = at + 27 + count;
+    if (to > bytes.length) return null;
+    serial ??= view.getUint32(at + 14, true);
+    if (view.getUint32(at + 14, true) !== serial) return null;
+    end = view.getUint32(at + 6, true) + view.getInt32(at + 10, true) * 2 ** 32;
+    let from = to;
+    for (let i = 0; i < count; i++) {
+      const size = bytes[at + 27 + i];
+      to += size;
+      if (size === 255) continue;
+      parts.push(bytes.subarray(from, to));
+      packets.push(parts.length === 1 ? parts[0] : joinBytes(parts));
+      parts = [];
+      from = to;
+    }
+    if (from < to) parts.push(bytes.subarray(from, to)); // goes on in the next page
+    if (to > bytes.length) return null;
+    at = to;
+  }
+  const head = packets.shift();
+  packets.shift(); // the tags
+  if (!packets.length || head.length < 19 || String.fromCharCode(...head.subarray(0, 8)) !== 'OpusHead') return null;
+  if (head[18] !== 0 || packets.some((p) => !p.length)) return null;
+  const skip = head[10] | (head[11] << 8);
+  const starts = [0];
+  for (const p of packets) starts.push(starts[starts.length - 1] + opusPacketSamples(p));
+  return { head, packets, starts, skip, bytes: bytes.length, length: Math.min(end, starts[packets.length]) - skip };
+}
+
+function joinBytes(list) {
+  const out = new Uint8Array(list.reduce((n, b) => n + b.length, 0));
+  let at = 0;
+  for (const b of list) {
+    out.set(b, at);
+    at += b.length;
+  }
+  return out;
+}
+
+/** An Ogg Opus file of the packets `from` to `to`. */
+export function wrapOpus(opus, from, to) {
+  const pages = [];
+  const page = (packets, granule, flags) => {
+    const lacing = [];
+    for (const p of packets) {
+      for (let left = p.length; ; left -= 255) {
+        lacing.push(Math.min(left, 255));
+        if (left < 255) break;
+      }
+    }
+    const out = joinBytes([new Uint8Array(27), Uint8Array.from(lacing), ...packets]);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, 0x4f676753);
+    out[5] = flags;
+    view.setUint32(6, granule, true);
+    view.setUint32(14, 1, true);
+    view.setUint32(18, pages.length, true);
+    out[26] = lacing.length;
+    let crc = 0;
+    for (let i = 0; i < out.length; i++) crc = ((crc << 8) ^ OGG_CRC[(crc >>> 24) ^ out[i]]) >>> 0;
+    view.setUint32(22, crc, true);
+    pages.push(out);
+  };
+  page([opus.head], 0, 2);
+  // "OpusTags" with no names in it.
+  page([Uint8Array.of(79, 112, 117, 115, 84, 97, 103, 115, 0, 0, 0, 0, 0, 0, 0, 0)], 0, 0);
+  for (let i = from; i < to;) {
+    const packets = [];
+    let laces = 0;
+    for (; i < to; i++) {
+      const more = Math.floor(opus.packets[i].length / 255) + 1;
+      if (packets.length && laces + more > 255) break;
+      laces += more;
+      packets.push(opus.packets[i]);
+    }
+    page(packets, opus.starts[i] - opus.starts[from], i === to ? 4 : 0);
+  }
+  return joinBytes(pages).buffer;
+}
+
+/** An Opus file that unpacks piece by piece. It stands where an `AudioBuffer` would. */
+export class Pieces {
+  constructor(opus, context, decode) {
+    this.opus = opus;
+    this.context = context;
+    this.decode = decode;
+    this.rate = context.sampleRate;
+    this.size = PIECE_S * this.rate; // samples of a piece
+    this.length = Math.floor(opus.length * this.rate / 48000);
+    this.duration = opus.length / 48000;
+    this.numberOfChannels = opus.head[9];
+    this.first = null;
+  }
+
+  /** `count` samples from the start of piece `index`. */
+  async unpack(index, count) {
+    const { opus, rate } = this;
+    const begin = index * PIECE_S * 48000; // in the finished sound, at 48 kHz
+    // The run-up starts where a whole number of samples at this rate lies before the piece.
+    let from = 0;
+    for (let i = 1; i < opus.packets.length && opus.starts[i] <= begin - RUN_UP; i++) {
+      if (((begin - opus.starts[i]) * rate) % 48000 === 0) from = i;
+    }
+    // Chromium takes the skipped samples off the end too, and a change of rate looks ahead.
+    const need = begin + Math.ceil(count * 48000 / rate) + 2 * opus.skip + 960;
+    let to = from;
+    while (to < opus.packets.length && opus.starts[to] < need) to++;
+    const raw = await this.decode(wrapOpus(opus, from, to));
+    const offset = (begin - opus.starts[from]) * rate / 48000;
+    const missing = offset + count - raw.length;
+    if (missing > rate / 50) throw new Error('piece ' + index + ' is ' + missing + ' samples short');
+    const out = this.context.createBuffer(raw.numberOfChannels, count, rate);
+    for (let ch = 0; ch < raw.numberOfChannels; ch++) {
+      out.copyToChannel(raw.getChannelData(ch).subarray(offset, offset + count), ch);
+    }
+    return out;
+  }
+}
+
+const playingPieces = new Set();
+
+/** Plays `Pieces` as an `AudioBufferSourceNode` plays a buffer. */
+export class PieceSource {
+  constructor(pieces, ahead = null) {
+    this.pieces = pieces;
+    this.ahead = ahead;
+    this.loop = false;
+    this.loopEnd = 0;
+    this.onended = null;
+    this.target = null;
+    this.nodes = new Set();
+    this.at = 0; // samples since the start that have a node
+    this.stopAt = Infinity;
+    this.dead = false;
+    this.filled = false;
+  }
+
+  connect(target) {
+    this.target = target;
+  }
+
+  start(when) {
+    const { rate, length } = this.pieces;
+    this.zero = Math.round(when * rate);
+    this.end = this.loop ? Math.round(this.loopEnd * rate) : length;
+    playingPieces.add(this);
+    this.timer = setInterval(() => this.fill(), 1000);
+    return this.fill();
+  }
+
+  /** Samples between the ear and the end of what has a node. */
+  reserve() {
+    return this.zero + this.at - this.pieces.context.currentTime * this.pieces.rate;
+  }
+
+  // Unpacks and queues pieces until enough are ahead. One at a time, so the layers take turns.
+  async fill() {
+    if (this.dead || this.busy) return;
+    this.busy = true;
+    const { pieces, end } = this;
+    const { rate, size, context } = pieces;
+    try {
+      for (;;) {
+        const hidden = document.visibilityState === 'hidden';
+        const ahead = (this.ahead ?? (hidden ? PIECES_AHEAD_HIDDEN_S : PIECES_AHEAD_S)) * rate;
+        if (this.filled) dbg.musicReserveS = Math.min(dbg.musicReserveS ?? Infinity, this.reserve() / rate);
+        if (this.reserve() >= ahead) this.filled = true;
+        const over = !this.loop && this.at >= end;
+        if (over || this.zero + this.at >= this.stopAt || this.reserve() >= ahead) return;
+        const index = Math.floor((this.at % end) / size);
+        const count = Math.min(size, end - index * size);
+        // After a long sleep: go on where the music would be by now.
+        if (this.reserve() + count <= 0) {
+          this.at += count;
+          continue;
+        }
+        let buffer = index === 0 && pieces.first;
+        if (!buffer || buffer.length !== count) buffer = await pieces.unpack(index, count);
+        if (index === 0) pieces.first = buffer;
+        if (this.dead) return;
+        this.play(buffer, count);
+      }
+    } catch (e) {
+      // Tried again within a second, with seconds in reserve.
+      dbg.musicPieceErrors++;
+      console.warn('audio: music piece: ' + e);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  play(buffer, count) {
+    const { context, rate } = this.pieces;
+    const begin = this.zero + this.at;
+    this.at += count;
+    const late = this.filled ? Math.ceil(context.currentTime * rate) + rate / 50 - begin : 0;
+    if (late > 0) dbg.musicGaps++;
+    if (late >= count) return;
+    const node = context.createBufferSource();
+    node.buffer = buffer;
+    node.connect(this.target);
+    if (late > 0) node.start((begin + late) / rate, late / rate);
+    else node.start(begin / rate);
+    if (this.stopAt < Infinity) node.stop(this.stopAt / rate);
+    this.nodes.add(node);
+    const last = !this.loop && this.at >= this.end;
+    node.onended = () => {
+      node.disconnect();
+      this.nodes.delete(node);
+      if (this.dead) return;
+      if (last) {
+        this.finish();
+        if (this.onended) this.onended();
+      } else if (this.stopAt < Infinity && !this.nodes.size) {
+        this.finish();
+      } else {
+        this.fill();
+      }
+    };
+  }
+
+  stop(when) {
+    if (when === undefined) {
+      this.finish();
+      return;
+    }
+    this.stopAt = when * this.pieces.rate;
+    for (const node of this.nodes) node.stop(when);
+  }
+
+  finish() {
+    this.dead = true;
+    clearInterval(this.timer);
+    playingPieces.delete(this);
+    for (const node of this.nodes) {
+      node.onended = null;
+      try { node.stop(); } catch (_) {}
+      node.disconnect();
+      node.buffer = null;
+    }
+    this.nodes.clear();
+  }
+
+  disconnect() {
+    this.finish();
+  }
+}
+
+// A music file, ready to start: its first piece, or all of it if it can't be cut.
+async function decodeMusic(ab) {
+  const opus = readOpus(ab);
+  if (opus && opus.length > 2 * PIECE_S * 48000) {
+    const pieces = new Pieces(opus, ctx, decodeSerial);
+    try {
+      pieces.first = await pieces.unpack(0, pieces.size);
+      return pieces;
+    } catch (e) {
+      console.warn('audio: a music file is unpacked whole: ' + e);
+    }
+  }
+  return decodeSerial(ab);
 }
 
 // -------------------------------------------------------------------- composed element sounds
@@ -757,6 +1087,7 @@ function cacheGet(url) {
 
 // Decoded PCM bytes of an AudioBuffer (float32 per sample per channel).
 function pcmBytes(buf) {
+  if (buf instanceof Pieces) return buf.opus.bytes + (buf.first ? pcmBytes(buf.first) : 0);
   const frames = buf.length || Math.round((buf.duration || 0) * (buf.sampleRate || 48000));
   return frames * (buf.numberOfChannels || 2) * 4;
 }
@@ -864,7 +1195,7 @@ async function consumeBootMenuPreload(menuTrackPromise) {
       dbg.musicCacheHits++;
     } else {
       dbg.musicCacheMisses++;
-      buffers = [await decodeSerial(pre.ab)];
+      buffers = [await decodeMusic(pre.ab)];
       cacheSet(bootUrl, buffers);
       dbg.musicDecoded++;
     }
@@ -1223,7 +1554,7 @@ async function playSlot(slot, { isAdvance = false, preloadOnly = false } = {}) {
     // decodeAudioData works while AudioContext is 'suspended', letting us pre-decode on boot!
     const buffers = [];
     for (const file of files) {
-      buffers.push(await decodeSerial(file));
+      buffers.push(await decodeMusic(file));
       dbg.musicDecoded++;
       // A complete track is worth caching, but do not decode more layers for a superseded load.
       if (buffers.length === files.length) cacheSet(key, buffers);
@@ -1265,7 +1596,8 @@ function startDeck(slot, track, buffers, crossfade) {
   else if (hadActive) fadeOutActive(crossfade ? fade.seconds : 0, crossfade && fade.smooth);
 
   const layered = Array.isArray(track.layers);
-  const t = ctx.currentTime + (layered ? LAYER_START_DELAY_S : 0);
+  const inPieces = buffers[0] instanceof Pieces;
+  const t = ctx.currentTime + (layered ? LAYER_START_DELAY_S : inPieces ? PIECE_START_DELAY_S : 0);
   // Optional linear track trim, independent of the player's Music and Master sliders.
   const volume = Number.isFinite(track.volume) ? Math.max(0, Math.min(1, track.volume)) : 1;
   const gain = ctx.createGain();
@@ -1285,13 +1617,16 @@ function startDeck(slot, track, buffers, crossfade) {
     lowpass.frequency.value = lowpassTarget();
     lowpass.connect(gain);
   }
+  // One end for all layers, or they would drift apart with each repeat.
+  const loopEnd = Math.min(track.duration_s, ...buffers.map((b) => b.duration));
   const layers = buffers.map((buffer, i) => {
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
+    const cut = buffer instanceof Pieces;
+    const source = cut ? new PieceSource(buffer) : ctx.createBufferSource();
+    if (!cut) source.buffer = buffer;
     // Authored loops repeat on the audio clock, not the playlist's early crossfade timer.
     source.loop = !oneShot && track.loop === true;
     if (source.loop && track.duration_s > 0) {
-      source.loopEnd = Math.min(track.duration_s, buffer.duration);
+      source.loopEnd = loopEnd;
     }
     if (!layered) {
       source.connect(gain);
@@ -1549,7 +1884,7 @@ function source(s, into, t, mul, looping) {
     made.push(o);
   } else if (s.Noise) {
     const n = ctx.createBufferSource();
-    n.buffer = noise[s.Noise] || noise.White;
+    n.buffer = noiseFor(s.Noise);
     n.loop = true;
     n.playbackRate.value = mul;
     n.connect(into);

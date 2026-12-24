@@ -2,7 +2,8 @@
 // [--bot easy] [--query seed=N] [--shots DIR]`). A duel against the Tactical or the Easy Bot in real time, in which the
 // player passes. For every turn of the bot: the longest frame from the end of the player's turn
 // until the bot acts, how long after the start of its turn that was, and how much of its clock it
-// used. --slow N runs the page's processor N times slower. bot-think.json has every frame.
+// used. It also logs the match's first three seconds and, on a phone, fails if the match had to draw
+// more than one font size that the Lab had not (`fonts.rs`). --slow N runs the page's processor N times slower. bot-think.json has every frame.
 import assert from 'node:assert/strict';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -61,6 +62,8 @@ export async function walkBotThink({turns, slow, easy, ui, send, evaluate, runSt
     await runStep({do: 'click', id: 'btn.lobby.add_bot'});
     await runStep({wait: {settled: true}});
   }
+  const letters = async () => (await ui('view')).glyphs;
+  const drawn = await letters();
   const book = (await ui('snapshot')).nodes['select.lobby.spellbook.1']?.value;
   for (const step of [
     {do: 'click', id: 'btn.lobby.toggle_ready'},
@@ -81,6 +84,12 @@ export async function walkBotThink({turns, slow, easy, ui, send, evaluate, runSt
     await sleep(150);
   }
   const {frames, seen} = await evaluate('window.__bot');
+  const opening = frames.slice(1).map((t, i) => t - frames[i]).filter((_, i) => frames[i] < frames[0] + 3000);
+  log(`the first 3 s: longest frames ${opening.sort((a, b) => b - a).slice(0, 5).map(Math.round).join(', ')} ms`);
+  const fresh = Object.keys(await letters()).filter((k) => !drawn[k]);
+  log(`font sizes first drawn in the match: ${fresh.join(', ') || 'none'}`);
+  const phone = (await ui('view')).layout === 'compact_touch';
+  assert(!phone || fresh.length <= 1, 'the Lab draws the letters of a match ahead of time');
   const rows = botTurns(frames, seen);
   assert(rows.length, 'the bot had a turn');
   log(`rival: ${easy ? 'Easy' : 'Tactical'}, its book: ${book}`);

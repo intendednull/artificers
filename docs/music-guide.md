@@ -47,6 +47,7 @@ When a slot or a map's list has several tracks, the game shuffles them, with `"s
 
 - **Tracks that don't loop** take turns: when one ends, the next one starts.
 - **Tracks with `"loop": true`** never end, so one plays until the player leaves that part of the game.
+- **A loop ends at `duration_s` in every browser.** Until December 2026, Chrome and Edge jumped back 6.5 ms early when that was also the end of the file.
 - **Battle music changes with every match**, looping or not. Each match gets the next track in the shuffle, so every track is heard before any repeats, and never twice in a row. A looping track stays for the whole match, sudden death included.
 - **Other slots** may reuse the track they played last, if it's still in memory.
 
@@ -95,6 +96,8 @@ To switch a song from one mode to the other, export the matching files and chang
 Export calm, active and critical from the same session. See [what the files need](#what-the-files-need).
 
 ### 2. Convert them to Opus
+
+The game unpacks Opus files a few seconds at a time while they play, which saves phones about 100 MB in a battle. Other formats still work, but are unpacked whole.
 
 Set `SCORE` to the folder with your WAVs, change the track name, and run this from the repository root. It needs a Bash shell and `ffmpeg`.
 

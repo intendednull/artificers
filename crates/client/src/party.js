@@ -361,12 +361,21 @@ export function party_storage_clear() {
   } catch {}
 }
 
+// A relay that stops because nobody plays can miss a request that arrives in that moment, and the
+// proxy then answers for it or drops it. The next request starts a relay, so ask once more.
+async function postTwice(url, init) {
+  const first = await fetch(url, init).catch((e) => { if (init.signal.aborted) throw e; });
+  if (first && ![502, 503, 504].includes(first.status)) return first;
+  await new Promise((r) => setTimeout(r, 1000));
+  return fetch(url, init);
+}
+
 export function party_create_fetch(url) {
   createdResult = '';
   const seq = ++createSeq;
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 8000);
-  fetch(url, { method: 'POST', cache: 'no-store', credentials: 'omit', signal: ctl.signal })
+  postTwice(url, { method: 'POST', cache: 'no-store', credentials: 'omit', signal: ctl.signal })
     .then(async (r) => {
       const t = await r.text();
       if (seq !== createSeq) return;

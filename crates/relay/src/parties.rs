@@ -1572,6 +1572,19 @@ impl Parties {
         }
     }
 
+    /// Starts draining if there is no party. Called by [`crate::rooms::Rooms::close_if_empty`]
+    /// under the rooms' lock; nothing takes the two locks the other way round.
+    pub(crate) fn close_if_empty(&self) -> bool {
+        let map = self.lock();
+        map.is_empty() && !self.draining.swap(true, Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reopen_for_test(&self) {
+        self.lock().clear();
+        self.draining.store(false, Ordering::SeqCst);
+    }
+
     /// Creates a new party for `(code, secret)` unless already owned or draining.
     /// On success returns `(code, instance_id)`; on failure returns the unused `slot_guard`.
     pub fn create(

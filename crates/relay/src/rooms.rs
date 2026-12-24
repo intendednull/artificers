@@ -16,6 +16,7 @@ use proto::{RoomCode, RoomConfig, RoomCore, RoomKind, RoomPhase, Turn};
 use tokio::sync::{Notify, mpsc};
 
 use crate::chan::{ChanTransport, SocketEnds, channel};
+use crate::parties::Parties;
 use crate::siblings::{ADOPT_TIMEOUT, AdoptOutcome, Siblings};
 
 /// A room with no connections for this long is dropped (covers a created room nobody joined,
@@ -295,6 +296,17 @@ impl Rooms {
             h.handoff_pending.store(true, Ordering::SeqCst);
             h.wake.notify_one();
         }
+    }
+
+    /// Starts draining if there is no room and no party. The check and the switch happen under both
+    /// locks, so nobody can create, revive or hand over one in between.
+    pub fn close_if_empty(&self, parties: &Parties) -> bool {
+        let map = self.lock();
+        if !map.is_empty() || self.draining() || !parties.close_if_empty() {
+            return false;
+        }
+        self.draining.store(true, Ordering::SeqCst);
+        true
     }
 
     /// Creates a room with `code` unless it exists here or this Machine is draining.
@@ -602,6 +614,66 @@ mod tests {
         assert_eq!(normalize_code("ABCDE"), None);
         assert_eq!(normalize_code("ABCDEFG"), None);
         assert_eq!(normalize_code("ÄBCDEF"), None);
+    }
+
+    /// A room or party asked for in the very moment the relay closes: either it exists and the
+    /// relay stays, or the relay closes and it was refused.
+    #[test]
+    fn closing_and_creating_never_both_succeed() {
+        let clock = Clock::new();
+        let owners = Arc::new(crate::parties::PartyOwners::new(Siblings::None));
+        let id = "m-a".to_string();
+        let e = || Entropy::open().unwrap();
+        let rooms = Rooms::start(e(), clock, Siblings::None, id.clone()).unwrap();
+        let parties = Parties::start(e(), clock, Siblings::None, owners, id).unwrap();
+        // Both sides start on a shared counter, a few nanoseconds apart, and each waits a little
+        // longer than the other in turn.
+        let rounds = 20_000usize;
+        let (go, ready) = (AtomicU64::new(0), AtomicU64::new(0));
+        let until = |a: &AtomicU64, n: u64| {
+            let mut spins = 0u32;
+            while a.load(Ordering::SeqCst) < n {
+                spins += 1;
+                if spins.is_multiple_of(4_096) {
+                    std::thread::yield_now();
+                }
+                std::hint::spin_loop();
+            }
+        };
+        let wait = |n: usize| (0..n).for_each(|_| std::hint::spin_loop());
+        let made = AtomicBool::new(false);
+        let (mut closed, mut kept, mut bad) = (0, 0, None);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for i in 0..rounds {
+                    until(&go, i as u64 + 1);
+                    wait(i / 2 % 97);
+                    let ok = if i % 2 == 0 {
+                        rooms.create("ABC234")
+                    } else {
+                        let secret = proto::PartySecret([7; 16]);
+                        parties.create(secret, false, 9, None).is_ok()
+                    };
+                    made.store(ok, Ordering::SeqCst);
+                    ready.store(i as u64 + 1, Ordering::SeqCst);
+                }
+            });
+            for i in 0..rounds {
+                go.store(i as u64 + 1, Ordering::SeqCst);
+                wait(i / 2 % 89);
+                let stops = rooms.close_if_empty(&parties);
+                until(&ready, i as u64 + 1);
+                if stops == made.load(Ordering::SeqCst) {
+                    bad = bad.or(Some((i, stops)));
+                }
+                *(if stops { &mut closed } else { &mut kept }) += 1;
+                rooms.lock().clear();
+                parties.reopen_for_test();
+                rooms.draining.store(false, Ordering::SeqCst);
+            }
+        });
+        assert_eq!(bad, None, "(round, whether the relay closed)");
+        assert!(closed > 0 && kept > 0, "never close: {closed} and {kept}");
     }
 
     #[test]

@@ -23,6 +23,22 @@ everything listed under "in the browser on top of v0.38.0" below.
   about 30% sooner than before it.
 - Old books whose extra Split levels never did anything lose those levels only if counting them would pass 100 points.
 
+**In the browser since 2026-12-23, on top of v0.39.0** (same `sim_id`, so no tag):
+
+- The Lab's picture is a lossless WebP that the page decodes itself, 422 KB smaller, and the game file loses its picture reader. It's asked for
+  as soon as the game file is in. Browsers that can't read WebP get the PNG.
+- The relay can stop itself after a set time without rooms, parties or sockets (`RELAY_IDLE_EXIT_SECS`, unset means never). It isn't switched on
+  yet. Creating a room or party is tried once more if the server doesn't answer.
+- A turn survives a network stall. After about eight seconds without a network during your own turn, everything reached the room at once, it
+  refused part of it, and the turn sat still: 33 s on a real page, now 6.7 s, with the cast shown once and no reconnect. The page holds back
+  once 6.7 s of play is unconfirmed, and sends again what the room refuses, in P2P too (`crates/net/tests/lost_messages.rs`).
+- Music is unpacked four seconds at a time while it plays, sample for sample the same (`scripts/music-walk.mjs`). At match start the page needs
+  339 MB, down from 485, and on a simulated slow phone the worst frame of the first three seconds fell from 160 to 218 ms to 120 to 167 ms.
+  Chromium now loops a battle layer at the end its manifest gives; it used to jump back 6.5 ms early.
+- The Easy Bot looks less clueless and is as easy to beat: over 600 duels it wins 63.2% against the beginner stand-in, 64.2% before. When
+  another ready spell would reach, it takes that one on half of those turns, and when nothing reaches it sometimes walks closer first. Runs of
+  three or more pointless casts halved, from 31 to 16% of its casts.
+
 **v0.38.0 (SIM 38, protocol 8)** was deployed and tagged at `26ed5e98` on 2026-12-22. The desktop builds are published.
 
 - **A jump that always works** (#33ef8500). A new press on the ground jumps 35 px without fuel; a press in the air, or a held first press near
@@ -101,10 +117,10 @@ builds are published.
 
 **In progress:**
 
-1. **Matches no longer cut off by Fly** (`feat/relay-sleeps`). With two machines awake, Fly's proxy sets one aside about every six minutes, even
-   with a match on it, and everyone there reconnects at once. The relay will stop itself when it's idle instead. The setting waits for
-   the operator.
-2. **The Lab's picture** (`feat/lab-picture`): lossless WebP, 422 KB smaller, decoded by the page itself.
+1. **Matches no longer cut off by Fly** (`feat/relay-sleeps-setting`). With two machines awake, Fly's proxy sets one aside about every six
+   minutes, even with a match on it, and everyone there reconnects at once. The code is live; the setting waits for the operator.
+2. **v0.40.0 (SIM 40)** (`feat/sim-40`): arcs from electric clouds count towards the limit of 100, thrown Balls fly through airborne embers, and a
+   player entombed at the top edge gets out. In its last checks; the two rule changes wait for the operator.
 
 League round 3 is played (SIM 39, 2026-12-23): [results](../playtests/league/README.md) and
 [what it says about the library](../playtests/league/organizer/sonnet-s1-after-round-3.md). The operator decided on 2026-12-22 that the
@@ -514,13 +530,25 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **League checker, from the round 3 entrants:** say why no shot was found (none in reach, or too risky); add a target behind a wall and one 30
   to 50 px away; keep measuring the other files when one is over budget; say that `damage_if_every_ray_lands` leaves out slams, falls and Gunpowder;
   and let the warning for a rune after a trigger say that the stage has no emitter.
-- **A turn-based match can stop when the room drops a message over its rate limit** (2026-12-23): an input or a turn hash that's lost that way isn't
-  sent again, so the match waits for the turn clock, or for good. Browsers send about 15 messages a second against a limit of 60;
-  `artificers-cli` was faster and is fixed. A resend, or telling the sender, would close it.
-- **Nobody has walked a brand-new player joining a running match** on two pages; the walks cover a rejoin.
-- **The first four seconds of a match have long frames on a slow phone** (2026-12-22, emulated at a quarter of the speed): 270 to
-  290 ms with no bot thinking, so the cause is in the match opening itself. A thinking bot adds to them, up to 443 ms (accepted).
-  See `scripts/bot-think.mjs`, which records every frame.
+- **The opening frame of a match is still about 120 to 170 ms on a slow phone** (2026-12-23, emulated at a quarter of the speed; it was
+  160 to 218 ms, with four to six frames over 120 ms, and is now one or two). No single thing fills it. The first steps of the world are the
+  largest part, about 36 ms; moving one of them to the next frame would save about 20 ms, but it touches the match's timing.
+- **Shaders made ready at build time: measured, and left as they are** (lead, 2026-12-23). On a slow phone (emulated at a quarter of the speed,
+  software drawing) preparing the shaders takes over a second of a load of almost seven. Reading 43 shader files and flattening them into the
+  19 variants the game uses is 0.57 s of that, and a build step could do it. The rest is parsing the result (about 0.19 s) and the
+  browser's own compiling and linking (0.2 to 0.3 s), which no build step removes.
+
+  | Way | Slow phone | Desktop | Engine crates changed | Risk on graphics chips we can't test |
+  |---|---|---|---|---|
+  | 1. Flattened text through a shader reader of our own | 0.24 s | 0.12 s | none | none expected |
+  | 2. Flattened text for all 19 variants | 0.57 s | 0.22 s | `bevy_shader`, a few dozen lines | none expected |
+  | 3. Already parsed | under 0.15 s more than 2 (estimate) | under 0.05 s more | `bevy_shader`, `bevy_render` | low |
+  | 4. Already translated for WebGL2 | about 0.2 s more than 2 (estimate) | about 0.07 s more | the graphics layer too | real: the translation depends on the chip |
+
+  With way 2 the Lab appeared after 6.26 s instead of 6.85 s (medians of 11 runs each, which overlap), for 16 KB more download. It isn't worth
+  a copy of an engine crate, since old flattened text on a newer Bevy could blank the page. Way 1 falls short because four files are used in two
+  variants each and a reader can return only one. Bevy flattens declarations in a different order on each load, so compare such texts sorted.
+  **Look again if Bevy ever lets a game hand over ready-made shaders for each variant.**
 - **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
   your own turn ends, and nothing on screen says so. Today only the Burning description does, which every Lava tooltip shows.
 - **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form
@@ -540,15 +568,19 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
   label are gone from matches and the practice cavern. `Sim::guide_warnings` stays for the league tools only: guided
   scripts, `cast_census` and `guide_cost`. Do not add self-hit warnings for players.
-- **Tactical Bot can stop in its own acid:** after an acid throw (seen with Vial's Mole Acid) it may wait where the spill
-  flows back over it. Found while tracing `tactical_uses_cleanse_splash_when_corroding` (2026-12-21).
-  Left for a later release (2026-12-22): its own spells do only 0 to 3% of its lost health in duels. The fix belongs in how
-  `bot.rs` picks a retreat: also try `Retreat::Dodge`, which keeps looking around and walks out of a spill (`footwork.rs`).
-  It changes Tactical's plans, so it needs its own before/after round and a plan-time check.
-- **About seven in ten of the Easy Bot's casts cannot reach its rival at any aim** (2026-12-22, split by spell 2026-12-23). Mostly they are out of
-  range, not behind a wall: it picks Brush, Line, Gas and Liquid spells as if they were attacks, and 97% of those casts end nowhere near.
-  For Balls it is 47%. The same before and after its new habits. Fixing it makes Easy stronger, so it needs weakening elsewhere. Measured with the
-  league runner's `--blame` log (`landed` joined with `cast_log`).
+- **Tactical Bot rarely stops in acid** (measured 2026-12-23, left as it is): it picks its retreat before the throw, so it cannot
+  see where a spill will flow. With the starter books acid hurt it after 5 of 253 casts, and the best retreat every time would
+  have saved 8 HP of acid in all; with three acid-heavy books, after 31 of 293 casts, 105 HP. **Do not switch it to
+  `Retreat::Dodge`**, as this note used to suggest: over the same casts that costs 660 HP with the acid books against 272 now, and
+  830 against 437 with the starters. Every other fixed retreat is worse too. Rehearsing the chosen cast with several retreats
+  into the rival's turn would work, but took about 80 lines and more planning time. Measure with the league runner's
+  `--bot=tactical --retreats`.
+- **The Easy Bot and shots that cannot reach** (mostly fixed 2026-12-23): 7 in 10 of its casts had no aim ending near its rival.
+  Half of all casts were out of range even with every wall gone, and a fifth were blocked by rock: it picked its spell blind. It now
+  takes a spell that reaches on half of the turns where one is ready, and walks closer first on 3 in 10 of those where nothing is.
+  On schedules 71 to 80 (600 duels each) it beats the beginner stand-in 63.2% of the time (64.2% before), and the spell it picks
+  reaches in 44% of casts (29%). Switching on 75% made it too strong (68% against 58% on schedules 51 to 54). Measure with the
+  league runner's `--bot=easy --versus --beginner --aim-error=8,8 --blame --reach`. In a quarter of its casts nothing ready reaches.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
   (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of
@@ -628,10 +660,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   a hover tooltip (invisible on touch) and the first join sends art saved earlier. F4 no "hide other players'
   artwork" setting (product decision). F5 (pre-existing) rooms do not cap skin blobs at 1024 B (up to 1 MiB forwarded,
   rejected at decode; bounded by the 8 MiB room budget).
-- **Load-sensitive bot timing test** (Wardrobe preview gate, 2026-12-14):
-  `agent::bot::tests::tactical_seven_slot_plan_time_stays_within_four_slot_baseline` compares wall-clock plan times
-  (limit 1.20x) and failed at 1.214x with load ~11-13; alone it measures ~1.06x. Make it load-independent (count
-  work units or compare min-of-N in the same process) so it stops flaking on a busy machine.
 - **Party-2: a link to a nonexistent party costs the current party** (Fable review, 2026-12-14). The invite-switch
   `Leave` goes out before the new join is known to work. Send the `Leave` only after the new party's `Welcome`, or add
   the optional "Switch party?" confirmation prompt.

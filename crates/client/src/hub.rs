@@ -1,6 +1,8 @@
 //! A local, walkable workshop on the regular Sandbox simulation. Interactions
 //! live in the UI, so a shortcut still works if a device loses the world pass.
 mod art;
+#[cfg(target_arch = "wasm32")]
+mod picture;
 mod presence;
 pub(crate) mod shared;
 pub(crate) mod sluice;
@@ -369,6 +371,8 @@ impl Plugin for LabPlugin {
             Update,
             present.after(GameSet::Actors).before(GameSet::Sprites),
         );
+        #[cfg(target_arch = "wasm32")]
+        picture::build(app);
     }
 }
 
@@ -393,13 +397,12 @@ pub(super) fn printed_station(s: Station, images: &mut Assets<Image>) -> (Handle
     (texture(w, h, pixels, images), Vec2::new(w as f32, h as f32))
 }
 
-fn decorate(
-    assets: Res<AssetServer>,
-    mut commands: Commands,
-    mut images: ResMut<Assets<Image>>,
-    mut lab: ResMut<Lab>,
-) {
-    let plate = sluice::plate(&assets, &mut images);
+fn decorate(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut lab: ResMut<Lab>) {
+    #[cfg(target_arch = "wasm32")]
+    use picture::plate;
+    #[cfg(not(target_arch = "wasm32"))]
+    use sluice::plate;
+    let plate = plate(&mut images, &mut commands);
     let (mid, size) = sluice::doorway();
     for (i, (offset, alpha)) in sluice::BLEND.into_iter().enumerate() {
         let mut view = Sprite::from_image(plate.clone());

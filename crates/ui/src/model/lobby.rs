@@ -675,7 +675,12 @@ impl UiModel {
         } else if self.room.is_some()
             && matches!(
                 code,
-                E::BadToken | E::RoomNotFound | E::RoomFull | E::InProgress | E::TooLarge
+                E::BadToken
+                    | E::RoomNotFound
+                    | E::RoomFull
+                    | E::InProgress
+                    | E::TooLarge
+                    | E::RateLimited
             )
         {
             // The room is lost to us (kicked: our token holds no seat; the P2P host left; the
@@ -686,6 +691,10 @@ impl UiModel {
                 .is_some_and(|r| r.kind == RoomKind::P2pGuest);
             let msg = if code == E::BadToken {
                 "You were removed from the room"
+            } else if code == E::RateLimited && is_p2p_guest {
+                "Your connection could not keep up with the match"
+            } else if code == E::RateLimited {
+                "Your connection could not keep up. Reload the page to rejoin the match"
             } else if is_p2p_guest {
                 "The P2P host left the room"
             } else {

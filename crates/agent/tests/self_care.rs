@@ -287,6 +287,73 @@ fn easy_wastes_a_turn_now_and_then_but_not_in_lava() {
     assert_eq!(count(true), (0, 0, 0), "it has better things to do");
 }
 
+/// A book of one Ball and five spells that draw something at arm's length.
+fn mostly_brushes(t: &Tables, first: &str) -> Spellbook {
+    let mut book = starter(t, "Ignis");
+    let rest = ["Stone", "Ice", "Wood", "Crystal", "BouncyShroom"].map(|m| format!("brush:{m}"));
+    for i in 0..7u8 {
+        let recipe = match i {
+            0 => first,
+            _ => rest[usize::from(i - 1) % rest.len()].as_str(),
+        };
+        *book.slot_mut(i).unwrap().0 = content::starter::recipe(t, usize::from(i), recipe).unwrap();
+    }
+    book
+}
+
+/// Most of Easy's shots into thin air were spells that cannot reach, picked while another could. It
+/// takes the other on some turns; drawing an ice wall for no reason stays part of its charm.
+#[test]
+fn easy_often_takes_a_spell_that_reaches_but_not_always() {
+    let t = tables();
+    let book = mostly_brushes(&t, "ball");
+    let (mut ball, mut casts) = (0, 0);
+    for seed in 0..240 {
+        let (sim, info) = floor(&t, &book, seed, 200);
+        let plan = Bot::new(BotKind::Easy, SeatId(0)).plan(&sim, &info);
+        // The rival is to the right: a shot to the left is a wasted turn.
+        if let [Step::Cast { slot, aim, .. }] = plan.steps[..]
+            && !(900..2700).contains(&aim)
+        {
+            casts += 1;
+            ball += i32::from(slot == 0);
+        }
+    }
+    println!("{ball} of {casts}");
+    assert!(casts > 150 && ball < casts * 85 / 100, "{ball} of {casts}");
+    assert!(ball > casts * 35 / 100, "{ball} of {casts}");
+}
+
+/// With nothing that reaches, Easy walks towards its rival and casts from there on some turns.
+#[test]
+fn easy_sometimes_walks_closer_when_nothing_reaches() {
+    let t = tables();
+    let book = mostly_brushes(&t, "brush:Stone");
+    let count = |gap: u16| {
+        let (mut closer, mut casts) = (0, 0);
+        for seed in 0..120 {
+            let (sim, info) = floor(&t, &book, seed, gap);
+            let plan = Bot::new(BotKind::Easy, SeatId(0)).plan(&sim, &info);
+            match plan.steps[..] {
+                [Step::Walk { dir, .. }, Step::Cast { .. }] => {
+                    assert_eq!(dir, Dir::Right, "towards the rival");
+                    closer += 1;
+                }
+                [Step::Cast { .. }] => casts += 1,
+                _ => {}
+            }
+        }
+        println!("gap {gap}: {closer} closer, {casts} from here");
+        (closer, casts)
+    };
+    let (closer, casts) = count(240);
+    assert!(
+        closer >= 15 && casts >= 40,
+        "{closer} closer, {casts} from here"
+    );
+    assert_eq!(count(40).0, 0, "already there");
+}
+
 /// Easy with the starter books against one fixed, badly aiming script. Beginners meet this bot:
 /// it should not get stronger, and it should not stop hurting itself.
 #[test]
@@ -343,7 +410,10 @@ fn easy_stays_beatable_and_still_blunders() {
             }
         }
     };
-    let n = 24;
+    // With 24 duels the luck of the draw is larger than the difference this looks for: blocks of 24
+    // came to 97 to 151 dealt, and to 125 to 257 for a bot that is too strong. Blocks of 72 came to
+    // 115 to 137, and to 165 to 183.
+    let n = 72;
     let results: Vec<(u32, [u32; 2])> = std::thread::scope(|s| {
         let jobs: Vec<_> = (0..4)
             .map(|k| {
@@ -355,8 +425,9 @@ fn easy_stays_beatable_and_still_blunders() {
     });
     let turns = results.iter().map(|r| r.0).sum::<u32>() / 2;
     let [own, dealt] = [0, 1].map(|i| 100 * results.iter().map(|r| r.1[i]).sum::<u32>() / turns);
-    // Per hundred turns: 105 to itself and 84 to its rival. Without thinking ahead 166 to itself;
-    // with a steady hand, no wasted turns and no careless ones, 40 and 241.
+    // Per hundred turns over 240 duels on SIM 40: 78 to itself and 124 to its rival. Before it took
+    // spells that reach 67 and 76; with those always, a steady hand, no wasted turns and no careless
+    // ones, 83 and 182.
     assert!((60..=135).contains(&own), "{own} to itself");
     assert!((40..=150).contains(&dealt), "{dealt} to its rival");
 }
