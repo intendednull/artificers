@@ -36,38 +36,38 @@ These are the current results for [the five starter books](../content/workshop.j
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | Ignis | Ember Dart | 10 | 6 | 1 | 1.2s | 0 |
 | Ignis | Stone Screen | 4 | 4 | 0 | 1.2s | 0 |
-| Ignis | Firebomb | 12 | 12 | 0 | 20s | 4 |
-| Ignis | Fire Drill | 14 | 14 | 0 | 25s | 5 |
-| Ignis | Burning Veil | 10 | 10 | 0 | 15s | 3 |
-| Ignis | Crater Fan | 23 | 23 | 0 | 33.5s | 7 |
-| Ignis | Caldera | 27 | 27 | 0 | 35.5s | 7 |
+| Ignis | Firebomb | 16 | 12 | 1 | 15s | 3 |
+| Ignis | Fire Drill | 15 | 15 | 0 | 27.5s | 6 |
+| Ignis | Burning Veil | 12 | 12 | 0 | 20s | 4 |
+| Ignis | Crater Fan | 22 | 22 | 0 | 33s | 7 |
+| Ignis | Caldera | 21 | 21 | 0 | 32.5s | 7 |
 | Volta | Ice Pen | 4 | 4 | 0 | 1.2s | 0 |
-| Volta | Flood | 4 | 4 | 0 | 1.2s | 0 |
-| Volta | Arc | 12 | 8 | 1 | 5s | 1 |
+| Volta | Flood | 8 | 8 | 0 | 10s | 2 |
+| Volta | Arc | 15 | 7 | 2 | 1.2s | 0 |
 | Volta | Wire Cutter | 10 | 10 | 0 | 15s | 3 |
-| Volta | Shock Flask | 18 | 18 | 0 | 31s | 6 |
+| Volta | Shock Flask | 14 | 14 | 0 | 25s | 5 |
 | Volta | Chain Fork | 27 | 27 | 0 | 35.5s | 7 |
-| Volta | Thunderhead | 25 | 25 | 0 | 34.5s | 7 |
-| Vial | Springboard | 4 | 4 | 0 | 1.2s | 0 |
+| Volta | Thunderhead | 22 | 22 | 0 | 33s | 7 |
+| Vial | Springboard | 6 | 6 | 0 | 5s | 1 |
 | Vial | Acid Drop | 4 | 4 | 0 | 1.2s | 0 |
 | Vial | Acid Trail | 10 | 6 | 1 | 1.2s | 0 |
-| Vial | Solvent | 9 | 9 | 0 | 12.5s | 3 |
+| Vial | Solvent | 13 | 9 | 1 | 7.5s | 2 |
 | Vial | Geyser | 19 | 19 | 0 | 31.5s | 6 |
-| Vial | Cavern Mist | 25 | 25 | 0 | 34.5s | 7 |
-| Vial | Fuse Garden | 29 | 29 | 0 | 36.5s | 7 |
+| Vial | Cavern Mist | 21 | 21 | 0 | 32.5s | 7 |
+| Vial | Fuse Garden | 27 | 27 | 0 | 35.5s | 7 |
 | Geoclast | Stone Brush | 4 | 4 | 0 | 1.2s | 0 |
 | Geoclast | Ice Rampart | 11 | 11 | 0 | 17.5s | 4 |
 | Geoclast | Drill Bit | 12 | 8 | 1 | 5s | 1 |
 | Geoclast | Breach | 10 | 10 | 0 | 15s | 3 |
-| Geoclast | Sandfall | 13 | 13 | 0 | 22.5s | 5 |
+| Geoclast | Sandfall | 14 | 14 | 0 | 25s | 5 |
 | Geoclast | Fault Seeds | 34 | 34 | 0 | 39s | 8 |
-| Geoclast | Bastion | 16 | 16 | 0 | 30s | 6 |
+| Geoclast | Bastion | 15 | 15 | 0 | 27.5s | 6 |
 | Zephyr | Shock Fog | 9 | 5 | 1 | 1.2s | 0 |
 | Zephyr | Updraft | 9 | 9 | 0 | 12.5s | 3 |
 | Zephyr | High Tide | 4 | 4 | 0 | 1.2s | 0 |
 | Zephyr | Scouring Mist | 9 | 9 | 0 | 12.5s | 3 |
 | Zephyr | Windbreak | 15 | 15 | 0 | 27.5s | 6 |
-| Zephyr | Steam Engine | 19 | 19 | 0 | 31.5s | 6 |
-| Zephyr | Eye of the Storm | 35 | 35 | 0 | 39.5s | 8 |
+| Zephyr | Steam Engine | 22 | 18 | 1 | 26s | 5 |
+| Zephyr | Eye of the Storm | 32 | 32 | 0 | 38s | 8 |
 
 The test `every_starter_cast_matches_both_waits_in_the_guide` casts each spell in both modes and verifies every row above. The [simulation curve](../crates/sim/src/cooldown.rs) and [recipe tests](../crates/content/tests/cooldown_curve.rs) use the same values. To inspect a changed roster from the project's Nix shell, run `cargo test -p content --test cooldown_curve starter_spells_wait_by_their_full_shown_price -- --nocapture`. The test prints the waits in ticks.
