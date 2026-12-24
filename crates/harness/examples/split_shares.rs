@@ -2,13 +2,13 @@
 //! Splits adds up to. No clock is read, so a busy machine changes nothing.
 //!
 //! ```sh
-//! cargo run --release -p harness --example split_shares            # or: -- damage|reach|cascade
+//! cargo run --release -p harness --example split_shares            # or: -- damage|reach|cascade|kept
 //! ```
 //! Damage is the mean over a sweep of aims at a rival with plenty of health on a level floor, and
 //! `best` the best of them. `hurt` is how many of those casts cost the caster health.
 use sim::{
-    Act, ArtificerId, Level, MatId, MatchInit, Needs, Sim, SimEvent, Tables, TickInput, TurnPhase,
-    WindPreset,
+    Act, ArtificerId, Level, MatId, MatchInit, Needs, ShotPreview, Sim, SimEvent, Tables,
+    TickInput, TurnPhase, WindPreset,
 };
 use std::sync::Arc;
 
@@ -30,6 +30,10 @@ fn arena(t: &Arc<Tables>, spell: &str, gap: u16, seed: u64) -> Sim {
         });
     }
     for s in &mut init.seats {
+        let book = &mut s.spellbook;
+        for r in book.spells.iter_mut().chain(&mut book.ultimates) {
+            r.0.clear();
+        }
         s.spellbook.spells[0] = content::starter::recipe(t, 0, spell).expect(spell);
     }
     let mut sim = Sim::new(t.clone(), &init).unwrap_or_else(|e| panic!("{spell}: {e:?}"));
@@ -90,10 +94,15 @@ fn damage(t: &Arc<Tables>) {
     println!("recipe | rival at | rays | mean to rival | best | mean to caster | hurt");
     for (recipe, gap) in [
         ("ball S", 90),
+        ("ball S", 24),
         ("ball explosive S", 90),
+        ("ball explosive S", 24),
         ("line S", 60),
+        ("line S", 24),
         ("liquid:Lava S", 60),
+        ("liquid:Lava S", 24),
         ("gas element:Fire S", 60),
+        ("gas element:Fire S", 24),
         ("ball element:Lava S", 90),
     ] {
         for n in [1, 2, 4, 10] {
@@ -142,7 +151,8 @@ fn reach(t: &Arc<Tables>) {
             };
             let turn = if n % 2 == 0 { step / 2 } else { 0 };
             let far = [aim - turn, aim + turn].map(|a| {
-                let p = s.preview_shot(ArtificerId(0), 0, agent::angle_from_decideg(a), 100, 1_200).unwrap();
+                let mut p = ShotPreview::default();
+                s.preview_shot(ArtificerId(0), 0, agent::angle_from_decideg(a), 100, 1_200, &mut p).unwrap();
                 let end = p.path.iter().enumerate().rev().find(|(_, p)| aim == 0 || p.y <= me.y);
                 end.map_or(0.0, |(i, a)| match p.path.get(i + 1) {
                     // Where it comes back down through the height it left, between two ticks.
@@ -161,46 +171,164 @@ fn reach(t: &Arc<Tables>) {
     }
 }
 
-/// Balls that split into Balls that split, on up to 100 points.
+/// Balls that split into Balls that split, on up to 100 points, against the same chain without its
+/// Splits. An On Bounce link releases up to three times for each Ball, with or without a Split.
 fn cascade(t: &Arc<Tables>) {
     println!(
-        "spell | stages | rays each | points | balls in the last stage | most bodies | blasts | best to rival | to caster then | mean to rival"
+        "chain | points | with its Splits: best to rival, then to caster, mean to rival, blasts, most bodies | without: best to rival, then to caster, mean, blasts"
     );
-    for blast in ["", " explosive"] {
-        for stages in 1..=5usize {
-            let text = |n: usize| {
-                vec![format!("ball{blast}{}", " split".repeat(n - 1)); stages].join(" on_impact ")
-            };
-            let cost = |n: usize| {
-                let r = content::starter::recipe(t, 0, &text(n)).ok()?;
-                (r.0.len() <= sim::SPELL_MAX_MODULES).then(|| sim::spell_weight(t, &r.0))
-            };
-            let most = (1..=99)
-                .rev()
-                .find(|n| cost(*n).is_some_and(|c| c <= 100))
-                .unwrap();
-            for n in [1, 3, most] {
-                if cost(n).is_none_or(|c| c > 100) {
+    let up = |rune: &str, n: usize| format!(" {rune}").repeat(n);
+    let mut chains: Vec<(String, String)> = vec![];
+    for (link, hops) in [("on_impact", 0), ("on_bounce", 3)] {
+        for blast in ["", " explosive"] {
+            for stages in 2..=5usize {
+                let text = |n: usize| {
+                    let stage = |k: usize| {
+                        let hop = if k + 1 < stages {
+                            up("bounce", hops)
+                        } else {
+                            String::new()
+                        };
+                        format!("ball{blast}{hop}{}", up("split", n - 1))
+                    };
+                    (0..stages)
+                        .map(stage)
+                        .collect::<Vec<_>>()
+                        .join(&format!(" {link} "))
+                };
+                let fits = |n: &usize| {
+                    content::starter::recipe(t, 0, &text(*n)).is_ok_and(|r| {
+                        r.0.len() <= sim::SPELL_MAX_MODULES && sim::spell_weight(t, &r.0) <= 100
+                    })
+                };
+                let Some(most) = (2..=99).rev().find(fits) else {
                     continue;
+                };
+                for n in [2, 3, most] {
+                    if fits(&n) && (n == most || n < most) {
+                        chains.push((format!("{stages} x ball{blast} in {n}, {link}"), text(n)));
+                    }
                 }
-                let start = arena(t, &text(n), 90, 7);
-                let shots: Vec<_> = (0..=600)
-                    .step_by(50)
-                    .map(|aim| cast(&start, aim, 75))
-                    .collect();
-                let best = shots.iter().max_by_key(|s| s[1]).unwrap();
-                println!(
-                    "ball{blast} | {stages} | {n} | {} | {} | {} | {} | {} | {} | {:.1}",
-                    cost(n).unwrap(),
-                    n.pow(stages as u32),
-                    shots.iter().map(|s| s[3]).max().unwrap(),
-                    shots.iter().map(|s| s[2]).max().unwrap(),
-                    best[1],
-                    best[0],
-                    shots.iter().map(|s| f64::from(s[1])).sum::<f64>() / shots.len() as f64
-                );
             }
         }
+    }
+    let ring = |n: usize| up("split_ring", n - 1);
+    let link = format!("ball{}{} on_bounce ", up("bounce", 3), up("split", 1));
+    chains.push((
+        "worst 1: Splits of 2 2 2 2 14, on_bounce, last explodes".into(),
+        format!(
+            "{}ball explosive{}{}",
+            link.repeat(4),
+            up("size_up", 2),
+            up("split", 13)
+        ),
+    ));
+    chains.push((
+        "worst 2: 34 Bounces, explosive, 20 Size, on_bounce, Ring of 20".into(),
+        format!(
+            "ball{} explosive{} on_bounce{}",
+            up("bounce", 34),
+            up("size_up", 20),
+            ring(20)
+        ),
+    ));
+    let sweep = |text: &str| {
+        let start = arena(t, text, 90, 7);
+        let shots: Vec<_> = (0..=600)
+            .step_by(100)
+            .map(|aim| cast(&start, aim, 75))
+            .collect();
+        let best = *shots.iter().max_by_key(|s| s[1]).unwrap();
+        let top = |k: usize| shots.iter().map(|s| s[k]).max().unwrap();
+        let mean = shots.iter().map(|s| f64::from(s[1])).sum::<f64>() / shots.len() as f64;
+        (best, mean, top(2), top(3))
+    };
+    std::thread::scope(|scope| {
+        for part in chains.chunks(4) {
+            let jobs: Vec<_> = part
+                .iter()
+                .map(|(name, text)| {
+                    let sweep = &sweep;
+                    scope.spawn(move || {
+                        let cost = content::starter::recipe(t, 0, text).map(|r| sim::spell_weight(t, &r.0));
+                        let plain = text.replace(" split_ring", "").replace(" split", "");
+                        let (with, mean, blasts, bodies) = sweep(text);
+                        let (one, one_mean, one_blasts, _) = sweep(&plain);
+                        format!(
+                            "{name} | {cost:?} | {} {} {mean:.0} {blasts} {bodies} | {} {} {one_mean:.0} {one_blasts}",
+                            with[1], with[0], one[1], one[0]
+                        )
+                    })
+                })
+                .collect();
+            for j in jobs {
+                println!("{}", j.join().unwrap());
+            }
+        }
+    });
+}
+
+/// What rounding leaves: the damage of all rays together as a part of the unsplit spell, when every
+/// one of them hits, and the ray count from which a ray does none.
+fn kept(t: &Arc<Tables>) {
+    println!(
+        "recipe | direct hit + blast of one | kept at 2, 3, 4, 6, 10, 20, 50 rays | none from | worst before that"
+    );
+    for recipe in [
+        "ball S",
+        "ball S power_up power_up power_up power_up power_up power_up power_up power_up power_up power_up",
+        "ball explosive S",
+        "ball explosive S power_up power_up power_up power_up power_up power_up power_up power_up power_up power_up",
+        "line S",
+        "line S power_up power_up power_up power_up power_up power_up power_up power_up power_up power_up",
+        "liquid:Water S",
+        "gas element:Fire S",
+        "ball S on_impact ball S",
+        "ball S on_impact ball explosive S",
+        "ball S on_impact ball S on_impact ball explosive S",
+    ] {
+        let last = |r: &sim::SpellRef| {
+            let emits = |m: &sim::ModuleRef| {
+                matches!(
+                    t.modules[usize::from(m.module)].kind,
+                    sim::tables::ModuleKind::Delivery(_)
+                )
+            };
+            r.0.iter().rposition(emits).unwrap()
+        };
+        let of = |n: usize| {
+            let r = content::starter::recipe(t, 0, &rays(recipe, n)).ok()?;
+            (sim::spell_weight(t, &r.0) <= 100).then(|| sim::power_values(t, &r.0, last(&r)))?
+        };
+        let stacks = recipe.matches(" S").count() as u32;
+        let (direct, blast) = of(1).unwrap();
+        let one = f64::from(direct) + f64::from(blast);
+        // All balls of the last stage hit at once.
+        let part = |n: usize| {
+            let (d, b) = of(n)?;
+            Some(100.0 * f64::from(n.pow(stacks) as u32) * (f64::from(d) + f64::from(b)) / one)
+        };
+        let shown: Vec<_> = [2, 3, 4, 6, 10, 20, 50]
+            .map(|n| part(n).map_or("-".into(), |p| format!("{p:.0}%")))
+            .to_vec();
+        let none = (2..=99)
+            .map_while(|n| part(n).map(|p| (n, p)))
+            .find(|(_, p)| *p == 0.0);
+        let worst = (2..none.map_or(100, |x| x.0))
+            .map_while(|n| part(n).map(|p| (n, p)))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        println!(
+            "{} | {direct} + {blast} | {} | {} | {}",
+            recipe.replace(" power_up", "").to_owned()
+                + if recipe.contains("power_up") {
+                    " +10 Power"
+                } else {
+                    ""
+                },
+            shown.join(" "),
+            none.map_or("never".into(), |(n, _)| n.to_string()),
+            worst.map_or("-".into(), |(n, p)| format!("{p:.0}% at {n}"))
+        );
     }
 }
 
@@ -213,6 +341,7 @@ fn main() {
         ("damage", damage as fn(&Arc<Tables>)),
         ("reach", reach),
         ("cascade", cascade),
+        ("kept", kept),
     ] {
         if only.as_deref().is_none_or(|o| o == name) {
             run(&t);
