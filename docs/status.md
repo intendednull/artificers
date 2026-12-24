@@ -581,6 +581,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   On schedules 71 to 80 (600 duels each) it beats the beginner stand-in 63.2% of the time (64.2% before), and the spell it picks
   reaches in 44% of casts (29%). Switching on 75% made it too strong (68% against 58% on schedules 51 to 54). Measure with the
   league runner's `--bot=easy --versus --beginner --aim-error=8,8 --blame --reach`. In a quarter of its casts nothing ready reaches.
+- **Tactical raises the same wall again and again** (2026-12-23). Far from its rival with nothing that reaches, it casts Stone Screen
+  on the same spot up to seven turns in a row while every other spell is ready. Twelve such repeats in 20 matches on Gallows
+  Bridges, all in two of them. It could walk closer, as the Easy Bot now does. `easy_vs_tactical_gallows_bridges` counts them.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
   (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of
