@@ -58,5 +58,17 @@
       ["Steam Engine", "ball on_impact gas element:Water size_up"],
       ["Eye of the Storm", "ball black_hole duration_up duration_up size_up on_impact gas element:Snow"]
     ]
+  },
+  {
+    "name": "Volta", "swift": "blink_step",
+    "spells": [
+      ["Ice Pen", "brush:Ice range_up"],
+      ["Flood", "liquid:Water range_up size_up size_up"],
+      ["Arc", "ball element:Electricity bounce power_up cooldown_up cooldown_up"],
+      ["Wire Cutter", "line dig element:Electricity range_up range_up"],
+      ["Shock Flask", "ball airburst gas element:Electricity"],
+      ["Chain Fork", "ball bounce on_bounce line element:Electricity range_up line element:Electricity range_up"],
+      ["Thunderhead", "ball weightless range_up pulse line element:Electricity"]
+    ]
   }
 ]
