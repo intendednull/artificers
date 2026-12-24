@@ -71,8 +71,8 @@ const EASY_WILD_STEADY: i32 = 5;
 /// Turns in a hundred that Easy wastes, by wandering off or lobbing something at nobody.
 const EASY_IDLE_PCT: u32 = 12;
 /// With this much more health than every rival, it shows off instead: more of its turns are wasted.
-const EASY_AHEAD: u16 = 40;
-const EASY_AHEAD_IDLE_PCT: u32 = 35;
+const EASY_AHEAD: u16 = 25;
+const EASY_AHEAD_IDLE_PCT: u32 = 50;
 /// Easy's error, in tenths of a degree and points of power. It mostly throws long, so a miss
 /// flies past the rival instead of landing at its own feet, and now and then it is dead on.
 const EASY_AIM_LONG: u32 = 100;
@@ -82,7 +82,7 @@ const EASY_POWER_SHORT: u32 = 6;
 /// An aim that ends this close to its rival, in pixels, is one Easy calls a shot.
 const EASY_NEAR: i32 = 60;
 /// Turns in a hundred on which Easy drops a spell that cannot get near for one that can.
-const EASY_SWITCH_PCT: u32 = 50;
+const EASY_SWITCH_PCT: u32 = 30;
 /// Turns in a hundred on which, with nothing that gets near, it walks closer first, and how far.
 const EASY_CLOSER_PCT: u32 = 30;
 const EASY_CLOSER_PX: i32 = 96;
