@@ -2093,14 +2093,20 @@ mod tests {
     }
 
     #[test]
-    fn dock_cast_and_editor_quote_the_same_per_ray_numbers_and_both_clocks() {
+    fn dock_cast_and_editor_quote_the_same_numbers_of_all_rays_and_both_clocks() {
         for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
             let mut m = workshop();
             m.set_layout(layout);
             let t = m.cat.tables.clone();
             let mut check = |spec: &str, reach: &str, hit: u16, exploding: Option<usize>| {
                 let spell = content::starter::recipe(&t, 0, spec).unwrap();
-                let blast = exploding.map_or(0, |i| sim::power_values(&t, &spell.0, i).unwrap().1);
+                let power = exploding.map(|i| sim::power_shares(&t, &spell.0, i).unwrap());
+                let blast = power.map_or(0, |p| p.1.total);
+                let all = if power.is_some_and(|p| p.1.rays > 1) {
+                    " in all"
+                } else {
+                    ""
+                };
                 let cost = crate::fmt_pts(sim::spell_points(&t, &spell.0));
                 let seconds =
                     crate::model::hud::live_seconds(sim::spell_cooldown_ticks(&t, &spell.0));
@@ -2114,7 +2120,7 @@ mod tests {
                 for s in [
                     cost.clone(),
                     clock,
-                    format!("Peak hit {hit} · Blast {blast}"),
+                    format!("Peak hit {hit} · Blast {blast}{all}"),
                     reach.into(),
                 ] {
                     assert!(chips.contains(&s), "{spec}: {chips:?} missing {s}");
@@ -2149,8 +2155,9 @@ mod tests {
             };
             check("ball size_up", "Ball radius 3.6px", 14, None);
             check(
+                // Two rays: 16 and 21 between them, and half of a wave of 32 px each.
                 "ball split explosive size_up power_up cooldown_up",
-                "Wave radius 32px",
+                "Wave radius 16px",
                 16,
                 Some(0),
             );

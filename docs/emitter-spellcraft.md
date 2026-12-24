@@ -43,7 +43,7 @@ The workshop groups 41 choices into 36 cards. There are five emitters, 18 modifi
 | Impact | Explode | 3 | Create a blast at contact or at the end of a stroke or stream. |
 | Contact | Sticky | 2 | Attach a Ball to the first wall or player it touches. Fuse keeps counting while attached. |
 | Persistent effects | Gravity Well, Volcano | 6 each | Choose Pull or Push, or raise an erupting vent. |
-| Copies | Split | 1 per extra ray | Choose Fan or Ring. The points of the book are the only limit. Every ray has full Power and volume. |
+| Copies | Split | 1 per extra ray | Choose Fan or Ring. The points of the book are the only limit. The rays share the spell: each of N has 1/N of everything ([rule](#split-shares-the-spell)). |
 | Timing | On Impact, On Bounce, At Peak | 2 each | Connect the next emission to contact, rebounds or the top of an arc. The editor describes endpoint substitutions. |
 | Timing | Fuse | 1 | Short starts at 0.5 seconds and Long at 1.5 seconds. Each Duration level adds 5 seconds. |
 | Timing | When Near | 2 | Release once when a player comes near the resting Ball, cloud, spill, painted stroke or field. |
@@ -95,6 +95,12 @@ A trigger joins two emissions. An incompatible trigger and its whole downstream 
 * **Volcano** always stands on ground. Released in the air, its cone drops to the first ground straight below, and the guide draws the fall, also when a later stage releases it. Its lava reaches about 100 px along level ground, so the guide warns within that distance. If that column is open all the way out of the arena, it erupts where it was released. A Gravity Well on the same emission moves with it.
 * **At Peak** waits at least 0.13 seconds (8 ticks) after launch. An almost level throw peaks at once, so this keeps it clear of the caster. Steeper throws still open at the top of the arc. A level or falling throw opens after 1.2 seconds or on contact.
 * **Split** uses the same plus and minus controls as the enhancements. A Fan widens in front of the caster. A Ring starts along the aim and distributes its rays evenly around a circle. Every level counts, up to what 100 points buy: 99 rays of a plain Ball. A Fan opens to 44 degrees at two rays and 12 more with each further ray, up to 176 at thirteen. After that it fills up. The last paid shape sets the pattern. A Split after a terminal On Bounce spends rebounds independently of a Split at launch. For a trail of extra projectiles use Pulse followed by Ball.
+* <a id="split-shares-the-spell"></a>**Split shares the spell** (SIM 40, operator 2026-12-23). Enhancements apply first. Then each of N rays has 1/N of the damage, reach, size, force, duration and material. Shares multiply through every stage of a chain, and each rebound divides the Ball again: after five the 32 children have 1/32 each.
+  * **Exact totals:** damage and element material are whole numbers. What division leaves over is dealt evenly over the rays, so all of them together have exactly what the spell has without its Splits. With more rays than damage, some rays do 1 and the rest nothing. A trigger that releases several times (On Bounce, Pulse) deals the total again for each release.
+  * **Reach:** a lobbed Ball flies as far as the square of its speed, so its speed and the clocks that end a flight are divided by the square root of N. That gives 1/N of the distance on level ground: 424 px alone, 210 for two rays, 41 for ten. A Fuse's own delay counts as flight time. The time that Duration adds to it is shared by N.
+  * **Whole:** Bounces, the number of rays and Pulse releases. **At least one unit:** reach, width, ink, a field's turn, and the size and force percentages. Craters, frost and sparks have no minimum, because many tiny ones would add up.
+  * **Not shared:** what hot material does. Lava and fire hurt by touch, however little there is.
+  * **Movement:** a split carrier moves its caster 1/N as far. Short rays often land on the caster, which is fine.
 
 ## Same modifier, different delivery
 
@@ -112,7 +118,7 @@ For Ball and Line, configure Create Terrain inside the rune. Pick material and a
 
 ## Chains and duration
 
-A Ball can release Gas on impact. A bouncing Ball with On Bounce followed by Split splits the existing ball into two children. Each inherits the remaining bounces, including the same split behavior. With five bounces this can produce 32 final children. When Split leads into another emitter, it launches copies of that next emission. No Repeat button, recursion setting or generation slider. Finite inherited resources and deterministic work limits must prevent infinite loops, even with nested fans.
+A Ball can release Gas on impact. A bouncing Ball with On Bounce followed by Split splits the existing ball into two children. Each inherits the remaining bounces, including the same split behavior, and half of everything else. With five bounces this can produce 32 final children. When Split leads into another emitter, it launches copies of that next emission. No Repeat button, recursion setting or generation slider. Finite inherited resources and deterministic work limits must prevent infinite loops, even with nested fans.
 
 Duration can keep clouds and phenomena active across turns. Try a black hole pulling in nearby players and projectiles for a dozen turns or a volcano erupting periodically from the map. Repulsion reverses the pull on nearby players and projectiles while the carrier travels and after the field settles. Make remaining lifetime readable. Persistent effects must allow turns to finish.
 
@@ -208,6 +214,7 @@ These checks cover the SIM 34 emitter library and the shared cooldown curve intr
 | Full-budget speed cannot tunnel through thin terrain. Extreme fields leave the next player an action and allow both modes to finish. | [Enhancement stress tests](../crates/content/tests/enhancement_extremes.rs) check the guide, actual collision, tracer, restore, respawn and Sudden Death. |
 | Clouds, spills and tripwires use their actual footprints. A sensor fires once. | [Persistent trigger fixtures](../crates/content/tests/persistent_triggers.rs) cover moving material, owner grace, curved paths, removal and restoration. |
 | Carry and Warp respect walls, the original life, the first Split ray and the retreat clock. | [Movement tests](../crates/content/tests/caster_movement.rs) cover five carriers, landings in the air, under a ceiling and in lava, delayed links, a remote updraft, an interrupted ride, snapshots, release and rocket jumps. |
+| The rays of a Split share the spell, through every stage and rebound, and add up to exactly one. | [Share tests](../crates/content/tests/split_shares.rs) and `all_rays_of_a_stage_add_up_to_exactly_one_spell`, `more_rays_than_can_be_counted_only_lose`. `cargo run --release -p harness --example split_shares` prints damage, reach and cascades. |
 | Split stops only at the budget. Six players who cast 98 rays on one tick all get them, and their jets take fair turns. | [Crowd tests](../crates/content/tests/split_crowd.rs), with the snapshot at the busiest moment. `cargo run --release -p harness --example split_cost -- crowd` times it. |
 | A book from before SIM 39, when Split levels after the fourth were free, still opens. | `an_old_book_loses_its_free_split_levels_only_where_they_would_not_fit` |
 | Sticky charges follow their host. Fuse survives turn changes without extending Chaos. | [Charge fixtures](../crates/content/tests/sticky_fuses.rs) also align two separate casts on the same release tick across a restore. |

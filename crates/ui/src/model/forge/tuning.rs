@@ -663,6 +663,45 @@ mod tests {
         );
     }
 
+    /// The Workshop shows what one ray really does, and says that the rays share the spell.
+    #[test]
+    fn a_split_shows_the_total_and_what_each_ray_has() {
+        let mut m = super::super::tests::workshop();
+        for key in ["ball", "explosive", "split", "split", "power_up"] {
+            tap(&mut m, key)
+        }
+        let view = m.view();
+        let summary = &view.nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()].label;
+        // 16 and 21 without the Split.
+        assert!(
+            summary.contains("16 (5 to 6 each) direct · 21 (7 each) center blast"),
+            "{summary}"
+        );
+        let step = &view.nodes[&ids::BTN_CRAFT_TUNE_UP.id()];
+        assert_eq!(step.value.as_deref(), Some("16/21 to 19/25"));
+        let tip = &step.tooltip.as_ref().unwrap().summary;
+        assert!(tip.contains("All rays together."), "{tip}");
+        // A Line of three rays reaches a third as far, with a third of the width.
+        let t = &m.cat.tables;
+        let rail = |s: &str| content::starter::recipe(t, 0, s).unwrap().0;
+        for (spec, key, one, three) in [
+            ("line", "range_up", 105, 35),
+            ("line", "size_up", 8, 2),
+            (
+                "gas duration_up duration_up duration_up duration_up duration_up",
+                "duration_up",
+                6,
+                2,
+            ),
+            ("line create_terrain:Stone", "size_up", 32, 10),
+        ] {
+            for (split, want) in [("", one), (" split split", three)] {
+                let rail = rail(&format!("{spec}{split}"));
+                assert_eq!(measurement(t, &rail, 0, key).0, want, "{spec}{split} {key}");
+            }
+        }
+    }
+
     #[test]
     fn a_triggered_emitter_previews_its_own_stats_and_stops_at_the_limit() {
         let mut m = super::super::tests::workshop();
