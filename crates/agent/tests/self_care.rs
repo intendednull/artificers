@@ -428,6 +428,7 @@ fn easy_stays_beatable_and_still_blunders() {
     // Per hundred turns over 240 duels on SIM 40: 78 to itself and 124 to its rival. Before it took
     // spells that reach 67 and 76; with those always, a steady hand, no wasted turns and no careless
     // ones, 83 and 182.
+    println!("Easy per hundred turns: {own} to itself, {dealt} to its rival");
     assert!((60..=135).contains(&own), "{own} to itself");
     assert!((40..=150).contains(&dealt), "{dealt} to its rival");
 }
