@@ -2433,6 +2433,9 @@ fn lab1_all_modules_random_custom_spellbooks_roundtrip() {
     let mut total_restores = 0usize;
     for (idx, sp) in spells_to_cast.iter().enumerate() {
         let mut book = t.default_spellbook.clone();
+        for s in book.spells.iter_mut().chain(&mut book.ultimates) {
+            s.0.clear();
+        }
         let slot = (idx % sim::SLOTS) as u8;
         *book.slot_mut(slot).unwrap().0 = sp.clone();
         assert!(sim::book_points(&t, &book) <= sim::BOOK_MAX_PTS);

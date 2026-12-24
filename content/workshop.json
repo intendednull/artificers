@@ -56,7 +56,7 @@
       ["Scouring Mist", "gas dig element:Water range_up"],
       ["Windbreak", "ball repulsion explosive force_up duration_up"],
       ["Steam Engine", "ball on_impact gas element:Water size_up explosive"],
-      ["Eye of the Storm", "ball black_hole duration_up duration_up size_up force_up force_up on_impact gas element:Electricity size_up size_up range_up"]
+      ["Eye of the Storm", "ball black_hole duration_up duration_up duration_up size_up size_up size_up on_impact gas element:Electricity size_up range_up"]
     ]
   }
 ]
