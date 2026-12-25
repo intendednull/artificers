@@ -11,12 +11,12 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.40.0 in the browser** from 2026-12-24 (same `sim_id`, so no tag; desktop gets it with the next version):
 
-- **Five big ready-made spells reach the rival** (2026-12-25, next in the browser): Sandfall, Fault Seeds, Fuse Garden, Updraft and High Tide. On the same
+- **Five big ready-made spells reach the rival** (2026-12-25): Sandfall, Fault Seeds, Fuse Garden, Updraft and High Tide. On the same
   turns of the same matches they could hurt the rival on 3 to 7% of turns; the new recipes on 26 to 56%. They trade damage for a heap of sand, a
   minefield, a bed of acid, a ride and a soaking. In 240 duels between Tactical Bots the median stays at 7 turns, 17 end on turn 1 (25 before) and
   every book wins 46 to 59% (36 to 65%). The Easy Bot wins 58.2% of 600 duels against the beginner stand-in (65.0%). Those numbers include a new Burning
   Veil, which waits for SIM 41: Ignis is the default book, and that is part of the `sim_id`. Saved copies keep the old recipes.
-- **The Tactical Bot goes where it can hit** (2026-12-25, next in the browser). It walks closer, digs its way out and wastes fewer turns, and won 101 of 160
+- **The Tactical Bot goes where it can hit** (2026-12-25). It walks closer, digs its way out and wastes fewer turns, and won 101 of 160
   duels against the bot before it. With both seats played by it, the median duel lasts 7 turns instead of 17.
 - **Spells that split again and again are lighter to run and to draw.** A liquid jet looks up its cells instead of searching a list: that search
   was 77% of the simulation in a spell with hundreds of jets. A release works out its colours once, a large Ball is drawn from three stamps,
@@ -33,7 +33,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **Volta's Chain Fork forks.** One electric Line with a Split replaces two Lines that left 3 degrees apart. Saved copies keep the old recipe.
 - **A gentler Easy Bot.** The full books had raised it to 70.2% of 600 duels against the beginner stand-in; it now wins 65.0%. With 25 health
   more than every rival it wastes half of its turns, and it swaps a spell that can't reach on 30% of turns instead of 50.
-- **Crowds of Balls are lighter to draw** (2026-12-25, built, not live). Marks that later Balls hide are left out, all projectiles share a few layers
+- **Crowds of Balls are lighter to draw** (2026-12-25). Marks that later Balls hide are left out, all projectiles share a few layers
   instead of one sprite each, and converted colours are remembered. In the spell with the most Balls, medians of six runs in practice, together with
   the start-up fix: script time over 9 s from 1,674 to 1,303 ms, and the page grows by 5 MiB instead of 14. The pictures are the same.
 
