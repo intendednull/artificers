@@ -46,6 +46,9 @@ scripts/check-deps.sh
 step "licenses and third-party notices (rule 10)"
 scripts/license-audit.sh --check
 
+step "deploy stage is readable by every user (issue #10)"
+scripts/test-stage-files.sh
+
 if [[ -n ${CI_HEADLESS:-} ]]; then
   step "clippy -D warnings (headless crates; CI_HEADLESS skips client and trunk)"
   cargo clippy "${HEADLESS[@]}" -p audio --all-targets -- -D warnings
