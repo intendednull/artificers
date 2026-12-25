@@ -5464,10 +5464,14 @@ impl Sim {
             return Err(RejectReason::CannotCast);
         }
         let book = if w.seat == NO_SEAT { NO_SEAT } else { w.seat };
-        let _costs = self
-            .book(book)
-            .and_then(|b| crate::validate_spellbook(&self.tables, b).ok())
-            .ok_or(RejectReason::BadSpell)?;
+        // A seat's book was checked when it came in (at the start, on joining, from a snapshot). Bots
+        // ask for many previews a tick, so only the default book, which no seat brought in, is checked here.
+        let known = self.book(book).ok_or(RejectReason::BadSpell)?;
+        let valid = || crate::validate_spellbook(&self.tables, known).is_ok();
+        debug_assert!(book == NO_SEAT || valid(), "an unchecked book in seat {book}");
+        if book == NO_SEAT && !valid() {
+            return Err(RejectReason::BadSpell);
+        }
         let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         let c = w.centre();
         for (index, (node, offset)) in shots.iter().enumerate() {
