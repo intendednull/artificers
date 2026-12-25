@@ -107,7 +107,7 @@ benchmarks (correctness is covered by CA fixtures and golden replays).
 
 | Feature | Coverage | Status |
 | :--- | :--- | :---: |
-| Cell upload packing (full grid, row runs, 32×32 chunk; S/M/L) | `perf-client` `time_cell_pack` | M |
+| Choosing the cell upload (a tenth, half, all chunks dirty; S/M/L) | `perf-client` `time_cell_rects` | M |
 | `MatchView::sync` sim→client shadow + dirty rects (idle/edit; S/M/L) | `perf-client` `time_match_sync` | M |
 | Native headless frame benchmark (sim ticks, pack/write, CPU frame time, dirty chunks) | `scripts/perf-render.mjs --modes native` (runs native client `--headless --bench`, repeated, JSON); needs a GPU driver (headless Fly Sprite has no Vulkan) | M (GPU host) |
 | Browser rendered frames, draw calls, uniforms, WASM heap, F9 inspector | `scripts/perf-render.mjs --modes browser` (wraps `web-bench.mjs --query bench=1`, repeated, JSON; verified on SwiftShader Sprite); `scripts/perf-chaos.mjs` records the inspector report via CDP | M (software rendering) / — (mobile hardware) |
