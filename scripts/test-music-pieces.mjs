@@ -7,7 +7,7 @@ import { test } from 'node:test';
 const repo = new URL('../', import.meta.url);
 globalThis.window = {};
 globalThis.document = { visibilityState: 'visible' };
-const { readOpus, wrapOpus, Pieces, PieceSource } = await import(new URL('crates/client/src/audio.js', repo));
+const { oggChecksum, readOpus, wrapOpus, Pieces, PieceSource } = await import(new URL('crates/client/src/audio.js', repo));
 const { slots } = JSON.parse(await readFile(new URL('web/music/manifest.json', repo), 'utf8'));
 const load = async (name) => { const b = await readFile(new URL(`web/music/${name}`, repo)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
 const battles = Object.values(slots).flat().filter((t) => t.layers);
@@ -18,6 +18,20 @@ test('a run of packets makes a file with the same packets', async () => {
   assert.deepEqual(again.packets, opus.packets.slice(100, 351));
   assert.deepEqual([again.head, again.skip], [opus.head, opus.skip]);
   assert.equal(again.length, 251 * 960 - opus.skip);
+});
+
+test('the checksum of every page is the one its file came with', async () => {
+  const bytes = new Uint8Array(await load(battles[0].layers[0].audio)).slice();
+  const view = new DataView(bytes.buffer);
+  let pages = 0;
+  for (let at = 0, to; at < bytes.length; at = to, pages++) {
+    const laces = bytes.subarray(at + 27, at + 27 + bytes[at + 26]);
+    to = at + 27 + laces.length + laces.reduce((n, l) => n + l, 0);
+    const own = view.getInt32(at + 22, true);
+    view.setInt32(at + 22, 0);
+    assert.equal(oggChecksum(bytes.subarray(at, to)), own);
+  }
+  assert.ok(pages > 20);
 });
 
 test('other files, and cut-off ones, are left to be unpacked whole', async () => {
