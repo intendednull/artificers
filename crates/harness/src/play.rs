@@ -201,7 +201,12 @@ pub fn run(
                 }
             }
             let turn_before = s.turn().turn;
-            let reports_before = ctls[i].reports().iter().filter(|r| !r.ok).count();
+            // A bot may mean to stop short of where it heads: it rehearsed that.
+            let failures = |c: &Controller| {
+                let failed = c.reports().iter().filter(|r| !r.ok && !r.partial);
+                failed.count()
+            };
+            let reports_before = failures(&ctls[i]);
             events.clear();
             if ls.push_local(input, &mut events) {
                 acted = true;
@@ -210,7 +215,7 @@ pub fn run(
                     .iter()
                     .filter(|e| matches!(e, SimEvent::InputRejected { .. }))
                     .count() as u32; // small
-                let failed = ctls[i].reports().iter().filter(|r| !r.ok).count();
+                let failed = failures(&ctls[i]);
                 stats[i].failed_steps += failed.saturating_sub(reports_before) as u32; // small
                 log.push(&tables, turn_before, &events);
                 if !on_tick(ls.sim(), &events, &log) {

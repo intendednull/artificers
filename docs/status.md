@@ -560,9 +560,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   Without the Gunpowder it takes 50 to 72. Measured on SIM 40 with `guided-3` scripts and an aim error of 3 degrees and 3 points of power, on
   `feat/league-round-4` at `bc28327a`. Eight of the ten books held Gunpowder (five from round 3, five by the organizer), so this shows how strong
   it is, not how often players will meet it.
-- **A low ray can waste the whole Fan** (2026-12-23): the league script fires `ball straight explosive split split` level and does no damage at 100
-  and 220 px, because the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. SIM 39 does the
-  same. Check whether the bots do it too.
+- **A low ray can waste the whole Fan** (2026-12-23): `ball straight explosive split split`, fired level, does no damage at 100 and 220 px, because
+  the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. The Tactical Bot never wasted one
+  (239 casts), since it plays its shots forward. Easy wasted all of them; it now looks at every ray and mostly takes another spell.
 - **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three
   or more Splits, 17 points or more. In 270 duels at a 3 degree aim error the first to act won 72% and the loser never cast in 55%. The limit on
   lingering damage doesn't cover blasts and direct hits. The [options](../playtests/league/organizer/first-cast-rules.md) need measuring again
@@ -627,16 +627,24 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   On schedules 71 to 80 (600 duels each) it beats the beginner stand-in 63.2% of the time (64.2% before), and the spell it picks
   reaches in 44% of casts (29%). Switching on 75% made it too strong (68% against 58% on schedules 51 to 54). Measure with the
   league runner's `--bot=easy --versus --beginner --aim-error=8,8 --blame --reach`. In a quarter of its casts nothing ready reaches.
-- **Tactical raises the same wall again and again** (2026-12-23). Far from its rival with nothing that reaches, it casts Stone Screen
-  on the same spot up to seven turns in a row while every other spell is ready. Twelve such repeats in 20 matches on Gallows
-  Bridges, all in two of them. It could walk closer, as the Easy Bot now does. `easy_vs_tactical_gallows_bridges` counts them.
+- **The Tactical Bot goes where it can hit** (2026-12-24, on `feat/tactical-plays-better`). It cast nothing on about 60% of its turns, and the
+  repeated Stone Screen came from the same cause: nothing reached, and it couldn't get closer. A walk had 4 of the turn's 20 seconds and counted
+  as failed when it stopped short. Now it goes up to 160 px towards its rival, takes a walk that stops short, digs or blasts its way out when walled in, and
+  builds no wall against a rival more than 300 px away. It also rehearses its three best spells and the next best shots, not one shot each of six
+  spells. It won 101 of 160 duels against the bot before it (17.9 damage a turn against 15.0), and thinks 7% longer on average.
+- **Big spells the Tactical Bot hardly casts** (2026-12-24): Burning Veil, Sandfall, Fault Seeds, Fuse Garden, High Tide and Updraft. In 214 studied
+  turns with eight shots rehearsed for each ready spell, none of them hurt the rival on more than 2 turns, while Caldera did on 8 of 12, Windbreak on 12 of 28
+  and Geyser on 7 of 10. So its judging is not the reason. They need the rival close, or a second spell to set them off, which the bot doesn't plan for.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
   (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of
   self-harm to 0 in the test), but on the real maps Zephyr with four players still loses about 40 HP a life to its own arcs.
   In a trace of 120 trials, 123 of 314 fogs struck their caster, which had moved a median 7 px, and 60% of those were
   cast on a quarter of the fuel or less. Tried and dropped: no fog while Wet (26 HP a life, but half as many fogs), and no fog
-  with a wall behind and little fuel (no gain). What is left is choosing a place with a way out before casting.
+  with a wall behind and little fuel (no gain). Also tried and dropped (2026-12-24): fog only where it can get 32 px back, or 16 px back and
+  32 px up, and otherwise a few steps towards the rival first. Over 45 trials with two new and two old Zephyrs each it lost 33 HP a life to its
+  own arcs instead of 45, but dealt 61 a life instead of 71 and won 18 trials against 26. Position explains little: casters who got 48 px or more
+  away were still struck by 42% of their fogs (probably because the clouds of several Zephyrs run together).
 - **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
   regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
 - **A rival whose outline matches the gas around it is untested:** the orange player in fire, or the pink one in Hex Ooze.
