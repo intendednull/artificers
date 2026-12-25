@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
-use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use ui::{CanvasOp, QaId, Role, UiAction};
@@ -178,41 +178,53 @@ pub struct Press {
     /// True when `StrokeStart` was already emitted on press for a live-paint editor canvas.
     live_stroke: bool,
     /// Taken at press time so a cancelled press, drag or long press breaks a pair.
-    first_tap: Option<Duration>,
+    first_tap: Option<Tap>,
     dragged: bool,
 }
 
 const RUNE_PAIR: Duration = Duration::from_millis(450);
+/// Two taps this few drawn frames apart are a pair however long the frames took. A page sees a
+/// press only when it draws, so on a slow machine a quick double-click can look slower than it was.
+const RUNE_PAIR_FRAMES: u32 = 3;
+
+/// When a tap was completed.
+#[derive(Clone, Copy, Debug)]
+struct Tap {
+    at: Duration,
+    frame: u32,
+}
 
 /// A selection can outlive the pointer gesture by minutes. Never use it
 /// alone to authorize removal, or share a pair across mouse and touch.
 #[derive(Default)]
-struct RuneTaps(Option<(QaId, bool, Duration)>);
+struct RuneTaps {
+    last: Option<(QaId, bool, Tap)>,
+    /// Frames drawn so far.
+    frame: u32,
+}
 
 impl RuneTaps {
-    fn begin(&mut self, hit: Option<&Hit>, touch: bool) -> Option<Duration> {
-        let (id, was_touch, when) = self.0.take()?;
+    fn begin(&mut self, hit: Option<&Hit>, touch: bool) -> Option<Tap> {
+        let (id, was_touch, tap) = self.last.take()?;
         (was_touch == touch && matches!(hit, Some(Hit::Node(target)) if *target == id))
-            .then_some(when)
+            .then_some(tap)
     }
 
-    fn completed(
-        &mut self,
-        id: &QaId,
-        touch: bool,
-        now: Duration,
-        first: Option<Duration>,
-    ) -> bool {
-        if first
-            .and_then(|t| now.checked_sub(t))
-            .is_some_and(|age| age <= RUNE_PAIR)
-        {
-            self.0 = None;
-            true
-        } else {
-            self.0 = Some((id.clone(), touch, now));
-            false
-        }
+    fn completed(&mut self, id: &QaId, touch: bool, now: Duration, first: Option<Tap>) -> bool {
+        let tap = Tap {
+            at: now,
+            frame: self.frame,
+        };
+        // Both taps of a pair can also end in this very frame, before the second one could begin.
+        let same_frame = (self.last.as_ref())
+            .filter(|(last, by_touch, t)| last == id && *by_touch == touch && t.frame == tap.frame)
+            .map(|(_, _, t)| *t);
+        let paired = first.or(same_frame).is_some_and(|t| {
+            now.checked_sub(t.at).is_some_and(|age| age <= RUNE_PAIR)
+                || tap.frame.wrapping_sub(t.frame) <= RUNE_PAIR_FRAMES
+        });
+        self.last = (!paired).then(|| (id.clone(), touch, tap));
+        paired
     }
 
     fn dispatch(
@@ -650,6 +662,7 @@ pub fn pointer_and_keys(
     touches: Res<Touches>,
     keys: Res<ButtonInput<KeyCode>>,
     mut kb: MessageReader<KeyboardInput>,
+    mut clicks: MessageReader<MouseButtonInput>,
     hits: Res<HitList>,
     world_ctx: WorldInputContext,
     mut pointer: ResMut<Pointer>,
@@ -680,6 +693,11 @@ pub fn pointer_and_keys(
     } = &mut *locals;
     pointer.begin_frame();
     gate.feedback_captured = false;
+    rune_taps.frame = rune_taps.frame.wrapping_add(1);
+    // `mouse` shows one press a frame, even when a whole double-click fell into it.
+    let presses = (clicks.read())
+        .filter(|e| e.button == MouseButton::Left && e.state.is_pressed())
+        .count();
     #[cfg(target_arch = "wasm32")]
     if crate::feedback::active() {
         kb.clear();
@@ -730,7 +748,7 @@ pub fn pointer_and_keys(
             // Drop any in-flight press that started before entering the new screen so it can
             // never bleed onto an editor canvas (QA-Edge-Recovery P2-1).
             *press = Press::default();
-            rune_taps.0 = None;
+            rune_taps.last = None;
             touch_presses.clear();
         }
         let modal = !snap.open_modals.is_empty();
@@ -1316,7 +1334,7 @@ pub fn pointer_and_keys(
                 *map_wheel = 0.;
             }
             for ev in wheel.read() {
-                rune_taps.0 = None;
+                rune_taps.last = None;
                 press.first_tap = None;
                 if rail || c.arena_grid.is_some() {
                     *map_wheel += match ev.unit {
@@ -1585,6 +1603,12 @@ pub fn pointer_and_keys(
                             &action,
                             UiAction::Click(id) if id.as_str() == "btn.lobby.copy_link"
                         );
+                        if presses > 1 {
+                            press.first_tap = Some(Tap {
+                                at: tap_time,
+                                frame: rune_taps.frame,
+                            });
+                        }
                         rune_taps.dispatch(c, action, press, tap_time, None);
                         if is_copy {
                             maybe_share_room_link(c);
@@ -1648,7 +1672,7 @@ pub fn pointer_and_keys(
             if c.shell.model.feedback_active() || ev.state != ButtonState::Pressed {
                 continue;
             }
-            rune_taps.0 = None;
+            rune_taps.last = None;
             press.first_tap = None;
             for touch in touch_presses.values_mut() {
                 touch.first_tap = None;
@@ -2214,6 +2238,7 @@ mod tests {
         let hit = Hit::Node(card.clone());
         let mut taps = RuneTaps::default();
         let mut tap = |ms, touch| {
+            taps.frame += 10;
             let first = taps.begin(Some(&hit), touch);
             taps.completed(&card, touch, Duration::from_millis(ms), first)
         };
@@ -2226,6 +2251,30 @@ mod tests {
         assert!(!tap(920, true));
         assert!(taps.begin(None, true).is_none());
         assert!(taps.begin(Some(&hit), true).is_none());
+    }
+
+    #[test]
+    fn a_double_click_on_a_page_that_draws_slowly_is_still_a_pair() {
+        let card = ui::ids::CARD_CRAFT_RUNE.named("ball").unwrap();
+        let hit = Hit::Node(card.clone());
+        let pair = |frames: u32| {
+            let mut taps = RuneTaps::default();
+            let first = taps.begin(Some(&hit), false);
+            assert!(!taps.completed(&card, false, Duration::ZERO, first));
+            taps.frame += frames;
+            let first = taps.begin(Some(&hit), false);
+            // 300 ms a frame.
+            let now = Duration::from_millis(u64::from(frames) * 300);
+            taps.completed(&card, false, now, first)
+        };
+        assert!(pair(2) && pair(3), "press and release in the next frames");
+        assert!(!pair(4), "two separate clicks");
+
+        // Two fingers down and up within one frame: both begin before either ends.
+        let mut taps = RuneTaps::default();
+        let (a, b) = (taps.begin(Some(&hit), true), taps.begin(Some(&hit), true));
+        assert!(!taps.completed(&card, true, Duration::ZERO, a));
+        assert!(taps.completed(&card, true, Duration::ZERO, b));
     }
 
     /// The browser suite `suite_long_rail.json` drags for real; this names the rule.
@@ -2261,6 +2310,7 @@ mod tests {
         let slot = ui::ids::SLOT_CRAFT_RUNE.at(0).unwrap();
         let mut taps = RuneTaps::default();
         let mut tap = |id: &QaId, ms: u64, dragged| {
+            taps.frame += 10;
             let press = Press {
                 first_tap: taps.begin(Some(&Hit::Node(id.clone())), false),
                 dragged,
