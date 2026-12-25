@@ -317,21 +317,12 @@ fn a_payload_does_not_leak_through_existing_cover() {
     assert_eq!(w.within("Water", 60..W), 0);
 }
 
-/// B3. Fuse Garden laid its powder and never lit it. The recipe comes from the
-/// shipped starter, so these aims keep guarding it if the starter changes.
+/// B3. Fuse Garden laid its powder and never lit it. The ready-made book has another recipe by now;
+/// players keep copies of this one.
 #[test]
-fn fuse_garden_lights_its_own_powder() {
-    let books: serde_json::Value =
-        serde_json::from_str(include_str!("../../../content/workshop.json")).unwrap();
-    let recipe = books
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|b| b["spells"].as_array().unwrap())
-        .find(|s| s[0] == "Fuse Garden")
-        .and_then(|s| s[1].as_str())
-        .unwrap();
-    assert!(recipe.contains("transmute:Gunpowder"), "{recipe}");
+fn a_powder_garden_lights_its_own_powder() {
+    let recipe = "line transmute:Gunpowder trail size_up size_up size_up range_up short_fuse gas \
+                  element:Fire";
     for (stage, row) in [
         ("slab, level", wall(0, 92, 118)),
         ("slab, -5", wall(-5, 92, 118)),

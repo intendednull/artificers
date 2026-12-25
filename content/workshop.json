@@ -6,7 +6,7 @@
       ["Stone Screen", "brush:Stone range_up"],
       ["Firebomb", "ball lob element:Oil explosive size_up size_up cooldown_up"],
       ["Fire Drill", "line dig element:Fire range_up range_up range_up range_up range_up range_up range_up"],
-      ["Burning Veil", "gas element:Oil explosive size_up size_up"],
+      ["Burning Veil", "ball trail element:Oil explosive range_up size_up"],
       ["Crater Fan", "ball on_impact ball split split explosive size_up size_up power_up"],
       ["Caldera", "ball lob bounce bounce on_impact line volcano"]
     ]
@@ -32,7 +32,7 @@
       ["Solvent", "gas dig element:Acid range_up cooldown_up"],
       ["Geyser", "ball on_impact liquid:Acid explosive size_up size_up"],
       ["Cavern Mist", "ball dig on_impact gas element:ArcaneFlux size_up size_up"],
-      ["Fuse Garden", "line transmute:Gunpowder trail size_up size_up size_up range_up short_fuse gas element:Fire"]
+      ["Fuse Garden", "ball create_terrain:Acid size_up size_up size_up short_fuse liquid:Acid explosive range_up"]
     ]
   },
   {
@@ -42,8 +42,8 @@
       ["Ice Rampart", "line create_terrain:Ice~1818181818181818 size_up"],
       ["Drill Bit", "ball dig explosive cooldown_up"],
       ["Breach", "line dig range_up range_up size_up"],
-      ["Sandfall", "gas create_terrain:Sand explosive size_up"],
-      ["Fault Seeds", "line explosive pulse ball when_near line shatter"],
+      ["Sandfall", "ball create_terrain:Sand explosive size_up range_up"],
+      ["Fault Seeds", "ball range_up range_up pulse ball bounce explosive shatter power_up power_up power_up power_up"],
       ["Bastion", "ball create_terrain:Stone~818181818142423c explosive size_up size_up"]
     ]
   },
@@ -51,8 +51,8 @@
     "name": "Zephyr", "swift": "gust_wave",
     "spells": [
       ["Shock Fog", "gas element:Electricity cooldown_up"],
-      ["Updraft", "gas element:ArcaneFlux carry"],
-      ["High Tide", "liquid:Water range_up"],
+      ["Updraft", "ball element:ArcaneFlux explosive"],
+      ["High Tide", "ball element:Water trail"],
       ["Scouring Mist", "gas dig element:Water range_up"],
       ["Windbreak", "ball repulsion explosive force_up duration_up"],
       ["Steam Engine", "ball on_impact gas element:Water size_up size_up cooldown_up"],
