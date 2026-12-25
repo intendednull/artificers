@@ -26,6 +26,9 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **Volta's Chain Fork forks.** One electric Line with a Split replaces two Lines that left 3 degrees apart. Saved copies keep the old recipe.
 - **A gentler Easy Bot.** The full books had raised it to 70.2% of 600 duels against the beginner stand-in; it now wins 65.0%. With 25 health
   more than every rival it wastes half of its turns, and it swaps a spell that can't reach on 30% of turns instead of 50.
+- **Crowds of Balls are lighter to draw** (2026-12-25, built, not live). Marks that later Balls hide are left out, all projectiles share a few layers
+  instead of one sprite each, and converted colours are remembered. In the spell with the most Balls, medians of six runs in practice, together with
+  the start-up fix: script time over 9 s from 1,674 to 1,303 ms, and the page grows by 5 MiB instead of 14. The pictures are the same.
 
 **v0.40.0 (SIM 40, protocol 8) is live** from 2026-12-23. The desktop builds are published.
 

@@ -3105,6 +3105,7 @@ struct SimFx<'w, 's> {
     load: ResMut<'w, FxLoad>,
     hover: Res<'w, hover::HoverGauges>,
     ring_px: Local<'s, Vec<(Vec2, Color, f32)>>,
+    cover: Local<'s, crate::spell_fx::cover::Cover>,
 }
 
 /// One mesh per effect layer (`quad_batch.rs`): particles + shockwave rings, core flashes,
@@ -3331,27 +3332,26 @@ fn simulate(
     batches.parts.commit(meshes);
     batches.tips.clear();
     // Stamps and plain marks go into one layer, so each Ball covers the marks of those before it.
-    let tips = std::cell::RefCell::new(&mut batches.tips);
     let [u, v] = crate::spell_fx::glass::WHITE;
-    let mut rect = |x: i32, y: i32, w: i32, h: i32, colour: [u8; 4]| {
-        let (centre, size) = place(x, y, w, h);
-        tips.borrow_mut()
-            .push_stamp(centre, size, [u, v, u, v], colour);
-    };
-    let mut stamp = |s: crate::spell_fx::glass::Stamp| {
-        let (centre, size) = place(s.at.0, s.at.1, s.side, s.side);
-        tips.borrow_mut().push_stamp(centre, size, s.uv, s.colour);
-    };
-    source.for_each_emitter(|tip| {
-        crate::spell_fx::draw_tip(
-            tip,
-            &data.tables,
-            actors.size,
-            fx.reduced_flash,
-            Some(&mut stamp),
-            &mut rect,
-        );
-    });
+    sim_fx.cover.draw(
+        actors.size,
+        |tips| source.for_each_emitter(|tip| tips.push(tip)),
+        |tip, stamp, rect| {
+            crate::spell_fx::draw_tip(
+                tip,
+                &data.tables,
+                actors.size,
+                fx.reduced_flash,
+                Some(stamp),
+                rect,
+            );
+        },
+        |m| {
+            let centre = cell_to_world(m.middle(), actors.size);
+            let uv = m.uv.unwrap_or([u, v, u, v]);
+            batches.tips.push_stamp(centre, m.extent(), uv, m.colour);
+        },
+    );
     batches.tips.commit(meshes);
     batches.dye.clear();
     j.sweeps.dye.draw(
@@ -3815,7 +3815,9 @@ fn push_lights(
         j.flash_next = 0;
     }
     let (rmin, rmax, ps) = l.projectile;
-    for (i, b) in actors.bodies.iter().enumerate() {
+    // The light pass takes no more than this many.
+    let room = crate::post::MAX_LIGHTS.saturating_sub(lights.0.len());
+    for (i, b) in actors.bodies.iter().take(room).enumerate() {
         let (el, _) = actors.body_style(b, tables);
         let c = el.tip_color();
         let wob = ((j.frame as f32 * 0.4 + i as f32 * 1.7).sin() + 1.0) / 2.0;
