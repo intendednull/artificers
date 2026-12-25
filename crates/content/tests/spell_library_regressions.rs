@@ -476,3 +476,36 @@ fn an_almost_level_airburst_opens_clear_of_the_caster() {
         }
     }
 }
+
+/// Players stand about 300 px apart. These six ready-made spells used to reach some 100 px, so
+/// they hit nobody and changed nothing where it mattered.
+#[test]
+fn the_ready_made_books_big_spells_do_something_at_a_distance() {
+    let books: serde_json::Value =
+        serde_json::from_str(include_str!("../../../content/workshop.json")).unwrap();
+    let all: Vec<_> = (books.as_array().unwrap().iter())
+        .flat_map(|b| b["spells"].as_array().unwrap())
+        .collect();
+    for name in [
+        "Burning Veil",
+        "Sandfall",
+        "Fault Seeds",
+        "Fuse Garden",
+        "Updraft",
+        "High Tide",
+    ] {
+        let recipe = all.iter().find(|s| s[0] == name).unwrap()[1].as_str().unwrap();
+        // 200 px and more from the caster.
+        let far = usize::from(CASTER_X) + 50..W;
+        let best = [(20, 80), (30, 80), (40, 75), (45, 85)].map(|(degrees, power)| {
+            let row = open(degrees, power, CASTER_X + 75);
+            let (before, after) = (idle(&row), cast(&row, recipe));
+            let cells = (0..W * H)
+                .filter(|i| far.contains(&(i % W)) && before.cells[*i] != after.cells[*i])
+                .count();
+            (hurt(&after), cells)
+        });
+        println!("{name}: health lost and cells changed far away, per aim {best:?}");
+        assert!(best.iter().any(|(hurt, cells)| *hurt >= 10 || *cells >= 12), "{name}: {best:?}");
+    }
+}

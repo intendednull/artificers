@@ -63,8 +63,8 @@ These are the current results for [the five starter books](../content/workshop.j
 | Geoclast | Fault Seeds | 34 | 34 | 0 | 39s | 8 |
 | Geoclast | Bastion | 15 | 15 | 0 | 27.5s | 6 |
 | Zephyr | Shock Fog | 9 | 5 | 1 | 1.2s | 0 |
-| Zephyr | Updraft | 7 | 7 | 0 | 7.5s | 2 |
-| Zephyr | High Tide | 6 | 6 | 0 | 5s | 1 |
+| Zephyr | Updraft | 9 | 9 | 0 | 12.5s | 3 |
+| Zephyr | High Tide | 4 | 4 | 0 | 1.2s | 0 |
 | Zephyr | Scouring Mist | 9 | 9 | 0 | 12.5s | 3 |
 | Zephyr | Windbreak | 15 | 15 | 0 | 27.5s | 6 |
 | Zephyr | Steam Engine | 22 | 18 | 1 | 26s | 5 |
