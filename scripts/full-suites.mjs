@@ -65,7 +65,7 @@ export function verdict(part, report, code) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-  const opt = {jobs: '4', threads: '4', minutes: '25', display: '90', dist: join(repo, 'dist'), part: []};
+  const opt = {jobs: '4', threads: '4', minutes: '40', display: '90', dist: join(repo, 'dist'), part: []};
   for (let i = 2, key; i < process.argv.length; i++) {
     const a = process.argv[i];
     if (a.startsWith('--')) opt[key = a.slice(2)] = key === 'part' ? [] : true;

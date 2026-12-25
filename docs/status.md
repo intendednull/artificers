@@ -36,7 +36,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **Crowds of Balls are lighter to draw** (2026-12-25). Marks that later Balls hide are left out, all projectiles share a few layers
   instead of one sprite each, and converted colours are remembered. In the spell with the most Balls, medians of six runs in practice, together with
   the start-up fix: script time over 9 s from 1,674 to 1,303 ms, and the page grows by 5 MiB instead of 14. The pictures are the same.
-- **What everyday play costs** (2026-12-25, built, not live; whole matches with the ready-made books, `scripts/perf-match.mjs`). The largest shares of
+- **What everyday play costs** (2026-12-25; whole matches with the ready-made books, `scripts/perf-match.mjs`). The largest shares of
   script time are the simulation (22 to 23% in a six-player Live Trial), sending the drawing to the graphics card (15 to 16% in a four-player turn
   match) and sending the map (8 to 10% in Live Trials). The page grows in its first match by up to 48 MiB, then levels off.
   On an emulated slow phone, three fixes together: checking the bots' books again for every shot they try, 33 to 37 ms a second, is gone; the next
