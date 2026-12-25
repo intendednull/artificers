@@ -14,7 +14,15 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **Spells that split again and again are lighter to run and to draw.** A liquid jet looks up its cells instead of searching a list: that search
   was 77% of the simulation in a spell with hundreds of jets. A release works out its colours once, a large Ball is drawn from three stamps,
   and only layers that changed are uploaded. Results and pixels are the same. The most expensive known spells are a permanent test
-  (`crates/harness/tests/split_cascade.rs`). How much lag is left in play: not measured yet.
+  (`crates/harness/tests/split_cascade.rs`).
+- **How much lag is left** (2026-12-24, quiet desktop, software drawing, script time around one cast in practice, medians of 7 or 8 runs).
+  The kind of spell that lagged ("chain fire") had a worst frame of 90 ms under the v0.39.0 rules; since v0.40.0 it is 35 ms, and the page grows
+  by about 20 MiB instead of 41. The most expensive spell we know ("oil lake") still has a worst frame of 73 ms, after 105 ms in v0.40.0, though
+  the runs overlap. A plain Ball: 15 to 20 ms, unchanged. The update above made no measurable difference to chain fire.
+- **Start-up code runs once** (2026-12-24). The linker put 17 KB of it in front of every function the page can call: 13,317 runs by the middle of a
+  match, about 5% of all script time. `main` now runs it once (`crates/client/build.rs`), and `check-wasm-size.sh` refuses a build that has it back.
+- **A quick double-click in the Workshop counts on a slow page too** (2026-12-24). Two clicks had to be seen within 450 ms, and a page sees them only
+  when it draws. It was also why the Trial Lab walk timed out on slow machines.
 - **Volta's Chain Fork forks.** One electric Line with a Split replaces two Lines that left 3 degrees apart. Saved copies keep the old recipe.
 - **A gentler Easy Bot.** The full books had raised it to 70.2% of 600 duels against the beginner stand-in; it now wins 65.0%. With 25 health
   more than every rival it wastes half of its turns, and it swaps a spell that can't reach on 30% of turns instead of 50.
@@ -555,7 +563,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **A low ray can waste the whole Fan** (2026-12-23): the league script fires `ball straight explosive split split` level and does no damage at 100
   and 220 px, because the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. SIM 39 does the
   same. Check whether the bots do it too.
-- **CI never runs the tests inside the harness examples:** add `cargo nextest run -p harness --examples` (under a second once built).
 - **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three
   or more Splits, 17 points or more. In 270 duels at a 3 degree aim error the first to act won 72% and the loser never cast in 55%. The limit on
   lingering damage doesn't cover blasts and direct hits. The [options](../playtests/league/organizer/first-cast-rules.md) need measuring again
@@ -604,8 +611,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   or a lower sample rate on touch devices, which would about halve a battle track.
 - **`cast_seq` in the test bridge counts what a page showed** (2026-12-22), not what happened. After a freeze of more than three
   seconds, or a rejoin, older casts are left out on purpose (`play/catch_up.rs`). To check that pages agree, compare the turn's hash.
-- **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
-  knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
   label are gone from matches and the practice cavern. `Sim::guide_warnings` stays for the league tools only: guided
   scripts, `cast_census` and `guide_cost`. Do not add self-hit warnings for players.

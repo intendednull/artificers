@@ -11,6 +11,11 @@ import {cellToScreen} from './live-pick.mjs';
 import {checkPassCasts} from './walk-input.mjs';
 
 const MAP = 'Sunken Orchard';
+// Six times `ball element:Gunpowder on_impact ball explosive`, and a plain Ball. At the caster's own feet
+// it takes about 170 health, of 120: the first cast ends the player, wherever they stand and whatever
+// the bots do. (The ready-made books' big spells don't always, and then recharge for too long.)
+const BOOK = 'Quick Exit';
+const BOOK_CODE = 'arb2.020a517569636b2045786974' + '053a0041010a09003a004200'.repeat(6) + '013a0004';
 
 export async function walkLivePick({ui, send, evaluate, runStep, click, tap, touchDispatch, synced, mobile, W, H, shotDir, log}) {
   // Two fingers `scale` times as far apart, a few pixels a frame.
@@ -57,11 +62,21 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
   };
 
   for (const step of [
+    {do: 'click', id: 'station.hub.crafting'},
+    {do: 'click', id: 'tab.craft.custom.0'},
+    {do: 'click', id: 'btn.craft.import'},
+    {do: 'type', id: 'input.import.code', text: BOOK_CODE},
+    {do: 'click', id: 'btn.import.confirm'},
+    {expect: {node: 'input.craft.book_name', value: BOOK, modals: []}},
+    {do: 'click', id: 'btn.craft.save_back'},
+    {expect: {screen: 'screen.title'}},
     {do: 'click', id: 'station.hub.simulator'},
     {do: 'click', id: 'btn.title.quick_duel'},
     {wait: {settled: true}},
     {do: 'select', id: 'select.lobby.map', option: MAP},
     {do: 'select', id: 'select.lobby.play_style', option: 'Live Trial'},
+    {wait: {settled: true}},
+    {do: 'select', id: 'select.lobby.spellbook.0', option: `Custom 1: ${BOOK}`},
     {wait: {settled: true}},
     {do: 'click', id: 'btn.lobby.add_bot'},
     {wait: {settled: true}},
@@ -76,6 +91,8 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
     {wait: {until: {node: 'hud.banner.turn', value: 'Live Trial'}, timeout_ms: 5000}},
   ]) await runStep(step);
 
+  // The picture still brightens over the match's first frames, which a zoom at the same moment would hide.
+  await until((st) => st.tick >= 20, 'the match under way', 3_000);
   const start = await game();
   const [mw, mh] = start.respawn.map;
   assert.deepEqual([mw, mh], [1024, 576], `${MAP} is a Large map`);
@@ -101,23 +118,20 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
   const x0 = Math.min(...keys.map((b) => b.x)), y0 = Math.min(...keys.map((b) => b.y));
   const dockRect = {x: x0, y: y0, w: Math.max(...keys.map((b) => b.x + b.w)) - x0, h: Math.max(...keys.map((b) => b.y + b.h)) - y0};
 
-  // Knock the player out fast, at its own feet: the Ultimate first (a headless probe puts it
-  // down in about 5 s), then the heavy spells in turn. One Ultimate is not lethal on every spawn,
-  // and a spell that is recharging just refuses.
-  const heavy = [6, 5, 4, 2];
+  // The player knocks itself out, at its own feet. The first cast does it once the spawn shield is
+  // gone; the other copies are there in case a click gets lost.
+  let ready;
   for (let waited = 0; (await banner()) !== 'Knocked out'; waited += 100) {
     assert(waited < 30_000, 'the player knocked itself out within 30 s of game time');
     // Ten tries of 100 ms with each spell, so a cast has time to leave.
     if (waited % 1_000 === 0) {
       const {nodes} = await ui('snapshot');
-      const turn = (waited / 1_000) % heavy.length;
-      const ready = [...heavy.slice(turn), ...heavy.slice(0, turn)].map((s) => `btn.hud.spell.${s}`)
-        .find((id) => nodes[id]?.enabled);
+      ready = [0, 1, 2, 3, 4, 5].map((s) => `btn.hud.spell.${s}`).find((id) => nodes[id]?.enabled);
       // None is ready while the player is being knocked out: the next look sees the banner.
       if (ready) await runStep({do: 'click', id: ready});
     }
     const r = (await game()).respawn;
-    if (r.alive && r.me && r.view) {
+    if (ready && r.alive && r.me && r.view) {
       const pt = cellToScreen(r.view, r.map, [r.me[0], r.me[1] + 6]);
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
         await send('Input.dispatchMouseEvent', {type, x: pt.x, y: pt.y, button: type === 'mouseMoved' ? 'none' : 'left',

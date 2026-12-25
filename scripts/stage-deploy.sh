@@ -50,12 +50,7 @@ find "$web" -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.html' -o -name
   -o -name '*.json' -o -name '*.svg' -o -name '*.ron' -o -name '*.txt' \) -print0 \
   | xargs -0 -r brotli -q 11 -k -f
 
-rm -rf "$stage"
-mkdir -p "$stage"
-strip -o "$stage/relay" "$relay"
-cp -r "$web" "$stage/dist"
-# Distroless runs as nonroot: ensure every staged asset (feedback, music, sprites) is world-readable.
-chmod -R a+rX "$stage/dist"
+scripts/stage-files.sh "$relay" "$web" "$stage"
 echo "stage: relay $(du -h "$stage/relay" | cut -f1) ($(file -b "$stage/relay" | cut -d, -f1-2,4))"
 for w in "$stage"/dist/*.wasm; do
   echo "stage: $(basename "$w") $(du -h "$w" | cut -f1), brotli $(du -h "$w.br" | cut -f1)"
