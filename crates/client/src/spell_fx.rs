@@ -1,5 +1,6 @@
 //! Pixel layers shared by the live world and the practice cavern. All positions
 //! are in cells, with positive y down. The match batches these into one mesh.
+pub(crate) mod cover;
 mod dye;
 pub(crate) mod glass;
 mod marks;
@@ -914,59 +915,89 @@ mod tests {
         assert_ne!(a, pixels(BodyAdornments { age: 2, ..rich }));
     }
 
+    #[derive(Clone, Copy, PartialEq)]
+    enum How {
+        /// The glass row by row.
+        Rows,
+        Stamps,
+        /// Stamps, without the marks that are completely covered, as the match draws them.
+        Seen,
+    }
+
     /// Draws `balls` over each other on a small world, as the renderer does, and counts the quads.
-    fn paint(balls: &[BodyAdornments], tables: &Tables, stamps: bool) -> (Vec<[u32; 3]>, usize) {
-        const W: i32 = 160;
-        const H: i32 = 120;
+    /// There is a margin around the world, as for a camera at its edge.
+    fn paint(balls: &[BodyAdornments], tables: &Tables, how: How) -> (Vec<[u32; 3]>, usize) {
+        const ARENA: (u16, u16) = (160, 120);
+        const EDGE: i32 = 24;
+        const W: i32 = 160 + 2 * EDGE;
+        const H: i32 = 120 + 2 * EDGE;
         let texture = glass::image();
         let texels = texture.data.as_ref().unwrap();
         let wide = texture.width() as usize;
-        let world = vec![[90_000u32, 40_000, 160_000]; (W * H) as usize];
-        let canvas = std::cell::RefCell::new((world, 0usize));
-        let fill = |x: i32, y: i32, [r, g, b, a]: Rgba| {
-            if (0..W).contains(&x) && (0..H).contains(&y) {
-                let old = &mut canvas.borrow_mut().0[(y * W + x) as usize];
-                for (old, new) in old.iter_mut().zip([r, g, b]) {
-                    let (new, a) = (u32::from(new) * 1_000, u32::from(a));
-                    *old = (new * a + *old * (255 - a)) / 255;
-                }
-            }
-        };
-        for b in balls {
+        let mut world = vec![[90_000u32, 40_000, 160_000]; (W * H) as usize];
+        let mut marks = Vec::new();
+        if how == How::Seen {
+            cover::Cover::default().draw(
+                ARENA,
+                |tips| tips.extend(balls),
+                |tip, stamp, rect| draw_tip(tip, tables, ARENA, false, Some(stamp), rect),
+                |mark| marks.push(*mark),
+            );
+        } else {
+            let all = std::cell::RefCell::new(&mut marks);
             let mut stamp = |s: glass::Stamp| {
-                canvas.borrow_mut().1 += 1;
-                for y in 0..s.side {
-                    for x in 0..s.side {
+                all.borrow_mut().push(cover::Mark {
+                    at: s.at,
+                    size: (s.side, s.side),
+                    colour: s.colour,
+                    uv: Some(s.uv),
+                });
+            };
+            for b in balls {
+                draw_tip(
+                    *b,
+                    tables,
+                    ARENA,
+                    false,
+                    (how == How::Stamps).then_some(&mut stamp as &mut dyn FnMut(glass::Stamp)),
+                    &mut |x, y, w, h, colour| {
+                        all.borrow_mut().push(cover::Mark {
+                            at: (x, y),
+                            size: (w, h),
+                            colour,
+                            uv: None,
+                        });
+                    },
+                );
+            }
+        }
+        for m in &marks {
+            for y in 0..m.size.1 {
+                for x in 0..m.size.0 {
+                    if let Some(uv) = m.uv {
                         // The texel at the middle of this cell, as the sampler finds it.
                         let at = |from: f32, to: f32, k: i32, size: u32| {
-                            let t = (k as f32 + 0.5) / s.side as f32;
+                            let t = (k as f32 + 0.5) / m.size.0 as f32;
                             ((from + (to - from) * t) * size as f32) as usize
                         };
-                        let u = at(s.uv[0], s.uv[2], x, texture.width());
-                        let v = at(s.uv[1], s.uv[3], y, texture.height());
-                        if texels[(v * wide + u) * 4 + 3] > 0 {
-                            fill(s.at.0 + x, s.at.1 + y, s.colour);
+                        let u = at(uv[0], uv[2], x, texture.width());
+                        let v = at(uv[1], uv[3], y, texture.height());
+                        if texels[(v * wide + u) * 4 + 3] == 0 {
+                            continue;
+                        }
+                    }
+                    let (x, y) = (m.at.0 + x + EDGE, m.at.1 + y + EDGE);
+                    if (0..W).contains(&x) && (0..H).contains(&y) {
+                        let old = &mut world[(y * W + x) as usize];
+                        let a = u32::from(m.colour[3]);
+                        for (old, new) in old.iter_mut().zip(m.colour) {
+                            *old = (u32::from(new) * 1_000 * a + *old * (255 - a)) / 255;
                         }
                     }
                 }
-            };
-            draw_tip(
-                *b,
-                tables,
-                (W as u16, H as u16),
-                false,
-                stamps.then_some(&mut stamp as &mut dyn FnMut(glass::Stamp)),
-                &mut |x, y, w, h, colour| {
-                    canvas.borrow_mut().1 += 1;
-                    for y in y..y + h {
-                        for x in x..x + w {
-                            fill(x, y, colour);
-                        }
-                    }
-                },
-            );
+            }
         }
-        canvas.into_inner()
+        (world, marks.len())
     }
 
     #[test]
@@ -996,10 +1027,15 @@ mod tests {
                 ball(58, 60, 3),
                 ball(1, 118, 4),
             ];
-            let (rows, many) = paint(&balls, &tables, false);
-            let (stamps, few) = paint(&balls, &tables, true);
+            let (rows, many) = paint(&balls, &tables, How::Rows);
+            let (stamps, few) = paint(&balls, &tables, How::Stamps);
+            let (seen, fewest) = paint(&balls, &tables, How::Seen);
             assert!(rows == stamps, "size level {level}");
-            assert!(few <= many, "size level {level}: {few} quads for {many}");
+            assert!(rows == seen, "size level {level}, only what can be seen");
+            assert!(
+                fewest < few && few <= many,
+                "size level {level}: {fewest} of {few} of {many} quads"
+            );
         }
     }
 
@@ -1008,7 +1044,7 @@ mod tests {
     #[test]
     fn a_ball_takes_few_quads_however_large_it_is() {
         let tables = Tables::minimal();
-        let quads = |size_pct, stamps| {
+        let quads = |size_pct, how| {
             let ball = BodyAdornments {
                 at: Px { x: 80, y: 60 },
                 heading: (256, 0),
@@ -1019,13 +1055,45 @@ mod tests {
                 trigger: Some(TriggerKind::OnBounce),
                 ..Default::default()
             };
-            paint(&[ball], &tables, stamps).1
+            paint(&[ball], &tables, how).1
         };
-        let table = [100, 500].map(|size| (quads(size, false), quads(size, true)));
+        let table = [100, 500].map(|size| (quads(size, How::Rows), quads(size, How::Stamps)));
         eprintln!("quads of a ball by rows and by stamps, normal and large: {table:?}");
         for (rows, stamps) in table {
             assert!(stamps <= 48 && stamps < rows, "{table:?}");
         }
+    }
+
+    /// 600 Balls with a wide Repulsion field, close together: the most that one frame can have to
+    /// draw. All of them took 84,000 rectangles.
+    #[test]
+    fn a_crowd_of_balls_takes_no_more_quads_than_can_be_seen() {
+        let tables = Tables::minimal();
+        let crowd: Vec<_> = (0..600)
+            .map(|k| BodyAdornments {
+                at: Px {
+                    x: 70 + k * 7 % 23,
+                    y: 50 + k * 5 % 19,
+                },
+                heading: (256 - k % 512, k * 11 % 512 - 256),
+                size_pct: 240,
+                bounces: 9,
+                split: 5,
+                repulsion: true,
+                vortex_radius: 60,
+                explosive: true,
+                trigger: Some(TriggerKind::OnBounce),
+                ..Default::default()
+            })
+            .collect();
+        let (all, many) = paint(&crowd, &tables, How::Stamps);
+        let (seen, few) = paint(&crowd, &tables, How::Seen);
+        eprintln!("quads of a crowd: {many}, of them seen: {few}");
+        // The colours are in thousandths of a step.
+        let off = all.iter().flatten().zip(seen.iter().flatten());
+        let off = off.map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(off < 100, "{off} thousandths of a colour step");
+        assert!(many > 60_000 && few < many / 4, "{few} of {many}");
     }
 
     #[test]
