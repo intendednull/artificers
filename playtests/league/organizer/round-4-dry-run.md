@@ -1,6 +1,7 @@
 # Organizer notes: the dry run of round 4
 
-**Round 4 is on hold.** Gunpowder decides the early game, and the jobs don't clearly help. Entrants would mostly confirm both.
+**Round 4 is on hold.** On SIM 40 Gunpowder decides the early game, and the jobs don't clearly help. Entrants would mostly confirm both.
+[A second run](#the-same-again-on-sim-41) with a limit on Gunpowder settles the first point, not the second.
 Don't show this to entrants.
 
 SIM 40, `guided-3` scripts, aim error 3 degrees and 3 points of power, runner at `bc28327a`, 2026-12-24. No entrants. The
@@ -51,3 +52,36 @@ on those turns no job was ready, wanted or passed its own test.
 2. Let a job come before a nearest miss that has little chance to hit.
 
 One part of 12 matches was flown twice and came out the same.
+
+## The same again on SIM 41
+
+The unreleased SIM 41, where Gunpowder blasts take at most 45 health from each player until the caster's turn ends. Same books, seeds and aim error,
+runner at `18f95d05`, 2026-12-24 and 25. The scripts had one new rule as well: a job goes first when the best miss is 300 px or more
+from the rival. So the early game shows the limit, and the job counts show both changes together.
+
+| | SIM 40 | SIM 41 |
+| :--- | ---: | ---: |
+| Duels over on turn 1, of 90 | 33 | 5 |
+| Duels over by turn 2 | 46 | 9 |
+| Median turns of a duel | 2 | 4 |
+| Tables with someone out by turn 4, of 180 | 117 | 33 |
+| Seats that never acted, of 720 | 83 | 14 |
+| Median turns at a table | 21 | 23 |
+| Winners who dealt less than 30 health | 17 of 174 | 16 of 176 |
+| Turns spent on a job, by the five books with jobs | 12.1% | 12.9% |
+
+**The limit gives players back their first turn, and long matches stay about as long.** The order of the books hardly moved: the same three win most duels
+and the two built on big Splits still come last. Gunpowder stays worth taking.
+
+**The jobs still make no clear difference.** Over the five books they come to 7.5 points less than with the jobs off (8 less on SIM 40), over 360 seats.
+
+| Book | With jobs | Without | Difference over 72 matches | On SIM 40 |
+| :--- | ---: | ---: | ---: | ---: |
+| Dry Runaway (moves) | 1.58 | 1.39 | +14 | +7 |
+| Dry Poacher (traps) | 1.75 | 1.69 | +4 | +15.5 |
+| Dry Mason (walls) | 1.29 | 1.35 | -4 | -4 |
+| Dry Caretaker (one of each) | 1.68 | 1.74 | -4.5 | -9 |
+| Dry Bunker (a wall first) | 1.34 | 1.58 | -17 | -17.5 |
+
+Moves gained and an opening wall lost in both runs. The books without jobs also moved by up to 9.5 points, so one book's difference
+says little by itself. The rule for hopeless misses hardly raised the number of jobs.
