@@ -56,8 +56,8 @@ One part of 12 matches was flown twice and came out the same.
 ## The same again on SIM 41
 
 The unreleased SIM 41, where Gunpowder blasts take at most 45 health from each player until the caster's turn ends. Same books, seeds and aim error,
-runner at `18f95d05`, 2026-12-24 and 25. The scripts had one new rule as well: a job goes first when the best miss is 300 px or more
-from the rival. So the early game shows the limit, and the job counts show both changes together.
+runner at `18f95d05`, 2026-12-24 and 25. The scripts had one new rule as well: a job goes first when the best miss lands more than
+three times as far off as would still hit. So the early game shows the limit, and the job counts show both changes together.
 
 | | SIM 40 | SIM 41 |
 | :--- | ---: | ---: |
