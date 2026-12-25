@@ -37,8 +37,8 @@ These are the current results for [the five starter books](../content/workshop.j
 | Ignis | Ember Dart | 10 | 6 | 1 | 1.2s | 0 |
 | Ignis | Stone Screen | 4 | 4 | 0 | 1.2s | 0 |
 | Ignis | Firebomb | 16 | 12 | 1 | 15s | 3 |
-| Ignis | Fire Drill | 15 | 15 | 0 | 27.5s | 6 |
-| Ignis | Burning Veil | 12 | 12 | 0 | 20s | 4 |
+| Ignis | Fire Drill | 11 | 11 | 0 | 17.5s | 4 |
+| Ignis | Burning Veil | 16 | 16 | 0 | 30s | 6 |
 | Ignis | Crater Fan | 22 | 22 | 0 | 33s | 7 |
 | Ignis | Caldera | 21 | 21 | 0 | 32.5s | 7 |
 | Volta | Ice Pen | 4 | 4 | 0 | 1.2s | 0 |

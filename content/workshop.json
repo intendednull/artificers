@@ -5,10 +5,10 @@
       ["Ember Dart", "ball straight trail cooldown_up"],
       ["Stone Screen", "brush:Stone range_up"],
       ["Firebomb", "ball lob element:Oil explosive size_up size_up cooldown_up"],
-      ["Fire Drill", "line dig element:Fire range_up range_up range_up range_up range_up range_up range_up"],
-      ["Burning Veil", "gas element:Oil explosive size_up size_up"],
+      ["Fire Drill", "line dig element:Fire range_up range_up range_up"],
+      ["Burning Veil", "ball on_impact gas element:Fire duration_up"],
       ["Crater Fan", "ball on_impact ball split split explosive size_up size_up power_up"],
-      ["Caldera", "ball lob bounce bounce on_impact line volcano"]
+      ["Caldera", "ball lob bounce bounce when_near line volcano"]
     ]
   },
   {
