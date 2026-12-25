@@ -11,6 +11,13 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.40.0 in the browser** from 2026-12-24 (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **Five big ready-made spells reach the rival** (2026-12-25, next in the browser): Sandfall, Fault Seeds, Fuse Garden, Updraft and High Tide. On the same
+  turns of the same matches they could hurt the rival on 3 to 7% of turns; the new recipes on 26 to 56%. They trade damage for a heap of sand, a
+  minefield, a bed of acid, a ride and a soaking. In 240 duels between Tactical Bots the median stays at 7 turns, 17 end on turn 1 (25 before) and
+  every book wins 46 to 59% (36 to 65%). The Easy Bot wins 58.2% of 600 duels against the beginner stand-in (65.0%). Those numbers include a new Burning
+  Veil, which waits for SIM 41: Ignis is the default book, and that is part of the `sim_id`. Saved copies keep the old recipes.
+- **The Tactical Bot goes where it can hit** (2026-12-25, next in the browser). It walks closer, digs its way out and wastes fewer turns, and won 101 of 160
+  duels against the bot before it. With both seats played by it, the median duel lasts 7 turns instead of 17.
 - **Spells that split again and again are lighter to run and to draw.** A liquid jet looks up its cells instead of searching a list: that search
   was 77% of the simulation in a spell with hundreds of jets. A release works out its colours once, a large Ball is drawn from three stamps,
   and only layers that changed are uploaded. Results and pixels are the same. The most expensive known spells are a permanent test
@@ -566,6 +573,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **A low ray can waste the whole Fan** (2026-12-23): `ball straight explosive split split`, fired level, does no damage at 100 and 220 px, because
   the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. The Tactical Bot never wasted one
   (239 casts), since it plays its shots forward. Easy wasted all of them; it now looks at every ray and mostly takes another spell.
+- **Every first-turn knockout between Tactical Bots is Ignis' Caldera** (2026-12-25): 25 of 240 duels with the books of v0.40.0, on seven maps from 197 to
+  308 px apart, always by whoever goes first. For SIM 41: When Near instead of On Impact, so that the volcano waits for someone to come near.
 - **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three
   or more Splits, 17 points or more. In 270 duels at a 3 degree aim error the first to act won 72% and the loser never cast in 55%. The limit on
   lingering damage doesn't cover blasts and direct hits. The [options](../playtests/league/organizer/first-cast-rules.md) need measuring again
@@ -633,7 +642,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   On schedules 71 to 80 (600 duels each) it beats the beginner stand-in 63.2% of the time (64.2% before), and the spell it picks
   reaches in 44% of casts (29%). Switching on 75% made it too strong (68% against 58% on schedules 51 to 54). Measure with the
   league runner's `--bot=easy --versus --beginner --aim-error=8,8 --blame --reach`. In a quarter of its casts nothing ready reaches.
-- **The Tactical Bot goes where it can hit** (2026-12-24, on `feat/tactical-plays-better`). It cast nothing on about 60% of its turns, and the
+- **The Tactical Bot goes where it can hit** (2026-12-24, how it works). It cast nothing on about 60% of its turns, and the
   repeated Stone Screen came from the same cause: nothing reached, and it couldn't get closer. A walk had 4 of the turn's 20 seconds and counted
   as failed when it stopped short. Now it goes up to 160 px towards its rival, takes a walk that stops short, digs or blasts its way out when walled in, and
   builds no wall against a rival more than 300 px away. It also rehearses its three best spells and the next best shots, not one shot each of six
@@ -641,6 +650,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **Big spells the Tactical Bot hardly casts** (2026-12-24): Burning Veil, Sandfall, Fault Seeds, Fuse Garden, High Tide and Updraft. In 214 studied
   turns with eight shots rehearsed for each ready spell, none of them hurt the rival on more than 2 turns, while Caldera did on 8 of 12, Windbreak on 12 of 28
   and Geyser on 7 of 10. So its judging is not the reason. They need the rival close, or a second spell to set them off, which the bot doesn't plan for.
+  All but Burning Veil have new recipes since 2026-12-25. It still hardly casts Sandfall: 6 times in 240 duels.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
   (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of
