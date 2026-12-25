@@ -2052,7 +2052,7 @@ impl Sim {
         }
     }
 
-    fn info_tags(&self, m: MatId) -> MatTags {
+    pub(super) fn info_tags(&self, m: MatId) -> MatTags {
         self.tables.mat(m).map_or(MatTags::empty(), |p| p.tags)
     }
 
@@ -2603,7 +2603,7 @@ impl Sim {
         let (ux, uy) = (i32::from(b.dx), i32::from(b.dy));
         let r = i32::from((n.burrow_width / 2).max(1));
         let blocked = |x, y| {
-            self.blocks(x, y)
+            self.stops_shot(x, y, b.stage)
                 && (preview_bore.is_empty()
                     || self
                         .cell_mat(x, y)
