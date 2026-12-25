@@ -89,7 +89,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 40;
+pub const SIM_VERSION: u32 = 41;
 
 /// Most damage over time a player takes until their own turn ends: everything they stand in, cells
 /// and clouds together, and statuses such as Burning at turn start. Turn-based matches only: in a
