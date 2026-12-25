@@ -2867,19 +2867,14 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
       await waitLive(s => s.nodes['btn.craft.clear_spell']?.label === 'Undo clear'
         && s.nodes['slot.craft.rune.0']?.label === '(empty)', 'empty rail after Clear spell', 8000);
       const runePoint = center((await node('card.craft.rune.' + edit.rune)).bounds);
-      // This walk uses the real clock. A second hover plus a press held
-      // for two rendered frames can put clicks more than 450ms apart on
-      // software rendering. Send the second click at the same position, and
-      // on a machine too slow even for that, click twice again.
+      // A real double-click: four events at once, with no waiting for frames in between. On software
+      // rendering, waiting for two frames after each one made two single clicks of it.
       const placed = s => s.nodes['slot.craft.rune.0']?.label === edit.label;
-      for (let go = 1; go < 4 && !placed(await ui('snapshot')); go++) {
-        await mouseClick(runePoint);
-        await mouse('mousePressed',runePoint);
-        await mouse('mouseReleased',runePoint);
-        await synced();
-        await waitLive(placed, 'placed ' + edit.rune, 2000).catch(() => {});
-      }
-      const { nodes } = await waitLive(placed, 'placed ' + edit.rune, 2000);
+      await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: runePoint.x, y: runePoint.y, modifiers: mods});
+      await synced();
+      await Promise.all(['mousePressed', 'mouseReleased', 'mousePressed', 'mouseReleased']
+        .map((type, i) => mouse(type, runePoint, {clickCount: i < 2 ? 1 : 2})));
+      const { nodes } = await waitLive(placed, 'placed ' + edit.rune, 8000);
       if (nodes[tab].label !== 'Spell ' + (edit.slot + 1) || gold(nodes[tab])
           || nodes['meter.craft.spell_budget']?.value !== edit.cost
           || !nodes['meter.craft.book_budget']?.value.endsWith(' / 100')
