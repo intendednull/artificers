@@ -613,11 +613,30 @@ const RUN_UP = 48000;
 // A source must be told a little before its first sample, or it starts late against the next piece.
 const PIECE_START_DELAY_S = 0.05;
 
-const OGG_CRC = Uint32Array.from({ length: 256 }, (_, i) => {
+// Eight tables, for eight bytes at a time: byte by byte, the next pieces of a battle's layers held a slow phone
+// up for 30 to 60 ms, every eight seconds. Signed, so that no step makes a number too large for a small integer.
+const OGG_CRC = new Int32Array(8 * 256);
+for (let i = 0; i < 256; i++) {
   let r = i << 24;
-  for (let k = 0; k < 8; k++) r = r & 0x80000000 ? (r << 1) ^ 0x04c11db7 : r << 1;
-  return r >>> 0;
-});
+  for (let k = 0; k < 8; k++) r = r < 0 ? (r << 1) ^ 0x04c11db7 : r << 1;
+  OGG_CRC[i] = r;
+}
+for (let i = 256; i < OGG_CRC.length; i++) OGG_CRC[i] = (OGG_CRC[i - 256] << 8) ^ OGG_CRC[OGG_CRC[i - 256] >>> 24];
+
+/** The checksum of an Ogg page whose own checksum is still zero. */
+export function oggChecksum(b) {
+  const T = OGG_CRC;
+  const whole = b.length & ~7;
+  let c = 0;
+  let i = 0;
+  for (; i < whole; i += 8) {
+    c = T[1792 + (b[i] ^ (c >>> 24))] ^ T[1536 + (b[i + 1] ^ ((c >>> 16) & 255))]
+      ^ T[1280 + (b[i + 2] ^ ((c >>> 8) & 255))] ^ T[1024 + (b[i + 3] ^ (c & 255))]
+      ^ T[768 + b[i + 4]] ^ T[512 + b[i + 5]] ^ T[256 + b[i + 6]] ^ T[b[i + 7]];
+  }
+  for (; i < b.length; i++) c = (c << 8) ^ T[(c >>> 24) ^ b[i]];
+  return c;
+}
 
 // Samples in a packet (RFC 6716, 3.1).
 function opusPacketSamples(p) {
@@ -698,9 +717,7 @@ export function wrapOpus(opus, from, to) {
     view.setUint32(14, 1, true);
     view.setUint32(18, pages.length, true);
     out[26] = lacing.length;
-    let crc = 0;
-    for (let i = 0; i < out.length; i++) crc = ((crc << 8) ^ OGG_CRC[(crc >>> 24) ^ out[i]]) >>> 0;
-    view.setUint32(22, crc, true);
+    view.setInt32(22, oggChecksum(out), true);
     pages.push(out);
   };
   page([opus.head], 0, 2);
