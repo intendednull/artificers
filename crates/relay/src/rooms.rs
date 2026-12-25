@@ -649,7 +649,9 @@ mod tests {
                     until(&go, i as u64 + 1);
                     wait(i / 2 % 97);
                     let ok = if i % 2 == 0 {
-                        rooms.create("ABC234")
+                        // A code of its own: once the relay drains, the task of a room from an
+                        // earlier round removes its code, which would be this round's room too.
+                        rooms.create(&format!("R{i:05}"))
                     } else {
                         let secret = proto::PartySecret([7; 16]);
                         parties.create(secret, false, 9, None).is_ok()
