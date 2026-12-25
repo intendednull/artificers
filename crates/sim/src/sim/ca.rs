@@ -1165,25 +1165,7 @@ impl Sim {
         if na != a {
             self.put(x, y, na);
         }
-        for (k, s) in rule.spawn.iter().enumerate() {
-            let rs = mix64(r ^ SALT_SPAWN ^ k as u64);
-            if !roll(s.p, rs) {
-                continue;
-            }
-            let at = match s.at {
-                SpawnAt::Above => neighbour(x, y, 0, w, h),
-                SpawnAt::Below => neighbour(x, y, 2, w, h),
-                SpawnAt::Adjacent => (0..4)
-                    .filter_map(|d| neighbour(x, y, d, w, h))
-                    .find(|&(sx, sy)| self.state.cells[self.idx(sx, sy)].mat == MatId::AIR),
-            };
-            if let Some((sx, sy)) = at
-                && self.state.cells[self.idx(sx, sy)].mat == MatId::AIR
-            {
-                let fresh = self.product_cell(sx, sy, s.product, rs >> 16);
-                self.put(sx, sy, fresh);
-            }
-        }
+        self.spawn_products(rule, (x, y), r);
         match rule.effect {
             Some(ReactionEffect::Explode { blast } | ReactionEffect::FlashFill { blast }) => {
                 self.enqueue_chain_explode(x, y, blast, super::actors::NO_SEAT);
@@ -1221,6 +1203,89 @@ impl Sim {
             1
         } else {
             0
+        }
+    }
+
+    /// The by-products of a fired reaction, round the cell that sampled.
+    #[inline(always)]
+    fn spawn_products(&mut self, rule: &ReactionRule, (x, y): (u16, u16), r: u64) {
+        let (w, h) = (self.state.w, self.state.h);
+        for (k, s) in rule.spawn.iter().enumerate() {
+            let rs = mix64(r ^ SALT_SPAWN ^ k as u64);
+            if !roll(s.p, rs) {
+                continue;
+            }
+            let at = match s.at {
+                SpawnAt::Above => neighbour(x, y, 0, w, h),
+                SpawnAt::Below => neighbour(x, y, 2, w, h),
+                SpawnAt::Adjacent => (0..4)
+                    .filter_map(|d| neighbour(x, y, d, w, h))
+                    .find(|&(sx, sy)| self.state.cells[self.idx(sx, sy)].mat == MatId::AIR),
+            };
+            if let Some((sx, sy)) = at
+                && self.state.cells[self.idx(sx, sy)].mat == MatId::AIR
+            {
+                let fresh = self.product_cell(sx, sy, s.product, rs >> 16);
+                self.put(sx, sy, fresh);
+            }
+        }
+    }
+
+    /// A cell of `touch` that isn't there touches the cell at `at`, once. The cell takes its side of the
+    /// reaction. Of the other side only vapor appears, because nothing of the toucher is used up.
+    /// Returns whether an explosion or a discharge followed.
+    pub(super) fn touch_cell(
+        &mut self,
+        t: &Tables,
+        at: (u16, u16),
+        touch: MatId,
+        by: u8,
+        r: u64,
+    ) -> bool {
+        let (x, y) = at;
+        let c = self.state.cells[self.idx(x, y)];
+        let e = self.new_cell(touch, r);
+        // Either side may have the rule. `via` is the cell's own stand-in, such as burning oil as Fire.
+        let (rule, via, first) = match (lookup(t, e, c), lookup(t, c, e)) {
+            (Some((rule, _, via)), _) => (rule, via, false),
+            (None, Some((rule, via, _))) => (rule, via, true),
+            (None, None) => return false,
+        };
+        if !roll(rule.p, r >> 2) {
+            return false;
+        }
+        let a = (rule.a_becomes, rule.a_flag, rule.a_aux);
+        let b = (rule.b_becomes, rule.b_flag, rule.b_aux);
+        let ((becomes, flag, aux), other) = if first { (a, b.0) } else { (b, a.0) };
+        let vent = self.vent(at);
+        let new = self.react_side(t, vent, c, via, becomes, flag, aux, mix64(r ^ 0xA));
+        if new != c {
+            self.put(x, y, new);
+        }
+        if let Some(form) = other.and_then(|p| super::spell::crossing::vapor(t, p)) {
+            // A hiss, too thin to scald.
+            self.release_vapor(vent.0, vent.1, form, Some(super::gas::WISP));
+        }
+        self.spawn_products(rule, at, r);
+        if let Some(class) = rule.sfx {
+            self.stats.record(class, x);
+            self.stats
+                .record_contact(class, rule.verbs, (touch, c.mat), at);
+        }
+        match rule.effect {
+            Some(ReactionEffect::Explode { blast } | ReactionEffect::FlashFill { blast }) => {
+                self.enqueue_chain_explode(x, y, blast, by);
+                true
+            }
+            Some(ReactionEffect::Conduct)
+                if !via_charged(via)
+                    && self.info(new.mat).conductive
+                    && !new.flags.contains(CellFlags::CHARGED) =>
+            {
+                self.enqueue(Effect::Conduct { x, y });
+                true
+            }
+            _ => false,
         }
     }
 
