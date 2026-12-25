@@ -29,11 +29,14 @@ pub struct QuadBatch {
     pos: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     col: Vec<[f32; 4]>,
-    /// The last colour converted: rings and bursts repeat theirs.
-    last: ([f32; 3], [f32; 3]),
+    /// Colours already converted: thousands of particles repeat a few of them in every frame.
+    known: Box<[([f32; 3], [f32; 3]); KNOWN]>,
     /// The mesh holds only the degenerate placeholder quad (nothing to draw).
     mesh_empty: bool,
 }
+
+/// Converted colours that a layer remembers.
+const KNOWN: usize = 256;
 
 /// Smallest padded size, in quads, of a non-empty layer.
 const MIN_BUCKET: usize = 64;
@@ -75,7 +78,7 @@ impl QuadBatch {
             pos: Vec::new(),
             uv: Vec::new(),
             col: Vec::new(),
-            last: Default::default(),
+            known: Box::new([Default::default(); KNOWN]),
             mesh_empty: true,
         };
         b.push_placeholder();
@@ -117,11 +120,15 @@ impl QuadBatch {
         let linear = match color {
             Color::Srgba(c) => {
                 let srgb = [c.red, c.green, c.blue];
-                if self.last.0 != srgb {
+                let mixed = srgb.iter().fold(0u32, |h, v| {
+                    (h ^ v.to_bits()).wrapping_mul(0x9E37_79B1).rotate_left(15)
+                });
+                let known = &mut self.known[mixed as usize % KNOWN];
+                if known.0 != srgb {
                     let l = LinearRgba::from(c);
-                    self.last = (srgb, [l.red, l.green, l.blue]);
+                    *known = (srgb, [l.red, l.green, l.blue]);
                 }
-                let [r, g, b] = self.last.1;
+                let [r, g, b] = known.1;
                 [r, g, b, c.alpha]
             }
             _ => color.to_linear().to_f32_array(),
@@ -474,6 +481,21 @@ mod tests {
                     .to_f32_array()
             };
             assert_eq!(b.colors(), [want(a), want(a), want(255 - a)]);
+        }
+    }
+
+    #[test]
+    fn remembered_colours_are_right_when_they_share_a_place() {
+        let mut app = app();
+        let mut b = spawn(&mut app, false);
+        let colour = |i: u32| {
+            let part = |k: u32| ((i * k) % 1_009) as f32 / 1_008.0;
+            Color::srgba(part(7), part(31), part(113), part(3))
+        };
+        for i in (0..3_000).chain((0..3_000).rev().step_by(7)) {
+            b.clear();
+            b.push(Vec2::ZERO, Vec2::ONE, 0.0, colour(i));
+            assert_eq!(b.colors(), [colour(i).to_linear().to_f32_array()], "{i}");
         }
     }
 

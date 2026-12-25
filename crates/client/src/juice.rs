@@ -3815,7 +3815,9 @@ fn push_lights(
         j.flash_next = 0;
     }
     let (rmin, rmax, ps) = l.projectile;
-    for (i, b) in actors.bodies.iter().enumerate() {
+    // The light pass takes no more than this many.
+    let room = crate::post::MAX_LIGHTS.saturating_sub(lights.0.len());
+    for (i, b) in actors.bodies.iter().take(room).enumerate() {
         let (el, _) = actors.body_style(b, tables);
         let c = el.tip_color();
         let wob = ((j.frame as f32 * 0.4 + i as f32 * 1.7).sin() + 1.0) / 2.0;
