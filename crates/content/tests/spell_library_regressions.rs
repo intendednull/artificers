@@ -88,6 +88,8 @@ struct World {
     moved: i32,
     /// Damage the caster took from hitting walls.
     slam: u32,
+    /// Most cells changed at once 200 px and more from the caster.
+    far: usize,
 }
 
 impl World {
@@ -154,6 +156,8 @@ fn run(row: &Row, recipe: &str, fire: bool) -> World {
         sim.tick(TickInput::default(), &mut events);
     }
     let start = sim.artificers()[1].pos;
+    let whole: Vec<MatId> = sim.cells().iter().map(|c| c.mat).collect();
+    let mut far = 0;
     let aim = (row.degrees.rem_euclid(360) * 65536 / 360) as u16;
     let (mut blasts, mut flame, mut moved, mut slam) = (0, 0, 0, 0);
     for tick in 0..480 {
@@ -186,6 +190,12 @@ fn run(row: &Row, recipe: &str, fire: bool) -> World {
         if let Some(a) = sim.artificers().get(1) {
             moved = moved.max((a.pos.x - start.x).abs().max((a.pos.y - start.y).abs()));
         }
+        if tick % 8 == 0 {
+            let beyond = |i: usize| i % W >= usize::from(CASTER_X) + 50;
+            let changed = |(i, c): &(usize, &MatId)| beyond(*i) && **c != whole[*i];
+            let now: Vec<MatId> = sim.cells().iter().map(|c| c.mat).collect();
+            far = far.max(now.iter().enumerate().filter(changed).count());
+        }
         if let Some(g) = sim.gas_snapshot() {
             flame = flame.max(g.flame.iter().filter(|d| **d > 0).count());
         }
@@ -201,6 +211,7 @@ fn run(row: &Row, recipe: &str, fire: bool) -> World {
         flame,
         moved,
         slam,
+        far,
     }
 }
 
@@ -317,21 +328,12 @@ fn a_payload_does_not_leak_through_existing_cover() {
     assert_eq!(w.within("Water", 60..W), 0);
 }
 
-/// B3. Fuse Garden laid its powder and never lit it. The recipe comes from the
-/// shipped starter, so these aims keep guarding it if the starter changes.
+/// B3. Fuse Garden laid its powder and never lit it. The ready-made book has another recipe by now;
+/// players keep copies of this one.
 #[test]
-fn fuse_garden_lights_its_own_powder() {
-    let books: serde_json::Value =
-        serde_json::from_str(include_str!("../../../content/workshop.json")).unwrap();
-    let recipe = books
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|b| b["spells"].as_array().unwrap())
-        .find(|s| s[0] == "Fuse Garden")
-        .and_then(|s| s[1].as_str())
-        .unwrap();
-    assert!(recipe.contains("transmute:Gunpowder"), "{recipe}");
+fn a_powder_garden_lights_its_own_powder() {
+    let recipe = "line transmute:Gunpowder trail size_up size_up size_up range_up short_fuse gas \
+                  element:Fire";
     for (stage, row) in [
         ("slab, level", wall(0, 92, 118)),
         ("slab, -5", wall(-5, 92, 118)),
@@ -483,5 +485,40 @@ fn an_almost_level_airburst_opens_clear_of_the_caster() {
             let w = cast(&open(degrees, power, 150), "ball airburst ball explosive");
             assert_eq!((w.blasts, w.actors[0].2), (1, 200), "{degrees} at {power}");
         }
+    }
+}
+
+/// Players stand about 300 px apart. A thrown shot of these six must hurt someone there, or change
+/// the ground 200 px and more away. This is open, level ground: it says nothing about cover, where
+/// the clouds and beams they were before seldom got to anyone.
+#[test]
+fn the_ready_made_books_big_spells_do_something_at_a_distance() {
+    let books: serde_json::Value =
+        serde_json::from_str(include_str!("../../../content/workshop.json")).unwrap();
+    let all: Vec<_> = (books.as_array().unwrap().iter())
+        .flat_map(|b| b["spells"].as_array().unwrap())
+        .collect();
+    for name in [
+        "Burning Veil",
+        "Sandfall",
+        "Fault Seeds",
+        "Fuse Garden",
+        "Updraft",
+        "High Tide",
+    ] {
+        let recipe = all.iter().find(|s| s[0] == name).unwrap()[1]
+            .as_str()
+            .unwrap();
+        let best = [25, 30, 35, 40, 45, 55, 65, 75, 85].map(|power| {
+            let after = cast(&open(35, power, CASTER_X + 75), recipe);
+            (hurt(&after), after.far)
+        });
+        // A Ball on its way covers 64 cells and does not count.
+        println!("{name}: health lost and most cells changed far away, per aim {best:?}");
+        assert!(
+            best.iter()
+                .any(|(hurt, cells)| *hurt >= 10 || *cells >= 100),
+            "{name}: {best:?}"
+        );
     }
 }
