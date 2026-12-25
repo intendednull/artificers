@@ -72,19 +72,61 @@ impl Shots {
     }
 }
 
-/// Per `matches` call (see the assertion there). With the full books it is 12 on Gallows Bridges, in 2 of 20
-/// matches: a Tactical bot far from its rival raises the same Stone Screen turn after turn, with every
-/// other spell ready. In the backlog of docs/status.md.
-const MAX_N6_REPEATS: u32 = 15;
+/// Turns of the Tactical bot, and those it spent on the spot without a cast.
+#[derive(Default)]
+struct Idle {
+    /// Player, turn, where it began and whether it cast.
+    open: Option<(sim::ArtificerId, u32, [i32; 2], bool)>,
+    turns: u32,
+    idle: u32,
+}
+
+impl Idle {
+    fn see(&mut self, sim: &sim::Sim, ev: &[sim::SimEvent], tactical: impl Fn(u8) -> bool) {
+        let t = sim.turn();
+        let at = |id| {
+            let all = sim.artificers();
+            let found = all.into_iter().find(|w| w.id == id);
+            found.map(|w| [w.pos.x, w.pos.y])
+        };
+        if let Some(open) = self.open.as_mut() {
+            open.3 |= (ev.iter()).any(|e| matches!(e, sim::SimEvent::Cast { .. }));
+        }
+        if let Some((id, turn, from, cast)) = self.open
+            && turn != t.turn
+        {
+            self.open = None;
+            self.turns += 1;
+            let near = |to: [i32; 2]| (0..2).all(|k| (to[k] - from[k]).abs() < 8);
+            self.idle += u32::from(!cast && at(id).is_some_and(near));
+        }
+        if self.open.is_none()
+            && t.phase == sim::TurnPhase::Action
+            && let Some(id) = t.active_artificer.filter(|id| tactical(id.0))
+            && let Some(from) = at(id)
+        {
+            self.open = Some((id, t.turn, from, false));
+        }
+    }
+}
+
+/// Per `matches` call (see the assertion there).
+const MAX_N6_REPEATS: u32 = 10;
+/// Turns in a hundred.
+const MAX_IDLE_PCT: u32 = 35;
 
 fn matches(map: &str, p1: SeatKind, p2: SeatKind, seeds: std::ops::Range<u64>) {
     let mut wins = [0u32; 2];
     let mut draws = 0;
     let mut repeats = 0u32;
+    let mut idle = Idle::default();
     for seed in seeds {
         let spec = MatchSpec::duel(map, seed, p1, p2);
         let mut shots = Shots::default();
+        idle.open = None;
         let r = run(&spec, |sim, ev, _| {
+            let tactical = |seat: u8| [p1, p2][usize::from(seat)] == SeatKind::Bot(Tactical);
+            idle.see(sim, ev, tactical);
             // INV-5/6/8 every tick (A4 fixed the INV-6 lava-crust finding; it fails again).
             if let Err(e) = sim.check_actors() {
                 panic!("{map} seed {seed} tick {}: {e}", sim.tick_count());
@@ -125,13 +167,25 @@ fn matches(map: &str, p1: SeatKind, p2: SeatKind, seeds: std::ops::Range<u64>) {
             assert_eq!(s.failed_steps, 0, "{map} seed {seed} seat {i}: {s:?}");
         }
     }
-    eprintln!("{map} {p1:?} vs {p2:?}: wins {wins:?}, draws {draws}, N6 repeats {repeats}");
+    eprintln!(
+        "{map} {p1:?} vs {p2:?}: wins {wins:?}, draws {draws}, N6 repeats {repeats}, \
+         idle {} of {} Tactical turns",
+        idle.idle, idle.turns
+    );
     // QA2 N6: Tactical fired the same fruitless shot from the same spot three turns running
     // 302 times over this suite before it learned to reposition (gallows Easy v Tactical: 115);
     // 17 after. A stateless bot with nowhere reachable to go may still repeat.
     assert!(
         repeats <= MAX_N6_REPEATS,
         "{map} {p1:?} vs {p2:?}: {repeats} third-in-a-row identical fruitless Tactical shots"
+    );
+    // It used to stand still for more than half of its turns, on every map: nothing reached, and it took a
+    // walk that stopped short of its goal for a failure.
+    assert!(
+        idle.idle * 100 <= MAX_IDLE_PCT * idle.turns,
+        "{map} {p1:?} vs {p2:?}: Tactical stood still for {} of {} turns",
+        idle.idle,
+        idle.turns
     );
 }
 

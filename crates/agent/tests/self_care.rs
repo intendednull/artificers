@@ -503,6 +503,33 @@ fn easy_stays_beatable_and_still_blunders() {
     assert!((40..=150).contains(&dealt), "{dealt} to its rival");
 }
 
+/// The low ray of a level exploding Fan ends right beside its caster, and that blast sets off the
+/// others. Easy looks at every ray and takes something else, except when it is careless or its aim slips.
+#[test]
+fn easy_does_not_blow_its_fan_up_at_its_own_feet() {
+    let t = tables();
+    let mut book = starter(&t, "Ignis");
+    for i in 0..7 {
+        let fan = "ball straight explosive split split";
+        let recipe = if i == 0 { fan } else { "brush:Stone" };
+        *book.slot_mut(i).unwrap().0 =
+            content::starter::recipe(&t, usize::from(i), recipe).unwrap();
+    }
+    let (mut turns, mut wasted) = (0, 0);
+    for seed in 1..=20 {
+        for gap in [90, 130, 170, 210] {
+            let (sim, info) = floor(&t, &book, seed, gap);
+            let plan = Bot::new(BotKind::Easy, SeatId(0)).plan(&sim, &info);
+            turns += 1;
+            if matches!(plan.steps[..], [Step::Cast { slot: 0, .. }]) {
+                wasted += i32::from(play(&sim, &info, &plan)[1] == 0);
+            }
+        }
+    }
+    eprintln!("Fans, {wasted} for nothing in {turns} turns");
+    assert!(wasted * 100 <= 25 * turns, "{wasted} Fans hurt nobody");
+}
+
 /// An electric cloud strikes whoever still stands in it two thirds of a second later, its caster
 /// too. Tactical steps back and up in a Live Trial.
 #[test]
