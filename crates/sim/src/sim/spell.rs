@@ -5468,7 +5468,10 @@ impl Sim {
         // ask for many previews a tick, so only the default book, which no seat brought in, is checked here.
         let known = self.book(book).ok_or(RejectReason::BadSpell)?;
         let valid = || crate::validate_spellbook(&self.tables, known).is_ok();
-        debug_assert!(book == NO_SEAT || valid(), "an unchecked book in seat {book}");
+        debug_assert!(
+            book == NO_SEAT || valid(),
+            "an unchecked book in seat {book}"
+        );
         if book == NO_SEAT && !valid() {
             return Err(RejectReason::BadSpell);
         }
