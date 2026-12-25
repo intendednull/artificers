@@ -584,6 +584,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **The opening frame of a match is still about 120 to 170 ms on a slow phone** (2026-12-23, emulated at a quarter of the speed; it was
   160 to 218 ms, with four to six frames over 120 ms, and is now one or two). No single thing fills it. The first steps of the world are the
   largest part, about 36 ms; moving one of them to the next frame would save about 20 ms, but it touches the match's timing.
+  Tried again and left (lead, 2026-12-25): drawing targets made without uploading zeros (`perf/opening-frame`) take picture uploads in that frame from
+  5.0 to 1.5 ms, but five recordings each gave 133 to 166 ms before (median 137) and 100 to 192 after (152). Left in it: the bot's planning (0 to
+  27 ms) and starting the music (3 to 14, once 47). A session's first cast costs no more than its second.
 - **Shaders made ready at build time: measured, and left as they are** (lead, 2026-12-23). On a slow phone (emulated at a quarter of the speed,
   software drawing) preparing the shaders takes over a second of a load of almost seven. Reading 43 shader files and flattening them into the
   19 variants the game uses is 0.57 s of that, and a build step could do it. The rest is parsing the result (about 0.19 s) and the
