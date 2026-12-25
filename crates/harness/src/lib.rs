@@ -150,7 +150,7 @@ fn runes_books(tables: &Tables) -> Result<Vec<sim::Spellbook>, String> {
         "ball straight power_up",
         "ball homing_drift phase_step carry",
         "ball boomerang warp",
-        "ball sticky duration_up short_fuse line explosive",
+        "ball sticky duration_up when_near short_fuse line explosive",
         "ball lob airburst liquid:Lava",
         "line transmute:Gunpowder timed_fuse gas element:Slime",
         "ball split_ring split_ring element:Snow black_hole on_expire gas",
