@@ -152,7 +152,7 @@ fn runes_books(tables: &Tables) -> Result<Vec<sim::Spellbook>, String> {
         "ball boomerang warp",
         "ball sticky duration_up short_fuse line explosive",
         "ball lob airburst liquid:Lava",
-        "line timed_fuse gas element:Slime",
+        "line transmute:Gunpowder timed_fuse gas element:Slime",
         "ball split_ring split_ring element:Snow black_hole on_expire gas",
     ]
     .iter()
