@@ -36,8 +36,8 @@ Rules for all benchmarks:
 | :--- | :--- | :--- |
 | `artificers-cli bench` | Sim tick time for synthetic arenas | Now supports `churn`, `flood`, `liquids`, `fire`, `blast`, `spells`, `volley`, `react`, `paint`, `dig`, `runes`, `live`, `alchemy`, `tide`, sizes `S`/`M`/`L`/`XS`/`WIDE`/`TALL`/`WxH`, and `--json`. |
 | `scripts/perf-bench.mjs` | Multi-run native + WASM sim benchmarking, statistics, A/B comparison | New; wraps the CLI above. |
-| `scripts/perf-client.mjs` | Client CPU costs (upload packing, MatchView sync) and lockstep/net paths (`--tests net`) | Wraps the ignored tests below; emits the same schema as `perf-bench`. |
-| `crates/client` ignored tests | `time_cell_pack` (upload packing), `time_match_sync` (sim → client copy) | Run with `cargo test -p client --locked <name> -- --ignored --nocapture` in the full flake. |
+| `scripts/perf-client.mjs` | Client CPU costs (choosing the upload, MatchView sync) and lockstep/net paths (`--tests net`) | Wraps the ignored tests below; emits the same schema as `perf-bench`. |
+| `crates/client` ignored tests | `time_cell_rects` (choosing the upload), `time_match_sync` (sim → client copy) | Run with `cargo test -p client --locked <name> -- --ignored --nocapture` in the full flake. |
 | `crates/harness` ignored `time_net_paths` | Golden-replay tick, periodic `state_hash`, `snapshot`, `restore` | `cargo test -p harness --locked --lib time_net_paths -- --ignored --nocapture`; `perf-client --tests net`. |
 | `docs/perf/coverage.md` | Coverage matrix: what scenarios/gates exercise vs gaps | Update it when adding scenarios/features. |
 | Native headless client `--bench` | Frame time, sim/ticks, pack/write/upload stats per scene | `cargo run -p client -- --headless --bench --secs 3 --no-audio`; uses the offscreen renderer. |
@@ -250,12 +250,12 @@ nix develop
 # 5 runs of the ignored native client tests; writes artificers.perf.v1
 node scripts/perf-client.mjs run --runs 5 --out tests/out/perf-client.json
 node scripts/perf-bench.mjs compare tests/out/client-base.json tests/out/client-new.json
-# Add --tests pack,sync,net to also measure the harness lockstep/net paths
+# Add --tests rects,sync,net to also measure the harness lockstep/net paths
 # (golden-replay tick, state_hash, snapshot, restore) in the same result schema.
 ```
 
-`time_cell_pack` measures packing cells into the `Rgba8Uint` upload buffer for a full grid, a
-full-width dirty band, and one 32×32 chunk at 512×288, 768×432 and 1024×576. `time_match_sync`
+`time_cell_rects` measures choosing which rects of the `Rgba8Uint` cell texture to send, with a tenth, half
+and all of the chunks dirty, at 512×288, 768×432 and 1024×576. `time_match_sync`
 measures `MatchView::sync` (dirty-rect copy from sim to client shadow plus actor refresh) idle and
 with one painted cell per frame. Both print medians of seven batches of 200 calls; `perf-client`
 repeats the process for variance and emits the same schema as `perf-bench` so `compare` works.
