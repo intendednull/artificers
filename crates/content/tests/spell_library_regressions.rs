@@ -488,8 +488,9 @@ fn an_almost_level_airburst_opens_clear_of_the_caster() {
     }
 }
 
-/// Players stand about 300 px apart. These six ready-made spells used to reach some 100 px, so
-/// they hit nobody and changed nothing where it mattered.
+/// Players stand about 300 px apart. A thrown shot of these six must hurt someone there, or change
+/// the ground 200 px and more away. This is open, level ground: it says nothing about cover, where
+/// the clouds and beams they were before seldom got to anyone.
 #[test]
 fn the_ready_made_books_big_spells_do_something_at_a_distance() {
     let books: serde_json::Value =
