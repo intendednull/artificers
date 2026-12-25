@@ -88,6 +88,8 @@ struct World {
     moved: i32,
     /// Damage the caster took from hitting walls.
     slam: u32,
+    /// Most cells changed at once 200 px and more from the caster.
+    far: usize,
 }
 
 impl World {
@@ -154,6 +156,8 @@ fn run(row: &Row, recipe: &str, fire: bool) -> World {
         sim.tick(TickInput::default(), &mut events);
     }
     let start = sim.artificers()[1].pos;
+    let whole: Vec<MatId> = sim.cells().iter().map(|c| c.mat).collect();
+    let mut far = 0;
     let aim = (row.degrees.rem_euclid(360) * 65536 / 360) as u16;
     let (mut blasts, mut flame, mut moved, mut slam) = (0, 0, 0, 0);
     for tick in 0..480 {
@@ -186,6 +190,12 @@ fn run(row: &Row, recipe: &str, fire: bool) -> World {
         if let Some(a) = sim.artificers().get(1) {
             moved = moved.max((a.pos.x - start.x).abs().max((a.pos.y - start.y).abs()));
         }
+        if tick % 8 == 0 {
+            let beyond = |i: usize| i % W >= usize::from(CASTER_X) + 50;
+            let changed = |(i, c): &(usize, &MatId)| beyond(*i) && **c != whole[*i];
+            let now: Vec<MatId> = sim.cells().iter().map(|c| c.mat).collect();
+            far = far.max(now.iter().enumerate().filter(changed).count());
+        }
         if let Some(g) = sim.gas_snapshot() {
             flame = flame.max(g.flame.iter().filter(|d| **d > 0).count());
         }
@@ -201,6 +211,7 @@ fn run(row: &Row, recipe: &str, fire: bool) -> World {
         flame,
         moved,
         slam,
+        far,
     }
 }
 
@@ -494,18 +505,19 @@ fn the_ready_made_books_big_spells_do_something_at_a_distance() {
         "Updraft",
         "High Tide",
     ] {
-        let recipe = all.iter().find(|s| s[0] == name).unwrap()[1].as_str().unwrap();
-        // 200 px and more from the caster.
-        let far = usize::from(CASTER_X) + 50..W;
-        let best = [(20, 80), (30, 80), (40, 75), (45, 85)].map(|(degrees, power)| {
-            let row = open(degrees, power, CASTER_X + 75);
-            let (before, after) = (idle(&row), cast(&row, recipe));
-            let cells = (0..W * H)
-                .filter(|i| far.contains(&(i % W)) && before.cells[*i] != after.cells[*i])
-                .count();
-            (hurt(&after), cells)
+        let recipe = all.iter().find(|s| s[0] == name).unwrap()[1]
+            .as_str()
+            .unwrap();
+        let best = [25, 30, 35, 40, 45, 55, 65, 75, 85].map(|power| {
+            let after = cast(&open(35, power, CASTER_X + 75), recipe);
+            (hurt(&after), after.far)
         });
-        println!("{name}: health lost and cells changed far away, per aim {best:?}");
-        assert!(best.iter().any(|(hurt, cells)| *hurt >= 10 || *cells >= 12), "{name}: {best:?}");
+        // A Ball on its way covers 64 cells and does not count.
+        println!("{name}: health lost and most cells changed far away, per aim {best:?}");
+        assert!(
+            best.iter()
+                .any(|(hurt, cells)| *hurt >= 10 || *cells >= 100),
+            "{name}: {best:?}"
+        );
     }
 }
