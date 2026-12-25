@@ -389,18 +389,18 @@ impl Context<'_> {
             }
         }
         let Some(owner) = self.targets.get(i).copied().flatten().map(usize::from) else {
-            return Some(
-                if self
-                    .t
-                    .modules
-                    .get(usize::from(r.module))
-                    .is_some_and(|m| matches!(m.kind, ModuleKind::Trigger(_)))
-                {
-                    "Place this trigger between two emitters."
-                } else {
-                    "Place this rune after an emitter."
-                },
-            );
+            let kind = |r: &ModuleRef| self.t.modules.get(usize::from(r.module)).map(|m| &m.kind);
+            let trigger = |r: &ModuleRef| matches!(kind(r), Some(ModuleKind::Trigger(_)));
+            // What the rune would belong to: the last emitter or trigger before it.
+            let before = (self.rail[..i].iter().rev())
+                .find(|r| trigger(r) || matches!(kind(r), Some(ModuleKind::Delivery(_))));
+            return Some(if trigger(r) {
+                "Place this trigger between two emitters."
+            } else if before.is_some_and(trigger) {
+                "Nothing to change after this trigger yet. Place an emitter between them."
+            } else {
+                "Place this rune after an emitter."
+            });
         };
         if key == "on_bounce"
             || split::is_level(key) && sim::split_info(self.t, self.rail, i).is_some_and(|x| x.2)

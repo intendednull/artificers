@@ -55,6 +55,8 @@ const MAX_SPOTS: usize = 6;
 const FOLLOW_UP_MARGIN: i32 = 14;
 /// Spells without a blast, field or sensor must land this close to count as aimed at someone.
 const TOUCH: i32 = 12;
+/// A miss this wide, in hundredths of what would still hit, has little chance to do anything.
+const HOPELESS: i32 = 300;
 /// How far `guided-2` thinks a cast through: a throw across the map, and the three seconds a cloud
 /// or a pool takes to do its worst.
 const FORESIGHT: u32 = 300;
@@ -564,10 +566,14 @@ fn turn(
         });
         best = Some((rank, vec![step, last]));
     }
-    // Nowhere in reach has a good shot. Stuck in a fire, any way out will do.
-    if best.as_ref().is_none_or(|((off, ..), _)| *off > 100) {
+    // Nowhere in reach has a good shot. Stuck in a fire, any way out will do. And with a miss that will not
+    // come anywhere near, a job meant for another moment beats throwing a spell away.
+    let miss = best.as_ref().map_or(i32::MAX, |((off, ..), _)| *off);
+    if miss > 100 {
         let late = |job: Job, when: When| {
-            when == When::NoShot || burning && best.is_none() && job == Job::Move
+            when == When::NoShot
+                || miss > HOPELESS && when != When::Never
+                || burning && best.is_none() && job == Job::Move
         };
         if let Some((_, step)) = jobs::find(sim, info, script, book, &me, late) {
             let why = if burning { "burning" } else { "no_shot" };

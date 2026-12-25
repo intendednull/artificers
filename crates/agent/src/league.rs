@@ -871,6 +871,10 @@ mod tests {
             let (cast, _) = one_turn(&mut sim.clone(), &info, &off);
             assert_eq!((why(&off), cast), ("nothing", None));
         }
+        // Not hurt, but nothing to shoot either: better a wall now than a turn for nothing.
+        let hurt = serde_json::json!({"job": "wall", "when": "hurt", "below": 1});
+        let early = third(serde_json::json!({ "1": hurt })).unwrap();
+        assert_eq!(why(&early), "no_shot");
         let (sim, info) = range("ball explosive", 100, None);
         let shot = third(serde_json::json!({})).unwrap();
         assert_eq!(guided::plan(&sim, &info, SeatId(0), &shot).1.why, "shot");

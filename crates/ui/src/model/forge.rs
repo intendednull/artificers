@@ -2212,6 +2212,8 @@ mod tests {
         assert!(warn(&["ball", "on_bounce", "split"])[0].contains("add Bounce"));
         assert!(warn(&["ball", "bounce", "on_bounce", "split"]).is_empty());
         assert!(warn(&["ball", "brine", "on_impact", "gas", "aether"]).is_empty());
+        // The Ball before the trigger is no use to a rune after it.
+        assert!(warn(&["ball", "on_impact", "size_up"])[1].contains("Place an emitter between"));
     }
 
     #[test]
