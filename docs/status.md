@@ -19,6 +19,10 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   The kind of spell that lagged ("chain fire") had a worst frame of 90 ms under the v0.39.0 rules; since v0.40.0 it is 35 ms, and the page grows
   by about 20 MiB instead of 41. The most expensive spell we know ("oil lake") still has a worst frame of 73 ms, after 105 ms in v0.40.0, though
   the runs overlap. A plain Ball: 15 to 20 ms, unchanged. The update above made no measurable difference to chain fire.
+- **Start-up code runs once** (2026-12-24). The linker put 17 KB of it in front of every function the page can call: 13,317 runs by the middle of a
+  match, about 5% of all script time. `main` now runs it once (`crates/client/build.rs`), and `check-wasm-size.sh` refuses a build that has it back.
+- **A quick double-click in the Workshop counts on a slow page too** (2026-12-24). Two clicks had to be seen within 450 ms, and a page sees them only
+  when it draws. It was also why the Trial Lab walk timed out on slow machines.
 - **Volta's Chain Fork forks.** One electric Line with a Split replaces two Lines that left 3 degrees apart. Saved copies keep the old recipe.
 - **A gentler Easy Bot.** The full books had raised it to 70.2% of 600 duels against the beginner stand-in; it now wins 65.0%. With 25 health
   more than every rival it wastes half of its turns, and it swaps a spell that can't reach on 30% of turns instead of 50.
