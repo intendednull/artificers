@@ -23,6 +23,8 @@ use std::sync::LazyLock;
 
 /// A layer of coloured (optionally textured) quads rebuilt every frame into one mesh.
 pub struct QuadBatch {
+    /// Draws the layer; despawn it to end the layer.
+    pub entity: Entity,
     mesh: Handle<Mesh>,
     pos: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
@@ -68,6 +70,7 @@ impl QuadBatch {
         z: f32,
     ) -> Self {
         let mut b = Self {
+            entity: Entity::PLACEHOLDER,
             mesh: Handle::default(),
             pos: Vec::new(),
             uv: Vec::new(),
@@ -84,13 +87,14 @@ impl QuadBatch {
             alpha_mode: AlphaMode2d::Blend,
             ..default()
         });
-        commands.spawn((
+        let layer = commands.spawn((
             Mesh2d(mesh.clone()),
             MeshMaterial2d(mat),
             Transform::from_xyz(0.0, 0.0, z),
             // The mesh's bounds change every frame; the batch spans the whole world anyway.
             NoFrustumCulling,
         ));
+        b.entity = layer.id();
         b.mesh = mesh;
         b
     }

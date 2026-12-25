@@ -64,6 +64,17 @@ fn dot(rect: &mut Rect<'_>, p: Vec2, size: i32, colour: Rgba) {
     rect(p.x.round() as i32, p.y.round() as i32, size, size, colour);
 }
 
+fn ball_radius(b: &BodyAdornments) -> i32 {
+    i32::from(sim::enhancement::ball_radius_hundredths(b.size_pct).div_ceil(100))
+}
+
+/// Whether the glass of this Ball lies over all of the small orb that every projectile without a
+/// drawing of its own gets (`sprites.rs`). It doesn't for the small Balls of a Split, and the glass
+/// of a Ball that carries a player is see-through.
+pub(crate) fn hides_orb(b: &BodyAdornments) -> bool {
+    b.emitter == EmitterHead::Ball && b.carry_from.is_none() && ball_radius(b) >= 4
+}
+
 /// Build the projectile around a dark rim and a tinted glass centre. A modifier
 /// adds its own moving mark without having to choose a single dominant effect.
 /// With `stamp` the glass of a Ball is three stamps of [`glass::image`], else rows.
@@ -86,9 +97,7 @@ pub(crate) fn draw_tip(
     let side = dir.perp();
     let t = f32::from(b.age);
     let radius = match b.emitter {
-        EmitterHead::Ball => {
-            i32::from(sim::enhancement::ball_radius_hundredths(b.size_pct).div_ceil(100))
-        }
+        EmitterHead::Ball => ball_radius(&b),
         EmitterHead::Brush | EmitterHead::Liquid => i32::from(b.width / 2).max(2),
         EmitterHead::Gas => i32::from(b.width / 6).clamp(3, 9),
     };

@@ -18,7 +18,7 @@ const HIGH: i32 = 256;
 
 /// The spans of row `y`: (offset from the centre, width) of the outline, the glass and the shade
 /// on its lower right. The last two are absent at the poles.
-pub(super) fn row(radius: i32, y: i32) -> [Option<(i32, i32)>; 3] {
+pub(crate) fn row(radius: i32, y: i32) -> [Option<(i32, i32)>; 3] {
     let r = radius as f32;
     let w = ((r + 0.35).powi(2) - (y * y) as f32).sqrt() as i32;
     let inside = w > 0 && y.abs() < radius;

@@ -354,20 +354,25 @@ struct EyeOverlay;
 struct StaffPivot;
 #[derive(Component)]
 struct StaffTip;
-#[derive(Component)]
-struct ProjectileSprite {
-    id: BodyId,
-    age: f32,
-    generation: u64,
-}
 
+/// Halos in one mesh, and the orbs of each picture in another: a cascade has hundreds of bodies,
+/// and a sprite for each of them cost more than all of their marks.
 /// Scratch vectors retain their capacity, even across a burst of bodies.
 /// No idle mesh is created before there is a visible projectile.
 #[derive(Default)]
 struct ProjectileLayer {
-    batch: Option<QuadBatch>,
-    index: Vec<(BodyId, usize)>,
-    seen: Vec<bool>,
+    halos: Option<QuadBatch>,
+    orbs: Vec<OrbLayer>,
+    /// The age of each body, by ID, now and in the frame before.
+    ages: Vec<(BodyId, f32)>,
+    before: Vec<(BodyId, f32)>,
+    generation: u64,
+}
+
+struct OrbLayer {
+    picture: (ProjectileShape, ElementColors, u8),
+    size: Vec2,
+    batch: QuadBatch,
 }
 
 pub struct SpritePlugin;
@@ -1877,22 +1882,29 @@ fn sync_projectiles(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     actors: Res<Actors>,
-    mut sprites: Query<(Entity, &mut ProjectileSprite, &mut Sprite, &mut Transform)>,
+    source: Option<Res<crate::scene::WorldSource>>,
     mut layer: Local<ProjectileLayer>,
 ) {
     let Some(mut art) = art else { return };
+    let ProjectileLayer {
+        halos,
+        orbs,
+        ages,
+        before,
+        generation,
+    } = &mut *layer;
     if actors.bodies.is_empty() {
-        if let Some(batch) = layer.batch.as_mut() {
-            batch.clear();
-            batch.commit_small(&mut meshes);
+        ages.clear();
+        if let Some(halos) = halos {
+            halos.clear();
+            halos.commit_small(&mut meshes);
         }
-        for (entity, ..) in &sprites {
-            commands.entity(entity).despawn();
+        for orb in orbs.drain(..) {
+            commands.entity(orb.batch.entity).despawn();
         }
         return;
     }
-    let ProjectileLayer { batch, index, seen } = &mut *layer;
-    let batch = batch.get_or_insert_with(|| {
+    let halos = halos.get_or_insert_with(|| {
         QuadBatch::spawn(
             &mut commands,
             &mut meshes,
@@ -1901,64 +1913,70 @@ fn sync_projectiles(
             Z_PROJECTILE - 0.06,
         )
     });
-    batch.clear();
+    halos.clear();
+    for orb in orbs.iter_mut() {
+        orb.batch.clear();
+    }
     // Body IDs can be sparse and body order can change during rollback.
-    index.clear();
-    index.extend(actors.bodies.iter().enumerate().map(|(i, b)| (b.id, i)));
-    index.sort_unstable_by_key(|&(id, _)| id);
-    seen.clear();
-    seen.resize(actors.bodies.len(), false);
+    std::mem::swap(ages, before);
+    ages.clear();
+    if *generation != actors.match_generation {
+        *generation = actors.match_generation;
+        before.clear();
+    }
     let slow = time_scale.as_deref().map_or(1.0, |ts| ts.scale);
     let dt = if clock.hold > 0.0 {
         0.0
     } else {
         time.delta_secs().min(0.05) * slow
     };
-    let mut render = |b: &sim::BodyView, age: f32| {
+    for b in &actors.bodies {
+        let age = before
+            .binary_search_by_key(&b.id, |&(id, _)| id)
+            .map_or(0., |i| before[i].1 + dt);
+        ages.push((b.id, age));
         let (el, shape) = actors.body_style(b, &data.tables);
-        let (anim, transform) = projectile_frame(b, actors.size, shape, el, age, batch);
-        let image = art
-            .projectiles
-            .entry((shape, el, anim))
-            .or_insert_with(|| images.add(projectile_image(shape, el, anim)));
-        (image.clone(), transform)
-    };
-    for (entity, mut ps, mut sprite, mut transform) in &mut sprites {
-        if ps.generation != actors.match_generation {
-            commands.entity(entity).despawn();
+        let (anim, transform) = projectile_frame(b, actors.size, shape, el, age, halos);
+        let tip = source.as_ref().and_then(|s| s.emitter(b.id));
+        if tip.is_some_and(|tip| crate::spell_fx::hides_orb(&tip)) {
             continue;
         }
-        let Ok(found) = index.binary_search_by_key(&ps.id, |&(id, _)| id) else {
-            commands.entity(entity).despawn();
-            continue;
-        };
-        let i = index[found].1;
-        seen[i] = true;
-        ps.age += dt;
-        let (image, next) = render(&actors.bodies[i], ps.age);
-        if sprite.image != image {
-            sprite.image = image;
-        }
-        if *transform != next {
-            *transform = next;
-        }
+        let picture = (shape, el, anim);
+        let at = orbs.iter().position(|orb| orb.picture == picture);
+        let at = at.unwrap_or_else(|| {
+            let image = art
+                .projectiles
+                .entry(picture)
+                .or_insert_with(|| images.add(projectile_image(shape, el, anim)));
+            let size = images.get(&*image).map_or(Vec2::ONE, Image::size_f32);
+            let texture = Some(image.clone());
+            let batch = QuadBatch::spawn(
+                &mut commands,
+                &mut meshes,
+                &mut materials,
+                texture,
+                Z_PROJECTILE,
+            );
+            orbs.push(OrbLayer {
+                picture,
+                size,
+                batch,
+            });
+            orbs.len() - 1
+        });
+        let orb = &mut orbs[at];
+        orb.batch.push(
+            transform.translation.truncate(),
+            orb.size * transform.scale.truncate(),
+            transform.rotation.to_euler(EulerRot::ZYX).0,
+            Color::WHITE,
+        );
     }
-    for (b, &present) in actors.bodies.iter().zip(seen.iter()) {
-        if present {
-            continue;
-        }
-        let (image, transform) = render(b, 0.);
-        commands.spawn((
-            ProjectileSprite {
-                id: b.id,
-                age: 0.,
-                generation: actors.match_generation,
-            },
-            Sprite::from_image(image),
-            transform,
-        ));
+    ages.sort_unstable_by_key(|&(id, _)| id);
+    halos.commit_small(&mut meshes);
+    for orb in orbs {
+        orb.batch.commit_small(&mut meshes);
     }
-    batch.commit_small(&mut meshes);
 }
 
 #[cfg(test)]
@@ -2010,85 +2028,153 @@ mod tests {
         }
     }
 
-    fn projectile_mesh(world: &mut World) -> &Mesh {
-        let mut q = world.query::<&Mesh2d>();
-        let id = q.single(world).unwrap().0.id();
-        world.resource::<Assets<Mesh>>().get(id).unwrap()
+    fn module(app: &App, id: &str) -> u8 {
+        let tables = &app.world().resource::<GameData>().tables;
+        tables.modules.iter().position(|m| m.id == id).unwrap() as u8
+    }
+
+    /// The corners of the halos, or of all orbs, without the padding.
+    fn drawn(world: &mut World, halos: bool) -> Vec<Vec3> {
+        use bevy::mesh::VertexAttributeValues::{Float32x3, Float32x4};
+        let mut q = world.query::<(&Mesh2d, &Transform)>();
+        let ids: Vec<_> = q
+            .iter(world)
+            .filter(|(_, t)| (t.translation.z < Z_PROJECTILE) == halos)
+            .map(|(m, _)| m.0.id())
+            .collect();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let mut out = Vec::new();
+        for mesh in ids.into_iter().map(|id| meshes.get(id).unwrap()) {
+            let (Some(Float32x3(at)), Some(Float32x4(colour))) = (
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION),
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR),
+            ) else {
+                panic!("missing position or colour")
+            };
+            let seen = at.iter().zip(colour).filter(|(_, c)| c[3] > 0.);
+            out.extend(seen.map(|(p, _)| Vec3::from(*p)));
+        }
+        out
     }
 
     #[test]
-    fn projectile_halos_use_one_material_and_track_every_visible_body() {
-        use bevy::mesh::VertexAttributeValues;
+    fn projectiles_use_two_layers_however_many_bodies_there_are() {
         let mut app = projectile_app();
         app.update();
         assert!(app.world().resource::<Assets<Mesh>>().is_empty());
-        let bolt = app
-            .world()
-            .resource::<GameData>()
-            .tables
-            .modules
-            .iter()
-            .position(|m| m.id == "spark_bolt")
-            .unwrap() as u8;
+        let bolt = module(&app, "spark_bolt");
         for count in [1, 5, 64, 256, 65, 3, 0, 0, 1] {
             let actors = &mut *app.world_mut().resource_mut::<Actors>();
             actors.bodies = (0..count).rev().map(|i| sample(i * 31 + 3, bolt)).collect();
             app.update();
             let world = app.world_mut();
-            let mut q = world.query_filtered::<&Transform, With<ProjectileSprite>>();
-            assert_eq!(q.iter(world).count(), count as usize);
-            assert_eq!(world.resource::<Assets<ColorMaterial>>().len(), 1);
-            assert_eq!(world.resource::<Assets<Mesh>>().len(), 1);
-            let mesh = projectile_mesh(world);
-            let VertexAttributeValues::Float32x4(colors) =
-                mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
-            else {
-                panic!("missing color")
+            let layers = if count == 0 { 1 } else { 2 };
+            assert_eq!(world.query::<&Mesh2d>().iter(world).count(), layers);
+            assert_eq!(drawn(world, true).len(), count as usize * 4);
+            assert_eq!(drawn(world, false).len(), count as usize * 4);
+        }
+    }
+
+    /// The orb of a sprite of 5x5 pixels at the same place, size and turn as before the layers.
+    #[test]
+    fn a_projectile_is_drawn_at_its_cell_from_its_first_frame() {
+        let mut app = projectile_app();
+        let bolt = module(&app, "spark_bolt");
+        app.world_mut().resource_mut::<Actors>().bodies = vec![sample(7, bolt)];
+        app.update();
+        let world = app.world_mut();
+        for (halos, width) in [
+            (false, 5. * (1.16 + 0.12 * 0.5)),
+            (
+                true,
+                HALO_DIAMETER as f32 * (1.16 + 0.12 * 0.5) * (1.30 + 0.28 * 0.5),
+            ),
+        ] {
+            let at = drawn(world, halos);
+            let middle = (at[0] + at[2]) / 2.;
+            assert!(middle.distance(Vec3::new(-148.5, 68.5, 0.)) < 0.001);
+            assert!((at[1].x - at[0].x - width).abs() < 0.001);
+            assert!((at[2].y - at[1].y - width).abs() < 0.001);
+        }
+        // A new match starts over: an orb pulses with its age.
+        let first = drawn(world, false);
+        let pass = |app: &mut App| {
+            let mut time = app.world_mut().resource_mut::<Time<Real>>();
+            time.advance_by(std::time::Duration::from_millis(20));
+            app.update();
+            drawn(app.world_mut(), false)
+        };
+        assert_ne!(pass(&mut app), first);
+        app.world_mut().resource_mut::<Actors>().match_generation += 1;
+        assert_eq!(pass(&mut app), first);
+    }
+
+    /// Reads the orb's picture around the middle of a Ball. Its middle is one row higher.
+    #[test]
+    fn an_orb_is_left_out_only_where_the_glass_covers_all_of_it() {
+        let el = ElementColors::from_hex("#80FF33", "#6CE026", "#C7FF66");
+        let orb = projectile_image(ProjectileShape::Bolt, el, 0).data.unwrap();
+        for size_pct in (10..=1_000).step_by(10) {
+            let ball = sim::view::BodyAdornments {
+                size_pct,
+                ..Default::default()
             };
-            assert_eq!(
-                colors.iter().filter(|c| c[3] > 0.).count(),
-                count as usize * 4
-            );
-            if count == 1 {
-                assert_eq!(mesh.count_vertices(), 16);
+            let radius = i32::from(sim::enhancement::ball_radius_hundredths(size_pct));
+            let radius = (radius + 99) / 100;
+            let mut shows = false;
+            for scale in [1.16f32, 1.22, 1.28] {
+                for (x, y) in (-6i32..=6).flat_map(|y| (-6i32..=6).map(move |x| (x, y))) {
+                    let texel = |v: i32| (v as f32 + 2.5 * scale) / scale;
+                    let (tx, ty) = (texel(x), texel(y + 1));
+                    let inside = (0. ..5.).contains(&tx) && (0. ..5.).contains(&ty);
+                    if !inside || orb[(ty as usize * 5 + tx as usize) * 4 + 3] == 0 {
+                        continue;
+                    }
+                    let glass = y.abs() <= radius
+                        && crate::spell_fx::glass::row(radius, y)[0]
+                            .is_some_and(|(from, wide)| (from..from + wide).contains(&x));
+                    shows |= !glass;
+                }
             }
+            assert_eq!(crate::spell_fx::hides_orb(&ball), !shows, "{size_pct}%");
         }
     }
 
     #[test]
-    fn projectile_first_frame_has_a_position_and_rematch_drops_stale_ages() {
-        use bevy::mesh::VertexAttributeValues;
-        let mut app = projectile_app();
-        let bolt = app
-            .world()
-            .resource::<GameData>()
-            .tables
-            .modules
-            .iter()
-            .position(|m| m.id == "spark_bolt")
-            .unwrap() as u8;
-        app.world_mut().resource_mut::<Actors>().bodies = vec![sample(7, bolt)];
-        app.update();
-        let world = app.world_mut();
-        let mut q = world.query::<(Entity, &mut ProjectileSprite, &Transform)>();
-        let (first, mut sprite, transform) = q.single_mut(world).unwrap();
-        assert_eq!(transform.translation, Vec3::new(-148.5, 68.5, Z_PROJECTILE));
-        sprite.age = 5.;
-        let mesh = projectile_mesh(world);
-        let VertexAttributeValues::Float32x3(pos) =
-            mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
-        else {
-            panic!("missing position")
-        };
-        let center = (Vec3::from(pos[0]) + Vec3::from(pos[2])) / 2.;
-        assert!(center.distance(Vec3::new(-148.5, 68.5, 0.)) < 0.001);
-        let width = HALO_DIAMETER as f32 * (1.16 + 0.12 * 0.5) * (1.30 + 0.28 * 0.5);
-        assert!((pos[1][0] - pos[0][0] - width).abs() < 0.001);
-        app.world_mut().resource_mut::<Actors>().match_generation += 1;
-        app.update();
-        let (second, sprite, _) = q.single_mut(app.world_mut()).unwrap();
-        assert_ne!(first, second);
-        assert_eq!(sprite.age, 0.);
+    fn a_large_ball_has_a_halo_but_no_orb_and_the_small_ones_of_a_split_have_both() {
+        for (spell, orb) in [("ball size_up size_up", false), ("ball split", true)] {
+            let mut app = projectile_app();
+            let tables = app.world().resource::<GameData>().tables.clone();
+            let mut init = sim::MatchInit::duel(33, &tables);
+            init.config.mode = sim::MatchMode::Sandbox;
+            init.level = sim::Level::flat(512, 288);
+            init.level.spawns = vec![(32, 180)];
+            init.seats.truncate(1);
+            init.seats[0].spellbook.spells[0] =
+                content::starter::recipe(&tables, 0, spell).unwrap();
+            let mut sim = sim::Sim::new(tables, &init).unwrap();
+            for tick in 0..8 {
+                let input = sim::TickInput {
+                    aim: agent::angle_from_decideg(450),
+                    act: (tick == 0).then_some(sim::Act::Cast {
+                        slot: 0,
+                        power: 100,
+                    }),
+                    ..Default::default()
+                };
+                sim.tick(input, &mut vec![]);
+                let view = crate::scene::MatchView::new(1, &sim, vec![], None);
+                app.world_mut().resource_mut::<Actors>().bodies = sim.bodies();
+                app.insert_resource(crate::scene::WorldSource::Match(Box::new(view)));
+                app.update();
+                let world = app.world_mut();
+                let balls = sim.bodies().len();
+                assert!(balls > 0, "{spell}, tick {tick}");
+                assert_eq!(drawn(world, true).len(), balls * 4);
+                let orbs = if orb { balls * 4 } else { 0 };
+                assert_eq!(drawn(world, false).len(), orbs, "{spell}");
+            }
+        }
     }
 
     #[test]
