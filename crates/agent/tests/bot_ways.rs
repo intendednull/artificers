@@ -194,3 +194,60 @@ fn a_heap_of_sand_goes_where_it_closes_the_line_and_only_once() {
     let next = Bot::new(BotKind::Tactical, SeatId(0)).plan(&sim, &info);
     assert!(!casts(&next), "{next:?}");
 }
+
+#[test]
+fn it_walks_over_rough_ground_and_does_not_hop() {
+    let mut arena = Arena::new();
+    // Two steps up and a ledge of 6 px down, again and again, then a ditch it has to jump.
+    for x in (60..300).step_by(30) {
+        arena.fill("Bedrock", (x, FLOOR - 3), (x + 20, FLOOR));
+        arena.fill("Bedrock", (x + 10, FLOOR - 6), (x + 20, FLOOR));
+    }
+    arena.fill("Air", (310, FLOOR), (330, FLOOR + 40));
+    let (mut sim, info) = arena.start(&["ball element:Water"], [40, 440]);
+    // From one place it can stand on to the next.
+    let points: Vec<_> = (54..348)
+        .step_by(14)
+        .filter(|x| !(303..337).contains(x))
+        .map(|x| sim::Px {
+            x,
+            y: agent::world::stand_below(&sim, x, 150).unwrap(),
+        })
+        .collect();
+    let plan = TurnPlan {
+        steps: vec![Step::Follow {
+            way: agent::action::Way::new(&points).unwrap(),
+            max_ticks: 900,
+        }],
+    };
+    let mut ctl = Controller::new(SeatId(0));
+    ctl.set_plan(&sim, &plan);
+    let (mut path, mut events) = (Vec::new(), Vec::new());
+    while sim.needs() == Needs::Input(SeatId(0)) {
+        path.push(sim.artificers()[0].pos);
+        let input = ctl.input(&sim, &info);
+        events.clear();
+        sim.tick(input, &mut events);
+        ctl.observe(&events);
+    }
+    // How often it goes up by more than a bump and comes down again.
+    let (mut hops, mut turn, mut up) = (0, path[0].y, false);
+    for p in &path {
+        if up == (p.y < turn) {
+            turn = p.y;
+        } else if (p.y - turn).abs() > 12 {
+            (up, turn) = (!up, p.y);
+            hops += u32::from(up);
+        }
+    }
+    let far = path.last().unwrap().x;
+    eprintln!(
+        "TRY {:?}",
+        path.iter()
+            .step_by(5)
+            .map(|p| (p.x, p.y))
+            .collect::<Vec<_>>()
+    );
+    assert!(far >= points.last().unwrap().x - 4, "stopped at {far}");
+    assert!(hops <= 1, "{hops} hops");
+}

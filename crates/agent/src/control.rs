@@ -58,6 +58,8 @@ const WEDGED_TICKS: u16 = 8;
 const BACKOFF_TICKS: u16 = 24;
 /// Following a way ends when the next point comes no closer for this long.
 const NO_HEADWAY_TICKS: u16 = 75;
+/// It steps off ledges up to this high without hovering.
+const LEDGE_PX: i32 = 12;
 const MAX_BACKOFFS: u8 = 2;
 
 /// The outcome of one step (tech §5.3: `{ok, reason?, ended_at?, events}`; events are the
@@ -1088,9 +1090,17 @@ fn steer(sim: &Sim, me: &ArtificerView, to: sim::Px, stall: u16, air_top: i32) -
     // Where the present fall or rise leads in a moment: hover to be on the line then, not to be
     // above it now, or the flight bobs up and down.
     let soon = me.vy * 6 / 256;
+    // Off a little ledge there is ground right below. Up is still a jump then, and it would hop along.
+    let (px, py) = top_left(me);
+    let ground = || {
+        let below = py + crate::world::H..py + crate::world::H + LEDGE_PX;
+        below
+            .into_iter()
+            .any(|y| (px..px + crate::world::W).any(|x| crate::world::blocks(sim, x, y)))
+    };
     // On foot, a gentle rise is a slope or stairs until something stops it.
-    let up = (me.grounded && dy < -6 && (dx.abs() < -2 * dy || stall >= 2))
-        || (!me.grounded && dy < soon)
+    let up = (me.grounded && dy < -6 && (dx.abs() < -dy || stall >= 2))
+        || (!me.grounded && dy < soon && (dy < -6 || !ground()))
         || (dir != 0 && stall >= 3 && dy < 8)
         || brakes(me, Brake::Early { air_top });
     let lift = if up && can_rise(me) { HOVER } else { 0 };
@@ -1104,7 +1114,7 @@ fn steer(sim: &Sim, me: &ArtificerView, to: sim::Px, stall: u16, air_top: i32) -
     } else {
         dir_button(dir)
     };
-    if side == dir_button(dir) && near_edge(sim, top_left(me).0, dir) {
+    if side == dir_button(dir) && near_edge(sim, px, dir) {
         return lift;
     }
     side | lift
