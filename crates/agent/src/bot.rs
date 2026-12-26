@@ -106,6 +106,8 @@ const APPROACH_TICKS: u16 = 400;
 const LAND_TICKS: u16 = 30;
 /// Health such a move may cost: a puff of steam is no reason to stand still.
 const APPROACH_CHIP: u16 = 8;
+/// On a way around walls it puts up with a worse place to stop if that is so much closer.
+const WAY_STEP_PX: i32 = 24;
 /// It stops this far short of its rival.
 const ARMS_LENGTH_PX: i32 = 60;
 /// `move_to` spots Tactical tries (px towards the nearest enemy), after walking.
@@ -122,6 +124,7 @@ const WALL_GAP: i32 = 300;
 const WAY_OUT_PX: i32 = 72;
 const BREAK_OUT_TOOLS: usize = 2;
 const BREAK_OUT_HURT: i32 = 12;
+const BREAK_OUT_HEAVY: i32 = 20;
 /// The least room one such spell must make. Thick walls take several.
 const BREAK_OUT_GAIN: i32 = 6;
 /// Maximum `Sim::preview_shot` calls per position for Tactical (`4 * 46 * 6 = 1 104`,
@@ -2094,7 +2097,7 @@ async fn break_out(
         .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
     let toward = if foe.pos.x >= me.pos.x { 1 } else { -1 };
     // The wall that the shortest way goes through.
-    let wall = route.and_then(|r| r.wall_ahead(me.pos, WAY_OUT_PX));
+    let wall = route.and_then(|r| r.rock_ahead(me.pos, WAY_OUT_PX));
     if wall.is_none() && walk_room(sim, me, toward, WAY_OUT_PX) >= WAY_OUT_PX / 2 {
         return None;
     }
@@ -2106,7 +2109,11 @@ async fn break_out(
             let (spell, _) = book.slot(slot)?;
             SpellProfile::of_spell(sim.tables(), roles, slot, &spell.0)
         })
-        .filter(|p| !p.is_paint && (p.carves_soft || p.drill_power > 0 || p.max_blast_radius > 0))
+        .filter(|p| {
+            !p.is_paint && {
+                p.carves_soft || p.drill_power > 0 || p.max_blast_radius > 0 || p.corrosive
+            }
+        })
         .collect();
     // What digs first: it hurts least.
     tools.sort_by_key(|p| {
@@ -2114,9 +2121,15 @@ async fn break_out(
         (!digs, p.max_blast_radius, p.slot)
     });
     let mut best: Option<(i32, Step)> = None;
+    // Shut in for good, a healthy player blows itself free.
+    let most = if wall.is_some() && me.hp > 2 * BREAK_OUT_HEAVY as u16 + LOW_HP {
+        BREAK_OUT_HEAVY
+    } else {
+        BREAK_OUT_HURT
+    };
     let ahead = |deg: i32| if toward > 0 { deg } else { 1800 - deg };
-    let aims = match wall {
-        Some(at) => {
+    let aims = match &wall {
+        Some((at, _)) => {
             let a = crate::obs::bearing(at.x - me.pos.x, me.pos.y - at.y);
             [decideg_from_angle(a), ahead(100)]
         }
@@ -2136,13 +2149,11 @@ async fn break_out(
                 verify_plan_with_sim(sim, info, seat, roles, &[step], Some(p.slot)).await;
             let hurt = out.self_hurt - baseline.self_hurt;
             let mut gain = way_out(&after, me, toward) - shut;
-            // A hole in the right place counts for more than room to move.
-            if let Some(before) = route
-                && let Some(now) = route::Route::to_rivals(&after, me).await
-            {
-                gain = gain.max((before.left(me.pos) - now.left(me.pos)) / 2);
+            // What goes from the rock on the way counts for more than room to move.
+            if let Some((_, cells)) = &wall {
+                gain = gain.max((route::rock(sim, cells) - route::rock(&after, cells)) / 8);
             }
-            if !out.clean || hurt > BREAK_OUT_HURT || gain < BREAK_OUT_GAIN {
+            if !out.clean || hurt > most || gain < BREAK_OUT_GAIN {
                 continue;
             }
             let worth = gain - 3 * hurt;
@@ -2390,6 +2401,32 @@ fn is_safe_spot(
     true
 }
 
+/// Good enough to stop at on the way to somewhere: a narrow ledge, or a tank of acid with its lid on.
+fn will_do(
+    sim: &Sim,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
+    there: &ArtificerView,
+    closer: i32,
+) -> bool {
+    let chip = if me.hp > LOW_HP + 20 {
+        APPROACH_CHIP + (closer / 40).clamp(0, 8) as u16 // clamped
+    } else {
+        APPROACH_CHIP
+    };
+    let hot = matches!(
+        world::danger(sim, there),
+        Some(Danger::Hot { burning, px, .. }) if burning || px < 3
+    );
+    there.alive
+        && there.grounded
+        && there.hp.saturating_add(chip) >= me.hp
+        && !hot
+        && !dense_gas_hazard_at(sim, there)
+        && !there.standing_on.is_some_and(|m| world::dangerous(sim, m))
+        && !analyze_footing(sim, roles, there).burning_underfoot
+}
+
 /// Proactive self-preservation escape when `me` starts the turn in hot terrain, on burning wood,
 /// on a razor-thin overhang over lava/abyss, or threatened by rising Lava Tide.
 #[allow(clippy::too_many_arguments)]
@@ -2582,15 +2619,25 @@ async fn reposition(
     // Whoever stops short may still be in the air.
     let land = Step::Wait { ticks: LAND_TICKS };
     let mut moves: Vec<Vec<Step>> = Vec::new();
+    // How many of the first moves follow the way around walls.
+    let mut on_way = 0;
     // Not right into the rival's arms.
     let ahead = ((foe.pos.x - me.pos.x).abs() - ARMS_LENGTH_PX).clamp(0, APPROACH_PX);
     let room = world::walk_room(sim, me, toward, ahead);
     if room < ahead
-        && let Some(mut legs) = route.map(|r| r.legs(sim, me.pos))
+        && let Some(legs) = route.map(|r| r.legs(sim, me.pos))
         && !legs.is_empty()
     {
-        legs.push(land);
-        moves.push(legs);
+        let first = legs.iter().position(|s| matches!(s, Step::MoveTo { .. }));
+        let start = first.map_or(0, |i| i + 1);
+        for part in [legs.len(), start] {
+            if part > 0 && moves.last().is_none_or(|m| m.len() > part + 1) {
+                let mut mv = legs[..part].to_vec();
+                mv.push(land);
+                moves.push(mv);
+            }
+        }
+        on_way = moves.len();
     }
     if room >= 16 {
         let walk = Step::Walk {
@@ -2631,7 +2678,11 @@ async fn reposition(
     let mut nearer: Option<(i32, Vec<Step>)> = None;
     let (mut tried, mut seen) = (0, Vec::<Px>::new());
 
-    for mut mv in moves.into_iter().take(MAX_MOVES) {
+    for (n, mut mv) in moves
+        .into_iter()
+        .take(MAX_MOVES + on_way.min(1))
+        .enumerate()
+    {
         if tried >= MAX_SPOTS {
             break;
         }
@@ -2657,7 +2708,10 @@ async fn reposition(
         let Some(there) = active_view(&r.sim) else {
             continue;
         };
-        if !is_safe_spot(&r.sim, roles, me, &there, true, APPROACH_CHIP) {
+        let closer = gap - left(there.pos);
+        if !is_safe_spot(&r.sim, roles, me, &there, true, APPROACH_CHIP)
+            && !(n < on_way && closer >= WAY_STEP_PX && will_do(&r.sim, roles, me, &there, closer))
+        {
             continue;
         }
         if dist(there.pos.x - me.pos.x, there.pos.y - me.pos.y) < 8

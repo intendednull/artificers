@@ -17,10 +17,12 @@ const WALL: u32 = 60;
 const HAZARD: u32 = 40;
 const DEEP: u32 = 10;
 const DEEP_CELLS: u8 = 8;
+/// So deep into the rock on the way is where a digging spell is aimed.
+const DIG_CELLS: usize = 4;
 /// How far one turn goes along the way, in px, and in how many straight pieces.
 const REACH_PX: i32 = 320;
 const LEGS: usize = 3;
-const LEG_TICKS: u16 = 320;
+const LEG_TICKS: u16 = 400;
 /// Higher than this takes hovering, which rises 1.8 px a tick after a short start. It goes a little
 /// over the edge.
 const JUMP_PX: i32 = 30;
@@ -198,11 +200,19 @@ impl Route {
         way
     }
 
-    /// Where the way first meets a wall no more than `within` px from `p`.
-    pub(super) fn wall_ahead(&self, p: Px, within: i32) -> Option<Px> {
-        let i = self.way(p).into_iter().find(|i| !self.open[*i])?;
-        let at = self.centre(i);
-        (dist(at.x - p.x, at.y - p.y) <= within).then_some(at)
+    /// The rock on the way, up to `within` px from `p`: where to aim to dig through it, and the
+    /// cells it fills.
+    pub(super) fn rock_ahead(&self, p: Px, within: i32) -> Option<(Px, Vec<Px>)> {
+        let near = |c: &Px| dist(c.x - p.x, c.y - p.y) <= within;
+        let cells: Vec<Px> = (self.way(p).into_iter())
+            .map(|i| (self.open[i], self.centre(i)))
+            .take_while(|(_, c)| near(c))
+            .filter(|(open, _)| !open)
+            .map(|(_, c)| c)
+            .collect();
+        // The nearest cell may be one that merely touches the shaft it stands in.
+        let at = *cells.get(cells.len().min(DIG_CELLS).checked_sub(1)?)?;
+        Some((at, cells))
     }
 
     /// The part of the way that one turn can cover, in straight pieces from one foothold to the
@@ -286,6 +296,17 @@ impl Route {
         }
         legs
     }
+}
+
+/// Blocking px in search cells, a little wider than they are, so that a body fits through.
+pub(super) fn rock(sim: &Sim, cells: &[Px]) -> i32 {
+    let r = CELL / 2 + 2;
+    let at = |c: &Px| {
+        (-r..r)
+            .map(|dy| (-r..r).filter(|dx| blocks(sim, c.x + dx, c.y + dy)).count() as i32)
+            .sum::<i32>()
+    };
+    cells.iter().map(at).sum()
 }
 
 /// The hitbox centre of whoever stands in or just below the search cell around `c`.
