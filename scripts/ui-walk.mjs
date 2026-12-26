@@ -17,7 +17,7 @@
 //   scripts/ui-walk.mjs --bot-strip TURNS --query seed=N --shots DIR   film the Easy Bot's turns in a duel
 //   scripts/ui-walk.mjs --replay-strip FILE.artreplay --shots DIR [--strip-from TICK] [--strip-to TICK]   film a replay file
 //   scripts/ui-walk.mjs --p2p --hidden-host             a P2P host in another tab still plays its bots' turns
-//   scripts/ui-walk.mjs --bot-think TURNS [--bot easy] [--mobile] [--slow N] [--shots DIR]   longest frame while the bot thinks
+//   scripts/ui-walk.mjs --bot-think TURNS [--bot easy] [--bot-team] [--mobile] [--slow N] [--shots DIR]   longest frame while the bot thinks
 //   scripts/ui-walk.mjs --jump [--mobile] [--shots DIR] a duel: tap, hold, second press and a jump on an empty tank
 //   scripts/ui-walk.mjs --e2e --own-body [--shots DIR] two pages at a 100 ms round trip: the guest's own body walks, falls,
 //                                                       is thrown, drops in again and is never drawn over 6 px from the room's
@@ -77,7 +77,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['in-party', 'hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall'].includes(k);
+    const flag = ['in-party', 'hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -1436,7 +1436,7 @@ if (opt['replay-strip']) {
 if (opt['bot-think']) {
   try {
     const {walkBotThink} = await import('./bot-think.mjs');
-    const rows = await walkBotThink({turns: Number(opt['bot-think']), slow: Number(opt.slow ?? 1), easy: opt.bot === 'easy', ui, send, evaluate, runStep, shotDir,
+    const rows = await walkBotThink({turns: Number(opt['bot-think']), slow: Number(opt.slow ?? 1), easy: opt.bot === 'easy', team: opt['bot-team'], arena: opt['bot-map'], ui, send, evaluate, runStep, shotDir,
       log: (m) => console.log('  bot: ' + m)});
     console.log(`pass Bot thinking (${rows.length} turns)`);
     results.push({suite: 'bot-think', pass: true});
