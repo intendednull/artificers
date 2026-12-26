@@ -410,8 +410,8 @@ impl Works {
                 wind_profile: WindProfile::Gusty,
                 sudden_death: SuddenDeathDefault::LavaTide,
                 spawns: vec![
-                    [285, 261],
-                    [482, 261],
+                    [214, 246],
+                    [554, 246],
                     [148, 133],
                     [619, 133],
                     [116, 246],
