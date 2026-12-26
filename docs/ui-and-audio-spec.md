@@ -496,6 +496,13 @@ On phones the compact lobby identifies each seat by number. With five or six pla
 - `hud.artificer.<idx>.lives`: Diamond pips in seat color (hidden when `lives == 1`; compacted to `◆×N` on `CompactTouch` or `6` lives).
 - `hud.artificer.<idx>.stain`: Single dominant stain icon (`Wet`, `Oiled`, `Burning`, `Corroding`, `Slimed`, `Choking`, `Chilled`, `Shocked`, `Cursed Toad`).
 - `hud.artificer.<idx>.danger`: Pulsing vermilion `!` pip when next to hot terrain (`≤ 8 px`) or at `≤ 25%` HP.
+- **My side in a team match:** every teammate wears a cream shield with a dark outline over the head, 9×10 cells, instead of the small diamond, and the
+  same shield stands before their name in the list. It never relies on colour. Rivals keep the diamond in the colour of their team, and the player here
+  keeps "YOU". Teammates on one spot show a pile of shields with "YOU" on top. The list starts with the player here, then the team, a line, then the
+  rivals. Without teams, or alone against several, nothing changes.
+- **The list doesn't hide anybody:** its background turns see-through while an Artificer or a projectile is behind it; a dark strip keeps the names readable.
+- **Three or more players on a phone:** each takes one line of a fixed height. The status is a 9×9 picture with a place of its own, and so is the `!`,
+  so nothing moves when they come and go. A long press on the picture still names the status.
 - **High Player Counts (`seats-and-keys-spec.md` §1.2):** Roster collapses cleanly above `8` seats (`2` on `CompactTouch` with `+N` toggle), and off-screen indicators cap at `6` arrows + count.
 
 #### D. Trial Lab Sandbox Toolbar (`screen.match_hud` when `mode == sandbox`)

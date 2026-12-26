@@ -4431,6 +4431,20 @@ fn my_side(hud: &ui::HudFacts) -> Option<sim::TeamId> {
     hud.artificers.iter().find(ally).map(|_| me.team)
 }
 
+/// The part of the list for the Artificer `id`. In a team match: 0 me, 1 my team, 2 the rivals under a
+/// line. Otherwise everyone keeps the order of the seats.
+fn place_in_list(hud: &ui::HudFacts, id: u16) -> u8 {
+    let Some(team) = my_side(hud) else {
+        return 0;
+    };
+    let w = hud.artificers.iter().find(|w| u16::from(w.id.0) == id);
+    w.map_or(2, |w| match (w.is_local, w.team == team) {
+        (true, _) => 0,
+        (_, true) => 1,
+        _ => 2,
+    })
+}
+
 fn spawn_rows(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -4438,19 +4452,7 @@ fn spawn_rows(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
-    // In a team match: me, my team, a line, the rivals. Otherwise the order of the seats.
-    let side = my_side(ctx.hud);
-    let place = |k: u16| {
-        let w = ctx.hud.artificers.iter().find(|w| u16::from(w.id.0) == k);
-        match side {
-            Some(team) => w.map_or(2, |w| match (w.is_local, w.team == team) {
-                (true, _) => 0,
-                (_, true) => 1,
-                _ => 2,
-            }),
-            None => 0,
-        }
-    };
+    let place = |k: u16| place_in_list(ctx.hud, k);
     let mut order: Vec<_> = rows.iter().collect();
     order.sort_by_key(|(k, _)| place(**k));
     let mut rivals = false;
@@ -8121,6 +8123,33 @@ pub fn refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_puts_me_and_my_team_before_the_rivals() {
+        let list = |teams: [u8; 4], me: Option<u8>| {
+            let one = |(i, team): (usize, u8)| ui::HudArtificer {
+                id: sim::ArtificerId(i as u8),
+                team: sim::TeamId(team),
+                is_local: me == Some(i as u8),
+                hp: 120,
+                hover: 0,
+                stain: None,
+                danger: false,
+                name: String::new(),
+                seat: Some(sim::SeatId(i as u8)),
+                is_active: false,
+                lives: None,
+                down: false,
+            };
+            let artificers = teams.into_iter().enumerate().map(one).collect();
+            let hud = ui::HudFacts { artificers, ..Default::default() };
+            [0, 1, 2, 3].map(|id| place_in_list(&hud, id))
+        };
+        assert_eq!(list([0, 1, 0, 1], Some(3)), [2, 1, 2, 0]);
+        assert_eq!(list([0, 1, 2, 3], Some(3)), [0; 4], "everyone for themselves");
+        assert_eq!(list([0, 1, 0, 1], None), [0; 4], "a spectator");
+        assert_eq!(list([0, 1, 1, 1], Some(0)), [0; 4], "alone against three");
+    }
 
     #[test]
     fn every_shortcut_can_equip_each_emitter() {
