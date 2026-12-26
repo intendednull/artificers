@@ -828,7 +828,9 @@ mod tests {
             *c = core::Core::new();
             c.shell.set_layout(LayoutMode::CompactTouch);
             c.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
-            c.act(ui::UiAction::Click(ui::ids::TAB_CRAFT_CUSTOM.at(0).unwrap()));
+            c.act(ui::UiAction::Click(
+                ui::ids::TAB_CRAFT_CUSTOM.at(0).unwrap(),
+            ));
             let node = &c.shell.snapshot_arc().nodes[&card];
             assert!(node.enabled && node.tooltip.is_some());
         });
@@ -847,7 +849,11 @@ mod tests {
             app.update();
             app.update();
             let open = core::with(|c| c.open_select.is_some());
-            let explained = app.world().resource::<TooltipState>().mobile_active.is_some();
+            let explained = app
+                .world()
+                .resource::<TooltipState>()
+                .mobile_active
+                .is_some();
             (open, explained)
         };
         assert_eq!(tap(1), (false, true), "one tap explains");
