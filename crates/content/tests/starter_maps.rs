@@ -299,7 +299,7 @@ fn drowned_apothecary() -> LevelData {
         WindProfile::Calm,
         c,
         // Duel on the lower shelves, 260 px apart; then the cliffs.
-        mirrored_spawns(&[[126, 127], [40, 169]]),
+        mirrored_spawns(&[[40, 169], [126, 127]]),
     )
 }
 
@@ -619,7 +619,7 @@ fn crystal_conduit() -> LevelData {
         65,
         WindProfile::Calm,
         c,
-        mirrored_spawns(&[[140, 133], [32, 179], [34, 83]]),
+        mirrored_spawns(&[[34, 83], [32, 179], [140, 133]]),
     )
 }
 
@@ -895,7 +895,7 @@ fn volcanic_forge() -> LevelData {
         100,
         WindProfile::Calm,
         c,
-        mirrored_spawns(&[[112, 139], [38, 211], [36, 73]]),
+        mirrored_spawns(&[[36, 73], [38, 211], [112, 139]]),
     )
 }
 
@@ -1701,6 +1701,9 @@ fn maps_are_stable_for_ten_seconds() {
     }
 }
 
+/// The order of the pairs matters: duels begin at the first one. Four maps begin at places from which the
+/// first shot still arrives but does not decide the duel, which whoever went first won 72 times in 100.
+///
 /// Neon's F5 redesign: in a duel on either map the first artificer has a viable shot on turn 1:
 /// some spell, at some aim and power, hits the other artificer or lands within 16 px of it (aim
 /// preview from the spawn, Calm wind).
@@ -1767,13 +1770,15 @@ fn turn_one(tables: &Arc<Tables>, level: &LevelData) -> (Sim, ArtificerId, sim::
     (sim, me, foe)
 }
 
-/// Neon's N7 ruling (P3b): from an Apothecary duel spawn, a full-power Brimstone Mortar
+/// Neon's N7 ruling (P3b): from an inner place of the Apothecary, where duels began until 2026-12-26, a full-power Brimstone Mortar
 /// (spell 5, slot 4) at about 45° clears the central vault and lands on the opponent (within 16 px).
 #[test]
 fn apothecary_mortar_reaches_the_opponent_on_turn_one() {
     let (tables, _) = tables_and_palette();
     let tables = Arc::new(tables);
-    let (sim, me, foe) = turn_one(&tables, &drowned_apothecary());
+    let mut level = drowned_apothecary();
+    level.meta.spawns.rotate_left(2);
+    let (sim, me, foe) = turn_one(&tables, &level);
     let mine = sim.artificers().into_iter().find(|w| w.id == me).unwrap();
     let right = foe.pos.x > mine.pos.x;
     let mut p = ShotPreview::default();

@@ -390,7 +390,7 @@ fn event_lines_are_causal_and_complete() {
 /// momentum; `moved` reports the pre-landing cast origin.
 #[test]
 fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
-    // 1. Apothecary gap crossing from the left ledge to the central platform.
+    // 1. Apothecary gap crossing from the outer ledge to the deck.
     let dir = tmp("r1-m1-t6");
     let d = dir.to_str().unwrap();
     let (code, out) = run_cli(&[
@@ -405,7 +405,7 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
         "llm,pass",
     ]);
     assert_eq!(code, 0, "{out}");
-    let plan = r#"{"steps":[{"move_to":{"max_ticks":240,"x":240,"y":160}},{"cast":{"aim_deg":55.0,"power":0.78,"retreat":"right","slot":2}}]}"#;
+    let plan = r#"{"steps":[{"move_to":{"max_ticks":240,"x":126,"y":120}},{"cast":{"aim_deg":55.0,"power":0.78,"retreat":"right","slot":2}}]}"#;
     let (code, pv) = run_cli(&["match", "preview", d, "--plan", plan, "--ticks", "120"]);
     assert_eq!(code, 0, "{pv}");
     assert!(pv.contains("1. move_to ok"), "{pv}");
@@ -502,10 +502,10 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
     ]);
     assert_eq!(code, 0, "{out}");
     // Cast slot 1 (Ember Dart) across the deck ahead of W1
-    // (15°/40%) and step onto [152, 121] during retreat so W1 catches Burning from the thick
+    // (15°/40%) and step onto [56, 163] during retreat so W1 catches Burning from the thick
     // Fire trail cleanly without lethal self-blast damage, then observe start-of-turn Burn
     // ordering on round 2.
-    let ignite = r#"{"steps":[{"cast":{"slot":1,"aim_deg":15,"power":0.40,"retreat":{"to":[152,121]},"allow_self_blast":true}}]}"#;
+    let ignite = r#"{"steps":[{"cast":{"slot":1,"aim_deg":15,"power":0.40,"retreat":{"to":[56,163]},"allow_self_blast":true}}]}"#;
     let (code, out) = run_cli(&["match", "act", d, "--plan", ignite]);
     assert_eq!(code, 0, "{out}");
     let live = harness::matchdir::Live::load(&dir).expect("loads match");
@@ -554,7 +554,7 @@ fn r3_m1_t4_buried_retreat_target_snaps_up() {
         "llm,pass",
     ]);
     assert_eq!(code, 0, "{out}");
-    // W1 stands at [123, 121] on solid terrain starting at y=128; [133, 132] is buried inside it.
+    // [133, 132] is buried inside the deck, whose surface is at y=128.
     let plan = r#"{"steps":[{"walk":{"dir":"right","px":10}},{"cast":{"aim_deg":12.0,"power":0.5,"retreat":{"to":[133,132]},"slot":1}}]}"#;
     let (code, out) = run_cli(&["match", "act", d, "--plan", plan]);
     assert_eq!(code, 0, "{out}");

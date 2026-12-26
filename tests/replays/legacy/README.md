@@ -14,3 +14,8 @@ The recording was made by feeding the JSON tick inputs into a local two-seat Loc
 the input batches and storing the log and confirmed turn hashes. The built-in map is referenced
 by hash. The SIM 18 ReplayPlayer indexed the game and verified all 13 hashes before export.
 For Artificers the four-byte container signature and trailing checksum were updated. The archived payload is byte-identical. The test opens the 7,837-byte file as a summary without running those inputs in SIM 19.
+
+`sim41-crystal-conduit.artreplay` is a SIM 41 match of six Tactical Bots with the ready-made books, stopped after round 8, recorded on
+2026-12-26 with the maps of v0.41.0. The scratch recorder wrote it straight from the simulation, so it holds no
+turn hashes. It names Crystal Conduit only by its hash. The map has other starting places since; the test finds the version it was
+recorded on and plays it to the end while the rules are SIM 41's.

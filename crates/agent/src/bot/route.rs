@@ -261,8 +261,17 @@ impl Route {
     }
 
     /// Walks along the way: as far as one turn goes, and one to a nearer foothold in case that
-    /// fails. Empty if it leads nowhere worth going.
-    pub(super) fn walks(&self, sim: &Sim, p: Px) -> Vec<Step> {
+    /// fails. Empty if it leads nowhere worth going. Not right into a rival's arms: it ends where one
+    /// comes in sight at arm's length.
+    pub(super) fn walks(&self, sim: &Sim, me: &ArtificerView) -> Vec<Step> {
+        let p = me.pos;
+        let foes = enemies(sim, me);
+        let in_reach = |c: Px| {
+            foes.iter().any(|f| {
+                dist(f.pos.x - c.x, f.pos.y - c.y) < ARMS_LENGTH_PX
+                    && line_of_sight(sim, c, f.pos).is_none()
+            })
+        };
         let mut gone = 0;
         let mut last = p;
         // The way in px, and every place on it where one could stand.
@@ -275,7 +284,7 @@ impl Route {
             let c = self.body(i);
             gone += dist(c.x - last.x, c.y - last.y);
             last = c;
-            if gone > REACH_PX {
+            if gone > REACH_PX || in_reach(c) {
                 break;
             }
             let hold = foothold(sim, c).filter(|_| self.air[i] <= LOW_CELLS);

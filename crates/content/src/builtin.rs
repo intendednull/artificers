@@ -107,6 +107,66 @@ pub const LEVELS: [(&str, &[u8]); 15] = [
     ),
 ];
 
+/// Maps whose starting places have changed since, with the places they had. The cells are the same.
+///
+/// A replay names a built-in map by the hash of its bytes, and until 2026-12-26 it did not carry them.
+/// These bring the bytes back. Add a line whenever a shipped map changes its places; a map whose
+/// cells change needs its old file.
+const FORMER_SPAWNS: [(&str, &[[u16; 2]]); 4] = [
+    (
+        "drowned_apothecary",
+        &[[126, 127], [386, 127], [40, 169], [472, 169]],
+    ),
+    (
+        "crystal_conduit",
+        &[
+            [140, 133],
+            [372, 133],
+            [32, 179],
+            [480, 179],
+            [34, 83],
+            [478, 83],
+        ],
+    ),
+    (
+        "belltower_foundry",
+        &[
+            [285, 261],
+            [482, 261],
+            [148, 133],
+            [619, 133],
+            [116, 246],
+            [651, 246],
+        ],
+    ),
+    (
+        "volcanic_forge",
+        &[
+            [112, 139],
+            [400, 139],
+            [38, 211],
+            [474, 211],
+            [36, 73],
+            [476, 73],
+        ],
+    ),
+];
+
+/// Earlier versions of shipped levels, for replays recorded on them.
+pub fn former_levels()
+-> Result<Vec<(&'static str, crate::LevelData)>, crate::level::LevelCodecError> {
+    FORMER_SPAWNS
+        .iter()
+        .filter_map(|&(id, spawns)| {
+            let (_, png) = LEVELS.iter().find(|(name, _)| *name == id)?;
+            Some(crate::LevelData::from_png(png).map(|mut level| {
+                level.meta.spawns = spawns.to_vec();
+                (id, level)
+            }))
+        })
+        .collect()
+}
+
 /// The shipped starter levels, decoded, in [`LEVELS`] order.
 pub fn levels() -> Result<Vec<(&'static str, crate::LevelData)>, crate::level::LevelCodecError> {
     LEVELS
