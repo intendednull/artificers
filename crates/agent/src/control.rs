@@ -56,6 +56,8 @@ const SETTLE_TICKS: u16 = 24;
 const WEDGED_TICKS: u16 = 8;
 /// Ticks of one back-off (away from the target, hovering); at most [`MAX_BACKOFFS`] per step.
 const BACKOFF_TICKS: u16 = 24;
+/// Following a way ends when the next point comes no closer for this long.
+const NO_HEADWAY_TICKS: u16 = 75;
 const MAX_BACKOFFS: u8 = 2;
 
 /// The outcome of one step (tech §5.3: `{ok, reason?, ended_at?, events}`; events are the
@@ -96,6 +98,9 @@ enum Run {
     Follow {
         /// The next point.
         at: usize,
+        /// The nearest it has been to that point, and when, in ticks of the step.
+        best: i32,
+        since: u16,
     },
 }
 
@@ -755,7 +760,11 @@ impl Controller {
                     done: 0,
                 },
                 Step::Wait { ticks } => Run::Wait { left: ticks },
-                Step::Follow { .. } => Run::Follow { at: 0 },
+                Step::Follow { .. } => Run::Follow {
+                    at: 0,
+                    best: i32::MAX,
+                    since: 0,
+                },
                 _ => Run::MoveTo,
             },
             ticks: 0,
@@ -996,7 +1005,7 @@ impl Controller {
                     Seek::Go(b) => Ok(b),
                 }
             }
-            (Step::Follow { way, max_ticks }, Run::Follow { at }) => {
+            (Step::Follow { way, max_ticks }, Run::Follow { at, best, since }) => {
                 let near = |q: Option<sim::Px>, r: i32| {
                     q.is_some_and(|q| {
                         (q.x - me.pos.x).abs() <= r && (q.y - me.pos.y).abs() <= r + 3
@@ -1005,12 +1014,20 @@ impl Controller {
                 let point = |k: usize| way.points().nth(k);
                 while point(*at + 1).is_some() && (near(point(*at), 3) || near(point(*at + 1), 3)) {
                     *at += 1;
+                    *best = i32::MAX;
                 }
                 let left = way.points().len() - 1 - *at;
+                if let Some(q) = point(*at) {
+                    let gap = (q.x - me.pos.x).abs() + (q.y - me.pos.y).abs();
+                    if gap < *best {
+                        (*best, *since) = (gap, p.ticks);
+                    }
+                }
+                let stuck = p.ticks.saturating_sub(*since) >= NO_HEADWAY_TICKS;
                 match point(*at) {
                     None => Err((false, Some("blocked: an empty way".into()))),
                     q if left == 0 && me.grounded && near(q, 4) => Err((true, None)),
-                    _ if p.ticks >= max_ticks || p.stall >= 40 && p.stall_y >= 40 => Err((
+                    _ if p.ticks >= max_ticks || stuck => Err((
                         false,
                         Some(format!(
                             "{}: {} with {left} points of the way left; {fuel}",
@@ -1068,30 +1085,28 @@ fn guarded(sim: &Sim, me: &ArtificerView, dir: i32) -> u8 {
 fn steer(sim: &Sim, me: &ArtificerView, to: sim::Px, stall: u16, air_top: i32) -> u8 {
     let (dx, dy) = (to.x - me.pos.x, to.y - me.pos.y);
     let dir = if dx.abs() > 1 { dx.signum() } else { 0 };
+    // Where the present fall or rise leads in a moment: hover to be on the line then, not to be
+    // above it now, or the flight bobs up and down.
+    let soon = me.vy * 6 / 256;
     // On foot, a gentle rise is a slope or stairs until something stops it.
     let up = (me.grounded && dy < -6 && (dx.abs() < -2 * dy || stall >= 2))
-        || (!me.grounded && dy < 0)
+        || (!me.grounded && dy < soon)
         || (dir != 0 && stall >= 3 && dy < 8)
         || brakes(me, Brake::Early { air_top });
     let lift = if up && can_rise(me) { HOVER } else { 0 };
     let toward = me.vx * dir;
-    let slide = if me.grounded || toward <= 0 {
-        0
-    } else {
-        toward * toward / (2 * 16 * 256)
-    };
-    let side = if dir == 0 || slide > dx.abs() {
-        // Let go on the ground, steer against the drift in the air.
-        if me.grounded {
-            0
-        } else {
-            dir_button(-me.vx.signum())
-        }
-    } else if near_edge(sim, top_left(me).0, dir) {
-        0
+    let side = if me.grounded {
+        // Letting go slides a little further.
+        let there = dx.abs() < GROUND_STOP_PX && (toward > 0 || dx.abs() <= 2);
+        if there { 0 } else { dir_button(dir) }
+    } else if dir == 0 || toward > 0 && toward * toward / (2 * 16 * 256) > dx.abs() {
+        dir_button(-me.vx.signum())
     } else {
         dir_button(dir)
     };
+    if side == dir_button(dir) && near_edge(sim, top_left(me).0, dir) {
+        return lift;
+    }
     side | lift
 }
 

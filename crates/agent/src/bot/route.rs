@@ -278,9 +278,10 @@ impl Route {
             if gone > REACH_PX {
                 break;
             }
-            line.push(c);
-            if self.air[i] <= LOW_CELLS
-                && let Some(at) = foothold(sim, c)
+            let hold = foothold(sim, c).filter(|_| self.air[i] <= LOW_CELLS);
+            // On the ground wherever there is some, not a few px above it.
+            line.push(hold.unwrap_or(c));
+            if let Some(at) = hold
                 && dist(at.x - p.x, at.y - p.y) >= 16
             {
                 holds.push((line.len(), gone, at));
