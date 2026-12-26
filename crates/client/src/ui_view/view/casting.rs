@@ -541,9 +541,15 @@ mod tests {
             let others = book.iter().enumerate().filter(|(k, _)| *k != i);
             dial_name(book[i], room, others.map(|(_, n)| *n))
         };
-        assert_eq!([1, 2, 3, 4].map(|i| name(i, 10)), ["Elec. Gas", "Brush", "Liquid", "Elec. Ball"]);
+        assert_eq!(
+            [1, 2, 3, 4].map(|i| name(i, 10)),
+            ["Elec. Gas", "Brush", "Liquid", "Elec. Ball"]
+        );
         assert_eq!([2, 3].map(|i| name(i, 14)), ["Stone Brush", "Lava Liquid"]);
-        assert_eq!(dial_name("Water Liquid · Size", 14, ["Stone Brush"].into_iter()), "Water Liquid");
+        assert_eq!(
+            dial_name("Water Liquid · Size", 14, ["Stone Brush"].into_iter()),
+            "Water Liquid"
+        );
         assert_eq!(
             dial_name("Ember Dart", 18, std::iter::empty()),
             "Ember Dart"
