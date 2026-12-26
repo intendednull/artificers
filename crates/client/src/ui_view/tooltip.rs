@@ -326,6 +326,10 @@ pub fn update(
                     }
                 }
 
+                // The strip of the tap that opened a list would cover the list.
+                if open_select {
+                    state.mobile_active = None;
+                }
                 if let Some(active) = &mut state.mobile_active {
                     active.remaining_ms = (active.remaining_ms - step_dt_ms).max(0.0);
                     if active.remaining_ms <= 0.0 || !snap.nodes.contains_key(&active.id) {
@@ -811,6 +815,40 @@ mod tests {
             let label = core::with(|c| c.shell.snapshot_arc().nodes[&slot].label.clone());
             assert_ne!(label, "(empty)", "held for {} ms", held * 50);
         }
+        core::with(|c| *c = core::Core::new());
+    }
+
+    /// Two quick taps on Element add it and open the list of elements: nothing may cover that list.
+    #[test]
+    fn the_explanation_of_a_tap_closes_when_the_tap_opens_a_list() {
+        use bevy::input::touch::{TouchInput, TouchPhase};
+
+        let card = ui::ids::CARD_CRAFT_RUNE.named("element").unwrap();
+        core::with(|c| {
+            *c = core::Core::with_mode(crate::play::Mode::Stub);
+            c.shell.set_layout(LayoutMode::CompactTouch);
+            c.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
+        });
+        let rect = Rect::from_corners(Vec2::new(500.0, 200.0), Vec2::new(620.0, 250.0));
+        let (mut app, window) = touch_app(rect, &card);
+        let mut tap = |id| {
+            for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                app.world_mut().write_message(TouchInput {
+                    phase,
+                    position: rect.center(),
+                    window,
+                    force: None,
+                    id,
+                });
+            }
+            app.update();
+            app.update();
+            let open = core::with(|c| c.open_select.is_some());
+            let explained = app.world().resource::<TooltipState>().mobile_active.is_some();
+            (open, explained)
+        };
+        assert_eq!(tap(1), (false, true), "one tap explains");
+        assert_eq!(tap(2), (true, false), "the second opens the list");
         core::with(|c| *c = core::Core::new());
     }
 
