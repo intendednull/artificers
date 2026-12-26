@@ -761,7 +761,11 @@ impl UiModel {
     pub(super) fn forge_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         let s = id.as_str();
         // The same examples, offered in the spell row while a spell has only its first piece.
-        let s = if s == "btn.craft.rail_combos" { "btn.craft.combos" } else { s };
+        let s = if s == "btn.craft.rail_combos" {
+            "btn.craft.combos"
+        } else {
+            s
+        };
         if s == "btn.craft.combos" || self.forge.trial.is_some() {
             return self.combo_click(s);
         }

@@ -297,7 +297,10 @@ mod tests {
     fn a_spell_with_one_piece_offers_the_examples_in_its_row() {
         let mut m = super::super::tests::workshop();
         let offer = ids::BTN_CRAFT_RAIL_COMBOS.id();
-        assert!(!m.view().nodes.contains_key(&offer), "an empty spell needs an emitter first");
+        assert!(
+            !m.view().nodes.contains_key(&offer),
+            "an empty spell needs an emitter first"
+        );
         tap(&mut m, "ball");
         assert!(m.view().nodes.contains_key(&offer));
         tap(&mut m, "bounce");
@@ -306,6 +309,9 @@ mod tests {
         select(&mut m, 1);
         m.update(UiAction::Click(offer.clone()));
         assert!(m.forge.trial.is_some());
-        assert!(!m.view().nodes.contains_key(&offer), "not beside the examples themselves");
+        assert!(
+            !m.view().nodes.contains_key(&offer),
+            "not beside the examples themselves"
+        );
     }
 }
