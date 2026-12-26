@@ -2631,13 +2631,25 @@ async fn reposition(
     let mut nearer: Option<(i32, Vec<Step>)> = None;
     let (mut tried, mut seen) = (0, Vec::<Px>::new());
 
-    for mv in moves.into_iter().take(MAX_MOVES) {
+    for mut mv in moves.into_iter().take(MAX_MOVES) {
         if tried >= MAX_SPOTS {
             break;
         }
-        let Some(r) = crate::control::rehearse_slowly(sim, info, seat, &mv).await else {
+        let Some(mut r) = crate::control::rehearse_slowly(sim, info, seat, &mv).await else {
             continue;
         };
+        // Of a way in several pieces, those that work are worth going.
+        if mv.len() > 2
+            && let Some(bad) = r.reports.iter().position(|x| !x.ok && !x.partial)
+            && bad > 0
+        {
+            mv.truncate(bad);
+            mv.push(land);
+            match crate::control::rehearse_slowly(sim, info, seat, &mv).await {
+                Some(again) => r = again,
+                None => continue,
+            }
+        }
         // As rehearsed, or not at all: a move may stop short, but not fail.
         if r.reports.len() != mv.len() || r.reports.iter().any(|x| !x.ok && !x.partial) {
             continue;

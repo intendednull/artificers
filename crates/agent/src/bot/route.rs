@@ -21,6 +21,12 @@ const DEEP_CELLS: u8 = 8;
 const REACH_PX: i32 = 320;
 const LEGS: usize = 3;
 const LEG_TICKS: u16 = 320;
+/// Higher than this takes hovering, which rises 1.8 px a tick after a short start. It goes a little
+/// over the edge.
+const JUMP_PX: i32 = 30;
+const RISE_TENTHS: i32 = 18;
+const RISE_START: i32 = 8;
+const OVER_PX: i32 = 10;
 
 pub(super) struct Route {
     cols: i32,
@@ -202,11 +208,12 @@ impl Route {
     /// The part of the way that one turn can cover, in straight pieces from one foothold to the
     /// next. Empty if it leads nowhere worth going.
     pub(super) fn legs(&self, sim: &Sim, p: Px) -> Vec<Step> {
+        let way = self.way(p);
         let mut gone = 0;
         let mut last = p;
-        // Every place on the way where one could stand.
-        let mut holds: Vec<Px> = Vec::new();
-        for i in self.way(p) {
+        // Every place on the way where one could stand, and where on the way that is.
+        let mut holds: Vec<(usize, Px)> = Vec::new();
+        for (n, &i) in way.iter().enumerate() {
             if !self.open[i] {
                 break;
             }
@@ -217,9 +224,10 @@ impl Route {
                 break;
             }
             if self.air[i] <= 2
-                && let Some(y) = world::stand_below(sim, c.x, c.y)
+                && let Some(at) = foothold(sim, c)
+                && dist(at.x - p.x, at.y - p.y) >= 12
             {
-                holds.push(Px { x: c.x, y });
+                holds.push((n, at));
             }
         }
         let clear = |a: Px, b: Px| {
@@ -231,27 +239,66 @@ impl Route {
                 })]
             })
         };
+        let go = |to: Px| Step::MoveTo {
+            x: to.x,
+            y: to.y,
+            max_ticks: LEG_TICKS,
+        };
         let mut legs = Vec::new();
-        let (mut at, mut from) = (p, 0);
-        while legs.len() < LEGS && from < holds.len() {
-            // The furthest place in a straight line, or simply the next one.
+        let (mut at, mut on, mut from) = (p, 0, 0);
+        for _ in 0..LEGS {
+            if from >= holds.len() {
+                break;
+            }
+            // The furthest place on a line that a jump and a walk can follow, or simply the next one.
             let k = (from..holds.len())
                 .rev()
-                .find(|&k| clear(at, holds[k]))
+                .find(|&k| at.y - holds[k].1.y <= JUMP_PX && clear(at, holds[k].1))
                 .unwrap_or(from);
-            at = holds[k];
-            from = k + 1;
-            legs.push(Step::MoveTo {
-                x: at.x,
-                y: at.y,
-                max_ticks: LEG_TICKS,
-            });
+            let (n, to) = holds[k];
+            if at.y - to.y > JUMP_PX {
+                // Up a shaft or a wall: to where most of the climb is, straight up, then across.
+                let mut cols: Vec<i32> = (way[on..=n].iter())
+                    .map(|&i| self.centre(i))
+                    .filter(|c| c.y < at.y)
+                    .map(|c| c.x)
+                    .collect();
+                cols.sort_unstable();
+                let x = (cols.chunk_by(|a, b| a == b))
+                    .max_by_key(|run| run.len())
+                    .map_or(at.x, |run| run[0]);
+                if (x - at.x).abs() > 4
+                    && let Some(under) = foothold(sim, Px { x, y: at.y - 4 })
+                {
+                    legs.push(go(under));
+                }
+                let rise = at.y - to.y + OVER_PX;
+                legs.push(Step::Hover {
+                    dir: None,
+                    ticks: (rise * 10 / RISE_TENTHS + RISE_START).clamp(1, 120) as u16, // clamped
+                });
+            }
+            legs.push(go(to));
+            (at, on, from) = (to, n, k + 1);
         }
         if dist(at.x - p.x, at.y - p.y) < 16 {
             legs.clear();
         }
         legs
     }
+}
+
+/// The hitbox centre of whoever stands in or just below the search cell around `c`.
+fn foothold(sim: &Sim, c: Px) -> Option<Px> {
+    [0, -3, 3].iter().find_map(|dx| {
+        let (px, top) = (c.x + dx - W / 2, c.y - H / 2);
+        (top - 4..=top + 3 * CELL)
+            .find(|&py| world::free(sim, px, py) && world::support(sim, px, py).is_some())
+            .map(|py| Px {
+                x: c.x + dx,
+                y: py + H / 2,
+            })
+    })
 }
 
 /// Neighbours, as steps from a cell to where the way there comes from.
