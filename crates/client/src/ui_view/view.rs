@@ -5015,14 +5015,23 @@ impl SlimRow {
                     ));
                 });
             }
+            // As tall as the row and a little wider than the picture, for a finger that asks what it means.
             let mut status = row.spawn(Node {
-                height: Val::Px(9.0),
-                ..fixed(9.0)
+                height: Val::Px(16.0),
+                justify_content: JustifyContent::Center,
+                ..fixed(11.0)
             });
             if let Some((id, n)) = find(".stain") {
                 let stain = n.value.as_deref().unwrap_or("");
-                status.insert(ImageNode::new(t.stain_icon(stain)).with_color(t.stain_color(stain)));
+                let picture = ImageNode::new(t.stain_icon(stain)).with_color(t.stain_color(stain));
                 tag(&mut status, id);
+                status.with_child((
+                    Node {
+                        height: Val::Px(9.0),
+                        ..fixed(9.0)
+                    },
+                    picture,
+                ));
             }
             if let Some((id, _)) = find(".danger") {
                 let mut e = row.spawn((
