@@ -159,7 +159,8 @@ fn it_goes_around_a_wall_it_cannot_shoot_over() {
     assert!(hp < 120, "never got a shot at its rival");
 }
 
-/// On Volcanic Forge it flew 600 px right up to rivals at full strength, who knocked it out in return.
+/// On Volcanic Forge it flew right up to its rival, or ran out of fuel on the way and came down on the rim of
+/// a lava vat. From there one Firebomb threw it in: 23 of 128 duels ended on turn 2.
 #[test]
 fn its_way_ends_short_of_a_rival() {
     let set = content::load(&content::builtin::files()).unwrap();
@@ -168,38 +169,51 @@ fn its_way_ends_short_of_a_rival() {
     let (_, level) = (levels.iter().find(|(id, _)| *id == "volcanic_forge")).unwrap();
     let books = content::starter::books(&tables).unwrap();
     let mut flights = 0;
-    for (k, (book, _)) in books.iter().enumerate() {
-        let rival = &books[(k + 1) % books.len()].0;
-        let seats: Vec<_> = [book, rival]
+    // Every book from either side.
+    for k in 0..2 * books.len() {
+        let me = k % 2;
+        let book = &books[k / 2].0;
+        let rival = &books[(k / 2 + 1) % books.len()].0;
+        let seats: Vec<_> = [[book, rival], [rival, book]][me]
             .into_iter()
             .enumerate()
             .map(|(i, book)| content::LocalSeat {
                 team: sim::TeamId(i as u8),
-                spellbook: book.clone(),
+                spellbook: (*book).clone(),
                 skin: None,
             })
             .collect();
         let config = MatchConfig {
-            wind: sim::WindPreset::Calm,
+            wind: level.meta.wind(),
+            gravity: level.meta.gravity().unwrap(),
             ..MatchConfig::duel()
         };
-        let (start, blobs) = content::local_start(4, config, level, &seats).unwrap();
+        let (start, blobs) = content::local_start(4 + me as u64, config, level, &seats).unwrap();
         let init = content::resolve(&start, &blobs, &tables).unwrap();
         let mut sim = Sim::new(tables.clone(), &init).unwrap();
         let info = MatchInfo::from_init(&init);
-        while sim.needs() != Needs::Input(SeatId(0)) {
+        while sim.needs() != Needs::Input(SeatId(me as u8)) {
             sim.tick(TickInput::default(), &mut Vec::new());
         }
-        let plan = Bot::new(BotKind::Tactical, SeatId(0)).plan(&sim, &info);
-        let Some(Step::Follow { way, .. }) =
-            plan.steps.iter().find(|s| matches!(s, Step::Follow { .. }))
-        else {
+        let plan = Bot::new(BotKind::Tactical, SeatId(me as u8)).plan(&sim, &info);
+        if !matches!(plan.steps[0], Step::Follow { .. }) {
             continue;
-        };
+        }
         flights += 1;
-        let (end, foe) = (way.points().last().unwrap(), sim.artificers()[1].pos);
+        // Where it really comes down.
+        let walk = [plan.steps[0], plan.steps[1]];
+        let after = agent::rehearse(&sim, &info, SeatId(me as u8), &walk).unwrap();
+        let (end, foe) = (after.sim.artificers()[me].pos, sim.artificers()[1 - me].pos);
         let gap = agent::world::dist(end.x - foe.x, end.y - foe.y);
         assert!(gap >= 56, "{} ends {gap} px from its rival", book.name);
+        // Nor on the rim of a vat, where one blast throws it into the lava.
+        let lava = (-40..=40).any(|dx| {
+            (0..28).any(|dy| {
+                agent::world::mat_at(&sim, end.x + dx, end.y + dy)
+                    .is_some_and(|m| agent::world::mat_name(&sim, m) == "Lava")
+            })
+        });
+        assert!(!lava, "{} ends beside a lava vat at {end:?}", book.name);
     }
     assert!(flights > 0);
 }

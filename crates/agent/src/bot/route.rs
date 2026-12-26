@@ -30,6 +30,8 @@ const WHIM: u32 = 4;
 const DIG_CELLS: usize = 7;
 /// How far one turn goes along the way, in px.
 const REACH_PX: i32 = 480;
+/// A blast throws somebody about this far.
+const BRINK_PX: i32 = 48;
 /// Longest time for it, in ticks: a turn has 1,200.
 const WALK_TICKS: i32 = 900;
 /// Cells at most between two points of a walk.
@@ -347,6 +349,27 @@ impl Route {
             y: c.y + i32::from(dy),
         }
     }
+}
+
+/// Open lava, acid or the like beside this place, near enough to be thrown into by one blast.
+pub(super) fn brink(sim: &Sim, at: Px) -> bool {
+    (-BRINK_PX..=BRINK_PX).step_by(4).any(|dx| {
+        (-H..=2 * H).step_by(4).any(|dy| {
+            world::mat_at(sim, at.x + dx, at.y + dy).is_some_and(|m| {
+                world::dangerous(sim, m)
+                    && world::phase_of(sim, m) == sim::Phase::Liquid
+                    && line_of_sight(
+                        sim,
+                        at,
+                        Px {
+                            x: at.x + dx,
+                            y: at.y - H,
+                        },
+                    )
+                    .is_none()
+            })
+        })
+    })
 }
 
 /// Blocking px in search cells, a little wider than they are, so that a body fits through.

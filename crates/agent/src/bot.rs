@@ -2730,6 +2730,10 @@ async fn reposition(
         let Some(there) = active_view(&r.sim) else {
             continue;
         };
+        // A flight that runs out of fuel can end on the rim of a lava vat, whatever its way was.
+        if n < on_way && route::brink(&r.sim, there.pos) && !route::brink(sim, me.pos) {
+            continue;
+        }
         let closer = gap - left(there.pos);
         if !is_safe_spot(&r.sim, roles, me, &there, true, APPROACH_CHIP)
             && !(n < on_way && closer >= WAY_STEP_PX && will_do(&r.sim, roles, me, &there, closer))
