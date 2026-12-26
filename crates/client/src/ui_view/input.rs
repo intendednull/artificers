@@ -257,6 +257,9 @@ impl RuneTaps {
                         c.act(UiAction::Hover(id.clone()));
                         return;
                     }
+                } else if !card && n.label != "(empty)" && !n.selected {
+                    // Both clicks fell into this frame: the first one would have selected it.
+                    c.act(action.clone());
                 }
             }
         }
@@ -1092,7 +1095,13 @@ pub fn pointer_and_keys(
                 let pos = touch_logical_pos(t.position(), &window);
                 let role = pointer.touches.remove(&tid);
                 let tp = touch_presses.remove(&tid);
-                let long_press_consumed = tooltip.take_suppressed_touch(tid);
+                // A long press explains instead of pressing. Whoever then drags the rune away means the
+                // drag: hold, then move, is how a phone carries things.
+                let carried = tp.as_ref().is_some_and(|p| {
+                    p.dragged
+                        && matches!(&p.hit, Some(Hit::Node(id)) if rail_drag::carries(&snap, id))
+                });
+                let long_press_consumed = tooltip.take_suppressed_touch(tid) && !carried;
                 if let Some(role) = &role {
                     pointer.note_lift(role, pos);
                 }
@@ -2333,6 +2342,24 @@ mod tests {
         assert_eq!(tap(&slot, 700, false), "Bouncy");
         assert_eq!(tap(&slot, 710, false), "Spark Bolt");
         assert_eq!(tap(&slot, 720, false), "Spark Bolt");
+
+        // A page that draws slowly sees both clicks in one frame, also on a rune not selected yet.
+        let mut c = core::Core::with_mode(crate::play::Mode::Stub);
+        c.act(UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
+        let mut taps = RuneTaps::default();
+        let label = |c: &core::Core| c.shell.snapshot_arc().nodes[&slot].label.clone();
+        assert!(!c.shell.snapshot_arc().nodes[&slot].selected);
+        let before = label(&c);
+        let both = Press {
+            first_tap: Some(Tap {
+                at: Duration::ZERO,
+                frame: 0,
+            }),
+            ..Default::default()
+        };
+        let click = UiAction::Click(slot.clone());
+        taps.dispatch(&mut c, click, &both, Duration::ZERO, None);
+        assert_ne!(label(&c), before);
     }
 
     #[test]
