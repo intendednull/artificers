@@ -102,9 +102,10 @@ When Lava Tide fills its final row, [final heat](live-trial.md#full-tide-regress
 
 Live play never lets the world settle, so the automaton is the limit, not the netcode.
 
-- **Cell budget.** In Live Trial the automaton scans at most `LIVE_CELL_BUDGET` awake cells a
+- **Cell budget.** In Live Trial the automaton scans at most `LIVE_CELL_BUDGET` woken cells a
   tick; the remaining awake regions keep their place in a fixed rotation and run on later ticks.
-  The budget counts cells, not time, so it is deterministic. Under overload distant sand falls in
+  Until SIM 41 it counted whole rectangles round them, which on Sunken Orchard left the sand at about a
+  seventh of its speed. The budget counts cells, not time, so it is deterministic. Under overload distant sand falls in
   slow motion; frames do not drop and devices do not fall behind. Turn-Based and Simultaneous have
   no budget, so their behaviour and goldens do not change.
 - **Projectile share.** The sim allows 256 live projectiles and props. In Live Trial and

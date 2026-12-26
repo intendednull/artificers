@@ -23,7 +23,7 @@ use super::Snapshot;
 use super::actors::{
     HOVER_FULL, JUMP_EARLY_TICKS, JUMP_GRACE_TICKS, MAX_BODIES, MAX_SPEED, NO_SEAT,
 };
-use super::ca::{EFFECT_QUEUE_CAP, Effect, SHATTER_RADIUS_CAP, Span};
+use super::ca::{EFFECT_QUEUE_CAP, Effect, SHATTER_RADIUS_CAP, Woken};
 use super::gas::GasField;
 use super::live::{
     GLOBAL_RECOVERY_TICKS, LiveKind, LiveState, MAX_INVULN_TICKS, MAX_LIVE_ACTORS,
@@ -49,7 +49,7 @@ use crate::{
     Tables, TurnPhase,
 };
 
-/// Bounded non-grid overhead above `w * h * 4` raw cell bytes (covers max awake spans, effects,
+/// Bounded non-grid overhead above `w * h * 4` raw cell bytes (covers the woken cells, effects,
 /// bodies, strokes, books, artificers, turn and live state).
 pub(super) const MAX_NON_GRID_BYTES: usize = 256 * 1024;
 /// Hard ceiling on raw snapshot payload size (max `1024×576×4 + 256 KiB` ≈ 2.62 MiB).
@@ -96,7 +96,7 @@ struct SnapshotPrefix {
 struct StateTail {
     seats: u8,
     wind: i8,
-    awake: Vec<Span>,
+    woken: Woken,
     effects: VecDeque<Effect>,
     config: MatchConfig,
     books: Vec<Spellbook>,
@@ -258,7 +258,7 @@ impl Sim {
             cells,
             seats: tail.seats,
             wind: tail.wind,
-            awake: tail.awake,
+            woken: tail.woken,
             effects: tail.effects,
             config: tail.config,
             books: tail.books,
@@ -274,11 +274,11 @@ impl Sim {
 
         validate_state(&tables, &state)?;
         let mut sim = Sim::from_state(tables, state);
-        sim.whole_rects = true;
-        if sim.check_cells().is_err()
-            || !sim.spans_in_bounds()
-            || sim.check_actors_for_restore().is_err()
+        #[cfg(debug_assertions)]
         {
+            sim.check_unwoken = false;
+        }
+        if sim.check_cells().is_err() || sim.check_actors_for_restore().is_err() {
             return Err(RestoreError::Malformed);
         }
         Ok(sim)
@@ -309,13 +309,16 @@ fn validate_config(cfg: &MatchConfig) -> Result<(), RestoreError> {
 fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
     let caps = TableCaps::from_tables(tables);
 
-    // 1. Grid & awake array dimensions.
+    // 1. Grid & woken cells.
     if s.w == 0 || s.h == 0 || s.w > MAX_W || s.h > MAX_H {
         return Err(RestoreError::Malformed);
     }
     let n_cells = usize::from(s.w) * usize::from(s.h);
     let chunks = usize::from(s.w.div_ceil(CHUNK)) * usize::from(s.h.div_ceil(CHUNK));
-    if s.cells.len() != n_cells || s.awake.len() != chunks {
+    if s.cells.len() != n_cells
+        || s.woken.0.len() != chunks
+        || !s.woken.on_grid(s.w, s.h, s.w.div_ceil(CHUNK))
+    {
         return Err(RestoreError::Malformed);
     }
 
@@ -1571,6 +1574,15 @@ mod tests {
         assert_eq!(
             round_trip_mutated(&tables, &duel, |s| {
                 s.state.books[0].spells[0].0.clear();
+            })
+            .unwrap_err(),
+            RestoreError::Malformed
+        );
+
+        // Woken cells for another grid.
+        assert_eq!(
+            round_trip_mutated(&tables, &live, |s| {
+                s.state.woken.0.pop();
             })
             .unwrap_err(),
             RestoreError::Malformed

@@ -23,7 +23,7 @@ use crate::{
 
 // ------------------------------------------------------------------------ constants (§2.2, §2.3)
 
-/// Maximum awake cells scanned per tick in Live Trial / open Sandbox (`live-and-wego-spec.md` §2.3).
+/// Maximum woken cells scanned per tick in Live Trial / open Sandbox (`live-and-wego-spec.md` §2.3).
 /// Calibrated from S/M/L native + `wasm32-wasip1` continuous-casting benchmarks.
 pub const LIVE_CELL_BUDGET: u32 = 24_576;
 
@@ -128,7 +128,7 @@ pub(super) struct LiveState {
     pub seat_no_cooldowns: [bool; MAX_SEATS],
     /// Deterministic rotating chunk cursor for `ca_step_budgeted`.
     pub ca_cursor: u16,
-    /// Per-tick awake cell budget (defaults to [`LIVE_CELL_BUDGET`]).
+    /// Per-tick budget of woken cells (defaults to [`LIVE_CELL_BUDGET`]).
     pub ca_budget: u32,
     /// Ticks since the last 120-tick status DoT / contact-cap reset (`0..120`).
     pub status_ticks: u16,
@@ -200,12 +200,12 @@ impl Sim {
         self.state.live.as_ref().is_some_and(|live| live.lab_walk)
     }
 
-    /// Current per-tick awake cell budget (Live / open Sandbox), or `u32::MAX` in Turn-Based.
+    /// Current per-tick budget of woken cells (Live / open Sandbox), or `u32::MAX` in Turn-Based.
     pub fn live_cell_budget(&self) -> u32 {
         self.state.live.as_ref().map_or(u32::MAX, |l| l.ca_budget)
     }
 
-    /// Overrides the per-tick awake cell budget for Live / open Sandbox (clamped to `1024..=w*h`).
+    /// Overrides the per-tick budget of woken cells for Live / open Sandbox (clamped to `1024..=w*h`).
     ///
     /// **Determinism warning:** This is match/room-wide deterministic configuration and must be
     /// identical on every peer — **never** expose it as a per-client setting, or clients will
