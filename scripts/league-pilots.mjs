@@ -68,7 +68,8 @@ function inspect(entries) {
         results.push({name:book.name,points:book.points,prices:book.spells.map(s=>s.points),
           titles:book.spells.map(s=>s.title),stats:book.spells.map(s=>s.stats),
           pricesBeforeCooldown:book.spells.map(s=>s.price_before_cooldown),
-          cooldowns:book.spells.map(s=>s.wait),liveSeconds:book.spells.map(s=>s.live_seconds),measured:book.spells.map(s=>s.measured),choices,warnings});
+          cooldowns:book.spells.map(s=>s.wait),liveSeconds:book.spells.map(s=>s.live_seconds),
+          goes_on_hurting:book.spells.map(s=>s.goes_on_hurting),measured:book.spells.map(s=>s.measured),choices,warnings});
       } catch(e) {
         results.push({index:i+1,error:String(e.stderr||e.message).trim().slice(0,500)});
       }

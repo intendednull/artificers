@@ -132,6 +132,7 @@ test('unscored checks explain the active price and both cooldown units',()=>{
     assert.deepEqual(report.pricesBeforeCooldown,[6,12,14,3,2,41,2]);
     assert.deepEqual(report.cooldowns,[0,4,4,0,0,8,0]);
     assert.deepEqual(report.liveSeconds,[1.2,20,20,1.2,1.2,42.25,1.2]);
+    assert.deepEqual(report.goes_on_hurting,[null,'Acid 4/s','Acid 4/s',null,null,null,null]);
     const moves=['ball carry','line carry','gas carry','liquid:Water carry','brush:Water carry',
       'ball warp on_impact gas carry','line warp'];
     writeFileSync(file,JSON.stringify([{...draft,spells:moves}]));
