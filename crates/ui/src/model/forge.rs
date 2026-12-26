@@ -46,6 +46,9 @@ pub struct ForgeState {
     util_open: bool,
     filter: u8,
     slot: Option<u8>,
+    /// The player chose that rune. A rune that has just been added is selected too, but that alone doesn't
+    /// say where the next one belongs.
+    picked: bool,
     start: usize,
     stamp: u64,
     pub(super) testbox_readout: Option<String>,
@@ -663,7 +666,8 @@ impl UiModel {
         if !sim::uses_emitters(t, rail) {
             return rail.len();
         }
-        choices::landing(t, rail, &sim::rune_targets(t, rail), self.forge.slot, kind)
+        let slot = self.forge.slot.filter(|_| self.forge.picked);
+        choices::landing(t, rail, &sim::rune_targets(t, rail), slot, kind)
     }
 
     fn add_module(&mut self, module: u8, at: Option<usize>) {
@@ -671,6 +675,8 @@ impl UiModel {
             return;
         };
         let w = self.forge.spell;
+        // Go on behind the new rune, unless the game or a drag chose its place.
+        let mut picked = self.forge.picked && self.forge.slot.is_some() && at.is_none();
         if at.is_none()
             && (props.id == "element" || variants::group(&props.id).is_some())
             && let Some((spell, _)) = self.book_on_rail().slot(w)
@@ -690,8 +696,9 @@ impl UiModel {
             .or_else(|| {
                 let (spell, _) = self.book_on_rail().slot(w)?;
                 let end = self.landing(&spell.0, props.kind);
-                choices::before_split(&self.cat.tables, &spell.0[..end], props)
-                    .or((end < spell.0.len()).then_some(end))
+                let before = choices::before_split(&self.cat.tables, &spell.0[..end], props);
+                picked &= before.is_none();
+                before.or((end < spell.0.len()).then_some(end))
             })
             .or_else(|| self.tap_position(props.kind));
         let Some((spell, _)) = self.edit_book().slot_mut(w) else {
@@ -711,6 +718,7 @@ impl UiModel {
             _ => return,
         };
         self.focus_rune(idx);
+        self.forge.picked = picked;
     }
 
     fn clear_or_restore_spell(&mut self) {
@@ -779,12 +787,14 @@ impl UiModel {
                     self.remove_rune(raw);
                 } else {
                     self.focus_rune(raw);
+                    self.forge.picked = true;
                 }
             } else {
                 // The open end is both a drag target and a quick way to
                 // find the next compatible group of components.
                 // Without a selection the next rune goes there.
                 self.forge.slot = None;
+                self.forge.picked = false;
                 self.forge.filter = if self.rail_groups().is_empty() { 1 } else { 0 };
             }
         } else if let Some(name) = s.strip_prefix("card.craft.rune.") {
@@ -1567,7 +1577,8 @@ impl UiModel {
             }
             // The price of a further emitter is its own and a part for being one more.
             let alone = i32::from(sim::spell_points(t, &[next]));
-            if modern && matches!(m.kind, ModuleKind::Delivery(_)) && emitters > 0 && price > alone {
+            if modern && matches!(m.kind, ModuleKind::Delivery(_)) && emitters > 0 && price > alone
+            {
                 let which = match emitters {
                     1 => "second",
                     2 => "third",

@@ -367,9 +367,9 @@ mod tests {
             assert_eq!(v.nodes[&price].value.as_deref(), Some(pts));
             assert_eq!(v.nodes[&wait].value.as_deref(), Some(text));
         };
-        assert_state(&m, "12 pts", "4 turns · 20s live");
+        assert_state(&m, "12 pts", "Every 5th turn · 20s live");
         tap(&mut m, "cooldown_up");
-        assert_state(&m, "16 pts", "3 turns · 15s live");
+        assert_state(&m, "16 pts", "Every 4th turn · 15s live");
         let up = ids::BTN_CRAFT_TUNE_UP.id();
         let down = ids::BTN_CRAFT_TUNE_DOWN.id();
         assert_eq!(m.view().nodes[&up].value.as_deref(), Some("15s to 10s"));
@@ -559,7 +559,7 @@ mod tests {
         }
         let snapshot = m.view();
         let stats = &snapshot.nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()].value;
-        assert_eq!(stats.as_deref(), Some("6 turns · 30s live"));
+        assert_eq!(stats.as_deref(), Some("Every 7th turn · 30s live"));
         let summary = |i| {
             let node = &snapshot.nodes[&ids::SLOT_CRAFT_RUNE.at(i).unwrap()];
             node.tooltip.as_ref().unwrap().summary.clone()

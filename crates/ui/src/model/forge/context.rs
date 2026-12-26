@@ -144,10 +144,7 @@ impl Context<'_> {
             match previous.kind {
                 ModuleKind::Delivery(_) => return Some(i),
                 ModuleKind::Trigger(_)
-                    if previous.id == "on_bounce"
-                        && !bounce
-                        && is_fork(m)
-                        && i + 1 == end =>
+                    if previous.id == "on_bounce" && !bounce && is_fork(m) && i + 1 == end =>
                 {
                     bounce = true
                 }

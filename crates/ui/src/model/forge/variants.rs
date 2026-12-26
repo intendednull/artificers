@@ -134,7 +134,8 @@ impl UiModel {
         let cost = sim::spell_points(t, rail);
         let rest = sim::spell_cooldown_turns(t, rail);
         let wait = |trial: &[ModuleRef]| {
-            let then = super::super::comparison::new_wait(rest, sim::spell_cooldown_turns(t, trial));
+            let then =
+                super::super::comparison::new_wait(rest, sim::spell_cooldown_turns(t, trial));
             then.unwrap_or_default()
         };
         let mut trial = rail.clone();

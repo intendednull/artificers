@@ -46,7 +46,8 @@ pub(super) fn landing(
     {
         last += 1;
     }
-    if kind != ModuleKind::Modifier && !is(groups[k].start, |m| matches!(m, ModuleKind::Trigger(_))) {
+    if kind != ModuleKind::Modifier && !is(groups[k].start, |m| matches!(m, ModuleKind::Trigger(_)))
+    {
         let owner = targets[groups[k].start];
         while let Some(g) = groups.get(last + 1)
             && is(g.start, |m| *m == ModuleKind::Modifier)
@@ -61,7 +62,9 @@ pub(super) fn landing(
 /// The emitter that a modifier tapped at `end` changes: the last one before it, or the next one behind a trigger.
 fn receiver(t: &sim::Tables, rail: &[ModuleRef], end: usize) -> Option<usize> {
     let kind = |i: usize| t.modules.get(usize::from(rail[i].module)).map(|m| m.kind);
-    let before = (0..end).rev().find(|&i| !matches!(kind(i), Some(ModuleKind::Modifier)))?;
+    let before = (0..end)
+        .rev()
+        .find(|&i| !matches!(kind(i), Some(ModuleKind::Modifier)))?;
     match kind(before)? {
         ModuleKind::Delivery(_) => Some(before),
         _ => (end..rail.len()).find(|&i| matches!(kind(i), Some(ModuleKind::Delivery(_)))),
@@ -84,7 +87,9 @@ pub(super) fn replacement(
     let same = |r: &ModuleRef| workshop_card_id(rail::id(t, r)) == key;
     if end < rail.len()
         && let Some(owner) = receiver(t, rail, end)
-        && let Some(i) = (0..rail.len()).rev().find(|&i| targets[i] == Some(owner as u8) && same(&rail[i]))
+        && let Some(i) = (0..rail.len())
+            .rev()
+            .find(|&i| targets[i] == Some(owner as u8) && same(&rail[i]))
     {
         return Some(i);
     }
@@ -194,7 +199,11 @@ mod tests {
         for name in ["ball", "bounce", "gas"] {
             tap(&mut m, name);
         }
-        assert_eq!(names(&m), ["Ball", "Bounce", "Gas"], "one after the other, as they are tapped");
+        assert_eq!(
+            names(&m),
+            ["Ball", "Bounce", "Gas"],
+            "one after the other, as they are tapped"
+        );
         // A modifier stands right behind the Ball. The trigger doesn't part the Ball from its Bounce.
         select(&mut m, 0);
         tap(&mut m, "explosive");
@@ -206,6 +215,13 @@ mod tests {
         select(&mut m, 5);
         tap(&mut m, "size_up");
         assert_eq!(names(&m).last().unwrap(), "Size");
+
+        // Where the game chose the place itself, the next rune goes to the end as ever.
+        let mut m = super::super::tests::workshop();
+        for name in ["ball", "bounce", "on_bounce", "split", "size_up", "gas"] {
+            tap(&mut m, name);
+        }
+        assert_eq!(names(&m), ["Ball", "Bounce", "Size", "On Bounce", "Split", "Gas"]);
     }
 
     #[test]
@@ -220,7 +236,10 @@ mod tests {
         // Behind the trigger it is the Gas that gets one.
         select(&mut m, 3);
         tap(&mut m, "element");
-        assert_eq!(names(&m), ["Ball", "Bounce", "Element", "On Impact", "Element", "Gas"]);
+        assert_eq!(
+            names(&m),
+            ["Ball", "Bounce", "Element", "On Impact", "Element", "Gas"]
+        );
         assert_eq!(m.element_picker(), Some("gas"));
     }
 
@@ -231,9 +250,16 @@ mod tests {
             let id = ids::CARD_CRAFT_RUNE.named(name).unwrap();
             m.view().nodes[&id].tooltip.clone().unwrap().chips
         };
-        assert!(!card(&m, "ball").iter().any(|c| c.starts_with('+')), "the first emitter");
+        assert!(
+            !card(&m, "ball").iter().any(|c| c.starts_with('+')),
+            "the first emitter"
+        );
         tap(&mut m, "ball");
-        assert!(card(&m, "gas").contains(&"+5 second emitter".to_owned()), "{:?}", card(&m, "gas"));
+        assert!(
+            card(&m, "gas").contains(&"+5 second emitter".to_owned()),
+            "{:?}",
+            card(&m, "gas")
+        );
         assert!(card(&m, "explosive").contains(&"Then every 2nd turn".to_owned()));
         assert!(!card(&m, "bounce").iter().any(|c| c.starts_with("Then")));
         for name in ["gas", "element"] {
@@ -249,8 +275,15 @@ mod tests {
     #[test]
     fn an_untouched_codex_is_a_new_book() {
         let mut m = super::super::tests::workshop(); // clears a spell of the first Codex
-        let tab = |m: &UiModel, i| m.view().nodes[&ids::TAB_CRAFT_CUSTOM.at(i).unwrap()].label.clone();
-        assert_eq!([0, 1, 2].map(|i| tab(&m, i)), ["Codex 1", "New book", "New book"]);
+        let tab = |m: &UiModel, i| {
+            m.view().nodes[&ids::TAB_CRAFT_CUSTOM.at(i).unwrap()]
+                .label
+                .clone()
+        };
+        assert_eq!(
+            [0, 1, 2].map(|i| tab(&m, i)),
+            ["Codex 1", "New book", "New book"]
+        );
         m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
         assert_eq!(tab(&m, 1), "New book", "a look changes nothing");
         tap(&mut m, "bounce");

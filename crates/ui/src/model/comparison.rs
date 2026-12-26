@@ -213,8 +213,15 @@ mod tests {
         assert_eq!(
             read,
             [
-                "Every turn", "Every 2nd turn", "Every 3rd turn", "Every 4th turn", "Every 11th turn",
-                "Every 12th turn", "Every 13th turn", "Every 21st turn", "Every 22nd turn"
+                "Every turn",
+                "Every 2nd turn",
+                "Every 3rd turn",
+                "Every 4th turn",
+                "Every 11th turn",
+                "Every 12th turn",
+                "Every 13th turn",
+                "Every 21st turn",
+                "Every 22nd turn"
             ]
         );
         assert_eq!(new_wait(1, 6).as_deref(), Some("Then every 7th turn"));
