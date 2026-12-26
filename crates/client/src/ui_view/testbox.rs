@@ -870,7 +870,7 @@ impl LiveTestbox {
             travel::guide(target, (W, H), self.reduced_flash, &mut rect);
         }
         for tip in sim.body_adornments() {
-            crate::spell_fx::draw_tip(tip, tables, (W, H), self.reduced_flash, &mut rect);
+            crate::spell_fx::draw_tip(tip, tables, (W, H), self.reduced_flash, None, &mut rect);
         }
 
         // 6. Expanding explosion / impact shockwave rings.

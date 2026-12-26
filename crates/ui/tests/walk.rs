@@ -145,6 +145,9 @@ fn emitter_workshop(layout: LayoutMode) -> Coverage {
         click(id.clone());
         click(id);
     }
+    // One piece is left: the examples are offered beside it.
+    click(BTN_CRAFT_RAIL_COMBOS.id());
+    click(BTN_COMBO_BACK.id());
     assert!(cov.visible.contains(&ERR_CRAFT_BUDGET.id()));
     assert!(shell.snapshot_arc().nodes[&BTN_CRAFT_SAVE_BACK.id()].enabled);
     assert_eq!(shell.model.forge_preview().0.spells[0].0.len(), 1);

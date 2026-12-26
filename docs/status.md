@@ -9,7 +9,88 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.40.0 (SIM 40, protocol 8) is live** from 2026-12-23. The desktop builds follow from the tag.
+**On top of v0.41.0 in the browser** from 2026-12-26 (same `sim_id`, so no tag; desktop gets it with the next version):
+
+- **Four maps start duels at fairer places.** Whoever went first won 72% of 480 duels between Tactical Bots (63% with a typical aim error of 3 degrees), because every duel
+  on a map starts at the same two places, and there the first shot dealt twice as much as the answer. 3v3 was even. Crystal Conduit, Drowned
+  Apothecary and Volcanic Forge now start at an outer pair of places, Belltower Foundry on its inner ledges. On fresh duels the first player wins 62%
+  there with perfect aim (86% before). With the aim error it was 48% (72%), measured before the bot's last landing fix. A first shot still arrives. Acid Catacombs stays: no safe place with a first shot is fairer.
+- **Replays carry their map,** so one recorded today still plays after a map has changed. Replays from before find the version they were recorded on
+  (`content::builtin::former_levels`). In a match, the host's map goes to everybody as bytes, so two builds with different maps cannot drift apart.
+- **A new player sees the game sooner** (2026-12-26, `scripts/perf-wait.mjs`). The Lab's music no longer shares the line with the game file; it comes
+  right after it, with the Lab's picture, and still plays 0.2 s after the first press. On an emulated slow phone at 8.1 Mbit/s the name question comes after
+  10.9 s instead of 12.8, by a party, room or spell link too; on a desktop at 50 Mbit/s after 3.1 instead of 3.3. At 1.6 Mbit/s it comes almost 10 s sooner,
+  and the music follows about 4 s after the first press.
+- **Building a first spell is easier** (2026-12-26, from a play-through that built two books by hand). Untouched books say "New book"; a rune lands behind the one the
+  player tapped; a further emitter shows its price as "2+5"; waits read "every 2nd turn" and show before the choice; cards name what goes on hurting ("Lava 15/s",
+  "Lightning 26+"), which some left out almost entirely (`card_gaps` compares every card with what the spell takes); "Try combos" stands beside a spell with one piece.
+- **My side in a team match is easy to see.** Teammates wear a shield over the head and beside their name, whatever their colour. The list of players starts
+  with me and my team, turns see-through while somebody is behind it, and no longer jumps on phones ([marks](ui-and-audio-spec.md)).
+- **The Tactical Bot finds its way, sets traps and plays along in teams.** With only Tactical Bots in 3v3, 26% of turns pass without a cast (42% before). Mostly no shot
+  had reached anybody, and it only ever walked straight at the nearest rival. Now it goes around walls, climbs in stages, or digs when there is no
+  other way, and it leaves Caldera where a rival stands or will pass. It stops 60 px short of a rival, and never on the rim of a lava
+  vat: on Volcanic Forge 23 of 128 duels had ended on turn 2 because one Firebomb threw it in, now none does. It is about as strong as before (313 of 600 duels against the old one), a player
+  waits no longer for it, and the Easy Bot plays exactly as before. Measure with `ui-walk.mjs --bot-think TURNS --bot-team [--mobile --slow 4]`
+  and the harness example `bot_passes`.
+- **Falling sand, water and gas take less time.** Cells that nothing woke are left out: 23% less time for the automaton in three six-player Live Trials (9 to 42% by map),
+  with identical results ([figures](perf/2026-12-26-unwoken-cells.md)).
+- **Three Workshop fixes for touch and slow pages.** On a phone, a rune can be dragged after a long press, and the explanation of a tap no longer covers the
+  list of elements that the tap opened. A double-click that falls into one frame also removes a rune that wasn't selected.
+- **The spell bar names a hand-made spell by what it is.** A Water Liquid with Size was called "Size", and an Electricity Gas and an Electricity Ball
+  read the same on a phone.
+
+**v0.41.0 (SIM 41, protocol 8) is live** from 2026-12-26; the desktop builds follow from the tag. Desktop players also get everything below that the
+browser has had since v0.40.0.
+
+- **A flying Ball acts on the liquid it crosses**, as its Element does on touch, and a plain Trail as Fire (#6b0d8879). Fire hisses in water and lights oil,
+  Lava boils water, Ice and Snow freeze a thin track, and Electricity charges the pool. The Ball itself flies on unchanged. The steam comes out above
+  the surface and is too thin to scald ([rule](emitter-spellcraft.md)). Of 80 duels between the ready-made books, 74 were identical without it.
+- **Ignis: a volcano that waits.** Caldera erupts when someone comes near instead of on impact. In 240 duels it had caused all 25 knockouts on the first
+  turn. Burning Veil is a cloud of fire that hangs for a turn, and Fire Drill is shorter and waits 4 turns.
+- **High Tide is a real wave** (2026-12-26). It throws a body of water that lands on the rival and runs on, for 10 points and a wait of 3
+  turns. Its 6 extra points come from Eye of the Storm, which has one Duration and two Sizes less and waits 7 turns instead of 8. Saved copies keep the old
+  recipes. In 240 duels under the v0.41.0 rules the median stays at 7 turns, none ends on turn 1, Zephyr wins 38% (51% before) and the other books 38 to 59%.
+  Zephyr has nothing to cast on 34% of its turns (33%). The Easy Bot wins 60.0% of 240 duels against the beginner stand-in (57.5%).
+- **A slow press on a phone counts.** A button explains itself after 500 ms instead of 350.
+- **Not in it, waiting for the operator:** a limit of 45 health on what powder blasts take until your own turn ends, electric clouds counting towards the limit
+  of 100, and thrown Balls that fly through airborne embers. `release/v0.41.0-all` has all three.
+
+**On top of v0.40.0 in the browser** from 2026-12-24 (same `sim_id`, so no tag; desktop gets it with the next version):
+
+- **Five big ready-made spells reach the rival** (2026-12-25): Sandfall, Fault Seeds, Fuse Garden, Updraft and High Tide. On the same
+  turns of the same matches they could hurt the rival on 3 to 7% of turns; the new recipes on 26 to 56%. They trade damage for a heap of sand, a
+  minefield, a bed of acid, a ride and a soaking. In 240 duels between Tactical Bots the median stays at 7 turns, 17 end on turn 1 (25 before) and
+  every book wins 46 to 59% (36 to 65%). The Easy Bot wins 58.2% of 600 duels against the beginner stand-in (65.0%). Those numbers include a new Burning
+  Veil, which waits for SIM 41: Ignis is the default book, and that is part of the `sim_id`. Saved copies keep the old recipes.
+- **The Tactical Bot goes where it can hit** (2026-12-25). It walks closer, digs its way out and wastes fewer turns, and won 101 of 160
+  duels against the bot before it. With both seats played by it, the median duel lasts 7 turns instead of 17.
+- **Spells that split again and again are lighter to run and to draw.** A liquid jet looks up its cells instead of searching a list: that search
+  was 77% of the simulation in a spell with hundreds of jets. A release works out its colours once, a large Ball is drawn from three stamps,
+  and only layers that changed are uploaded. Results and pixels are the same. The most expensive known spells are a permanent test
+  (`crates/harness/tests/split_cascade.rs`).
+- **How much lag is left** (2026-12-24, quiet desktop, software drawing, script time around one cast in practice, medians of 7 or 8 runs).
+  The kind of spell that lagged ("chain fire") had a worst frame of 90 ms under the v0.39.0 rules; since v0.40.0 it is 35 ms, and the page grows
+  by about 20 MiB instead of 41. The most expensive spell we know ("oil lake") still has a worst frame of 73 ms, after 105 ms in v0.40.0, though
+  the runs overlap. A plain Ball: 15 to 20 ms, unchanged. The update above made no measurable difference to chain fire.
+- **Start-up code runs once** (2026-12-24). The linker put 17 KB of it in front of every function the page can call: 13,317 runs by the middle of a
+  match, about 5% of all script time. `main` now runs it once (`crates/client/build.rs`), and `check-wasm-size.sh` refuses a build that has it back.
+- **A quick double-click in the Workshop counts on a slow page too** (2026-12-24). Two clicks had to be seen within 450 ms, and a page sees them only
+  when it draws. It was also why the Trial Lab walk timed out on slow machines.
+- **Volta's Chain Fork forks.** One electric Line with a Split replaces two Lines that left 3 degrees apart. Saved copies keep the old recipe.
+- **A gentler Easy Bot.** The full books had raised it to 70.2% of 600 duels against the beginner stand-in; it now wins 65.0%. With 25 health
+  more than every rival it wastes half of its turns, and it swaps a spell that can't reach on 30% of turns instead of 50.
+- **Crowds of Balls are lighter to draw** (2026-12-25). Marks that later Balls hide are left out, all projectiles share a few layers
+  instead of one sprite each, and converted colours are remembered. In the spell with the most Balls, medians of six runs in practice, together with
+  the start-up fix: script time over 9 s from 1,674 to 1,303 ms, and the page grows by 5 MiB instead of 14. The pictures are the same.
+- **What everyday play costs** (2026-12-25; whole matches with the ready-made books, `scripts/perf-match.mjs`). The largest shares of
+  script time are the simulation (22 to 23% in a six-player Live Trial), sending the drawing to the graphics card (15 to 16% in a four-player turn
+  match) and sending the map (8 to 10% in Live Trials). The page grows in its first match by up to 48 MiB, then levels off.
+  On an emulated slow phone, three fixes together: checking the bots' books again for every shot they try, 33 to 37 ms a second, is gone; the next
+  pieces of music stop the page for at most 17 ms instead of 71; and the map takes 3.6 ms a frame instead of 4.9 to 5.9.
+- **The falling sand leaves out cells that nothing woke** (2026-12-26, `docs/perf/2026-12-26-unwoken-cells.md`). They were 48% of all visits in
+  six-player Live Trials. In V8 the automaton takes 9 to 42% less time, by map. Same results, same `SIM_VERSION`.
+
+**v0.40.0 (SIM 40, protocol 8) is live** from 2026-12-23. The desktop builds are published.
 
 - **Split shares the spell** (operator, 2026-12-23). Each of N rays has 1/N of the damage, reach, size, force, duration and material, through
   every stage of a chain and at every rebound. The remainder is dealt out, so all rays of a stage carry exactly one spell
@@ -23,9 +104,9 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   breaks moves them to the nearest free place.
 - **Not in it:** shots that fly through airborne embers, and the limit on cloud lightning. They wait for the operator.
 - **The Easy Bot plays the stronger books too.** It won 83 of 120 duels against the beginner stand-in, where 600 duels with the old books gave
-  63.2%. A gentler Easy Bot is next.
+  63.2%.
 - **Split cascades cost far less:** 26.1 to 1.2 billion instructions a cast for a chain of burning, exploding balls. Long On Bounce chains with
-  oil still cost up to 42. A faster jet step, faster ball drawing and a permanent stress test follow in their own update.
+  oil still cost up to 42.
 
 **v0.39.0 (SIM 39, protocol 8)** was deployed and tagged at `f70d12ae` on 2026-12-23. The desktop builds are published. They also bring
 everything listed under "in the browser on top of v0.38.0" below.
@@ -534,12 +615,27 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **Volta's Chain Fork doesn't fork** (2026-12-23): two Lines in one release leave only 3 degrees apart. One electric Line with a Split opens to 44
-  degrees for the same 27 points; it needs a picture and then new recorded replays.
-- **A low ray can waste the whole Fan** (2026-12-23): the league script fires `ball straight explosive split split` level and does no damage at 100
-  and 220 px, because the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. SIM 39 does the
-  same. Check whether the bots do it too.
-- **CI never runs the tests inside the harness examples:** add `cargo nextest run -p harness --examples` (under a second once built).
+- **Open question for the operator: Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). May one 16-point spell knock out a
+  player at full health, on the first turn too, or should the chain of powder blasts be limited? In 90 duels between scripts, 33 were over on
+  turn 1 and 46 by turn 2. All 33 first-turn knockouts opened with a Gunpowder spell, and in 33 of the 89 duels with a winner the loser never
+  cast. At tables of four, all 155 knockouts by a rival in the first four turns, over 180 matches, opened with one too. The plainest recipe,
+  `ball element:Gunpowder on_impact ball explosive`, took 133 to 174 health from a target standing 100 and 220 px away, where players have 120.
+  Without the Gunpowder it takes 50 to 72. Measured on SIM 40 with `guided-3` scripts and an aim error of 3 degrees and 3 points of power, on
+  `feat/league-round-4` at `bc28327a`. Eight of the ten books held Gunpowder (five from round 3, five by the organizer), so this shows how strong
+  it is, not how often players will meet it.
+- **A low ray can waste the whole Fan** (2026-12-23): `ball straight explosive split split`, fired level, does no damage at 100 and 220 px, because
+  the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. The Tactical Bot never wasted one
+  (239 casts), since it plays its shots forward. Easy wasted all of them; it now looks at every ray and mostly takes another spell.
+- **Every first-turn knockout between Tactical Bots is Ignis' Caldera** (2026-12-25): 25 of 240 duels with the books of v0.40.0, on seven maps from 197 to
+  308 px apart, always by whoever goes first. SIM 41 has When Near instead of On Impact, so
+  the volcano waits for someone to come near. Burning Veil is a cloud of fire that hangs for a turn (16 points), and Fire Drill is shorter but waits 4 turns
+  (11 points). In 240 duels under the v0.41.0 rules no match ends on turn 1 (25 before), the median stays at 7 turns, Ignis wins 38% and the others 38 to 59%.
+  The bot doesn't plan traps: it cast the waiting Caldera once in those duels, so Ignis is worth more to a player than that share says. Two more recipe
+  sets, a smaller Firebomb with a wider trap and one with quicker waits, gave 38% and 33% (measured with the three open rules on, where this one also had 38%): no better, so the first one stays.
+- **Other maps still favour whoever goes first** (2026-12-26, 32 fresh duels each, perfect aim): Skyforge Aqueducts 84%, Alchemist's Cistern 81%, Acid Catacombs 78%.
+  Frozen Reliquary favours the second player (22%).
+- **Vial's Geyser can end a duel on turn 1 on Gallows Bridges** (2026-12-26): it knocks the rival off the bridge. 2 of 600 duels between Tactical Bots,
+  both on the same start (seed 3241, Vial against Vial), one from the bot before 2026-12-26 and one from the one after.
 - **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three
   or more Splits, 17 points or more. In 270 duels at a 3 degree aim error the first to act won 72% and the loser never cast in 55%. The limit on
   lingering damage doesn't cover blasts and direct hits. The [options](../playtests/league/organizer/first-cast-rules.md) need measuring again
@@ -557,6 +653,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **The opening frame of a match is still about 120 to 170 ms on a slow phone** (2026-12-23, emulated at a quarter of the speed; it was
   160 to 218 ms, with four to six frames over 120 ms, and is now one or two). No single thing fills it. The first steps of the world are the
   largest part, about 36 ms; moving one of them to the next frame would save about 20 ms, but it touches the match's timing.
+  Tried again and left (lead, 2026-12-25): drawing targets made without uploading zeros (`perf/opening-frame`) take picture uploads in that frame from
+  5.0 to 1.5 ms, but five recordings each gave 133 to 166 ms before (median 137) and 100 to 192 after (152). Left in it: the bot's planning (0 to
+  27 ms) and starting the music (3 to 14, once 47). A session's first cast costs no more than its second.
 - **Shaders made ready at build time: measured, and left as they are** (lead, 2026-12-23). On a slow phone (emulated at a quarter of the speed,
   software drawing) preparing the shaders takes over a second of a load of almost seven. Reading 43 shader files and flattening them into the
   19 variants the game uses is 0.57 s of that, and a build step could do it. The rest is parsing the result (about 0.19 s) and the
@@ -573,6 +672,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   a copy of an engine crate, since old flattened text on a newer Bevy could blank the page. Way 1 falls short because four files are used in two
   variants each and a reader can return only one. Bevy flattens declarations in a different order on each load, so compare such texts sorted.
   **Look again if Bevy ever lets a game hand over ready-made shaders for each variant.**
+- **A new player's name on the loading screen: tried and dropped** (lead, 2026-12-26). Letters hang for up to 1.3 s while the game starts up, and the game's own
+  question has to come anyway, because it also asks party guests whether to join. In portrait the field is covered (`try/name-while-loading`).
 - **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
   your own turn ends, and nothing on screen says so. Today only the Burning description does, which every Lava tooltip shows.
 - **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form
@@ -587,8 +688,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   or a lower sample rate on touch devices, which would about halve a battle track.
 - **`cast_seq` in the test bridge counts what a page showed** (2026-12-22), not what happened. After a freeze of more than three
   seconds, or a rejoin, older casts are left out on purpose (`play/catch_up.rs`). To check that pages agree, compare the turn's hash.
-- **The `--live-pick` walk can fail by chance** (2026-12-22): the player's Ultimate may still be recharging, so they don't
-  knock themselves out within 30 s, or no free respawn spot is far enough away. Make its setup deterministic.
 - **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
   label are gone from matches and the practice cavern. `Sim::guide_warnings` stays for the league tools only: guided
   scripts, `cast_census` and `guide_cost`. Do not add self-hit warnings for players.
@@ -605,16 +704,26 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   On schedules 71 to 80 (600 duels each) it beats the beginner stand-in 63.2% of the time (64.2% before), and the spell it picks
   reaches in 44% of casts (29%). Switching on 75% made it too strong (68% against 58% on schedules 51 to 54). Measure with the
   league runner's `--bot=easy --versus --beginner --aim-error=8,8 --blame --reach`. In a quarter of its casts nothing ready reaches.
-- **Tactical raises the same wall again and again** (2026-12-23). Far from its rival with nothing that reaches, it casts Stone Screen
-  on the same spot up to seven turns in a row while every other spell is ready. Twelve such repeats in 20 matches on Gallows
-  Bridges, all in two of them. It could walk closer, as the Easy Bot now does. `easy_vs_tactical_gallows_bridges` counts them.
+- **The Tactical Bot goes where it can hit** (2026-12-24, how it works). It cast nothing on about 60% of its turns, and the
+  repeated Stone Screen came from the same cause: nothing reached, and it couldn't get closer. A walk had 4 of the turn's 20 seconds and counted
+  as failed when it stopped short. Now it goes up to 160 px towards its rival, takes a walk that stops short, digs or blasts its way out when walled in, and
+  builds no wall against a rival more than 300 px away. It also rehearses its three best spells and the next best shots, not one shot each of six
+  spells. It won 101 of 160 duels against the bot before it (17.9 damage a turn against 15.0), and thinks 7% longer on average.
+- **Big spells the Tactical Bot hardly casts** (2026-12-24): Burning Veil, Sandfall, Fault Seeds, Fuse Garden, High Tide and Updraft. In 214 studied
+  turns with eight shots rehearsed for each ready spell, none of them hurt the rival on more than 2 turns, while Caldera did on 8 of 12, Windbreak on 12 of 28
+  and Geyser on 7 of 10. So its judging is not the reason. They need the rival close, or a second spell to set them off, which the bot doesn't plan for.
+  All but Burning Veil have new recipes since 2026-12-25. It still hardly casts Sandfall: 6 times in 240 duels.
+  Since 2026-12-26 it also drops it as cover where that closes a rival's line, which is rare: 7 times in 456 turns.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
   (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of
   self-harm to 0 in the test), but on the real maps Zephyr with four players still loses about 40 HP a life to its own arcs.
   In a trace of 120 trials, 123 of 314 fogs struck their caster, which had moved a median 7 px, and 60% of those were
   cast on a quarter of the fuel or less. Tried and dropped: no fog while Wet (26 HP a life, but half as many fogs), and no fog
-  with a wall behind and little fuel (no gain). What is left is choosing a place with a way out before casting.
+  with a wall behind and little fuel (no gain). Also tried and dropped (2026-12-24): fog only where it can get 32 px back, or 16 px back and
+  32 px up, and otherwise a few steps towards the rival first. Over 45 trials with two new and two old Zephyrs each it lost 33 HP a life to its
+  own arcs instead of 45, but dealt 61 a life instead of 71 and won 18 trials against 26. Position explains little: casters who got 48 px or more
+  away were still struck by 42% of their fogs (probably because the clouds of several Zephyrs run together).
 - **Scatter the last two cloud patterns (next visual batch):** Brimstone's crossed lines and Gunpowder's embers still sit in
   regular rows. Give them the scatter the other marks have: `mark_at` in `gas.wesl` and its twin in `gas_render/flavor.rs`.
 - **A rival whose outline matches the gas around it is untested:** the orange player in fire, or the pink one in Hex Ooze.

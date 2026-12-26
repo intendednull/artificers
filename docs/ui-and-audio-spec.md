@@ -350,7 +350,7 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | Semantic ID (Pass B) | Role | Shortcut | Action / Transition | Edge / Error State |
 | :--- | :--- | :---: | :--- | :--- |
 | `tab.craft.preset.<0..N>` | Tab | — | Selects a read-only starter spellbook | Editing copies the preset into the last selected custom book |
-| `tab.craft.custom.<0..2>` | Tab | — | Selects editable custom Spellbook slot | — |
+| `tab.craft.custom.<0..2>` | Tab | — | Selects editable custom Spellbook slot. Reads **New book** (**+ New** on phones), as does the name field, until something in it changes | — |
 | `input.craft.book_name` | TextInput | — | Renames active custom Spellbook (`1–20` chars) | — |
 | `tab.craft.spell.<0..6>` | Tab | `1–7` | Selects **Spell 1** through **Spell 7**. The tooltip shows weight and wait, with an **Ultimate** chip and gold presentation at weight 9 or higher | Marks a spell with validation errors |
 | `tab.craft.utility` | Tab | `Q` | Opens the 5-option **Swift Utility** selector (`btn.craft.util.<name>`) | — |
@@ -363,16 +363,17 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `modifier` / `fork` / `trigger` / `ultimate` | Fork groups every fan. Apex includes high-energy runes of every role. |
 | `btn.share.spell` | Button | — | Link spell N | Copies only the selected recipe. A link opens practice. The local player chooses a destination, then Use, then Save. |
 | `btn.craft.combos` | Button | — | Try combos | Opens a practice page without editing a book |
+| `btn.craft.rail_combos` | Button | — | Try combos | The same examples, beside the hint in the spell row, while a spell of the player's own book has only its first piece |
 | `readout.combo.rule`, `btn.combo.prev`, `btn.combo.next` | Readout and buttons | — | Compare two casts | Both use the same launch settings. Personal comparisons also keep the same ingredients. |
 | `select.combo.lesson` | Select | — | Jump to a lesson | The title opens all authored examples. Shared and personal comparisons stay on their own rails. |
 | `btn.combo.mine` | Button | — | My spell / Examples | Keep A fixed and cycle alternative orders in B. Needs a shot and at least two different runes. |
 | `btn.combo.a`, `btn.combo.b` | Buttons | — | Two recipes with glyphs and waits | Each tap fires that row in a fresh practice cavern |
 | `btn.combo.use`, `btn.combo.back` | Buttons | Esc goes back | Adopt one spell or leave the draft untouched | Undo combo restores the prior recipe before another edit |
-| `card.craft.rune.<id>` | Draggable/Click | — | Tap for automatic placement or drag to an exact position. Active Apex runes raise the spell’s weight to at least 9 in any tab | Cards are disabled only when all five spaces are full |
+| `card.craft.rune.<id>` | Draggable/Click | — | Tap to place it behind the selected rune, or at the end without one; a trigger or a further emitter goes behind everything that belongs to that emitter. Drag to an exact position. The card shows what it costs now (**2+5 pts** for a second emitter), its explanation what it does to the wait (**Then every 3rd turn**). Active Apex runes raise the spell’s weight to at least 9 in any tab | Cards are disabled only when all five spaces are full |
 | `select.craft.mat_param` | Sub-Picker | — | Selects bound material for parameterized Runes (`flask`, `material_brush`, `material_trail`, `brimstone_wake`, `alchemical_deluge`, `transmute`) | — |
 | `meter.craft.spell_budget` | Meter | — | **Weight** shows effective weight as a number. Inspect for rune contributions and the Apex minimum | No weight limit |
 | `meter.craft.book_budget` | Meter | — | **Slots** shows occupied spaces on this rail as `n / 5` | Idle runes still occupy space |
-| `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Ready every turn**, **Wait 1 turn** or **Wait N turns** | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
+| `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Every turn**, **Every 2nd turn**, **Every 7th turn**, then the Live Trial clock. Below it stand the hit, a blast if there is one, and the worst of what any stage leaves behind for whoever stays in it (**Lava 15/s**, **Lightning 26+**, where a soaked target takes double) | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
 | `canvas.craft.testbox` | Interactive Sim | Click to fire | Live `160 × 120` micro-sandbox (plus `128 × 96` Artificer Anvil & Magic Hammer reaction scene) | Disabled when active spell has validation errors |
 | `btn.craft.testbox_reset` | Button | — | Resets the testbox arena cleanly | — |
 | `btn.craft.export` | Button | — | Opens `modal.share_code` with `arb2.<hex>` (or `arb3.<hex>` once painted items land) | Blocked if Spellbook invalid |
@@ -496,6 +497,13 @@ On phones the compact lobby identifies each seat by number. With five or six pla
 - `hud.artificer.<idx>.lives`: Diamond pips in seat color (hidden when `lives == 1`; compacted to `◆×N` on `CompactTouch` or `6` lives).
 - `hud.artificer.<idx>.stain`: Single dominant stain icon (`Wet`, `Oiled`, `Burning`, `Corroding`, `Slimed`, `Choking`, `Chilled`, `Shocked`, `Cursed Toad`).
 - `hud.artificer.<idx>.danger`: Pulsing vermilion `!` pip when next to hot terrain (`≤ 8 px`) or at `≤ 25%` HP.
+- **My side in a team match:** every teammate wears a cream shield with a dark outline over the head, 9×10 cells, instead of the small diamond, and the
+  same shield stands before their name in the list. It never relies on colour. Rivals keep the diamond in the colour of their team, and the player here
+  keeps "YOU". Teammates on one spot show a pile of shields with "YOU" on top. The list starts with the player here, then the team, a line, then the
+  rivals. Without teams, or alone against several, nothing changes.
+- **The list doesn't hide anybody:** its background turns see-through while an Artificer or a projectile is behind it; a dark strip keeps the names readable.
+- **Three or more players on a phone:** each takes one line of a fixed height. The status is a 9×9 picture with a place of its own, and so is the `!`,
+  so nothing moves when they come and go. A long press on the picture still names the status.
 - **High Player Counts (`seats-and-keys-spec.md` §1.2):** Roster collapses cleanly above `8` seats (`2` on `CompactTouch` with `+N` toggle), and off-screen indicators cap at `6` arrows + count.
 
 #### D. Trial Lab Sandbox Toolbar (`screen.match_hud` when `mode == sandbox`)

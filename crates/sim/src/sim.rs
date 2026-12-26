@@ -14,6 +14,13 @@ pub struct SpellProfile {
     pub phenomena_ns: u64,
     pub jet_ns: u64,
     pub plume_ns: u64,
+    /// Rays asked for since the profiler was reset: casts, trigger releases and split rebounds.
+    /// Counted without a clock too, like the two below.
+    pub launches: u64,
+    /// Rays not launched because a cast's or a tick's allowance was used up.
+    pub over_allowance: u64,
+    /// Rays not launched because the arena or their player had no room for another body.
+    pub over_bodies: u64,
 }
 
 macro_rules! spell_profile {
@@ -62,7 +69,7 @@ use crate::{
 };
 
 use gas::GasField;
-pub use gas::{CLOUD_DAMAGE, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
+pub use gas::{CLOUD_DAMAGE, FOG_LIGHTNING, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
 pub use live::{LIVE_CELL_BUDGET, live_spell_cd_ticks, live_swift_cd as live_swift_cd_ticks};
 pub use lives::{
     DOWN_TICKS, DOWN_TOTAL_TICKS, LIVE_TRIAL_LIVES, LiveLife, RESPAWN_PICK_TICKS,
@@ -121,12 +128,25 @@ pub struct Sim {
     render_dirty: Vec<bool>,
     /// The dirty rectangles being scanned this tick (taken from `state.awake`). Scratch.
     cur: Vec<Span>,
+    /// Per chunk, the cells woken for the next scan, inside `state.awake`. Not state.
+    woken: Vec<ca::WokenRows>,
+    /// The woken cells of the chunks being scanned this tick, and where each chunk's are. Scratch.
+    cur_woken: Vec<ca::WokenRows>,
+    cur_slot: Vec<u16>,
+    /// The scan visits whole rectangles, not only woken cells: in a restored sim, and for tables with a
+    /// [`ca::restless`] material. The results are the same. Not state.
+    whole_rects: bool,
+    /// Counts wakes, for the check of the visits left out. Not state.
+    #[cfg(debug_assertions)]
+    wakes: u64,
     /// Scan position while the automaton runs; `None` outside the scan. Scratch.
     scan: Option<ca::ScanPos>,
     /// The last liquid cell that moved down in each column. Scratch.
     liquid_falls: Vec<ca::LiquidFall>,
     /// Flood-fill queue. Scratch.
     flood: Vec<(u16, u16)>,
+    /// One bit per cell for a search that has to know what it found. All zero between uses. Scratch.
+    flood_seen: Vec<u64>,
     /// Continuous activity of the last tick. Not state.
     stats: TickStats,
     /// Recent Line styles keyed by the matching BodySpawned event. Like
@@ -545,8 +565,15 @@ impl Sim {
     fn from_state(tables: Arc<Tables>, state: State) -> Sim {
         let cw = state.w.div_ceil(CHUNK);
         let chunks = usize::from(cw) * usize::from(state.h.div_ceil(CHUNK));
+        let mats = ca::mat_infos(&tables);
         Sim {
-            mats: ca::mat_infos(&tables),
+            whole_rects: ca::restless(&mats),
+            mats,
+            woken: vec![[0; CHUNK as usize]; chunks],
+            cur_woken: Vec::new(),
+            cur_slot: Vec::new(),
+            #[cfg(debug_assertions)]
+            wakes: 0,
             liquid_falls: vec![ca::LiquidFall::default(); usize::from(state.w)],
             state,
             tables,
@@ -558,6 +585,7 @@ impl Sim {
             cur: Vec::with_capacity(chunks),
             scan: None,
             flood: Vec::new(),
+            flood_seen: Vec::new(),
             stats: TickStats::default(),
             line_flashes: VecDeque::new(),
             ball_traces: VecDeque::new(),

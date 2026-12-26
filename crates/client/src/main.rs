@@ -63,9 +63,22 @@ use bevy::prelude::*;
 use config::Config;
 use world_render::{Probe, ProbeData};
 
+/// Runs what libraries want to have run before `main`, once. See `build.rs`.
+#[cfg(target_arch = "wasm32")]
+fn run_start_up_code() {
+    unsafe extern "C" {
+        fn __wasm_call_ctors();
+    }
+    // SAFETY: the linker makes this function, and nothing has run before `main`.
+    unsafe { __wasm_call_ctors() }
+}
+
 fn main() {
     #[cfg(target_arch = "wasm32")]
-    console::install();
+    {
+        run_start_up_code();
+        console::install();
+    }
     let cfg = Config::load();
     let probe = Probe::default();
     if let Ok(mut p) = probe.0.lock() {

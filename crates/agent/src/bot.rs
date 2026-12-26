@@ -8,7 +8,7 @@
 //!   an error that mostly throws long. On about half of the turns it drops a spell that cannot get
 //!   near for one that can, and with none it sometimes walks closer first. On most turns it plays
 //!   the shot forward and swaps a spell that would hurt it, then keeps moving out of harm
-//!   (`footwork`).
+//!   (`footwork`). Now and then it wastes a turn, and more often when it is well ahead.
 //! - **Tactical (`Bot-Terrain-1`):** terrain-first, chain-reaction-aware planner:
 //!   - Precomputes battlefield terrain & elemental intel once per position: enemy bridge/ledge
 //!     undercut vulnerability (abyss, lava, acid, oil, water, deep drops), nearby reactive clusters
@@ -25,6 +25,8 @@
 //!   - Uses Swift utilities (`cleanse_splash`, `gust_wave`, `blink_step`, `vine_grapple`,
 //!     `bridge_wood`/`bridge_ice`) and proactive escape/repositioning when in danger (burning wood,
 //!     acid, lava tide, thin overhangs) or pocketed.
+//!   - Without a shot worth it: leaves a spell that waits where its rival is or will pass (`traps`),
+//!     else goes the shortest way there, around walls or through them (`route`).
 
 use sim::tables::{ConstructShape, DeliveryKind, StatusKind, UtilityKind, UtilityProps};
 use sim::{
@@ -44,6 +46,9 @@ use crate::terrain::{
 use crate::think::{Notes, breathe, finish};
 use crate::world::{self, Danger, blocks, dist, line_of_sight, walk_room};
 use crate::{Controller, MatchInfo, angle_from_decideg, decideg_from_angle};
+
+mod route;
+mod traps;
 
 /// Preview horizon for bots: 5 s of flight.
 const HORIZON: u16 = 300;
@@ -70,6 +75,9 @@ const EASY_WILD_PX: (i32, i32) = (45, 110);
 const EASY_WILD_STEADY: i32 = 5;
 /// Turns in a hundred that Easy wastes, by wandering off or lobbing something at nobody.
 const EASY_IDLE_PCT: u32 = 12;
+/// With this much more health than every rival, it shows off instead: more of its turns are wasted.
+const EASY_AHEAD: u16 = 25;
+const EASY_AHEAD_IDLE_PCT: u32 = 50;
 /// Easy's error, in tenths of a degree and points of power. It mostly throws long, so a miss
 /// flies past the rival instead of landing at its own feet, and now and then it is dead on.
 const EASY_AIM_LONG: u32 = 100;
@@ -79,7 +87,7 @@ const EASY_POWER_SHORT: u32 = 6;
 /// An aim that ends this close to its rival, in pixels, is one Easy calls a shot.
 const EASY_NEAR: i32 = 60;
 /// Turns in a hundred on which Easy drops a spell that cannot get near for one that can.
-const EASY_SWITCH_PCT: u32 = 50;
+const EASY_SWITCH_PCT: u32 = 30;
 /// Turns in a hundred on which, with nothing that gets near, it walks closer first, and how far.
 const EASY_CLOSER_PCT: u32 = 30;
 const EASY_CLOSER_PX: i32 = 96;
@@ -90,12 +98,39 @@ const VERIFY_TICKS: u32 = 2_400;
 /// Tactical discards shots that hit terrain this close to where they leave (point-blank into
 /// a wall: wasted, and often self-damage).
 const MUZZLE_CLEARANCE: i32 = 24;
-/// How far Tactical walks to look for a shot when none from where it stands beats passing.
+/// How far Tactical steps aside or back to look for a shot when none from where it stands beats
+/// passing, and how far it goes towards its rival. A turn has time for more, but the search from
+/// there would still be the same size.
 const REPOSITION_PX: i32 = 48;
+const APPROACH_PX: i32 = 160;
+/// Time for one such move, in ticks: a third of a turn's.
+const APPROACH_TICKS: u16 = 400;
+const LAND_TICKS: u16 = 30;
+/// Health such a move may cost: a puff of steam is no reason to stand still.
+const APPROACH_CHIP: u16 = 8;
+/// On a way around walls it puts up with a worse place to stop if that is so much closer.
+const WAY_STEP_PX: i32 = 24;
+/// It stops this far short of its rival.
+const ARMS_LENGTH_PX: i32 = 60;
 /// `move_to` spots Tactical tries (px towards the nearest enemy), after walking.
-const MOVE_SPOTS: [i32; 3] = [32, 64, 96];
-/// Spots tried per turn at most (each costs a rehearsal and up to six turn replays).
-const MAX_SPOTS: usize = 4;
+const MOVE_SPOTS: [i32; 5] = [160, 96, 128, 48, 64];
+/// Spots tried per turn at most (each costs up to four turn replays).
+const MAX_SPOTS: usize = 2;
+/// Moves rehearsed for them at most: many end in a fire or against a wall.
+const MAX_MOVES: usize = 4;
+/// Tactical looks for cover before anything else with no more health than this.
+const LOW_HP: u16 = 55;
+/// It builds no cover against a rival further away than this.
+const WALL_GAP: i32 = 300;
+/// Breaking out of an enclosure: how far around it looks, spells tried, and health it may cost.
+const WAY_OUT_PX: i32 = 72;
+const BREAK_OUT_TOOLS: usize = 2;
+const BREAK_OUT_HURT: i32 = 12;
+const BREAK_OUT_HEAVY: i32 = 40;
+/// Enough if it costs nothing.
+const BREAK_OUT_CHIP: i32 = 2;
+/// The least room one such spell must make. Thick walls take several.
+const BREAK_OUT_GAIN: i32 = 6;
 /// Maximum `Sim::preview_shot` calls per position for Tactical (`4 * 46 * 6 = 1 104`,
 /// `artificer-spec.md` §6).
 const TACTICAL_PREVIEW_BUDGET: usize = 1_104;
@@ -107,6 +142,10 @@ const INSTANT_POWERS: [u8; 1] = [100];
 const TACTICAL_MAX_ANGLE_PAIRS: usize = 23;
 /// Maximum verification replays per position (`artificer-spec.md` §6).
 const SHORTLIST_MAX: usize = 6;
+/// How many of them it replays from a place it has yet to walk to.
+const SPOT_SHOTS: usize = 3;
+/// Spells on that list whatever the others score.
+const SHORTLIST_SPELLS: usize = 3;
 /// Minimum non-damage tactical advantage (e.g. Oiled/Burning/Corroding/Hot-danger/drop) that
 /// justifies firing a setup or undercut cast instead of repositioning.
 const MIN_SETUP_GAIN: i32 = 70;
@@ -143,6 +182,8 @@ struct Candidate {
     power: u8,
     /// Heuristic score (higher is better).
     score: i32,
+    /// Where it comes down, as far as the preview sees (Tactical only).
+    at: Option<Px>,
 }
 
 /// Verified end-of-turn outcome of a candidate plan replayed on a cloned sim.
@@ -273,7 +314,17 @@ impl Bot {
         //    from the current position on the same verified end-of-turn score scale.
         let cands = candidates(&cur_sim, info, &cur_me, BotKind::Tactical, max_slots, notes).await;
         let (best_cast, baseline) = if cands.first().is_some_and(|c| c.score > 0) {
-            tactical(&cur_sim, info, self.seat, &roles, &cur_me, &cands, notes).await
+            tactical(
+                &cur_sim,
+                info,
+                self.seat,
+                &roles,
+                &cur_me,
+                &cands,
+                SHORTLIST_MAX,
+                notes,
+            )
+            .await
         } else {
             let base = verify_plan(&cur_sim, info, self.seat, &roles, &[Step::EndTurn], None).await;
             (None, base)
@@ -332,27 +383,49 @@ impl Bot {
             return gust_plan;
         }
 
-        // 5. Terrain-Flux `CastStroke` bridges, hazard dams, bastion shield walls, `Bastion Dome`,
-        //    or `Runic Bridge` when facing a gap/hazard or exposed without a strong punish.
+        // 5. No shot or stroke from here does anything: go where one does, or closer, or break out
+        //    (QA2 N6). A wall comes first only for a player who is nearly out.
         let best_out = best_step_and_out.map(|(_, o)| o);
         let best_slot = best_step_and_out.and_then(|(s, _)| match s {
             Step::Cast { slot, .. } | Step::CastStroke { slot, .. } => Some(slot),
             _ => None,
         });
-        if let Some(def_steps) = tactical_paint_or_defense(
-            &cur_sim, info, self.seat, &roles, &cur_me, best_out, best_slot, baseline, max_slots,
-        )
-        .await
-        {
-            return with_prefix(def_steps);
-        }
-
-        // 6. Reposition or drill out of an enclosure if no shot/stroke from here achieves
-        //    meaningful damage or terrain/status setup (QA2 N6).
         let best_effective =
             best_out.is_some_and(|o| o.dealt > 0 || o.tactical_gain >= MIN_SETUP_GAIN);
         let here_score = cands.first().map_or(0, |c| c.score);
-        if !best_effective {
+        let route = if best_effective {
+            None
+        } else {
+            route::Route::to_rivals(&cur_sim, info, &roles, &cur_me)
+                .await
+                .filter(|r| r.leads_on(cur_me.pos))
+        };
+        if !best_effective
+            && let Some(steps) =
+                traps::set_trap(&cur_sim, info, self.seat, &roles, &cur_me, &cands, baseline).await
+        {
+            return with_prefix(steps);
+        }
+        // Nowhere to go but through rock: dig before pacing up and down in the pocket.
+        let shut_in = route.as_ref().is_some_and(|r| {
+            r.rock_ahead(cur_me.pos, WAY_OUT_PX).is_some() && r.walks(&cur_sim, &cur_me).is_empty()
+        });
+        if shut_in
+            && let Some(steps) = break_out(
+                &cur_sim,
+                info,
+                self.seat,
+                &roles,
+                &cur_me,
+                baseline,
+                max_slots,
+                route.as_ref(),
+            )
+            .await
+        {
+            return with_prefix(steps);
+        }
+        if !best_effective && cur_me.hp > LOW_HP {
             if let Some(moved) = reposition(
                 &cur_sim,
                 info,
@@ -362,27 +435,83 @@ impl Bot {
                 prefix.is_empty(),
                 here_score,
                 max_slots,
+                route.as_ref(),
             )
             .await
             {
-                if !matches!(moved.last(), Some(Step::EndTurn)) {
-                    return with_prefix(moved);
-                }
-                if let Some(escape) = tactical_drill_escape(
-                    &cur_sim, info, self.seat, &roles, &cur_me, baseline, max_slots,
-                )
-                .await
+                // On its way without a shot, and in plain sight: a heap in between first.
+                let shoots = |s: &Step| matches!(s, Step::Cast { .. } | Step::CastStroke { .. });
+                if !moved.iter().any(shoots)
+                    && let Some(steps) = traps::take_cover(
+                        &cur_sim, info, self.seat, &roles, &cur_me, &cands, baseline,
+                    )
+                    .await
                 {
-                    return with_prefix(escape);
+                    return with_prefix(steps);
                 }
                 return with_prefix(moved);
             }
-            if let Some(escape) = tactical_drill_escape(
-                &cur_sim, info, self.seat, &roles, &cur_me, baseline, max_slots,
+            if let Some(steps) = break_out(
+                &cur_sim,
+                info,
+                self.seat,
+                &roles,
+                &cur_me,
+                baseline,
+                max_slots,
+                route.as_ref(),
             )
             .await
             {
-                return with_prefix(escape);
+                return with_prefix(steps);
+            }
+        }
+
+        // 6. Terrain-Flux `CastStroke` bridges, hazard dams, bastion shield walls, `Bastion Dome`,
+        //    or `Runic Bridge` when facing a gap/hazard or exposed without a strong punish.
+        if let Some(def_steps) = tactical_paint_or_defense(
+            &cur_sim, info, self.seat, &roles, &cur_me, best_out, best_slot, baseline, max_slots,
+        )
+        .await
+        {
+            return with_prefix(def_steps);
+        }
+        if !best_effective
+            && let Some(steps) =
+                traps::take_cover(&cur_sim, info, self.seat, &roles, &cur_me, &cands, baseline)
+                    .await
+        {
+            return with_prefix(steps);
+        }
+        if !best_effective && cur_me.hp <= LOW_HP {
+            if let Some(moved) = reposition(
+                &cur_sim,
+                info,
+                self.seat,
+                &roles,
+                &cur_me,
+                prefix.is_empty(),
+                here_score,
+                max_slots,
+                route.as_ref(),
+            )
+            .await
+            {
+                return with_prefix(moved);
+            }
+            if let Some(steps) = break_out(
+                &cur_sim,
+                info,
+                self.seat,
+                &roles,
+                &cur_me,
+                baseline,
+                max_slots,
+                route.as_ref(),
+            )
+            .await
+            {
+                return with_prefix(steps);
             }
         }
 
@@ -655,11 +784,23 @@ async fn candidates(
                             Some(at) => -dist(at.x - target.pos.x, at.y - target.pos.y),
                             None => i32::MIN / 2,
                         };
+                        // The aim above is the middle ray's. The low one of a level Fan ends
+                        // right beside the caster, and its blast takes the others with it.
+                        let score = if score > i32::MIN / 4
+                            && shot.copies > 1
+                            && shot.blast.is_some()
+                            && !careless
+                        {
+                            fan_score(sim, me, target.pos, slot, aim_a, power, &mut pv)
+                        } else {
+                            score
+                        };
                         out.push(Candidate {
                             slot,
                             aim,
                             power,
                             score,
+                            at: None,
                         });
                     }
                 }
@@ -757,6 +898,7 @@ async fn candidates(
                             aim,
                             power,
                             score,
+                            at: effective_landing(&prof.shot, end, &pv.path),
                         };
                         if c.score > lead.map_or(0, |l| l.score) {
                             lead = Some(c);
@@ -779,6 +921,34 @@ async fn candidates(
             .then(a.power.cmp(&b.power))
     });
     out
+}
+
+/// Easy's score for a Fan that explodes: its best ray's, or as bad as its own feet if any ray ends
+/// right beside it.
+fn fan_score(
+    sim: &Sim,
+    me: &ArtificerView,
+    target: Px,
+    slot: u8,
+    aim: sim::Angle,
+    power: u8,
+    pv: &mut sim::ShotPreview,
+) -> i32 {
+    if (sim.preview_volley(me.id, slot, aim, power, HORIZON, pv)).is_err() {
+        return i32::MIN / 2;
+    }
+    let ends = || {
+        std::iter::once(&pv.path)
+            .chain(&pv.extra_paths)
+            .filter_map(|ray| ray.last())
+    };
+    if ends().any(|at| dist(at.x - me.pos.x, at.y - me.pos.y) < SELF_CLEARANCE) {
+        return i32::MIN / 4;
+    }
+    ends()
+        .map(|at| -dist(at.x - target.x, at.y - target.y))
+        .max()
+        .unwrap_or(i32::MIN / 2)
 }
 
 /// Easy would call this a shot at its rival.
@@ -907,7 +1077,8 @@ async fn easy_harm(
 }
 
 /// Now and then Easy wastes its turn, and it shows: it lobs a spell away from everyone, or
-/// strolls off, hops and strolls some more. Never while something here burns it.
+/// strolls off, hops and strolls some more. Never while something here burns it. Well ahead, it does so
+/// about every second turn, which gives whoever is losing a way back.
 async fn easy_idle(
     sim: &Sim,
     info: &MatchInfo,
@@ -915,11 +1086,18 @@ async fn easy_idle(
     max_slots: u8,
 ) -> Option<Vec<Step>> {
     let hot = matches!(world::danger(sim, me), Some(Danger::Hot { .. }));
-    if hot || rand(info, sim, me, 8) % 100 >= EASY_IDLE_PCT {
+    let foes = enemies(sim, me);
+    let ahead = |w: &ArtificerView| me.hp >= w.hp.saturating_add(EASY_AHEAD);
+    let ahead = !foes.is_empty() && foes.iter().all(ahead);
+    let wasted = if ahead {
+        EASY_AHEAD_IDLE_PCT
+    } else {
+        EASY_IDLE_PCT
+    };
+    if hot || rand(info, sim, me, 8) % 100 >= wasted {
         return None;
     }
     let dice = rand(info, sim, me, 9);
-    let foes = enemies(sim, me);
     let foe = foes
         .iter()
         .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id));
@@ -1739,7 +1917,19 @@ async fn tactical_paint_or_defense(
                 // Hazard pool below/beside us: cap across its surface to plug & create footing.
                 [(hpos.x - 18, cap_y), (hpos.x + 18, cap_y)]
             };
-            if let Some(stroke) = build_stroke(sim, info, me, slot, &raw_pts, 8) {
+            let mid_x = (raw_pts[0].0 + raw_pts[1].0) / 2;
+            let mid_y = (raw_pts[0].1 + raw_pts[1].1) / 2;
+            let plugged = |s: &Sim| (-4..=4).any(|dy| blocks(s, mid_x, mid_y + dy));
+            // One dam is enough: not where most of the line is solid already.
+            let solid = |k: &i32| {
+                let along = |a: i32, b: i32| a + (b - a) * k / 8;
+                let x = along(raw_pts[0].0, raw_pts[1].0);
+                let y = along(raw_pts[0].1, raw_pts[1].1);
+                (-1..=1).any(|dy| blocks(sim, x, y + dy))
+            };
+            if (0..=8).filter(solid).count() < 7
+                && let Some(stroke) = build_stroke(sim, info, me, slot, &raw_pts, 8)
+            {
                 let step = Step::CastStroke {
                     slot,
                     stroke,
@@ -1748,10 +1938,11 @@ async fn tactical_paint_or_defense(
                 };
                 let (out, after_sim) =
                     verify_plan_with_sim(sim, info, seat, roles, &[step], Some(slot)).await;
-                let mid_x = (raw_pts[0].0 + raw_pts[1].0) / 2;
-                let mid_y = (raw_pts[0].1 + raw_pts[1].1) / 2;
-                let plugged = (-4..=4).any(|dy| blocks(&after_sim, mid_x, mid_y + dy));
-                if out.clean && out.self_hurt == 0 && out.score >= baseline.score && plugged {
+                if out.clean
+                    && out.self_hurt == 0
+                    && out.score >= baseline.score
+                    && plugged(&after_sim)
+                {
                     return Some(vec![step]);
                 }
             }
@@ -1766,7 +1957,9 @@ async fn tactical_paint_or_defense(
         .step_by(4)
         .any(|dy| blocks(sim, me.pos.x, me.pos.y - dy));
     let exposed = open_los || (open_sky && best_dealt <= 4 && best_gain < MIN_SETUP_GAIN);
-    if !exposed {
+    // Nor against a rival too far off to hit anything: the wall would only shut its builder in.
+    let gap = dist(foe.pos.x - me.pos.x, foe.pos.y - me.pos.y);
+    if !exposed || gap > WALL_GAP {
         return None;
     }
 
@@ -1858,7 +2051,7 @@ async fn tactical_paint_or_defense(
 
     let can_ko = best_dealt >= i32::from(foe.hp);
     let best_is_ult = best_slot.is_some_and(|s| is_ultimate(sim.tables(), book, s));
-    let low_hp_defense = open_los && me.hp <= 55 && !can_ko;
+    let low_hp_defense = open_los && me.hp <= LOW_HP && !can_ko;
     let is_builder_book = std_paint.is_some() || ult_paint.is_some();
     let std_thresh = if is_builder_book { 22 } else { 14 };
     if let Some((slot, _)) = ult_paint
@@ -1908,11 +2101,23 @@ async fn tactical_paint_or_defense(
     None
 }
 
-/// When boxed in by close terrain (e.g., sealed inside an enemy `Bastion Dome` or cave pocket)
-/// with no effective shot, carve a walkable exit toward the nearest enemy with a ready `Drill`
-/// spell (`tunnel_drill`, `carving_lance`, `abyssal_drill`, `obliteration_beam`).
+/// How open it is around `me` on the way to its rival: room to walk, and to fly level or up.
+fn way_out(sim: &Sim, me: &ArtificerView, toward: i32) -> i32 {
+    let clear = |deg: i32| {
+        let a = angle_from_decideg(if toward > 0 { deg } else { 1800 - deg });
+        let (cx, sy) = (sim::trig::cos(a), -sim::trig::sin(a));
+        (6..=WAY_OUT_PX)
+            .step_by(3)
+            .find(|k| blocks(sim, me.pos.x + cx * k / 16_384, me.pos.y + sy * k / 16_384))
+            .unwrap_or(WAY_OUT_PX)
+    };
+    walk_room(sim, me, toward, WAY_OUT_PX) + clear(0).max(clear(350)).max(clear(700))
+}
+
+/// Walled in, by the map or by its own bunker, with nowhere to go and nothing to hit: digs or blows
+/// up whatever stands between it and its rival. A few scratches are worth it.
 #[allow(clippy::too_many_arguments)]
-async fn tactical_drill_escape(
+async fn break_out(
     sim: &Sim,
     info: &MatchInfo,
     seat: SeatId,
@@ -1920,72 +2125,85 @@ async fn tactical_drill_escape(
     me: &ArtificerView,
     baseline: VerifyOutcome,
     max_slots: u8,
+    route: Option<&route::Route>,
 ) -> Option<Vec<Step>> {
     let foe = enemies(sim, me)
         .into_iter()
         .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
-    let blocked_close = line_of_sight(sim, me.pos, foe.pos)
-        .is_some_and(|(at, _)| dist(at.x - me.pos.x, at.y - me.pos.y) <= 72);
-    let boxed_in = walk_room(sim, me, -1, 24) + walk_room(sim, me, 1, 24) < 16;
-    if !blocked_close && !boxed_in {
+    let toward = if foe.pos.x >= me.pos.x { 1 } else { -1 };
+    // The wall that the shortest way goes through.
+    let wall = route.and_then(|r| r.rock_ahead(me.pos, WAY_OUT_PX));
+    if wall.is_none() && walk_room(sim, me, toward, WAY_OUT_PX) >= WAY_OUT_PX / 2 {
         return None;
     }
-    let book = me
-        .seat
-        .and_then(|s| info.book(s))
-        .unwrap_or(&sim.tables().default_spellbook);
-    let mut drill_slot = None;
-    for slot in 0..max_slots.min(sim::SLOTS as u8) {
-        if check_cast(sim, info, me.id, slot).is_err() {
-            continue;
-        }
-        let Some((spell, _)) = book.slot(slot) else {
-            continue;
-        };
-        let Some(shot) = ShotParams::of_spell(sim.tables(), &spell.0) else {
-            continue;
-        };
-        if shot.kind == DeliveryKind::Drill {
-            drill_slot = Some(slot);
-            break;
-        }
-    }
-    let slot = drill_slot?;
-    // Try angled escape corridors toward the enemy first, then steep/skylight angles to punch out
-    // of a dome roof without igniting the floor underneath us; flee clear of any carved embers.
-    let aims = if foe.pos.x >= me.pos.x {
-        [350, 500, 150, 750, 1050, 1250]
+    let shut = way_out(sim, me, toward);
+    let book = info.book(seat).unwrap_or(&sim.tables().default_spellbook);
+    let mut tools: Vec<SpellProfile> = (0..max_slots.min(sim::SLOTS as u8))
+        .filter(|slot| check_cast(sim, info, me.id, *slot).is_ok())
+        .filter_map(|slot| {
+            let (spell, _) = book.slot(slot)?;
+            SpellProfile::of_spell(sim.tables(), roles, slot, &spell.0)
+        })
+        .filter(|p| {
+            !p.is_paint && {
+                p.carves_soft || p.drill_power > 0 || p.max_blast_radius > 0 || p.corrosive
+            }
+        })
+        .collect();
+    // What digs first: it hurts least.
+    tools.sort_by_key(|p| {
+        let digs = p.carves_soft || p.drill_power > 0;
+        (!digs, p.max_blast_radius, p.slot)
+    });
+    let mut best: Option<(i32, Step)> = None;
+    // Shut in for good, a healthy player blows itself free.
+    let most = if wall.is_some() {
+        (i32::from(me.hp) - i32::from(LOW_HP)).clamp(BREAK_OUT_HURT, BREAK_OUT_HEAVY)
     } else {
-        [1450, 1300, 1650, 1050, 750, 550]
+        BREAK_OUT_HURT
     };
-    let mut pv = sim::ShotPreview::default();
-    for aim in aims {
-        // Only carve directions that actually pass through blocking terrain.
-        let aim_a = angle_from_decideg(aim);
-        if sim
-            .preview_shot(me.id, slot, aim_a, 100, HORIZON, &mut pv)
-            .is_err()
-        {
-            continue;
+    let ahead = |deg: i32| if toward > 0 { deg } else { 1800 - deg };
+    let aims = match &wall {
+        Some((at, _)) => {
+            let a = crate::obs::bearing(at.x - me.pos.x, me.pos.y - at.y);
+            [decideg_from_angle(a), ahead(100)]
         }
-        let hits_terrain = pv.path.iter().step_by(3).any(|p| blocks(sim, p.x, p.y));
-        if !hits_terrain {
-            continue;
-        }
-        let step = Step::Cast {
-            slot,
-            aim,
-            power: 100,
-            retreat: Retreat::Flee,
-            only_if_arrived: false,
-            allow_self_blast: true,
-        };
-        let out = verify_plan(sim, info, seat, roles, &[step], Some(slot)).await;
-        if out.clean && out.self_hurt == 0 && out.score >= baseline.score - 60 {
-            return Some(vec![step]);
+        None => [ahead(100), ahead(450)],
+    };
+    for p in tools.iter().take(BREAK_OUT_TOOLS) {
+        for aim in aims {
+            let step = Step::Cast {
+                slot: p.slot,
+                aim,
+                power: 100,
+                retreat: Retreat::Flee,
+                only_if_arrived: false,
+                allow_self_blast: true,
+            };
+            let (out, after) =
+                verify_plan_with_sim(sim, info, seat, roles, &[step], Some(p.slot)).await;
+            let hurt = out.self_hurt - baseline.self_hurt;
+            let mut gain = way_out(&after, me, toward) - shut;
+            // What goes from the rock on the way counts for more than room to move.
+            if let Some((_, cells)) = &wall {
+                gain = gain.max((route::rock(sim, cells) - route::rock(&after, cells)) / 8);
+            }
+            let least = if wall.is_some() && hurt <= 0 {
+                BREAK_OUT_CHIP
+            } else {
+                BREAK_OUT_GAIN
+            };
+            // More than a few scratches only for a real hole.
+            let worth = 2 * gain - hurt;
+            if !out.clean || gain < least || hurt > most || hurt > BREAK_OUT_HURT && worth <= 0 {
+                continue;
+            }
+            if best.is_none_or(|(w, _)| worth > w) {
+                best = Some((worth, step));
+            }
         }
     }
-    None
+    best.map(|(_, step)| vec![step])
 }
 
 /// `Cleanse Splash` swift utility trigger when coated in damaging or dangerous stains.
@@ -2224,6 +2442,32 @@ fn is_safe_spot(
     true
 }
 
+/// Good enough to stop at on the way to somewhere: a narrow ledge, or a tank of acid with its lid on.
+fn will_do(
+    sim: &Sim,
+    roles: &MaterialRoles,
+    me: &ArtificerView,
+    there: &ArtificerView,
+    closer: i32,
+) -> bool {
+    let chip = if me.hp > LOW_HP + 20 {
+        APPROACH_CHIP + (closer / 40).clamp(0, 8) as u16 // clamped
+    } else {
+        APPROACH_CHIP
+    };
+    let hot = matches!(
+        world::danger(sim, there),
+        Some(Danger::Hot { burning, px, .. }) if burning || px < 3
+    );
+    there.alive
+        && there.grounded
+        && there.hp.saturating_add(chip) >= me.hp
+        && !hot
+        && !dense_gas_hazard_at(sim, there)
+        && !there.standing_on.is_some_and(|m| world::dangerous(sim, m))
+        && !analyze_footing(sim, roles, there).burning_underfoot
+}
+
 /// Proactive self-preservation escape when `me` starts the turn in hot terrain, on burning wood,
 /// on a razor-thin overhang over lava/abyss, or threatened by rising Lava Tide.
 #[allow(clippy::too_many_arguments)]
@@ -2338,8 +2582,17 @@ async fn escape_danger(
         )
         .await;
         if cands.first().is_some_and(|c| c.score > 0) {
-            let (best, _) =
-                tactical(&r.sim, info, seat, roles, &there, &cands, &Notes::default()).await;
+            let (best, _) = tactical(
+                &r.sim,
+                info,
+                seat,
+                roles,
+                &there,
+                &cands,
+                SPOT_SHOTS,
+                &Notes::default(),
+            )
+            .await;
             if let Some((c, retreat, out)) = best
                 && (out.dealt > 0
                     || out.tactical_gain >= MIN_SETUP_GAIN
@@ -2375,9 +2628,11 @@ async fn escape_danger(
     best_escape_only.map(|(_, steps)| steps)
 }
 
-/// Tactical with no effective shot from here: try up to [`MAX_SPOTS`] moves (walking first, then
-/// `move_to`, plus `Blink`/`Grapple`/`Bridge` if ready), towards the nearest enemy first, and cast
-/// from the first one whose best shot deals damage or achieves a real terrain/status setup.
+/// Tactical with no effective shot from here: try up to [`MAX_SPOTS`] moves, towards the nearest enemy
+/// first (on foot, with `Blink`/`Grapple`/`Bridge` if ready, then `move_to`), and cast from the
+/// first one whose best shot deals damage or achieves a real terrain/status setup. With none, take
+/// the most promising move: a walk that stops short still counts, and so brings the next turn
+/// closer.
 #[allow(clippy::too_many_arguments)]
 async fn reposition(
     sim: &Sim,
@@ -2388,58 +2643,112 @@ async fn reposition(
     allow_swift: bool,
     here: i32,
     max_slots: u8,
+    route: Option<&route::Route>,
 ) -> Option<Vec<Step>> {
     let foe = enemies(sim, me)
         .into_iter()
         .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
     let toward = if foe.pos.x >= me.pos.x { 1 } else { -1 };
     let dir_of = |d: i32| if d > 0 { Dir::Right } else { Dir::Left };
+    // How far off: along the way there, not through the rock in between.
+    let left = |p: Px| match route {
+        Some(r) => r.left(p),
+        None => dist(foe.pos.x - p.x, foe.pos.y - p.y),
+    };
+    let gap = left(me.pos);
+    // Along the way, a few px are only a shuffle on the spot.
+    let least = if route.is_some() { WAY_STEP_PX } else { 12 };
 
+    // Whoever stops short may still be in the air.
+    let land = Step::Wait { ticks: LAND_TICKS };
     let mut moves: Vec<Vec<Step>> = Vec::new();
-    for dir in [toward, -toward] {
-        let room = world::walk_room(sim, me, dir, REPOSITION_PX);
-        if room >= 16 {
-            moves.push(vec![Step::Walk {
-                dir: dir_of(dir),
-                px: room as u16, // <= REPOSITION_PX
-            }]);
-        }
+    // How many of the first moves follow the way around walls.
+    let mut on_way = 0;
+    // Not right into the rival's arms.
+    let ahead = ((foe.pos.x - me.pos.x).abs() - ARMS_LENGTH_PX).clamp(0, APPROACH_PX);
+    let room = world::walk_room(sim, me, toward, ahead);
+    if room < ahead
+        && let Some(r) = route
+    {
+        moves.extend(r.walks(sim, me).into_iter().map(|w| vec![w, land]));
+        on_way = moves.len();
+    }
+    if room >= 16 {
+        let walk = Step::Walk {
+            dir: dir_of(toward),
+            px: room as u16, // <= APPROACH_PX
+        };
+        moves.push(vec![walk, land]);
     }
     if allow_swift {
         moves.extend(swift_movement_candidates(sim, info, me, toward, false));
     }
     for dx in MOVE_SPOTS {
+        // Where the walk ends anyway, or past the rival. Right above or below them, a step will do.
+        if dx <= room || dx > ahead.max(REPOSITION_PX) {
+            continue;
+        }
         let x = me.pos.x + toward * dx;
         // The first surface at or below 40 px above us at that column.
-        if let Some(y) = world::stand_below(sim, x, me.pos.y - 40) {
-            moves.push(vec![Step::MoveTo {
+        if let Some(y) = world::stand_below(sim, x, (me.pos.y - 40).max(16)) {
+            let go = Step::MoveTo {
                 x,
                 y,
-                max_ticks: 240,
-            }]);
+                max_ticks: APPROACH_TICKS,
+            };
+            moves.push(vec![go, land]);
         }
+    }
+    let back = world::walk_room(sim, me, -toward, REPOSITION_PX);
+    if back >= 16 {
+        let walk = Step::Walk {
+            dir: dir_of(-toward),
+            px: back as u16, // <= REPOSITION_PX
+        };
+        moves.push(vec![walk, land]);
     }
 
     let mut fallback: Option<(i32, Vec<Step>)> = None;
     let mut nearer: Option<(i32, Vec<Step>)> = None;
-    let gap = dist(foe.pos.x - me.pos.x, foe.pos.y - me.pos.y);
+    let (mut tried, mut seen) = (0, Vec::<Px>::new());
 
-    for mv in moves.into_iter().take(MAX_SPOTS) {
+    for (n, mv) in moves
+        .into_iter()
+        .take(MAX_MOVES + on_way.min(1))
+        .enumerate()
+    {
+        if tried >= MAX_SPOTS {
+            break;
+        }
         let Some(r) = crate::control::rehearse_slowly(sim, info, seat, &mv).await else {
             continue;
         };
-        if r.reports.len() != mv.len() || r.reports.iter().any(|x| !x.ok) {
+        // As rehearsed, or not at all: a move may stop short, but not fail.
+        if r.reports.len() != mv.len() || r.reports.iter().any(|x| !x.ok && !x.partial) {
             continue;
         }
         let Some(there) = active_view(&r.sim) else {
             continue;
         };
-        if !is_safe_spot(&r.sim, roles, me, &there, true, 0) {
+        // A flight that runs out of fuel can end on the rim of a lava vat, whatever its way was.
+        if n < on_way && route::brink(&r.sim, there.pos) && !route::brink(sim, me.pos) {
             continue;
         }
-        if dist(there.pos.x - me.pos.x, there.pos.y - me.pos.y) < 8 {
+        let closer = gap - left(there.pos);
+        if !is_safe_spot(&r.sim, roles, me, &there, true, APPROACH_CHIP)
+            && !(n < on_way && closer >= WAY_STEP_PX && will_do(&r.sim, roles, me, &there, closer))
+        {
             continue;
         }
+        if dist(there.pos.x - me.pos.x, there.pos.y - me.pos.y) < 8
+            || seen
+                .iter()
+                .any(|p| dist(there.pos.x - p.x, there.pos.y - p.y) < 8)
+        {
+            continue;
+        }
+        seen.push(there.pos);
+        tried += 1;
         let cands = candidates(
             &r.sim,
             info,
@@ -2449,41 +2758,41 @@ async fn reposition(
             &Notes::default(),
         )
         .await;
-        let d = dist(foe.pos.x - there.pos.x, foe.pos.y - there.pos.y);
-        let Some(top) = cands.first().filter(|c| c.score > 0) else {
-            if d + 12 < gap && nearer.as_ref().is_none_or(|n| d < n.0) {
+        let d = left(there.pos);
+        let top = cands.first().map_or(0, |c| c.score);
+        if top > 0 {
+            let (best, _) = tactical(
+                &r.sim,
+                info,
+                seat,
+                roles,
+                &there,
+                &cands,
+                SPOT_SHOTS,
+                &Notes::default(),
+            )
+            .await;
+            if let Some((c, retreat, out)) = best
+                && (out.dealt > 0 || out.tactical_gain >= MIN_SETUP_GAIN)
+            {
                 let mut steps = mv;
-                steps.push(Step::EndTurn);
-                nearer = Some((d, steps));
+                steps.push(Step::Cast {
+                    slot: c.slot,
+                    aim: c.aim,
+                    power: c.power,
+                    retreat,
+                    // A move that stopped short was rehearsed as it is.
+                    only_if_arrived: r.reports.iter().all(|x| x.ok),
+                    allow_self_blast: true,
+                });
+                return Some(steps);
             }
-            continue;
-        };
-        let (best, _) =
-            tactical(&r.sim, info, seat, roles, &there, &cands, &Notes::default()).await;
-        if let Some((c, retreat, out)) = best
-            && (out.dealt > 0 || out.tactical_gain >= MIN_SETUP_GAIN)
-        {
-            let mut steps = mv;
-            steps.push(Step::Cast {
-                slot: c.slot,
-                aim: c.aim,
-                power: c.power,
-                retreat,
-                only_if_arrived: true,
-                allow_self_blast: true,
-            });
-            return Some(steps);
         }
-        if top.score > here.max(0) + 128
-            && d <= gap + 12
-            && fallback.as_ref().is_none_or(|f| top.score > f.0)
-        {
-            let mut steps = mv;
-            steps.push(Step::EndTurn);
-            fallback = Some((top.score, steps));
-        } else if d + 12 < gap && nearer.as_ref().is_none_or(|n| d < n.0) {
-            let mut steps = mv;
-            steps.push(Step::EndTurn);
+        let mut steps = mv;
+        steps.push(Step::EndTurn);
+        if top > here.max(0) + 128 && d <= gap + 12 && fallback.as_ref().is_none_or(|f| top > f.0) {
+            fallback = Some((top, steps));
+        } else if d + least < gap && nearer.as_ref().is_none_or(|n| d < n.0) {
             nearer = Some((d, steps));
         }
     }
@@ -2491,8 +2800,8 @@ async fn reposition(
 }
 
 /// Selects up to [`SHORTLIST_MAX`] candidates to replay (`artificer-spec.md` §6):
-/// rank the best shot per Ultimate first (all seven can qualify), then the best shot per
-/// remaining spell, then the next best distinct shots overall.
+/// rank the best shot per Ultimate first (all seven can qualify), then the best shot of up to
+/// [`SHORTLIST_SPELLS`] other spells, then the next best distinct shots overall.
 fn shortlist_candidates(cands: &[Candidate], earned: impl Fn(u8) -> bool) -> Vec<Candidate> {
     let mut ult_best: Vec<Candidate> = Vec::new();
     let mut std_best: Vec<Candidate> = Vec::new();
@@ -2517,6 +2826,9 @@ fn shortlist_candidates(cands: &[Candidate], earned: impl Fn(u8) -> bool) -> Vec
     };
     ult_best.sort_by(rank);
     std_best.sort_by(rank);
+    // A second aim of a promising spell is worth more than the only one of a poor spell. In 92 studied
+    // turns that found shots worth a fifth more, for the same six replays.
+    std_best.truncate(SHORTLIST_SPELLS);
 
     let mut shortlist: Vec<Candidate> = Vec::with_capacity(SHORTLIST_MAX);
     for c in ult_best {
@@ -2570,8 +2882,9 @@ fn cast_step(
     (retreat, step)
 }
 
-/// The best shortlisted shot by its real outcome (plus the pass baseline); `None` when every
+/// The best of the first `shots` shortlisted shots by its real outcome (plus the pass baseline); `None` when every
 /// shortlisted shot leaves the caster worse off than passing.
+#[allow(clippy::too_many_arguments)]
 async fn tactical(
     sim: &Sim,
     info: &MatchInfo,
@@ -2579,10 +2892,12 @@ async fn tactical(
     roles: &MaterialRoles,
     me: &ArtificerView,
     cands: &[Candidate],
+    shots: usize,
     notes: &Notes,
 ) -> (Option<(Candidate, Retreat, VerifyOutcome)>, VerifyOutcome) {
     let book = info.book(seat).unwrap_or(&sim.tables().default_spellbook);
-    let shortlist = shortlist_candidates(cands, |slot| is_ultimate(sim.tables(), book, slot));
+    let mut shortlist = shortlist_candidates(cands, |slot| is_ultimate(sim.tables(), book, slot));
+    shortlist.truncate(shots);
     let cast = |c: &Candidate| cast_step(sim, info, roles, me, c);
     notes.guess(shortlist.first().map(|c| cast(c).1));
     let baseline = verify_plan(sim, info, seat, roles, &[Step::EndTurn], None).await;
@@ -2666,6 +2981,7 @@ mod tests {
                 aim: 200,
                 power: 80,
                 score: i32::from(slot) * 10,
+                at: None,
             })
             .collect();
         let slots = |list: Vec<Candidate>| list.into_iter().map(|c| c.slot).collect::<Vec<_>>();

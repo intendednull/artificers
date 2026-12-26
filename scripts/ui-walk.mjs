@@ -17,7 +17,7 @@
 //   scripts/ui-walk.mjs --bot-strip TURNS --query seed=N --shots DIR   film the Easy Bot's turns in a duel
 //   scripts/ui-walk.mjs --replay-strip FILE.artreplay --shots DIR [--strip-from TICK] [--strip-to TICK]   film a replay file
 //   scripts/ui-walk.mjs --p2p --hidden-host             a P2P host in another tab still plays its bots' turns
-//   scripts/ui-walk.mjs --bot-think TURNS [--bot easy] [--mobile] [--slow N] [--shots DIR]   longest frame while the bot thinks
+//   scripts/ui-walk.mjs --bot-think TURNS [--bot easy] [--bot-team] [--mobile] [--slow N] [--shots DIR]   longest frame while the bot thinks
 //   scripts/ui-walk.mjs --jump [--mobile] [--shots DIR] a duel: tap, hold, second press and a jump on an empty tank
 //   scripts/ui-walk.mjs --e2e --own-body [--shots DIR] two pages at a 100 ms round trip: the guest's own body walks, falls,
 //                                                       is thrown, drops in again and is never drawn over 6 px from the room's
@@ -77,7 +77,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['in-party', 'hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall'].includes(k);
+    const flag = ['in-party', 'hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -993,8 +993,8 @@ function checkLiveHud(snap) {
         throw Error(id + ' lacks a live cooldown in seconds');
       continue;
     }
-    if (!/(?:Every turn|\d+ turns?) · \d+(?:\.\d+)?s live\b/.test(labels) ||
-        !/\bPeak hit \d+ · Blast \d+\b/.test(labels) || !/\d+(?:\.\d+)?px\b/.test(labels) ||
+    if (!/Every (?:\d+(?:st|nd|rd|th) )?turn · \d+(?:\.\d+)?s live\b/.test(labels) ||
+        !/\bPeak hit \d+\b/.test(labels) || !/\d+(?:\.\d+)?px\b/.test(labels) ||
         !/\b\d+ pts?\b/.test(labels) || /\b\d+[ -]turns?\b/.test(tip?.summary))
       throw Error(id + ' lacks comparable waits, damage or effect size');
   }
@@ -1436,7 +1436,7 @@ if (opt['replay-strip']) {
 if (opt['bot-think']) {
   try {
     const {walkBotThink} = await import('./bot-think.mjs');
-    const rows = await walkBotThink({turns: Number(opt['bot-think']), slow: Number(opt.slow ?? 1), easy: opt.bot === 'easy', ui, send, evaluate, runStep, shotDir,
+    const rows = await walkBotThink({turns: Number(opt['bot-think']), slow: Number(opt.slow ?? 1), easy: opt.bot === 'easy', team: opt['bot-team'], arena: opt['bot-map'], ui, send, evaluate, runStep, shotDir,
       log: (m) => console.log('  bot: ' + m)});
     console.log(`pass Bot thinking (${rows.length} turns)`);
     results.push({suite: 'bot-think', pass: true});
@@ -2343,10 +2343,10 @@ async function walkEmitters(part) {
         throw Error('Wrong price or wait: ' + JSON.stringify({pts:price(n), wait:stats?.value, label}));
       return n;
     };
-    const base = await wait(12, '4 turns · 20s live');
+    const base = await wait(12, 'Every 5th turn · 20s live');
     await tab('enhancement');
     await add('cooldown_up');
-    const one = await wait(16, '3 turns · 15s live');
+    const one = await wait(16, 'Every 4th turn · 15s live');
     if (one[up].value !== '15s to 10s' || one[down].value !== '15s to 20s' || left(one) !== left(base)-4)
       throw Error('Cooldown stepper does not preview the whole spell');
     await workshopShot('cooldown');
@@ -2381,7 +2381,7 @@ async function walkEmitters(part) {
     await hit(down);
     await hit('slot.craft.rune.3');
     await hit(down);
-    await wait(24, '1 turn · 5s live');
+    await wait(24, 'Every 2nd turn · 5s live');
   }
 
   if (!part || part === 'movement') {
@@ -2867,19 +2867,14 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
       await waitLive(s => s.nodes['btn.craft.clear_spell']?.label === 'Undo clear'
         && s.nodes['slot.craft.rune.0']?.label === '(empty)', 'empty rail after Clear spell', 8000);
       const runePoint = center((await node('card.craft.rune.' + edit.rune)).bounds);
-      // This walk uses the real clock. A second hover plus a press held
-      // for two rendered frames can put clicks more than 450ms apart on
-      // software rendering. Send the second click at the same position, and
-      // on a machine too slow even for that, click twice again.
+      // A real double-click: four events at once, with no waiting for frames in between. On software
+      // rendering, waiting for two frames after each one made two single clicks of it.
       const placed = s => s.nodes['slot.craft.rune.0']?.label === edit.label;
-      for (let go = 1; go < 4 && !placed(await ui('snapshot')); go++) {
-        await mouseClick(runePoint);
-        await mouse('mousePressed',runePoint);
-        await mouse('mouseReleased',runePoint);
-        await synced();
-        await waitLive(placed, 'placed ' + edit.rune, 2000).catch(() => {});
-      }
-      const { nodes } = await waitLive(placed, 'placed ' + edit.rune, 2000);
+      await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: runePoint.x, y: runePoint.y, modifiers: mods});
+      await synced();
+      await Promise.all(['mousePressed', 'mouseReleased', 'mousePressed', 'mouseReleased']
+        .map((type, i) => mouse(type, runePoint, {clickCount: i < 2 ? 1 : 2})));
+      const { nodes } = await waitLive(placed, 'placed ' + edit.rune, 8000);
       if (nodes[tab].label !== 'Spell ' + (edit.slot + 1) || gold(nodes[tab])
           || nodes['meter.craft.spell_budget']?.value !== edit.cost
           || !nodes['meter.craft.book_budget']?.value.endsWith(' / 100')

@@ -79,9 +79,9 @@ A link carries a recipe without an aim. If it matches a lesson, the preview star
 
 ### Try three combinations
 
-* **Fault Seeds** uses Line → Pulse → Ball → When Near → Line + Shatter. A line of planted traps turns the floor into rubble when someone approaches.
+* **Fault Seeds** uses Ball + Bounce → Pulse → Ball + Shatter → When Near → Line + Shatter. A bouncing Ball drops seeds on its way. Each one breaks the ground it lands on, and cracks it open further when someone comes near.
 * **Thunderhead** uses a Weightless Ball → Pulse → Lobbed Ball + Electricity. The rising carrier releases arcing projectiles below it.
-* **Fuse Garden** uses Line + Transmute (Gunpowder) + Trail → Fuse (Short) → Gas + Element (Fire). Aim through rock to lay a powder fuse. Trail lights it, and a burst of flame follows at the far end. Open air provides no material to convert.
+* **Fuse Garden** uses Ball + Create Terrain (Acid) → Fuse (Short) → Liquid (Acid) + Explode. The Ball plants a bed of acid where it lands. Half a second after the cast the fuse goes off with a blast and a jet of more acid.
 
 ### Choosing the release
 
@@ -94,6 +94,7 @@ A trigger joins two emissions. An incompatible trigger and its whole downstream 
 * **On Impact** carries on along the Ball’s path when it hits a player, so the next emission goes into them. On terrain it still leaves the surface. On Bounce does the same if the Ball reaches a player before its first rebound.
 * **Volcano** always stands on ground. Released in the air, its cone drops to the first ground straight below, and the guide draws the fall, also when a later stage releases it. Its lava reaches about 100 px along level ground, so the guide warns within that distance. If that column is open all the way out of the arena, it erupts where it was released. A Gravity Well on the same emission moves with it.
 * **At Peak** waits at least 0.13 seconds (8 ticks) after launch. An almost level throw peaks at once, so this keeps it clear of the caster. Steeper throws still open at the top of the arc. A level or falling throw opens after 1.2 seconds or on contact.
+* **A Ball acts on the liquid it flies through** as its Element does on touch, and a plain Trail as Fire (SIM 41, #6b0d8879). Fire hisses in water, with a thin steam that comes out above the surface and doesn't scald, and lights Oil, Lava boils water, Ice and Snow freeze a track one cell wide, and Electricity charges the pool. A pair without an [entry](element-reactions.md) does nothing, nor does a Ball without Element or Trail. The liquid neither slows the Ball nor puts it out. One Ball freezes at most 96 cells of its path, or acts on every fourth cell of 384. Split rays share that.
 * **Split** uses the same plus and minus controls as the enhancements. A Fan widens in front of the caster. A Ring starts along the aim and distributes its rays evenly around a circle. Every level counts, up to what 100 points buy: 99 rays of a plain Ball. A Fan opens to 44 degrees at two rays and 12 more with each further ray, up to 176 at thirteen. After that it fills up. The last paid shape sets the pattern. A Split after a terminal On Bounce spends rebounds independently of a Split at launch. For a trail of extra projectiles use Pulse followed by Ball.
 * <a id="split-shares-the-spell"></a>**Split shares the spell** (SIM 40, operator 2026-12-23). Enhancements apply first. Then each of N rays has 1/N of the damage, reach, size, force, duration and material. Shares multiply through every stage of a chain, and each rebound divides the Ball again: after five the 32 children have 1/32 each.
   * **Exact totals:** damage and element material are whole numbers. What division leaves over is dealt evenly over the rays, so all of them together have exactly what the spell has without its Splits. With more rays than damage, some rays do 1 and the rest nothing. A trigger that releases several times (On Bounce, Pulse) deals the total again for each release.

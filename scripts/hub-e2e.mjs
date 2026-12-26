@@ -123,7 +123,7 @@ export async function runHubWalk({
     const point = { x: p.x + dx, y: p.y + dy };
     if (!mobile) return click(point);
     // On a busy phone waiting for a layout round-trip while the finger
-    // is down can turn a tap into a 350 ms tooltip hold. Dispatch the
+    // is down can turn a tap into a 500 ms tooltip hold. Dispatch the
     // release on the next frame, then wait for the resulting layout.
     const finger = { id: nextFinger(), ...point };
     await touchDispatch('touchStart', [finger]);

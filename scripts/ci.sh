@@ -46,6 +46,9 @@ scripts/check-deps.sh
 step "licenses and third-party notices (rule 10)"
 scripts/license-audit.sh --check
 
+step "deploy stage is readable by every user (issue #10)"
+scripts/test-stage-files.sh
+
 if [[ -n ${CI_HEADLESS:-} ]]; then
   step "clippy -D warnings (headless crates; CI_HEADLESS skips client and trunk)"
   cargo clippy "${HEADLESS[@]}" -p audio --all-targets -- -D warnings
@@ -76,6 +79,8 @@ cargo clippy -p net --target wasm32-unknown-unknown --all-targets -- -D warnings
 
 step "tests (headless crates)"
 cargo nextest run "${HEADLESS[@]}"
+# The league runner and the other harness examples have tests of their own.
+cargo nextest run -p harness --examples
 cargo test --doc "${HEADLESS[@]}"
 # WsNative wss:// (rustls) only builds with the feature; the relay never enables it.
 cargo nextest run -p net --features wss

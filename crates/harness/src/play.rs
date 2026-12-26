@@ -43,6 +43,8 @@ pub struct MatchSpec {
     pub seats: Vec<SeatKind>,
     /// Spellbook per seat by name (`Geoclast`, `Ignis`, `Vial`, `Volta`); `None` = the default book.
     pub books: Vec<Option<String>>,
+    /// Seats take turns in joining this many teams; `None` = everyone for themselves.
+    pub teams: Option<u8>,
     pub config: MatchConfig,
     /// Hard stop, in ticks: reaching it is a softlock.
     pub max_ticks: u32,
@@ -55,6 +57,7 @@ impl MatchSpec {
             seed,
             seats: vec![p1, p2],
             books: vec![None, None],
+            teams: None,
             config: MatchConfig::duel(),
             max_ticks: 400_000,
         }
@@ -127,7 +130,10 @@ pub fn start(spec: &MatchSpec) -> Result<(Arc<sim::Tables>, MatchInit, Sim), Str
                 .ok_or_else(|| format!("unknown spellbook {name:?}"))?,
         };
         seats.push(content::LocalSeat {
-            team: TeamId(u8::try_from(i).map_err(|_| "too many seats")?),
+            team: TeamId(match spec.teams {
+                Some(n) => (i % usize::from(n.max(1))) as u8,
+                None => u8::try_from(i).map_err(|_| "too many seats")?,
+            }),
             spellbook: book,
             skin: None,
         });
@@ -201,7 +207,12 @@ pub fn run(
                 }
             }
             let turn_before = s.turn().turn;
-            let reports_before = ctls[i].reports().iter().filter(|r| !r.ok).count();
+            // A bot may mean to stop short of where it heads: it rehearsed that.
+            let failures = |c: &Controller| {
+                let failed = c.reports().iter().filter(|r| !r.ok && !r.partial);
+                failed.count()
+            };
+            let reports_before = failures(&ctls[i]);
             events.clear();
             if ls.push_local(input, &mut events) {
                 acted = true;
@@ -210,7 +221,7 @@ pub fn run(
                     .iter()
                     .filter(|e| matches!(e, SimEvent::InputRejected { .. }))
                     .count() as u32; // small
-                let failed = ctls[i].reports().iter().filter(|r| !r.ok).count();
+                let failed = failures(&ctls[i]);
                 stats[i].failed_steps += failed.saturating_sub(reports_before) as u32; // small
                 log.push(&tables, turn_before, &events);
                 if !on_tick(ls.sim(), &events, &log) {

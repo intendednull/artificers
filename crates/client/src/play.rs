@@ -5738,6 +5738,21 @@ pub(crate) mod tests {
         live_trial_room_with(code, hp, &[BotKind::Easy, BotKind::Tactical], None)
     }
 
+    /// The room's random bytes, from its name: the same match on every run. With fresh ones the fight of
+    /// `a_four_player_fight` had no explosion at all now and then.
+    fn same_every_run(code: &str) -> Box<dyn FnMut() -> [u8; 16]> {
+        let mut n = (code.bytes()).fold(0u64, |n, b| n.wrapping_mul(31).wrapping_add(u64::from(b)));
+        Box::new(move || {
+            let mut out = [0; 16];
+            for half in out.chunks_mut(8) {
+                n = n.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                let mixed = (n ^ (n >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                half.copy_from_slice(&(mixed ^ (mixed >> 27)).to_le_bytes());
+            }
+            out
+        })
+    }
+
     /// The same with other bots, or none for a test that nobody may interrupt, and with a book of the
     /// test's own for the guest, so that no change to the ready-made ones moves it.
     fn live_trial_room_with(
@@ -5748,7 +5763,7 @@ pub(crate) mod tests {
     ) -> (RoomHost<Loopback>, Net, Net) {
         let mut room_host = RoomHost::new(
             RoomConfig::new(RoomCode(code.into()), RoomKind::Relay),
-            entropy(),
+            same_every_run(code),
         );
         let mut host = connect_relay_peer(&mut room_host, code, "Morgana");
         let mut guest = connect_relay_peer(&mut room_host, code, "Hecate");
@@ -6300,6 +6315,87 @@ pub(crate) mod tests {
             out[8..].copy_from_slice(&splitmix(!drawn).to_le_bytes());
             out
         })
+    }
+
+    /// A page and a desktop build of one `sim_id` can ship different versions of a map. The host's bytes
+    /// go to everybody, so all start from the same places, whoever joins and whoever comes back.
+    #[test]
+    fn a_match_is_played_on_the_hosts_version_of_a_map() {
+        let mut room = RoomHost::new(
+            RoomConfig::new(RoomCode("NEWMAP".into()), RoomKind::Relay),
+            fixed_entropy(5),
+        );
+        let mut host = connect_relay_peer(&mut room, "NEWMAP", "Morgana");
+        let mut guest = connect_relay_peer(&mut room, "NEWMAP", "Hecate");
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        // The host's build starts duels on a built-in map from two other places of it.
+        let mut level = content::LevelData::from_blob(&level_table()[0].1).unwrap();
+        level.meta.spawns.swap(0, 2);
+        level.meta.spawns.swap(1, 3);
+        let places = [level.meta.spawns[0], level.meta.spawns[1]];
+        let theirs = level.to_blob().unwrap();
+        assert!(level_table().iter().all(|(_, blob)| *blob != theirs));
+        host.session.set_level(theirs).unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 16);
+        host.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        guest.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        host.session.lobby_op(LobbyOp::Start).unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 16);
+        host.begin_match();
+        guest.begin_match();
+        for net in [&host, &guest] {
+            for (it, place) in net.sim().unwrap().artificers().iter().zip(places) {
+                assert!(
+                    (it.pos.x - i32::from(place[0])).abs() <= 2,
+                    "{it:?} {place:?}"
+                );
+            }
+        }
+
+        // Every tick that both have been at must be the same world. How many there were.
+        let play = |room: &mut RoomHost<Loopback>, a: &mut Net, b: &mut Net| {
+            let mut humans = [HumanFrame::default(), HumanFrame::default()];
+            let mut seen = [const { std::collections::BTreeMap::new() }; 2];
+            for n in 0..900 {
+                room.pump(wall_ms());
+                for (k, net) in [&mut *a, &mut *b].into_iter().enumerate() {
+                    humans[k].buttons = if n % 90 < 45 { sim::buttons::RIGHT } else { 0 };
+                    humans[k].end_turn = n % 120 == 119
+                        && net.human_turn()
+                        && net
+                            .sim()
+                            .is_some_and(|s| s.turn().phase == TurnPhase::Action);
+                    net.step(16, &mut humans[k]);
+                    let sim = net.sim().unwrap();
+                    seen[k].insert(sim.tick_count(), sim.clone().state_hash());
+                }
+            }
+            let both = seen[0].iter().filter(|(t, _)| seen[1].contains_key(t));
+            both.inspect(|(t, hash)| assert_eq!(seen[1].get(t), Some(*hash), "tick {t}"))
+                .count()
+        };
+        assert!(play(&mut room, &mut host, &mut guest) > 300);
+        assert!(host.sim().unwrap().turn().turn >= 2, "a few turns");
+
+        // Somebody who comes back with nothing but the seat gets the bytes and the log again.
+        let token = guest.session.token().cloned().unwrap();
+        drop(guest);
+        let (end, far_end) = Loopback::pair();
+        assert!(room.accept(far_end).is_some());
+        let mut back = Net::new_with_token(
+            Link::Remote,
+            "NEWMAP",
+            "Hecate",
+            TransportKind::Relay,
+            Some(token),
+            once_transport(AnyTransport(Box::new(end))),
+        );
+        for _ in 0..40 {
+            pump_relay(&mut room, &mut [&mut host, &mut back], 8);
+        }
+        back.begin_match();
+        assert!(play(&mut room, &mut host, &mut back) > 300);
     }
 
     /// Two bots in a row think a little every frame: the match goes on for everybody meanwhile,
@@ -7995,7 +8091,8 @@ pub(crate) mod tests {
             now += 16;
             room.pump(now);
             for (i, (net, human)) in [&mut a, &mut b].into_iter().zip(&mut humans).enumerate() {
-                human.aim = if i == 0 { 60_000 } else { 38_000 };
+                // 20 degrees up, at each other.
+                human.aim = if i == 0 { 3_640 } else { 29_127 };
                 if f % 15 == 0 {
                     let slot = [5, 6, 0, 2, 3][(f / 15) as usize % 5];
                     net.m.as_mut().unwrap().pending = Some(Act::Cast { slot, power: 70 });

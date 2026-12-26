@@ -287,6 +287,73 @@ fn easy_wastes_a_turn_now_and_then_but_not_in_lava() {
     assert_eq!(count(true), (0, 0, 0), "it has better things to do");
 }
 
+/// [`floor`], where one player has first lost at least 45 health to lava that is gone again.
+fn wounded(t: &Arc<Tables>, book: &Spellbook, seed: u64, who: usize) -> (Sim, MatchInfo) {
+    let (mut sim, info) = floor(t, book, seed, 160);
+    let lava = mat(t, "Lava");
+    let at = sim.artificers()[who].pos.x;
+    for x in at - 8..at + 8 {
+        sim.paint_cell(x as u16, 199, lava);
+    }
+    let full = hp(&sim, who);
+    let mut ev = vec![];
+    while hp(&sim, who) > full - 45 {
+        sim.tick(TickInput::default(), &mut ev);
+        assert!(sim.tick_count() < 20_000, "the lava does not hurt");
+    }
+    let (w, _) = sim.size();
+    let left: Vec<_> = (0..sim.cells().len())
+        .filter(|&i| sim.cells()[i].mat == lava)
+        .map(|i| (i % usize::from(w), i / usize::from(w)))
+        .collect();
+    for (x, y) in left {
+        sim.paint_cell(x as u16, y as u16, MatId::AIR);
+    }
+    let turn = sim.turn().turn;
+    while sim.turn().turn == turn
+        || sim.turn().active_seat != Some(SeatId(0))
+        || sim.turn().phase != TurnPhase::Action
+    {
+        let act = (sim.turn().phase == TurnPhase::Action).then_some(sim::Act::EndTurn);
+        sim.tick(
+            TickInput {
+                act,
+                ..TickInput::default()
+            },
+            &mut ev,
+        );
+    }
+    (sim, info)
+}
+
+/// Well ahead, about every third turn of Easy's is wasted. That is for the player who is losing: with
+/// less health than its rival it wastes no more than usual.
+#[test]
+fn easy_shows_off_when_it_is_well_ahead() {
+    let t = tables();
+    let book = starter(&t, "Ignis");
+    let wasted = |who: usize| {
+        (0..120)
+            .filter(|&seed| {
+                let (sim, info) = wounded(&t, &book, seed, who);
+                let lead = hp(&sim, 1 - who) - hp(&sim, who);
+                assert!((40..120).contains(&lead), "{lead} ahead");
+                let plan = Bot::new(BotKind::Easy, SeatId(0)).plan(&sim, &info);
+                match plan.steps[..] {
+                    [Step::Walk { .. }, .., Step::EndTurn] => true,
+                    // The rival is to the right.
+                    [Step::Cast { aim, .. }] => (900..2700).contains(&aim),
+                    _ => false,
+                }
+            })
+            .count()
+    };
+    let (ahead, behind) = (wasted(1), wasted(0));
+    println!("wasted of 120: {ahead} ahead, {behind} behind");
+    assert!((28..=58).contains(&ahead), "{ahead} of 120 when ahead");
+    assert!(behind <= 26, "{behind} of 120 when behind");
+}
+
 /// A book of one Ball and five spells that draw something at arm's length.
 fn mostly_brushes(t: &Tables, first: &str) -> Spellbook {
     let mut book = starter(t, "Ignis");
@@ -434,6 +501,33 @@ fn easy_stays_beatable_and_still_blunders() {
     // against the beginner stand-in are being repeated with the new books.
     assert!((35..=135).contains(&own), "{own} to itself");
     assert!((40..=150).contains(&dealt), "{dealt} to its rival");
+}
+
+/// The low ray of a level exploding Fan ends right beside its caster, and that blast sets off the
+/// others. Easy looks at every ray and takes something else, except when it is careless or its aim slips.
+#[test]
+fn easy_does_not_blow_its_fan_up_at_its_own_feet() {
+    let t = tables();
+    let mut book = starter(&t, "Ignis");
+    for i in 0..7 {
+        let fan = "ball straight explosive split split";
+        let recipe = if i == 0 { fan } else { "brush:Stone" };
+        *book.slot_mut(i).unwrap().0 =
+            content::starter::recipe(&t, usize::from(i), recipe).unwrap();
+    }
+    let (mut turns, mut wasted) = (0, 0);
+    for seed in 1..=20 {
+        for gap in [90, 130, 170, 210] {
+            let (sim, info) = floor(&t, &book, seed, gap);
+            let plan = Bot::new(BotKind::Easy, SeatId(0)).plan(&sim, &info);
+            turns += 1;
+            if matches!(plan.steps[..], [Step::Cast { slot: 0, .. }]) {
+                wasted += i32::from(play(&sim, &info, &plan)[1] == 0);
+            }
+        }
+    }
+    eprintln!("Fans, {wasted} for nothing in {turns} turns");
+    assert!(wasted * 100 <= 25 * turns, "{wasted} Fans hurt nobody");
 }
 
 /// An electric cloud strikes whoever still stands in it two thirds of a second later, its caster

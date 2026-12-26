@@ -385,7 +385,14 @@ pub(super) fn tab_heading(parent: &mut ChildSpawnerCommands, t: &Theme, text: &s
         });
 }
 
-pub(super) fn rail_hint(row: &mut ChildSpawnerCommands, t: &Theme, count: usize, compact: bool) {
+pub(super) fn rail_hint(
+    row: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    layer: Option<Layer>,
+    count: usize,
+) {
+    let (t, compact) = (ctx.theme, ctx.compact());
     let text = match (compact, count) {
         (true, 1) => "Drag or double-tap an emitter",
         (false, 1) => "Drag or double-click an emitter",
@@ -398,12 +405,29 @@ pub(super) fn rail_hint(row: &mut ChildSpawnerCommands, t: &Theme, count: usize,
         TextColor(t.ash),
         Node {
             align_self: AlignSelf::Center,
-            flex_grow: 1.,
-            flex_basis: Val::Px(0.),
+            flex_grow: if compact { 1. } else { 0. },
+            flex_basis: if compact { Val::Px(0.) } else { Val::Auto },
             margin: UiRect::left(Val::Px(10.)),
             ..default()
         },
     ));
+    let combos = ui::ids::BTN_CRAFT_RAIL_COMBOS.id();
+    if let Some((_, id, n)) = items.iter().find(|(_, id, _)| **id == combos) {
+        row.spawn(Node {
+            flex_shrink: 0.,
+            align_self: AlignSelf::Center,
+            margin: UiRect::horizontal(Val::Px(if compact { 0. } else { 14. })),
+            ..default()
+        })
+        .with_children(|cell| super::widget(cell, ctx, id, n, layer));
+        if !compact {
+            // Keep the button beside the hint, not at the far end of the row.
+            row.spawn(Node {
+                flex_grow: 1.,
+                ..default()
+            });
+        }
+    }
 }
 
 /// These controls flank the rail so the selected rune and the result stay visible.
@@ -541,7 +565,7 @@ pub(super) fn rune_menu(
     let cols = menu.options.len().clamp(1, 4) as f32;
     let tile = ((width - 24. - (cols - 1.) * gap) / cols).floor();
     let height = if menu.material {
-        if compact { 52. } else { 68. }
+        if compact { 60. } else { 84. }
     } else if compact {
         86.
     } else {
@@ -662,6 +686,13 @@ pub(super) fn rune_menu(
                                         TextColor(if current { t.cyan } else { t.parchment }),
                                     ));
                                 });
+                                if !option.wait.is_empty() {
+                                    cell.spawn((
+                                        Text::new(option.wait.clone()),
+                                        t.body_font_px(if compact { 10.5 } else { 13. }),
+                                        TextColor(t.amber),
+                                    ));
+                                }
                                 cell.spawn((
                                     Text::new(option.effect.clone()),
                                     t.body_font_px(if compact { 10.5 } else { 13. }),
@@ -721,10 +752,16 @@ pub(super) fn rune_menu(
 /// Comparison chips are shared with the dock. Price and wait already
 /// have separate controls, so repeat just the per-ray power and extent.
 pub(super) fn spell_details(n: &UiNode) -> String {
-    n.tooltip
-        .as_ref()
-        .and_then(|tip| tip.chips.get(2..4))
-        .map_or_else(String::new, |pair| pair.join(" · "))
+    let Some(chips) = n.tooltip.as_ref().map(|tip| &tip.chips) else {
+        return String::new();
+    };
+    let Some([power, extent]) = chips.get(2..4) else {
+        return String::new();
+    };
+    match chips.get(4) {
+        Some(then) => format!("{power} · {then} · {extent}"),
+        None => format!("{power} · {extent}"),
+    }
 }
 
 fn stage(n: &UiNode) -> Option<usize> {
@@ -1027,4 +1064,39 @@ pub(super) fn name_field<'a>(
             });
     });
     field
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_under_a_spell_names_what_goes_on_hurting() {
+        let line = |chips: &[&str]| {
+            let mut n = UiNode::new(Role::Readout, "Cast");
+            n.tooltip = Some(ui::Tooltip {
+                title: String::new(),
+                summary: String::new(),
+                chips: chips.iter().map(|c| (*c).to_owned()).collect(),
+                keywords: vec![],
+            });
+            spell_details(&n)
+        };
+        let plain = ["5 pts", "Every turn", "Peak hit 5", "Reach 110px"];
+        assert_eq!(line(&plain), "Peak hit 5 · Reach 110px");
+        let lava = [&plain[..], &["Lava 15/s"]].concat();
+        assert_eq!(line(&lava), "Peak hit 5 · Lava 15/s · Reach 110px");
+        let blast = [
+            "9 pts",
+            "Every turn",
+            "Peak hit 5 · Blast 18",
+            "Wave radius 29px",
+            "Fire 12/s",
+        ];
+        assert_eq!(
+            line(&blast),
+            "Peak hit 5 · Blast 18 · Fire 12/s · Wave radius 29px"
+        );
+        assert_eq!(line(&["5 pts"]), "");
+    }
 }

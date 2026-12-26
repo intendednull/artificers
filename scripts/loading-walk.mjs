@@ -325,10 +325,10 @@ if (part('picture')) {
     else heard(`${what}: the reason`, `error: ERROR client::hub::picture: the Lab's picture: ${wrong ? `Error: ${wrong}` : ''}`);
     heard('a warning', 'warning: WARN client::config: unknown option no_such_option=1');
     heard('information', 'log: INFO ');
-    // The game file has all of the line to itself: the picture comes after it.
-    const [game, picture] = await evaluate(`['_bg.wasm', '.webp'].map((n) => performance.getEntriesByType('resource').find((r) => r.name.endsWith(n)))
+    // The game file has all of the line to itself: the Lab's music and the picture come after it.
+    const [game, music, picture] = await evaluate(`['_bg.wasm', '.opus', '.webp'].map((n) => performance.getEntriesByType('resource').find((r) => r.name.endsWith(n)))
       .map((r) => [r.startTime, r.responseEnd].map(Math.round))`);
-    assert(picture[0] >= game[1], `the picture was asked for at ${picture[0]} ms, before the game was in at ${game[1]} ms`);
+    assert(music[0] >= game[1] && picture[0] >= game[1], `game in at ${game[1]} ms, music asked for at ${music[0]}, picture at ${picture[0]}`);
     const drawn = await practiceDrawn(what);
     assert(what === 'no picture' || what === 'both unreadable' ? drawn < 0.05 : drawn > 0.5,
       `${what}: ${Math.round(drawn * 100)}% of Practice's sky is painted`);

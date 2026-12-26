@@ -16,7 +16,9 @@ fn tables() -> Arc<sim::Tables> {
 /// A duel on a starter map, advanced to the first `Action` phase.
 fn duel(map: &str, seed: u64, wind: sim::WindPreset) -> (Sim, MatchInfo) {
     let t = tables();
-    let levels = content::builtin::levels().expect("maps decode");
+    // The moves in these tests were worked out from the places a map had first.
+    let mut levels = content::builtin::former_levels().expect("maps decode");
+    levels.extend(content::builtin::levels().expect("maps decode"));
     let (_, level) = levels.iter().find(|(id, _)| *id == map).expect("map");
     let seats: Vec<content::LocalSeat> = (0..2)
         .map(|i| content::LocalSeat {

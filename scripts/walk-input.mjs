@@ -1,6 +1,6 @@
 // Single taps and local Quick Duel startup for the browser UI walker.
 // CDP sends commands in order. Waiting for a frame or even a protocol
-// round trip with the finger down can turn a tap into a 350 ms inspect.
+// round trip with the finger down can turn a tap into a 500 ms inspect.
 export async function tapTouch(point, dispatch, synced) {
   await Promise.all([dispatch('touchStart', [point]), dispatch('touchEnd', [point])]);
   await synced();

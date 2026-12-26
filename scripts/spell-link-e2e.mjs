@@ -188,9 +188,9 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   // Open the public examples. Previewing or discarding a comparison
   // must leave the player's previously saved codex alone.
   for (const [code, points, wait] of [
-    ['ball.on_impact.liquid-Acid', '12 pts', '4 turns · 20s live'],
-    ['ball.on_impact.liquid-Acid.cooldown_up', '16 pts', '3 turns · 15s live'],
-    ['ball.warp.on_impact.gas.carry', '19 pts', '6 turns · 31.5s live'],
+    ['ball.on_impact.liquid-Acid', '12 pts', 'Every 5th turn · 20s live'],
+    ['ball.on_impact.liquid-Acid.cooldown_up', '16 pts', 'Every 4th turn · 15s live'],
+    ['ball.warp.on_impact.gas.carry', '19 pts', 'Every 7th turn · 31.5s live'],
   ]) {
     const link='#spell=1.'+code;
     const comparison=await pasted(link);

@@ -35,6 +35,11 @@ if [[ $# -ne 1 || ! -f $1 ]]; then
 fi
 
 wasm=$1
+# `crates/client/build.rs` keeps the linker from running all start-up code on every call from the page.
+if grep -aq command_export "$wasm"; then
+  echo "wasm: FAILED: start-up code runs on every call from the page (see crates/client/build.rs)" >&2
+  exit 1
+fi
 raw_bytes=$(stat -c %s "$wasm")
 tmp=
 trap '[[ -n $tmp ]] && rm -f "$tmp"' EXIT

@@ -56,6 +56,13 @@ const SETTLE_TICKS: u16 = 24;
 const WEDGED_TICKS: u16 = 8;
 /// Ticks of one back-off (away from the target, hovering); at most [`MAX_BACKOFFS`] per step.
 const BACKOFF_TICKS: u16 = 24;
+/// Following a way ends when the next point comes no closer for this long.
+const NO_HEADWAY_TICKS: u16 = 50;
+const AFLOAT_TICKS: u16 = 15;
+/// A jump without fuel goes 35 px up at normal gravity.
+const MAX_JUMP_PX: i32 = 34;
+/// It steps off ledges up to this high without hovering.
+const LEDGE_PX: i32 = 12;
 const MAX_BACKOFFS: u8 = 2;
 
 /// The outcome of one step (tech §5.3: `{ok, reason?, ended_at?, events}`; events are the
@@ -82,10 +89,24 @@ pub struct StepReport {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Run {
-    Walk { start_x: i32 },
-    Hover { left: u16, done: u16 },
+    Walk {
+        start_x: i32,
+    },
+    Hover {
+        left: u16,
+        done: u16,
+    },
     MoveTo,
-    Wait { left: u16 },
+    Wait {
+        left: u16,
+    },
+    Follow {
+        /// The next point.
+        at: usize,
+        /// The nearest it has been to that point, and when, in ticks of the step.
+        best: i32,
+        since: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -307,7 +328,7 @@ impl Controller {
         let start = self.step_start.take().unwrap_or([me.pos.x, me.pos.y]);
         let movement = matches!(
             step,
-            Step::Walk { .. } | Step::Hover { .. } | Step::MoveTo { .. }
+            Step::Walk { .. } | Step::Hover { .. } | Step::MoveTo { .. } | Step::Follow { .. }
         );
         if movement && !ok && self.short.is_none() {
             self.short = Some((
@@ -659,6 +680,7 @@ impl Controller {
                 Step::Walk { .. }
                 | Step::Hover { .. }
                 | Step::MoveTo { .. }
+                | Step::Follow { .. }
                 | Step::Wait { .. } => match self.start_movement(sim, me, step) {
                     Ok(buttons) => {
                         return TickInput {
@@ -743,6 +765,11 @@ impl Controller {
                     done: 0,
                 },
                 Step::Wait { ticks } => Run::Wait { left: ticks },
+                Step::Follow { .. } => Run::Follow {
+                    at: 0,
+                    best: i32::MAX,
+                    since: 0,
+                },
                 _ => Run::MoveTo,
             },
             ticks: 0,
@@ -983,6 +1010,55 @@ impl Controller {
                     Seek::Go(b) => Ok(b),
                 }
             }
+            (Step::Follow { way, max_ticks }, Run::Follow { at, best, since }) => {
+                let near = |q: Option<sim::Px>, r: i32| {
+                    q.is_some_and(|q| {
+                        (q.x - me.pos.x).abs() <= r && (q.y - me.pos.y).abs() <= r + 3
+                    })
+                };
+                let point = |k: usize| way.points().nth(k);
+                while point(*at + 1).is_some() && (near(point(*at), 3) || near(point(*at + 1), 3)) {
+                    *at += 1;
+                    *best = i32::MAX;
+                }
+                let left = way.points().len() - 1 - *at;
+                if let Some(q) = point(*at) {
+                    let gap = (q.x - me.pos.x).abs() + (q.y - me.pos.y).abs();
+                    if gap < *best {
+                        (*best, *since) = (gap, p.ticks);
+                    }
+                }
+                let idle = p.ticks.saturating_sub(*since);
+                // On an empty tank it can still jump, but no longer get up there.
+                let dry = me.grounded
+                    && me.hover == 0
+                    && point(*at).is_some_and(|q| me.pos.y - q.y > MAX_JUMP_PX);
+                let stuck = dry || idle >= NO_HEADWAY_TICKS;
+                match point(*at) {
+                    None => Err((false, Some("blocked: an empty way".into()))),
+                    // Afloat, nobody ever stands.
+                    q if left == 0 && near(q, 6) && (me.grounded || idle >= AFLOAT_TICKS) => {
+                        Err((true, None))
+                    }
+                    _ if p.ticks >= max_ticks || stuck => Err((
+                        false,
+                        Some(format!(
+                            "{}: {} with {left} points of the way left; {fuel}",
+                            if dx != 0 || dy != 0 {
+                                "partial"
+                            } else {
+                                "blocked"
+                            },
+                            if p.ticks >= max_ticks {
+                                "out of time"
+                            } else {
+                                "stuck"
+                            }
+                        )),
+                    )),
+                    Some(q) => Ok(steer(sim, me, q, p.stall, p.air_top)),
+                }
+            }
             _ => Err((false, Some("internal: step state mismatch".into()))),
         };
         p.ticks = p.ticks.saturating_add(1);
@@ -1015,6 +1091,44 @@ fn guarded(sim: &Sim, me: &ArtificerView, dir: i32) -> u8 {
     } else {
         0
     }
+}
+
+/// One tick towards the next point of a [`crate::action::Way`]: up only when below the line, and
+/// slow enough in the air not to shoot past.
+fn steer(sim: &Sim, me: &ArtificerView, to: sim::Px, stall: u16, air_top: i32) -> u8 {
+    let (dx, dy) = (to.x - me.pos.x, to.y - me.pos.y);
+    let dir = if dx.abs() > 1 { dx.signum() } else { 0 };
+    // Where the present fall or rise leads in a moment: hover to be on the line then, not to be
+    // above it now, or the flight bobs up and down.
+    let soon = me.vy * 6 / 256;
+    // Off a little ledge there is ground right below. Up is still a jump then, and it would hop along.
+    let (px, py) = top_left(me);
+    let ground = || {
+        let below = py + crate::world::H..py + crate::world::H + LEDGE_PX;
+        below
+            .into_iter()
+            .any(|y| (px..px + crate::world::W).any(|x| crate::world::blocks(sim, x, y)))
+    };
+    // On foot, a gentle rise is a slope or stairs until something stops it.
+    let up = (me.grounded && dy < -6 && (dx.abs() < -dy || stall >= 2))
+        || (!me.grounded && dy < soon && (dy < -6 || !ground()))
+        || (dir != 0 && stall >= 3 && dy < 8)
+        || brakes(me, Brake::Early { air_top });
+    let lift = if up && can_rise(me) { HOVER } else { 0 };
+    let toward = me.vx * dir;
+    let side = if me.grounded {
+        // Letting go slides a little further.
+        let there = dx.abs() < GROUND_STOP_PX && (toward > 0 || dx.abs() <= 2);
+        if there { 0 } else { dir_button(dir) }
+    } else if dir == 0 || toward > 0 && toward * toward / (2 * 16 * 256) > dx.abs() {
+        dir_button(-me.vx.signum())
+    } else {
+        dir_button(dir)
+    };
+    if side == dir_button(dir) && near_edge(sim, px, dir) {
+        return lift;
+    }
+    side | lift
 }
 
 /// Brakes any airborne drift towards danger when no direction is wanted.

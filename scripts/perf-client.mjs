@@ -5,7 +5,7 @@
 //   node scripts/perf-bench.mjs compare baseline-client.json candidate-client.json
 //
 // Runs the ignored native client benchmarks (no graphics context needed):
-//   time_cell_pack  — pack cells into the Rgba8Uint upload buffer (full grid, dirty row runs, one chunk)
+//   time_cell_rects — choose which rects of the Rgba8Uint cell texture to send (a tenth, half, all of the chunks dirty)
 //   time_match_sync — MatchView::sync copy from sim cells into the client shadow + dirty rects
 // Each benchmark reports its own median of seven batches of 200 calls; this script repeats the
 // process `--runs` times, aggregates median/p95/stdev, and writes the same artificers.perf.v1
@@ -67,10 +67,10 @@ function runTest(name) {
   }
   const out = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
   const rows = [];
-  if (name === 'time_cell_pack') {
+  if (name === 'time_cell_rects') {
     for (const line of out.split('\n')) {
-      const m = /^pack (\d+)x(\d+) (\S+) median (\d+) ns bytes (\d+)/.exec(line.trim());
-      if (m) rows.push({ w: Number(m[1]), h: Number(m[2]), metric: `pack-${m[3]}`, ns: Number(m[4]), bytes: Number(m[5]) });
+      const m = /^rects (\d+)x(\d+) (\S+) median (\d+) ns bytes (\d+)/.exec(line.trim());
+      if (m) rows.push({ w: Number(m[1]), h: Number(m[2]), metric: `rects-${m[3]}`, ns: Number(m[4]), bytes: Number(m[5]) });
     }
   } else if (name === 'time_match_sync') {
     for (const line of out.split('\n')) {
@@ -90,20 +90,20 @@ function runTest(name) {
 function main() {
   const { cmd, opts } = parseArgs(process.argv.slice(2));
   if (cmd !== 'run') {
-    console.error('usage: perf-client.mjs run [--runs N] [--out FILE] [--tests pack,sync] [--sizes 512x288,768x432,1024x576] [--label TEXT]');
+    console.error('usage: perf-client.mjs run [--runs N] [--out FILE] [--tests rects,sync] [--sizes 512x288,768x432,1024x576] [--label TEXT]');
     process.exitCode = 2;
     return;
   }
   const runs = Number(opts.runs ?? 5);
-  const tests = String(opts.tests ?? 'pack,sync').split(',').map((s) => s.trim());
+  const tests = String(opts.tests ?? 'rects,sync').split(',').map((s) => s.trim());
   const sizes = new Set(String(opts.sizes ?? '512x288,768x432,1024x576').split(',').map((s) => s.trim()));
   const outPath = resolve(ROOT, opts.out ?? 'tests/out/perf-client.json');
   const collected = new Map();
   for (let run = 0; run < runs; run++) {
     for (const t of tests) {
       const testName =
-        t === 'pack'
-          ? 'time_cell_pack'
+        t === 'rects'
+          ? 'time_cell_rects'
           : t === 'sync'
             ? 'time_match_sync'
             : t === 'net'

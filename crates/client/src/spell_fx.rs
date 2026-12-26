@@ -1,6 +1,8 @@
 //! Pixel layers shared by the live world and the practice cavern. All positions
 //! are in cells, with positive y down. The match batches these into one mesh.
+pub(crate) mod cover;
 mod dye;
+pub(crate) mod glass;
 mod marks;
 pub(crate) mod tracer;
 pub(crate) mod travel;
@@ -62,13 +64,26 @@ fn dot(rect: &mut Rect<'_>, p: Vec2, size: i32, colour: Rgba) {
     rect(p.x.round() as i32, p.y.round() as i32, size, size, colour);
 }
 
+fn ball_radius(b: &BodyAdornments) -> i32 {
+    i32::from(sim::enhancement::ball_radius_hundredths(b.size_pct).div_ceil(100))
+}
+
+/// Whether the glass of this Ball lies over all of the small orb that every projectile without a
+/// drawing of its own gets (`sprites.rs`). It doesn't for the small Balls of a Split, and the glass
+/// of a Ball that carries a player is see-through.
+pub(crate) fn hides_orb(b: &BodyAdornments) -> bool {
+    b.emitter == EmitterHead::Ball && b.carry_from.is_none() && ball_radius(b) >= 4
+}
+
 /// Build the projectile around a dark rim and a tinted glass centre. A modifier
 /// adds its own moving mark without having to choose a single dominant effect.
-pub fn draw_tip(
+/// With `stamp` the glass of a Ball is three stamps of [`glass::image`], else rows.
+pub(crate) fn draw_tip(
     b: BodyAdornments,
     tables: &Tables,
     arena: (u16, u16),
     reduced: bool,
+    stamp: Option<&mut dyn FnMut(glass::Stamp)>,
     rect: &mut Rect<'_>,
 ) {
     let centre = point(b.at);
@@ -82,9 +97,7 @@ pub fn draw_tip(
     let side = dir.perp();
     let t = f32::from(b.age);
     let radius = match b.emitter {
-        EmitterHead::Ball => {
-            i32::from(sim::enhancement::ball_radius_hundredths(b.size_pct).div_ceil(100))
-        }
+        EmitterHead::Ball => ball_radius(&b),
         EmitterHead::Brush | EmitterHead::Liquid => i32::from(b.width / 2).max(2),
         EmitterHead::Gas => i32::from(b.width / 6).clamp(3, 9),
     };
@@ -219,20 +232,36 @@ pub fn draw_tip(
         EmitterHead::Ball => {
             // A shaded glass rim, hot glint and deep shadow on the underside.
             let shadow = tint.map(|c| c / 2);
-            for y in -radius..=radius {
-                let w = ((r + 0.35).powi(2) - (y * y) as f32).sqrt() as i32;
-                let glass = |mut c: Rgba| {
-                    if b.carry_from.is_some() {
-                        c[3] = 92;
+            let clear = |mut c: Rgba| {
+                if b.carry_from.is_some() {
+                    c[3] = 92;
+                }
+                c
+            };
+            let colours = [
+                clear(INK),
+                clear(tint),
+                [shadow[0], shadow[1], shadow[2], 255],
+            ];
+            match stamp.filter(|_| radius <= glass::LARGEST) {
+                Some(stamp) => {
+                    for (part, colour) in (0..).zip(colours) {
+                        stamp(glass::Stamp {
+                            at: (b.at.x - radius, b.at.y - radius),
+                            side: 2 * radius + 1,
+                            uv: glass::stamp(radius, part),
+                            colour,
+                        });
                     }
-                    c
-                };
-                rect(b.at.x - w, b.at.y + y, w * 2 + 1, 1, glass(INK));
-                if w > 0 && y.abs() < radius {
-                    rect(b.at.x - w + 1, b.at.y + y, w * 2 - 1, 1, glass(tint));
-                    let dark = [shadow[0], shadow[1], shadow[2], 255];
-                    let rim = (1 + y).clamp(1, 2 * w - 1);
-                    rect(b.at.x + w - rim, b.at.y + y, rim, 1, dark);
+                }
+                None => {
+                    for y in -radius..=radius {
+                        for (span, colour) in glass::row(radius, y).into_iter().zip(colours) {
+                            if let Some((from, wide)) = span {
+                                rect(b.at.x + from, b.at.y + y, wide, 1, colour);
+                            }
+                        }
+                    }
                 }
             }
             dot(
@@ -864,9 +893,14 @@ mod tests {
         let tables = Tables::minimal();
         let pixels = |b| {
             let mut out = Vec::new();
-            draw_tip(b, &tables, (160, 120), true, &mut |x, y, w, h, col| {
-                out.push((x, y, w, h, col))
-            });
+            draw_tip(
+                b,
+                &tables,
+                (160, 120),
+                true,
+                None,
+                &mut |x, y, w, h, col| out.push((x, y, w, h, col)),
+            );
             out
         };
         let base = BodyAdornments {
@@ -888,6 +922,187 @@ mod tests {
         }
         assert!(!a.iter().any(|p| p.4 == HOT));
         assert_ne!(a, pixels(BodyAdornments { age: 2, ..rich }));
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum How {
+        /// The glass row by row.
+        Rows,
+        Stamps,
+        /// Stamps, without the marks that are completely covered, as the match draws them.
+        Seen,
+    }
+
+    /// Draws `balls` over each other on a small world, as the renderer does, and counts the quads.
+    /// There is a margin around the world, as for a camera at its edge.
+    fn paint(balls: &[BodyAdornments], tables: &Tables, how: How) -> (Vec<[u32; 3]>, usize) {
+        const ARENA: (u16, u16) = (160, 120);
+        const EDGE: i32 = 24;
+        const W: i32 = 160 + 2 * EDGE;
+        const H: i32 = 120 + 2 * EDGE;
+        let texture = glass::image();
+        let texels = texture.data.as_ref().unwrap();
+        let wide = texture.width() as usize;
+        let mut world = vec![[90_000u32, 40_000, 160_000]; (W * H) as usize];
+        let mut marks = Vec::new();
+        if how == How::Seen {
+            cover::Cover::default().draw(
+                ARENA,
+                |tips| tips.extend(balls),
+                |tip, stamp, rect| draw_tip(tip, tables, ARENA, false, Some(stamp), rect),
+                |mark| marks.push(*mark),
+            );
+        } else {
+            let all = std::cell::RefCell::new(&mut marks);
+            let mut stamp = |s: glass::Stamp| {
+                all.borrow_mut().push(cover::Mark {
+                    at: s.at,
+                    size: (s.side, s.side),
+                    colour: s.colour,
+                    uv: Some(s.uv),
+                });
+            };
+            for b in balls {
+                draw_tip(
+                    *b,
+                    tables,
+                    ARENA,
+                    false,
+                    (how == How::Stamps).then_some(&mut stamp as &mut dyn FnMut(glass::Stamp)),
+                    &mut |x, y, w, h, colour| {
+                        all.borrow_mut().push(cover::Mark {
+                            at: (x, y),
+                            size: (w, h),
+                            colour,
+                            uv: None,
+                        });
+                    },
+                );
+            }
+        }
+        for m in &marks {
+            for y in 0..m.size.1 {
+                for x in 0..m.size.0 {
+                    if let Some(uv) = m.uv {
+                        // The texel at the middle of this cell, as the sampler finds it.
+                        let at = |from: f32, to: f32, k: i32, size: u32| {
+                            let t = (k as f32 + 0.5) / m.size.0 as f32;
+                            ((from + (to - from) * t) * size as f32) as usize
+                        };
+                        let u = at(uv[0], uv[2], x, texture.width());
+                        let v = at(uv[1], uv[3], y, texture.height());
+                        if texels[(v * wide + u) * 4 + 3] == 0 {
+                            continue;
+                        }
+                    }
+                    let (x, y) = (m.at.0 + x + EDGE, m.at.1 + y + EDGE);
+                    if (0..W).contains(&x) && (0..H).contains(&y) {
+                        let old = &mut world[(y * W + x) as usize];
+                        let a = u32::from(m.colour[3]);
+                        for (old, new) in old.iter_mut().zip(m.colour) {
+                            *old = (u32::from(new) * 1_000 * a + *old * (255 - a)) / 255;
+                        }
+                    }
+                }
+            }
+        }
+        (world, marks.len())
+    }
+
+    #[test]
+    fn balls_from_stamps_have_the_same_pixels_as_balls_from_rows() {
+        let tables = crate::scene::GameData::load().unwrap().tables;
+        let mats = [None, Some(sim::MatId(3)), Some(sim::MatId(7))];
+        for level in 0..60u16 {
+            let ball = |x, y, k: u16| BodyAdornments {
+                at: Px { x, y },
+                heading: (256 - i32::from(k) * 70, i32::from(level) * 9 - 200),
+                size_pct: 100 + level * 20,
+                age: level + k,
+                bounces: (k % 2) as u8 * 3,
+                explosive: k.is_multiple_of(3),
+                split: k as u8,
+                trail: k == 2,
+                trigger: Some(TriggerKind::OnBounce),
+                material: mats[usize::from(k % 3)],
+                carry_from: (k == 3).then_some(Px { x: 20, y: 100 }),
+                ..Default::default()
+            };
+            // Overlapping, and one over the edge of the world.
+            let balls = [
+                ball(60, 50, 0),
+                ball(66, 54, 1),
+                ball(71, 47, 2),
+                ball(58, 60, 3),
+                ball(1, 118, 4),
+            ];
+            let (rows, many) = paint(&balls, &tables, How::Rows);
+            let (stamps, few) = paint(&balls, &tables, How::Stamps);
+            let (seen, fewest) = paint(&balls, &tables, How::Seen);
+            assert!(rows == stamps, "size level {level}");
+            assert!(rows == seen, "size level {level}, only what can be seen");
+            assert!(
+                fewest < few && few <= many,
+                "size level {level}: {fewest} of {few} of {many} quads"
+            );
+        }
+    }
+
+    /// The balls of the cascade benchmark (`harness::cascade`): the plain one has the normal
+    /// size and the blasting one has twenty levels of Size.
+    #[test]
+    fn a_ball_takes_few_quads_however_large_it_is() {
+        let tables = Tables::minimal();
+        let quads = |size_pct, how| {
+            let ball = BodyAdornments {
+                at: Px { x: 80, y: 60 },
+                heading: (256, 0),
+                size_pct,
+                bounces: 9,
+                split: 5,
+                explosive: size_pct > 100,
+                trigger: Some(TriggerKind::OnBounce),
+                ..Default::default()
+            };
+            paint(&[ball], &tables, how).1
+        };
+        let table = [100, 500].map(|size| (quads(size, How::Rows), quads(size, How::Stamps)));
+        eprintln!("quads of a ball by rows and by stamps, normal and large: {table:?}");
+        for (rows, stamps) in table {
+            assert!(stamps <= 48 && stamps < rows, "{table:?}");
+        }
+    }
+
+    /// 600 Balls with a wide Repulsion field, close together: the most that one frame can have to
+    /// draw. All of them took 84,000 rectangles.
+    #[test]
+    fn a_crowd_of_balls_takes_no_more_quads_than_can_be_seen() {
+        let tables = Tables::minimal();
+        let crowd: Vec<_> = (0..600)
+            .map(|k| BodyAdornments {
+                at: Px {
+                    x: 70 + k * 7 % 23,
+                    y: 50 + k * 5 % 19,
+                },
+                heading: (256 - k % 512, k * 11 % 512 - 256),
+                size_pct: 240,
+                bounces: 9,
+                split: 5,
+                repulsion: true,
+                vortex_radius: 60,
+                explosive: true,
+                trigger: Some(TriggerKind::OnBounce),
+                ..Default::default()
+            })
+            .collect();
+        let (all, many) = paint(&crowd, &tables, How::Stamps);
+        let (seen, few) = paint(&crowd, &tables, How::Seen);
+        eprintln!("quads of a crowd: {many}, of them seen: {few}");
+        // The colours are in thousandths of a step.
+        let off = all.iter().flatten().zip(seen.iter().flatten());
+        let off = off.map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(off < 100, "{off} thousandths of a colour step");
+        assert!(many > 60_000 && few < many / 4, "{few} of {many}");
     }
 
     #[test]

@@ -23,6 +23,9 @@ fn surface(n: &Node) -> Option<StampRule> {
     }
 }
 
+/// Open cells searched per tick for the rest of a jet. A full pool simply takes no more.
+const SPILL_CELLS: usize = 256;
+
 fn tip((x, y): (i32, i32), (dx, dy): (i32, i32), d: u16) -> Px {
     Px {
         x: x + dx * i32::from(d) / Q14,
@@ -231,7 +234,8 @@ impl Sim {
             owed.div_ceil(2)
         };
         if owed > 0 {
-            self.spill_liquid(b, mat, end, owed, key);
+            let pool = node.watches_pool().then_some(b.id);
+            self.spill_liquid(b.owner, pool, mat, end, owed, key);
         }
         self.finish_brush_tick(b, left, (end.x, end.y), contact, out)
     }
@@ -239,26 +243,40 @@ impl Sim {
     /// The rest of a choked jet's volume for this tick. It spreads only
     /// through connected open cells, so it can never appear behind thin
     /// cover, and starts beside the caster when the jet ends inside them.
-    fn spill_liquid(&mut self, b: &Body, mat: MatId, from: Px, n: u16, key: u64) {
-        /// Open cells searched per tick. A full pool simply takes no more.
-        const SPILL_CELLS: usize = 256;
+    ///
+    /// `pool` is the jet whose liquid is watched. A crowd of jets with no room searches here on
+    /// every tick, so a map of the cells found tells which are new, not the list of them.
+    fn spill_liquid(
+        &mut self,
+        owner: u8,
+        pool: Option<u32>,
+        mat: MatId,
+        from: Px,
+        n: u16,
+        key: u64,
+    ) {
         if !self.on_grid(from.x, from.y) || self.blocks(from.x, from.y) {
             return;
         }
         let mut left = n;
         let mut next = 0;
         let mut open = core::mem::take(&mut self.flood);
+        let mut seen = core::mem::take(&mut self.flood_seen);
+        seen.resize(self.state.cells.len().div_ceil(64), 0);
+        let place = |i: usize| (i / 64, 1u64 << (i % 64));
         open.clear();
         open.push((from.x as u16, from.y as u16));
+        let (word, bit) = place(self.idx(from.x as u16, from.y as u16));
+        seen[word] |= bit;
         while left > 0 && next < open.len() {
             let (ux, uy) = open[next];
             next += 1;
             let (x, y) = (i32::from(ux), i32::from(uy));
-            if self.clear_of_owner(b.owner, x, y, 1) && self.open_for(mat, x, y, false) {
+            if self.clear_of_owner(owner, x, y, 1) && self.open_for(mat, x, y, false) {
                 let cell = self.new_cell(mat, cell_rng(key, ux, uy));
                 self.put(ux, uy, cell);
-                if b.node.watches_pool() {
-                    self.track_liquid(b.id, Px { x, y });
+                if let Some(id) = pool {
+                    self.track_liquid(id, Px { x, y });
                 }
                 left -= 1;
             }
@@ -266,12 +284,115 @@ impl Sim {
                 let p = (x + dx, y + dy);
                 if open.len() < SPILL_CELLS && self.on_grid(p.0, p.1) && !self.blocks(p.0, p.1) {
                     let cell = (p.0 as u16, p.1 as u16);
-                    if !open.contains(&cell) {
+                    let (word, bit) = place(self.idx(cell.0, cell.1));
+                    if seen[word] & bit == 0 {
+                        seen[word] |= bit;
                         open.push(cell);
                     }
                 }
             }
         }
+        for &(x, y) in &open {
+            seen[place(self.idx(x, y)).0] = 0;
+        }
         self.flood = open;
+        self.flood_seen = seen;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tables::{MatProps, ReactionTable};
+    use crate::{Phase, Tables};
+    use std::sync::Arc;
+
+    impl Sim {
+        /// The search as it was until SIM 40, which asked the list whether a cell is new.
+        fn spill_by_list(&mut self, owner: u8, mat: MatId, from: Px, n: u16, key: u64) {
+            if !self.on_grid(from.x, from.y) || self.blocks(from.x, from.y) {
+                return;
+            }
+            let mut left = n;
+            let mut next = 0;
+            let mut open = vec![(from.x as u16, from.y as u16)];
+            while left > 0 && next < open.len() {
+                let (ux, uy) = open[next];
+                next += 1;
+                let (x, y) = (i32::from(ux), i32::from(uy));
+                if self.clear_of_owner(owner, x, y, 1) && self.open_for(mat, x, y, false) {
+                    let cell = self.new_cell(mat, cell_rng(key, ux, uy));
+                    self.put(ux, uy, cell);
+                    left -= 1;
+                }
+                for (dx, dy) in [(0, 1), (-1, 0), (1, 0), (0, -1)] {
+                    let p = (x + dx, y + dy);
+                    if open.len() < 256 && self.on_grid(p.0, p.1) && !self.blocks(p.0, p.1) {
+                        let cell = (p.0 as u16, p.1 as u16);
+                        if !open.contains(&cell) {
+                            open.push(cell);
+                        }
+                    }
+                }
+            }
+            self.flood = open;
+        }
+    }
+
+    #[test]
+    fn a_spill_finds_the_same_cells_in_the_same_order_as_the_list_search() {
+        const WATER: MatId = MatId(2);
+        const SMOKE: MatId = MatId(3);
+        let mut t = Tables::minimal();
+        let air = t.materials[0].clone();
+        for (name, phase, density) in [("Water", Phase::Liquid, 100), ("Smoke", Phase::Gas, 1)] {
+            t.materials.push(MatProps {
+                name: name.into(),
+                phase,
+                density,
+                ..air.clone()
+            });
+        }
+        t.reactions = ReactionTable::empty(4);
+        let t = Arc::new(t);
+        // Widths on both sides of a word of the map, and a cave with room for more than a search.
+        let (mut full, mut emptied) = (0, 0);
+        for (w, h, walls) in [(64u16, 40u16, 38), (97, 61, 30), (130, 50, 0), (31, 33, 20)] {
+            let cells: Vec<MatId> = (0..u32::from(w) * u32::from(h))
+                .map(|i| {
+                    let r = crate::rng::mix64(u64::from(i) ^ u64::from(w) << 32) % 100;
+                    match r {
+                        r if r < walls => MatId(1),
+                        r if r < walls + 15 => WATER,
+                        r if r < walls + 25 => SMOKE,
+                        _ => MatId::AIR,
+                    }
+                })
+                .collect();
+            let mut new = Sim::from_grid(t.clone(), 5, w, h, &cells, 1);
+            let mut old = new.clone();
+            for k in 0..400u64 {
+                let r = crate::rng::mix64(k ^ 0xA5);
+                // Also from outside the map.
+                let from = Px {
+                    x: (r % (u64::from(w) + 4)) as i32 - 2,
+                    y: ((r >> 20) % (u64::from(h) + 4)) as i32 - 2,
+                };
+                let n = [0, 1, 7, 60, 400][(r >> 40) as usize % 5];
+                let was = new.flood.clone();
+                new.spill_liquid(0, None, WATER, from, n, k);
+                old.flood = was;
+                old.spill_by_list(0, WATER, from, n, k);
+                assert_eq!(
+                    new.flood, old.flood,
+                    "{w}x{h}, spill {k} of {n} from {from:?}"
+                );
+                assert!(new.state == old.state, "{w}x{h}, spill {k}");
+                assert!(new.flood_seen.iter().all(|word| *word == 0), "spill {k}");
+                full += u32::from(new.flood.len() == SPILL_CELLS);
+                emptied += u32::from(new.flood.len() < 20);
+            }
+        }
+        assert!(full > 100 && emptied > 100, "{full} full, {emptied} short");
     }
 }

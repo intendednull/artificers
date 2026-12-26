@@ -220,11 +220,13 @@ impl MatchView {
         let cells = sim.cells();
         let chunks = usize::from(w.div_ceil(32)) * usize::from(h.div_ceil(32));
         if replaced || (self.dirty.len() - start) * 2 > chunks {
-            // One contiguous copy is cheaper than hundreds of strided copies.
-            // A complete upload also supersedes previous pending updates.
+            // One contiguous copy is cheaper than hundreds of strided copies. The rects stay, so
+            // the upload still knows what changed, unless the cells are another world's.
             self.shadow.copy_from_slice(cells);
-            self.dirty.clear();
-            self.dirty.push(DirtyRect { x: 0, y: 0, w, h });
+            if replaced {
+                self.dirty.clear();
+                self.dirty.push(DirtyRect { x: 0, y: 0, w, h });
+            }
         } else {
             for r in &self.dirty[start..] {
                 for y in r.y..r.y + r.h {

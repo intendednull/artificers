@@ -71,7 +71,17 @@ fn dial_name<'a>(
     if label.chars().count() <= max_chars {
         return label.to_owned();
     }
-    for word in label.split_whitespace().rev() {
+    // "Water Liquid · Size" is a Water Liquid, not a "Size".
+    fn base(name: &str) -> &str {
+        name.split(" · ").next().unwrap_or(name)
+    }
+    let what = base(label);
+    let unique = !other_names.clone().any(|other| base(other) == what);
+    if unique && what.chars().count() <= max_chars {
+        return what.to_owned();
+    }
+    let words = if unique { what } else { label };
+    for word in words.split_whitespace().rev() {
         if word.chars().count() <= max_chars
             && word.chars().any(char::is_alphanumeric)
             && !other_names
@@ -80,6 +90,15 @@ fn dial_name<'a>(
         {
             return word.to_owned();
         }
+    }
+    // "Electricity Gas" beside "Electricity Ball" and "Acid Gas": no word is its own. "Elec. Gas" is.
+    if let Some((first, last)) = what.split_once(' ')
+        && let Some(last) = last.split_whitespace().next_back()
+        && let Some(room) = max_chars.checked_sub(last.chars().count() + 2)
+        && (3..first.chars().count()).contains(&room)
+    {
+        let short: String = first.chars().take(room.min(4)).collect();
+        return format!("{short}. {last}");
     }
     truncate_chars(label, max_chars)
 }
@@ -508,6 +527,28 @@ mod tests {
         assert_eq!(
             dial_name("Acid Ball › Gas", 8, ["Ball", "Gas"].into_iter()),
             "Acid"
+        );
+        // A book built by hand, with the names the Workshop gives (session 3 of the QA).
+        let book = [
+            "Bounce Ball",
+            "Electricity Gas",
+            "Stone Brush · Size",
+            "Lava Liquid · Size",
+            "Electricity Ball",
+            "Sticky Ball › Gas",
+        ];
+        let name = |i: usize, room| {
+            let others = book.iter().enumerate().filter(|(k, _)| *k != i);
+            dial_name(book[i], room, others.map(|(_, n)| *n))
+        };
+        assert_eq!(
+            [1, 2, 3, 4].map(|i| name(i, 10)),
+            ["Elec. Gas", "Brush", "Liquid", "Elec. Ball"]
+        );
+        assert_eq!([2, 3].map(|i| name(i, 14)), ["Stone Brush", "Lava Liquid"]);
+        assert_eq!(
+            dial_name("Water Liquid · Size", 14, ["Stone Brush"].into_iter()),
+            "Water Liquid"
         );
         assert_eq!(
             dial_name("Ember Dart", 18, std::iter::empty()),

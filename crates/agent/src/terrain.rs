@@ -414,6 +414,8 @@ pub(crate) struct SpellProfile {
     /// power suffices.
     pub is_instant: bool,
     pub is_mine: bool,
+    /// Lies in wait: some stage has When Near.
+    pub waits: bool,
     pub is_pillar: bool,
     pub is_boulder: bool,
     pub is_dome: bool,
@@ -476,6 +478,7 @@ impl SpellProfile {
         let max_blast_radius = shot.blast_radius.unwrap_or(0);
 
         let mut stages = 0u8;
+        let mut waits = false;
         let mut has_burrow = false;
         let mut burrow_power = 0u8;
         let mut vortex_radius = 0u16;
@@ -520,6 +523,7 @@ impl SpellProfile {
             match m.id.as_str() {
                 "stamp_row" => continue,
                 "lightning" => electric = true,
+                "when_near" => waits = true,
                 "trail"
                     if !spell
                         .iter()
@@ -678,6 +682,7 @@ impl SpellProfile {
             is_ultimate,
             is_instant,
             is_mine,
+            waits,
             is_pillar,
             is_boulder,
             is_dome,

@@ -46,6 +46,9 @@ pub struct ForgeState {
     util_open: bool,
     filter: u8,
     slot: Option<u8>,
+    /// The player chose that rune. A rune that has just been added is selected too, but that alone doesn't
+    /// say where the next one belongs.
+    picked: bool,
     start: usize,
     stamp: u64,
     pub(super) testbox_readout: Option<String>,
@@ -93,6 +96,7 @@ impl Default for ForgeState {
             util_open: false,
             filter: 0,
             slot: None,
+            picked: false,
             start: 0,
             stamp: 0,
             testbox_readout: None,
@@ -657,11 +661,32 @@ impl UiModel {
         }
     }
 
+    /// The name of a player's own book: "New book" until something in it has changed.
+    fn book_label(&self, index: usize, book: &Spellbook) -> String {
+        if *book == self.cat.fresh_book(index) {
+            "New book".to_owned()
+        } else {
+            book.name.clone()
+        }
+    }
+
+    /// Where a tapped rune of this kind goes on `rail`.
+    fn landing(&self, rail: &[ModuleRef], kind: ModuleKind) -> usize {
+        let t = &self.cat.tables;
+        if !sim::uses_emitters(t, rail) {
+            return rail.len();
+        }
+        let slot = self.forge.slot.filter(|_| self.forge.picked);
+        choices::landing(t, rail, &sim::rune_targets(t, rail), slot, kind)
+    }
+
     fn add_module(&mut self, module: u8, at: Option<usize>) {
         let Some(props) = self.cat.tables.modules.get(usize::from(module)) else {
             return;
         };
         let w = self.forge.spell;
+        // Go on behind the new rune, unless the game or a drag chose its place.
+        let mut picked = self.forge.picked && self.forge.slot.is_some() && at.is_none();
         if at.is_none()
             && (props.id == "element" || variants::group(&props.id).is_some())
             && let Some((spell, _)) = self.book_on_rail().slot(w)
@@ -670,6 +695,7 @@ impl UiModel {
                 &spell.0,
                 &sim::rune_targets(&self.cat.tables, &spell.0),
                 props,
+                self.landing(&spell.0, props.kind),
             )
         {
             self.focus_rune(i);
@@ -678,9 +704,11 @@ impl UiModel {
         let material = props.materials.first().copied();
         let at = at
             .or_else(|| {
-                self.book_on_rail()
-                    .slot(w)
-                    .and_then(|(spell, _)| choices::before_split(&self.cat.tables, &spell.0, props))
+                let (spell, _) = self.book_on_rail().slot(w)?;
+                let end = self.landing(&spell.0, props.kind);
+                let before = choices::before_split(&self.cat.tables, &spell.0[..end], props);
+                picked &= before.is_none();
+                before.or((end < spell.0.len()).then_some(end))
             })
             .or_else(|| self.tap_position(props.kind));
         let Some((spell, _)) = self.edit_book().slot_mut(w) else {
@@ -700,6 +728,7 @@ impl UiModel {
             _ => return,
         };
         self.focus_rune(idx);
+        self.forge.picked = picked;
     }
 
     fn clear_or_restore_spell(&mut self) {
@@ -740,6 +769,12 @@ impl UiModel {
 
     pub(super) fn forge_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         let s = id.as_str();
+        // The same examples, offered in the spell row while a spell has only its first piece.
+        let s = if s == "btn.craft.rail_combos" {
+            "btn.craft.combos"
+        } else {
+            s
+        };
         if s == "btn.craft.combos" || self.forge.trial.is_some() {
             return self.combo_click(s);
         }
@@ -768,10 +803,14 @@ impl UiModel {
                     self.remove_rune(raw);
                 } else {
                     self.focus_rune(raw);
+                    self.forge.picked = true;
                 }
             } else {
                 // The open end is both a drag target and a quick way to
                 // find the next compatible group of components.
+                // Without a selection the next rune goes there.
+                self.forge.slot = None;
+                self.forge.picked = false;
                 self.forge.filter = if self.rail_groups().is_empty() { 1 } else { 0 };
             }
         } else if let Some(name) = s.strip_prefix("card.craft.rune.") {
@@ -1145,7 +1184,9 @@ impl UiModel {
             v.fam(
                 ids::TAB_CRAFT_CUSTOM,
                 i,
-                UiNode::new(Role::Tab, b.name.clone()).sel(f.sel == BookSel::Custom(i as u8)),
+                // A Codex that nobody has touched yet is where a book of one's own begins.
+                UiNode::new(Role::Tab, self.book_label(i, b))
+                    .sel(f.sel == BookSel::Custom(i as u8)),
             );
         }
         let is_custom = matches!(f.sel, BookSel::Custom(_));
@@ -1153,7 +1194,10 @@ impl UiModel {
             ids::INPUT_CRAFT_BOOK_NAME,
             UiNode::new(Role::TextInput, "Spellbook Name")
                 .on(is_custom)
-                .val(book.name.clone()),
+                .val(match f.sel {
+                    BookSel::Custom(i) => self.book_label(usize::from(i), &book),
+                    BookSel::Preset(_) => book.name.clone(),
+                }),
         );
         v.put(
             ids::INPUT_CRAFT_SPELL_NAME,
@@ -1222,11 +1266,7 @@ impl UiModel {
             for (i, u) in self.cat.tables.utilities.iter().enumerate() {
                 let u_title = crate::human_id(&u.id);
                 let (u_desc, u_kws) = crate::keywords::utility_summary(&u.id);
-                let cd_label = if u.cooldown_turns == 1 {
-                    "1 turn cooldown".to_owned()
-                } else {
-                    format!("{} turns cooldown", u.cooldown_turns)
-                };
+                let cd_label = super::comparison::every(u.cooldown_turns);
                 v.named(
                     ids::BTN_CRAFT_UTIL,
                     &slug(&u.id),
@@ -1253,6 +1293,13 @@ impl UiModel {
                 "Try the examples or compare orders of your own spell. Back keeps your draft.",
             ),
         );
+        if rail.len() == 1 && is_custom && self.cat.module("ball").is_some() {
+            v.put(
+                ids::BTN_CRAFT_RAIL_COMBOS,
+                UiNode::new(Role::Button, "Try combos")
+                    .tip("See two spells side by side, fire them and take one over."),
+            );
+        }
         v.put(
             ids::BTN_CRAFT_CLEAR_SPELL,
             UiNode::new(
@@ -1480,6 +1527,13 @@ impl UiModel {
         }
         let full = rail.len() >= SPELL_MAX_MODULES;
         let (cost, cooldown_fee) = sim::spell_points_and_cooldown_fee(t, rail);
+        let rest = sim::spell_cooldown_turns(t, rail);
+        let emitters = (rail.iter())
+            .filter(|r| {
+                let m = t.modules.get(usize::from(r.module));
+                m.is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+            })
+            .count();
         let mut candidate = rail.to_vec();
         for (index, m) in t.modules.iter().enumerate() {
             if modern && !crate::workshop_card(m) {
@@ -1495,21 +1549,23 @@ impl UiModel {
             if !cat_ok {
                 continue;
             }
+            let end = self.landing(rail, m.kind);
             let replacement = modern
-                .then(|| choices::replacement(t, rail, &targets, m))
+                .then(|| choices::replacement(t, rail, &targets, m, end))
                 .flatten();
             let next = ModuleRef {
                 module: index as u8,
                 material: m.materials.first().copied(),
             };
-            let (total, next_fee) = if replacement.is_some() {
-                (cost, cooldown_fee)
+            let (total, next_fee, next_rest) = if replacement.is_some() {
+                (cost, cooldown_fee, rest)
             } else {
-                let dest = choices::before_split(t, rail, m).unwrap_or(rail.len());
+                let dest = choices::before_split(t, &rail[..end], m).unwrap_or(end);
                 candidate.insert(dest, next);
-                let quote = sim::spell_points_and_cooldown_fee(t, &candidate);
+                let (total, fee) = sim::spell_points_and_cooldown_fee(t, &candidate);
+                let rest = sim::spell_cooldown_turns(t, &candidate);
                 candidate.remove(dest);
-                quote
+                (total, fee, rest)
             };
             let price = i32::from(total) - i32::from(cost);
             let group = variants::group(&m.id).filter(|_| modern);
@@ -1532,11 +1588,26 @@ impl UiModel {
             if replacement.is_some() {
                 tooltip.chips.push("Edit choice".into());
             }
-            if modern && let Some(owner) = ctx.tap_target(m) {
+            if modern && let Some(owner) = ctx.tap_target(m, end) {
                 ctx.describe(&mut tooltip, m, owner, None);
                 tooltip
                     .chips
                     .push(format!("On {}", rail::label(rail::id(t, &rail[owner]))));
+            }
+            // The price of a further emitter is its own and a part for being one more.
+            let alone = i32::from(sim::spell_points(t, &[next]));
+            if modern && matches!(m.kind, ModuleKind::Delivery(_)) && emitters > 0 && price > alone
+            {
+                let which = match emitters {
+                    1 => "second",
+                    2 => "third",
+                    _ => "further",
+                };
+                let more = price - alone;
+                tooltip.chips.insert(2, format!("+{more} {which} emitter"));
+            }
+            if let Some(wait) = super::comparison::new_wait(rest, next_rest).filter(|_| modern) {
+                tooltip.chips.push(wait);
             }
             if let Some(reason) = tuning::cooldown_note(&m.id, cooldown_fee, next_fee) {
                 tooltip.summary = format!("{reason} {}", tooltip.summary);
@@ -2120,7 +2191,11 @@ mod tests {
                 for s in [
                     cost.clone(),
                     clock,
-                    format!("{all}Peak hit {hit} · Blast {blast}"),
+                    if blast > 0 {
+                        format!("{all}Peak hit {hit} · Blast {blast}")
+                    } else {
+                        format!("{all}Peak hit {hit}")
+                    },
                     reach.into(),
                 ] {
                     assert!(chips.contains(&s), "{spec}: {chips:?} missing {s}");
@@ -2138,14 +2213,18 @@ mod tests {
                     let turn_value = if turns == 0 {
                         "Every turn".into()
                     } else {
-                        format!("{turns} turn")
+                        super::super::comparison::every(turns)
                     };
                     for v in [
                         &seconds,
                         &cost,
                         &turn_value,
                         &format!("Hit {hit}"),
-                        &format!("Blast {blast}"),
+                        &(if blast > 0 {
+                            format!("Blast {blast}")
+                        } else {
+                            String::new()
+                        }),
                         reach.split_whitespace().last().unwrap(),
                     ] {
                         assert!(line.contains(v), "{line} misses {v}");

@@ -3,16 +3,12 @@
 //! The cell grid lives on the GPU as one `Rgba8Uint` texture (R = `mat`, G = `aux`,
 //! B = `flags`, A = `shade`, tech §2.3). Each frame:
 //!
-//! 1. **Extract** ([`extract_cells`]): take the dirty chunk rects drained from the sim, merge
-//!    horizontal runs, and pack only those rows into one byte buffer in the render world. If
-//!    more than half the chunks are dirty (or [`UploadMode::Full`]), pack the whole grid instead.
-//!    This is the one CPU copy the split main/render worlds require.
-//! 2. **Write** ([`write_cells`], `RenderSystems::PrepareResources`): one
-//!    `RenderQueue::write_texture` per packed rect into the existing [`GpuImage`] texture, with
-//!    `origin` = rect corner and `bytes_per_row` = rect width × 4. On WebGL2 wgpu-hal turns each
-//!    into `texSubImage2D` with `UNPACK_ROW_LENGTH` (wgpu-hal 30 `gles/queue.rs`), so only the
-//!    rect crosses to the GPU. The `Image` asset is never mutated after creation, so Bevy never
-//!    re-uploads it.
+//! 1. **Choose** ([`choose_rects`]): the dirty chunks drained from the sim, grouped into a few rects. One
+//!    write more costs about as much as [`WRITE_COST`] bytes more, so close neighbours share a rect.
+//! 2. **Write** ([`upload_cells`], in the extract schedule, where the cells can be read): one
+//!    `RenderQueue::write_texture` per rect, straight from the cells, into the existing [`GpuImage`]
+//!    texture. On WebGL2 wgpu-hal turns each into `texSubImage2D`, so only the rect crosses to the
+//!    GPU. The `Image` asset is never mutated after creation, so Bevy never re-uploads it.
 //! 3. **Draw**: one quad with [`CellMaterial`]; `world.wesl` does `textureLoad` on the cells and
 //!    the material LUT ([`crate::palette`]), micro-patterns, UA §1.3 auto-shading and the
 //!    parallax backdrop behind `Air`. The quad is one cell larger on each side for the 1 px
@@ -39,23 +35,19 @@ use sim::{Cell, DirtyRect};
 use crate::palette::WorldParams;
 use crate::scene::WorldSource;
 
-/// Dirty-chunk percentage above which [`UploadMode::Auto`] switches from per-rect writes
-/// to a single full-grid upload (measured 2.1×–3.7× faster `write_texture` on scattered dirty
-/// frames than the old 50% cutoff).
-pub const AUTO_FULL_UPLOAD_PCT: usize = 18;
+/// The sim's dirty rects are chunks of this size, clipped at the edges.
+const CHUNK: u16 = 32;
 
-/// Returns `true` when [`UploadMode::Auto`] should upload the whole grid in one write.
-#[inline]
-pub(crate) fn auto_full_upload(dirty_chunks: usize, total_chunks: usize) -> bool {
-    dirty_chunks * 100 > total_chunks * AUTO_FULL_UPLOAD_PCT
-}
+/// What one more write costs, in bytes that could be sent instead: a staging buffer, its bookkeeping and
+/// a call to the browser.
+const WRITE_COST: usize = 32 * 1024;
 
 /// Which upload strategy to use (spike knob; the shipped client uses `Auto`).
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UploadMode {
-    /// Tech §2.8: per-rect writes, one full upload when more than 18% of chunks are dirty.
+    /// Tech §2.8: a few rects round the dirty chunks.
     Auto,
-    /// Always per-rect writes.
+    /// Nothing but the dirty chunks, however many writes that takes.
     Rects,
     /// Always one full-grid write when anything is dirty.
     Full,
@@ -129,9 +121,9 @@ pub struct Probe(pub Arc<Mutex<ProbeData>>);
 pub struct ProbeData {
     /// Set by the main world at the start of `First`.
     pub frame_start: Option<Instant>,
-    /// Extract: drain + merge + pack.
+    /// Extract: choosing the rects.
     pub pack_ns: u64,
-    /// Render world: the `write_texture` calls.
+    /// Extract: the `write_texture` calls.
     pub write_ns: u64,
     pub bytes: u64,
     pub calls: u32,
@@ -210,15 +202,8 @@ impl Plugin for WorldRenderPlugin {
         };
         render_app
             .insert_resource(probe)
-            .init_resource::<CellUpload>()
-            .add_systems(ExtractSchedule, extract_cells)
-            .add_systems(
-                Render,
-                (
-                    write_cells.in_set(RenderSystems::PrepareResources),
-                    end_frame_probe.after(RenderSystems::Cleanup),
-                ),
-            );
+            .add_systems(ExtractSchedule, upload_cells)
+            .add_systems(Render, end_frame_probe.after(RenderSystems::Cleanup));
     }
 }
 
@@ -241,24 +226,103 @@ pub fn cell_image(w: u16, h: u16, cells: &[Cell]) -> Image {
     image
 }
 
-/// Render world: this frame's packed upload.
-#[derive(Resource, Default)]
-struct CellUpload {
-    packed: Vec<u8>,
-    /// (rect, byte offset into `packed`); rows are tightly packed at `rect.w * 4` bytes.
-    rects: Vec<(DirtyRect, usize)>,
-    handle: Option<AssetId<Image>>,
+/// Groups the dirty chunks into rects for `out`. Two of them share a rect if that sends at most `spare`
+/// bytes more. `marks` is only kept for its allocation.
+fn choose_rects(
+    (w, h): (u16, u16),
+    dirty: &[DirtyRect],
+    spare: usize,
+    marks: &mut Vec<bool>,
+    out: &mut Vec<DirtyRect>,
+) {
+    out.clear();
+    let wide = usize::from(w.div_ceil(CHUNK));
+    marks.clear();
+    marks.resize(wide * usize::from(h.div_ceil(CHUNK)), false);
+    for r in dirty.iter().filter(|r| r.w > 0 && r.h > 0) {
+        for cy in r.y / CHUNK..(r.y + r.h).min(h).div_ceil(CHUNK) {
+            for cx in r.x / CHUNK..(r.x + r.w).min(w).div_ceil(CHUNK) {
+                marks[usize::from(cy) * wide + usize::from(cx)] = true;
+            }
+        }
+    }
+    for (row, y) in marks.chunks(wide).zip((0..h).step_by(usize::from(CHUNK))) {
+        let first = out.len();
+        for (_, x) in row
+            .iter()
+            .zip((0..w).step_by(usize::from(CHUNK)))
+            .filter(|(m, _)| **m)
+        {
+            let chunk = DirtyRect {
+                x,
+                y,
+                w: CHUNK.min(w - x),
+                h: CHUNK.min(h - y),
+            };
+            match out[first..].last_mut() {
+                Some(run) if extra(*run, chunk) <= spare => *run = around(*run, chunk),
+                _ => out.push(chunk),
+            }
+        }
+        // Then with a rect that ends where this row begins.
+        let mut i = first;
+        while i < out.len() {
+            let run = out[i];
+            let above =
+                (0..first).find(|&a| out[a].y + out[a].h == y && extra(out[a], run) <= spare);
+            if let Some(a) = above {
+                out[a] = around(out[a], run);
+                out.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
 }
 
-fn extract_cells(
+/// The smallest rect round both.
+fn around(a: DirtyRect, b: DirtyRect) -> DirtyRect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    DirtyRect {
+        x,
+        y,
+        w: (a.x + a.w).max(b.x + b.w) - x,
+        h: (a.y + a.h).max(b.y + b.h) - y,
+    }
+}
+
+/// How many bytes more one rect round both sends than the two.
+fn extra(a: DirtyRect, b: DirtyRect) -> usize {
+    bytes(around(a, b)).saturating_sub(bytes(a) + bytes(b))
+}
+
+fn bytes(r: DirtyRect) -> usize {
+    usize::from(r.w) * usize::from(r.h) * 4
+}
+
+/// The cells as the texture has them: `[mat, aux, flags, shade]`.
+fn cell_bytes(cells: &[Cell]) -> &[u8] {
+    const { assert!(size_of::<Cell>() == 4 && align_of::<Cell>() == 1) };
+    // SAFETY: `Cell` is `#[repr(C)]` with four 1-byte fields in that order and no padding, and `u8`
+    // has alignment 1. The unit test below compares with `Cell::to_bytes`.
+    unsafe { std::slice::from_raw_parts(cells.as_ptr().cast(), size_of_val(cells)) }
+}
+
+/// Where the rows of `r` lie in the bytes of a grid `grid_w` cells wide.
+fn span(grid_w: u16, r: DirtyRect) -> std::ops::Range<usize> {
+    let at = |x: u16, y: u16| (usize::from(y) * usize::from(grid_w) + usize::from(x)) * 4;
+    at(r.x, r.y)..at(r.x, r.y + r.h - 1) + usize::from(r.w) * 4
+}
+
+fn upload_cells(
     mut main: ResMut<MainWorld>,
     gpu_images: Res<RenderAssets<GpuImage>>,
-    mut upload: ResMut<CellUpload>,
+    queue: Res<RenderQueue>,
     probe: Res<Probe>,
+    mut marks: Local<Vec<bool>>,
+    mut rects: Local<Vec<DirtyRect>>,
 ) {
     let t0 = Instant::now();
-    upload.packed.clear();
-    upload.rects.clear();
     let (Some(tex), Some(mode)) = (
         main.get_resource::<CellTexture>().cloned(),
         main.get_resource::<UploadMode>().copied(),
@@ -266,10 +330,9 @@ fn extract_cells(
         return;
     };
     // Until the texture exists its initial data covers everything; keep accumulating.
-    if gpu_images.get(tex.0.id()).is_none() {
+    let Some(image) = gpu_images.get(tex.0.id()) else {
         return;
-    }
-    upload.handle = Some(tex.0.id());
+    };
     let Some(mut feed) = main.get_resource_mut::<CellFeed>() else {
         return;
     };
@@ -277,103 +340,27 @@ fn extract_cells(
         return;
     }
     let mut dirty = std::mem::take(&mut feed.dirty);
-    let (w, h, chunks) = (feed.w, feed.h, feed.chunks);
+    let (w, h) = (feed.w, feed.h);
     let dirty_chunks = dirty.len();
-    let full = match mode {
-        UploadMode::None => {
-            dirty.clear();
-            false
-        }
-        UploadMode::Full => dirty_chunks > 0,
-        UploadMode::Auto => auto_full_upload(dirty_chunks, chunks),
-        UploadMode::Rects => false,
-    };
-    let upload = &mut *upload;
     let Some(source) = main.get_resource::<WorldSource>() else {
         return;
     };
     let cells = source.cells();
-    // A frame prepared for another board must never be packed using stale
+    // A frame prepared for another board must never be sent using stale
     // dimensions. A replacement texture already includes its initial data.
     if source.size() != (w, h) || cells.len() != usize::from(w) * usize::from(h) {
         return;
     }
-    if full {
-        let all = DirtyRect { x: 0, y: 0, w, h };
-        pack(cells, w, all, &mut upload.packed, &mut upload.rects);
-    } else {
-        // Chunk rects arrive row-major: merge horizontal neighbours into one wider write.
-        let mut run: Option<DirtyRect> = None;
-        for r in dirty.iter().copied() {
-            run = match run {
-                Some(mut cur) if cur.y == r.y && cur.h == r.h && cur.x + cur.w == r.x => {
-                    cur.w += r.w;
-                    Some(cur)
-                }
-                Some(cur) => {
-                    pack(cells, w, cur, &mut upload.packed, &mut upload.rects);
-                    Some(r)
-                }
-                None => Some(r),
-            };
-        }
-        if let Some(cur) = run {
-            pack(cells, w, cur, &mut upload.packed, &mut upload.rects);
-        }
+    rects.clear();
+    match mode {
+        UploadMode::None => {}
+        UploadMode::Full if dirty.is_empty() => {}
+        UploadMode::Full => rects.push(DirtyRect { x: 0, y: 0, w, h }),
+        UploadMode::Rects => choose_rects((w, h), &dirty, 0, &mut marks, &mut rects),
+        UploadMode::Auto => choose_rects((w, h), &dirty, WRITE_COST, &mut marks, &mut rects),
     }
-    // Hand the (cleared) vector back to keep its allocation.
-    dirty.clear();
-    if let Some(mut feed) = main.get_resource_mut::<CellFeed>() {
-        feed.dirty = dirty;
-    }
-    if let Ok(mut p) = probe.0.lock() {
-        p.pack_ns = t0.elapsed().as_nanos() as u64;
-        p.dirty_chunks = dirty_chunks as u32;
-        p.bytes = upload.packed.len() as u64;
-        p.calls = upload.rects.len() as u32;
-    }
-}
-
-fn pack(
-    cells: &[Cell],
-    grid_w: u16,
-    r: DirtyRect,
-    out: &mut Vec<u8>,
-    rects: &mut Vec<(DirtyRect, usize)>,
-) {
-    rects.push((r, out.len()));
-    let gw = usize::from(grid_w);
-    let rw = usize::from(r.w);
-    let row_bytes = rw * 4;
-    let start = out.len();
-    out.reserve(row_bytes * usize::from(r.h));
-    // SAFETY: `Cell` is `#[repr(C)]` with four 1-byte fields in `[mat, aux, flags, shade]`
-    // order and no padding (`Cell::to_bytes` has the same order; the unit test below checks
-    // the packed bytes against `to_bytes` for every rect case). `out` has room for the whole
-    // rect, the source rows are inside `cells`, and `u8` has alignment 1.
-    unsafe {
-        let mut dst = out.as_mut_ptr().add(start);
-        for y in usize::from(r.y)..usize::from(r.y + r.h) {
-            let row = &cells[y * gw + usize::from(r.x)..y * gw + usize::from(r.x) + rw];
-            std::ptr::copy_nonoverlapping(row.as_ptr().cast::<u8>(), dst, row_bytes);
-            dst = dst.add(row_bytes);
-        }
-        out.set_len(start + row_bytes * usize::from(r.h));
-    }
-}
-
-fn write_cells(
-    upload: Res<CellUpload>,
-    gpu_images: Res<RenderAssets<GpuImage>>,
-    queue: Res<RenderQueue>,
-    probe: Res<Probe>,
-) {
-    let t0 = Instant::now();
-    let Some(image) = upload.handle.and_then(|h| gpu_images.get(h)) else {
-        return;
-    };
-    for &(r, offset) in &upload.rects {
-        let len = usize::from(r.w) * usize::from(r.h) * 4;
+    let chosen = t0.elapsed();
+    for &r in rects.iter() {
         queue.write_texture(
             TexelCopyTextureInfo {
                 texture: &image.texture,
@@ -385,10 +372,10 @@ fn write_cells(
                 },
                 aspect: TextureAspect::All,
             },
-            &upload.packed[offset..offset + len],
+            &cell_bytes(cells)[span(w, r)],
             TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(u32::from(r.w) * 4),
+                bytes_per_row: Some(u32::from(w) * 4),
                 rows_per_image: None,
             },
             Extent3d {
@@ -398,8 +385,17 @@ fn write_cells(
             },
         );
     }
+    // Hand the (cleared) vector back to keep its allocation.
+    dirty.clear();
+    if let Some(mut feed) = main.get_resource_mut::<CellFeed>() {
+        feed.dirty = dirty;
+    }
     if let Ok(mut p) = probe.0.lock() {
-        p.write_ns = t0.elapsed().as_nanos() as u64;
+        p.pack_ns = chosen.as_nanos() as u64;
+        p.write_ns = (t0.elapsed() - chosen).as_nanos() as u64;
+        p.dirty_chunks = dirty_chunks as u32;
+        p.bytes = rects.iter().map(|r| bytes(*r) as u64).sum();
+        p.calls = rects.len() as u32;
     }
 }
 
@@ -421,116 +417,206 @@ mod tests {
     use std::hint::black_box;
     use std::time::Instant;
 
-    #[test]
-    fn pack_matches_cell_to_bytes_layout() {
-        let (w, h) = (96u16, 64u16);
-        let cells: Vec<Cell> = (0..usize::from(w) * usize::from(h))
+    fn board(w: u16, h: u16) -> Vec<Cell> {
+        (0..usize::from(w) * usize::from(h))
             .map(|i| Cell {
                 mat: sim::MatId((i % 28) as u8),
                 aux: (i * 7 % 251) as u8,
                 flags: sim::CellFlags::from_bits_truncate((i % 16) as u8),
                 shade: (i % 4) as u8,
             })
-            .collect();
-        let rects = [
-            DirtyRect { x: 0, y: 0, w, h },
-            DirtyRect {
-                x: 5,
-                y: 7,
-                w: 32,
-                h: 32,
-            },
-            DirtyRect {
-                x: 64,
-                y: 0,
-                w: 32,
-                h: 64,
-            },
-            DirtyRect {
-                x: 0,
-                y: 40,
-                w,
-                h: 24,
-            },
-            DirtyRect {
-                x: 90,
-                y: 60,
-                w: 6,
-                h: 4,
-            },
-        ];
-        for r in rects {
-            let mut packed = Vec::new();
-            let mut out_rects = Vec::new();
-            pack(&cells, w, r, &mut packed, &mut out_rects);
-            let mut expected = Vec::new();
-            for y in r.y..r.y + r.h {
-                let row = &cells[usize::from(y) * usize::from(w) + usize::from(r.x)
-                    ..usize::from(y) * usize::from(w) + usize::from(r.x + r.w)];
-                expected.extend(row.iter().flat_map(|c| c.to_bytes()));
+            .collect()
+    }
+
+    /// Chunks as the sim lists them: about `pct` percent of them, scattered.
+    fn scattered(w: u16, h: u16, pct: u64, luck: &mut u64) -> Vec<DirtyRect> {
+        let mut out = vec![];
+        for y in (0..h).step_by(32) {
+            for x in (0..w).step_by(32) {
+                *luck = luck
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                if (*luck >> 33) % 100 < pct {
+                    out.push(DirtyRect {
+                        x,
+                        y,
+                        w: 32.min(w - x),
+                        h: 32.min(h - y),
+                    });
+                }
             }
-            assert_eq!(packed, expected, "rect {r:?}");
-            assert_eq!(out_rects, vec![(r, 0)]);
+        }
+        out
+    }
+
+    #[test]
+    fn what_is_sent_matches_the_layout_of_the_texture() {
+        let (w, h) = (96u16, 64u16);
+        let cells = board(w, h);
+        let rects = [
+            (0, 0, w, h),
+            (5, 7, 32, 32),
+            (64, 0, 32, 64),
+            (0, 40, w, 24),
+            (90, 60, 6, 4),
+        ];
+        for (x, y, rw, rh) in rects {
+            let r = DirtyRect { x, y, w: rw, h: rh };
+            // As the graphics card reads it: `r.h` rows, a whole row of the board apart.
+            let sent = &cell_bytes(&cells)[span(w, r)];
+            for row in 0..usize::from(rh) {
+                let at = row * usize::from(w) * 4;
+                let from = (usize::from(y) + row) * usize::from(w) + usize::from(x);
+                let expected: Vec<u8> = cells[from..from + usize::from(rw)]
+                    .iter()
+                    .flat_map(|c| c.to_bytes())
+                    .collect();
+                assert_eq!(
+                    sent[at..at + usize::from(rw) * 4],
+                    expected,
+                    "rect {r:?} row {row}"
+                );
+            }
         }
     }
 
-    /// CPU cost of packing cells for the GPU texture upload, without a graphics context.
+    #[test]
+    fn every_dirty_chunk_is_sent_with_little_else() {
+        let (mut marks, mut out, mut luck) = (vec![], vec![], 7);
+        for (w, h) in [(512u16, 288u16), (1024, 576), (500, 270), (32, 32)] {
+            for pct in [0, 2, 10, 30, 50, 90, 100] {
+                let dirty = scattered(w, h, pct, &mut luck);
+                let need: usize = dirty.iter().map(|r| bytes(*r)).sum();
+                for spare in [0, WRITE_COST] {
+                    choose_rects((w, h), &dirty, spare, &mut marks, &mut out);
+                    let inside = |r: &DirtyRect, o: &DirtyRect| {
+                        o.x <= r.x && o.y <= r.y && r.x + r.w <= o.x + o.w && r.y + r.h <= o.y + o.h
+                    };
+                    assert!(dirty.iter().all(|r| out.iter().any(|o| inside(r, o))));
+                    assert!(out.iter().all(|o| o.x + o.w <= w && o.y + o.h <= h));
+                    let sent: usize = out.iter().map(|r| bytes(*r)).sum();
+                    // A write is only ever saved for less than it costs.
+                    assert!(sent + out.len() * spare <= need + dirty.len() * spare);
+                    if pct == 100 {
+                        assert_eq!(out, [DirtyRect { x: 0, y: 0, w, h }]);
+                    }
+                    if spare == 0 {
+                        assert_eq!(sent, need);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The graphics card's copy gets only what is sent, in frames of one to twelve ticks.
+    #[test]
+    fn a_copy_that_only_gets_what_is_sent_keeps_up_with_a_match() {
+        let data = crate::scene::GameData::load().unwrap();
+        for scene in [crate::scene::Scene::Storm, crate::scene::Scene::Starter(5)] {
+            let WorldSource::Sim { mut sim, .. } = WorldSource::build(scene, 7, &data).unwrap()
+            else {
+                panic!("no match in {scene:?}");
+            };
+            let mut view = crate::scene::MatchView::new(1, &sim, vec![], None);
+            let (w, h) = sim.size();
+            let mut copy = vec![0u8; usize::from(w) * usize::from(h) * 4];
+            let (mut marks, mut out, mut ev, mut saved) = (vec![], vec![], vec![], 0);
+            for frame in 0..60u32 {
+                for tick in 0..frame % 12 + 1 {
+                    let cast = sim::Act::Cast {
+                        slot: (frame % 7) as u8,
+                        power: 87,
+                    };
+                    let act = (tick == 0 && frame % 10 == 3).then_some(cast);
+                    sim.tick(
+                        sim::TickInput {
+                            aim: 4_000,
+                            act,
+                            ..Default::default()
+                        },
+                        &mut ev,
+                    );
+                }
+                ev.clear();
+                view.sync(&mut sim, None, false);
+                let mut source = WorldSource::Match(Box::new(std::mem::take(&mut view)));
+                let mut dirty = vec![];
+                source.drain_render_dirty(&mut dirty);
+                choose_rects((w, h), &dirty, WRITE_COST, &mut marks, &mut out);
+                for &r in &out {
+                    let sent = &cell_bytes(source.cells())[span(w, r)];
+                    for row in 0..usize::from(r.h) {
+                        let (from, len) = (row * usize::from(w) * 4, usize::from(r.w) * 4);
+                        let to = span(w, r).start + from;
+                        copy[to..to + len].copy_from_slice(&sent[from..from + len]);
+                    }
+                }
+                assert!(
+                    copy == cell_bytes(sim.cells()),
+                    "{scene:?}: frame {frame} left something out"
+                );
+                saved += usize::from(out.iter().map(|r| bytes(*r)).sum::<usize>() * 2 < copy.len());
+                let WorldSource::Match(v) = source else {
+                    unreachable!()
+                };
+                view = *v;
+            }
+            assert!(
+                saved > 10,
+                "{scene:?}: only {saved} frames sent less than half the board"
+            );
+        }
+    }
+
+    #[test]
+    fn doubled_and_whole_rects_are_sent_once() {
+        let (mut marks, mut out) = (vec![], vec![]);
+        let chunk = DirtyRect {
+            x: 32,
+            y: 64,
+            w: 32,
+            h: 32,
+        };
+        choose_rects((512, 288), &[chunk; 40], WRITE_COST, &mut marks, &mut out);
+        assert_eq!(out, [chunk]);
+        let all = DirtyRect {
+            x: 0,
+            y: 0,
+            w: 512,
+            h: 288,
+        };
+        choose_rects(
+            (512, 288),
+            &[chunk, all, chunk],
+            WRITE_COST,
+            &mut marks,
+            &mut out,
+        );
+        assert_eq!(out, [all]);
+    }
+
+    /// CPU cost of choosing what to send, without a graphics context.
     /// Median of 7 batches of 200 calls, in nanoseconds per call.
     #[test]
-    #[ignore = "manual native cell-upload packing benchmark"]
-    fn time_cell_pack() {
+    #[ignore = "manual native cell-upload benchmark"]
+    fn time_cell_rects() {
         for (w, h) in [(512u16, 288u16), (768, 432), (1024, 576)] {
-            let cells: Vec<Cell> = (0..usize::from(w) * usize::from(h))
-                .map(|i| Cell {
-                    mat: sim::MatId((i % 28) as u8),
-                    aux: (i % 5) as u8,
-                    flags: sim::CellFlags::empty(),
-                    shade: (i % 3) as u8,
-                })
-                .collect();
-            let cases = [
-                ("full", DirtyRect { x: 0, y: 0, w, h }),
-                (
-                    "row-runs",
-                    DirtyRect {
-                        x: 0,
-                        y: h / 2,
-                        w,
-                        h: 32.min(h - h / 2),
-                    },
-                ),
-                (
-                    "chunk",
-                    DirtyRect {
-                        x: 0,
-                        y: 0,
-                        w: 32.min(w),
-                        h: 32.min(h),
-                    },
-                ),
-            ];
-            for (label, rect) in cases {
-                let mut out = Vec::new();
-                let mut rects = Vec::new();
-                let mut elapsed = Vec::new();
-                for batch in 0..7 {
+            for (label, pct) in [("tenth", 10), ("half", 50), ("full", 100)] {
+                let dirty = scattered(w, h, pct, &mut 7);
+                let (mut marks, mut out, mut elapsed) = (vec![], vec![], vec![]);
+                for _ in 0..7 {
                     let t = Instant::now();
                     for _ in 0..200 {
-                        out.clear();
-                        rects.clear();
-                        pack(black_box(&cells), w, rect, &mut out, &mut rects);
+                        choose_rects((w, h), black_box(&dirty), WRITE_COST, &mut marks, &mut out);
                         black_box(&out);
                     }
-                    let ns = t.elapsed().as_nanos() / 200;
-                    if batch >= 1 {
-                        elapsed.push(ns);
-                    }
+                    elapsed.push(t.elapsed().as_nanos() / 200);
                 }
                 elapsed.sort_unstable();
                 println!(
-                    "pack {w}x{h} {label} median {} ns bytes {}",
+                    "rects {w}x{h} {label} median {} ns bytes {}",
                     elapsed[elapsed.len() / 2],
-                    usize::from(rect.w) * usize::from(rect.h) * 4
+                    out.iter().map(|r| bytes(*r)).sum::<usize>()
                 );
             }
         }
@@ -563,13 +649,5 @@ mod tests {
                 h: 288
             }]
         );
-    }
-
-    #[test]
-    fn auto_full_upload_threshold_is_18_percent() {
-        // Canonical 512×288 grid has 16×9 = 144 chunks; 18% = 25.92.
-        assert!(!auto_full_upload(0, 144));
-        assert!(!auto_full_upload(25, 144));
-        assert!(auto_full_upload(26, 144));
     }
 }

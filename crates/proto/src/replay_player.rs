@@ -41,8 +41,8 @@ pub const MIN_KEYFRAME_INTERVAL_TICKS: u32 = 300;
 const SIM_CHUNK_EDGE: u16 = 32;
 /// Bytes per cell in `sim::Cell`.
 const CELL_BYTES: usize = 4;
-/// Per-chunk metadata bytes (`awake`, `chunk_hash`, dirty flags, scan scratch).
-const CHUNK_META_BYTES: usize = 26;
+/// Per-chunk metadata bytes (`awake`, `chunk_hash`, dirty flags, woken cells, scan scratch).
+const CHUNK_META_BYTES: usize = 156;
 /// Fixed per-keyframe overhead (actors, bodies, spellbooks, driver state).
 const KEYFRAME_BASE_OVERHEAD_BYTES: usize = 16 * 1024;
 

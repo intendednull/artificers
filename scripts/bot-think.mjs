@@ -1,6 +1,6 @@
 // Does a thinking bot hold the page up? (`ui-walk.mjs --bot-think TURNS [--mobile] [--slow N]
-// [--bot easy] [--query seed=N] [--shots DIR]`). A duel against the Tactical or the Easy Bot in real time, in which the
-// player passes. For every turn of the bot: the longest frame from the end of the player's turn
+// [--bot easy] [--bot-team [--bot-map 'Sunken Orchard']] [--query seed=N] [--shots DIR]`). A duel against the Tactical or the Easy Bot in real time, in which the
+// player passes, or with --bot-team three against three with five Tactical Bots. For every turn of the bot: the longest frame from the end of the player's turn
 // until the bot acts, how long after the start of its turn that was, and how much of its clock it
 // used. It also logs the match's first three seconds and, on a phone, fails if the match had to draw
 // more than one font size that the Lab had not (`fonts.rs`). --slow N runs the page's processor N times slower. bot-think.json has every frame.
@@ -47,7 +47,28 @@ export function botTurns(frames, seen) {
   return rows;
 }
 
-export async function walkBotThink({turns, slow, easy, ui, send, evaluate, runStep, shotDir, log}) {
+/** Five Tactical Bots beside the player, every other seat in the same team. */
+async function teams(ui, evaluate, arena) {
+  const act = (a) => evaluate(`window.__artificers_ui.act(${JSON.stringify(a)})`);
+  const nodes = async () => (await ui('snapshot')).nodes;
+  const change = async (a) => { await act(a); await sleep(500); };
+  if (arena) await change({Select: {id: 'select.lobby.map', option: arena}});
+  const label = async (seat) => (await nodes())[`btn.lobby.team.${seat}`];
+  for (let seat = 1, n = 0; seat < 6; n++) {
+    assert(n < 40, 'six seats, five of them Tactical');
+    const it = await label(seat);
+    if (it?.label.includes('Tactical Bot')) { seat++; continue; }
+    await change({Click: it ? `btn.lobby.kick.${seat}` : 'btn.lobby.add_bot'});
+  }
+  for (let seat = 0; seat < 6; seat++) {
+    for (let n = 0; (await label(seat)).value !== `Team ${seat % 2 + 1}`; n++) {
+      assert(n < 10, `seat ${seat} joins its team`);
+      await change({Click: `btn.lobby.team.${seat}`});
+    }
+  }
+}
+
+export async function walkBotThink({turns, slow, easy, team, arena, ui, send, evaluate, runStep, shotDir, log}) {
   for (const step of [
     {do: 'click', id: 'station.hub.simulator'},
     {do: 'click', id: 'btn.title.quick_duel'},
@@ -55,7 +76,8 @@ export async function walkBotThink({turns, slow, easy, ui, send, evaluate, runSt
   ]) await runStep(step);
   // The button adds a player, an Easy Bot and a Tactical Bot in turn.
   const tactical = async () => (await ui('snapshot')).nodes['btn.lobby.team.1']?.label.includes('Tactical Bot');
-  for (let n = 0; !easy && !(await tactical()); n++) {
+  if (team) await teams(ui, evaluate, arena);
+  for (let n = 0; !team && !easy && !(await tactical()); n++) {
     assert(n < 4, 'the lobby offers a Tactical Bot');
     await runStep({do: 'click', id: 'btn.lobby.kick.1'});
     await runStep({wait: {settled: true}});
@@ -79,7 +101,7 @@ export async function walkBotThink({turns, slow, easy, ui, send, evaluate, runSt
   for (; ;) {
     const st = await evaluate('(({phase, driver, outcome}) => ({phase, driver, outcome}))(window.__artificers_game.state())');
     if (st.outcome || await played() >= turns) break;
-    assert(Date.now() - began < 240_000, `${turns} turns within four minutes`);
+    assert(Date.now() - began < Math.max(240_000, turns * 25_000), `${turns} turns in time`);
     if (st.phase === 'Action' && st.driver === 'human') await evaluate(`window.__artificers_game.act({steps: ['end_turn']})`);
     await sleep(150);
   }
@@ -92,7 +114,7 @@ export async function walkBotThink({turns, slow, easy, ui, send, evaluate, runSt
   assert(!phone || fresh.length <= 1, 'the Lab draws the letters of a match ahead of time');
   const rows = botTurns(frames, seen);
   assert(rows.length, 'the bot had a turn');
-  log(`rival: ${easy ? 'Easy' : 'Tactical'}, its book: ${book}`);
+  log(team ? `three against three, ${arena ?? 'the lobby\'s map'}` : `rival: ${easy ? 'Easy' : 'Tactical'}, its book: ${book}`);
   if (shotDir) {
     await mkdir(shotDir, {recursive: true});
     await writeFile(join(shotDir, 'bot-think.json'), JSON.stringify({slow, rows, frames, seen}));

@@ -11,7 +11,7 @@
     {"do": "click", "id": "card.craft.rune.heavy_payload"},
     {"do": "click", "id": "card.craft.rune.arc_lightning"},
     {"expect": {"node": "meter.craft.spell_budget", "value": "10 pts"}},
-    {"expect": {"node": "readout.craft.spell_stats", "value": "3 turns · 15s live"}},
+    {"expect": {"node": "readout.craft.spell_stats", "value": "Every 4th turn · 15s live"}},
     {"do": "click", "id": "btn.craft.save_back"},
     {"expect": {"screen": "screen.title"}},
 

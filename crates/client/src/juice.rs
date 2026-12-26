@@ -51,6 +51,8 @@ const Z_SCORCH: f32 = 2.0;
 /// Over the world cells, under clouds and actors.
 const Z_DYE: f32 = 4.0;
 const Z_PARTICLE: f32 = 12.0;
+/// Balls and the marks on them, over the particles.
+const Z_TIP: f32 = 12.01;
 const Z_CORE_FLASH: f32 = 12.6;
 const Z_ARC: f32 = 13.0;
 const Z_TEXT: f32 = 50.0;
@@ -804,11 +806,13 @@ fn setup(
 ) {
     let core_flash_img = images.add(core_flash_image());
     let scorch_img = images.add(scorch_decal_image());
+    let glass_img = images.add(crate::spell_fx::glass::image());
     let mut layer = |tex: Option<Handle<Image>>, z: f32| {
         QuadBatch::spawn(&mut commands, &mut meshes, &mut mats, tex, z)
     };
     let batches = FxBatches {
         parts: layer(None, Z_PARTICLE),
+        tips: layer(Some(glass_img), Z_TIP),
         dye: layer(None, Z_DYE),
         core: layer(Some(core_flash_img), Z_CORE_FLASH),
         scorch: layer(Some(scorch_img), Z_SCORCH),
@@ -3101,6 +3105,7 @@ struct SimFx<'w, 's> {
     load: ResMut<'w, FxLoad>,
     hover: Res<'w, hover::HoverGauges>,
     ring_px: Local<'s, Vec<(Vec2, Color, f32)>>,
+    cover: Local<'s, crate::spell_fx::cover::Cover>,
 }
 
 /// One mesh per effect layer (`quad_batch.rs`): particles + shockwave rings, core flashes,
@@ -3109,6 +3114,8 @@ struct SimFx<'w, 's> {
 #[derive(Resource)]
 struct FxBatches {
     parts: QuadBatch,
+    /// Flying Balls and other emitters, with their marks.
+    tips: QuadBatch,
     /// Element color on infused Liquid streams.
     dye: QuadBatch,
     core: QuadBatch,
@@ -3311,40 +3318,51 @@ fn simulate(
             },
         );
     });
-    let mut rect = |x: i32, y: i32, w: i32, h: i32, [r, g, b, a]: [u8; 4]| {
+    let place = |x: i32, y: i32, w: i32, h: i32| {
         let size = Vec2::new(w as f32, h as f32);
         let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
-        batches.parts.push(
-            cell_to_world(centre, actors.size),
-            size,
-            0.,
-            Color::srgba_u8(r, g, b, a),
-        );
+        (cell_to_world(centre, actors.size), size)
+    };
+    let mut rect = |x: i32, y: i32, w: i32, h: i32, colour: [u8; 4]| {
+        let (centre, size) = place(x, y, w, h);
+        batches.parts.push_rgba(centre, size, colour);
     };
     j.sweeps.draw(fx.reduced_flash, &mut rect);
     source.draw_travel(fx.reduced_flash, &mut rect);
-    source.for_each_emitter(|tip| {
-        crate::spell_fx::draw_tip(tip, &data.tables, actors.size, fx.reduced_flash, &mut rect);
-    });
     batches.parts.commit(meshes);
+    batches.tips.clear();
+    // Stamps and plain marks go into one layer, so each Ball covers the marks of those before it.
+    let [u, v] = crate::spell_fx::glass::WHITE;
+    sim_fx.cover.draw(
+        actors.size,
+        |tips| source.for_each_emitter(|tip| tips.push(tip)),
+        |tip, stamp, rect| {
+            crate::spell_fx::draw_tip(
+                tip,
+                &data.tables,
+                actors.size,
+                fx.reduced_flash,
+                Some(stamp),
+                rect,
+            );
+        },
+        |m| {
+            let centre = cell_to_world(m.middle(), actors.size);
+            let uv = m.uv.unwrap_or([u, v, u, v]);
+            batches.tips.push_stamp(centre, m.extent(), uv, m.colour);
+        },
+    );
+    batches.tips.commit(meshes);
     batches.dye.clear();
-    j.sweeps
-        .dye
-        .draw(
-            actors.size.0,
-            &data.tables,
-            fx.reduced_flash,
-            &mut |x, y, w, h, [r, g, b, a]| {
-                let size = Vec2::new(w as f32, h as f32);
-                let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
-                batches.dye.push(
-                    cell_to_world(centre, actors.size),
-                    size,
-                    0.,
-                    Color::srgba_u8(r, g, b, a),
-                );
-            },
-        );
+    j.sweeps.dye.draw(
+        actors.size.0,
+        &data.tables,
+        fx.reduced_flash,
+        &mut |x, y, w, h, colour| {
+            let (centre, size) = place(x, y, w, h);
+            batches.dye.push_rgba(centre, size, colour);
+        },
+    );
     batches.dye.commit(meshes);
     sim_fx.load.particles = u32::try_from(j.parts.len() + ring_px.len()).unwrap_or(u32::MAX);
 
@@ -3589,7 +3607,8 @@ fn simulate(
         let gauge = sim_fx.hover.over_head(w.id);
         let bounce = bounce * (1.0 - gauge);
         // TeamPip top sits at `w.pos.y - 20.5`; anchor chevron 6 cell-px above pip.
-        let anchor_cell = px(w.pos) + Vec2::new(0.0, -26.5 - bounce);
+        let lift = crate::sprites::you_lift(w, &actors.artificers);
+        let anchor_cell = px(w.pos) + Vec2::new(0.0, -26.5 - lift - bounce);
         if let Ok((mut tf, mut vis)) = roots.get_mut(m.root) {
             tf.translation = to_screen(anchor_cell).round().extend(Z_TEXT);
             *vis = Visibility::Inherited;
@@ -3797,7 +3816,9 @@ fn push_lights(
         j.flash_next = 0;
     }
     let (rmin, rmax, ps) = l.projectile;
-    for (i, b) in actors.bodies.iter().enumerate() {
+    // The light pass takes no more than this many.
+    let room = crate::post::MAX_LIGHTS.saturating_sub(lights.0.len());
+    for (i, b) in actors.bodies.iter().take(room).enumerate() {
         let (el, _) = actors.body_style(b, tables);
         let c = el.tip_color();
         let wob = ((j.frame as f32 * 0.4 + i as f32 * 1.7).sin() + 1.0) / 2.0;
@@ -4437,6 +4458,7 @@ mod tests {
             let mut cmds = world.commands();
             let batches = FxBatches {
                 parts: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_PARTICLE),
+                tips: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_TIP),
                 dye: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_DYE),
                 core: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_CORE_FLASH),
                 scorch: QuadBatch::spawn(&mut cmds, &mut meshes, &mut mats, None, Z_SCORCH),

@@ -11,6 +11,7 @@
 //! total, at most an arena diagonal per component of a swept step,
 //! grid-clipped terrain writes and at most two `Conduct` effects per arc.
 
+pub(super) mod crossing;
 mod growth;
 mod guide;
 use guide::Follow;
@@ -1409,6 +1410,8 @@ pub(super) struct Body {
     pub sparks: u8,
     /// Trail cells left.
     pub trail_left: u16,
+    /// Cells of liquid its element may still act on.
+    pub cross_left: u16,
     /// Direct damage dealt (resting fuse bodies, brushes hit once).
     pub hit: bool,
     /// `Behaviour::Burrow` state (§4.3): currently tunnelling, distance left (px), and whether
@@ -1518,6 +1521,8 @@ pub(super) struct Writes {
     pub dig: Vec<(i32, i32)>,
     pub ignite: Vec<(i32, i32)>,
     pub trail: Vec<(i32, i32)>,
+    /// Liquid that a Ball's element touches on its way.
+    pub cross: Vec<(i32, i32)>,
     pub burrow_half: Vec<(i32, i32)>,
     pub burrow_end: Option<(i32, i32)>,
     /// Not a write: the caster as a guide's starting pose has it, for the flight's hit tests
@@ -1543,6 +1548,7 @@ impl Writes {
         self.dig.clear();
         self.ignite.clear();
         self.trail.clear();
+        self.cross.clear();
         self.burrow_half.clear();
         self.burrow_end = None;
     }
@@ -1599,6 +1605,7 @@ fn split_branch(mut b: Body, k: u8, branches: u8) -> Body {
         b.vy = root_part(b.vy, by);
         b.age = (root_part(i32::from(b.age), by) as u16).max(1); // <= age, which has begun
         b.trail_left /= by;
+        b.cross_left /= by;
         b.burrow_left /= by;
     }
     b
@@ -2082,6 +2089,11 @@ impl Sim {
             } else {
                 0
             },
+            cross_left: if node.touch().is_some() {
+                node.part(crossing::CROSS_MAX)
+            } else {
+                0
+            },
             hit: false,
             burrowing: false,
             burrow_left: if can_burrow(node.kind) {
@@ -2103,12 +2115,20 @@ impl Sim {
 
     fn push_body(&mut self, mut b: Body, out: &mut Vec<SimEvent>) -> bool {
         if self.state.bodies.len() >= MAX_BODIES {
+            #[cfg(feature = "profile")]
+            {
+                self.spell_profile.over_bodies += 1;
+            }
             return false;
         }
         if self.state.live.is_some()
             && b.book != NO_SEAT
             && self.seat_live_bodies(b.book) >= self.seat_body_cap()
         {
+            #[cfg(feature = "profile")]
+            {
+                self.spell_profile.over_bodies += 1;
+            }
             return false;
         }
         b.id = self.state.next_body;
@@ -2177,10 +2197,18 @@ impl Sim {
             o.y = ny;
         }
         let lead = lead_copy(node);
+        #[cfg(feature = "profile")]
+        {
+            self.spell_profile.launches += u64::from(node.copies.max(1));
+        }
         for k in 0..node.copies.max(1) {
             // Instantaneous stages can trigger more instantaneous stages.
             // Bound the whole tick, including hot-swapped in-flight payloads.
             if self.emissions_left == 0 {
+                #[cfg(feature = "profile")]
+                {
+                    self.spell_profile.over_allowance += u64::from(node.copies.max(1) - k);
+                }
                 break;
             }
             self.emissions_left -= 1;
@@ -2767,6 +2795,10 @@ impl Sim {
                 b.sparks -= 1;
                 wr.ignite.push((cx, cy));
             }
+            if self.crosses(b, (lx, ly), wr.cross.len()) {
+                b.cross_left -= 1;
+                wr.cross.push((lx, ly));
+            }
             // The trail starts once the body is well clear of its caster (no self-immolation).
             if trail_budget > 0
                 && b.armed
@@ -3221,6 +3253,7 @@ impl Sim {
         for &(x, y) in &wr.ignite {
             self.ignite_cell(x, y, cell_rng(key ^ 1, x as u16, y as u16));
         }
+        self.touch_liquid(b, &wr.cross, key);
         if let Some(m) = b.node.trail
             && self.tables.mat(m).is_some()
         {
@@ -3356,6 +3389,10 @@ impl Sim {
                 branches,
             } => {
                 if branches > 1 {
+                    #[cfg(feature = "profile")]
+                    {
+                        self.spell_profile.launches += u64::from(branches) - 1;
+                    }
                     // Retain one child in the parent's slot. Siblings move next tick.
                     // Every branch inherits age, finite bounces and the same split rule.
                     for k in 0..branches {
@@ -3364,6 +3401,12 @@ impl Sim {
                             child.shed_left = 0;
                             child.journey = 0;
                             if !self.push_body(child, out) {
+                                // `push_body` counted this one. The rays after it are not tried.
+                                #[cfg(feature = "profile")]
+                                {
+                                    let after = (k + 1..branches).filter(|k| *k != branches / 2);
+                                    self.spell_profile.over_bodies += after.count() as u64;
+                                }
                                 break;
                             }
                         }
@@ -4712,17 +4755,10 @@ impl Sim {
         }
     }
 
-    /// Cryo (CD §3.3): within `r`, liquids freeze into the solid that melts into them, hot
-    /// liquids quench into what water turns them into (Water → Ice, Lava → Stone), flames go
-    /// out, and artificers are Chilled. The mapping is derived from the reaction table.
-    fn freeze(&mut self, x: i32, y: i32, r: u16, share: u16, out: &mut Vec<SimEvent>) {
-        if r == 0 {
-            return;
-        }
-        let share = share.max(1);
-        let chill = (100 / share) as u8; // <= 100
-        self.gas_on_cryo(x, y, i32::from(r));
-        let t = self.tables.clone();
+    /// What cold turns each liquid into: the solid that melts into it, and for a hot liquid what water
+    /// quenches it to (Water → Ice, Lava → Stone). Derived from the reaction table.
+    fn frozen_forms(&self) -> [Option<MatId>; 64] {
+        let t = &self.tables;
         let fire = t.flags.burning_as;
         let n = t.materials.len().min(64);
         let mut to = [None::<MatId>; 64];
@@ -4754,6 +4790,22 @@ impl Sim {
                 }
             }
         }
+        to
+    }
+
+    /// Cryo (CD §3.3): within `r`, liquids freeze into the solid that melts into them, hot
+    /// liquids quench into what water turns them into (Water → Ice, Lava → Stone), flames go
+    /// out, and artificers are Chilled ([`Sim::frozen_forms`]).
+    fn freeze(&mut self, x: i32, y: i32, r: u16, share: u16, out: &mut Vec<SimEvent>) {
+        if r == 0 {
+            return;
+        }
+        let share = share.max(1);
+        let chill = (100 / share) as u8; // <= 100
+        self.gas_on_cryo(x, y, i32::from(r));
+        let t = self.tables.clone();
+        let fire = t.flags.burning_as;
+        let to = self.frozen_forms();
         let r = i32::from(r);
         let key = tick_key(self.state.seed, self.state.tick, SALT_SPELL ^ 0xC0);
         for dy in -r..=r {
@@ -5438,10 +5490,17 @@ impl Sim {
             return Err(RejectReason::CannotCast);
         }
         let book = if w.seat == NO_SEAT { NO_SEAT } else { w.seat };
-        let _costs = self
-            .book(book)
-            .and_then(|b| crate::validate_spellbook(&self.tables, b).ok())
-            .ok_or(RejectReason::BadSpell)?;
+        // A seat's book was checked when it came in (at the start, on joining, from a snapshot). Bots
+        // ask for many previews a tick, so only the default book, which no seat brought in, is checked here.
+        let known = self.book(book).ok_or(RejectReason::BadSpell)?;
+        let valid = || crate::validate_spellbook(&self.tables, known).is_ok();
+        debug_assert!(
+            book == NO_SEAT || valid(),
+            "an unchecked book in seat {book}"
+        );
+        if book == NO_SEAT && !valid() {
+            return Err(RejectReason::BadSpell);
+        }
         let shots = self.root_group(&w, slot).ok_or(RejectReason::BadSpell)?;
         let c = w.centre();
         for (index, (node, offset)) in shots.iter().enumerate() {

@@ -71,7 +71,7 @@ fn both_sides_can_break_the_clapper_and_spill_the_mould() {
         let me = world.turn().active_artificer.unwrap();
         let actor = world.artificers().into_iter().find(|a| a.id == me).unwrap();
         // Aim Fire Drill through the powder-filled clapper from either ledge.
-        let rise = (35 * 65_536 / 360) as u16;
+        let rise = (19 * 65_536 / 360) as u16;
         let aim = if actor.pos.x < 384 {
             rise
         } else {

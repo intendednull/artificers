@@ -80,6 +80,12 @@ pub enum Step {
         y: i32,
         max_ticks: u16,
     },
+    /// Along a planned way, hovering where it leaves the ground. Bots only: agents are not told
+    /// about it, and in JSON it is a `move_to` to where it ends.
+    Follow {
+        way: Way,
+        max_ticks: u16,
+    },
     Wait {
         ticks: u16,
     },
@@ -113,12 +119,57 @@ pub enum Step {
     EndTurn,
 }
 
+/// Points at most on a [`Way`].
+pub const WAY_POINTS: usize = 24;
+
+/// Hitbox centres, each in a straight line from the one before.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Way {
+    n: u8,
+    pts: [[u16; 2]; WAY_POINTS],
+}
+
+impl Way {
+    /// `None` without a point. Whatever is over [`WAY_POINTS`] or off the grid is left out.
+    pub fn new(points: &[sim::Px]) -> Option<Way> {
+        let mut way = Way {
+            n: 0,
+            pts: [[0; 2]; WAY_POINTS],
+        };
+        for p in points {
+            if let (Ok(x), Ok(y)) = (u16::try_from(p.x), u16::try_from(p.y))
+                && let Some(slot) = way.pts.get_mut(usize::from(way.n))
+            {
+                *slot = [x, y];
+                way.n += 1;
+            }
+        }
+        (way.n > 0).then_some(way)
+    }
+
+    pub fn points(&self) -> impl ExactSizeIterator<Item = sim::Px> + '_ {
+        self.pts[..usize::from(self.n)].iter().map(|p| sim::Px {
+            x: i32::from(p[0]),
+            y: i32::from(p[1]),
+        })
+    }
+}
+
+impl core::fmt::Debug for Way {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_list()
+            .entries(&self.pts[..usize::from(self.n)])
+            .finish()
+    }
+}
+
 impl Step {
     pub fn name(&self) -> &'static str {
         match self {
             Step::Walk { .. } => "walk",
             Step::Hover { .. } => "hover",
             Step::MoveTo { .. } => "move_to",
+            Step::Follow { .. } => "follow",
             Step::Wait { .. } => "wait",
             Step::Swift { .. } => "swift",
             Step::Cast { .. } => "cast",
@@ -418,6 +469,14 @@ impl TurnPlan {
                     }),
                     ticks: i64::from(ticks),
                 },
+                Step::Follow { way, max_ticks } => {
+                    let end = way.points().last().unwrap_or(sim::Px { x: 0, y: 0 });
+                    StepJson::MoveTo {
+                        x: i64::from(end.x),
+                        y: i64::from(end.y),
+                        max_ticks: i64::from(max_ticks),
+                    }
+                }
                 Step::MoveTo { x, y, max_ticks } => StepJson::MoveTo {
                     x: i64::from(x),
                     y: i64::from(y),

@@ -659,6 +659,9 @@ fn refresh_actors(
         })
         .collect();
     new_bodies.sort_by_key(|(t, b)| (*t, b.id.0));
+    // The rays of a release have the same colours. Reading them from a spell of a hundred runes for
+    // each ray cost more than moving the rays.
+    let mut known: Vec<((ArtificerId, u8, usize), ElementColors)> = Vec::new();
     for (tick, b) in new_bodies {
         let BodyKind::Projectile { module } = b.kind;
         let wi = usize::from(b.owner.0 % 64);
@@ -688,7 +691,16 @@ fn refresh_actors(
                     .body_material(b.id)
                     .and_then(|mat| data.tables.mat(mat))
                     .map_or_else(
-                        || elements::body_element(&data.tables, book, wand, module, occ),
+                        || {
+                            let key = (b.owner, module, occ);
+                            if let Some((_, colors)) = known.iter().find(|(k, _)| *k == key) {
+                                return *colors;
+                            }
+                            let colors =
+                                elements::body_element(&data.tables, book, wand, module, occ);
+                            known.push((key, colors));
+                            colors
+                        },
                         |mat| elements::material_colors(&mat.name),
                     )
             });

@@ -14,6 +14,7 @@ mod phenomena;
 mod reactions;
 mod rows;
 use phenomena::{Infusion, Phenomena};
+pub(super) use reactions::WISP;
 use rows::{Flow, INNER, Rows, grid_mut, moving, near, nonzero, pop, spread, union, visit};
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +44,8 @@ pub const CLOUD_DAMAGE: [(&str, u16, DamageKind); 3] = [
     ("steam cloud", 10, DamageKind::Burn),
     ("brine cloud", 8, DamageKind::Choke),
 ];
+/// Health that lightning running through a conducting fog takes, before the double for a wet target.
+pub const FOG_LIGHTNING: u16 = 26;
 /// Hard velocity clamp in fixed-point coarse cells/tick (`4.0` cells/tick).
 pub const MAX_VEL: i32 = 4 * FX_ONE;
 /// Hard pressure clamp (prevents runaway on extreme blasts).
@@ -2261,7 +2264,7 @@ impl Sim {
             status::hurt(
                 &t,
                 &mut self.state.artificers[wi],
-                26,
+                FOG_LIGHTNING,
                 DamageKind::Shock,
                 DamageCause::Arc,
                 Some(caster),
