@@ -273,7 +273,8 @@ impl Sim {
         };
 
         validate_state(&tables, &state)?;
-        let sim = Sim::from_state(tables, state);
+        let mut sim = Sim::from_state(tables, state);
+        sim.whole_rects = true;
         if sim.check_cells().is_err()
             || !sim.spans_in_bounds()
             || sim.check_actors_for_restore().is_err()

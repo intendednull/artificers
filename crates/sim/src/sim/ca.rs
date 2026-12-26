@@ -157,6 +157,47 @@ impl Span {
     fn contains(self, lx: u8, ly: u8) -> bool {
         lx >= self.x0 && lx <= self.x1 && ly >= self.y0 && ly <= self.y1
     }
+
+    /// Every cell of the rectangle, which is empty or inside a chunk.
+    pub fn rows(self) -> WokenRows {
+        let mut rows = [0; CHUNK as usize];
+        if !self.is_empty() {
+            let n = self.y1 + 1 - self.y0;
+            wake_rows(&mut rows, self.y0, n, row_bits(self.x0, self.x1));
+        }
+        rows
+    }
+}
+
+/// The cells of a chunk that something woke: bit `lx` of row `ly`. Always inside the chunk's
+/// [`Span`], which is their bounding rectangle. The rectangle is state and says what the scan may
+/// reach; this only lets the scan leave out visits that change nothing (see [`Sim::ca_scan`]).
+pub(super) type WokenRows = [u32; CHUNK as usize];
+
+/// The bits `x0..=x1` of a row, both < `CHUNK`.
+#[inline(always)]
+fn row_bits(x0: u8, x1: u8) -> u32 {
+    (u32::MAX >> (31 - (x1 - x0))) << x0
+}
+
+/// Adds `bits` to `n` rows from `y0`.
+#[inline(always)]
+fn wake_rows(rows: &mut WokenRows, y0: u8, n: u8, bits: u32) {
+    for k in 0..n {
+        rows[usize::from((y0 + k) % CHUNK as u8)] |= bits;
+    }
+}
+
+/// Whether a cell can stay where it is by chance and go to sleep, although it could move: a gas or a
+/// flame picks its way at random, and without a timer nothing keeps it awake. The scan must then
+/// visit the whole rectangle. No shipped material is like that; tables are open to others.
+pub(super) fn restless(m: &[MatInfo; 256]) -> bool {
+    m.iter().any(|i| {
+        i.valid
+            && !i.quiet
+            && matches!(i.phase, Phase::Gas | Phase::Energy)
+            && matches!(i.aux, AuxRole::None | AuxRole::Budget(_))
+    })
 }
 
 /// The liquid of a column that moved down in the last scan. This is for the landing report only.
@@ -508,6 +549,7 @@ impl Sim {
                 x1: x1 as u8,
                 y1: y1 as u8,
             };
+            self.woken[usize::from(ci)] = sp.rows();
         }
     }
 
@@ -519,7 +561,8 @@ impl Sim {
             let bx = cx0 * CHUNK;
             let by = cy0 * CHUNK;
             let ci = usize::from(cy0) * usize::from(self.cw) + usize::from(cx0);
-            self.state.awake[ci].include(
+            self.wake_local(
+                ci,
                 (x0 - bx) as u8,
                 (y0 - by) as u8,
                 (x1 - bx) as u8,
@@ -547,7 +590,8 @@ impl Sim {
             for cx in cx0..=cx1 {
                 let (bx, by) = (cx * CHUNK, cy * CHUNK);
                 let ci = usize::from(cy) * usize::from(self.cw) + usize::from(cx);
-                self.state.awake[ci].include(
+                self.wake_local(
+                    ci,
                     (x0.max(bx) - bx) as u8,
                     (y0.max(by) - by) as u8,
                     (x1.min(bx + CHUNK - 1) - bx) as u8,
@@ -569,7 +613,7 @@ impl Sim {
             // Interior of one chunk and of the grid: one rectangle, no clipping.
             let ci = self.chunk_of(x, y);
             let (lx, ly) = (lx as u8, ly as u8);
-            self.state.awake[ci].include(lx - 1, ly - 1, lx + 1, ly + 1);
+            self.wake_sized(ci, lx - 1, ly - 1, lx + 1, ly + 1, 3);
             return;
         }
         let (w, h) = (self.state.w, self.state.h);
@@ -581,11 +625,29 @@ impl Sim {
         );
     }
 
+    /// Marks cells of chunk `ci` (chunk-local, inclusive) dirty for the next tick. Every wake ends here.
+    #[inline(always)]
+    fn wake_local(&mut self, ci: usize, x0: u8, y0: u8, x1: u8, y1: u8) {
+        self.wake_sized(ci, x0, y0, x1, y1, y1 + 1 - y0);
+    }
+
+    /// [`Sim::wake_local`] with the number of rows, which most callers know when compiled: the loop
+    /// over the rows then unrolls.
+    #[inline(always)]
+    fn wake_sized(&mut self, ci: usize, x0: u8, y0: u8, x1: u8, y1: u8, n: u8) {
+        self.state.awake[ci].include(x0, y0, x1, y1);
+        wake_rows(&mut self.woken[ci], y0, n, row_bits(x0, x1));
+        #[cfg(debug_assertions)]
+        {
+            self.wakes += 1;
+        }
+    }
+
     #[inline]
     fn keep_awake(&mut self, ci: usize, x: u16, y: u16) {
         let lx = (x % CHUNK) as u8;
         let ly = (y % CHUNK) as u8;
-        self.state.awake[ci].include(lx, ly, lx, ly);
+        self.wake_sized(ci, lx, ly, lx, ly, 1);
     }
 
     /// Whether the scan still reaches `(x, y)` this tick.
@@ -636,7 +698,7 @@ impl Sim {
         }
         let lx = (x % CHUNK) as u8;
         let ly = (y % CHUNK) as u8;
-        self.state.awake[ci].include(lx, ly, lx, ly);
+        self.wake_sized(ci, lx, ly, lx, ly, 1);
     }
 
     /// Writes without waking; the caller wakes.
@@ -747,11 +809,13 @@ impl Sim {
         let (lx, ly) = (x % CHUNK, y % CHUNK);
         if lx >= l && lx + r < CHUNK && ly >= u && ly + d < CHUNK && x + r < w && y + d < h {
             // All four < CHUNK = 32.
-            self.state.awake[ci].include(
+            self.wake_sized(
+                ci,
                 (lx - l) as u8,
                 (ly - u) as u8,
                 (lx + r) as u8,
                 (ly + d) as u8,
+                (u + 1 + d) as u8,
             );
         } else {
             self.wake_rect(
@@ -771,13 +835,32 @@ impl Sim {
         let mats = self.mats.clone();
         let t = &*tables;
         let m = &*mats;
-        self.cur.clear();
-        self.cur.extend_from_slice(&self.state.awake);
-        for sp in &mut self.state.awake {
-            *sp = Span::EMPTY;
+        self.select_none();
+        for ci in 0..self.state.awake.len() {
+            if !self.state.awake[ci].is_empty() {
+                self.select(ci);
+            }
         }
-        self.stats.awake_chunks = self.cur.iter().filter(|s| !s.is_empty()).count() as u16;
+        self.stats.awake_chunks = self.cur_woken.len() as u16; // at most 32 × 18 chunks
         self.ca_scan(t, m);
+    }
+
+    /// Starts the choice of the chunks to scan this tick.
+    fn select_none(&mut self) {
+        self.cur.clear();
+        self.cur.resize(self.state.awake.len(), Span::EMPTY);
+        self.cur_slot.resize(self.state.awake.len(), 0);
+        self.cur_woken.clear();
+    }
+
+    /// Takes chunk `ci` with its rectangle and its woken cells into this tick's scan.
+    fn select(&mut self, ci: usize) {
+        let sp = core::mem::replace(&mut self.state.awake[ci], Span::EMPTY);
+        self.cur[ci] = sp;
+        self.cur_slot[ci] = self.cur_woken.len() as u16; // at most 32 × 18 chunks
+        let woken = core::mem::replace(&mut self.woken[ci], [0; CHUNK as usize]);
+        self.cur_woken
+            .push(if self.whole_rects { sp.rows() } else { woken });
     }
 
     /// Budgeted automaton step for Live Trial / open Sandbox (`live-and-wego-spec.md` §2.3):
@@ -793,8 +876,7 @@ impl Sim {
         if total_chunks == 0 {
             return 0;
         }
-        self.cur.clear();
-        self.cur.resize(total_chunks, Span::EMPTY);
+        self.select_none();
 
         let start = usize::from(cursor) % total_chunks;
         let mut selected_cells = 0u32;
@@ -812,8 +894,7 @@ impl Sim {
                 next_cursor = ci;
                 break;
             }
-            self.cur[ci] = sp;
-            self.state.awake[ci] = Span::EMPTY;
+            self.select(ci);
             selected_cells = selected_cells.saturating_add(cells);
             selected_chunks = selected_chunks.saturating_add(1);
             next_cursor = (ci + 1) % total_chunks;
@@ -826,6 +907,24 @@ impl Sim {
         next_cursor as u16 // total_chunks <= 32 * 18 = 576
     }
 
+    /// Scans the chosen rectangles from the bottom to the top.
+    ///
+    /// Cells of a rectangle that nothing woke are left out, because their update changes nothing:
+    ///
+    /// - A cell sleeps only after an update in which it neither moved nor ran a timer and had no
+    ///   neighbour to react with; otherwise it woke itself.
+    /// - What an update does depends on the cell and its 8 neighbours. Every write to one of them that
+    ///   can give the cell something to do wakes it (a timer step wakes only its own cell; it adds
+    ///   no reaction and opens no way).
+    /// - Whether a powder or liquid can move is no matter of chance, only where it goes. [`restless`]
+    ///   covers gases and flames.
+    /// - Random bits come from the seed, the tick and the position ([`cell_rng`]), not from a stream,
+    ///   so an update left out shifts no other one's.
+    ///
+    /// A snapshot can hold anything, also a cell that sleeps although it could fall, and all who restore it
+    /// must agree. So a restored sim always visits whole rectangles (`whole_rects`).
+    ///
+    /// Debug builds run the updates that release builds leave out and check that nothing changed.
     fn ca_scan(&mut self, t: &Tables, m: &[MatInfo; 256]) {
         let (h, cw) = (self.state.h, self.cw);
         let ltr = self.state.tick & 1 == 0;
@@ -843,16 +942,50 @@ impl Sim {
                 let bx = cx * CHUNK;
                 let base = row_base + usize::from(bx);
                 let ci = usize::from(cy) * usize::from(cw) + usize::from(cx);
-                // Bit `lx` set: the cell at `bx + lx` needs an update (see `needs_update`). Air
-                // and inert solids are skipped without a data-dependent branch per cell.
-                let mut todo = self.needs_update(m, base, sp.x0, sp.x1);
-                while todo != 0 {
-                    let lx = if ltr {
-                        todo.trailing_zeros()
+                let (slot, row) = (usize::from(self.cur_slot[ci]), usize::from(ly));
+                let before = self.cur_woken[slot][row];
+                // Bit `lx` stands for the cell at `bx + lx`. `rest`: still to pass, in scan order;
+                // `seen`: looked at; `todo`: needs an update (see `needs_update`; air and inert
+                // solids are skipped without a data-dependent branch per cell).
+                let mut rest = row_bits(sp.x0, sp.x1);
+                let (mut seen, mut todo) = (0u32, 0u32);
+                loop {
+                    // Woken before this scan, or by it so far.
+                    let woken = (before | self.woken[ci][row]) & rest;
+                    let new = woken & !seen;
+                    if new != 0 {
+                        let (x0, x1) = (new.trailing_zeros() as u8, 31 - new.leading_zeros() as u8);
+                        seen |= row_bits(x0, x1);
+                        todo |= self.needs_update(m, base, x0, x1) & rest;
+                    }
+                    let now = todo & woken;
+                    let next = if ltr {
+                        now.trailing_zeros()
                     } else {
-                        31 - todo.leading_zeros()
-                    } as u8; // < CHUNK
-                    todo &= !(1u32 << lx);
+                        31u32.wrapping_sub(now.leading_zeros())
+                    };
+                    #[cfg(debug_assertions)]
+                    self.check_left_out(
+                        t,
+                        m,
+                        key,
+                        ltr,
+                        (bx, y),
+                        ci,
+                        self.needs_update(m, base, sp.x0, sp.x1) & rest,
+                        now,
+                    );
+                    if now == 0 {
+                        break;
+                    }
+                    let lx = next as u8; // < CHUNK
+                    // The cells after `lx` in scan order.
+                    rest &= if ltr {
+                        !((2u64 << lx) - 1) as u32
+                    } else {
+                        ((1u64 << lx) - 1) as u32
+                    };
+                    todo &= rest;
                     let x = bx + u16::from(lx);
                     let i = base + usize::from(lx);
                     let c = self.state.cells[i];
@@ -866,17 +999,56 @@ impl Sim {
                     // A write the scan meets later in this segment set MOVED on that cell (and
                     // `row_hit`): rebuild the rest of the mask so the scan visits it.
                     if self.scan.is_some_and(|p| p.row_hit) {
-                        let rest = if ltr {
-                            !((2u64 << lx) - 1) as u32
-                        } else {
-                            ((1u64 << lx) - 1) as u32
-                        };
                         todo = self.needs_update(m, base, sp.x0, sp.x1) & rest;
+                        seen = u32::MAX;
                     }
                 }
             }
         }
         self.scan = None;
+        self.cur_woken.clear(); // a clone need not carry it
+    }
+
+    /// Runs the updates of the cells in `todo` that the scan passes on the way to the first one in
+    /// `now`, and checks that they change and wake nothing.
+    #[cfg(debug_assertions)]
+    #[allow(clippy::too_many_arguments)]
+    fn check_left_out(
+        &mut self,
+        t: &Tables,
+        m: &[MatInfo; 256],
+        key: u64,
+        ltr: bool,
+        (bx, y): (u16, u16),
+        ci: usize,
+        todo: u32,
+        now: u32,
+    ) {
+        for k in 0..CHUNK {
+            let lx = if ltr { k } else { CHUNK - 1 - k };
+            if now >> lx & 1 != 0 {
+                return;
+            }
+            if todo >> lx & 1 == 0 {
+                continue;
+            }
+            let x = bx + lx;
+            let i = self.idx(x, y);
+            let c = self.state.cells[i];
+            let before = (self.wakes, self.state.effects.len());
+            self.scan = Some(ScanPos {
+                x,
+                y,
+                ltr,
+                row_hit: false,
+            });
+            self.update(t, m, key, x, y, i, ci, c);
+            assert!(
+                self.state.cells[i] == c && (self.wakes, self.state.effects.len()) == before,
+                "tick {}: nothing woke {c:?} at ({x}, {y}), but its update did something",
+                self.state.tick
+            );
+        }
     }
 
     /// Bit `lx` (for `x0 <= lx <= x1`) set when the cell at flat index `base + lx` needs
@@ -2000,5 +2172,47 @@ impl Sim {
             AuxRole::Budget(n) => c.aux <= n,
         };
         (!ok).then_some("aux out of range for the material's role")
+    }
+}
+
+#[cfg(test)]
+mod woken_tests {
+    use super::*;
+
+    #[test]
+    fn a_gas_without_a_timer_makes_the_scan_visit_whole_rectangles() {
+        let mut m = *mat_infos(&Tables::minimal());
+        assert!(!restless(&m), "air doesn't count");
+        let gas = MatInfo {
+            valid: true,
+            phase: Phase::Gas,
+            aux: AuxRole::None,
+            quiet: false,
+            ..m[0]
+        };
+        m[9] = gas;
+        assert!(restless(&m));
+        m[9].phase = Phase::Liquid;
+        assert!(!restless(&m));
+        m[9] = MatInfo {
+            aux: AuxRole::Lifetime {
+                min: 1,
+                max: 2,
+                on_expire: MatId::AIR,
+            },
+            ..gas
+        };
+        assert!(!restless(&m));
+    }
+
+    #[test]
+    fn rows_cover_a_rectangle_and_nothing_else() {
+        let span = |x0, y0, x1, y1| Span { x0, y0, x1, y1 };
+        assert_eq!(Span::EMPTY.rows(), [0; 32]);
+        assert_eq!(span(0, 0, 31, 31).rows(), [u32::MAX; 32]);
+        let mut rows = [0; 32];
+        rows[4] = 0b1110;
+        rows[5] = 0b1110;
+        assert_eq!(span(1, 4, 3, 5).rows(), rows);
     }
 }
