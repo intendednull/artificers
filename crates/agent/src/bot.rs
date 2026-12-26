@@ -124,7 +124,9 @@ const WALL_GAP: i32 = 300;
 const WAY_OUT_PX: i32 = 72;
 const BREAK_OUT_TOOLS: usize = 2;
 const BREAK_OUT_HURT: i32 = 12;
-const BREAK_OUT_HEAVY: i32 = 20;
+const BREAK_OUT_HEAVY: i32 = 40;
+/// Enough if it costs nothing.
+const BREAK_OUT_CHIP: i32 = 2;
 /// The least room one such spell must make. Thick walls take several.
 const BREAK_OUT_GAIN: i32 = 6;
 /// Maximum `Sim::preview_shot` calls per position for Tactical (`4 * 46 * 6 = 1 104`,
@@ -414,6 +416,16 @@ impl Bot {
             )
             .await
             {
+                // On its way without a shot, and in plain sight: a heap in between first.
+                let shoots = |s: &Step| matches!(s, Step::Cast { .. } | Step::CastStroke { .. });
+                if !moved.iter().any(shoots)
+                    && let Some(steps) = traps::take_cover(
+                        &cur_sim, info, self.seat, &roles, &cur_me, &cands, baseline,
+                    )
+                    .await
+                {
+                    return with_prefix(steps);
+                }
                 return with_prefix(moved);
             }
             if let Some(steps) = break_out(
@@ -2122,8 +2134,8 @@ async fn break_out(
     });
     let mut best: Option<(i32, Step)> = None;
     // Shut in for good, a healthy player blows itself free.
-    let most = if wall.is_some() && me.hp > LOW_HP {
-        BREAK_OUT_HEAVY
+    let most = if wall.is_some() {
+        (i32::from(me.hp) - i32::from(LOW_HP)).clamp(BREAK_OUT_HURT, BREAK_OUT_HEAVY)
     } else {
         BREAK_OUT_HURT
     };
@@ -2153,10 +2165,16 @@ async fn break_out(
             if let Some((_, cells)) = &wall {
                 gain = gain.max((route::rock(sim, cells) - route::rock(&after, cells)) / 8);
             }
-            if !out.clean || hurt > most || gain < BREAK_OUT_GAIN {
+            let least = if wall.is_some() && hurt <= 0 {
+                BREAK_OUT_CHIP
+            } else {
+                BREAK_OUT_GAIN
+            };
+            // More than a few scratches only for a real hole.
+            let worth = 2 * gain - hurt;
+            if !out.clean || gain < least || hurt > most || hurt > BREAK_OUT_HURT && worth <= 0 {
                 continue;
             }
-            let worth = gain - 3 * hurt;
             if best.is_none_or(|(w, _)| worth > w) {
                 best = Some((worth, step));
             }
