@@ -627,8 +627,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   (11 points). In 240 duels under the v0.41.0 rules no match ends on turn 1 (25 before), the median stays at 7 turns, Ignis wins 38% and the others 38 to 59%.
   The bot doesn't plan traps: it cast the waiting Caldera once in those duels, so Ignis is worth more to a player than that share says. Two more recipe
   sets, a smaller Firebomb with a wider trap and one with quicker waits, gave 38% and 33% (measured with the three open rules on, where this one also had 38%): no better, so the first one stays.
-- **The Tactical Bot can fly right up to a rival at full strength** (2026-12-26): its way ends beside them, and they answer with up to 120 damage, mostly Ignis. On Volcanic Forge
-  7 of 32 duels with perfect aim ended like that on turn 2. A walk straight ahead already stops 60 px short; a way around walls should too.
 - **Other maps still favour whoever goes first** (2026-12-26, 32 fresh duels each, perfect aim): Skyforge Aqueducts 84%, Alchemist's Cistern 81%, Acid Catacombs 78%.
   Frozen Reliquary favours the second player (22%).
 - **Vial's Geyser can end a duel on turn 1 on Gallows Bridges** (2026-12-26): it knocks the rival off the bridge. 2 of 600 duels between Tactical Bots,
