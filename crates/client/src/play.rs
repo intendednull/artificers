@@ -6368,7 +6368,7 @@ pub(crate) mod tests {
                             .is_some_and(|s| s.turn().phase == TurnPhase::Action);
                     net.step(16, &mut humans[k]);
                     let sim = net.sim().unwrap();
-                    seen[k].insert(sim.tick_count(), sim.state_hash());
+                    seen[k].insert(sim.tick_count(), sim.clone().state_hash());
                 }
             }
             let both = seen[0].iter().filter(|(t, _)| seen[1].contains_key(t));
