@@ -655,7 +655,21 @@ impl UiModel {
                 out.extend(self.party_on_room_joined());
                 out
             }
-            UiAction::LobbyChanged(lobby) => self.lobby_changed(*lobby),
+            UiAction::LobbyChanged(lobby) => {
+                let guest = self.room.as_ref().is_some_and(|r| !r.is_admin());
+                let out = self.lobby_changed(*lobby);
+                let host = self
+                    .room
+                    .as_ref()
+                    .is_some_and(|r| r.is_admin() && !r.lobby.started);
+                if guest && host {
+                    self.toast(
+                        ids::TOAST_LOBBY_HOST_LEFT,
+                        "The host left · You are the host now",
+                    );
+                }
+                out
+            }
             UiAction::JoinFailed(code) => self.join_failed(code),
             UiAction::MatchBuildFailed(why) => {
                 self.pending = None;
@@ -943,9 +957,9 @@ impl UiModel {
     /// Back to the title with everything closed (UI-6). The global persistent party stays intact.
     fn go_title(&mut self) -> Vec<UiEffect> {
         let mut out = Vec::new();
-        let old_room = self.room.as_ref().map(|r| (r.kind, r.lobby.room.clone()));
+        let old_room = self.room.take();
         // Leaving also ends a local session with no room (the Alchemy Lab).
-        if self.room.take().is_some() || self.hud.active {
+        if old_room.is_some() || self.hud.active {
             out.push(UiEffect::LeaveRoom);
         }
         out.extend(self.party_on_room_left(old_room));

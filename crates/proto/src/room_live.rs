@@ -1509,6 +1509,9 @@ impl RoomCore {
         seat: SeatId,
         out: &mut Vec<Out>,
     ) {
+        if matches!(self.phase, Phase::Lobby) {
+            return self.leave_lobby_seat(now, from, seat, out);
+        }
         if !self.is_open_session() {
             return err(out, from, ErrorCode::InProgress);
         }

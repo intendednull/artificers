@@ -200,7 +200,8 @@ pub enum ClientMsg {
         start: Box<SeatStart>,
         at: Option<(u16, u16)>,
     },
-    /// Open-Session: immediate voluntary seat leave (no grace, slot freed for reuse).
+    /// Lobby or Open-Session: immediate voluntary seat leave (no grace, slot freed for reuse).
+    /// Refused while a match runs.
     LeaveSeat(SeatId),
     /// Donor snapshot header: declares compressed byte length and 128-bit `BlobHash` before chunks.
     SnapshotBegin {

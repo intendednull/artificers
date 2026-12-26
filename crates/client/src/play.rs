@@ -3520,6 +3520,9 @@ impl ClientRooms {
     fn close_room(&mut self) {
         crate::seat_storage::clear();
         self.preserve_storage = false;
+        if self.local {
+            with_net(|n| n.session.leave_for_good());
+        }
         self.close_room_keeping_storage();
     }
 

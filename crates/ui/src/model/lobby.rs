@@ -689,7 +689,9 @@ impl UiModel {
                 .room
                 .as_ref()
                 .is_some_and(|r| r.kind == RoomKind::P2pGuest);
-            let msg = if code == E::BadToken {
+            let msg = if code == E::InProgress {
+                "The match started while you were away"
+            } else if code == E::BadToken {
                 "You were removed from the room"
             } else if code == E::RateLimited && is_p2p_guest {
                 "Your connection could not keep up with the match"
