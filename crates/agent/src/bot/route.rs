@@ -7,18 +7,24 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 /// Side of a search cell, in px.
-const CELL: i32 = 8;
+const CELL: i32 = 4;
 /// Price of a cell across and diagonally. The extras are for rising, for a wall in the way, for a
 /// place that burns or lies at the edge, and for more air below than a fall forgives.
 const STEP: u32 = 5;
 const DIAGONAL: u32 = 7;
 const RISE: u32 = 3;
-const WALL: u32 = 60;
-const HAZARD: u32 = 40;
-const DEEP: u32 = 10;
-const DEEP_CELLS: u8 = 8;
+const WALL: u32 = 30;
+const HAZARD: u32 = 20;
+const DEEP: u32 = 5;
+const DEEP_CELLS: u8 = 16;
+/// Footing within this many cells below makes a place to stand.
+const LOW_CELLS: u8 = 4;
+/// Every other round, patches of this many cells cost up to this much more, each its own amount. A
+/// bot remembers nothing, and would try the same way that fails for ever.
+const PATCH: i32 = 8;
+const WHIM: u32 = 4;
 /// So deep into the rock on the way is where a digging spell is aimed.
-const DIG_CELLS: usize = 4;
+const DIG_CELLS: usize = 7;
 /// How far one turn goes along the way, in px, and in how many straight pieces.
 const REACH_PX: i32 = 320;
 const LEGS: usize = 3;
@@ -45,7 +51,11 @@ pub(super) struct Route {
 
 impl Route {
     /// Prices for the whole map, or `None` without a rival.
-    pub(super) async fn to_rivals(sim: &Sim, me: &ArtificerView) -> Option<Route> {
+    pub(super) async fn to_rivals(
+        sim: &Sim,
+        info: &MatchInfo,
+        me: &ArtificerView,
+    ) -> Option<Route> {
         let foes = enemies(sim, me);
         if foes.is_empty() {
             return None;
@@ -86,13 +96,22 @@ impl Route {
             extra: vec![0; n],
             air: vec![0; n],
         };
+        let t = sim.turn();
+        let across = cols / PATCH + 1;
+        let patches = (rows / PATCH + 1) * across;
+        let whim: Vec<u32> = (0..patches as u16)
+            .map(|k| match t.round % 2 {
+                0 => sim::rng::rng(info.seed, t.turn, u16::from(me.id.0), k, 11) % (WHIM + 1),
+                _ => 0,
+            })
+            .collect();
         for row in (0..rows).rev() {
             for col in 0..cols {
                 let i = (row * cols + col) as usize;
                 let c = route.centre(i);
-                let open = [0, -3, 3]
+                let open = [0, -1, 1]
                     .iter()
-                    .any(|dx| [0, -3, 3].iter().any(|dy| fits(c.x + dx, c.y + dy)));
+                    .any(|dx| [0, -1, 1, -2].iter().any(|dy| fits(c.x + dx, c.y + dy)));
                 route.open[i] = open;
                 let below = (row + 1 < rows).then(|| i + cols as usize);
                 route.air[i] = match below {
@@ -108,7 +127,8 @@ impl Route {
                 let edge = c.x < EDGE_MARGIN || c.x >= gw - EDGE_MARGIN;
                 route.extra[i] = if open { 0 } else { WALL }
                     + if hot || edge { HAZARD } else { 0 }
-                    + if route.air[i] >= DEEP_CELLS { DEEP } else { 0 };
+                    + if route.air[i] >= DEEP_CELLS { DEEP } else { 0 }
+                    + whim[(row / PATCH * across + col / PATCH) as usize];
             }
             if row % 8 == 0 {
                 breathe().await;
@@ -233,7 +253,7 @@ impl Route {
             if gone > REACH_PX {
                 break;
             }
-            if self.air[i] <= 2
+            if self.air[i] <= LOW_CELLS
                 && let Some(at) = foothold(sim, c)
                 && dist(at.x - p.x, at.y - p.y) >= 12
             {
@@ -241,7 +261,7 @@ impl Route {
             }
         }
         let clear = |a: Px, b: Px| {
-            let n = ((b.x - a.x).abs().max((b.y - a.y).abs()) / 4).max(1);
+            let n = ((b.x - a.x).abs().max((b.y - a.y).abs()) / 2).max(1);
             (1..=n).all(|k| {
                 self.open[self.cell(Px {
                     x: a.x + (b.x - a.x) * k / n,
@@ -311,9 +331,9 @@ pub(super) fn rock(sim: &Sim, cells: &[Px]) -> i32 {
 
 /// The hitbox centre of whoever stands in or just below the search cell around `c`.
 fn foothold(sim: &Sim, c: Px) -> Option<Px> {
-    [0, -3, 3].iter().find_map(|dx| {
+    [0, -1, 1, -2, 2].iter().find_map(|dx| {
         let (px, top) = (c.x + dx - W / 2, c.y - H / 2);
-        (top - 4..=top + 3 * CELL)
+        (top - 3..=top + CELL * (1 + i32::from(LOW_CELLS)))
             .find(|&py| world::free(sim, px, py) && world::support(sim, px, py).is_some())
             .map(|py| Px {
                 x: c.x + dx,

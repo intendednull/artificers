@@ -392,7 +392,7 @@ impl Bot {
         let route = if best_effective {
             None
         } else {
-            route::Route::to_rivals(&cur_sim, &cur_me).await
+            route::Route::to_rivals(&cur_sim, info, &cur_me).await
         };
         if !best_effective
             && let Some(steps) =
@@ -2122,7 +2122,7 @@ async fn break_out(
     });
     let mut best: Option<(i32, Step)> = None;
     // Shut in for good, a healthy player blows itself free.
-    let most = if wall.is_some() && me.hp > 2 * BREAK_OUT_HEAVY as u16 + LOW_HP {
+    let most = if wall.is_some() && me.hp > LOW_HP {
         BREAK_OUT_HEAVY
     } else {
         BREAK_OUT_HURT
