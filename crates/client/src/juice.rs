@@ -3607,7 +3607,8 @@ fn simulate(
         let gauge = sim_fx.hover.over_head(w.id);
         let bounce = bounce * (1.0 - gauge);
         // TeamPip top sits at `w.pos.y - 20.5`; anchor chevron 6 cell-px above pip.
-        let anchor_cell = px(w.pos) + Vec2::new(0.0, -26.5 - bounce);
+        let lift = crate::sprites::you_lift(w, &actors.artificers);
+        let anchor_cell = px(w.pos) + Vec2::new(0.0, -26.5 - lift - bounce);
         if let Ok((mut tf, mut vis)) = roots.get_mut(m.root) {
             tf.translation = to_screen(anchor_cell).round().extend(Z_TEXT);
             *vis = Visibility::Inherited;

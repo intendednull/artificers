@@ -5738,6 +5738,21 @@ pub(crate) mod tests {
         live_trial_room_with(code, hp, &[BotKind::Easy, BotKind::Tactical], None)
     }
 
+    /// The room's random bytes, from its name: the same match on every run. With fresh ones the fight of
+    /// `a_four_player_fight` had no explosion at all now and then.
+    fn same_every_run(code: &str) -> Box<dyn FnMut() -> [u8; 16]> {
+        let mut n = (code.bytes()).fold(0u64, |n, b| n.wrapping_mul(31).wrapping_add(u64::from(b)));
+        Box::new(move || {
+            let mut out = [0; 16];
+            for half in out.chunks_mut(8) {
+                n = n.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                let mixed = (n ^ (n >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                half.copy_from_slice(&(mixed ^ (mixed >> 27)).to_le_bytes());
+            }
+            out
+        })
+    }
+
     /// The same with other bots, or none for a test that nobody may interrupt, and with a book of the
     /// test's own for the guest, so that no change to the ready-made ones moves it.
     fn live_trial_room_with(
@@ -5748,7 +5763,7 @@ pub(crate) mod tests {
     ) -> (RoomHost<Loopback>, Net, Net) {
         let mut room_host = RoomHost::new(
             RoomConfig::new(RoomCode(code.into()), RoomKind::Relay),
-            entropy(),
+            same_every_run(code),
         );
         let mut host = connect_relay_peer(&mut room_host, code, "Morgana");
         let mut guest = connect_relay_peer(&mut room_host, code, "Hecate");

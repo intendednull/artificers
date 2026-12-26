@@ -309,8 +309,9 @@ pub fn structure_key(
             let dead = w.hp == 0;
             let _ = write!(
                 k,
-                "|w{}:{:?}:{}{}{}{}",
+                "|w{}:{}:{:?}:{}{}{}{}",
                 w.id.0,
+                w.team.0,
                 w.seat.map(|s| s.0),
                 u8::from(w.is_local),
                 u8::from(w.is_active),
@@ -1099,6 +1100,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     BackgroundColor(t.slate_bg.with_alpha(if see_through { 0.35 } else { 0.92 })),
                     BorderColor::all(t.ink_border),
                 ));
+                if live && is_match && r.name == "wizards" && !see_through {
+                    e.insert(super::roster::Panel);
+                }
             }
             if !live {
                 e.insert(BackgroundColor(Color::NONE));
@@ -4420,6 +4424,27 @@ fn spawn_forge_rail_desktop(
     }
 }
 
+/// The team of the player at this screen, if somebody else is on it.
+fn my_side(hud: &ui::HudFacts) -> Option<sim::TeamId> {
+    let me = hud.artificers.iter().find(|w| w.is_local)?;
+    let ally = |w: &&ui::HudArtificer| w.team == me.team && w.id != me.id;
+    hud.artificers.iter().find(ally).map(|_| me.team)
+}
+
+/// The part of the list for the Artificer `id`. In a team match: 0 me, 1 my team, 2 the rivals under a
+/// line. Otherwise everyone keeps the order of the seats.
+fn place_in_list(hud: &ui::HudFacts, id: u16) -> u8 {
+    let Some(team) = my_side(hud) else {
+        return 0;
+    };
+    let w = hud.artificers.iter().find(|w| u16::from(w.id.0) == id);
+    w.map_or(2, |w| match (w.is_local, w.team == team) {
+        (true, _) => 0,
+        (_, true) => 1,
+        _ => 2,
+    })
+}
+
 fn spawn_rows(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -4427,11 +4452,26 @@ fn spawn_rows(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
-    for (k, items) in rows {
+    let place = |k: u16| place_in_list(ctx.hud, k);
+    let mut order: Vec<_> = rows.iter().collect();
+    order.sort_by_key(|(k, _)| place(**k));
+    let mut rivals = false;
+    for (k, items) in order {
         if items
             .first()
             .is_some_and(|(id, _)| id.as_str().starts_with("hud.artificer."))
         {
+            if place(*k) == 2 && !std::mem::replace(&mut rivals, true) {
+                rg.spawn((
+                    Node {
+                        height: Val::Px(2.0),
+                        margin: UiRect::vertical(Val::Px(if ctx.compact() { 1.0 } else { 3.0 })),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BackgroundColor(t.brass),
+                ));
+            }
             spawn_artificer_row(rg, ctx, *k, items, live);
             continue;
         }
@@ -4497,6 +4537,8 @@ fn spawn_artificer_row(
         .unwrap_or(usize::from(wid));
     let pc = t.player_color(seat_idx);
     let is_active = wz.is_some_and(|w| w.is_active);
+    let side = my_side(ctx.hud);
+    let ally = wz.is_some_and(|w| !w.is_local && side == Some(w.team));
     let hp_item = items.iter().find(|(id, _)| id.as_str().ends_with(".hp"));
     let stain_item = items.iter().find(|(id, _)| id.as_str().ends_with(".stain"));
     let danger_item = items
@@ -4529,6 +4571,28 @@ fn spawn_artificer_row(
     } else {
         raw_name
     };
+
+    if ultra_slim {
+        let row = SlimRow {
+            name,
+            pc,
+            hp,
+            frac,
+            dead,
+            low_hp,
+            is_active,
+            ally,
+            lives: wz.and_then(|w| w.lives),
+        };
+        let find = |end: &str| {
+            items
+                .iter()
+                .find(|(id, _)| id.as_str().ends_with(end))
+                .copied()
+        };
+        row.spawn(rg, t, find, live);
+        return;
+    }
 
     let (border_rect, border_color, bg_color) = if is_active {
         let glow = pc.with_alpha(0.65);
@@ -4567,21 +4631,11 @@ fn spawn_artificer_row(
 
     rg.spawn((
         Node {
-            flex_direction: if ultra_slim {
-                FlexDirection::Row
-            } else {
-                FlexDirection::Column
-            },
-            align_items: if ultra_slim {
-                AlignItems::Center
-            } else {
-                AlignItems::Stretch
-            },
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
             row_gap: Val::Px(if compact { 2.0 } else { 3.0 }),
             column_gap: Val::Px(4.0),
-            padding: if ultra_slim {
-                UiRect::axes(Val::Px(4.0), Val::Px(1.0))
-            } else if compact {
+            padding: if compact {
                 UiRect::axes(Val::Px(5.0), Val::Px(2.0))
             } else {
                 UiRect::axes(Val::Px(7.0), Val::Px(4.0))
@@ -4596,13 +4650,15 @@ fn spawn_artificer_row(
         // Line 1: [▸] Real Name [(You)]
         row.spawn(Node {
             flex_direction: FlexDirection::Row,
-            // Align every HP bar even when P3 sits between two longer bot labels.
-            width: if ultra_slim { Val::Px(54.0) } else { Val::Auto },
+            align_self: AlignSelf::FlexStart,
             flex_shrink: 0.0,
             align_items: AlignItems::Center,
             column_gap: Val::Px(if compact { 3.0 } else { 5.0 }),
+            padding: UiRect::horizontal(Val::Px(2.0)),
             ..default()
         })
+        // Keeps the letters readable over a bright wall while the list is see-through.
+        .insert(BackgroundColor(t.void.with_alpha(0.6)))
         .with_children(|top| {
             if is_active {
                 top.spawn((
@@ -4613,6 +4669,21 @@ fn spawn_artificer_row(
                         ..default()
                     },
                     ImageNode::new(t.active_arrow.clone()).with_color(pc),
+                ));
+            }
+            if ally {
+                top.spawn((
+                    Node {
+                        width: Val::Px(9.0),
+                        height: Val::Px(10.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    ImageNode::new(t.ally.clone()).with_color(Color::WHITE.with_alpha(if dead {
+                        0.4
+                    } else {
+                        1.0
+                    })),
                 ));
             }
             top.spawn((
@@ -4633,20 +4704,17 @@ fn spawn_artificer_row(
             align_items: AlignItems::Center,
             column_gap: Val::Px(if compact { 4.0 } else { 6.0 }),
             row_gap: Val::Px(2.0),
+            align_self: AlignSelf::FlexStart,
+            padding: UiRect::horizontal(Val::Px(2.0)),
             ..default()
         })
+        .insert(BackgroundColor(t.void.with_alpha(0.6)))
         .with_children(|stats| {
             let bar_color = if low_hp { t.crimson } else { pc };
             stats
                 .spawn((
                     Node {
-                        width: Val::Px(if ultra_slim {
-                            28.0
-                        } else if compact {
-                            36.0
-                        } else {
-                            48.0
-                        }),
+                        width: Val::Px(if compact { 36.0 } else { 48.0 }),
                         height: Val::Px(4.0),
                         flex_shrink: 0.0,
                         ..default()
@@ -4781,6 +4849,210 @@ fn spawn_artificer_row(
             }
         });
     });
+}
+
+/// A row of the phone's list with three or more players: one line of a fixed height, with a place of its
+/// own for the status and for the warning, so that nothing moves when they come and go.
+struct SlimRow {
+    name: String,
+    pc: Color,
+    hp: u16,
+    frac: f32,
+    dead: bool,
+    low_hp: bool,
+    is_active: bool,
+    ally: bool,
+    lives: Option<u8>,
+}
+
+impl SlimRow {
+    fn spawn<'a>(
+        self,
+        rg: &mut ChildSpawnerCommands,
+        t: &Theme,
+        find: impl Fn(&str) -> Option<(&'a QaId, &'a UiNode)>,
+        live: Option<Layer>,
+    ) {
+        let pc = self.pc;
+        let fixed = |width: f32| Node {
+            width: Val::Px(width),
+            flex_shrink: 0.0,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(2.0),
+            overflow: Overflow::clip(),
+            ..default()
+        };
+        let tag = |e: &mut EntityCommands, id: &QaId| {
+            if let Some(layer) = live {
+                e.insert((QaTag(id.clone()), layer));
+            }
+        };
+        let glow = if self.is_active {
+            pc.with_alpha(0.65)
+        } else {
+            Color::NONE
+        };
+        rg.spawn((
+            Node {
+                height: Val::Px(18.0),
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(3.0),
+                padding: UiRect::left(Val::Px(8.0)),
+                border: UiRect::new(Val::Px(3.0), Val::Px(1.0), Val::Px(1.0), Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(if self.is_active {
+                pc.with_alpha(0.11)
+            } else {
+                Color::NONE
+            }),
+            BorderColor {
+                left: if self.dead { pc.with_alpha(0.35) } else { pc },
+                top: glow,
+                right: glow,
+                bottom: if self.is_active { glow } else { t.ink_border },
+            },
+        ))
+        .with_children(|row| {
+            if self.is_active {
+                row.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(1.0),
+                        top: Val::Px(4.0),
+                        width: Val::Px(6.0),
+                        height: Val::Px(9.0),
+                        ..default()
+                    },
+                    ImageNode::new(t.active_arrow.clone()).with_color(pc),
+                ));
+            }
+            row.spawn(fixed(54.0)).with_children(|c| {
+                if self.ally {
+                    c.spawn((
+                        Node {
+                            width: Val::Px(9.0),
+                            height: Val::Px(10.0),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        ImageNode::new(t.ally.clone())
+                            .with_color(Color::WHITE.with_alpha(if self.dead { 0.4 } else { 1.0 })),
+                    ));
+                }
+                c.spawn((
+                    Text::new(self.name.clone()),
+                    TextLayout::no_wrap(),
+                    t.body_font_px(11.0),
+                    TextColor(if self.dead { pc.with_alpha(0.45) } else { pc }),
+                ));
+            });
+            // Health, and the lives of a Live Trial under it.
+            row.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(2.0),
+                ..fixed(18.0)
+            })
+            .with_children(|c| {
+                let color = if self.low_hp { t.crimson } else { pc };
+                c.spawn((
+                    Node {
+                        height: Val::Px(4.0),
+                        ..fixed(18.0)
+                    },
+                    BackgroundColor(t.void.with_alpha(0.9)),
+                ))
+                .with_children(|bar| {
+                    let mut fill = bar.spawn((
+                        Node {
+                            width: Val::Percent(self.frac * 100.0),
+                            height: Val::Percent(100.0),
+                            ..default()
+                        },
+                        BackgroundColor(color.with_alpha(if self.dead { 0.35 } else { 1.0 })),
+                    ));
+                    if let Some((id, _)) = find(".hp") {
+                        fill.insert(Bind {
+                            id: id.clone(),
+                            part: Part::ArtificerHpFill,
+                        });
+                    }
+                });
+                if let Some((id, _)) = find(".lives") {
+                    let left = self.lives.unwrap_or(0);
+                    let mut e = c.spawn(fixed(18.0));
+                    tag(&mut e, id);
+                    e.with_children(|pips| {
+                        for k in 0..sim::LIVE_TRIAL_LIVES {
+                            pips.spawn((
+                                Node {
+                                    height: Val::Px(3.0),
+                                    ..fixed(3.0)
+                                },
+                                BackgroundColor(if k < left { pc } else { pc.with_alpha(0.18) }),
+                            ));
+                        }
+                    });
+                }
+            });
+            if let Some((id, n)) = find(".hp") {
+                let mut e = row.spawn(fixed(20.0));
+                tag(&mut e, id);
+                e.with_children(|c| {
+                    c.spawn((
+                        Text::new(n.value.clone().unwrap_or_else(|| self.hp.to_string())),
+                        TextLayout::no_wrap(),
+                        t.body_font_px(11.0),
+                        TextColor(match (self.dead, self.low_hp) {
+                            (true, _) => t.ash.with_alpha(0.5),
+                            (_, true) => t.crimson,
+                            _ => t.parchment,
+                        }),
+                        Bind {
+                            id: id.clone(),
+                            part: Part::Value,
+                        },
+                    ));
+                });
+            }
+            // As tall as the row and a little wider than the picture, for a finger that asks what it means.
+            let mut status = row.spawn(Node {
+                height: Val::Px(16.0),
+                justify_content: JustifyContent::Center,
+                ..fixed(11.0)
+            });
+            if let Some((id, n)) = find(".stain") {
+                let stain = n.value.as_deref().unwrap_or("");
+                let picture = ImageNode::new(t.stain_icon(stain)).with_color(t.stain_color(stain));
+                tag(&mut status, id);
+                status.with_child((
+                    Node {
+                        height: Val::Px(9.0),
+                        ..fixed(9.0)
+                    },
+                    picture,
+                ));
+            }
+            if let Some((id, _)) = find(".danger") {
+                let mut e = row.spawn((
+                    Node {
+                        height: Val::Px(12.0),
+                        justify_content: JustifyContent::Center,
+                        ..fixed(6.0)
+                    },
+                    BackgroundColor(t.crimson),
+                ));
+                tag(&mut e, id);
+                e.with_children(|c| {
+                    c.spawn((
+                        Text::new("!"),
+                        t.body_font_px(11.0),
+                        TextColor(Color::srgb_u8(0xFF, 0xF5, 0xF5)),
+                    ));
+                });
+            }
+        });
+    }
 }
 
 /// Maps each code entry input (or code readout in `CompactTouch`) to its inline action button(s).
@@ -7860,6 +8132,40 @@ pub fn refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_puts_me_and_my_team_before_the_rivals() {
+        let list = |teams: [u8; 4], me: Option<u8>| {
+            let one = |(i, team): (usize, u8)| ui::HudArtificer {
+                id: sim::ArtificerId(i as u8),
+                team: sim::TeamId(team),
+                is_local: me == Some(i as u8),
+                hp: 120,
+                hover: 0,
+                stain: None,
+                danger: false,
+                name: String::new(),
+                seat: Some(sim::SeatId(i as u8)),
+                is_active: false,
+                lives: None,
+                down: false,
+            };
+            let artificers = teams.into_iter().enumerate().map(one).collect();
+            let hud = ui::HudFacts {
+                artificers,
+                ..Default::default()
+            };
+            [0, 1, 2, 3].map(|id| place_in_list(&hud, id))
+        };
+        assert_eq!(list([0, 1, 0, 1], Some(3)), [2, 1, 2, 0]);
+        assert_eq!(
+            list([0, 1, 2, 3], Some(3)),
+            [0; 4],
+            "everyone for themselves"
+        );
+        assert_eq!(list([0, 1, 0, 1], None), [0; 4], "a spectator");
+        assert_eq!(list([0, 1, 1, 1], Some(0)), [0; 4], "alone against three");
+    }
 
     #[test]
     fn every_shortcut_can_equip_each_emitter() {
