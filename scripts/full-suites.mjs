@@ -89,11 +89,12 @@ async function main() {
     const p = parts[name], log = join(out, `${name}.log`), json = join(out, `${name}.json`);
     await rm(json, {force: true});
     while (opt.load && Number((await readFile('/proc/loadavg', 'utf8')).split(' ')[0]) >= Number(opt.load)) await sleep(10_000);
+    const fail = (why) => { console.log(`FAIL ${name}: ${why}. No check in it ran.`); return [why]; };
     const x = spawn(process.env.XVFB ?? 'Xvfb', [`:${display}`, '-screen', '0', '1600x1000x24', '-nolisten', 'tcp'], {stdio: 'ignore'});
     let gone = false;
     x.on('error', () => { gone = true; }).on('exit', () => { gone = true; });
     await sleep(1500);
-    if (gone) return [`display :${display} did not start`];
+    if (gone) return fail(`display :${display} did not start`);
     const walk = ['node', join(repo, 'scripts/ui-walk.mjs'), '--dist', resolve(opt.dist), '--json', json, '--shots', join(out, name),
       ...(p.mobile ? ['--mobile'] : []), ...(p.inParty ? ['--suites-only', '--in-party'] : []),
       ...p.suites.map((s) => join(repo, 'tests/ui', `${s}.json`))];
@@ -105,7 +106,9 @@ async function main() {
       const late = setTimeout(() => { w.kill('SIGTERM'); done('time'); }, Number(opt.minutes) * 60_000);
       w.on('error', (e) => { clearTimeout(late); done(e.message); }).on('exit', (c, s) => { clearTimeout(late); done(c ?? s); });
     });
+    // The next part of this lane starts the same display again, which fails while this one still holds it.
     x.kill();
+    for (let n = 0; !gone && n < 50; n++) await sleep(100);
     const report = await readFile(json, 'utf8').then(JSON.parse).catch(() => null);
     const wrong = verdict(p, report, code);
     console.log(`${wrong.length ? 'FAIL' : 'pass'} ${name} (${p.suites.length + (p.extra?.length ?? 0)} checks, ${Math.round((Date.now() - t0) / 1000)} s)`);
