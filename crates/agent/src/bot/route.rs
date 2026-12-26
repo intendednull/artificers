@@ -28,16 +28,14 @@ const PATCH: i32 = 8;
 const WHIM: u32 = 4;
 /// So deep into the rock on the way is where a digging spell is aimed.
 const DIG_CELLS: usize = 7;
-/// How far one turn goes along the way, in px, and in how many straight pieces.
+/// How far one turn goes along the way, in px.
 const REACH_PX: i32 = 480;
-const LEGS: usize = 5;
-const LEG_TICKS: u16 = 400;
-/// Higher than this takes hovering, which rises 1.8 px a tick after a short start. It goes a little
-/// over the edge.
-const JUMP_PX: i32 = 30;
-const RISE_TENTHS: i32 = 18;
-const RISE_START: i32 = 8;
-const OVER_PX: i32 = 10;
+/// Longest time for it, in ticks: a turn has 1,200.
+const WALK_TICKS: i32 = 900;
+/// Cells at most between two points of a walk.
+const LINE_CELLS: usize = 14;
+/// Footholds tried from the far end, if the way there has too many corners.
+const HOLDS_TRIED: usize = 40;
 
 pub(super) struct Route {
     cols: i32,
@@ -46,6 +44,8 @@ pub(super) struct Route {
     price: Vec<u32>,
     /// The hitbox fits here.
     open: Vec<bool>,
+    /// By how much, off the middle of the cell.
+    shift: Vec<(i8, i8)>,
     /// What a cell costs on top of the step into it.
     extra: Vec<u32>,
     /// Cells of air below, up to 255.
@@ -98,6 +98,7 @@ impl Route {
             price: vec![u32::MAX; n],
             open: vec![false; n],
             extra: vec![0; n],
+            shift: vec![(0, 0); n],
             air: vec![0; n],
         };
         let t = sim.turn();
@@ -113,9 +114,12 @@ impl Route {
             for col in 0..cols {
                 let i = (row * cols + col) as usize;
                 let c = route.centre(i);
-                let open = [0, -1, 1]
+                let shift = [0i8, -1, 1]
                     .iter()
-                    .any(|dx| [0, -1, 1, -2].iter().any(|dy| fits(c.x + dx, c.y + dy)));
+                    .flat_map(|dx| [0i8, -1, 1, -2].map(|dy| (*dx, dy)))
+                    .find(|(dx, dy)| fits(c.x + i32::from(*dx), c.y + i32::from(*dy)));
+                let open = shift.is_some();
+                route.shift[i] = shift.unwrap_or_default();
                 route.open[i] = open;
                 let below = (row + 1 < rows).then(|| i + cols as usize);
                 route.air[i] = match below {
@@ -236,6 +240,11 @@ impl Route {
         way
     }
 
+    /// There is a way from `p` that a player can walk or dig.
+    pub(super) fn leads_on(&self, p: Px) -> bool {
+        self.way(p).iter().all(|&i| self.extra[i] < HARD)
+    }
+
     /// The rock on the way, up to `within` px from `p`: where to aim to dig through it, and the
     /// cells it fills.
     pub(super) fn rock_ahead(&self, p: Px, within: i32) -> Option<(Px, Vec<Px>)> {
@@ -251,29 +260,30 @@ impl Route {
         Some((at, cells))
     }
 
-    /// The part of the way that one turn can cover, in straight pieces from one foothold to the
-    /// next. Empty if it leads nowhere worth going.
-    pub(super) fn legs(&self, sim: &Sim, p: Px) -> Vec<Step> {
-        let way = self.way(p);
+    /// Walks along the way: as far as one turn goes, and one to a nearer foothold in case that
+    /// fails. Empty if it leads nowhere worth going.
+    pub(super) fn walks(&self, sim: &Sim, p: Px) -> Vec<Step> {
         let mut gone = 0;
         let mut last = p;
-        // Every place on the way where one could stand, and where on the way that is.
-        let mut holds: Vec<(usize, Px)> = Vec::new();
-        for (n, &i) in way.iter().enumerate() {
+        // The way in px, and every place on it where one could stand.
+        let mut line: Vec<Px> = Vec::new();
+        let mut holds: Vec<(usize, i32, Px)> = Vec::new();
+        for i in self.way(p) {
             if !self.open[i] {
                 break;
             }
-            let c = self.centre(i);
+            let c = self.body(i);
             gone += dist(c.x - last.x, c.y - last.y);
             last = c;
             if gone > REACH_PX {
                 break;
             }
+            line.push(c);
             if self.air[i] <= LOW_CELLS
                 && let Some(at) = foothold(sim, c)
-                && dist(at.x - p.x, at.y - p.y) >= 12
+                && dist(at.x - p.x, at.y - p.y) >= 16
             {
-                holds.push((n, at));
+                holds.push((line.len(), gone, at));
             }
         }
         let clear = |a: Px, b: Px| {
@@ -285,52 +295,47 @@ impl Route {
                 })]
             })
         };
-        let go = |to: Px| Step::MoveTo {
-            x: to.x,
-            y: to.y,
-            max_ticks: LEG_TICKS,
+        let walk = |(n, px, hold): (usize, i32, Px)| {
+            // As few points as keep to the way.
+            let mut points = Vec::new();
+            let (mut at, mut from) = (p, 0);
+            while from < n {
+                let k = (from..n)
+                    .take_while(|k| k - from < LINE_CELLS)
+                    .filter(|&k| clear(at, line[k]))
+                    .last()
+                    .unwrap_or(from);
+                at = line[k];
+                from = k + 1;
+                points.push(at);
+            }
+            points.push(hold);
+            if points.len() > crate::action::WAY_POINTS {
+                return None;
+            }
+            Some(Step::Follow {
+                way: crate::action::Way::new(&points)?,
+                max_ticks: (px * 2 + 90).min(WALK_TICKS) as u16, // clamped
+            })
         };
-        let mut legs = Vec::new();
-        let (mut at, mut on, mut from) = (p, 0, 0);
-        for _ in 0..LEGS {
-            if from >= holds.len() {
-                break;
-            }
-            // The furthest place on a line that a jump and a walk can follow, or simply the next one.
-            let k = (from..holds.len())
-                .rev()
-                .find(|&k| at.y - holds[k].1.y <= JUMP_PX && clear(at, holds[k].1))
-                .unwrap_or(from);
-            let (n, to) = holds[k];
-            if at.y - to.y > JUMP_PX {
-                // Up a shaft or a wall: to where most of the climb is, straight up, then across.
-                let mut cols: Vec<i32> = (way[on..=n].iter())
-                    .map(|&i| self.centre(i))
-                    .filter(|c| c.y < at.y)
-                    .map(|c| c.x)
-                    .collect();
-                cols.sort_unstable();
-                let x = (cols.chunk_by(|a, b| a == b))
-                    .max_by_key(|run| run.len())
-                    .map_or(at.x, |run| run[0]);
-                if (x - at.x).abs() > 4
-                    && let Some(under) = foothold(sim, Px { x, y: at.y - 4 })
-                {
-                    legs.push(go(under));
-                }
-                let rise = at.y - to.y + OVER_PX;
-                legs.push(Step::Hover {
-                    dir: None,
-                    ticks: (rise * 10 / RISE_TENTHS + RISE_START).clamp(1, 120) as u16, // clamped
-                });
-            }
-            legs.push(go(to));
-            (at, on, from) = (to, n, k + 1);
+        let Some(&(_, far, _)) = holds.last() else {
+            return Vec::new();
+        };
+        let nearer = holds.iter().rev().find(|(_, px, _)| px * 2 <= far);
+        (holds.iter().rev().take(HOLDS_TRIED).find_map(|h| walk(*h)))
+            .into_iter()
+            .chain(nearer.and_then(|h| walk(*h)))
+            .collect()
+    }
+
+    /// Where a hitbox in this search cell has its middle.
+    fn body(&self, i: usize) -> Px {
+        let c = self.centre(i);
+        let (dx, dy) = self.shift[i];
+        Px {
+            x: c.x + i32::from(dx),
+            y: c.y + i32::from(dy),
         }
-        if dist(at.x - p.x, at.y - p.y) < 16 {
-            legs.clear();
-        }
-        legs
     }
 }
 

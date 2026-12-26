@@ -394,11 +394,33 @@ impl Bot {
         let route = if best_effective {
             None
         } else {
-            route::Route::to_rivals(&cur_sim, info, &roles, &cur_me).await
+            route::Route::to_rivals(&cur_sim, info, &roles, &cur_me)
+                .await
+                .filter(|r| r.leads_on(cur_me.pos))
         };
         if !best_effective
             && let Some(steps) =
                 traps::set_trap(&cur_sim, info, self.seat, &roles, &cur_me, &cands, baseline).await
+        {
+            return with_prefix(steps);
+        }
+        // Nowhere to go but through rock: dig before pacing up and down in the pocket.
+        let shut_in = route.as_ref().is_some_and(|r| {
+            r.rock_ahead(cur_me.pos, WAY_OUT_PX).is_some()
+                && r.walks(&cur_sim, cur_me.pos).is_empty()
+        });
+        if shut_in
+            && let Some(steps) = break_out(
+                &cur_sim,
+                info,
+                self.seat,
+                &roles,
+                &cur_me,
+                baseline,
+                max_slots,
+                route.as_ref(),
+            )
+            .await
         {
             return with_prefix(steps);
         }
@@ -2633,6 +2655,8 @@ async fn reposition(
         None => dist(foe.pos.x - p.x, foe.pos.y - p.y),
     };
     let gap = left(me.pos);
+    // Along the way, a few px are only a shuffle on the spot.
+    let least = if route.is_some() { WAY_STEP_PX } else { 12 };
 
     // Whoever stops short may still be in the air.
     let land = Step::Wait { ticks: LAND_TICKS };
@@ -2643,18 +2667,9 @@ async fn reposition(
     let ahead = ((foe.pos.x - me.pos.x).abs() - ARMS_LENGTH_PX).clamp(0, APPROACH_PX);
     let room = world::walk_room(sim, me, toward, ahead);
     if room < ahead
-        && let Some(legs) = route.map(|r| r.legs(sim, me.pos))
-        && !legs.is_empty()
+        && let Some(r) = route
     {
-        let first = legs.iter().position(|s| matches!(s, Step::MoveTo { .. }));
-        let start = first.map_or(0, |i| i + 1);
-        for part in [legs.len(), start] {
-            if part > 0 && moves.last().is_none_or(|m| m.len() > part + 1) {
-                let mut mv = legs[..part].to_vec();
-                mv.push(land);
-                moves.push(mv);
-            }
-        }
+        moves.extend(r.walks(sim, me.pos).into_iter().map(|w| vec![w, land]));
         on_way = moves.len();
     }
     if room >= 16 {
@@ -2696,7 +2711,7 @@ async fn reposition(
     let mut nearer: Option<(i32, Vec<Step>)> = None;
     let (mut tried, mut seen) = (0, Vec::<Px>::new());
 
-    for (n, mut mv) in moves
+    for (n, mv) in moves
         .into_iter()
         .take(MAX_MOVES + on_way.min(1))
         .enumerate()
@@ -2704,21 +2719,9 @@ async fn reposition(
         if tried >= MAX_SPOTS {
             break;
         }
-        let Some(mut r) = crate::control::rehearse_slowly(sim, info, seat, &mv).await else {
+        let Some(r) = crate::control::rehearse_slowly(sim, info, seat, &mv).await else {
             continue;
         };
-        // Of a way in several pieces, those that work are worth going.
-        if mv.len() > 2
-            && let Some(bad) = r.reports.iter().position(|x| !x.ok && !x.partial)
-            && bad > 0
-        {
-            mv.truncate(bad);
-            mv.push(land);
-            match crate::control::rehearse_slowly(sim, info, seat, &mv).await {
-                Some(again) => r = again,
-                None => continue,
-            }
-        }
         // As rehearsed, or not at all: a move may stop short, but not fail.
         if r.reports.len() != mv.len() || r.reports.iter().any(|x| !x.ok && !x.partial) {
             continue;
@@ -2784,7 +2787,7 @@ async fn reposition(
         steps.push(Step::EndTurn);
         if top > here.max(0) + 128 && d <= gap + 12 && fallback.as_ref().is_none_or(|f| top > f.0) {
             fallback = Some((top, steps));
-        } else if d + 12 < gap && nearer.as_ref().is_none_or(|n| d < n.0) {
+        } else if d + least < gap && nearer.as_ref().is_none_or(|n| d < n.0) {
             nearer = Some((d, steps));
         }
     }

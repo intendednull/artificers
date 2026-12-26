@@ -82,10 +82,21 @@ pub struct StepReport {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Run {
-    Walk { start_x: i32 },
-    Hover { left: u16, done: u16 },
+    Walk {
+        start_x: i32,
+    },
+    Hover {
+        left: u16,
+        done: u16,
+    },
     MoveTo,
-    Wait { left: u16 },
+    Wait {
+        left: u16,
+    },
+    Follow {
+        /// The next point.
+        at: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -307,7 +318,7 @@ impl Controller {
         let start = self.step_start.take().unwrap_or([me.pos.x, me.pos.y]);
         let movement = matches!(
             step,
-            Step::Walk { .. } | Step::Hover { .. } | Step::MoveTo { .. }
+            Step::Walk { .. } | Step::Hover { .. } | Step::MoveTo { .. } | Step::Follow { .. }
         );
         if movement && !ok && self.short.is_none() {
             self.short = Some((
@@ -659,6 +670,7 @@ impl Controller {
                 Step::Walk { .. }
                 | Step::Hover { .. }
                 | Step::MoveTo { .. }
+                | Step::Follow { .. }
                 | Step::Wait { .. } => match self.start_movement(sim, me, step) {
                     Ok(buttons) => {
                         return TickInput {
@@ -743,6 +755,7 @@ impl Controller {
                     done: 0,
                 },
                 Step::Wait { ticks } => Run::Wait { left: ticks },
+                Step::Follow { .. } => Run::Follow { at: 0 },
                 _ => Run::MoveTo,
             },
             ticks: 0,
@@ -983,6 +996,39 @@ impl Controller {
                     Seek::Go(b) => Ok(b),
                 }
             }
+            (Step::Follow { way, max_ticks }, Run::Follow { at }) => {
+                let near = |q: Option<sim::Px>, r: i32| {
+                    q.is_some_and(|q| {
+                        (q.x - me.pos.x).abs() <= r && (q.y - me.pos.y).abs() <= r + 3
+                    })
+                };
+                let point = |k: usize| way.points().nth(k);
+                while point(*at + 1).is_some() && (near(point(*at), 3) || near(point(*at + 1), 3)) {
+                    *at += 1;
+                }
+                let left = way.points().len() - 1 - *at;
+                match point(*at) {
+                    None => Err((false, Some("blocked: an empty way".into()))),
+                    q if left == 0 && me.grounded && near(q, 4) => Err((true, None)),
+                    _ if p.ticks >= max_ticks || p.stall >= 40 && p.stall_y >= 40 => Err((
+                        false,
+                        Some(format!(
+                            "{}: {} with {left} points of the way left; {fuel}",
+                            if dx != 0 || dy != 0 {
+                                "partial"
+                            } else {
+                                "blocked"
+                            },
+                            if p.ticks >= max_ticks {
+                                "out of time"
+                            } else {
+                                "stuck"
+                            }
+                        )),
+                    )),
+                    Some(q) => Ok(steer(sim, me, q, p.stall, p.air_top)),
+                }
+            }
             _ => Err((false, Some("internal: step state mismatch".into()))),
         };
         p.ticks = p.ticks.saturating_add(1);
@@ -1015,6 +1061,38 @@ fn guarded(sim: &Sim, me: &ArtificerView, dir: i32) -> u8 {
     } else {
         0
     }
+}
+
+/// One tick towards the next point of a [`crate::action::Way`]: up only when below the line, and
+/// slow enough in the air not to shoot past.
+fn steer(sim: &Sim, me: &ArtificerView, to: sim::Px, stall: u16, air_top: i32) -> u8 {
+    let (dx, dy) = (to.x - me.pos.x, to.y - me.pos.y);
+    let dir = if dx.abs() > 1 { dx.signum() } else { 0 };
+    // On foot, a gentle rise is a slope or stairs until something stops it.
+    let up = (me.grounded && dy < -6 && (dx.abs() < -2 * dy || stall >= 2))
+        || (!me.grounded && dy < 0)
+        || (dir != 0 && stall >= 3 && dy < 8)
+        || brakes(me, Brake::Early { air_top });
+    let lift = if up && can_rise(me) { HOVER } else { 0 };
+    let toward = me.vx * dir;
+    let slide = if me.grounded || toward <= 0 {
+        0
+    } else {
+        toward * toward / (2 * 16 * 256)
+    };
+    let side = if dir == 0 || slide > dx.abs() {
+        // Let go on the ground, steer against the drift in the air.
+        if me.grounded {
+            0
+        } else {
+            dir_button(-me.vx.signum())
+        }
+    } else if near_edge(sim, top_left(me).0, dir) {
+        0
+    } else {
+        dir_button(dir)
+    };
+    side | lift
 }
 
 /// Brakes any airborne drift towards danger when no direction is wanted.
