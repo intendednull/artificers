@@ -57,7 +57,10 @@ const WEDGED_TICKS: u16 = 8;
 /// Ticks of one back-off (away from the target, hovering); at most [`MAX_BACKOFFS`] per step.
 const BACKOFF_TICKS: u16 = 24;
 /// Following a way ends when the next point comes no closer for this long.
-const NO_HEADWAY_TICKS: u16 = 75;
+const NO_HEADWAY_TICKS: u16 = 50;
+const AFLOAT_TICKS: u16 = 15;
+/// A jump without fuel goes 35 px up at normal gravity.
+const MAX_JUMP_PX: i32 = 34;
 /// It steps off ledges up to this high without hovering.
 const LEDGE_PX: i32 = 12;
 const MAX_BACKOFFS: u8 = 2;
@@ -1025,10 +1028,18 @@ impl Controller {
                         (*best, *since) = (gap, p.ticks);
                     }
                 }
-                let stuck = p.ticks.saturating_sub(*since) >= NO_HEADWAY_TICKS;
+                let idle = p.ticks.saturating_sub(*since);
+                // On an empty tank it can still jump, but no longer get up there.
+                let dry = me.grounded
+                    && me.hover == 0
+                    && point(*at).is_some_and(|q| me.pos.y - q.y > MAX_JUMP_PX);
+                let stuck = dry || idle >= NO_HEADWAY_TICKS;
                 match point(*at) {
                     None => Err((false, Some("blocked: an empty way".into()))),
-                    q if left == 0 && me.grounded && near(q, 4) => Err((true, None)),
+                    // Afloat, nobody ever stands.
+                    q if left == 0 && near(q, 6) && (me.grounded || idle >= AFLOAT_TICKS) => {
+                        Err((true, None))
+                    }
                     _ if p.ticks >= max_ticks || stuck => Err((
                         false,
                         Some(format!(
