@@ -9,17 +9,18 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**For the next browser update** (branch `feat/fair-starts`, same `sim_id`):
+**On top of v0.41.0 in the browser** from 2026-12-26 (same `sim_id`, so no tag; desktop gets it with the next version):
 
 - **Four maps start duels at fairer places.** Whoever went first won 72% of 480 duels between Tactical Bots (63% with a typical aim error of 3 degrees), because every duel
   on a map starts at the same two places, and there the first shot dealt twice as much as the answer. 3v3 was even. Crystal Conduit, Drowned
   Apothecary and Volcanic Forge now start at an outer pair of places, Belltower Foundry on its inner ledges. On fresh duels the first player wins 53% there (86% before), and
-  48% with the aim error (72%), with as many turns that do damage. A first shot still arrives. Acid Catacombs stays: no safe place with a first shot is fairer.
+  48% with the aim error (72%), and duels last one turn longer. A first shot still arrives. Acid Catacombs stays: no safe place with a first shot is fairer.
 - **Replays carry their map,** so one recorded today still plays after a map has changed. Replays from before find the version they were recorded on
   (`content::builtin::former_levels`). In a match, the host's map goes to everybody as bytes, so two builds with different maps cannot drift apart.
-
-**On top of v0.41.0 in the browser** from 2026-12-26 (same `sim_id`, so no tag; desktop gets it with the next version):
-
+- **A new player sees the game sooner** (2026-12-26, `scripts/perf-wait.mjs`). The Lab's music no longer shares the line with the game file; it comes
+  right after it, with the Lab's picture, and still plays 0.2 s after the first press. On an emulated slow phone at 8.1 Mbit/s the name question comes after
+  10.9 s instead of 12.8, by a party, room or spell link too; on a desktop at 50 Mbit/s after 3.1 instead of 3.3. At 1.6 Mbit/s it comes almost 10 s sooner,
+  and the music follows about 4 s after the first press.
 - **Building a first spell is easier** (2026-12-26, from a play-through that built two books by hand). Untouched books say "New book"; a rune lands behind the one the
   player tapped; a further emitter shows its price as "2+5"; waits read "every 2nd turn" and show before the choice; cards name what goes on hurting ("Lava 15/s",
   "Lightning 26+"), which some left out almost entirely (`card_gaps` compares every card with what the spell takes); "Try combos" stands beside a spell with one piece.
@@ -52,13 +53,6 @@ browser has had since v0.40.0.
 - **A slow press on a phone counts.** A button explains itself after 500 ms instead of 350.
 - **Not in it, waiting for the operator:** a limit of 45 health on what powder blasts take until your own turn ends, electric clouds counting towards the limit
   of 100, and thrown Balls that fly through airborne embers. `release/v0.41.0-all` has all three.
-
-**In the browser, on top of v0.41.0** (same `sim_id`):
-
-- **A new player sees the game sooner** (2026-12-26, `scripts/perf-wait.mjs`). The Lab's music no longer shares the line with the game file; it comes
-  right after it, with the Lab's picture, and still plays 0.2 s after the first press. On an emulated slow phone at 8.1 Mbit/s the name question comes after
-  10.9 s instead of 12.8, by a party, room or spell link too; on a desktop at 50 Mbit/s after 3.1 instead of 3.3. At 1.6 Mbit/s it comes almost 10 s sooner,
-  and the music follows about 4 s after the first press.
 
 **On top of v0.40.0 in the browser** from 2026-12-24 (same `sim_id`, so no tag; desktop gets it with the next version):
 
