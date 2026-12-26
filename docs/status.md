@@ -57,6 +57,8 @@ browser has had since v0.40.0.
   match) and sending the map (8 to 10% in Live Trials). The page grows in its first match by up to 48 MiB, then levels off.
   On an emulated slow phone, three fixes together: checking the bots' books again for every shot they try, 33 to 37 ms a second, is gone; the next
   pieces of music stop the page for at most 17 ms instead of 71; and the map takes 3.6 ms a frame instead of 4.9 to 5.9.
+- **The falling sand leaves out cells that nothing woke** (2026-12-26, `docs/perf/2026-12-26-unwoken-cells.md`). They were 48% of all visits in
+  six-player Live Trials. In V8 the automaton takes 9 to 42% less time, by map. Same results, same `SIM_VERSION`.
 
 **v0.40.0 (SIM 40, protocol 8) is live** from 2026-12-23. The desktop builds are published.
 

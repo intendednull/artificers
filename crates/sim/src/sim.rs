@@ -128,6 +128,17 @@ pub struct Sim {
     render_dirty: Vec<bool>,
     /// The dirty rectangles being scanned this tick (taken from `state.awake`). Scratch.
     cur: Vec<Span>,
+    /// Per chunk, the cells woken for the next scan, inside `state.awake`. Not state.
+    woken: Vec<ca::WokenRows>,
+    /// The woken cells of the chunks being scanned this tick, and where each chunk's are. Scratch.
+    cur_woken: Vec<ca::WokenRows>,
+    cur_slot: Vec<u16>,
+    /// The scan visits whole rectangles, not only woken cells: in a restored sim, and for tables with a
+    /// [`ca::restless`] material. The results are the same. Not state.
+    whole_rects: bool,
+    /// Counts wakes, for the check of the visits left out. Not state.
+    #[cfg(debug_assertions)]
+    wakes: u64,
     /// Scan position while the automaton runs; `None` outside the scan. Scratch.
     scan: Option<ca::ScanPos>,
     /// The last liquid cell that moved down in each column. Scratch.
@@ -554,8 +565,15 @@ impl Sim {
     fn from_state(tables: Arc<Tables>, state: State) -> Sim {
         let cw = state.w.div_ceil(CHUNK);
         let chunks = usize::from(cw) * usize::from(state.h.div_ceil(CHUNK));
+        let mats = ca::mat_infos(&tables);
         Sim {
-            mats: ca::mat_infos(&tables),
+            whole_rects: ca::restless(&mats),
+            mats,
+            woken: vec![[0; CHUNK as usize]; chunks],
+            cur_woken: Vec::new(),
+            cur_slot: Vec::new(),
+            #[cfg(debug_assertions)]
+            wakes: 0,
             liquid_falls: vec![ca::LiquidFall::default(); usize::from(state.w)],
             state,
             tables,
