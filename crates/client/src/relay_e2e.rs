@@ -756,6 +756,7 @@ fn relay_rematch_opens_fresh_joinable_room_not_zombie_lobby() {
     let (r1_open_tx, r1_open_rx) = channel::<()>();
     let (r1_ready_tx, r1_ready_rx) = channel::<()>();
     let (r2_open_tx, r2_open_rx) = channel::<String>();
+    let (r2_seen_tx, r2_seen_rx) = channel::<()>();
 
     let host_rooms = vec![("RMCH01", r1_tx.clone()), ("RMCH02", r2_tx.clone())];
     let guest_rooms = vec![("RMCH01", r1_tx), ("RMCH02", r2_tx)];
@@ -832,6 +833,8 @@ fn relay_rematch_opens_fresh_joinable_room_not_zombie_lobby() {
                 .room()
                 .is_some_and(|r| r.lobby.seats.len() == 2)
         });
+        // Leaving frees the seat at once: only after the guest has seen both.
+        r2_seen_rx.recv_timeout(Duration::from_secs(15)).unwrap();
         click(&mut c, "btn.lobby.leave");
         c.tick(16);
         assert_eq!(screen(&c), "screen.title");
@@ -889,6 +892,7 @@ fn relay_rematch_opens_fresh_joinable_room_not_zombie_lobby() {
                     .room()
                     .is_some_and(|r| r.lobby.seats.len() == 2)
         });
+        r2_seen_tx.send(()).unwrap();
         assert!(
             !c.shell
                 .snapshot()
