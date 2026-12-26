@@ -6353,33 +6353,30 @@ pub(crate) mod tests {
             }
         }
 
-        let play = |room: &mut RoomHost<Loopback>, peers: [&mut Net; 2], frames: u32| {
+        // Every tick that both have been at must be the same world. How many there were.
+        let play = |room: &mut RoomHost<Loopback>, a: &mut Net, b: &mut Net| {
             let mut humans = [HumanFrame::default(), HumanFrame::default()];
-            let [a, b] = peers;
-            for n in 0..frames {
+            let mut seen = [const { std::collections::BTreeMap::new() }; 2];
+            for n in 0..900 {
                 room.pump(wall_ms());
-                for (net, human) in [&mut *a, &mut *b].into_iter().zip(&mut humans) {
-                    human.buttons = if n % 90 < 45 { sim::buttons::RIGHT } else { 0 };
-                    human.end_turn = n % 120 == 119
+                for (k, net) in [&mut *a, &mut *b].into_iter().enumerate() {
+                    humans[k].buttons = if n % 90 < 45 { sim::buttons::RIGHT } else { 0 };
+                    humans[k].end_turn = n % 120 == 119
                         && net.human_turn()
                         && net
                             .sim()
                             .is_some_and(|s| s.turn().phase == TurnPhase::Action);
-                    net.step(16, human);
+                    net.step(16, &mut humans[k]);
+                    let sim = net.sim().unwrap();
+                    seen[k].insert(sim.tick_count(), sim.state_hash());
                 }
             }
-            for _ in 0..8 {
-                room.pump(wall_ms());
-                a.step(16, &mut HumanFrame::default());
-                b.step(16, &mut HumanFrame::default());
-            }
-            // Both keep every state they were in at a turn's start, and the room compares those too.
-            let (a, b) = (a.sim().unwrap(), b.sim().unwrap());
-            assert!(a.turn().turn >= 2, "a few turns were played");
-            (a.turn().turn, a.artificers(), b.turn().turn, b.artificers())
+            let both = seen[0].iter().filter(|(t, _)| seen[1].contains_key(t));
+            both.inspect(|(t, hash)| assert_eq!(seen[1].get(t), Some(*hash), "tick {t}"))
+                .count()
         };
-        let (turn, all, other_turn, other_all) = play(&mut room, [&mut host, &mut guest], 900);
-        assert_eq!((turn, all), (other_turn, other_all));
+        assert!(play(&mut room, &mut host, &mut guest) > 300);
+        assert!(host.sim().unwrap().turn().turn >= 2, "a few turns");
 
         // Somebody who comes back with nothing but the seat gets the bytes and the log again.
         let token = guest.session.token().cloned().unwrap();
@@ -6398,8 +6395,7 @@ pub(crate) mod tests {
             pump_relay(&mut room, &mut [&mut host, &mut back], 8);
         }
         back.begin_match();
-        let (turn, all, other_turn, other_all) = play(&mut room, [&mut host, &mut back], 900);
-        assert_eq!((turn, all), (other_turn, other_all));
+        assert!(play(&mut room, &mut host, &mut back) > 300);
     }
 
     /// Two bots in a row think a little every frame: the match goes on for everybody meanwhile,
