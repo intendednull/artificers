@@ -340,7 +340,7 @@ Carries amber privacy subtitle (`"Share P2P codes only with people you trust —
 | `btn.lobby.open_wardrobe` | Button | Opens `screen.pixel_wardrobe` (return-to-lobby breadcrumb) | Unreadies player while editing |
 | `btn.lobby.toggle_ready` | Toggle | Marks local seat Ready / Not Ready | Disabled on invalid book (`err.lobby.invalid_spellbook`) |
 | `btn.lobby.start_match` | Button (Host) | Launches `screen.match_hud` | Disabled with `err.lobby.cannot_start` if `< 2` Artificers, unready seats, or map syncing |
-| `btn.lobby.leave` | Button (`Esc`) | Leaves room → `screen.title` | Relay migrates admin; P2P host leave shows `toast.lobby.host_left` |
+| `btn.lobby.leave` | Button (`Esc`) | Leaves room → `screen.title` | Frees the seat at once. Relay migrates admin and tells the new host; P2P host leave shows `toast.lobby.host_left` |
 
 ---
 
