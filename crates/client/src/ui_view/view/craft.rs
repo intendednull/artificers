@@ -385,7 +385,14 @@ pub(super) fn tab_heading(parent: &mut ChildSpawnerCommands, t: &Theme, text: &s
         });
 }
 
-pub(super) fn rail_hint(row: &mut ChildSpawnerCommands, t: &Theme, count: usize, compact: bool) {
+pub(super) fn rail_hint(
+    row: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    items: &[(Placement, &QaId, &UiNode)],
+    layer: Option<Layer>,
+    count: usize,
+) {
+    let (t, compact) = (ctx.theme, ctx.compact());
     let text = match (compact, count) {
         (true, 1) => "Drag or double-tap an emitter",
         (false, 1) => "Drag or double-click an emitter",
@@ -404,6 +411,17 @@ pub(super) fn rail_hint(row: &mut ChildSpawnerCommands, t: &Theme, count: usize,
             ..default()
         },
     ));
+    let combos = ui::ids::BTN_CRAFT_RAIL_COMBOS.id();
+    if let Some((_, id, n)) = items.iter().find(|(_, id, _)| **id == combos) {
+        row.spawn(Node {
+            width: Val::Px(if compact { 84. } else { 120. }),
+            flex_shrink: 0.,
+            align_self: AlignSelf::Center,
+            margin: UiRect::right(Val::Px(if compact { 0. } else { 12. })),
+            ..default()
+        })
+        .with_children(|cell| pocket::button(cell, ctx, id, n, layer, &n.label, None));
+    }
 }
 
 /// These controls flank the rail so the selected rune and the result stay visible.

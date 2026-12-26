@@ -289,4 +289,20 @@ mod tests {
         tap(&mut m, "bounce");
         assert_eq!(tab(&m, 1), "Codex 2");
     }
+
+    #[test]
+    fn a_spell_with_one_piece_offers_the_examples_in_its_row() {
+        let mut m = super::super::tests::workshop();
+        let offer = ids::BTN_CRAFT_RAIL_COMBOS.id();
+        assert!(!m.view().nodes.contains_key(&offer), "an empty spell needs an emitter first");
+        tap(&mut m, "ball");
+        assert!(m.view().nodes.contains_key(&offer));
+        tap(&mut m, "bounce");
+        assert!(!m.view().nodes.contains_key(&offer));
+        select(&mut m, 1);
+        select(&mut m, 1);
+        m.update(UiAction::Click(offer.clone()));
+        assert!(m.forge.trial.is_some());
+        assert!(!m.view().nodes.contains_key(&offer), "not beside the examples themselves");
+    }
 }

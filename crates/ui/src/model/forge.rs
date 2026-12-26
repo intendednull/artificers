@@ -760,6 +760,8 @@ impl UiModel {
 
     pub(super) fn forge_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         let s = id.as_str();
+        // The same examples, offered in the spell row while a spell has only its first piece.
+        let s = if s == "btn.craft.rail_combos" { "btn.craft.combos" } else { s };
         if s == "btn.craft.combos" || self.forge.trial.is_some() {
             return self.combo_click(s);
         }
@@ -1282,6 +1284,13 @@ impl UiModel {
                 "Try the examples or compare orders of your own spell. Back keeps your draft.",
             ),
         );
+        if rail.len() == 1 && is_custom && self.cat.module("ball").is_some() {
+            v.put(
+                ids::BTN_CRAFT_RAIL_COMBOS,
+                UiNode::new(Role::Button, "Try combos")
+                    .tip("See two spells side by side, fire them and take one over."),
+            );
+        }
         v.put(
             ids::BTN_CRAFT_CLEAR_SPELL,
             UiNode::new(
