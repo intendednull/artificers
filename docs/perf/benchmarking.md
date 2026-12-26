@@ -304,6 +304,8 @@ nix develop --command node scripts/perf-load.mjs --dist dist --runs 5 --out test
 nix develop --command node scripts/perf-load.mjs --dist dist --runs 3 --throttle-kbps 10000 --out tests/out/load-10m.json
 ```
 
+What a player waits for, up to the Lab, a link's place and the first turn: `scripts/perf-wait.mjs` (phone and desktop, compressed files, real links).
+
 Release size gate: `trunk build --release --cargo-profile web && scripts/check-wasm-size.sh
 dist/*.wasm` (budget 5.5 MB brotli; operator decision 2026-12-16: keep sim opt-level 3, never
 trade runtime speed for bytes, raise budget with a PR note if a speed win needs it). Size/load
