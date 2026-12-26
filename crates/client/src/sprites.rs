@@ -988,10 +988,12 @@ pub(crate) fn ally_shield_image() -> Image {
 }
 
 /// Whether `w` fights beside the player at this screen: another seat of the same team.
-pub(crate) fn is_ally(w: &ArtificerView, local: Option<sim::SeatId>, all: &[ArtificerView]) -> bool {
-    local.is_some()
-        && w.seat != local
-        && all.iter().any(|me| me.seat == local && me.team == w.team)
+pub(crate) fn is_ally(
+    w: &ArtificerView,
+    local: Option<sim::SeatId>,
+    all: &[ArtificerView],
+) -> bool {
+    local.is_some() && w.seat != local && all.iter().any(|me| me.seat == local && me.team == w.team)
 }
 
 /// Builds the `4×1` dynamic eye-pair overlay (two bright pixels 2 px apart, tinted per state).

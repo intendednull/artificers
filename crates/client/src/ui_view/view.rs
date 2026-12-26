@@ -4667,8 +4667,11 @@ fn spawn_artificer_row(
                         flex_shrink: 0.0,
                         ..default()
                     },
-                    ImageNode::new(t.ally.clone())
-                        .with_color(Color::WHITE.with_alpha(if dead { 0.4 } else { 1.0 })),
+                    ImageNode::new(t.ally.clone()).with_color(Color::WHITE.with_alpha(if dead {
+                        0.4
+                    } else {
+                        1.0
+                    })),
                 ));
             }
             top.spawn((
