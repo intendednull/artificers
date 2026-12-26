@@ -16,6 +16,10 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   minefield, a bed of acid, a ride and a soaking. In 240 duels between Tactical Bots the median stays at 7 turns, 17 end on turn 1 (25 before) and
   every book wins 46 to 59% (36 to 65%). The Easy Bot wins 58.2% of 600 duels against the beginner stand-in (65.0%). Those numbers include a new Burning
   Veil, which waits for SIM 41: Ignis is the default book, and that is part of the `sim_id`. Saved copies keep the old recipes.
+- **High Tide is a real wave** (2026-12-26). It throws a body of water that lands on the rival and runs on, for 10 points and a wait of 3
+  turns. Its 6 extra points come from Eye of the Storm, which has one Duration and two Sizes less and waits 7 turns instead of 8. Saved copies keep the old
+  recipes. In 240 duels under the SIM 41 rules the median stays at 7 turns, none ends on turn 1, Zephyr wins 40% (51% before) and the other books 38 to 58%.
+  Zephyr has nothing to cast on 34% of its turns (33%). The Easy Bot wins 60.4% of 240 duels against the beginner stand-in (57.9%).
 - **The Tactical Bot goes where it can hit** (2026-12-25). It walks closer, digs its way out and wastes fewer turns, and won 101 of 160
   duels against the bot before it. With both seats played by it, the median duel lasts 7 turns instead of 17.
 - **Spells that split again and again are lighter to run and to draw.** A liquid jet looks up its cells instead of searching a list: that search

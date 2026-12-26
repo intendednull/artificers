@@ -52,11 +52,11 @@
     "spells": [
       ["Shock Fog", "gas element:Electricity cooldown_up"],
       ["Updraft", "ball range_up carry element:ArcaneFlux"],
-      ["High Tide", "ball element:Water"],
+      ["High Tide", "ball create_terrain:Water size_up"],
       ["Scouring Mist", "gas dig element:Water range_up"],
       ["Windbreak", "ball repulsion explosive force_up duration_up"],
       ["Steam Engine", "ball on_impact gas element:Water size_up size_up cooldown_up"],
-      ["Eye of the Storm", "ball black_hole duration_up duration_up duration_up size_up size_up on_impact gas element:Water size_up"]
+      ["Eye of the Storm", "ball black_hole duration_up duration_up size_up on_impact gas element:Water"]
     ]
   }
 ]
