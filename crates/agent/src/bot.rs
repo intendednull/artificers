@@ -408,8 +408,7 @@ impl Bot {
         }
         // Nowhere to go but through rock: dig before pacing up and down in the pocket.
         let shut_in = route.as_ref().is_some_and(|r| {
-            r.rock_ahead(cur_me.pos, WAY_OUT_PX).is_some()
-                && r.walks(&cur_sim, cur_me.pos).is_empty()
+            r.rock_ahead(cur_me.pos, WAY_OUT_PX).is_some() && r.walks(&cur_sim, &cur_me).is_empty()
         });
         if shut_in
             && let Some(steps) = break_out(
@@ -2671,7 +2670,7 @@ async fn reposition(
     if room < ahead
         && let Some(r) = route
     {
-        moves.extend(r.walks(sim, me.pos).into_iter().map(|w| vec![w, land]));
+        moves.extend(r.walks(sim, me).into_iter().map(|w| vec![w, land]));
         on_way = moves.len();
     }
     if room >= 16 {
