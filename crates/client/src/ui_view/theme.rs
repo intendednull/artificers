@@ -65,6 +65,8 @@ pub struct Theme {
     pub player_colors: Vec<Color>,
     /// Crisp 5×7 procedural right-pointing triangle (`▸`) for active roster rows and collapsed drawers.
     pub active_arrow: Handle<Image>,
+    /// The shield of a teammate, as over the head in the arena (9×10).
+    pub ally: Handle<Image>,
     /// Crisp 7×5 procedural downward triangle (`▾`) for expanded collapsible drawers.
     pub down_arrow: Handle<Image>,
     /// Crisp 7×5 procedural left-pointing wind arrow (`←`) for the match HUD pill.
@@ -506,6 +508,7 @@ impl Theme {
                 .unwrap_or_default(),
             player_colors,
             active_arrow: images.add(active_arrow_image()),
+            ally: images.add(crate::sprites::ally_shield_image()),
             down_arrow: images.add(down_arrow_image()),
             wind_left: images.add(wind_left_image()),
             wind_right: images.add(wind_right_image()),

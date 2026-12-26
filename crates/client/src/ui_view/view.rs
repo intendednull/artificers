@@ -309,8 +309,9 @@ pub fn structure_key(
             let dead = w.hp == 0;
             let _ = write!(
                 k,
-                "|w{}:{:?}:{}{}{}{}",
+                "|w{}:{}:{:?}:{}{}{}{}",
                 w.id.0,
+                w.team.0,
                 w.seat.map(|s| s.0),
                 u8::from(w.is_local),
                 u8::from(w.is_active),
@@ -1099,6 +1100,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     BackgroundColor(t.slate_bg.with_alpha(if see_through { 0.35 } else { 0.92 })),
                     BorderColor::all(t.ink_border),
                 ));
+                if live && is_match && r.name == "wizards" && !see_through {
+                    e.insert(super::roster::Panel);
+                }
             }
             if !live {
                 e.insert(BackgroundColor(Color::NONE));
@@ -4420,6 +4424,13 @@ fn spawn_forge_rail_desktop(
     }
 }
 
+/// The team of the player at this screen, if somebody else is on it.
+fn my_side(hud: &ui::HudFacts) -> Option<sim::TeamId> {
+    let me = hud.artificers.iter().find(|w| w.is_local)?;
+    let ally = |w: &&ui::HudArtificer| w.team == me.team && w.id != me.id;
+    hud.artificers.iter().find(ally).map(|_| me.team)
+}
+
 fn spawn_rows(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -4427,11 +4438,38 @@ fn spawn_rows(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
-    for (k, items) in rows {
+    // In a team match: me, my team, a line, the rivals. Otherwise the order of the seats.
+    let side = my_side(ctx.hud);
+    let place = |k: u16| {
+        let w = ctx.hud.artificers.iter().find(|w| u16::from(w.id.0) == k);
+        match side {
+            Some(team) => w.map_or(2, |w| match (w.is_local, w.team == team) {
+                (true, _) => 0,
+                (_, true) => 1,
+                _ => 2,
+            }),
+            None => 0,
+        }
+    };
+    let mut order: Vec<_> = rows.iter().collect();
+    order.sort_by_key(|(k, _)| place(**k));
+    let mut rivals = false;
+    for (k, items) in order {
         if items
             .first()
             .is_some_and(|(id, _)| id.as_str().starts_with("hud.artificer."))
         {
+            if place(*k) == 2 && !std::mem::replace(&mut rivals, true) {
+                rg.spawn((
+                    Node {
+                        height: Val::Px(2.0),
+                        margin: UiRect::vertical(Val::Px(if ctx.compact() { 1.0 } else { 3.0 })),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BackgroundColor(t.brass),
+                ));
+            }
             spawn_artificer_row(rg, ctx, *k, items, live);
             continue;
         }
@@ -4497,6 +4535,8 @@ fn spawn_artificer_row(
         .unwrap_or(usize::from(wid));
     let pc = t.player_color(seat_idx);
     let is_active = wz.is_some_and(|w| w.is_active);
+    let side = my_side(ctx.hud);
+    let ally = wz.is_some_and(|w| !w.is_local && side == Some(w.team));
     let hp_item = items.iter().find(|(id, _)| id.as_str().ends_with(".hp"));
     let stain_item = items.iter().find(|(id, _)| id.as_str().ends_with(".stain"));
     let danger_item = items
@@ -4597,7 +4637,11 @@ fn spawn_artificer_row(
         row.spawn(Node {
             flex_direction: FlexDirection::Row,
             // Align every HP bar even when P3 sits between two longer bot labels.
-            width: if ultra_slim { Val::Px(54.0) } else { Val::Auto },
+            width: match (ultra_slim, side) {
+                (true, None) => Val::Px(54.0),
+                (true, Some(_)) => Val::Px(66.0), // with room for the shield
+                _ => Val::Auto,
+            },
             flex_shrink: 0.0,
             align_items: AlignItems::Center,
             column_gap: Val::Px(if compact { 3.0 } else { 5.0 }),
@@ -4613,6 +4657,18 @@ fn spawn_artificer_row(
                         ..default()
                     },
                     ImageNode::new(t.active_arrow.clone()).with_color(pc),
+                ));
+            }
+            if ally {
+                top.spawn((
+                    Node {
+                        width: Val::Px(9.0),
+                        height: Val::Px(10.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    ImageNode::new(t.ally.clone())
+                        .with_color(Color::WHITE.with_alpha(if dead { 0.4 } else { 1.0 })),
                 ));
             }
             top.spawn((

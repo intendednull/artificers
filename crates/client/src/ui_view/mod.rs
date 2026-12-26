@@ -24,6 +24,7 @@ mod lobby_art;
 mod metalwork;
 pub mod party;
 mod rail_drag;
+mod roster;
 pub mod replay;
 mod testbox;
 pub mod theme;
@@ -87,7 +88,9 @@ impl Plugin for UiViewPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (measure, hover_style).chain().after(UiSystems::PostLayout),
+                (measure, hover_style, roster::see_through)
+                    .chain()
+                    .after(UiSystems::PostLayout),
             )
             .add_systems(Update, wardrobe_preview::animate.after(sync));
     }
