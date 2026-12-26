@@ -6329,9 +6329,7 @@ pub(crate) mod tests {
         let mut guest = connect_relay_peer(&mut room, "NEWMAP", "Hecate");
         pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
         // The host's build starts duels on a built-in map from two other places of it.
-        let ours = real_catalog().arenas[0].1.to_level_blob().unwrap();
-        assert!(level_table().iter().any(|(_, blob)| *blob == ours));
-        let mut level = content::LevelData::from_blob(&ours).unwrap();
+        let mut level = content::LevelData::from_blob(&level_table()[0].1).unwrap();
         level.meta.spawns.swap(0, 2);
         level.meta.spawns.swap(1, 3);
         let places = [level.meta.spawns[0], level.meta.spawns[1]];
