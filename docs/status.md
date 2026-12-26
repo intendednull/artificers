@@ -14,7 +14,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **Four maps start duels at fairer places.** Whoever went first won 72% of 480 duels between Tactical Bots (63% with a typical aim error of 3 degrees), because every duel
   on a map starts at the same two places, and there the first shot dealt twice as much as the answer. 3v3 was even. Crystal Conduit, Drowned
   Apothecary and Volcanic Forge now start at an outer pair of places, Belltower Foundry on its inner ledges. On fresh duels the first player wins 62%
-  there with perfect aim (86% before). With the aim error it was 48% (72%), measured before the bot's last landing fix. A first shot still arrives. Acid Catacombs stays: no safe place with a first shot is fairer.
+  there with perfect aim (86% before). With the aim error it is 55% there (72%), and 58% over all 15 maps (63%). A first shot still arrives. Acid Catacombs stays: no safe place with a first shot is fairer.
 - **Replays carry their map,** so one recorded today still plays after a map has changed. Replays from before find the version they were recorded on
   (`content::builtin::former_levels`). In a match, the host's map goes to everybody as bytes, so two builds with different maps cannot drift apart.
 - **A new player sees the game sooner** (2026-12-26, `scripts/perf-wait.mjs`). The Lab's music no longer shares the line with the game file; it comes
