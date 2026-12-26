@@ -1079,6 +1079,7 @@ impl UiModel {
             "btn.title.create_room" => {
                 self.lobby.create_name = self.profile_name.clone();
                 self.clear_errs("err.create.");
+                self.suggest_create_mode();
                 self.open(Modal::LobbyCreate);
                 Vec::new()
             }
