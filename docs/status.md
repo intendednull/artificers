@@ -14,10 +14,11 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **The Tactical Bot finds its way, and leaves traps** (2026-12-26). In team games it passed on 42% of its turns, not for
   fear of hitting its own side: in 85% of those turns no shot reached anybody, and it only ever walked straight at the nearest rival. It now
   searches the whole map for a way around walls, follows it on foot and hovering, and digs through rock when there is no other way. Bots alone in 3v3
-  pass on 26% of their turns now. A spell that waits is played on into the rival's turn, so it leaves Caldera at a rival's feet or on their way. It won
-  323 of 600 duels against the bot before it (Ignis 57 and 43 of 120, the smallest lead is Geoclast's 63 to 60). Teams of three are even, 52 to 51.
-  Planning takes 6% longer on average. The Easy Bot's 240 test duels are identical. Measured
-  with the three open rules below on.
+  pass on 26% of their turns now. A spell that waits is played on into the rival's turn, so it leaves Caldera at a rival's feet or on their way.
+  It is about as strong as before: 313 of 600 duels and 48 of 104 team matches against the bot before it. The Easy Bot plays its 240 test
+  duels exactly as in v0.41.0. In a real page, five Tactical Bots in 3v3 keep a player waiting as long as before (nine in ten turns start within
+  3.5 s on a desktop and 6.3 s on a phone slowed down four times, the worst within 7.3 and 10.5 s; before 3.7, 6.3, 9.0 and 10.3 s), and no frame is longer.
+  Measure with `ui-walk.mjs --bot-think TURNS --bot-team [--mobile --slow 4]` and the harness example `bot_passes`.
 
 **v0.41.0 (SIM 41, protocol 8) is live** from 2026-12-26; the desktop builds follow from the tag. Desktop players also get everything below that the
 browser has had since v0.40.0.
@@ -610,6 +611,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   (11 points). In 240 duels under the v0.41.0 rules no match ends on turn 1 (25 before), the median stays at 7 turns, Ignis wins 38% and the others 38 to 59%.
   The bot doesn't plan traps: it cast the waiting Caldera once in those duels, so Ignis is worth more to a player than that share says. Two more recipe
   sets, a smaller Firebomb with a wider trap and one with quicker waits, gave 38% and 33% (measured with the three open rules on, where this one also had 38%): no better, so the first one stays.
+- **Vial's Geyser can end a duel on turn 1 on Gallows Bridges** (2026-12-26): it knocks the rival off the bridge. 2 of 600 duels between Tactical Bots,
+  both on the same start (seed 3241, Vial against Vial), one from the bot before 2026-12-26 and one from the one after.
 - **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three
   or more Splits, 17 points or more. In 270 duels at a 3 degree aim error the first to act won 72% and the loser never cast in 55%. The limit on
   lingering damage doesn't cover blasts and direct hits. The [options](../playtests/league/organizer/first-cast-rules.md) need measuring again
