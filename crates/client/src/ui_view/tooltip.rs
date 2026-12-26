@@ -766,6 +766,54 @@ mod tests {
         (app, win_entity)
     }
 
+    /// Hold a rune until it explains itself, then carry it to the rail: it is added there.
+    #[test]
+    fn a_rune_dragged_after_a_long_press_lands_on_the_rail() {
+        use std::time::Duration;
+
+        use bevy::input::touch::{TouchInput, TouchPhase};
+
+        use super::super::input::HitList;
+        use super::super::view::Hit;
+
+        let card = ui::ids::CARD_CRAFT_RUNE.named("bouncy").unwrap();
+        let slot = ui::ids::SLOT_CRAFT_RUNE.at(1).unwrap();
+        for held in [0, 14] {
+            core::with(|c| {
+                *c = core::Core::with_mode(crate::play::Mode::Stub);
+                c.shell.set_layout(LayoutMode::CompactTouch);
+                c.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
+                assert_eq!(c.shell.snapshot_arc().nodes[&slot].label, "(empty)");
+            });
+            let from = Rect::from_corners(Vec2::new(500.0, 200.0), Vec2::new(620.0, 250.0));
+            let to = Rect::from_corners(Vec2::new(100.0, 100.0), Vec2::new(180.0, 150.0));
+            let (mut app, window) = touch_app(from, &card);
+            let target = (to, 1, Hit::Node(slot.clone()));
+            app.world_mut().resource_mut::<HitList>().0.push(target);
+            let mut finger = |phase, position: Vec2, frames| {
+                app.world_mut().write_message(TouchInput {
+                    phase,
+                    position,
+                    window,
+                    force: None,
+                    id: 1,
+                });
+                for _ in 0..frames {
+                    let step = Duration::from_millis(50);
+                    app.world_mut().resource_mut::<Time>().advance_by(step);
+                    app.update();
+                }
+            };
+            finger(TouchPhase::Started, from.center(), 1 + held);
+            finger(TouchPhase::Moved, from.center().lerp(to.center(), 0.5), 1);
+            finger(TouchPhase::Moved, to.center(), 1);
+            finger(TouchPhase::Ended, to.center(), 1);
+            let label = core::with(|c| c.shell.snapshot_arc().nodes[&slot].label.clone());
+            assert_ne!(label, "(empty)", "held for {} ms", held * 50);
+        }
+        core::with(|c| *c = core::Core::new());
+    }
+
     /// Slow thumbs count: only a press as long as a phone's own long press explains a button.
     #[test]
     fn a_slow_press_on_a_phone_still_presses_the_button() {

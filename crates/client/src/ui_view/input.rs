@@ -1092,7 +1092,13 @@ pub fn pointer_and_keys(
                 let pos = touch_logical_pos(t.position(), &window);
                 let role = pointer.touches.remove(&tid);
                 let tp = touch_presses.remove(&tid);
-                let long_press_consumed = tooltip.take_suppressed_touch(tid);
+                // A long press explains instead of pressing. Whoever then drags the rune away means the
+                // drag: hold, then move, is how a phone carries things.
+                let carried = tp.as_ref().is_some_and(|p| {
+                    p.dragged
+                        && matches!(&p.hit, Some(Hit::Node(id)) if rail_drag::carries(&snap, id))
+                });
+                let long_press_consumed = tooltip.take_suppressed_touch(tid) && !carried;
                 if let Some(role) = &role {
                     pointer.note_lift(role, pos);
                 }
