@@ -11,6 +11,12 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.40.0 in the browser** from 2026-12-24 (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **The Tactical Bot finds its way, and leaves traps** (2026-12-26, for the update after v0.41.0). In team games it passed on 42% of its turns, not for
+  fear of hitting its own side: in 85% of those turns no shot reached anybody, and it only ever walked straight at the nearest rival. It now
+  searches the whole map for a way around walls, follows it on foot and hovering, and digs through rock when there is no other way. Bots alone in 3v3
+  pass on 26% of their turns now. A spell that waits is played on into the rival's turn, so it leaves Caldera at a rival's feet or on their way. It won
+  323 of 600 duels against the bot before it (Ignis 57 and 43 of 120, the smallest lead is Geoclast's 63 to 60). Teams of three are even, 52 to 51.
+  Planning takes 6% longer on average. The Easy Bot's 240 test duels are identical.
 - **Five big ready-made spells reach the rival** (2026-12-25): Sandfall, Fault Seeds, Fuse Garden, Updraft and High Tide. On the same
   turns of the same matches they could hurt the rival on 3 to 7% of turns; the new recipes on 26 to 56%. They trade damage for a heap of sand, a
   minefield, a bed of acid, a ride and a soaking. In 240 duels between Tactical Bots the median stays at 7 turns, 17 end on turn 1 (25 before) and
@@ -656,6 +662,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   turns with eight shots rehearsed for each ready spell, none of them hurt the rival on more than 2 turns, while Caldera did on 8 of 12, Windbreak on 12 of 28
   and Geyser on 7 of 10. So its judging is not the reason. They need the rival close, or a second spell to set them off, which the bot doesn't plan for.
   All but Burning Veil have new recipes since 2026-12-25. It still hardly casts Sandfall: 6 times in 240 duels.
+  Since 2026-12-26 it also drops it as cover where that closes a rival's line, which is rare: 7 times in 456 turns.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
   (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of

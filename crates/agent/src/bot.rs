@@ -25,6 +25,8 @@
 //!   - Uses Swift utilities (`cleanse_splash`, `gust_wave`, `blink_step`, `vine_grapple`,
 //!     `bridge_wood`/`bridge_ice`) and proactive escape/repositioning when in danger (burning wood,
 //!     acid, lava tide, thin overhangs) or pocketed.
+//!   - Without a shot worth it: leaves a spell that waits where its rival is or will pass (`traps`),
+//!     else goes the shortest way there, around walls or through them (`route`).
 
 use sim::tables::{ConstructShape, DeliveryKind, StatusKind, UtilityKind, UtilityProps};
 use sim::{
