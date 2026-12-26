@@ -89,7 +89,7 @@ impl Comparison {
 
 /// The worst that a spell leaves behind for whoever stays in it: "Lava 15/s", or the lightning in a fog. For
 /// Lava, Acid and the clouds that is most of what they take.
-fn lasting(t: &Tables, rail: &[ModuleRef]) -> Option<String> {
+pub fn lasting(t: &Tables, rail: &[ModuleRef]) -> Option<String> {
     let targets = sim::rune_targets(t, rail);
     let active = sim::rune_activity(t, rail);
     let id = |i: usize| {

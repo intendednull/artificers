@@ -20,7 +20,7 @@ const LIFTS: [i32; 6] = [0, 15, 30, 45, 60, 75];
 const POWERS: [u8; 5] = [40, 55, 70, 85, 100];
 /// Longest flight the guide will follow.
 const FLIGHT: u16 = 600;
-/// Target distances for the test casts. Duel spawns are about 200 to 310 px apart.
+/// Target distances for the test casts. Duels start about 200 to 440 px apart.
 const TARGETS: [u16; 2] = [100, 220];
 /// A shot at arm's length, and the height of the wall in the way of another.
 const CLOSE: u16 = 40;

@@ -272,6 +272,8 @@ fn report(catalog: &ui::Catalog, e: &Entry) -> Value {
             json!({
                 "title": catalog.display_spell_name(&e.book, slot as u8),
                 "stats": sim::cast_stats(t, rail).map(strength),
+                // As on the Workshop's cards: "Lava 15/s".
+                "goes_on_hurting": ui::lasting_damage(t, rail),
                 "points": sim::spell_points(t, rail),
                 "price_before_cooldown": sim::spell_weight(t, rail),
                 "wait": sim::cooldown_turns(ticks),
@@ -929,6 +931,9 @@ mod tests {
             info["spells"][0]["stats"],
             json!({"peak_hit":14, "peak_blast":0, "extent":"ball_radius", "px":3.0})
         );
+        assert_eq!(info["spells"][0]["goes_on_hurting"], "Acid 8/s");
+        assert_eq!(info["spells"][1]["goes_on_hurting"], "Steam 10/s");
+        assert_eq!(info["spells"][2]["goes_on_hurting"], Value::Null);
         for bad in [
             "   ",
             "in\u{202e}visible",
