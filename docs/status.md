@@ -680,6 +680,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   a copy of an engine crate, since old flattened text on a newer Bevy could blank the page. Way 1 falls short because four files are used in two
   variants each and a reader can return only one. Bevy flattens declarations in a different order on each load, so compare such texts sorted.
   **Look again if Bevy ever lets a game hand over ready-made shaders for each variant.**
+- **A new player's name on the loading screen: tried and dropped** (lead, 2026-12-26). Letters hang for up to 1.3 s while the game starts up, and the game's own
+  question has to come anyway, because it also asks party guests whether to join. In portrait the field is covered (`try/name-while-loading`).
 - **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
   your own turn ends, and nothing on screen says so. Today only the Burning description does, which every Lava tooltip shows.
 - **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form
