@@ -13,8 +13,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 - **Four maps start duels at fairer places.** Whoever went first won 72% of 480 duels between Tactical Bots (63% with a typical aim error of 3 degrees), because every duel
   on a map starts at the same two places, and there the first shot dealt twice as much as the answer. 3v3 was even. Crystal Conduit, Drowned
-  Apothecary and Volcanic Forge now start at an outer pair of places, Belltower Foundry on its inner ledges. On fresh duels the first player wins 53% there (86% before), and
-  48% with the aim error (72%), and duels last one turn longer. A first shot still arrives. Acid Catacombs stays: no safe place with a first shot is fairer.
+  Apothecary and Volcanic Forge now start at an outer pair of places, Belltower Foundry on its inner ledges. On fresh duels the first player wins 62%
+  there with perfect aim (86% before). With the aim error it was 48% (72%), measured before the bot's last landing fix. A first shot still arrives. Acid Catacombs stays: no safe place with a first shot is fairer.
 - **Replays carry their map,** so one recorded today still plays after a map has changed. Replays from before find the version they were recorded on
   (`content::builtin::former_levels`). In a match, the host's map goes to everybody as bytes, so two builds with different maps cannot drift apart.
 - **A new player sees the game sooner** (2026-12-26, `scripts/perf-wait.mjs`). The Lab's music no longer shares the line with the game file; it comes
@@ -28,7 +28,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   with me and my team, turns see-through while somebody is behind it, and no longer jumps on phones ([marks](ui-and-audio-spec.md)).
 - **The Tactical Bot finds its way, sets traps and plays along in teams.** With only Tactical Bots in 3v3, 26% of turns pass without a cast (42% before). Mostly no shot
   had reached anybody, and it only ever walked straight at the nearest rival. Now it goes around walls, climbs in stages, or digs when there is no
-  other way, and it leaves Caldera where a rival stands or will pass. It is about as strong as before (313 of 600 duels against the old one), a player
+  other way, and it leaves Caldera where a rival stands or will pass. It stops 60 px short of a rival, and never on the rim of a lava
+  vat: on Volcanic Forge 23 of 128 duels had ended on turn 2 because one Firebomb threw it in, now none does. It is about as strong as before (313 of 600 duels against the old one), a player
   waits no longer for it, and the Easy Bot plays exactly as before. Measure with `ui-walk.mjs --bot-think TURNS --bot-team [--mobile --slow 4]`
   and the harness example `bot_passes`.
 - **Falling sand, water and gas take less time.** Cells that nothing woke are left out: 23% less time for the automaton in three six-player Live Trials (9 to 42% by map),
