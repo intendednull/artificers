@@ -1060,6 +1060,8 @@ fn hot_seat_bots_kick_and_admin_migration() {
         .iter()
         .position(|s| s.owner == Some(net.clients[full].conn))
         .unwrap();
+    // Bo's seat just went: once the rows have settled, a press on one means that one.
+    net.now += 1_500;
     net.lobby_op(0, LobbyOp::Kick(SeatId(six_seat as u8)));
     assert!(!net.clients[full].connected);
     assert_eq!(net.room.lobby().seats.len(), 4);
@@ -2315,6 +2317,7 @@ fn a_lobby_nobody_waits_in_keeps_its_seats_and_a_kick_is_final() {
     assert_eq!(net.room.lobby().admin, SeatId(0));
     return_with_token(&mut net, 1);
     assert_eq!(names(&net), ["Ada", "Bo"]);
+    hold(&mut net, 1_500);
     net.lobby_op(0, LobbyOp::Kick(SeatId(1)));
     return_with_token(&mut net, 1);
     assert_eq!(last_error(&net, 1), Some(ErrorCode::BadToken));
@@ -2377,4 +2380,84 @@ fn a_freed_seat_survives_the_move_to_a_new_server() {
     return_with_token(&mut net, 2);
     assert_eq!(net.clients[2].errors, []);
     assert_eq!(names(&net), ["Ada", "Bo", "Cy"]);
+}
+
+#[test]
+fn a_press_on_a_row_that_just_moved_never_hits_somebody_else() {
+    // Ada presses Kick on Cy's row 2 (or changes their team) while Bo leaves: row 2 is Dee now.
+    let ops = [
+        LobbyOp::Kick(SeatId(2)),
+        LobbyOp::SetTeam {
+            seat: SeatId(2),
+            team: TeamId(0),
+        },
+    ];
+    for op in ops {
+        let mut net = three_in_a_lobby();
+        let dee = net.join("Dee", Role::Player);
+        net.send(1, ClientMsg::LeaveSeat(SeatId(1)));
+        net.settle();
+        let before = net.room.lobby();
+        net.now += 1_499;
+        net.lobby_op(0, op.clone());
+        assert_eq!(net.room.lobby(), before, "{op:?}");
+        assert!(net.clients[dee].connected);
+        assert!(net.clients[0].errors.is_empty(), "the press does nothing");
+        // Rows above the gap never moved, and a moment later every row means itself again.
+        net.lobby_op(
+            0,
+            LobbyOp::SetTeam {
+                seat: SeatId(0),
+                team: TeamId(5),
+            },
+        );
+        assert_eq!(net.room.lobby().seats[0].team, TeamId(5));
+        net.now += 1;
+        net.lobby_op(0, op);
+        assert_ne!(net.room.lobby().seats, before.seats);
+    }
+    // The host's own kick moves the rows too, and the host saw to that: two in a row work.
+    let mut net = three_in_a_lobby();
+    net.lobby_op(0, LobbyOp::Kick(SeatId(1)));
+    net.lobby_op(0, LobbyOp::Kick(SeatId(1)));
+    assert_eq!(names(&net), ["Ada"]);
+}
+
+#[test]
+fn a_book_chosen_while_the_rows_move_reaches_its_owner() {
+    let book = |name: &str| sim::Spellbook {
+        name: name.into(),
+        spell_names: Default::default(),
+        spells: core::array::from_fn(|_| sim::SpellRef(Vec::new())),
+        ultimates: core::array::from_fn(|_| sim::SpellRef(Vec::new())),
+        swift: sim::UtilityId(0),
+    };
+    let mut net = three_in_a_lobby();
+    net.join("Dee", Role::Player);
+    // Cy still believes to sit on 2, and Dee on 3, when Bo leaves.
+    net.send(1, ClientMsg::LeaveSeat(SeatId(1)));
+    net.settle();
+    for (i, old, name) in [(2, 2, "Cy's"), (3, 3, "Dee's")] {
+        let spellbook = book(name);
+        let seat = SeatId(old);
+        net.lobby_op(i, LobbyOp::SetSpellbook { seat, spellbook });
+        assert!(net.clients[i].errors.is_empty());
+    }
+    let books = |net: &Net| -> Vec<Option<String>> {
+        let seats = net.room.lobby().seats;
+        let name = |s: proto::LobbySeat| s.spellbook.map(|b| b.name);
+        seats.into_iter().map(name).collect()
+    };
+    let want = [None, Some("Cy's".to_owned()), Some("Dee's".to_owned())];
+    assert_eq!(books(&net), want);
+    // Cy has seen the move and says 1, Dee's seat stays Dee's.
+    let (seat, spellbook) = (SeatId(1), book("New"));
+    net.lobby_op(2, LobbyOp::SetSpellbook { seat, spellbook });
+    assert_eq!(books(&net)[1].as_deref(), Some("New"));
+    // Without a move, someone else's seat is refused as ever.
+    net.now += 1_500;
+    let (seat, spellbook) = (SeatId(2), book("Mine"));
+    net.lobby_op(2, LobbyOp::SetSpellbook { seat, spellbook });
+    assert_eq!(last_error(&net, 2), Some(ErrorCode::NotAdmin));
+    assert_eq!(books(&net)[2].as_deref(), Some("Dee's"));
 }

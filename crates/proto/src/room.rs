@@ -288,6 +288,19 @@ pub(crate) enum Phase {
     Desynced(Turn),
 }
 
+/// How long after a lobby seat went away a message may still mean the rows from before: its way
+/// here, and a finger already on its way to the button.
+const SEATS_MOVED_MS: u64 = 1_500;
+
+/// A lobby seat was taken out, and every later one moved up.
+#[derive(Clone, Copy, Debug)]
+struct Moved {
+    at: u64,
+    index: u8,
+    /// The admin who kicked: they expect the rows to move.
+    by: Option<ConnId>,
+}
+
 /// Most freed lobby seats a room remembers. Past it the longest gone is forgotten.
 const MAX_PARKED: usize = MAX_SEATS as usize;
 
@@ -301,6 +314,8 @@ pub struct RoomCore {
     /// Seats the lobby freed because their player stayed away ([`RoomCore::free_away_seats`]),
     /// oldest first, at most [`MAX_PARKED`]. A returning token takes its seat back from here.
     parked: Vec<Seat>,
+    /// Lobby seats taken out in the last [`SEATS_MOVED_MS`], oldest first.
+    moved: Vec<Moved>,
     pub(crate) config: sim::MatchConfig,
     pub(crate) level: Option<BlobHash>,
     pub(crate) admin: SeatId,
@@ -321,6 +336,7 @@ impl RoomCore {
             conns: Vec::new(),
             seats: Vec::new(),
             parked: Vec::new(),
+            moved: Vec::new(),
             config: sim::MatchConfig::duel(),
             level: None,
             admin: SeatId(0),
@@ -602,6 +618,7 @@ impl RoomCore {
             conns: Vec::new(),
             seats,
             parked: Vec::new(),
+            moved: Vec::new(),
             config: body.config,
             level: body.level,
             admin: body.admin,
@@ -1169,7 +1186,13 @@ impl RoomCore {
 
     /// Takes seat `i` (which must exist) out of the lobby. Later seats move up one, and if it
     /// was the admin's the first connected human becomes admin.
-    fn remove_lobby_seat(&mut self, i: usize) -> Seat {
+    fn remove_lobby_seat(&mut self, i: usize, now: u64, by: Option<ConnId>) -> Seat {
+        self.forget_moves(now);
+        self.moved.push(Moved {
+            at: now,
+            index: i as u8, // < MAX_SEATS
+            by,
+        });
         let removed = self.seats.remove(i);
         let admin = usize::from(self.admin.0);
         if admin > i {
@@ -1182,6 +1205,46 @@ impl RoomCore {
                 .map_or(SeatId(0), |i| SeatId(i as u8)); // < MAX_SEATS
         }
         removed
+    }
+
+    fn forget_moves(&mut self, now: u64) {
+        self.moved
+            .retain(|m| now.saturating_sub(m.at) < SEATS_MOVED_MS);
+    }
+
+    /// Row `seat` may be somebody else than the admin `from` saw when they pressed.
+    fn row_just_moved(&self, from: ConnId, seat: SeatId) -> bool {
+        self.moved
+            .iter()
+            .any(|m| m.by != Some(from) && seat.0 >= m.index)
+    }
+
+    /// Refuses a message about a seat of one's own; while rows move it is only out of date.
+    fn not_your_seat(&self, from: ConnId, seat: SeatId, out: &mut Vec<Out>) {
+        if self.row_just_moved(from, seat) {
+            out.push(Out::Send(from, ServerMsg::LobbyState(self.lobby())));
+        } else {
+            err(out, from, ErrorCode::NotAdmin);
+        }
+    }
+
+    /// The seat of its own that `from` means by `seat`: that one, or the one it has moved to.
+    /// `None` if there is none, or more than one could be meant.
+    fn own_seat(&self, from: ConnId, seat: SeatId) -> Option<SeatId> {
+        let mut meant = None;
+        // The sender had seen the moves before `seen`, and not those after.
+        for seen in 0..=self.moved.len() {
+            let now_at = self.moved[seen..].iter().try_fold(seat.0, |s, m| {
+                (s != m.index).then(|| if s > m.index { s - 1 } else { s })
+            });
+            if let Some(s) = now_at.map(SeatId).filter(|s| self.owns(from, *s)) {
+                if meant.is_some_and(|m| m != s) {
+                    return None;
+                }
+                meant = Some(s);
+            }
+        }
+        meant
     }
 
     /// `LeaveSeat` in the lobby: the player left for good, so the seat is free at once and
@@ -1198,7 +1261,7 @@ impl RoomCore {
         if !self.owns(from, seat) || self.seats[i].s.kind != SeatKind::Human {
             return err(out, from, ErrorCode::NotAdmin);
         }
-        self.remove_lobby_seat(i);
+        self.remove_lobby_seat(i, now, None);
         let stays = self
             .seats
             .iter()
@@ -1276,7 +1339,7 @@ impl RoomCore {
             return;
         }
         for i in gone {
-            let mut seat = self.remove_lobby_seat(i);
+            let mut seat = self.remove_lobby_seat(i, now, None);
             seat.s.ready = false;
             if self.parked.len() >= MAX_PARKED {
                 self.parked.remove(0);
@@ -1376,6 +1439,7 @@ impl RoomCore {
         if admin_only && !self.is_admin(from) {
             return err(out, from, ErrorCode::NotAdmin);
         }
+        self.forget_moves(now);
         match op {
             LobbyOp::SetReady(ready) => {
                 for s in &mut self.seats {
@@ -1407,9 +1471,9 @@ impl RoomCore {
                 }
             }
             LobbyOp::SetSpellbook { seat, spellbook } => {
-                if !self.owns(from, seat) {
-                    return err(out, from, ErrorCode::NotAdmin);
-                }
+                let Some(seat) = self.own_seat(from, seat) else {
+                    return self.not_your_seat(from, seat, out);
+                };
                 if !crate::room_live::valid_spellbook_wire(&spellbook) {
                     return err(out, from, ErrorCode::Malformed);
                 }
@@ -1420,14 +1484,18 @@ impl RoomCore {
                 skin,
                 tombstone,
             } => {
-                if !self.owns(from, seat) {
-                    return err(out, from, ErrorCode::NotAdmin);
-                }
+                let Some(seat) = self.own_seat(from, seat) else {
+                    return self.not_your_seat(from, seat, out);
+                };
                 let s = &mut self.seats[usize::from(seat.0)].s;
                 s.skin = skin;
                 s.tombstone = tombstone;
             }
             LobbyOp::SetTeam { seat, team } => {
+                if self.row_just_moved(from, seat) {
+                    out.push(Out::Send(from, ServerMsg::LobbyState(self.lobby())));
+                    return;
+                }
                 let Some(s) = self.seats.get_mut(usize::from(seat.0)) else {
                     return err(out, from, ErrorCode::Malformed);
                 };
@@ -1521,7 +1589,11 @@ impl RoomCore {
                 if !self.is_admin(from) && !self.owns(from, seat) {
                     return err(out, from, ErrorCode::NotAdmin);
                 }
-                let removed = self.remove_lobby_seat(i);
+                if self.row_just_moved(from, seat) {
+                    out.push(Out::Send(from, ServerMsg::LobbyState(self.lobby())));
+                    return;
+                }
+                let removed = self.remove_lobby_seat(i, now, Some(from));
                 if let Some(owner) = removed.s.owner
                     && owner != from
                     && self.owned(owner).next().is_none()
