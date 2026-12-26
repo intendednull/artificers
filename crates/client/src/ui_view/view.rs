@@ -8151,11 +8151,18 @@ mod tests {
                 down: false,
             };
             let artificers = teams.into_iter().enumerate().map(one).collect();
-            let hud = ui::HudFacts { artificers, ..Default::default() };
+            let hud = ui::HudFacts {
+                artificers,
+                ..Default::default()
+            };
             [0, 1, 2, 3].map(|id| place_in_list(&hud, id))
         };
         assert_eq!(list([0, 1, 0, 1], Some(3)), [2, 1, 2, 0]);
-        assert_eq!(list([0, 1, 2, 3], Some(3)), [0; 4], "everyone for themselves");
+        assert_eq!(
+            list([0, 1, 2, 3], Some(3)),
+            [0; 4],
+            "everyone for themselves"
+        );
         assert_eq!(list([0, 1, 0, 1], None), [0; 4], "a spectator");
         assert_eq!(list([0, 1, 1, 1], Some(0)), [0; 4], "alone against three");
     }
