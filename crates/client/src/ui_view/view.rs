@@ -4570,6 +4570,13 @@ fn spawn_artificer_row(
         raw_name
     };
 
+    if ultra_slim {
+        let row = SlimRow { name, pc, hp, frac, dead, low_hp, is_active, ally, lives: wz.and_then(|w| w.lives) };
+        let find = |end: &str| items.iter().find(|(id, _)| id.as_str().ends_with(end)).copied();
+        row.spawn(rg, t, find, live);
+        return;
+    }
+
     let (border_rect, border_color, bg_color) = if is_active {
         let glow = pc.with_alpha(0.65);
         (
@@ -4607,21 +4614,11 @@ fn spawn_artificer_row(
 
     rg.spawn((
         Node {
-            flex_direction: if ultra_slim {
-                FlexDirection::Row
-            } else {
-                FlexDirection::Column
-            },
-            align_items: if ultra_slim {
-                AlignItems::Center
-            } else {
-                AlignItems::Stretch
-            },
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
             row_gap: Val::Px(if compact { 2.0 } else { 3.0 }),
             column_gap: Val::Px(4.0),
-            padding: if ultra_slim {
-                UiRect::axes(Val::Px(4.0), Val::Px(1.0))
-            } else if compact {
+            padding: if compact {
                 UiRect::axes(Val::Px(5.0), Val::Px(2.0))
             } else {
                 UiRect::axes(Val::Px(7.0), Val::Px(4.0))
@@ -4636,17 +4633,15 @@ fn spawn_artificer_row(
         // Line 1: [▸] Real Name [(You)]
         row.spawn(Node {
             flex_direction: FlexDirection::Row,
-            // Align every HP bar even when P3 sits between two longer bot labels.
-            width: match (ultra_slim, side) {
-                (true, None) => Val::Px(54.0),
-                (true, Some(_)) => Val::Px(66.0), // with room for the shield
-                _ => Val::Auto,
-            },
+            align_self: AlignSelf::FlexStart,
             flex_shrink: 0.0,
             align_items: AlignItems::Center,
             column_gap: Val::Px(if compact { 3.0 } else { 5.0 }),
+            padding: UiRect::horizontal(Val::Px(2.0)),
             ..default()
         })
+        // Keeps the letters readable over a bright wall while the list is see-through.
+        .insert(BackgroundColor(t.void.with_alpha(0.6)))
         .with_children(|top| {
             if is_active {
                 top.spawn((
@@ -4692,16 +4687,17 @@ fn spawn_artificer_row(
             align_items: AlignItems::Center,
             column_gap: Val::Px(if compact { 4.0 } else { 6.0 }),
             row_gap: Val::Px(2.0),
+            align_self: AlignSelf::FlexStart,
+            padding: UiRect::horizontal(Val::Px(2.0)),
             ..default()
         })
+        .insert(BackgroundColor(t.void.with_alpha(0.6)))
         .with_children(|stats| {
             let bar_color = if low_hp { t.crimson } else { pc };
             stats
                 .spawn((
                     Node {
-                        width: Val::Px(if ultra_slim {
-                            28.0
-                        } else if compact {
+                        width: Val::Px(if compact {
                             36.0
                         } else {
                             48.0
@@ -4840,6 +4836,178 @@ fn spawn_artificer_row(
             }
         });
     });
+}
+
+/// A row of the phone's list with three or more players: one line of a fixed height, with a place of its
+/// own for the status and for the warning, so that nothing moves when they come and go.
+struct SlimRow {
+    name: String,
+    pc: Color,
+    hp: u16,
+    frac: f32,
+    dead: bool,
+    low_hp: bool,
+    is_active: bool,
+    ally: bool,
+    lives: Option<u8>,
+}
+
+impl SlimRow {
+    fn spawn<'a>(
+        self,
+        rg: &mut ChildSpawnerCommands,
+        t: &Theme,
+        find: impl Fn(&str) -> Option<(&'a QaId, &'a UiNode)>,
+        live: Option<Layer>,
+    ) {
+        let pc = self.pc;
+        let fixed = |width: f32| Node {
+            width: Val::Px(width),
+            flex_shrink: 0.0,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(2.0),
+            overflow: Overflow::clip(),
+            ..default()
+        };
+        let tag = |e: &mut EntityCommands, id: &QaId| {
+            if let Some(layer) = live {
+                e.insert((QaTag(id.clone()), layer));
+            }
+        };
+        let glow = if self.is_active { pc.with_alpha(0.65) } else { Color::NONE };
+        rg.spawn((
+            Node {
+                height: Val::Px(18.0),
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(3.0),
+                padding: UiRect::left(Val::Px(8.0)),
+                border: UiRect::new(Val::Px(3.0), Val::Px(1.0), Val::Px(1.0), Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(if self.is_active { pc.with_alpha(0.11) } else { Color::NONE }),
+            BorderColor {
+                left: if self.dead { pc.with_alpha(0.35) } else { pc },
+                top: glow,
+                right: glow,
+                bottom: if self.is_active { glow } else { t.ink_border },
+            },
+        ))
+        .with_children(|row| {
+            if self.is_active {
+                row.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(1.0),
+                        top: Val::Px(4.0),
+                        width: Val::Px(6.0),
+                        height: Val::Px(9.0),
+                        ..default()
+                    },
+                    ImageNode::new(t.active_arrow.clone()).with_color(pc),
+                ));
+            }
+            row.spawn(fixed(54.0)).with_children(|c| {
+                if self.ally {
+                    c.spawn((
+                        Node {
+                            width: Val::Px(9.0),
+                            height: Val::Px(10.0),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        ImageNode::new(t.ally.clone())
+                            .with_color(Color::WHITE.with_alpha(if self.dead { 0.4 } else { 1.0 })),
+                    ));
+                }
+                c.spawn((
+                    Text::new(self.name.clone()),
+                    TextLayout::new_with_no_wrap(),
+                    t.body_font_px(11.0),
+                    TextColor(if self.dead { pc.with_alpha(0.45) } else { pc }),
+                ));
+            });
+            // Health, and the lives of a Live Trial under it.
+            row.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(2.0),
+                ..fixed(18.0)
+            })
+            .with_children(|c| {
+                let color = if self.low_hp { t.crimson } else { pc };
+                c.spawn((
+                    Node { height: Val::Px(4.0), ..fixed(18.0) },
+                    BackgroundColor(t.void.with_alpha(0.9)),
+                ))
+                .with_children(|bar| {
+                    let mut fill = bar.spawn((
+                        Node {
+                            width: Val::Percent(self.frac * 100.0),
+                            height: Val::Percent(100.0),
+                            ..default()
+                        },
+                        BackgroundColor(color.with_alpha(if self.dead { 0.35 } else { 1.0 })),
+                    ));
+                    if let Some((id, _)) = find(".hp") {
+                        fill.insert(Bind { id: id.clone(), part: Part::ArtificerHpFill });
+                    }
+                });
+                if let Some((id, _)) = find(".lives") {
+                    let left = self.lives.unwrap_or(0);
+                    let mut e = c.spawn(fixed(18.0));
+                    tag(&mut e, id);
+                    e.with_children(|pips| {
+                        for k in 0..sim::LIVE_TRIAL_LIVES {
+                            pips.spawn((
+                                Node { height: Val::Px(3.0), ..fixed(3.0) },
+                                BackgroundColor(if k < left { pc } else { pc.with_alpha(0.18) }),
+                            ));
+                        }
+                    });
+                }
+            });
+            if let Some((id, n)) = find(".hp") {
+                let mut e = row.spawn(fixed(20.0));
+                tag(&mut e, id);
+                e.with_children(|c| {
+                    c.spawn((
+                        Text::new(n.value.clone().unwrap_or_else(|| self.hp.to_string())),
+                        TextLayout::new_with_no_wrap(),
+                        t.body_font_px(11.0),
+                        TextColor(match (self.dead, self.low_hp) {
+                            (true, _) => t.ash.with_alpha(0.5),
+                            (_, true) => t.crimson,
+                            _ => t.parchment,
+                        }),
+                        Bind { id: id.clone(), part: Part::Value },
+                    ));
+                });
+            }
+            let mut status = row.spawn(Node { height: Val::Px(9.0), ..fixed(9.0) });
+            if let Some((id, n)) = find(".stain") {
+                let stain = n.value.as_deref().unwrap_or("");
+                status.insert(ImageNode::new(t.stain_icon(stain)).with_color(t.stain_color(stain)));
+                tag(&mut status, id);
+            }
+            if let Some((id, _)) = find(".danger") {
+                let mut e = row.spawn((
+                    Node {
+                        height: Val::Px(12.0),
+                        justify_content: JustifyContent::Center,
+                        ..fixed(6.0)
+                    },
+                    BackgroundColor(t.crimson),
+                ));
+                tag(&mut e, id);
+                e.with_children(|c| {
+                    c.spawn((
+                        Text::new("!"),
+                        t.body_font_px(11.0),
+                        TextColor(Color::srgb_u8(0xFF, 0xF5, 0xF5)),
+                    ));
+                });
+            }
+        });
+    }
 }
 
 /// Maps each code entry input (or code readout in `CompactTouch`) to its inline action button(s).

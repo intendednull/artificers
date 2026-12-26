@@ -996,6 +996,43 @@ pub(crate) fn is_ally(
     local.is_some() && w.seat != local && all.iter().any(|me| me.seat == local && me.team == w.team)
 }
 
+/// Height of the middle of a shield over the middle of its Artificer, half its height, and the room
+/// that two signs need beside each other.
+const SHIELD_UP: f32 = 17.0;
+const SHIELD_HALF: f32 = 5.0;
+const SHIELD_ROOM: f32 = 10.0;
+
+/// How far the shield of `w` moves up, so that teammates on one spot show one shield each: a pile, the
+/// lowest id at the bottom.
+fn shield_lift(w: &ArtificerView, local: Option<sim::SeatId>, all: &[ArtificerView]) -> f32 {
+    let below = |o: &&ArtificerView| {
+        o.id < w.id
+            && o.alive
+            && is_ally(o, local, all)
+            && ((o.pos.x - w.pos.x).abs() as f32) < SHIELD_ROOM
+            && ((o.pos.y - w.pos.y).abs() as f32) < SHIELD_ROOM
+    };
+    all.iter().filter(below).count() as f32 * (2.0 * SHIELD_HALF + 1.0)
+}
+
+/// How far "YOU" over the player `me` moves up, to stand on the shields that would cover it.
+pub(crate) fn you_lift(me: &ArtificerView, all: &[ArtificerView]) -> f32 {
+    // The mark reaches from here over the middle of the player to there, half as wide as that.
+    const YOU_FROM: f32 = 24.0;
+    const YOU_TO: f32 = 38.0;
+    const YOU_HALF: f32 = 9.0;
+    let mut lift = 0.0f32;
+    for w in all.iter().filter(|w| w.alive && is_ally(w, me.seat, all)) {
+        let up = (me.pos.y - w.pos.y) as f32 + SHIELD_UP + shield_lift(w, me.seat, all);
+        let (low, high) = (up - SHIELD_HALF, up + SHIELD_HALF);
+        let beside = ((w.pos.x - me.pos.x).abs() as f32) >= YOU_HALF + SHIELD_HALF;
+        if !beside && low < YOU_TO && high + 1.0 > YOU_FROM {
+            lift = lift.max(high + 1.0 - YOU_FROM);
+        }
+    }
+    lift
+}
+
 /// Builds the `4×1` dynamic eye-pair overlay (two bright pixels 2 px apart, tinted per state).
 fn eye_pair_image() -> Image {
     let mut px = vec![0u8; 4 * 4];
@@ -1754,8 +1791,11 @@ fn sync_artificers(
                 } else {
                     0.0
                 };
-                // The shield stands on the place of the diamond: 9×10 instead of 5×5.
-                let up = if ally { 17.0 } else { 14.5 };
+                let up = if ally {
+                    SHIELD_UP + shield_lift(w, actors.local_seat, &actors.artificers)
+                } else {
+                    14.5
+                };
                 pip_tf.translation = Vec3::new(0.5, up + bob, 0.2);
                 pip_tf.rotation = if anim.tumble.active {
                     Quat::from_rotation_z(-anim.tumble.angle)
@@ -2048,6 +2088,21 @@ mod tests {
         assert_eq!(allies(Some(0)), [false, false, true, false]);
         assert_eq!(allies(Some(3)), [false, true, false, false]);
         assert_eq!(allies(None), [false; 4], "a spectator has no side");
+
+        // On one spot: a pile of shields, and "YOU" on top of it.
+        let mut close = all.clone();
+        close[1].team = close[0].team;
+        let me = Some(sim::SeatId(0));
+        for w in &mut close[..3] {
+            w.pos = sim::Px { x: 200, y: 100 };
+        }
+        assert_eq!([1, 2, 3].map(|i| shield_lift(&close[i], me, &close)), [0.0, 11.0, 0.0]);
+        assert_eq!(you_lift(&close[0], &close), 10.0);
+        close[1].pos.x += 30;
+        assert_eq!(shield_lift(&close[2], me, &close), 0.0);
+        assert_eq!(you_lift(&close[0], &close), 0.0, "one shield fits under it");
+        close[2].pos.y -= 10; // one that hovers beside my head
+        assert_eq!(you_lift(&close[0], &close), 9.0);
         let img = ally_shield_image();
         assert_eq!((img.width(), img.height()), (9, 10));
     }

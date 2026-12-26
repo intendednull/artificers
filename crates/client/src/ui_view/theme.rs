@@ -67,6 +67,8 @@ pub struct Theme {
     pub active_arrow: Handle<Image>,
     /// The shield of a teammate, as over the head in the arena (9×10).
     pub ally: Handle<Image>,
+    /// A 9×9 picture for each status, for rows too narrow for its name. The last one is for the rest.
+    stain_icons: Vec<(&'static str, Handle<Image>)>,
     /// Crisp 7×5 procedural downward triangle (`▾`) for expanded collapsible drawers.
     pub down_arrow: Handle<Image>,
     /// Crisp 7×5 procedural left-pointing wind arrow (`←`) for the match HUD pill.
@@ -116,6 +118,125 @@ fn pixel_icon<const W: usize, const H: usize>(rows: [[u8; W]; H]) -> Image {
     );
     img.sampler = ImageSampler::nearest();
     img
+}
+
+/// Pictures of the statuses, `#` for a lit pixel.
+#[rustfmt::skip]
+const STAINS: [(&str, [&str; 9]); 10] = [
+    ("Wet", [
+        "....#....",
+        "....#....",
+        "...###...",
+        "..#####..",
+        "..#####..",
+        ".#######.",
+        ".#######.",
+        "..#####..",
+        "...###...",
+    ]),
+    ("Oiled", [
+        "....#....",
+        "...###...",
+        "..##.##..",
+        ".##...##.",
+        ".#.....#.",
+        ".#.....#.",
+        ".##...##.",
+        "..#####..",
+        ".........",
+    ]),
+    ("Burning", [
+        "....#....",
+        "...##....",
+        "...###.#.",
+        ".#.######",
+        ".########",
+        ".###.####",
+        ".##...##.",
+        "..#...#..",
+        "...###...",
+    ]),
+    ("Corroding", [
+        "..#......",
+        ".###.....",
+        ".###..#..",
+        "..#..###.",
+        ".....###.",
+        "#.#...#..",
+        "###.#.#.#",
+        "#########",
+        "#########",
+    ]),
+    ("Slimed", [
+        "#########",
+        "#########",
+        ".###.###.",
+        ".##...##.",
+        ".##...#..",
+        "..#...#..",
+        "..#......",
+        ".....#...",
+        ".........",
+    ]),
+    ("Choking", [
+        "..###....",
+        ".#####.#.",
+        "#########",
+        "#########",
+        ".#######.",
+        ".........",
+        "..##.##..",
+        ".##.##...",
+        ".........",
+    ]),
+    ("Chilled", [
+        "....#....",
+        ".#..#..#.",
+        "..#.#.#..",
+        "...###...",
+        "#########",
+        "...###...",
+        "..#.#.#..",
+        ".#..#..#.",
+        "....#....",
+    ]),
+    ("Shocked", [
+        "....###..",
+        "...###...",
+        "..###....",
+        ".#######.",
+        "...###...",
+        "..###....",
+        ".###.....",
+        ".##......",
+        ".........",
+    ]),
+    ("Polymorphed", [
+        ".##...##.",
+        "####.####",
+        "#.##.##.#",
+        "#########",
+        "#########",
+        "#.......#",
+        "##.....##",
+        ".#######.",
+        "..#...#..",
+    ]),
+    ("", [
+        "..#####..",
+        ".##...##.",
+        ".##...##.",
+        "......##.",
+        ".....##..",
+        "....##...",
+        "....##...",
+        ".........",
+        "....##...",
+    ]),
+];
+
+fn stain_image(rows: [&str; 9]) -> Image {
+    pixel_icon(rows.map(|r| <[u8; 9]>::try_from(r.as_bytes()).map_or([0; 9], |r| r.map(|c| u8::from(c == b'#')))))
 }
 
 // Original first-party pixel silhouettes, GPT-6.3 Astra, MIT OR Apache-2.0.
@@ -509,6 +630,7 @@ impl Theme {
             player_colors,
             active_arrow: images.add(active_arrow_image()),
             ally: images.add(crate::sprites::ally_shield_image()),
+            stain_icons: STAINS.map(|(n, rows)| (n, images.add(stain_image(rows)))).to_vec(),
             down_arrow: images.add(down_arrow_image()),
             wind_left: images.add(wind_left_image()),
             wind_right: images.add(wind_right_image()),
@@ -530,6 +652,11 @@ impl Theme {
             .get(seat % self.player_colors.len().max(1))
             .copied()
             .unwrap_or(self.cyan)
+    }
+
+    pub fn stain_icon(&self, stain: &str) -> Handle<Image> {
+        let known = self.stain_icons.iter().find(|(n, _)| *n == stain);
+        known.or(self.stain_icons.last()).map_or_else(Handle::default, |(_, h)| h.clone())
     }
 
     pub fn stain_color(&self, stain: &str) -> Color {
