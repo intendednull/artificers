@@ -8083,6 +8083,23 @@ pub(crate) mod tests {
     /// Twenty seconds of a Live Trial between two players and two bots, who all cast: each tick's
     /// stats and events, and the sim at the end.
     pub(crate) fn a_four_player_fight() -> (Sim, Vec<(sim::TickStats, Vec<SimEvent>)>) {
+        a_fight_with(60_000, 38_000)
+    }
+
+    #[test]
+    fn scan_fights() {
+        for up in [-30i32, -15, 0, 10, 20, 30, 40, 50, 60] {
+            let a = (up.rem_euclid(360) * 65_536 / 360) as u16;
+            let b = ((180 - up).rem_euclid(360) * 65_536 / 360) as u16;
+            let (_, ticks) = a_fight_with(a, b);
+            let n = ticks.windows(44).map(|w| w.iter().flat_map(|t| &t.1).filter(|e| matches!(e, SimEvent::Explosion { .. })).count()).max();
+            let busiest = ticks.windows(44).max_by_key(|w| w.iter().map(|t| t.1.len()).sum::<usize>()).unwrap();
+            let m = busiest.iter().flat_map(|t| &t.1).filter(|e| matches!(e, SimEvent::Explosion { .. })).count();
+            eprintln!("SCAN up {up} aims {a} {b}: most blasts {n:?}, in the busiest {m}, events {}", busiest.iter().map(|t| t.1.len()).sum::<usize>());
+        }
+    }
+
+    fn a_fight_with(left: u16, right: u16) -> (Sim, Vec<(sim::TickStats, Vec<SimEvent>)>) {
         let (mut room, mut a, mut b) = live_trial_room("BUSYFOUR");
         let mut now = wall_ms();
         let mut humans = [HumanFrame::default(), HumanFrame::default()];
@@ -8091,7 +8108,7 @@ pub(crate) mod tests {
             now += 16;
             room.pump(now);
             for (i, (net, human)) in [&mut a, &mut b].into_iter().zip(&mut humans).enumerate() {
-                human.aim = if i == 0 { 60_000 } else { 38_000 };
+                human.aim = if i == 0 { left } else { right };
                 if f % 15 == 0 {
                     let slot = [5, 6, 0, 2, 3][(f / 15) as usize % 5];
                     net.m.as_mut().unwrap().pending = Some(Act::Cast { slot, power: 70 });

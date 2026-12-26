@@ -1731,8 +1731,9 @@ mod tests {
             assert_eq!(builtin_level(hash).map(|(i, _)| i), Some(index));
             assert_eq!(builtin_level_title(hash).as_ref(), Some(&doc.meta.title));
         }
-        let (tables, file, expected, _) = record_on(level);
-        assert!(file.replay.blobs.is_empty());
+        // As recorded until 2026-12-26: the file names the map only by its hash.
+        let (tables, mut file, expected, _) = record_on(level);
+        file.replay.blobs.clear();
         assert_eq!(file.replay.start.level, level.blob_hash().unwrap());
         let bytes = encode_replay_file(&file).unwrap();
         let decoded = decode_replay_bytes(&bytes, &tables).unwrap();
