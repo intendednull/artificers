@@ -2947,7 +2947,11 @@ fn spawn_forge_compact_book_tab(
         .strip_prefix("tab.craft.custom.")
         .and_then(|i| i.parse::<usize>().ok())
     {
-        format!("C{}", i + 1)
+        match n.label.as_str() {
+            "New book" => "New".to_owned(),
+            name if name.starts_with("Codex ") => format!("C{}", i + 1),
+            name => truncate_chars(name, 8),
+        }
     } else {
         truncate_chars(&n.label, 8)
     };
@@ -4257,7 +4261,15 @@ fn rune_details(n: &UiNode, compact: bool) -> String {
     {
         format!("{role} · Edit")
     } else {
-        format!("{role} · {}", ui::fmt_pts(price as u16))
+        // "2+5 pts" for a further emitter. The explanation names the second part.
+        let more = (n.tooltip.iter())
+            .flat_map(|tip| &tip.chips)
+            .find_map(|c| c.strip_prefix('+')?.split(' ').next()?.parse::<i32>().ok())
+            .filter(|more| *more < price);
+        match more {
+            Some(more) => format!("{role} · {}+{more} pts", price - more),
+            None => format!("{role} · {}", ui::fmt_pts(price as u16)),
+        }
     }
 }
 

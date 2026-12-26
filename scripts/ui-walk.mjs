@@ -993,7 +993,7 @@ function checkLiveHud(snap) {
         throw Error(id + ' lacks a live cooldown in seconds');
       continue;
     }
-    if (!/(?:Every turn|\d+ turns?) · \d+(?:\.\d+)?s live\b/.test(labels) ||
+    if (!/Every (?:\d+(?:st|nd|rd|th) )?turn · \d+(?:\.\d+)?s live\b/.test(labels) ||
         !/\bPeak hit \d+ · Blast \d+\b/.test(labels) || !/\d+(?:\.\d+)?px\b/.test(labels) ||
         !/\b\d+ pts?\b/.test(labels) || /\b\d+[ -]turns?\b/.test(tip?.summary))
       throw Error(id + ' lacks comparable waits, damage or effect size');
@@ -2343,10 +2343,10 @@ async function walkEmitters(part) {
         throw Error('Wrong price or wait: ' + JSON.stringify({pts:price(n), wait:stats?.value, label}));
       return n;
     };
-    const base = await wait(12, '4 turns · 20s live');
+    const base = await wait(12, 'Every 5th turn · 20s live');
     await tab('enhancement');
     await add('cooldown_up');
-    const one = await wait(16, '3 turns · 15s live');
+    const one = await wait(16, 'Every 4th turn · 15s live');
     if (one[up].value !== '15s to 10s' || one[down].value !== '15s to 20s' || left(one) !== left(base)-4)
       throw Error('Cooldown stepper does not preview the whole spell');
     await workshopShot('cooldown');
@@ -2381,7 +2381,7 @@ async function walkEmitters(part) {
     await hit(down);
     await hit('slot.craft.rune.3');
     await hit(down);
-    await wait(24, '1 turn · 5s live');
+    await wait(24, 'Every 2nd turn · 5s live');
   }
 
   if (!part || part === 'movement') {

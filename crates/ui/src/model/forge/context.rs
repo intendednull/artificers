@@ -130,15 +130,16 @@ impl Context<'_> {
 
     /// A pending trigger leaves the next emitter open. Only a terminal
     /// bounce fork can modify the previous Ball from across that boundary.
-    pub fn tap_target(&self, m: &sim::tables::ModuleProps) -> Option<usize> {
+    /// `end` is where the rune would go ([`choices::landing`]).
+    pub fn tap_target(&self, m: &sim::tables::ModuleProps, end: usize) -> Option<usize> {
         if matches!(m.kind, ModuleKind::Delivery(_)) {
             return None;
         }
-        if let Some(i) = choices::before_split(self.t, self.rail, m) {
+        if let Some(i) = choices::before_split(self.t, &self.rail[..end], m) {
             return self.targets[i].map(usize::from);
         }
         let mut bounce = false;
-        for (i, r) in self.rail.iter().enumerate().rev() {
+        for (i, r) in self.rail[..end].iter().enumerate().rev() {
             let previous = self.t.modules.get(usize::from(r.module))?;
             match previous.kind {
                 ModuleKind::Delivery(_) => return Some(i),
@@ -146,11 +147,17 @@ impl Context<'_> {
                     if previous.id == "on_bounce"
                         && !bounce
                         && is_fork(m)
-                        && i + 1 == self.rail.len() =>
+                        && i + 1 == end =>
                 {
                     bounce = true
                 }
-                ModuleKind::Trigger(_) => return None,
+                ModuleKind::Trigger(_) => {
+                    // Behind a trigger it changes the emitter that follows, if there is one already.
+                    return (end..self.rail.len()).find(|&i| {
+                        let m = self.t.modules.get(usize::from(self.rail[i].module));
+                        m.is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+                    });
+                }
                 ModuleKind::Modifier => {}
             }
         }

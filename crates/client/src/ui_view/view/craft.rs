@@ -541,7 +541,7 @@ pub(super) fn rune_menu(
     let cols = menu.options.len().clamp(1, 4) as f32;
     let tile = ((width - 24. - (cols - 1.) * gap) / cols).floor();
     let height = if menu.material {
-        if compact { 52. } else { 68. }
+        if compact { 60. } else { 84. }
     } else if compact {
         86.
     } else {
@@ -662,6 +662,13 @@ pub(super) fn rune_menu(
                                         TextColor(if current { t.cyan } else { t.parchment }),
                                     ));
                                 });
+                                if !option.wait.is_empty() {
+                                    cell.spawn((
+                                        Text::new(option.wait.clone()),
+                                        t.body_font_px(if compact { 10.5 } else { 13. }),
+                                        TextColor(t.amber),
+                                    ));
+                                }
                                 cell.spawn((
                                     Text::new(option.effect.clone()),
                                     t.body_font_px(if compact { 10.5 } else { 13. }),

@@ -72,6 +72,8 @@ pub struct RuneOption {
     pub label: String,
     pub effect: String,
     pub price: String,
+    /// "Then every 7th turn", if the choice changes the wait.
+    pub wait: String,
 }
 pub struct RuneMenu {
     pub title: String,
@@ -130,6 +132,11 @@ impl UiModel {
         let rail = &self.book_on_rail().slot(self.forge.spell)?.0.0;
         let m = t.modules.get(usize::from(rail.get(raw)?.module))?;
         let cost = sim::spell_points(t, rail);
+        let rest = sim::spell_cooldown_turns(t, rail);
+        let wait = |trial: &[ModuleRef]| {
+            let then = super::super::comparison::new_wait(rest, sim::spell_cooldown_turns(t, trial));
+            then.unwrap_or_default()
+        };
         let mut trial = rail.clone();
         let span = rail::groups(t, rail).into_iter().find(|g| g.start == raw)?;
         trial.drain(span);
@@ -185,6 +192,7 @@ impl UiModel {
                         } else {
                             format!("{:+}", i32::from(next) - i32::from(cost))
                         },
+                        wait: wait(&trial),
                     })
                 })
                 .collect();
@@ -247,6 +255,7 @@ impl UiModel {
                     label: name.into(),
                     effect,
                     price,
+                    wait: wait(&trial),
                 })
             })
             .collect();

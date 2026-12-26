@@ -657,6 +657,15 @@ impl UiModel {
         }
     }
 
+    /// Where a tapped rune of this kind goes on `rail`.
+    fn landing(&self, rail: &[ModuleRef], kind: ModuleKind) -> usize {
+        let t = &self.cat.tables;
+        if !sim::uses_emitters(t, rail) {
+            return rail.len();
+        }
+        choices::landing(t, rail, &sim::rune_targets(t, rail), self.forge.slot, kind)
+    }
+
     fn add_module(&mut self, module: u8, at: Option<usize>) {
         let Some(props) = self.cat.tables.modules.get(usize::from(module)) else {
             return;
@@ -670,6 +679,7 @@ impl UiModel {
                 &spell.0,
                 &sim::rune_targets(&self.cat.tables, &spell.0),
                 props,
+                self.landing(&spell.0, props.kind),
             )
         {
             self.focus_rune(i);
@@ -678,9 +688,10 @@ impl UiModel {
         let material = props.materials.first().copied();
         let at = at
             .or_else(|| {
-                self.book_on_rail()
-                    .slot(w)
-                    .and_then(|(spell, _)| choices::before_split(&self.cat.tables, &spell.0, props))
+                let (spell, _) = self.book_on_rail().slot(w)?;
+                let end = self.landing(&spell.0, props.kind);
+                choices::before_split(&self.cat.tables, &spell.0[..end], props)
+                    .or((end < spell.0.len()).then_some(end))
             })
             .or_else(|| self.tap_position(props.kind));
         let Some((spell, _)) = self.edit_book().slot_mut(w) else {
@@ -772,6 +783,8 @@ impl UiModel {
             } else {
                 // The open end is both a drag target and a quick way to
                 // find the next compatible group of components.
+                // Without a selection the next rune goes there.
+                self.forge.slot = None;
                 self.forge.filter = if self.rail_groups().is_empty() { 1 } else { 0 };
             }
         } else if let Some(name) = s.strip_prefix("card.craft.rune.") {
@@ -1145,7 +1158,16 @@ impl UiModel {
             v.fam(
                 ids::TAB_CRAFT_CUSTOM,
                 i,
-                UiNode::new(Role::Tab, b.name.clone()).sel(f.sel == BookSel::Custom(i as u8)),
+                // A Codex that nobody has touched yet is where a book of one's own begins.
+                UiNode::new(
+                    Role::Tab,
+                    if *b == self.cat.fresh_book(i) {
+                        "New book".to_owned()
+                    } else {
+                        b.name.clone()
+                    },
+                )
+                .sel(f.sel == BookSel::Custom(i as u8)),
             );
         }
         let is_custom = matches!(f.sel, BookSel::Custom(_));
@@ -1222,11 +1244,7 @@ impl UiModel {
             for (i, u) in self.cat.tables.utilities.iter().enumerate() {
                 let u_title = crate::human_id(&u.id);
                 let (u_desc, u_kws) = crate::keywords::utility_summary(&u.id);
-                let cd_label = if u.cooldown_turns == 1 {
-                    "1 turn cooldown".to_owned()
-                } else {
-                    format!("{} turns cooldown", u.cooldown_turns)
-                };
+                let cd_label = super::comparison::every(u.cooldown_turns);
                 v.named(
                     ids::BTN_CRAFT_UTIL,
                     &slug(&u.id),
@@ -1480,6 +1498,13 @@ impl UiModel {
         }
         let full = rail.len() >= SPELL_MAX_MODULES;
         let (cost, cooldown_fee) = sim::spell_points_and_cooldown_fee(t, rail);
+        let rest = sim::spell_cooldown_turns(t, rail);
+        let emitters = (rail.iter())
+            .filter(|r| {
+                let m = t.modules.get(usize::from(r.module));
+                m.is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+            })
+            .count();
         let mut candidate = rail.to_vec();
         for (index, m) in t.modules.iter().enumerate() {
             if modern && !crate::workshop_card(m) {
@@ -1495,21 +1520,23 @@ impl UiModel {
             if !cat_ok {
                 continue;
             }
+            let end = self.landing(rail, m.kind);
             let replacement = modern
-                .then(|| choices::replacement(t, rail, &targets, m))
+                .then(|| choices::replacement(t, rail, &targets, m, end))
                 .flatten();
             let next = ModuleRef {
                 module: index as u8,
                 material: m.materials.first().copied(),
             };
-            let (total, next_fee) = if replacement.is_some() {
-                (cost, cooldown_fee)
+            let (total, next_fee, next_rest) = if replacement.is_some() {
+                (cost, cooldown_fee, rest)
             } else {
-                let dest = choices::before_split(t, rail, m).unwrap_or(rail.len());
+                let dest = choices::before_split(t, &rail[..end], m).unwrap_or(end);
                 candidate.insert(dest, next);
-                let quote = sim::spell_points_and_cooldown_fee(t, &candidate);
+                let (total, fee) = sim::spell_points_and_cooldown_fee(t, &candidate);
+                let rest = sim::spell_cooldown_turns(t, &candidate);
                 candidate.remove(dest);
-                quote
+                (total, fee, rest)
             };
             let price = i32::from(total) - i32::from(cost);
             let group = variants::group(&m.id).filter(|_| modern);
@@ -1532,11 +1559,25 @@ impl UiModel {
             if replacement.is_some() {
                 tooltip.chips.push("Edit choice".into());
             }
-            if modern && let Some(owner) = ctx.tap_target(m) {
+            if modern && let Some(owner) = ctx.tap_target(m, end) {
                 ctx.describe(&mut tooltip, m, owner, None);
                 tooltip
                     .chips
                     .push(format!("On {}", rail::label(rail::id(t, &rail[owner]))));
+            }
+            // The price of a further emitter is its own and a part for being one more.
+            let alone = i32::from(sim::spell_points(t, &[next]));
+            if modern && matches!(m.kind, ModuleKind::Delivery(_)) && emitters > 0 && price > alone {
+                let which = match emitters {
+                    1 => "second",
+                    2 => "third",
+                    _ => "further",
+                };
+                let more = price - alone;
+                tooltip.chips.insert(2, format!("+{more} {which} emitter"));
+            }
+            if let Some(wait) = super::comparison::new_wait(rest, next_rest).filter(|_| modern) {
+                tooltip.chips.push(wait);
             }
             if let Some(reason) = tuning::cooldown_note(&m.id, cooldown_fee, next_fee) {
                 tooltip.summary = format!("{reason} {}", tooltip.summary);
@@ -2138,7 +2179,7 @@ mod tests {
                     let turn_value = if turns == 0 {
                         "Every turn".into()
                     } else {
-                        format!("{turns} turn")
+                        super::super::comparison::every(turns)
                     };
                     for v in [
                         &seconds,

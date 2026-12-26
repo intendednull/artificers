@@ -10,16 +10,31 @@ pub(super) struct Comparison {
     pub power: Option<CastStats>,
 }
 
-fn turns(ticks: u16) -> String {
-    match sim::cooldown_turns(ticks) {
-        0 => "Every turn".into(),
-        1 => "1 turn".into(),
-        n => format!("{n} turns"),
+/// How often a spell can be cast that rests `rest` turns: "Every turn", "Every 2nd turn". A bare "1 turn" could
+/// be read as either.
+pub(super) fn every(rest: u8) -> String {
+    let n = u16::from(rest) + 1;
+    let ending = match (n % 10, n % 100) {
+        (1, x) if x != 11 => "st",
+        (2, x) if x != 12 => "nd",
+        (3, x) if x != 13 => "rd",
+        _ => "th",
+    };
+    if rest == 0 {
+        "Every turn".into()
+    } else {
+        format!("Every {n}{ending} turn")
     }
 }
 
+/// What a change does to the wait, or nothing if it stays.
+pub(super) fn new_wait(before: u8, after: u8) -> Option<String> {
+    (before != after).then(|| format!("Then {}", every(after).to_lowercase()))
+}
+
 pub(super) fn wait(ticks: u16) -> String {
-    format!("{} · {} live", turns(ticks), live_seconds(ticks))
+    let turns = every(sim::cooldown_turns(ticks));
+    format!("{turns} · {} live", live_seconds(ticks))
 }
 
 impl Comparison {
@@ -49,7 +64,7 @@ impl Comparison {
     fn line(&self, compact: bool) -> Option<String> {
         let p = self.power?;
         let size = extent(p.extent, compact);
-        let turns = turns(self.ticks);
+        let turns = every(sim::cooldown_turns(self.ticks));
         let live = live_seconds(self.ticks);
         let price = crate::fmt_pts(self.price);
         Some(if compact {
@@ -111,5 +126,24 @@ impl UiModel {
         let (spell, _) = self.hud_book_ref().slot(self.armed_spell()?)?;
         Comparison::read(&self.cat.tables, &spell.0)
             .line(self.layout == crate::LayoutMode::CompactTouch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_says_which_turn_is_the_next() {
+        let read = [0, 1, 2, 3, 10, 11, 12, 20, 21].map(every);
+        assert_eq!(
+            read,
+            [
+                "Every turn", "Every 2nd turn", "Every 3rd turn", "Every 4th turn", "Every 11th turn",
+                "Every 12th turn", "Every 13th turn", "Every 21st turn", "Every 22nd turn"
+            ]
+        );
+        assert_eq!(new_wait(1, 6).as_deref(), Some("Then every 7th turn"));
+        assert_eq!(new_wait(2, 2), None);
     }
 }

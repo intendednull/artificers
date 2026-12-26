@@ -137,7 +137,8 @@ pub(super) fn stepper(v: &mut View, t: &sim::Tables, rail: &[ModuleRef], raw: us
             "Idle".to_owned()
         } else if key == "cooldown_up" {
             let seconds = |rs| super::super::hud::live_seconds(sim::spell_cooldown_ticks(t, rs));
-            extra = format!(" Turn wait {before} to {after}.");
+            let every = |rest: usize| super::super::comparison::every(rest as u8).to_lowercase();
+            extra = format!(" Ready {} instead of {}.", every(after), every(before));
             format!("{} to {}", seconds(rail), seconds(&trial))
         } else if let Some((rays, _, terminal)) = split_info {
             let next_targets = sim::rune_targets(t, &trial);

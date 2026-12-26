@@ -8,7 +8,7 @@
     {"expect":{"node":"slot.craft.rune.3","value":"Acid"}},
     {"do":"type","id":"input.craft.spell_name","text":"Verdigris"},
     {"expect":{"node":"meter.craft.spell_budget","value":"14 pts"}},
-    {"expect":{"node":"readout.craft.spell_stats","value":"5 turns · 25s live"}},
+    {"expect":{"node":"readout.craft.spell_stats","value":"Every 6th turn · 25s live"}},
     {"do":"click","id":"btn.craft.duel"},
     {"wait":{"settled":true}},
     {"expect":{"screen":"screen.lobby_room"}},
