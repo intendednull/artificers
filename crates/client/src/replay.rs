@@ -60,15 +60,35 @@ impl ReplayContentValidator for ContentReplayValidator<'_> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Built-in starter level blob lookup (§4: built-in maps are referenced by hash, not embedded)
+// Built-in starter level blob lookup (§4: replays from before 2026-12-26 only name a built-in map by hash)
 
 /// Borrow the same starter bytes as the lobby. Do not parse and compress all
 /// of the arenas again at the end of every match.
 fn builtin_level(hash: BlobHash) -> Option<(usize, &'static [u8])> {
-    crate::play::level_table()
-        .iter()
-        .enumerate()
-        .find_map(|(i, (_, bytes))| (BlobHash::of(bytes) == hash).then_some((i, bytes.as_slice())))
+    // Every version of every shipped map: which one it is, and its bytes.
+    type Versions = Vec<(BlobHash, usize, Vec<u8>)>;
+    static T: std::sync::OnceLock<Versions> = std::sync::OnceLock::new();
+    let versions = T.get_or_init(|| {
+        let now = crate::play::level_table()
+            .iter()
+            .enumerate()
+            .map(|(i, (_, bytes))| (BlobHash::of(bytes), i, bytes.clone()));
+        let index = |id: &str| {
+            content::builtin::LEVELS
+                .iter()
+                .position(|(name, _)| *name == id)
+        };
+        let former = content::builtin::former_levels()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(id, level)| {
+                let bytes = level.to_blob().ok()?;
+                Some((BlobHash::of(&bytes), index(id)?, bytes))
+            });
+        now.chain(former).collect()
+    });
+    let (_, i, bytes) = versions.iter().find(|(h, ..)| *h == hash)?;
+    Some((*i, bytes))
 }
 
 /// What the look and the music need to know about the map of a match.
@@ -625,20 +645,17 @@ pub fn build_replay_file(
     rounds: u16,
     cast_log: &[CastLogEntry],
 ) -> ReplayFile {
-    let builtin = builtin_level(recorded_start.start.level).is_some();
     let mut blobs: Vec<(BlobHash, Vec<u8>)> = recorded_start
         .blobs
         .iter()
         .filter(|(h, _)| {
-            // §4: omit shipped built-in maps (referenced by hash), keep custom maps & skins.
-            let is_builtin_level = *h == recorded_start.start.level && builtin;
-            let referenced = *h == recorded_start.start.level
+            // §4: the map goes along even if it ships with the game, whose version may change.
+            *h == recorded_start.start.level
                 || recorded_start
                     .start
                     .seats
                     .iter()
-                    .any(|s| s.skin == Some(*h));
-            referenced && !is_builtin_level
+                    .any(|s| s.skin == Some(*h))
         })
         .cloned()
         .collect();
@@ -1735,36 +1752,65 @@ mod tests {
         assert_eq!(player.sim_mut().state_hash(), expected);
     }
 
-    /// A replay names a built-in map by the hash of its bytes. Once that map has changed, the replay
-    /// must be refused, not played on the new version.
+    /// A replay whose map is neither inside it nor known must be refused, not played on another one.
     #[test]
-    fn a_replay_on_another_version_of_a_built_in_map_is_refused() {
+    fn a_replay_on_an_unknown_version_of_a_map_is_refused() {
         let (tables, mut file, _, _) = run_recorded_real_match();
-        let (_, now) = builtin_level(file.replay.start.level).expect("a built-in map");
-        let mut level = content::LevelData::from_blob(now).unwrap();
-        level.meta.spawns.swap(0, 2);
-        level.meta.spawns.swap(1, 3);
-        let before = level.to_blob().unwrap();
-        file.replay.start.level = BlobHash::of(&before);
+        let mut level = content::LevelData::from_blob(&file.replay.blobs[0].1).unwrap();
+        level.meta.spawns.rotate_left(1);
+        let other = level.to_blob().unwrap();
+        file.replay.start.level = BlobHash::of(&other);
+        file.replay.blobs.clear();
         let why = build_sim_for_replay(&file.replay, &tables).err();
         assert!(why.is_some_and(|w| w.contains("MissingBlob")));
         // With the bytes it plays from the places it was recorded on.
-        file.replay.blobs = vec![(BlobHash::of(&before), before)];
+        file.replay.blobs = vec![(BlobHash::of(&other), other)];
         let sim = build_sim_for_replay(&file.replay, &tables).unwrap();
         for (it, place) in sim.artificers().iter().zip(&level.meta.spawns) {
             assert!((it.pos.x - i32::from(place[0])).abs() <= 2);
         }
     }
 
+    /// Recorded on 2026-12-26 on v0.41.0's Crystal Conduit, which has started duels from two other places since.
+    /// The file names the map only by its hash.
+    #[test]
+    fn a_replay_from_before_a_map_changed_its_starting_places_still_plays() {
+        let bytes = include_bytes!("../../../tests/replays/legacy/sim41-crystal-conduit.artreplay");
+        let tables = crate::play::real_catalog().tables.clone();
+        let file = decode_replay_bytes(bytes, &tables).unwrap();
+        assert!(file.replay.blobs.is_empty());
+        let start = file.replay.start.level;
+        assert!(
+            crate::play::level_table()
+                .iter()
+                .all(|(_, b)| BlobHash::of(b) != start)
+        );
+        assert_eq!(arena(start, &[]).map, Some("crystal_conduit"));
+        let sim = build_sim_for_replay(&file.replay, &tables).unwrap();
+        let at: Vec<_> = sim.artificers().iter().map(|a| a.pos.x).collect();
+        assert_eq!(at[..2], [140, 372]);
+        if file.content_hash != tables.content_hash || file.sim_version != SIM_VERSION {
+            return; // Newer rules only show its summary.
+        }
+        let last = file.summary.total_ticks;
+        let opened = open_replay(file, tables.content_hash, KeyframeBudget::Desktop, |r| {
+            build_sim_for_replay(r, &tables)
+        });
+        let OpenedReplay::Playable(mut player) = opened.unwrap() else {
+            panic!("a replay of the rules in force plays");
+        };
+        player.seek(last).unwrap();
+        assert_eq!(player.current_tick(), last);
+    }
+
     #[test]
     fn recorded_match_rbrp_round_trip_and_deterministic_playback_hash_parity() {
         let (tables, file, expected_final_hash, live_cast_log) = run_recorded_real_match();
 
-        // Starter map should not be embedded in `blobs` (§4).
-        assert!(
-            file.replay.blobs.is_empty(),
-            "built-in starter map should be referenced by hash, not embedded"
-        );
+        // The map goes along, so that the replay outlives a change to it (§4).
+        let level = file.replay.start.level;
+        assert_eq!(file.replay.blobs.len(), 1);
+        assert_eq!(BlobHash::of(&file.replay.blobs[0].1), level);
 
         // Encode -> decode round-trip through `arrp1.<base64url>` and §5 ContentReplayValidator.
         let code = encode_replay_code(&file).expect("encode replay code");

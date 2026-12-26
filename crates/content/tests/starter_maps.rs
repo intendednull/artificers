@@ -299,7 +299,7 @@ fn drowned_apothecary() -> LevelData {
         WindProfile::Calm,
         c,
         // Duel on the lower shelves, 260 px apart; then the cliffs.
-        mirrored_spawns(&[[126, 127], [40, 169]]),
+        mirrored_spawns(&[[40, 169], [126, 127]]),
     )
 }
 
@@ -619,7 +619,7 @@ fn crystal_conduit() -> LevelData {
         65,
         WindProfile::Calm,
         c,
-        mirrored_spawns(&[[140, 133], [32, 179], [34, 83]]),
+        mirrored_spawns(&[[34, 83], [32, 179], [140, 133]]),
     )
 }
 
@@ -895,7 +895,7 @@ fn volcanic_forge() -> LevelData {
         100,
         WindProfile::Calm,
         c,
-        mirrored_spawns(&[[112, 139], [38, 211], [36, 73]]),
+        mirrored_spawns(&[[36, 73], [38, 211], [112, 139]]),
     )
 }
 
