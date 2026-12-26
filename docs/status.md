@@ -53,6 +53,13 @@ browser has had since v0.40.0.
 - **Not in it, waiting for the operator:** a limit of 45 health on what powder blasts take until your own turn ends, electric clouds counting towards the limit
   of 100, and thrown Balls that fly through airborne embers. `release/v0.41.0-all` has all three.
 
+**In the browser, on top of v0.41.0** (same `sim_id`):
+
+- **A new player sees the game sooner** (2026-12-26, `scripts/perf-wait.mjs`). The Lab's music no longer shares the line with the game file; it comes
+  right after it, with the Lab's picture, and still plays 0.2 s after the first press. On an emulated slow phone at 8.1 Mbit/s the name question comes after
+  10.9 s instead of 12.8, by a party, room or spell link too; on a desktop at 50 Mbit/s after 3.1 instead of 3.3. At 1.6 Mbit/s it comes almost 10 s sooner,
+  and the music follows about 4 s after the first press.
+
 **On top of v0.40.0 in the browser** from 2026-12-24 (same `sim_id`, so no tag; desktop gets it with the next version):
 
 - **Five big ready-made spells reach the rival** (2026-12-25): Sandfall, Fault Seeds, Fuse Garden, Updraft and High Tide. On the same

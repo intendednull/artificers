@@ -1258,6 +1258,7 @@ async function loadManifest() {
       const boot = window.__artificers_music_preload;
       window.__artificers_music_preload = null;
       bootMenuTrackP = boot.menuTrack || null;
+      boot.start?.(); // The game runs, so its file is in, whatever the page noticed.
       if (boot.manifest) data = await boot.manifest;
     }
     if (!data) {

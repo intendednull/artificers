@@ -117,16 +117,19 @@
     <link data-trunk rel="copy-file" href="../content/fonts/Jacquard12-Regular.ttf" />
     <script>
       // Keep the five-minute manifest cache separate from the retired twelve tracks.
-      // Prefetch the soundtrack and first Lab loop in parallel with the WASM download
-      // so menu music starts immediately on boot without waiting on a post-WASM fetch
-      // (Audio-Polish).
+      // The first Lab loop is fetched as soon as the game file is in, not beside it: on a phone's
+      // line the two together kept a new player waiting 1.7 s longer. It still arrives during the
+      // seconds of start-up, together with the Lab's picture (`hub/picture.js`).
       (function () {
         try {
           var manifestUrl = new URL('music/manifest.json?score=3', document.baseURI);
           var manifestP = fetch(manifestUrl.href)
             .then(function (r) { return r.ok ? r.json() : null; })
             .catch(function () { return null; });
-          var trackP = manifestP.then(function (data) {
+          var start;
+          var arrived = new Promise(function (go) { start = go; });
+          window.addEventListener('artificers-downloaded', start, { once: true });
+          var trackP = arrived.then(function () { return manifestP; }).then(function (data) {
             var tracks = data && data.slots && data.slots.menu;
             if (!Array.isArray(tracks) || tracks.length === 0) return null;
             var keepers = tracks.filter(function (t) { return !!t.saved; });
@@ -160,7 +163,7 @@
               .then(function (ab) { return ab ? { slot: 'menu', track: track, url: audioUrl, ab: ab } : null; })
               .catch(function () { return null; });
           }).catch(function () { return null; });
-          window.__artificers_music_preload = { manifest: manifestP, menuTrack: trackP };
+          window.__artificers_music_preload = { manifest: manifestP, menuTrack: trackP, start: start };
         } catch (_) {}
       })();
     </script>
