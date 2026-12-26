@@ -825,9 +825,12 @@ mod tests {
 
         let card = ui::ids::CARD_CRAFT_RUNE.named("element").unwrap();
         core::with(|c| {
-            *c = core::Core::with_mode(crate::play::Mode::Stub);
+            *c = core::Core::new();
             c.shell.set_layout(LayoutMode::CompactTouch);
             c.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
+            c.act(ui::UiAction::Click(ui::ids::TAB_CRAFT_CUSTOM.at(0).unwrap()));
+            let node = &c.shell.snapshot_arc().nodes[&card];
+            assert!(node.enabled && node.tooltip.is_some());
         });
         let rect = Rect::from_corners(Vec2::new(500.0, 200.0), Vec2::new(620.0, 250.0));
         let (mut app, window) = touch_app(rect, &card);
