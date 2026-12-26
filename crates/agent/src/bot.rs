@@ -45,6 +45,8 @@ use crate::think::{Notes, breathe, finish};
 use crate::world::{self, Danger, blocks, dist, line_of_sight, walk_room};
 use crate::{Controller, MatchInfo, angle_from_decideg, decideg_from_angle};
 
+mod traps;
+
 /// Preview horizon for bots: 5 s of flight.
 const HORIZON: u16 = 300;
 /// Easy rejects shots landing closer than this to itself.
@@ -172,6 +174,8 @@ struct Candidate {
     power: u8,
     /// Heuristic score (higher is better).
     score: i32,
+    /// Where it comes down, as far as the preview sees (Tactical only).
+    at: Option<Px>,
 }
 
 /// Verified end-of-turn outcome of a candidate plan replayed on a cloned sim.
@@ -381,6 +385,12 @@ impl Bot {
         let best_effective =
             best_out.is_some_and(|o| o.dealt > 0 || o.tactical_gain >= MIN_SETUP_GAIN);
         let here_score = cands.first().map_or(0, |c| c.score);
+        if !best_effective
+            && let Some(steps) =
+                traps::set_trap(&cur_sim, info, self.seat, &roles, &cur_me, &cands, baseline).await
+        {
+            return with_prefix(steps);
+        }
         if !best_effective && cur_me.hp > LOW_HP {
             if let Some(moved) = reposition(
                 &cur_sim,
@@ -413,6 +423,13 @@ impl Bot {
         .await
         {
             return with_prefix(def_steps);
+        }
+        if !best_effective
+            && let Some(steps) =
+                traps::take_cover(&cur_sim, info, self.seat, &roles, &cur_me, &cands, baseline)
+                    .await
+        {
+            return with_prefix(steps);
         }
         if !best_effective && cur_me.hp <= LOW_HP {
             if let Some(moved) = reposition(
@@ -723,6 +740,7 @@ async fn candidates(
                             aim,
                             power,
                             score,
+                            at: None,
                         });
                     }
                 }
@@ -820,6 +838,7 @@ async fn candidates(
                             aim,
                             power,
                             score,
+                            at: effective_landing(&prof.shot, end, &pv.path),
                         };
                         if c.score > lead.map_or(0, |l| l.score) {
                             lead = Some(c);
@@ -2818,6 +2837,7 @@ mod tests {
                 aim: 200,
                 power: 80,
                 score: i32::from(slot) * 10,
+                at: None,
             })
             .collect();
         let slots = |list: Vec<Candidate>| list.into_iter().map(|c| c.slot).collect::<Vec<_>>();
