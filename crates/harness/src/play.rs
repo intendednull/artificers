@@ -43,6 +43,8 @@ pub struct MatchSpec {
     pub seats: Vec<SeatKind>,
     /// Spellbook per seat by name (`Geoclast`, `Ignis`, `Vial`, `Volta`); `None` = the default book.
     pub books: Vec<Option<String>>,
+    /// Seats take turns in joining this many teams; `None` = everyone for themselves.
+    pub teams: Option<u8>,
     pub config: MatchConfig,
     /// Hard stop, in ticks: reaching it is a softlock.
     pub max_ticks: u32,
@@ -55,6 +57,7 @@ impl MatchSpec {
             seed,
             seats: vec![p1, p2],
             books: vec![None, None],
+            teams: None,
             config: MatchConfig::duel(),
             max_ticks: 400_000,
         }
@@ -127,7 +130,10 @@ pub fn start(spec: &MatchSpec) -> Result<(Arc<sim::Tables>, MatchInit, Sim), Str
                 .ok_or_else(|| format!("unknown spellbook {name:?}"))?,
         };
         seats.push(content::LocalSeat {
-            team: TeamId(u8::try_from(i).map_err(|_| "too many seats")?),
+            team: TeamId(match spec.teams {
+                Some(n) => (i % usize::from(n.max(1))) as u8,
+                None => u8::try_from(i).map_err(|_| "too many seats")?,
+            }),
             spellbook: book,
             skin: None,
         });

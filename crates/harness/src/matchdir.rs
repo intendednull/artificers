@@ -169,6 +169,7 @@ impl MatchFile {
             seed: self.seed,
             seats: vec![SeatKind::Pass; self.seats.len()],
             books: self.books.clone(),
+            teams: None,
             config,
             max_ticks: self.max_ticks,
         }
