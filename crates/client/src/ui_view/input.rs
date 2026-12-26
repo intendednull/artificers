@@ -257,6 +257,9 @@ impl RuneTaps {
                         c.act(UiAction::Hover(id.clone()));
                         return;
                     }
+                } else if !card && n.label != "(empty)" && !n.selected {
+                    // Both clicks fell into this frame: the first one would have selected it.
+                    c.act(action.clone());
                 }
             }
         }
@@ -2339,6 +2342,24 @@ mod tests {
         assert_eq!(tap(&slot, 700, false), "Bouncy");
         assert_eq!(tap(&slot, 710, false), "Spark Bolt");
         assert_eq!(tap(&slot, 720, false), "Spark Bolt");
+
+        // A page that draws slowly sees both clicks in one frame, also on a rune not selected yet.
+        let mut c = core::Core::with_mode(crate::play::Mode::Stub);
+        c.act(UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
+        let mut taps = RuneTaps::default();
+        let label = |c: &core::Core| c.shell.snapshot_arc().nodes[&slot].label.clone();
+        assert!(!c.shell.snapshot_arc().nodes[&slot].selected);
+        let before = label(&c);
+        let both = Press {
+            first_tap: Some(Tap {
+                at: Duration::ZERO,
+                frame: 0,
+            }),
+            ..Default::default()
+        };
+        let click = UiAction::Click(slot.clone());
+        taps.dispatch(&mut c, click, &both, Duration::ZERO, None);
+        assert_ne!(label(&c), before);
     }
 
     #[test]
