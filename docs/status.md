@@ -19,8 +19,8 @@ browser has had since v0.40.0.
   turn. Burning Veil is a cloud of fire that hangs for a turn, and Fire Drill is shorter and waits 4 turns.
 - **High Tide is a real wave** (2026-12-26). It throws a body of water that lands on the rival and runs on, for 10 points and a wait of 3
   turns. Its 6 extra points come from Eye of the Storm, which has one Duration and two Sizes less and waits 7 turns instead of 8. Saved copies keep the old
-  recipes. In 240 duels under the SIM 41 rules the median stays at 7 turns, none ends on turn 1, Zephyr wins 40% (51% before) and the other books 38 to 58%.
-  Zephyr has nothing to cast on 34% of its turns (33%). The Easy Bot wins 60.4% of 240 duels against the beginner stand-in (57.9%).
+  recipes. In 240 duels under the v0.41.0 rules the median stays at 7 turns, none ends on turn 1, Zephyr wins 38% (51% before) and the other books 38 to 59%.
+  Zephyr has nothing to cast on 34% of its turns (33%). The Easy Bot wins 60.0% of 240 duels against the beginner stand-in (57.5%).
 - **A slow press on a phone counts.** A button explains itself after 500 ms instead of 350.
 - **Not in it, waiting for the operator:** a limit of 45 health on what powder blasts take until your own turn ends, electric clouds counting towards the limit
   of 100, and thrown Balls that fly through airborne embers. `release/v0.41.0-all` has all three.
@@ -597,9 +597,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **Every first-turn knockout between Tactical Bots is Ignis' Caldera** (2026-12-25): 25 of 240 duels with the books of v0.40.0, on seven maps from 197 to
   308 px apart, always by whoever goes first. SIM 41 has When Near instead of On Impact, so
   the volcano waits for someone to come near. Burning Veil is a cloud of fire that hangs for a turn (16 points), and Fire Drill is shorter but waits 4 turns
-  (11 points). In 240 duels under the SIM 41 rules no match ends on turn 1 (25 before), the median stays at 7 turns, Ignis wins 38% and the others 51 to 57%.
+  (11 points). In 240 duels under the v0.41.0 rules no match ends on turn 1 (25 before), the median stays at 7 turns, Ignis wins 38% and the others 38 to 59%.
   The bot doesn't plan traps: it cast the waiting Caldera once in those duels, so Ignis is worth more to a player than that share says. Two more recipe
-  sets, a smaller Firebomb with a wider trap and one with quicker waits, gave 38% and 33%: no better, so the first one stays.
+  sets, a smaller Firebomb with a wider trap and one with quicker waits, gave 38% and 33% (measured with the three open rules on, where this one also had 38%): no better, so the first one stays.
 - **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three
   or more Splits, 17 points or more. In 270 duels at a 3 degree aim error the first to act won 72% and the loser never cast in 55%. The limit on
   lingering damage doesn't cover blasts and direct hits. The [options](../playtests/league/organizer/first-cast-rules.md) need measuring again
