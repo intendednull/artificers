@@ -9,7 +9,7 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.41.0 (SIM 41, protocol 8) is the next version** (branch `release/v0.41.0`, 2026-12-26). Desktop players also get everything below that the
+**v0.41.0 (SIM 41, protocol 8) is live** from 2026-12-26; the desktop builds follow from the tag. Desktop players also get everything below that the
 browser has had since v0.40.0.
 
 - **A flying Ball acts on the liquid it crosses**, as its Element does on touch, and a plain Trail as Fire (#6b0d8879). Fire hisses in water and lights oil,
