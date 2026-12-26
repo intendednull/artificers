@@ -80,6 +80,8 @@ A handful of verbs keyed on properties replace most pair rules. A meeting can ap
 
 Signature pairs are the exceptions that make the world characterful. Keep them short and named. Glass from Sand and Lava stops being a signature because Sand's ladder covers it.
 
+A flying Ball counts as a touch too: each liquid cell that it crosses samples its Element once, at the rate of the pair. Only vapor appears of the Element's own side, because the Ball isn't used up. Ice and Snow freeze the cell as cold plumes do.
+
 Each cell response has a per-sample rate. The field rules use density thresholds. Heat, ignition and boiling read those thresholds once per tick. Charged arcs, freezing pulses and explosions are events with separate work limits. A passive pair of cells does not automatically trigger a spell event.
 
 A material used as a reaction product normally creates a pixel. The `products` entries in the vapor catalog identify the gas pixels that transfer into the field. Authors can also use `Vapor_Acid`, `Vapor_Ice` or any other vapor ID from the matrix as a direct product, even when there is no corresponding gas pixel. Ladder links stay within their family. The compiler rejects duplicate product destinations and unknown forms. A palette or caption edit leaves the simulation identity alone.

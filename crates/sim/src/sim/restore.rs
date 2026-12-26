@@ -603,6 +603,7 @@ fn validate_body(
         || b.shed_left > SHED_ECHO_MAX
         || b.sparks > SPARKS
         || b.trail_left > TRAIL_MAX
+        || b.cross_left > super::spell::crossing::CROSS_MAX
         || b.burrow_left > BURROW_DIST_CAP
         || i32::from(b.ox) < -BODY_POS_MARGIN
         || i32::from(b.ox) > gw + BODY_POS_MARGIN
@@ -1092,6 +1093,7 @@ mod tests {
             turn: 0,
             sparks: 0,
             trail_left: 0,
+            cross_left: 0,
             hit: false,
             burrowing: false,
             burrow_left: 0,

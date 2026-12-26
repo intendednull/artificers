@@ -1089,6 +1089,12 @@ impl Sim {
 
     // -------------------------------------------------------------------- contact (step 6)
 
+    /// Whether the limits on damage until your own turn ends apply, such as [`crate::LINGER_LIMIT`]:
+    /// in a Live Trial or a sandbox you can always walk out.
+    pub(super) fn limits_damage(&self) -> bool {
+        self.state.turn.phase != TurnPhase::Sandbox && self.state.live.is_none()
+    }
+
     /// Stains and lingering damage from touching cells and clouds; ring-out. Of everything that
     /// hurts at once only the worst counts, after the player's statuses.
     pub(super) fn contact_artificers(&mut self, out: &mut Vec<SimEvent>) {
@@ -1105,8 +1111,7 @@ impl Sim {
         // Solo sandbox has no turns/windows; Live and open Sandbox reset the Fire cap every 120
         // ticks (`live-and-wego-spec.md` §2.2).
         let capped = in_turns || self.state.live.is_some();
-        // In a Live Trial or a sandbox you can always walk out.
-        let limited = in_turns && self.state.live.is_none();
+        let limited = self.limits_damage();
         for i in 0..self.state.artificers.len() {
             let mut w = self.state.artificers[i];
             if !w.alive {

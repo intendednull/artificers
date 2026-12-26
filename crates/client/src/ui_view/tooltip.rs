@@ -3,7 +3,7 @@
 //! - **Desktop (`LayoutMode::Desktop`):** hovering any `UiNode` with `tooltip: Some(...)` opens a
 //!   crisp floating Runic Artifice card (`GlobalZIndex(25)`, outside the UI hit tree) after `<= 60 ms`
 //!   hover (instant while warm-scrubbing), clamped inside the viewport so it never overflows.
-//! - **Mobile (`LayoutMode::CompactTouch`):** long-pressing (`>= 350 ms`) any tooltip-bearing node
+//! - **Mobile (`LayoutMode::CompactTouch`):** long-pressing (`>= 500 ms`) any tooltip-bearing node
 //!   shows a compact non-blocking top/bottom inspect strip (outside the UI hit tree) that auto-dismisses
 //!   on the next tap or after 4 s.
 //! - **Zero UI tree rebuilds on hover:** one persistent [`TooltipRoot`] entity lives outside
@@ -23,8 +23,8 @@ use super::theme::Theme;
 pub const DESKTOP_HOVER_DELAY_MS: f32 = 55.0;
 /// Grace window where moving to another tooltipped widget keeps tooltips instant.
 pub const DESKTOP_WARM_MS: f32 = 180.0;
-/// Mobile long-press duration to open the inspect strip (`>= 350 ms`).
-pub const MOBILE_LONG_PRESS_MS: f32 = 350.0;
+/// Mobile long-press duration to open the inspect strip (`>= 500 ms`, as phones have it).
+pub const MOBILE_LONG_PRESS_MS: f32 = 500.0;
 /// Auto-dismiss timer for the mobile inspect strip (`4.0 s`).
 pub const MOBILE_DISMISS_MS: f32 = 4000.0;
 /// Maximum finger movement before a mobile touch is treated as a drag instead of a long-press.
@@ -721,15 +721,112 @@ mod tests {
         assert!(p.y > 200.0);
     }
 
+    /// A phone page with one node at `rect`, after its first frame.
+    fn touch_app(rect: Rect, id: &QaId) -> (App, Entity) {
+        use bevy::input::InputSystems;
+
+        use super::super::input::{self, HitList};
+        use super::super::view::Hit;
+
+        let mut app = App::new();
+        app.add_plugins(bevy::input::InputPlugin);
+        app.init_resource::<Time>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<UiScale>()
+            .init_resource::<HitList>()
+            .init_resource::<TooltipTargets>()
+            .init_resource::<TooltipState>()
+            .init_resource::<crate::pointer::Pointer>()
+            .init_resource::<crate::input::InputGate>();
+
+        let mut fonts = Assets::<Font>::default();
+        let mut images = Assets::<Image>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        app.insert_resource(theme);
+
+        let mut win = Window::default();
+        win.resolution.set(844.0, 390.0);
+        let win_entity = app.world_mut().spawn((win, PrimaryWindow)).id();
+
+        app.world_mut()
+            .resource_mut::<HitList>()
+            .0
+            .push((rect, 1, Hit::Node(id.clone())));
+        app.world_mut()
+            .resource_mut::<TooltipTargets>()
+            .0
+            .push((rect, 1, id.clone()));
+
+        app.add_systems(Startup, setup)
+            .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
+            .add_systems(Update, update);
+
+        // Startup frame.
+        app.update();
+        (app, win_entity)
+    }
+
+    /// Slow thumbs count: only a press as long as a phone's own long press explains a button.
+    #[test]
+    fn a_slow_press_on_a_phone_still_presses_the_button() {
+        use std::time::Duration;
+
+        use bevy::input::touch::{TouchInput, TouchPhase};
+
+        let id = ui::ids::TAB_CRAFT_SPELL.at(2).unwrap();
+        let rect = Rect::from_corners(Vec2::new(200.0, 260.0), Vec2::new(320.0, 320.0));
+        // Frames of 50 ms after the one in which the finger lands.
+        for (frames, presses) in [(1, true), (7, true), (9, true), (10, false), (14, false)] {
+            core::with(|c| {
+                *c = core::Core::with_mode(crate::play::Mode::Stub);
+                c.shell.set_layout(LayoutMode::CompactTouch);
+                c.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
+                let tab = &c.shell.snapshot_arc().nodes[&id];
+                assert!(tab.enabled && !tab.selected && tab.tooltip.is_some());
+            });
+            let (mut app, window) = touch_app(rect, &id);
+            let mut finger = |phase| {
+                app.world_mut().write_message(TouchInput {
+                    phase,
+                    position: rect.center(),
+                    window,
+                    force: None,
+                    id: 1,
+                });
+                let steps = if phase == TouchPhase::Started {
+                    frames + 1
+                } else {
+                    1
+                };
+                for _ in 0..steps {
+                    let step = Duration::from_millis(50);
+                    app.world_mut().resource_mut::<Time>().advance_by(step);
+                    app.update();
+                }
+            };
+            finger(TouchPhase::Started);
+            finger(TouchPhase::Ended);
+            let explained = app
+                .world()
+                .resource::<TooltipState>()
+                .mobile_active
+                .is_some();
+            let pressed = core::with(|c| c.shell.snapshot_arc().nodes[&id].selected);
+            assert_eq!(
+                (pressed, explained),
+                (presses, !presses),
+                "{} ms",
+                frames * 50
+            );
+        }
+        core::with(|c| *c = core::Core::new());
+    }
+
     #[test]
     fn mobile_long_press_does_not_prime_a_pair_and_only_two_quick_taps_add_a_rune() {
         use std::time::Duration;
 
-        use bevy::input::InputSystems;
         use bevy::input::touch::{TouchInput, TouchPhase};
-
-        use super::super::input::{self, HitList};
-        use super::super::view::Hit;
 
         // Reset shared UI core to CompactTouch on Spellcraft, where `card.craft.rune.bouncy` is
         // enabled, carries a tooltip, and inserts before Spark Bolt on a double tap.
@@ -752,45 +849,11 @@ mod tests {
             );
         });
 
-        let mut app = App::new();
-        app.add_plugins(bevy::input::InputPlugin);
-        app.init_resource::<Time>()
-            .init_resource::<Time<Real>>()
-            .init_resource::<UiScale>()
-            .init_resource::<HitList>()
-            .init_resource::<TooltipTargets>()
-            .init_resource::<TooltipState>()
-            .init_resource::<crate::pointer::Pointer>()
-            .init_resource::<crate::input::InputGate>();
-
-        let mut fonts = Assets::<Font>::default();
-        let mut images = Assets::<Image>::default();
-        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
-        app.insert_resource(theme);
-
-        let mut win = Window::default();
-        win.resolution.set(844.0, 390.0);
-        let win_entity = app.world_mut().spawn((win, PrimaryWindow)).id();
-
         let rect = Rect::from_corners(Vec2::new(200.0, 260.0), Vec2::new(320.0, 320.0));
         let tap_pos = rect.center();
-        app.world_mut()
-            .resource_mut::<HitList>()
-            .0
-            .push((rect, 1, Hit::Node(target_id.clone())));
-        app.world_mut()
-            .resource_mut::<TooltipTargets>()
-            .0
-            .push((rect, 1, target_id.clone()));
+        let (mut app, win_entity) = touch_app(rect, &target_id);
 
-        app.add_systems(Startup, setup)
-            .add_systems(PreUpdate, input::pointer_and_keys.after(InputSystems))
-            .add_systems(Update, update);
-
-        // Startup frame.
-        app.update();
-
-        // 1) Long-press (>= 350 ms) opens the mobile inspect strip and suppresses release click.
+        // 1) Long-press (>= 500 ms) opens the mobile inspect strip and suppresses release click.
         app.world_mut().write_message(TouchInput {
             phase: TouchPhase::Started,
             position: tap_pos,
@@ -808,7 +871,7 @@ mod tests {
                 .is_touch_suppressed(1)
         );
 
-        for _ in 0..5 {
+        for _ in 0..7 {
             app.world_mut()
                 .resource_mut::<Time>()
                 .advance_by(Duration::from_millis(80));
@@ -818,7 +881,7 @@ mod tests {
             let st = app.world().resource::<TooltipState>();
             assert!(
                 st.mobile_active.is_some(),
-                "long-press >= 350 ms must open mobile inspect strip"
+                "long-press >= 500 ms must open mobile inspect strip"
             );
             assert!(
                 st.is_touch_suppressed(1),

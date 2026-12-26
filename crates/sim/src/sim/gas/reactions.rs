@@ -4,6 +4,9 @@ use super::{GAS_H, GAS_W, GasField, Infusion, NO_SEAT, SALT_GAS, Sim, Vapor};
 use crate::tables::{ReactionProduct, VaporForm};
 use crate::{Cell, MatId};
 
+/// Density of a wisp: well in sight, and below where steam starts to scald.
+pub(in crate::sim) const WISP: i32 = 1_040;
+
 impl Sim {
     pub(in crate::sim) fn product_cell(
         &mut self,
@@ -19,7 +22,7 @@ impl Sim {
             }
             ReactionProduct::Vapor(element) => {
                 if let Some(form) = self.tables.reactions.field.form(element) {
-                    self.release_vapor(x, y, form);
+                    self.release_vapor(x, y, form, None);
                 }
                 self.new_cell(MatId::AIR, 0)
             }
@@ -31,13 +34,20 @@ impl Sim {
         let Some(form) = self.tables.reactions.field.product(c.mat) else {
             return c;
         };
-        self.release_vapor(x, y, form);
+        self.release_vapor(x, y, form, None);
         self.new_cell(MatId::AIR, 0)
     }
 
-    /// Add one cell's worth of vapor. Defer mask resync to the normal fluid
-    /// pass, otherwise boiling a lake would rescan the world per pixel.
-    fn release_vapor(&mut self, x: u16, y: u16, form: VaporForm) {
+    /// Add one cell's worth of vapor, and half of it above, or fill both
+    /// places `upto` a density. Defer mask resync to the normal fluid pass,
+    /// otherwise boiling a lake would rescan the world per pixel.
+    pub(in crate::sim) fn release_vapor(
+        &mut self,
+        x: u16,
+        y: u16,
+        form: VaporForm,
+        upto: Option<i32>,
+    ) {
         let vapor = Vapor::from(form.channel);
         let infusion = Infusion::from_form(form);
         let (w, h) = (self.state.w, self.state.h);
@@ -47,12 +57,16 @@ impl Sim {
         // when the buffers swap. Only feed the open part of the grid.
         if (1..i32::from(GAS_W) - 1).contains(&gx) {
             let g = self.state.gas.get_or_insert_with(GasField::new);
-            for (row, amount) in [(gy, 640), (gy - 1, 320)] {
+            for (row, whole) in [(gy, 640), (gy - 1, 320)] {
                 // The upper puff survives when a newly cooled stone closes
                 // the source cell on the next obstacle mask refresh.
                 if (1..i32::from(GAS_H) - 1).contains(&row) {
                     let i = GasField::idx(gx as usize, row as usize);
-                    g.add_species(i, vapor, amount, NO_SEAT, infusion);
+                    let there = g.dominant_density(i);
+                    let amount = upto.map_or(whole, |d| d - there);
+                    if amount > 0 {
+                        g.add_species(i, vapor, amount, NO_SEAT, infusion);
+                    }
                 }
             }
         }

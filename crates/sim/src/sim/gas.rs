@@ -14,6 +14,7 @@ mod phenomena;
 mod reactions;
 mod rows;
 use phenomena::{Infusion, Phenomena};
+pub(super) use reactions::WISP;
 use rows::{Flow, INNER, Rows, grid_mut, moving, near, nonzero, pop, spread, union, visit};
 use serde::{Deserialize, Serialize};
 
