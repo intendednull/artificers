@@ -14,6 +14,9 @@ const STEP: u32 = 5;
 const DIAGONAL: u32 = 7;
 const RISE: u32 = 3;
 const WALL: u32 = 30;
+/// Metal and bedrock, which nothing in a spellbook cuts.
+const TOO_HARD: u8 = 160;
+const HARD: u32 = 400;
 const HAZARD: u32 = 20;
 const DEEP: u32 = 5;
 const DEEP_CELLS: u8 = 16;
@@ -26,8 +29,8 @@ const WHIM: u32 = 4;
 /// So deep into the rock on the way is where a digging spell is aimed.
 const DIG_CELLS: usize = 7;
 /// How far one turn goes along the way, in px, and in how many straight pieces.
-const REACH_PX: i32 = 320;
-const LEGS: usize = 3;
+const REACH_PX: i32 = 480;
+const LEGS: usize = 5;
 const LEG_TICKS: u16 = 400;
 /// Higher than this takes hovering, which rises 1.8 px a tick after a short start. It goes a little
 /// over the edge.
@@ -54,6 +57,7 @@ impl Route {
     pub(super) async fn to_rivals(
         sim: &Sim,
         info: &MatchInfo,
+        roles: &MaterialRoles,
         me: &ArtificerView,
     ) -> Option<Route> {
         let foes = enemies(sim, me);
@@ -121,12 +125,24 @@ impl Route {
                     Some(j) if route.open[j] => route.air[j].saturating_add(1),
                     Some(_) => 0,
                 };
+                let hard = !open
+                    && [(0, 0), (-3, -5), (3, -5), (-3, 5), (3, 5)]
+                        .iter()
+                        .any(|(dx, dy)| {
+                            world::mat_at(sim, c.x + dx, c.y + dy)
+                                .is_some_and(|m| roles.solid(m) && roles.hardness(m) > TOO_HARD)
+                        });
                 let hot = [(0, 0), (0, H / 2), (0, -H / 2)].iter().any(|(dx, dy)| {
                     world::mat_at(sim, c.x + dx, c.y + dy).is_some_and(|m| world::dangerous(sim, m))
                 });
                 let edge = c.x < EDGE_MARGIN || c.x >= gw - EDGE_MARGIN;
-                route.extra[i] = if open { 0 } else { WALL }
-                    + if hot || edge { HAZARD } else { 0 }
+                route.extra[i] = if hard {
+                    HARD
+                } else if open {
+                    0
+                } else {
+                    WALL
+                } + if hot || edge { HAZARD } else { 0 }
                     + if route.air[i] >= DEEP_CELLS { DEEP } else { 0 }
                     + whim[(row / PATCH * across + col / PATCH) as usize];
             }

@@ -392,7 +392,7 @@ impl Bot {
         let route = if best_effective {
             None
         } else {
-            route::Route::to_rivals(&cur_sim, info, &cur_me).await
+            route::Route::to_rivals(&cur_sim, info, &roles, &cur_me).await
         };
         if !best_effective
             && let Some(steps) =
