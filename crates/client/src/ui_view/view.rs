@@ -2948,7 +2948,7 @@ fn spawn_forge_compact_book_tab(
         .and_then(|i| i.parse::<usize>().ok())
     {
         match n.label.as_str() {
-            "New book" => "New".to_owned(),
+            "New book" => "+ New".to_owned(),
             name if name.starts_with("Codex ") => format!("C{}", i + 1),
             name => truncate_chars(name, 8),
         }
@@ -6200,6 +6200,7 @@ pub(super) fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
         "btn.title.quick_duel"
             | "btn.craft.duel"
             | "btn.craft.combos"
+            | "btn.craft.rail_combos"
             | "btn.combo.use"
             | "btn.lobby.start_match"
             | "btn.create.confirm"

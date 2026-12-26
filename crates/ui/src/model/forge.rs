@@ -661,6 +661,15 @@ impl UiModel {
         }
     }
 
+    /// The name of a player's own book: "New book" until something in it has changed.
+    fn book_label(&self, index: usize, book: &Spellbook) -> String {
+        if *book == self.cat.fresh_book(index) {
+            "New book".to_owned()
+        } else {
+            book.name.clone()
+        }
+    }
+
     /// Where a tapped rune of this kind goes on `rail`.
     fn landing(&self, rail: &[ModuleRef], kind: ModuleKind) -> usize {
         let t = &self.cat.tables;
@@ -1176,14 +1185,7 @@ impl UiModel {
                 ids::TAB_CRAFT_CUSTOM,
                 i,
                 // A Codex that nobody has touched yet is where a book of one's own begins.
-                UiNode::new(
-                    Role::Tab,
-                    if *b == self.cat.fresh_book(i) {
-                        "New book".to_owned()
-                    } else {
-                        b.name.clone()
-                    },
-                )
+                UiNode::new(Role::Tab, self.book_label(i, b))
                 .sel(f.sel == BookSel::Custom(i as u8)),
             );
         }
@@ -1192,7 +1194,10 @@ impl UiModel {
             ids::INPUT_CRAFT_BOOK_NAME,
             UiNode::new(Role::TextInput, "Spellbook Name")
                 .on(is_custom)
-                .val(book.name.clone()),
+                .val(match f.sel {
+                    BookSel::Custom(i) => self.book_label(usize::from(i), &book),
+                    BookSel::Preset(_) => book.name.clone(),
+                }),
         );
         v.put(
             ids::INPUT_CRAFT_SPELL_NAME,
@@ -2186,7 +2191,11 @@ mod tests {
                 for s in [
                     cost.clone(),
                     clock,
-                    format!("{all}Peak hit {hit} · Blast {blast}"),
+                    if blast > 0 {
+                        format!("{all}Peak hit {hit} · Blast {blast}")
+                    } else {
+                        format!("{all}Peak hit {hit}")
+                    },
                     reach.into(),
                 ] {
                     assert!(chips.contains(&s), "{spec}: {chips:?} missing {s}");
@@ -2211,7 +2220,11 @@ mod tests {
                         &cost,
                         &turn_value,
                         &format!("Hit {hit}"),
-                        &format!("Blast {blast}"),
+                        &(if blast > 0 {
+                            format!("Blast {blast}")
+                        } else {
+                            String::new()
+                        }),
                         reach.split_whitespace().last().unwrap(),
                     ] {
                         assert!(line.contains(v), "{line} misses {v}");

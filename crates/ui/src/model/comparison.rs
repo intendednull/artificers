@@ -52,12 +52,7 @@ impl Comparison {
     pub fn chips(&self) -> Vec<String> {
         let mut chips = vec![crate::fmt_pts(self.price), wait(self.ticks)];
         if let Some(p) = self.power {
-            chips.push(format!(
-                "{}Peak hit {} · Blast {}",
-                all_rays(&p),
-                p.direct_total,
-                p.blast_total
-            ));
+            chips.push(format!("{}Peak hit {}", all_rays(&p), hit(&p)));
             chips.push(extent(p.extent, false));
         }
         chips.extend(self.lasting.clone());
@@ -71,25 +66,15 @@ impl Comparison {
         let turns = every(sim::cooldown_turns(self.ticks));
         let live = live_seconds(self.ticks);
         let price = crate::fmt_pts(self.price);
-        // Without a blast its place tells what the element does afterwards.
-        let blast = format!("Blast {}", p.blast_total);
-        let then = match &self.lasting {
-            Some(lasting) if p.blast_total == 0 => lasting.clone(),
-            Some(lasting) if !compact => format!("{blast} · {lasting}"),
-            _ => blast,
-        };
+        let mut hit = hit(&p);
+        // A phone has room for one of the two.
+        if let Some(then) = self.lasting.as_ref().filter(|_| !compact || p.blast_total == 0) {
+            hit = format!("{hit} · {then}");
+        }
         Some(if compact {
-            format!(
-                "{price} · {turns}/{live} · Hit {} · {then} · {size}",
-                p.direct_total
-            )
+            format!("{price} · {turns}/{live} · Hit {hit} · {size}")
         } else {
-            format!(
-                "{price} · {} · {}Hit {} · {then} · {size}",
-                wait(self.ticks),
-                all_rays(&p),
-                p.direct_total,
-            )
+            format!("{price} · {} · {}Hit {hit} · {size}", wait(self.ticks), all_rays(&p))
         })
     }
 }
@@ -118,7 +103,7 @@ fn lasting(t: &Tables, rail: &[ModuleRef]) -> Option<String> {
             continue;
         };
         if gas && m.name == "Electricity" {
-            return Some(format!("lightning {}+", sim::FOG_LIGHTNING));
+            return Some(format!("Lightning {}+", sim::FOG_LIGHTNING));
         }
         let rate = if gas {
             use sim::tables::VaporChannel as V;
@@ -142,6 +127,14 @@ fn lasting(t: &Tables, rail: &[ModuleRef]) -> Option<String> {
         }
     }
     worst.map(|w| w.1)
+}
+
+/// "14", or "14 · Blast 18" if anything explodes.
+fn hit(p: &CastStats) -> String {
+    match p.blast_total {
+        0 => p.direct_total.to_string(),
+        blast => format!("{} · Blast {blast}", p.direct_total),
+    }
 }
 
 /// The numbers are those of all rays of a Split together. Say so where there is room.
@@ -208,8 +201,10 @@ mod tests {
             ("gas element:Water", Some("Steam 10/s")),
             ("gas element:Fire", Some("Fire 12/s")),
             ("gas element:Slime", Some("Slime 8/s")),
-            ("gas element:Electricity", Some("lightning 26+")),
-            // The worst of several.
+            ("gas element:Electricity", Some("Lightning 26+")),
+            // Also what a later stage leaves, and the worst of several.
+            ("ball bounce on_impact gas element:Acid", Some("Acid 8/s")),
+            ("ball when_near line on_impact gas element:Fire", Some("Fire 12/s")),
             ("ball element:Acid on_impact liquid:Lava", Some("Lava 15/s")),
         ] {
             assert_eq!(then(spec).as_deref(), says, "{spec}");

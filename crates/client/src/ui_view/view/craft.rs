@@ -405,8 +405,8 @@ pub(super) fn rail_hint(
         TextColor(t.ash),
         Node {
             align_self: AlignSelf::Center,
-            flex_grow: 1.,
-            flex_basis: Val::Px(0.),
+            flex_grow: if compact { 1. } else { 0. },
+            flex_basis: if compact { Val::Px(0.) } else { Val::Auto },
             margin: UiRect::left(Val::Px(10.)),
             ..default()
         },
@@ -414,13 +414,19 @@ pub(super) fn rail_hint(
     let combos = ui::ids::BTN_CRAFT_RAIL_COMBOS.id();
     if let Some((_, id, n)) = items.iter().find(|(_, id, _)| **id == combos) {
         row.spawn(Node {
-            width: Val::Px(if compact { 84. } else { 120. }),
             flex_shrink: 0.,
             align_self: AlignSelf::Center,
-            margin: UiRect::right(Val::Px(if compact { 0. } else { 12. })),
+            margin: UiRect::horizontal(Val::Px(if compact { 0. } else { 14. })),
             ..default()
         })
-        .with_children(|cell| pocket::button(cell, ctx, id, n, layer, &n.label, None));
+        .with_children(|cell| super::widget(cell, ctx, id, n, layer));
+        if !compact {
+            // Keep the button beside the hint, not at the far end of the row.
+            row.spawn(Node {
+                flex_grow: 1.,
+                ..default()
+            });
+        }
     }
 }
 
@@ -752,12 +758,8 @@ pub(super) fn spell_details(n: &UiNode) -> String {
     let Some([power, extent]) = chips.get(2..4) else {
         return String::new();
     };
-    // What goes on hurting takes the place of a blast that isn't there.
     match chips.get(4) {
-        Some(then) => match power.strip_suffix(" · Blast 0") {
-            Some(hit) => format!("{hit} · {then} · {extent}"),
-            None => format!("{power} · {then} · {extent}"),
-        },
+        Some(then) => format!("{power} · {then} · {extent}"),
         None => format!("{power} · {extent}"),
     }
 }
@@ -1080,8 +1082,8 @@ mod tests {
             });
             spell_details(&n)
         };
-        let plain = ["5 pts", "Every turn", "Peak hit 5 · Blast 0", "Reach 110px"];
-        assert_eq!(line(&plain), "Peak hit 5 · Blast 0 · Reach 110px");
+        let plain = ["5 pts", "Every turn", "Peak hit 5", "Reach 110px"];
+        assert_eq!(line(&plain), "Peak hit 5 · Reach 110px");
         let lava = [&plain[..], &["Lava 15/s"]].concat();
         assert_eq!(line(&lava), "Peak hit 5 · Lava 15/s · Reach 110px");
         let blast = ["9 pts", "Every turn", "Peak hit 5 · Blast 18", "Wave radius 29px", "Fire 12/s"];

@@ -994,7 +994,7 @@ function checkLiveHud(snap) {
       continue;
     }
     if (!/Every (?:\d+(?:st|nd|rd|th) )?turn · \d+(?:\.\d+)?s live\b/.test(labels) ||
-        !/\bPeak hit \d+ · Blast \d+\b/.test(labels) || !/\d+(?:\.\d+)?px\b/.test(labels) ||
+        !/\bPeak hit \d+\b/.test(labels) || !/\d+(?:\.\d+)?px\b/.test(labels) ||
         !/\b\d+ pts?\b/.test(labels) || /\b\d+[ -]turns?\b/.test(tip?.summary))
       throw Error(id + ' lacks comparable waits, damage or effect size');
   }
