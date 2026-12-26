@@ -1,0 +1,267 @@
+//! The way to a rival that isn't a straight line: around walls, out of a pocket, and which wall to
+//! open if there is no way around. A coarse search over the whole map; [`Step::MoveTo`] and a
+//! rehearsal see to the rest.
+use super::*;
+use crate::world::{EDGE_MARGIN, H, W};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+/// Side of a search cell, in px.
+const CELL: i32 = 8;
+/// Price of a cell across and diagonally. The extras are for rising, for a wall in the way, for a
+/// place that burns or lies at the edge, and for more air below than a fall forgives.
+const STEP: u32 = 5;
+const DIAGONAL: u32 = 7;
+const RISE: u32 = 3;
+const WALL: u32 = 60;
+const HAZARD: u32 = 40;
+const DEEP: u32 = 10;
+const DEEP_CELLS: u8 = 8;
+/// How far one turn goes along the way, in px, and in how many straight pieces.
+const REACH_PX: i32 = 320;
+const LEGS: usize = 3;
+const LEG_TICKS: u16 = 320;
+
+pub(super) struct Route {
+    cols: i32,
+    rows: i32,
+    /// Price from each cell to the nearest rival.
+    price: Vec<u32>,
+    /// The hitbox fits here.
+    open: Vec<bool>,
+    /// What a cell costs on top of the step into it.
+    extra: Vec<u32>,
+    /// Cells of air below, up to 255.
+    air: Vec<u8>,
+}
+
+impl Route {
+    /// Prices for the whole map, or `None` without a rival.
+    pub(super) async fn to_rivals(sim: &Sim, me: &ArtificerView) -> Option<Route> {
+        let foes = enemies(sim, me);
+        if foes.is_empty() {
+            return None;
+        }
+        let (gw, gh) = sim.size();
+        let (gw, gh) = (i32::from(gw), i32::from(gh));
+        let (cols, rows) = (gw / CELL, gh / CELL);
+        // How many blocking cells lie above and to the left, so that any box is four look-ups.
+        let stride = (gw + 1) as usize;
+        let mut sum = vec![0u32; stride * (gh + 1) as usize];
+        for y in 0..gh {
+            let mut line = 0;
+            for x in 0..gw {
+                line += u32::from(blocks(sim, x, y));
+                let i = (y + 1) as usize * stride + (x + 1) as usize;
+                sum[i] = sum[i - stride] + line;
+            }
+            if y % 16 == 0 {
+                breathe().await;
+            }
+        }
+        // Off the grid counts as closed.
+        let fits = |cx: i32, cy: i32| {
+            let (l, t) = (cx - W / 2, cy - H / 2);
+            let (r, b) = (l + W, t + H);
+            if l < 0 || t < 0 || r > gw || b > gh {
+                return false;
+            }
+            let at = |x: i32, y: i32| sum[y as usize * stride + x as usize];
+            at(r, b) + at(l, t) == at(r, t) + at(l, b)
+        };
+        let n = (cols * rows) as usize;
+        let mut route = Route {
+            cols,
+            rows,
+            price: vec![u32::MAX; n],
+            open: vec![false; n],
+            extra: vec![0; n],
+            air: vec![0; n],
+        };
+        for row in (0..rows).rev() {
+            for col in 0..cols {
+                let i = (row * cols + col) as usize;
+                let c = route.centre(i);
+                let open = [0, -3, 3]
+                    .iter()
+                    .any(|dx| [0, -3, 3].iter().any(|dy| fits(c.x + dx, c.y + dy)));
+                route.open[i] = open;
+                let below = (row + 1 < rows).then(|| i + cols as usize);
+                route.air[i] = match below {
+                    _ if !open => 0,
+                    // Nothing but the abyss.
+                    None => u8::MAX,
+                    Some(j) if route.open[j] => route.air[j].saturating_add(1),
+                    Some(_) => 0,
+                };
+                let hot = [(0, 0), (0, H / 2), (0, -H / 2)].iter().any(|(dx, dy)| {
+                    world::mat_at(sim, c.x + dx, c.y + dy).is_some_and(|m| world::dangerous(sim, m))
+                });
+                let edge = c.x < EDGE_MARGIN || c.x >= gw - EDGE_MARGIN;
+                route.extra[i] = if open { 0 } else { WALL }
+                    + if hot || edge { HAZARD } else { 0 }
+                    + if route.air[i] >= DEEP_CELLS { DEEP } else { 0 };
+            }
+            if row % 8 == 0 {
+                breathe().await;
+            }
+        }
+        let mut heap = BinaryHeap::new();
+        for foe in &foes {
+            let i = route.cell(foe.pos);
+            route.price[i] = 0;
+            heap.push(Reverse((0u32, i)));
+        }
+        let mut popped = 0u32;
+        while let Some(Reverse((p, i))) = heap.pop() {
+            if p > route.price[i] {
+                continue;
+            }
+            popped += 1;
+            if popped.is_multiple_of(512) {
+                breathe().await;
+            }
+            let (col, row) = (i as i32 % cols, i as i32 / cols);
+            for (dx, dy) in NEXT {
+                let (c, r) = (col + dx, row + dy);
+                if c < 0 || r < 0 || c >= cols || r >= rows {
+                    continue;
+                }
+                let j = (r * cols + c) as usize;
+                // The search runs backwards: whoever walks goes from `j` to `i`.
+                let q = p
+                    + if dx != 0 && dy != 0 { DIAGONAL } else { STEP }
+                    + if dy > 0 { RISE } else { 0 }
+                    + route.extra[i];
+                if q < route.price[j] {
+                    route.price[j] = q;
+                    heap.push(Reverse((q, j)));
+                }
+            }
+        }
+        Some(route)
+    }
+
+    fn cell(&self, p: Px) -> usize {
+        let col = (p.x / CELL).clamp(0, self.cols - 1);
+        let row = (p.y / CELL).clamp(0, self.rows - 1);
+        (row * self.cols + col) as usize
+    }
+
+    fn centre(&self, i: usize) -> Px {
+        let i = i as i32;
+        Px {
+            x: i % self.cols * CELL + CELL / 2,
+            y: i / self.cols * CELL + CELL / 2,
+        }
+    }
+
+    /// What is left of the way from `p`, as px of open ground.
+    pub(super) fn left(&self, p: Px) -> i32 {
+        (self.price[self.cell(p)].min(1 << 24) * CELL as u32 / STEP) as i32
+    }
+
+    /// The cells from `p` to the nearest rival, without `p`'s own.
+    fn way(&self, p: Px) -> Vec<usize> {
+        let mut i = self.cell(p);
+        let mut way = Vec::new();
+        while self.price[i] > 0 && way.len() < self.price.len() {
+            let (col, row) = (i as i32 % self.cols, i as i32 / self.cols);
+            let next = NEXT
+                .iter()
+                .map(|(dx, dy)| (col - dx, row - dy, *dy))
+                .filter(|(c, r, _)| *c >= 0 && *r >= 0 && *c < self.cols && *r < self.rows)
+                .map(|(c, r, dy)| {
+                    let j = (r * self.cols + c) as usize;
+                    let across = if c != col && r != row { DIAGONAL } else { STEP };
+                    let rise = if dy > 0 { RISE } else { 0 };
+                    (
+                        self.price[j].saturating_add(across + rise + self.extra[j]),
+                        j,
+                    )
+                })
+                .min();
+            match next {
+                Some((_, j)) if self.price[j] < self.price[i] => {
+                    way.push(j);
+                    i = j;
+                }
+                _ => break,
+            }
+        }
+        way
+    }
+
+    /// Where the way first meets a wall no more than `within` px from `p`.
+    pub(super) fn wall_ahead(&self, p: Px, within: i32) -> Option<Px> {
+        let i = self.way(p).into_iter().find(|i| !self.open[*i])?;
+        let at = self.centre(i);
+        (dist(at.x - p.x, at.y - p.y) <= within).then_some(at)
+    }
+
+    /// The part of the way that one turn can cover, in straight pieces from one foothold to the
+    /// next. Empty if it leads nowhere worth going.
+    pub(super) fn legs(&self, sim: &Sim, p: Px) -> Vec<Step> {
+        let mut gone = 0;
+        let mut last = p;
+        // Every place on the way where one could stand.
+        let mut holds: Vec<Px> = Vec::new();
+        for i in self.way(p) {
+            if !self.open[i] {
+                break;
+            }
+            let c = self.centre(i);
+            gone += dist(c.x - last.x, c.y - last.y);
+            last = c;
+            if gone > REACH_PX {
+                break;
+            }
+            if self.air[i] <= 2
+                && let Some(y) = world::stand_below(sim, c.x, c.y)
+            {
+                holds.push(Px { x: c.x, y });
+            }
+        }
+        let clear = |a: Px, b: Px| {
+            let n = ((b.x - a.x).abs().max((b.y - a.y).abs()) / 4).max(1);
+            (1..=n).all(|k| {
+                self.open[self.cell(Px {
+                    x: a.x + (b.x - a.x) * k / n,
+                    y: a.y + (b.y - a.y) * k / n,
+                })]
+            })
+        };
+        let mut legs = Vec::new();
+        let (mut at, mut from) = (p, 0);
+        while legs.len() < LEGS && from < holds.len() {
+            // The furthest place in a straight line, or simply the next one.
+            let k = (from..holds.len())
+                .rev()
+                .find(|&k| clear(at, holds[k]))
+                .unwrap_or(from);
+            at = holds[k];
+            from = k + 1;
+            legs.push(Step::MoveTo {
+                x: at.x,
+                y: at.y,
+                max_ticks: LEG_TICKS,
+            });
+        }
+        if dist(at.x - p.x, at.y - p.y) < 16 {
+            legs.clear();
+        }
+        legs
+    }
+}
+
+/// Neighbours, as steps from a cell to where the way there comes from.
+const NEXT: [(i32, i32); 8] = [
+    (1, 0),
+    (-1, 0),
+    (0, 1),
+    (0, -1),
+    (1, 1),
+    (-1, 1),
+    (1, -1),
+    (-1, -1),
+];

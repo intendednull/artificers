@@ -45,6 +45,7 @@ use crate::think::{Notes, breathe, finish};
 use crate::world::{self, Danger, blocks, dist, line_of_sight, walk_room};
 use crate::{Controller, MatchInfo, angle_from_decideg, decideg_from_angle};
 
+mod route;
 mod traps;
 
 /// Preview horizon for bots: 5 s of flight.
@@ -385,6 +386,11 @@ impl Bot {
         let best_effective =
             best_out.is_some_and(|o| o.dealt > 0 || o.tactical_gain >= MIN_SETUP_GAIN);
         let here_score = cands.first().map_or(0, |c| c.score);
+        let route = if best_effective {
+            None
+        } else {
+            route::Route::to_rivals(&cur_sim, &cur_me).await
+        };
         if !best_effective
             && let Some(steps) =
                 traps::set_trap(&cur_sim, info, self.seat, &roles, &cur_me, &cands, baseline).await
@@ -401,13 +407,21 @@ impl Bot {
                 prefix.is_empty(),
                 here_score,
                 max_slots,
+                route.as_ref(),
             )
             .await
             {
                 return with_prefix(moved);
             }
             if let Some(steps) = break_out(
-                &cur_sim, info, self.seat, &roles, &cur_me, baseline, max_slots,
+                &cur_sim,
+                info,
+                self.seat,
+                &roles,
+                &cur_me,
+                baseline,
+                max_slots,
+                route.as_ref(),
             )
             .await
             {
@@ -441,13 +455,21 @@ impl Bot {
                 prefix.is_empty(),
                 here_score,
                 max_slots,
+                route.as_ref(),
             )
             .await
             {
                 return with_prefix(moved);
             }
             if let Some(steps) = break_out(
-                &cur_sim, info, self.seat, &roles, &cur_me, baseline, max_slots,
+                &cur_sim,
+                info,
+                self.seat,
+                &roles,
+                &cur_me,
+                baseline,
+                max_slots,
+                route.as_ref(),
             )
             .await
             {
@@ -2065,12 +2087,15 @@ async fn break_out(
     me: &ArtificerView,
     baseline: VerifyOutcome,
     max_slots: u8,
+    route: Option<&route::Route>,
 ) -> Option<Vec<Step>> {
     let foe = enemies(sim, me)
         .into_iter()
         .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
     let toward = if foe.pos.x >= me.pos.x { 1 } else { -1 };
-    if walk_room(sim, me, toward, WAY_OUT_PX) >= WAY_OUT_PX / 2 {
+    // The wall that the shortest way goes through.
+    let wall = route.and_then(|r| r.wall_ahead(me.pos, WAY_OUT_PX));
+    if wall.is_none() && walk_room(sim, me, toward, WAY_OUT_PX) >= WAY_OUT_PX / 2 {
         return None;
     }
     let shut = way_out(sim, me, toward);
@@ -2089,11 +2114,19 @@ async fn break_out(
         (!digs, p.max_blast_radius, p.slot)
     });
     let mut best: Option<(i32, Step)> = None;
+    let ahead = |deg: i32| if toward > 0 { deg } else { 1800 - deg };
+    let aims = match wall {
+        Some(at) => {
+            let a = crate::obs::bearing(at.x - me.pos.x, me.pos.y - at.y);
+            [decideg_from_angle(a), ahead(100)]
+        }
+        None => [ahead(100), ahead(450)],
+    };
     for p in tools.iter().take(BREAK_OUT_TOOLS) {
-        for deg in [100, 450] {
+        for aim in aims {
             let step = Step::Cast {
                 slot: p.slot,
-                aim: if toward > 0 { deg } else { 1800 - deg },
+                aim,
                 power: 100,
                 retreat: Retreat::Flee,
                 only_if_arrived: false,
@@ -2102,7 +2135,13 @@ async fn break_out(
             let (out, after) =
                 verify_plan_with_sim(sim, info, seat, roles, &[step], Some(p.slot)).await;
             let hurt = out.self_hurt - baseline.self_hurt;
-            let gain = way_out(&after, me, toward) - shut;
+            let mut gain = way_out(&after, me, toward) - shut;
+            // A hole in the right place counts for more than room to move.
+            if let Some(before) = route
+                && let Some(now) = route::Route::to_rivals(&after, me).await
+            {
+                gain = gain.max((before.left(me.pos) - now.left(me.pos)) / 2);
+            }
             if !out.clean || hurt > BREAK_OUT_HURT || gain < BREAK_OUT_GAIN {
                 continue;
             }
@@ -2526,13 +2565,19 @@ async fn reposition(
     allow_swift: bool,
     here: i32,
     max_slots: u8,
+    route: Option<&route::Route>,
 ) -> Option<Vec<Step>> {
     let foe = enemies(sim, me)
         .into_iter()
         .min_by_key(|w| (dist(w.pos.x - me.pos.x, w.pos.y - me.pos.y), w.id))?;
     let toward = if foe.pos.x >= me.pos.x { 1 } else { -1 };
     let dir_of = |d: i32| if d > 0 { Dir::Right } else { Dir::Left };
-    let gap = dist(foe.pos.x - me.pos.x, foe.pos.y - me.pos.y);
+    // How far off: along the way there, not through the rock in between.
+    let left = |p: Px| match route {
+        Some(r) => r.left(p),
+        None => dist(foe.pos.x - p.x, foe.pos.y - p.y),
+    };
+    let gap = left(me.pos);
 
     // Whoever stops short may still be in the air.
     let land = Step::Wait { ticks: LAND_TICKS };
@@ -2540,6 +2585,13 @@ async fn reposition(
     // Not right into the rival's arms.
     let ahead = ((foe.pos.x - me.pos.x).abs() - ARMS_LENGTH_PX).clamp(0, APPROACH_PX);
     let room = world::walk_room(sim, me, toward, ahead);
+    if room < ahead
+        && let Some(mut legs) = route.map(|r| r.legs(sim, me.pos))
+        && !legs.is_empty()
+    {
+        legs.push(land);
+        moves.push(legs);
+    }
     if room >= 16 {
         let walk = Step::Walk {
             dir: dir_of(toward),
@@ -2614,7 +2666,7 @@ async fn reposition(
             &Notes::default(),
         )
         .await;
-        let d = dist(foe.pos.x - there.pos.x, foe.pos.y - there.pos.y);
+        let d = left(there.pos);
         let top = cands.first().map_or(0, |c| c.score);
         if top > 0 {
             let (best, _) = tactical(

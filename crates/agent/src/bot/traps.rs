@@ -7,7 +7,12 @@ use super::*;
 /// Trap placements rehearsed per turn.
 const TRAP_TRIES: usize = 3;
 /// How far a shot may come down from the place it is meant for; a trap's own reach is 22 px.
-const TRAP_SLACK: i32 = 26;
+const TRAP_SLACK: i32 = 20;
+/// The usual search is coarse. A shot that comes down this close to the place is worth a finer one,
+/// this much to each side, in tenths of a degree and percent.
+const TRAP_NEAR: i32 = 72;
+const FINER_AIMS: [i32; 5] = [0, -12, 12, -24, 24];
+const FINER_POWERS: [i32; 5] = [0, -4, 4, -8, 8];
 /// Never this close to the bot itself.
 const TRAP_CLEAR: i32 = 60;
 /// Where a rival who comes closer will pass, in px from where it stands.
@@ -102,7 +107,12 @@ pub(super) async fn set_trap(
     if shots.is_empty() {
         return None;
     }
-    let foe = nearest_enemy(sim, me)?;
+    let mut foe = nearest_enemy(sim, me)?;
+    if enemies(sim, me).len() > 1 {
+        // Whoever plays next walks into it first.
+        let (_, after) = verify_plan_with_sim(sim, info, seat, roles, &[Step::EndTurn], None).await;
+        foe = active_view(&after).filter(|w| w.team != me.team && w.hp > 0)?;
+    }
     let homeward = if me.pos.x >= foe.pos.x { 1 } else { -1 };
     let on_the_way = ON_THE_WAY.iter().filter_map(|d| {
         let x = foe.pos.x + homeward * d;
@@ -110,15 +120,42 @@ pub(super) async fn set_trap(
         Some(Px { x, y })
     });
     let mut picks: Vec<Candidate> = Vec::new();
+    let mut pv = sim::ShotPreview::default();
     for goal in std::iter::once(foe.pos).chain(on_the_way) {
+        let off = |at: Px| dist(at.x - goal.x, at.y - goal.y);
         let nearest = (shots.iter())
-            .map(|(c, at)| (dist(at.x - goal.x, at.y - goal.y), c))
+            .map(|(c, at)| (off(*at), c))
             .min_by_key(|(d, c)| (*d, c.slot, c.aim, c.power));
-        if let Some((d, c)) = nearest
-            && d <= TRAP_SLACK
-            && !picks.contains(c)
+        let Some((mut d, c)) = nearest.filter(|(d, _)| *d <= TRAP_NEAR) else {
+            continue;
+        };
+        let mut c = *c;
+        let shot = book
+            .slot(c.slot)
+            .and_then(|(spell, _)| ShotParams::of_spell(sim.tables(), &spell.0));
+        if d > TRAP_SLACK / 2
+            && let Some(shot) = shot
+            && let Some(preview) = sim.lead_previewer(me.id, c.slot, HORIZON)
         {
-            picks.push(*c);
+            let (aim, power) = (c.aim, i32::from(c.power));
+            for da in FINER_AIMS {
+                for dp in FINER_POWERS {
+                    let a = (aim + da).rem_euclid(3600);
+                    let p = (power + dp).clamp(20, 100) as u8; // clamped
+                    preview(angle_from_decideg(a), p, &mut pv);
+                    breathe().await;
+                    if let Some(at) = effective_landing(&shot, pv.impact, &pv.path)
+                        && off(at) < d
+                        && dist(at.x - me.pos.x, at.y - me.pos.y) >= TRAP_CLEAR
+                    {
+                        d = off(at);
+                        (c.aim, c.power, c.at) = (a, p, Some(at));
+                    }
+                }
+            }
+        }
+        if d <= TRAP_SLACK && !picks.contains(&c) {
+            picks.push(c);
         }
     }
 
