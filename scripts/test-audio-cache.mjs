@@ -806,13 +806,15 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   const sharedSession = makeStorage();
   const sharedLocal = makeStorage();
 
-  async function runBootPreload(randomValue) {
+  // `begin` is what tells the page that the game file is in: its own event, or the running game.
+  async function runBootPreload(randomValue, begin = (w) => w.listeners['artificers-downloaded']()) {
     const fetched = [];
+    const listeners = {};
     const ctx = vm.createContext({
       URL,
       Math: { ...Math, random: () => randomValue },
       document: { baseURI: 'https://artificers.example/' },
-      window: { sessionStorage: sharedSession, localStorage: sharedLocal },
+      window: { sessionStorage: sharedSession, localStorage: sharedLocal, listeners, addEventListener: (name, f) => { listeners[name] = f; } },
       fetch: async (url) => {
         const href = String(url);
         fetched.push(href);
@@ -823,6 +825,9 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
       },
     });
     vm.runInContext(preloadScript, ctx);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(fetched.filter(isMusicUrl).length, 0, 'the music may not share the line with the game file');
+    begin(ctx.window);
     const pre = await ctx.window.__artificers_music_preload.menuTrack;
     return { pre, fetched };
   }
@@ -832,6 +837,10 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
   const expectedPrimary = manifestData.slots.menu.find((t) => t.saved).clip_id;
   assert.equal(cold.pre.track.clip_id, expectedPrimary, 'cold boot should pick deterministic primary keeper');
   assert.equal(sharedSession.getItem('artificers.boot_menu_track.v1'), expectedPrimary);
+
+  // A page that missed its own event still gets music once the game runs.
+  const late = await runBootPreload(0.5, (w) => w.__artificers_music_preload.start());
+  assert.equal(late.fetched.filter(isMusicUrl).length, 1);
 
   // 5 warm reloads with varying Math.random() must ALWAYS pick the exact same cached track!
   for (const r of [0.0, 0.25, 0.5, 0.75, 0.99]) {
@@ -849,6 +858,32 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     `pass Test 3: web/index.html warm-reload boot track — primary=${expectedPrimary}, 5/5 warm reloads identical, ` +
     'retired track replaced',
   );
+}
+
+// --- Test 4: on a slow line the Lab's picture waits for the music, and doesn't depend on it.
+{
+  const source = await readFile(join(repo, 'crates/client/src/hub/picture.js'), 'utf8');
+  for (const [what, menuTrack, wait] of [['music', 'later', true], ['music that failed', 'fails', true], ['no music', null, false], ['a normal line', 'later', false]]) {
+    const fetched = [], listeners = {};
+    let finish, fail;
+    const music = new Promise((ok, no) => { finish = ok; fail = no; });
+    music.catch(() => {});
+    const page = {
+      URL, Promise, Error, String, setTimeout: () => {}, performance: { now: () => (what === 'a normal line' ? 8_000 : 13_000) },
+      document: { baseURI: 'https://artificers.example/' },
+      window: { __artificers_music_preload: menuTrack && { menuTrack: music }, addEventListener: (name, f) => { listeners[name] = f; } },
+      fetch: async (url) => { fetched.push(String(url)); return { ok: true, blob: async () => 'blob' }; },
+      createImageBitmap: async (blob) => blob,
+    };
+    vm.runInNewContext(source.replace('export async', 'async') + '\nwindow.load = picture_load;', page);
+    listeners['artificers-downloaded']();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(fetched.length, wait ? 0 : 1, `${what}: asked too early or not at all`);
+    menuTrack === 'fails' ? fail(Error('gone')) : finish();
+    assert.equal(await new Promise((ok) => page.window.load(ok, ok)), 'blob', what);
+    assert.equal(fetched.length, 1, `${what}: one download`);
+  }
+  console.log("pass Test 4: on a slow line the Lab's picture is asked for after the music");
 }
 
 process.exit(0);

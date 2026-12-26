@@ -79,7 +79,8 @@ pub struct ReplayFile {
 }
 ```
 
-- A map that ships with the game is referenced by hash and not embedded.
+- The map is embedded, also one that ships with the game (0.7 to 11 KB), because a shipped map can change within one `sim_id`. Replays from before
+  2026-12-26 name a shipped map only by its hash; `content::builtin::former_levels` brings back the versions they were recorded on.
 - A replay holds every player's display name, spellbook and skin. They were public in the match;
   the share dialog says so. It must hold no seat token and no network data.
 - Size: the log is run-length encoded already. The golden replays are 130–145 KB as JSON; the

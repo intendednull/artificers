@@ -11,6 +11,16 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.41.0 in the browser** from 2026-12-26 (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **Four maps start duels at fairer places.** Whoever went first won 72% of 480 duels between Tactical Bots (63% with a typical aim error of 3 degrees), because every duel
+  on a map starts at the same two places, and there the first shot dealt twice as much as the answer. 3v3 was even. Crystal Conduit, Drowned
+  Apothecary and Volcanic Forge now start at an outer pair of places, Belltower Foundry on its inner ledges. On fresh duels the first player wins 62%
+  there with perfect aim (86% before). With the aim error it was 48% (72%), measured before the bot's last landing fix. A first shot still arrives. Acid Catacombs stays: no safe place with a first shot is fairer.
+- **Replays carry their map,** so one recorded today still plays after a map has changed. Replays from before find the version they were recorded on
+  (`content::builtin::former_levels`). In a match, the host's map goes to everybody as bytes, so two builds with different maps cannot drift apart.
+- **A new player sees the game sooner** (2026-12-26, `scripts/perf-wait.mjs`). The Lab's music no longer shares the line with the game file; it comes
+  right after it, with the Lab's picture, and still plays 0.2 s after the first press. On an emulated slow phone at 8.1 Mbit/s the name question comes after
+  10.9 s instead of 12.8, by a party, room or spell link too; on a desktop at 50 Mbit/s after 3.1 instead of 3.3. At 1.6 Mbit/s it comes almost 10 s sooner,
+  and the music follows about 4 s after the first press.
 - **Building a first spell is easier** (2026-12-26, from a play-through that built two books by hand). Untouched books say "New book"; a rune lands behind the one the
   player tapped; a further emitter shows its price as "2+5"; waits read "every 2nd turn" and show before the choice; cards name what goes on hurting ("Lava 15/s",
   "Lightning 26+"), which some left out almost entirely (`card_gaps` compares every card with what the spell takes); "Try combos" stands beside a spell with one piece.
@@ -18,7 +28,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   with me and my team, turns see-through while somebody is behind it, and no longer jumps on phones ([marks](ui-and-audio-spec.md)).
 - **The Tactical Bot finds its way, sets traps and plays along in teams.** With only Tactical Bots in 3v3, 26% of turns pass without a cast (42% before). Mostly no shot
   had reached anybody, and it only ever walked straight at the nearest rival. Now it goes around walls, climbs in stages, or digs when there is no
-  other way, and it leaves Caldera where a rival stands or will pass. It is about as strong as before (313 of 600 duels against the old one), a player
+  other way, and it leaves Caldera where a rival stands or will pass. It stops 60 px short of a rival, and never on the rim of a lava
+  vat: on Volcanic Forge 23 of 128 duels had ended on turn 2 because one Firebomb threw it in, now none does. It is about as strong as before (313 of 600 duels against the old one), a player
   waits no longer for it, and the Easy Bot plays exactly as before. Measure with `ui-walk.mjs --bot-think TURNS --bot-team [--mobile --slow 4]`
   and the harness example `bot_passes`.
 - **Falling sand, water and gas take less time.** Cells that nothing woke are left out: 23% less time for the automaton in three six-player Live Trials (9 to 42% by map),
@@ -621,6 +632,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   (11 points). In 240 duels under the v0.41.0 rules no match ends on turn 1 (25 before), the median stays at 7 turns, Ignis wins 38% and the others 38 to 59%.
   The bot doesn't plan traps: it cast the waiting Caldera once in those duels, so Ignis is worth more to a player than that share says. Two more recipe
   sets, a smaller Firebomb with a wider trap and one with quicker waits, gave 38% and 33% (measured with the three open rules on, where this one also had 38%): no better, so the first one stays.
+- **Other maps still favour whoever goes first** (2026-12-26, 32 fresh duels each, perfect aim): Skyforge Aqueducts 84%, Alchemist's Cistern 81%, Acid Catacombs 78%.
+  Frozen Reliquary favours the second player (22%).
 - **Vial's Geyser can end a duel on turn 1 on Gallows Bridges** (2026-12-26): it knocks the rival off the bridge. 2 of 600 duels between Tactical Bots,
   both on the same start (seed 3241, Vial against Vial), one from the bot before 2026-12-26 and one from the one after.
 - **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three
@@ -660,6 +673,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   a copy of an engine crate, since old flattened text on a newer Bevy could blank the page. Way 1 falls short because four files are used in two
   variants each and a reader can return only one. Bevy flattens declarations in a different order on each load, so compare such texts sorted.
   **Look again if Bevy ever lets a game hand over ready-made shaders for each variant.**
+- **A new player's name on the loading screen: tried and dropped** (lead, 2026-12-26). Letters hang for up to 1.3 s while the game starts up, and the game's own
+  question has to come anyway, because it also asks party guests whether to join. In portrait the field is covered (`try/name-while-loading`).
 - **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
   your own turn ends, and nothing on screen says so. Today only the Burning description does, which every Lava tooltip shows.
 - **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form

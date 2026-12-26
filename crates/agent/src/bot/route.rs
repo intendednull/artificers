@@ -30,6 +30,8 @@ const WHIM: u32 = 4;
 const DIG_CELLS: usize = 7;
 /// How far one turn goes along the way, in px.
 const REACH_PX: i32 = 480;
+/// A blast throws somebody about this far.
+const BRINK_PX: i32 = 48;
 /// Longest time for it, in ticks: a turn has 1,200.
 const WALK_TICKS: i32 = 900;
 /// Cells at most between two points of a walk.
@@ -261,8 +263,17 @@ impl Route {
     }
 
     /// Walks along the way: as far as one turn goes, and one to a nearer foothold in case that
-    /// fails. Empty if it leads nowhere worth going.
-    pub(super) fn walks(&self, sim: &Sim, p: Px) -> Vec<Step> {
+    /// fails. Empty if it leads nowhere worth going. Not right into a rival's arms: it ends where one
+    /// comes in sight at arm's length.
+    pub(super) fn walks(&self, sim: &Sim, me: &ArtificerView) -> Vec<Step> {
+        let p = me.pos;
+        let foes = enemies(sim, me);
+        let in_reach = |c: Px| {
+            foes.iter().any(|f| {
+                dist(f.pos.x - c.x, f.pos.y - c.y) < ARMS_LENGTH_PX
+                    && line_of_sight(sim, c, f.pos).is_none()
+            })
+        };
         let mut gone = 0;
         let mut last = p;
         // The way in px, and every place on it where one could stand.
@@ -275,7 +286,7 @@ impl Route {
             let c = self.body(i);
             gone += dist(c.x - last.x, c.y - last.y);
             last = c;
-            if gone > REACH_PX {
+            if gone > REACH_PX || in_reach(c) {
                 break;
             }
             let hold = foothold(sim, c).filter(|_| self.air[i] <= LOW_CELLS);
@@ -338,6 +349,27 @@ impl Route {
             y: c.y + i32::from(dy),
         }
     }
+}
+
+/// Open lava, acid or the like beside this place, near enough to be thrown into by one blast.
+pub(super) fn brink(sim: &Sim, at: Px) -> bool {
+    (-BRINK_PX..=BRINK_PX).step_by(4).any(|dx| {
+        (-H..=2 * H).step_by(4).any(|dy| {
+            world::mat_at(sim, at.x + dx, at.y + dy).is_some_and(|m| {
+                world::dangerous(sim, m)
+                    && world::phase_of(sim, m) == sim::Phase::Liquid
+                    && line_of_sight(
+                        sim,
+                        at,
+                        Px {
+                            x: at.x + dx,
+                            y: at.y - H,
+                        },
+                    )
+                    .is_none()
+            })
+        })
+    })
 }
 
 /// Blocking px in search cells, a little wider than they are, so that a body fits through.

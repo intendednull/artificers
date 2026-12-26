@@ -408,8 +408,7 @@ impl Bot {
         }
         // Nowhere to go but through rock: dig before pacing up and down in the pocket.
         let shut_in = route.as_ref().is_some_and(|r| {
-            r.rock_ahead(cur_me.pos, WAY_OUT_PX).is_some()
-                && r.walks(&cur_sim, cur_me.pos).is_empty()
+            r.rock_ahead(cur_me.pos, WAY_OUT_PX).is_some() && r.walks(&cur_sim, &cur_me).is_empty()
         });
         if shut_in
             && let Some(steps) = break_out(
@@ -2671,7 +2670,7 @@ async fn reposition(
     if room < ahead
         && let Some(r) = route
     {
-        moves.extend(r.walks(sim, me.pos).into_iter().map(|w| vec![w, land]));
+        moves.extend(r.walks(sim, me).into_iter().map(|w| vec![w, land]));
         on_way = moves.len();
     }
     if room >= 16 {
@@ -2731,6 +2730,10 @@ async fn reposition(
         let Some(there) = active_view(&r.sim) else {
             continue;
         };
+        // A flight that runs out of fuel can end on the rim of a lava vat, whatever its way was.
+        if n < on_way && route::brink(&r.sim, there.pos) && !route::brink(sim, me.pos) {
+            continue;
+        }
         let closer = gap - left(there.pos);
         if !is_safe_spot(&r.sim, roles, me, &there, true, APPROACH_CHIP)
             && !(n < on_way && closer >= WAY_STEP_PX && will_do(&r.sim, roles, me, &there, closer))
