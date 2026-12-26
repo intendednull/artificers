@@ -350,7 +350,7 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | Semantic ID (Pass B) | Role | Shortcut | Action / Transition | Edge / Error State |
 | :--- | :--- | :---: | :--- | :--- |
 | `tab.craft.preset.<0..N>` | Tab | — | Selects a read-only starter spellbook | Editing copies the preset into the last selected custom book |
-| `tab.craft.custom.<0..2>` | Tab | — | Selects editable custom Spellbook slot | — |
+| `tab.craft.custom.<0..2>` | Tab | — | Selects editable custom Spellbook slot. Reads **New book** (**+ New** on phones), as does the name field, until something in it changes | — |
 | `input.craft.book_name` | TextInput | — | Renames active custom Spellbook (`1–20` chars) | — |
 | `tab.craft.spell.<0..6>` | Tab | `1–7` | Selects **Spell 1** through **Spell 7**. The tooltip shows weight and wait, with an **Ultimate** chip and gold presentation at weight 9 or higher | Marks a spell with validation errors |
 | `tab.craft.utility` | Tab | `Q` | Opens the 5-option **Swift Utility** selector (`btn.craft.util.<name>`) | — |
@@ -363,13 +363,13 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `modifier` / `fork` / `trigger` / `ultimate` | Fork groups every fan. Apex includes high-energy runes of every role. |
 | `btn.share.spell` | Button | — | Link spell N | Copies only the selected recipe. A link opens practice. The local player chooses a destination, then Use, then Save. |
 | `btn.craft.combos` | Button | — | Try combos | Opens a practice page without editing a book |
-| `btn.craft.rail_combos` | Button | Try combos | The same examples, beside the hint in the spell row, while a spell of the player's own book has only its first piece |
+| `btn.craft.rail_combos` | Button | — | Try combos | The same examples, beside the hint in the spell row, while a spell of the player's own book has only its first piece |
 | `readout.combo.rule`, `btn.combo.prev`, `btn.combo.next` | Readout and buttons | — | Compare two casts | Both use the same launch settings. Personal comparisons also keep the same ingredients. |
 | `select.combo.lesson` | Select | — | Jump to a lesson | The title opens all authored examples. Shared and personal comparisons stay on their own rails. |
 | `btn.combo.mine` | Button | — | My spell / Examples | Keep A fixed and cycle alternative orders in B. Needs a shot and at least two different runes. |
 | `btn.combo.a`, `btn.combo.b` | Buttons | — | Two recipes with glyphs and waits | Each tap fires that row in a fresh practice cavern |
 | `btn.combo.use`, `btn.combo.back` | Buttons | Esc goes back | Adopt one spell or leave the draft untouched | Undo combo restores the prior recipe before another edit |
-| `card.craft.rune.<id>` | Draggable/Click | — | Tap for automatic placement or drag to an exact position. Active Apex runes raise the spell’s weight to at least 9 in any tab | Cards are disabled only when all five spaces are full |
+| `card.craft.rune.<id>` | Draggable/Click | — | Tap to place it behind the selected rune, or at the end without one; a trigger or a further emitter goes behind everything that belongs to that emitter. Drag to an exact position. The card shows what it costs now (**2+5 pts** for a second emitter), its explanation what it does to the wait (**Then every 3rd turn**). Active Apex runes raise the spell’s weight to at least 9 in any tab | Cards are disabled only when all five spaces are full |
 | `select.craft.mat_param` | Sub-Picker | — | Selects bound material for parameterized Runes (`flask`, `material_brush`, `material_trail`, `brimstone_wake`, `alchemical_deluge`, `transmute`) | — |
 | `meter.craft.spell_budget` | Meter | — | **Weight** shows effective weight as a number. Inspect for rune contributions and the Apex minimum | No weight limit |
 | `meter.craft.book_budget` | Meter | — | **Slots** shows occupied spaces on this rail as `n / 5` | Idle runes still occupy space |

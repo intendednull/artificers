@@ -1086,8 +1086,17 @@ mod tests {
         assert_eq!(line(&plain), "Peak hit 5 · Reach 110px");
         let lava = [&plain[..], &["Lava 15/s"]].concat();
         assert_eq!(line(&lava), "Peak hit 5 · Lava 15/s · Reach 110px");
-        let blast = ["9 pts", "Every turn", "Peak hit 5 · Blast 18", "Wave radius 29px", "Fire 12/s"];
-        assert_eq!(line(&blast), "Peak hit 5 · Blast 18 · Fire 12/s · Wave radius 29px");
+        let blast = [
+            "9 pts",
+            "Every turn",
+            "Peak hit 5 · Blast 18",
+            "Wave radius 29px",
+            "Fire 12/s",
+        ];
+        assert_eq!(
+            line(&blast),
+            "Peak hit 5 · Blast 18 · Fire 12/s · Wave radius 29px"
+        );
         assert_eq!(line(&["5 pts"]), "");
     }
 }

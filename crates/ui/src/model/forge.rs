@@ -1186,7 +1186,7 @@ impl UiModel {
                 i,
                 // A Codex that nobody has touched yet is where a book of one's own begins.
                 UiNode::new(Role::Tab, self.book_label(i, b))
-                .sel(f.sel == BookSel::Custom(i as u8)),
+                    .sel(f.sel == BookSel::Custom(i as u8)),
             );
         }
         let is_custom = matches!(f.sel, BookSel::Custom(_));

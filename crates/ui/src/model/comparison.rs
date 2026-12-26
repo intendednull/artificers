@@ -68,13 +68,21 @@ impl Comparison {
         let price = crate::fmt_pts(self.price);
         let mut hit = hit(&p);
         // A phone has room for one of the two.
-        if let Some(then) = self.lasting.as_ref().filter(|_| !compact || p.blast_total == 0) {
+        if let Some(then) = self
+            .lasting
+            .as_ref()
+            .filter(|_| !compact || p.blast_total == 0)
+        {
             hit = format!("{hit} · {then}");
         }
         Some(if compact {
             format!("{price} · {turns}/{live} · Hit {hit} · {size}")
         } else {
-            format!("{price} · {} · {}Hit {hit} · {size}", wait(self.ticks), all_rays(&p))
+            format!(
+                "{price} · {} · {}Hit {hit} · {size}",
+                wait(self.ticks),
+                all_rays(&p)
+            )
         })
     }
 }
@@ -204,7 +212,10 @@ mod tests {
             ("gas element:Electricity", Some("Lightning 26+")),
             // Also what a later stage leaves, and the worst of several.
             ("ball bounce on_impact gas element:Acid", Some("Acid 8/s")),
-            ("ball when_near line on_impact gas element:Fire", Some("Fire 12/s")),
+            (
+                "ball when_near line on_impact gas element:Fire",
+                Some("Fire 12/s"),
+            ),
             ("ball element:Acid on_impact liquid:Lava", Some("Lava 15/s")),
         ] {
             assert_eq!(then(spec).as_deref(), says, "{spec}");
