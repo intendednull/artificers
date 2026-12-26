@@ -4921,7 +4921,7 @@ impl SlimRow {
                 }
                 c.spawn((
                     Text::new(self.name.clone()),
-                    TextLayout::new_with_no_wrap(),
+                    TextLayout::no_wrap(),
                     t.body_font_px(11.0),
                     TextColor(if self.dead { pc.with_alpha(0.45) } else { pc }),
                 ));
@@ -4971,7 +4971,7 @@ impl SlimRow {
                 e.with_children(|c| {
                     c.spawn((
                         Text::new(n.value.clone().unwrap_or_else(|| self.hp.to_string())),
-                        TextLayout::new_with_no_wrap(),
+                        TextLayout::no_wrap(),
                         t.body_font_px(11.0),
                         TextColor(match (self.dead, self.low_hp) {
                             (true, _) => t.ash.with_alpha(0.5),
