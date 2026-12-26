@@ -9,16 +9,21 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**For the browser update after v0.41.0** (branch `feat/bot-traps`, same `sim_id`):
+**On top of v0.41.0 in the browser** from 2026-12-26 (same `sim_id`, so no tag; desktop gets it with the next version):
 
-- **The Tactical Bot finds its way, and leaves traps** (2026-12-26). In team games it passed on 42% of its turns, not for
-  fear of hitting its own side: in 85% of those turns no shot reached anybody, and it only ever walked straight at the nearest rival. It now
-  searches the whole map for a way around walls, follows it on foot and hovering, and digs through rock when there is no other way. Bots alone in 3v3
-  pass on 26% of their turns now. A spell that waits is played on into the rival's turn, so it leaves Caldera at a rival's feet or on their way.
-  It is about as strong as before: 313 of 600 duels and 48 of 104 team matches against the bot before it. The Easy Bot plays its 240 test
-  duels exactly as in v0.41.0. In a real page, five Tactical Bots in 3v3 keep a player waiting as long as before (nine in ten turns start within
-  3.5 s on a desktop and 6.3 s on a phone slowed down four times, the worst within 7.3 and 10.5 s; before 3.7, 6.3, 9.0 and 10.3 s), and no frame is longer.
-  Measure with `ui-walk.mjs --bot-think TURNS --bot-team [--mobile --slow 4]` and the harness example `bot_passes`.
+- **My side in a team match is easy to see.** Teammates wear a shield over the head and beside their name, whatever their colour. The list of players starts
+  with me and my team, turns see-through while somebody is behind it, and no longer jumps on phones ([marks](ui-and-audio-spec.md)).
+- **The Tactical Bot finds its way, sets traps and plays along in teams.** With only Tactical Bots in 3v3, 26% of turns pass without a cast (42% before). Mostly no shot
+  had reached anybody, and it only ever walked straight at the nearest rival. Now it goes around walls, climbs in stages, or digs when there is no
+  other way, and it leaves Caldera where a rival stands or will pass. It is about as strong as before (313 of 600 duels against the old one), a player
+  waits no longer for it, and the Easy Bot plays exactly as before. Measure with `ui-walk.mjs --bot-think TURNS --bot-team [--mobile --slow 4]`
+  and the harness example `bot_passes`.
+- **Falling sand, water and gas take less time.** Cells that nothing woke are left out: 23% less time for the automaton in three six-player Live Trials (9 to 42% by map),
+  with identical results ([figures](perf/2026-12-26-unwoken-cells.md)).
+- **Three Workshop fixes for touch and slow pages.** On a phone, a rune can be dragged after a long press, and the explanation of a tap no longer covers the
+  list of elements that the tap opened. A double-click that falls into one frame also removes a rune that wasn't selected.
+- **The spell bar names a hand-made spell by what it is.** A Water Liquid with Size was called "Size", and an Electricity Gas and an Electricity Ball
+  read the same on a phone.
 
 **v0.41.0 (SIM 41, protocol 8) is live** from 2026-12-26; the desktop builds follow from the tag. Desktop players also get everything below that the
 browser has had since v0.40.0.
