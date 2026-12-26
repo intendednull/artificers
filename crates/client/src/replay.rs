@@ -1735,6 +1735,27 @@ mod tests {
         assert_eq!(player.sim_mut().state_hash(), expected);
     }
 
+    /// A replay names a built-in map by the hash of its bytes. Once that map has changed, the replay
+    /// must be refused, not played on the new version.
+    #[test]
+    fn a_replay_on_another_version_of_a_built_in_map_is_refused() {
+        let (tables, mut file, _, _) = run_recorded_real_match();
+        let (_, now) = builtin_level(file.replay.start.level).expect("a built-in map");
+        let mut level = content::LevelData::from_blob(now).unwrap();
+        level.meta.spawns.swap(0, 2);
+        level.meta.spawns.swap(1, 3);
+        let before = level.to_blob().unwrap();
+        file.replay.start.level = BlobHash::of(&before);
+        let why = build_sim_for_replay(&file.replay, &tables).err();
+        assert!(why.is_some_and(|w| w.contains("MissingBlob")));
+        // With the bytes it plays from the places it was recorded on.
+        file.replay.blobs = vec![(BlobHash::of(&before), before)];
+        let sim = build_sim_for_replay(&file.replay, &tables).unwrap();
+        for (it, place) in sim.artificers().iter().zip(&level.meta.spawns) {
+            assert!((it.pos.x - i32::from(place[0])).abs() <= 2);
+        }
+    }
+
     #[test]
     fn recorded_match_rbrp_round_trip_and_deterministic_playback_hash_parity() {
         let (tables, file, expected_final_hash, live_cast_log) = run_recorded_real_match();

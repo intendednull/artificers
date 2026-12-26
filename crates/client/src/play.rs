@@ -6317,6 +6317,93 @@ pub(crate) mod tests {
         })
     }
 
+    /// A page and a desktop build of one `sim_id` can ship different versions of a map. The host's bytes
+    /// go to everybody, so all start from the same places, whoever joins and whoever comes back.
+    #[test]
+    fn a_match_is_played_on_the_hosts_version_of_a_map() {
+        let mut room = RoomHost::new(
+            RoomConfig::new(RoomCode("NEWMAP".into()), RoomKind::Relay),
+            fixed_entropy(5),
+        );
+        let mut host = connect_relay_peer(&mut room, "NEWMAP", "Morgana");
+        let mut guest = connect_relay_peer(&mut room, "NEWMAP", "Hecate");
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        // The host's build starts duels on a built-in map from two other places of it.
+        let ours = real_catalog().arenas[0].1.to_level_blob().unwrap();
+        assert!(level_table().iter().any(|(_, blob)| *blob == ours));
+        let mut level = content::LevelData::from_blob(&ours).unwrap();
+        level.meta.spawns.swap(0, 2);
+        level.meta.spawns.swap(1, 3);
+        let places = [level.meta.spawns[0], level.meta.spawns[1]];
+        let theirs = level.to_blob().unwrap();
+        assert!(level_table().iter().all(|(_, blob)| *blob != theirs));
+        host.session.set_level(theirs).unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 16);
+        host.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        guest.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 8);
+        host.session.lobby_op(LobbyOp::Start).unwrap();
+        pump_relay(&mut room, &mut [&mut host, &mut guest], 16);
+        host.begin_match();
+        guest.begin_match();
+        for net in [&host, &guest] {
+            for (it, place) in net.sim().unwrap().artificers().iter().zip(places) {
+                assert!(
+                    (it.pos.x - i32::from(place[0])).abs() <= 2,
+                    "{it:?} {place:?}"
+                );
+            }
+        }
+
+        let play = |room: &mut RoomHost<Loopback>, peers: [&mut Net; 2], frames: u32| {
+            let mut humans = [HumanFrame::default(), HumanFrame::default()];
+            let [a, b] = peers;
+            for n in 0..frames {
+                room.pump(wall_ms());
+                for (net, human) in [&mut *a, &mut *b].into_iter().zip(&mut humans) {
+                    human.buttons = if n % 90 < 45 { sim::buttons::RIGHT } else { 0 };
+                    human.end_turn = n % 120 == 119
+                        && net.human_turn()
+                        && net
+                            .sim()
+                            .is_some_and(|s| s.turn().phase == TurnPhase::Action);
+                    net.step(16, human);
+                }
+            }
+            for _ in 0..8 {
+                room.pump(wall_ms());
+                a.step(16, &mut HumanFrame::default());
+                b.step(16, &mut HumanFrame::default());
+            }
+            // Both keep every state they were in at a turn's start, and the room compares those too.
+            let (a, b) = (a.sim().unwrap(), b.sim().unwrap());
+            assert!(a.turn().turn >= 2, "a few turns were played");
+            (a.turn().turn, a.artificers(), b.turn().turn, b.artificers())
+        };
+        let (turn, all, other_turn, other_all) = play(&mut room, [&mut host, &mut guest], 900);
+        assert_eq!((turn, all), (other_turn, other_all));
+
+        // Somebody who comes back with nothing but the seat gets the bytes and the log again.
+        let token = guest.session.token().cloned().unwrap();
+        drop(guest);
+        let (end, far_end) = Loopback::pair();
+        assert!(room.accept(far_end).is_some());
+        let mut back = Net::new_with_token(
+            Link::Remote,
+            "NEWMAP",
+            "Hecate",
+            TransportKind::Relay,
+            Some(token),
+            once_transport(AnyTransport(Box::new(end))),
+        );
+        for _ in 0..40 {
+            pump_relay(&mut room, &mut [&mut host, &mut back], 8);
+        }
+        back.begin_match();
+        let (turn, all, other_turn, other_all) = play(&mut room, [&mut host, &mut back], 900);
+        assert_eq!((turn, all), (other_turn, other_all));
+    }
+
     /// Two bots in a row think a little every frame: the match goes on for everybody meanwhile,
     /// and when their client leaves in the middle of a thought, the next owner's bot acts.
     #[test]
