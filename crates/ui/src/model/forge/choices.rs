@@ -221,7 +221,10 @@ mod tests {
         for name in ["ball", "bounce", "on_bounce", "split", "size_up", "gas"] {
             tap(&mut m, name);
         }
-        assert_eq!(names(&m), ["Ball", "Bounce", "Size", "On Bounce", "Split", "Gas"]);
+        assert_eq!(
+            names(&m),
+            ["Ball", "Bounce", "Size", "On Bounce", "Split", "Gas"]
+        );
     }
 
     #[test]

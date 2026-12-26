@@ -79,7 +79,10 @@ impl Comparison {
             _ => blast,
         };
         Some(if compact {
-            format!("{price} · {turns}/{live} · Hit {} · {then} · {size}", p.direct_total)
+            format!(
+                "{price} · {turns}/{live} · Hit {} · {then} · {size}",
+                p.direct_total
+            )
         } else {
             format!(
                 "{price} · {} · {}Hit {} · {then} · {size}",
@@ -96,7 +99,11 @@ impl Comparison {
 fn lasting(t: &Tables, rail: &[ModuleRef]) -> Option<String> {
     let targets = sim::rune_targets(t, rail);
     let active = sim::rune_activity(t, rail);
-    let id = |i: usize| t.modules.get(usize::from(rail[i].module)).map_or("", |m| &m.id);
+    let id = |i: usize| {
+        t.modules
+            .get(usize::from(rail[i].module))
+            .map_or("", |m| &m.id)
+    };
     let mut worst: Option<(u16, String)> = None;
     for (i, _) in rail.iter().enumerate() {
         let element = (0..rail.len())
@@ -104,7 +111,9 @@ fn lasting(t: &Tables, rail: &[ModuleRef]) -> Option<String> {
             .find(|&k| k != i && active[k] && id(k) == "element" && targets[k] == Some(i as u8))
             .and_then(|k| rail[k].material);
         let gas = id(i) == "gas";
-        let own = matches!(id(i), "brush" | "liquid").then_some(rail[i].material).flatten();
+        let own = matches!(id(i), "brush" | "liquid")
+            .then_some(rail[i].material)
+            .flatten();
         let Some((mat, m)) = element.or(own).and_then(|id| Some((id, t.mat(id)?))) else {
             continue;
         };

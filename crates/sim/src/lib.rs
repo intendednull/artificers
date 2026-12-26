@@ -59,13 +59,13 @@ pub use input::{
     SandboxOp, Stroke, TickInput, buttons,
 };
 pub use sim::{
-    CLOUD_DAMAGE, CastExtent, CastStats, CellViolation, DOWN_TICKS, DOWN_TOTAL_TICKS, DirtyRect, FOG_LIGHTNING,
-    GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot, LIVE_CELL_BUDGET, LIVE_TRIAL_LIVES, LiveLife,
-    MAX_PREDICT_TICKS, PlannedStroke, PowerShare, PredictedWalk, RESPAWN_PICK_TICKS, RespawnSpot,
-    SPAWN_SHIELD_TICKS, Sim, blast_share, brush_spec, cast_stats, emitter_kind, emitter_stats,
-    fixture, fuse_ticks, lasting_turns, live_spell_cd_ticks, live_swift_cd_ticks, near_radius,
-    opening_shot, plan_stroke, power_shares, power_values, spell_blast_radius, spell_share,
-    spell_shot_counts,
+    CLOUD_DAMAGE, CastExtent, CastStats, CellViolation, DOWN_TICKS, DOWN_TOTAL_TICKS, DirtyRect,
+    FOG_LIGHTNING, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot, LIVE_CELL_BUDGET, LIVE_TRIAL_LIVES,
+    LiveLife, MAX_PREDICT_TICKS, PlannedStroke, PowerShare, PredictedWalk, RESPAWN_PICK_TICKS,
+    RespawnSpot, SPAWN_SHIELD_TICKS, Sim, blast_share, brush_spec, cast_stats, emitter_kind,
+    emitter_stats, fixture, fuse_ticks, lasting_turns, live_spell_cd_ticks, live_swift_cd_ticks,
+    near_radius, opening_shot, plan_stroke, power_shares, power_values, spell_blast_radius,
+    spell_share, spell_shot_counts,
 };
 #[cfg(feature = "profile")]
 pub use sim::{PROFILE_PHASES, SpellProfile};
