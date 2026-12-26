@@ -746,10 +746,20 @@ pub(super) fn rune_menu(
 /// Comparison chips are shared with the dock. Price and wait already
 /// have separate controls, so repeat just the per-ray power and extent.
 pub(super) fn spell_details(n: &UiNode) -> String {
-    n.tooltip
-        .as_ref()
-        .and_then(|tip| tip.chips.get(2..4))
-        .map_or_else(String::new, |pair| pair.join(" · "))
+    let Some(chips) = n.tooltip.as_ref().map(|tip| &tip.chips) else {
+        return String::new();
+    };
+    let Some([power, extent]) = chips.get(2..4) else {
+        return String::new();
+    };
+    // What goes on hurting takes the place of a blast that isn't there.
+    match chips.get(4) {
+        Some(then) => match power.strip_suffix(" · Blast 0") {
+            Some(hit) => format!("{hit} · {then} · {extent}"),
+            None => format!("{power} · {then} · {extent}"),
+        },
+        None => format!("{power} · {extent}"),
+    }
 }
 
 fn stage(n: &UiNode) -> Option<usize> {
@@ -1052,4 +1062,30 @@ pub(super) fn name_field<'a>(
             });
     });
     field
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_under_a_spell_names_what_goes_on_hurting() {
+        let line = |chips: &[&str]| {
+            let mut n = UiNode::new(Role::Readout, "Cast");
+            n.tooltip = Some(ui::Tooltip {
+                title: String::new(),
+                summary: String::new(),
+                chips: chips.iter().map(|c| (*c).to_owned()).collect(),
+                keywords: vec![],
+            });
+            spell_details(&n)
+        };
+        let plain = ["5 pts", "Every turn", "Peak hit 5 · Blast 0", "Reach 110px"];
+        assert_eq!(line(&plain), "Peak hit 5 · Blast 0 · Reach 110px");
+        let lava = [&plain[..], &["Lava 15/s"]].concat();
+        assert_eq!(line(&lava), "Peak hit 5 · Lava 15/s · Reach 110px");
+        let blast = ["9 pts", "Every turn", "Peak hit 5 · Blast 18", "Wave radius 29px", "Fire 12/s"];
+        assert_eq!(line(&blast), "Peak hit 5 · Blast 18 · Fire 12/s · Wave radius 29px");
+        assert_eq!(line(&["5 pts"]), "");
+    }
 }
