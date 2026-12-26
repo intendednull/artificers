@@ -96,6 +96,7 @@ impl Default for ForgeState {
             util_open: false,
             filter: 0,
             slot: None,
+            picked: false,
             start: 0,
             stamp: 0,
             testbox_readout: None,
