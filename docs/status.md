@@ -11,6 +11,9 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.41.0 in the browser** from 2026-12-26 (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **Building a first spell is easier** (2026-12-26, from a play-through that built two books by hand). Untouched books say "New book"; a rune lands behind the one the
+  player tapped; a further emitter shows its price as "2+5"; waits read "every 2nd turn" and show before the choice; cards name what goes on hurting ("Lava 15/s",
+  "Lightning 26+"), which some left out almost entirely (`card_gaps` compares every card with what the spell takes); "Try combos" stands beside a spell with one piece.
 - **My side in a team match is easy to see.** Teammates wear a shield over the head and beside their name, whatever their colour. The list of players starts
   with me and my team, turns see-through while somebody is behind it, and no longer jumps on phones ([marks](ui-and-audio-spec.md)).
 - **The Tactical Bot finds its way, sets traps and plays along in teams.** With only Tactical Bots in 3v3, 26% of turns pass without a cast (42% before). Mostly no shot
