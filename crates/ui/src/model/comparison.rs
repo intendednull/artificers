@@ -8,6 +8,8 @@ pub(super) struct Comparison {
     pub price: u16,
     pub ticks: u16,
     pub power: Option<CastStats>,
+    /// What goes on hurting after the hit.
+    pub lasting: Option<String>,
 }
 
 /// How often a spell can be cast that rests `rest` turns: "Every turn", "Every 2nd turn". A bare "1 turn" could
@@ -43,6 +45,7 @@ impl Comparison {
             price: sim::spell_points(t, rail),
             ticks: sim::spell_cooldown_ticks(t, rail),
             power: sim::cast_stats(t, rail),
+            lasting: lasting(t, rail),
         }
     }
 
@@ -57,6 +60,7 @@ impl Comparison {
             ));
             chips.push(extent(p.extent, false));
         }
+        chips.extend(self.lasting.clone());
         chips
     }
 
@@ -67,21 +71,68 @@ impl Comparison {
         let turns = every(sim::cooldown_turns(self.ticks));
         let live = live_seconds(self.ticks);
         let price = crate::fmt_pts(self.price);
+        // Without a blast its place tells what the element does afterwards.
+        let blast = format!("Blast {}", p.blast_total);
+        let then = match &self.lasting {
+            Some(lasting) if p.blast_total == 0 => lasting.clone(),
+            Some(lasting) if !compact => format!("{blast} · {lasting}"),
+            _ => blast,
+        };
         Some(if compact {
-            format!(
-                "{price} · {turns}/{live} · Hit {} · Blast {} · {size}",
-                p.direct_total, p.blast_total
-            )
+            format!("{price} · {turns}/{live} · Hit {} · {then} · {size}", p.direct_total)
         } else {
             format!(
-                "{price} · {} · {}Hit {} · Blast {} · {size}",
+                "{price} · {} · {}Hit {} · {then} · {size}",
                 wait(self.ticks),
                 all_rays(&p),
                 p.direct_total,
-                p.blast_total
             )
         })
     }
+}
+
+/// The worst that a spell leaves behind for whoever stays in it: "Lava 15/s", or the lightning in a fog. For
+/// Lava, Acid and the clouds that is most of what they take.
+fn lasting(t: &Tables, rail: &[ModuleRef]) -> Option<String> {
+    let targets = sim::rune_targets(t, rail);
+    let active = sim::rune_activity(t, rail);
+    let id = |i: usize| t.modules.get(usize::from(rail[i].module)).map_or("", |m| &m.id);
+    let mut worst: Option<(u16, String)> = None;
+    for (i, _) in rail.iter().enumerate() {
+        let element = (0..rail.len())
+            .rev()
+            .find(|&k| k != i && active[k] && id(k) == "element" && targets[k] == Some(i as u8))
+            .and_then(|k| rail[k].material);
+        let gas = id(i) == "gas";
+        let own = matches!(id(i), "brush" | "liquid").then_some(rail[i].material).flatten();
+        let Some((mat, m)) = element.or(own).and_then(|id| Some((id, t.mat(id)?))) else {
+            continue;
+        };
+        if gas && m.name == "Electricity" {
+            return Some(format!("lightning {}+", sim::FOG_LIGHTNING));
+        }
+        let rate = if gas {
+            use sim::tables::VaporChannel as V;
+            let cloud = match t.reactions.field.form(mat).map(|f| f.channel) {
+                Some(V::Flame) => 0,
+                Some(V::Steam) => 1,
+                Some(V::Heavy) => 2,
+                _ => continue,
+            };
+            sim::CLOUD_DAMAGE[cloud].1
+        } else {
+            m.contact_damage.map_or(0, |d| d.hp_per_second)
+        };
+        if rate > worst.as_ref().map_or(0, |w| w.0) {
+            let name = if gas && m.name == "Water" {
+                "Steam"
+            } else {
+                crate::keywords::material_display(&m.name)
+            };
+            worst = Some((rate, format!("{name} {rate}/s")));
+        }
+    }
+    worst.map(|w| w.1)
 }
 
 /// The numbers are those of all rays of a Split together. Say so where there is room.
@@ -132,6 +183,29 @@ impl UiModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_names_what_goes_on_hurting() {
+        let files = content::load(&content::builtin::files()).unwrap();
+        let t = content::compile(&files).unwrap();
+        let then = |spec: &str| lasting(&t, &content::starter::recipe(&t, 0, spec).unwrap().0);
+        for (spec, says) in [
+            ("ball", None),
+            ("ball element:Water", None),
+            ("ball element:Lava", Some("Lava 15/s")),
+            ("line element:Acid", Some("Acid 4/s")),
+            ("liquid:Lava", Some("Lava 15/s")),
+            ("gas", None),
+            ("gas element:Water", Some("Steam 10/s")),
+            ("gas element:Fire", Some("Fire 12/s")),
+            ("gas element:Slime", Some("Slime 8/s")),
+            ("gas element:Electricity", Some("lightning 26+")),
+            // The worst of several.
+            ("ball element:Acid on_impact liquid:Lava", Some("Lava 15/s")),
+        ] {
+            assert_eq!(then(spec).as_deref(), says, "{spec}");
+        }
+    }
 
     #[test]
     fn a_wait_says_which_turn_is_the_next() {

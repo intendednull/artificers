@@ -59,7 +59,7 @@ pub use input::{
     SandboxOp, Stroke, TickInput, buttons,
 };
 pub use sim::{
-    CLOUD_DAMAGE, CastExtent, CastStats, CellViolation, DOWN_TICKS, DOWN_TOTAL_TICKS, DirtyRect,
+    CLOUD_DAMAGE, CastExtent, CastStats, CellViolation, DOWN_TICKS, DOWN_TOTAL_TICKS, DirtyRect, FOG_LIGHTNING,
     GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot, LIVE_CELL_BUDGET, LIVE_TRIAL_LIVES, LiveLife,
     MAX_PREDICT_TICKS, PlannedStroke, PowerShare, PredictedWalk, RESPAWN_PICK_TICKS, RespawnSpot,
     SPAWN_SHIELD_TICKS, Sim, blast_share, brush_spec, cast_stats, emitter_kind, emitter_stats,

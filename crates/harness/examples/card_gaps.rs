@@ -22,9 +22,9 @@ fn main() {
         .collect();
     let stone = t.materials.iter().position(|m| m.name == "Stone").unwrap() as u8;
     println!(
-        "spell | card hit | card blast | taken in 1 s | taken in all | taken by the caster | wet rival in 1 s"
+        "spell | card hit | card blast | taken in 1 s | taken in all | taken by the caster | wet rival in 1 s | the hits of that second"
     );
-    for emitter in ["ball", "line", "gas", "liquid", "brush"] {
+    for emitter in ["ball", "line", "gas", "liquid:Water", "brush:Stone"] {
         for name in std::iter::once("").chain(names.iter().map(String::as_str)) {
             let mut spec = emitter.to_owned();
             if !name.is_empty() {
@@ -33,6 +33,7 @@ fn main() {
             let recipe = content::starter::recipe(&t, 0, &spec).unwrap();
             let card = sim::cast_stats(&t, &recipe.0);
             let mut best = [0u16; 4];
+            let mut hits = std::collections::BTreeMap::<String, u32>::new();
             for &far in &distances {
                 for (aim, power) in [
                     (0, 60),
@@ -105,8 +106,30 @@ fn main() {
                             &mut vec![],
                         );
                         let (mut hit_at, mut second, mut last) = (None, 0, full);
+                        let mut seen = std::collections::BTreeMap::<String, u32>::new();
                         for k in 0..900u32 {
-                            sim.tick(TickInput::default(), &mut vec![]);
+                            let mut out = vec![];
+                            sim.tick(TickInput::default(), &mut out);
+                            for e in &out {
+                                if let sim::SimEvent::Damage {
+                                    artificer,
+                                    amount,
+                                    cause,
+                                    ..
+                                } = e
+                                    && *artificer == foe
+                                    && hit_at.is_none_or(|h| k <= h + 60)
+                                {
+                                    let what = match cause {
+                                        sim::DamageCause::Contact { mat } => {
+                                            t.mat(*mat).unwrap().name.clone()
+                                        }
+                                        other => format!("{other:?}"),
+                                    };
+                                    *seen.entry(format!("{what} {amount}")).or_default() += 1;
+                                }
+                            }
+
                             last = health(&sim, foe);
                             if last < full && hit_at.is_none() {
                                 hit_at = Some(k);
@@ -118,6 +141,9 @@ fn main() {
                         if wet {
                             best[3] = best[3].max(second);
                         } else {
+                            if second > best[0] {
+                                hits = seen;
+                            }
                             best[0] = best[0].max(second);
                             best[1] = best[1].max(full - last);
                             best[2] = best[2].max(120 - health(&sim, me).min(120));
@@ -131,9 +157,17 @@ fn main() {
             } else {
                 ""
             };
+            let hits: Vec<_> = hits
+                .iter()
+                .map(|(what, n)| format!("{n}x {what}"))
+                .collect();
             println!(
-                "{spec} | {hit} | {blast} | {} | {} | {} | {}{flag}",
-                best[0], best[1], best[2], best[3]
+                "{spec} | {hit} | {blast} | {} | {} | {} | {}{flag} | {}",
+                best[0],
+                best[1],
+                best[2],
+                best[3],
+                hits.join(", ")
             );
         }
     }
