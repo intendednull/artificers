@@ -2096,7 +2096,10 @@ mod tests {
         for w in &mut close[..3] {
             w.pos = sim::Px { x: 200, y: 100 };
         }
-        assert_eq!([1, 2, 3].map(|i| shield_lift(&close[i], me, &close)), [0.0, 11.0, 0.0]);
+        assert_eq!(
+            [1, 2, 3].map(|i| shield_lift(&close[i], me, &close)),
+            [0.0, 11.0, 0.0]
+        );
         assert_eq!(you_lift(&close[0], &close), 10.0);
         close[1].pos.x += 30;
         assert_eq!(shield_lift(&close[2], me, &close), 0.0);

@@ -4571,8 +4571,23 @@ fn spawn_artificer_row(
     };
 
     if ultra_slim {
-        let row = SlimRow { name, pc, hp, frac, dead, low_hp, is_active, ally, lives: wz.and_then(|w| w.lives) };
-        let find = |end: &str| items.iter().find(|(id, _)| id.as_str().ends_with(end)).copied();
+        let row = SlimRow {
+            name,
+            pc,
+            hp,
+            frac,
+            dead,
+            low_hp,
+            is_active,
+            ally,
+            lives: wz.and_then(|w| w.lives),
+        };
+        let find = |end: &str| {
+            items
+                .iter()
+                .find(|(id, _)| id.as_str().ends_with(end))
+                .copied()
+        };
         row.spawn(rg, t, find, live);
         return;
     }
@@ -4697,11 +4712,7 @@ fn spawn_artificer_row(
             stats
                 .spawn((
                     Node {
-                        width: Val::Px(if compact {
-                            36.0
-                        } else {
-                            48.0
-                        }),
+                        width: Val::Px(if compact { 36.0 } else { 48.0 }),
                         height: Val::Px(4.0),
                         flex_shrink: 0.0,
                         ..default()
@@ -4874,7 +4885,11 @@ impl SlimRow {
                 e.insert((QaTag(id.clone()), layer));
             }
         };
-        let glow = if self.is_active { pc.with_alpha(0.65) } else { Color::NONE };
+        let glow = if self.is_active {
+            pc.with_alpha(0.65)
+        } else {
+            Color::NONE
+        };
         rg.spawn((
             Node {
                 height: Val::Px(18.0),
@@ -4884,7 +4899,11 @@ impl SlimRow {
                 border: UiRect::new(Val::Px(3.0), Val::Px(1.0), Val::Px(1.0), Val::Px(1.0)),
                 ..default()
             },
-            BackgroundColor(if self.is_active { pc.with_alpha(0.11) } else { Color::NONE }),
+            BackgroundColor(if self.is_active {
+                pc.with_alpha(0.11)
+            } else {
+                Color::NONE
+            }),
             BorderColor {
                 left: if self.dead { pc.with_alpha(0.35) } else { pc },
                 top: glow,
@@ -4935,7 +4954,10 @@ impl SlimRow {
             .with_children(|c| {
                 let color = if self.low_hp { t.crimson } else { pc };
                 c.spawn((
-                    Node { height: Val::Px(4.0), ..fixed(18.0) },
+                    Node {
+                        height: Val::Px(4.0),
+                        ..fixed(18.0)
+                    },
                     BackgroundColor(t.void.with_alpha(0.9)),
                 ))
                 .with_children(|bar| {
@@ -4948,7 +4970,10 @@ impl SlimRow {
                         BackgroundColor(color.with_alpha(if self.dead { 0.35 } else { 1.0 })),
                     ));
                     if let Some((id, _)) = find(".hp") {
-                        fill.insert(Bind { id: id.clone(), part: Part::ArtificerHpFill });
+                        fill.insert(Bind {
+                            id: id.clone(),
+                            part: Part::ArtificerHpFill,
+                        });
                     }
                 });
                 if let Some((id, _)) = find(".lives") {
@@ -4958,7 +4983,10 @@ impl SlimRow {
                     e.with_children(|pips| {
                         for k in 0..sim::LIVE_TRIAL_LIVES {
                             pips.spawn((
-                                Node { height: Val::Px(3.0), ..fixed(3.0) },
+                                Node {
+                                    height: Val::Px(3.0),
+                                    ..fixed(3.0)
+                                },
                                 BackgroundColor(if k < left { pc } else { pc.with_alpha(0.18) }),
                             ));
                         }
@@ -4978,11 +5006,17 @@ impl SlimRow {
                             (_, true) => t.crimson,
                             _ => t.parchment,
                         }),
-                        Bind { id: id.clone(), part: Part::Value },
+                        Bind {
+                            id: id.clone(),
+                            part: Part::Value,
+                        },
                     ));
                 });
             }
-            let mut status = row.spawn(Node { height: Val::Px(9.0), ..fixed(9.0) });
+            let mut status = row.spawn(Node {
+                height: Val::Px(9.0),
+                ..fixed(9.0)
+            });
             if let Some((id, n)) = find(".stain") {
                 let stain = n.value.as_deref().unwrap_or("");
                 status.insert(ImageNode::new(t.stain_icon(stain)).with_color(t.stain_color(stain)));

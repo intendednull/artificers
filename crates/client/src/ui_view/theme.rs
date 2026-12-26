@@ -236,7 +236,9 @@ const STAINS: [(&str, [&str; 9]); 10] = [
 ];
 
 fn stain_image(rows: [&str; 9]) -> Image {
-    pixel_icon(rows.map(|r| <[u8; 9]>::try_from(r.as_bytes()).map_or([0; 9], |r| r.map(|c| u8::from(c == b'#')))))
+    pixel_icon(rows.map(|r| {
+        <[u8; 9]>::try_from(r.as_bytes()).map_or([0; 9], |r| r.map(|c| u8::from(c == b'#')))
+    }))
 }
 
 // Original first-party pixel silhouettes, GPT-6.3 Astra, MIT OR Apache-2.0.
@@ -630,7 +632,9 @@ impl Theme {
             player_colors,
             active_arrow: images.add(active_arrow_image()),
             ally: images.add(crate::sprites::ally_shield_image()),
-            stain_icons: STAINS.map(|(n, rows)| (n, images.add(stain_image(rows)))).to_vec(),
+            stain_icons: STAINS
+                .map(|(n, rows)| (n, images.add(stain_image(rows))))
+                .to_vec(),
             down_arrow: images.add(down_arrow_image()),
             wind_left: images.add(wind_left_image()),
             wind_right: images.add(wind_right_image()),
@@ -656,7 +660,9 @@ impl Theme {
 
     pub fn stain_icon(&self, stain: &str) -> Handle<Image> {
         let known = self.stain_icons.iter().find(|(n, _)| *n == stain);
-        known.or(self.stain_icons.last()).map_or_else(Handle::default, |(_, h)| h.clone())
+        known
+            .or(self.stain_icons.last())
+            .map_or_else(Handle::default, |(_, h)| h.clone())
     }
 
     pub fn stain_color(&self, stain: &str) -> Color {
