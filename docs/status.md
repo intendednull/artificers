@@ -579,7 +579,11 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. The Tactical Bot never wasted one
   (239 casts), since it plays its shots forward. Easy wasted all of them; it now looks at every ray and mostly takes another spell.
 - **Every first-turn knockout between Tactical Bots is Ignis' Caldera** (2026-12-25): 25 of 240 duels with the books of v0.40.0, on seven maps from 197 to
-  308 px apart, always by whoever goes first. For SIM 41: When Near instead of On Impact, so that the volcano waits for someone to come near.
+  308 px apart, always by whoever goes first. SIM 41 has When Near instead of On Impact, so
+  the volcano waits for someone to come near. Burning Veil is a cloud of fire that hangs for a turn (16 points), and Fire Drill is shorter but waits 4 turns
+  (11 points). In 240 duels under the SIM 41 rules no match ends on turn 1 (25 before), the median stays at 7 turns, Ignis wins 38% and the others 51 to 57%.
+  The bot doesn't plan traps: it cast the waiting Caldera once in those duels, so Ignis is worth more to a player than that share says. Two more recipe
+  sets, a smaller Firebomb with a wider trap and one with quicker waits, gave 38% and 33%: no better, so the first one stays.
 - **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three
   or more Splits, 17 points or more. In 270 duels at a 3 degree aim error the first to act won 72% and the loser never cast in 55%. The limit on
   lingering damage doesn't cover blasts and direct hits. The [options](../playtests/league/organizer/first-cast-rules.md) need measuring again
