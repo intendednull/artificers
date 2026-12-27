@@ -848,6 +848,12 @@ impl UiModel {
                     self.hud.no_cooldowns,
                 ))];
             }
+            "toggle.sandbox.walk_dummies" if self.hud.sandbox && self.my_turn() => {
+                // Wait for the logged input before showing the new setting.
+                return vec![UiEffect::Sandbox(SandboxOp::WalkDummies(
+                    !self.hud.facts.walking_dummies,
+                ))];
+            }
             "btn.sandbox.spawn_dummy" => return vec![UiEffect::Sandbox(SandboxOp::SpawnDummy)],
             "btn.sandbox.reset" => return vec![UiEffect::Sandbox(SandboxOp::Reset)],
             "btn.sandbox.craft" => return self.open_forge(Screen::Match { sandbox: true }),
@@ -1479,6 +1485,12 @@ impl UiModel {
             v.put(
                 ids::BTN_SANDBOX_SPAWN_DUMMY,
                 UiNode::new(Role::Button, "Spawn Dummy").on(mine),
+            );
+            v.put(
+                ids::TOGGLE_SANDBOX_WALK_DUMMIES,
+                UiNode::new(Role::Toggle, "Walk Dummies")
+                    .sel(f.walking_dummies)
+                    .on(mine),
             );
             v.put(
                 ids::BTN_SANDBOX_RESET,

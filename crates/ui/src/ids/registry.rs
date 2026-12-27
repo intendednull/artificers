@@ -297,6 +297,7 @@ pub const HUD_RETREAT_REMAINING_MS: FixedId = FixedId("hud.retreat.remaining_ms"
 pub const HUD_SANDBOX_TOOLBAR: FixedId = FixedId("hud.sandbox.toolbar");
 pub const TOGGLE_SANDBOX_NO_COOLDOWNS: FixedId = FixedId("toggle.sandbox.no_cooldowns");
 pub const SELECT_SANDBOX_PAINT_MAT: FixedId = FixedId("select.sandbox.paint_mat");
+pub const TOGGLE_SANDBOX_WALK_DUMMIES: FixedId = FixedId("toggle.sandbox.walk_dummies");
 pub const BTN_SANDBOX_SPAWN_DUMMY: FixedId = FixedId("btn.sandbox.spawn_dummy");
 pub const BTN_SANDBOX_RESET: FixedId = FixedId("btn.sandbox.reset");
 pub const BTN_SANDBOX_CRAFT: FixedId = FixedId("btn.sandbox.craft");
@@ -966,6 +967,7 @@ pub const FIXED: &[FixedId] = &[
     TOGGLE_SANDBOX_NO_COOLDOWNS,
     SELECT_SANDBOX_PAINT_MAT,
     BTN_SANDBOX_SPAWN_DUMMY,
+    TOGGLE_SANDBOX_WALK_DUMMIES,
     BTN_SANDBOX_RESET,
     BTN_SANDBOX_CRAFT,
     BTN_PAUSE_RESUME,

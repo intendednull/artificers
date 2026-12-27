@@ -544,7 +544,7 @@ The table gives contrast against the strip (`#0A0C10`) and card (`#1C232C`), the
 | Choke | `#E79EFF` | 10.00 | 8.09 | `#8FB5FF` | `#A2BCFC` | `#E7AAC3` |
 
 #### D. Trial Lab Sandbox Toolbar (`screen.match_hud` when `mode == sandbox`)
-- `hud.sandbox.toolbar`: `toggle.sandbox.no_cooldowns` (`No Cooldowns`), `select.sandbox.paint_mat` (`Live Paint Material`), `btn.sandbox.spawn_dummy` (`Spawn Dummy`), `btn.sandbox.reset` (`Reset Arena`), **`btn.sandbox.craft`** (`Open Spellcraft`).
+- `hud.sandbox.toolbar`: `toggle.sandbox.no_cooldowns` (`No Cooldowns`), `select.sandbox.paint_mat` (`Live Paint Material`), `btn.sandbox.spawn_dummy` (`Spawn Dummy`), `toggle.sandbox.walk_dummies` (`Walk Dummies`, next to `Dummy` as `Walk` on phones), `btn.sandbox.reset` (`Reset Arena`), **`btn.sandbox.craft`** (`Open Spellcraft`).
 
 #### E. `CompactTouch` Mobile Landscape Layout (`docs/handoff/mobile-spec.md`, `Scope::CompactTouch`)
 Designed for phone landscape (`844×390` iOS, `800×360` Android) without touching Desktop `1280×720`:

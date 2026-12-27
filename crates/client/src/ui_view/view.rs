@@ -694,6 +694,7 @@ fn display_button_label(id: &QaId, n: &UiNode, compact: bool) -> String {
             "btn.craft.testbox_reset" => Some("Reset"),
             "toggle.sandbox.no_cooldowns" => Some("No CD"),
             "btn.sandbox.spawn_dummy" => Some("Dummy"),
+            "toggle.sandbox.walk_dummies" => Some("Walk"),
             "btn.sandbox.reset" => Some("Reset"),
             "btn.sandbox.craft" => Some("Craft"),
             "btn.practice.return_lab" => Some("Lab"),
@@ -3925,11 +3926,15 @@ fn spawn_hud_sandbox_compact(
     if let Some((id, n)) = find("hud.sandbox.toolbar") {
         widget(rg, ctx, id, n, live);
     }
-    let pairs = [
-        ("toggle.sandbox.no_cooldowns", "btn.sandbox.spawn_dummy"),
-        ("btn.sandbox.reset", "btn.sandbox.craft"),
+    let rows: [&[&str]; 2] = [
+        &["btn.sandbox.spawn_dummy", "toggle.sandbox.walk_dummies"],
+        &[
+            "toggle.sandbox.no_cooldowns",
+            "btn.sandbox.reset",
+            "btn.sandbox.craft",
+        ],
     ];
-    for (a, b) in pairs {
+    for tools in rows {
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
@@ -3937,10 +3942,15 @@ fn spawn_hud_sandbox_compact(
             ..default()
         })
         .with_children(|row| {
-            for wanted in [a, b] {
+            for &wanted in tools {
                 if let Some((id, n)) = find(wanted) {
                     row.spawn(Node {
-                        flex_grow: 1.0,
+                        // Leave room for the checkbox in the row of three.
+                        flex_grow: if wanted == "toggle.sandbox.no_cooldowns" {
+                            1.35
+                        } else {
+                            1.0
+                        },
                         flex_basis: Val::Px(0.0),
                         ..default()
                     })
@@ -7000,6 +7010,8 @@ fn button_like<'a>(
     }
     if compact && (s.starts_with("toggle.sandbox.") || s.starts_with("btn.sandbox.")) {
         node.width = Val::Percent(100.0);
+        node.column_gap = Val::Px(3.0);
+        node.padding = UiRect::axes(Val::Px(3.0), Val::Px(4.0));
     }
     if card {
         node.width = Val::Px(if n.role == Role::Slot { 118.0 } else { 158.0 });

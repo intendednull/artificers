@@ -960,6 +960,14 @@ impl SimService for ScriptedSim {
         };
     }
 
+    fn sandbox_op(&mut self, op: crate::SandboxOp) {
+        match op {
+            crate::SandboxOp::WalkDummies(on) => self.facts.walking_dummies = on,
+            crate::SandboxOp::Reset => self.facts.walking_dummies = false,
+            _ => {}
+        }
+    }
+
     fn act(&mut self, act: Act) {
         if !self.running {
             return;

@@ -366,6 +366,13 @@ export async function runHubWalk({
   await until(game, g => g?.running && g.sandbox && g.tick > match.tick, 'Practice simulation ticks');
   const practice = await screen('screen.match_hud');
   assert(practice.nodes['toggle.sandbox.no_cooldowns']?.selected, 'Practice cooldowns started enabled');
+  const walk = 'toggle.sandbox.walk_dummies';
+  assert(practice.nodes[walk]?.enabled && !practice.nodes[walk].selected, 'Walking must start off');
+  await hit(walk);
+  await until(() => ui('snapshot'), s => s.nodes[walk]?.selected, 'walking dummy');
+  await checkpoint(await screen('screen.match_hud'), 'practice', 1, 'walking');
+  await hit(walk);
+  await until(() => ui('snapshot'), s => s.nodes[walk]?.selected === false, 'stopped dummy');
   assert(!(await view()).hub.active, 'Lab input still active during Practice');
   const soundtrack = () => evaluate("JSON.parse(window.__artificers_audio.snapshot()).musicSlot");
   await until(soundtrack, slot => slot === 'exploration', 'Practice music');

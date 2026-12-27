@@ -533,6 +533,9 @@ export async function runSharedLab({
       const [a, b] = await Promise.all([editor.shared(), peer.shared()]);
       return a?.status === 'stepped_out' && a.casts > alone[0].casts && b?.casts > alone[1].casts;
     });
+    const walk = 'toggle.sandbox.walk_dummies';
+    await hit(peer, walk);
+    await until('peer started the Practice walkers', async () => (await peer.snap()).nodes[walk]?.selected);
     await hit(peer, 'btn.sandbox.spawn_dummy');
     const changed = await until('dummy visible to the stepped-out editor', async () => {
       const [a, b] = await Promise.all([editor.shared(), peer.shared()]);
@@ -546,6 +549,9 @@ export async function runSharedLab({
       'Peer input interrupted the draft');
     await hit(editor, 'btn.craft.save_back');
     const saved = await agree(group, 'practice', active);
+    await until('walker setting on return from editing', async () => (await editor.snap()).nodes[walk]?.selected);
+    await hit(editor, walk);
+    await until('peer saw the walker stop', async () => (await peer.snap()).nodes[walk]?.selected === false);
     await stepOut();
     requireState((await editor.snap()).nodes['input.craft.book_name']?.value === 'starfall',
       'Saved book did not reopen in Practice');

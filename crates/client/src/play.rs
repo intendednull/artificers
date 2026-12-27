@@ -1628,6 +1628,12 @@ impl Net {
                     sb.paint_mat = mat;
                 }
             }
+            UiSandboxOp::WalkDummies(on) => {
+                if let Some(sb) = &mut self.sandbox {
+                    sb.queue
+                        .push_back(Act::Sandbox(sim::SandboxOp::WalkDummies(on)));
+                }
+            }
             UiSandboxOp::SpawnDummy => {
                 if let Some(sb) = &mut self.sandbox {
                     let (w, h) = sb.live_sim().size();
@@ -2915,6 +2921,7 @@ impl Net {
                 ..l
             });
         let mut facts = HudFacts {
+            walking_dummies: sim.walking_dummies(),
             full_tide: sim.full_lava_tide() && !finished,
             phase: Some(t.phase),
             turn: t.turn,
@@ -8146,6 +8153,29 @@ pub(crate) mod tests {
             "leaks after Trial Lab exit: {:?}",
             c.shell.model.leaks()
         );
+    }
+
+    #[test]
+    fn practice_switch_follows_the_real_dummy_and_arena_reset() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.simulator");
+        click(&mut c, "btn.title.sandbox");
+        c.tick(64);
+        let id = "toggle.sandbox.walk_dummies";
+        let selected = |c: &Core| c.shell.snapshot().nodes[&QaId::parse(id).unwrap()].selected;
+        let x = || with_net(|n| n.sim().unwrap().artificers()[1].pos.x).unwrap();
+        assert!(!selected(&c));
+        let start = x();
+        click(&mut c, id);
+        for _ in 0..20 {
+            c.tick(32);
+        }
+        assert!(selected(&c));
+        assert_ne!(x(), start, "the shipped Practice target needs room to walk");
+        click(&mut c, "btn.sandbox.reset");
+        c.tick(64);
+        assert!(!selected(&c));
+        assert_eq!(x(), start);
     }
 
     #[test]

@@ -538,6 +538,9 @@ pub enum TransportState {
 /// them into `hud.*` nodes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HudFacts {
+    /// Practice tools show the state of the arena, including another player's changes.
+    #[serde(default)]
+    pub walking_dummies: bool,
     pub phase: Option<sim::TurnPhase>,
     pub turn: u32,
     pub round: u16,
@@ -769,6 +772,7 @@ pub enum SandboxOp {
     PaintMaterial(sim::MatId),
     SpawnDummy,
     Reset,
+    WalkDummies(bool),
 }
 
 /// Spellforge testbox requests.
