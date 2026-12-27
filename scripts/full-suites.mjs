@@ -37,8 +37,8 @@ export const PARTS = {
   'party-phone': {mobile: true, inParty: true, suites: ['mobile/suite_l_phone_live', 'mobile/suite_w_touch_wardrobe',
     'mobile/suite_y_touch_canvas', 'mobile/suite_z_touch_anvil']},
   // Three friends in the party's Lab: link, code, match, reloads, and a tab hidden for over 30 s.
-  friends: {walk: ['--shared-lab', '--meet'], suites: []},
-  'friends-phone': {walk: ['--shared-lab', '--meet', '--mobile', '--size', '800x360', '--safe-area', '0,44,16,44'], suites: []},
+  friends: {walk: ['--shared-lab', '--meet', '--watching'], suites: []},
+  'friends-phone': {walk: ['--shared-lab', '--meet', '--watching', '--mobile', '--size', '800x360', '--safe-area', '0,44,16,44'], suites: []},
 };
 
 /** Fills in the parts that take what is left. `found` lists every suite, as in `suites`. */

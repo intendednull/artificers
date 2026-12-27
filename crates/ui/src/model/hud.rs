@@ -1551,6 +1551,11 @@ impl UiModel {
                 let forfeited_continuing = post.is_some_and(|p| p.outcome.is_none());
                 let room_kind = self.room.as_ref().map(|r| r.kind);
                 let rematch = match room_kind {
+                    Some(super::lobby::RoomKind::Relay)
+                        if self.party.watching.is_some() && !waiting =>
+                    {
+                        UiNode::new(Role::Button, "Join Room").on(false)
+                    }
                     Some(super::lobby::RoomKind::Local) => {
                         UiNode::new(Role::Button, "Rematch").on(!forfeited_continuing)
                     }

@@ -61,12 +61,12 @@ function recordConnections() {
 }
 
 export async function runSharedLab({
-  send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long, meet = false, mobile, safeArea, inspectLayout,
+  send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long, meet = false, watching = false, mobile, safeArea, inspectLayout,
 }) {
   const contexts = [];
   const pages = [];
   const start = Date.now();
-  const deadline = start + (long ? 720 : 540) * 1000;
+  const deadline = start + (watching ? 900 : long ? 720 : 540) * 1000;
   const log = text => console.log(`[shared-lab ${((Date.now() - start) / 1000).toFixed(1)}s] ${text}`);
   let stage = 'boot';
   const phase = name => { stage = name; log(name); };
@@ -188,7 +188,7 @@ export async function runSharedLab({
       name + ' did not enter the live guest shell with a clean URL');
     await acceptWelcome({ send, evaluate, sid: sessionId, mobile: touch,
       party: invite ? 'fresh' : undefined,
-      name: touch ? 'Moonstone' : temporary ? 'Skyglass' : undefined,
+      name: touch || (watching && name === 'linked') ? 'Moonstone' : temporary ? 'Skyglass' : undefined,
       checkpoint: s => inspect(p, s),
       beforeChoice: async () => requireState(await p.eval('window.__welcomeContacts() === 0'),
         name + ' initiated a connection before accepting the invitation'),
@@ -680,6 +680,7 @@ export async function runSharedLab({
     await meeting(all, 'by code', typed);
     await shot(host, 'meet-code');
 
+    if (!meet && watching) return watchMatch(all);
     if (await hasLabels(host)) {
       phase('a friend at the Anvil has a status');
       await hit(linked, 'station.hub.crafting');
@@ -725,12 +726,22 @@ export async function runSharedLab({
     const slow = meetings.filter(([, ms]) => ms > MEET_MS);
     requireState(!slow.length, 'Friends took too long to appear: ' + slow.map(([why, ms]) => `${why} ${ms} ms`).join(', '));
     requireState(!consoleErrors.length, 'Browser console errors: ' + consoleErrors.length);
+    if (watching) return watchMatch(all);
+    log('pass');
+    return 0;
+  }
+
+  async function watchMatch([host, spectator, guest]) {
+    const { runWatching } = await import('./watching-e2e.mjs');
+    await runWatching({ host, spectator, guest, until, hit, phase, shot, inspect, requireState,
+      chargedShot, reload, frames, openParty, mobile, safeArea });
+    requireState(!consoleErrors.length, 'Errors while watching');
     log('pass');
     return 0;
   }
 
   try {
-    if (meet) return await meetFriends();
+    if (meet || watching) return await meetFriends();
     phase('create party on the local relay');
     const host = await open('host');
     requireState(await host.shared() === null, 'Fresh solo guest already has a shared session');

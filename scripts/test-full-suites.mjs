@@ -27,6 +27,7 @@ test('the release checks on GitHub run every part', () => {
 test('friends meet in the Lab on a desktop and on a phone', () => {
   const walks = Object.values(plan(found)).filter((p) => p.walk);
   assert.equal(walks.length, 2);
+  assert(walks.every(p => p.walk.includes('--watching')));
   assert(walks.every((p) => p.walk.includes('--shared-lab') && p.walk.includes('--meet')));
   assert.equal(walks.filter((p) => p.walk.includes('--mobile')).length, 1);
   // These write no report, so the way they ended decides.

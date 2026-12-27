@@ -652,6 +652,7 @@ impl UiModel {
     /// was the party's own.
     pub(super) fn party_next_match(&mut self, finished: &RoomCode) -> Option<Vec<UiEffect>> {
         if self.party_next_room().is_some() {
+            self.party.watching = None;
             return Some(self.accept_party_follow());
         }
         self.party.regroup = self.party.conn == PartyConnStatus::Connected
@@ -884,7 +885,7 @@ impl UiModel {
         }
         if in_same_room
             || self.in_running_match()
-            || self.party.dismissed_game.as_ref() == Some(&game)
+            || self.party.dismissed_game.as_ref() == Some(&game) && !p.watchable
         {
             self.party.follow = None;
             return;

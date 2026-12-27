@@ -78,7 +78,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['in-party', 'hub', 'welcome', 'shared-lab', 'meet', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team'].includes(k);
+    const flag = ['watching', 'in-party', 'hub', 'welcome', 'shared-lab', 'meet', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -105,7 +105,7 @@ const p2p = !!opt.p2p;
 if (opt.arena && ((!e2e && !p2p) || opt.arena==='1'))
   throw Error('Use --arena with a map name and either --p2p or --e2e');
 const party = !!opt.party;
-const sharedLab = !!opt['shared-lab'];
+const sharedLab = !!opt['shared-lab'] || !!opt.watching;
 const partyWalk = party || sharedLab;
 const relay = !!opt.relay || e2e || partyWalk;
 const safeArea = opt['safe-area']
@@ -139,7 +139,7 @@ if (sharedLab) {
   }
   const local = URL.parse(RELAY);
   // --meet starts nothing but its own party, so it may also check the live game.
-  if (opt.meet && external && local?.protocol === 'https:' && local.origin === RELAY) { /* fine */ }
+  if (!opt.watching && opt.meet && external && local?.protocol === 'https:' && local.origin === RELAY) { /* fine */ }
   else if (!local || local.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(local.hostname)
       || local.origin !== RELAY) throw Error('--shared-lab requires an HTTP loopback relay origin');
 }
@@ -411,7 +411,7 @@ if (partyWalk) {
   let code = 1;
   try {
     code = await run({ send, evaluate, pageUrl: sharedLab ? baseUrl : pageUrl, shotDir, consoleErrors,
-      W, H, long: !!opt.long, meet: !!opt.meet, mobile, safeArea, inspectLayout });
+      W, H, long: !!opt.long, meet: !!opt.meet, watching: !!opt.watching, mobile, safeArea, inspectLayout });
   } finally {
     ws.close();
     proc.kill();
