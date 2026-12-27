@@ -1,6 +1,11 @@
 [
  {
-  "story": "halfhour",
+  "story": "tip",
+  "run": 52084588984,
+  "commit": "1f87f8be505e983e423770a9876969f01a8b1928"
+ },
+ {
+  "story": "visit",
   "run": 52084588984,
   "commit": "1f87f8be505e983e423770a9876969f01a8b1928"
  }
