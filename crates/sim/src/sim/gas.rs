@@ -13,7 +13,7 @@
 mod phenomena;
 mod reactions;
 mod rows;
-use phenomena::{Infusion, Phenomena};
+use phenomena::{Infusion, Phenomena, most_of};
 pub(super) use reactions::WISP;
 use rows::{Flow, INNER, Rows, grid_mut, moving, near, nonzero, pop, spread, union, visit};
 use serde::{Deserialize, Serialize};
@@ -116,6 +116,9 @@ pub struct GasSnapshot {
     pub vy: Vec<i16>,
     /// Material ID of the dominant infused plume, or zero.
     pub flavor: Vec<u8>,
+    /// Material ID of the mist (`brine`) in each cell, whatever else is in it, or zero. That is what it does to a
+    /// player. Empty while no mist has an element.
+    pub mist: Vec<u8>,
     pub neutral: Vec<u16>,
     pub miasma: Vec<u16>,
     pub brine: Vec<u16>,
@@ -249,6 +252,8 @@ pub struct GasField {
     o_tmp: Vec<u8>,
     #[serde(skip)]
     cloud_tmp: Vec<Infusion>,
+    #[serde(skip)]
+    mist_tmp: Vec<MatId>,
     /// `solid`, `hot` and `flam_*` were computed by `sync_mask` from this sim's cells, so a later
     /// sync may resample only changed chunks. False for a new or restored field. Belt and braces:
     /// a new field also fails the size test (`last_world_w` 0) and a restored sim starts with
@@ -332,6 +337,7 @@ impl GasField {
             d2_tmp: vec![0; GAS_N],
             o_tmp: vec![NO_SEAT; GAS_N],
             cloud_tmp: Vec::new(),
+            mist_tmp: Vec::new(),
             mask_synced: false,
             back: vec![[0; 4]; GAS_N],
             back_valid: false,
@@ -530,6 +536,9 @@ impl GasField {
         self.flame[i] = 0;
         self.gust[i] = 0;
         self.owner[i] = NO_SEAT;
+        if let Some(m) = self.effects.mists.get_mut(i) {
+            *m = MatId::AIR;
+        }
     }
 
     pub fn snapshot(&self, tick: u32) -> GasSnapshot {
@@ -549,6 +558,7 @@ impl GasField {
                     .map(|(i, c)| c.flavor(self, i))
                     .collect()
             },
+            mist: self.effects.mists.iter().map(|m| m.0).collect(),
             neutral: self.neutral.clone(),
             miasma: self.miasma.clone(),
             brine: self.brine.clone(),
@@ -699,7 +709,11 @@ impl GasField {
             Vapor::Reactive(GasSpecies::Ether) => &mut self.ether[i],
             Vapor::Reactive(GasSpecies::Steam) => &mut self.steam[i],
         };
-        *target = Self::clamp_dens(i32::from(*target) + amount);
+        let had = i32::from(*target);
+        *target = Self::clamp_dens(had + amount);
+        if species == Vapor::Reactive(GasSpecies::Brine) {
+            self.effects.add_mist(i, infusion.element, amount, had);
+        }
         if amount >= prev_dom / 2 {
             if by != NO_SEAT && species != Vapor::Neutral {
                 self.owner[i] = by;
@@ -1893,8 +1907,42 @@ impl GasField {
         core::mem::swap(target, &mut self.d_tmp);
     }
 
+    /// What the mist in cell `i` is made of after it flowed in from round `(x0, y0)`: the same parts that make up
+    /// its new density. A source that is kept going keeps its element.
+    fn mist_after(&self, i: usize, (x0, y0): (usize, usize), (fx, fy): (i32, i32)) -> MatId {
+        let mists = &self.effects.mists;
+        let own = mists[i];
+        let source = |c: &Infusion| c.held() && c.is_mist();
+        if self.effects.clouds.get(i).is_some_and(source) {
+            return own;
+        }
+        let gw = usize::from(GAS_W);
+        let near = Self::idx(x0, y0);
+        let mut stays = 256 * 256;
+        let part = |(k, share): (usize, i32)| {
+            if self.solid[k] != 0 {
+                // A wall gives back what was here.
+                stays += 3 * share;
+                (own, 0)
+            } else {
+                (mists[k], 3 * share * i32::from(self.brine[k]))
+            }
+        };
+        let [a, b, c, d] = [
+            (near, (256 - fx) * (256 - fy)),
+            (near + 1, fx * (256 - fy)),
+            (near + gw, (256 - fx) * fy),
+            (near + gw + 1, fx * fy),
+        ]
+        .map(part);
+        most_of(own, [(own, stays * i32::from(self.brine[i])), a, b, c, d])
+    }
+
     fn advect_scalar_brine(&mut self, reached: &Rows) {
         Self::clear_inner(&mut self.d_tmp);
+        let named = !self.effects.mists.is_empty();
+        self.mist_tmp.clear();
+        self.mist_tmp.resize(self.effects.mists.len(), MatId::AIR);
         for (gy, &reached) in reached.iter().enumerate() {
             let mut cells = visit(reached, self.flow.open(gy));
             while let Some(gx) = pop(&mut cells) {
@@ -1905,9 +1953,13 @@ impl GasField {
                 // Heavy mist leaves a wet wake instead of evacuating the pool on impact.
                 let next = (3 * adv + fb) * 511 / 2048;
                 self.d_tmp[i] = Self::clamp_dens(next - 1);
+                if named && self.d_tmp[i] > 0 {
+                    self.mist_tmp[i] = self.mist_after(i, (x0, y0), (fx, fy));
+                }
             }
         }
         core::mem::swap(&mut self.brine, &mut self.d_tmp);
+        core::mem::swap(&mut self.effects.mists, &mut self.mist_tmp);
     }
 
     fn advect_scalar_ether(&mut self, reached: &Rows) {
@@ -2521,7 +2573,7 @@ fn heavy_harm(
     if g.brine[i] < CHOKE_DENSITY {
         return None;
     }
-    let element = g.effects.element_of_heavy(g, i);
+    let element = g.effects.mist(i);
     Some(if element != MatId::AIR && element == t.flags.charged_as {
         (DamageKind::Shock, StatusKind::Shocked)
     } else if t.reactions.field.form(element).is_some_and(|f| f.corrosive) {
@@ -2917,6 +2969,7 @@ mod tests {
             let (gx, gy) = GasField::world_to_gas(c.x, c.y, 512, 288);
             let g = sim.ensure_gas();
             g.effects.clouds = vec![Infusion::default(); GAS_N];
+            g.effects.mists = vec![MatId::AIR; GAS_N];
             for (dx, dy) in (-2..=2).flat_map(|x| (-2..=2).map(move |y| (x, y))) {
                 let (x, y) = (gx + dx, gy + dy);
                 if (1..i32::from(GAS_W) - 1).contains(&x) && (1..i32::from(GAS_H) - 1).contains(&y)
@@ -2924,6 +2977,7 @@ mod tests {
                     let i = GasField::idx(x as usize, y as usize);
                     g.brine[i] = GAS_DENS_MAX;
                     g.effects.clouds[i] = infusion;
+                    g.effects.mists[i] = element;
                 }
             }
             let harms: Vec<_> = sim
@@ -3936,5 +3990,165 @@ mod tests {
                 assert!(flavors.contains(&id), "{m} plume seen");
             }
         }
+    }
+
+    /// A cloud of what `name` makes, in the open middle of the map.
+    fn puff(sim: &mut Sim, name: &str, (x, y): (i32, i32), amount: u16) {
+        let m = sim.tables.materials.iter().position(|m| m.name == name);
+        let form = sim.tables.reactions.field.form(MatId(m.unwrap() as u8));
+        let infusion = Infusion::from_form(form.unwrap());
+        let (w, h) = (sim.state.w, sim.state.h);
+        let vapor = Vapor::from(form.unwrap().channel);
+        let field = sim.ensure_gas();
+        field.emit_species(vapor, x, y, w, h, 4, amount, (0, infusion));
+    }
+
+    fn named(sim: &Sim, name: &str) -> MatId {
+        let m = sim.tables.materials.iter().position(|m| m.name == name);
+        MatId(m.unwrap() as u8)
+    }
+
+    /// Steam and flame take over the cell and its contact effects, but not what the mist in it is.
+    #[test]
+    fn a_mist_keeps_its_element_under_steam_and_flame() {
+        for other in ["Water", "Fire"] {
+            let mut sim = test_sim();
+            let acid = named(&sim, "Acid");
+            let at = sim.state.artificers[0].centre();
+            puff(&mut sim, "Acid", (at.x, at.y), 3_000);
+            let mut restored = None;
+            let mut hurt = Vec::new();
+            for tick in 0..90 {
+                if tick % 20 == 5 {
+                    puff(&mut sim, other, (at.x, at.y), 4_000);
+                    if let Some(copy) = &mut restored {
+                        puff(copy, other, (at.x, at.y), 4_000);
+                    }
+                }
+                let mut events = Vec::new();
+                sim.tick(TickInput::default(), &mut events);
+                hurt.extend(events.iter().filter_map(|e| match e {
+                    SimEvent::Damage { kind, .. } => Some(*kind),
+                    _ => None,
+                }));
+                let Some(g) = &sim.state.gas else { continue };
+                for i in 0..GAS_N {
+                    if g.brine[i] > 0 {
+                        assert_eq!(g.effects.mist(i), acid, "{other}, tick {tick}, cell {i}");
+                    }
+                }
+                let wet = sim.state.artificers[0].stains[StatusKind::Wet as usize];
+                assert_eq!(wet, 0, "{other}, tick {tick}: acid mist is not water");
+                // A copy from the middle goes on alike.
+                if let Some(copy) = &mut restored {
+                    copy.tick(TickInput::default(), &mut Vec::new());
+                    assert_eq!(copy.state_hash(), sim.state_hash(), "{other}, tick {tick}");
+                } else if tick == 30 {
+                    restored = Some(Sim::restore(sim.tables.clone(), &sim.snapshot()).unwrap());
+                }
+            }
+            assert!(!hurt.contains(&DamageKind::Choke), "{other}: {hurt:?}");
+        }
+    }
+
+    /// Two mists flow into each other, then the same scene with left and right swapped, over a ground that
+    /// leaves many cells with equal parts of both. Only the flow of the mist: the solver of the wind goes
+    /// through its cells in an order.
+    #[test]
+    fn two_mists_that_meet_share_the_cells_alike_from_either_side() {
+        let sim = test_sim();
+        let (acid, charged) = (named(&sim, "Acid"), named(&sim, "Electricity"));
+        let w = usize::from(GAS_W);
+        let field = |mirrored: bool| {
+            let mut g = GasField::new();
+            g.effects.mists = vec![MatId::AIR; GAS_N];
+            g.solid.fill(1);
+            for gy in 1..usize::from(GAS_H) - 1 {
+                for gx in 1..w - 1 {
+                    let i = GasField::idx(if mirrored { w - 1 - gx } else { gx }, gy);
+                    g.solid[i] = u8::from(gy == 20 && gx % 7 == 0);
+                    if g.solid[i] != 0 {
+                        continue;
+                    }
+                    // Half cells, so that parts are often equal, from beside the cell and from further off.
+                    // None at the edge, where the flow is held inside the map by another part of a cell on the right.
+                    let inside = (3..w - 3).contains(&gx);
+                    let vx = i16::from(inside)
+                        * [384, FX_ONE / 2, -384, 0, 77][(gx + 2 * gy) % 5] as i16;
+                    g.vx[i] = if mirrored { -vx } else { vx };
+                    g.vy[i] = [0, FX_ONE / 2, -FX_ONE / 2][(gx / 2 + gy) % 3] as i16;
+                    // Into the empty columns only neighbours flow.
+                    if gx % 9 == 4 {
+                        continue;
+                    }
+                    g.brine[i] = [2_000, 2_000, 1_000][(gx / 3 + gy) % 3];
+                    g.effects.mists[i] = [acid, charged][(gx / 2 + gy / 2) % 2];
+                }
+            }
+            g
+        };
+        let (mut a, mut b) = (field(false), field(true));
+        let all = [INNER; rows::H];
+        let mut both = 0;
+        for step in 0..6 {
+            for g in [&mut a, &mut b] {
+                for gy in 1..usize::from(GAS_H) - 1 {
+                    let open = |gx: &usize| g.solid[GasField::idx(*gx, gy)] == 0;
+                    g.flow.air[gy] = (0..w).filter(open).fold(0, |row, gx| row | 1 << gx);
+                }
+                g.advect_scalar_brine(&all);
+            }
+            for gy in 1..usize::from(GAS_H) - 1 {
+                for gx in 1..w - 1 {
+                    let (i, k) = (GasField::idx(gx, gy), GasField::idx(w - 1 - gx, gy));
+                    assert_eq!(a.brine[i], b.brine[k], "step {step} at {gx}, {gy}");
+                    assert_eq!(
+                        a.effects.mists[i], b.effects.mists[k],
+                        "step {step} at {gx}, {gy}"
+                    );
+                    let beside = a.effects.mists[i + 1];
+                    both += u32::from(beside != MatId::AIR && a.effects.mists[i] != beside);
+                }
+            }
+        }
+        assert!(both > 100, "{both} borders");
+    }
+
+    #[test]
+    fn of_equal_parts_a_cell_keeps_its_own_and_else_takes_the_lower_number() {
+        let [a, b, c] = [3, 5, 9].map(MatId);
+        let none = (MatId::AIR, 0);
+        for turn in 0..5 {
+            let of = |own, mut parts: [(MatId, i32); 5]| {
+                parts.rotate_left(turn);
+                let there = most_of(own, parts);
+                parts.reverse();
+                assert_eq!(most_of(own, parts), there, "from the other side");
+                there
+            };
+            assert_eq!(of(b, [(b, 4), (a, 4), none, none, none]), b);
+            assert_eq!(of(c, [(b, 4), (a, 4), none, none, none]), a);
+            assert_eq!(of(b, [(b, 4), (a, 2), (a, 3), none, none]), a);
+            assert_eq!(of(a, [(b, 4), (c, 3), (c, 1), (b, 1), none]), b);
+            assert_eq!(of(c, [none; 5]), c);
+        }
+    }
+
+    #[test]
+    fn restore_refuses_a_mist_of_something_that_makes_none() {
+        let mut sim = test_sim();
+        puff(&mut sim, "Acid", (256, 140), 3_000);
+        assert!(Sim::restore(sim.tables.clone(), &sim.snapshot()).is_ok());
+        let i = GasField::idx(32, 17);
+        for bad in ["Stone", "Water", "Fire", "Oil"].map(|n| named(&sim, n)) {
+            sim.ensure_gas().effects.mists[i] = bad;
+            assert!(Sim::restore(sim.tables.clone(), &sim.snapshot()).is_err());
+        }
+        sim.ensure_gas().effects.mists[i] = MatId(u8::MAX);
+        assert!(Sim::restore(sim.tables.clone(), &sim.snapshot()).is_err());
+        sim.ensure_gas().effects.mists[i] = MatId::AIR;
+        assert!(Sim::restore(sim.tables.clone(), &sim.snapshot()).is_ok());
+        sim.ensure_gas().effects.mists.pop();
+        assert!(Sim::restore(sim.tables.clone(), &sim.snapshot()).is_err());
     }
 }

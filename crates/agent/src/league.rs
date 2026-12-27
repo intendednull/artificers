@@ -625,23 +625,27 @@ mod tests {
         };
         let ((same, normal), (cast, bold)) = (lost("normal"), lost("bold"));
         assert_eq!(cast, same);
+        // Three damage ticks of the mist apart.
         assert!(
-            normal[0] * 2 < bold[0] && bold[0] >= 15,
+            bold[0] - normal[0] >= 12 && bold[0] >= 15,
             "{normal:?} {bold:?}"
         );
     }
 
-    /// Electric fog strikes whoever is still in it. The first guided pilot stays (25 lost).
+    /// The same shot bursts into electric fog near both casters. The first guided pilot stays in it (26 lost), and
+    /// so would the second without its feet.
     #[test]
     fn the_second_pilot_gets_out_of_its_own_fog() {
-        let (sim, info) = range("gas element:Electricity", 60, None);
+        let fog = "ball on_impact gas element:Electricity size_up";
+        let (sim, info) = range(fog, 45, None);
         let first = LeagueStrategy::from_json(&guided_entry()).unwrap();
-        let (_, lost) = one_turn(&mut sim.clone(), &info, &first);
-        assert!(lost[0] >= 15, "{lost:?}");
+        let (same, stayed) = one_turn(&mut sim.clone(), &info, &first);
+        assert!(stayed[0] >= 15, "{stayed:?}");
         let (cast, lost) = one_turn(&mut sim.clone(), &info, &second(None));
+        assert!(cast.is_some() && cast == same, "{cast:?}, not {same:?}");
         assert!(
-            cast.is_some() && lost[0] <= 4 && lost[1] >= 26,
-            "{cast:?} {lost:?}"
+            lost[0] * 2 <= stayed[0] && lost[1] > lost[0],
+            "{lost:?}, the first {stayed:?}"
         );
     }
 
