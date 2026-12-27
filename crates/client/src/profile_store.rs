@@ -3130,4 +3130,19 @@ mod tests {
         assert_eq!(names(&load(&backup(&w)).1), want);
         assert_eq!(w.doc.codex_layout().unwrap().places.len(), 128);
     }
+
+    #[test]
+    fn review_presses_for_unchanged_parts_use_identical_bytes() {
+        let (mut w, mut mem) = review_waiting_case();
+        let at = now();
+        let first = w.export(at);
+        assert_eq!((first.0.len(), first.1), (2, 0));
+        let retry = w.export(at + 1200);
+        let changed = first.0.iter().zip(&retry.0).filter(|(a, b)| a != b).count();
+        assert_eq!(changed, 0, "Unchanged parts look new to the share sheet");
+        save(&mut w, &mut mem, "book.1", &book("Revised"));
+        let next = w.export(at + 2000);
+        assert!(first.0 != next.0, "A real edit must start a new series");
+        assert!(next == w.export(at + 6000));
+    }
 }
