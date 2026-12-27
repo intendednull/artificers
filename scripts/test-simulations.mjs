@@ -85,10 +85,16 @@ test('the standing table counts what the round 4 notes count', () => {
   for (const list of [by('spell'), by('last hit')]) assert.equal(list.reduce((sum, [n]) => sum + n, 0), total);
 });
 
-test('the standing table refuses half a run, a book the rules no longer allow, and calls out only clear changes', () => {
+test('the standing table refuses half a run and a book the rules no longer allow', () => {
   assert.match(standing.collect(archive('round-4-duels.jsonl'), undefined, 'abc'), /90 of 600 matches/);
   assert.match(standing.collect('Error: "entry 3: Kegs: OverBudget"\n', undefined, 'abc'), /entry 3/);
-  assert.ok(standing.apart([18, 90], [5, 90]));
-  assert.ok(!standing.apart([18, 90], [12, 90]));
-  assert.ok(!standing.apart([0, 90], [0, 90]));
+});
+
+test('the fixed schedule reports percentage points and turns, even with changed denominators', () => {
+  const run = (wins, median) => ({version: 'test', sim: 44, commit: 'abc', values: {wins, median}});
+  const result = standing.table(run([1, 4], 4), run([3, 6], 3.5));
+  assert.match(result, /[+]25 pp/);
+  assert.match(result, /-0[.]5 turns/);
+  assert.doesNotMatch(result, /chance/i);
+  assert.match(standing.table(run([0, 0], 4), run([1, 4], 4)), /wins [|] — [|] 1 of 4 .* [|] — [|]/);
 });
