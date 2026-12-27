@@ -28,6 +28,7 @@ class Builder:
             else: s.p.send(op='key',key='Escape')
         return s.state('adds '+card+(' '+choose if choose else ''))
     def find(s,card,c):
+        n=0
         """Swipes through the list until the card is there."""
         seen=lambda u:(u.get(c) or {}).get('bounds','none')!='none'
         for n in range(16):
