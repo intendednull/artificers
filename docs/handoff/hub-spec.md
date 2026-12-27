@@ -123,6 +123,12 @@ state machine and its protocol do not change (§4.4).
   when the world renderer is unavailable. The Escape overlay also remains usable.
 - **In a party the Lab is shared** (§5.5): the same map as an open-session room. Members who are
   elsewhere are drawn as holograms at the Simulator portal from party presence (client only).
+- **Everyone in the party is somewhere** (`hub/names.rs`, client only). A friend's body has its name
+  overhead in the seat's colour, and the party panel's word underneath while they are in an editor
+  or a lobby. Whoever has no body in the room is a named ghost by the portal: in Practice or a
+  match, offline, with a hidden tab, or as member seven or eight. Names are cut after 12
+  characters and drawn as plain text on a dark plate, lightened to a contrast of 7:1. The room and the party share
+  only the name, so for members with the same name a status shows only where it is certain.
 - **Workshop input (15 December 2026).** Only movement and station actions operate in
   the Lab. Suppress casts and Swift before sending local or shared input. A player
   walking right through the east arch enters Practice. Walking out of Practice's left edge puts you
