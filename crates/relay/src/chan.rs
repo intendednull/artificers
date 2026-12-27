@@ -342,6 +342,9 @@ mod tests {
     }
     #[test]
     fn room_capacity_many_independent_queues() {
+        if !own_process() {
+            return;
+        }
         let mut sockets: Vec<_> = (0..96).map(|_| channel(Arc::new(Notify::new()))).collect();
         let bytes = vec![1; 64 * 1024];
         for (t, _) in &mut sockets {
@@ -595,6 +598,9 @@ mod share_tests {
     }
     #[test]
     fn room_share_small_frames_still_flow() {
+        if !own_process() {
+            return;
+        }
         let (mut t, _s) = channel(Arc::default());
         let _full = OUT_POOL
             .clone()
@@ -690,6 +696,17 @@ mod portion_tests {
     }
 }
 
+/// Tests that fill or empty the pools of the whole process need one of their own. nextest gives every test one; `cargo test`,
+/// as in the deployment, would run them beside each other.
+#[cfg(test)]
+fn own_process() -> bool {
+    let own = std::env::var_os("NEXTEST").is_some();
+    if !own {
+        eprintln!("skipped: run it with cargo nextest");
+    }
+    own
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod usage_tests {
     use super::*;
@@ -697,6 +714,9 @@ mod usage_tests {
     use crate::siblings::Siblings;
     #[test]
     fn room_share_combined_resident_size() {
+        if !own_process() {
+            return;
+        }
         let rooms = Rooms::start(
             Entropy::open().unwrap(),
             Clock::new(),
