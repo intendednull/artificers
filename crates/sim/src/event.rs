@@ -162,6 +162,10 @@ pub enum SimEvent {
         at: Px,
         cause: DamageCause,
         by: Option<SeatId>,
+        /// The world did it, as part of the current [`crate::DAMAGE_TICK`] ([`TickStats::damage_tick`]): a chain
+        /// explosion, a cloud, a hazard, a status. Not set: a direct hit, a shot's own blast, a bolt, a fall, the
+        /// heat of the full tide.
+        ticked: bool,
     },
     StainChanged {
         artificer: ArtificerId,

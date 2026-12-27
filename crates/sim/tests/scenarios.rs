@@ -239,6 +239,7 @@ fn walk_off_a_ledge_takes_fall_damage() {
         at: w.pos,
         cause: DamageCause::Fall,
         by: None,
+        ticked: false
     }));
     assert_eq!(w.hp, 100);
     assert!(
@@ -466,6 +467,7 @@ fn a_bomb_kills_an_artificer_and_the_match_is_won() {
         at: sim::Px { x: 140, y: 280 },
         cause: DamageCause::Hit,
         by: Some(SeatId(0)),
+        ticked: false
     }));
     // The bomb's blast is credited to its caster too (P2b attribution).
     assert!(ev.iter().any(|e| matches!(

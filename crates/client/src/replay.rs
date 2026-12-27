@@ -2019,6 +2019,7 @@ mod tests {
             at: sim::Px { x: 1, y: 2 },
             kind: sim::DamageKind::Blast,
             cause: sim::DamageCause::Blast,
+            ticked: false,
         };
         recorder.observe(
             &t,
