@@ -1,6 +1,6 @@
 name: Dock and Lab pictures
 
-# Pictures of the dock and Lab on the web build of a finished release check. Only on this branch.
+# Pictures of the dock and Lab after applying the fixes. Only on this branch.
 on:
   push:
     branches: [wip/dock-details-pictures]
@@ -9,8 +9,56 @@ permissions:
   contents: read
   actions: read
 
+env:
+  CARGO_TERM_COLOR: always
+  # No debug information: half the disk, and nobody opens a debugger here.
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
 jobs:
+  web:
+    name: Web build and size
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-web
+          cmd-format: nix develop --command {0}
+          cache-on-failure: false
+          save-if: false
+      - name: Build the page as it ships
+        shell: bash
+        run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
+      - name: Size of the game file
+        shell: bash
+        run: nix develop --command bash scripts/check-wasm-size.sh out/dist/client-*.wasm | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the relay for the party suites
+        shell: bash
+        run: |
+          nix develop --command cargo build -p relay
+          cp target/debug/relay out/
+      - name: Hand both to the suites
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web
+          path: out
+          retention-days: 1
+          if-no-files-found: error
+
   pictures:
+    needs: web
     name: ${{ matrix.size }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -30,8 +78,6 @@ jobs:
         with:
           name: web
           path: out
-          run-id: 52157952390
-          github-token: ${{ github.token }}
       - name: Play and take the pictures
         shell: bash
         env:
@@ -51,9 +97,14 @@ jobs:
           flags=(--size "$SIZE" --dist out/dist --shots pictures)
           if [[ $SIZE != 1280x720 ]]; then flags+=(--mobile); fi
           failed=0
-          for mode in "--books"; do
+          for mode in "--books" "--shared-lab --meet"; do
             nix develop .#browser --command node scripts/ui-walk.mjs $mode "${flags[@]}" || failed=1
           done
+          if [[ $SIZE == 844x390 ]]; then
+            nix develop .#browser --command node scripts/ui-walk.mjs --suites-only --mobile --size "$SIZE" --dist out/dist tests/ui/mobile/suite_g_phone_play.json || failed=1
+          elif [[ $SIZE == 1280x720 ]]; then
+            nix develop .#browser --command node scripts/ui-walk.mjs --suites-only --dist out/dist tests/ui/suite_f_match_hud.json tests/ui/real/suite_f_live_trial.json tests/ui/real/examples/named-live.json || failed=1
+          fi
           exit "$failed"
       - name: Keep the pictures
         if: always()

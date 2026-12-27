@@ -714,6 +714,8 @@ export async function runSharedLab({
     log(JSON.stringify(info));
     await shot(linked,'lab-ghosts');
     await writeFile(join(shotDir,'lab.json'),JSON.stringify(info));
+    const r=info.prompt[1];
+    requireState(info.tags.every(a=>a.x+a.w<=r.x || a.y+a.h<=r.y || a.x>=r.x+r.w || a.y>=r.y+r.h),'sign still overlaps a friend');
     return 0;
     if (!meet && watching) return watchMatch(all);
     if (await hasLabels(host)) {
