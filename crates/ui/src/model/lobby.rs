@@ -7,6 +7,9 @@ use super::{Modal, NodeExt, Pending, Screen, UiModel, View, opt};
 use crate::ids::{self, QaId};
 use crate::{P2pError, P2pEvent, P2pOp, Role, RoomTransport, TransportState, UiEffect, UiNode};
 
+/// Marks an untouched ready-made book in the lobby's picker.
+pub const READY_MADE_TAG: &str = " · ready-made";
+
 /// Named actions that work on the first turn of a stock book. Keep the
 /// order on screen consistent, even when the shortcuts differ.
 #[derive(Debug, Clone, Copy)]
@@ -378,20 +381,25 @@ impl UiModel {
         v
     }
 
+    /// Label and recipe of every book in the list, in its order. The tag tells a ready-made book from
+    /// one of the player's own with the same name, a number tells the player's own apart.
     fn book_options(&self) -> Vec<(String, sim::Spellbook)> {
-        let mut v: Vec<(String, sim::Spellbook)> = self
-            .cat
-            .presets
-            .iter()
-            .map(|b| (format!("Preset: {}", b.name), b.clone()))
-            .collect();
-        v.extend(
-            self.books
-                .iter()
-                .enumerate()
-                .map(|(i, b)| (format!("Custom {}: {}", i + 1, b.name), b.clone())),
-        );
-        v
+        let mut out: Vec<(String, sim::Spellbook)> = Vec::new();
+        for e in &self.codex.entries {
+            let name = if e.handle.is_none() {
+                format!("{}{READY_MADE_TAG}", e.book.name)
+            } else {
+                e.book.name.clone()
+            };
+            let mut label = name.clone();
+            let mut n = 2;
+            while out.iter().any(|(o, _)| *o == label) {
+                label = format!("{name} ({n})");
+                n += 1;
+            }
+            out.push((label, e.book.clone()));
+        }
+        out
     }
 
     pub(super) fn lobby_type(&mut self, id: &QaId, text: String) {
@@ -499,15 +507,21 @@ impl UiModel {
                 else {
                     return Vec::new();
                 };
-                let book = self
-                    .book_options()
-                    .into_iter()
-                    .find(|(o, _)| o == option)
-                    .map(|(_, b)| b);
-                return book
-                    .map(|spellbook| UiEffect::Lobby(LobbyOp::SetSpellbook { seat, spellbook }))
-                    .into_iter()
-                    .collect();
+                let Some(index) = self.book_options().iter().position(|(o, _)| o == option) else {
+                    return Vec::new();
+                };
+                let mut out = vec![UiEffect::Lobby(LobbyOp::SetSpellbook {
+                    seat,
+                    spellbook: self.codex.entries[index].book.clone(),
+                })];
+                // The player's own seat and the Workshop always show the same book.
+                if self.room.as_ref().and_then(|r| r.seat) == Some(seat) && index != self.forge.sel
+                {
+                    self.forge.sel = index;
+                    self.forge.spell = 0;
+                    out.push(self.store_codex(&self.codex, index));
+                }
+                return out;
             }
             _ => return Vec::new(),
         }
@@ -645,7 +659,6 @@ impl UiModel {
 
     pub(super) fn create_failed(&mut self) -> Vec<UiEffect> {
         self.pending = None;
-        self.forge.duel_book = None;
         self.lobby.creating = None;
         if self.lobby.create_name.is_empty() {
             self.lobby.create_name = self.profile_name.clone();
@@ -778,19 +791,13 @@ impl UiModel {
         let quick = matches!(pending, Some(Pending::QuickDuel | Pending::CraftDuel));
         let mut out = Vec::new();
         let mut booked = Vec::new();
-        // Consume this launch intent just once: Save + Duel equips the saved draft, not
-        // the previous selection. Regular rooms fall through to the player's Codex loadout.
+        // Save + Duel has just equipped the saved draft. Regular rooms fall through to the same
+        // book for every empty seat below.
         let craft_duel = pending == Some(Pending::CraftDuel);
-        let duel_book = if craft_duel {
-            self.forge.duel_book.take()
-        } else {
-            self.forge.duel_book = None;
-            None
-        };
         if craft_duel && !lobby.started && seat == Some(lobby.admin) {
             out.push(UiEffect::Lobby(LobbyOp::SetSpellbook {
                 seat: lobby.admin,
-                spellbook: duel_book.unwrap_or_else(|| self.active_book()),
+                spellbook: self.lab_book().clone(),
             }));
             booked.push(lobby.admin);
         }
@@ -1743,9 +1750,8 @@ mod tests {
             sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
             let seat = ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap();
             for (label, expected) in [
-                ("Preset: Volta", "Volta"),
-                ("Custom 3: Codex 3", "Codex 3"),
-                ("Preset: Geoclast", "Geoclast"),
+                ("Volta · ready-made", "Volta"),
+                ("Geoclast · ready-made", "Geoclast"),
             ] {
                 sh.act(UiAction::Select {
                     id: seat.clone(),
@@ -1754,16 +1760,16 @@ mod tests {
                 assert_eq!(sh.snapshot().nodes[&seat].value.as_deref(), Some(label));
                 sh.act(UiAction::Click(ids::BTN_LOBBY_OPEN_CRAFT.id()));
                 assert_eq!(sh.model.forge_preview().0.name, expected);
-                sh.act(UiAction::Click(ids::TAB_CRAFT_PRESET.at(0).unwrap()));
+                sh.act(UiAction::Click(ids::TAB_CRAFT_BOOK.at(0).unwrap()));
                 sh.act(UiAction::Click(ids::BTN_CRAFT_CANCEL.id()));
                 assert_eq!(sh.snapshot().nodes[&seat].value.as_deref(), Some(label));
             }
             sh.act(UiAction::Click(ids::BTN_LOBBY_OPEN_CRAFT.id()));
-            sh.act(UiAction::Click(ids::TAB_CRAFT_PRESET.at(1).unwrap()));
+            sh.act(UiAction::Click(ids::TAB_CRAFT_BOOK.at(1).unwrap()));
             sh.act(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
             assert_eq!(
                 sh.snapshot().nodes[&seat].value.as_deref(),
-                Some("Preset: Volta")
+                Some("Volta · ready-made")
             );
         }
     }
@@ -1927,7 +1933,7 @@ mod tests {
             .nodes
             .get(&crate::ids::SELECT_LOBBY_SPELLBOOK.at(1).unwrap())
             .and_then(|n| n.value.as_deref());
-        assert_eq!(book, Some("Preset: Ignis"));
+        assert_eq!(book, Some("Ignis · ready-made"));
         let tr = s
             .nodes
             .get(&crate::ids::BADGE_LOBBY_TRANSPORT.id())
@@ -2338,8 +2344,10 @@ mod tests {
     fn new_room_equips_the_players_codex_and_leaves_bots_and_peers_alone() {
         let cat = std::sync::Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
-        m.books[0].name = "Nightbird".into();
-        m.forge.sel = crate::model::forge::BookSel::Custom(0);
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+        m.forge_rename("Nightbird".into());
+        m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
         let wanted = m.lab_book().clone();
         assert_eq!(wanted.name, "Nightbird");
         let seat = |name: &str, kind: SeatKind, owner: Option<ConnId>, i: u8| LobbySeat {
@@ -2394,7 +2402,7 @@ mod tests {
 
         // The host can switch a built-in bot's strategy without modifying a
         // remote human's book or their own. The target follows the row ID.
-        let option = format!("Preset: {}", m.catalog().presets[0].name);
+        let option = format!("{}{READY_MADE_TAG}", m.catalog().presets[0].name);
         let select = |i| ids::SELECT_LOBBY_SPELLBOOK.at(i).unwrap();
         assert_eq!(
             matches!(

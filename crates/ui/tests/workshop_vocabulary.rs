@@ -60,7 +60,7 @@ fn every_workshop_choice_has_player_facing_text() {
             let mut model = UiModel::new(cat.clone(), 7);
             model.set_layout(layout);
             model.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-            model.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(0).unwrap()));
+            model.update(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
             let card = ui::workshop_card_id(&rune.id);
             model.update(UiAction::Click(ids::CARD_CRAFT_RUNE.named(card).unwrap()));
             if card != rune.id {

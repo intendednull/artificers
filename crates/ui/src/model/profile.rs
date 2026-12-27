@@ -196,9 +196,7 @@ impl UiModel {
                 self.set_name(&defaults.profile_name);
                 self.skin = defaults.skin;
                 self.wardrobe = defaults.wardrobe;
-                self.books = defaults.books;
-                self.item_looks = defaults.item_looks;
-                self.newer_art = defaults.newer_art;
+                self.codex = defaults.codex;
                 self.forge = defaults.forge;
                 self.anvil = defaults.anvil;
                 self.maps.clear();

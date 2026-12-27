@@ -103,7 +103,7 @@ fn emitter_workshop(layout: LayoutMode) -> Coverage {
         cov.activated.insert(id);
     };
     act(&mut shell, &mut cov, STATION_HUB_CRAFTING.id());
-    act(&mut shell, &mut cov, TAB_CRAFT_CUSTOM.at(0).unwrap());
+    act(&mut shell, &mut cov, BTN_CRAFT_ADD_BOOK.id());
     let cards = shell.snapshot_arc();
     for (id, n) in &cards.nodes {
         if n.role == ui::Role::Card {

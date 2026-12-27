@@ -152,12 +152,12 @@ pub(super) fn clean_label(text: &str) -> String {
 
 /// Suffix the incoming book, including drafts of unsaved books. Reserve
 /// space for the complete suffix before cutting the stem at a scalar boundary.
-pub(super) fn import_label(name: &str, presets: &[Spellbook], customs: &[Spellbook]) -> String {
+pub(super) fn import_label(name: &str, presets: &[Spellbook], list: &Codex) -> String {
     let taken = |candidate: &str| {
         let lower = candidate.trim().to_lowercase();
         presets
             .iter()
-            .chain(customs)
+            .chain(list.entries.iter().map(|e| &e.book))
             .any(|b| b.name.trim().to_lowercase() == lower)
     };
     if !taken(name) {
@@ -186,7 +186,7 @@ pub(super) fn import_label(name: &str, presets: &[Spellbook], customs: &[Spellbo
 
 impl UiModel {
     pub(in crate::model) fn forge_rename_spell(&mut self, text: &str) {
-        if !matches!(self.forge.sel, BookSel::Custom(_)) || self.forge.trial.is_some() {
+        if self.forge.trial.is_some() {
             return;
         }
         let mut label = clean_label(text);
@@ -199,24 +199,14 @@ impl UiModel {
         }
     }
 
-    pub(super) fn spell_title_editor(&self, book: &Spellbook, editable: bool) -> UiNode {
+    pub(super) fn spell_title_editor(&self, book: &Spellbook) -> UiNode {
         let slot = self.forge.spell;
         let custom = &book.spell_names[usize::from(slot)];
-        let help = if editable {
-            "Name this spell with up to 20 characters. Clear the field to use an automatic name."
-        } else {
-            "Starter spell. Edit a recipe to make a copy and name it."
-        };
+        let help =
+            "Name this spell with up to 20 characters. Clear the field to use an automatic name.";
         let title = self.cat.display_spell_name(book, slot);
-        let mode = if !editable {
-            "Starter"
-        } else if custom.is_empty() {
-            "Auto"
-        } else {
-            "Custom"
-        };
+        let mode = if custom.is_empty() { "Auto" } else { "Custom" };
         UiNode::new(Role::TextInput, format!("Spell {} · {mode}", slot + 1))
-            .on(editable)
             .val(custom.clone())
             .tip_full(title, help, [mode], std::iter::empty::<&str>())
     }
@@ -311,7 +301,7 @@ mod tests {
         }
         assert_eq!(cat.display_spell_name(&cat.presets[0], 1), "Stone Screen");
         assert_eq!(cat.display_spell_name(&cat.presets[3], 0), "Stone Brush");
-        let mut user = cat.fresh_book(1);
+        let mut user = cat.fresh_book();
         assert_eq!(cat.display_spell_name(&user, 3), "Stone Brush");
         assert!(cat.breach_hint(&user.spells[0], "Breach").is_none());
         assert!(
@@ -407,13 +397,17 @@ mod tests {
         type_name(&mut m, "");
         assert_eq!(title(&m), "Warp Ball");
         click(&mut m, ids::BTN_CRAFT_SAVE_BACK.id());
-        assert_eq!(m.custom_books()[0].spell_names[6], label);
-        assert!(m.custom_books()[0].spell_names[0].is_empty());
+        assert_eq!(m.lab_book().spell_names[6], label);
+        assert!(m.lab_book().spell_names[0].is_empty());
         click(&mut m, ids::STATION_HUB_CRAFTING.id());
-        click(&mut m, ids::TAB_CRAFT_PRESET.at(0).unwrap());
-        assert!(!m.view().nodes[&editor].enabled);
+        click(&mut m, ids::TAB_CRAFT_BOOK.at(0).unwrap());
+        assert!(m.codex.entries[0].handle.is_none());
         type_name(&mut m, "Secret");
-        assert_ne!(title(&m), "Secret");
+        assert_eq!(
+            title(&m),
+            "Secret",
+            "a ready-made book is the player's to change"
+        );
     }
 
     #[test]
@@ -476,7 +470,7 @@ mod tests {
     #[test]
     fn imported_names_reserve_space_for_suffixes_and_preserve_all_spell_titles() {
         let mut m = super::super::tests::workshop();
-        let mut incoming = m.cat.fresh_book(0);
+        let mut incoming = m.cat.fresh_book();
         incoming.name = "Ignis".into();
         incoming.spell_names[0] = "Homeward".into();
         incoming.spell_names[6] = "Tidefall".into();
@@ -487,13 +481,12 @@ mod tests {
         m.forge_import(&code).unwrap();
         assert_eq!(m.active_book().name, "Ignis (2)");
         assert_eq!(m.active_book().spell_names, incoming.spell_names);
-        click(&mut m, ids::TAB_CRAFT_CUSTOM.at(1).unwrap());
         m.forge_import(&code).unwrap();
         assert_eq!(m.active_book().name, "Ignis (3)");
         let long = "é".repeat(BOOK_NAME_MAX);
         incoming.name = long.clone();
         assert_eq!(
-            import_label(&long, &[], &[incoming]),
+            import_label(&long, &[incoming], &m.codex),
             format!("{} (2)", "é".repeat(16))
         );
     }

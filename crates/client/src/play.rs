@@ -5327,7 +5327,7 @@ pub(crate) mod tests {
         assert_eq!(l.seats[1].name, "League #1");
         assert_eq!(l.seats[1].spellbook.as_ref(), Some(&roster[0].0));
         assert!(c.shell.snapshot().nodes[&id].enabled);
-        let option = format!("Preset: {}", roster[2].0.name);
+        let option = format!("{}{}", roster[2].0.name, ui::model::READY_MADE_TAG);
         c.act(UiAction::Select { id, option });
         c.tick(16);
         let updated = &c.shell.model.room().unwrap().lobby;
@@ -7139,7 +7139,7 @@ pub(crate) mod tests {
         let mut c = Core::with_mode(Mode::Real);
         for id in [
             "station.hub.crafting",
-            "tab.craft.custom.1",
+            "btn.craft.add_book",
             "btn.craft.combos",
             "btn.combo.b",
             "btn.combo.use",
@@ -7161,7 +7161,7 @@ pub(crate) mod tests {
         assert_eq!(room.lobby.seats[1].kind, SeatKind::Bot(BotKind::Easy));
         assert_eq!(room.lobby.seats[0].spellbook.as_ref(), Some(&wanted));
         assert!(!room.lobby.seats[0].ready);
-        assert_eq!(c.shell.model.custom_books()[1], wanted);
+        assert_eq!(c.shell.model.lab_book(), &wanted);
         assert!(c.shell.effects.iter().any(|effect| matches!(
             effect,
             ui::UiEffect::CreateRoom {
@@ -7194,19 +7194,29 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ordinary_duel_is_unaffected_when_a_preset_duel_closes() {
+    fn the_workshop_the_lobby_and_the_next_duel_agree_on_the_book() {
         let mut c = Core::with_mode(Mode::Real);
-        click(&mut c, "station.hub.crafting");
-        click(&mut c, "tab.craft.preset.1");
-        let preset = c.shell.model.forge_preview().0.clone();
-        click(&mut c, "btn.craft.duel");
-        c.tick(16);
-        assert_eq!(
+        let seat = |c: &Core| {
             c.shell.model.room().unwrap().lobby.seats[0]
                 .spellbook
-                .as_ref(),
-            Some(&preset)
-        );
+                .clone()
+                .unwrap()
+        };
+        click(&mut c, "station.hub.crafting");
+        click(&mut c, "tab.craft.book.1");
+        let volta = c.shell.model.forge_preview().0.clone();
+        click(&mut c, "btn.craft.duel");
+        c.tick(16);
+        assert_eq!(seat(&c), volta);
+        assert_eq!(c.shell.model.lab_book(), &volta);
+        c.act(UiAction::Select {
+            id: QaId::parse("select.lobby.spellbook.0").unwrap(),
+            option: "Vial · ready-made".into(),
+        });
+        c.tick(16);
+        let vial = seat(&c);
+        assert_eq!(vial.name, "Vial");
+        assert_eq!(c.shell.model.lab_book(), &vial);
         click(&mut c, "btn.lobby.open_craft");
         assert!(
             !c.shell
@@ -7214,18 +7224,14 @@ pub(crate) mod tests {
                 .nodes
                 .contains_key(&ui::ids::BTN_CRAFT_DUEL.id())
         );
+        assert_eq!(c.shell.model.forge_preview().0, &vial);
         click(&mut c, "btn.craft.save_back");
         click(&mut c, "btn.lobby.leave");
         c.tick(16);
         click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.quick_duel");
         c.tick(16);
-        assert_ne!(
-            c.shell.model.room().unwrap().lobby.seats[0]
-                .spellbook
-                .as_ref(),
-            Some(&preset)
-        );
+        assert_eq!(seat(&c), vial);
     }
 
     /// More seats than the map has spawns: the host's lobby says so and keeps Start disabled,
@@ -9436,7 +9442,7 @@ pub(crate) mod tests {
         let mut c = Core::with_mode(Mode::Real);
         // Equip Geoclast (preset 3; Slot 0 = Runic Painter freehand Stone paint spell).
         click(&mut c, "station.hub.crafting");
-        click(&mut c, "tab.craft.preset.3");
+        click(&mut c, "tab.craft.book.3");
         click(&mut c, "btn.craft.save_back");
         assert_eq!(screen(&c), "screen.title");
 
