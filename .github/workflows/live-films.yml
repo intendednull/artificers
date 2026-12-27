@@ -1,0 +1,71 @@
+name: Live Trial films
+
+# Films three Live Trials with the bots before and after a change, from pages that the release checks built. The player
+# of the page stands still. Only for its own branch.
+on:
+  push:
+    branches: [wip/live-films]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  film:
+    name: ${{ matrix.scene.name }} ${{ matrix.page.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        page:
+          - {name: before, run: '52046924945'}
+          - {name: after, run: '52051075209'}
+        scene:
+          - {name: bridges3, map: Gallows Bridges, trial: '1|60|3600', seed: '5'}
+          - {name: tower3, map: The Belltower Foundry, trial: '1|60|5400', seed: '2'}
+          - {name: cistern6, map: "Alchemist's Cistern", trial: '4|60|3600', seed: '7'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: page
+          run-id: ${{ matrix.page.run }}
+          github-token: ${{ github.token }}
+      - name: Film it
+        shell: bash
+        env:
+          MAP: ${{ matrix.scene.map }}
+          TRIAL: ${{ matrix.scene.trial }}
+          SEED: ${{ matrix.scene.seed }}
+          NAME: ${{ matrix.scene.name }}-${{ matrix.page.name }}
+          ARTIFICERS_NO_AUDIO: '1'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '3'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':71'
+        run: |
+          set -euo pipefail
+          "$XVFB" :71 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 3; kill -0 $!
+          mkdir -p film shots
+          nix develop .#browser --command node scripts/ui-walk.mjs --dist page/dist --bot-strip 1 --bot-map "$MAP" --query "seed=$SEED" --shots shots | tee "film/$NAME.log"
+          first=$(find shots -name f-0000.jpg | head -1); dir=$(dirname "$first")
+          ff=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#ffmpeg.bin | head -1)/bin/ffmpeg
+          "$ff" -v error -y -framerate 10 -i "$dir/f-%04d.jpg" -pix_fmt yuv420p -crf 22 "film/$NAME.mp4"
+          "$ff" -v error -y -framerate 10 -i "$dir/f-%04d.jpg" -vf "select='not(mod(n,20))',scale=480:-1,tile=4x8" -frames:v 1 "film/$NAME.jpg"
+          cp "$dir/strips.json" "film/$NAME.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: '!cancelled()'
+        with:
+          name: film-${{ matrix.scene.name }}-${{ matrix.page.name }}
+          path: film
+          retention-days: 3
