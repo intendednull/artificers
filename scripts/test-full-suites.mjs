@@ -24,6 +24,17 @@ test('the release checks on GitHub run every part', () => {
   assert.deepEqual(file.match(/^ +part: \[(.*)\]$/m)[1].split(', ').sort(), Object.keys(PARTS).sort());
 });
 
+test('friends meet in the Lab on a desktop and on a phone', () => {
+  const walks = Object.values(plan(found)).filter((p) => p.walk);
+  assert.equal(walks.length, 2);
+  assert(walks.every((p) => p.walk.includes('--shared-lab') && p.walk.includes('--meet')));
+  assert.equal(walks.filter((p) => p.walk.includes('--mobile')).length, 1);
+  // These write no report, so the way they ended decides.
+  assert.deepEqual(verdict(walks[0], null, 0), []);
+  assert.deepEqual(verdict(walks[0], null, 1), ['the walk ended with 1']);
+  assert.deepEqual(verdict(walks[0], null, 'time'), ['cut off at the time limit']);
+});
+
 test('only a complete, clean report passes', () => {
   const part = {suites: ['real/suite_x'], extra: ['replay_e2e']};
   const ok = {results: [{suite: 'suite_x', pass: true}, {suite: 'replay_e2e', pass: true}], layout: [], consoleErrors: []};

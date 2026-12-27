@@ -126,7 +126,7 @@ jobs:
       fail-fast: false
       matrix:
         # `scripts/test-full-suites.mjs` checks that this names every part.
-        part: [party, phone, craft, rest, editors, match, party-phone]
+        part: [party, phone, craft, rest, editors, match, party-phone, friends, friends-phone]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -147,61 +147,17 @@ jobs:
           chmod +x out/relay
           RELAY_BIN=$PWD/out/relay nix develop .#browser --command \
             node scripts/full-suites.mjs --out out/suites --dist out/dist --jobs 1 --part "$PART" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Keep the logs and pictures of a failure
-        if: failure()
+      - name: Keep the logs and pictures of a failure, and of friends in the Lab
+        if: failure() || startsWith(matrix.part, 'friends')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: suite-${{ matrix.part }}
           path: out/suites
           retention-days: 3
 
-  friends:
-    name: Friends in the Lab (${{ matrix.on }})
-    needs: web
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {on: desktop, args: ''}
-          - {on: phone, args: '--mobile --size 800x360 --safe-area 0,44,16,44'}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/shell
-        with:
-          shell: browser
-          browser: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: web
-          path: out
-      - name: Three friends join, reload and hide a tab
-        shell: bash
-        env:
-          ARGS: ${{ matrix.args }}
-          UI_WALK_MESA: '1'
-          LP_NUM_THREADS: '2'
-          LIBGL_ALWAYS_SOFTWARE: '1'
-          DISPLAY: ':90'
-        run: |
-          chmod +x out/relay
-          RELAY_BIN=$PWD/out/relay nix develop .#browser --command bash -c '
-            Xvfb :90 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & sleep 2
-            node scripts/ui-walk.mjs --shared-lab --meet --dist out/dist --shots out/friends $ARGS' | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Keep the pictures
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: friends-${{ matrix.on }}
-          path: out/friends
-          retention-days: 3
-
   passed:
     name: All release checks
-    needs: [headless, client, web, suites, friends]
+    needs: [headless, client, web, suites]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 2
@@ -212,4 +168,4 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "$GITHUB_SHA: $RESULTS" | tee -a "$GITHUB_STEP_SUMMARY"
-          [[ "$RESULTS" == "success success success success success" ]]
+          [[ "$RESULTS" == "success success success success" ]]
