@@ -2948,14 +2948,18 @@ fn spawn_forge_compact_tab(
     }
     e.with_children(|b| {
         craft::tab_status(b, t, n);
-        if let Some(icon) = spell_idx.and_then(|i| craft::book_icon(ctx, i)) {
+        // An empty shortcut has no picture, and still needs its number beside the points.
+        let icon = spell_idx.and_then(|i| craft::book_icon(ctx, i));
+        if icon.is_some() || n.value.is_some() {
             b.spawn(Node {
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(2.),
                 ..default()
             })
             .with_children(|row| {
-                item_image(row, icon, 18., 1.);
+                if let Some(icon) = icon {
+                    item_image(row, icon, 18., 1.);
+                }
                 if is_ult {
                     item_image(row, &t.rune_apex, 9., 1.);
                 }
@@ -7187,9 +7191,12 @@ fn button_like<'a>(
         if let Some(index) = s
             .strip_prefix("tab.craft.spell.")
             .and_then(|v| v.parse::<usize>().ok())
-            && let Some(art) = craft::book_icon(ctx, index)
+            && let art = craft::book_icon(ctx, index)
+            && (art.is_some() || n.value.is_some())
         {
-            item_image(b, art, 18., 1.);
+            if let Some(art) = art {
+                item_image(b, art, 18., 1.);
+            }
             if star {
                 item_image(b, &t.rune_apex, 9., 1.);
             }

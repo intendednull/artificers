@@ -1537,69 +1537,89 @@ fn points_on_the_spell_tabs_fit_every_workshop() {
             })
         };
         let before = tabs(&mut app);
-        let card = ids::CARD_CRAFT_RUNE.named("explosive").unwrap();
-        core::with(|c| c.act(UiAction::Click(card)));
-        let after = tabs(&mut app);
-        if before != after {
-            faults.push(format!("{what}: the tabs moved, {before:?} to {after:?}"));
-        }
-        for (k, a) in after.iter().enumerate() {
-            let least = if layout == CompactTouch { 44 } else { 30 };
-            let (left, right) = (safe.left as i32, (size.x - safe.right) as i32);
-            if a.w < least || a.h < least || a.x < left || a.x + a.w > right {
-                faults.push(format!("{what}: tab {} at {a:?}", k + 1));
+        let card = |name| UiAction::Click(ids::CARD_CRAFT_RUNE.named(name).unwrap());
+        // First a rune too many. Then another shortcut is empty as well, and an empty one has no picture.
+        for empty in [false, true] {
+            if empty {
+                core::with(|c| {
+                    c.act(card("gas"));
+                    c.act(card("gas"));
+                    c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(1).unwrap()));
+                    c.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+                });
+            } else {
+                core::with(|c| c.act(card("explosive")));
             }
-            if after[..k].iter().any(|b| overlap(*a, *b)) {
-                faults.push(format!("{what}: tab {} covers another", k + 1));
+            let what = format!("{what}, empty shortcut {empty}");
+            let after = tabs(&mut app);
+            if before != after {
+                faults.push(format!("{what}: the tabs moved, {before:?} to {after:?}"));
             }
-        }
-        let error = core::with(|c| {
-            let id = ids::ERR_CRAFT_BUDGET.id();
-            (
-                c.bounds[&id],
-                c.shell.snapshot_arc().nodes[&id].error_text.clone(),
-            )
-        });
-        // Whole numbers inside their tabs, and the whole sentence inside its box.
-        let world = app.world_mut();
-        let mut texts = world.query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
-        let (mut points, mut sentence) = (0, 0);
-        for (text, node, at) in texts.iter(world) {
-            let r = rect_of(node, at);
-            let inside = |b: &ui::Rect| {
-                r.min.x >= b.x as f32 - 0.5
-                    && r.min.y >= b.y as f32 - 0.5
-                    && r.max.x <= (b.x + b.w) as f32 + 0.5
-                    && r.max.y <= (b.y + b.h) as f32 + 0.5
-            };
-            let near = |b: &&ui::Rect| {
-                let c = r.center();
-                (b.x as f32..(b.x + b.w) as f32).contains(&c.x)
-                    && (b.y as f32..(b.y + b.h) as f32).contains(&c.y)
-            };
-            if let Some(tab) = after.iter().find(near) {
-                points += usize::from(text.ends_with(" pts") || text.ends_with(" pt"));
-                if !inside(tab) {
-                    faults.push(format!("{what}: {:?} at {r:?} leaves {tab:?}", text.0));
+            for (k, a) in after.iter().enumerate() {
+                let least = if layout == CompactTouch { 44 } else { 30 };
+                let (left, right) = (safe.left as i32, (size.x - safe.right) as i32);
+                if a.w < least || a.h < least || a.x < left || a.x + a.w > right {
+                    faults.push(format!("{what}: tab {} at {a:?}", k + 1));
+                }
+                if after[..k].iter().any(|b| overlap(*a, *b)) {
+                    faults.push(format!("{what}: tab {} covers another", k + 1));
                 }
             }
-            if Some(&text.0) == error.1.as_ref() {
-                sentence += 1;
-                if !inside(&error.0) {
-                    faults.push(format!("{what}: the sentence {r:?} leaves {:?}", error.0));
+            let error = core::with(|c| {
+                let id = ids::ERR_CRAFT_BUDGET.id();
+                (
+                    c.bounds[&id],
+                    c.shell.snapshot_arc().nodes[&id].error_text.clone(),
+                )
+            });
+            // Whole numbers inside their tabs, and the whole sentence inside its box.
+            let world = app.world_mut();
+            let mut texts = world.query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
+            let (mut points, mut sentence, mut numbers) = (0, 0, vec![]);
+            for (text, node, at) in texts.iter(world) {
+                let r = rect_of(node, at);
+                let inside = |b: &ui::Rect| {
+                    r.min.x >= b.x as f32 - 0.5
+                        && r.min.y >= b.y as f32 - 0.5
+                        && r.max.x <= (b.x + b.w) as f32 + 0.5
+                        && r.max.y <= (b.y + b.h) as f32 + 0.5
+                };
+                let near = |b: &&ui::Rect| {
+                    let c = r.center();
+                    (b.x as f32..(b.x + b.w) as f32).contains(&c.x)
+                        && (b.y as f32..(b.y + b.h) as f32).contains(&c.y)
+                };
+                if let Some(tab) = after.iter().find(near) {
+                    numbers.extend(text.parse::<usize>());
+                    points += usize::from(text.ends_with(" pts") || text.ends_with(" pt"));
+                    if !inside(tab) {
+                        faults.push(format!("{what}: {:?} at {r:?} leaves {tab:?}", text.0));
+                    }
+                }
+                if Some(&text.0) == error.1.as_ref() {
+                    sentence += 1;
+                    if !inside(&error.0) {
+                        faults.push(format!("{what}: the sentence {r:?} leaves {:?}", error.0));
+                    }
                 }
             }
-        }
-        if (points, sentence) != (7, 1) {
-            faults.push(format!("{what}: {points} prices, {sentence} sentences"));
-        }
-        let e = error.0;
-        if e.x < 0 || e.y < 0 || e.x + e.w > size.x as i32 || e.y + e.h > size.y as i32 {
-            faults.push(format!("{what}: the sentence is cut off, {e:?}"));
+            numbers.sort_unstable();
+            if (points, sentence) != (7, 1) || numbers != [1, 2, 3, 4, 5, 6, 7] {
+                faults.push(format!(
+                    "{what}: {points} prices, {sentence} sentences, tabs {numbers:?}"
+                ));
+            }
+            let e = error.0;
+            if e.x < 0 || e.y < 0 || e.x + e.w > size.x as i32 || e.y + e.h > size.y as i32 {
+                faults.push(format!("{what}: the sentence is cut off, {e:?}"));
+            }
         }
         // Gone again once the book fits.
-        core::with(|c| c.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id())));
-        tabs(&mut app);
+        core::with(|c| {
+            c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(0).unwrap()));
+            c.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        });
+        let after = tabs(&mut app);
         let world = app.world_mut();
         let mut texts = world.query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
         let left_over = texts

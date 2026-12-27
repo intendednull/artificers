@@ -398,8 +398,12 @@ impl Core {
             });
         // Water does nobody any harm, and the choice below the rail is easy to miss.
         let liquid = ui::ids::CARD_CRAFT_RUNE.named("liquid");
-        let chooses_liquid = choose_rune
-            && (activated == liquid || self.shell.model.asked_card() == liquid.as_ref());
+        let added = if activated == Some(ui::ids::BTN_CRAFT_ADD_RUNE.id()) {
+            self.shell.model.asked_card()
+        } else {
+            activated.as_ref()
+        };
+        let chooses_liquid = choose_rune && added == liquid.as_ref();
         let cancel_cast = matches!(&action, UiAction::Click(id) if id.as_str() == "btn.hud.touch.cancel_cast")
             && activated.is_some();
         if let UiAction::Click(id) | UiAction::Hover(id) = &action
