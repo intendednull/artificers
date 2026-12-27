@@ -567,6 +567,12 @@ pub fn is_menu(id: &QaId) -> bool {
     *id == ui::ids::SELECT_CRAFT_MORE.id()
 }
 
+/// Whether a menu has the keyboard: it is in focus, or a touch has opened it. The sideways keys do
+/// nothing then, and above all don't reach the rune that is selected behind it.
+fn on_menu(focus: Option<&QaId>, open: Option<&QaId>) -> bool {
+    focus.is_some_and(is_menu) || open.is_some_and(is_menu)
+}
+
 /// The next entry that works, from none to the first or the last one.
 fn step_menu(options: &[(String, bool)], cursor: Option<usize>, delta: isize) -> Option<usize> {
     let n = options.len() as isize;
@@ -2000,7 +2006,7 @@ pub fn pointer_and_keys(
                         continue;
                     }
                     KeyCode::ArrowLeft | KeyCode::ArrowRight
-                        if c.focus.as_ref().is_some_and(is_menu) =>
+                        if on_menu(c.focus.as_ref(), c.open_select.as_ref()) =>
                     {
                         continue;
                     }
@@ -2496,6 +2502,13 @@ mod tests {
         assert_eq!(step_menu(&[], None, 1), None);
         assert!(is_menu(&ui::ids::SELECT_CRAFT_MORE.id()));
         assert!(!is_menu(&ui::ids::SELECT_CRAFT_MAT_PARAM.id()));
+        let (more, rune) = (
+            ui::ids::SELECT_CRAFT_MORE.id(),
+            ui::ids::SLOT_CRAFT_RUNE.at(1),
+        );
+        assert!(on_menu(Some(&more), None), "by keyboard");
+        assert!(on_menu(rune.as_ref(), Some(&more)), "by touch");
+        assert!(!on_menu(rune.as_ref(), None));
     }
 
     #[test]

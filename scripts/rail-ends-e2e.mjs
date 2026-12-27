@@ -65,7 +65,7 @@ export async function walkRailEnds({send, ui, synced, runStep, sleep, shot}) {
 }
 
 // Between two cutouts: Back and Save by touch, and the tools behind More.
-export async function walkTopRow({send, ui, synced, runStep, sleep, shot, W, H, safeArea}) {
+export async function walkTopRow({send, ui, synced, runStep, sleep, shot, inspectLayout, W, H, safeArea}) {
   const need = (ok, message) => { if (!ok) throw Error(message); };
   const state = async () => { await synced(); return ui('snapshot'); };
   const MORE = 'select.craft.more';
@@ -77,7 +77,11 @@ export async function walkTopRow({send, ui, synced, runStep, sleep, shot, W, H, 
       await ui('cmd', {safe_area: {top: 0, right: side, bottom: 0, left: side}});
       await runStep({do: 'click', id: 'station.hub.crafting'});
       const at = `${width} px with ${side} px cutouts`;
-      let {nodes} = await state();
+      const snap = await state();
+      const issues = new Map();
+      inspectLayout(snap, width, 360, {top: 0, right: side, bottom: 0, left: side}, issues);
+      need(!issues.size, `${at}: ${[...issues.values()].join('; ')}`);
+      let {nodes} = snap;
       for (const id of ['btn.craft.cancel', 'btn.craft.save_back']) {
         const b = nodes[id].bounds;
         need(b && b.x >= side && b.x + b.w <= width - side, `${at}: ${id} at ${JSON.stringify(b)}`);
@@ -167,10 +171,26 @@ export async function recheckTop({send,ui,synced,runStep,sleep,shot}) {
   await setup(true);await change(640,59);await tap(BACK);await show('lobby-back');
   need((await state()).active_screen==='screen.lobby_room','Back did not return to lobby');
   await setup();
-  await tap(MORE);await key('ArrowDown');await show('arrow');
+  const rail=async()=>JSON.stringify(Object.entries((await state()).nodes)
+    .filter(([k])=>k.startsWith('slot.craft.rune.')).map(([k,v])=>[k,v.label,v.value,v.selected]));
+  await tap('slot.craft.rune.1');
+  const selected=(await state()).nodes;
+  need(selected['slot.craft.rune.1'].selected && selected['btn.craft.move_right']?.enabled,'Need a movable rune');
+  const before=await rail();
+  await tap(MORE);await show('touch-with-rune');
+  await key('ArrowRight');await show('right-with-rune');
+  need(await rail()===before && (await ui('view')).open_select===MORE,'Right reached the selected rune or closed the menu');
+  await key('ArrowLeft');
+  need(await rail()===before && (await ui('view')).open_select===MORE,'Left reached the selected rune or closed the menu');
+  console.log('RECHECK selected rail unchanged',before);
+  await key('ArrowDown');await show('arrow');
   need((await ui('view')).open_select===MORE && !!(await state()).nodes[MORE],'ArrowDown activated Combos');
   await key('ArrowUp');await show('import-selected');await key('Enter');await show('import-open');
   need((await state()).open_modals.at(-1)==='modal.import_code','Down Up Enter did not activate Import');
+  await tap('btn.import.cancel');
+  await key('ArrowRight');
+  console.log('RECHECK control Right with menu closed',await rail());
+  need(await rail()!==before,'Right should move the rune after closing');
   await setup();
   for(const [w,s] of [[640,64],[640,45],[650,0],[649,0],[667,44],[568,44],[640,59],[740,45],[740,44],[720,0],[780,0],[800,0]]){
     await change(w,s);await show('span-'+(w-2*s)+'-'+w);

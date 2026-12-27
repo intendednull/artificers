@@ -2383,14 +2383,11 @@ fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
 const TOUCH_SLOT: f32 = 44.;
 const TOUCH_SLOT_GAP: f32 = 2.;
 
-/// Least width of a spell's tab on a phone. It is 44 px high, and 44 wide where there is room.
-const TOUCH_TAB_MIN: f32 = 40.;
-
-/// Width of each of the seven spell tabs: all in one row, or four and three below each other between
-/// very wide cutouts.
+/// Width of each of the seven spell tabs: all in one row, or four and three below each other where
+/// seven would be too narrow for a finger.
 fn spell_tab_width(row: f32) -> f32 {
     let fit = |n: f32| ((row - (n - 1.) * TOUCH_SLOT_GAP) / n).floor();
-    if fit(7.) >= TOUCH_TAB_MIN {
+    if fit(7.) >= TOUCH_SLOT {
         fit(7.)
     } else {
         fit(4.)
