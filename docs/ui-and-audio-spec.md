@@ -397,7 +397,7 @@ list, the right side acts on the open book. Rows and buttons are 44 px high in b
 | `btn.codex.up`, `btn.codex.down` | Buttons | `Page Up` / `Page Down` | Moves the open book in the list |
 | `btn.codex.reset` | Button | — | Gives an edited ready-made book its spells and icons back |
 | `btn.codex.remove`, `btn.codex.undo` | Buttons | `Delete` | Takes the open book out. **Undo remove** stays until the next change. The last book cannot be removed |
-| `btn.codex.again.<n>` | Buttons | — | **Add again** brings a removed ready-made book back |
+| `btn.codex.again.<n>` | Buttons | — | **Add again**, beside the list, brings a removed ready-made book back |
 | `readout.codex.count` | Readout | — | Number of books, or a plain sentence at the limit of 128 |
 | `btn.codex.close` | Button | `Esc`, `Enter` | Back to the editor |
 
