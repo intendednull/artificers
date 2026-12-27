@@ -21,7 +21,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** `suites`: file names under tests/ui. `extra`: what ui-walk checks besides, because of
- *  them. Longest first, 3 to 15 minutes each: that is the order they start in. */
+ *  them. `walk`: a walk of its own instead, with these arguments, against the relay on this machine. Longest first, 3 to 15 minutes each: that is the order they start in. */
 export const PARTS = {
   // The layouts again with a party connected: its button is wider then.
   party: {inParty: true, suites: ['suite_b_lobby', 'suite_c_spellforge', 'suite_d_world_canvas', 'suite_e_wardrobe', 'suite_k_anvil',
@@ -36,6 +36,9 @@ export const PARTS = {
     extra: ['keys1_real_rebind_match', 'p0b_trial_lab_and_wand_isolation', 'replay_e2e']},
   'party-phone': {mobile: true, inParty: true, suites: ['mobile/suite_l_phone_live', 'mobile/suite_w_touch_wardrobe',
     'mobile/suite_y_touch_canvas', 'mobile/suite_z_touch_anvil']},
+  // Three friends in the party's Lab: link, code, match, reloads, and a tab hidden for over 30 s.
+  friends: {walk: ['--shared-lab', '--meet'], suites: []},
+  'friends-phone': {walk: ['--shared-lab', '--meet', '--mobile', '--size', '800x360', '--safe-area', '0,44,16,44'], suites: []},
 };
 
 /** Fills in the parts that take what is left. `found` lists every suite, as in `suites`. */
@@ -79,13 +82,21 @@ async function main() {
   const parts = plan(found);
   for (const p of opt.part) if (!parts[p]) throw Error(`no part ${p}: ${Object.keys(parts).join(', ')}`);
   const names = opt.part.length ? opt.part : Object.keys(parts);
-  if (opt.list) return names.forEach((n) => console.log(`${n}: ${[...parts[n].suites, ...(parts[n].extra ?? [])].join(' ')}`));
+  if (opt.list) return names.forEach((n) => console.log(`${n}: ${[...parts[n].suites, ...(parts[n].extra ?? []), ...(parts[n].walk ?? [])].join(' ')}`));
   if (typeof opt.out !== 'string') throw Error('--out DIR is where logs and pictures go');
   if (!existsSync(join(opt.dist, 'index.html'))) throw Error('no web build: run trunk build, or pass --dist DIR');
   const out = resolve(opt.out);
   await mkdir(out, {recursive: true});
 
-  const run = async (name, display) => {
+  // Walks with a relay share its ports, so only one of them runs at a time.
+  let relay = Promise.resolve();
+  const run = (name, display) => {
+    if (!parts[name].walk) return start(name, display);
+    const turn = relay.then(() => start(name, display));
+    relay = turn.catch(() => {});
+    return turn;
+  };
+  const start = async (name, display) => {
     const p = parts[name], log = join(out, `${name}.log`), json = join(out, `${name}.json`);
     await rm(json, {force: true});
     while (opt.load && Number((await readFile('/proc/loadavg', 'utf8')).split(' ')[0]) >= Number(opt.load)) await sleep(10_000);
@@ -96,7 +107,7 @@ async function main() {
     await sleep(1500);
     if (gone) return fail(`display :${display} did not start`);
     const walk = ['node', join(repo, 'scripts/ui-walk.mjs'), '--dist', resolve(opt.dist), '--json', json, '--shots', join(out, name),
-      ...(p.mobile ? ['--mobile'] : []), ...(p.inParty ? ['--suites-only', '--in-party'] : []),
+      ...(p.walk ?? []), ...(p.mobile ? ['--mobile'] : []), ...(p.inParty ? ['--suites-only', '--in-party'] : []),
       ...p.suites.map((s) => join(repo, 'tests/ui', `${s}.json`))];
     const [cmd, ...args] = opt.cores ? ['taskset', '-c', opt.cores, ...walk] : walk;
     const fd = openSync(log, 'w'), t0 = Date.now();
@@ -111,7 +122,9 @@ async function main() {
     for (let n = 0; !gone && n < 50; n++) await sleep(100);
     const report = await readFile(json, 'utf8').then(JSON.parse).catch(() => null);
     const wrong = verdict(p, report, code);
-    console.log(`${wrong.length ? 'FAIL' : 'pass'} ${name} (${p.suites.length + (p.extra?.length ?? 0)} checks, ${Math.round((Date.now() - t0) / 1000)} s)`);
+    // A walk of its own writes no report. It ends with 0 only after its last step, and says where it failed.
+    if (p.walk && wrong.length) wrong.push(...(await readFile(log, 'utf8')).split('\n').filter((l) => l.includes('FAIL during')));
+    console.log(`${wrong.length ? 'FAIL' : 'pass'} ${name} (${p.walk ? 'own walk' : `${p.suites.length + (p.extra?.length ?? 0)} checks`}, ${Math.round((Date.now() - t0) / 1000)} s)`);
     for (const w of wrong.slice(0, 20)) console.log(`  ${w.slice(0, 400)}`);
     return wrong;
   };

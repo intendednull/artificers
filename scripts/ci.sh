@@ -58,16 +58,7 @@ else
   scripts/check-wasm-bindgen.sh
 
   step "browser storage, phone input, walker controls and audio cache"
-  node scripts/test-party-storage.mjs
-  node scripts/test-shell-kb.mjs
-  node scripts/test-lifecycle.mjs
-  node --test scripts/test-full-suites.mjs
-  node --test scripts/test-walk-input.mjs
-  node --test scripts/test-create-retry.mjs
-  node --test scripts/test-own-body.mjs
-  node scripts/test-audio-cache.mjs
-  node --test scripts/test-music-pieces.mjs
-  node scripts/test-clip-playback.mjs
+  scripts/test-pages.sh
 
   step "clippy -D warnings (workspace, native client included)"
   cargo clippy --workspace --all-targets -- -D warnings

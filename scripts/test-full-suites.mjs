@@ -1,12 +1,12 @@
 // node --test scripts/test-full-suites.mjs
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {plan, verdict} from './full-suites.mjs';
+import {PARTS, plan, verdict} from './full-suites.mjs';
 
 const at = (d) => readdirSync(new URL(`../tests/ui/${d}`, import.meta.url)).filter((f) => /^suite_.*\.json$/.test(f)).map((f) => d + f.slice(0, -5));
 const found = [...at(''), ...at('real/'), ...at('mobile/')];
@@ -17,6 +17,22 @@ test('every suite runs once without a party, a new one too', () => {
   assert.deepEqual([...alone].sort(), [...found, 'suite_z_brand_new'].sort());
   assert(parts.rest.suites.includes('suite_z_brand_new'));
   assert.throws(() => plan(found.filter((s) => s !== 'suite_k_anvil')), /no suite suite_k_anvil/);
+});
+
+test('the release checks on GitHub run every part', () => {
+  const file = readFileSync(new URL('../.github/workflows/release-checks.yml', import.meta.url), 'utf8');
+  assert.deepEqual(file.match(/^ +part: \[(.*)\]$/m)[1].split(', ').sort(), Object.keys(PARTS).sort());
+});
+
+test('friends meet in the Lab on a desktop and on a phone', () => {
+  const walks = Object.values(plan(found)).filter((p) => p.walk);
+  assert.equal(walks.length, 2);
+  assert(walks.every((p) => p.walk.includes('--shared-lab') && p.walk.includes('--meet')));
+  assert.equal(walks.filter((p) => p.walk.includes('--mobile')).length, 1);
+  // These write no report, so the way they ended decides.
+  assert.deepEqual(verdict(walks[0], null, 0), []);
+  assert.deepEqual(verdict(walks[0], null, 1), ['the walk ended with 1']);
+  assert.deepEqual(verdict(walks[0], null, 'time'), ['cut off at the time limit']);
 });
 
 test('only a complete, clean report passes', () => {
