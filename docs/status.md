@@ -17,6 +17,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **A reload waits for the whole history.** Neither you nor a bot you control can move during a gap between portions of a long match.
 **After v0.43.0, proposed**
 
+- **Live bots vary their shots.** With seven equally priced Balls, Easy used 2.34 different spells a match before and 7 now, Tactical 5.78 and 7. With the ready-made books they already used nearly every spell they could aim. [The comparison](playtest/live-variety.md) includes strength, timing, mixing and lightning through mist.
 - **Three more duel starts move on their ledge.** On fresh seeds with 3° and 3 power points of aim error, opening wins per 100 games fell from 67 to 51
   on Skyforge Aqueducts, 55 to 49 on Alchemist’s Cistern and 58 to 56 on Frozen Reliquary. Perfect aim still favours the opener on Skyforge and Cistern
   (71–73%). Acid Catacombs, Belltower Foundry and Sunken Orchard keep their places. Both sides can still reach each other on turn one.
@@ -693,7 +694,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   Without the Gunpowder it takes 50 to 72. Measured on SIM 40 with `guided-3` scripts and an aim error of 3 degrees and 3 points of power, on
   `feat/league-round-4` at `bc28327a`. Eight of the ten books held Gunpowder (five from round 3, five by the organizer), so this shows how strong
   it is, not how often players will meet it.
-- **Live Tactical picks the first equally priced option.** In 120 opening choices between identical Ball deliveries with two different 20-point payloads, the bot took slot zero every time, including after swapping their order. Compare all acceptable landings in the same weight class, including the second material. Reproduce with the [damage audit](playtest/damage-tuning.md) choice rows.
 - **Empty slots obscure the result of spell comparisons.** With just the test spell equipped, Live Tactical used it on 184/3,509 casts on the mixed side and 187/3,508 on the Lava side. Keep a seven-slot comparison and report fallback share separately in future league measurements. See [the paired books](playtest/damage-tuning.md).
 - **A low ray can waste the whole Fan** (2026-12-23): `ball straight explosive split split`, fired level, does no damage at 100 and 220 px, because
   the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. The Tactical Bot never wasted one
