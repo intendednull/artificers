@@ -87,6 +87,9 @@ export function coverCodes() {
   if (ui.open_modals.length) return false;
   for (const id of ['badge.party.code', 'readout.party.code', 'badge.lobby.room_code', 'panel.party.follow']) {
     if (!ui.nodes[id]) continue;
+    // Only the running match prompt has no room code. Keep the Watch button in view.
+    if (id === 'panel.party.follow' && ui.nodes['btn.party.watch']?.bounds &&
+        ui.nodes[id].value === 'Mara is in a match · You join the next one') continue;
     const b = ui.nodes[id].bounds;
     if (!b) return false;
     const mask = document.createElement('div');

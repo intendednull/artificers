@@ -33,6 +33,9 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   await Promise.all(players.map(p => hit(p, 'btn.lobby.toggle_ready', s => s.nodes['btn.lobby.toggle_ready']?.selected)));
   await hit(host, 'btn.lobby.start_match');
   phase('watch from the Lab');
+  await until('running match prompt', async () => (await spectator.snap()).nodes['btn.party.watch']?.bounds);
+  await frames(spectator, 4);
+  await shot(spectator, 'watch-lab');
   await hit(spectator, 'btn.party.watch');
   await check();
   await shot(host, 'watch-player');

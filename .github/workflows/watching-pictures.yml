@@ -4,6 +4,7 @@ on:
     branches: [wip/watching-pictures]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: watching-pictures
   cancel-in-progress: true
@@ -24,18 +25,14 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/shell
         with:
-          shell: default
+          shell: browser
           browser: true
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          key: release-web
-          cmd-format: nix develop --command {0}
-          save-if: false
-      - name: Build page and relay
-        shell: bash
-        run: |
-          nix develop --command trunk build --release --cargo-profile web --dist out/dist
-          nix develop --command cargo build -p relay
+          name: web
+          path: out
+          run-id: 52072127197
+          github-token: ${{ github.token }}
       - name: Take pictures
         shell: bash
         env:
@@ -44,7 +41,8 @@ jobs:
           LP_NUM_THREADS: '3'
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: |
-          export RELAY_BIN=$PWD/target/debug/relay
+          chmod +x out/relay
+          export RELAY_BIN=$PWD/out/relay
           "$XVFB" :88 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & display=$!
           trap 'kill "$display" 2>/dev/null || true' EXIT
           sleep 2
