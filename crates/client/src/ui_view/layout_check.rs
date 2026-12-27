@@ -821,3 +821,217 @@ fn a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell() {
     assert_eq!(seen, 35 * 3 * 2);
     println!("LEFT OUT {left_out:#?}");
 }
+
+/// With cutouts at both sides, Save stood beyond the edge of phones up to 750 px wide.
+#[test]
+fn back_and_save_stay_on_every_phone_and_no_tool_gets_lost() {
+    let tools = [
+        (ids::BTN_CRAFT_COMBOS, "Combos"),
+        (ids::BTN_CRAFT_EXPORT, "Export"),
+        (ids::BTN_CRAFT_IMPORT, "Import"),
+        (ids::BTN_CRAFT_TESTBOX_RESET, "Reset"),
+    ];
+    let more = ids::SELECT_CRAFT_MORE.id();
+    let mut faults = vec![];
+    let mut folded = 0;
+    for side in [0., 34., 44., 59.] {
+        let safe = SafeAreaInsets {
+            left: side,
+            right: side,
+            ..default()
+        };
+        for width in (640..=850).step_by(10) {
+            let mut core = core::Core::with_mode(Mode::Real);
+            core.manual_clock = true;
+            core.layout_override = Some(LayoutMode::CompactTouch);
+            core.safe_area = safe;
+            core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            core::with(|c| *c = core);
+            let mut app = phone(Vec2::new(width as f32, 375.), safe);
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(|c| {
+                let snap = c.shell.snapshot_arc();
+                let row: Vec<_> = (c.bounds.iter())
+                    .filter(|(id, b)| b.y < 50 && b.h <= 60 && snap.nodes[*id].role != Role::Screen)
+                    .collect();
+                let (left, right) = (side as i32, width - side as i32);
+                for (k, (id, a)) in row.iter().enumerate() {
+                    if a.x < left || a.x + a.w > right || a.w < 44 || a.h < 44 {
+                        faults.push(format!("{width} with {side}: {id} {a:?}"));
+                    }
+                    for (other, b) in &row[..k] {
+                        if overlap(**a, **b) {
+                            faults.push(format!("{width} with {side}: {id} covers {other}"));
+                        }
+                    }
+                }
+                for id in [ids::BTN_CRAFT_CANCEL, ids::BTN_CRAFT_SAVE_BACK] {
+                    assert!(
+                        row.iter().any(|(i, _)| **i == id.id()),
+                        "{width} {side} {id:?}"
+                    );
+                }
+                // All seven spells below it, whole and apart.
+                for tab in ids::TAB_CRAFT_SPELL.all() {
+                    let a = c.bounds[&tab];
+                    if a.w < 44 || a.h < 44 || a.x < left || a.x + a.w > right {
+                        faults.push(format!("{width} with {side}: {tab} {a:?}"));
+                    }
+                    for (other, b) in &c.bounds {
+                        let around = snap.nodes[other].role == Role::Screen;
+                        if *other != tab && !around && overlap(a, *b) {
+                            faults.push(format!("{width} with {side}: {tab} and {other}"));
+                        }
+                    }
+                }
+                let list = c.shell.model.options(&more);
+                assert_eq!(c.bounds.contains_key(&more), !list.is_empty());
+                folded += usize::from(!list.is_empty());
+                for (id, name) in &tools {
+                    let drawn = c.bounds.contains_key(&id.id());
+                    let listed = list.iter().any(|(o, _)| o == name);
+                    assert!(
+                        drawn != listed,
+                        "{width} with {side}: {name} {drawn} {listed}"
+                    );
+                }
+            });
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+    assert!(folded > 10, "no phone was narrow enough");
+}
+
+/// Widening the safe area can remove the control which owns a dropdown.
+#[test]
+fn toolbar_review_an_open_menu_does_not_outlive_its_button() {
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.manual_clock = true;
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    let side = SafeAreaInsets {
+        left: 59.,
+        right: 59.,
+        ..default()
+    };
+    c.safe_area = side;
+    c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+    core::with(|x| *x = c);
+    let mut app = phone(Vec2::new(740., 360.), side);
+    let more = ids::SELECT_CRAFT_MORE.id();
+    for _ in 0..3 {
+        app.update();
+    }
+    core::with(|c| {
+        assert!(c.bounds.contains_key(&more));
+        c.open_select = Some(more.clone());
+        c.synced = false;
+    });
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(core::with(|c| c.options[&more].len()), 3);
+    app.insert_resource(SafeAreaInsets::default());
+    for _ in 0..4 {
+        app.update();
+    }
+    let root = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query_filtered::<Entity, With<UiRoot>>()
+            .single(world)
+            .unwrap()
+    };
+    let a = root(&mut app);
+    app.update();
+    let b = root(&mut app);
+    let stale = core::with(|c| {
+        assert!(!c.bounds.contains_key(&more));
+        assert!(c.bounds.contains_key(&ids::BTN_CRAFT_SAVE_BACK.id()));
+        c.open_select.clone()
+    });
+    app.insert_resource(side);
+    for _ in 0..3 {
+        app.update();
+    }
+    let returned = core::with(|c| c.options.get(&more).map_or(0, Vec::len));
+    assert!(
+        stale.is_none() && returned == 0 && a == b,
+        "menu after widening {stale:?}, idle roots {a:?} then {b:?}, options reopened {returned}"
+    );
+}
+
+#[test]
+fn toolbar_review_exact_cutoffs_and_the_lobby_without_duel() {
+    for lobby in [false, true] {
+        for usable in [
+            512, 522, 549, 550, 551, 552, 579, 622, 649, 650, 651, 719, 720, 779, 780, 799, 800,
+            844,
+        ] {
+            let width = usable.max(640);
+            let side = (width - usable) as f32 / 2.;
+            let safe = SafeAreaInsets {
+                left: side,
+                right: side,
+                ..default()
+            };
+            let mut c = core::Core::with_mode(Mode::Real);
+            c.manual_clock = true;
+            c.layout_override = Some(LayoutMode::CompactTouch);
+            c.safe_area = safe;
+            if lobby {
+                c.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+                c.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+                c.tick(16);
+                c.act(UiAction::Click(ids::BTN_LOBBY_OPEN_CRAFT.id()));
+            } else {
+                c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            }
+            core::with(|x| *x = c);
+            let mut app = phone(Vec2::new(width as f32, 360.), safe);
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(|c| {
+                let at = format!("lobby={lobby}, usable={usable}");
+                let more = ids::SELECT_CRAFT_MORE.id();
+                let tools = c.shell.model.options(&more);
+                assert_eq!(
+                    c.bounds.contains_key(&ids::BTN_CRAFT_DUEL.id()),
+                    !lobby,
+                    "{at}"
+                );
+                assert_eq!(c.bounds.contains_key(&more), !tools.is_empty(), "{at}");
+                for (id, label) in [
+                    (ids::BTN_CRAFT_COMBOS, "Combos"),
+                    (ids::BTN_CRAFT_IMPORT, "Import"),
+                    (ids::BTN_CRAFT_EXPORT, "Export"),
+                    (ids::BTN_CRAFT_TESTBOX_RESET, "Reset"),
+                ] {
+                    let count = tools.iter().filter(|(n, _)| n == label).count()
+                        + usize::from(c.bounds.contains_key(&id.id()));
+                    assert_eq!(count, 1, "{at} {label}");
+                }
+                for id in [ids::BTN_CRAFT_SAVE_BACK, ids::BTN_CRAFT_CANCEL] {
+                    let a = c.bounds[&id.id()];
+                    assert!(
+                        a.x >= side.floor() as i32
+                            && a.x + a.w <= width - side.floor() as i32
+                            && a.w >= 44
+                            && a.h >= 44,
+                        "{at} {id:?} {a:?}"
+                    );
+                    for (other, b) in &c.bounds {
+                        assert!(
+                            *other == id.id()
+                                || other.as_str().starts_with("screen.")
+                                || !overlap(a, *b),
+                            "{at} {id:?} {a:?} over {other} {b:?}"
+                        );
+                    }
+                }
+            });
+        }
+    }
+}
