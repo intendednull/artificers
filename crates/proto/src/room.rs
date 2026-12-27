@@ -702,7 +702,7 @@ impl RoomCore {
             return out;
         };
         if self.conns[ci].watcher.is_some() {
-            self.from_watcher(now, ci, msg, fresh, &mut out);
+            self.handle_watcher(now, ci, msg, fresh, &mut out);
             return out;
         }
         self.conns[ci].last_heard = now;
@@ -920,7 +920,7 @@ impl RoomCore {
         take_from(bucket, refilled, now, rate.per_sec, rate.burst)
     }
 
-    fn new_conn(&self, now: u64, from: ConnId, role: Role, name: String) -> Conn {
+    pub(crate) fn new_conn(&self, now: u64, from: ConnId, role: Role, name: String) -> Conn {
         Conn {
             watcher: None,
             id: from,

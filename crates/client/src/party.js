@@ -51,7 +51,7 @@ export function party_watching(room) {
       else sessionStorage.removeItem(watchSlot);
     } catch {}
   }
-  if (room && hiddenSince === null && !afk) visibleDeadline = Date.now() + visibleIdleMs;
+  if (watching && !room && hiddenSince === null && !afk) visibleDeadline = Date.now() + visibleIdleMs;
   watching = !!room;
 }
 let visibleTimer = null;
@@ -110,7 +110,7 @@ function armVisibleTimer() {
 function trustedActivity(event) {
   if (!event.isTrusted || !inSession || hiddenSince !== null || document.visibilityState !== 'visible') return;
   const now = Date.now();
-  const resume = afk || now >= visibleDeadline;
+  const resume = afk || (!watching && now >= visibleDeadline);
   if (resume && !afk) {
     // A frozen tab can deliver the first input before the overdue timer.
     afk = dbg.afk = true;

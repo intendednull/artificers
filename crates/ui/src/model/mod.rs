@@ -729,7 +729,12 @@ impl UiModel {
                 self.hud_facts_updated();
                 Vec::new()
             }
+            UiAction::ContinuingMatch(facts) => {
+                self.hud.continuing = true;
+                self.match_over(*facts)
+            }
             UiAction::MatchOver(facts) => {
+                self.hud.continuing = false;
                 self.replay_on_match_over(&facts);
                 self.match_over(*facts)
             }

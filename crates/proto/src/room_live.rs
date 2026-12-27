@@ -650,27 +650,7 @@ impl RoomCore {
             _ => return,
         };
 
-        let mut conn = Conn {
-            watcher: None,
-            id: from,
-            role,
-            name: name.clone(),
-            token: None,
-            last_heard: now,
-            bucket: u64::from(self.cfg.rate.burst) * 1000,
-            refilled: now,
-            live_buckets: [(u64::from(self.cfg.live_rate.burst) * 1000, now); MAX_SEATS as usize],
-            limited: false,
-            syncing_snapshot: false,
-            replay_next_seq: None,
-            hidden_since: None,
-            snapshot_rejects: 0,
-            ejected: false,
-            bad_donor: false,
-            rejected_donors: Vec::new(),
-            uploads: Vec::new(),
-            staged_skin: None,
-        };
+        let mut conn = self.new_conn(now, from, role, name.clone());
 
         match role {
             Role::Spectator => {

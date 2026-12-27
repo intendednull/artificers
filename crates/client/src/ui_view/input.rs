@@ -1077,6 +1077,15 @@ pub fn pointer_and_keys(
                 let (_, pa, ca) = pinch_samples[0];
                 let (_, pb, cb) = pinch_samples[1];
                 pointer.pinch = eval_pinch(pa, pb, ca, cb);
+            } else if c.shell.model.watching()
+                && let [(_, last, pos)] = pinch_samples.as_slice()
+                && last != pos
+            {
+                pointer.pinch = crate::pointer::PinchDelta {
+                    zoom_ratio: 1.,
+                    pan_px: *pos - *last,
+                    active: true,
+                };
             }
 
             // 3. Canceled fingers (abort cleanly, zero click / zero cast).

@@ -153,7 +153,7 @@ impl RoomCore {
         })
     }
 
-    pub(super) fn from_watcher(
+    pub(super) fn handle_watcher(
         &mut self,
         now: u64,
         i: usize,

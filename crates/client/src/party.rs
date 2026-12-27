@@ -1165,8 +1165,8 @@ fn pump_party_into_ui(
             if !resume.is_empty() && p.watchable && p.game.as_ref().is_some_and(|g| g.0 == resume) {
                 c.act(UiAction::ResumeWatch);
             }
-            web::party_watching(c.shell.model.watching_room().unwrap_or(""));
         }
+        web::party_watching(c.shell.model.watching_room().unwrap_or(""));
     });
     let actions = crate::ui_view::core::with(|c| {
         if c.mode != Mode::Real {

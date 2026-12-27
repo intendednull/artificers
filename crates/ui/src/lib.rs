@@ -312,6 +312,7 @@ pub struct Rect {
 /// Vec<UiEffect>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UiAction {
+    ContinuingMatch(Box<PostMatchFacts>),
     Watchers(Vec<String>),
     ResumeWatch,
     CameraFree(bool),

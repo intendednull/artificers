@@ -988,6 +988,7 @@ pub struct Match {
     pub over_sent: bool,
     /// Local seat that initiated a continuing-match `concede_and_leave` (Q5-1).
     leaving_concede: Option<SeatId>,
+    offered_watch: bool,
     /// Reactive bots for the bot seats this client drives in a Live Trial (`live.rs`).
     live_bots: Vec<Option<agent::LiveBot>>,
     /// Sub-tick remainder of the Live Trial input clock, in tick-milliseconds.
@@ -1511,6 +1512,7 @@ impl Net {
             calamity: None,
             over_sent: false,
             leaving_concede: None,
+            offered_watch: false,
             live_bots: vec![None],
             live_units: 0,
             live_buffer: live::LiveBuffer::default(),
@@ -2256,6 +2258,7 @@ impl Net {
             calamity,
             over_sent: false,
             leaving_concede: None,
+            offered_watch: false,
             live_bots,
             live_units: 0,
             live_buffer: live::LiveBuffer::default(),
@@ -3865,7 +3868,12 @@ impl ClientRooms {
                     return out;
                 }
                 // Read whole from the session below.
-                (_, SessionEvent::Watchers(names)) => out.push(UiAction::Watchers(names)),
+                (_, SessionEvent::Watchers(names)) => out.push(UiAction::Watchers(
+                    names
+                        .iter()
+                        .map(|name| crate::hub::short_name(name))
+                        .collect(),
+                )),
                 (_, SessionEvent::ClaimToken { .. }) => {}
                 (_, e) => bevy::log::info!("online: {e:?}"),
             }
@@ -4593,7 +4601,9 @@ impl SimService for ClientSim {
                     .find(|s| m.kinds[usize::from(s.0)] == SeatKind::Human)
             });
             if let Some(s) = seat {
-                if n.match_continues_after_concede(s) {
+                if n.match_continues_after_concede(s)
+                    && (n.transport_kind != TransportKind::Relay || n.is_live_match())
+                {
                     if let Some(m) = &mut n.m {
                         m.leaving_concede = Some(s);
                     }
@@ -4676,6 +4686,23 @@ impl SimService for ClientSim {
                     m.over_sent = true;
                 }
                 crate::seat_storage::clear();
+            } else if not_sent
+                && n.should_leave_after_concede()
+                && n.transport_kind == TransportKind::Relay
+                && !n.is_live_match()
+            {
+                // Stay subscribed on the player socket. This is a provisional
+                // summary only. The real result and replay still arrive later.
+                if n.m.as_ref().is_some_and(|m| !m.offered_watch)
+                    && let Some(mut p) = n.post_match()
+                {
+                    if let Some(m) = &mut n.m {
+                        m.offered_watch = true;
+                    }
+                    p.has_replay = false;
+                    p.highlight = Some("Forfeited · the match continues".into());
+                    out.push(UiAction::ContinuingMatch(Box::new(p)));
+                }
             } else if not_sent && n.should_leave_after_concede() {
                 // Continuing multi-player match (3+/4-player): leave cleanly once the room
                 // canonically echoed our concede (or `concede_and_leave`'s bounded timeout

@@ -38,7 +38,7 @@ fn width(c: char) -> usize {
 }
 
 /// Without its last characters if it is long. No joiner is left dangling before the "…".
-pub(super) fn short(name: &str) -> String {
+pub(crate) fn short(name: &str) -> String {
     if name.chars().map(width).sum::<usize>() <= NAME_CHARS {
         return name.to_owned();
     }

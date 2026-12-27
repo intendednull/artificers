@@ -63,6 +63,7 @@ impl CastSelection {
 #[derive(Clone, Debug, Default)]
 pub struct HudState {
     pub(super) watchers: Vec<String>,
+    pub(super) continuing: bool,
     pub(super) free: bool,
     pub(super) active: bool,
     sandbox: bool,
@@ -428,6 +429,7 @@ impl UiModel {
             r.lobby.started
                 && r.kind == super::lobby::RoomKind::Relay
                 && (r.seat.is_none()
+                    || self.hud.continuing
                     || self.hud.facts.artificers.iter().any(|w| w.is_local)
                         && !self
                             .hud
@@ -833,6 +835,12 @@ impl UiModel {
                 self.modals.clear();
                 self.set_pending(Pending::Concede);
                 return vec![UiEffect::Concede];
+            }
+            "btn.post.rematch" if self.hud.continuing => {
+                self.hud.post = None;
+                self.hud.active = true;
+                self.modals.clear();
+                return self.party_on_screen_changed();
             }
             "btn.post.rematch" => {
                 let kind = self.room.as_ref().map(|r| r.kind);
@@ -1551,6 +1559,9 @@ impl UiModel {
                 let forfeited_continuing = post.is_some_and(|p| p.outcome.is_none());
                 let room_kind = self.room.as_ref().map(|r| r.kind);
                 let rematch = match room_kind {
+                    Some(super::lobby::RoomKind::Relay) if h.continuing => {
+                        UiNode::new(Role::Button, "Keep watching")
+                    }
                     Some(super::lobby::RoomKind::Relay)
                         if self.party.watching.is_some() && !waiting =>
                     {
@@ -1936,6 +1947,34 @@ mod tests {
                 (seat == 0).then_some("Your Turn!")
             );
         }
+    }
+
+    #[test]
+    fn keeping_watch_after_a_forfeit_preserves_the_player_connection() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: Some(SeatId(0)),
+        });
+        m.update(UiAction::ContinuingMatch(Box::new(crate::PostMatchFacts {
+            outcome: None,
+            rows: vec![],
+            highlight: None,
+            cast_log: vec![],
+            has_replay: false,
+        })));
+        assert_eq!(
+            m.view().nodes[&ids::BTN_POST_REMATCH.id()].label,
+            "Keep watching"
+        );
+        let effects = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+        assert!(!effects.iter().any(|e| matches!(
+            e,
+            crate::UiEffect::LeaveRoom | crate::UiEffect::WatchRoom { .. }
+        )));
+        assert!(m.watching());
+        assert_eq!(m.room().unwrap().seat, Some(SeatId(0)));
+        assert!(m.view().nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
     }
 
     #[test]

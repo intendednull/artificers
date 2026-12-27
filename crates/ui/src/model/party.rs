@@ -534,6 +534,7 @@ impl UiModel {
             || !self.modals.is_empty()
             || self.pending().is_some()
             || self.party.game_running()
+            || self.can_watch()
         {
             return Vec::new();
         }
@@ -563,11 +564,11 @@ impl UiModel {
         })
     }
     pub fn watching_room(&self) -> Option<&str> {
-        self.party
-            .watching
-            .as_ref()
-            .filter(|_| self.in_running_match())
-            .map(|r| r.0.as_str())
+        if self.watching() && self.in_running_match() {
+            self.room.as_ref().map(|r| r.lobby.room.0.as_str())
+        } else {
+            None
+        }
     }
     fn can_watch(&self) -> bool {
         self.party.conn == PartyConnStatus::Connected
