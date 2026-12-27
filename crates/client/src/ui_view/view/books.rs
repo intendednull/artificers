@@ -265,7 +265,13 @@ fn find_field(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, n: &UiNode) {
         b.spawn((
             Text::new(find_text(n, focused)),
             t.body_font_px(14.),
-            TextColor(if focused { t.parchment } else { t.ash }),
+            TextColor(
+                if focused || n.value.as_deref().is_some_and(|v| !v.is_empty()) {
+                    t.parchment
+                } else {
+                    t.ash
+                },
+            ),
             TextLayout::no_wrap(),
             Node {
                 flex_shrink: 0.,
