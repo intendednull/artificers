@@ -94,7 +94,13 @@ fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
         left: 44.,
     };
     for size in [Vec2::new(667., 375.), Vec2::new(844., 390.)] {
-        for seat in [sim::SeatId(1), sim::SeatId(0)] {
+        for (seat, syncing) in [(1, true), (1, false), (0, true), (0, false)] {
+            let seat = sim::SeatId(seat);
+            lobby.seats[1].level_ack = if syncing {
+                proto::LevelAck::Pending
+            } else {
+                proto::LevelAck::Ok
+            };
             core::with(|c| {
                 let m = &mut c.shell.model;
                 m.update(UiAction::RoomJoined {
@@ -112,6 +118,12 @@ fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
                 app.update();
             }
             let bounds = core::with(|c| c.bounds.clone());
+            let sync_id = ids::BADGE_LOBBY_MAP_SYNCING.id();
+            assert_eq!(bounds.contains_key(&sync_id), syncing);
+            if syncing {
+                let notice = bounds[&sync_id];
+                assert!(notice.y >= 56 && notice.x + notice.w <= size.x as i32 - 44);
+            }
             let mut row = vec![
                 ids::BADGE_LOBBY_ROOM_CODE,
                 ids::BTN_LOBBY_COPY_LINK,

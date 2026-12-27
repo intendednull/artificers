@@ -86,7 +86,10 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   phase('observe a cast and compare all three hashes');
   const caster = await until('a player can cast', async () => {
     const states = await games(players);
-    return players[states.findIndex(g => g.driver === 'human' && g.phase === 'Action' && g.player_alive)];
+    // A reload can finish just as the current turn expires. Leave five seconds
+    // for moving the pointer, charging and releasing on a slow browser.
+    return players[states.findIndex(g => g.driver === 'human' && g.phase === 'Action' && g.player_alive
+      && (g.ticks_left == null || g.ticks_left >= 300))];
   });
   const before = await caster.game();
   await chargedShot(caster);
@@ -104,7 +107,13 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   requireState(final[0].hash && final[0].hash === final[1].hash, 'Players disagree at result');
   await hit(host, 'btn.post.rematch');
   await until('Join Room on the watcher summary', async () => (await spectator.snap()).nodes['btn.post.rematch']?.enabled);
-  await hit(spectator, 'btn.post.rematch');
+  // The map notice appears briefly before both players acknowledge the map.
+  // Inspect the settled lobby on the phone before pressing Leave.
+  await hit(spectator, 'btn.post.rematch', undefined, () =>
+    until('next lobby map ready', async () => {
+      const s = await spectator.snap();
+      return lobby(s) && !s.nodes['badge.lobby.map_syncing'] && s.nodes['btn.lobby.leave']?.bounds;
+    }));
   await until('watcher joined as a player', async () => (await views([host, spectator])).every(s =>
     lobby(s) && s.nodes['list.lobby.players']?.value?.startsWith('2/')));
   await frames(spectator);

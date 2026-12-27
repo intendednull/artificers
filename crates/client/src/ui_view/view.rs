@@ -1705,9 +1705,15 @@ fn spawn_lobby_players_compact(
     let t = ctx.theme;
     let mut groups: BTreeMap<u16, Vec<(&QaId, &UiNode)>> = BTreeMap::new();
     let mut singles: Vec<(&QaId, &UiNode)> = Vec::new();
+    let mut notices = Vec::new();
     for (pl, id, n) in items {
         if let Some(k) = pl.row {
             groups.entry(k).or_default().push((id, n));
+        } else if matches!(
+            id.as_str(),
+            "badge.lobby.map_syncing" | "badge.lobby.peer_dropped"
+        ) {
+            notices.push((*id, *n));
         } else {
             singles.push((id, n));
         }
@@ -1719,6 +1725,7 @@ fn spawn_lobby_players_compact(
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
                 padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
+                column_gap: Val::Px(6.),
                 flex_shrink: 0.0,
                 ..default()
             });
@@ -1735,6 +1742,17 @@ fn spawn_lobby_players_compact(
                         part: Part::Value,
                     },
                 ));
+                // Transient notices must not shift the controls under a finger.
+                for &(id, notice) in &notices {
+                    let mut text = h.spawn((
+                        Text::new(notice.label.clone()),
+                        t.body_font_px(11.),
+                        TextColor(status_color(t, id, notice)),
+                    ));
+                    if let Some(layer) = live {
+                        text.insert((QaTag(id.clone()), layer));
+                    }
+                }
             });
         } else if id.as_str() != "readout.lobby.opening" {
             widget(rg, ctx, id, n, live);
