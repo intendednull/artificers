@@ -2974,4 +2974,57 @@ mod tests {
         );
         assert_eq!(names(&load(&backup(&w)).1).len(), 128);
     }
+
+    #[test]
+    fn review_split_restore_keeps_the_saved_list_in_either_order() {
+        let (mut a, mut sa) = review_list(128);
+        let mut original = wire(&sa);
+        original.entries.swap(0, 3);
+        original.chosen = (original.entries[4].handle, None);
+        original.removed.push("Zephyr".into());
+        keep(&mut a, &mut sa, original);
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        save(&mut a, &mut sa, "book.1", &book("Other tab"));
+        save(&mut b, &mut sb, keys::DISPLAY_NAME, b"Reed");
+        b.reconcile(&base, &backup(&a), now()).unwrap();
+        save(&mut b, &mut sb, "book.1", &book("Waiting"));
+        let (files, lost) = b.export(now());
+        assert_eq!((files.len(), lost), (2, 0));
+        let (_, mut expected, selected) = shown(&load(&backup(&b)).1);
+        assert_eq!(selected, "Test 4");
+        assert!(!expected.iter().any(|s| s == "Zephyr"));
+        expected.retain(|name| name != "Test 5");
+        for first in [0, 1] {
+            let mut w = load(&[]).0;
+            w.preview(&files[first], now()).unwrap();
+            w.apply(true, now()).unwrap();
+            let other = &files[1 - first];
+            w.preview(other, now()).unwrap();
+            let note = w.apply(false, now()).unwrap();
+            assert!(note.contains("1 over"), "{note}");
+            let (mut w, mut m) = load(&backup(&w));
+            let mut list = wire(&m);
+            let at = list
+                .entries
+                .iter()
+                .position(|e| name_of(e) == "Test 5")
+                .unwrap();
+            list.deleted = vec![list.entries.remove(at).handle.unwrap()];
+            keep(&mut w, &mut m, list);
+            w.preview(other, now()).unwrap();
+            w.apply(false, now()).unwrap();
+            let (_, mut actual, equipped) = shown(&load(&backup(&w)).1);
+            assert_eq!(actual.iter().filter(|n| *n == "Waiting").count(), 1);
+            actual.retain(|n| n != "Waiting");
+            println!(
+                "first part {}: equipped {equipped}, Zephyr present {}, first seven {:?}",
+                first + 1,
+                actual.iter().any(|s| s == "Zephyr"),
+                &actual[..7]
+            );
+            assert_eq!(equipped, selected, "first part {}", first + 1);
+            assert_eq!(actual, expected, "first part {}", first + 1);
+        }
+    }
 }
