@@ -63,6 +63,9 @@ pub const ADOPT_TIMEOUT: Duration = Duration::from_secs(5);
 pub enum AdoptOutcome {
     /// A sibling adopted and registered the room before answering `200`.
     Adopted,
+    /// At least one sibling answered `429 Too Many Requests` before reading the body, and none
+    /// adopted; the sender keeps the room and retries after a short pause.
+    Busy,
     /// No sibling was available, or every sibling refused cleanly without adopting.
     Refused,
     /// Request bytes were sent to a sibling, then timed out or broke before a status arrived.
@@ -110,14 +113,23 @@ impl Siblings {
             return AdoptOutcome::Refused;
         }
         let path = format!("/internal/adopt?room={code}");
+        let mut saw_busy = false;
         for addr in addrs {
             match post_adopt(addr, &path, body, timeout).await {
                 AdoptOutcome::Adopted => return AdoptOutcome::Adopted,
                 AdoptOutcome::Ambiguous => return AdoptOutcome::Ambiguous,
+                AdoptOutcome::Busy => {
+                    saw_busy = true;
+                    continue;
+                }
                 AdoptOutcome::Refused => continue,
             }
         }
-        AdoptOutcome::Refused
+        if saw_busy {
+            AdoptOutcome::Busy
+        } else {
+            AdoptOutcome::Refused
+        }
     }
 }
 
@@ -383,19 +395,31 @@ async fn post_adopt(addr: SocketAddr, path: &str, body: &[u8], timeout: Duration
         "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let write_res = tokio::time::timeout_at(deadline, async {
-        s.write_all(head.as_bytes()).await?;
-        s.write_all(body).await?;
-        s.flush().await
-    })
-    .await;
-    // Even if writing stopped early (e.g. sibling rejected with 503/413 and closed), try to read
-    // the status line so an explicit refusal is not mistaken for an ambiguous timeout.
-    let status = read_http_status(&mut s, deadline).await;
-    match (write_res, status) {
-        (Ok(Ok(())), Some(200)) => AdoptOutcome::Adopted,
-        (_, Some(code)) if code != 200 => AdoptOutcome::Refused,
-        _ => AdoptOutcome::Ambiguous,
+    let (mut rd, mut wr) = s.split();
+    let mut read_fut = std::pin::pin!(read_http_status(&mut rd, deadline));
+    let write_fut = async {
+        wr.write_all(head.as_bytes()).await?;
+        wr.write_all(body).await?;
+        wr.flush().await
+    };
+    // Read concurrently with writing so an immediate 429/503/413 reply is observed before a large
+    // body write hits a peer close/RST.
+    tokio::select! {
+        biased;
+        early = &mut read_fut => match early {
+            Some(429) => AdoptOutcome::Busy,
+            Some(code) if code != 200 => AdoptOutcome::Refused,
+            _ => AdoptOutcome::Ambiguous,
+        },
+        write_res = tokio::time::timeout_at(deadline, write_fut) => {
+            let status = read_fut.await;
+            match (write_res, status) {
+                (Ok(Ok(())), Some(200)) => AdoptOutcome::Adopted,
+                (_, Some(429)) => AdoptOutcome::Busy,
+                (_, Some(code)) if code != 200 => AdoptOutcome::Refused,
+                _ => AdoptOutcome::Ambiguous,
+            }
+        }
     }
 }
 
@@ -434,7 +458,10 @@ async fn read_watch_reply(
     }
 }
 
-async fn read_http_status(s: &mut TcpStream, deadline: tokio::time::Instant) -> Option<u16> {
+async fn read_http_status<R: tokio::io::AsyncRead + Unpin>(
+    s: &mut R,
+    deadline: tokio::time::Instant,
+) -> Option<u16> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 512];
     loop {

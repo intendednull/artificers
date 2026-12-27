@@ -1833,7 +1833,7 @@ impl RoomCore {
     fn snapshot_space(&self) -> bool {
         !self.paged
             || self.snapshot_reservation() == 0
-                && self.file_bytes() + MAX_SNAPSHOT_COMPRESSED_BYTES <= self.file_limit
+                && MAX_SNAPSHOT_COMPRESSED_BYTES <= self.snapshot_limit
     }
     pub(crate) fn send_snapshot_portion(
         &mut self,
@@ -2838,7 +2838,8 @@ mod portion_tests {
         }
         r.handle(4, ConnId(1), ClientMsg::Lobby(LobbyOp::Start), [0; 16]);
         assert!(r.is_live());
-        r.pace_delivery(MAX_SNAPSHOT_COMPRESSED_BYTES);
+        r.pace_delivery(0);
+        r.set_snapshot_limit(MAX_SNAPSHOT_COMPRESSED_BYTES);
         r
     }
     fn ask(r: &mut RoomCore, id: u16, now: u64) -> Vec<Out> {
@@ -2893,7 +2894,7 @@ mod portion_tests {
                 Out::Send(_, ServerMsg::SnapshotChunk { .. } | ServerMsg::Error { .. })
             )));
         }
-        assert_eq!(r.file_bytes(), data.len());
+        assert_eq!(r.snapshot_bytes(), data.len());
         (transfer_id, data)
     }
     fn read(r: &mut RoomCore, id: u16, now: u64, got: &mut Vec<u8>, budget: usize) {
@@ -2956,12 +2957,12 @@ mod portion_tests {
             read(&mut r, 5, now, &mut late, 448 << 10);
         }
         assert!(fast == data && late == data);
-        assert_eq!(r.file_bytes(), data.len());
+        assert_eq!(r.snapshot_bytes(), data.len());
         for now in 2047..2070 {
             read(&mut r, 4, now, &mut slow, 65536);
         }
         assert!(slow == data);
-        assert_eq!(r.file_bytes(), 0);
+        assert_eq!(r.snapshot_bytes(), 0);
     }
     #[test]
     fn snapshot_portions_retry_elsewhere_and_release_on_disconnect() {
@@ -2981,18 +2982,18 @@ mod portion_tests {
                 .any(|o| matches!(o, Out::Send(ConnId(2), ServerMsg::SnapshotWanted { .. })))
         );
         r.closed(2010, ConnId(3));
-        assert_eq!(r.file_bytes(), 0);
+        assert_eq!(r.snapshot_bytes(), 0);
     }
     #[test]
     fn snapshot_portions_wait_for_storage() {
         let mut r = table();
-        r.pace_delivery(0);
+        r.set_snapshot_limit(0);
         assert!(
             !ask(&mut r, 3, 5)
                 .iter()
                 .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
         );
-        r.pace_delivery(MAX_SNAPSHOT_COMPRESSED_BYTES);
+        r.set_snapshot_limit(MAX_SNAPSHOT_COMPRESSED_BYTES);
         assert!(
             r.tick(6)
                 .iter()
@@ -3062,7 +3063,7 @@ mod portion_tests {
             ConnId(3),
             ServerMsg::SnapshotAbort { transfer_id: tid }
         )));
-        assert_eq!(r.file_bytes(), 0);
+        assert_eq!(r.snapshot_bytes(), 0);
         assert!(r.tick(2202).iter().any(|o|matches!(o,Out::Send(_,ServerMsg::SnapshotWanted{transfer_id,..}) if *transfer_id!=tid)));
     }
 
@@ -3072,7 +3073,7 @@ mod portion_tests {
         upload(&mut r);
         let mut epoch = r.clone();
         epoch.restart_epoch(2010, 42, &mut Vec::new());
-        assert_eq!(epoch.file_bytes(), 0);
+        assert_eq!(epoch.snapshot_bytes(), 0);
         assert!(epoch.conns.iter().all(|c| !c.syncing_snapshot));
         for i in [1, 2, 5] {
             r.handle(
@@ -3087,7 +3088,7 @@ mod portion_tests {
             );
         }
         assert!(matches!(r.phase, Phase::Over));
-        assert_eq!(r.file_bytes(), 0);
+        assert_eq!(r.snapshot_bytes(), 0);
         assert!(r.conns.iter().all(|c| !c.syncing_snapshot));
     }
 }

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use net::{RoomHost, Transport};
 use proto::{RoomCode, RoomConfig, RoomCore, RoomKind, RoomPhase, Turn};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, Semaphore, mpsc};
 
 use crate::chan::{ChanTransport, SocketEnds};
 use crate::parties::Parties;
@@ -29,6 +29,14 @@ pub const OPEN_SESSION_EMPTY_TTL_MS: u64 = 5_000;
 /// Maximum wait after SIGTERM before a room in play is handed off without waiting for the next
 /// turn-hash quorum (tech §4.5).
 pub const HANDOFF_DEADLINE_MS: u64 = 20_000;
+/// Total byte budget for concurrent room handoffs exported or adopted per Machine.
+pub(crate) const HANDOFF_BUDGET_BYTES: usize = 32 << 20;
+/// Minimum byte weight reserved for one room handoff.
+pub(crate) const MIN_HANDOFF_BYTES: usize = 64 << 10;
+/// Pause before retrying a room handoff after a sibling answered `429 Too Many Requests`.
+const HANDOFF_BUSY_RETRY_MS: u64 = 500;
+/// After this long receiving only `429` busy answers, fall back to running locally.
+const HANDOFF_BUSY_LIMIT_MS: u64 = 60_000;
 /// Room tasks pump at least this often (deadlines, silence) even without traffic.
 const TICK: Duration = Duration::from_millis(100);
 
@@ -158,6 +166,7 @@ use crate::shares::{Accounts, Files};
 struct Spawn {
     registration: mpsc::Receiver<Registration>,
     files: Files,
+    snapshots: Files,
     code: String,
     /// `Some(room)` when adopted via `/internal/adopt`; `None` for a newly created room.
     adopted: Option<RoomCore>,
@@ -172,6 +181,7 @@ struct Spawn {
 pub struct Rooms {
     pub(crate) history: proto::history::Pool,
     accounts: Accounts,
+    handoff_out: Arc<Semaphore>,
     map: Mutex<BTreeMap<String, Handle>>,
     spawn: mpsc::UnboundedSender<Spawn>,
     draining: AtomicBool,
@@ -201,6 +211,7 @@ impl Rooms {
         let rooms = Arc::new(Rooms {
             history: proto::history::Pool::default(),
             accounts: Accounts::default(),
+            handoff_out: Arc::new(Semaphore::new(HANDOFF_BUDGET_BYTES)),
             map: Mutex::new(BTreeMap::new()),
             spawn: tx,
             draining: AtomicBool::new(false),
@@ -262,6 +273,10 @@ impl Rooms {
             .store(donor_finish_timeout_ms, Ordering::Relaxed);
         self.hidden_tab_leave_ms
             .store(hidden_tab_leave_ms, Ordering::Relaxed);
+    }
+
+    pub(crate) fn shares(&self, ip: Option<std::net::IpAddr>) -> crate::shares::Shares {
+        self.accounts.shares(ip)
     }
 
     pub(crate) fn room_config(&self, code: String) -> RoomConfig {
@@ -352,6 +367,7 @@ impl Rooms {
             adopted: None,
             origin: ip.map(history_origin),
             files: self.accounts.files(ip),
+            snapshots: self.accounts.snapshots(ip),
             joins: joins_rx,
             registration,
             wake: Arc::clone(&wake),
@@ -412,6 +428,7 @@ impl Rooms {
             adopted: Some(room),
             origin: None,
             files,
+            snapshots: self.accounts.snapshots(None),
             joins: joins_rx,
             registration,
             wake: Arc::clone(&wake),
@@ -500,30 +517,51 @@ struct DrainState {
     since: u64,
     start_turn: Option<Turn>,
     fallback: bool,
+    retry_at: u64,
+    busy_since: Option<u64>,
+}
+
+enum HandoffResult {
+    /// Handed off (or ambiguous); room task exits.
+    Done,
+    /// No sibling accepted; room keeps running locally until `kill_timeout`.
+    Fallback,
+    /// Outgoing handoff byte budget is full; room keeps running and retries next pump.
+    Deferred,
+    /// Receiver answered `429` busy before reading the body; pause before retrying.
+    Busy,
 }
 
 /// Exports the room, posts it to a sibling, and on `Adopted` or `Ambiguous` deletes the room and
-/// closes every socket (returning `true` so `room_task` exits). On `Refused`, returns `false` so
-/// the room keeps running locally until `kill_timeout`.
+/// closes every socket (returning [`HandoffResult::Done`] so `room_task` exits). When the outgoing
+/// handoff byte budget is full, returns [`HandoffResult::Deferred`] without blocking the room task.
 async fn try_handoff(
     rooms: &Rooms,
     code: &str,
     host: &mut RoomHost<ChanTransport>,
     joins: &mut mpsc::Receiver<ChanTransport>,
     now: u64,
-) -> bool {
+) -> HandoffResult {
+    let weight = host
+        .room()
+        .file_bytes()
+        .clamp(MIN_HANDOFF_BYTES, HANDOFF_BUDGET_BYTES) as u32;
+    let Ok(_permit) = rooms.handoff_out.try_acquire_many(weight) else {
+        return HandoffResult::Deferred;
+    };
     let bytes = host.room().export(now);
     let timeout = Duration::from_millis(rooms.adopt_timeout_ms.load(Ordering::Relaxed));
     let outcome = rooms
         .siblings
         .adopt_with_timeout(code, &bytes, timeout)
         .await;
+    drop(bytes);
     match outcome {
         AdoptOutcome::Adopted | AdoptOutcome::Ambiguous => {
             let label = match outcome {
                 AdoptOutcome::Adopted => "handed_off",
                 AdoptOutcome::Ambiguous => "ambiguous_deleted",
-                AdoptOutcome::Refused => unreachable!(),
+                AdoptOutcome::Busy | AdoptOutcome::Refused => unreachable!(),
             };
             println!(
                 "relay: handoff machine={} outcome={label}",
@@ -534,14 +572,21 @@ async fn try_handoff(
             while let Ok(mut t) = joins.try_recv() {
                 t.close();
             }
-            true
+            HandoffResult::Done
+        }
+        AdoptOutcome::Busy => {
+            println!(
+                "relay: handoff machine={} outcome=deferred(busy)",
+                rooms.machine_id
+            );
+            HandoffResult::Busy
         }
         AdoptOutcome::Refused => {
             println!(
                 "relay: handoff machine={} outcome=refused(fallback)",
                 rooms.machine_id
             );
-            false
+            HandoffResult::Fallback
         }
     }
 }
@@ -566,6 +611,7 @@ fn history_origin(ip: std::net::IpAddr) -> proto::history::Origin {
 async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
     let Spawn {
         mut files,
+        mut snapshots,
         mut registration,
         code,
         adopted,
@@ -630,18 +676,17 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
             host.set_draining(now);
         }
         // No await between taking the available allowance and returning the unused part.
-        host.pump_with_file_limit(
+        host.pump_with_limits(
             now,
-            files.reserve(
-                proto::room::MAX_ROOM_BLOB_BYTES
-                    + if host.room().is_live() {
-                        proto::MAX_SNAPSHOT_COMPRESSED_BYTES
-                    } else {
-                        0
-                    },
-            ),
+            files.reserve(proto::room::MAX_ROOM_BLOB_BYTES),
+            if host.room().is_live() {
+                snapshots.reserve(proto::MAX_SNAPSHOT_COMPRESSED_BYTES)
+            } else {
+                0
+            },
         );
         files.release_to(host.room().file_bytes());
+        snapshots.release_to(host.room().snapshot_bytes());
         let phase = host.room().phase();
         playing.store(
             matches!(phase, RoomPhase::Playing { .. } | RoomPhase::Live { .. }),
@@ -657,36 +702,28 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                     _ => None,
                 }),
                 fallback: false,
+                retry_at: 0,
+                busy_since: None,
             });
             if !ds.fallback {
-                match phase {
+                let attempt = match phase {
                     RoomPhase::Over | RoomPhase::Desynced { .. } => {
                         handoff_pending.store(false, Ordering::SeqCst);
+                        false
                     }
                     RoomPhase::Lobby
                         if host.room().player_connections() == 0
                             && host.room().lobby().seats.is_empty() =>
                     {
                         handoff_pending.store(false, Ordering::SeqCst);
+                        false
                     }
-                    RoomPhase::Lobby => {
-                        if try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
-                            return;
-                        }
-                        ds.fallback = true;
-                        handoff_pending.store(false, Ordering::SeqCst);
-                    }
+                    RoomPhase::Lobby => true,
                     RoomPhase::Playing { turn, .. } => {
                         let quorum_reached = ds.start_turn.is_some_and(|t0| turn != t0);
                         let deadline_hit = now.saturating_sub(ds.since)
                             >= rooms.handoff_deadline_ms.load(Ordering::Relaxed);
-                        if quorum_reached || deadline_hit || host.room().player_connections() == 0 {
-                            if try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
-                                return;
-                            }
-                            ds.fallback = true;
-                            handoff_pending.store(false, Ordering::SeqCst);
-                        }
+                        quorum_reached || deadline_hit || host.room().player_connections() == 0
                     }
                     RoomPhase::Live { tick, .. } => {
                         let checkpoint_reached = ds
@@ -694,15 +731,25 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                             .is_some_and(|t0| tick / proto::LIVE_HASH_INTERVAL_TICKS != t0);
                         let deadline_hit = now.saturating_sub(ds.since)
                             >= rooms.handoff_deadline_ms.load(Ordering::Relaxed);
-                        if checkpoint_reached
-                            || deadline_hit
-                            || host.room().player_connections() == 0
-                        {
-                            if try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
-                                return;
-                            }
+                        checkpoint_reached || deadline_hit || host.room().player_connections() == 0
+                    }
+                };
+                if attempt && now >= ds.retry_at {
+                    match try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
+                        HandoffResult::Done => return,
+                        HandoffResult::Fallback => {
                             ds.fallback = true;
                             handoff_pending.store(false, Ordering::SeqCst);
+                        }
+                        HandoffResult::Deferred => {}
+                        HandoffResult::Busy => {
+                            let first = *ds.busy_since.get_or_insert(now);
+                            if now.saturating_sub(first) >= HANDOFF_BUSY_LIMIT_MS {
+                                ds.fallback = true;
+                                handoff_pending.store(false, Ordering::SeqCst);
+                            } else {
+                                ds.retry_at = now.saturating_add(HANDOFF_BUSY_RETRY_MS);
+                            }
                         }
                     }
                 }
@@ -894,7 +941,7 @@ pub(crate) mod file_tests {
             "m-a".into(),
         )
         .unwrap();
-        for i in 0..5 {
+        for i in 0..4 {
             let code = format!("A{i:05}");
             rooms.adopt(&code, filled(&code), 32).unwrap();
         }
