@@ -1661,6 +1661,7 @@ impl RoomCore {
         // Every connected client enters the new epoch directly from tick 0 (fresh sim state).
         for c in &mut self.conns {
             c.syncing_snapshot = false;
+            c.snapshot_after_files = false;
             c.replay_next_seq = None;
             c.ejected = false;
             c.bad_donor = false;

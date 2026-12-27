@@ -149,12 +149,12 @@ impl<T: Transport> RoomHost<T> {
             self.deliver(now, out);
         }
         let conns = &self.conns;
-        let mut remaining = usize::MAX;
+        let mut planned = 0usize;
         let tick_outs = self.room.tick_with_replay_budget(now, |id| {
             let Some((_, t)) = conns.iter().find(|(c, _)| *c == id) else {
                 return 0;
             };
-            remaining = remaining.min(t.shared_spare_bytes());
+            let remaining = t.shared_spare_bytes().saturating_sub(planned);
             let unit = proto::MAX_ROSTER_MSG as usize;
             let frames = t
                 .send_spare_capacity()
@@ -166,7 +166,7 @@ impl<T: Transport> RoomHost<T> {
                         / unit,
                 )
                 .min(proto::LIVE_REPLAY_PAGE_ENTRIES);
-            remaining = remaining.saturating_sub(frames * unit);
+            planned += frames * unit;
             frames
         });
         self.deliver(now, tick_outs);

@@ -349,10 +349,141 @@ mod tests {
             eprintln!("resident KiB {rss}");
             assert!(rss < 64 * 1024);
         }
+        // A different room continues to answer while these queues are held.
+        let mut room = net::RoomHost::new(
+            proto::RoomConfig::new(proto::RoomCode("ABC123".into()), proto::RoomKind::Relay),
+            Box::new(|| [1; 16]),
+        );
+        let (mut player, link) = net::Loopback::pair();
+        room.accept(link).unwrap();
+        player
+            .send(&proto::encode(&proto::ClientMsg::Hello {
+                proto: proto::PROTO_VERSION,
+                sim_id: 1,
+                room: proto::RoomCode("ABC123".into()),
+                role: proto::Role::Player,
+                name: "Ada".into(),
+                token: None,
+                resume_seq: None,
+            }))
+            .unwrap();
+        for now in 1..=10 {
+            player
+                .send(&proto::encode(&proto::ClientMsg::Ping))
+                .unwrap();
+            room.pump(now);
+            assert!(std::iter::from_fn(||player.poll()).any(|ev|matches!(ev,TransportEvent::Message(b) if proto::decode_server(&b)==Ok(proto::ServerMsg::Pong))));
+        }
         for (t, _) in &mut sockets {
             t.close();
+            assert_eq!(t.out.bytes.available_permits(), SOCKET_BYTES);
         }
         let (mut other, _peer) = channel(Arc::new(Notify::new()));
         assert!(other.send(&bytes).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod socket_tests {
+    use super::*;
+    use crate::parties::{PartyLimiter, PartyRateLimits};
+    use axum::{Router, extract::ws::WebSocketUpgrade, routing::get};
+    use std::time::Instant;
+    #[test]
+    fn room_capacity_writer_finishes_with_a_paused_or_occasional_reader() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        for occasional in [false, true] {
+            let (mut t, ends) = channel(Arc::new(Notify::new()));
+            let limiter = Arc::new(PartyLimiter::new(PartyRateLimits::default()));
+            let ip = "192.0.2.1".parse().unwrap();
+            let pair = Arc::new(Mutex::new(Some((
+                ends,
+                limiter.acquire_socket_slot(ip).unwrap(),
+            ))));
+            let app = Router::new().route(
+                "/",
+                get(move |upgrade: WebSocketUpgrade| {
+                    let (ends, guard) = pair.lock().unwrap().take().unwrap();
+                    async move {
+                        upgrade.on_upgrade(move |ws| async move {
+                            ends.run(ws).await;
+                            drop(guard);
+                        })
+                    }
+                }),
+            );
+            let listener = runtime
+                .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+                .unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = runtime.spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            let mut peer = net::WsNative::connect(&format!("ws://{addr}/"));
+            let end = Instant::now() + Duration::from_secs(5);
+            while !matches!(peer.poll(), Some(TransportEvent::Open)) {
+                assert!(Instant::now() < end);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let frame = vec![1; 60 * 1024];
+            let mut last = Instant::now();
+            for _ in 0..2000 {
+                if t.send(&frame).is_ok() {
+                    last = Instant::now();
+                } else if last.elapsed() > Duration::from_millis(200) {
+                    break;
+                } else {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            assert!(t.send_spare_bytes() < frame.len());
+            t.close();
+            assert!(t.out.lock().frames.is_empty());
+            let closed = Instant::now();
+            if occasional {
+                std::thread::sleep(Duration::from_secs(4));
+                let _ = peer.poll();
+            }
+            while limiter.active_sockets_for(ip) > 0 {
+                assert!(closed.elapsed() < FINISH + Duration::from_secs(2));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(t.out.bytes.available_permits(), SOCKET_BYTES);
+            server.abort();
+        }
+    }
+
+    #[test]
+    fn room_capacity_inbound_backpressure_ends_when_polled() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (mut room, s) = channel(Arc::new(Notify::new()));
+                for _ in 0..4 {
+                    assert!(
+                        s.deliver(TransportEvent::Message(vec![1; IN_BYTES / 4]))
+                            .await
+                    );
+                }
+                assert_eq!(s.in_bytes.available_permits(), 0);
+                assert!(
+                    tokio::time::timeout(
+                        Duration::from_millis(20),
+                        s.deliver(TransportEvent::Message(vec![1]))
+                    )
+                    .await
+                    .is_err()
+                );
+                room.poll();
+                assert!(s.deliver(TransportEvent::Message(vec![1])).await);
+                drop(room);
+                assert_eq!(s.in_bytes.available_permits(), IN_BYTES);
+            });
     }
 }

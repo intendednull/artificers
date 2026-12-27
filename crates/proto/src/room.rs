@@ -3224,4 +3224,52 @@ mod tests {
         assert!(room.conn_index(stalled).is_none());
         assert_eq!(room.next_wake_ms(now), None);
     }
+
+    #[test]
+    fn room_capacity_adopts_selected_art_from_earlier_lobbies() {
+        let mut r = relay_room();
+        r.handle(0, ConnId(1), hello_player("Ada"), [1; 16]);
+        let mut blobs: Vec<_> = (0..90u8).map(|n| (BlobHash::of(&[n]), vec![n])).collect();
+        blobs.sort_by_key(|(h, _)| *h);
+        let level = blobs[80].0;
+        let skin = blobs[87].0;
+        r.level = Some(level);
+        r.seats[0].s.skin = Some(skin);
+        r.blobs = blobs;
+        let adopted = RoomCore::import(r.cfg.clone(), &r.export(0), 1).unwrap();
+        assert_eq!(adopted.blobs.len(), 2);
+        assert!(adopted.stored_blob(level).is_some());
+        assert!(adopted.stored_blob(skin).is_some());
+    }
+
+    #[test]
+    fn room_capacity_reuse_waits_for_pending_inputs_and_checks() {
+        let (mut r, _, _, active, _, _) = start_long_turn_room(1);
+        let id = ConnId(9);
+        let Phase::Playing(p) = &mut r.phase else {
+            panic!()
+        };
+        p.early
+            .push((id, active, Frames::encode(&[TickInput::default()])));
+        assert!(r.references_connection(id));
+        let Phase::Playing(p) = &mut r.phase else {
+            panic!()
+        };
+        p.early.clear();
+        p.checks.push((
+            id,
+            TurnHash {
+                turn: 0,
+                tick: 0,
+                hash: 0,
+                next_seat: None,
+            },
+        ));
+        assert!(r.references_connection(id));
+        let Phase::Playing(p) = &mut r.phase else {
+            panic!()
+        };
+        p.checks.clear();
+        assert!(!r.references_connection(id));
+    }
 }

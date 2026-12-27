@@ -821,6 +821,17 @@ mod file_tests {
             RoomCore::import(cfg.clone(), &r.export(6500), 0).unwrap(),
             Box::new(|| [9; 16]),
         );
+        let (mut player, link) = Loopback::pair();
+        h.accept(link).unwrap();
+        let mut msg = hello("ABC123", Role::Player);
+        if let ClientMsg::Hello {
+            token, resume_seq, ..
+        } = &mut msg
+        {
+            *token = Some(proto::SeatToken([active.0 + 1; 16]));
+            *resume_seq = Some(320);
+        }
+        player.send(&encode(&msg)).unwrap();
         let (mut client, t) = Loopback::pair();
         h.accept(t).unwrap();
         client
@@ -830,9 +841,34 @@ mod file_tests {
         let mut next = 0;
         let mut file = Vec::new();
         for now in 0..128 {
-            h.pump(now);
             if now == 2 {
-                assert!(RoomCore::import(cfg.clone(), &h.room().export(now), 0).is_ok());
+                player
+                    .send(&encode(&ClientMsg::Input {
+                        seat: active,
+                        turn: 0,
+                        frames: Frames::encode(&[TickInput {
+                            aim: 4321,
+                            ..Default::default()
+                        }]),
+                    }))
+                    .unwrap();
+            }
+            h.pump(now);
+            if now == 3 {
+                let exported = h.room().export(now);
+                let imported = RoomCore::import(cfg.clone(), &exported, now).unwrap();
+                assert_eq!(imported.log().len(), 322);
+                h = RoomHost::from_room(imported, Box::new(|| [8; 16]));
+                let (back, t) = Loopback::pair();
+                client = back;
+                h.accept(t).unwrap();
+                client
+                    .send(&encode(&hello("ABC123", Role::Spectator)))
+                    .unwrap();
+                assert!(received > 0);
+                received = 0;
+                file.clear();
+                continue;
             }
             let mut bytes = 0;
             while let Some(ev) = client.poll() {
@@ -854,7 +890,8 @@ mod file_tests {
                             file.clear();
                         }
                     }
-                    ServerMsg::Log { seq, .. } => {
+                    ServerMsg::Log { seq, entry } => {
+                        assert_eq!(entry, h.room().log()[seq as usize]);
                         assert_eq!(received, 8);
                         assert_eq!(seq, next);
                         next += 1;
@@ -863,10 +900,10 @@ mod file_tests {
                 }
             }
             assert!(bytes <= 512 * 1024);
-            if next == 321 {
+            if next == 322 {
                 break;
             }
         }
-        assert_eq!(next, 321);
+        assert_eq!(next, 322);
     }
 }

@@ -18,7 +18,7 @@ struct Share {
 }
 impl Share {
     fn new(scale: usize) -> Self {
-        let pool = |mib: usize| Arc::new(Semaphore::new(mib * scale << 20));
+        let pool = |mib: usize| Arc::new(Semaphore::new((mib * scale) << 20));
         Self {
             inbound: pool(4),
             outbound: pool(16),

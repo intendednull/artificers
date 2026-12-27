@@ -299,3 +299,65 @@ fn room_capacity_socket_slots_return_after_close() {
     }
     assert_eq!(connect(&codes[0]).0, "HTTP/1.1 101");
 }
+
+#[test]
+fn room_capacity_friends_reclaim_their_seats_together() {
+    use net::TransportEvent;
+    use proto::{
+        ClientMsg, PROTO_VERSION, Role, RoomCode, SeatToken, ServerMsg, decode_server, encode,
+    };
+    let rt = runtime();
+    let relay = start(&rt, "returning");
+    let codes: Vec<_> = (0..30)
+        .map(|_| {
+            let reply = request(relay.addr, "POST", "/api/rooms").unwrap();
+            reply.split("\"room\":\"").nth(1).unwrap()[..6].to_owned()
+        })
+        .collect();
+    let join = |tokens: &[SeatToken]| {
+        let mut peers: Vec<_> = codes
+            .iter()
+            .enumerate()
+            .map(|(i, code)| {
+                let mut s = WsNative::connect(&format!("ws://{}/ws?room={code}", relay.addr));
+                s.send(&encode(&ClientMsg::Hello {
+                    proto: PROTO_VERSION,
+                    sim_id: 1,
+                    room: RoomCode(code.clone()),
+                    name: "Ada".into(),
+                    role: Role::Player,
+                    token: tokens.get(i).cloned(),
+                    resume_seq: None,
+                }))
+                .unwrap();
+                s
+            })
+            .collect();
+        let mut joined = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        for s in &mut peers {
+            loop {
+                assert!(Instant::now() < deadline);
+                match s.poll() {
+                    Some(TransportEvent::Message(b)) => {
+                        if let ServerMsg::Welcome {
+                            token: Some(token),
+                            seat: Some(proto::SeatId(0)),
+                            ..
+                        } = decode_server(&b).unwrap()
+                        {
+                            joined.push(token);
+                            break;
+                        }
+                    }
+                    Some(TransportEvent::Closed(_)) => panic!("join interrupted"),
+                    _ => std::thread::sleep(Duration::from_millis(1)),
+                }
+            }
+        }
+        (peers, joined)
+    };
+    let (_old, tokens) = join(&[]);
+    let (_back, reclaimed) = join(&tokens);
+    assert!(tokens == reclaimed);
+}
