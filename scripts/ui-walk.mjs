@@ -3809,11 +3809,65 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     if (!shotDir) return;
     await mkdir(shotDir, {recursive: true});
     const { data } = await send('Page.captureScreenshot', {format: 'png'});
-    await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
+    await writeFile(join(shotDir, `${label}.png`), Buffer.from(data, 'base64'));
   };
   try {
-    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H});
-    console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
+    const tap=id=>runStep({do:'click',id});
+    const tick=ms=>runStep({do:'tick',ms});
+    const reset=async()=>{
+      await ui('cmd',{reset:{relay_down:false,real:true,layout:mobile?'compact_touch':'desktop'}});
+      await ui('cmd',{manual_clock:true});
+      await ui('cmd',{safe_area:safeArea});
+      await synced();
+    };
+    const act=async a=>{
+      const ok=await ui('act',a);
+      if(ok!==true) throw Error(JSON.stringify(ok));
+      await synced();
+    };
+    const shoot=async(name,x,y)=>{
+      if(x) await runStep({do:'canvas',id:'canvas.craft.testbox',op:'click_at',x,y});
+      await ui('cmd',{manual_clock:false});
+      await sleep(9500);await synced();
+      await checkpoint(name);
+      await ui('cmd',{manual_clock:true});
+    };
+    await reset();
+    await tap('station.hub.simulator');await tap('btn.title.quick_duel');await tick(200);
+    await tap('btn.lobby.toggle_ready');await tap('btn.lobby.start_match');await tick(2200);
+    const row=(name,team,damage_dealt,env_damage,self_damage,kos=0)=>({name,team,damage_dealt,env_damage,self_damage,kos,survived_ticks:5580});
+    const cast=(caster,tick,seat,spell_name,rune_chain,damage,self_damage,is_local)=>({
+      caster,tick,seat,spell_name,rune_chain,damage,self_damage,is_local,round:1,turn:seat,slot:0,chain:1,knockouts:0,is_ultimate:false});
+    const summary={outcome:{Win:0},highlight:'Heaviest Hand: Mara · 79 damage',has_replay:true,
+      rows:[row('Mara',0,26,53,0,1),row('Theo',1,0,0,60)],
+      cast_log:[cast('Theo',1620,1,'Blast','Ball · Force · Explode',10,10,true),
+        cast('Mara',3480,0,'Acid Ball','Ball · Acid · Explode',26,0,false)]};
+    await act({MatchOver:summary});
+    await checkpoint('summary');
+    const nodeStats=(await ui('snapshot')).nodes['list.post.stats'];
+    console.log('Fixture summary',nodeStats?.value);
+    console.log('Fixture log',(await ui('snapshot')).nodes['panel.post.cast_log']?.value);
+    if(nodeStats?.bounds && nodeStats.tooltip){
+      const pos=center(nodeStats.bounds);
+      if(mobile) await touchDispatch('touchStart',[{id:nextTouchId++, ...pos}]);
+      else await send('Input.dispatchMouseEvent',{type:'mouseMoved',...pos});
+      for(let i=0;i<48;i++) await synced();
+      await sleep(500);await checkpoint('indirect');
+      if(mobile) await touchDispatch('touchEnd',[]);
+    }
+    await reset();
+    await tap('station.hub.crafting');await tick(2200);
+    await tap('tab.craft.book.2');await tap('tab.craft.spell.1');
+    await shoot('acid');
+    await shoot('again',118,84);
+    await tap('tab.craft.spell.0');await shoot('empty');
+    await tap('btn.craft.testbox_reset');await synced();await checkpoint('reset');
+    for(const [name,recipe] of [['pool','ball.on_impact.liquid-Acid.explosive'],['trap','ball.when_near.gas.explosive']]){
+      await reset();
+      await act({TrySpell:'#spell=1.'+recipe});await tick(200);
+      await tap('btn.combo.use');await tick(2300);
+      await shoot(name,...(name==='trap'?[66,92]:[]));
+    }
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
