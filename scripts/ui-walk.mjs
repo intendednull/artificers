@@ -239,7 +239,7 @@ const query = [mobile && 'layout=compact_touch', !opt.query?.includes('bot_books
 const pageUrl = query ? `${baseUrl}?${query}` : baseUrl;
 const hub = opt.hub ? await import('./hub-e2e.mjs') : null;
 const hubNetwork = hub?.monitorHubNetwork(pageUrl);
-const links = testingLinks ? await import('./spell-link-e2e.mjs') : null;
+const links = testingLinks ? await import('./walker-capture.mjs') : null;
 
 // --- Chromium over CDP.
 const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH;
