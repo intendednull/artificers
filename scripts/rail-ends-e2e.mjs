@@ -104,3 +104,50 @@ export async function walkTopRow({send, ui, synced, runStep, sleep, shot, W, H, 
     await send('Emulation.setDeviceMetricsOverride', {width: W, height: H, deviceScaleFactor: 1, mobile: true});
   }
 }
+
+export async function recheckTop({send,ui,synced,runStep,sleep,shot}) {
+  const MORE='select.craft.more', SAVE='btn.craft.save_back', BACK='btn.craft.cancel', DUEL='btn.craft.duel';
+  const state=async()=>{await synced();return ui('snapshot')};
+  const tap=id=>runStep({do:'click',id});
+  const change=async(width,side)=>{
+    await send('Emulation.setDeviceMetricsOverride',{width,height:360,deviceScaleFactor:1,mobile:true});
+    await sleep(300);
+    await ui('cmd',{safe_area:{top:0,left:side,right:side,bottom:0}});
+    await sleep(300); await synced();
+  };
+  const setup=async (lobby=false)=>{
+    await ui('cmd',{reset:{relay_down:false,real:true,layout:'compact_touch'}});
+    await ui('cmd',{manual_clock:true});
+    await change(740,59);
+    if(lobby){
+      await tap('station.hub.simulator'); await tap('btn.title.quick_duel');
+      await runStep({do:'tick',ms:80});
+      await tap('btn.lobby.open_craft');
+    } else await tap('station.hub.crafting');
+    await runStep({do:'tick',ms:2200});
+  };
+  const show=async name=>{
+    const snap=await state(),v=await ui('view'),nodes=snap.nodes;
+    const list=await ui('options', MORE);
+    console.log('RECHECK',name,JSON.stringify({screen:snap.active_screen,modal:snap.open_modals,more:nodes[MORE]?.bounds,open:v.open_select,list:list.map(o=>[o.label,o.enabled,o.rect?.x,o.rect?.y]),save:nodes[SAVE]?.bounds,back:nodes[BACK]?.bounds,duel:nodes[DUEL]?.bounds}));
+    await shot('review-'+name);
+  };
+  await setup();
+  await tap(MORE);await show('start');
+  await change(640,59);await show('narrow-open');
+  await change(844,0);await show('wide');
+  await change(740,59);await show('return');
+  await setup();
+  await tap(MORE);await change(844,0);
+  await tap(SAVE);await show('wide-save');
+  await setup(true);await show('lobby');
+  await tap(MORE);await show('lobby-more');
+  await tap(MORE);await tap(SAVE);await show('lobby-save');
+  await setup(true);await change(640,59);await tap(BACK);await show('lobby-back');
+  await setup();
+  await tap(MORE); await runStep({do:'key',key:'ArrowDown'});await show('arrow');
+  await setup();
+  for(const [w,s] of [[640,64],[640,45],[650,0],[649,0],[667,44],[568,44],[640,59],[740,45],[740,44],[720,0],[780,0],[800,0]]){
+    await change(w,s);await show('span-'+(w-2*s)+'-'+w);
+  }
+}

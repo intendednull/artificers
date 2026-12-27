@@ -2612,9 +2612,9 @@ if (opt.runes || (!mobileInput && !relay && !opt.replay && !opt.profile && !opt.
       await workshopShot('library-scrolled');
     }
     if (mobile && (runePart === 'ends' || (!runePart && opt.runes !== 'focused'))) {
-      const { walkRailEnds, walkTopRow } = await import('./rail-ends-e2e.mjs');
+      const { walkRailEnds, walkTopRow, recheckTop } = await import('./rail-ends-e2e.mjs');
       try {
-        await walkRailEnds({ send, ui, synced, runStep, sleep, shot: workshopShot });
+        await recheckTop({ send, ui, synced, runStep, sleep, shot: workshopShot });
         await walkTopRow({ send, ui, synced, runStep, sleep, shot: workshopShot, W, H, safeArea });
       } finally {
         await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: true });
