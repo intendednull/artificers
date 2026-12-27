@@ -184,9 +184,11 @@ impl Sim {
                     w.stains = stains;
                     // Timers already ran. Keep the shove only while still shielded,
                     // so the first unprotected reaction can hurt in full.
-                    let protected = self.state.live.as_ref().is_some_and(|live| {
-                        live.actors[usize::from(id)].invuln > 0
-                    });
+                    let protected = self
+                        .state
+                        .live
+                        .as_ref()
+                        .is_some_and(|live| live.actors[usize::from(id)].invuln > 0);
                     let blast = w.dealt[BLAST_SLOT];
                     w.dealt = dealt;
                     w.dealt[BLAST_SLOT] = if protected { blast } else { 0 };

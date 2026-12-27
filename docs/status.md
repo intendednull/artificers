@@ -708,6 +708,11 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **A chain explosion can bury the player it throws** (2026-12-27, SIM 44). In 5 of 36 traced contacts with kegs and powder trails the victim hardly moves: the embers of the same explosion appear inside their body and block the one shove.
+  Leaving those embers out was tried (branch `feat/powder-embers`, commit `34418cd2`). All five then fly, but out of what burns: beside a rival, at 40 px, powder fell from 74 to 49 health and powder with lava or acid from 116 and 124 to 49. It needs a way that keeps
+  the damage. In 15 of the 36 a stronger grain also comes one or two frames after the first and is ignored, 2.17 times as strong at worst; counting it would take a stored value.
+- **League pilots take the first good shot** (2026-12-27). `guided-2` fires as soon as a shot costs it no more than it deals, without comparing other places to stand. A `guided-4` could compare them when a shot costs more than 4 health. It needs its own name, so
+  that older rounds replay as recorded, and a measurement.
 - **Things that hang stay in the air when their beam burns away** (2026-12-26, seen on film on Gallows Bridges: two lanterns). Not new in SIM 43: they are cells of the
   level, and no material uses `collapses`, so nothing solid falls when what holds it is gone.
 - **Turn-based hash wait limit scope** (2026-12-26): the post-forfeit wait limit for `TurnHash` reports applies to forfeited turns, so matches

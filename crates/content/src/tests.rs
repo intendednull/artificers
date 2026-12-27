@@ -399,7 +399,9 @@ fn reaction_blasts_share_one_flat_hit() {
     let t = compile(&shipped()).unwrap();
     let rules = t.reactions.rules.iter().flatten();
     let indices = rules.filter_map(|r| match r.effect {
-        Some(ReactionEffect::Explode { blast } | ReactionEffect::FlashFill { blast }) => Some(blast),
+        Some(ReactionEffect::Explode { blast } | ReactionEffect::FlashFill { blast }) => {
+            Some(blast)
+        }
         _ => None,
     });
     let mut names = std::collections::BTreeSet::new();
