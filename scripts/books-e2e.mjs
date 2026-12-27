@@ -202,8 +202,12 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
     need(!nodes['input.codex.name'] && nodes['input.craft.book_name'].value === 'Beacon', 'Rename equipped another book');
     console.log('Review Enter opened Nightbird then kept Beacon after it left the results');
   } else await tap('btn.codex.close');
-  await tap('btn.craft.cancel');
-
+  nodes = await tap('btn.craft.cancel');
+  if (!mobile) {
+    need(nodes['btn.discard.confirm']?.enabled, 'No confirmation for the two unsaved renames');
+    await tap('btn.discard.confirm');
+    console.log('Review discarded only the unsaved renames');
+  }
   await tap('station.hub.simulator');
   await tap('btn.title.quick_duel');
   const seat = 'select.lobby.spellbook.0';
