@@ -2592,7 +2592,7 @@ mod tests {
 
         // A high-energy ingredient can be equipped on the first shortcut.
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_BOOK.at(1).unwrap()));
         let before_slot0 = m.hud_book().spells[0].clone();
         let before_ult0 = m.hud_book().ultimates[0].clone();
         m.update(UiAction::Click(

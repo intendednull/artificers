@@ -413,7 +413,7 @@ mod tests {
             });
             sh.act(UiAction::Select {
                 id: ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap(),
-                option: format!("Preset: {book}"),
+                option: format!("{book} · ready-made"),
             });
             let tips = sh.model.lobby_openers().unwrap();
             assert_eq!(tips[0].tip, expected, "{map} {book}");
@@ -477,7 +477,7 @@ mod tests {
         ] {
             sh.act(UiAction::Select {
                 id: ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap(),
-                option: format!("Preset: {name}"),
+                option: format!("{name} · ready-made"),
             });
             let book = sh.model.lobby_book().unwrap();
             assert_eq!(book.name, name);

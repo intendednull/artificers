@@ -306,15 +306,14 @@ pub(super) fn bridge(
     });
 }
 
-pub(super) fn small_book(p: &mut ChildSpawnerCommands, t: &Theme, id: &str, n: &UiNode) {
+pub(super) fn small_book(p: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
     let tint = match n.label.as_str() {
         "Ignis" => Color::srgb_u8(253, 143, 96),
         "Volta" => t.cyan,
         "Vial" => Color::srgb_u8(201, 151, 253),
         "Geoclast" => t.brass_bright,
         "Zephyr" => Color::srgb_u8(126, 224, 210),
-        _ if id.starts_with("tab.craft.custom.") => Color::srgb_u8(140, 193, 219),
-        _ => t.ash,
+        _ => Color::srgb_u8(140, 193, 219),
     };
     p.spawn((
         Node {

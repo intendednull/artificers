@@ -2,6 +2,7 @@
 //! relay. Only the versioned profile codec may cross the file boundary.
 use content::profile::{self as file, ContentStamp, FieldEntry, Item, ItemKind, Profile};
 use std::collections::{BTreeMap, BTreeSet};
+use ui::codex::{Wire, WireEntry};
 use ui::docs::{LevelDoc, Settings, SkinDoc};
 use ui::model::keys;
 use ui::shell::{MemStorage, Storage};
@@ -9,6 +10,8 @@ use ui::{ProfileEvent as Event, ProfileOp as Op};
 
 type Id = [u8; 16];
 type Slot = (ItemKind, u8);
+/// A book's label between this store and the model. It means nothing after the session.
+type Handle = u32;
 
 fn now() -> u64 {
     #[cfg(target_arch = "wasm32")]
@@ -72,20 +75,8 @@ fn slot_of(key: &str) -> Option<Slot> {
     if key == keys::SKIN {
         return Some((ItemKind::Skin, 0));
     }
-    for (prefix, kind, max) in [
-        (keys::BOOK_PREFIX, ItemKind::Spellbook, 3),
-        (keys::LOOKS_PREFIX, ItemKind::Spellbook, 3),
-        (keys::MAP_PREFIX, ItemKind::Map, 8),
-    ] {
-        if let Some(n) = key
-            .strip_prefix(prefix)
-            .and_then(|s| s.parse::<u8>().ok())
-            .filter(|i| *i < max)
-        {
-            return Some((kind, n));
-        }
-    }
-    None
+    let n = key.strip_prefix(keys::MAP_PREFIX)?.parse::<u8>().ok()?;
+    (n < 8).then_some((ItemKind::Map, n))
 }
 
 fn settings_field(s: &Settings) -> Vec<u8> {
@@ -101,10 +92,12 @@ fn settings_field(s: &Settings) -> Vec<u8> {
     .to_bytes()
 }
 
-/// Index the small editable subset of a library. Invalidated content stays
+/// Give every usable creation its place. Invalidated content stays
 /// archived, never silently replaces an editable entry. Saved maps in the
-/// current UI are a dense list. Spellbook slots are independently addressable.
+/// current UI are a dense list. Books are listed in [`book_order`]; an older
+/// build, which has three places for books, shows the first three of them.
 fn assign(doc: &mut Profile, attention: &BTreeSet<Id>) {
+    place_books(doc, attention);
     let equipped = doc.equipped_skin();
     let mut order: Vec<_> = doc.items.iter_mut().filter(|item| !item.deleted).collect();
     order.sort_by_key(|i| {
@@ -114,9 +107,8 @@ fn assign(doc: &mut Profile, attention: &BTreeSet<Id>) {
             i.id,
         )
     });
-    let mut used = [false; 3];
     let mut maps = 0;
-    for item in &mut order {
+    for item in order {
         if attention.contains(&item.id) {
             item.slot = None;
             continue;
@@ -128,20 +120,65 @@ fn assign(doc: &mut Profile, attention: &BTreeSet<Id>) {
                 Some(maps - 1)
             }
             ItemKind::Map => None,
-            ItemKind::Spellbook => item
-                .slot
-                .filter(|&slot| slot < 3 && !std::mem::replace(&mut used[usize::from(slot)], true)),
+            ItemKind::Spellbook => item.slot,
         };
     }
-    for item in order {
-        if item.kind == ItemKind::Spellbook
-            && item.slot.is_none()
-            && !attention.contains(&item.id)
-            && let Some(empty) = used.iter().position(|u| !*u)
-        {
-            item.slot = Some(empty as u8);
-            used[empty] = true;
+}
+
+fn place_books(doc: &mut Profile, attention: &BTreeSet<Id>) {
+    let order = book_order(doc, attention);
+    for item in &mut doc.items {
+        if item.kind == ItemKind::Spellbook && !item.deleted {
+            let place = order.iter().position(|id| *id == item.id);
+            item.slot = place.and_then(|n| u8::try_from(n).ok());
         }
+    }
+}
+
+/// Stored books in the player's order. Those that the saved order doesn't
+/// mention follow: first by the slots of an older build, then the newest.
+fn book_order(doc: &Profile, attention: &BTreeSet<Id>) -> Vec<Id> {
+    let mut rest: Vec<&Item> = doc
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Spellbook && !i.deleted && !attention.contains(&i.id))
+        .collect();
+    rest.sort_by_key(|i| {
+        (
+            i.slot.unwrap_or(u8::MAX),
+            std::cmp::Reverse(i.updated),
+            i.id,
+        )
+    });
+    let mut out = Vec::with_capacity(rest.len());
+    for id in doc
+        .codex_layout()
+        .into_iter()
+        .flat_map(|l| l.places)
+        .filter_map(|p| p.item)
+    {
+        if let Some(at) = rest.iter().position(|i| i.id == id) {
+            out.push(rest.remove(at).id);
+        }
+    }
+    out.extend(rest.iter().map(|i| i.id));
+    out
+}
+
+/// Deleted entries only help to merge with an older copy of the profile. The
+/// file takes 512 of them, so a player who throws away many books never fills it.
+fn drop_old_tombstones(doc: &mut Profile) {
+    let mut gone: Vec<_> = doc
+        .items
+        .iter()
+        .filter(|i| i.deleted)
+        .map(|i| (i.updated, i.id))
+        .collect();
+    let extra = gone.len().saturating_sub(file::MAX_TOMBSTONES - 128);
+    if extra > 0 {
+        gone.sort_unstable();
+        let old: BTreeSet<_> = gone[..extra].iter().map(|(_, id)| *id).collect();
+        doc.items.retain(|i| !old.contains(&i.id));
     }
 }
 
@@ -177,8 +214,12 @@ impl Binding {
         }
     }
 
-    fn retain_unknown(&self, looks: &mut Option<content::ItemLooks>) {
+    /// Icons that the player has not painted over, which `newer` still marks.
+    fn retain_unknown(&self, looks: &mut Option<content::ItemLooks>, newer: u8) {
         for (index, raw) in &self.future {
+            if newer & (1 << index) == 0 {
+                continue;
+            }
             let next = &mut looks
                 .get_or_insert_with(content::ItemLooks::default_templates)
                 .items[*index];
@@ -197,6 +238,7 @@ pub struct Workshop {
     doc: Profile,
     attention: BTreeSet<Id>,
     bindings: BTreeMap<Slot, Binding>,
+    books: BTreeMap<Handle, Binding>,
     import: Option<(Profile, BTreeSet<Id>)>,
     browsing: Option<Id>,
     state: &'static str,
@@ -296,6 +338,7 @@ impl Workshop {
                 ..Profile::default()
             },
             bindings: BTreeMap::new(),
+            books: BTreeMap::new(),
             attention: BTreeSet::new(),
             import: None,
             browsing: None,
@@ -385,7 +428,10 @@ impl Workshop {
 
     pub fn populate(&mut self, store: &mut MemStorage) {
         store.0.retain(|key, _| {
-            slot_of(key).is_none() && key != keys::DISPLAY_NAME && key != keys::PORTABLE_SETTINGS
+            slot_of(key).is_none()
+                && key != keys::CODEX
+                && key != keys::DISPLAY_NAME
+                && key != keys::PORTABLE_SETTINGS
         });
         if let Some(name) = self.doc.display_name() {
             store.save(keys::DISPLAY_NAME, name.as_bytes());
@@ -394,31 +440,13 @@ impl Workshop {
             store.save(keys::PORTABLE_SETTINGS, &s.to_bytes());
         }
         self.bindings.clear();
+        self.show_books(store);
         for i in &self.doc.items {
             let Some(n) = i.slot.filter(|_| !i.deleted) else {
                 continue;
             };
             match i.kind {
-                ItemKind::Spellbook => {
-                    if let Ok(doc) = file::decode_stored_book(&i.bytes, &tables()) {
-                        store.save(
-                            &format!("{}{n}", keys::BOOK_PREFIX),
-                            &proto::encode(&doc.book),
-                        );
-                        if let Some(mut looks) = doc.looks {
-                            for (look, default) in
-                                looks.items.iter_mut().zip(content::ItemKind::SLOT_DEFAULTS)
-                            {
-                                if look.item_kind().is_none() {
-                                    *look = content::ItemLook::template(default);
-                                }
-                            }
-                            if let Ok(blob) = looks.to_blob() {
-                                store.save(&format!("{}{n}", keys::LOOKS_PREFIX), &blob);
-                            }
-                        }
-                    }
-                }
+                ItemKind::Spellbook => continue,
                 ItemKind::Map => {
                     if let Ok(level) = content::LevelData::from_blob(&i.bytes) {
                         store.save(
@@ -431,54 +459,215 @@ impl Workshop {
             }
             self.bindings.insert((i.kind, n), Binding::read(i));
         }
-        self.mark_newer_art(store);
     }
 
-    fn mark_newer_art(&self, store: &mut MemStorage) {
-        let mut marks = [0u8; 3];
-        let mut inks = [0u8; 3 * sim::SLOTS];
-        for (index, mask) in marks.iter_mut().enumerate() {
-            if let Some(source) = self.bindings.get(&(ItemKind::Spellbook, index as u8)) {
-                for (slot, raw) in &source.future {
-                    *mask |= 1 << slot;
-                    if let Some(pixels) = raw.pixels.as_deref() {
-                        inks[index * sim::SLOTS + slot] = ui::model::anvil::used_inks(pixels);
+    /// Hands the whole list of books to the model.
+    fn show_books(&mut self, store: &mut MemStorage) {
+        self.books.clear();
+        let layout = self.doc.codex_layout();
+        let order = book_order(&self.doc, &self.attention);
+        let mut list = Wire {
+            removed: layout.as_ref().map_or_else(Vec::new, |l| l.removed.clone()),
+            hidden: (self.doc.item_counts().spellbooks - order.len()) as u16,
+            ..Wire::default()
+        };
+        let mut handles = BTreeMap::new();
+        let show = |id: &Id, origin: Option<String>, list: &mut Wire| {
+            let item = self.doc.items.iter().find(|i| i.id == *id)?;
+            let doc = file::decode_stored_book(&item.bytes, &tables()).ok()?;
+            let handle = list.entries.len() as Handle;
+            let binding = Binding::read(item);
+            let mut entry = WireEntry {
+                handle: Some(handle),
+                origin,
+                book: proto::encode(&doc.book),
+                ..WireEntry::default()
+            };
+            if let Some(mut looks) = doc.looks {
+                for (look, default) in looks.items.iter_mut().zip(content::ItemKind::SLOT_DEFAULTS)
+                {
+                    if look.item_kind().is_none() {
+                        *look = content::ItemLook::template(default);
                     }
                 }
+                entry.looks = looks.to_blob().unwrap_or_default();
+            }
+            for (slot, raw) in &binding.future {
+                entry.newer_art |= 1 << slot;
+                if let Some(pixels) = raw.pixels.as_deref() {
+                    entry.newer_inks[*slot] = ui::model::anvil::used_inks(pixels);
+                }
+            }
+            list.entries.push(entry);
+            Some((handle, binding))
+        };
+        let mut shown = Vec::new();
+        for place in layout.iter().flat_map(|l| &l.places) {
+            match place.item {
+                None => list.entries.push(WireEntry {
+                    origin: place.origin.clone(),
+                    ..WireEntry::default()
+                }),
+                Some(id) if order.contains(&id) && !handles.contains_key(&id) => {
+                    if let Some((handle, binding)) = show(&id, place.origin.clone(), &mut list) {
+                        handles.insert(id, handle);
+                        shown.push((handle, binding));
+                    }
+                }
+                Some(_) => {}
             }
         }
-        store.save(keys::NEWER_ART, &marks);
-        store.save(keys::NEWER_INKS, &inks);
+        for id in &order {
+            if !handles.contains_key(id)
+                && let Some((handle, binding)) = show(id, None, &mut list)
+            {
+                handles.insert(*id, handle);
+                shown.push((handle, binding));
+            }
+        }
+        self.books.extend(shown);
+        list.chosen = match layout {
+            Some(l) => (
+                l.chosen.item.and_then(|id| handles.get(&id).copied()),
+                l.chosen.origin,
+            ),
+            // Before the list, the game opened with the first saved book.
+            None => (order.first().and_then(|id| handles.get(id).copied()), None),
+        };
+        store.save(keys::CODEX, &proto::encode(&list));
+    }
+
+    /// Writes the changed books of the list and its order.
+    fn keep_books(&mut self, bytes: &[u8], at: u64) -> Result<bool, ()> {
+        let list: Wire = proto::decode(bytes).map_err(|_| ())?;
+        let mut changed = false;
+        let mut failed = false;
+        for handle in &list.deleted {
+            if let Some(binding) = self.books.remove(handle)
+                && let Some(item) = self.doc.items.iter_mut().find(|i| i.id == binding.id)
+                // Another tab has changed this book since. Its version stays.
+                && !item.deleted
+                && file::item_content_hash(item) == binding.hash
+            {
+                item.deleted = true;
+                item.slot = None;
+                item.bytes.clear();
+                item.provenance = None;
+                item.updated = at;
+                changed = true;
+            }
+        }
+        drop_old_tombstones(&mut self.doc);
+        let mut places = Vec::with_capacity(list.entries.len());
+        for entry in &list.entries {
+            if let Some(handle) = entry.handle {
+                match self.keep_book(handle, entry, at) {
+                    Some(wrote) => changed |= wrote,
+                    None => failed = true,
+                }
+            }
+            let item = entry.handle.and_then(|h| self.books.get(&h)).map(|b| b.id);
+            if item.is_some() || entry.handle.is_none() {
+                places.push(file::CodexPlace {
+                    item,
+                    origin: entry.origin.clone(),
+                });
+            }
+        }
+        // Books that were not on show keep their place: some fail the current rules, and some
+        // came from another tab.
+        for (i, place) in self
+            .doc
+            .codex_layout()
+            .into_iter()
+            .flat_map(|l| l.places)
+            .enumerate()
+        {
+            let live = |id| self.doc.items.iter().any(|i| i.id == id && !i.deleted);
+            if place.item.is_some_and(live) && !places.iter().any(|p| p.item == place.item) {
+                places.insert(i.min(places.len()), place);
+            }
+        }
+        let layout = file::CodexLayout {
+            places,
+            removed: list.removed,
+            chosen: file::CodexPlace {
+                item: list.chosen.0.and_then(|h| self.books.get(&h)).map(|b| b.id),
+                origin: list.chosen.1,
+            },
+        };
+        if let Some(bytes) = layout.to_bytes() {
+            changed |= set_field(&mut self.doc, file::FIELD_CODEX, bytes, at);
+        }
+        place_books(&mut self.doc, &self.attention);
+        if failed { Err(()) } else { Ok(changed) }
+    }
+
+    /// `None` when the book cannot be stored. Nothing about it changes then.
+    fn keep_book(&mut self, handle: Handle, entry: &WireEntry, at: u64) -> Option<bool> {
+        let binding = self.books.get(&handle);
+        if binding.is_some() && !entry.changed && !entry.painted {
+            return Some(false);
+        }
+        let old = binding.and_then(|b| {
+            self.doc
+                .items
+                .iter()
+                .find(|i| i.id == b.id && !i.deleted)
+                .map(|i| (i, file::item_content_hash(i) == b.hash))
+        });
+        let book = match old {
+            // New icons on a book with older recipes leave those as they are.
+            Some((item, true)) if !entry.changed => {
+                file::decode_stored_book(&item.bytes, &tables()).ok()?.book
+            }
+            _ => {
+                let mut book = proto::decode::<sim::Spellbook>(&entry.book).ok()?;
+                content::drop_free_splits(&tables(), &mut book);
+                sim::validate_spellbook(&tables(), &book).ok()?;
+                book
+            }
+        };
+        let mut looks = if entry.looks.is_empty() {
+            None
+        } else {
+            Some(content::decode_looks_blob(&entry.looks).ok()?)
+        };
+        if let Some(binding) = binding {
+            binding.retain_unknown(&mut looks, entry.newer_art);
+        }
+        let name = book.name.clone();
+        let bytes = file::encode_stored_book(&content::SpellbookDoc { book, looks }).ok()?;
+        if let Some((item, true)) = old
+            && item.bytes == bytes
+        {
+            return Some(false);
+        }
+        // A version from another tab stays beside this one.
+        let id = match old {
+            Some((item, true)) => item.id,
+            _ => mint(),
+        };
+        let item = Item {
+            id,
+            kind: ItemKind::Spellbook,
+            slot: None,
+            name,
+            updated: at,
+            deleted: false,
+            stamp: ContentStamp::current(&tables()),
+            provenance: binding.and_then(|b| b.credit.clone()),
+            bytes,
+        };
+        self.books.insert(handle, Binding::read(&item));
+        self.doc.items.retain(|i| i.id != id);
+        self.doc.items.push(item);
+        Some(true)
     }
 
     fn make_item(&self, store: &MemStorage, (kind, n): Slot) -> Option<(String, Vec<u8>)> {
         match kind {
-            ItemKind::Spellbook => {
-                let book = if let Some(raw) = store.load(&format!("{}{n}", keys::BOOK_PREFIX)) {
-                    let mut book = proto::decode::<sim::Spellbook>(&raw).ok()?;
-                    content::drop_free_splits(&tables(), &mut book);
-                    sim::validate_spellbook(&tables(), &book).ok()?;
-                    book
-                } else {
-                    // Anvil can be saved before the first edit to this book.
-                    let mut book = tables().default_spellbook.clone();
-                    book.name = format!("Codex {}", n + 1);
-                    book
-                };
-                let mut looks = store
-                    .load(&format!("{}{n}", keys::LOOKS_PREFIX))
-                    .map(|raw| content::decode_looks_blob(&raw))
-                    .transpose()
-                    .ok()?;
-                if let Some(binding) = self.bindings.get(&(kind, n)) {
-                    binding.retain_unknown(&mut looks);
-                }
-                let name = book.name.clone();
-                Some((
-                    name,
-                    file::encode_stored_book(&content::SpellbookDoc { book, looks }).ok()?,
-                ))
-            }
+            ItemKind::Spellbook => None,
             ItemKind::Map => {
                 let doc = LevelDoc::from_bytes(&store.load(&format!("{}{n}", keys::MAP_PREFIX))?)?;
                 let arena = doc.to_level_data();
@@ -538,7 +727,22 @@ impl Workshop {
     pub fn record(&mut self, store: &mut MemStorage, key: &str, bytes: &[u8]) {
         let at = now();
         let slot = slot_of(key);
-        let changed = if let Some(slot) = slot {
+        let creation = slot.is_some() || key == keys::CODEX;
+        let changed = if key == keys::CODEX {
+            match self.keep_books(bytes, at) {
+                Ok(changed) => changed,
+                Err(()) => {
+                    self.state = "Creation could not be saved";
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        self.notice = Some(self.state);
+                    }
+                    // The other books of the list are fine and still get saved.
+                    self.queue(at, true);
+                    return;
+                }
+            }
+        } else if let Some(slot) = slot {
             let Some((name, raw)) = self.make_item(store, slot) else {
                 self.state = "Creation could not be saved";
                 #[cfg(target_arch = "wasm32")]
@@ -562,10 +766,7 @@ impl Workshop {
             false
         };
         if changed {
-            if matches!(slot, Some((ItemKind::Spellbook, _))) {
-                self.mark_newer_art(store);
-            }
-            self.queue(at, slot.is_some());
+            self.queue(at, creation);
         }
     }
 
@@ -613,7 +814,8 @@ impl Workshop {
 
     fn status(&self) -> Event {
         let mut counts = describe(&self.doc);
-        if self.bindings.values().any(|b| !b.future.is_empty()) {
+        let mut shown = self.bindings.values().chain(self.books.values());
+        if shown.any(|b| !b.future.is_empty()) {
             counts.push_str(" · newer art preserved");
         }
         if !self.attention.is_empty() {
@@ -642,7 +844,7 @@ impl Workshop {
         let index = (old as isize + isize::from(delta)).rem_euclid(ids.len() as isize) as usize;
         let item = ids[index];
         let action = match item.kind {
-            ItemKind::Spellbook => "Swap into Book 1",
+            ItemKind::Spellbook => "Add to my books",
             ItemKind::Skin => "Equip outfit",
             ItemKind::Map => "Swap into Map 1",
         };
@@ -952,9 +1154,87 @@ mod web {
 mod tests {
     use super::*;
 
+    /// Saves a value the way the model does. `book.N` and `looks.N` stand for the player's N-th own
+    /// book and its icons, in the one value that carries the list.
     fn save(w: &mut Workshop, s: &mut MemStorage, key: &str, value: &[u8]) {
-        s.save(key, value);
-        w.record(s, key, value);
+        let place = |p: &str| key.strip_prefix(p).and_then(|n| n.parse::<usize>().ok());
+        let (book, looks) = (place("book."), place("looks."));
+        let Some(n) = book.or(looks) else {
+            s.save(key, value);
+            return w.record(s, key, value);
+        };
+        let mut list = wire(s);
+        while own_places(&list).len() <= n {
+            let handle = list.entries.iter().filter_map(|e| e.handle).max();
+            list.entries.push(WireEntry {
+                handle: Some(handle.map_or(0, |h| h + 1)),
+                book: super::tests::book("New book"),
+                changed: true,
+                ..WireEntry::default()
+            });
+        }
+        let at = own_places(&list)[n];
+        let e = &mut list.entries[at];
+        if book.is_some() {
+            e.book = value.to_vec();
+            e.changed = true;
+        } else {
+            e.looks = value.to_vec();
+            e.painted = true;
+            for (slot, look) in content::decode_looks_blob(value)
+                .unwrap()
+                .items
+                .iter()
+                .enumerate()
+            {
+                if *look != content::ItemLook::template(content::ItemKind::SLOT_DEFAULTS[slot]) {
+                    e.newer_art &= !(1 << slot);
+                }
+            }
+        }
+        keep(w, s, list);
+    }
+
+    fn name_of(e: &WireEntry) -> String {
+        if e.handle.is_none() {
+            return e.origin.clone().unwrap();
+        }
+        proto::decode::<sim::Spellbook>(&e.book).unwrap().name
+    }
+
+    fn keep(w: &mut Workshop, s: &mut MemStorage, mut list: Wire) {
+        let bytes = proto::encode(&list);
+        w.record(s, keys::CODEX, &bytes);
+        list.deleted.clear();
+        for e in &mut list.entries {
+            (e.changed, e.painted) = (false, false);
+        }
+        s.save(keys::CODEX, &proto::encode(&list));
+    }
+
+    fn wire(s: &MemStorage) -> Wire {
+        s.load(keys::CODEX)
+            .map(|b| proto::decode(&b).unwrap())
+            .unwrap_or_default()
+    }
+
+    fn own_places(list: &Wire) -> Vec<usize> {
+        (0..list.entries.len())
+            .filter(|&i| list.entries[i].handle.is_some())
+            .collect()
+    }
+
+    fn own_entry(s: &MemStorage, n: usize) -> Option<WireEntry> {
+        let list = wire(s);
+        own_places(&list).get(n).map(|&i| list.entries[i].clone())
+    }
+
+    fn own(s: &MemStorage, n: usize) -> Option<Vec<u8>> {
+        own_entry(s, n).map(|e| e.book)
+    }
+
+    fn icons(s: &MemStorage, n: usize) -> Option<Vec<u8>> {
+        own_entry(s, n).map(|e| e.looks).filter(|l| !l.is_empty())
     }
 
     fn book(name: &str) -> Vec<u8> {
@@ -1045,7 +1325,7 @@ mod tests {
         let map = crate::play::real_catalog().arenas[0].1.clone();
         assert!(map.validate_tables(&tables()).is_empty());
         save(&mut w, &mut s, "map.0", &map.to_bytes());
-        save(&mut w, &mut s, "book.2", &book("Tempest"));
+        save(&mut w, &mut s, "book.0", &book("Tempest"));
         save(&mut w, &mut s, keys::SKIN, &outfit.to_bytes());
         save(&mut w, &mut s, keys::DISPLAY_NAME, b"Vesper");
         let config = Settings {
@@ -1068,7 +1348,6 @@ mod tests {
             "seat",
             "device",
             "room",
-            "book.3",
             "map.8",
         ] {
             save(&mut w, &mut s, key, b"local fixture");
@@ -1079,8 +1358,8 @@ mod tests {
         assert_eq!(w.doc.synced_settings().unwrap().colorblind, 2);
         assert_eq!(reloaded.load(keys::DISPLAY_NAME), Some(b"Vesper".to_vec()));
         assert_eq!(reloaded.load(keys::SKIN), Some(outfit.to_bytes()));
-        assert_eq!(reloaded.load("book.2"), Some(book("Tempest")));
-        assert_eq!(reloaded.load("book.0"), None);
+        assert_eq!(own(&reloaded, 0), Some(book("Tempest")));
+        assert_eq!(own(&reloaded, 1), None);
         let restored = LevelDoc::from_bytes(&reloaded.load("map.0").unwrap()).unwrap();
         assert_eq!(restored.to_level_blob(), map.to_level_blob());
         for key in [
@@ -1130,7 +1409,7 @@ mod tests {
                 .count(),
             1
         );
-        assert!(mem.load("book.1").is_some());
+        assert!(own(&mem, 1).is_some());
         let (mut stale, mut old) = load(&result);
         save(&mut three, &mut mem, "book.0", &book("Foreground"));
         save(&mut stale, &mut old, keys::DISPLAY_NAME, b"Reed");
@@ -1140,7 +1419,7 @@ mod tests {
         save(&mut stale, &mut old, "book.0", &book("Old draft"));
         let (merged, again) = load(&backup(&stale));
         assert_eq!(merged.doc.display_name(), Some("Reed"));
-        assert_eq!(again.load("book.0"), Some(book("Old draft")));
+        assert_eq!(own(&again, 0), Some(book("Old draft")));
         assert_eq!(merged.doc.item_counts().spellbooks, 3);
         assert!(
             merged
@@ -1166,7 +1445,7 @@ mod tests {
         let (doc, s) = load(&bytes);
         assert_eq!(doc.doc.profile_id, tab1.doc.profile_id);
         assert!(s.load(keys::SKIN).is_some());
-        assert_eq!(s.load("book.0"), Some(book("Ignition")));
+        assert_eq!(own(&s, 0), Some(book("Ignition")));
     }
 
     fn check_recovery_policy(bytes: Vec<u8>, allow: bool) {
@@ -1253,7 +1532,7 @@ mod tests {
                     ..
                 }
             ));
-            assert_eq!(mem.load("book.0"), Some(book("Phoenix")));
+            assert_eq!(own(&mem, 0), Some(book("Phoenix")));
             assert!(w.handle(Op::Recover).is_err());
             let original = w.doc.items.clone();
             assert_ne!(w.doc.stamp, ContentStamp::current(&tables()));
@@ -1262,7 +1541,7 @@ mod tests {
             assert_eq!(reopened.doc.items, original);
             assert_eq!(reopened.doc.stamp, ContentStamp::current(&tables()));
             assert_eq!(reopened.doc.display_name(), Some("Indigo"));
-            assert_eq!(stored.load("book.0"), Some(book("Phoenix")));
+            assert_eq!(own(&stored, 0), Some(book("Phoenix")));
         }
     }
 
@@ -1279,7 +1558,7 @@ mod tests {
         let prior = backup(&old);
         for file_import in [true, false] {
             let (mut current, mut mem) = load(&[]);
-            save(&mut current, &mut mem, "book.2", &book("Cinder"));
+            save(&mut current, &mut mem, "book.0", &book("Cinder"));
             if file_import {
                 current.preview(&prior, now()).unwrap();
                 current.apply(false, now()).unwrap();
@@ -1288,9 +1567,11 @@ mod tests {
             }
             let (reopened, stored) = load(&backup(&current));
             assert_eq!(reopened.doc.stamp, ContentStamp::current(&tables()));
-            for (i, name) in ["Ocean", "Aurora", "Cinder"].iter().enumerate() {
-                assert_eq!(stored.load(&format!("book.{i}")), Some(book(name)));
-            }
+            // The list of this tab first, then what came from the other one, newest first.
+            let names: Vec<_> = wire(&stored).entries.iter().map(name_of).collect();
+            assert_eq!(names[0], "Cinder");
+            assert_eq!(names.len(), 3);
+            assert!(names.contains(&"Ocean".to_owned()) && names.contains(&"Aurora".to_owned()));
         }
     }
 
@@ -1347,15 +1628,16 @@ mod tests {
     #[test]
     fn a_repaired_legacy_title_stays_editable_in_its_original_slot() {
         let (mut w, mut store) = load(&[]);
-        save(&mut w, &mut store, "book.1", &book("Tide"));
+        save(&mut w, &mut store, "book.0", &book("Tide"));
+        w.doc.items[0].slot = Some(1);
         let mut old = tables().default_spellbook.clone();
         old.name = " \u{200b} ".into();
         w.doc.items[0].bytes = content::spellbook_bytes(&old);
         let (loaded, fresh) = load(&backup(&w));
         assert!(loaded.writable && loaded.attention.is_empty());
-        assert_eq!(fresh.load("book.1"), Some(book("Codex 2")));
+        assert_eq!(own(&fresh, 0), Some(book("Codex 2")));
         let (_, next) = load(&backup(&loaded));
-        assert_eq!(next.load("book.1"), Some(book("Codex 2")));
+        assert_eq!(own(&next, 0), Some(book("Codex 2")));
     }
 
     #[test]
@@ -1391,7 +1673,7 @@ mod tests {
             assert!(summary.contains("1 art reset"));
             failed.apply(false, now()).unwrap();
             failed.populate(&mut mem);
-            assert_eq!(mem.load("book.0"), Some(proto::encode(&b)));
+            assert_eq!(own(&mem, 0), Some(proto::encode(&b)));
             assert!(!failed.writable);
         }
     }
@@ -1401,7 +1683,7 @@ mod tests {
         assert!(!Workshop::load(None).writable);
         assert!(!Workshop::load(Some(b"broken")).writable);
         let (mut local, mut s) = load(&[]);
-        save(&mut local, &mut s, "book.1", &book("Existing"));
+        save(&mut local, &mut s, "book.0", &book("Existing"));
         let original = backup(&local);
         let (mut other, mut t) = load(&[]);
         save(&mut other, &mut t, "book.0", &book("Backup"));
@@ -1427,12 +1709,12 @@ mod tests {
         local.preview(&file, now()).unwrap();
         local.apply(true, now()).unwrap();
         local.populate(&mut s);
-        assert_eq!(s.load("book.0"), Some(book("Backup")));
-        assert!(s.load("book.1").is_none());
+        assert_eq!(own(&s, 0), Some(book("Backup")));
+        assert!(own(&s, 1).is_none());
     }
 
     #[test]
-    fn art_survives_a_conflict_copy_and_swapping_with_a_full_bookcase() {
+    fn art_survives_a_conflict_copy_and_both_books_are_in_the_list() {
         let (mut a, mut s) = load(&[]);
         for n in 0..3 {
             save(
@@ -1450,21 +1732,14 @@ mod tests {
         save(&mut b, &mut t, "looks.0", &paint);
         save(&mut a, &mut s, "book.0", &book("A new name"));
         let data = b.reconcile(&base, &backup(&a), now()).unwrap();
-        let (mut w, mut mem) = load(&data);
-        assert_eq!(w.extras().count(), 1);
-        let original = mem.load("book.0");
-        for n in 0..2 {
-            assert_eq!(
-                mem.load("looks.0") == Some(paint.clone()),
-                mem.load("book.0") == Some(book("Book 0"))
-            );
-            assert!(matches!(w.browse(n), Event::Library { .. }));
-            w.restore(now()).unwrap();
-            w.populate(&mut mem);
-            assert_eq!(w.extras().count(), 1);
-        }
-        assert_eq!(mem.load("book.0"), original);
-        assert_eq!(w.doc.item_counts().spellbooks, 4);
+        let (w, mem) = load(&data);
+        assert_eq!(w.extras().count(), 0);
+        let list = wire(&mem).entries;
+        assert_eq!(list.len(), 4);
+        let painted: Vec<_> = list.iter().filter(|e| e.looks == paint).collect();
+        assert_eq!(painted.len(), 1);
+        assert_eq!(name_of(painted[0]), "Book 0");
+        assert!(list.iter().any(|e| name_of(e) == "A new name"));
     }
 
     #[test]
@@ -1490,11 +1765,10 @@ mod tests {
         let original = item.bytes.clone();
         let (mut w, mut mem) = load(&backup(&authored));
         assert_eq!(w.doc.items[0].bytes, original);
-        assert_eq!(mem.load(keys::NEWER_ART), Some(vec![2, 0, 0]));
-        let mut pins = vec![0; 3 * sim::SLOTS];
-        pins[1] = 0b10;
-        assert_eq!(mem.load(keys::NEWER_INKS), Some(pins));
-        let mut shown = content::decode_looks_blob(&mem.load("looks.0").unwrap()).unwrap();
+        let shelf = own_entry(&mem, 0).unwrap();
+        assert_eq!(shelf.newer_art, 2);
+        assert_eq!(shelf.newer_inks, [0, 0b10, 0, 0, 0, 0, 0]);
+        let mut shown = content::decode_looks_blob(&icons(&mem, 0).unwrap()).unwrap();
         assert_eq!(
             shown.items[1],
             content::ItemLook::template(content::ItemKind::Amulet)
@@ -1518,8 +1792,7 @@ mod tests {
         shown.items[1] = content::ItemLook::template(content::ItemKind::Brooch);
         save(&mut w, &mut mem, "looks.0", &shown.to_blob().unwrap());
         assert_eq!(stored(&w), shown);
-        assert_eq!(mem.load(keys::NEWER_ART), Some(vec![0; 3]));
-        assert_eq!(mem.load(keys::NEWER_INKS), Some(vec![0; 3 * sim::SLOTS]));
+        assert_eq!(own_entry(&mem, 0).unwrap().newer_art, 0);
         shown.items[1] = content::ItemLook::template(content::ItemKind::Amulet);
         save(&mut w, &mut mem, "looks.0", &shown.to_blob().unwrap());
         assert_eq!(stored(&w), shown);
@@ -1541,5 +1814,237 @@ mod tests {
         let (restored, mem) = load(&backup(&w));
         assert_eq!(restored.extras().count(), 1);
         assert_eq!(mem.load(keys::SKIN), Some(outfits[1].1.to_bytes()));
+    }
+
+    fn names(s: &MemStorage) -> Vec<String> {
+        wire(s).entries.iter().map(name_of).collect()
+    }
+
+    /// The list as the model shows it, and the name of the equipped book.
+    fn shown(s: &MemStorage) -> (ui::UiModel, Vec<String>, String) {
+        let mut m = ui::UiModel::new(crate::play::real_catalog(), 1);
+        m.update(ui::UiAction::Loaded {
+            key: keys::CODEX.into(),
+            bytes: s.load(keys::CODEX),
+        });
+        let names = m.codex().entries.iter().map(|e| e.book.name.clone());
+        let (names, equipped) = (names.collect(), m.lab_book().name.clone());
+        (m, names, equipped)
+    }
+
+    const READY: [&str; 5] = ["Ignis", "Volta", "Vial", "Geoclast", "Zephyr"];
+
+    fn after_ready(own: &[&str]) -> Vec<String> {
+        READY.iter().chain(own).map(|n| (*n).to_owned()).collect()
+    }
+
+    /// Written by the client before the list (three slots). See `tests/profiles/README.md`.
+    macro_rules! old_profile {
+        ($name:literal) => {
+            include_bytes!(concat!("../../../tests/profiles/", $name, ".artificers"))
+        };
+    }
+
+    #[test]
+    fn every_book_of_an_old_profile_is_in_the_list_in_its_old_order() {
+        for (bytes, own, equipped) in [
+            (&old_profile!("empty-profile")[..], &[][..], "Ignis"),
+            (
+                &old_profile!("three-slots")[..],
+                &["Nightbird", "Kelpsong", "Rustgate"][..],
+                "Nightbird",
+            ),
+            (
+                &old_profile!("only-third-slot")[..],
+                &["Lonely"][..],
+                "Lonely",
+            ),
+        ] {
+            let (mut w, mut s) = load(bytes);
+            let before = w.doc.items.clone();
+            let (_, list, chosen) = shown(&s);
+            assert_eq!(list, after_ready(own));
+            assert_eq!(chosen, equipped);
+            // Any later save keeps every byte of them.
+            save(&mut w, &mut s, keys::DISPLAY_NAME, b"Reed");
+            let (again, s) = load(&backup(&w));
+            for old in &before {
+                let new = again.doc.items.iter().find(|i| i.id == old.id).unwrap();
+                assert_eq!((&new.bytes, &new.name), (&old.bytes, &old.name));
+            }
+            assert_eq!(shown(&s).1, after_ready(own));
+        }
+    }
+
+    #[test]
+    fn old_books_keep_their_shortcuts_titles_and_icons() {
+        let (_, s) = load(old_profile!("three-slots"));
+        let presets = &crate::play::real_catalog().presets;
+        for (n, (made, title)) in [(1, "Lull"), (2, ""), (3, "Hinge")].into_iter().enumerate() {
+            let book: sim::Spellbook = proto::decode(&own(&s, n).unwrap()).unwrap();
+            // Ready-made recipes may change later. Then only the shape can be compared.
+            assert_eq!(book.spells.len(), presets[made].spells.len());
+            assert_eq!(book.spell_names[6], title);
+            assert_eq!(icons(&s, n).is_some(), n == 1);
+        }
+    }
+
+    #[test]
+    fn further_copies_of_an_old_profile_follow_its_slots() {
+        let (_, s) = load(old_profile!("three-slots-and-extras"));
+        let list = shown(&s).1;
+        assert_eq!(
+            list[..8],
+            after_ready(&["Nightbird", "Kelpsong", "Rustgate"])
+        );
+        let mut extras = list[8..].to_vec();
+        extras.sort();
+        assert_eq!(extras, ["Gravel", "Lantern"]);
+    }
+
+    #[test]
+    fn books_from_before_emitters_stay_stored_as_they_are() {
+        let (mut w, mut s) = load(old_profile!("before-emitters"));
+        let before: BTreeMap<_, _> = w
+            .doc
+            .items
+            .iter()
+            .map(|i| (i.id, i.bytes.clone()))
+            .collect();
+        assert_eq!(before.len(), 3);
+        // Save something else in the list, as the model would.
+        let mut list = wire(&s);
+        list.entries.reverse();
+        keep(&mut w, &mut s, list);
+        let (again, _) = load(&backup(&w));
+        for (id, bytes) in before {
+            let now = again.doc.items.iter().find(|i| i.id == id).unwrap();
+            assert!(!now.deleted);
+            assert_eq!(now.bytes, bytes);
+        }
+    }
+
+    #[test]
+    fn order_edits_removals_and_the_equipped_book_survive_a_reload() {
+        let (mut w, mut s) = load(old_profile!("three-slots"));
+        let mut list = wire(&s);
+        let made = |n: &str| WireEntry {
+            origin: Some(n.into()),
+            ..WireEntry::default()
+        };
+        let mine = std::mem::take(&mut list.entries);
+        let mut volta = made("Volta");
+        volta.handle = Some(9);
+        volta.book = book("Volta");
+        volta.changed = true;
+        list.entries = vec![
+            mine[2].clone(),
+            volta,
+            made("Zephyr"),
+            mine[0].clone(),
+            made("Ignis"),
+        ];
+        list.deleted = vec![mine[1].handle.unwrap()];
+        list.removed = vec!["Vial".into(), "Geoclast".into()];
+        list.chosen = (None, Some("Zephyr".into()));
+        keep(&mut w, &mut s, list);
+        let (again, s) = load(&backup(&w));
+        let want = ["Rustgate", "Volta", "Zephyr", "Nightbird", "Ignis"];
+        let (_, list, equipped) = shown(&s);
+        assert_eq!(list, want);
+        assert_eq!(equipped, "Zephyr");
+        assert_eq!(wire(&s).entries[1].origin.as_deref(), Some("Volta"));
+        assert_eq!(again.doc.item_counts().spellbooks, 3);
+        assert_eq!(again.doc.item_counts().tombstones, 1);
+    }
+
+    #[test]
+    fn a_book_that_the_list_leaves_out_is_kept() {
+        let (mut w, mut s) = load(old_profile!("three-slots"));
+        let mut list = wire(&s);
+        list.entries.remove(1);
+        keep(&mut w, &mut s, list);
+        let (_, s) = load(&backup(&w));
+        assert_eq!(names(&s), ["Nightbird", "Rustgate", "Kelpsong"]);
+    }
+
+    #[test]
+    fn books_of_two_tabs_all_stay() {
+        let (mut one, mut a) = load(old_profile!("three-slots"));
+        let base = backup(&one);
+        let (mut two, mut b) = load(&base);
+        save(&mut one, &mut a, "book.3", &book("From one"));
+        save(&mut two, &mut b, "book.3", &book("From two"));
+        // This tab removes a book that the other one is changing.
+        save(&mut one, &mut a, "book.0", &book("Changed"));
+        let mut list = wire(&b);
+        list.deleted = vec![list.entries.remove(0).handle.unwrap()];
+        keep(&mut two, &mut b, list);
+        let bytes = two.reconcile(&base, &backup(&one), now()).unwrap();
+        let mut list = names(&load(&bytes).1);
+        list.sort();
+        assert_eq!(
+            list,
+            ["Changed", "From one", "From two", "Kelpsong", "Rustgate"]
+        );
+    }
+
+    #[test]
+    fn a_full_list_and_many_removals_still_save() {
+        let (mut w, mut s) = load(&[]);
+        let mut list = wire(&s);
+        list.entries = (0..file::MAX_SPELLBOOKS as u32)
+            .map(|h| WireEntry {
+                handle: Some(h),
+                origin: (h < 5).then(|| READY[h as usize].into()),
+                book: book(&format!("Book {h}")),
+                changed: true,
+                ..WireEntry::default()
+            })
+            .collect();
+        keep(&mut w, &mut s, list);
+        let (mut w, mut s) = load(&backup(&w));
+        assert_eq!(names(&s).len(), file::MAX_SPELLBOOKS);
+        assert_eq!(names(&s)[127], "Book 127");
+        // More books thrown away than the profile has room to remember.
+        for h in 1000..1000 + 2 * file::MAX_TOMBSTONES as u32 {
+            let mut list = wire(&s);
+            list.deleted = vec![list.entries.pop().unwrap().handle.unwrap()];
+            list.entries.push(WireEntry {
+                handle: Some(h),
+                book: book(&format!("Try {h}")),
+                changed: true,
+                ..WireEntry::default()
+            });
+            keep(&mut w, &mut s, list);
+        }
+        let (_, s) = load(&backup(&w));
+        assert_eq!(names(&s).len(), file::MAX_SPELLBOOKS);
+        assert_eq!(names(&s)[126], "Book 126");
+    }
+
+    #[test]
+    fn an_older_client_finds_the_first_three_books_in_its_slots() {
+        let (mut w, mut s) = load(old_profile!("three-slots-and-extras"));
+        let mut list = wire(&s);
+        list.entries.reverse();
+        let want: Vec<_> = list.entries.iter().map(name_of).collect();
+        keep(&mut w, &mut s, list);
+        let mut slots: Vec<_> = w
+            .doc
+            .items
+            .iter()
+            .filter_map(|i| Some((i.slot?, i)))
+            .collect();
+        slots.sort_by_key(|(n, _)| *n);
+        let found: Vec<_> = slots.iter().map(|(_, i)| i.name.clone()).collect();
+        assert_eq!(found, want);
+        assert_eq!(slots[0].0, 0);
+        // It empties the slots it has no room for. The order comes back all the same.
+        for i in &mut w.doc.items {
+            i.slot = i.slot.filter(|n| *n < 3);
+        }
+        let (_, s) = load(&backup(&w));
+        assert_eq!(names(&s), want);
     }
 }

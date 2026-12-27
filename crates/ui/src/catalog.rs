@@ -14,11 +14,14 @@ use sim::{MatId, ModuleRef, Phase, SpellRef, Spellbook, Tables, UtilityId};
 
 use crate::docs::{LevelDoc, SkinDoc};
 
+/// Name of a book that was just added, until the player gives it another.
+pub const NEW_BOOK: &str = "New book";
+
 /// Content the UI reads. Plain data; shared by `Arc` so model clones stay cheap.
 #[derive(Clone, Debug)]
 pub struct Catalog {
     pub tables: Arc<Tables>,
-    /// The six read-only presets (`tab.craft.preset.<0..5>`).
+    /// The ready-made books, which open the player's list ([`crate::codex`]).
     pub presets: Vec<Spellbook>,
     /// Starter arenas for `select.lobby.map`: name and level document.
     pub arenas: Vec<(String, LevelDoc)>,
@@ -36,9 +39,9 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// Fresh custom books teach the five emitters without consuming most
+    /// An added book teaches the five emitters without consuming most
     /// of the budget. Keep the independent preset ladder intact.
-    pub(crate) fn fresh_book(&self, index: usize) -> Spellbook {
+    pub(crate) fn fresh_book(&self) -> Spellbook {
         let build = || {
             let rune = |id: &str, material| {
                 Some(ModuleRef {
@@ -69,8 +72,13 @@ impl Catalog {
             Some(book)
         };
         let mut book = build().unwrap_or_else(|| self.tables.default_spellbook.clone());
-        book.name = format!("Codex {}", index + 1);
+        book.name = NEW_BOOK.into();
         book
+    }
+
+    /// The ready-made book with this name, as it is today.
+    pub fn ready_made(&self, name: &str) -> Option<&Spellbook> {
+        self.presets.iter().find(|b| b.name == name)
     }
 
     /// Material id by name, if present.

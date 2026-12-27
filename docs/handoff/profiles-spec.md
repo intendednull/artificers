@@ -194,7 +194,8 @@ an item that old readers keep untouched, such as a new item template `kind`
 | 3 | active title | `FeatId` as `u16` LE; 0 = none |
 | 4 | default spellbook | item id, 16 bytes |
 | 5 | equipped skin | item id, 16 bytes |
-| 6+ | unassigned | Keys are permanent once a build writes them. A new key is added to this table, with Fable's approval of its semantics, before any code uses it. §6 claims none. A field holds one value for the whole profile; data that belongs to a creation goes in that item (§1) |
+| 6 | the player's list of spellbooks | `content::profile::CodexLayout`: format byte 1, then the places in order (item id, or the name of an unchanged ready-made book), the ready-made books the player removed, and the equipped book. A live spellbook that it doesn't mention follows at the end of the list. An older build keeps the field unread |
+| 7+ | unassigned | Keys are permanent once a build writes them. A new key is added to this table, with Fable's approval of its semantics, before any code uses it. §6 claims none. A field holds one value for the whole profile; data that belongs to a creation goes in that item (§1) |
 
 ### 2.4 Synced and device-local settings
 
@@ -344,8 +345,8 @@ Today the client builds its shell on `MemStorage`; creations are lost on reload.
 
 - **Working copy in memory.** A new `ui::shell::ProfileStorage` implements the existing `Storage`
   trait over an in-memory `Profile`, mapping the model's keys to the profile: `settings` ↔ field 2
-  plus `DeviceSettings`, `skin` ↔ the skin item named by field 5, `book.N` ↔ the spellbook item with
-  `slot: Some(N)`, `map.N` ↔ the map item with `slot: Some(N)`. The model keeps working unchanged
+  plus `DeviceSettings`, `skin` ↔ the skin item named by field 5, `codex` ↔ all spellbook items in the
+  order of field 6, `map.N` ↔ the map item with `slot: Some(N)`. The model keeps working unchanged
   until Neon's UI in §6 lands.
 - **Store:** IndexedDB, database `artificers`, object store `kv`, keys `profile.v1` (the encoded
   profile as bytes) and `profile.rev` (a counter). One small JS module does the reads and writes
