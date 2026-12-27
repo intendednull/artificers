@@ -283,12 +283,19 @@ pub(crate) fn pick(
     } else {
         pointer.mouse.pos
     };
-    let snap = aim.and_then(to_cell).map(|(x, y)| {
+    // While the page is about to drop in a player who does nothing, it marks that place instead.
+    let desktop =
+        crate::ui_view::core::with(|c| c.shell.model.layout() != ui::LayoutMode::CompactTouch);
+    let place = desktop
+        .then(|| crate::play::with_net(|n| n.drop_place()).flatten())
+        .flatten();
+    let aimed = aim.filter(|_| place.is_none()).and_then(to_cell);
+    let aimed = aimed.map(|(x, y)| {
         let snapped =
             crate::play::with_net(|n| n.sim().and_then(|s| s.respawn_snap(me, x, y))).flatten();
         (snapped.unwrap_or((x, y)), snapped.is_some())
     });
-    let Some((feet, valid)) = snap else {
+    let Some((feet, valid)) = place.map(|p| (p, true)).or(aimed) else {
         for (_, _, mut vis) in &mut ghost {
             *vis = Visibility::Hidden;
         }

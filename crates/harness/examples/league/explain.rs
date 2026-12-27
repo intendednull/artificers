@@ -134,7 +134,7 @@ fn survives_without(
     let mut sim = play(from.sim.clone(), pass);
     while sim.turn().turn <= turn && !matches!(sim.needs(), Needs::Finished(_)) {
         let start = sim.turn().turn;
-        sim = play(sim, |s| seat_input(s, &mut scripts, players, info, shake));
+        sim = play(sim, |s| seat_input(s, &mut scripts, &players, info, shake));
         if sim.turn().turn == start {
             break;
         }
