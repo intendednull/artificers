@@ -201,3 +201,103 @@ pub(super) fn scan(part: usize, parts: usize, from: u64) {
         }
     }
 }
+
+// Alongside each cartridge, render all six actual Wardrobe sprites against
+// the indexed terrain. Keep the preview distinct from the playable file.
+fn export(map: &str, level: &LevelData) {
+    let Some(path) = std::env::var_os("JSON") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(path);
+    let mut palette = content::level_palette(&content::load(&content::builtin::files()).unwrap());
+    let png = level.to_png(&palette).unwrap();
+    assert_eq!(LevelData::from_png(&png).unwrap(), *level);
+    let [x, y] = level.meta.spawns[0];
+    let name = format!("{map}-{x}-{y}");
+    std::fs::write(dir.join(format!("{name}.png")), png).unwrap();
+    let mut view = level.clone();
+    let sky = palette.len() as u8;
+    palette.push([47, 53, 73]);
+    palette.extend(content::skin::CURATED_PALETTE);
+    for mat in &mut view.cells {
+        if *mat == sim::MatId::AIR {
+            *mat = sim::MatId(sky);
+        }
+    }
+    for (i, &[sx, sy]) in level.meta.spawns.iter().enumerate() {
+        let skin = ui::docs::SkinDoc::preset((i % 4) as u8);
+        for (row, dx, dy, width) in [(&skin.layers[1], 2, 8, 12), (&skin.layers[0], 0, 0, 16)] {
+            for (k, &ink) in row.iter().enumerate() {
+                if ink == 0 {
+                    continue;
+                }
+                let px = usize::from(sx) - 8 + dx + k % width;
+                let py = usize::from(sy) - 19 + dy + k / width;
+                view.cells[py * usize::from(level.w) + px] = sim::MatId(sky + ink);
+            }
+        }
+    }
+    std::fs::write(
+        dir.join(format!("{name}-preview.png")),
+        view.to_png(&palette).unwrap(),
+    )
+    .unwrap();
+}
+
+fn site_duels(
+    t: &Arc<Tables>,
+    base: &MatchInit,
+    books: &[Spellbook],
+    from: u64,
+    rounds: usize,
+    share: (usize, usize),
+    case: (&str, &str),
+) {
+    let (part, parts) = share;
+    let (x, y) = base.level.spawns[0];
+    let (map, error) = case;
+    for k in (part..rounds * 10).step_by(parts) {
+        let seed = from + k as u64;
+        let a = k % 5;
+        let b = (a + 1 + k / 5 % 2) % 5;
+        for (l, r) in [(a, b), (b, a)] {
+            let mut init = base.clone();
+            init.seed = seed;
+            init.seats[0].spellbook = books[l].clone();
+            init.seats[1].spellbook = books[r].clone();
+            let (won, turns, ko) = play(t, &init, shake::Shake::parse(error).unwrap());
+            println!("game\t{map}\t{x}\t{y}\t{error}\t{seed}\t{l}\t{r}\t{won}\t{turns}\t{ko}");
+        }
+    }
+}
+
+pub(super) fn compare(part: usize, parts: usize, from: u64, rounds: usize, sites: &[String]) {
+    let (t, books) = harness::play::content().unwrap();
+    let levels = content::builtin::levels().unwrap();
+    let bot = SeatKind::Bot(BotKind::Tactical);
+    for item in sites {
+        let mut args = item.split(',');
+        let map = args.next().unwrap();
+        let level = &levels.iter().find(|l| l.0 == map).unwrap().1;
+        let (_, mut init, _) = harness::play::start(&MatchSpec::duel(map, from, bot, bot)).unwrap();
+        for value in args {
+            let pos = if value == "base" {
+                level.meta.spawns[0]
+            } else {
+                let (x, y) = value.split_once(':').unwrap();
+                [x.parse().unwrap(), y.parse().unwrap()]
+            };
+            let trial = swap_or_move(level, pos);
+            init.level = trial.to_sim();
+            if part == 0 {
+                assert!(safe(&t, &trial));
+                assert!(reaches(&t, &init, 6) && reaches(&t, &init, 7));
+                export(map, &trial);
+                println!("version\t{map}\t{pos:?}\t{:?}", level.blob_hash().unwrap());
+            }
+            for error in ["3,3", "0,0"] {
+                site_duels(&t, &init, &books, from, rounds, (part, parts), (map, error));
+            }
+        }
+    }
+}
