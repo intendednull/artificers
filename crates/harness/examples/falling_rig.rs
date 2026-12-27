@@ -5,7 +5,6 @@ use sim::{Act, MatId, MatchMode, Needs, Sim, SimEvent, Stroke, TickInput, TurnPh
 use std::sync::Arc;
 
 #[path = "league/film.rs"]
-#[allow(dead_code)]
 mod film;
 
 fn run(part: usize, path: Option<&str>) {
@@ -67,7 +66,7 @@ fn run(part: usize, path: Option<&str>) {
         }
         if tick >= 120 && !cast && (live || sim.turn().phase == TurnPhase::Action) {
             let route = match part {
-                3 => [(87, 79), (97, 79)],
+                3 | 4 => [(87, 79), (97, 79)],
                 _ => [(238, 76), (238, 89)],
             };
             input.aim = 4000;
@@ -174,7 +173,7 @@ fn main() {
 }
 #[test]
 fn release_lands_and_restores() {
-    for i in 0..4 {
+    for i in 0..5 {
         run(i, None);
     }
 }
