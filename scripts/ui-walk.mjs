@@ -101,6 +101,8 @@ if (runePart && !['gestures','names','rail','cascade','elements','split','timing
 const ACTIONABLE = new Set(['Button', 'Toggle', 'Tab', 'TextInput', 'Select', 'Slider', 'Slot', 'Card', 'Swatch', 'Tool', 'Canvas', 'Hold']);
 const MIN_TOUCH_TARGET = 44;
 const MIN_PAD_TARGET = 48;
+// The standalone walks also call inspectLayout, before any suite step runs.
+let lastStep = null;
 const e2e = !!opt.e2e;
 const p2p = !!opt.p2p;
 if (opt.arena && ((!e2e && !p2p) || opt.arena==='1'))
@@ -700,7 +702,6 @@ async function canvasPoint(id, x, y) {
   return { x: b.x + ((x + 0.5) * b.w) / cw, y: b.y + ((y + 0.5) * b.h) / ch };
 }
 
-let lastStep = null;
 async function runStep(step) {
   lastStep = step;
   if (step.expect) {
@@ -3255,10 +3256,12 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !opt.books && !testin
     if (!hiddenBefore) {
       throw new Error(`expected boomerang or phase_step clipped before scrolling Mod grid on ${W}x${H}`);
     }
-    const visibleRune = Object.entries(craftBefore.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
-    if (!visibleRune) throw new Error('no visible rune card in Spellcraft Mod grid');
-    const gridX = Math.round(visibleRune[1].bounds.x + visibleRune[1].bounds.w / 2);
-    const dragStartY = Math.min(H - 54, Math.round(visibleRune[1].bounds.y + 160));
+    // Start on the lowest whole card: a fixed height can miss the library, which ends where the spell's summary begins.
+    const visibleRunes = Object.entries(craftBefore.nodes).filter(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds).map(([, n]) => n.bounds);
+    if (!visibleRunes.length) throw new Error('no visible rune card in Spellcraft Mod grid');
+    const lowest = visibleRunes.reduce((a, b) => (b.y > a.y ? b : a));
+    const gridX = Math.round(lowest.x + lowest.w / 2);
+    const dragStartY = Math.round(lowest.y + lowest.h / 2);
     const dragEndY = Math.max(88, dragStartY - 190);
     const dragPts = [];
     for (let i = 0; i <= 8; i++) {
