@@ -46,4 +46,4 @@ jobs:
         with:
           name: lost-press-${{ matrix.n }}
           path: out/suites
-          retention-days: 2
+          retention-days: 1
