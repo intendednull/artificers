@@ -413,6 +413,7 @@ mod tests {
 
     fn party(members: &[(&str, Presence, bool)]) -> PartyState {
         PartyState {
+            watchable: false,
             code: PartyCode("0123456789ABC".into()),
             leader: MemberId(1),
             members: members

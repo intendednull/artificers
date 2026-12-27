@@ -157,6 +157,7 @@ pub fn presence_label(presence: Presence, online: bool) -> &'static str {
         Presence::AtStation(_) => "Crafting",
         Presence::InPractice => "Practice",
         Presence::InMatch => "In Match",
+        Presence::Watching => "Watching",
         Presence::Away => "Away",
     }
 }
@@ -235,6 +236,7 @@ fn party_error_message(code: PartyErrorCode) -> &'static str {
         PartyErrorCode::VersionMismatch => "Client version mismatch with party relay",
         PartyErrorCode::RateLimited => "Too many party requests — wait a moment",
         PartyErrorCode::TooLarge | PartyErrorCode::Malformed => "Invalid party request",
+        PartyErrorCode::CannotWatch => "You can’t watch this match",
         PartyErrorCode::CannotKickSelf => "You cannot kick yourself — use Leave Party",
     }
 }
@@ -1431,6 +1433,7 @@ mod tests {
         let mut sh = HeadlessShell::stub();
         let code = derive_party_code(&PartySecret([0x33; 16]));
         let state = PartyState {
+            watchable: false,
             code,
             leader: MemberId(1),
             members: vec![
