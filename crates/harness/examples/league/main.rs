@@ -12,12 +12,15 @@ mod live;
 mod measure;
 mod reach;
 mod shake;
+mod table;
+mod turns;
 
 #[derive(Clone)]
 struct Entry {
     book: Spellbook,
     script: agent::LeagueStrategy,
-    /// How the script plays: "guided" or "blind". Every log says so, because the two never compare.
+    /// How the script plays: "guided-3", "guided-2", "guided" or "blind". Every log says so, because they never
+    /// compare.
     /// "easy" and "tactical" are the built-in bots with the entrant's book.
     pilot: &'static str,
 }
@@ -25,6 +28,10 @@ struct Entry {
 /// Measurement switches. With none set, a log is what it always was.
 #[derive(Clone, Copy, Debug, Default)]
 struct Options {
+    /// At a table: what would each turn spent on a job have been worth as a pass?
+    effect: bool,
+    /// Record how long each script thought. Such a log differs from run to run.
+    times: bool,
     explain: bool,
     /// Record who made what hurt each player.
     blame: bool,
@@ -73,7 +80,7 @@ impl Pilot {
     }
 }
 
-/// "guided-2", "guided", "blind" or "mixed" for everyone in a log.
+/// "guided-3", "guided-2", "guided", "blind" or "mixed" for everyone in a log.
 fn pilots(entries: &[Entry]) -> &'static str {
     match entries.first() {
         Some(first) if entries.iter().all(|e| e.pilot == first.pilot) => first.pilot,
@@ -108,7 +115,8 @@ fn dictionary(t: &Arc<Tables>, levels: &[(&str, content::LevelData)]) -> Value {
             json!({
                 "id": id, "name": level.meta.title, "size": [level.w, level.h],
                 "gravity_pct": level.meta.gravity_pct, "wind": level.meta.wind_profile,
-                "duel_spawns": level.meta.spawns.iter().take(2).collect::<Vec<_>>()
+                "duel_spawns": level.meta.spawns.iter().take(2).collect::<Vec<_>>(),
+                "table_spawns": level.meta.spawns.iter().take(table::SEATS).collect::<Vec<_>>()
             })
         })
         .collect::<Vec<_>>();
@@ -117,6 +125,7 @@ fn dictionary(t: &Arc<Tables>, levels: &[(&str, content::LevelData)]) -> Value {
         .collect();
     json!({
         "sim": sim::SIM_VERSION, "content": format!("{:016x}", t.content_hash),
+        "tide_from_round": sim::MatchConfig::duel().sudden_death.start_round,
         "points": sim::BOOK_MAX_PTS, "runes": runes, "maps": maps, "facts": measure::packet(t),
         "cooldown": {
             "base_ticks_by_price": base_ticks, "floor_ticks": sim::COOLDOWN_FLOOR_TICKS,
@@ -151,7 +160,8 @@ fn parse(t: &Tables, v: &Value) -> Result<Entry, String> {
     }
     // Books from before SIM 39 may hold Split levels that did nothing then. A new one is taken at its
     // word: cutting its Splits to fit would check and play a spell the entrant did not write.
-    if v["pilot"] != "guided-2" {
+    let pilot = pilot_of(v);
+    if !minds_risk(pilot) {
         content::drop_free_splits(t, &mut book);
     }
     sim::validate_spellbook(t, &book).map_err(|e| {
@@ -169,13 +179,24 @@ fn parse(t: &Tables, v: &Value) -> Result<Entry, String> {
     Ok(Entry {
         book,
         script: agent::LeagueStrategy::from_json(v)
-            .ok_or("invalid priorities, power, pilot, risk or aim overrides")?,
-        pilot: match v["pilot"].as_str() {
-            Some("guided-2") => "guided-2",
-            Some("guided") => "guided",
-            _ => "blind",
-        },
+            .ok_or("invalid priorities, power, pilot, risk, jobs or aim overrides")?,
+        pilot,
     })
+}
+
+/// The label for the pilot an entry asks for. `LeagueStrategy::from_json` refuses one that doesn't exist.
+fn pilot_of(v: &Value) -> &'static str {
+    match v["pilot"].as_str() {
+        Some("guided-3") => "guided-3",
+        Some("guided-2") => "guided-2",
+        Some("guided") => "guided",
+        _ => "blind",
+    }
+}
+
+/// From round 3 on, a script thinks a cast through and weighs it by its entrant's `risk`.
+fn minds_risk(pilot: &str) -> bool {
+    matches!(pilot, "guided-2" | "guided-3")
 }
 
 /// Use the same title lookup as the regular client, including the titles
@@ -237,6 +258,38 @@ fn measurements(t: &Arc<Tables>, e: &Entry, script: &Value) -> Vec<Value> {
     })
 }
 
+fn lasting_report(t: &Tables, rail: &[sim::ModuleRef]) -> Value {
+    let mut map = serde_json::Map::new();
+    for h in ui::lasting_damage(t, rail) {
+        let mut entry = if h.per_tick > 0 {
+            json!({
+                "from": h.name,
+                "per_tick": h.per_tick,
+                "per_second": h.rate,
+                "per_turn": h.per_turn(),
+            })
+        } else {
+            let blast = match h.name.as_str() {
+                "Gunpowder" => "gunpowder_cell",
+                _ => "gas_flash",
+            };
+            let mut row = json!({
+                "from": h.name,
+                "on_ignition": true,
+            });
+            if let Some(b) = t.blasts.iter().find(|b| b.name == blast) {
+                row["per_tick"] = json!(b.damage);
+            }
+            row
+        };
+        if let Some(hit) = h.discharge {
+            entry["lightning_per_hit"] = json!(hit);
+        }
+        map.insert(format!("{:?}", h.kind), entry);
+    }
+    Value::Object(map)
+}
+
 fn report(catalog: &ui::Catalog, e: &Entry) -> Value {
     let t = &catalog.tables;
     let spells = e
@@ -251,6 +304,7 @@ fn report(catalog: &ui::Catalog, e: &Entry) -> Value {
             json!({
                 "title": catalog.display_spell_name(&e.book, slot as u8),
                 "stats": sim::cast_stats(t, rail).map(strength),
+                "goes_on_hurting": lasting_report(t, rail),
                 "points": sim::spell_points(t, rail),
                 "price_before_cooldown": sim::spell_weight(t, rail),
                 "wait": sim::cooldown_turns(ticks),
@@ -277,6 +331,27 @@ fn cause_name(t: &Tables, cause: &sim::DamageCause) -> String {
             "Contact {}",
             t.mat(*mat).map_or("unknown", |m| m.name.as_str())
         ),
+        // A cloud counts as the status it gives.
+        sim::DamageCause::Status { stain } => {
+            use sim::tables::StatusKind as S;
+            let name = [
+                S::Wet,
+                S::Oiled,
+                S::Burning,
+                S::Corroding,
+                S::Slimed,
+                S::Choking,
+                S::Chilled,
+                S::Shocked,
+                S::Polymorphed,
+            ]
+            .into_iter()
+            .find(|k| *k as u8 == *stain);
+            format!(
+                "Status or cloud {}",
+                name.map_or("unknown".to_owned(), |k| format!("{k:?}"))
+            )
+        }
         other => format!("{other:?}"),
     }
 }
@@ -284,8 +359,8 @@ fn cause_name(t: &Tables, cause: &sim::DamageCause) -> String {
 /// The active seat's script input.
 fn seat_input(
     sim: &Sim,
-    scripts: &mut [Pilot; 2],
-    players: [&Entry; 2],
+    scripts: &mut [Pilot],
+    players: &[&Entry],
     info: &agent::MatchInfo,
     shake: shake::Shake,
 ) -> TickInput {
@@ -375,18 +450,28 @@ fn duel(
     // is credited with. Without these a round decided by self-damage looks like a clean win.
     let mut self_damage = [[0u32; 7]; 2];
     let mut uncredited = [0u32; 2];
+    let mut by_type: std::collections::BTreeMap<String, u32> = Default::default();
     let mut last_hit: [Option<(&str, String)>; 2] = [None, None];
     let mut falls = Vec::new();
     let mut denied = 0;
     let mut events = Vec::new();
     let mut last = [None; 2];
     let mut asked = None;
+    // What each turn was spent on, once a script can do more than shoot.
+    let mut turn_log = players
+        .iter()
+        .any(|p| p.pilot == "guided-3")
+        .then(|| turns::Log::new(options.times));
     let winner = loop {
         assert!(sim.tick_count() < 100_000, "stalled duel {seed} {map}");
         let input = match sim.needs() {
             Needs::Input(seat) => {
                 if asked != Some(sim.turn().turn) {
                     first_asked[usize::from(seat.0)].get_or_insert(sim.turn().turn + 1);
+                    if let Some(log) = &mut turn_log {
+                        log.close(&scripts, &players);
+                        log.open(sim.turn().turn, usize::from(seat.0));
+                    }
                     this_turn = options.blame.then(|| (sim.clone(), None));
                     asked = Some(sim.turn().turn);
                     history.push(explain::Before::new(&sim, &scripts, seat));
@@ -401,7 +486,12 @@ fn duel(
                         }
                     }
                 }
-                seat_input(&sim, &mut scripts, players, &info, options.shake)
+                let from = options.times.then(std::time::Instant::now);
+                let input = seat_input(&sim, &mut scripts, &players, &info, options.shake);
+                if let (Some(log), Some(from)) = (&mut turn_log, from) {
+                    log.thought_for(from.elapsed());
+                }
+                input
             }
             Needs::Nothing => TickInput::default(),
             Needs::Finished(Outcome::Win(team)) => break Some(team.0),
@@ -471,16 +561,21 @@ fn duel(
                     casts[i][usize::from(slot)] += 1;
                     last[i] = Some(usize::from(slot));
                     cast_log.push([turn + 1, i as u32, u32::from(slot) + 1]);
+                    if let Some(log) = &mut turn_log {
+                        log.cast(slot);
+                    }
                 }
                 sim::SimEvent::Damage {
                     artificer,
                     by,
                     amount,
+                    kind,
                     cause,
                     ..
                 } => {
                     let v = usize::from(artificer.0);
                     let amount = u32::from(amount);
+                    *by_type.entry(format!("{kind:?}")).or_default() += amount;
                     let source = match by {
                         Some(seat) if seat.0 != artificer.0 => {
                             let i = usize::from(seat.0);
@@ -531,8 +626,12 @@ fn duel(
     };
     let mut row = json!({"map":map,"gravity_pct":level.meta.gravity_pct,"wind":level.meta.wind_profile,"seed":seed,"seats":players.map(|p|&p.book.name),"pilots":players.map(|p|p.pilot),"winner":winner,"turns":sim.turn().turn+1,
         "ticks":sim.tick_count(),"hash":format!("{:016x}",sim.state_hash()),"casts":casts,"damage":damage,"denied":denied,
-        "self_damage":self_damage,"uncredited_damage":uncredited,"falls":falls,
+        "self_damage":self_damage,"uncredited_damage":uncredited,"damage_by_type":by_type,"falls":falls,
         "solid_loss_pct":100*before.saturating_sub(terrain(&sim))/before.max(1)});
+    if let Some(mut log) = turn_log {
+        log.close(&scripts, &players);
+        row["turn_log"] = json!(log.rows);
+    }
     if options.blame {
         row["hurt"] = json!(hurt);
         row["first_asked"] = json!(first_asked);
@@ -561,7 +660,7 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE, --range RECIPES or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+        .ok_or("use --catalog, --check FILE, --range RECIPES or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--guided-3] [--tables] [--effect] [--part=FROM,COUNT] [--idle-jobs] [--times] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));
@@ -596,6 +695,8 @@ fn main() -> Result<(), String> {
     };
     let mut options = Options::default();
     let (mut guided, mut bot, mut beginner) = (None, None, false);
+    let (mut tables, mut idle_jobs) = (false, false);
+    let mut part: Option<(usize, usize)> = None;
     let mut replay = None;
     for o in args.get(4..).unwrap_or_default() {
         let bad = || format!("unknown option {o}");
@@ -604,6 +705,18 @@ fn main() -> Result<(), String> {
             None if o == "--guided" => guided = Some(("guided", None)),
             // `--guided-2=bold` overrides what the entrants chose.
             None if o == "--guided-2" => guided = Some(("guided-2", None)),
+            None if o == "--guided-3" => guided = Some(("guided-3", None)),
+            // Four at a table instead of duels.
+            None if o == "--tables" => tables = true,
+            None if o == "--effect" => options.effect = true,
+            // Only these matches of the round, as FROM,COUNT. All parts together are the whole log.
+            Some(("--part", v)) => {
+                let (from, count) = v.split_once(',').ok_or_else(bad)?;
+                let n = |s: &str| s.parse::<usize>().map_err(|_| bad());
+                part = Some((n(from)?, n(count)?));
+            }
+            None if o == "--idle-jobs" => idle_jobs = true,
+            None if o == "--times" => options.times = true,
             Some(("--guided-2", risk)) => guided = Some(("guided-2", Some(risk.to_owned()))),
             None if o == "--blame" => options.blame = true,
             None if o == "--reach" => options.reach = true,
@@ -639,10 +752,17 @@ fn main() -> Result<(), String> {
         // Compare frozen books with the same ones flown by another pilot.
         if let Some((pilot, risk)) = &guided {
             entry["pilot"] = json!(pilot);
-            match risk {
-                Some(risk) => entry["risk"] = json!(risk),
-                None if *pilot == "guided" => drop(entry.as_object_mut().map(|e| e.remove("risk"))),
-                None => {}
+            if let Some(risk) = risk {
+                entry["risk"] = json!(risk);
+            }
+            if let Some(entry) = entry.as_object_mut() {
+                // An older pilot refuses what it doesn't know.
+                if !minds_risk(pilot) {
+                    entry.remove("risk");
+                }
+                if *pilot != "guided-3" {
+                    entry.remove("jobs");
+                }
             }
         }
     };
@@ -661,16 +781,18 @@ fn main() -> Result<(), String> {
             entries.push(Entry {
                 book,
                 script: agent::LeagueStrategy::from_json(&entry).ok_or("starter script")?,
-                pilot: if entry["pilot"] == "guided-2" {
-                    "guided-2"
-                } else {
-                    "guided"
-                },
+                pilot: pilot_of(&entry),
             });
         }
     }
     if beginner {
         entries.iter_mut().for_each(|e| e.pilot = "beginner");
+    }
+    if idle_jobs {
+        // The same shots, and nothing but shots.
+        entries
+            .iter_mut()
+            .for_each(|e| e.script = e.script.without_jobs());
     }
     let scripts = entries.clone();
     if let Some(kind) = bot {
@@ -695,8 +817,11 @@ fn main() -> Result<(), String> {
     }
     for ((book, e), script) in books.iter_mut().zip(&entries).zip(&entrants) {
         book["pilot"] = json!(e.pilot);
-        if e.pilot == "guided-2" {
+        if minds_risk(e.pilot) {
             book["risk"] = json!(script["risk"].as_str().unwrap_or("normal"));
+        }
+        if let Some(jobs) = script.get("jobs").filter(|_| e.pilot == "guided-3") {
+            book["jobs"] = jobs.clone();
         }
     }
     if !check {
@@ -709,6 +834,12 @@ fn main() -> Result<(), String> {
     if shake.aim > 0 || shake.power > 0 {
         header["aim_error"] = json!({"degrees": shake.aim / 10, "power": shake.power});
     }
+    if tables {
+        header["table"] = json!(table::SEATS);
+    }
+    if idle_jobs {
+        header["idle_jobs"] = json!(true);
+    }
     println!("{header}");
     if check {
         return Ok(());
@@ -719,6 +850,10 @@ fn main() -> Result<(), String> {
         .filter(|n| (1..=99).contains(n))
         .ok_or("invalid repeats")?;
     let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
+    if tables {
+        let round = (round, repeats);
+        return table::run(&t, &levels, &entries, round, options, part, replay);
+    }
     let jobs = schedule(entries.len(), levels.len(), round, repeats);
     // With `--versus` the later entry of a pair keeps its own script.
     let who = |pair: [usize; 2]| {
@@ -749,7 +884,7 @@ fn main() -> Result<(), String> {
             level,
             &init,
             &inputs,
-            names,
+            &names,
             end.map_err(|e| e.to_string())?,
         )?;
         std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
@@ -757,7 +892,7 @@ fn main() -> Result<(), String> {
         return Ok(());
     }
     // Fixed output order regardless of wall clock and worker count.
-    for batch in jobs.chunks(4) {
+    for batch in slice(&jobs, part).chunks(4) {
         std::thread::scope(|scope| {
             let results: Vec<_> = batch
                 .iter()
@@ -786,6 +921,13 @@ fn main() -> Result<(), String> {
         });
     }
     Ok(())
+}
+
+/// The matches a run is asked for, all of them without a `part`.
+fn slice<T>(jobs: &[T], part: Option<(usize, usize)>) -> &[T] {
+    let (from, count) = part.unwrap_or((0, jobs.len()));
+    let from = from.min(jobs.len());
+    &jobs[from..from.saturating_add(count).min(jobs.len())]
 }
 
 /// Each opponent pair continues around the roster next round. The two
@@ -822,7 +964,15 @@ mod tests {
         let catalog = title_catalog(t.clone()).unwrap();
         let mut input = json!({
             "name": "🐚".repeat(20),
-            "spells": ["ball on_impact gas element:Acid","gas element:Water","ball","ball","line","ball","ball"],
+            "spells": [
+                "ball on_impact gas element:Acid",
+                "gas element:Water",
+                "ball",
+                "ball element:Acid on_impact liquid:Lava",
+                "gas element:Electricity",
+                "ball element:Gunpowder",
+                "ball on_impact explosive"
+            ],
             "near": 80, "close": [1,2,3,4,5,6,7], "far": [7,6,5,4,3,2,1], "lift": 7, "power": 90
         });
         let base = parse(&t, &input).unwrap();
@@ -843,6 +993,68 @@ mod tests {
         assert_eq!(
             info["spells"][0]["stats"],
             json!({"peak_hit":14, "peak_blast":0, "extent":"ball_radius", "px":3.0})
+        );
+        let ticks_per_sec = (sim::TICKS_PER_SECOND / sim::DAMAGE_TICK) as u16;
+        let ticks_per_turn = (u32::from(sim::WORLD_TICKS_PER_TURN) / sim::DAMAGE_TICK) as u16;
+        let contact = |name: &str| {
+            t.materials
+                .iter()
+                .find(|m| m.name == name)
+                .unwrap()
+                .contact_damage
+                .unwrap()
+                .per_tick
+        };
+        let steam = sim::CLOUD_DAMAGE[1].1;
+        let mist = sim::CLOUD_DAMAGE[2].1;
+        let gunpowder = t
+            .blasts
+            .iter()
+            .find(|b| b.name == "gunpowder_cell")
+            .unwrap()
+            .damage;
+        assert_eq!(
+            info["spells"][0]["goes_on_hurting"],
+            json!({"Corrode": {"from": "Acid", "per_tick": mist, "per_second": mist * ticks_per_sec, "per_turn": mist * ticks_per_turn}})
+        );
+        assert_eq!(
+            info["spells"][1]["goes_on_hurting"],
+            json!({"Burn": {"from": "Steam", "per_tick": steam, "per_second": steam * ticks_per_sec, "per_turn": steam * ticks_per_turn}})
+        );
+        assert_eq!(info["spells"][2]["goes_on_hurting"], json!({}));
+        assert_eq!(
+            info["spells"][3]["goes_on_hurting"],
+            json!({
+                "Burn": {"from": "Lava", "per_tick": contact("Lava"), "per_second": contact("Lava") * ticks_per_sec, "per_turn": contact("Lava") * ticks_per_turn},
+                "Corrode": {"from": "Acid", "per_tick": contact("Acid"), "per_second": contact("Acid") * ticks_per_sec, "per_turn": contact("Acid") * ticks_per_turn},
+            })
+        );
+        assert_eq!(
+            info["spells"][4]["goes_on_hurting"],
+            json!({
+                "Shock": {
+                    "from": "Charged mist",
+                    "per_tick": sim::CHARGED_MIST * 2,
+                    "per_second": sim::CHARGED_MIST * 2 * ticks_per_sec,
+                    "per_turn": sim::CHARGED_MIST * 2 * ticks_per_turn,
+                    "lightning_per_hit": sim::FOG_LIGHTNING * 2
+                }
+            })
+        );
+        assert_eq!(
+            info["spells"][5]["goes_on_hurting"],
+            json!({"Blast": {"from": "Gunpowder", "on_ignition": true, "per_tick": gunpowder}})
+        );
+        assert!(
+            info["spells"][6]["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w
+                    .as_str()
+                    .is_some_and(|s| s.contains("Place an emitter between them"))),
+            "{}",
+            info["spells"][6]["warnings"]
         );
         for bad in [
             "   ",
@@ -917,6 +1129,49 @@ mod tests {
         assert_eq!(pilots(&[entry(Some("guided")), entry(None)]), "mixed");
     }
 
+    /// Four things to use a shortcut for, and what the range says of each.
+    #[test]
+    fn the_checker_answers_for_the_job_a_shortcut_has() {
+        let (t, _) = harness::play::content().unwrap();
+        let mut v = json!({
+            "name": "Handyman", "near": 80, "close": [1,2,3,4,5,6,7], "far": [1,2,3,4,5,6,7],
+            "lift": 10, "power": 90, "pilot": "guided-3",
+            "jobs": {"2": {"job": "wall"}, "3": {"job": "trap"}, "4": {"job": "move"}, "5": {"job": "wall"}},
+            "spells": ["ball explosive", "ball create_terrain:Stone size_up size_up size_up",
+                "ball sticky when_near ball explosive size_up size_up", "ball warp", "ball explosive", "", ""]
+        });
+        let entry = parse(&t, &v).unwrap();
+        assert_eq!(entry.pilot, "guided-3");
+        let rows = measurements(&t, &entry, &v);
+        assert!(rows[0]["against_a_standing_target"][0]["damage_that_turn"].as_i64() > Some(0));
+        let some = |row: &Value, want: &dyn Fn(&Value) -> bool| {
+            let places = row["on_the_range"].as_array().unwrap();
+            assert!(places.iter().any(want), "{row}");
+        };
+        let more = |v: &Value, than: i64| v.as_i64().is_some_and(|n| n > than);
+        some(&rows[1], &|r| {
+            r["they_see_you"] == json!({"before": true, "after": false})
+                && more(&r["height_px"], 10)
+                && more(&r["turns_it_stood"], 0)
+        });
+        some(&rows[2], &|r| {
+            r["damage_if_they_stand"] == 0 && more(&r["damage_if_they_walk"], 9)
+        });
+        some(&rows[3], &|r| {
+            more(&r["moved_px"]["sideways"], 23)
+                && r["gap_after_px"].as_i64() > r["gap_px"].as_i64()
+        });
+        // An explosion is no wall. The checker says so by finding no place for it.
+        let none = rows[4]["on_the_range"].as_array().unwrap();
+        assert!(none.iter().all(|r| r["cast"].is_null()), "{}", rows[4]);
+
+        v["pilot"] = json!("guided-2");
+        assert!(parse(&t, &v).is_err(), "round 3's pilot knows no jobs");
+        v["pilot"] = json!("guided-3");
+        v["jobs"]["2"]["job"] = json!("dance");
+        assert!(parse(&t, &v).is_err());
+    }
+
     #[test]
     fn mirrored_seats_visit_all_fifteen_maps_without_early_repeats() {
         let mut visits = vec![vec![0; 15]; 10];
@@ -945,6 +1200,10 @@ mod tests {
             let row = &info["maps"][i];
             assert_eq!(row["id"], *id);
             assert_eq!(row["duel_spawns"], json!(init.level.spawns[..2]));
+            assert_eq!(
+                row["table_spawns"],
+                json!(init.level.spawns[..table::SEATS])
+            );
             assert_eq!(row["gravity_pct"], init.config.gravity.pct());
             assert_eq!(init.config.wind, level.meta.wind());
         }

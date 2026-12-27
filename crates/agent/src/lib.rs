@@ -43,7 +43,7 @@ pub use aim::ShotParams;
 pub use bot::{Bot, BotKind};
 pub use control::{Controller, Rehearsal, StepReport, rehearse};
 pub use events::EventLog;
-pub use league::{LeaguePilot, LeagueStrategy, league_entries};
+pub use league::{LeaguePilot, LeagueStrategy, Thought, league_entries};
 pub use live::LiveBot;
 pub use obs::{Detail, Observation};
 pub use think::Mind;
