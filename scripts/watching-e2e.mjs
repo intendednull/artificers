@@ -105,7 +105,11 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
     const {replayWasQuiet} = await import('./live-reload-e2e.mjs');
     const before = await spectator.game();
     phase('reload the watcher after the cast');
+    await until('thirty seconds played', async () => (await host.game()).tick >= 1800);
     await reload([spectator]);
+    await until('viewer catch-up percent', async () =>
+      /^Catching up [0-9]{1,2}%$/.test((await spectator.snap()).nodes['hud.banner.turn']?.value), 10000);
+    await shot(spectator, 'viewer-progress');
     await check();
     requireState(replayWasQuiet(before, await spectator.game()), 'Watcher replayed or lost a past cast');
     requireState(!(await spectator.snap()).nodes['hud.toast.callout'], 'Watcher showed an old banner');
