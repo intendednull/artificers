@@ -75,6 +75,8 @@ pub enum DamageCause {
     Fall,
     /// Hitting a wall at speed.
     Slam,
+    /// A descending structure caught the player below it.
+    Crush,
 }
 
 /// Why an input was ignored (tech §2.2 rule 7, §5.3). Every peer rejects identically.
@@ -213,14 +215,14 @@ pub enum SimEvent {
     MatchEnded {
         outcome: Outcome,
     },
-    /// The last support of an authored structure gave way.
-    SupportLost { at: Px, mat: MatId },
     /// An artificer spawned or respawned (`lives-spec.md` §1, `hub-spec.md` §5.3).
     Respawned {
         artificer: ArtificerId,
         at: Px,
         fallback: bool,
     },
+    /// The last support of an authored structure gave way.
+    SupportLost { at: Px, mat: MatId },
 }
 
 /// A continuous-activity audio class. Indexes [`TickStats::classes`]; the names live in

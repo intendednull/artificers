@@ -1080,7 +1080,8 @@ impl AudioDirector {
                 self.handle_match_ended(*outcome);
                 return;
             }
-            SimEvent::SupportLost { .. } | SimEvent::Respawned { .. } => return,
+            SimEvent::SupportLost { at, .. } => (EventKey::SupportLost, Some((at.x, at.y))),
+            SimEvent::Respawned { .. } => return,
         };
         self.record_sustained_event(key, pos);
         self.fire_variant(key, pos, variant);
