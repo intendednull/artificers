@@ -1141,6 +1141,7 @@ async fn register_watch(
     )
     .unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
 }
+/// Private room and party ownership lookup. Returns the owning machine id or 404.
 async fn owns(State(app): State<Arc<App>>, req: Request) -> Response {
     let q = req.uri().query();
     if let Some(code) = query_param(q, "room").and_then(normalize_code) {

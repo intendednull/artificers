@@ -1893,6 +1893,10 @@ impl Net {
                     }
                     continue;
                 }
+                SessionEvent::Error(ErrorCode::CannotWatch) if !self.session.watching() => {
+                    crate::party::ticket_refused(self.session.watch_room());
+                    continue;
+                }
                 SessionEvent::WatchTicket(ticket) => {
                     crate::party::watch_ticket(self.session.watch_room().clone(), ticket.clone());
                     continue;
