@@ -303,13 +303,6 @@ pub(super) fn manager(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &U
                                 for (id, n) in rows(snap, TAB_CODEX_BOOK) {
                                     row(l, ctx, &id, n, lay, LIST_ROW);
                                 }
-                                for (id, n) in rows(snap, BTN_CODEX_AGAIN) {
-                                    let name = n.value.as_deref().unwrap_or("");
-                                    l.spawn(pocket::line()).with_children(|r| {
-                                        let label = format!("{} · {name}", n.label);
-                                        pocket::button(r, ctx, &id, n, lay, &label, None);
-                                    });
-                                }
                             });
                     });
                     body.spawn(Node {
@@ -333,6 +326,36 @@ pub(super) fn manager(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &U
                                 }
                             });
                         }
+                        // Beside the list, not at its end: always in view after a removal.
+                        let again = rows(snap, BTN_CODEX_AGAIN);
+                        if again.is_empty() {
+                            return;
+                        }
+                        if list_height(usable, compact) >= 270. && again.len() < 4 {
+                            side.spawn((
+                                Text::new(again[0].1.label.clone()),
+                                t.body_font_px(11.),
+                                TextColor(t.ash),
+                            ));
+                        }
+                        side.spawn(Node {
+                            flex_wrap: FlexWrap::Wrap,
+                            row_gap: Val::Px(4.),
+                            ..pocket::line()
+                        })
+                        .with_children(|r| {
+                            for (id, n) in again {
+                                let label = format!("+ {}", n.value.as_deref().unwrap_or(""));
+                                r.spawn(Node {
+                                    flex_grow: 1.,
+                                    min_width: Val::Percent(31.),
+                                    ..default()
+                                })
+                                .with_children(|cell| {
+                                    pocket::button(cell, ctx, &id, n, lay, &label, None);
+                                });
+                            }
+                        });
                     });
                 });
         });
