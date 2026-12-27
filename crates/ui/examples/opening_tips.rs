@@ -385,3 +385,81 @@ fn numeric_tips_reach_a_stationary_target_from_both_ends() {
 fn search_for_new_tips() {
     search();
 }
+
+/// Every spell at every power for the pairs without a tip: what comes closest, and what it leaves out.
+#[test]
+#[ignore = "a measurement"]
+fn look_closer() {
+    let set = content::load(&content::builtin::files()).unwrap();
+    let t = Arc::new(content::compile(&set).unwrap());
+    let books: Vec<_> = (content::starter::books(&t).unwrap().into_iter())
+        .map(|(book, _)| book)
+        .collect();
+    let levels = content::builtin::levels().unwrap();
+    let jobs: Vec<_> = [
+        (
+            "drowned_apothecary",
+            ["Ignis", "Volta", "Vial", "Geoclast"].as_slice(),
+        ),
+        ("crystal_conduit", &["Ignis", "Volta", "Vial", "Geoclast"]),
+        ("volcanic_forge", &["Ignis", "Volta", "Vial", "Geoclast"]),
+        ("gallows_bridges", &["Geoclast"]),
+        ("powder_mill", &["Geoclast"]),
+    ]
+    .iter()
+    .flat_map(|(id, names)| names.iter().map(move |n| (*id, *n)))
+    .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&(id, name)) = jobs.get(n) else {
+                        return;
+                    };
+                    let level = &levels.iter().find(|(l, _)| *l == id).unwrap().1;
+                    let book = books.iter().find(|b| b.name.as_str() == name).unwrap();
+                    let cfg = duel_config(&t, level);
+                    let ends = ENDS.map(|seed| opening(&t, level, book, seed, cfg.clone()));
+                    let mut found = Vec::new();
+                    for slot in 0..7u8 {
+                        let me = ends[0].turn().active_artificer.unwrap();
+                        let all = ends[0].artificers();
+                        if all.iter().find(|a| a.id == me).unwrap().cooldowns[usize::from(slot)] > 0 {
+                            continue;
+                        }
+                        for power in [100u8, 92, 84, 76, 68, 60, 50] {
+                            // (damage, own damage) of the worse ledge at each angle
+                            let line: Vec<(u32, u32)> = (-20..=88)
+                                .map(|a| {
+                                    let (x, xs, _) = cast_slot(&ends[0], slot, a, power);
+                                    if x == 0 {
+                                        return (0, xs);
+                                    }
+                                    let (y, ys, _) = cast_slot(&ends[1], slot, a, power);
+                                    (x.min(y), xs.max(ys))
+                                })
+                                .collect();
+                            for (own, limit) in [("safe", 0), ("own<=10", 10)] {
+                                let mut from = None;
+                                for (i, &(them, us)) in line.iter().chain([&(0, 0)]).enumerate() {
+                                    if them > 0 && us <= limit {
+                                        from.get_or_insert(i);
+                                    } else if let Some(f) = from.take() {
+                                        let mid = usize::midpoint(f, i - 1);
+                                        found.push((i - f, power, line[mid].0, slot + 1, mid as i32 - 20, own));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    found.sort_unstable();
+                    found.reverse();
+                    let best: Vec<_> = found.iter().take(8).collect();
+                    println!("NEAR {id} {name} (degrees wide, power, damage, shortcut, middle, own): {best:?}");
+                }
+            });
+        }
+    });
+}
