@@ -26,6 +26,9 @@
 //   --verbose                 Log executed commands and page console output
 //   --smoke                   Run scripts/qa-seat-smoke.mjs
 //
+// With UI_WALK_MESA=1, LIBGL_ALWAYS_SOFTWARE=1 and an Xvfb display it draws with Mesa instead of SwiftShader.
+// RELAY_STATIC_DIR names another web build than dist/.
+//
 // Seat directory files:
 //   commands.jsonl   Agent appends one JSON command per line (terminated by \n)
 //   acks.jsonl       Seat appends {seq, ok, error?, took_ms} after eyes are refreshed
@@ -48,7 +51,12 @@ import { rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { tapTouch } from './walk-input.mjs';
 import { acceptWelcome, assertNoWelcome } from './welcome-e2e.mjs';
+
+// The state of the match, and who stands where with how much health. `observe` fails outside a match.
+const GAME = `(() => { const g = window.__artificers_game; if (!g) return null; const s = g.state(); let o = null;
+  try { o = g.observe('brief'); } catch {} return s && {...s, observed: typeof o === 'string' ? JSON.parse(o) : o}; })()`;
 
 // Keep the bridge global name in one constant (renamed to __artificers_ui in Pass B).
 const UI_BRIDGE_GLOBAL = '__artificers_ui';
@@ -89,9 +97,11 @@ Commands (append JSON lines to <dir>/commands.jsonl):
   {"op":"look"}
   {"op":"click","id":"station.hub.simulator"}
   {"op":"click","id":"btn.title.create_room"}
+  {"op":"double","id":"card.craft.rune.bounce"}
   {"op":"click_at","x":760,"y":280,"hold_ms":600}
   {"op":"hover","id":"card.craft.rune.0"}
   {"op":"drag","from":[480,170],"to":[400,200],"steps":8}
+  {"op":"drag","from":[480,170],"to":[400,200],"shot":true}  (also held.png: the screen before letting go)
   {"op":"select","id":"select.lobby.turn_timer","option":"Unlimited"}
   {"op":"key","key":"KeyD","hold_ms":400}
   {"op":"type","id":"input.create.player_name","text":"Morgana"}
@@ -99,6 +109,13 @@ Commands (append JSON lines to <dir>/commands.jsonl):
   {"op":"wait","ms":500}
   {"op":"wait","until":{"phase":"action","my_turn":true},"timeout_ms":30000}
   {"op":"reload"}
+  {"op":"open","path":"/#p=CODE"}    (with --cold NAME the seat has not opened the game yet)
+  {"op":"game"}                      (the match state of the page, into game.json)
+  {"op":"film","name":"cast-1","ms":4000,"every":250}  (pictures and match state, into film/cast-1)
+  {"op":"file","id":"btn.profile.import","path":"tests/profiles/three-slots.artificers"}
+  {"op":"scroll","at":"tab.codex.book.1","dy":300}
+  {"op":"close"}                     (the page is closed; "open" brings the person back)
+  {"op":"viewport","w":800,"h":360}  (a phone turned round)
   {"op":"quit"}`);
 }
 
@@ -114,7 +131,7 @@ function parseViewport(raw) {
 }
 
 function isPhoneViewport(w, h) {
-  return w <= 960 && h <= 480;
+  return (w <= 960 && h <= 480) || (w <= 480 && h <= 960);
 }
 
 function normalizeTurnTimer(raw) {
@@ -165,6 +182,8 @@ function parseArgs(argv) {
       opts.viewport = argv[++i];
     } else if (a === '--relay-origin') {
       opts.relayOrigin = argv[++i];
+    } else if (a === '--cold') {
+      opts.cold = [...(opts.cold ?? []), argv[++i]];
     } else if (a === '--turn-timer') {
       opts.turnTimer = argv[++i];
     } else if (a === '--events') {
@@ -325,6 +344,7 @@ class QaSeat {
     this.w = cfg.w;
     this.h = cfg.h;
     this.touch = cfg.touch;
+    this.cold = !!cfg.cold;
     this.send = send;
     this.evaluate = evaluate;
     this.pageUrl = pageUrl;
@@ -440,6 +460,12 @@ class QaSeat {
       await this.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, this.sid);
     }
 
+    if (this.cold) {
+      // A visitor who has not opened the game yet. The first command is `open`.
+      this.ready = true;
+      await writeFile(this.metaPath, JSON.stringify({ name: this.name, ready: true, cold: true }, null, 2));
+      return;
+    }
     await this.send('Page.navigate', { url: this.pageUrl }, this.sid);
     await this.waitBridgeReady();
     await acceptWelcome({send:this.send, evaluate:this.evaluate, sid:this.sid, mobile:this.touch});
@@ -693,11 +719,14 @@ class QaSeat {
   async pointerClick(p, { button = 'left', holdMs = 0 } = {}) {
     if (this.touch && button === 'left') {
       const pt = { id: this.nextTouchId++, x: p.x, y: p.y };
-      await this.touchDispatch('touchStart', [pt]);
-      if (holdMs > 0) await sleep(holdMs);
-      else await this.synced();
-      await this.touchDispatch('touchEnd', [pt]);
-      await this.synced();
+      if (holdMs > 0) {
+        await this.touchDispatch('touchStart', [pt]);
+        await sleep(holdMs);
+        await this.touchDispatch('touchEnd', [pt]);
+        await this.synced();
+      } else {
+        await tapTouch(pt, this.touchDispatch.bind(this), this.synced.bind(this));
+      }
       return;
     }
     await this.mouseEvent('mouseMoved', p);
@@ -709,17 +738,19 @@ class QaSeat {
     await this.synced();
   }
 
-  async pointerDrag(points, { stepMs = 16, holdEndMs = 0 } = {}) {
+  async pointerDrag(points, { stepMs = 16, holdStartMs = 0, holdEndMs = 0, atEnd = null } = {}) {
     if (points.length < 2) throw new Error('drag requires at least 2 points');
     if (this.touch) {
       const id = this.nextTouchId++;
+      // Waiting for a frame here would turn the start of a drag into a long press on a slow page.
       await this.touchDispatch('touchStart', [{ id, x: points[0].x, y: points[0].y }]);
-      await this.synced();
+      if (holdStartMs > 0) await sleep(holdStartMs);
       for (const pt of points.slice(1)) {
         await this.touchDispatch('touchMove', [{ id, x: pt.x, y: pt.y }]);
         await sleep(Math.max(8, stepMs));
       }
       if (holdEndMs > 0) await sleep(holdEndMs);
+    if (atEnd) await atEnd();
       const last = points.at(-1);
       await this.touchDispatch('touchEnd', [{ id, x: last.x, y: last.y }]);
       await this.synced();
@@ -734,6 +765,7 @@ class QaSeat {
       await sleep(Math.max(8, stepMs));
     }
     if (holdEndMs > 0) await sleep(holdEndMs);
+    if (atEnd) await atEnd();
     await this.mouseEvent('mouseReleased', points.at(-1), { button: 'left', buttons: 0 });
     await this.synced();
   }
@@ -1132,6 +1164,21 @@ class QaSeat {
         return;
       }
 
+      case 'double': {
+        const p = centerOf((await this.requireNode(cmd.id)).bounds);
+        // Sent in one go: the game wants both within 450 ms.
+        if (this.touch) {
+          const taps = [0, 1].map(() => ({ id: this.nextTouchId++, x: p.x, y: p.y }));
+          await Promise.all(taps.flatMap((t) => [this.touchDispatch('touchStart', [t]), this.touchDispatch('touchEnd', [t])]));
+        } else {
+          await this.mouseEvent('mouseMoved', p);
+          await this.synced();
+          await Promise.all([1, 2].flatMap(() => ['mousePressed', 'mouseReleased'].map((type) => this.mouseEvent(type, p, { button: 'left' }))));
+        }
+        await this.synced();
+        return;
+      }
+
       case 'click_at': {
         if (typeof cmd.x !== 'number' || typeof cmd.y !== 'number') {
           throw new Error('click_at requires numeric "x" and "y"');
@@ -1168,7 +1215,15 @@ class QaSeat {
         }
         await this.pointerDrag(pts, {
           stepMs: Number(cmd.step_ms ?? 16),
+          holdStartMs: Number(cmd.hold_start_ms ?? 0),
           holdEndMs: Number(cmd.hold_end_ms ?? 0),
+          // What the screen looks like just before letting go, into held.png and held.json.
+          atEnd: cmd.shot ? async () => {
+            const {data} = await this.send('Page.captureScreenshot', {format: 'png'}, this.sid);
+            await writeFile(join(this.dir, 'held.png'), Buffer.from(data, 'base64'));
+            await writeFile(join(this.dir, 'held.json'),
+              JSON.stringify(await this.evaluate(GAME, this.sid)));
+          } : null,
         });
         return;
       }
@@ -1199,6 +1254,75 @@ class QaSeat {
 
       case 'wait':
         await this.doWait(cmd);
+        return;
+
+      case 'open': {
+        // A link, as another person would tap it: nothing is accepted or typed for them.
+        if (typeof cmd.path !== 'string') throw new Error('open requires "path", such as "/#p=CODE"');
+        await this.send('Page.navigate', { url: 'about:blank' }, this.sid);
+        await this.send('Page.navigate', { url: new URL(cmd.path, this.pageUrl).href }, this.sid);
+        await this.waitBridgeReady();
+        await this.synced();
+        this.cold = false;
+        return;
+      }
+
+      case 'game':
+        // What the game itself says, for things that are drawn and are no control.
+        await writeFile(join(this.dir, 'game.json'),
+          JSON.stringify(await this.evaluate(GAME, this.sid)));
+        return;
+
+      case 'film': {
+        // What a player sees for a while: a picture every so often, and what the game says at that moment.
+        const dir = join(this.dir, 'film', String(cmd.name).replace(/[^A-Za-z0-9_-]/g, '-'));
+        await mkdir(dir, {recursive: true});
+        const t0 = Date.now(), log = [];
+        for (let n = 0; Date.now() - t0 < Number(cmd.ms ?? 3000); n++) {
+          const at = Date.now() - t0;
+          const {data} = await this.send('Page.captureScreenshot', {format: 'jpeg', quality: 80}, this.sid);
+          await writeFile(join(dir, `${String(n).padStart(3, '0')}.jpg`), Buffer.from(data, 'base64'));
+          log.push({n, at, game: await this.evaluate(GAME, this.sid)});
+          await sleep(Math.max(0, Number(cmd.every ?? 250) - (Date.now() - t0 - at)));
+        }
+        await writeFile(join(dir, 'log.json'), JSON.stringify(log));
+        return;
+      }
+
+      case 'file': {
+        // Chooses a file in the dialog that `id` opens.
+        await this.send('Page.setInterceptFileChooserDialog', {enabled: true}, this.sid);
+        await this.executeCommand({op: 'click', id: cmd.id});
+        const {result} = await this.send('Runtime.evaluate',
+          {expression: 'document.querySelector("input[type=file]:not([accept])")'}, this.sid);
+        if (!result.objectId) throw new Error('no file dialog');
+        await this.send('DOM.setFileInputFiles', {objectId: result.objectId, files: [resolve(cmd.path)]}, this.sid);
+        await this.synced();
+        return;
+      }
+
+      case 'scroll': {
+        // A wheel turn, or a finger's swipe: `dy` down the list.
+        const a = await this.resolvePoint(cmd.at, {requireEnabled: false}), dy = Number(cmd.dy);
+        if (this.touch) await this.pointerDrag(Array.from({length: 9}, (_, i) => ({x: a.x, y: a.y - (dy * i) / 8})), {stepMs: 20});
+        else await this.send('Input.dispatchMouseEvent', {type: 'mouseWheel', x: a.x, y: a.y, deltaX: 0, deltaY: dy}, this.sid);
+        await sleep(150);
+        await this.synced();
+        return;
+      }
+
+      case 'close':
+        // The page and its connections are gone, its storage stays.
+        await this.send('Page.navigate', { url: 'about:blank' }, this.sid);
+        this.cold = true;
+        return;
+
+      case 'viewport':
+        this.w = Number(cmd.w);
+        this.h = Number(cmd.h);
+        await this.send('Emulation.setDeviceMetricsOverride',
+          { width: this.w, height: this.h, deviceScaleFactor: 1, mobile: this.touch }, this.sid);
+        await this.synced();
         return;
 
       case 'reload':
@@ -1272,14 +1396,14 @@ class QaSeat {
           this.log(`#${seq} ${rawLine}`);
           await this.executeCommand(cmd);
           // Apply --turn-timer via real clicks right after entering an admin lobby, before acking.
-          if (!this.closed) await this.maybeApplyTurnTimer();
+          if (!this.closed && !this.cold) await this.maybeApplyTurnTimer();
         } catch (e) {
           ok = false;
           error = e?.message ?? String(e);
           this.log(`#${seq} ERROR: ${error}`);
         }
         // Always refresh eyes BEFORE writing acks.jsonl so polling agents read fresh ui.md + screen.png.
-        await this.refreshEyes().catch((e) => {
+        if (!this.cold) await this.refreshEyes().catch((e) => {
           if (ok) {
             ok = false;
             error = `eye refresh failed: ${e.message}`;
@@ -1319,7 +1443,7 @@ async function runMain() {
     process.exit(code);
   }
 
-  const seatConfigs = buildSeatConfigs(opts);
+  const seatConfigs = buildSeatConfigs(opts).map((s) => ({ ...s, cold: !!opts.cold?.includes(s.name) }));
   const turnTimer = normalizeTurnTimer(opts.turnTimer);
 
   // --- Relay startup (local scripts/relay-local.sh by default unless --relay-origin is given).
@@ -1352,8 +1476,11 @@ async function runMain() {
 
   const maxW = Math.max(...seatConfigs.map((s) => s.w));
   const maxH = Math.max(...seatConfigs.map((s) => s.h));
+  // The bounded software renderer of ui-walk.mjs: real-time play is far too slow on SwiftShader.
+  const mesa = process.env.UI_WALK_MESA === '1';
+  if (mesa && (!process.env.DISPLAY || process.env.LIBGL_ALWAYS_SOFTWARE !== '1'))
+    throw new Error('UI_WALK_MESA needs a virtual X display and LIBGL_ALWAYS_SOFTWARE=1');
   const chromeArgs = [
-    '--headless=new',
     '--mute-audio',
     '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
@@ -1363,8 +1490,9 @@ async function runMain() {
     '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding',
     '--disable-backgrounding-occluded-windows',
-    '--use-angle=swiftshader',
-    '--enable-unsafe-swiftshader',
+    ...(mesa ? ['--ozone-platform=x11', '--use-gl=angle', '--use-angle=gl', '--enable-webgl', '--ignore-gpu-blocklist',
+      '--disable-software-rasterizer', '--disable-gpu-compositing', '--num-raster-threads=1'] :
+      ['--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']),
   ];
   if (process.env.CHROME_HOST_RULES) {
     chromeArgs.push(`--host-resolver-rules=${process.env.CHROME_HOST_RULES}`);

@@ -1,0 +1,77 @@
+name: First player
+
+# Plays the next versions as a person would and keeps films and pictures. Throwaway, only on this branch: a read-only token,
+# no secrets. The web builds come from finished runs of the release checks; `targets.json` says from which.
+on:
+  push:
+    branches: [wip/first-player]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: first-player
+  cancel-in-progress: true
+
+jobs:
+  targets:
+    name: What is played
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      plays: ${{ steps.read.outputs.plays }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: read
+        run: echo "plays=$(jq -c . scripts/first-player/targets.json)" >> "$GITHUB_OUTPUT"
+
+  play:
+    name: ${{ matrix.play.story }} on ${{ matrix.play.commit }}
+    needs: targets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        play: ${{ fromJSON(needs.targets.outputs.plays) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: ${{ matrix.play.run }}
+          github-token: ${{ github.token }}
+      - name: Old profiles of the version that is played
+        if: matrix.play.story == 'codex'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.play.commit }}
+          path: played
+          sparse-checkout: tests/profiles
+          persist-credentials: false
+      - name: Play
+        shell: bash
+        env:
+          STORY: ${{ matrix.play.story }}
+        run: |
+          chmod +x out/relay
+          nix develop .#browser --command scripts/first-player/run.sh films "$STORY" | tee play.txt
+          tail -40 play.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep films and pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: films-${{ matrix.play.story }}
+          path: films
+          retention-days: 1
