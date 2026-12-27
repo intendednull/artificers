@@ -103,7 +103,7 @@ fn emitter_workshop(layout: LayoutMode) -> Coverage {
         cov.activated.insert(id);
     };
     act(&mut shell, &mut cov, STATION_HUB_CRAFTING.id());
-    act(&mut shell, &mut cov, TAB_CRAFT_CUSTOM.at(0).unwrap());
+    act(&mut shell, &mut cov, BTN_CRAFT_ADD_BOOK.id());
     let cards = shell.snapshot_arc();
     for (id, n) in &cards.nodes {
         if n.role == ui::Role::Card {
@@ -154,12 +154,156 @@ fn emitter_workshop(layout: LayoutMode) -> Coverage {
     cov
 }
 
+/// Every place in the longest list of books, beside the editor and in the full list.
+fn long_codex(layout: LayoutMode) -> Coverage {
+    use ui::ids::*;
+    use ui::shell::HeadlessShell;
+    let mut shell = HeadlessShell::stub();
+    shell.set_layout(layout);
+    let mut book = shell.model.catalog().presets[0].clone();
+    let places = TAB_CODEX_BOOK.all().len();
+    let entries = (0..places - shell.model.catalog().presets.len())
+        .map(|i| {
+            book.name = format!("Book {i}");
+            ui::codex::WireEntry {
+                handle: Some(i as u32),
+                book: proto::encode(&book),
+                ..Default::default()
+            }
+        })
+        .collect();
+    let wire = ui::codex::Wire {
+        entries,
+        hidden: 2,
+        ..Default::default()
+    };
+    shell.act(ui::UiAction::Loaded {
+        key: ui::model::keys::CODEX.into(),
+        bytes: Some(proto::encode(&wire)),
+    });
+    let mut cov = Coverage::default();
+    let mut click = |shell: &mut HeadlessShell, id: QaId| {
+        cov.observe(&shell.snapshot());
+        assert!(shell.snapshot_arc().nodes[&id].enabled, "{id}");
+        shell.act(ui::UiAction::Click(id.clone()));
+        cov.activated.insert(id);
+        cov.observe(&shell.snapshot());
+    };
+    click(&mut shell, STATION_HUB_CRAFTING.id());
+    for i in 0..places as u16 {
+        click(&mut shell, BTN_CRAFT_BOOKS.id());
+        click(&mut shell, TAB_CODEX_BOOK.at(i).unwrap());
+        click(&mut shell, BTN_CODEX_CLOSE.id());
+        click(&mut shell, TAB_CRAFT_BOOK.at(i).unwrap());
+        assert_eq!(shell.model.open_book(), Some(usize::from(i)));
+    }
+    // Take every ready-made book out and add each one again.
+    click(&mut shell, BTN_CRAFT_BOOKS.id());
+    click(&mut shell, BTN_CODEX_SORT.id());
+    click(&mut shell, BTN_CODEX_UNDO.id());
+    shell.act(ui::UiAction::Type {
+        id: INPUT_CODEX_FIND.id(),
+        text: "book 7".into(),
+    });
+    click(&mut shell, BTN_CODEX_FIND_CLEAR.id());
+    let again = BTN_CODEX_AGAIN.all();
+    for _ in &again {
+        click(&mut shell, TAB_CODEX_BOOK.at(0).unwrap());
+        click(&mut shell, BTN_CODEX_REMOVE.id());
+    }
+    // From the last button on, because the ones behind it move up.
+    for id in again.into_iter().rev() {
+        click(&mut shell, id);
+    }
+    cov.activated.insert(INPUT_CODEX_FIND.id());
+    cov
+}
+
+#[test]
+fn watching_controls_work_in_both_layouts() {
+    for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
+        watching(layout);
+    }
+}
+
+fn watching(layout: LayoutMode) -> Coverage {
+    use ui::ids::*;
+    use ui::shell::RoomService;
+    use ui::{UiAction, UiEffect};
+    let mut shell = ui::shell::HeadlessShell::stub();
+    shell.set_layout(layout);
+    let mut cov = Coverage::default();
+    let state = proto::PartyState {
+        code: proto::derive_party_code(&proto::PartySecret([7; 16])),
+        leader: proto::MemberId(1),
+        members: vec![
+            proto::PartyMember {
+                id: proto::MemberId(1),
+                name: "Ada".into(),
+                presence: proto::Presence::InMatch,
+                online: true,
+            },
+            proto::PartyMember {
+                id: proto::MemberId(2),
+                name: "Mara".into(),
+                presence: proto::Presence::InLab,
+                online: true,
+            },
+        ],
+        open: true,
+        members_can_launch: true,
+        game: Some(proto::RoomCode("234567".into())),
+        lab: None,
+        practice: None,
+        watchable: true,
+    };
+    let m = &mut shell.model;
+    m.update(UiAction::Party(ui::PartyUiEvent::Welcome {
+        member_id: proto::MemberId(2),
+        state: Box::new(state),
+    }));
+    let mut click = |m: &mut ui::UiModel, id: FixedId| {
+        let s = m.view();
+        cov.observe(&s);
+        assert!(s.nodes[&id.id()].enabled);
+        cov.activated.insert(id.id());
+        m.update(UiAction::Click(id.id()))
+    };
+    let effects = click(m, BTN_PARTY_WATCH);
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, UiEffect::WatchRoom { .. }))
+    );
+    let mut rooms = ui::shell::LoopbackRooms::new(proto::BlobHash(1));
+    let mut lobby = rooms
+        .join(&proto::RoomCode("234567".into()), "Bo")
+        .into_iter()
+        .find_map(|a| match a {
+            UiAction::RoomJoined { lobby, .. } => Some(lobby),
+            _ => None,
+        })
+        .unwrap();
+    lobby.started = true;
+    m.update(UiAction::RoomJoined { lobby, seat: None });
+    m.update(UiAction::Watchers(vec!["Mara".into()]));
+    click(m, BTN_HUD_WATCHERS);
+    m.update(UiAction::CameraFree(true));
+    click(m, BTN_HUD_FOLLOW);
+    assert!(!m.camera_free());
+    assert!(click(m, BTN_HUD_LEAVE).contains(&UiEffect::LeaveRoom));
+    assert!(m.watching_room().is_none());
+    cov
+}
+
 #[test]
 fn suites_pass_headless() {
     let all = suites();
     assert!(all.len() >= 4, "expected suites A, C, D, E");
     let mut cov = first_visits(LayoutMode::Desktop);
     cov.merge(&emitter_workshop(LayoutMode::Desktop));
+    cov.merge(&watching(LayoutMode::Desktop));
+    cov.merge(&long_codex(LayoutMode::Desktop));
     let mut failures = Vec::new();
     for (path, suite) in &all {
         let r = walk::run_suite(suite);
@@ -212,6 +356,8 @@ fn mobile_suites_pass_headless() {
     assert!(!all.is_empty(), "expected tests/ui/mobile/suite_*.json");
     let mut cov = first_visits(LayoutMode::CompactTouch);
     cov.merge(&emitter_workshop(LayoutMode::CompactTouch));
+    cov.merge(&watching(LayoutMode::CompactTouch));
+    cov.merge(&long_codex(LayoutMode::CompactTouch));
     let mut failures = Vec::new();
     for (path, suite) in &all {
         assert_eq!(

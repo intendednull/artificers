@@ -197,6 +197,8 @@ pub struct Core {
     pub joystick_state: Option<crate::pointer::JoystickState>,
     /// Preserved vertical scroll offsets (UI logical px) per `ScrollClip` container key across rebuilds.
     pub scroll_offsets: BTreeMap<&'static str, f32>,
+    /// A book was just opened: the lists of books have to show it.
+    pub reveal_book: Option<usize>,
     /// Currently displayed universal tooltip (`"<qa_id>: <title>"`), mirrored for inspection.
     pub active_tooltip: Option<String>,
     /// Live renderer visuals & accessibility config mirrored each frame.
@@ -280,6 +282,7 @@ impl Core {
             rail_drag: None,
             joystick_state: None,
             scroll_offsets: BTreeMap::new(),
+            reveal_book: None,
             active_tooltip: None,
             runtime_visuals: RuntimeVisuals::default(),
             last_observed: None,
@@ -413,6 +416,8 @@ impl Core {
             self.cancel_cast_pending = true;
         }
         let previous_selection = self.shell.model.selection_revision();
+        let open_book = self.shell.model.open_book();
+        let search = self.shell.model.book_search().to_owned();
         self.shell.act(action);
         if self.mode == Mode::Real
             && self.shell.model.selection_revision() != previous_selection
@@ -441,6 +446,13 @@ impl Core {
             self.scroll_offsets.clear();
         } else if next_snap.open_modals != modals {
             self.scroll_offsets.remove("modal.body");
+        }
+        let now_open = self.shell.model.open_book();
+        if now_open != open_book {
+            self.reveal_book = now_open;
+        } else if self.shell.model.book_search() != search {
+            // Fewer or more rows: back to the open one, or to the top if it is not among them.
+            self.reveal_book = now_open;
         }
         self.flush_effects();
         if self.shell.model.last_rejection().is_some() {

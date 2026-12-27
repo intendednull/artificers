@@ -139,6 +139,11 @@ state machine and its protocol do not change (§4.4).
 
 ### 4.1 Shape
 
+Party protocol 2 adds `Watching` presence and a public `watchable` flag. A watching member
+appears as a ghost in the Lab. A member waiting for a free place is labelled Waiting. The
+visible inactivity timer pauses during a running match watched on screen. Hidden tabs still
+disconnect after five minutes.
+
 - **`PartyCore`**: a pure state machine in `proto`, beside `RoomCore`, hosted by the relay under
   a **party code**. It reuses the room machinery unchanged: Crockford codes, owner discovery
   (`/internal/owns`), `fly-replay` to the owning Machine, export and import on drain
@@ -227,7 +232,12 @@ Working names; the PM lands the types.
   outside code is never announced, and neither is the room that follows it. While friends play, a
   member in the Lab sees that they are in a match and is not sent to it. The last one out of a
   room clears it; while someone is still there, it stays the party's.
-- A member who misses the start can spectate; a turn-based match has no mid-match seat join.
+- A member who misses the start can watch an announced turn match from the Lab or party panel.
+  The room challenges the page. The party signs for the connected member under their party name.
+  The creator offers a one-use ticket. Only the party and room servers hold the key.
+  Viewers receive enough inputs and books to simulate the entire match.
+  Players see every viewer. The page hides rival casting controls. See [Watching](watching-plan.md).
+  Live Trials and peer-hosted rooms do not offer this option.
 - Rooms, their lobby, their protocol and their tokens are untouched. A room can still be joined
   by code from outside any party.
 

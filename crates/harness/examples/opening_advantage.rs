@@ -38,7 +38,9 @@ fn play(t: &Arc<Tables>, init: &MatchInit, shake: shake::Shake) -> (&'static str
     let info = MatchInfo::from_init(init);
     let first = sim.turn().active_seat.unwrap();
     let team = init.seats[usize::from(first.0)].team;
-    let mut controls = [SeatId(0), SeatId(1)].map(Controller::new);
+    let mut controls: Vec<_> = (0..init.seats.len())
+        .map(|i| Controller::new(SeatId(i as u8)))
+        .collect();
     let mut events = vec![];
     let mut ko = false;
     let mut turns = 0;
@@ -74,11 +76,29 @@ fn play(t: &Arc<Tables>, init: &MatchInit, shake: shake::Shake) -> (&'static str
     }
 }
 
+#[path = "opening_advantage/starts.rs"]
+mod starts;
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let part: usize = args[1].parse().unwrap();
     let parts: usize = args[2].parse().unwrap();
     assert!(part < parts);
+    if args.get(3).is_some_and(|x| x == "rosters") {
+        return starts::rosters(part, parts, args[4].parse().unwrap());
+    }
+    if args.get(3).is_some_and(|x| x == "compare" || x == "hold") {
+        return starts::compare(
+            part,
+            parts,
+            args[4].parse().unwrap(),
+            args[5].parse().unwrap(),
+            &args[6..],
+            args[3] == "hold",
+        );
+    }
+    if args.get(3).is_some_and(|x| x == "starts") {
+        return starts::scan(part, parts, args[4].parse().unwrap());
+    }
     let (t, starters) = harness::play::content().unwrap();
     let bot = SeatKind::Bot(BotKind::Tactical);
     assert_eq!(starters.len(), 5);

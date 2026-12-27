@@ -90,6 +90,8 @@ pub struct MergeReport {
     /// Incoming items skipped because adding them would exceed a §1 cap (populated in
     /// [`MergeMode::FileImport`]).
     pub skipped_over_cap: Vec<SkippedEntry>,
+    /// Equal creations that became one: `(id that is gone, id that stays)`.
+    pub collapsed: Vec<([u8; 16], [u8; 16])>,
 }
 
 /// Content hash for an [`Item`]: `xxh3_64` over `(kind, name, deleted, provenance, bytes)` (§4).
@@ -291,11 +293,35 @@ pub fn merge_with_mode(
         }
     }
 
+    // Two equal creations that one side holds together were made on purpose. Only copies that the
+    // sides made apart, such as the same conflict copy on two devices, are one creation.
+    let together = |a: &[u8; 16], b: &[u8; 16]| {
+        [&local_items, &remote_items].into_iter().any(|side| {
+            [a, b]
+                .into_iter()
+                .all(|id| side.get(id).is_some_and(|i| !i.deleted))
+        })
+    };
+    let mut same: Vec<Vec<usize>> = Vec::new();
     for mut indices in dup_groups.into_values() {
+        indices.sort_by_key(|&idx| merged_items[idx].0.id);
+        let first = same.len();
+        for idx in indices {
+            let id = merged_items[idx].0.id;
+            let home = same[first..]
+                .iter()
+                .position(|g| g.iter().all(|&o| !together(&merged_items[o].0.id, &id)));
+            match home {
+                Some(g) => same[first + g].push(idx),
+                None => same.push(vec![idx]),
+            }
+        }
+    }
+
+    for indices in same {
         if indices.len() <= 1 {
             continue;
         }
-        indices.sort_by_key(|&idx| merged_items[idx].0.id);
         let survivor = indices[0];
         let max_updated = indices
             .iter()
@@ -323,6 +349,9 @@ pub fn merge_with_mode(
         merged_items[survivor].1 = any_from_local;
 
         for &loser in &indices[1..] {
+            report
+                .collapsed
+                .push((merged_items[loser].0.id, merged_items[survivor].0.id));
             let item = &mut merged_items[loser].0;
             item.deleted = true;
             item.bytes.clear();
@@ -375,6 +404,14 @@ pub fn merge_with_mode(
             }
             let mut counts = local_live_counts;
             let mut kept = Vec::with_capacity(merged_items.len());
+            // If not everything fits, creations that this profile never had come before those that
+            // the player deleted here.
+            let deleted_here = |item: &Item| {
+                local_items
+                    .get(&item.id)
+                    .is_some_and(|l| l.deleted && !item.deleted)
+            };
+            merged_items.sort_by_key(|(item, _)| (deleted_here(item), item.id));
             for (item, from_local) in merged_items {
                 if item.deleted || from_local {
                     kept.push(item);
@@ -389,9 +426,14 @@ pub fn merge_with_mode(
                             name: item.name,
                             reason: SkipReason::OverCap,
                         });
+                        // It stays deleted.
+                        if let Some(l) = local_items.get(&item.id).filter(|l| l.deleted) {
+                            kept.push((*l).clone());
+                        }
                     }
                 }
             }
+            kept.sort_by_key(|i| i.id);
             kept
         }
     };

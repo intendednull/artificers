@@ -276,31 +276,6 @@ mod tests {
     }
 
     #[test]
-    fn an_untouched_codex_is_a_new_book() {
-        let mut m = super::super::tests::workshop(); // clears a spell of the first Codex
-        let tab = |m: &UiModel, i| {
-            m.view().nodes[&ids::TAB_CRAFT_CUSTOM.at(i).unwrap()]
-                .label
-                .clone()
-        };
-        assert_eq!(
-            [0, 1, 2].map(|i| tab(&m, i)),
-            ["Codex 1", "New book", "New book"]
-        );
-        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
-        assert_eq!(tab(&m, 1), "New book", "a look changes nothing");
-        let field = |m: &UiModel| {
-            m.view().nodes[&ids::INPUT_CRAFT_BOOK_NAME.id()]
-                .value
-                .clone()
-        };
-        assert_eq!(field(&m).as_deref(), Some("New book"));
-        tap(&mut m, "bounce");
-        assert_eq!(tab(&m, 1), "Codex 2");
-        assert_eq!(field(&m).as_deref(), Some("Codex 2"));
-    }
-
-    #[test]
     fn a_spell_with_one_piece_offers_the_examples_in_its_row() {
         let mut m = super::super::tests::workshop();
         let offer = ids::BTN_CRAFT_RAIL_COMBOS.id();

@@ -486,13 +486,40 @@ pub fn is_focusable_node(n: &ui::UiNode) -> bool {
         )
 }
 
+/// In the list of books a held key must not remove, add or copy one book after another. Walking
+/// through the list and moving a book in it may repeat.
+fn spent_in_books(key: KeyCode, focus: Option<&QaId>) -> bool {
+    match key {
+        KeyCode::Delete => true,
+        KeyCode::Space => focus.is_some_and(|id| {
+            let s = id.as_str();
+            s.starts_with("btn.codex.") && !matches!(s, "btn.codex.up" | "btn.codex.down")
+        }),
+        _ => false,
+    }
+}
+
+/// Where Tab goes from a text field. One that Tab cannot reach is only left.
+fn tab_from_text(order: &[QaId], field: &QaId, back: bool) -> Option<QaId> {
+    let reachable = order.contains(field);
+    reachable
+        .then(|| step_focus(order, Some(field), back))
+        .flatten()
+}
+
 /// Deterministic visual reading-order list of focusable widgets in the active modal (or screen).
 pub fn focusable_order(snap: &ui::UiSnapshot, bounds: &BTreeMap<QaId, ui::Rect>) -> Vec<QaId> {
     let filter_by_bounds = !bounds.is_empty();
     let mut items: Vec<(QaId, Option<ui::Rect>)> = snap
         .nodes
         .iter()
-        .filter(|(id, n)| is_focusable_node(n) && (!filter_by_bounds || bounds.contains_key(*id)))
+        .filter(|(id, n)| {
+            // Tab also reaches the name and the search in the list of books. Other text fields are left out, so
+            // that shortcuts never end up as text in them.
+            is_focusable_node(n)
+                || (n.enabled && matches!(id.as_str(), "input.codex.name" | "input.codex.find"))
+        })
+        .filter(|(id, _)| !filter_by_bounds || bounds.contains_key(*id))
         .map(|(id, _)| (id.clone(), bounds.get(id).copied()))
         .collect();
     if filter_by_bounds {
@@ -1077,6 +1104,15 @@ pub fn pointer_and_keys(
                 let (_, pa, ca) = pinch_samples[0];
                 let (_, pb, cb) = pinch_samples[1];
                 pointer.pinch = eval_pinch(pa, pb, ca, cb);
+            } else if c.shell.model.watching()
+                && let [(_, last, pos)] = pinch_samples.as_slice()
+                && last != pos
+            {
+                pointer.pinch = crate::pointer::PinchDelta {
+                    zoom_ratio: 1.,
+                    pan_px: *pos - *last,
+                    active: true,
+                };
             }
 
             // 3. Canceled fingers (abort cleanly, zero click / zero cast).
@@ -1703,6 +1739,17 @@ pub fn pointer_and_keys(
                     .get(fid)
                     .is_some_and(|n| n.role == Role::TextInput)
             });
+            let books_open = cur_snap
+                .open_modals
+                .last()
+                .is_some_and(|m| *m == ui::ids::MODAL_CODEX.id());
+            if ev.repeat
+                && books_open
+                && !focus_is_text_input
+                && spent_in_books(ev.key_code, c.focus.as_ref())
+            {
+                continue;
+            }
             if focus_is_text_input && let Some(fid) = c.focus.clone() {
                 let cur = cur_snap
                     .nodes
@@ -1713,15 +1760,23 @@ pub fn pointer_and_keys(
                     (_, KeyCode::Enter | KeyCode::NumpadEnter) => {
                         c.focus = None;
                         c.select_all = false;
-                        c.act(UiAction::Key("Enter".into()));
+                        match c.shell.model.enter_in_books(&fid) {
+                            Some(Some(id)) => c.act(UiAction::Click(id)),
+                            Some(None) => {}
+                            None => c.act(UiAction::Key("Enter".into())),
+                        }
                         None
                     }
-                    (_, KeyCode::Escape) | (_, KeyCode::Tab) => {
+                    (_, KeyCode::Escape) => {
                         c.focus = None;
                         c.select_all = false;
-                        if ev.key_code == KeyCode::Escape {
-                            c.act(UiAction::Key("Escape".into()));
-                        }
+                        c.act(UiAction::Key("Escape".into()));
+                        None
+                    }
+                    (_, KeyCode::Tab) => {
+                        let order = focusable_order(&cur_snap, &c.bounds);
+                        c.focus = tab_from_text(&order, &fid, shift);
+                        c.select_all = false;
                         None
                     }
                     (_, KeyCode::KeyA) if mod_cmd => {
@@ -2398,6 +2453,67 @@ mod tests {
         let hl = HitList(vec![(r, 2, a.clone()), (r, 1, b)]);
         assert_eq!(hl.at(Vec2::new(5.0, 5.0)).map(|x| x.1), Some(&a));
         assert!(hl.at(Vec2::new(50.0, 5.0)).is_none());
+    }
+
+    #[test]
+    fn a_held_key_removes_one_book_at_most() {
+        let id = |s: &str| QaId::parse(s).unwrap();
+        assert!(spent_in_books(KeyCode::Delete, None));
+        for spent in [
+            "btn.codex.remove",
+            "btn.codex.add",
+            "btn.codex.copy",
+            "btn.codex.undo",
+        ] {
+            assert!(spent_in_books(KeyCode::Space, Some(&id(spent))), "{spent}");
+        }
+        for repeats in ["btn.codex.up", "btn.codex.down", "tab.codex.book.3"] {
+            assert!(
+                !spent_in_books(KeyCode::Space, Some(&id(repeats))),
+                "{repeats}"
+            );
+        }
+        for key in [KeyCode::ArrowDown, KeyCode::PageUp] {
+            assert!(!spent_in_books(key, None));
+        }
+    }
+
+    #[test]
+    fn review_keyboard_can_reach_a_book_name() {
+        let mut core = core::Core::with_mode(crate::play::Mode::Stub);
+        core.act(UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
+        let desk = core.shell.snapshot_arc();
+        let rename = ui::ids::INPUT_CRAFT_BOOK_NAME.id();
+        assert!(desk.nodes[&rename].enabled);
+        core.act(UiAction::Click(ui::ids::BTN_CRAFT_BOOKS.id()));
+        let modal = core.shell.snapshot_arc();
+        let name = ui::ids::INPUT_CODEX_NAME.id();
+        assert!(modal.nodes[&name].enabled);
+        assert!(
+            focusable_order(&desk, &BTreeMap::new()).contains(&rename)
+                || focusable_order(&modal, &BTreeMap::new()).contains(&name),
+            "Neither name field is in the keyboard focus order"
+        );
+    }
+
+    #[test]
+    fn tab_goes_on_from_the_search_and_the_name_of_a_book() {
+        use ui::ids::*;
+        let mut core = core::Core::with_mode(crate::play::Mode::Stub);
+        for id in [STATION_HUB_CRAFTING, BTN_CRAFT_BOOKS] {
+            core.act(UiAction::Click(id.id()));
+        }
+        while !core.shell.model.can_find_books() {
+            core.act(UiAction::Click(BTN_CODEX_ADD.id()));
+        }
+        let order = focusable_order(&core.shell.snapshot_arc(), &BTreeMap::new());
+        for field in [INPUT_CODEX_FIND.id(), INPUT_CODEX_NAME.id()] {
+            let next = tab_from_text(&order, &field, false).unwrap();
+            assert_ne!(next, field);
+            assert_eq!(tab_from_text(&order, &next, true), Some(field));
+        }
+        let elsewhere = INPUT_CRAFT_BOOK_NAME.id();
+        assert_eq!(tab_from_text(&order, &elsewhere, false), None);
     }
 
     #[test]

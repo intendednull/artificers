@@ -11,8 +11,32 @@ an issue. Recheck with another scripted seat or agent. File a missing reproducti
 the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+
+**Following a turn.** Swiping a map that already fit could offer Follow again while the
+camera stayed still. The phone walk checks both fit and zoom. Keep watcher controls clear
+of the right edge and name the player in retreat (`a_watcher_sees_whose_retreat_it_is`).
+
+**Watching regression watch.** A spectator Hello previously admitted an invisible viewer with a
+room code. Removing the last owned lobby seat could also leave a hidden connection. Keep
+`a_spectator_hello_is_refused_outside_local_rooms` and
+`a_player_who_gives_up_the_seat_does_not_stay` in the protocol sweep. A watcher with no seat
+must never inherit a rival's casting HUD. Check `a_watcher_has_no_spell_row_no_aim_and_no_cooldowns`
+and the friends walks. The Lab banner once dropped Watch even when the panel offered it.
+The walks require both entry points. The phone overlay also drew an idle joystick and the
+network readout covered the watcher count. Keep the `watching_on_a_phone_*` layout tests.
+
+- **Party lobby on a narrow phone.** After joining the next room at 667×375, the Feedback
+  button extended into the right cutout. Check both sides of the table with
+  `a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone` and the friends-phone walk.
+
+- **Boots under the first-cast hint.** At 667×375 the hint pushed the damage number over the hazard sign. Reserve the marker’s height below the feet, covered by `phone_damage_below_the_cast_hint_clears_the_paused_boots`.
+- **Mist after a gust or a freeze.** Inferring strikes from drifting gas could light a gust or miss a fast ball and old bolts. Check the sim's render records with `a_paid_line_through_real_mist_fires_the_effect_but_its_own_pulse_does_not` and `catch_up_keeps_simultaneous_strikes_once_within_the_phone_and_desktop_budgets`.
+- **Heavy mists.** A gas cell holds only one heavy mist. Check that their rates have a dot and no sum in `competing_heavy_mists_have_two_rates_without_a_sustained_sum` and `the_line_under_a_spell_names_what_goes_on_hurting`.
+- **Coatings in combined damage.** A wet target takes less Burn even when another stage makes it Wet. Check `mixed_rates_apply_wet_or_oiled_before_rounding_each_hit` against both the card and the comparison.
+- **Stacks in a crowded Live Trial.** Standing in a hazard left several half-second totals over one player. `type_deltas_stack_by_victim_and_sim_tick_only` checks the same sprite survives repeated ticks while the signs and total reset. Recheck a moving player through a mixed cloud.
 - **First cast on a phone.** The five-type strip overlapped the casting hint at 844×390 and 667×375. Keep both rectangles clear of each other and of adjacent players. Covered by `damage_keeps_the_first_cast_hint_and_adjacent_players_clear`.
 - **Charged mist on spell cards.** The card multiplied the discharge by the tick rate and showed that as continuous exposure. Check passive contact against `CHARGED_MIST` with the Wet modifier and the separate discharge against `FOG_LIGHTNING`. Covered by `a_card_names_what_goes_on_hurting`.
+- **Live bots picking slot zero at equal cost.** Check that either order of equally weighted slots can win, that Tactical reaches the sole usable shot after repeated misses and that the roll stays reproducible. See `live_variety`.
 - **Stranded without fuel (#33ef8500).** An empty tank left no way up. Check a jump from the ground, off a ledge, on landing and in water, on every input. A tap must not burn fuel and a held press must still fly.
 - **Falls that did nothing.** Two landings in five passed without a sound, dust or damage: the fall ended exactly on the ground, or the ground formed under the body between ticks. Every fall over 70 px now hurts. `a_fall_that_ends_exactly_on_the_ground_is_a_landing_too`, `ground_that_forms_under_a_falling_body_is_a_landing`.
 - **Charged mist discharging itself.** The automatic pulse used to get the same damage as another cast. Check a plume alone, then a separate bolt through it. A Wet target should take 4 and 10 respectively in that tick, plus any direct hit. Covered by `even_wet_discharges_leave_time_to_escape` and `brine_conducts_lightning_and_damages_artificer_in_pool`.
@@ -33,6 +57,7 @@ the owning track rather than requiring a player to reproduce it.
   See `a_lobby_with_more_seats_than_the_map_holds_says_so_and_cannot_start`,
   `a_match_build_failure_names_the_reason`, suites B and L, and `suite_map_capacity.json` on both layouts. Also try a three-spawn custom map with two Squad players. The lobby must explain that the match needs four spawns.
 - **Desktop saves.** The early desktop preview has no disk store or backup picker. Verify the session warning appears on the first visit and before an edit. Use the browser for saved work. Confirm the browser still offers backups when its storage fails.
+- **Phone cast figures.** A long Line at 667×375 lost the price and part of Reach above the shortcuts. Check that the plate shares the row with Power and drops only whole trailing facts in `phone_cast_line_keeps_whole_facts_beside_power`.
 - **Phone respawn.** Check that the spell dock, aim row and movement ring clear the way while down. A tap through a player card or the Feedback pill must reach the arena without opening a menu or casting.
 - **Resuming while down.** The first relay walk treated the next observed pick as a successful rejoin even if the original timer had elapsed. Check the simulation’s placement event against the deadline at the drop. A fast HUD change alone cannot tell a click from a fallback. Try a five-second outage on Sunken Orchard both with and without a browser network-return signal. If the guest is behind, its displayed time can exceed the remaining time on the host. An input that arrives late must not replace the automatic landing.
 - **Archived delivery snapshots.** Warp or Carry on a legacy Meteor Orb could leave a flight in a state that restore correctly refused. Keep the movement flag on workshop emitters only. Try both mixed recipes with `lab1_all_modules_random_custom_spellbooks_roundtrip`.

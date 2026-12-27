@@ -660,32 +660,7 @@ impl RoomCore {
             _ => return,
         };
 
-        let mut conn = Conn {
-            files: Default::default(),
-            file_offset: 0,
-            delivery_since: None,
-            file_progress: None,
-            snapshot_after_files: false,
-            id: from,
-            role,
-            name: name.clone(),
-            token: None,
-            last_heard: now,
-            bucket: u64::from(self.cfg.rate.burst) * 1000,
-            refilled: now,
-            live_buckets: [(u64::from(self.cfg.live_rate.burst) * 1000, now); MAX_SEATS as usize],
-            limited: false,
-            syncing_snapshot: false,
-            replay_next_seq: None,
-            replay_stalled_since: None,
-            hidden_since: None,
-            snapshot_rejects: 0,
-            ejected: false,
-            bad_donor: false,
-            rejected_donors: Vec::new(),
-            uploads: Vec::new(),
-            staged_skin: None,
-        };
+        let mut conn = self.new_conn(now, from, role, name.clone());
 
         match role {
             Role::Spectator => {
@@ -805,6 +780,7 @@ impl RoomCore {
                 token: out_token,
                 lobby: self.lobby(),
                 log_from,
+                log_end: next_seq,
             },
         ));
         let before = out.len();
@@ -1793,7 +1769,8 @@ impl RoomCore {
 
     fn pick_donor(&self, exclude: &[ConnId], failed: &[ConnId]) -> Option<ConnId> {
         let eligible = |c: &Conn| {
-            !c.syncing_snapshot
+            c.role == Role::Player
+                && !c.syncing_snapshot
                 && c.replay_next_seq.is_none()
                 && c.hidden_since.is_none()
                 && !c.ejected
@@ -2682,6 +2659,7 @@ mod book_limits {
                     token: Some(SeatToken([0; 16])),
                     lobby: lobby.clone(),
                     log_from: u32::MAX,
+                    log_end: u32::MAX,
                 },
             ),
             ("LobbyState", ServerMsg::LobbyState(lobby)),

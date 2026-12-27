@@ -3,6 +3,7 @@
 //! season record. Only data from the bundled podium is loaded in clients.
 
 mod guided;
+mod jobs;
 
 use crate::{Controller, MatchInfo};
 use sim::{Act, ArtificerView, SLOTS, SeatId, Sim, Spellbook, Tables, TickInput, TurnPhase};
@@ -30,6 +31,8 @@ pub struct LeagueStrategy {
     risk: Option<Risk>,
     /// Distances to stand between, for guided scripts.
     stand: Option<(u16, u16)>,
+    /// `guided-3`: shortcuts it never fires as a shot, and when it turns to them.
+    jobs: [Option<(Job, When)>; SLOTS],
 }
 
 /// How much of its own health a `guided-2` script stakes on a cast it has thought through, and how
@@ -67,6 +70,79 @@ impl Risk {
             Risk::Bold => 45,
         }
     }
+}
+
+/// What a `guided-3` script uses a shortcut for instead of a shot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    /// Get its caster somewhere better.
+    Move,
+    /// Put something between its caster and the rivals.
+    Wall,
+    /// Leave something that waits for whoever comes near.
+    Trap,
+}
+
+/// When a script turns to a job.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum When {
+    /// There is no good shot this turn.
+    #[default]
+    NoShot,
+    /// It has less health than this.
+    Hurt(u16),
+    /// On its first turn.
+    Opening,
+    /// Not at all: the same script with its jobs switched off ([`LeagueStrategy::without_jobs`]).
+    Never,
+}
+
+/// How a guided script came to its turn, for the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Thought {
+    /// The rule that decided: `"shot"` for a good shot, `"hurt"`, `"opening"` or `"no_shot"` for a job,
+    /// `"burning"` to get out of harm, `"nearest"` for the closest miss, `"nothing"` when nothing was worth
+    /// casting.
+    pub why: &'static str,
+    /// It meant to walk or hop first.
+    pub moves: bool,
+}
+
+/// Jobs by shortcut, `None` for a shot. The whole of `"jobs"` in a submission.
+fn read_jobs(v: &serde_json::Value) -> Option<[Option<(Job, When)>; SLOTS]> {
+    let mut out = [None; SLOTS];
+    for (key, rule) in v.as_object()? {
+        let slot = key
+            .parse::<usize>()
+            .ok()
+            .filter(|n| n.to_string() == *key)?;
+        let rule = rule.as_object()?;
+        if rule
+            .keys()
+            .any(|k| !matches!(k.as_str(), "job" | "when" | "below"))
+        {
+            return None;
+        }
+        let below = match rule.get("below") {
+            None => None,
+            Some(v) => Some(u16::try_from(v.as_u64()?).ok().filter(|n| *n > 0)?),
+        };
+        let when = match (rule.get("when").map(|v| v.as_str()), below) {
+            (None | Some(Some("no_shot")), None) => When::NoShot,
+            (Some(Some("opening")), None) => When::Opening,
+            (Some(Some("hurt")), Some(below)) => When::Hurt(below),
+            _ => return None,
+        };
+        let job = match rule.get("job")?.as_str()? {
+            "shot" if !rule.contains_key("when") && below.is_none() => None,
+            "move" => Some((Job::Move, when)),
+            "wall" => Some((Job::Wall, when)),
+            "trap" => Some((Job::Trap, when)),
+            _ => return None,
+        };
+        *out.get_mut(slot.checked_sub(1)?)? = job;
+    }
+    Some(out)
 }
 
 impl LeagueStrategy {
@@ -136,16 +212,22 @@ impl LeagueStrategy {
         }
         let guided = match entry.get("pilot") {
             None => false,
-            Some(v) if v == "guided" || v == "guided-2" => true,
+            Some(v) if v == "guided" || v == "guided-2" || v == "guided-3" => true,
             Some(_) => return None,
         };
-        let second = entry.get("pilot").is_some_and(|v| v == "guided-2");
+        let third = entry.get("pilot").is_some_and(|v| v == "guided-3");
+        let second = third || entry.get("pilot").is_some_and(|v| v == "guided-2");
         let risk = match entry.get("risk").map(|v| v.as_str()) {
             None => second.then(Risk::default),
             Some(_) if !second => return None,
             Some(Some("careful")) => Some(Risk::Careful),
             Some(Some("normal")) => Some(Risk::Normal),
             Some(Some("bold")) => Some(Risk::Bold),
+            Some(_) => return None,
+        };
+        let jobs = match entry.get("jobs") {
+            None => [None; SLOTS],
+            Some(v) if third => read_jobs(v)?,
             Some(_) => return None,
         };
         let stand = match entry.get("stand") {
@@ -163,12 +245,32 @@ impl LeagueStrategy {
             guided,
             risk,
             stand,
+            jobs,
             aim,
             close: priority("close")?,
             far: priority("far")?,
             lift,
             power,
         })
+    }
+
+    /// What this shortcut (from 0) is for: `"shot"`, `"move"`, `"wall"` or `"trap"`.
+    pub fn job(&self, slot: u8) -> &'static str {
+        match self.jobs.get(usize::from(slot)).copied().flatten() {
+            None => "shot",
+            Some((Job::Move, _)) => "move",
+            Some((Job::Wall, _)) => "wall",
+            Some((Job::Trap, _)) => "trap",
+        }
+    }
+
+    /// The same script, never turning to a job. The shortcuts that have one stay idle, so the shots are the
+    /// same and only the jobs differ.
+    pub fn without_jobs(mut self) -> Self {
+        for (_, when) in self.jobs.iter_mut().flatten() {
+            *when = When::Never;
+        }
+        self
     }
 
     /// Whether this script aims by the guide, moves and retreats.
@@ -187,8 +289,28 @@ impl LeagueStrategy {
         };
         list.into_iter().filter(move |i| {
             let rule = self.aim[usize::from(*i)];
-            d2 >= square(rule.min_distance) && rule.max_distance.is_none_or(|far| d2 <= square(far))
+            self.jobs[usize::from(*i)].is_none()
+                && d2 >= square(rule.min_distance)
+                && rule.max_distance.is_none_or(|far| d2 <= square(far))
         })
+    }
+
+    /// Shortcuts whose job is wanted `now`, in the entrant's order for this distance.
+    fn jobs_in_order(
+        &self,
+        me: &ArtificerView,
+        foe: &ArtificerView,
+        now: impl Fn(Job, When) -> bool,
+    ) -> Vec<(u8, Job, When)> {
+        let near = i64::from(self.near).pow(2)
+            >= i64::from(foe.pos.x - me.pos.x).pow(2) + i64::from(foe.pos.y - me.pos.y).pow(2);
+        let list = if near { self.close } else { self.far };
+        list.into_iter()
+            .filter_map(|slot| {
+                let (job, when) = self.jobs[usize::from(slot)]?;
+                (when != When::Never && now(job, when)).then_some((slot, job, when))
+            })
+            .collect()
     }
 
     /// The lift in degrees and power the entrant asked for. A Line aims straight by default.
@@ -247,6 +369,7 @@ impl LeagueStrategy {
 pub struct LeaguePilot {
     seat: SeatId,
     walker: Controller,
+    thought: Option<Thought>,
 }
 
 impl LeaguePilot {
@@ -254,7 +377,13 @@ impl LeaguePilot {
         Self {
             seat,
             walker: Controller::new(seat),
+            thought: None,
         }
+    }
+
+    /// How it came to the turn it planned last. `None` for a script that fires blind.
+    pub fn thought(&self) -> Option<Thought> {
+        self.thought
     }
 
     /// The input for this tick. Call only when the sim needs this seat's input.
@@ -265,8 +394,9 @@ impl LeaguePilot {
                 .map_or_else(TickInput::default, |book| script.input(sim, book));
         }
         if self.walker.wants_plan(sim) {
-            self.walker
-                .set_plan(sim, &guided::plan(sim, info, self.seat, script));
+            let (plan, thought) = guided::plan(sim, info, self.seat, script);
+            self.thought = Some(thought);
+            self.walker.set_plan(sim, &plan);
         }
         self.walker.input(sim, info)
     }
@@ -564,7 +694,7 @@ mod tests {
         entry["aim"].as_object_mut().unwrap().remove("2");
         let script = LeagueStrategy::from_json(&entry).unwrap();
         let (sim, info) = range(ring, 200, None);
-        let plan = guided::plan(&sim, &info, SeatId(0), &script);
+        let (plan, _) = guided::plan(&sim, &info, SeatId(0), &script);
         assert!(
             matches!(plan.steps[..], [crate::Step::Cast { slot: 1, .. }]),
             "{plan:?}"
@@ -625,23 +755,27 @@ mod tests {
         };
         let ((same, normal), (cast, bold)) = (lost("normal"), lost("bold"));
         assert_eq!(cast, same);
+        // Three damage ticks of the mist apart.
         assert!(
-            normal[0] * 2 < bold[0] && bold[0] >= 15,
+            bold[0] - normal[0] >= 12 && bold[0] >= 15,
             "{normal:?} {bold:?}"
         );
     }
 
-    /// Electric fog strikes whoever is still in it. The first guided pilot stays (25 lost).
+    /// The same shot bursts into electric fog near both casters. The first guided pilot stays in it (26 lost), and
+    /// so would the second without its feet.
     #[test]
     fn the_second_pilot_gets_out_of_its_own_fog() {
-        let (sim, info) = range("gas element:Electricity", 60, None);
+        let fog = "ball on_impact gas element:Electricity size_up";
+        let (sim, info) = range(fog, 45, None);
         let first = LeagueStrategy::from_json(&guided_entry()).unwrap();
-        let (_, lost) = one_turn(&mut sim.clone(), &info, &first);
-        assert!(lost[0] >= 15, "{lost:?}");
+        let (same, stayed) = one_turn(&mut sim.clone(), &info, &first);
+        assert!(stayed[0] >= 15, "{stayed:?}");
         let (cast, lost) = one_turn(&mut sim.clone(), &info, &second(None));
+        assert!(cast.is_some() && cast == same, "{cast:?}, not {same:?}");
         assert!(
-            cast.is_some() && lost[0] <= 4 && lost[1] >= 26,
-            "{cast:?} {lost:?}"
+            lost[0] * 2 <= stayed[0] && lost[1] > lost[0],
+            "{lost:?}, the first {stayed:?}"
         );
     }
 
@@ -658,6 +792,143 @@ mod tests {
             entry["risk"] = bad;
             assert!(LeagueStrategy::from_json(&entry).is_none());
         }
+    }
+
+    fn third(jobs: serde_json::Value) -> Option<LeagueStrategy> {
+        let mut entry = guided_entry();
+        entry["pilot"] = "guided-3".into();
+        entry["jobs"] = jobs;
+        LeagueStrategy::from_json(&entry)
+    }
+
+    #[test]
+    fn jobs_are_read_as_written_and_nonsense_is_refused() {
+        use serde_json::json;
+        let script = third(json!({"5": {"job": "wall", "when": "hurt", "below": 60},
+            "6": {"job": "trap"}, "7": {"job": "move", "when": "opening"}, "1": {"job": "shot"}}));
+        let mut want = [None; SLOTS];
+        want[4] = Some((Job::Wall, When::Hurt(60)));
+        want[5] = Some((Job::Trap, When::NoShot));
+        want[6] = Some((Job::Move, When::Opening));
+        assert_eq!(script.unwrap().jobs, want);
+        for bad in [
+            json!({"8": {"job": "wall"}}),
+            json!({"0": {"job": "wall"}}),
+            json!({"5": {"job": "dance"}}),
+            json!({"5": {"when": "hurt", "below": 60}}),
+            json!({"5": {"job": "wall", "when": "hurt"}}),
+            json!({"5": {"job": "wall", "below": 60}}),
+            json!({"5": {"job": "wall", "when": "sometimes"}}),
+            json!({"5": {"job": "wall", "wen": "opening"}}),
+            json!({"5": {"job": "shot", "when": "opening"}}),
+            json!(["wall"]),
+        ] {
+            assert!(third(bad.clone()).is_none(), "{bad}");
+        }
+        let mut old = guided_entry();
+        old["pilot"] = "guided-2".into();
+        old["jobs"] = json!({"5": {"job": "wall"}});
+        assert!(
+            LeagueStrategy::from_json(&old).is_none(),
+            "round 3's pilot has no jobs"
+        );
+    }
+
+    #[test]
+    fn a_shortcut_with_a_job_is_never_fired_as_a_shot() {
+        let (mut sim, info) = range("ball explosive", 100, None);
+        let plain = third(serde_json::json!({})).unwrap();
+        let second = one_turn(&mut sim.clone(), &info, &second(None));
+        assert_eq!(
+            one_turn(&mut sim.clone(), &info, &plain),
+            second,
+            "no jobs, no difference"
+        );
+        assert!(second.0.is_some());
+        let all: serde_json::Map<_, _> = (1..=SLOTS)
+            .map(|n| (n.to_string(), serde_json::json!({"job": "trap"})))
+            .collect();
+        let none = third(all.into()).unwrap();
+        assert_eq!(one_turn(&mut sim, &info, &none), (None, [0, 0]));
+    }
+
+    /// The only shortcut has a job, on open ground with a rival `gap` px away: the world before and after
+    /// the turn, and whether it was cast.
+    fn at_work(recipe: &str, job: &str, gap: u16) -> (Sim, Sim, bool) {
+        let (before, info) = range(recipe, gap, None);
+        let script = third(serde_json::json!({"1": {"job": job}})).unwrap();
+        let mut after = before.clone();
+        let (cast, _) = one_turn(&mut after, &info, &script);
+        (before, after, cast.is_some())
+    }
+
+    /// The log says which rule led to a turn, and a script with its jobs switched off never turns to one.
+    #[test]
+    fn a_turn_says_why_and_jobs_can_be_switched_off() {
+        let wall = "ball create_terrain:Stone size_up size_up size_up";
+        let (sim, info) = range(wall, 160, None);
+        let why = |script: &LeagueStrategy| guided::plan(&sim, &info, SeatId(0), script).1.why;
+        let entry = |when: &str| {
+            let mut job = serde_json::json!({"job": "wall", "when": when});
+            if when == "hurt" {
+                job["below"] = 200.into();
+            }
+            third(serde_json::json!({ "1": job })).unwrap()
+        };
+        for when in ["no_shot", "hurt", "opening"] {
+            let script = entry(when);
+            assert_eq!((why(&script), script.job(0)), (when, "wall"));
+            let off = script.without_jobs();
+            assert_eq!(off.job(0), "wall", "the log still knows what it was for");
+            let (cast, _) = one_turn(&mut sim.clone(), &info, &off);
+            assert_eq!((why(&off), cast), ("nothing", None));
+        }
+        // Not hurt, but nothing to shoot either: better a wall now than a turn for nothing.
+        let hurt = serde_json::json!({"job": "wall", "when": "hurt", "below": 1});
+        let early = third(serde_json::json!({ "1": hurt })).unwrap();
+        assert_eq!(why(&early), "no_shot");
+        let (sim, info) = range("ball explosive", 100, None);
+        let shot = third(serde_json::json!({})).unwrap();
+        assert_eq!(guided::plan(&sim, &info, SeatId(0), &shot).1.why, "shot");
+        assert_eq!(shot.job(0), "shot");
+    }
+
+    #[test]
+    fn a_wall_goes_up_between_the_script_and_its_rival() {
+        let wall = "ball create_terrain:Stone size_up size_up size_up";
+        let (before, after, cast) = at_work(wall, "wall", 160);
+        let at = |s: &Sim, i: usize| s.artificers()[i].pos;
+        let sees = |s: &Sim| crate::world::line_of_sight(s, at(s, 1), at(s, 0)).is_none();
+        assert!(cast && sees(&before) && !sees(&after));
+        // A shot has no business here, however good.
+        assert!(!at_work("ball explosive", "wall", 160).2);
+    }
+
+    #[test]
+    fn a_move_takes_the_script_somewhere_better() {
+        let (before, after, cast) = at_work("ball warp", "move", 60);
+        let gap = |s: &Sim| {
+            let [me, foe] = [0, 1].map(|i| s.artificers()[i].pos);
+            crate::world::dist(me.x - foe.x, me.y - foe.y)
+        };
+        assert!(
+            cast && gap(&after) >= gap(&before) + 24,
+            "{} to {}",
+            gap(&before),
+            gap(&after)
+        );
+        assert!(!at_work("ball explosive", "move", 60).2);
+    }
+
+    #[test]
+    fn a_trap_waits_for_a_rival_who_walks() {
+        let trap = "ball sticky when_near ball explosive size_up size_up";
+        let (_, after, cast) = at_work(trap, "trap", 160);
+        assert!(cast);
+        assert_eq!(after.artificers()[1].hp, 120, "it has not gone off yet");
+        assert!(!after.bodies().is_empty(), "it is still there");
+        // This one goes off at once and leaves nothing.
+        assert!(!at_work("ball straight explosive", "trap", 160).2);
     }
 
     #[test]
@@ -705,8 +976,8 @@ mod tests {
         ] {
             let (sim, info) = range(recipe, 90, None);
             let before = sim.snapshot();
-            let plan = guided::plan(&sim, &info, SeatId(0), &script);
-            assert_eq!(plan, guided::plan(&sim, &info, SeatId(0), &script));
+            let (plan, _) = guided::plan(&sim, &info, SeatId(0), &script);
+            assert_eq!(plan, guided::plan(&sim, &info, SeatId(0), &script).0);
             assert_eq!(before, sim.snapshot(), "planning only reads");
             assert!(
                 matches!(plan.steps.last(), Some(crate::Step::Cast { slot: 0, .. })),

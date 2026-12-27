@@ -598,6 +598,9 @@ impl Client {
                 }
             }
             SessionEvent::Lobby(_)
+            | SessionEvent::WatchTicket(_)
+            | SessionEvent::WatchChallenge(_)
+            | SessionEvent::Watchers(_)
             | SessionEvent::BlobReady(_)
             | SessionEvent::Ephemeral { .. }
             | SessionEvent::SnapshotPending { .. }

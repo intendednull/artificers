@@ -67,7 +67,7 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
       await click('btn.title.quick_duel');
     } else {
       await click('station.hub.crafting');
-      await click('tab.craft.custom.0');
+      await click('btn.craft.add_book');
       await click('tab.craft.spell.0');
       await runStep({do:'type',id:'input.craft.book_name',text:''});
       await runStep({do:'type',id:'input.craft.spell_name',text:titleToFind});

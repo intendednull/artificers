@@ -114,6 +114,7 @@ flowchart LR
   - Valid points stay inside arena margins (`x ∈ 12..w−12`, `y ∈ 16..h−20`), at least `24 px` above the Lava Tide, with a `12×18` clearance box free of `Solid` and contact-damage hazard cells (harmless liquids/gases and **mid-air drops** with full Hover are legal; placement never carves terrain).
   - Minimum enemy distance is **`40 px`**, relaxing to `20 px` then `8 px` only when no scanned spot passes. Solid and hazard rules never relax.
   - The sim snaps clicks within `16 px` (`respawn_snap`); timer expiry or forfeit uses the top scanned fallback candidate (or top-center in an all-lava arena) so a respawn never fails.
+  - Where the room chooses (SIM 44), it looks for ground as wide as the body, at least `3 px` thick, within `40 px` of the drop and with nothing harmful in it or within `16 px` beside it; then for the place farthest from any rival. Without such ground it takes the least bad place: a stump, then ground beside something harmful, and last a drop into it.
 - **Cooldown Rule on Respawn:** HP and Hover refill to full, stains/statuses clear, and **Standard spell & Swift cooldowns reset to `0`**. **Ultimate cooldowns are kept** and continue counting down, so dying is never a shortcut to recharge an Ultimate.
 - **Pacing, Cast Numbers & Replays:** Default Sudden Death scales with lives (`1 → Rd 8`, `2 → Rd 9`, `4 → Rd 10`, `6 → Rd 12`), Lava Tide rises `16 / 24 / 32 px` per round on S / M / L, and the round limit is `30` (`40` at 6 lives), tie-broken by remaining team lives → total standing HP → draw. Every accepted cast receives a monotonic per-match **cast number** carried onto projectiles, damage, chain explosions, and knockouts — powering the live **Cast Log**, in-match **Build Inspection** (with 1-click Save Spellbook / Artificer carrying `Provenance::Player`), and deterministic `.artreplay` (`ARRP`) archives ([`docs/handoff/replays-and-inspect-spec.md`](./handoff/replays-and-inspect-spec.md)).
 
@@ -214,13 +215,13 @@ Artificers physically absorb stains (`0–100%` gauge) from touching liquids, ga
 
 A status fades at the **end** of its victim's own turn (every 2 s in a Live Trial). So "2 turns" are your next two, the icon is there for as long as it hurts, and Chilled, Wet and Oiled change how you play your own turn.
 
-### 2.4 What the world does to you, and when (SIM 43)
+### 2.4 What the world does to you, and when (since SIM 43)
 
 **One tick for all damage of the world.** Twice a second, in every mode (`sim::DAMAGE_TICK`), each kind of damage can hit you once. Of one kind only the strongest hit counts; different kinds add up in full. There is no limit on the total, so a chain that mixes kinds beats more of the same.
 
 | Kind | Sources, `HP` a tick |
 | :--- | :--- |
-| Blast | A chain explosion of gunpowder `30`, flat, however many grains go off; a gas flash `20` |
+| Blast | Gunpowder, gas flashes and Slime reacting with Flux or Electricity share one flat `20` hit and one shove per player per damage tick. The first reaction in reach sets the direction. A spawn shield blocks the damage and allows the shove. Direct spell blasts and impulses on spell bodies remain separate. |
 | Burn | Lava `6`, flame cloud `5`, steam `4`, Fire `3`, Ember `2`, Burning `1`; the `+12` burst of an Oiled coat |
 | Corrode | Acid `5`, acid mist `4`, Corroding `1` |
 | Shock | Charged mist and its automatic last pulse `2`, charged cells `5`, a bolt through a cloud (including a later stage) `5`. On a Wet player that bolt raises the tick from `4` to `10` |
@@ -229,7 +230,7 @@ A status fades at the **end** of its victim's own turn (every 2 s in a Live Tria
 - Wet doubles Shock and halves Burn; Oiled doubles Burn. That applies to each hit, before the strongest is chosen.
 - Damage lands at once and doesn't wait for the tick. A stronger hit in the same tick adds only what it is above the last one, credited to whoever caused it. The order of hits never changes the total.
 - **Direct hits are no ticks:** what a shot hits, its own blast, every lightning bolt (also of a later stage), falls and slams.
-- **One cloud, one kind**, the one its colour tells: charged mist shocks, acid mist corrodes, slime fog chokes. Acid mist doesn't make you wet, or it would wash its own acid off. Where two clouds meet you can take both.
+- **One cloud, one kind**, the one its colour tells: charged mist shocks, acid mist corrodes, slime fog chokes. Acid mist doesn't make you wet, or it would wash its own acid off. Where two clouds meet you can take both. A mist stays what it is when steam or flame mixes in (SIM 44). Fire boils two thirds of it into plain steam, which only scalds, and the rest keeps its element.
 - No single source takes a full `120 HP` from an uncoated player in one turn. Several kinds at once can.
 
 **The world has its own time in turn-based matches.** It runs for `300` ticks (5 s) from each cast or pass, ten ticks of damage, however long the player thought.

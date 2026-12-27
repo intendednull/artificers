@@ -82,6 +82,24 @@ impl UiModel {
         self.profile.name = name.to_owned();
     }
 
+    /// A name typed outside the profile, such as in the party form, is the player's name from then
+    /// on, also after a reload. The name they have already is not written again.
+    pub(super) fn keep_name(&mut self, name: &str) -> Option<UiEffect> {
+        if name == self.profile_name {
+            return None;
+        }
+        if !super::usable_name(name) {
+            // The party took it, the profile cannot hold it: for this visit only.
+            self.profile_name = name.to_owned();
+            return None;
+        }
+        self.set_name(name);
+        Some(UiEffect::Storage(crate::StorageOp::Save {
+            key: keys::DISPLAY_NAME.into(),
+            bytes: name.as_bytes().to_vec(),
+        }))
+    }
+
     pub(super) fn profile_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         let p = &mut self.profile;
         p.message.clear();
@@ -196,9 +214,7 @@ impl UiModel {
                 self.set_name(&defaults.profile_name);
                 self.skin = defaults.skin;
                 self.wardrobe = defaults.wardrobe;
-                self.books = defaults.books;
-                self.item_looks = defaults.item_looks;
-                self.newer_art = defaults.newer_art;
+                self.codex = defaults.codex;
                 self.forge = defaults.forge;
                 self.anvil = defaults.anvil;
                 self.maps.clear();

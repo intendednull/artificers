@@ -130,6 +130,8 @@ All rendering runs on WebGL2 / WebGPU in Bevy WASM and Vulkan/Metal/DX12 on Desk
 | **HexOoze Polymorph** | Runic *POOF* + grumpy toad croak | Pink noise puff + granular sawtooth croak (`160 → 120 Hz`, `22 Hz` flutter) | Max 2 |
 | **ArcaneFlux Warp** | Hollow vacuum *VWIP-POP!* | Fast upward/downward sine sweep (`900 → 220 → 1400 Hz`, `0.15 s`) + airy reverb | Max 3 |
 
+A bolt travelling through conducting mist lights the connected cloud from the point of contact. Only cells reached by the simulation conduct. The last 30 steps of strikes survive a short freeze. All active branches share 256 cells and draw at most 768 quads on phones or 1,280 on desktop. The brightest branches reach the edges in 160 ms and the glow dies out within 460 ms. With reduced flashing, soft cyan filaments travel across the mist in 360 ms, rise gently and fade without a bright pulse. The `cloud_discharge` patch in `content/audio.ron` layers a short crack over a low, delayed rumble. It uses the SFX bus and a single voice. The practice cavern in the editor stays silent. Original visuals and procedural sound by GPT-6.3 Astra, MIT OR Apache-2.0.
+
 ### 2.3 Combat, Movement & UI Foley (Procedural SFX — Preserved & Extended)
 | Event | Sound Identity | Synthesis Notes |
 | :--- | :--- | :--- |
@@ -349,39 +351,60 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 
 | Semantic ID (Pass B) | Role | Shortcut | Action / Transition | Edge / Error State |
 | :--- | :--- | :---: | :--- | :--- |
-| `tab.craft.preset.<0..N>` | Tab | — | Selects a read-only starter spellbook | Editing copies the preset into the last selected custom book |
-| `tab.craft.custom.<0..2>` | Tab | — | Selects editable custom Spellbook slot. Reads **New book** (**+ New** on phones), as does the name field, until something in it changes | — |
-| `input.craft.book_name` | TextInput | — | Renames active custom Spellbook (`1–20` chars) | — |
+| `tab.craft.book.<0..N>` | Tab | — | Opens a book from the player's list. The ready-made books come first for a new player, and every book can be changed. A small tag reads **ready-made** or **edited** | On desktop the column scrolls. A phone shows the six books around the open one |
+| `btn.craft.add_book` | Button | — | **Add book** puts a new teaching book at the end of the list and opens it | At 128 books a notice asks to remove one first |
+| `btn.craft.books` | Button | — | Opens `modal.codex`, the whole list | Shows the number of books on a phone |
+| `input.craft.book_name` | TextInput | — | Renames the open Spellbook (`1–20` chars) | — |
 | `tab.craft.spell.<0..6>` | Tab | `1–7` | Selects **Spell 1** through **Spell 7**. The tooltip shows weight and wait, with an **Ultimate** chip and gold presentation at weight 9 or higher | Marks a spell with validation errors |
 | `tab.craft.utility` | Tab | `Q` | Opens the 5-option **Swift Utility** selector (`btn.craft.util.<name>`) | — |
-| `btn.craft.clear_spell` | Button | — | **Clear spell** removes every rune on the current rail. **Undo clear** restores the cleared spell and any custom book overwritten by a preset copy | Undo stays available on that tab until the next edit or exit. Disabled on an empty rail without undo |
+| `btn.craft.clear_spell` | Button | — | **Clear spell** removes every rune on the current rail. **Undo clear** restores the cleared spell. A ready-made book is ready-made again | Undo stays available on that tab until the next edit or exit. Disabled on an empty rail without undo |
 | `btn.craft.paint_item` | Button | — | Opens the selected spell’s 16×16 icon in the Anvil | A book has seven custom inks. Saving remaps an ink if another icon needs its original colour. |
 | `tab.anvil.palette`, `tab.anvil.inks`, `tab.anvil.shapes` | Tabs | Touch | Colours, Custom and Shapes in the landscape Anvil | The 16×16 grid, previews and tool controls stay visible. |
 | `btn.anvil.export` | Button | — | Copies one icon through the share panel | Its `ari1.` code includes only the custom colours used on this icon. Export remains available if all seven book inks are taken. |
 | `slot.craft.rune.<n>` | Drag/Click Slot | — | Click to select, click again to remove, drag to reorder. A long spell shows eight groups at once on desktop and six on a phone, and scrolls while a dragged rune is held near an end. Shows the rune glyph and name with any bound material | Unpaired runes show **Idle** and add zero weight |
 | `btn.craft.move_left`, `btn.craft.move_right` | Buttons | `Left` / `Right` arrow | **< Move** and **Move >** step the selected rune, with its whole stack, one place along the rail | Shown while a rune is selected. Disabled at the ends |
 | `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `modifier` / `fork` / `trigger` / `ultimate` | Fork groups every fan. Apex includes high-energy runes of every role. |
-| `btn.share.spell` | Button | — | Link spell N | Copies only the selected recipe. A link opens practice. The local player chooses a destination, then Use, then Save. |
+| `btn.share.spell` | Button | — | Link spell N | Copies only the selected recipe. A link opens practice. The local player chooses a destination, then Use, then Save. The destination is the open book, or a new book if a ready-made one has no points left for the spell |
 | `btn.craft.combos` | Button | — | Try combos | Opens a practice page without editing a book |
-| `btn.craft.rail_combos` | Button | — | Try combos | The same examples, beside the hint in the spell row, while a spell of the player's own book has only its first piece |
+| `btn.craft.rail_combos` | Button | — | Try combos | The same examples, beside the hint in the spell row, while a spell has only its first piece |
 | `readout.combo.rule`, `btn.combo.prev`, `btn.combo.next` | Readout and buttons | — | Compare two casts | Both use the same launch settings. Personal comparisons also keep the same ingredients. |
 | `select.combo.lesson` | Select | — | Jump to a lesson | The title opens all authored examples. Shared and personal comparisons stay on their own rails. |
 | `btn.combo.mine` | Button | — | My spell / Examples | Keep A fixed and cycle alternative orders in B. Needs a shot and at least two different runes. |
-| `btn.combo.a`, `btn.combo.b` | Buttons | — | Two recipes with glyphs and waits | Each tap fires that row in a fresh practice cavern |
+| `btn.combo.a`, `btn.combo.b` | Buttons | — | Both recipes show their glyphs, price, wait, peak hit and any sustained damage, including the combined rate | Each tap fires that row in a fresh practice cavern |
 | `btn.combo.use`, `btn.combo.back` | Buttons | Esc goes back | Adopt one spell or leave the draft untouched | Undo combo restores the prior recipe before another edit |
 | `card.craft.rune.<id>` | Draggable/Click | — | Tap to place it behind the selected rune, or at the end without one; a trigger or a further emitter goes behind everything that belongs to that emitter. Drag to an exact position. The card shows what it costs now (**2+5 pts** for a second emitter), its explanation what it does to the wait (**Then every 3rd turn**). Active Apex runes raise the spell’s weight to at least 9 in any tab | Cards are disabled only when all five spaces are full |
 | `select.craft.mat_param` | Sub-Picker | — | Selects bound material for parameterized Runes (`flask`, `material_brush`, `material_trail`, `brimstone_wake`, `alchemical_deluge`, `transmute`) | — |
 | `meter.craft.spell_budget` | Meter | — | **Weight** shows effective weight as a number. Inspect for rune contributions and the Apex minimum | No weight limit |
 | `meter.craft.book_budget` | Meter | — | **Slots** shows occupied spaces on this rail as `n / 5` | Idle runes still occupy space |
-| `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Every turn**, **Every 2nd turn**, **Every 7th turn**, then the Live Trial clock. Below it stand the hit, a blast if there is one, and the strongest source per damage type across all active stages. Show contact damage per second and list a discharge separately. Pair the open spell’s signs with “Damage types add up. Mix them to hit harder.” | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
+| `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Every turn**, **Every 2nd turn**, **Every 7th turn**, then the Live Trial clock. Below it stand the hit, a blast if there is one, and the strongest source per damage type across all active stages. Name the damage kinds and give a combined rate for two or more kinds that can hurt one player continuously at once. Heavy mists share one channel, so separate their rates with a dot and omit the sum. Ignition and lightning cast through a cloud are separate hits. Pair the open spell’s signs with “Damage types add up. Mix them to hit harder.” | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
 | `canvas.craft.testbox` | Interactive Sim | Click to fire | Live `160 × 120` micro-sandbox (plus `128 × 96` Artificer Anvil & Magic Hammer reaction scene) | Disabled when active spell has validation errors |
 | `btn.craft.testbox_reset` | Button | — | Resets the testbox arena cleanly | — |
 | `btn.craft.export` | Button | — | Opens `modal.share_code` with `arb2.<hex>` (or `arb3.<hex>` once painted items land) | Blocked if Spellbook invalid |
-| `btn.craft.import` | Button | — | Opens `modal.import_code` to paste a Spellbook share code | Malformed → `err.import.invalid_spellbook`; legacy `bsb1.` → `err.import.old_spellbook` |
+| `btn.craft.import` | Button | — | Opens `modal.import_code` to paste a Spellbook share code. The book is added to the list and never replaces another | Malformed → `err.import.invalid_spellbook`; legacy `bsb1.` → `err.import.old_spellbook`. If the list is full, the code waits in the field until there is room |
 | Painted items | Spell tabs and dock | — | Custom 16×16 icons appear beside the spell number or lead glyph | Local to the selected book. Only explicit painted-book codes include the artwork |
-| `btn.craft.duel` | Save + Duel | — | Saves the draft and equips the chosen book in a local lobby against a bot | Only from the title screen. The player still chooses the arena and marks Ready |
+| `btn.craft.duel` | Save + Duel | — | Saves the draft, equips the open book and opens a local lobby against a bot | Only from the title screen. The player still chooses the arena and marks Ready |
 | `btn.craft.cancel` | Button | `Esc` | Back returns to the previous screen without equipping a book | Unsaved changes prompt for confirmation |
-| `btn.craft.save_back` | Button | — | Saves valid Spellbook (firing `anvil_strike`) and returns to Lobby or Title | Invalid unsaved state → `modal.confirm_discard` |
+| `btn.craft.save_back` | Button | — | Saves the list, equips the open book (firing `anvil_strike`) and returns to Lobby or Title. The Lab, the lobby and the Workshop always agree on the equipped book, also after a reload | Invalid unsaved state → `modal.confirm_discard` |
+
+#### The list of books (`modal.codex`, titled "My books")
+
+Every change belongs to the draft: Save keeps it, Back offers to discard it. The left side is the
+list, the right side acts on the open book. Rows and buttons are 44 px high in both layouts.
+
+| Semantic ID | Role | Shortcut | Action |
+| :--- | :--- | :---: | :--- |
+| `tab.codex.book.<n>` | Tab | `Up`, `Down`, `Home`, `End` | Opens a book. The list scrolls to it |
+| `input.codex.name` | TextInput | `Enter` | Renames the open book. Enter is Done |
+| `input.codex.find`, `btn.codex.find_clear` | TextInput, Button | `Enter` opens the first book found and stays in the list | From 20 books on: shows only books with this text in their name or in the name of one of their spells, and then names that spell in the row. Opens nothing by itself, and Remove and Reset are off while the open book is not among them. **Clear** takes the place of **Sort by name** |
+| `btn.codex.sort` | Button | — | From 20 books on: sorts the list by name, once. "(2)" comes before "(10)". **Undo sort** brings the old order back |
+| `btn.codex.add`, `btn.codex.copy` | Buttons | — | A new teaching book at the end, or a copy after the open book |
+| `btn.codex.up`, `btn.codex.down` | Buttons | `Page Up` / `Page Down` | Moves the open book in the list. Not during a search |
+| `btn.codex.reset` | Button | — | Gives an edited ready-made book its spells and icons back |
+| `btn.codex.remove`, `btn.codex.undo` | Buttons | `Delete` | Takes the open book out. **Undo remove** or **Undo sort** stays until the next change. The last book cannot be removed |
+| `btn.codex.again.<n>` | Buttons | — | **Add again**, beside the list, brings a removed ready-made book back |
+| `readout.codex.count` | Readout | — | "60 books, and 2 ready-made ones unchanged", in the same words as on the profile page and in a backup's preview. A plain sentence at the limit of 128, and "3 of 62 books" during a search |
+| `readout.codex.kept` | Readout | — | Only if there are any: "3 books from another version are kept, but can't be opened." Also below the desktop column, in a backup's preview and on the profile page |
+| `btn.codex.close` | Button | `Esc`, `Enter` | Back to the editor |
 
 ---
 
@@ -493,7 +516,8 @@ On phones the compact lobby identifies each seat by number. With five or six pla
 - **Simultaneous (`WeGo`) Plan Controls (`live-and-wego-spec.md` §3.3):** `btn.hud.plan.reset` (restores frozen planning clone) and `btn.hud.plan.lock` (seals final input slice).
 
 #### C. Diegetic Per-Artificer World & Roster Badges
-- `hud.artificer.<idx>.hp` keeps the micro HP bar clear. Direct hits keep their rising numbers. World hits share a bronze-edged strip per player and damage tick. One type shows its sign and loss in the same ink. Multiple types share a pale total with one sign for each contribution. A stronger hit of the same type increases the number without repeating its sign.
+- `hud.artificer.<idx>.hp` keeps the micro HP bar clear. Direct hits keep their rising numbers. Each player has one bronze-edged strip for world damage. Refresh it in place with the new tick’s loss and fade it after the last hit. One type shows its sign and loss in the same ink. Multiple types share a pale total with one sign for each contribution. A stronger hit of the same type increases the number without repeating its sign.
+- While the world waits during turn-based aiming, the local active player sees each contact hazard’s sign beneath the boots. Two pale strokes over a broken bronze line match a paused fuse. Taking a step replaces them with a short wake in the hazard’s colour. Only an actual hit shows a number.
 - Use the same [seven-pixel signs](../crates/client/src/damage.rs) on the rail, spell cards, status badges and damaging clouds in the preview. Blast is a gold burst, Burn an orange flame, Corrode green drops eating through a ledge, Shock a cyan bolt and Choke a violet cloud. Shape carries the distinction when hues converge.
 - `hud.artificer.<idx>.lives`: Diamond pips in seat color (hidden when `lives == 1`; compacted to `◆×N` on `CompactTouch` or `6` lives).
 - `hud.artificer.<idx>.stain`: Single dominant stain icon (`Wet`, `Oiled`, `Burning`, `Corroding`, `Slimed`, `Choking`, `Chilled`, `Shocked`, `Cursed Toad`).
@@ -547,6 +571,16 @@ Designed for phone landscape (`844×390` iOS, `800×360` Android) without touchi
 - **Recovery** appears only after reading an unusable local record. `btn.profile.recovery` opens `btn.profile.download_original` and `btn.profile.start_fresh`. The second step has a separate `btn.profile.confirm_fresh` with `btn.profile.cancel` as the safe choice. A partial read from another build or a newer file format shows Reload to update with download only. Clean reads stay editable across updates. The Anvil flags unfamiliar art in the affected slot and warns before replacing it.
 - The deferred profile additions include `select.profile.title`, `list.profile.feats`, `btn.profile.open_data_folder` for native builds and `panel.profile.sync_card` for optional sync.
 - `btn.settings.close` (`Esc`).
+
+#### Watching a turn match
+
+The Lab follow banner and party panel offer `btn.party.watch` when the party game is watchable.
+The watching HUD keeps the roster, current turn and clock. It omits the dock, Swift, touch controls,
+aim guides and cooldowns. Drag or use the arrow keys to release the camera, then use
+`btn.hud.follow` to follow again. `btn.hud.leave` returns to the Lab. Everyone sees
+`btn.hud.watchers` with a count and plain-text names on inspection or tap.
+After forfeiting a continuing relay match, Keep watching retains the player socket. At the result,
+Join Room takes the viewer to the next party match.
 
 #### C. `modal.post_match` (Match Summary & Cast Log)
 - `readout.post.winner` (`"<Name> Prevails!"` or `"Mutual Annihilation — Draw"`, plus local earned Runic Feat title/notification), `list.post.stats` (per-Artificer survival, total damage, chain-reaction damage, self-damage, KOs), `badge.post.highlight`, `panel.post.cast_log` (`All | Highlights | Me`), `btn.post.rematch`, `btn.post.main_menu` (`Exit Simulator` / `Main Menu`).

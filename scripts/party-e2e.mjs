@@ -245,8 +245,8 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await visitor.type('input.party.name', 'Visitor');
     await visitor.type('input.party.code', partyCode);
     await visitor.click('btn.party.join');
-    await until(visitor, 'visitor membership', 15, s => s.nodes['readout.party.code']?.value === partyCode);
-    await visitor.click('btn.party.close');
+    // The window closes by itself, and the Lab shows the party.
+    await until(visitor, 'visitor membership', 15, s => !s.open_modals.length && s.nodes['badge.party.code']?.value === partyCode);
     await until(leader, 'third member online', 10, s => roster(s, 3));
     if (!(await visitor.audit()).valid) throw new Error('Missing visitor membership record');
     const start = Date.now();

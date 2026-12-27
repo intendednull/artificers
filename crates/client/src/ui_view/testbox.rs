@@ -121,6 +121,7 @@ pub struct LiveTestbox {
     /// Rolling trail history per live body id.
     trails: BTreeMap<BodyId, VecDeque<(i32, i32)>>,
     sweeps: crate::spell_fx::Sweeps,
+    discharge: crate::spell_fx::discharge::Discharges,
     rings: Vec<FxRing>,
     /// Dummy damage flash countdown (ticks).
     dummy_flash: u8,
@@ -252,6 +253,7 @@ impl LiveTestbox {
     fn rebuild(&mut self, tables: &Arc<Tables>, book: &Spellbook, slot: u8) {
         self.trails.clear();
         self.sweeps.clear();
+        self.discharge = default();
         self.rings.clear();
         self.dummy_flash = 0;
         self.last_hit_dmg = None;
@@ -397,6 +399,7 @@ impl LiveTestbox {
             self.element_rgb[2],
             255,
         ];
+        self.discharge.preview(sim, self.reduced_flash);
         self.sweeps.step(1. / 60.);
         self.sweeps.observe(
             &self.events,
@@ -781,28 +784,25 @@ impl LiveTestbox {
         }
 
         // 5. Glowing projectile trails & live bodies.
+        let mut stroke = |a: Vec2, b: Vec2, width: f32, color| {
+            let steps = (b - a).abs().max_element().ceil() as i32;
+            let width = width.round().max(1.) as i32;
+            for i in 0..=steps {
+                let p = a.lerp(b, i as f32 / steps.max(1) as f32).round().as_ivec2();
+                fill_rect(
+                    &mut px,
+                    p.x - width / 2,
+                    p.y - width / 2,
+                    width,
+                    width,
+                    color,
+                );
+            }
+        };
         for trace in sim.recent_ball_traces() {
-            crate::spell_fx::tracer::draw(
-                trace,
-                tables,
-                self.reduced_flash,
-                |a, b, width, color| {
-                    let steps = (b - a).abs().max_element().ceil().max(1.) as i32;
-                    let width = width.round().max(1.) as i32;
-                    for i in 0..=steps {
-                        let p = a.lerp(b, i as f32 / steps as f32).round().as_ivec2();
-                        fill_rect(
-                            &mut px,
-                            p.x - width / 2,
-                            p.y - width / 2,
-                            width,
-                            width,
-                            color,
-                        );
-                    }
-                },
-            );
+            crate::spell_fx::tracer::draw(trace, tables, self.reduced_flash, &mut stroke);
         }
+        self.discharge.draw(self.reduced_flash, true, stroke);
         let mut bindings = sim.body_materials().peekable();
         let mut tips = sim.body_adornments().peekable();
         for b in sim.bodies() {
@@ -2122,7 +2122,7 @@ mod tests {
         use ui::{TestboxOp, UiAction, ids};
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
         shell.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        shell.act(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(0).unwrap()));
+        shell.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
         shell.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
         for id in ["ball", "ball", "split"] {
             shell.act(UiAction::Click(ids::CARD_CRAFT_RUNE.named(id).unwrap()));
@@ -2464,6 +2464,7 @@ mod tests {
             tick,
             vx: vec![0; w * h],
             vy: vec![0; w * h],
+            mist: vec![],
             flavor: vec![0; w * h],
             neutral: empty(),
             miasma: empty(),
@@ -2554,6 +2555,7 @@ mod tests {
             tick: 0,
             vx: vec![0; n],
             vy: vec![0; n],
+            mist: vec![],
             flavor: vec![0; n],
             neutral: vec![0; n],
             miasma: vec![0; n],

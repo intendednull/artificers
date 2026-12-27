@@ -31,6 +31,7 @@ Audio(
       (name: "gunpowder", max_voices: 2, priority: 60, len: 64, min_gap: 5,
           duck: (db: -6.0, frames: 42)),                              // 83 ms cooldown; big sub-bass + rumble
       (name: "gas_flash", max_voices: 2, priority: 60, len: 54, min_gap: 5),  // 83 ms cooldown
+      (name: "cloud_discharge", max_voices: 1, priority: 74, len: 34, min_gap: 12),
       (name: "electric", max_voices: 2, len: 20, min_gap: 6, micro: true),    // 100 ms cooldown
       (name: "flask", max_voices: 2, len: 8, min_gap: 6, micro: true),        // 100 ms cooldown
       (name: "crystal", max_voices: 2, len: 24, min_gap: 6, micro: true),     // 100 ms cooldown
@@ -231,6 +232,17 @@ Audio(
             , env: (attack_ms: 1, decay_ms: 380), drive_pct: 85, delay_ms: 75, gain_db: -1.0),
       Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [260.0, 58.0], ms: 760)))
             , env: (attack_ms: 6, decay_ms: 760), delay_ms: 90, gain_db: -2.5),
+    ]),
+    // A short electrical crack, then the lower report of the whole cloud.
+    Patch(name: "cloud_discharge", reverb_pct: 36, layers: [
+      Layer(source: Noise(White), filter: Some((kind: Bandpass, hz: (points: [5200.0, 950.0], ms: 85), q: 1.4)),
+            env: (attack_ms: 1, decay_ms: 112), drive_pct: 62, gain_db: -2.0),
+      Layer(source: Osc(wave: Saw, hz: (points: [560.0, 94.0], ms: 115)),
+            env: (attack_ms: 1, decay_ms: 136), crush_bits: Some(5), gain_db: -9.0),
+      Layer(source: Osc(wave: Sine, hz: (points: [142.0, 43.0], ms: 185)),
+            env: (attack_ms: 3, decay_ms: 315), delay_ms: 22, gain_db: 0.0),
+      Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [640.0, 76.0], ms: 440))),
+            env: (attack_ms: 7, decay_ms: 476), delay_ms: 37, gain_db: -2.5),
     ]),
     Patch(name: "electric", layers: [
       Layer(source: Osc(wave: Saw, hz: (points: [180.0])), env: (attack_ms: 1, decay_ms: 60), crush_bits: Some(4), gain_db: -6.0),

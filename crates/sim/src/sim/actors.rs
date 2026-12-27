@@ -119,12 +119,14 @@ const HARM_KINDS: usize = DamageKind::Choke as usize + 1;
 
 /// The kinds of damage that come in ticks: all but `Impact`.
 pub(super) const TICK_KINDS: usize = 5;
+/// Reaction blasts share both a damage allowance and one shove.
+pub(super) const BLAST_SLOT: usize = 0;
 
 /// Where [`Artificer::dealt`] keeps `kind`. `None`: always direct.
 pub(super) const fn tick_slot(kind: DamageKind) -> Option<usize> {
     match kind {
         DamageKind::Impact => None,
-        DamageKind::Blast => Some(0),
+        DamageKind::Blast => Some(BLAST_SLOT),
         DamageKind::Burn => Some(1),
         DamageKind::Corrode => Some(2),
         DamageKind::Shock => Some(3),
@@ -402,7 +404,7 @@ impl Sim {
     /// ([`Self::is_thin_nonblocking_solid`]); powders block only when settled on a blocking solid
     /// or deep pile (never loose/falling embers, ash, or sand raining through the air, Q4-8 /
     /// Juice-2).
-    fn artificer_blocks(&self, x: i32, y: i32) -> bool {
+    pub(super) fn artificer_blocks(&self, x: i32, y: i32) -> bool {
         let Some(m) = self.cell_mat(x, y) else {
             return false;
         };
@@ -1079,6 +1081,12 @@ impl Sim {
                 continue;
             }
             let c = w.centre();
+            // The first reaction in reach owns this tick's shove, including lifting
+            // the player off the ground and cancelling a reel. Shots and bodies
+            // still get every impulse. See reaction_blasts_share_one_flat_hit.
+            if chain && w.dealt[BLAST_SLOT] > 0 {
+                continue;
+            }
             if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y, MAX_SPEED) {
                 if chain {
                     // However many grains go off, one tick feels one explosion, whole wherever it reaches.
@@ -1275,6 +1283,92 @@ mod tests {
 
     use super::*;
     use crate::{MatchInit, MatchMode, TickInput};
+
+    fn chain_scene() -> Sim {
+        let mut tables = Tables::phase1_stub();
+        let powder = &mut tables.blasts[0];
+        powder.damage = 20;
+        let mut violet = powder.clone();
+        violet.name = "slime_flux".into();
+        violet.impulse *= 2;
+        let mut flash = violet.clone();
+        flash.name = "gas_flash".into();
+        tables.blasts.extend([violet, flash]);
+        let mut init = MatchInit::duel(771, &tables);
+        init.config.mode = MatchMode::Live;
+        let mut sim = Sim::new(Arc::new(tables), &init).unwrap();
+        sim.tick_multi(&[TickInput::default(); 2], &mut Vec::new());
+        sim
+    }
+
+    fn detonate(sim: &mut Sim, blast: u8, chain: bool, out: &mut Vec<SimEvent>) {
+        let c = sim.state.artificers[0].centre();
+        let at = ((c.x - 3) as u16, c.y as u16);
+        sim.blast_actors(at, blast, 100, 100, 100, (0, 1), 1, chain, out);
+    }
+
+    #[test]
+    fn reaction_shove_once_across_kinds_and_restore() {
+        for (first, second) in [(0, 0), (1, 1), (0, 1), (1, 0), (2, 0), (0, 2)] {
+            let mut sim = chain_scene();
+            let hp = sim.state.artificers[0].hp;
+            let mut out = Vec::new();
+            detonate(&mut sim, first, true, &mut out);
+            let w = sim.state.artificers[0];
+            assert!(w.vx > 0);
+            assert_eq!(w.hp, hp - 20);
+            let mut copy = Sim::restore(sim.tables.clone(), &sim.snapshot()).unwrap();
+            for game in [&mut sim, &mut copy] {
+                out.clear();
+                detonate(game, second, true, &mut out);
+                assert!(out.is_empty());
+                let now = game.state.artificers[0];
+                assert_eq!((now.hp, now.vx, now.vy), (w.hp, w.vx, w.vy));
+            }
+            assert_eq!(sim.state_hash(), copy.state_hash());
+            detonate(&mut copy, second, false, &mut out);
+            assert!(copy.state.artificers[0].vx > w.vx);
+            assert!(copy.state.artificers[0].hp < w.hp);
+
+            sim.state.tick = crate::DAMAGE_TICK;
+            sim.start_damage_tick();
+            detonate(&mut sim, second, true, &mut out);
+            assert!(sim.state.artificers[0].vx > w.vx);
+            assert_eq!(sim.state.artificers[0].hp, hp - 40);
+        }
+    }
+
+    #[test]
+    fn reaction_shove_under_shield_and_damage_on_release() {
+        for cast in [false, true] {
+            let mut sim = chain_scene();
+            let hp = sim.state.artificers[0].hp;
+            let mut out = Vec::new();
+            sim.state.live.as_mut().unwrap().actors[0].invuln = if cast { 60 } else { 2 };
+            let snap = sim.shield_capture(&out);
+            detonate(&mut sim, 0, true, &mut out);
+            sim.shield_restore(&snap, &mut out);
+            assert!(out.is_empty());
+            let vx = sim.state.artificers[0].vx;
+            assert!(vx > 0);
+            let snap = sim.shield_capture(&out);
+            detonate(&mut sim, 1, true, &mut out);
+            sim.shield_restore(&snap, &mut out);
+            assert_eq!(sim.state.artificers[0].vx, vx);
+            assert_eq!(sim.state.artificers[0].hp, hp);
+            let mut inputs = [TickInput::default(); 2];
+            if cast {
+                inputs[0].act = Some(crate::Act::Cast { slot: 0, power: 90 });
+            } else {
+                sim.tick_multi(&inputs, &mut out);
+            }
+            sim.tick_multi(&inputs, &mut out);
+            assert_eq!(sim.state.live.as_ref().unwrap().actors[0].invuln, 0);
+            assert_eq!(sim.state.artificers[0].hp, hp);
+            detonate(&mut sim, 2, true, &mut out);
+            assert_eq!(sim.state.artificers[0].hp, hp - 20);
+        }
+    }
 
     /// The automaton can put ground right under a falling body after its step. That is a landing
     /// like any other: one event, and the damage of the whole fall.
