@@ -558,6 +558,7 @@ fn sync(
                     ),
                     compact: snap.layout == ui::LayoutMode::CompactTouch,
                     party: c.shell.model.party().is_some(),
+                    kept: c.shell.model.codex().kept() > 0,
                 },
             );
         }

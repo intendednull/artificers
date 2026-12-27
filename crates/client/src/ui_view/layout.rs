@@ -221,6 +221,7 @@ const FORGE: ScreenLayout = ScreenLayout {
         p("tab.craft.book.", "books"),
         p("btn.craft.add_book", "books"),
         p("btn.craft.books", "books"),
+        p("readout.codex.kept", "books"),
         p("badge.party.code", "books"),
         p("btn.party.copy_link", "books"),
         p("list.party.members", "books"),

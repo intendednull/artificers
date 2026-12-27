@@ -174,6 +174,7 @@ fn long_codex(layout: LayoutMode) -> Coverage {
         .collect();
     let wire = ui::codex::Wire {
         entries,
+        hidden: 2,
         ..Default::default()
     };
     shell.act(ui::UiAction::Loaded {

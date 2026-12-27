@@ -28,9 +28,13 @@ fn pad(compact: bool) -> f32 {
     if compact { 6. } else { 16. }
 }
 
-fn list_height(usable: Vec2, compact: bool) -> f32 {
+/// Height of the line about kept books, with the gap below it.
+const KEPT_H: f32 = 22.;
+
+fn list_height(usable: Vec2, compact: bool, kept: bool) -> f32 {
     // Border, padding, the row of buttons above and the gap below it.
-    panel(usable, compact).y - 4. - 2. * pad(compact) - 44. - 6.
+    let height = panel(usable, compact).y - 4. - 2. * pad(compact) - 44. - 6.;
+    if kept { height - KEPT_H } else { height }
 }
 
 /// What decides the height of the lists.
@@ -39,6 +43,8 @@ pub(in crate::ui_view) struct Room {
     pub usable: Vec2,
     pub compact: bool,
     pub party: bool,
+    /// The list says that some stored books cannot be opened.
+    pub kept: bool,
 }
 
 /// Eight books and a full party of eight fit below each other.
@@ -58,11 +64,12 @@ pub(in crate::ui_view) fn reveal(
         usable,
         compact,
         party,
+        kept,
     }: Room,
 ) {
     for (key, row, height) in [
         (COLUMN, COLUMN_ROW, column_height(party)),
-        (LIST, LIST_ROW, list_height(usable, compact)),
+        (LIST, LIST_ROW, list_height(usable, compact, kept)),
     ] {
         let top = index as f32 * (row + GAP);
         let now = offsets.get(key).copied().unwrap_or(0.);
@@ -181,6 +188,33 @@ fn rows(snap: &UiSnapshot, family: ui::ids::FamilyId) -> Vec<(QaId, &UiNode)> {
         .collect()
 }
 
+/// The sentence about books that this version cannot open, if there are any.
+fn kept_line(
+    p: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    live: Option<Layer>,
+    height: Val,
+) {
+    let id = READOUT_CODEX_KEPT.id();
+    let Some(note) = snap.nodes.get(&id).and_then(|n| n.value.clone()) else {
+        return;
+    };
+    let mut line = p.spawn((
+        Text::new(note),
+        ctx.theme.body_font_px(12.),
+        TextColor(ctx.theme.amber),
+        Node {
+            height,
+            flex_shrink: 0.,
+            ..default()
+        },
+    ));
+    if let Some(layer) = live {
+        line.insert((QaTag(id), layer));
+    }
+}
+
 /// The desktop editor's column.
 pub(super) fn column(
     p: &mut ChildSpawnerCommands,
@@ -206,6 +240,7 @@ pub(super) fn column(
             row(l, ctx, &id, n, live, COLUMN_ROW);
         }
     });
+    kept_line(p, ctx, snap, live, Val::Auto);
     p.spawn(pocket::line()).with_children(|r| {
         for (key, label) in [
             (BTN_CRAFT_ADD_BOOK, "Add book"),
@@ -225,6 +260,8 @@ pub(super) fn manager(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &U
     let usable = ctx.usable_viewport();
     let size = panel(usable, compact);
     let lay = Some(LAYER_MODAL);
+    let kept = snap.nodes.contains_key(&READOUT_CODEX_KEPT.id());
+    let list_h = list_height(usable, compact, kept);
     let button = |p: &mut ChildSpawnerCommands, key: FixedId| {
         if let Some(n) = snap.nodes.get(&key.id()) {
             pocket::button(p, ctx, &key.id(), n, lay, &n.label, None);
@@ -283,6 +320,7 @@ pub(super) fn manager(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &U
                 });
                 hideout::feedback_button(top, ctx, snap);
             });
+            kept_line(panel, ctx, snap, lay, Val::Px(KEPT_H - 6.));
             panel
                 .spawn(Node {
                     width: Val::Percent(100.),
@@ -290,7 +328,7 @@ pub(super) fn manager(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &U
                     ..default()
                 })
                 .with_children(|body| {
-                    let height = Val::Px(list_height(usable, compact));
+                    let height = Val::Px(list_h);
                     body.spawn(Node {
                         flex_grow: 1.,
                         flex_basis: Val::Px(0.),
@@ -331,7 +369,7 @@ pub(super) fn manager(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &U
                         if again.is_empty() {
                             return;
                         }
-                        if list_height(usable, compact) >= 270. && again.len() < 4 {
+                        if list_h >= 270. && again.len() < 4 {
                             side.spawn((
                                 Text::new(again[0].1.label.clone()),
                                 t.body_font_px(11.),
@@ -375,11 +413,12 @@ mod tests {
 
     #[test]
     fn the_open_book_is_always_in_view() {
-        for (x, y, compact, party) in [
-            (800., 360., true, false),
-            (568., 270., true, false),
-            (1280., 720., false, false),
-            (1280., 720., false, true),
+        for (x, y, compact, party, kept) in [
+            (800., 360., true, false, false),
+            (800., 360., true, false, true),
+            (568., 270., true, false, false),
+            (1280., 720., false, false, true),
+            (1280., 720., false, true, false),
         ] {
             let usable = Vec2::new(x, y);
             let mut offsets = BTreeMap::new();
@@ -388,11 +427,12 @@ mod tests {
                     usable,
                     compact,
                     party,
+                    kept,
                 };
                 reveal(&mut offsets, index, room);
                 for (key, row, height) in [
                     (COLUMN, COLUMN_ROW, column_height(party)),
-                    (LIST, LIST_ROW, list_height(usable, compact)),
+                    (LIST, LIST_ROW, list_height(usable, compact, kept)),
                 ] {
                     let y = index as f32 * (row + GAP) - offsets[key];
                     assert!(height >= 3. * row, "{usable}: {height}");

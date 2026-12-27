@@ -54,6 +54,32 @@ fn describe(doc: &Profile) -> String {
     )
 }
 
+/// Creations that are kept but that the player will not find: maps and outfits that fail the current
+/// rules, and books that fail them or that today's editor cannot convert.
+fn left_out(doc: &Profile, attention: &BTreeSet<Id>) -> String {
+    let live = || doc.items.iter().filter(|i| !i.deleted);
+    let books = live()
+        .filter(|i| i.kind == ItemKind::Spellbook)
+        .filter(|i| {
+            attention.contains(&i.id)
+                || !file::decode_stored_book(&i.bytes, &tables()).is_ok_and(|d| {
+                    content::upgrade_workshop_book(&tables(), &mut d.book.clone()).is_ok()
+                })
+        })
+        .count();
+    let others = live()
+        .filter(|i| i.kind != ItemKind::Spellbook && attention.contains(&i.id))
+        .count();
+    let mut out = String::new();
+    if others > 0 {
+        out.push_str(&format!(" · {others} inactive"));
+    }
+    if let Some(note) = ui::codex::kept_note(books) {
+        out.push_str(&format!("\n{note}"));
+    }
+    out
+}
+
 fn set_field(doc: &mut Profile, key: u16, bytes: Vec<u8>, at: u64) -> bool {
     if let Some(field) = doc.fields.iter_mut().find(|v| v.key == key) {
         if field.bytes == bytes {
@@ -830,9 +856,7 @@ impl Workshop {
         if shown.any(|b| !b.future.is_empty()) {
             counts.push_str(" · newer art preserved");
         }
-        if !self.attention.is_empty() {
-            counts.push_str(&format!(" · {} inactive", self.attention.len()));
-        }
+        counts.push_str(&left_out(&self.doc, &self.attention));
         Event::Status {
             state: self.state.into(),
             counts,
@@ -905,9 +929,6 @@ impl Workshop {
             _ => e.to_string(),
         })?;
         let mut summary = format!("{} · {} skipped", describe(&doc), report.skipped.len());
-        if !report.needs_attention.is_empty() {
-            summary.push_str(&format!(" · {} inactive", report.needs_attention.len()));
-        }
         if !report.cleared_looks.is_empty() {
             summary.push_str(&format!(" · {} art reset", report.cleared_looks.len()));
         }
@@ -917,7 +938,9 @@ impl Workshop {
                 report.cleared_provenance.len()
             ));
         }
-        self.import = Some((doc, report.needs_attention.into_iter().collect()));
+        let attention = report.needs_attention.into_iter().collect();
+        summary.push_str(&left_out(&doc, &attention));
+        self.import = Some((doc, attention));
         Ok(Event::Preview(summary))
     }
 
@@ -1932,6 +1955,60 @@ mod tests {
             assert!(!now.deleted);
             assert_eq!(now.bytes, bytes);
         }
+    }
+
+    #[test]
+    fn a_player_is_told_about_books_that_cannot_be_opened() {
+        const NOTE: &str = "3 books from another version are kept, but can't be opened.";
+        let bytes = old_profile!("before-emitters");
+        // Before restoring a backup, ...
+        let (mut w, _) = load(&[]);
+        let Event::Preview(summary) = w.preview(bytes, now()).unwrap() else {
+            panic!()
+        };
+        assert!(summary.starts_with("3 books"), "{summary}");
+        assert!(summary.contains(NOTE), "{summary}");
+        // ... on the profile page of somebody who already has them, ...
+        let (mut w, mut s) = load(bytes);
+        for item in &w.doc.items {
+            let mut doc = file::decode_stored_book(&item.bytes, &tables()).unwrap();
+            assert!(content::upgrade_workshop_book(&tables(), &mut doc.book).is_err());
+        }
+        let told = |w: &Workshop| match w.status() {
+            Event::Status { counts, .. } => counts.contains(NOTE),
+            _ => false,
+        };
+        assert!(told(&w));
+        // ... and in the list, on desktop and phone, also after a save of another book.
+        for _ in 0..2 {
+            for layout in [ui::LayoutMode::Desktop, ui::LayoutMode::CompactTouch] {
+                use ui::{UiAction, ids};
+                let (mut m, list, _) = shown(&s);
+                assert_eq!(list, after_ready(&[]));
+                m.set_layout(layout);
+                let note = |m: &ui::UiModel| {
+                    let nodes = m.view().nodes;
+                    let kept = nodes.get(&ids::READOUT_CODEX_KEPT.id())?;
+                    kept.value.clone()
+                };
+                m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+                let beside = layout == ui::LayoutMode::Desktop;
+                assert_eq!(note(&m).as_deref(), beside.then_some(NOTE));
+                m.update(UiAction::Click(ids::BTN_CRAFT_BOOKS.id()));
+                assert_eq!(note(&m).as_deref(), Some(NOTE));
+            }
+            let (mut m, _, _) = shown(&s);
+            for id in [ui::ids::STATION_HUB_CRAFTING, ui::ids::BTN_CRAFT_SAVE_BACK] {
+                m.update(ui::UiAction::Click(id.id()));
+            }
+            let bytes = m.codex().wire(m.codex(), 0);
+            keep(&mut w, &mut s, proto::decode(&bytes).unwrap());
+            (w, s) = load(&backup(&w));
+            assert!(told(&w));
+        }
+        let (w, s) = load(old_profile!("three-slots"));
+        assert_eq!(shown(&s).0.codex().kept(), 0);
+        assert!(!told(&w));
     }
 
     #[test]

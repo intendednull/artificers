@@ -19,6 +19,17 @@ use crate::Catalog;
 /// profile with more of them. Untouched ready-made books count too, so that each can be edited.
 pub const CODEX_MAX: usize = MAX_SPELLBOOKS;
 
+/// What the player reads about stored books that this version cannot open, wherever books are counted.
+pub fn kept_note(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some("1 book from another version is kept, but can't be opened.".into()),
+        _ => Some(format!(
+            "{n} books from another version are kept, but can't be opened."
+        )),
+    }
+}
+
 /// One book in the list.
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -230,6 +241,11 @@ impl Codex {
         self.entries
             .iter()
             .any(|e| e.origin.as_deref() == Some(name))
+    }
+
+    /// Stored books that are not in the list, because this version cannot open them.
+    pub fn kept(&self) -> usize {
+        self.hidden
     }
 
     pub fn same(&self, other: &Codex) -> bool {

@@ -188,6 +188,15 @@ impl UiModel {
         }
     }
 
+    fn view_kept(&self, v: &mut View) {
+        if let Some(note) = crate::codex::kept_note(self.books_on_desk().kept()) {
+            v.put(
+                ids::READOUT_CODEX_KEPT,
+                UiNode::new(Role::Readout, "Kept books").val(note),
+            );
+        }
+    }
+
     /// Tabs beside the editor: every book on desktop, the ones around the open book on a phone.
     pub(super) fn view_books(&self, v: &mut View) {
         let list = self.books_on_desk();
@@ -207,6 +216,10 @@ impl UiModel {
                     .sel(self.forge.sel == i)
                     .val(tag(&self.cat, list, i)),
             );
+        }
+        // The phone's editor has no room for a sentence. Its full list says it.
+        if self.layout == crate::LayoutMode::Desktop {
+            self.view_kept(v);
         }
         v.put(
             ids::BTN_CRAFT_ADD_BOOK,
@@ -268,6 +281,7 @@ impl UiModel {
                 n.to_string()
             }),
         );
+        self.view_kept(v);
         v.put(ids::BTN_CODEX_CLOSE, button("Done"));
     }
 
