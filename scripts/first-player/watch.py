@@ -10,7 +10,11 @@ code=mara.until(lambda h,u:'readout.party.code' in u)[1]['readout.party.code']['
 for p,name,turned in ((nina,'Nina',(800,360)),(theo,'Theo',None),(ada,'Ada',(844,390))): first_visit(p,name,'/#p='+code,turned)
 mara.until(lambda h,u:'4/8' in u.get('badge.party.status',{'value':''})['value'],30) or mara.problem('the party never shows four'); mara.shot('party')
 # The two who watch say no at the same moment, before the party takes them along.
-no=[Thread(target=p.click,args=('btn.party.follow_cancel',),kwargs=dict(wait=60000)) for p in (theo,ada)]
+def stays(p):
+    p.send(op='wait',until={'node':'btn.party.follow_cancel'},timeout_ms=30000); a=p.send(op='click',id='btn.party.follow_cancel'); p.send(op='wait',ms=5000)
+    if 'lobby_room' in p.look()[0]['screen']: tell(p.name,'was taken along, leaves the room again',click=a.get('ok')); p.click('btn.lobby.leave'); p.until(lambda h,u:'title' in h['screen'],15)
+    else: tell(p.name,'stays in the Lab',click=a.get('ok'))
+no=[Thread(target=stays,args=(p,)) for p in (theo,ada)]
 for t in no: t.start()
 time.sleep(1); mara.click('btn.party.play')
 for t in no: t.join()

@@ -1633,10 +1633,13 @@ async function runMain() {
     );
 
     // Main loop: service all seats concurrently until all have received {"op":"quit"} or process is signaled.
-    while (seats.some((s) => !s.closed)) {
-      await Promise.all(seats.map((s) => s.pollOnce()));
-      await sleep(opts.pollMs);
-    }
+    // Each seat has its own loop: somebody who waits doesn't hold up the others.
+    await Promise.all(seats.map(async (s) => {
+      while (!s.closed) {
+        await s.pollOnce();
+        await sleep(opts.pollMs);
+      }
+    }));
   } finally {
     for (const s of seats) await s.dispose();
     try { ws.close(); } catch {}
