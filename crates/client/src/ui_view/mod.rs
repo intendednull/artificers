@@ -56,6 +56,7 @@ pub struct UiViewPlugin;
 
 impl Plugin for UiViewPlugin {
     fn build(&self, app: &mut App) {
+        digits::share_pages(app);
         app.init_resource::<HitList>()
             .init_resource::<ScrollList>()
             .init_resource::<tooltip::TooltipTargets>()
