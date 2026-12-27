@@ -17,7 +17,7 @@ fn main() {
     config.hp = 400;
     let mut book = content::starter::books(&t).unwrap()[0].0.clone();
     // What each turn casts: a lasting cloud, fire, a bomb that rests, sand.
-    let spells = ["gas element:Slime duration_up", "ball element:Fire size_up", "ball sticky timed_fuse duration_up explosive", "gas element:Electricity duration_up", "ball element:Sand size_up"];
+    let spells = ["gas element:Slime duration_up", "ball element:Fire size_up", "ball sticky timed_fuse duration_up explosive", "gas element:Electricity duration_up", "ball element:Gunpowder size_up"];
     for (i, s) in spells.iter().enumerate() {
         *book.slot_mut(i as u8).unwrap().0 = content::starter::recipe(&t, i, s).unwrap();
     }
