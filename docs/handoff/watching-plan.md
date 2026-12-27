@@ -1,12 +1,12 @@
-# Watching a match: specification
+# Watching a match: plan
 
-Status: planned, not built, 2026-12-26. Written for whoever builds it. Read from the code at `5b64a2b2`; what was only read and not tested says so.
+Status: approved, not built, 2026-12-26. Written for whoever builds it. Read from the code at `5b64a2b2`; what was only read and not tested says so.
 Turn-based first (steps 1 to 4), Live Trial after that (step 5).
 
 **Goal.** A party member who arrives late or sits out can watch the party's match, and the players always see who is watching.
 
-**Settled:** party members only; visible to the players; no time limit of its own while the match runs and the page is visible.
-**Assumed until the lead confirms:** 5 s delay in Live Trials; shipping together with the next `SIM_VERSION`, because `PROTO_VERSION` 9 makes every page reload anyway.
+**Settled:** party members only; visible to the players; no time limit of its own while the match runs and the page is visible; watchers of a Live Trial see it 5 s late.
+It ships with `SIM_VERSION` 43 if both are ready at the same time, since either makes every page reload. Neither waits for the other.
 
 ## 1. Rules
 
@@ -67,7 +67,7 @@ The creator's page knows K and could sign for an outsider. That is accepted: the
 | room → page | `WatchKey(WatchKey)` | to the asking connection only |
 | room → page | `WatchChallenge { nonce }` | |
 | room → all | `Watchers(Vec<String>)` | on every change, and after each `Welcome` |
-| room → page | `ErrorCode::CannotWatch` | same answer for every refused proof |
+| room → page | `ErrorCode::CannotWatch` | same answer for every refused proof. `RoomFull` only after a valid one |
 
 `PARTY_PROTO_VERSION` 2, `PARTY_HANDOFF_VERSION` 2: `OfferWatch { room, key }`, `SignWatch { room, nonce }`, `WatchProof { room, nonce, member, name, mac }`, `PartyState::watchable`,
 `Presence::Watching`, `PartyErrorCode::CannotWatch`. `SignWatch` has its own limit: burst 4, then one per 5 s.
@@ -87,7 +87,8 @@ come back with `Watch` and a new proof.
 - **Asked connections live in their own short list**, not in `conns`: at most 4. A fifth is refused.
 - **A watcher is a `Conn` with a new internal role `Watcher`.** At most `MAX_SPECTATORS` (8), counted apart from players. One per member: a new valid proof closes the older connection.
 - **An allowlist at the top of `handle`:** for a `Watcher` only `Ping`, `WatchProof` and, in a live room, `SnapshotReject`. Everything else closes it. Do not rely on checks in the single handlers.
-- **`Watch` needs a running match** (`Playing`, or `Live` without an open session). In a lobby the member joins as a player instead.
+- **Watching needs a running match:** `Playing`, or `Live` without an open session. The room checks that after the proof and answers `InProgress` for a lobby or an open session, where the
+  member joins as a player instead, and `CannotWatch` for a match that is over.
 - **`Hello` with `Role::Spectator` is refused** unless the room is `RoomKind::Local`. A player who removes the own last seat in a lobby is disconnected, not kept.
 - Send watchers no `Ephemeral` and no `ClaimToken`. Never count them in quorum, admin choice, `level_ack` or donor choice.
 - In a live room, `MAX_ROOM_CONNS` must not let watchers push out a returning player.
@@ -119,22 +120,31 @@ Desktop                                Phone
 
 Touch targets are at least 44 px. New ids go through `ui/src/ids/registry.rs`.
 
-## 7. Old and new versions
+## 7. When somebody can't watch
+
+The room tells a stranger nothing about the match: before a valid proof there is only `RoomNotFound`, `VersionMismatch`, `RateLimited` or `CannotWatch`. Every text below appears once, as a notice, and the page stays in the Lab or
+goes back there. The words are proposals.
+
+| Case | How the page knows | What the member sees |
+| :--- | :--- | :--- |
+| 8 are watching already | `RoomFull`, sent only after a valid proof | "8 friends are watching already. You join the next match." The button stays, for another try |
+| 4 connections are being asked right now | `RateLimited` | "Joining…"; the page tries again after 2, 4 and 8 s, then "Couldn't join. Try again." |
+| Kicked while watching | the party's `Kicked` | "You were removed from the party", as today. The page leaves the match at once; the room closes the connection within 2 minutes |
+| Kicked, party message missed | `CannotWatch` on the next proof | the same words once the party connection says so, otherwise "You can't watch this match" |
+| Old page or desktop build | `VersionMismatch` from room or party | the existing request to reload; on desktop, to update. No `Watch` button before that |
+| Match just ended, or its room is gone; or the next room is still a lobby | `RoomNotFound` or `CannotWatch`, with the party's slot empty or changed; `InProgress` | "That match is over", or `Join Room` if the next one is open |
+| The room's creator uses no key (left early, or the match didn't start from the party) | `watchable` is false | the line as today, without the button |
+| Party connection lost while watching | no answer to `SignWatch` | nothing at first: both sides retry. After 60 s the match closes with "Connection lost" and `Watch` appears again |
+
+## 8. Old and new versions
 
 Versions must match exactly, as today: an old page is asked to reload, an old desktop build has to update. A handoff between the two versions is refused, so matches running during that one deploy have up to
 `kill_timeout` (300 s) to finish. Tag the deploy (rule 5).
 
-## 8. Order of work and what proves each step
+## 9. Order of work and what proves each step
 
-1. **History in portions** (own change, no version bump). First a relay test with a real socket and a turn log of over 1,000 entries that joins fresh. If it passes as it is, record that and skip the rest. Otherwise use
-   `replay_next_seq` for turn rooms too, and hold back new `Log` entries from a connection until it is level.
-2. **Protocol, room, party, relay.** Tests:
-   - every `ClientMsg` variant sent by a watcher and by an asked connection: closed, and the match's log, lobby, admin and hashes are unchanged. Make the test fail to compile when a variant is added;
-   - proofs with a wrong key, room, member, name or nonce, a used nonce, another connection's nonce: all refused with the same answer;
-   - a kicked member is out within 120 s; a member who connects twice keeps one connection;
-   - 8 watchers and 4 asked connections while a player reconnects: the player gets in;
-   - players gone, watchers left: the room closes after its 150 s; the relay's idle count starts;
-   - handoff with K, and a watcher coming back; room and party on different Machines; frames fuzzed; no secret in `Debug` or logs.
+1. **History in portions** is a change of its own by somebody else, without a version bump. Build on it: a watcher joins a turn match through the same portions (`replay_next_seq`).
+2. **Protocol, room, party, relay,** with every test in section 10.
 3. **The page**, with a walk of two players and one watcher, desktop and phone: watch from the Lab, names on both sides, no spell row or aim, reload while watching, result, next room, leaving. Both players' hashes agree throughout.
    Add it to `PARTS` in `scripts/full-suites.mjs`.
 4. **Critical security review** by somebody who built none of it, with the code and sections 1 to 5, before shipping. Fix, then review the fixes.
@@ -146,6 +156,57 @@ what a watcher learns in a Live Trial despite the delay.
 
 Update with the code: tech architecture §4.3, §4.4 and §4.7, hub-spec §4.1 and §4.4, UI spec, coverage map.
 
-## 9. Not in this unit
+## 10. Each "never", and the test that proves it
+
+Names are suggestions. "Untouched" means: the same log, lobby, admin, deadline and agreed hashes as in a twin room that never had the watcher.
+
+| Never | Test | Where |
+| :--- | :--- | :--- |
+| gets in without a valid proof | `a_wrong_proof_is_refused_with_one_answer`: wrong key, room, member, name, nonce; a used nonce; another connection's nonce | `proto/tests/watching.rs` (new) |
+| gets in with the code alone | `a_spectator_hello_is_refused_outside_local_rooms` | same |
+| moves, votes, chats, uploads or changes the lobby | `every_message_of_a_watcher_leaves_the_match_untouched`: each `ClientMsg` variant, as watcher and while asked. An exhaustive `match` builds the list, so a new variant doesn't compile until it is added | same |
+| keeps a seat or gets a token | `a_watcher_is_welcomed_without_seat_or_token`, also after reconnecting | same |
+| becomes admin or counts for a quorum | `the_last_player_leaving_makes_no_watcher_admin`, `watchers_never_complete_a_quorum` | same |
+| supplies the state of a live room | `a_watcher_is_never_a_donor` (step 5) | `proto/tests/watching.rs` |
+| stays unseen | `players_hear_of_every_watcher_that_comes_and_goes`; `a_player_who_gives_up_the_seat_does_not_stay` | same |
+| crowds out a player | `a_player_returns_with_eight_watchers_and_four_asked` | same, and over sockets in `relay/tests/watching.rs` (new) |
+| stays after a kick | `a_kicked_member_is_out_within_two_minutes`, room and party on two Machines | `relay/tests/watching.rs` |
+| watches twice | `a_second_connection_of_a_member_replaces_the_first` | `proto/tests/watching.rs` |
+| keeps a room or the server awake | `a_room_with_only_watchers_closes`; the idle count starts afterwards | `relay/tests/watching.rs`, `relay/tests/idle.rs` |
+| gets the key | `the_key_is_nowhere_but_with_the_creator_and_the_party`: no `State`, `LobbyState`, `Debug` or log line has it; others who ask get `CannotWatch` | `proto` and `relay` |
+| makes the party sign for something else | `the_party_signs_only_for_its_own_running_match`: other room, cleared slot, not a member, over the limit | `proto/src/party.rs` tests |
+| sees a rival's spell row or aim on our page | `a_watcher_has_no_spell_row_no_aim_and_no_cooldowns` over the whole `UiSnapshot` | `ui/src/model/hud.rs`, and the walk |
+| sees a Live Trial in time | `a_live_watcher_is_five_seconds_behind` (step 5) | `proto/tests/watching.rs` |
+
+Also: a handoff in mid-match with a watcher who comes back; old handoff versions refused; the new frames in the existing fuzz tests; limits on both sides of each number in section 11.
+
+## 11. Limits and files
+
+| Limit | Value | Limit | Value |
+| :--- | ---: | :--- | ---: |
+| Watchers per room | 8 | Proof asked for again | every 60 s |
+| Asked connections per room | 4 | Time to answer that | 60 s |
+| Time for the first proof | 10 s | Silence before closing | 10 s |
+| Connections per member | 1 | Closing after the result | 10 s |
+| `SignWatch` per member | burst 4, 1 per 5 s | Empty room, watchers or not | 150 s |
+| Name | 16 characters, 64 bytes | Delay in a Live Trial | 5 s |
+
+| File | What changes |
+| :--- | :--- |
+| `crates/proto/src/lib.rs` | messages, `WatchKey`, error code, `PROTO_VERSION`, size checks |
+| `crates/proto/src/watch.rs` (new) | the proof: making and checking it, used by room and party |
+| `crates/proto/src/room.rs` | asked list, role, allowlist, key, list of watchers, closing, handoff |
+| `crates/proto/src/room_live.rs` | `Role::Spectator` and `pick_donor`; the delay in step 5 |
+| `crates/proto/src/party.rs` | `OfferWatch`, `SignWatch`, `watchable`, `Presence::Watching`, handoff |
+| `crates/net/src/{session,party,room_host}.rs` | watching session, party calls, counting connections that aren't watchers |
+| `crates/relay/src/{rooms,lib,chan}.rs` | closing rules; `run_with_hook` logs `Welcome` and errors; no names or keys in logs |
+| `crates/ui/src/model/{party,hud,lobby,mod}.rs`, `ids/registry.rs`, `shell.rs` | button, statuses, notices, list of watchers, HUD without a seat |
+| `crates/client/src/{play,party,camera,juice,relay_link}.rs`, `party.js`, `hub/names.rs`, `ui_view/` | entry, bridge between party and room, camera, idle rule, drawing |
+| `scripts/` | the walk (`watching-e2e.mjs`), `ui-walk.mjs`, `full-suites.mjs` with its test and the workflow |
+| Existing tests that join as `Role::Spectator` | `net/tests/session.rs`, `relay/tests/e2e.rs`, `proto/tests/live2_lab2.rs`: move them to `Watch`, or to a local room where they only need a silent client |
+
+`Cargo.toml` stays as it is. If something here turns out not to fit the code, ask before changing a rule in section 1 or anything in section 3.
+
+## 12. Not in this unit
 
 Watching strangers' matches, watching with the room code, chat or emotes from watchers, P2P rooms, replays of a running match.
