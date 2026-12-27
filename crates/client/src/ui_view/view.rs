@@ -3252,7 +3252,7 @@ fn spawn_forge_right_compact(
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(3.0),
+            column_gap: Val::Px(if above { 2.0 } else { 3.0 }),
             flex_shrink: 0.0,
             ..default()
         })
@@ -3316,7 +3316,7 @@ fn spawn_forge_right_compact(
                     b.spawn((
                         Text::new(short),
                         TextLayout::no_wrap(),
-                        t.body_font_px(if row_px < 246. { 10.0 } else { 11.0 }),
+                        t.body_font_px(if row_px < 254. { 10.0 } else { 11.0 }),
                         TextColor(if n.selected || is_ult {
                             t.brass_bright
                         } else {
