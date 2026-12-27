@@ -1,0 +1,64 @@
+name: Dock and Lab pictures
+
+# Pictures of the dock and Lab on the web build of a finished release check. Only on this branch.
+on:
+  push:
+    branches: [wip/dock-details-pictures]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  pictures:
+    name: ${{ matrix.size }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [667x375, 844x390, 1280x720]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: 52157952390
+          github-token: ${{ github.token }}
+      - name: Play and take the pictures
+        shell: bash
+        env:
+          SIZE: ${{ matrix.size }}
+          ARTIFICERS_NO_AUDIO: '1'
+          DISPLAY: ':86'
+          LP_NUM_THREADS: '2'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          UI_WALK_MESA: '1'
+        run: |
+          chmod +x out/relay
+          export RELAY_BIN="$PWD/out/relay"
+          "$XVFB" :86 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 3
+          kill -0 $!
+          mkdir -p pictures
+          flags=(--size "$SIZE" --dist out/dist --shots pictures)
+          if [[ $SIZE != 1280x720 ]]; then flags+=(--mobile); fi
+          failed=0
+          for mode in "--books" "--shared-lab --meet"; do
+            flock /tmp/artificers-build.lock nice -n 10 nix develop .#browser --command node scripts/ui-walk.mjs $mode "${flags[@]}" || failed=1
+          done
+          exit "$failed"
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dock-${{ matrix.size }}
+          path: pictures
+          retention-days: 1

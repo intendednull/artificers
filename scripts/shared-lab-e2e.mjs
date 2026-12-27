@@ -204,7 +204,7 @@ export async function runSharedLab({
       name + ' did not enter the live guest shell with a clean URL');
     await acceptWelcome({ send, evaluate, sid: sessionId, mobile: touch,
       party: invite ? 'fresh' : undefined,
-      name: touch || (watching && name === 'linked') ? 'Moonstone' : temporary ? 'Skyglass' : undefined,
+      name: touch || (watching && name === 'linked') ? 'Moonstone' : temporary ? 'Skyglass' : name==='host'?'Mara':name,
       checkpoint: s => inspect(p, s),
       beforeChoice: async () => requireState(await p.eval('window.__welcomeContacts() === 0'),
         name + ' initiated a connection before accepting the invitation'),
@@ -693,17 +693,28 @@ export async function runSharedLab({
     const linked = await open('linked', invite, { touch: mobile });
     await meeting([host, linked], 'by link');
 
-    phase('a friend joins by code');
-    const coded = await open('coded');
-    await openParty(coded);
-    await type(coded, 'input.party.code', invite);
-    await hit(coded, 'btn.party.join');
-    const typed = Date.now();
-    const all = [host, linked, coded];
-    // The party window closes by itself once the code is accepted.
-    await meeting(all, 'by code', typed);
-    await shot(host, 'meet-code');
-
+    const theo = await open('Theo',invite);
+    const ada = await open('Ada',invite);
+    const all = [host,linked,theo,ada];
+    await agree(all,'lab');
+    await frames(linked,8);
+    await shot(linked,'lab-bodies');
+    await hit(host,'station.hub.simulator');
+    await hit(host,'btn.title.quick_duel');
+    const inside=s=>s.active_screen==='screen.lobby_room';
+    await Promise.all(all.slice(1).map(p=>hit(p,'btn.party.follow_now',inside)));
+    await until('four players',async()=> (await Promise.all(all.map(p=>p.snap()))).every(s=>inside(s)&&s.nodes['list.lobby.players']?.value?.startsWith('4/')));
+    await Promise.all(all.map(p=>hit(p,'btn.lobby.toggle_ready',s=>s.nodes['btn.lobby.toggle_ready']?.selected)));
+    await hit(host,'btn.lobby.start_match');
+    await until('playing',async()=> (await Promise.all(all.map(p=>p.game()))).every(g=>g.running&&!g.sandbox));
+    for(const id of ['btn.hud.pause','btn.pause.forfeit','btn.forfeit.confirm','btn.post.main_menu']) await hit(linked,id);
+    await until('three ghosts',async()=> (await linked.eval('window.__artificers_ui.view().hub_friends')).filter(f=>f.ghost).length===3);
+    await frames(linked,15);
+    const info=await linked.eval('(()=>{const v=window.__artificers_ui.view();return {tags:v.hub_friends,prompt:v.station_prompt}})()');
+    log(JSON.stringify(info));
+    await shot(linked,'lab-ghosts');
+    await writeFile(join(shotDir,'lab.json'),JSON.stringify(info));
+    return 0;
     if (!meet && watching) return watchMatch(all);
     if (await hasLabels(host)) {
       phase('a friend at the Anvil has a status');

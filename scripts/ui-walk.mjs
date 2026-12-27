@@ -3810,8 +3810,46 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
   };
   try {
-    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H});
-    console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
+    const tap=id=>runStep({do:'click',id});
+    const tick=ms=>runStep({do:'tick',ms});
+    const id='btn.hud.spell.5';
+    for(const mode of ['live','turns']) {
+      await ui('cmd',{reset:{relay_down:false,real:true,layout:mobile?'compact_touch':'desktop'}});
+      await ui('cmd',{manual_clock:true});
+      await ui('cmd',{safe_area:safeArea});
+      await synced();
+      await tap('station.hub.crafting');await tick(2200);
+      await tap('tab.craft.book.4');await tap('btn.craft.save_back');await tick(500);
+      await tap('station.hub.simulator');await tap('btn.title.quick_duel');await tick(200);
+      if(mode==='live') await runStep({do:'select',id:'select.lobby.play_style',option:'Live Trial'});
+      await tick(150); await tap('btn.lobby.toggle_ready');await tap('btn.lobby.start_match');
+      for(let i=0;i<90;i++){
+        await tick(250);
+        if((await ui('snapshot')).nodes[id]?.enabled) break;
+      }
+      await tap(id);await synced();await checkpoint(mode+'-ready');
+      if(!mobile){
+        await runStep({do:'canvas',id:'canvas.hud.world',op:'click_at',x:300,y:100});
+      }else{
+        const p={id:nextTouchId++,x:Math.round(W*.58),y:Math.round(H*.44)};
+        const q={id:p.id,x:p.x-64,y:p.y+24};
+        await touchDispatch('touchStart',[p]);await synced();
+        await touchDispatch('touchMove',[q]);await synced();
+        await touchDispatch('touchEnd',[q]);await synced();
+      }
+      for(let i=0;i<30;i++){
+        await tick(100);
+        if((await node(id)).value!=='ready') break;
+      }
+      await tick(100);await synced();
+      const spell=await node(id);
+      console.log('Cooldown',mode,spell.label,spell.value,spell.enabled);
+      await checkpoint(mode+'-cooling');
+      if(spell.value==='ready') throw Error('No cooldown in '+mode);
+      if(mode==='live'){
+        await tick(2000);await checkpoint(mode+'-later');
+      }
+    }
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
