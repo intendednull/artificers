@@ -295,7 +295,7 @@ impl core::fmt::Display for CoverageReport {
 pub const EXEMPT: &[(&str, &str)] = &[
     (
         "toast.lobby.late_return",
-        "the stub has no stored-seat reload; live-reload-e2e exercises the real relay refusal",
+        "the stub has no stored-seat reload; only_a_late_seat_refusal_gives_one_notice runs in client tests, and LIVE_RELOAD_LATE=1 runs the real refusal in live-reload-e2e",
     ),
     (
         "toast.lobby.host_left",
