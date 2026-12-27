@@ -907,3 +907,32 @@ mod file_tests {
         assert_eq!(next, 322);
     }
 }
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::*;
+    #[test]
+    fn room_share_a_busy_join_is_retryable() {
+        let rooms = Rooms::start(
+            Entropy::open().unwrap(),
+            Clock::new(),
+            Siblings::None,
+            "m-test".into(),
+        )
+        .unwrap();
+        let (tx, _rx) = mpsc::channel(1);
+        rooms.lock().insert(
+            "ABC123".into(),
+            Handle {
+                _slot: None,
+                joins: tx,
+                wake: Arc::default(),
+                playing: Arc::default(),
+                handoff_pending: Arc::default(),
+            },
+        );
+        let _first = rooms.join("ABC123").unwrap();
+        assert!(rooms.join("ABC123").is_some());
+        assert!(rooms.join("ABC124").is_none());
+    }
+}

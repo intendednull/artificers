@@ -487,3 +487,168 @@ mod socket_tests {
             });
     }
 }
+
+#[cfg(test)]
+mod share_tests {
+    use super::*;
+    use crate::shares::Accounts;
+    use net::RoomHost;
+    use proto::{
+        BlobHash, ClientMsg, ConnId, LobbyOp, Role, RoomCode, RoomConfig, RoomCore, RoomKind,
+        ServerMsg, decode_server, encode,
+    };
+    use std::net::IpAddr;
+
+    fn address(i: u8) -> IpAddr {
+        IpAddr::from([192, 0, 2, i])
+    }
+    fn hello() -> ClientMsg {
+        ClientMsg::Hello {
+            proto: proto::PROTO_VERSION,
+            sim_id: 1,
+            room: RoomCode("ABC123".into()),
+            name: "Ada".into(),
+            role: Role::Player,
+            token: None,
+            resume_seq: None,
+        }
+    }
+    fn match_room(files: bool) -> RoomHost<ChanTransport> {
+        let cfg = RoomConfig::new(RoomCode("ABC123".into()), RoomKind::Relay);
+        let mut r = RoomCore::new(cfg.clone());
+        for i in 1..=2 {
+            r.handle(0, ConnId(i), hello(), [i as u8; 16]);
+        }
+        let bytes = vec![1; 8192];
+        let hash = BlobHash::of(&bytes);
+        if files {
+            r.handle(
+                0,
+                ConnId(1),
+                ClientMsg::Blob {
+                    hash,
+                    offset: 0,
+                    bytes,
+                },
+                [0; 16],
+            );
+        }
+        r.handle(
+            0,
+            ConnId(1),
+            ClientMsg::Lobby(LobbyOp::SetLevel(hash)),
+            [0; 16],
+        );
+        for i in 1..=2 {
+            for op in [LobbyOp::BlobOk(hash), LobbyOp::SetReady(true)] {
+                r.handle(0, ConnId(i), ClientMsg::Lobby(op), [0; 16]);
+            }
+        }
+        r.handle(0, ConnId(1), ClientMsg::Lobby(LobbyOp::Start), [0; 16]);
+        assert!(r.lobby().started);
+        RoomHost::from_room(
+            RoomCore::import(cfg, &r.export(0), 0).unwrap(),
+            Box::new(|| [9; 16]),
+        )
+    }
+    fn connect(h: &mut RoomHost<ChanTransport>, accounts: &Accounts, ip: IpAddr) -> SocketEnds {
+        let (t, s) = channel_for(Arc::default(), accounts.shares(Some(ip)));
+        h.accept(t).unwrap();
+        s
+    }
+    fn send(s: &SocketEnds, msg: ClientMsg) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        assert!(rt.block_on(s.deliver(TransportEvent::Message(encode(&msg)))));
+    }
+    fn has(s: &SocketEnds, test: impl Fn(ServerMsg) -> bool) -> bool {
+        s.out
+            .lock()
+            .frames
+            .iter()
+            .any(|f| test(decode_server(&f.value).unwrap()))
+    }
+    fn join(s: &SocketEnds) {
+        let mut msg = hello();
+        if let ClientMsg::Hello { role, .. } = &mut msg {
+            *role = Role::Spectator;
+        }
+        send(s, msg);
+    }
+    #[test]
+    fn room_share_small_frames_still_flow() {
+        let (mut t, _s) = channel(Arc::default());
+        let _full = OUT_POOL
+            .clone()
+            .try_acquire_many_owned(OUT_POOL.available_permits() as u32)
+            .unwrap();
+        assert!(t.send(&encode(&ServerMsg::Pong)).is_ok());
+    }
+    #[test]
+    fn room_share_prefixes_leave_capacity_for_friends() {
+        let a = Accounts::default();
+        for ip in [address(1), "2001:db8::1".parse().unwrap()] {
+            let shares = a.shares(Some(ip));
+            assert!(shares.outgoing((8 << 20) + 1).is_none());
+        }
+    }
+    #[test]
+    fn room_share_waiting_for_files_preserves_a_healthy_connection() {
+        for files in [false, true] {
+            let a = Accounts::default();
+            let mut h = match_room(files);
+            let w = connect(&mut h, &a, address(1));
+            join(&w);
+            let shares = a.shares(Some(address(1)));
+            let held = shares.outgoing(shares.spare() as u32).unwrap();
+            for t in [0, 5000, 10000, 15000] {
+                send(&w, ClientMsg::Ping);
+                h.pump(t);
+                assert_eq!(h.connections(), 1);
+            }
+            drop(held);
+            h.pump(15001);
+            h.pump(15002);
+            assert!(has(&w, |m| matches!(m, ServerMsg::Log { .. })));
+        }
+    }
+    #[test]
+    fn room_share_a_waiting_peer_does_not_delay_the_next() {
+        let mut h = match_room(false);
+        let a = Accounts::default();
+        let s = connect(&mut h, &a, address(1));
+        join(&s);
+        let b = connect(&mut h, &a, address(2));
+        join(&b);
+        let shares = a.shares(Some(address(1)));
+        let _held = shares.outgoing(shares.spare() as u32).unwrap();
+        h.pump(0);
+        assert!(!has(&s, |m| matches!(m, ServerMsg::Log { .. })));
+        assert!(has(&b, |m| matches!(m, ServerMsg::Log { .. })));
+    }
+    #[test]
+    fn room_share_each_origin_gets_time_to_introduce_itself() {
+        let a = Accounts::default();
+        let mut h = match_room(false);
+        let mut waiting = Vec::new();
+        for _ in 0..32 {
+            waiting.push(connect(&mut h, &a, address(1)));
+        }
+        let p = connect(&mut h, &a, address(2));
+        for now in (0..300).step_by(3) {
+            waiting.push(connect(&mut h, &a, address(1)));
+            h.pump(now);
+        }
+        let mut msg = hello();
+        if let ClientMsg::Hello { token, .. } = &mut msg {
+            *token = Some(proto::SeatToken([1; 16]));
+        }
+        send(&p, msg);
+        h.pump(300);
+        assert!(has(&p, |m| matches!(
+            m,
+            ServerMsg::Welcome { seat: Some(_), .. }
+        )));
+    }
+}

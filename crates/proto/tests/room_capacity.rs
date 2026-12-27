@@ -110,3 +110,39 @@ fn room_capacity_counts_partial_and_complete_files() {
             .any(|o| matches!(o, Out::Send(_, ServerMsg::Welcome { .. })))
     );
 }
+
+#[test]
+fn room_share_only_human_seats_reconnect_after_leaving() {
+    for op in [LobbyOp::Kick(SeatId(0)), LobbyOp::Kick(SeatId(0))]
+        .into_iter()
+        .enumerate()
+    {
+        let mut r = room();
+        r.handle(
+            1,
+            ConnId(1),
+            ClientMsg::Lobby(LobbyOp::AddBot(BotKind::Easy)),
+            [4; 16],
+        );
+        r.closed(2, ConnId(2));
+        r.closed(2, ConnId(3));
+        let msg = if op.0 == 0 {
+            ClientMsg::Lobby(op.1)
+        } else {
+            ClientMsg::LeaveSeat(SeatId(0))
+        };
+        r.handle(3, ConnId(1), msg, [0; 16]);
+        let mut back = hello("Ada");
+        if let ClientMsg::Hello { token, .. } = &mut back {
+            *token = Some(SeatToken([1; 16]));
+        }
+        let reply = r.handle(4, ConnId(4), back, [5; 16]);
+        assert!(reply.contains(&Out::Send(
+            ConnId(4),
+            ServerMsg::Error {
+                code: ErrorCode::BadToken
+            }
+        )));
+        assert!(r.lobby().seats.iter().all(|s| s.kind == SeatKind::Human));
+    }
+}
