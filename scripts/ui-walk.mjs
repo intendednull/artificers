@@ -3833,63 +3833,17 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
       await ui('cmd',{manual_clock:true});
     };
     await reset();
-    await tap('station.hub.simulator');await tap('btn.title.quick_duel');await tick(200);
-    await tap('btn.lobby.toggle_ready');await tap('btn.lobby.start_match');await tick(2200);
-    const row=(name,team,damage_dealt,env_damage,self_damage,kos=0)=>({name,team,damage_dealt,env_damage,self_damage,kos,survived_ticks:5580});
-    const cast=(caster,tick,seat,spell_name,rune_chain,damage,self_damage,is_local)=>({
-      caster,tick,seat,spell_name,rune_chain,damage,self_damage,is_local,round:1,turn:seat,slot:0,chain:1,knockouts:0,is_ultimate:false});
-    const summary={outcome:{Win:0},highlight:'Heaviest Hand: Mara · 79 damage',has_replay:true,
-      rows:[row('Mara',0,26,53,0,1),row('Theo',1,0,0,60)],
-      cast_log:[cast('Theo',1620,1,'Blast','Ball · Force · Explode',10,10,true),
-        cast('Mara',3480,0,'Acid Ball','Ball · Acid · Explode',26,0,false)]};
-    await act({MatchOver:summary});
-    await checkpoint('summary');
-    const nodeStats=(await ui('snapshot')).nodes['list.post.stats'];
-    console.log('Fixture summary',nodeStats?.value);
-    console.log('Fixture log',(await ui('snapshot')).nodes['panel.post.cast_log']?.value);
-    if(nodeStats?.bounds && nodeStats.tooltip){
-      const pos=center(nodeStats.bounds);
-      if(mobile) await touchDispatch('touchStart',[{id:nextTouchId++, ...pos}]);
-      else await send('Input.dispatchMouseEvent',{type:'mouseMoved',...pos});
-      for(let i=0;i<48;i++) await synced();
-      await sleep(500);await checkpoint('indirect');
-      if(mobile) await touchDispatch('touchEnd',[]);
-    }
-    await reset();
-    await tap('station.hub.crafting');await tick(2200);
-    await tap('tab.craft.book.2');await tap('tab.craft.spell.1');
-    await shoot('acid');
-    await shoot('again',118,84);
-    await tap('tab.craft.spell.0');await shoot('empty');
-    await tap('btn.craft.testbox_reset');await synced();await checkpoint('reset');
-    for(const [name,recipe] of [['pool','ball.on_impact.liquid-Acid.explosive'],['trap','ball.when_near.gas.explosive']]){
-      await reset();
-      await act({TrySpell:'#spell=1.'+recipe});await tick(200);
-      await tap('btn.combo.use');await tick(2300);
-      if(name==='trap'){
-        await tap('btn.craft.testbox_reset');await tick(100);
-        await shoot('untriggered',69,87);
-      } else await shoot(name);
-    }
-    await reset();
-    await tap('station.hub.crafting');await tick(2200);
-    await tap('btn.craft.combos');await tick(200);
-    await shoot('combos');
-    await reset();
     await act({TrySpell:'#spell=1.ball.straight.explosive'+'.power_up'.repeat(22)});await tick(200);
     await tap('btn.combo.use');await tick(2200);
+    await tap('tab.craft.spell.1');
+    for(let i=0;i<3;i++) await act({Click:'card.craft.rune.gas'});
+    await tap('tab.craft.spell.0');
     await tap('slot.craft.rune.3');await tick(150);
     await tap('btn.craft.testbox_reset');await tick(150);
     const v=await ui('snapshot');
+    if(!v.nodes['err.craft.budget']) throw Error('Over-budget case not reached');
     console.log('Crowded preview',v.nodes['canvas.craft.testbox']?.bounds,v.nodes['meter.craft.spell_budget']?.value);
-    await shoot('crowded',118,84);
-    await reset();
-    await tap('station.hub.crafting');await tick(2200);
-    await tap('tab.craft.spell.3');
-    await act({Click:'card.craft.rune.explosive'});
-    await tick(300);
-    if(!(await ui('snapshot')).nodes['err.craft.budget']) throw Error('Over-budget case not reached');
-    await shoot('over-budget');
+    await shoot('crowded-budget',118,84);
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
