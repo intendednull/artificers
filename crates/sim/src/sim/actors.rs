@@ -261,6 +261,32 @@ pub(super) fn blast_reach(b: &crate::tables::BlastProps, crater_pct: u16, share:
     i32::from(super::ca::scaled_blast_radius(b, crater_pct)) + BLAST_REACH / i32::from(share.max(1))
 }
 
+/// Transient candidates for this physics step. The first hit sets the Blast
+/// slot, but every reaction in that same step can compete for the shove.
+pub(super) type ReactionShoves = [Option<Impulse>; super::turn::SANDBOX_MAX_ARTIFICERS];
+
+#[derive(Clone, Copy)]
+pub(super) struct Impulse(i64, i64);
+
+impl Impulse {
+    fn strength(self) -> i128 {
+        let (x, y) = (i128::from(self.0), i128::from(self.1));
+        x * x + y * y
+    }
+
+    fn push(self, vx: &mut Fx, vy: &mut Fx, limit: Fx) {
+        let limit = i64::from(limit);
+        *vx = (i64::from(*vx) + self.0).clamp(-limit, limit) as Fx;
+        *vy = (i64::from(*vy) + self.1).clamp(-limit, limit) as Fx;
+    }
+
+    fn launch(self, w: &mut Artificer) {
+        self.push(&mut w.vx, &mut w.vy, MAX_SPEED);
+        w.grounded = false;
+        w.reel = 0;
+    }
+}
+
 impl Sim {
     /// The cell at `(x, y)`, or `None` off the grid.
     pub(super) fn cell_mat(&self, x: i32, y: i32) -> Option<MatId> {
@@ -1038,6 +1064,7 @@ impl Sim {
         share: (u16, u16),
         by: u8,
         chain: bool,
+        shoves: &mut ReactionShoves,
         out: &mut Vec<SimEvent>,
     ) {
         let t = self.tables.clone();
@@ -1048,7 +1075,7 @@ impl Sim {
         let reach = blast_reach(b, crater_pct, share.1);
         let reach64 = i64::from(reach);
         let (x, y) = (i32::from(x), i32::from(y));
-        let push = |vx: &mut Fx, vy: &mut Fx, dx: i32, dy: i32, limit: Fx| -> Option<i32> {
+        let impulse = |dx: i32, dy: i32| {
             let d2 = i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy);
             if d2 >= reach64 * reach64 {
                 return None;
@@ -1064,35 +1091,35 @@ impl Sim {
             let mag = (i64::from(b.impulse).saturating_mul(imp_pct) / 100)
                 .saturating_mul(imp_weight)
                 / (reach64 * 4);
-            let limit = i64::from(limit);
             let (ux, uy) = if d == 0 { (0, -1) } else { (dx, dy) };
             let dd = i64::from(d.max(1));
             let dvx = mag * i64::from(ux) / dd;
             // Strong upward launch bias (Juice-2: 60% vs 33%) so blasts loft artificers in
             // dramatic Worms-style arcs across the arena rather than skidding along the floor.
             let dvy = mag * i64::from(uy) / dd - mag * 60 / 100;
-            *vx = (i64::from(*vx) + dvx).clamp(-limit, limit) as Fx;
-            *vy = (i64::from(*vy) + dvy).clamp(-limit, limit) as Fx;
-            Some(fall)
+            Some((fall, Impulse(dvx, dvy)))
         };
-        for i in 0..self.state.artificers.len() {
-            let mut w = self.state.artificers[i];
-            if !w.alive {
+        for (w, candidate) in self.state.artificers.iter_mut().zip(shoves) {
+            // A spent slot with no candidate was spent in an earlier step.
+            if !w.alive || (chain && w.dealt[BLAST_SLOT] > 0 && candidate.is_none()) {
                 continue;
             }
             let c = w.centre();
-            // The first reaction in reach owns this tick's shove, including lifting
-            // the player off the ground and cancelling a reel. Shots and bodies
-            // still get every impulse. See reaction_blasts_share_one_flat_hit.
-            if chain && w.dealt[BLAST_SLOT] > 0 {
-                continue;
-            }
-            if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y, MAX_SPEED) {
+            if let Some((fall, mut kick)) = impulse(c.x - x, c.y - y) {
                 if chain {
-                    // However many grains go off, one tick feels one explosion, whole wherever it reaches.
+                    // A lone powder shove has to carry a keg. Scale the player's
+                    // impulse only. Bodies still get the original per-grain push.
+                    if Some(blast) == t.flags.chain_blast {
+                        kick = Impulse(kick.0 * 5 / 2, kick.1 * 5 / 2);
+                    }
+                    if candidate.is_none_or(|old| kick.strength() > old.strength()) {
+                        *candidate = Some(kick);
+                    }
+                    // Equal flat damage, credited to the first reaction in reach.
+                    // See reaction_blasts_share_one_flat_hit.
                     status::tick(
                         &t,
-                        &mut w,
+                        w,
                         b.damage,
                         DamageKind::Blast,
                         DamageCause::Blast,
@@ -1100,12 +1127,13 @@ impl Sim {
                         out,
                     );
                 } else {
+                    kick.launch(w);
                     let base = i64::from(blast_damage(b.damage, power_pct, share));
                     let dmg = (base * i64::from(fall) + reach64 - 1) / reach64;
                     let dmg = u16::try_from(dmg).unwrap_or(u16::MAX);
                     status::hurt(
                         &t,
-                        &mut w,
+                        w,
                         dmg,
                         DamageKind::Blast,
                         DamageCause::Blast,
@@ -1113,19 +1141,22 @@ impl Sim {
                         out,
                     );
                 }
-                w.grounded = false;
-                w.reel = 0;
             }
-            self.state.artificers[i] = w;
         }
         for body in self.state.bodies.iter_mut().filter(|b| b.live()) {
-            let _ = push(
-                &mut body.vx,
-                &mut body.vy,
-                (body.x >> 8) - x,
-                (body.y >> 8) - y,
-                body.node.motion_limit(),
-            );
+            if let Some((_, kick)) = impulse((body.x >> 8) - x, (body.y >> 8) - y) {
+                kick.push(&mut body.vx, &mut body.vy, body.node.motion_limit());
+            }
+        }
+    }
+
+    /// Direct pushes happen immediately. Reactions come last, after the
+    /// effects loop, so the largest impulse wins before the speed clamp.
+    pub(super) fn launch_reactions(&mut self, shoves: ReactionShoves) {
+        for (w, shove) in self.state.artificers.iter_mut().zip(shoves) {
+            if let Some(kick) = shove {
+                kick.launch(w);
+            }
         }
     }
 
@@ -1304,7 +1335,39 @@ mod tests {
     fn detonate(sim: &mut Sim, blast: u8, chain: bool, out: &mut Vec<SimEvent>) {
         let c = sim.state.artificers[0].centre();
         let at = ((c.x - 3) as u16, c.y as u16);
-        sim.blast_actors(at, blast, 100, 100, 100, (0, 1), 1, chain, out);
+        let mut shoves = ReactionShoves::default();
+        sim.blast_actors(at, blast, 100, 100, 100, (0, 1), 1, chain, &mut shoves, out);
+        sim.launch_reactions(shoves);
+    }
+
+    #[test]
+    fn reaction_shove_uses_the_strongest_grain_in_either_order() {
+        let launch = |offsets: &[i32]| {
+            let mut sim = chain_scene();
+            let c = sim.state.artificers[0].centre();
+            for dx in offsets {
+                sim.enqueue(crate::sim::ca::Effect::Explode {
+                    x: (c.x - dx) as u16,
+                    y: c.y as u16,
+                    blast: 0,
+                    impulse_pct: 100,
+                    power_pct: 100,
+                    crater_pct: 100,
+                    share: (0, 1),
+                    by: 1,
+                    chain: true,
+                });
+            }
+            sim.run_effects(&mut Vec::new());
+            let w = sim.state.artificers[0];
+            (w.vx, w.vy, w.hp)
+        };
+        let strong = launch(&[2]);
+        assert!(strong.0 > 0);
+        assert!(launch(&[-14]).0 < 0);
+        assert_eq!(launch(&[-14, 2]), strong);
+        assert_eq!(launch(&[2, -14]), strong);
+        assert_eq!(launch(&[2, -2]), strong, "first wins ties");
     }
 
     #[test]
