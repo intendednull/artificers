@@ -1521,7 +1521,7 @@ impl UiModel {
                     }
                 }
                 if let Some(h) = ctx.hazard(s) {
-                    tip.chips.push(h.chip());
+                    h.add_chips(&mut tip.chips);
                 }
                 n.tooltip = Some(tip);
             }

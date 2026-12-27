@@ -2229,7 +2229,7 @@ impl Sim {
             let node = &ray;
             match node.kind {
                 DeliveryKind::Arc => {
-                    self.arc(&o, stage, node, d, out);
+                    self.arc(&o, stage, node, d, false, out);
                 }
                 DeliveryKind::Drill => self.drill(&o, stage, node, d, out),
                 DeliveryKind::Construct(ConstructShape::Bridge) => {
@@ -3704,7 +3704,7 @@ impl Sim {
         }
         if n.lightning {
             if let Some(seat) = super::actors::seat(gas_by) {
-                self.gas_on_arc(x, y, seat, out);
+                self.gas_on_arc(x, y, seat, false, out);
             }
             'contact: for px in x - 2..=x + 2 {
                 for py in y - 2..=y + 2 {
@@ -4391,7 +4391,7 @@ impl Sim {
                     cryo: false,
                     ..b.node
                 };
-                self.arc(&o, b.stage, &arc, dir, out);
+                self.arc(&o, b.stage, &arc, dir, true, out);
             }
             if let Some(blast) = b.node.blast.filter(|id| self.bursts(&b.node, *id))
                 && self.on_grid(end.0, end.1)
@@ -4920,6 +4920,8 @@ impl Sim {
         stage: u8,
         node: &Node,
         dir: (i32, i32),
+        // Only the automatic end of a plume. A Line bought for a later stage is a full bolt.
+        plume_pulse: bool,
         out: &mut Vec<SimEvent>,
     ) -> Vec<u8> {
         let t = self.tables.clone();
@@ -4975,7 +4977,7 @@ impl Sim {
                 let cur_d2 = (p.0 - o.x) * (p.0 - o.x) + (p.1 - o.y) * (p.1 - o.y);
                 let at_end = cur_d2 >= end_d2 || k >= max_k;
                 let sample = if at_end { end } else { p };
-                if self.gas_on_arc(sample.0, sample.1, caster_seat, out) || at_end {
+                if self.gas_on_arc(sample.0, sample.1, caster_seat, plume_pulse, out) || at_end {
                     break;
                 }
                 k += 8;
@@ -5211,7 +5213,7 @@ impl Sim {
         let shocked = if node.lightning {
             let mut arc = *node;
             arc.trigger = None;
-            self.arc(o, stage, &arc, dir, out)
+            self.arc(o, stage, &arc, dir, false, out)
         } else {
             Vec::new()
         };

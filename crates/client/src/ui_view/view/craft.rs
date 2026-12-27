@@ -811,11 +811,21 @@ pub(super) fn spell_details(n: &UiNode) -> String {
     };
     let mut line = power.clone();
     for chip in &chips[4..] {
+        if chip.starts_with("Makes Wet") {
+            continue;
+        }
         line.push_str(" · ");
-        line.push_str(
-            chip.split_once(" · ")
-                .map_or(chip.as_str(), |(_, text)| text),
-        );
+        if let Some(hit) = chip.strip_prefix("Lightning cast through it · ") {
+            line.push_str("Lightning ");
+            line.push_str(hit);
+        } else if chip.starts_with("Shock · ") {
+            line.push_str(chip);
+        } else {
+            line.push_str(
+                chip.split_once(" · ")
+                    .map_or(chip.as_str(), |(_, text)| text),
+            );
+        }
     }
     format!("{line} · {extent}")
 }

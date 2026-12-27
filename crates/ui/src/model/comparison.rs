@@ -55,12 +55,8 @@ impl Comparison {
             chips.push(format!("{}Peak hit {}", all_rays(&p), hit(&p)));
             chips.push(extent(p.extent, false));
         }
-        chips.extend(self.lasting.iter().map(Hazard::chip));
-        if self.lasting.iter().any(|h| h.discharge) {
-            chips.push(format!(
-                "Shock · Lightning {} on discharge",
-                sim::FOG_LIGHTNING
-            ));
+        for hazard in &self.lasting {
+            hazard.add_chips(&mut chips);
         }
         chips
     }
@@ -99,7 +95,7 @@ pub(super) struct Hazard {
     kind: DamageKind,
     name: String,
     rate: u16,
-    discharge: bool,
+    discharge: Option<u16>,
 }
 
 impl Hazard {
@@ -113,13 +109,42 @@ impl Hazard {
             format!("{:?} {} per second", self.kind, self.rate)
         }
     }
-    pub(super) fn chip(&self) -> String {
-        if self.rate == 0 {
+    pub(super) fn add_chips(&self, chips: &mut Vec<String>) {
+        chips.push(self.chip());
+        if let Some(damage) = self.discharge {
+            chips.push(format!("Lightning cast through it · {damage} per hit"));
+            chips.push("Makes Wet. Shock counts double.".into());
+        }
+    }
+    fn chip(&self) -> String {
+        if self.discharge.is_some() {
+            format!("Shock · {} per second", self.rate)
+        } else if self.rate == 0 {
             format!("{:?} on ignition", self.kind)
         } else {
             format!("{:?} · {} {} per second", self.kind, self.name, self.rate)
         }
     }
+}
+
+/// A charged plume makes its target Wet. Scale each hit before converting
+/// to a rate, using the same integer rounding as the damage rules.
+fn wet_shock(t: &Tables, hit: u16) -> u16 {
+    use sim::tables::{StatusKind, StatusMod};
+    let pct = t
+        .statuses
+        .iter()
+        .filter(|row| row.kind == StatusKind::Wet)
+        .flat_map(|row| &row.modifiers)
+        .filter_map(|m| match *m {
+            StatusMod::DamageTakenPct {
+                kind: DamageKind::Shock,
+                pct,
+            } => Some(i32::from(pct)),
+            _ => None,
+        })
+        .sum::<i32>();
+    (i32::from(hit) * (100 + pct) / 100).clamp(0, i32::from(u16::MAX)) as u16
 }
 
 pub(super) fn hazard(t: &Tables, mat: sim::MatId, gas: bool) -> Option<Hazard> {
@@ -132,7 +157,7 @@ pub(super) fn hazard(t: &Tables, mat: sim::MatId, gas: bool) -> Option<Hazard> {
             V::Fuel | V::Buoyant => (0, DamageKind::Blast),
             V::Heavy if mat == t.flags.charged_as => {
                 name = "Charged mist";
-                (sim::CLOUD_DAMAGE[2].1, DamageKind::Shock)
+                (wet_shock(t, sim::CHARGED_MIST), DamageKind::Shock)
             }
             V::Heavy if form.corrosive => (sim::CLOUD_DAMAGE[2].1, DamageKind::Corrode),
             channel => {
@@ -158,7 +183,7 @@ pub(super) fn hazard(t: &Tables, mat: sim::MatId, gas: bool) -> Option<Hazard> {
     Some(Hazard {
         kind,
         name: name.to_owned(),
-        discharge: gas && mat == t.flags.charged_as,
+        discharge: (gas && mat == t.flags.charged_as).then(|| wet_shock(t, sim::FOG_LIGHTNING)),
         rate: hit * (sim::TICKS_PER_SECOND / sim::DAMAGE_TICK) as u16,
     })
 }
@@ -169,7 +194,7 @@ fn lasting(t: &Tables, rail: &[ModuleRef]) -> Vec<Hazard> {
     let mut hazards: Vec<Hazard> = Vec::new();
     for h in super::forge::spell_hazards(t, rail) {
         if let Some(old) = hazards.iter_mut().find(|old| old.kind == h.kind) {
-            let discharge = old.discharge || h.discharge;
+            let discharge = old.discharge.or(h.discharge);
             if h.rate > old.rate {
                 *old = h;
             }
@@ -267,7 +292,6 @@ mod tests {
             ("gas element:Water", Burn, "Steam", steam),
             ("gas element:Fire", Burn, "Fire", flame),
             ("gas element:Slime", Choke, "Slime", mist),
-            ("gas element:Electricity", Shock, "Charged mist", mist),
             (
                 "ball bounce on_impact gas element:Acid",
                 Corrode,
@@ -298,10 +322,19 @@ mod tests {
         assert_eq!(burn.len(), 1);
         assert_eq!(burn[0].rate, contact("Lava").max(contact("Fire")) * 2);
         let rail = content::starter::recipe(&t, 0, "gas element:Electricity").unwrap();
-        assert!(Comparison::read(&t, &rail.0).chips().contains(&format!(
-            "Shock · Lightning {} on discharge",
-            sim::FOG_LIGHTNING
-        )));
+        let chips = Comparison::read(&t, &rail.0).chips();
+        assert_eq!(wet_shock(&t, 1), 2, "the remark says double");
+        assert_eq!(
+            &chips[4..],
+            &[
+                format!("Shock · {} per second", sim::CHARGED_MIST * 2 * 2),
+                format!(
+                    "Lightning cast through it · {} per hit",
+                    sim::FOG_LIGHTNING * 2
+                ),
+                "Makes Wet. Shock counts double.".to_owned(),
+            ]
+        );
     }
 
     #[test]
