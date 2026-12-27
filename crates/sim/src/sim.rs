@@ -158,6 +158,8 @@ pub struct Sim {
     /// Same isolation rules as the render-dirty rectangles.
     ball_traces: VecDeque<(u32, crate::view::BallTrace)>,
     warps: VecDeque<(u32, crate::Px, crate::view::WarpLanding)>,
+    /// For drawing only, like the ones above.
+    discharges: VecDeque<crate::view::Discharge>,
     /// [`Sim::world_stands`] for this tick. Not state.
     stands: bool,
     /// Tick-local work budget shared by all trigger chains.
@@ -596,6 +598,7 @@ impl Sim {
             line_flashes: VecDeque::new(),
             ball_traces: VecDeque::new(),
             warps: VecDeque::new(),
+            discharges: VecDeque::new(),
             stands: false,
             emissions_left: 256,
             #[cfg(feature = "profile")]
@@ -961,6 +964,13 @@ impl Sim {
             .rev()
             .take_while(|(tick, _)| self.state.tick.wrapping_sub(*tick) <= 16)
             .map(|(_, line)| *line)
+    }
+
+    /// Lightning that ran through a cloud in the last [`crate::view::Discharge::TICKS`] ticks, oldest first. The
+    /// pulse at the end of a charged plume is not in it. Never part of a snapshot, replay or state hash.
+    pub fn recent_discharges(&self) -> impl Iterator<Item = &crate::view::Discharge> + '_ {
+        let recent = |tick| self.state.tick.wrapping_sub(tick) < crate::view::Discharge::TICKS;
+        self.discharges.iter().filter(move |d| recent(d.tick))
     }
 
     /// Newest first. Never part of a snapshot, replay or state hash.
