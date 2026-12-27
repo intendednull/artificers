@@ -7,6 +7,22 @@ const OFFSET: i32 = 22;
 const HEIGHT: i32 = 24;
 const WAIT: u16 = 60;
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Cover {
+    x: i32,
+    y: i32,
+    until: u32,
+}
+
+impl Cover {
+    pub fn shields(self, sim: &Sim, me: &ArtificerView) -> bool {
+        sim.tick_count() < self.until
+            && me.grounded
+            && !sim.turn().sudden_death
+            && world::blocks(sim, self.x, self.y)
+    }
+}
+
 pub(super) fn radius(t: &sim::Tables, rail: &[sim::ModuleRef], shot: &ShotParams) -> Option<i32> {
     if shot.has_trigger
         || shot.copies != 1
@@ -32,8 +48,8 @@ pub(super) fn plan(
     me: &ArtificerView,
     foe: &ArtificerView,
     actors: &[ArtificerView],
-) -> Option<Act> {
-    if !me.grounded {
+) -> Option<(Act, Cover)> {
+    if !me.grounded || sim.turn().sudden_death {
         return None;
     }
     let (cd, _, recovery) = sim.live_cooldowns(me.id)?;
@@ -50,6 +66,12 @@ pub(super) fn plan(
         .iter()
         .enumerate()
         .find_map(|(i, &r)| (cd[i] == 0).then_some((i as u8, r?)))?;
+    // An idle rival doesn't need protection. Require evidence of a
+    // recent cast rather than screening the player we came looking for.
+    let (enemy_cd, _, _) = sim.live_cooldowns(foe.id)?;
+    if enemy_cd.iter().all(|&cd| cd == 0) {
+        return None;
+    }
     let (dx, dy) = (foe.pos.x - me.pos.x, foe.pos.y - me.pos.y);
     let dir = dx.signum();
     if dx.abs() < 70
@@ -82,11 +104,19 @@ pub(super) fn plan(
     }) {
         return None;
     }
-    if !(top - r..=bottom).all(|y| world::mat_at(sim, x, y) == Some(MatId::AIR)) {
+    if !(x - r..=x + r)
+        .all(|col| (top - r..=bottom).all(|y| world::mat_at(sim, col, y) == Some(MatId::AIR)))
+    {
         return None;
     }
     let points = [(x as u16, bottom as u16), (x as u16, top as u16)];
     let stroke = Stroke::from_slice(&points)?;
     let plan = sim.plan_stroke(me.id, slot, &stroke).ok()?;
-    (!plan.truncated && plan.waypoints == points).then_some(Act::CastStroke { slot, stroke })
+    let cover = Cover {
+        x,
+        y: bottom - 4,
+        until: sim.tick_count().saturating_add(u32::from(WAIT)),
+    };
+    (!plan.truncated && plan.waypoints == points)
+        .then_some((Act::CastStroke { slot, stroke }, cover))
 }

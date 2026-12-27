@@ -117,6 +117,7 @@ pub struct LiveBot {
     target: Option<ArtificerId>,
     /// Getting out of its own cloud: until this tick, and which way.
     clear: (u32, i32),
+    cover: Option<wall::Cover>,
 }
 
 impl LiveBot {
@@ -145,6 +146,7 @@ impl LiveBot {
             attention: Attention::default(),
             target: None,
             clear: (0, 0),
+            cover: None,
         }
     }
 
@@ -175,6 +177,7 @@ impl LiveBot {
             self.stride = Stride::default();
             self.wish = None;
             self.scout.start_again(tick);
+            self.cover = None;
             self.attention.forget();
             self.target = None;
             return TickInput {
@@ -182,6 +185,27 @@ impl LiveBot {
                 ..TickInput::default()
             };
         };
+        // Stand behind actual cover briefly instead of immediately
+        // steering into it or searching for a way through it.
+        if let Some(cover) = self.cover {
+            if cover.shields(sim, me) && tick >= self.clear.0 {
+                if tick >= self.look {
+                    self.look = tick + STEP_TICKS;
+                    self.feet.keys(sim, me, CARE);
+                }
+                if !self.feet.in_trouble() {
+                    self.stalled = 0;
+                    self.scout.sees(tick);
+                    self.wish = None;
+                    self.up = false;
+                    return TickInput {
+                        aim: self.aim,
+                        ..TickInput::default()
+                    };
+                }
+            }
+            self.cover = None;
+        }
         if tick < self.next {
             // Aiming and looking where it goes never fall on the same tick.
             if tick >= self.look {
@@ -302,10 +326,14 @@ impl LiveBot {
             && ready
             && !early
             && self.kind == BotKind::Tactical
+            && self.target.is_none()
+            && tick >= self.clear.0
             && let Some(deck) = self.deck.as_ref()
             && let Some(rival) = foes.iter().find(|(hidden, _, _)| !hidden)
+            && let Some((stroke, cover)) = wall::plan(sim, deck, me, rival.2, &actors)
         {
-            act = wall::plan(sim, deck, me, rival.2, &actors);
+            act = Some(stroke);
+            self.cover = Some(cover);
         }
         TickInput {
             buttons: self.press(sim, me),
