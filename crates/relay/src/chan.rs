@@ -229,3 +229,49 @@ pub async fn close_gracefully(mut ws: WebSocket) {
     })
     .await;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn room_capacity_accounts_for_pending_frames() {
+        let (mut t, _s) = channel(Arc::new(Notify::new()));
+        let bytes = vec![1; 64 * 1024];
+        for _ in 0..8 {
+            assert!(t.send(&bytes).is_ok());
+        }
+        assert!(t.send(&[1]).is_err());
+    }
+    #[test]
+    fn room_capacity_many_independent_queues() {
+        let mut sockets: Vec<_> = (0..96).map(|_| channel(Arc::new(Notify::new()))).collect();
+        let bytes = vec![1; 64 * 1024];
+        for (t, _) in &mut sockets {
+            for _ in 0..12 {
+                if t.send(&bytes).is_err() {
+                    break;
+                }
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let rss: usize = status
+                .lines()
+                .find(|l| l.starts_with("VmRSS:"))
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
+            eprintln!("resident KiB {rss}");
+            assert!(rss < 64 * 1024);
+        }
+        for (t, _) in &mut sockets {
+            t.close();
+        }
+        let (mut other, _peer) = channel(Arc::new(Notify::new()));
+        assert!(other.send(&bytes).is_ok());
+    }
+}

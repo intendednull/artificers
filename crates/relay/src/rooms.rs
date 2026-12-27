@@ -695,3 +695,150 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+    use proto::{
+        BlobHash, ClientMsg, ConnId, Frames, LobbyOp, Out, PROTO_VERSION, Role, RoomPhase,
+        ServerMsg, TickInput, decode_server, encode,
+    };
+    fn hello(code: &str, role: Role) -> ClientMsg {
+        ClientMsg::Hello {
+            proto: PROTO_VERSION,
+            sim_id: 1,
+            room: RoomCode(code.into()),
+            role,
+            name: "Ada".into(),
+            token: None,
+            resume_seq: None,
+        }
+    }
+    fn filled(code: &str) -> RoomCore {
+        let mut r = RoomCore::new(RoomConfig::new(RoomCode(code.into()), RoomKind::Relay));
+        r.handle(0, ConnId(1), hello(code, Role::Player), [1; 16]);
+        for i in 0..8 {
+            let bytes = vec![i; 1 << 20];
+            let out = r.handle(
+                0,
+                ConnId(1),
+                ClientMsg::Blob {
+                    hash: BlobHash::of(&bytes),
+                    offset: 0,
+                    bytes,
+                },
+                [2; 16],
+            );
+            assert!(
+                !out.iter()
+                    .any(|o| matches!(o, Out::Send(_, ServerMsg::Error { .. })))
+            );
+        }
+        r
+    }
+    #[test]
+    fn room_capacity_shared_storage_across_handoffs() {
+        let rooms = Rooms::start(
+            Entropy::open().unwrap(),
+            Clock::new(),
+            Siblings::None,
+            "m-a".into(),
+        )
+        .unwrap();
+        for i in 0..8 {
+            let code = format!("A{i:05}");
+            rooms.adopt(&code, filled(&code), 32).unwrap();
+        }
+        assert!(matches!(
+            rooms.adopt("ABC123", filled("ABC123"), 32),
+            Err(AdoptRefuse::AtCapacity)
+        ));
+    }
+    #[test]
+    fn room_capacity_files_precede_history_in_portions() {
+        use net::{Loopback, TransportEvent};
+        let mut r = filled("ABC123");
+        r.handle(1, ConnId(2), hello("ABC123", Role::Player), [2; 16]);
+        let level = BlobHash::of(&vec![0; 1 << 20]);
+        r.handle(
+            2,
+            ConnId(1),
+            ClientMsg::Lobby(LobbyOp::SetLevel(level)),
+            [0; 16],
+        );
+        for c in [ConnId(1), ConnId(2)] {
+            for op in [LobbyOp::BlobOk(level), LobbyOp::SetReady(true)] {
+                r.handle(3, c, ClientMsg::Lobby(op), [0; 16]);
+            }
+        }
+        r.handle(4, ConnId(1), ClientMsg::Lobby(LobbyOp::Start), [0; 16]);
+        let RoomPhase::Playing { active, .. } = r.phase() else {
+            panic!()
+        };
+        for i in 0..320 {
+            r.handle(
+                5 + i * 20,
+                ConnId(u16::from(active.0) + 1),
+                ClientMsg::Input {
+                    seat: active,
+                    turn: 0,
+                    frames: Frames::encode(&[TickInput::default()]),
+                },
+                [0; 16],
+            );
+        }
+        assert_eq!(r.log().len(), 321);
+        let cfg = RoomConfig::new(RoomCode("ABC123".into()), RoomKind::Relay);
+        let mut h = RoomHost::from_room(
+            RoomCore::import(cfg.clone(), &r.export(6500), 0).unwrap(),
+            Box::new(|| [9; 16]),
+        );
+        let (mut client, t) = Loopback::pair();
+        h.accept(t).unwrap();
+        client
+            .send(&encode(&hello("ABC123", Role::Spectator)))
+            .unwrap();
+        let mut received = 0;
+        let mut next = 0;
+        let mut file = Vec::new();
+        for now in 0..128 {
+            h.pump(now);
+            if now == 2 {
+                assert!(RoomCore::import(cfg.clone(), &h.room().export(now), 0).is_ok());
+            }
+            let mut bytes = 0;
+            while let Some(ev) = client.poll() {
+                let TransportEvent::Message(frame) = ev else {
+                    continue;
+                };
+                bytes += frame.len();
+                match decode_server(&frame).unwrap() {
+                    ServerMsg::Blob {
+                        hash,
+                        offset,
+                        bytes,
+                    } => {
+                        assert_eq!(offset as usize, file.len());
+                        file.extend(bytes);
+                        if file.len() == 1 << 20 {
+                            assert_eq!(BlobHash::of(&file), hash);
+                            received += 1;
+                            file.clear();
+                        }
+                    }
+                    ServerMsg::Log { seq, .. } => {
+                        assert_eq!(received, 8);
+                        assert_eq!(seq, next);
+                        next += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(bytes <= 512 * 1024);
+            if next == 321 {
+                break;
+            }
+        }
+        assert_eq!(next, 321);
+    }
+}

@@ -166,3 +166,75 @@ impl<T: Transport> RoomHost<T> {
         }
     }
 }
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::*;
+    use crate::Loopback;
+    use proto::{ClientMsg, PROTO_VERSION, Role, RoomCode, RoomKind, decode_server};
+    fn host() -> RoomHost<Loopback> {
+        RoomHost::new(
+            RoomConfig::new(RoomCode("ABC123".into()), RoomKind::Relay),
+            Box::new(|| [1; 16]),
+        )
+    }
+
+    #[test]
+    fn room_capacity_cycles_ids_and_preserves_old_seat() {
+        let mut h = host();
+        let hello = |token| {
+            encode(&ClientMsg::Hello {
+                proto: PROTO_VERSION,
+                sim_id: 1,
+                room: RoomCode("ABC123".into()),
+                role: Role::Player,
+                name: "Ada".into(),
+                token,
+                resume_seq: None,
+            })
+        };
+        let (mut first, a) = Loopback::pair();
+        h.accept(a).unwrap();
+        first.send(&hello(None)).unwrap();
+        h.pump(0);
+        drop(first);
+        h.pump(1);
+        for _ in 0..=u16::MAX {
+            let (client, b) = Loopback::pair();
+            let id = h.accept(b).unwrap();
+            assert_ne!(id.0, 0);
+            drop(client);
+            h.pump(2);
+        }
+        let (mut back, b) = Loopback::pair();
+        h.accept(b).unwrap();
+        back.send(&hello(Some(proto::SeatToken([1; 16])))).unwrap();
+        h.pump(3);
+        back.poll();
+        let Some(TransportEvent::Message(bytes)) = back.poll() else {
+            panic!()
+        };
+        assert!(matches!(
+            decode_server(&bytes),
+            Ok(ServerMsg::Welcome {
+                seat: Some(proto::SeatId(0)),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn room_capacity_includes_opening_transports() {
+        let mut h = host();
+        let mut clients = Vec::new();
+        for _ in 0..32 {
+            let (a, b) = Loopback::pair();
+            clients.push(a);
+            assert!(h.accept(b).is_some());
+        }
+        assert!(h.accept(Loopback::pair().1).is_none());
+        clients.pop();
+        h.pump(0);
+        assert!(h.accept(Loopback::pair().1).is_some());
+    }
+}

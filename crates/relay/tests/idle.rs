@@ -247,3 +247,55 @@ fn the_process_says_why_it_exits() {
     assert!(running, "{log}");
     assert!(log.contains("relay: idle exit never\n"), "{log}");
 }
+
+#[test]
+fn room_capacity_shared_address_and_reconnects() {
+    let rt = runtime();
+    let relay = start(&rt, "shared");
+    let mut codes = Vec::new();
+    for _ in 0..48 {
+        let reply = request(relay.addr, "POST", "/api/rooms").unwrap();
+        assert!(reply.starts_with("HTTP/1.1 201"));
+        codes.push(reply.split("\"room\":\"").nth(1).unwrap()[..6].to_owned());
+    }
+    assert!(
+        request(relay.addr, "POST", "/api/rooms")
+            .unwrap()
+            .starts_with("HTTP/1.1 429")
+    );
+}
+#[test]
+fn room_capacity_socket_slots_return_after_close() {
+    let rt = runtime();
+    let r = start(&rt, "slots");
+    let mut codes = Vec::new();
+    for _ in 0..30 {
+        let reply = request(r.addr, "POST", "/api/rooms").unwrap();
+        codes.push(reply.split("\"room\":\"").nth(1).unwrap()[..6].to_owned());
+    }
+    let connect = |code: &str| {
+        let mut stream = TcpStream::connect(r.addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(4)))
+            .unwrap();
+        write!(stream,"GET /ws?room={code} HTTP/1.1\r\nHost: {}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",r.addr).unwrap();
+        let mut response = [0u8; 12];
+        stream.read_exact(&mut response).unwrap();
+        (String::from_utf8(response.to_vec()).unwrap(), stream)
+    };
+    let mut sockets = Vec::new();
+    for i in 0..128 {
+        let (head, s) = connect(&codes[i % codes.len()]);
+        assert_eq!(head, "HTTP/1.1 101");
+        sockets.push(s);
+    }
+    assert_eq!(connect("AAAAAA").0, "HTTP/1.1 429");
+    assert_eq!(connect(&codes[0]).0, "HTTP/1.1 429");
+    drop(sockets.pop());
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while r.sockets() >= 128 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(connect(&codes[0]).0, "HTTP/1.1 101");
+}
