@@ -1132,6 +1132,72 @@ fn the_explanation_of_a_card_has_an_add_button_that_takes_the_tap() {
     }
 }
 
+/// A second tap on a card puts the rune in and lets the player choose its material or variant at once. Add only
+/// put it in.
+#[test]
+fn add_opens_the_choice_that_a_second_tap_on_the_card_opens() {
+    let choice = |name: &str, by_add: bool| {
+        let card = QaId::parse(&format!("card.craft.rune.{name}")).unwrap();
+        let mut core = core::Core::with_mode(Mode::Real);
+        core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+        if by_add {
+            core.act(UiAction::Inspect(Some(card)));
+            assert_eq!(core.open_select, None, "{name}: only explained");
+            core.act(UiAction::Click(ids::BTN_CRAFT_ADD_RUNE.id()));
+        } else {
+            core.act(UiAction::Click(card));
+        }
+        core.open_select
+    };
+    let mut opened = 0;
+    for name in [
+        "ball",
+        "liquid",
+        "gas",
+        "element",
+        "bounce",
+        "on_impact",
+        "split",
+    ] {
+        let tapped = choice(name, false);
+        opened += usize::from(tapped.is_some());
+        assert_eq!(choice(name, true), tapped, "{name}");
+    }
+    assert!(opened > 0, "no rune here has a choice");
+}
+
+/// The explanation offers "Add, Enter". After Tab, Enter would have added another card.
+#[test]
+fn enter_adds_the_explained_card_or_nothing_is_offered() {
+    let card = |name: &str| QaId::parse(&format!("card.craft.rune.{name}")).unwrap();
+    let explained = || {
+        let mut core = core::Core::with_mode(Mode::Real);
+        core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+        core.focus = Some(card("gas"));
+        core.act(UiAction::Inspect(Some(card("gas"))));
+        assert!(core.shell.model.asked_card().is_some());
+        core
+    };
+    for (next, stays) in [
+        (Some(card("line")), false),
+        (Some(ids::BTN_CRAFT_SAVE_BACK.id()), false),
+        (None, false),
+        (Some(card("gas")), true),
+        (Some(ids::BTN_CRAFT_ADD_RUNE.id()), true),
+    ] {
+        let mut core = explained();
+        core.move_focus(next.clone());
+        assert_eq!(core.shell.model.asked_card().is_some(), stays, "{next:?}");
+        assert_eq!(core.focus, next);
+    }
+    let mut core = explained();
+    core.act(UiAction::Key("Escape".into()));
+    assert_eq!(core.shell.model.asked_card(), None);
+    assert_eq!(core.focus, None, "Enter would add it unseen");
+}
+
 /// "Burning" and the red "!" each took a line of their own in a phone's list of two players, so the list grew
 /// and everything under it jumped.
 #[test]
