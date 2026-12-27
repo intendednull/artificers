@@ -61,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [A, B, C]
+        variant: [C, D, E]
     needs: [duel, web]
     runs-on: ubuntu-24.04
     timeout-minutes: 55

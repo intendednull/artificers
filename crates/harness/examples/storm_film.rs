@@ -7,7 +7,7 @@ mod film;
 fn main(){
  let (t,_)=harness::play::content().unwrap();
  let entries:serde_json::Value=serde_json::from_str(include_str!("../../../content/five-candidates.json")).unwrap();
- for (n,tag) in ["A","B","C"].into_iter().enumerate(){
+ for (n,tag) in ["C","D","E"].into_iter().enumerate(){
     let mut book=content::starter::books(&t).unwrap()[4].0.clone();
     for (j,row) in entries[2*n+1]["spells"].as_array().unwrap().iter().enumerate(){
         *book.slot_mut(j as u8).unwrap().0=content::starter::recipe(&t,j,row[1].as_str().unwrap()).unwrap();

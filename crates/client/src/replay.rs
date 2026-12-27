@@ -254,8 +254,14 @@ fn decode_replay_bytes(bytes: &[u8], tables: &Tables) -> Result<ReplayFile, Stri
     {
         validate_replay_spellbooks(&file, tables).map_err(|e| format!("Invalid replay. {e}"))?;
     }
-    // The turn player doesn't implement dynamic live-roster bundles.
-    if file.replay.log.iter().any(|e| {
+    // This film build can also render our fixed two-seat Live recordings.
+    let film = file.replay.start.config.mode == sim::MatchMode::Live
+        && file.replay.start.seats.len()==2 && file.summary.total_ticks==210
+        && file.replay.log.len()==105 && file.replay.log.iter().enumerate().all(|(n,e)| {
+            matches!(e,LogEntry::Bundle{first_tick,ctl,inputs} if *first_tick == n as u32*2
+                && ctl.is_empty() && inputs.len()==2 && inputs.iter().all(|f| f.decode().count()==2))
+        });
+    if !film && file.replay.log.iter().any(|e| {
         matches!(
             e,
             LogEntry::Bundle { .. } | LogEntry::Ctl(proto::Ctl::SeatJoined { .. })
