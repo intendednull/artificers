@@ -876,7 +876,7 @@ fn back_and_save_stay_on_every_phone_and_no_tool_gets_lost() {
                 // All seven spells below it, whole and apart.
                 for tab in ids::TAB_CRAFT_SPELL.all() {
                     let a = c.bounds[&tab];
-                    if a.w < 40 || a.h < 44 || a.x < left || a.x + a.w > right {
+                    if a.w < 44 || a.h < 44 || a.x < left || a.x + a.w > right {
                         faults.push(format!("{width} with {side}: {tab} {a:?}"));
                     }
                     for (other, b) in &c.bounds {

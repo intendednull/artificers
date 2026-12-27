@@ -2615,7 +2615,7 @@ if (opt.runes || (!mobileInput && !relay && !opt.replay && !opt.profile && !opt.
       const { walkRailEnds, walkTopRow } = await import('./rail-ends-e2e.mjs');
       try {
         await walkRailEnds({ send, ui, synced, runStep, sleep, shot: workshopShot });
-        await walkTopRow({ send, ui, synced, runStep, sleep, shot: workshopShot, W, H, safeArea });
+        await walkTopRow({ send, ui, synced, runStep, sleep, shot: workshopShot, inspectLayout, W, H, safeArea });
       } finally {
         await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: true });
       }

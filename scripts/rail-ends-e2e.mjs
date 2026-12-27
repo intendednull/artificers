@@ -65,7 +65,7 @@ export async function walkRailEnds({send, ui, synced, runStep, sleep, shot}) {
 }
 
 // Between two cutouts: Back and Save by touch, and the tools behind More.
-export async function walkTopRow({send, ui, synced, runStep, sleep, shot, W, H, safeArea}) {
+export async function walkTopRow({send, ui, synced, runStep, sleep, shot, inspectLayout, W, H, safeArea}) {
   const need = (ok, message) => { if (!ok) throw Error(message); };
   const state = async () => { await synced(); return ui('snapshot'); };
   const MORE = 'select.craft.more';
@@ -77,7 +77,11 @@ export async function walkTopRow({send, ui, synced, runStep, sleep, shot, W, H, 
       await ui('cmd', {safe_area: {top: 0, right: side, bottom: 0, left: side}});
       await runStep({do: 'click', id: 'station.hub.crafting'});
       const at = `${width} px with ${side} px cutouts`;
-      let {nodes} = await state();
+      const snap = await state();
+      const issues = new Map();
+      inspectLayout(snap, width, 360, {top: 0, right: side, bottom: 0, left: side}, issues);
+      need(!issues.size, `${at}: ${[...issues.values()].join('; ')}`);
+      let {nodes} = snap;
       for (const id of ['btn.craft.cancel', 'btn.craft.save_back']) {
         const b = nodes[id].bounds;
         need(b && b.x >= side && b.x + b.w <= width - side, `${at}: ${id} at ${JSON.stringify(b)}`);
