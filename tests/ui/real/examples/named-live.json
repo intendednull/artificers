@@ -3,7 +3,7 @@
   "description": "Use the fresh Codex's seventh shortcut. Name it, take it to the Lab map with five bots and find the release on the result card.",
   "steps": [
     {"do":"click","id":"station.hub.crafting"},
-    {"do":"click","id":"tab.craft.custom.0"},
+    {"do": "click", "id": "btn.craft.add_book"},
     {"do":"click","id":"tab.craft.spell.6"},
     {"expect":{"node":"slot.craft.rune.3","value":"Acid"}},
     {"do":"type","id":"input.craft.spell_name","text":"Verdigris"},

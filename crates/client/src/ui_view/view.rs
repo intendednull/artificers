@@ -6,6 +6,7 @@
 //! meter fills), so HUD timers do not respawn the tree every frame.
 
 pub(super) mod arena_picker;
+pub(super) mod books;
 mod casting;
 mod combos;
 mod craft;
@@ -200,6 +201,15 @@ pub(crate) fn display_sudden_death(raw: &str) -> String {
 impl BuildCtx<'_> {
     pub(super) fn compact(&self) -> bool {
         self.layout == LayoutMode::CompactTouch
+    }
+
+    /// Where the player scrolled to, or `start` until then.
+    pub(super) fn scroll_or(&self, key: &'static str, start: f32) -> ScrollPosition {
+        if self.scroll_offsets.contains_key(key) {
+            self.scroll_pos(key)
+        } else {
+            ScrollPosition(Vec2::new(0.0, start.max(0.0)))
+        }
     }
 
     pub(super) fn scroll_pos(&self, key: &'static str) -> ScrollPosition {
@@ -503,9 +513,18 @@ pub fn compact_transport(raw: &str) -> String {
     }
 }
 
-/// Display-only shortening for built-in spellbook dropdowns (`Preset: Ignis` → `Ignis`).
+/// The name in the lobby's seat row, without the tag that the picker shows beside it.
 pub fn compact_spellbook(raw: &str) -> String {
-    raw.strip_prefix("Preset: ").unwrap_or(raw).to_owned()
+    book_label(raw).0.to_owned()
+}
+
+/// Name and tag of a book in the lobby's picker (`Ignis · ready-made`).
+fn book_label(raw: &str) -> (&str, Option<&str>) {
+    let tag = ui::model::READY_MADE_TAG;
+    match raw.strip_suffix(tag) {
+        Some(name) => (name, Some(tag.trim_start_matches([' ', '·']))),
+        None => (raw, None),
+    }
 }
 
 /// Compact Title profile pill (`Occultist-1234 · Grimoire 1 · v0.1.0` → `Occultist-1234 · Grimoire 1`).
@@ -1170,21 +1189,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     }
                 }
                 if is_forge && !compact && r.name == "books" {
-                    let mut custom = false;
-                    if ctx.party.state.is_none() {
-                        craft::tab_heading(rg, t, "Starter books");
-                    }
-                    for (_, id, n) in &items {
-                        if !custom && id.as_str().starts_with("tab.craft.custom.") {
-                            custom = true;
-                            if ctx.party.state.is_none() {
-                                craft::tab_heading(rg, t, "My books");
-                            }
-                        }
-                        if id.as_str().starts_with("tab.craft.") {
-                            widget(rg, ctx, id, n, lay);
-                        }
-                    }
+                    books::column(rg, ctx, snap, lay);
                     spawn_book_party(rg, ctx, snap, lay);
                     return;
                 }
@@ -2218,7 +2223,10 @@ fn spawn_forge_top_compact(
         let s = id.as_str();
         let is_save = s == "btn.craft.duel" || (s == "btn.craft.save_back" && !has_duel);
         if is_save && !feedback_placed && live.is_some() {
-            hideout::inline_feedback_pill(rg, ctx, snap, live);
+            // On the smallest phones it would push Save off the screen. The Lab has it too.
+            if ctx.usable_viewport().x >= 720. {
+                hideout::inline_feedback_pill(rg, ctx, snap, live);
+            }
             feedback_placed = true;
         }
         let short: Option<String> = match s {
@@ -2546,8 +2554,9 @@ fn spawn_forge_left_compact(
     let books: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| {
-            id.as_str().starts_with("tab.craft.preset.")
-                || id.as_str().starts_with("tab.craft.custom.")
+            id.as_str().starts_with("tab.craft.book.")
+                || *id == &ui::ids::BTN_CRAFT_ADD_BOOK.id()
+                || *id == &ui::ids::BTN_CRAFT_BOOKS.id()
         })
         .collect();
     let testbox = items
@@ -2969,18 +2978,12 @@ fn spawn_forge_compact_book_tab(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
-    let s = id.as_str();
-    let short = if let Some(i) = s
-        .strip_prefix("tab.craft.custom.")
-        .and_then(|i| i.parse::<usize>().ok())
-    {
-        match n.label.as_str() {
-            "New book" => "+ New".to_owned(),
-            name if name.starts_with("Codex ") => format!("C{}", i + 1),
-            name => truncate_chars(name, 8),
-        }
+    let short = if *id == ui::ids::BTN_CRAFT_ADD_BOOK.id() {
+        "+ Add".to_owned()
+    } else if *id == ui::ids::BTN_CRAFT_BOOKS.id() {
+        format!("All {}", n.value.as_deref().unwrap_or(""))
     } else {
-        truncate_chars(&n.label, 8)
+        books::short_name(&n.label)
     };
     let border = if n.selected {
         t.brass_bright
@@ -5178,6 +5181,10 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
             craft::stamp_editor(scrim, ctx, snap);
             return;
         }
+        if modal == &ui::ids::MODAL_CODEX.id() {
+            books::manager(scrim, ctx, snap);
+            return;
+        }
         if modal == &ui::ids::MODAL_CANVAS_SIZE.id() {
             map_size::render(scrim, ctx, snap);
             return;
@@ -6037,6 +6044,8 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             (anchor.min.y - est_h - 2.0).clamp(4.0, (usable.y - est_h - 4.0).max(4.0))
         };
         let max_h = (usable.y - top - 4.0).max(48.0);
+        let row = opts.iter().position(|(o, _)| *o == current).unwrap_or(0) / cols;
+        let scroll = ctx.scroll_or("dropdown", row as f32 * 46.0 - max_h / 2.0);
         root.spawn((
             Node {
                 position_type: PositionType::Absolute,
@@ -6059,7 +6068,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             ZIndex(100),
             LAYER_DROPDOWN,
             ScrollClip("dropdown"),
-            ctx.scroll_pos("dropdown"),
+            scroll,
         ))
         .with_children(|list| {
             let pct = match cols {
@@ -6072,6 +6081,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                 let on = label == current;
                 let coming_soon =
                     sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
+                let tag = book_label(&label).1.map(str::to_owned);
                 let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
                     compact_spellbook(&label)
                 } else if matches!(
@@ -6116,6 +6126,9 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                             t.parchment
                         }),
                     ));
+                    if let Some(tag) = &tag {
+                        books::small_tag(row, t, tag);
+                    }
                 });
             }
         });
@@ -6155,6 +6168,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         let on = label == current;
         let coming_soon =
             sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
+        let tag = book_label(&label).1.map(str::to_owned);
         let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
             compact_spellbook(&label)
         } else if matches!(
@@ -6196,16 +6210,37 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                     t.parchment
                 }),
             ));
+            if let Some(tag) = &tag {
+                books::small_tag(row, t, tag);
+            }
         });
     };
-    root.spawn((
+    let long = opts.len() > 20;
+    let mut start = 0.;
+    if long {
+        let height = if below {
+            720. - anchor.max.y - 10.
+        } else {
+            anchor.min.y - 10.
+        }
+        .min(420.);
+        n.max_height = Val::Px(height);
+        n.overflow = Overflow::scroll_y();
+        // Open at the current choice. A row is 30 px high.
+        let index = opts.iter().position(|(o, _)| *o == current).unwrap_or(0);
+        start = (index % opts.len().div_ceil(2)) as f32 * 30. - height / 2.;
+    }
+    let mut menu = root.spawn((
         n,
         BackgroundColor(t.slate_panel),
         BorderColor::all(t.brass),
         ZIndex(100),
         LAYER_DROPDOWN,
-    ))
-    .with_children(|list| {
+    ));
+    if long {
+        menu.insert((ScrollClip("dropdown"), ctx.scroll_or("dropdown", start)));
+    }
+    menu.with_children(|list| {
         if two_col {
             let split = opts.len().div_ceil(2);
             let mut it = opts.into_iter();
@@ -6604,8 +6639,6 @@ fn button_like<'a>(
         .and_then(|i| i.parse::<usize>().ok())
         .map(|i| t.player_color(i));
     let wide = (!compact && s.starts_with("btn.pause."))
-        || s.starts_with("tab.craft.preset.")
-        || s.starts_with("tab.craft.custom.")
         || s.starts_with("list.wardrobe.preset.")
         || s.starts_with("tab.wardrobe.slot.");
     let outfit = s
@@ -6761,9 +6794,6 @@ fn button_like<'a>(
         e.insert((plate, BackgroundColor(Color::NONE)));
     }
     e.with_children(|b| {
-        if is_forge && !compact && wide {
-            craft::small_book(b, t, s, n);
-        }
         if s.starts_with("tab.craft.spell.") {
             craft::tab_status(b, t, n);
         }
@@ -8292,9 +8322,7 @@ mod tests {
         let fourth = ui::ids::TAB_CRAFT_SPELL.at(3).unwrap();
         shell.act(ui::UiAction::Click(fourth.clone()));
         for i in 0..5 {
-            shell.act(ui::UiAction::Click(
-                ui::ids::TAB_CRAFT_PRESET.at(i).unwrap(),
-            ));
+            shell.act(ui::UiAction::Click(ui::ids::TAB_CRAFT_BOOK.at(i).unwrap()));
             let snap = shell.snapshot();
             let tip = snap.nodes[&fourth].tooltip.as_ref().unwrap();
             assert!(tip.chips.iter().any(|c| c == "Break terrain"));
@@ -8626,8 +8654,8 @@ mod tests {
         assert_eq!(compact_transport("Local Simulation"), "Local");
         assert_eq!(compact_transport("Reconnecting..."), "Reconnecting...");
 
-        assert_eq!(compact_spellbook("Preset: Ignis"), "Ignis");
-        assert_eq!(compact_spellbook("Custom 1: Codex 1"), "Custom 1: Codex 1");
+        assert_eq!(compact_spellbook("Ignis · ready-made"), "Ignis");
+        assert_eq!(compact_spellbook("Codex 1"), "Codex 1");
 
         assert_eq!(compact_wind("+0.00"), (0, "· Calm".to_owned()));
         assert_eq!(compact_wind("-0.40"), (-1, "0.4".to_owned()));

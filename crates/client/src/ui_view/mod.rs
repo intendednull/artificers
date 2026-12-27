@@ -547,6 +547,21 @@ fn sync(
     let viewport = Vec2::new(window.width(), window.height());
     core::with(|c| {
         let snap = c.shell.snapshot_arc();
+        if let Some(index) = c.reveal_book.take() {
+            view::books::reveal(
+                &mut c.scroll_offsets,
+                index,
+                view::books::Room {
+                    usable: Vec2::new(
+                        (viewport.x - c.safe_area.left - c.safe_area.right).max(320.),
+                        (viewport.y - c.safe_area.top - c.safe_area.bottom).max(240.),
+                    ),
+                    compact: snap.layout == ui::LayoutMode::CompactTouch,
+                    party: c.shell.model.party().is_some(),
+                    kept: c.shell.model.codex().kept() > 0,
+                },
+            );
+        }
         let op = c.shell.sim.preview_op.take();
         let mut preview_created = false;
         let mut testbox_override: Option<(ui::QaId, String, String)> = None;

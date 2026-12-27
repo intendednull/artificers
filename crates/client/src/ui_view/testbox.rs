@@ -2122,7 +2122,7 @@ mod tests {
         use ui::{TestboxOp, UiAction, ids};
         let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
         shell.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        shell.act(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(0).unwrap()));
+        shell.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
         shell.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
         for id in ["ball", "ball", "split"] {
             shell.act(UiAction::Click(ids::CARD_CRAFT_RUNE.named(id).unwrap()));

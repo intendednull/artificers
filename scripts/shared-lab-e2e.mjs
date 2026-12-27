@@ -509,7 +509,7 @@ export async function runSharedLab({
       });
     };
     const alone = await stepOut();
-    await hit(editor, 'tab.craft.custom.0');
+    await hit(editor, 'btn.craft.add_book');
     await renameBook(editor, 'starfall');
     await shot(peer, 'crafting-spot');
     await hit(peer, 'btn.hud.spell.0');

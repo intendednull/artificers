@@ -898,7 +898,7 @@ fn main() {
             let mut m = UiModel::new(lab.cat.clone(), 7);
             for id in [
                 ids::STATION_HUB_CRAFTING.id(),
-                ids::TAB_CRAFT_CUSTOM.at(0).unwrap(),
+                ids::BTN_CRAFT_ADD_BOOK.id(),
                 ids::BTN_CRAFT_CLEAR_SPELL.id(),
                 ids::BTN_CRAFT_COMBOS.id(),
             ] {
@@ -1017,7 +1017,7 @@ fn main() {
                 let mut m = UiModel::new(lab.cat.clone(), 7);
                 for id in [
                     ids::STATION_HUB_CRAFTING.id(),
-                    ids::TAB_CRAFT_CUSTOM.at(0).unwrap(),
+                    ids::BTN_CRAFT_ADD_BOOK.id(),
                     ids::BTN_CRAFT_CLEAR_SPELL.id(),
                 ] {
                     m.update(UiAction::Click(id));

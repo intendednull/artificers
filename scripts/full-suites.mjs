@@ -26,8 +26,8 @@ export const PARTS = {
   // The layouts again with a party connected: its button is wider then.
   party: {inParty: true, suites: ['suite_b_lobby', 'suite_c_spellforge', 'suite_d_world_canvas', 'suite_e_wardrobe', 'suite_k_anvil',
     'suite_l_live_trial', 'suite_m_editor_toolbar']},
-  phone: {mobile: true, extra: ['mobile_rune_library', 'mobile_real_dom_touch', 'world_canvas_library', 'replay_e2e']},
-  craft: {suites: ['suite_c_spellforge'], extra: ['desktop_wheel_scroll']},
+  phone: {mobile: true, extra: ['mobile_rune_library', 'mobile_real_dom_touch', 'world_canvas_library', 'replay_e2e', 'books']},
+  craft: {suites: ['suite_c_spellforge'], extra: ['desktop_wheel_scroll', 'books']},
   // Whatever no other part names, so that a new suite is never forgotten.
   rest: {rest: true, extra: []},
   editors: {suites: ['suite_d_world_canvas', 'suite_m_editor_toolbar', 'suite_k_anvil', 'suite_e_wardrobe', 'real/suite_d_custom_map'],

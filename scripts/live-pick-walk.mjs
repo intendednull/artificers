@@ -63,7 +63,6 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
 
   for (const step of [
     {do: 'click', id: 'station.hub.crafting'},
-    {do: 'click', id: 'tab.craft.custom.0'},
     {do: 'click', id: 'btn.craft.import'},
     {do: 'type', id: 'input.import.code', text: BOOK_CODE},
     {do: 'click', id: 'btn.import.confirm'},
@@ -76,7 +75,7 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
     {do: 'select', id: 'select.lobby.map', option: MAP},
     {do: 'select', id: 'select.lobby.play_style', option: 'Live Trial'},
     {wait: {settled: true}},
-    {do: 'select', id: 'select.lobby.spellbook.0', option: `Custom 1: ${BOOK}`},
+    {do: 'select', id: 'select.lobby.spellbook.0', option: BOOK},
     {wait: {settled: true}},
     {do: 'click', id: 'btn.lobby.add_bot'},
     {wait: {settled: true}},
