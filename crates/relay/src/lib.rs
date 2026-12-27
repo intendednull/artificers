@@ -43,6 +43,7 @@ mod feedback;
 pub mod idle;
 pub mod parties;
 pub mod rooms;
+mod shares;
 pub mod siblings;
 pub mod statics;
 
@@ -119,6 +120,7 @@ impl Config {
 }
 
 struct App {
+    room_limiter: PartyLimiter,
     rooms: Arc<Rooms>,
     owners: Owners,
     parties: Arc<Parties>,
@@ -167,7 +169,20 @@ impl Relay {
         let trust_fly_client_ip = std::env::var("FLY_APP_NAME")
             .ok()
             .is_some_and(|v| !v.is_empty());
+        let room_limiter = PartyLimiter::new(PartyRateLimits {
+            create_per_window: 64,
+            ..PartyRateLimits::default()
+        });
+        room_limiter.set_concurrent_limits(PartyConcurrentLimits {
+            parties_per_v4: 48,
+            parties_per_v6_64: 48,
+            parties_per_v6_56: 96,
+            sockets_per_v4: 128,
+            sockets_per_v6_64: 128,
+            sockets_per_v6_56: 256,
+        });
         let app = Arc::new(App {
+            room_limiter,
             rooms: Arc::clone(&rooms),
             owners: Owners::new(cfg.siblings.clone()),
             parties: Arc::clone(&parties),
@@ -452,7 +467,19 @@ fn format_join_log(machine: &str, outcome: &str, via_replay: bool, target: Optio
 }
 
 /// `POST /api/rooms`: creates a room on this Machine. `201 {"room":"XXXXXX"}`.
-async fn create_room(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+async fn create_room(
+    State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let ip = client_ip(&app, &headers, peer);
+    if !app.room_limiter.allow_create(ip) {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
+    let Some(slot) = app.room_limiter.acquire_party_slot(ip) else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    let slot = Arc::new(slot);
     if app.rooms.draining() || app.rooms.count() >= app.max_rooms {
         if was_replayed(&headers) {
             return (StatusCode::SERVICE_UNAVAILABLE, "no capacity").into_response();
@@ -468,7 +495,10 @@ async fn create_room(State(app): State<Arc<App>>, headers: HeaderMap) -> Respons
         if app.rooms.owns(&code) || app.owners.find(&code).await.is_some() {
             continue;
         }
-        if app.rooms.create(&code) {
+        if app
+            .rooms
+            .create_with_slot(&code, Some(Arc::clone(&slot)), Some(ip), app.max_rooms)
+        {
             println!("relay: room machine={} created", app.machine_id);
             let mut res = (StatusCode::CREATED, format!("{{\"room\":\"{code}\"}}")).into_response();
             res.headers_mut().insert(
@@ -493,6 +523,10 @@ async fn ws(
     {
         return ws_party(State(app), ConnectInfo(peer), upgrade, req).await;
     }
+    let ip = client_ip(&app, req.headers(), peer);
+    let Some(slot) = app.room_limiter.acquire_socket_slot(ip) else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
     let replayed = was_replayed(req.headers());
     let code = query_param(req.uri().query(), "room").and_then(normalize_code);
     if let Some(code) = &code
@@ -516,6 +550,7 @@ async fn ws(
     }
     let max = net::ws_config();
     let upgrade = upgrade
+        .read_buffer_size(8192)
         .max_message_size(max.max_message_size.unwrap_or(1 << 17))
         .max_frame_size(max.max_frame_size.unwrap_or(1 << 17));
     let rooms = Arc::clone(&app.rooms);
@@ -523,7 +558,8 @@ async fn ws(
     let open = app.activity.sockets.open();
     upgrade.on_upgrade(move |mut socket| async move {
         let _open = open;
-        match code.as_deref().and_then(|c| rooms.join(c)) {
+        let _slot = slot;
+        match code.as_deref().and_then(|c| rooms.join_for(c, Some(ip))) {
             Some(ends) => {
                 ends.run_with_hook(socket, |msg| match msg {
                     ServerMsg::Welcome { .. } => {

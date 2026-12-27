@@ -15,7 +15,7 @@ use net::{RoomHost, Transport};
 use proto::{RoomCode, RoomConfig, RoomCore, RoomKind, RoomPhase, Turn};
 use tokio::sync::{Notify, mpsc};
 
-use crate::chan::{ChanTransport, SocketEnds, channel};
+use crate::chan::{ChanTransport, SocketEnds};
 use crate::parties::Parties;
 use crate::siblings::{ADOPT_TIMEOUT, AdoptOutcome, Siblings};
 
@@ -138,7 +138,8 @@ pub enum AdoptRefuse {
 }
 
 struct Handle {
-    joins: mpsc::UnboundedSender<ChanTransport>,
+    _slot: Option<Arc<crate::parties::SlotGuard>>,
+    joins: mpsc::Sender<ChanTransport>,
     wake: Arc<Notify>,
     /// The room is mid-match (draining waits for these if handoff falls back).
     playing: Arc<AtomicBool>,
@@ -146,11 +147,13 @@ struct Handle {
     handoff_pending: Arc<AtomicBool>,
 }
 
+use crate::shares::{Accounts, Files};
 struct Spawn {
+    files: Files,
     code: String,
     /// `Some(room)` when adopted via `/internal/adopt`; `None` for a newly created room.
     adopted: Option<RoomCore>,
-    joins: mpsc::UnboundedReceiver<ChanTransport>,
+    joins: mpsc::Receiver<ChanTransport>,
     wake: Arc<Notify>,
     playing: Arc<AtomicBool>,
     handoff_pending: Arc<AtomicBool>,
@@ -158,6 +161,7 @@ struct Spawn {
 
 /// Every room on this Machine.
 pub struct Rooms {
+    accounts: Accounts,
     map: Mutex<BTreeMap<String, Handle>>,
     spawn: mpsc::UnboundedSender<Spawn>,
     draining: AtomicBool,
@@ -184,6 +188,7 @@ impl Rooms {
     ) -> std::io::Result<Arc<Rooms>> {
         let (tx, mut rx) = mpsc::unbounded_channel::<Spawn>();
         let rooms = Arc::new(Rooms {
+            accounts: Accounts::default(),
             map: Mutex::new(BTreeMap::new()),
             spawn: tx,
             draining: AtomicBool::new(false),
@@ -311,17 +316,27 @@ impl Rooms {
 
     /// Creates a room with `code` unless it exists here or this Machine is draining.
     pub fn create(&self, code: &str) -> bool {
+        self.create_with_slot(code, None, None, usize::MAX)
+    }
+    pub(crate) fn create_with_slot(
+        &self,
+        code: &str,
+        slot: Option<Arc<crate::parties::SlotGuard>>,
+        ip: Option<std::net::IpAddr>,
+        max_rooms: usize,
+    ) -> bool {
         let mut map = self.lock();
-        if self.draining() || map.contains_key(code) {
+        if self.draining() || map.len() >= max_rooms || map.contains_key(code) {
             return false;
         }
-        let (joins_tx, joins_rx) = mpsc::unbounded_channel();
+        let (joins_tx, joins_rx) = mpsc::channel(32);
         let wake = Arc::new(Notify::new());
         let playing = Arc::new(AtomicBool::new(false));
         let handoff_pending = Arc::new(AtomicBool::new(false));
         let spawn = Spawn {
             code: code.to_string(),
             adopted: None,
+            files: self.accounts.files(ip),
             joins: joins_rx,
             wake: Arc::clone(&wake),
             playing: Arc::clone(&playing),
@@ -333,6 +348,7 @@ impl Rooms {
         map.insert(
             code.to_string(),
             Handle {
+                _slot: slot,
                 joins: joins_tx,
                 wake,
                 playing,
@@ -355,17 +371,22 @@ impl Rooms {
         if map.contains_key(code) {
             return Err(AdoptRefuse::AlreadyOwned);
         }
+        let mut files = self.accounts.files(None);
+        if files.reserve(room.file_bytes()) < room.file_bytes() {
+            return Err(AdoptRefuse::AtCapacity);
+        }
         let is_playing = matches!(
             room.phase(),
             RoomPhase::Playing { .. } | RoomPhase::Live { .. }
         );
-        let (joins_tx, joins_rx) = mpsc::unbounded_channel();
+        let (joins_tx, joins_rx) = mpsc::channel(32);
         let wake = Arc::new(Notify::new());
         let playing = Arc::new(AtomicBool::new(is_playing));
         let handoff_pending = Arc::new(AtomicBool::new(false));
         let spawn = Spawn {
             code: code.to_string(),
             adopted: Some(room),
+            files,
             joins: joins_rx,
             wake: Arc::clone(&wake),
             playing: Arc::clone(&playing),
@@ -377,6 +398,7 @@ impl Rooms {
         map.insert(
             code.to_string(),
             Handle {
+                _slot: None,
                 joins: joins_tx,
                 wake,
                 playing,
@@ -388,10 +410,13 @@ impl Rooms {
 
     /// Hands a new socket to room `code`: the socket task's ends, or `None` if not here.
     pub fn join(&self, code: &str) -> Option<SocketEnds> {
+        self.join_for(code, None)
+    }
+    pub(crate) fn join_for(&self, code: &str, ip: Option<std::net::IpAddr>) -> Option<SocketEnds> {
         let map = self.lock();
         let h = map.get(code)?;
-        let (t, ends) = channel(Arc::clone(&h.wake));
-        h.joins.send(t).ok()?;
+        let (t, ends) = crate::chan::channel_for(Arc::clone(&h.wake), self.accounts.shares(ip));
+        h.joins.try_send(t).ok()?;
         h.wake.notify_one();
         Some(ends)
     }
@@ -406,7 +431,7 @@ impl Rooms {
     fn retire(
         &self,
         code: &str,
-        joins: &mut mpsc::UnboundedReceiver<ChanTransport>,
+        joins: &mut mpsc::Receiver<ChanTransport>,
     ) -> Option<ChanTransport> {
         let mut map = self.lock();
         if let Ok(t) = joins.try_recv() {
@@ -430,7 +455,7 @@ async fn try_handoff(
     rooms: &Rooms,
     code: &str,
     host: &mut RoomHost<ChanTransport>,
-    joins: &mut mpsc::UnboundedReceiver<ChanTransport>,
+    joins: &mut mpsc::Receiver<ChanTransport>,
     now: u64,
 ) -> bool {
     let bytes = host.room().export(now);
@@ -469,6 +494,7 @@ async fn try_handoff(
 
 async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
     let Spawn {
+        mut files,
         code,
         adopted,
         mut joins,
@@ -510,7 +536,9 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         if rooms.draining() {
             host.set_draining(now);
         }
-        host.pump(now);
+        // No await between taking the available allowance and returning the unused part.
+        host.pump_with_file_limit(now, files.reserve(proto::room::MAX_ROOM_BLOB_BYTES));
+        files.release_to(host.room().file_bytes());
         let phase = host.room().phase();
         playing.store(
             matches!(phase, RoomPhase::Playing { .. } | RoomPhase::Live { .. }),

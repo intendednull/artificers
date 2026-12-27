@@ -502,7 +502,10 @@ impl RoomCore {
     /// Milliseconds until the next Live / Open-Session bundle closes or the next replay portion
     /// is due (`None` when idle outside live mode).
     pub fn next_wake_ms(&self, now: u64) -> Option<u64> {
-        let replaying = self.conns.iter().any(|c| c.replay_next_seq.is_some());
+        let replaying = self
+            .conns
+            .iter()
+            .any(|c| !c.files.is_empty() || c.replay_next_seq.is_some());
         let Phase::Live(l) = &self.phase else {
             return replaying.then_some(LIVE_REPLAY_WAKE_MS);
         };
@@ -652,6 +655,11 @@ impl RoomCore {
         };
 
         let mut conn = Conn {
+            files: Default::default(),
+            file_offset: 0,
+            delivery_since: None,
+            file_progress: None,
+            snapshot_after_files: false,
             id: from,
             role,
             name: name.clone(),
@@ -801,7 +809,11 @@ impl RoomCore {
             if let Some(level) = self.level
                 && let Some(bytes) = self.stored_blob(level)
             {
-                send_blob(out, from, level, bytes);
+                if self.paged {
+                    self.conns[pos].files.push_back(level);
+                } else {
+                    send_blob(out, from, level, bytes);
+                }
                 sent.push(level);
             }
             for hash in self
@@ -815,19 +827,29 @@ impl RoomCore {
                         .stored_blob(hash)
                         .filter(|b| b.len() <= crate::room::MAX_OPEN_SKIN_BYTES)
                 {
-                    send_blob(out, from, hash, bytes);
+                    if self.paged {
+                        self.conns[pos].files.push_back(hash);
+                    } else {
+                        send_blob(out, from, hash, bytes);
+                    }
                     sent.push(hash);
                 }
             }
         } else if resume_seq.is_none() || needs_snapshot {
             for (hash, bytes) in &self.blobs {
-                send_blob(out, from, *hash, bytes);
+                if self.paged {
+                    self.conns[pos].files.push_back(*hash);
+                } else {
+                    send_blob(out, from, *hash, bytes);
+                }
             }
         }
         let blob_frames = out.len().saturating_sub(before);
-        if needs_snapshot {
+        if needs_snapshot && !self.conns[pos].files.is_empty() {
+            self.conns[pos].snapshot_after_files = true;
+        } else if needs_snapshot {
             self.enqueue_snapshot_joiner(now, from, Vec::new(), false, out);
-        } else if want_from < next_seq {
+        } else if !self.paged && want_from < next_seq {
             // Page the initial catch-up burst so Hello never overflows the relay's 256-frame
             // per-socket queue. Remaining entries stream in `tick_live`.
             let init_budget = LIVE_REPLAY_PAGE_ENTRIES.saturating_sub(blob_frames).max(1);
@@ -995,7 +1017,7 @@ impl RoomCore {
         let replaying: Vec<ConnId> = self
             .conns
             .iter()
-            .filter(|c| c.replay_next_seq.is_some())
+            .filter(|c| c.files.is_empty() && c.replay_next_seq.is_some())
             .map(|c| c.id)
             .collect();
         for cid in replaying {
@@ -1079,8 +1101,10 @@ impl RoomCore {
             seq
         };
         let msg = ServerMsg::Log { seq, entry };
-        for c in &self.conns {
-            if !c.syncing_snapshot && c.replay_next_seq.is_none() {
+        for c in &mut self.conns {
+            if !c.syncing_snapshot && !c.files.is_empty() {
+                c.replay_next_seq.get_or_insert(seq);
+            } else if !c.syncing_snapshot && c.replay_next_seq.is_none() {
                 out.push(Out::Send(c.id, msg.clone()));
             }
         }
@@ -1778,7 +1802,7 @@ impl RoomCore {
         self.conns.iter().find(|c| eligible(c)).map(|c| c.id)
     }
 
-    fn enqueue_snapshot_joiner(
+    pub(crate) fn enqueue_snapshot_joiner(
         &mut self,
         now: u64,
         conn: ConnId,

@@ -55,6 +55,7 @@ pub const MAX_OPEN_SKIN_BYTES: usize = 1024;
 /// Every canonical skin stores 512 raw pixel indices before metadata. A separate
 /// count ceiling prevents anonymous tiny values from bypassing the byte budget.
 const MAX_OPEN_BLOBS: usize = 1 + MAX_ROOM_BLOB_BYTES / 512;
+const MAX_MATCH_BLOBS: usize = 64;
 const MAX_PARTIAL_UPLOADS: usize = 4;
 /// Bytes per forwarded `ServerMsg::Blob` chunk (under [`MAX_BLOB_MSG`] with headers).
 pub const BLOB_CHUNK: usize = 60 * 1024;
@@ -211,6 +212,11 @@ pub enum RoomPhase {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Conn {
+    pub(crate) files: std::collections::VecDeque<BlobHash>,
+    pub(crate) file_offset: usize,
+    pub(crate) delivery_since: Option<u64>,
+    pub(crate) file_progress: Option<u64>,
+    pub(crate) snapshot_after_files: bool,
     pub(crate) id: ConnId,
     pub(crate) role: Role,
     pub(crate) name: String,
@@ -309,6 +315,8 @@ const MAX_PARKED: usize = MAX_SEATS as usize;
 /// The pure sequencer of one room (tech §4.3).
 #[derive(Clone, Debug)]
 pub struct RoomCore {
+    pub(crate) paged: bool,
+    file_limit: usize,
     pub(crate) cfg: RoomConfig,
     /// Helloed connections, ascending by id.
     pub(crate) conns: Vec<Conn>,
@@ -336,6 +344,8 @@ impl RoomCore {
         RoomCore {
             cfg,
             conns: Vec::new(),
+            paged: false,
+            file_limit: MAX_ROOM_BLOB_BYTES,
             seats: Vec::new(),
             parked: Vec::new(),
             moved: Vec::new(),
@@ -486,7 +496,7 @@ impl RoomCore {
         if handoff_version != HANDOFF_VERSION || proto_version != PROTO_VERSION {
             return Err(ImportError::VersionMismatch);
         }
-        let body: HandoffBody =
+        let mut body: HandoffBody =
             decode(&bytes[HANDOFF_HEADER_LEN..]).map_err(|_| ImportError::Malformed)?;
         if body.room != cfg.room {
             return Err(ImportError::Malformed);
@@ -545,6 +555,16 @@ impl RoomCore {
             }
         }
 
+        // Older lobbies can carry additional drafts. Preserve every selected
+        // asset across a handoff and discard unreferenced revisions if needed.
+        if !matches!(&body.phase,HandoffPhase::Live(l) if l.open_session)
+            && body.blobs.len() > MAX_MATCH_BLOBS
+        {
+            body.blobs.retain(|(hash, _)| {
+                Some(*hash) == body.level || body.seats.iter().any(|s| s.s.skin == Some(*hash))
+            });
+            total_blob_bytes = body.blobs.iter().map(|(_, b)| b.len()).sum();
+        }
         let phase = match body.phase {
             HandoffPhase::Lobby => Phase::Lobby,
             HandoffPhase::Playing {
@@ -618,6 +638,8 @@ impl RoomCore {
         Ok(RoomCore {
             cfg,
             conns: Vec::new(),
+            paged: false,
+            file_limit: MAX_ROOM_BLOB_BYTES,
             seats,
             parked: Vec::new(),
             moved: Vec::new(),
@@ -884,7 +906,7 @@ impl RoomCore {
         let replaying: Vec<ConnId> = self
             .conns
             .iter()
-            .filter(|c| c.replay_next_seq.is_some())
+            .filter(|c| c.files.is_empty() && c.replay_next_seq.is_some())
             .map(|c| c.id)
             .collect();
         let mut stalled = Vec::new();
@@ -910,6 +932,119 @@ impl RoomCore {
 
     // -----------------------------------------------------------------------------------------
     // Connections
+
+    /// A transport id is reusable only after all previous references retire.
+    pub fn references_connection(&self, id: ConnId) -> bool {
+        self.conn_index(id).is_some()
+            || self.seats.iter().any(|s| s.s.owner == Some(id))
+            || self.moved.iter().any(|m| m.by == Some(id))
+            || self.desyncs.iter().any(|(_, c)| *c == id)
+            || self.conns.iter().any(|c| c.rejected_donors.contains(&id))
+            || match &self.phase {
+                Phase::Playing(p) => {
+                    p.early.iter().any(|(c, _, _)| *c == id)
+                        || p.checks.iter().any(|(c, _)| *c == id)
+                }
+                Phase::Live(l) => {
+                    l.waiting_snapshot.contains(&id)
+                        || l.hash_buckets
+                            .values()
+                            .any(|b| b.checks.iter().any(|(c, _, _)| *c == id))
+                        || l.active_snapshot.as_ref().is_some_and(|s| {
+                            s.donor == id
+                                || s.recipients.contains(&id)
+                                || s.failed_donors.contains(&id)
+                        })
+                        || l.last_completed_snapshot.as_ref().is_some_and(|s| {
+                            s.donor == id
+                                || s.recipients.contains(&id)
+                                || s.failed_donors.contains(&id)
+                        })
+                }
+                _ => false,
+            }
+    }
+
+    pub fn file_bytes(&self) -> usize {
+        self.blob_bytes
+            + self
+                .conns
+                .iter()
+                .flat_map(|c| c.uploads.iter().chain(&c.staged_skin))
+                .map(|(_, b)| b.len())
+                .sum::<usize>()
+    }
+
+    /// Host-owned pacing. File contents stay in the room between pumps.
+    pub fn pace_delivery(&mut self, limit: usize) {
+        self.paged = true;
+        self.file_limit = limit.min(MAX_ROOM_BLOB_BYTES);
+    }
+
+    pub fn deliver_files(
+        &mut self,
+        now: u64,
+        id: ConnId,
+        frames: usize,
+        mut bytes: usize,
+    ) -> Vec<Out> {
+        let mut out = Vec::new();
+        let Some(i) = self.conn_index(id) else {
+            return out;
+        };
+        let c = &mut self.conns[i];
+        if c.files.is_empty() && c.replay_next_seq.is_none() {
+            c.delivery_since = None;
+            return out;
+        }
+        let started = *c.delivery_since.get_or_insert(now);
+        if now.saturating_sub(started) >= 180_000
+            || c.file_progress
+                .is_some_and(|t| now.saturating_sub(t) >= self.cfg.leave_grace_ms)
+        {
+            out.push(Out::Close(id));
+            self.drop_conn(now, now, id, &mut out);
+            return out;
+        }
+        for _ in 0..frames.min(32) {
+            let Some(&hash) = c.files.front() else { break };
+            let Ok(index) = self.blobs.binary_search_by_key(&hash, |(h, _)| *h) else {
+                c.files.pop_front();
+                c.file_offset = 0;
+                continue;
+            };
+            let data = &self.blobs[index].1;
+            let end = (c.file_offset + BLOB_CHUNK).min(data.len());
+            let size = end - c.file_offset + 32;
+            if size > bytes {
+                break;
+            }
+            bytes -= size;
+            out.push(Out::Send(
+                id,
+                ServerMsg::Blob {
+                    hash,
+                    offset: c.file_offset as u32,
+                    bytes: data[c.file_offset..end].to_vec(),
+                },
+            ));
+            c.file_offset = end;
+            c.file_progress = Some(now);
+            if end == data.len() {
+                c.files.pop_front();
+                c.file_offset = 0;
+            }
+        }
+        if c.files.is_empty() {
+            c.file_progress = None;
+            if std::mem::take(&mut c.snapshot_after_files) {
+                self.enqueue_snapshot_joiner(now, id, Vec::new(), false, &mut out);
+            }
+        } else {
+            c.file_progress.get_or_insert(now);
+        }
+        out
+    }
 
     pub(crate) fn conn_index(&self, id: ConnId) -> Option<usize> {
         self.conns.binary_search_by_key(&id, |c| c.id).ok()
@@ -989,6 +1124,11 @@ impl RoomCore {
             return;
         }
         let mut conn = Conn {
+            files: Default::default(),
+            file_offset: 0,
+            delivery_since: None,
+            file_progress: None,
+            snapshot_after_files: false,
             id: from,
             role,
             name: name.clone(),
@@ -1117,14 +1257,18 @@ impl RoomCore {
         let before = out.len();
         if resume_seq.is_none() {
             for (hash, bytes) in &self.blobs {
-                send_blob(out, from, *hash, bytes);
+                if self.paged {
+                    self.conns[pos].files.push_back(*hash);
+                } else {
+                    send_blob(out, from, *hash, bytes);
+                }
             }
         }
         if self.is_admin(from) {
             self.send_claims(from, out);
         }
         let header_frames = out.len().saturating_sub(before);
-        if u64::from(log_from) < log_len {
+        if !self.paged && u64::from(log_from) < log_len {
             // Page the initial catch-up burst so Hello never overflows the relay's 256-frame
             // per-socket queue. Remaining entries stream in `tick_with_replay_budget`.
             let init_budget = crate::LIVE_REPLAY_PAGE_ENTRIES
@@ -1477,8 +1621,10 @@ impl RoomCore {
             seq,
             entry: entry.clone(),
         };
-        for c in &self.conns {
-            if c.replay_next_seq.is_none() {
+        for c in &mut self.conns {
+            if !c.files.is_empty() {
+                c.replay_next_seq.get_or_insert(seq);
+            } else if c.replay_next_seq.is_none() {
                 out.push(Out::Send(c.id, msg.clone()));
             }
         }
@@ -1671,16 +1817,17 @@ impl RoomCore {
                 }
                 let removed = self.remove_lobby_seat(i, now, Some(from));
                 if let Some(owner) = removed.s.owner
-                    && owner != from
-                    && self.owned(owner).next().is_none()
-                    && let Some(ci) = self.conn_index(owner)
+                    && !self.seats.iter().any(|s| {
+                        s.s.owner == Some(owner)
+                            && matches!(
+                                s.s.kind,
+                                SeatKind::Human | SeatKind::Bot(BotKind::LlmHarness)
+                            )
+                    })
                 {
-                    self.conns.remove(ci);
                     out.push(Out::Close(owner));
-                } else if let Some(ci) = self.conn_index(from)
-                    && self.owned(from).next().is_none()
-                {
-                    self.conns[ci].role = Role::Spectator;
+                    self.drop_conn(now, now, owner, out);
+                    self.adopt_lobby_bots();
                 }
                 self.fix_admin();
                 // Seat ids after `i` shifted (and the admin may have changed): re-announce.
@@ -1919,10 +2066,13 @@ impl RoomCore {
             .iter()
             .filter(|c| c.id != from && c.staged_skin.is_some())
             .count();
+        let full = !open
+            && self.blobs.len() + self.conns.iter().map(|c| c.uploads.len()).sum::<usize>()
+                >= MAX_MATCH_BLOBS;
         let uploads = &mut self.conns[ci].uploads;
         let i = match uploads.iter().position(|(h, _)| *h == hash) {
             Some(i) => i,
-            None if uploads.len() >= MAX_PARTIAL_UPLOADS || offset != 0 => {
+            None if full || uploads.len() >= MAX_PARTIAL_UPLOADS || offset != 0 => {
                 return err(out, from, ErrorCode::TooLarge);
             }
             None => {
@@ -1933,12 +2083,13 @@ impl RoomCore {
         let partial = &mut uploads[i].1;
         if offset as usize != partial.len()
             || bytes.len() > limit.saturating_sub(partial.len())
-            || bytes.len() > MAX_ROOM_BLOB_BYTES.saturating_sub(self.blob_bytes + pending)
+            || bytes.len() > self.file_limit.saturating_sub(self.blob_bytes + pending)
             || (open && self.blobs.len() + reserved >= MAX_OPEN_BLOBS)
         {
             uploads.remove(i);
             return err(out, from, ErrorCode::TooLarge);
         }
+        partial.reserve_exact(bytes.len());
         partial.extend_from_slice(&bytes);
         if BlobHash::of(partial) != hash {
             return;
@@ -1954,9 +2105,13 @@ impl RoomCore {
                 self.activate_skin(ci, hash, out);
             }
         } else {
-            for c in &self.conns {
+            for c in &mut self.conns {
                 if c.id != from {
-                    send_blob(out, c.id, hash, &bytes);
+                    if self.paged {
+                        c.files.push_back(hash);
+                    } else {
+                        send_blob(out, c.id, hash, &bytes);
+                    }
                 }
             }
             self.store_blob(hash, bytes);

@@ -88,6 +88,12 @@ pub trait Transport {
     /// Approximate free slots remaining in the outbound send queue (`usize::MAX` if unbounded or
     /// unknown). Used by [`RoomHost`] to pace paged live-log catch-up without overflowing a
     /// bounded socket queue.
+    fn shared_spare_bytes(&self) -> usize {
+        usize::MAX
+    }
+    fn send_spare_bytes(&self) -> usize {
+        usize::MAX
+    }
     fn send_spare_capacity(&self) -> usize {
         usize::MAX
     }
@@ -104,6 +110,12 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     }
     fn close(&mut self) {
         (**self).close();
+    }
+    fn shared_spare_bytes(&self) -> usize {
+        (**self).shared_spare_bytes()
+    }
+    fn send_spare_bytes(&self) -> usize {
+        (**self).send_spare_bytes()
     }
     fn send_spare_capacity(&self) -> usize {
         (**self).send_spare_capacity()

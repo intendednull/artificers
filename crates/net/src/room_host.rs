@@ -19,6 +19,7 @@ pub struct RoomHost<T> {
     /// Open connections, ascending by id.
     conns: Vec<(ConnId, T)>,
     next_id: u16,
+    opening: Vec<ConnId>,
     /// The host is shutting down (relay `SIGTERM`): every connection, including ones welcomed
     /// later, is told `Draining`; the room runs to completion.
     draining: bool,
@@ -36,6 +37,7 @@ impl<T: Transport> RoomHost<T> {
             entropy,
             conns: Vec::new(),
             next_id: 1,
+            opening: Vec::new(),
             draining: false,
         }
     }
@@ -77,57 +79,97 @@ impl<T: Transport> RoomHost<T> {
         self.conns.clear();
     }
 
-    /// Adopts a new connection. `None` when ids are exhausted (65 535 connections in one room).
+    /// Uses a fresh id, skipping open transports and any retained room references.
     pub fn accept(&mut self, transport: T) -> Option<ConnId> {
-        let id = ConnId(self.next_id);
-        self.next_id = self.next_id.checked_add(1)?;
-        self.conns.push((id, transport));
-        Some(id)
+        self.opening.retain(|id| {
+            self.conns.binary_search_by_key(id, |(c, _)| *c).is_ok()
+                && !self.room.references_connection(*id)
+        });
+        if self.conns.len() >= 32 {
+            // The oldest socket still waiting for its first message makes room.
+            let old = *self.opening.first()?;
+            self.opening.remove(0);
+            let i = self.conns.binary_search_by_key(&old, |(c, _)| *c).ok()?;
+            self.conns.remove(i).1.close();
+        }
+        for _ in 0..u16::MAX {
+            let id = ConnId(self.next_id);
+            self.next_id = self.next_id.wrapping_add(1).max(1);
+            if let Err(i) = self.conns.binary_search_by_key(&id, |(c, _)| *c)
+                && !self.room.references_connection(id)
+            {
+                self.conns.insert(i, (id, transport));
+                self.opening.push(id);
+                return Some(id);
+            }
+        }
+        None
     }
 
-    /// Reads every connection, feeds the room, ticks it, and delivers its outputs.
     pub fn pump(&mut self, now: u64) {
-        let mut outs = Vec::new();
-        let mut closed = Vec::new();
-        for (id, t) in &mut self.conns {
+        self.pump_with_file_limit(now, proto::room::MAX_ROOM_BLOB_BYTES);
+    }
+
+    pub fn pump_with_file_limit(&mut self, now: u64, file_limit: usize) {
+        self.room.pace_delivery(file_limit);
+        // Finish each delivery before polling the next frame. A close can remove
+        // either endpoint, including a superseded transport later in this pump.
+        let ids: Vec<_> = self.conns.iter().map(|(id, _)| *id).collect();
+        for &id in &ids {
             for _ in 0..READS_PER_PUMP {
-                match t.poll() {
+                let Ok(i) = self.conns.binary_search_by_key(&id, |(c, _)| *c) else {
+                    break;
+                };
+                match self.conns[i].1.poll() {
                     None => break,
                     Some(TransportEvent::Open) => {}
                     Some(TransportEvent::Message(bytes)) => {
-                        outs.extend(self.room.handle_bytes(now, *id, &bytes, (self.entropy)()));
+                        let out = self.room.handle_bytes(now, id, &bytes, (self.entropy)());
+                        self.deliver(now, out);
                     }
                     Some(TransportEvent::Closed(_)) => {
-                        closed.push(*id);
+                        self.conns.remove(i);
+                        let out = self.room.closed(now, id);
+                        self.deliver(now, out);
                         break;
                     }
                 }
             }
         }
-        for id in closed {
-            self.conns.retain(|(c, _)| *c != id);
-            outs.extend(self.room.closed(now, id));
+        for id in ids {
+            let Some((_, t)) = self.conns.iter().find(|(c, _)| *c == id) else {
+                continue;
+            };
+            let frames = t.send_spare_capacity().saturating_sub(64);
+            let bytes = t
+                .send_spare_bytes()
+                .min(512 * 1024)
+                .saturating_sub(64 * 1024);
+            let out = self.room.deliver_files(now, id, frames, bytes);
+            self.deliver(now, out);
         }
-        // Keep headroom in bounded per-socket queues so paged live-log catch-up never overflows
-        // them (reserving 64 slots for live bundles, blobs, and control frames).
         let conns = &self.conns;
-        let queued = &outs;
-        let tick_outs = self.room.tick_with_replay_budget(now, |cid| {
-            let spare = conns
-                .iter()
-                .find(|(c, _)| *c == cid)
-                .map_or(0, |(_, t)| t.send_spare_capacity());
-            let already_queued = queued
-                .iter()
-                .filter(|o| matches!(o, Out::Send(to, _) if *to == cid))
-                .count();
-            spare
-                .saturating_sub(already_queued)
+        let mut remaining = usize::MAX;
+        let tick_outs = self.room.tick_with_replay_budget(now, |id| {
+            let Some((_, t)) = conns.iter().find(|(c, _)| *c == id) else {
+                return 0;
+            };
+            remaining = remaining.min(t.shared_spare_bytes());
+            let unit = proto::MAX_ROSTER_MSG as usize;
+            let frames = t
+                .send_spare_capacity()
                 .saturating_sub(64)
-                .min(proto::LIVE_REPLAY_PAGE_ENTRIES)
+                .min(
+                    t.send_spare_bytes()
+                        .min(remaining)
+                        .saturating_sub(64 * 1024)
+                        / unit,
+                )
+                .min(proto::LIVE_REPLAY_PAGE_ENTRIES);
+            remaining = remaining.saturating_sub(frames * unit);
+            frames
         });
-        outs.extend(tick_outs);
-        self.deliver(now, outs);
+        self.deliver(now, tick_outs);
     }
 
     fn deliver(&mut self, now: u64, outs: Vec<Out>) {
@@ -232,7 +274,25 @@ mod capacity_tests {
             clients.push(a);
             assert!(h.accept(b).is_some());
         }
-        assert!(h.accept(Loopback::pair().1).is_none());
+        let (mut returning, b) = Loopback::pair();
+        h.accept(b).unwrap();
+        assert_eq!(h.connections(), 32);
+        clients[0].poll();
+        assert!(matches!(clients[0].poll(), Some(TransportEvent::Closed(_))));
+        returning
+            .send(&encode(&ClientMsg::Hello {
+                proto: PROTO_VERSION,
+                sim_id: 1,
+                room: RoomCode("ABC123".into()),
+                role: Role::Player,
+                name: "Ada".into(),
+                token: None,
+                resume_seq: None,
+            }))
+            .unwrap();
+        h.pump(0);
+        returning.poll();
+        assert!(matches!(returning.poll(), Some(TransportEvent::Message(_))));
         clients.pop();
         h.pump(0);
         assert!(h.accept(Loopback::pair().1).is_some());
