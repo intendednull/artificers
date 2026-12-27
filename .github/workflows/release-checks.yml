@@ -2,7 +2,8 @@ name: Release checks
 
 # Everything a browser update has to pass, on one commit: the same scripts as on our own machines, on GitHub's free
 # standard runners. It deploys nothing and has no secrets. Started by a push to one of the branches below, or by hand.
-# docs/github-checks.md says how to start it and how to read it.
+# docs/github-checks.md says how to start it and how to read it. Only runs on `main` save caches; every branch can
+# read those. The repository has 10 GB for all of them, the deployment's included.
 on:
   workflow_dispatch:
   push:
@@ -46,6 +47,7 @@ jobs:
           key: release-headless
           cmd-format: nix develop .#headless --command {0}
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Lints, tests, native against WASI, golden replays, league scripts, licences
         shell: bash
         run: CI_HEADLESS=1 nix develop .#headless --command scripts/ci.sh
@@ -66,6 +68,7 @@ jobs:
           key: release-client
           cmd-format: nix develop --command {0}
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Page scripts
         shell: bash
         run: nix develop --command scripts/test-pages.sh
@@ -98,6 +101,7 @@ jobs:
           key: release-web
           cmd-format: nix develop --command {0}
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the page as it ships
         shell: bash
         run: nix develop --command trunk build --release --cargo-profile web --dist out/dist

@@ -33,15 +33,15 @@ gh run download RUN --name suite-party --dir out    # pictures and logs of a fai
 gh run rerun RUN --failed             # only the failed jobs again
 ```
 
-| Job | What it runs | Minutes without a cache |
-| :--- | :--- | ---: |
-| Headless CI | `scripts/ci.sh`: lints, tests, native against WASI, golden replays, licences | 24 |
-| Client, examples and page scripts | Client and harness example tests, clippy for the whole workspace | 20 |
-| Web build and size | The page as it ships, its size against the limit, a relay for the suites | 16 |
-| Suite, seven jobs | `scripts/full-suites.mjs`, one part each, after the web build | 5 to 17 |
+| Job | What it runs | Minutes | With `main`'s caches |
+| :--- | :--- | ---: | ---: |
+| Headless CI | `scripts/ci.sh`: lints, tests, native against WASI, golden replays, licences | 24 | 22 |
+| Client, examples and page scripts | Client and harness example tests, clippy for the whole workspace | 20 | 6 |
+| Web build and size | The page as it ships, its size against the limit, a relay for the suites | 16 | 13 |
+| Suite, seven jobs | `scripts/full-suites.mjs`, one part each, after the web build | 5 to 17 | 3 to 15 |
 
-The whole run took 34 minutes, all jobs at once on four cores each. The longest way is the web build, then the party
-suite.
+The whole run takes about half an hour, all jobs at once on four cores each. The longest way is the web build, then the
+party suite.
 
 The job **All release checks** is green only if every other job is. That is the one to quote, with its commit.
 
@@ -96,5 +96,5 @@ weren't measured; the summary of a small run tells you.
 
 - **Waiting for a runner:** more than 20 jobs are running or queued. `gh run list --status in_progress` shows whose.
 - **"No space left on device" or a lost runner:** repeat the failed job once, then look for the cause.
-- **A cold start:** caches belong to a branch. Every branch can also read those of `main`, so after a change of
-  `Cargo.lock` or the toolchain, run the release checks once on `main` by hand.
+- **A cold start:** every branch reads the caches of `main`, and only runs on `main` save them. After a change of
+  `Cargo.lock` or the toolchain there, start the release checks once on `main` by hand.
