@@ -9,6 +9,13 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**After v0.43.0, proposed**
+
+- **Three more duel starts move on their ledge.** On fresh seeds with 3° and 3 power points of aim error, opening wins per 100 games fell from 67 to 51
+  on Skyforge Aqueducts, 55 to 49 on Alchemist’s Cistern and 58 to 56 on Frozen Reliquary. Perfect aim still favours the opener on Skyforge and Cistern
+  (71–73%). Acid Catacombs, Belltower Foundry and Sunken Orchard keep their places. Both sides can still reach each other on turn one.
+  [Mirrored duels, 3v3, Live and replay checks](playtest/duel-starts.md).
+
 **On top of v0.42.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
 - **You see your party in the Lab.** Every friend has their name overhead in their colour and a short status while they are busy, such as "Crafting". Friends in Practice or a
@@ -659,7 +666,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   Without the Gunpowder it takes 50 to 72. Measured on SIM 40 with `guided-3` scripts and an aim error of 3 degrees and 3 points of power, on
   `feat/league-round-4` at `bc28327a`. Eight of the ten books held Gunpowder (five from round 3, five by the organizer), so this shows how strong
   it is, not how often players will meet it.
-- **Check duel starts on Belltower Foundry and Sunken Orchard.** In the [SIM 42 to 43 comparison](playtest/damage-tuning.md), exact Tactical opener wins rose from 11 to 18 and from 16 to 22 respectively in 24 games each. Repeat on fresh seeds with both exact and human aim before moving starts.
 - **Live Tactical picks the first equally priced option.** In 120 opening choices between identical Ball deliveries with two different 20-point payloads, the bot took slot zero every time, including after swapping their order. Compare all acceptable landings in the same weight class, including the second material. Reproduce with the [damage audit](playtest/damage-tuning.md) choice rows.
 - **Empty slots obscure the result of spell comparisons.** With just the test spell equipped, Live Tactical used it on 184/3,509 casts on the mixed side and 187/3,508 on the Lava side. Keep a seven-slot comparison and report fallback share separately in future league measurements. See [the paired books](playtest/damage-tuning.md).
 - **A low ray can waste the whole Fan** (2026-12-23): `ball straight explosive split split`, fired level, does no damage at 100 and 220 px, because
@@ -672,8 +678,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   (11 points). In 240 duels under the v0.41.0 rules no match ends on turn 1 (25 before), the median stays at 7 turns, Ignis wins 38% and the others 38 to 59%.
   The bot doesn't plan traps: it cast the waiting Caldera once in those duels, so Ignis is worth more to a player than that share says. Two more recipe
   sets, a smaller Firebomb with a wider trap and one with quicker waits, gave 38% and 33% (measured with the three open rules on, where this one also had 38%): no better, so the first one stays.
-- **Other maps still favour whoever goes first** (2026-12-26, 32 fresh duels each, perfect aim): Skyforge Aqueducts 84%, Alchemist's Cistern 81%, Acid Catacombs 78%.
-  Frozen Reliquary favours the second player (22%).
+- **Duel starts with perfect aim.** Acid Catacombs still gives the opener 64/80 wins with exact Tactical aim, despite 100/180 with human-like error.
+  Skyforge and Cistern also lean toward the opener with perfect aim. Recheck new ledges or sightlines against [the SIM 43 samples](playtest/duel-starts.md).
 - **Vial's Geyser can end a duel on turn 1 on Gallows Bridges** (2026-12-26): it knocks the rival off the bridge. 2 of 600 duels between Tactical Bots,
   both on the same start (seed 3241, Vial against Vial), one from the bot before 2026-12-26 and one from the one after.
 - **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three
