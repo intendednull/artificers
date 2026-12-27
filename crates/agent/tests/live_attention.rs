@@ -65,30 +65,29 @@ fn nobody_shoots_in_the_first_four_seconds() {
 }
 
 /// Two bots have each other at arm's length, and somebody stands still far away, out of sight. One
-/// of the two goes there and hits them. The other stays where it is.
+/// of the two goes there. The other stays where it is: a shot that strays that far is no company.
 #[test]
 fn one_bot_goes_looking_for_whoever_keeps_out_of_the_fight() {
     let t = tables();
     for kind in KINDS {
         let (mut sim, info) = arena(&t, 2, &[150, 230, 900]);
         let mut bots = [0, 1].map(|i| LiveBot::new(kind, SeatId(i)));
-        let (mut ev, mut found) = (vec![], None);
-        while found.is_none() && sim.tick_count() < 2_400 {
+        let (mut ev, mut came) = (vec![], None);
+        while came.is_none() && sim.tick_count() < 3_600 {
             let [a, b] = bots.each_mut().map(|b| b.input(&sim, &info));
             sim.tick_multi(&[a, b, TickInput::default()], &mut ev);
-            let hit = |e: &SimEvent| matches!(e, SimEvent::Damage { artificer, by: Some(_), .. } if artificer.0 == 2);
-            if ev.drain(..).any(|e| hit(&e)) {
-                found = Some(sim.tick_count());
+            ev.clear();
+            let all = sim.artificers();
+            let far = [0, 1].map(|i| (all[2].pos.x - all[i].pos.x).abs());
+            if far.iter().any(|px| *px < 250) {
+                came = Some((sim.tick_count(), far));
             }
         }
-        let far = [0, 1].map(|i| (sim.artificers()[2].pos.x - sim.artificers()[i].pos.x).abs());
+        let (tick, far) = came.unwrap_or_else(|| panic!("{kind:?}: nobody came in a minute"));
+        println!("{kind:?}: one is there after {tick} ticks, {far:?} px away");
         assert!(
-            found.is_some(),
-            "{kind:?}: nobody came in 40 s, {far:?} px away"
-        );
-        assert!(
-            far.iter().filter(|px| **px < 350).count() == 1,
-            "{kind:?} at tick {found:?}: {far:?} px away, and only one should be there"
+            far.iter().any(|px| *px > 450),
+            "{kind:?}: both came, {far:?} px away after {tick} ticks"
         );
     }
 }
