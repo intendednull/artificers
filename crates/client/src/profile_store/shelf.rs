@@ -228,6 +228,7 @@ fn alive(place: &CodexPlace, places: &[CodexPlace]) -> Option<CodexPlace> {
 }
 
 /// The list after two tabs or devices were merged. `None` leaves the merged profile's as it is.
+#[cfg(any(target_arch = "wasm32", test))]
 pub(super) fn synced(
     mine: &Profile,
     theirs: &Profile,
