@@ -2402,8 +2402,9 @@ fn spawn_forge_top_compact(
 const SHOT_ROW: f32 = 16.;
 
 /// Reserve four 44px book buttons plus gaps, and keep the 4:3 practice
-/// target above the bottom inset even with a material picker beneath it.
-fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
+/// target above the bottom inset even with a material picker beneath it, or
+/// with the arrows of the selected rune above it.
+fn cavern_width(available: Vec2, material: bool, arrows: bool, crowded: bool) -> f32 {
     // Beside 104 px a phone with cutouts had three books in a row, and began a third row below the edge. A target
     // below 88 px would show too little, so the narrowest phones still swipe for the last books.
     let beside_books = (forge_row(available.x) - 5. - (4. * 44. + 3. * 3.)).floor();
@@ -2415,7 +2416,8 @@ fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
     if crowded {
         return least;
     }
-    let room = available.y - 190.0 - SHOT_ROW - if material { 48.0 } else { 0.0 };
+    let rows = f32::from(u8::from(material) + u8::from(arrows));
+    let room = available.y - 190.0 - SHOT_ROW - rows * 48.0;
     (available.x * 0.5 - 212.0)
         .min(room * 4.0 / 3.0)
         .clamp(least, 200.0)
@@ -2715,7 +2717,10 @@ fn spawn_forge_left_compact(
             || id.as_str().starts_with("btn.craft.tune_")
             || id.as_str() == "btn.craft.shape"
     });
-    let width = cavern_width(available, below_cavern.is_some(), crowded);
+    let arrows = items
+        .iter()
+        .any(|(_, id, _)| id.as_str().starts_with("btn.craft.move_"));
+    let width = cavern_width(available, below_cavern.is_some(), arrows, crowded);
 
     rg.spawn(Node {
         width: Val::Percent(100.0),
@@ -8858,10 +8863,14 @@ mod tests {
 
     #[test]
     fn practice_cavern_uses_spare_phone_space_and_yields_to_errors() {
-        assert_eq!(cavern_width(Vec2::new(844., 390.), false, false), 200.);
-        assert_eq!(cavern_width(Vec2::new(800., 360.), false, false), 188.);
-        assert!(cavern_width(Vec2::new(800., 360.), true, false) <= 162.);
-        assert_eq!(cavern_width(Vec2::new(800., 360.), true, true), 104.);
+        let width = |x, y, material, arrows, crowded| {
+            cavern_width(Vec2::new(x, y), material, arrows, crowded)
+        };
+        assert_eq!(width(844., 390., false, false, false), 200.);
+        assert_eq!(width(800., 360., false, false, false), 188.);
+        assert!(width(800., 360., true, false, false) <= 162.);
+        assert!(width(800., 360., false, true, false) <= 162.);
+        assert_eq!(width(800., 360., true, true, true), 104.);
     }
 
     #[test]

@@ -1662,6 +1662,89 @@ fn shot_result_is_below_the_live_cavern_on_a_phone() {
     }
 }
 
+/// While a rune without points to spend was selected, the preview kept its full size below the arrows, and a low
+/// phone lost its lower edge and the line that says what the shot did.
+#[test]
+fn the_preview_and_its_line_stay_whole_on_low_phones() {
+    // What stands beside the arrows: nothing selected, then nothing, points, a choice, and a choice with a shape.
+    const RUNES: [Option<&str>; 6] = [
+        None,
+        Some("explosive"),
+        Some("size_up"),
+        Some("element"),
+        Some("split"),
+        Some("create_terrain"),
+    ];
+    let mut faults = vec![];
+    let mut rows = BTreeSet::new();
+    for (side, bottom) in [(0., 0.), (44., 21.), (59., 21.)] {
+        let safe = SafeAreaInsets {
+            left: side,
+            right: side,
+            bottom,
+            ..default()
+        };
+        for width in [640., 667., 740., 800., 844., 932.] {
+            for height in (340..=400).step_by(10) {
+                let size = Vec2::new(width, height as f32);
+                let mut core = core::Core::with_mode(Mode::Real);
+                core.manual_clock = true;
+                core.layout_override = Some(LayoutMode::CompactTouch);
+                core.safe_area = safe;
+                core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+                core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+                core::with(|c| *c = core);
+                let mut app = phone(size, safe);
+                for rune in RUNES {
+                    let row = core::with(|c| {
+                        if let Some(rune) = rune {
+                            c.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+                            for name in ["ball", rune] {
+                                let card = ids::CARD_CRAFT_RUNE.named(name).unwrap();
+                                c.act(UiAction::Click(card));
+                            }
+                        }
+                        let snap = c.shell.snapshot_arc();
+                        [
+                            "btn.craft.move_left",
+                            "btn.craft.tune_up",
+                            "select.craft.mat_param",
+                            "btn.craft.shape",
+                        ]
+                        .map(|id| snap.nodes.keys().any(|k| k.as_str() == id))
+                    });
+                    rows.insert(row);
+                    for _ in 0..3 {
+                        app.update();
+                    }
+                    let world = app.world_mut();
+                    let mut tags =
+                        world.query::<(&view::QaTag, &ComputedNode, &UiGlobalTransform)>();
+                    let preview = tags
+                        .iter(world)
+                        .find(|(tag, ..)| tag.0.as_str() == "canvas.craft.testbox")
+                        .map(|(_, node, at)| rect_of(node, at))
+                        .unwrap();
+                    let mut lines = world.query::<(&Bind, &ComputedNode, &UiGlobalTransform)>();
+                    let line = lines
+                        .iter(world)
+                        .find(|(b, ..)| matches!(b.part, view::Part::ShotResult { .. }))
+                        .map(|(_, node, at)| rect_of(node, at))
+                        .unwrap();
+                    let end = size.y - bottom - 4.;
+                    if preview.width() < 88. || line.min.y < preview.max.y || line.max.y > end {
+                        faults.push(format!(
+                            "{size} with {side}, {rune:?} {row:?}: {preview:?}, {line:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    println!("{rows:?}");
+    assert!(faults.is_empty(), "{} faults {faults:#?}", faults.len());
+}
+
 #[test]
 fn every_live_pair_hint_fits_on_one_line_with_cutouts() {
     let size = Vec2::new(667., 375.);
