@@ -27,7 +27,7 @@ node scripts/ui-walk.mjs --runes --mobile --size 800x360
 node scripts/full-suites.mjs --out DIR                                      # a quiet 16-core machine: 4 parts at a time
 node scripts/full-suites.mjs --out DIR --jobs 1 --cores 8-11 --load 12      # a shared machine: one part after another
 node scripts/full-suites.mjs --out DIR --part party phone craft rest        # on one of two machines, and
-node scripts/full-suites.mjs --out DIR --part editors match party-phone friends friends-phone     # on the other; --list names the parts
+node scripts/full-suites.mjs --out DIR --part editors match party-phone friends friends-phone shared-lab shared-lab-phone     # on the other; --list names the parts
 ```
 
 It runs the desktop and phone suites in independent parts, and the scripted ones once more with a

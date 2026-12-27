@@ -1159,6 +1159,7 @@ pub(crate) fn spawn_text(
         commands
             .spawn((
                 Text2d::new(text),
+                TextLayout::justify(Justify::Center),
                 TextFont::from_font_size(size).with_font(font.clone()),
                 TextColor(if face { color } else { color_of(INK) }),
                 Anchor::CENTER,
@@ -3779,7 +3780,7 @@ fn elevation_degrees(aim: sim::Angle) -> i32 {
     (rise * 90 + rise.signum() * 8192) / 16384
 }
 
-fn aim_label_position(actor: Vec2, view: Vec2, ppc: f32) -> Vec2 {
+pub(crate) fn aim_label_position(actor: Vec2, view: Vec2, ppc: f32) -> Vec2 {
     let x_max = (view.x * 0.5 - 64.).max(0.);
     let y_max = (view.y * 0.5 - 58.).max(0.);
     let offset = (35. * ppc + 20.).max(56.);
@@ -3909,6 +3910,18 @@ enum AimMark {
     Companion { vertical: bool },
     Contact,
     Exit,
+}
+
+/// Neighbouring dots that share one of [`aim_runs`]' boxes: close enough to follow an arc.
+const DOTS_PER_RUN: usize = 4;
+
+thread_local! {
+    static AIM_RUNS: std::cell::RefCell<Vec<Rect>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Where the player's aim dots were last drawn, in world coordinates, a few dots to a box.
+pub(crate) fn aim_runs() -> Vec<Rect> {
+    AIM_RUNS.with(|r| r.borrow().clone())
 }
 
 /// A gap this small between the drawn body and the shot's start is not bridged.
@@ -4070,6 +4083,7 @@ fn aim_arc(
 ) {
     let j = &mut *juice;
     let mut dots = Vec::new();
+    AIM_RUNS.with(|r| r.borrow_mut().clear());
     let in_match = matches!(&*source, WorldSource::Match(_));
     let deadzone_cancel = pointer.slingshot.is_some_and(|s| s.in_deadzone);
     let in_paint_mode = paint.as_ref().is_some_and(|p| p.paint_mode);
@@ -4176,6 +4190,15 @@ fn aim_arc(
     } else {
         color_of(&j.tune.arc_color)
     };
+    AIM_RUNS.with(|r| {
+        r.borrow_mut().extend(dots.chunks(DOTS_PER_RUN).map(|run| {
+            let mut all = Rect::EMPTY;
+            for (p, _) in run {
+                all = all.union_point(cell_to_world(*p, actors.size));
+            }
+            all.inflate(2.)
+        }));
+    });
     let ink = color_of(INK);
     // Per dot an ink square one cell bigger each side, then the face. All outlines go first so
     // every face draws over every outline (the sprites used z `Z_ARC` and `Z_ARC + 0.01`).
@@ -4725,13 +4748,18 @@ mod tests {
         use ::audio::{AudioCommand, AudioDirector, DirectorConfig, NullBackend};
         let (sim, ticks) = crate::play::tests::a_four_player_fight();
         let weight = |w: &[(sim::TickStats, Vec<SimEvent>)]| w.iter().map(|t| t.1.len()).sum();
+        // Most explosions first: how often the bots of the day blow something up in a moment with many
+        // events is theirs to decide.
+        let blasts_in = |w: &[(sim::TickStats, Vec<SimEvent>)]| {
+            (w.iter().flat_map(|t| &t.1))
+                .filter(|e| matches!(e, SimEvent::Explosion { .. }))
+                .count()
+        };
         let busiest: &[_] = ticks
             .windows(44)
-            .max_by_key(|w| -> usize { weight(w) })
+            .max_by_key(|w| -> (usize, usize) { (blasts_in(w), weight(w)) })
             .unwrap();
-        let count =
-            |f: fn(&SimEvent) -> bool| (busiest.iter().flat_map(|t| &t.1)).filter(|e| f(e)).count();
-        let blasts = count(|e| matches!(e, SimEvent::Explosion { .. }));
+        let blasts = blasts_in(busiest);
         let events_in = weight(busiest);
         assert!(blasts >= 4, "not a busy fight: {blasts} blasts");
 

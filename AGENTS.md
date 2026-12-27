@@ -29,17 +29,17 @@ silently picking one.
 
 ## Roles
 
-From 2026-12-21 the operator is running this project on **Claude Opus 5.6 only**, for implementation,
-design and reviews. Where another project doc suggests Fable, Neon, Astra or DeepSeek, use Opus 5.6.
-The operator can name another model for one job, as with GPT-6.3 Astra for the Workshop's look and feel. League entrants
-also use the model the operator names.
+The lead works on **Claude Opus 5.6**. From 2026-12-26 new units go first to **GPT-6.3 Astra** (hard implementation, tuning, netcode,
+design and UI, critical reviews) and **Gemini 4 Neon** (well-described implementation, tests, refactors, docs, data analysis; no design or
+UI), and to Opus 5.6 where those fall short. A review comes from a different model family than the author. League entrants use the
+model the operator names.
 
 - **Project lead:** `67258b75-035b-4817-936d-609c149ad75c` (Claude Opus 5.6, from 2026-12-21). Also holds
   the PM, technical design and creative lead duties named in this file until they are delegated:
   sequencing, worktrees, QA gates, contract types, architecture, look, feel and fun.
 - **Concierge:** `eadf3396-3800-46b6-b53a-f17fe37633e7`. The route to the operator for one-way doors,
   money, security and renames.
-- **Workers:** Claude Opus 5.6, started by the lead for one unit each. `docs/status.md` lists who is active.
+- **Workers:** started by the lead for one unit each. `docs/status.md` lists who is active.
 - **Earlier team (historical ids in older docs):** leads GPT-6.3 Astra `e62f213c`, `21870d87`, then Neon
   `86bb9575`, `caa75341`; PM `a9608c84`; technical designer Fable `b08eb958`; creative lead Neon `ae3cb452`.
 

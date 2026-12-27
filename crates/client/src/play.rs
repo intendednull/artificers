@@ -3205,6 +3205,9 @@ impl Net {
         });
         // Beside the macro, which is at its size limit.
         state["map"] = json!([sim.size().0, sim.size().1]);
+        state["cast_hint"] = json!(crate::cast_hint::said().map(
+            |(text, r)| json!({"text": text, "box": [r.min.x, r.min.y, r.width(), r.height()]})
+        ));
         // Bot seats this page drives, which `your_seats` lists too.
         state["bot_seats"] = json!(
             self.session

@@ -699,6 +699,7 @@ const FOOTER: &[&str] = &[
     "rematch",
     "main_menu",
     "leave",
+    "play",
 ];
 
 pub fn screen_layout_for(screen: &str, mode: LayoutMode) -> &'static ScreenLayout {
@@ -799,6 +800,8 @@ pub fn place_modal(id: &QaId) -> Placement {
         ("footer", 0)
     } else if s == "readout.settings.instant_movement" {
         ("body", 2) // under its toggle
+    } else if s == "btn.party.leave" {
+        ("footer", 2) // after Close, never beside the button that plays
     } else if s.starts_with("btn.") && !s.starts_with("btn.profile.") && FOOTER.contains(&last) {
         ("footer", 1)
     } else {
@@ -1049,6 +1052,13 @@ mod tests {
         assert_eq!(place_modal(&c).region, "footer");
         let g = QaId::parse("btn.p2p.generate_invite").unwrap();
         assert_eq!(place_modal(&g).region, "body");
+        // Close stands between Play together and Leave Party.
+        let order = |id| {
+            let p = place_modal(&QaId::parse(id).unwrap());
+            (p.region, p.order)
+        };
+        assert_eq!(order("btn.party.play"), order("btn.party.close"));
+        assert!(order("btn.party.close") < order("btn.party.leave"));
         assert_eq!(
             id_order("tab.craft.spell.10", "tab.craft.spell.9"),
             core::cmp::Ordering::Greater

@@ -277,6 +277,27 @@ impl Sim {
             .is_some_and(|m| matches!(self.info(m).phase, Phase::Solid | Phase::Powder))
     }
 
+    /// [`Sim::blocks`] for a body in flight. What a caster throws passes through a glowing speck in
+    /// the air, so the first ray of a Fan does not set off the rest. A payload (`stage` above 0) may
+    /// be born in the embers of its own carrier, and still goes off there.
+    pub(super) fn stops_shot(&self, x: i32, y: i32, stage: u8) -> bool {
+        self.blocks(x, y) && (stage > 0 || !self.floating_ember(x, y))
+    }
+
+    /// An Ember, or up to sixteen on top of each other, with nothing underneath.
+    fn floating_ember(&self, x: i32, y: i32) -> bool {
+        let ember = |y| {
+            self.cell_mat(x, y).is_some_and(|m| {
+                self.info(m).phase == Phase::Powder
+                    && self.info_tags(m).contains(crate::tables::MatTags::IGNITER)
+            })
+        };
+        ember(y)
+            && (y + 1..=y + 16)
+                .find(|&y| !ember(y))
+                .is_some_and(|y| !self.blocks(x, y))
+    }
+
     /// Whether `(x, y)` is a `Phase::Solid` cell.
     fn is_solid(&self, x: i32, y: i32) -> bool {
         self.cell_mat(x, y)
