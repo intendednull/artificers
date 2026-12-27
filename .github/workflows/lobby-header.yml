@@ -37,6 +37,11 @@ jobs:
       - name: Page scripts
         shell: bash
         run: nix develop --command scripts/test-pages.sh
+      - name: Walk diagnostics and formatting
+        shell: bash
+        run: |
+          nix develop --command node --test scripts/test-full-suites.mjs
+          nix develop --command cargo fmt --all --check
       - name: Client tests
         if: '!cancelled()'
         shell: bash
