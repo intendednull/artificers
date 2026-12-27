@@ -1082,8 +1082,11 @@ impl UiModel {
         v.put(ids::BTN_COMBO_NEXT, button("Next").on(can_step));
         v.put(
             ids::BTN_COMBO_USE,
-            button(&label)
-                .tip("Replace just this shortcut. Undo in Spellcraft, or save to keep it."),
+            button(&label).tip(if t.beside_saved() && t.pick == 1 {
+                "Go back to the editor. Your draft stays as it is."
+            } else {
+                "Replace just this shortcut. Undo in Spellcraft, or save to keep it."
+            }),
         );
         v.put(
             ids::READOUT_COMBO_RULE,
