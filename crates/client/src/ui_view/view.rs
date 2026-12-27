@@ -3584,7 +3584,9 @@ pub(super) fn phone_cast_line(row: &mut ChildSpawnerCommands, t: &Theme, stats: 
                     format!("· {fact}")
                 }),
                 TextLayout::no_wrap(),
-                t.body_font_px(10.5),
+                // Pixelify Sans loses the difference between 1 and 7 at
+                // 10.5 px with smoothing off. Match the caption below.
+                t.body_font_px(11.),
                 TextColor(t.cyan),
                 Node {
                     flex_shrink: 0.,
