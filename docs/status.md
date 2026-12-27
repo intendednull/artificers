@@ -646,6 +646,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   Without the Gunpowder it takes 50 to 72. Measured on SIM 40 with `guided-3` scripts and an aim error of 3 degrees and 3 points of power, on
   `feat/league-round-4` at `bc28327a`. Eight of the ten books held Gunpowder (five from round 3, five by the organizer), so this shows how strong
   it is, not how often players will meet it.
+- **Check duel starts on Belltower Foundry and Sunken Orchard.** In the [SIM 42 to 43 comparison](playtest/damage-tuning.md), exact Tactical opener wins rose from 11 to 18 and from 16 to 22 respectively in 24 games each. Repeat on fresh seeds with both exact and human aim before moving starts.
+- **Live Tactical picks the first equally priced option.** In 120 opening choices between identical Ball deliveries with two different 20-point payloads, the bot took slot zero every time, including after swapping their order. Compare all acceptable landings in the same weight class, including the second material. Reproduce with the [damage audit](playtest/damage-tuning.md) choice rows.
+- **Empty slots obscure the result of spell comparisons.** With just the test spell equipped, Live Tactical used it on 184/3,509 casts on the mixed side and 187/3,508 on the Lava side. Keep a seven-slot comparison and report fallback share separately in future league measurements. See [the paired books](playtest/damage-tuning.md).
 - **A low ray can waste the whole Fan** (2026-12-23): `ball straight explosive split split`, fired level, does no damage at 100 and 220 px, because
   the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. The Tactical Bot never wasted one
   (239 casts), since it plays its shots forward. Easy wasted all of them; it now looks at every ray and mostly takes another spell. Measured before
