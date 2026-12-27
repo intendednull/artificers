@@ -457,6 +457,17 @@ pub(crate) fn watch_ticket(room: proto::RoomCode, ticket: proto::WatchTicket) {
         }
     });
 }
+pub(crate) fn ticket_refused(room: &proto::RoomCode) {
+    PARTY.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.announced.as_ref() == Some(room) {
+            p.announced = None;
+            p.offer = None;
+            #[cfg(target_arch = "wasm32")]
+            web::party_store_room("", "");
+        }
+    });
+}
 pub(crate) fn challenge(room: proto::RoomCode, nonce: [u8; 16]) {
     PARTY.with(|p| p.borrow_mut().request = Some((room, nonce, None)));
 }

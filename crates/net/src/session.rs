@@ -1333,7 +1333,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             }
         }
         let initial = self.conn.is_none();
-        if self.waiting_party && initial {
+        if initial && std::mem::take(&mut self.waiting_party) {
             self.challenge = None;
             self.retry_at = now;
             return;
@@ -1506,7 +1506,8 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 if code == ErrorCode::RateLimited {
                     self.refused(now);
                 }
-                if is_fatal(code, self.welcomed) {
+                if is_fatal(code, self.welcomed) || self.watching && code == ErrorCode::CannotWatch
+                {
                     self.fatal = Some(code);
                 } else if self.leaving_after_concede.is_some() {
                     self.leave();
@@ -1856,7 +1857,6 @@ fn is_fatal(code: ErrorCode, welcomed: bool) -> bool {
     matches!(
         code,
         ErrorCode::VersionMismatch
-            | ErrorCode::CannotWatch
             | ErrorCode::RoomNotFound
             | ErrorCode::BadToken
             | ErrorCode::TooLarge
