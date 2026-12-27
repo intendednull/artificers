@@ -45,8 +45,8 @@ use crate::tables::{ConstructShape, DeliveryKind, ModuleKind, StatMod, TriggerKi
 use crate::trig::Q14;
 use crate::{
     ARTIFICER_H, ARTIFICER_W, Cell, FOOTSTEP_PX, MAX_COOLDOWN, MAX_LIVE_STROKES, MatchConfig,
-    MatchMode, RestoreError, SIM_VERSION, SLOTS, STROKE_MAX_INK, STROKE_MAX_RADIUS, Spellbook,
-    Tables, TurnPhase,
+    MatchMode, RestoreError, SIM_VERSION, SLOTS, STATUS_KINDS, STROKE_MAX_INK, STROKE_MAX_RADIUS,
+    Spellbook, Tables, TurnPhase,
 };
 
 /// Bounded non-grid overhead above `w * h * 4` raw cell bytes (covers the woken cells, effects,

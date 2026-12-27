@@ -11,7 +11,7 @@
 
 use super::MAX_SEATS;
 use super::Sim;
-use super::actors::{Artificer, HOVER_FULL, NO_SEAT};
+use super::actors::{Artificer, HOVER_FULL, NO_SEAT, TICK_KINDS};
 use super::live::{LiveKind, MAX_INVULN_TICKS, MAX_LIVE_ACTORS};
 use crate::{ARTIFICER_H, ARTIFICER_W, ArtificerId, STATUS_KINDS, SimEvent};
 
@@ -41,7 +41,7 @@ pub struct LiveLife {
 
 /// HP and stains of shielded Artificers, captured after inputs apply (casts end the shield).
 pub(super) struct ShieldSnapshot {
-    held: [(u8, u16, [u8; STATUS_KINDS]); MAX_LIVE_ACTORS],
+    held: [(u8, u16, [u8; STATUS_KINDS], [u16; TICK_KINDS]); MAX_LIVE_ACTORS],
     n: usize,
     events_from: usize,
 }

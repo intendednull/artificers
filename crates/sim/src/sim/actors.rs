@@ -14,7 +14,7 @@ use crate::tables::StatusKind;
 use crate::trig::isqrt;
 use crate::{
     ARTIFICER_H, ARTIFICER_W, ArtificerId, DamageCause, DamageKind, FOOTSTEP_PX, Fx, MatId, Phase,
-    Px, STATUS_KINDS, SeatId, SimEvent, StampKind, Tables, TurnPhase,
+    Px, STATUS_KINDS, SeatId, SimEvent, StampKind, Tables,
 };
 
 const SALT_CRUMBLE: u64 = 0x4352_554D_424C_4500;
