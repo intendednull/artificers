@@ -59,6 +59,9 @@ const DETOUR_TICKS: u32 = 80;
 /// the air it is up to twice that, at one who stands still nothing.
 const EASY_WOBBLE: i32 = 200;
 
+/// Whoever is this near has to be dealt with before the one who is ahead.
+const CLOSE_PX: i32 = 130;
+
 /// How many px closer a rival seems for each life they have left.
 const LIFE_PX: i32 = 80;
 
@@ -165,7 +168,8 @@ impl LiveBot {
             } else if let Some((keys, dir)) = self.wish.take() {
                 self.set_out(sim, info, me, keys, dir);
             } else {
-                let foes: Vec<ArtificerView> = rivals(me, &actors).copied().collect();
+                let foes: Vec<ArtificerView> =
+                    leader(sim, me, &actors).copied().into_iter().collect();
                 let patience = match self.kind {
                     BotKind::Easy => 60,
                     BotKind::Tactical => 20,
@@ -193,7 +197,13 @@ impl LiveBot {
             })
             .collect();
         foes.sort_by_key(|(hidden, far, a)| (*hidden, *far, a.id));
-        if foes.first().is_none_or(|(hidden, ..)| !hidden) {
+        // It keeps after whoever is ahead. Somebody else only holds it up close by.
+        let ahead = leader(sim, me, &actors).map(|a| a.id);
+        let busy = foes.iter().any(|(hidden, _, a)| {
+            let far = world::dist(a.pos.x - me.pos.x, a.pos.y - me.pos.y);
+            !hidden && (Some(a.id) == ahead || far <= CLOSE_PX)
+        });
+        if foes.is_empty() || busy {
             self.scout.sees(tick);
         }
         let turn = usize::from(self.stalled / 2) % foes.len().max(1);
@@ -280,7 +290,7 @@ impl LiveBot {
                 if tick < self.clear.0 {
                     Some(self.step_clear(sim, me))
                 } else {
-                    self.feet.in_trouble().then_some(keys)
+                    (self.feet.in_trouble() && !self.scout.dares()).then_some(keys)
                 }
             }
         };
@@ -303,7 +313,7 @@ impl LiveBot {
     ) {
         self.stride.set_pull(info.config.gravity.pct());
         if keys.is_some() {
-            self.scout.drop_way();
+            self.scout.turns_back();
         }
         self.held = keys.filter(|&k| self.stride.holds(sim, me, k));
         if self.held.is_none() && !self.scout.busy() {
@@ -357,13 +367,24 @@ impl LiveBot {
                 spots.get((h >> 16) as usize % spots.len()).copied()
             }
             BotKind::Easy => None,
-            BotKind::Tactical => spots.iter().copied().min_by_key(|s| {
-                (
-                    !s.sightline,
-                    (i32::from(s.enemy_dist) - RESPAWN_RANGE_PX).unsigned_abs(),
-                    s.x,
-                )
-            }),
+            // In sight of whoever is ahead, at mid range.
+            BotKind::Tactical => {
+                let ahead = leader(sim, down, &actors).map(|a| a.pos);
+                spots.iter().copied().min_by_key(|s| {
+                    let at = Px {
+                        x: i32::from(s.x),
+                        y: i32::from(s.y),
+                    };
+                    let (hidden, far) = match ahead {
+                        Some(p) => (
+                            world::line_of_sight(sim, at, p).is_some(),
+                            world::dist(p.x - at.x, p.y - at.y),
+                        ),
+                        None => (!s.sightline, i32::from(s.enemy_dist)),
+                    };
+                    (hidden, (far - RESPAWN_RANGE_PX).unsigned_abs(), s.x)
+                })
+            }
         }?;
         Some(Act::Respawn {
             x: spot.x,
@@ -464,6 +485,12 @@ impl LiveBot {
             })
             .collect();
         ready.sort_by_key(|&(w, s, _)| (core::cmp::Reverse(w), s));
+        // The previews only reach the first few. After nothing came of those, the others, and in
+        // between the angles.
+        let again = usize::from(self.stalled);
+        let first = again % ready.len().max(1);
+        ready.rotate_left(first);
+        let between = if again % 2 == 1 { 50 } else { 0 };
         // In an electric cloud, letting out another one strikes the whole of it.
         if self.kind == BotKind::Tactical
             && sim
@@ -497,7 +524,7 @@ impl LiveBot {
                         return best.or(near).map(|(_, s, a, p)| (s, a, p));
                     }
                     budget -= 1;
-                    let aim = crate::angle_from_decideg(base + side * lift);
+                    let aim = crate::angle_from_decideg(base + side * (lift + between));
                     if sim
                         .preview_shot(me.id, *slot, aim, power, PREVIEW_TICKS, &mut self.preview)
                         .is_err()
@@ -565,6 +592,19 @@ fn rivals<'a>(
     actors
         .iter()
         .filter(move |a| a.team != team && a.alive && a.hp > 0)
+}
+
+/// The rival with the most lives left, and of several the nearest: the one to stop.
+fn leader<'a>(
+    sim: &Sim,
+    me: &ArtificerView,
+    actors: &'a [ArtificerView],
+) -> Option<&'a ArtificerView> {
+    rivals(me, actors).min_by_key(|a| {
+        let lives = sim.live_life(a.id).map_or(0, |l| l.lives);
+        let far = world::dist(a.pos.x - me.pos.x, a.pos.y - me.pos.y);
+        (core::cmp::Reverse(lives), far, a.id)
+    })
 }
 
 fn nearest<'a>(me: &ArtificerView, actors: &'a [ArtificerView]) -> Option<&'a ArtificerView> {
