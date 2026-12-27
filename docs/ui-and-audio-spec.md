@@ -574,7 +574,7 @@ Designed for phone landscape (`844×390` iOS, `800×360` Android) without touchi
 - The deferred profile additions include `select.profile.title`, `list.profile.feats`, `btn.profile.open_data_folder` for native builds and `panel.profile.sync_card` for optional sync.
 - `btn.settings.close` (`Esc`).
 
-#### Watching a turn match
+#### Watching a party match
 
 The Lab follow banner and party panel offer `btn.party.watch` when the party game is watchable.
 The watching HUD keeps the roster, current turn and clock. It omits the dock, Swift, touch controls,
@@ -583,6 +583,12 @@ aim guides and cooldowns. Drag or use the arrow keys to release the camera, then
 `btn.hud.watchers` with a count and plain-text names on inspection or tap.
 After forfeiting a continuing relay match, Keep watching retains the player socket. At the result,
 Join Room takes the viewer to the next party match.
+
+Live Trials show “Live Trial · 5 s behind” and the delayed clock, lives and knockouts.
+During catch-up the heading reports seconds of history left. A viewer never sees a respawn
+picker or an opponent's spell controls. When a new viewer would have too much to replay
+the party shows “Almost over · you join the next one”. The summary presence reads
+“Reading the summary”.
 
 #### C. `modal.post_match` (Match Summary & Cast Log)
 - `readout.post.winner` (`"<Name> Prevails!"` or `"Mutual Annihilation — Draw"`, plus local earned Runic Feat title/notification), `list.post.stats` (per-Artificer survival, total damage, chain-reaction damage, self-damage, KOs), `badge.post.highlight`, `panel.post.cast_log` (`All | Highlights | Me`), `btn.post.rematch`, `btn.post.main_menu` (`Exit Simulator` / `Main Menu`).

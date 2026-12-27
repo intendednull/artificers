@@ -12,9 +12,17 @@ pub(crate) struct Delay {
     released: Seq,
     due: VecDeque<(u64, Seq)>,
     tail: VecDeque<LiveLogItem>,
+    finishing: Vec<crate::MemberId>,
 }
 
 impl Delay {
+    pub(super) fn can_finish(&self, member: crate::MemberId) -> bool {
+        self.finishing.contains(&member)
+            && self
+                .tail
+                .front()
+                .is_some_and(|i| matches!(i.entry, LogEntry::Start(_)))
+    }
     pub(super) fn imported(phase: &Phase, now: u64) -> Self {
         let mut clock = Self::default();
         if let Phase::Live(l) = phase
@@ -74,6 +82,11 @@ impl RoomCore {
             && self.conns.iter().any(|c| c.delayed)
         {
             self.delay.tail = std::mem::take(&mut l.ring);
+            self.delay.finishing = self
+                .conns
+                .iter()
+                .filter_map(|c| c.watcher.as_ref().map(|w| w.member))
+                .collect();
             self.finished_at = Some(now.saturating_add(DELAY + BUCKET));
         }
     }
@@ -85,7 +98,7 @@ impl RoomCore {
         out: &mut Vec<Out>,
     ) {
         if !self.conns.iter().any(|c| c.delayed) {
-            if !self.delay.tail.is_empty() {
+            if !self.delay.tail.is_empty() && self.finished_at.is_some_and(|at| now >= at) {
                 self.delay = Delay::default();
             }
             return;
@@ -125,6 +138,7 @@ impl RoomCore {
         let Some(first) = ring.front() else { return };
         let Some(offset) = seq.checked_sub(first.seq) else {
             // A slow viewer never requests a snapshot or interferes with a player.
+            err(out, id, ErrorCode::CannotWatch);
             out.push(Out::Close(id));
             self.drop_conn(now, now, id, out);
             return;

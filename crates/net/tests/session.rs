@@ -1465,6 +1465,84 @@ fn open_receiver_keeps_the_level_but_bounds_art_without_a_roster_update() {
 }
 
 #[test]
+fn a_live_viewer_resumes_once_after_a_move_reages_the_ring() {
+    let mut w = World::new();
+    w.join("Ada", Role::Player);
+    w.join("Bo", Role::Player);
+    w.steps(3);
+    let mut cfg = MatchConfig::duel();
+    cfg.mode = MatchMode::Live;
+    w.s(0).lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
+    w.steps(3);
+    w.lobby_ready();
+    w.s(0).want_watch_ticket().unwrap();
+    w.s(0).lobby_op(LobbyOp::Start).unwrap();
+    w.steps(4);
+    let ticket = w
+        .events(0)
+        .iter()
+        .find_map(|e| match e {
+            SessionEvent::WatchTicket(k) => Some(k.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let key = proto::WatchKey([7; 16]);
+    assert_eq!(w.host.set_watch_key(&ticket, key.clone()), 200);
+    let viewer = w.join("Mara", Role::Spectator);
+    w.s(viewer).watch();
+    let code = RoomCode(ROOM.into());
+    let prove = |w: &mut World| {
+        let nonce = w.s(viewer).watch_challenge().unwrap();
+        let member = proto::MemberId(1);
+        w.s(viewer).answer_watch(
+            &code,
+            nonce,
+            member,
+            "Mara".into(),
+            key.sign(&code, nonce, member, "Mara").unwrap(),
+        );
+        w.steps(4);
+        assert_eq!(w.s(viewer).state(), &SessionState::Playing);
+    };
+    w.steps(4);
+    prove(&mut w);
+    w.steps(500);
+    let tick = |w: &mut World| w.s(viewer).lockstep().unwrap().sim().tick_count();
+    let before = tick(&mut w);
+    assert!(before > 120);
+    let room = RoomCore::import(
+        RoomConfig::new(code.clone(), RoomKind::Relay),
+        &w.host.room().export(w.now),
+        w.now,
+    )
+    .unwrap();
+    w.host.close_all();
+    w.host = RoomHost::from_room(room, Box::new(|| [91; 16]));
+    w.steps(130);
+    prove(&mut w);
+    w.steps(150);
+    assert_eq!(tick(&mut w), before);
+    w.steps(200);
+    assert!(tick(&mut w) > before);
+    let hashes = w.s(viewer).lockstep().unwrap().live_hash_trail().to_vec();
+    assert!(hashes.len() >= 3);
+    assert!(
+        w.s(0)
+            .lockstep()
+            .unwrap()
+            .live_hash_trail()
+            .starts_with(&hashes)
+    );
+    assert_eq!(
+        w.events(viewer)
+            .iter()
+            .filter(|e| matches!(e, SessionEvent::Started))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn proved_watcher_reconnects_without_casting_a_vote() {
     let mut w = World::new();
     w.join("Ada", Role::Player);

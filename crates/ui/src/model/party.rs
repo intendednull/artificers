@@ -612,7 +612,7 @@ impl UiModel {
             None
         }
     }
-    fn too_late_to_watch(&self) -> bool {
+    pub(super) fn too_late_to_watch(&self) -> bool {
         match self.party.state.as_ref().and_then(|p| p.live_watch) {
             Some(proto::LiveWatch::Closed) => true,
             Some(proto::LiveWatch::Desktop) => self.layout == crate::LayoutMode::CompactTouch,
@@ -1072,6 +1072,8 @@ impl UiModel {
             self.party.follow = None;
         }
         if self.party.watching.is_some() {
+            let notice = ids::TOAST_PARTY_NOTICE.id();
+            self.toasts.retain(|(id, text, _)| *id != notice || text != "Joining…");
             return Vec::new();
         }
         self.party.shared_room = self.party.game().filter(|g| *g == code);
@@ -1340,8 +1342,12 @@ impl UiModel {
                 let countdown = self.party_countdown();
                 let status = match countdown {
                     Some((name, secs)) => format!("{name} opened a room · Joining in {secs}…"),
-                    None if self.too_late_to_watch() && self.party.game_running() => "Almost over · you join the next one".to_owned(),
-                    None if self.can_watch() && p.live_watch.is_some() => "Live Trial · 5 s behind".to_owned(),
+                    None if self.too_late_to_watch() && self.party.game_running() => {
+                        "Almost over · you join the next one".to_owned()
+                    }
+                    None if self.can_watch() && p.live_watch.is_some() => {
+                        "Live Trial · 5 s behind".to_owned()
+                    }
                     None => party_status_text(self.party.conn, p),
                 };
                 v.put(
@@ -1668,15 +1674,23 @@ mod tests {
             (proto::LiveWatch::Desktop, true, false),
             (proto::LiveWatch::Closed, false, false),
         ] {
-            state.live_watch=Some(window);
-            sh.act(UiAction::Party(PartyUiEvent::State(Box::new(state.clone()))));
-            for (layout,show) in [(crate::LayoutMode::Desktop,desktop),(crate::LayoutMode::CompactTouch,phone)] {
+            state.live_watch = Some(window);
+            sh.act(UiAction::Party(PartyUiEvent::State(Box::new(
+                state.clone(),
+            ))));
+            for (layout, show) in [
+                (crate::LayoutMode::Desktop, desktop),
+                (crate::LayoutMode::CompactTouch, phone),
+            ] {
                 sh.set_layout(layout);
-                assert_eq!(sh.model.can_watch(),show);
-                let s=sh.snapshot();
-                assert_eq!(s.nodes.contains_key(&ids::BTN_PARTY_WATCH.id()),show);
+                assert_eq!(sh.model.can_watch(), show);
+                let s = sh.snapshot();
+                assert_eq!(s.nodes.contains_key(&ids::BTN_PARTY_WATCH.id()), show);
                 if !show {
-                    assert_eq!(s.nodes[&ids::PANEL_PARTY_FOLLOW.id()].value.as_deref(),Some("Almost over · you join the next one"));
+                    assert_eq!(
+                        s.nodes[&ids::PANEL_PARTY_FOLLOW.id()].value.as_deref(),
+                        Some("Almost over · you join the next one")
+                    );
                 }
             }
         }
