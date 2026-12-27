@@ -771,9 +771,28 @@ pub(super) fn rune_menu(
     });
 }
 
+pub(super) const MIXING: &str = "Damage types add up. Mix them to hit harder.";
+
+/// The signs of the damage a spell leaves behind.
+pub(super) fn signs(row: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, size: f32) {
+    let Some(tip) = &n.tooltip else { return };
+    for sign in crate::damage::SIGNS {
+        if tip
+            .chips
+            .iter()
+            .skip(4)
+            .any(|chip| chip.starts_with(sign.name))
+        {
+            t.damage_icon(row, sign, size);
+        }
+    }
+}
+
 /// Keep the signs beside the advice, even when no stage leaves a hazard.
 pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
-    let Some(tip) = &n.tooltip else { return };
+    if n.tooltip.is_none() {
+        return;
+    }
     parent
         .spawn(Node {
             align_items: AlignItems::Center,
@@ -782,26 +801,13 @@ pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
             ..default()
         })
         .with_children(|row| {
-            damage_signs(row, t, tip);
+            signs(row, t, n, 14.);
             row.spawn((
-                Text::new("Damage types add up. Mix them to hit harder."),
+                Text::new(MIXING),
                 t.body_font_px(11.),
                 TextColor(t.brass_bright),
             ));
         });
-}
-
-pub(super) fn damage_signs(row: &mut ChildSpawnerCommands, t: &Theme, tip: &ui::Tooltip) {
-    for sign in crate::damage::SIGNS {
-        if tip
-            .chips
-            .iter()
-            .skip(4)
-            .any(|chip| chip.starts_with(sign.name))
-        {
-            t.damage_icon(row, sign, 14.);
-        }
-    }
 }
 
 /// Price and wait have separate controls. For a mix, put the unit on

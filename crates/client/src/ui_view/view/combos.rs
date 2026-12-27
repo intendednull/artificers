@@ -378,7 +378,7 @@ fn choice(
                         ..default()
                     })
                     .with_children(|line| {
-                        craft::damage_signs(line, t, tip);
+                        craft::signs(line, t, n, if compact { 13. } else { 14. });
                         line.spawn((
                             Text::new(damage),
                             TextLayout::justify(Justify::Center),
