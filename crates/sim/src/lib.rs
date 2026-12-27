@@ -89,7 +89,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 45200;
+pub const SIM_VERSION: u32 = 45300;
 
 /// The one tick on which the world hurts, for every kind of damage and in every mode. Within a tick each
 /// [`DamageKind`] takes only its strongest hit; different kinds add up. Hits land at once: a stronger one

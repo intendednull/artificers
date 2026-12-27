@@ -1117,6 +1117,13 @@ impl Sim {
                     // A lone powder shove has to carry a keg. Scale the player's
                     // impulse only. Bodies still get the original per-grain push.
                     if Some(blast) == t.flags.chain_blast {
+                        // One real Burning application on the first grain in reach.
+                        // Wet resists it and subsequent water contact can wash it off.
+                        if w.dealt[BLAST_SLOT] == 0 {
+                            let mut rates = [0; STATUS_KINDS];
+                            rates[StatusKind::Burning as usize]=100;
+                            status::stain(&t,w,&rates,out);
+                        }
                         kick = Impulse(
                             kick.0 * POWDER_SHOVE_PCT / 100,
                             kick.1 * POWDER_SHOVE_PCT / 100,
