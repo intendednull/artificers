@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use net::{RoomHost, Transport};
 use proto::{RoomCode, RoomConfig, RoomCore, RoomKind, RoomPhase, Turn};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, Semaphore, mpsc};
 
 use crate::chan::{ChanTransport, SocketEnds};
 use crate::parties::Parties;
@@ -29,6 +29,8 @@ pub const OPEN_SESSION_EMPTY_TTL_MS: u64 = 5_000;
 /// Maximum wait after SIGTERM before a room in play is handed off without waiting for the next
 /// turn-hash quorum (tech §4.5).
 pub const HANDOFF_DEADLINE_MS: u64 = 20_000;
+/// Maximum number of room handoffs exported or adopted concurrently per Machine.
+pub(crate) const MAX_CONCURRENT_HANDOFFS: usize = 4;
 /// Room tasks pump at least this often (deadlines, silence) even without traffic.
 const TICK: Duration = Duration::from_millis(100);
 
@@ -170,6 +172,7 @@ struct Spawn {
 /// Every room on this Machine.
 pub struct Rooms {
     accounts: Accounts,
+    handoff_out: Arc<Semaphore>,
     map: Mutex<BTreeMap<String, Handle>>,
     spawn: mpsc::UnboundedSender<Spawn>,
     draining: AtomicBool,
@@ -198,6 +201,7 @@ impl Rooms {
         let (tx, mut rx) = mpsc::unbounded_channel::<Spawn>();
         let rooms = Arc::new(Rooms {
             accounts: Accounts::default(),
+            handoff_out: Arc::new(Semaphore::new(MAX_CONCURRENT_HANDOFFS)),
             map: Mutex::new(BTreeMap::new()),
             spawn: tx,
             draining: AtomicBool::new(false),
@@ -507,12 +511,22 @@ async fn try_handoff(
     joins: &mut mpsc::Receiver<ChanTransport>,
     now: u64,
 ) -> bool {
+    let Ok(_permit) = rooms.handoff_out.acquire().await else {
+        return false;
+    };
+    let now = now.max(
+        rooms
+            .clock
+            .now()
+            .saturating_add(rooms.clock_offset_ms.load(Ordering::Relaxed)),
+    );
     let bytes = host.room().export(now);
     let timeout = Duration::from_millis(rooms.adopt_timeout_ms.load(Ordering::Relaxed));
     let outcome = rooms
         .siblings
         .adopt_with_timeout(code, &bytes, timeout)
         .await;
+    drop(bytes);
     match outcome {
         AdoptOutcome::Adopted | AdoptOutcome::Ambiguous => {
             let label = match outcome {

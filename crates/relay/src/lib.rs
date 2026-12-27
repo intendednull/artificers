@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::Next;
@@ -34,7 +34,7 @@ use proto::{
     encode, normalize_party_code, party_code_log_id, verify_party_secret,
 };
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinHandle;
 
 pub mod chan;
@@ -122,6 +122,7 @@ impl Config {
 struct App {
     room_limiter: PartyLimiter,
     rooms: Arc<Rooms>,
+    handoff_in: Arc<Semaphore>,
     owners: Owners,
     parties: Arc<Parties>,
     party_owners: Arc<PartyOwners>,
@@ -185,6 +186,7 @@ impl Relay {
         let app = Arc::new(App {
             room_limiter,
             rooms: Arc::clone(&rooms),
+            handoff_in: Arc::new(Semaphore::new(rooms::MAX_CONCURRENT_HANDOFFS)),
             owners: Owners::new(cfg.siblings.clone()),
             parties: Arc::clone(&parties),
             party_owners,
@@ -1174,9 +1176,12 @@ async fn owns(State(app): State<Arc<App>>, req: Request) -> Response {
 /// `POST /internal/adopt?room=<code>` or `POST /internal/adopt?party=<code>` (private listener
 /// ONLY): adopts an exported room or party from a draining sibling (tech §4.5, hub-spec §4.1).
 /// Registers before answering `200`. Never logs `body` (contains seat/member tokens & secrets).
-async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Bytes) -> Response {
+async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Body) -> Response {
     if query_param(uri.query(), "room").is_none() && query_param(uri.query(), "party").is_some() {
-        return adopt_party(app, uri, body);
+        let Ok(bytes) = axum::body::to_bytes(body, MAX_PARTY_ADOPT_BODY).await else {
+            return (StatusCode::PAYLOAD_TOO_LARGE, "party handoff too large").into_response();
+        };
+        return adopt_party(app, uri, bytes);
     }
     let Some(code) = query_param(uri.query(), "room").and_then(normalize_code) else {
         return (StatusCode::BAD_REQUEST, "bad room code").into_response();
@@ -1195,6 +1200,26 @@ async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Bytes) -> Response {
         );
         return (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response();
     }
+    let Ok(_permit) = app.handoff_in.acquire().await else {
+        return (StatusCode::SERVICE_UNAVAILABLE, "stopped").into_response();
+    };
+    if app.rooms.draining() {
+        println!(
+            "relay: handoff machine={} outcome=refused(draining)",
+            app.machine_id
+        );
+        return (StatusCode::SERVICE_UNAVAILABLE, "draining").into_response();
+    }
+    if app.rooms.count() >= app.max_rooms {
+        println!(
+            "relay: handoff machine={} outcome=refused(capacity)",
+            app.machine_id
+        );
+        return (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response();
+    }
+    let Ok(body) = axum::body::to_bytes(body, MAX_ADOPT_BODY).await else {
+        return (StatusCode::PAYLOAD_TOO_LARGE, "handoff too large").into_response();
+    };
     let cfg = app.rooms.room_config(code.clone());
     let now = app.rooms.clock.now();
     let room = match RoomCore::import(cfg, &body, now) {
@@ -1214,6 +1239,7 @@ async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Bytes) -> Response {
             return (StatusCode::BAD_REQUEST, "malformed").into_response();
         }
     };
+    drop(body);
     match app.rooms.adopt(&code, room, app.max_rooms) {
         Ok(()) => {
             println!("relay: handoff machine={} outcome=adopted", app.machine_id);
