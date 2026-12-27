@@ -83,6 +83,15 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   await frames(spectator);
   const missing = missingPartyControls(await spectator.snap());
   if (!missing.length) {
+    if (live && spectator.width === 667) {
+      // Isolate the overlap case on the real Lab before trying Watch.
+      await spectator.eval("window.__artificers_ui.act(JSON.stringify('LateReturn'))");
+      await frames(spectator, 3);
+      const {nodes} = await spectator.snap();
+      const a = nodes['toast.lobby.late_return']?.bounds, b = nodes['btn.party.watch']?.bounds;
+      requireState(a && b && b.y + b.h < a.y, 'Return notice over Watch');
+      await shot(spectator, 'notice-and-watch');
+    }
     await shot(spectator, 'watch-lab');
     await hit(spectator, 'btn.party.watch');
     if (live) {

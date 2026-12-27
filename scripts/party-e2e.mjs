@@ -87,6 +87,7 @@ export function coverCodes() {
   if (ui.open_modals.length) return false;
   for (const id of ['badge.party.code', 'readout.party.code', 'badge.lobby.room_code', 'panel.party.follow']) {
     if (!ui.nodes[id]) continue;
+    if (id === 'panel.party.follow' && ui.nodes[id].value === 'Live Trial · 5 s behind') continue;
     const b = ui.nodes[id].bounds;
     if (!b) return false;
     const mask = document.createElement('div');
