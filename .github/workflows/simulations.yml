@@ -3,6 +3,8 @@ name: Simulations
 # Plays many matches between bots with one of the harness examples, on GitHub's free standard runners, and keeps what
 # it printed as one artifact. No secrets, no deployment. docs/github-checks.md says how to start it and how to read it.
 on:
+  push:
+    branches: [wip/simulations]
   workflow_dispatch:
     inputs:
       branch:
@@ -30,11 +32,11 @@ permissions:
   contents: read
 
 env:
-  EXAMPLE: ${{ inputs.example }}
-  ARGS: ${{ inputs.args }}
-  FROM: ${{ inputs.from }}
-  COUNT: ${{ inputs.count }}
-  JOBS: ${{ inputs.jobs }}
+  EXAMPLE: ${{ inputs.example || 'match_trails' }}
+  ARGS: ${{ inputs.args || '{total} turns {part} {parts}' }}
+  FROM: ${{ inputs.from || '0' }}
+  COUNT: ${{ inputs.count || '32' }}
+  JOBS: ${{ inputs.jobs || '2' }}
 
 jobs:
   build:
@@ -52,7 +54,7 @@ jobs:
         run: node scripts/simulations.mjs plan >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.branch }}
+          ref: ${{ inputs.branch || github.sha }}
           path: played
           persist-credentials: false
       - uses: ./.github/actions/shell
