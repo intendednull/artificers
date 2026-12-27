@@ -817,20 +817,33 @@ impl UiModel {
         }
     }
 
+    /// Another order of the player's own spell stays in its book.
+    fn home_of(&self, trial: &Trial) -> usize {
+        if trial.display.personal {
+            self.forge.sel
+        } else {
+            self.home_for(&trial.spells[trial.pick], self.forge.spell)
+        }
+    }
+
     fn use_combo(&mut self) {
         let Some(trial) = self.forge.trial.take() else {
             return;
         };
-        let f = &mut self.forge;
         // When B is a local shortcut the action is always "Use A". The
         // player may have just checked B to see what would be replaced.
-        let pick = if let Some(dest) = trial.incoming() {
-            f.spell = dest.slot;
-            f.sel = dest.book;
-            0
-        } else {
-            trial.pick
+        let (pick, home) = match trial.incoming() {
+            Some(dest) => {
+                self.forge.spell = dest.slot;
+                (0, dest.book)
+            }
+            None => (trial.pick, self.home_of(&trial)),
         };
+        if home < self.books_on_desk().entries.len() {
+            self.forge.sel = home;
+        } else {
+            self.add_book();
+        }
         let Some(entry) = self.books_on_desk().entries.get(self.forge.sel) else {
             return;
         };
@@ -960,7 +973,7 @@ impl UiModel {
             format!(
                 "Use {} in {}",
                 if t.pick == 0 { "A" } else { "B" },
-                self.place(self.forge.sel, self.forge.spell)
+                self.place(self.home_of(t), self.forge.spell)
             )
         };
         let can_step =

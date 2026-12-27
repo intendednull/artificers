@@ -2425,7 +2425,7 @@ mod tests {
 
         // The host can switch a built-in bot's strategy without modifying a
         // remote human's book or their own. The target follows the row ID.
-        let option = format!("{}{READY_MADE_TAG}", m.catalog().presets[0].name);
+        let option = format!("{}{}", m.catalog().presets[0].name, super::READY_MADE_TAG);
         let select = |i| ids::SELECT_LOBBY_SPELLBOOK.at(i).unwrap();
         assert_eq!(
             matches!(
