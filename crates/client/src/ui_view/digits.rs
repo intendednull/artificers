@@ -111,7 +111,6 @@ fn index(text: &[u8], at: usize) -> Option<usize> {
 #[allow(clippy::type_complexity)]
 pub(super) fn draw(
     theme: Res<Theme>,
-    fonts: Res<Assets<Font>>,
     boxes: Query<&ComputedNode>,
     mut labels: Query<
         (
@@ -125,9 +124,6 @@ pub(super) fn draw(
         Changed<TextLayoutInfo>,
     >,
 ) {
-    let Some(body) = fonts.get(&theme.body) else {
-        return;
-    };
     for (block, mut layout, ui, world, bind, parent) in &mut labels {
         let Some(text) = ui
             .map(|s| s.0.as_bytes())
@@ -151,9 +147,9 @@ pub(super) fn draw(
         for line in block.buffer().lines() {
             for run in line.runs() {
                 let h = cap(run.font_size());
-                let replace = run.font().data.id() == body.data.id()
-                    && run.font_size() <= 20. * scale
-                    && (MIN..=MAX).contains(&h);
+                // Include compact room codes and captions in the heading
+                // face. Preserve the original glyphs for large display type.
+                let replace = run.font_size() <= 20. * scale && (MIN..=MAX).contains(&h);
                 let step = width(h, heavy, 0) + 1;
                 let fixed = heavy && id.ends_with(".hp") && (step * text.len()) as f32 - 1. <= room;
                 for cluster in run.visual_clusters() {
@@ -178,10 +174,13 @@ pub(super) fn draw(
                         continue;
                     }
                     let origin = (g.position - old.rect.size() * 0.5 - old.offset).round();
+                    // The full foot on 1 fits in the health slot. Elsewhere
+                    // the typeface may reserve less space for it than for 8.
                     if i == 1 && !fixed {
                         i = NARROW_ONE;
                     }
-                    let (x, y, w) = cell(h, heavy && (i < 10 || i == NARROW_ONE), i);
+                    let strong = heavy && (i < 10 || i == NARROW_ONE);
+                    let (x, y, w) = cell(h, strong, i);
                     let left = if fixed {
                         (step * k) as f32
                     } else {

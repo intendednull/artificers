@@ -823,8 +823,8 @@ fn a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell() {
     println!("LEFT OUT {left_out:#?}");
 }
 
-/// Inspect real shaped glyphs before and after replacement. The names,
-/// line geometry, text values and the bounds of every control must agree.
+/// Compare the real shaped label with the same label after applying the
+/// number sprites. Keep bearings and masks of the surrounding letters.
 #[test]
 fn small_figures_keep_their_original_layout_and_neighbouring_letters() {
     use bevy::{ecs::system::RunSystemOnce, text::TextLayoutInfo};
@@ -833,7 +833,21 @@ fn small_figures_keep_their_original_layout_and_neighbouring_letters() {
     c.manual_clock = true;
     core::with(|core| *core = c);
     let mut app = phone(Vec2::new(667., 375.), SafeAreaInsets::default());
+    #[derive(Component)]
+    struct Original(TextLayoutInfo);
     let sample = "S5 Sand 15 18 58 85 7.8s 120/180 35%";
+    app.add_systems(
+        PostUpdate,
+        (move |mut cmd: Commands,
+               query: Query<(Entity, &Text, &TextLayoutInfo), Changed<TextLayoutInfo>>| {
+            for (entity, text, info) in &query {
+                if text.0 == sample {
+                    cmd.entity(entity).insert(Original(info.clone()));
+                }
+            }
+        })
+        .after(UiSystems::PostLayout),
+    );
     let theme = app.world().resource::<Theme>().clone();
     let mut labels = vec![];
     for px in [10.5, 11., 12., 14., 20., 24.] {
@@ -847,14 +861,29 @@ fn small_figures_keep_their_original_layout_and_neighbouring_letters() {
             .id();
         labels.push((id, px));
     }
+    for font in [theme.header_font_px(20.), theme.mono_font(12.)] {
+        let id = app
+            .world_mut()
+            .spawn((Text::new(sample), font, TextLayout::no_wrap()))
+            .id();
+        labels.push((id, 12.));
+    }
     for _ in 0..3 {
         app.update();
     }
     for &(id, px) in &labels {
         let info = app.world().get::<TextLayoutInfo>(id).unwrap();
+        let original = &app.world().get::<Original>(id).unwrap().0;
+        assert_eq!(info.size, original.size);
         assert_eq!(info.glyphs.len(), sample.len());
         for (k, (ch, g)) in sample.bytes().zip(&info.glyphs).enumerate() {
             let changed = px <= 20. && (ch.is_ascii_digit() || matches!(ch, b'/' | b'%') || k == 0);
+            if !changed {
+                let old = &original.glyphs[k];
+                assert_eq!(g.position, old.position);
+                assert_eq!(g.atlas_info.texture, old.atlas_info.texture);
+                assert_eq!(g.atlas_info.rect, old.atlas_info.rect);
+            }
             assert_eq!(
                 g.atlas_info.texture == theme.figures.id(),
                 changed,
