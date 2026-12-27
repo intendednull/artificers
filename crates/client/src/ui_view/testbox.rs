@@ -5,6 +5,7 @@
 
 pub(super) mod liquid;
 mod stage;
+mod trap;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -109,6 +110,7 @@ pub struct LiveTestbox {
     image: Option<Handle<Image>>,
     tick_acc: f32,
     ticks_since_fire: u32,
+    walk: trap::Walk,
     /// Long fuses, sustained fields and triggers keep the cavern awake until they settle.
     settle_until: u32,
     reduced_flash: bool,
@@ -251,6 +253,7 @@ impl LiveTestbox {
     }
 
     fn rebuild(&mut self, tables: &Arc<Tables>, book: &Spellbook, slot: u8) {
+        self.walk = default();
         self.trails.clear();
         self.sweeps.clear();
         self.discharge = default();
@@ -348,16 +351,19 @@ impl LiveTestbox {
 
     fn step_one_tick(&mut self) {
         self.ticks_since_fire = self.ticks_since_fire.saturating_add(1);
-        let aim = self.last_aim;
-        self.step_sim_only(TickInput {
-            buttons: 0,
-            aim,
-            act: None,
-        });
+        if let Some(sim) = &self.sim {
+            let input = self.walk.input(sim, self.ticks_since_fire, self.last_aim);
+            self.step_sim_only(input);
+        }
         self.dirty_image = true;
     }
 
     fn cast_now(&mut self, aim: u16, power: u8) {
+        // A click can interrupt the walk. Control and Cast are separate actions.
+        if let Some(input) = self.sim.as_ref().and_then(trap::return_control) {
+            self.step_sim_only(input);
+        }
+        self.walk = self.sim.as_ref().map(trap::Walk::before_cast).unwrap_or_default();
         self.last_aim = aim;
         self.last_power = power;
         self.ticks_since_fire = 0;
@@ -548,6 +554,14 @@ impl LiveTestbox {
     /// Screen Y grows downwards but world angles are positive upwards.
     /// A shallow rise keeps the default shot out of the caster's footing.
     fn default_aim(&self, tables: &Tables, book: &Spellbook, slot: u8, sim: &Sim) -> (u16, u8) {
+        // A new mine should land on the floor between the two actors. Keep
+        // manual shots and paired lessons at the player's or lesson's aim.
+        if self.comparison.is_none()
+            && let Some((spell, _)) = book.slot(slot)
+            && trap::starts_with_mine(tables, spell)
+        {
+            return (0, 55);
+        }
         let (rise, power) = match primary_delivery_kind(tables, book, slot) {
             Some(DeliveryKind::Lob | DeliveryKind::Flask | DeliveryKind::Mine) => (0.28, 79),
             Some(DeliveryKind::Brush | DeliveryKind::Drill) => (0.0, 92),
