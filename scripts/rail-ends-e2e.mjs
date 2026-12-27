@@ -116,6 +116,8 @@ export async function walkTopRow({send, ui, synced, runStep, sleep, shot, W, H, 
 }
 
 export async function recheckTop({send,ui,synced,runStep,sleep,shot}) {
+  const need=(ok,msg)=>{if(!ok)throw Error(msg)};
+  const key=key=>runStep({do:'key',key});
   const MORE='select.craft.more', SAVE='btn.craft.save_back', BACK='btn.craft.cancel', DUEL='btn.craft.duel';
   const state=async()=>{await synced();return ui('snapshot')};
   const tap=id=>runStep({do:'click',id});
@@ -145,19 +147,48 @@ export async function recheckTop({send,ui,synced,runStep,sleep,shot}) {
   await setup();
   await tap(MORE);await show('start');
   await change(640,59);await show('narrow-open');
+  need(!(await ui('view')).open_select,'More did not close on 3 to 4');
+  await tap(MORE);await key('ArrowUp');await show('reset-selected');
+  await change(740,59);
+  need(!(await ui('view')).open_select,'Reset survived a fold');
+  await tap(MORE);
   await change(844,0);await show('wide');
+  need(!(await ui('view')).open_select,'More outlives its button');
   await change(740,59);await show('return');
+  need(!(await ui('view')).open_select,'More reopened on rotating back');
   await setup();
   await tap(MORE);await change(844,0);
   await tap(SAVE);await show('wide-save');
   await setup(true);await show('lobby');
+  need(!(await state()).nodes[DUEL],'Save + Duel present in lobby');
   await tap(MORE);await show('lobby-more');
   await tap(MORE);await tap(SAVE);await show('lobby-save');
+  need((await state()).active_screen==='screen.lobby_room','Save did not return to lobby');
   await setup(true);await change(640,59);await tap(BACK);await show('lobby-back');
+  need((await state()).active_screen==='screen.lobby_room','Back did not return to lobby');
   await setup();
-  await tap(MORE); await runStep({do:'key',key:'ArrowDown'});await show('arrow');
+  await tap(MORE);await key('ArrowDown');await show('arrow');
+  need((await ui('view')).open_select===MORE && !!(await state()).nodes[MORE],'ArrowDown activated Combos');
+  await key('ArrowUp');await show('import-selected');await key('Enter');await show('import-open');
+  need((await state()).open_modals.at(-1)==='modal.import_code','Down Up Enter did not activate Import');
   await setup();
   for(const [w,s] of [[640,64],[640,45],[650,0],[649,0],[667,44],[568,44],[640,59],[740,45],[740,44],[720,0],[780,0],[800,0]]){
     await change(w,s);await show('span-'+(w-2*s)+'-'+w);
+    const {nodes}=await state();
+    const tabs=Array.from({length:7},(_,i)=>nodes['tab.craft.spell.'+i]?.bounds);
+    console.log('TABS',w,s,tabs.map(t=>t?.w+'@'+t?.y).join(' '));
+  }
+
+  await setup();
+  for(let i=0;i<7;i++) {
+    await tap('tab.craft.spell.'+i); await tap('btn.craft.clear_spell');
+  }
+  await tap(MORE);await show('export-disabled');
+  const opts=await ui('options',MORE);
+  if(opts.some(o=>o.label==='Export'&&!o.enabled)){
+    await key('ArrowDown'); await key('ArrowDown');await show('skip-export');
+    await key('Space');
+    need((await state()).open_modals.at(-1)==='modal.import_code','Space failed to skip disabled Export');
+    console.log('RECHECK disabled Export skipped');
   }
 }
