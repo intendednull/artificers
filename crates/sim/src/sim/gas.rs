@@ -46,7 +46,7 @@ pub const CLOUD_DAMAGE: [(&str, u16, DamageKind); 3] = [
 ];
 /// Health that lightning running through a conducting fog takes in one [`crate::DAMAGE_TICK`], however often it
 /// strikes, before the double for a wet target.
-pub const FOG_LIGHTNING: u16 = 10;
+pub const FOG_LIGHTNING: u16 = 5;
 /// Hard velocity clamp in fixed-point coarse cells/tick (`4.0` cells/tick).
 pub const MAX_VEL: i32 = 4 * FX_ONE;
 /// Hard pressure clamp (prevents runaway on extreme blasts).
