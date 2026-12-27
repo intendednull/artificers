@@ -821,3 +821,89 @@ fn a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell() {
     assert_eq!(seen, 35 * 3 * 2);
     println!("LEFT OUT {left_out:#?}");
 }
+
+/// One tap on a card only explained it, and what adds it stood in small print. The button lies over the
+/// library, so it has to win the tap there, be large enough for a finger, and go with the explanation.
+#[test]
+fn the_explanation_of_a_card_has_an_add_button_that_takes_the_tap() {
+    use super::tooltip::{TooltipState, setup as setup_tip, update as update_tip};
+    let add = ids::BTN_CRAFT_ADD_RUNE.id();
+    let cutout = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    for (size, safe, layout) in [
+        (Vec2::new(1280., 720.), default(), LayoutMode::Desktop),
+        (Vec2::new(800., 360.), cutout, LayoutMode::CompactTouch),
+        (Vec2::new(844., 390.), default(), LayoutMode::CompactTouch),
+        (Vec2::new(667., 375.), cutout, LayoutMode::CompactTouch),
+    ] {
+        let compact = layout == LayoutMode::CompactTouch;
+        for name in ["ball", "element", "bounce", "split"] {
+            let card = QaId::parse(&format!("card.craft.rune.{name}")).unwrap();
+            let mut core = core::Core::with_mode(Mode::Real);
+            core.manual_clock = true;
+            core.layout_override = Some(layout);
+            core.safe_area = safe;
+            core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+            core::with(|c| *c = core);
+            let mut app = phone(size, safe);
+            app.init_resource::<TooltipState>()
+                .init_resource::<bevy::input::touch::Touches>()
+                .add_systems(Update, update_tip.after(sync));
+            app.world_mut().run_system_cached(setup_tip).unwrap();
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(!core::with(|c| c.bounds.contains_key(&add)));
+
+            // What the first tap does (`RuneTaps::dispatch`).
+            let (rect, tip) = core::with(|c| {
+                let r = c.bounds[&card];
+                let min = Vec2::new(r.x as f32, r.y as f32);
+                let rect = Rect::from_corners(min, min + Vec2::new(r.w as f32, r.h as f32));
+                let tip = c.shell.snapshot_arc().nodes[&card].tooltip.clone();
+                (rect, tip.unwrap())
+            });
+            if compact {
+                let mut state = app.world_mut().resource_mut::<TooltipState>();
+                state.inspect_rune(card.clone(), rect, tip);
+            }
+            core::with(|c| c.act(UiAction::Inspect(Some(card.clone()))));
+            for _ in 0..4 {
+                app.update();
+            }
+            let what = format!("{name} at {size}");
+            let r = core::with(|c| *c.bounds.get(&add).unwrap_or_else(|| panic!("{what}")));
+            let least = if compact { 44 } else { 30 };
+            assert!(r.w >= 90 && r.h >= least, "{what}: {r:?}");
+            let (right, bottom) = (size.x - safe.right, size.y - safe.bottom);
+            assert!(
+                r.x as f32 >= safe.left
+                    && r.y >= 0
+                    && (r.x + r.w) as f32 <= right
+                    && (r.y + r.h) as f32 <= bottom,
+                "{what}: {r:?}"
+            );
+            let middle = Vec2::new((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+            let hits = app.world().resource::<HitList>();
+            assert!(
+                matches!(hits.at(middle), Some((_, Hit::Node(id))) if *id == add),
+                "{what}"
+            );
+
+            core::with(|c| c.act(UiAction::Click(add.clone())));
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(!core::with(|c| c.bounds.contains_key(&add)), "{what}");
+            let tips = app.world().resource::<HitList>();
+            assert!(
+                !matches!(tips.at(middle), Some((_, Hit::Node(id))) if *id == add),
+                "{what}: an invisible button"
+            );
+        }
+    }
+}
