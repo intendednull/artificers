@@ -973,3 +973,174 @@ fn small_figures_leave_a_clear_column_and_stay_inside_the_health_slot() {
         }
     }
 }
+
+/// Review: figures beside each other, at every size that is redrawn. No two may touch or cover.
+#[test]
+fn digits_review_neighbouring_figures_never_touch() {
+    use bevy::text::TextLayoutInfo;
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.manual_clock = true;
+    core::with(|core| *core = c);
+    let mut app = phone(Vec2::new(667., 375.), SafeAreaInsets::default());
+    let theme = app.world().resource::<Theme>().clone();
+    let sheet = digits::atlas();
+    let lit = |r: Rect| -> Option<(f32, f32)> {
+        let on = |x: u32| {
+            (r.min.y as u32..r.max.y as u32)
+                .any(|y| sheet.pixel_bytes(UVec3::new(x, y, 0)).unwrap()[3] > 0)
+        };
+        let xs: Vec<u32> = (r.min.x as u32..r.max.x as u32)
+            .filter(|x| on(*x))
+            .collect();
+        Some((
+            *xs.first()? as f32 - r.min.x,
+            *xs.last()? as f32 + 1. - r.min.x,
+        ))
+    };
+    let marks = "0123456789/%";
+    let pairs: String = marks
+        .chars()
+        .flat_map(|a| marks.chars().map(move |b| format!("{a}{b} ")))
+        .collect();
+    let mut labels = vec![];
+    for (face, heads) in [("body", false), ("header", true)] {
+        for half in 16..=40 {
+            let px = half as f32 / 2.;
+            let font = if heads {
+                theme.header_font_px(px)
+            } else {
+                theme.body_font_px(px)
+            };
+            let id = app
+                .world_mut()
+                .spawn((Text::new(pairs.clone()), font, TextLayout::no_wrap()))
+                .id();
+            labels.push((id, face, px));
+        }
+    }
+    for _ in 0..3 {
+        app.update();
+    }
+    let text = pairs.as_bytes();
+    let mut faults = 0;
+    for (id, face, px) in labels {
+        let info = app.world().get::<TextLayoutInfo>(id).unwrap();
+        let (mut covers, mut touches, mut examples, mut swapped) = (0, 0, vec![], 0);
+        for k in (0..info.glyphs.len() - 1).step_by(3) {
+            let span = |g: &bevy::text::PositionedGlyph| {
+                (g.atlas_info.texture == theme.figures.id()).then(|| {
+                    let left = g.position.x - g.atlas_info.rect.width() / 2.;
+                    let (a, b) = lit(g.atlas_info.rect).unwrap();
+                    (left + a, left + b)
+                })
+            };
+            let (Some(a), Some(b)) = (span(&info.glyphs[k]), span(&info.glyphs[k + 1])) else {
+                continue;
+            };
+            swapped += 1;
+            let gap = b.0 - a.1;
+            if gap < 0. {
+                covers += 1;
+            } else if gap < 1. {
+                touches += 1;
+            }
+            if gap < 1. && examples.len() < 8 {
+                examples.push(format!("{}{}:{gap}", text[k] as char, text[k + 1] as char));
+            }
+        }
+        faults += covers + touches;
+        println!("GAP {face} {px}: {swapped} pairs, {covers} cover, {touches} touch {examples:?}");
+    }
+    assert_eq!(faults, 0);
+}
+
+/// Review: health and the turn timer as they get short. Prints whether each is drawn bold.
+#[test]
+fn digits_review_short_health_and_time_stay_bold() {
+    use bevy::text::TextLayoutInfo;
+    let mut core = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut core, 0);
+    for _ in 0..4000 {
+        if core.shell.model.my_turn() {
+            break;
+        }
+        core.tick(16);
+    }
+    core.manual_clock = true;
+    let playing = core.shell.model.hud_facts().clone();
+    core::with(|c| *c = core);
+    let mut lost = vec![];
+    for (layout, size) in [
+        (LayoutMode::CompactTouch, Vec2::new(667., 375.)),
+        (LayoutMode::Desktop, Vec2::new(1280., 720.)),
+    ] {
+        core::with(|c| {
+            c.layout_override = Some(layout);
+            c.shell.set_layout(layout);
+            c.synced = false;
+        });
+        let mut app = phone(size, SafeAreaInsets::default());
+        for (hp, secs) in [
+            (120, 45),
+            (100, 20),
+            (99, 11),
+            (45, 10),
+            (11, 9),
+            (9, 5),
+            (1, 1),
+        ] {
+            let mut facts = playing.clone();
+            facts.phase = Some(sim::TurnPhase::Action);
+            facts.ticks_left = Some(secs * 60);
+            for a in &mut facts.artificers {
+                a.hp = hp;
+            }
+            core::with(|c| {
+                c.shell.model.update(UiAction::HudFacts(Box::new(facts)));
+            });
+            for _ in 0..4 {
+                app.update();
+            }
+            let world = app.world_mut();
+            let sheet = world.resource::<Theme>().figures.id();
+            let mut q = world.query::<(&Bind, &Text, &TextLayoutInfo, &ChildOf)>();
+            let found: Vec<_> = q
+                .iter(world)
+                .filter(|(b, x, _, _)| {
+                    let id = b.id.as_str();
+                    (id == "hud.timer.turn" || id.ends_with(".hp"))
+                        && x.0.contains(|c: char| c.is_ascii_digit())
+                })
+                .map(|(b, x, info, p)| {
+                    // A row has 14 regular cells, then 14 bold ones, each as wide as a bold 0.
+                    let bold = info
+                        .glyphs
+                        .iter()
+                        .filter(|g| g.atlas_info.texture == sheet)
+                        .any(|g| {
+                            let r = g.atlas_info.rect;
+                            let h = r.height() as usize;
+                            let stride = h * 3 / 4 + usize::from(h >= 13) + usize::from(h != 8);
+                            r.min.x as usize >= 14 * stride
+                        });
+                    let room = world.get::<ComputedNode>(p.parent()).unwrap().size.x;
+                    let last = info
+                        .glyphs
+                        .last()
+                        .map_or(0., |g| g.position.x + g.atlas_info.rect.width() / 2.);
+                    (b.id.to_string(), x.0.clone(), bold, room, last, info.size.x)
+                })
+                .collect();
+            for (id, text, bold, room, last, width) in found {
+                println!(
+                    "BOLD {layout:?} {id} {text:?}: bold {bold}, room {room}, ink ends {last}, text {width}"
+                );
+                if !bold {
+                    lost.push(format!("{layout:?} {id} {text}"));
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{lost:?}");
+}
