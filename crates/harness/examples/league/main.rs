@@ -660,7 +660,29 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE, --range RECIPES or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--guided-3] [--tables] [--effect] [--part=FROM,COUNT] [--idle-jobs] [--times] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+        .ok_or("use --catalog, --check FILE, --range RECIPES, --range-walk RECIPES [SAMPLES] or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--guided-3] [--tables] [--effect] [--part=FROM,COUNT] [--idle-jobs] [--times] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+    if input == "--range-walk" {
+        let file = args.get(2).ok_or("expected a file of recipes")?;
+        let n = args
+            .get(3)
+            .map_or(Some(1), |s| s.parse::<usize>().ok())
+            .filter(|n| (1..=99).contains(n))
+            .ok_or("expected 1 to 99 samples")?;
+        let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        for recipe in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
+            for gap in [40, 100, 220] {
+                match measure::walk::samples(&t, recipe, gap, n) {
+                    Ok(rows) => {
+                        for row in rows {
+                            println!("{row}");
+                        }
+                    }
+                    Err(e) => println!("{}", json!({"shot":recipe,"gap":gap,"error":e})),
+                }
+            }
+        }
+        return Ok(());
+    }
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));
