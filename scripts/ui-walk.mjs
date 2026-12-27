@@ -3812,13 +3812,22 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
   try {
     const tap = id => runStep({do:'click',id});
     const tick = ms => runStep({do:'tick',ms});
-    for(const [book,slots] of [[4,[0,3,5,6]],[1,[2,4,6]],[2,[0]],[0,[1]],[3,[5]]]){
+    const own=['Big Red Fire Ball','Big Ice Fire Ball','Big Red Ice Ball','Lightningstorm','Lightningbolt','Down Under','Up!'];
+    for(const [book,slots] of [[4,[0,3,5,6]],[1,[2,3,4,5,6]],[2,[0]],[0,[1]],[3,[5]],['own',[3,4,6]]]){
       await ui('cmd',{reset:{relay_down:false,real:true,layout:mobile?'compact_touch':'desktop'}});
       await ui('cmd',{manual_clock:true});
       await ui('cmd',{safe_area:safeArea});
       await synced();
       await tap('station.hub.crafting');await tick(2200);
-      await tap('tab.craft.book.'+book);
+      if (book==='own') {
+        for(const [slot,text] of own.entries()) {
+          await tap('tab.craft.spell.'+slot);
+          await runStep({do:'type',id:'input.craft.spell_name',text});
+          await synced();
+        }
+      } else {
+        await tap('tab.craft.book.'+book);
+      }
       for(const slot of slots) {
         await tap('tab.craft.spell.'+slot);
         await synced();
@@ -3830,6 +3839,9 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
       const {nodes} = await ui('snapshot');
       console.log('Labels',Array.from({length:7},(_,j)=>nodes['btn.hud.spell.'+j]?.label));
       await checkpoint('dock-'+book);
+      if(book==='own') for(const [slot,text] of own.entries()){
+        if(!nodes['btn.hud.spell.'+slot].label.endsWith(text)) throw Error('missing custom name '+text);
+      }
       for(const slot of slots) {
         await tap('btn.hud.spell.'+slot);await tick(100);await synced();
         await checkpoint('dock-'+book+'-'+slot);
