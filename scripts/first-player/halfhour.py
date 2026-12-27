@@ -38,7 +38,8 @@ def turns(people,limit,tag):
         if p is None:
             q=people[n%len(people)]; q.film(f'{tag}-others-{n}',2500,300); n+=1; continue
         before=[a.get('hp') for a in p.people() if not a.get('you')]; p.shot(f'{tag}-turn-{n}'); k=TRIED.get((p.name,tag),0); TRIED[(p.name,tag)]=k+1
-        p.cast(0 if tag=='last' else [2,2,5,4][k%4],f'{tag}-cast-{n}',ms=5000,every=250,deg=AIMS[k%6],power=1.0)
+        if k==0 and tag!='last': p.cast(0,f'{tag}-cast-{n}',lift=0,ms=5000,every=250,power=1.0)   # "Aim straight at them", as the lobby says
+        else: p.cast(0 if tag=='last' else [2,5,4,2][k%4],f'{tag}-cast-{n}',ms=5000,every=250,deg=AIMS[k%6],power=1.0)
         after=[a.get('hp') for a in p.people() if not a.get('you')]; tell(p.name,f'{tag} cast {k+1}',degrees=AIMS[k%6],others_before=before,others_after=after); p.shot(f'{tag}-after-{n}'); n+=1
 def give_up(p,tag):
     if not over(p.look()[0]): go(p,'btn.hud.pause',tag+'-pause'); go(p,'btn.pause.forfeit',tag+'-forfeit'); p.click('btn.forfeit.confirm'); p.send(op='wait',ms=1500); p.shot(tag+'-gave-up')
