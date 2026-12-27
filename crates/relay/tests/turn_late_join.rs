@@ -199,7 +199,12 @@ impl Table {
     }
 
     fn until_play(&mut self, secs: u64, what: &str, done: impl Fn(&Table) -> bool) {
-        self.until(secs, what, true, Duration::from_millis(7), done);
+        let sleep = if self.clients.len() <= 2 {
+            Duration::from_millis(10)
+        } else {
+            Duration::from_millis(7)
+        };
+        self.until(secs, what, true, sleep, done);
     }
 
     fn admin(&self) -> usize {
@@ -212,15 +217,16 @@ impl Table {
             .expect("an admin")
     }
 
-    fn start_three_player_match(&mut self, relay: &Relay, code: &str) {
+    fn start_players_match(&mut self, relay: &Relay, code: &str, names: &[&str]) {
         let addr = relay.addr;
-        self.join(addr, code, "Ada", Role::Player, None);
-        self.join(addr, code, "Bo", Role::Player, None);
-        self.join(addr, code, "Cy", Role::Player, None);
+        for name in names {
+            self.join(addr, code, name, Role::Player, None);
+        }
+        let n = names.len();
         self.until_idle(10, "everyone in lobby", |t| {
             t.clients.iter().all(|c| {
                 c.s.state() == &SessionState::Lobby
-                    && c.s.lobby().is_some_and(|l| l.seats.len() == 3)
+                    && c.s.lobby().is_some_and(|l| l.seats.len() == n)
             })
         });
         let admin = self.admin();
@@ -261,6 +267,10 @@ impl Table {
                 .iter()
                 .all(|c| c.s.state() == &SessionState::Playing)
         });
+    }
+
+    fn start_three_player_match(&mut self, relay: &Relay, code: &str) {
+        self.start_players_match(relay, code, &["Ada", "Bo", "Cy"]);
     }
 
     fn play_until_log_len(&mut self, target_seq: Seq) {
@@ -937,4 +947,193 @@ fn turn_based_stopped_reader_is_dropped() {
         }
     }
     assert!(closed, "stopped reader socket was not closed by relay");
+}
+
+fn open_raw_player(addr: SocketAddr, code: &str, name: &str, token: SeatToken) -> WsNative {
+    let mut ws = WsNative::connect(&format!("ws://{addr}/ws?room={code}"));
+    let open_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < open_deadline, "{name} failed to open");
+        match ws.poll() {
+            Some(TransportEvent::Open) => break,
+            Some(TransportEvent::Closed(r)) => panic!("{name} closed before open: {r:?}"),
+            Some(_) => {}
+            None => std::thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    ws.send(&encode(&ClientMsg::Hello {
+        proto: PROTO_VERSION,
+        sim_id: SIM_ID,
+        room: RoomCode(code.into()),
+        token: Some(token),
+        name: name.into(),
+        role: Role::Player,
+        resume_seq: None,
+    }))
+    .unwrap();
+    ws
+}
+
+/// A player who reloads during their own turn in a long turn-based match catches up without
+/// dropping and completes their turn with no forfeit.
+#[test]
+fn turn_based_long_match_reload_during_own_turn_finishes_turn() {
+    let rt = runtime(1);
+    let relay = start_relay(&rt, "own-turn-reload");
+    let addr = relay.addr;
+    let code = create_room(addr);
+
+    let mut t = Table::new();
+    t.start_three_player_match(&relay, &code);
+    t.play_until_log_len(800);
+
+    // Advance to the start of a fresh Bo turn so Bo has the full action phase remaining.
+    t.until_play(20, "leave current Bo turn", |t| {
+        t.clients[1]
+            .s
+            .lockstep()
+            .is_some_and(|l| l.local_turn().is_none())
+    });
+    t.until_play(20, "Bo turn begins", |t| {
+        t.clients[1]
+            .s
+            .lockstep()
+            .is_some_and(|l| l.local_turn().is_some())
+    });
+
+    let bo_turn = t.clients[1].s.lockstep().unwrap().turn();
+    let bo_token = t.clients[1].s.token().cloned().expect("Bo seat token");
+    let target_seq = t.clients[1].s.lockstep().unwrap().next_seq();
+    assert!(target_seq >= 800);
+
+    // Reload Bo mid-turn using only the saved seat token.
+    t.clients.remove(1);
+    let reloaded = t.join(addr, &code, "Bo", Role::Player, Some(bo_token));
+
+    t.until_idle(20, "Bo catches up on own turn", |t| {
+        let c = &t.clients[reloaded];
+        assert!(
+            !matches!(c.s.state(), SessionState::Failed(_)),
+            "reloaded player failed: {:?} (events: {:?})",
+            c.s.state(),
+            c.events
+        );
+        c.s.state() == &SessionState::Playing
+            && c.s
+                .lockstep()
+                .is_some_and(|l| l.next_seq() >= target_seq && l.turn() == bo_turn)
+    });
+    assert_eq!(t.clients[reloaded].s.lockstep().unwrap().turn(), bo_turn);
+
+    // Let Bo finish its own turn and advance into the following turn.
+    t.until_play(20, "Bo finishes own turn and next turn runs", |t| {
+        t.clients
+            .iter()
+            .all(|c| c.s.lockstep().is_some_and(|l| l.turn() >= bo_turn + 2))
+    });
+
+    let reconnects = t.clients[reloaded]
+        .events
+        .iter()
+        .filter(|e| matches!(e, SessionEvent::Reconnecting))
+        .count();
+    assert_eq!(reconnects, 0);
+
+    let ada_hashes = t.clients[0].s.lockstep().unwrap().hash_trail().to_vec();
+    let bo_hashes = t.clients[reloaded].s.lockstep().unwrap().hash_trail();
+    let common = ada_hashes.len().min(bo_hashes.len());
+    assert!(common > bo_turn as usize);
+    assert_eq!(&bo_hashes[..common], &ada_hashes[..common]);
+    // Completing the 200-tick action phase advances tick by >= 200; a forfeit ends early.
+    let prev_tick = ada_hashes[bo_turn as usize - 1].tick;
+    let turn_tick = ada_hashes[bo_turn as usize].tick;
+    assert!(
+        turn_tick.saturating_sub(prev_tick) >= 200,
+        "expected full turn completion without forfeit (prev={prev_tick}, end={turn_tick})"
+    );
+}
+
+/// In a two-player duel, an active player whose socket stops reading during replay is closed after
+/// the grace window, forfeits their turn, and can return before the away limit so the match goes
+/// on cleanly.
+#[test]
+fn turn_based_duel_unreading_player_drops_forfeits_and_resumes_in_time() {
+    let rt = runtime(1);
+    let relay = start_relay(&rt, "duel-resume");
+    let addr = relay.addr;
+    let code = create_room(addr);
+
+    let mut t = Table::new();
+    t.start_players_match(&relay, &code, &["Ada", "Bo"]);
+    t.play_until_log_len(800);
+
+    // Wait for the start of a fresh Bo turn, then replace Bo with an unreading socket.
+    t.until_play(20, "leave current Bo duel turn", |t| {
+        t.clients[1]
+            .s
+            .lockstep()
+            .is_some_and(|l| l.local_turn().is_none())
+    });
+    t.until_play(20, "Bo duel turn begins", |t| {
+        t.clients[1]
+            .s
+            .lockstep()
+            .is_some_and(|l| l.local_turn().is_some())
+    });
+    let bo_turn = t.clients[1].s.lockstep().unwrap().turn();
+    let bo_token = t.clients[1].s.token().cloned().expect("Bo seat token");
+    t.clients.remove(1);
+
+    let _silent = open_raw_player(addr, &code, "Bo", bo_token.clone());
+    t.until_idle(5, "raw duel player connected", |_| relay.sockets() == 2);
+
+    // Relay drops the unreading player after leave_grace_ms, and Bo's turn forfeits to Ada.
+    t.until_idle(18, "unreading duel player closed", |_| relay.sockets() == 1);
+    t.until_idle(15, "forfeited turn advances to Ada", |t| {
+        t.clients[0]
+            .s
+            .lockstep()
+            .is_some_and(|l| l.turn() > bo_turn)
+    });
+
+    let ada_hashes = t.clients[0].s.lockstep().unwrap().hash_trail();
+    let prev_tick = ada_hashes[bo_turn as usize - 1].tick;
+    let forfeited_tick = ada_hashes[bo_turn as usize].tick;
+    assert!(
+        forfeited_tick.saturating_sub(prev_tick) < 50,
+        "expected Bo's turn to forfeit early (prev={prev_tick}, end={forfeited_tick})"
+    );
+
+    // Bo returns in time (well under 120 s away_grace_ms) and the duel continues cleanly.
+    let target_seq = t.clients[0].s.lockstep().unwrap().next_seq();
+    let resumed = t.join(addr, &code, "Bo", Role::Player, Some(bo_token));
+    t.until_idle(20, "resumed duel player catches up", |t| {
+        let c = &t.clients[resumed];
+        assert!(
+            !matches!(c.s.state(), SessionState::Failed(_)),
+            "resumed player failed: {:?} (events: {:?})",
+            c.s.state(),
+            c.events
+        );
+        c.s.state() == &SessionState::Playing
+            && c.s.lockstep().is_some_and(|l| l.next_seq() >= target_seq)
+    });
+    let reconnects = t.clients[resumed]
+        .events
+        .iter()
+        .filter(|e| matches!(e, SessionEvent::Reconnecting))
+        .count();
+    assert_eq!(reconnects, 0);
+
+    let target_turn = t.clients[0].s.lockstep().unwrap().turn() + 2;
+    t.until_play(25, "duel continues two turns after return", |t| {
+        t.clients
+            .iter()
+            .all(|c| c.s.lockstep().is_some_and(|l| l.turn() >= target_turn))
+    });
+    let ada_hashes = t.clients[0].s.lockstep().unwrap().hash_trail().to_vec();
+    let bo_hashes = t.clients[resumed].s.lockstep().unwrap().hash_trail();
+    let common = ada_hashes.len().min(bo_hashes.len());
+    assert!(common >= target_turn as usize);
+    assert_eq!(&bo_hashes[..common], &ada_hashes[..common]);
 }

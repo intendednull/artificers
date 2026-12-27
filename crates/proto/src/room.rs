@@ -69,6 +69,20 @@ const MAX_EARLY_INPUTS: usize = 64;
 const HASH_TURNS_KEPT: u32 = 4;
 /// Interactive ticks per turn when the action timer is unlimited (bounds the log).
 const UNLIMITED_TURN_TICKS: u32 = 60 * 60 * 10;
+/// Minimum wait (ms) for `TurnHash` reports after a turn is forfeited.
+const MIN_HASH_WAIT_MS: u64 = 45_000;
+
+/// Wait allowance (ms) for `TurnHash` reports once a turn is forfeited:
+/// `max(45 s, 3 * (chaos_cap + resolve) / 60 s + 15 s)`.
+fn hash_wait_ms(config: &sim::MatchConfig) -> u64 {
+    let t = &config.phase_ticks;
+    let rem_ticks = u64::from(t.chaos_cap).saturating_add(u64::from(t.resolve));
+    rem_ticks
+        .saturating_mul(3_000)
+        .div_ceil(u64::from(sim::TICKS_PER_SECOND))
+        .saturating_add(15_000)
+        .max(MIN_HASH_WAIT_MS)
+}
 
 /// Who hosts the room; only affects admin migration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,6 +254,9 @@ pub(crate) struct Conn {
     pub(crate) replay_next_seq: Option<Seq>,
     /// When a pending turn-based replay first got zero send budget; closed after `leave_grace_ms`.
     pub(crate) replay_stalled_since: Option<u64>,
+    /// Timestamp (ms) when this connection became caught up (`Hello`, or end of queued files and
+    /// history replay, whichever is later).
+    pub(crate) ready_at: u64,
     /// When the client reported its tab hidden (`None` while visible).
     pub(crate) hidden_since: Option<u64>,
     /// Number of `SnapshotReject`s received from this connection (anti-DoS cap).
@@ -256,6 +273,13 @@ pub(crate) struct Conn {
     /// One completed outfit waiting for EnterSeat. An unannounced upload never
     /// enters shared history and never generates traffic to other connections.
     pub(crate) staged_skin: Option<(BlobHash, Vec<u8>)>,
+}
+
+impl Conn {
+    /// `true` while this connection still has queued files or history catch-up to receive.
+    pub(crate) fn catching_up(&self) -> bool {
+        !self.files.is_empty() || self.replay_next_seq.is_some()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -277,6 +301,9 @@ pub(crate) struct Play {
     turn: Turn,
     active: SeatId,
     deadline: Option<u64>,
+    /// Start timestamp (ms) of the post-forfeit `TurnHash` wait once a connected voter has
+    /// reported for this turn.
+    hash_wait_since: Option<u64>,
     /// The active seat's turn is forfeited: later input for it is dropped.
     forfeited: bool,
     /// Input ticks logged this turn.
@@ -619,6 +646,7 @@ impl RoomCore {
                     turn,
                     active,
                     deadline,
+                    hash_wait_since: None,
                     forfeited,
                     ticks,
                     hashes,
@@ -857,6 +885,9 @@ impl RoomCore {
             // The grace period counts from the last message, not from now.
             self.drop_conn(last_heard, now, id, &mut out);
         }
+        if !self.paged && !matches!(self.phase, Phase::Live(_)) {
+            self.pump_turn_replays(now, &mut replay_budget, &mut out);
+        }
         if let Phase::Playing(_) = self.phase {
             // Two graces (tech §4.3, Fable mobile ruling §2):
             // 1. Ownerless seats gone >= `away_grace_ms` leave the match (`SeatLeft`).
@@ -869,11 +900,10 @@ impl RoomCore {
                 {
                     self.seats[i].out = true;
                     let seat = SeatId(i as u8); // i < MAX_SEATS
-                    if let Phase::Playing(p) = &mut self.phase
+                    if let Phase::Playing(p) = &self.phase
                         && p.active == seat
                     {
-                        p.forfeited = true;
-                        p.deadline = None;
+                        self.mark_forfeited(now);
                     }
                     self.append(LogEntry::Ctl(Ctl::SeatLeft(seat)), &mut out);
                 }
@@ -896,20 +926,57 @@ impl RoomCore {
                 _ => None,
             };
             if let Some(seat) = active_away {
-                if let Phase::Playing(p) = &mut self.phase {
-                    p.forfeited = true;
-                    p.deadline = None;
-                }
+                self.mark_forfeited(now);
                 self.append(LogEntry::Ctl(Ctl::Forfeit(seat)), &mut out);
             }
-            if let Phase::Playing(p) = &mut self.phase
-                && !p.forfeited
-                && p.deadline.is_some_and(|d| now >= d)
-            {
-                p.forfeited = true;
-                p.deadline = None;
-                let seat = p.active;
+            let deadline_seat = match &self.phase {
+                Phase::Playing(p) if !p.forfeited && p.deadline.is_some_and(|d| now >= d) => {
+                    Some(p.active)
+                }
+                _ => None,
+            };
+            if let Some(seat) = deadline_seat {
+                self.mark_forfeited(now);
                 self.append(LogEntry::Ctl(Ctl::Forfeit(seat)), &mut out);
+            }
+            let mut close_missing = Vec::new();
+            if let Phase::Playing(p) = &mut self.phase
+                && p.forfeited
+            {
+                let has_voter = self.conns.iter().any(|c| {
+                    let is_voter = self.seats.iter().any(|s| s.s.owner == Some(c.id) && !s.out);
+                    is_voter
+                        && c.token
+                            .as_ref()
+                            .is_some_and(|v| p.hashes.iter().any(|(h, _)| h == v))
+                });
+                if !has_voter {
+                    p.hash_wait_since = None;
+                } else {
+                    let wait_since = *p.hash_wait_since.get_or_insert(now);
+                    let wait_ms = hash_wait_ms(&self.config);
+                    for c in &self.conns {
+                        let is_voter = self.seats.iter().any(|s| s.s.owner == Some(c.id) && !s.out);
+                        if !is_voter || c.catching_up() {
+                            continue;
+                        }
+                        let voted = c
+                            .token
+                            .as_ref()
+                            .is_some_and(|v| p.hashes.iter().any(|(h, _)| h == v));
+                        if voted {
+                            continue;
+                        }
+                        let start = wait_since.max(c.ready_at);
+                        if now >= start.saturating_add(wait_ms) {
+                            close_missing.push(c.id);
+                        }
+                    }
+                }
+            }
+            for cid in close_missing {
+                out.push(Out::Close(cid));
+                self.drop_conn(now, now, cid, &mut out);
             }
             // Fewer seated connections may complete a quorum.
             self.check_quorum(now, &mut out);
@@ -919,14 +986,42 @@ impl RoomCore {
         } else if matches!(self.phase, Phase::Live(_)) {
             self.tick_live(now, &mut replay_budget, &mut out);
         }
-        if !self.paged && !matches!(self.phase, Phase::Live(_)) {
-            self.pump_turn_replays(now, &mut replay_budget, &mut out);
-        }
         out
     }
 
+    fn mark_forfeited(&mut self, now: u64) {
+        if let Phase::Playing(p) = &mut self.phase {
+            p.forfeited = true;
+            p.deadline = None;
+        }
+        self.arm_hash_wait(now);
+    }
+
+    /// Arms `hash_wait_since` once the turn is forfeited and at least one connected voter has
+    /// reported a `TurnHash` for the current turn.
+    fn arm_hash_wait(&mut self, now: u64) {
+        let should_arm = match &self.phase {
+            Phase::Playing(p) if p.forfeited && p.hash_wait_since.is_none() => {
+                self.conns.iter().any(|c| {
+                    self.voter(c.id)
+                        .is_some_and(|v| p.hashes.iter().any(|(h, _)| *h == v))
+                })
+            }
+            _ => false,
+        };
+        if should_arm && let Phase::Playing(p) = &mut self.phase {
+            p.hash_wait_since = Some(now);
+        }
+    }
+
     /// Emits up to `budget` queued turn-based log entries for `conn` in strict `Seq` order.
-    fn pump_turn_replay_for_conn(&mut self, conn: ConnId, budget: usize, out: &mut Vec<Out>) {
+    fn pump_turn_replay_for_conn(
+        &mut self,
+        now: u64,
+        conn: ConnId,
+        budget: usize,
+        out: &mut Vec<Out>,
+    ) {
         if budget == 0 {
             return;
         }
@@ -940,6 +1035,9 @@ impl RoomCore {
         if start >= self.log.len() {
             self.conns[ci].replay_next_seq = None;
             self.conns[ci].replay_stalled_since = None;
+            if self.conns[ci].files.is_empty() {
+                self.conns[ci].ready_at = now;
+            }
             return;
         }
         let end = start.saturating_add(budget).min(self.log.len());
@@ -954,10 +1052,13 @@ impl RoomCore {
         }
         self.conns[ci].replay_next_seq = (end < self.log.len()).then_some(end as Seq);
         self.conns[ci].replay_stalled_since = None;
+        if self.conns[ci].replay_next_seq.is_none() && self.conns[ci].files.is_empty() {
+            self.conns[ci].ready_at = now;
+        }
     }
 
     /// Pages pending turn-based log catch-up within each connection's transport budget and drops
-    /// readers stalled with zero budget past `leave_grace_ms`.
+    /// readers with zero budget past `leave_grace_ms`.
     fn pump_turn_replays(
         &mut self,
         now: u64,
@@ -970,24 +1071,21 @@ impl RoomCore {
             .filter(|c| c.files.is_empty() && c.replay_next_seq.is_some())
             .map(|c| c.id)
             .collect();
-        let mut stalled = Vec::new();
+        let mut timed_out = Vec::new();
         for cid in replaying {
             let budget = replay_budget(cid);
             if budget > 0 {
-                self.pump_turn_replay_for_conn(cid, budget, out);
+                self.pump_turn_replay_for_conn(now, cid, budget, out);
             } else if let Some(ci) = self.conn_index(cid) {
                 let since = *self.conns[ci].replay_stalled_since.get_or_insert(now);
                 if now.saturating_sub(since) >= self.cfg.leave_grace_ms {
-                    stalled.push((cid, since));
+                    timed_out.push((cid, since));
                 }
             }
         }
-        for &(cid, since) in &stalled {
+        for (cid, since) in timed_out {
             out.push(Out::Close(cid));
             self.drop_conn(since, now, cid, out);
-        }
-        if !stalled.is_empty() && matches!(self.phase, Phase::Playing(_)) {
-            self.check_quorum(now, out);
         }
     }
 
@@ -1055,6 +1153,7 @@ impl RoomCore {
         let Some(i) = self.conn_index(id) else {
             return out;
         };
+        let was_catching_up = self.conns[i].catching_up();
         let c = &mut self.conns[i];
         if c.files.is_empty() && c.replay_next_seq.is_none() && !c.syncing_snapshot {
             c.delivery_since = None;
@@ -1136,9 +1235,15 @@ impl RoomCore {
                 if matches!(self.phase, Phase::Live(_)) {
                     self.pump_replay_for_conn(now, id, budget, &mut out);
                 } else {
-                    self.pump_turn_replay_for_conn(id, budget, &mut out);
+                    self.pump_turn_replay_for_conn(now, id, budget, &mut out);
                 }
             }
+        }
+        if was_catching_up
+            && let Some(ci) = self.conn_index(id)
+            && !self.conns[ci].catching_up()
+        {
+            self.conns[ci].ready_at = now;
         }
         out
     }
@@ -1189,6 +1294,7 @@ impl RoomCore {
             syncing_snapshot: false,
             replay_next_seq: None,
             replay_stalled_since: None,
+            ready_at: now,
             hidden_since: None,
             snapshot_rejects: 0,
             ejected: false,
@@ -1343,10 +1449,18 @@ impl RoomCore {
         let pos = self.conns.partition_point(|c| c.id < from);
         self.conns.insert(pos, conn);
         self.fix_admin();
+        self.arm_hash_wait(now);
 
-        self.welcome(from, pos, resume_seq, out);
+        self.welcome(now, from, pos, resume_seq, out);
     }
-    fn welcome(&mut self, from: ConnId, pos: usize, resume_seq: Option<Seq>, out: &mut Vec<Out>) {
+    fn welcome(
+        &mut self,
+        now: u64,
+        from: ConnId,
+        pos: usize,
+        resume_seq: Option<Seq>,
+        out: &mut Vec<Out>,
+    ) {
         let seat = self.owned(from).next();
         let token = self.conns[pos].token.clone();
         let log_len = self.log.len() as u64;
@@ -1383,12 +1497,12 @@ impl RoomCore {
         }
         let header_frames = out.len().saturating_sub(before);
         if !self.paged && u64::from(log_from) < log_len {
-            // Page the initial catch-up burst so Hello never overflows the relay's 256-frame
+            // Page the initial catch-up burst so Hello stays within the relay's 256-frame
             // per-socket queue. Remaining entries stream in `tick_with_replay_budget`.
             let init_budget = crate::LIVE_REPLAY_PAGE_ENTRIES
                 .saturating_sub(header_frames)
                 .max(1);
-            self.pump_turn_replay_for_conn(from, init_budget, out);
+            self.pump_turn_replay_for_conn(now, from, init_budget, out);
         }
         if self.conns[pos].watcher.is_none() {
             self.broadcast_lobby_except(from, out);
@@ -2068,6 +2182,7 @@ impl RoomCore {
             turn: 0,
             active: sim::first_seat(seed, n as u8), // n <= MAX_SEATS
             deadline: None,
+            hash_wait_since: None,
             forfeited: false,
             ticks: 0,
             hashes: Vec::new(),
@@ -2326,8 +2441,7 @@ impl RoomCore {
         }
         s.out = true;
         if p.active == seat {
-            p.forfeited = true;
-            p.deadline = None;
+            self.mark_forfeited(now);
         }
         self.append(LogEntry::Ctl(Ctl::Concede(seat)), out);
         if self.cfg.kind == RoomKind::Relay && seat == self.admin {
@@ -2351,7 +2465,7 @@ impl RoomCore {
         if th.turn < p.turn {
             // A late hash for a decided turn: checked against the canonical one.
             if p.canon.iter().any(|c| c.turn == th.turn && *c != th) {
-                self.eject(from, th.turn, out);
+                self.eject(now, from, th.turn, out);
             }
             return;
         }
@@ -2370,6 +2484,7 @@ impl RoomCore {
                 p.checks.push((from, th));
             }
         }
+        self.arm_hash_wait(now);
         self.check_quorum(now, out);
     }
 
@@ -2384,7 +2499,7 @@ impl RoomCore {
 
     /// A connection's hash disagreed with the canonical one for `turn` (Fable's ruling, tech
     /// §4.3): it gets `Desync`; its seats leave the match; a spectator is dropped.
-    fn eject(&mut self, conn: ConnId, turn: Turn, out: &mut Vec<Out>) {
+    fn eject(&mut self, now: u64, conn: ConnId, turn: Turn, out: &mut Vec<Out>) {
         self.desyncs.push((turn, conn));
         out.push(Out::Send(conn, ServerMsg::Desync { turn }));
         let Some(ci) = self.conn_index(conn) else {
@@ -2399,11 +2514,10 @@ impl RoomCore {
             if self.seats[i].s.owner == Some(conn) && !self.seats[i].out {
                 self.seats[i].out = true;
                 let seat = SeatId(i as u8); // < MAX_SEATS
-                if let Phase::Playing(p) = &mut self.phase
+                if let Phase::Playing(p) = &self.phase
                     && p.active == seat
                 {
-                    p.forfeited = true;
-                    p.deadline = None;
+                    self.mark_forfeited(now);
                 }
                 self.append(LogEntry::Ctl(Ctl::SeatLeft(seat)), out);
             }
@@ -2472,7 +2586,7 @@ impl RoomCore {
             .collect();
         dissent.extend(p.checks.iter().filter(|(_, h)| *h != best).map(|(c, _)| *c));
         for conn in dissent {
-            self.eject(conn, turn, out);
+            self.eject(now, conn, turn, out);
         }
         let Some(next) = best.next_seat else {
             self.finished_at = Some(now);
@@ -2491,6 +2605,7 @@ impl RoomCore {
         p.turn = turn.wrapping_add(1);
         p.active = next;
         p.deadline = deadline;
+        p.hash_wait_since = None;
         p.forfeited = false;
         p.ticks = 0;
         p.hashes.clear();
@@ -2502,10 +2617,9 @@ impl RoomCore {
         }
         // A seat that already left forfeits at once.
         if self.seats.get(usize::from(next.0)).is_none_or(|s| s.out)
-            && let Phase::Playing(p) = &mut self.phase
+            && matches!(self.phase, Phase::Playing(_))
         {
-            p.forfeited = true;
-            p.deadline = None;
+            self.mark_forfeited(now);
             self.append(LogEntry::Ctl(Ctl::Forfeit(next)), out);
         }
     }
@@ -2611,8 +2725,9 @@ const _: () = assert!(BLOB_CHUNK + 64 < crate::MAX_BLOB_MSG as usize);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Frames;
-    use sim::{Act, TickInput};
+    use crate::testkit::{FakeRules, FakeSim};
+    use crate::{Frames, Lockstep};
+    use sim::{Act, Outcome, TickInput};
 
     fn relay_room() -> RoomCore {
         RoomCore::new(RoomConfig::new(RoomCode("Q51TST".into()), RoomKind::Relay))
@@ -3495,5 +3610,899 @@ mod tests {
         };
         p.checks.clear();
         assert!(!r.references_connection(id));
+    }
+
+    struct DuelPeer {
+        conn: Option<ConnId>,
+        seat: SeatId,
+        team: TeamId,
+        token: Option<SeatToken>,
+        ls: Option<Lockstep<FakeSim>>,
+    }
+
+    struct DuelHarness {
+        room: RoomCore,
+        peers: Vec<DuelPeer>,
+        rules: FakeRules,
+        next_conn: u16,
+        now: u64,
+    }
+
+    impl DuelHarness {
+        fn start(rules: FakeRules) -> Self {
+            Self::start_n(rules, 2)
+        }
+
+        fn start_n(rules: FakeRules, n: usize) -> Self {
+            let room = relay_room();
+            let peers = (0..n)
+                .map(|i| DuelPeer {
+                    conn: Some(ConnId((i + 1) as u16)),
+                    seat: SeatId(i as u8),
+                    team: TeamId(i as u8),
+                    token: None,
+                    ls: None,
+                })
+                .collect();
+            let mut h = Self {
+                room,
+                peers,
+                rules,
+                next_conn: (n + 1) as u16,
+                now: 0,
+            };
+            let level_bytes = vec![7u8; 64];
+            let level = BlobHash::of(&level_bytes);
+            for i in 0..n {
+                let cid = ConnId((i + 1) as u16);
+                let outs = h.room.handle(
+                    (i as u64) * 10,
+                    cid,
+                    hello_player(&format!("P{i}")),
+                    [(i + 1) as u8; 16],
+                );
+                h.deliver(outs);
+            }
+            let base = (n as u64) * 10;
+            let outs = h
+                .room
+                .handle(base, ConnId(1), piece(level, 0, &level_bytes), [20; 16]);
+            h.deliver(outs);
+            let outs = h.room.handle(
+                base + 10,
+                ConnId(1),
+                ClientMsg::Lobby(LobbyOp::SetLevel(level)),
+                [21; 16],
+            );
+            h.deliver(outs);
+            for i in 0..n {
+                let cid = ConnId((i + 1) as u16);
+                let outs = h.room.handle(
+                    base + 20,
+                    cid,
+                    ClientMsg::Lobby(LobbyOp::BlobOk(level)),
+                    [22; 16],
+                );
+                h.deliver(outs);
+                let outs = h.room.handle(
+                    base + 30,
+                    cid,
+                    ClientMsg::Lobby(LobbyOp::SetReady(true)),
+                    [23; 16],
+                );
+                h.deliver(outs);
+            }
+            h.now = base + 40;
+            let outs = h
+                .room
+                .handle(h.now, ConnId(1), ClientMsg::Lobby(LobbyOp::Start), [24; 16]);
+            h.deliver(outs);
+            let lobby = h.room.lobby();
+            for i in 0..n {
+                h.peers[i].team = lobby.seats[i].team;
+                assert!(h.peers[i].ls.is_some());
+            }
+            h
+        }
+
+        fn deliver(&mut self, outs: Vec<Out>) {
+            for o in outs {
+                match o {
+                    Out::Send(to, msg) => {
+                        let Some(p) = self.peers.iter_mut().find(|p| p.conn == Some(to)) else {
+                            continue;
+                        };
+                        match msg {
+                            ServerMsg::Welcome { token, seat, .. } => {
+                                if token.is_some() {
+                                    p.token = token;
+                                }
+                                if let Some(s) = seat {
+                                    p.seat = s;
+                                }
+                            }
+                            ServerMsg::Log { seq, entry } => match entry {
+                                LogEntry::Start(start) => {
+                                    let sim = FakeSim::from_start(&start, self.rules);
+                                    p.ls = Some(Lockstep::new(sim, seq, vec![p.seat]));
+                                }
+                                other => {
+                                    p.ls.as_mut()
+                                        .expect("log after start")
+                                        .on_log(seq, other)
+                                        .expect("ordered log");
+                                }
+                            },
+                            _ => {}
+                        }
+                    }
+                    Out::Close(to) => {
+                        if let Some(p) = self.peers.iter_mut().find(|p| p.conn == Some(to)) {
+                            p.conn = None;
+                        }
+                    }
+                }
+            }
+        }
+
+        fn ping_connected(&mut self) {
+            for i in 0..self.peers.len() {
+                if let Some(cid) = self.peers[i].conn {
+                    let outs = self.room.handle(self.now, cid, ClientMsg::Ping, [8; 16]);
+                    self.deliver(outs);
+                }
+            }
+        }
+
+        fn pump_peer(&mut self, i: usize, play: bool, end_turn: bool) {
+            let mut outgoing = Vec::new();
+            if let Some(ls) = &mut self.peers[i].ls {
+                let mut ev = Vec::new();
+                ls.advance(4_096, &mut ev);
+                if play && ls.local_turn().is_some() {
+                    if end_turn {
+                        ls.push_local(
+                            TickInput {
+                                buttons: 0,
+                                aim: 0,
+                                act: Some(Act::EndTurn),
+                            },
+                            &mut ev,
+                        );
+                    } else {
+                        for _ in 0..4 {
+                            if !ls.push_local(TickInput::default(), &mut ev) {
+                                break;
+                            }
+                        }
+                    }
+                    ls.advance(4_096, &mut ev);
+                }
+                ls.drain_outgoing(&mut outgoing);
+            }
+            if let Some(cid) = self.peers[i].conn {
+                for msg in outgoing {
+                    let outs = self.room.handle(self.now, cid, msg, [9; 16]);
+                    self.deliver(outs);
+                }
+            }
+        }
+
+        fn pump_peers(&mut self, play: &[bool], end_turn: &[bool]) {
+            for i in 0..self.peers.len() {
+                self.pump_peer(i, play[i], end_turn[i]);
+            }
+        }
+
+        fn active_peer(&self) -> usize {
+            let RoomPhase::Playing { active, .. } = self.room.phase() else {
+                panic!("expected Playing, got {:?}", self.room.phase());
+            };
+            (0..self.peers.len())
+                .find(|&i| self.peers[i].seat == active)
+                .expect("active peer")
+        }
+
+        fn turn(&self) -> Turn {
+            let RoomPhase::Playing { turn, .. } = self.room.phase() else {
+                panic!("expected Playing, got {:?}", self.room.phase());
+            };
+            turn
+        }
+
+        fn play_turns(&mut self, target_turn: Turn) {
+            let mut steps = 0u32;
+            let n = self.peers.len();
+            let play = vec![true; n];
+            let end = vec![false; n];
+            while self.turn() < target_turn {
+                self.now += 20;
+                steps += 1;
+                if steps.is_multiple_of(50) {
+                    self.ping_connected();
+                }
+                self.pump_peers(&play, &end);
+                let outs = self.room.tick(self.now);
+                self.deliver(outs);
+            }
+        }
+
+        fn disconnect_peer(&mut self, idx: usize) {
+            if let Some(old) = self.peers[idx].conn.take() {
+                let outs = self.room.closed(self.now, old);
+                self.deliver(outs);
+            }
+        }
+
+        fn reload_peer(&mut self, idx: usize) -> ConnId {
+            self.disconnect_peer(idx);
+            self.peers[idx].ls = None;
+            let cid = ConnId(self.next_conn);
+            self.next_conn += 1;
+            self.peers[idx].conn = Some(cid);
+            let token = self.peers[idx].token.clone();
+            let outs = self.room.handle(
+                self.now,
+                cid,
+                ClientMsg::Hello {
+                    proto: PROTO_VERSION,
+                    sim_id: 42,
+                    room: RoomCode("Q51TST".into()),
+                    token,
+                    name: format!("P{idx}"),
+                    role: Role::Player,
+                    resume_seq: None,
+                },
+                [11; 16],
+            );
+            self.deliver(outs);
+            cid
+        }
+
+        fn catch_up_replays(&mut self) {
+            for _ in 0..64 {
+                if self.room.next_wake_ms(self.now).is_none() {
+                    break;
+                }
+                self.now += 20;
+                let outs = self.room.tick(self.now);
+                self.deliver(outs);
+            }
+            assert_eq!(self.room.next_wake_ms(self.now), None);
+            for p in &mut self.peers {
+                if let Some(ls) = &mut p.ls {
+                    let mut ev = Vec::new();
+                    while ls.advance(4_096, &mut ev) > 0 {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn turn_reload_during_own_turn_finishes_or_forfeits_once() {
+        let rules = FakeRules {
+            intro: 1,
+            action: 100,
+            retreat: 1,
+            chaos: 1,
+            resolve: 1,
+            turn_limit: 40,
+        };
+        let mut h = DuelHarness::start(rules);
+        // 10 full turns = 250 input batches (> 256 after Start + turn 10 start).
+        h.play_turns(10);
+        assert!(h.room.log().len() >= 251);
+
+        // Part A: active player reloads during their own turn before leave_grace_ms and finishes
+        // it with zero forfeits.
+        let active = h.active_peer();
+        let other = 1 - active;
+        for _ in 0..2 {
+            h.now += 20;
+            h.pump_peers(&[true, true], &[false, false]);
+        }
+        assert_eq!(h.turn(), 10);
+
+        h.disconnect_peer(active);
+        h.now += 2_000;
+        h.ping_connected();
+        let outs = h.room.tick(h.now);
+        h.deliver(outs);
+        let _ = h.reload_peer(active);
+        h.catch_up_replays();
+
+        h.play_turns(11);
+        assert_eq!(
+            h.room.phase(),
+            RoomPhase::Playing {
+                turn: 11,
+                active: h.peers[other].seat,
+            }
+        );
+        let forfeits = h
+            .room
+            .log()
+            .iter()
+            .filter(|e| matches!(e, LogEntry::Ctl(Ctl::Forfeit(_))))
+            .count();
+        assert_eq!(forfeits, 0);
+        assert_eq!(
+            h.peers[0].ls.as_ref().unwrap().hash_trail(),
+            h.peers[1].ls.as_ref().unwrap().hash_trail()
+        );
+
+        // Part B: active player drops during their own turn, leave_grace_ms passes (forfeit logged
+        // once), and they reload during the forfeited turn; extra inputs and later ticks produce no
+        // second forfeit, and the turn completes cleanly.
+        let active = h.active_peer();
+        let active_seat = h.peers[active].seat;
+        h.disconnect_peer(active);
+        let grace = h.room.cfg.leave_grace_ms;
+        for _ in 0..(grace / 2_000) {
+            h.now += 2_000;
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            h.deliver(outs);
+        }
+        let forfeit_count = |room: &RoomCore| {
+            room.log()
+                .iter()
+                .filter(|e| matches!(e, LogEntry::Ctl(Ctl::Forfeit(s)) if *s == active_seat))
+                .count()
+        };
+        assert_eq!(forfeit_count(&h.room), 1);
+
+        let reconn = h.reload_peer(active);
+        h.catch_up_replays();
+        let log_len_before = h.room.log().len();
+        let outs = h.room.handle(
+            h.now,
+            reconn,
+            ClientMsg::Input {
+                seat: active_seat,
+                turn: 11,
+                frames: Frames::encode(&[TickInput::default()]),
+            },
+            [12; 16],
+        );
+        h.deliver(outs);
+        assert_eq!(h.room.log().len(), log_len_before);
+
+        // Even well past the old turn deadline, the turn forfeits only once.
+        for _ in 0..20 {
+            h.now += 2_000;
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            h.deliver(outs);
+        }
+        assert_eq!(forfeit_count(&h.room), 1);
+
+        // Both peers simulate the forfeited turn and advance cleanly to turn 12.
+        h.pump_peers(&[false, false], &[false, false]);
+        assert_eq!(h.turn(), 12);
+        assert_eq!(
+            h.peers[0].ls.as_ref().unwrap().hash_trail(),
+            h.peers[1].ls.as_ref().unwrap().hash_trail()
+        );
+    }
+
+    #[test]
+    fn duel_slow_reader_forfeits_and_leaves_or_resumes_in_time() {
+        let rules = FakeRules {
+            intro: 1,
+            action: 100,
+            retreat: 1,
+            chaos: 1,
+            resolve: 1,
+            turn_limit: 80,
+        };
+
+        // Part A: active duel player drops after replay grace, forfeits own turn, and stays away
+        // past 120 s away_grace_ms -> SeatLeft logged and opponent wins.
+        let mut h = DuelHarness::start(rules);
+        h.play_turns(10);
+        assert!(h.room.log().len() >= 251);
+        let active = h.active_peer();
+        let other = 1 - active;
+        let active_seat = h.peers[active].seat;
+        let reconn = h.reload_peer(active);
+        assert!(h.room.next_wake_ms(h.now).is_some());
+
+        let grace = h.room.cfg.leave_grace_ms;
+        for _ in 0..=(grace / 1_000) {
+            h.now += 1_000;
+            h.ping_connected();
+            let outs = h
+                .room
+                .tick_with_replay_budget(h.now, |cid| if cid == reconn { 0 } else { 64 });
+            h.deliver(outs);
+        }
+        assert!(h.peers[active].conn.is_none());
+        assert!(
+            h.room
+                .log()
+                .iter()
+                .any(|e| matches!(e, LogEntry::Ctl(Ctl::Forfeit(s)) if *s == active_seat)),
+            "active seat should forfeit its turn after being closed at leave_grace_ms"
+        );
+
+        // Opponent finishes the forfeited turn and continues until 120 s away_grace_ms elapses.
+        for step in 0..70u32 {
+            h.now += 2_000;
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            h.deliver(outs);
+            let end_now = step.is_multiple_of(10);
+            h.pump_peers(
+                &[other == 0 && end_now, other == 1 && end_now],
+                &[true, true],
+            );
+            if h.room.phase() == RoomPhase::Over {
+                break;
+            }
+        }
+        assert!(
+            h.room
+                .log()
+                .iter()
+                .any(|e| matches!(e, LogEntry::Ctl(Ctl::SeatLeft(s)) if *s == active_seat)),
+            "SeatLeft should be logged after 120 s away"
+        );
+        assert_eq!(h.room.phase(), RoomPhase::Over);
+        assert_eq!(
+            h.peers[other].ls.as_ref().unwrap().outcome(),
+            Some(Outcome::Win(h.peers[other].team))
+        );
+
+        // Part B: same drop and forfeit, but the player comes back before 120 s and the match goes
+        // on cleanly.
+        let mut h = DuelHarness::start(rules);
+        h.play_turns(10);
+        let active = h.active_peer();
+        let other = 1 - active;
+        let reconn = h.reload_peer(active);
+
+        for _ in 0..=(h.room.cfg.leave_grace_ms / 1_000) {
+            h.now += 1_000;
+            h.ping_connected();
+            let outs = h
+                .room
+                .tick_with_replay_budget(h.now, |cid| if cid == reconn { 0 } else { 64 });
+            h.deliver(outs);
+        }
+        assert!(h.peers[active].conn.is_none());
+
+        // Opponent completes the forfeited turn and plays for 40 s (< 120 s away_grace_ms).
+        for step in 0..20u32 {
+            h.now += 2_000;
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            h.deliver(outs);
+            let end_now = step.is_multiple_of(8);
+            h.pump_peers(
+                &[other == 0 && end_now, other == 1 && end_now],
+                &[true, true],
+            );
+        }
+        assert!(
+            !h.room
+                .log()
+                .iter()
+                .any(|e| matches!(e, LogEntry::Ctl(Ctl::SeatLeft(_))))
+        );
+
+        // Returning player reconnects in time, catches up via paged replay, and both continue.
+        let _ = h.reload_peer(active);
+        h.catch_up_replays();
+        let turn_on_return = h.turn();
+        h.play_turns(turn_on_return + 2);
+        assert!(matches!(h.room.phase(), RoomPhase::Playing { .. }));
+        assert_eq!(
+            h.peers[0].ls.as_ref().unwrap().hash_trail(),
+            h.peers[1].ls.as_ref().unwrap().hash_trail()
+        );
+    }
+
+    #[test]
+    fn forfeit_hash_wait_closes_unreported_voter_and_allows_return_in_time() {
+        let rules = FakeRules {
+            intro: 1,
+            action: 100,
+            retreat: 1,
+            chaos: 1,
+            resolve: 1,
+            turn_limit: 40,
+        };
+        let mut h = DuelHarness::start(rules);
+        h.play_turns(4);
+        let active = h.active_peer();
+        let other = 1 - active;
+        let turn_at_forfeit = h.turn();
+
+        // Advance to the turn deadline with both players pinging; active forfeits.
+        let deadline = h.room.deadline().expect("active turn deadline");
+        while h.now < deadline {
+            h.now = (h.now + 2_000).min(deadline);
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            h.deliver(outs);
+        }
+        let forfeit_at = h.now;
+        assert_eq!(h.room.deadline(), None);
+
+        // Only `other` advances and submits its TurnHash; `active` keeps pinging without voting.
+        h.pump_peer(other, false, false);
+        assert_eq!(h.turn(), turn_at_forfeit);
+
+        // Below the 45 s floor (44 s): both peers remain connected and turn has not moved yet.
+        while h.now < forfeit_at + 44_000 {
+            h.now = (h.now + 2_000).min(forfeit_at + 44_000);
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            h.deliver(outs);
+        }
+        assert!(h.peers[active].conn.is_some());
+        assert_eq!(h.turn(), turn_at_forfeit);
+
+        // At 45 s: the unreported voter is closed and the reporting peer moves on at once.
+        h.now = forfeit_at + MIN_HASH_WAIT_MS;
+        h.ping_connected();
+        let outs = h.room.tick(h.now);
+        assert!(outs.contains(&Out::Close(h.peers[active].conn.unwrap())));
+        h.deliver(outs);
+        assert!(h.peers[active].conn.is_none());
+        assert!(h.peers[other].conn.is_some());
+        assert_eq!(h.turn(), turn_at_forfeit + 1);
+        assert!(
+            !h.room
+                .log()
+                .iter()
+                .any(|e| matches!(e, LogEntry::Ctl(Ctl::SeatLeft(_))))
+        );
+
+        // The closed player returns 30 s later (within 120 s away_grace_ms) and plays on.
+        for _ in 0..15 {
+            h.now += 2_000;
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            h.deliver(outs);
+        }
+        let _ = h.reload_peer(active);
+        h.catch_up_replays();
+        let resume_turn = h.turn();
+        h.play_turns(resume_turn + 2);
+        assert!(matches!(h.room.phase(), RoomPhase::Playing { .. }));
+        assert_eq!(
+            h.peers[0].ls.as_ref().unwrap().hash_trail(),
+            h.peers[1].ls.as_ref().unwrap().hash_trail()
+        );
+
+        // Longer end-of-turn config scales beyond 45 s: 3 * (720 + 120) / 60 + 15 s = 57 s.
+        let mut long_cfg = sim::MatchConfig::duel();
+        long_cfg.phase_ticks.chaos_cap = 720;
+        long_cfg.phase_ticks.resolve = 120;
+        assert_eq!(hash_wait_ms(&long_cfg), 57_000);
+    }
+
+    #[test]
+    fn forfeit_hash_wait_gives_reconnecting_peer_full_wait() {
+        let rules = FakeRules {
+            intro: 1,
+            action: 100,
+            retreat: 1,
+            chaos: 1,
+            resolve: 1,
+            turn_limit: 40,
+        };
+        let mut h = DuelHarness::start_n(rules, 3);
+        h.play_turns(3);
+        let active = h.active_peer();
+        let voter = (active + 1) % 3;
+        let quiet = (active + 2) % 3;
+        let turn_at_forfeit = h.turn();
+
+        // Advance to deadline so active forfeits; `voter` submits TurnHash while `active` and
+        // `quiet` do not vote.
+        let deadline = h.room.deadline().expect("active turn deadline");
+        while h.now < deadline {
+            h.now = (h.now + 2_000).min(deadline);
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            h.deliver(outs);
+        }
+        let forfeit_at = h.now;
+        h.pump_peer(voter, false, false);
+        assert_eq!(h.turn(), turn_at_forfeit);
+
+        // `active` drops mid-wait, then reconnects at 43 s (shortly before the 45 s limit) with
+        // full catch-up complete at Hello (`resume_seq` up to date).
+        h.disconnect_peer(active);
+        while h.now < forfeit_at + 43_000 {
+            h.now = (h.now + 2_000).min(forfeit_at + 43_000);
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            h.deliver(outs);
+        }
+        let reconn_at = h.now;
+        let reconn = ConnId(h.next_conn);
+        h.next_conn += 1;
+        h.peers[active].conn = Some(reconn);
+        let resume_seq = (h.room.log().len() as Seq).saturating_sub(1);
+        let outs = h.room.handle(
+            h.now,
+            reconn,
+            ClientMsg::Hello {
+                proto: PROTO_VERSION,
+                sim_id: 42,
+                room: RoomCode("Q51TST".into()),
+                token: h.peers[active].token.clone(),
+                name: "Reconn".into(),
+                role: Role::Player,
+                resume_seq: Some(resume_seq),
+            },
+            [51; 16],
+        );
+        h.deliver(outs);
+        assert_eq!(h.room.next_wake_ms(h.now), None);
+
+        // At 45 s from forfeit: `quiet` (connected from the start) is closed, while `active`
+        // (connected at 43 s) keeps its full 45 s allowance from Hello.
+        h.now = forfeit_at + MIN_HASH_WAIT_MS;
+        h.ping_connected();
+        let quiet_conn = h.peers[quiet].conn.unwrap();
+        let outs = h.room.tick(h.now);
+        assert!(outs.contains(&Out::Close(quiet_conn)));
+        assert!(!outs.contains(&Out::Close(reconn)));
+        h.deliver(outs);
+        assert!(h.peers[quiet].conn.is_none());
+        assert_eq!(h.peers[active].conn, Some(reconn));
+        assert_eq!(h.turn(), turn_at_forfeit);
+
+        // Up to 44 s after `active`'s Hello (`reconn_at + 44 s`): `active` is still spared.
+        while h.now < reconn_at + 44_000 {
+            h.now = (h.now + 2_000).min(reconn_at + 44_000);
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            assert!(!outs.contains(&Out::Close(reconn)));
+            h.deliver(outs);
+        }
+        assert_eq!(h.peers[active].conn, Some(reconn));
+        assert_eq!(h.turn(), turn_at_forfeit);
+
+        // `active` submits its TurnHash within its 45 s window: turn advances with both connected.
+        h.pump_peer(active, false, false);
+        assert_eq!(h.turn(), turn_at_forfeit + 1);
+        assert_eq!(h.peers[active].conn, Some(reconn));
+        assert!(h.peers[voter].conn.is_some());
+    }
+
+    #[test]
+    fn forfeit_hash_wait_spares_peer_with_pending_files() {
+        let rules = FakeRules {
+            intro: 1,
+            action: 100,
+            retreat: 1,
+            chaos: 1,
+            resolve: 1,
+            turn_limit: 40,
+        };
+        let mut h = DuelHarness::start(rules);
+        h.room.pace_delivery(MAX_ROOM_BLOB_BYTES);
+        h.play_turns(2);
+        let active = h.active_peer();
+        let other = 1 - active;
+        let turn_at_forfeit = h.turn();
+
+        let deadline = h.room.deadline().expect("active turn deadline");
+        while h.now < deadline {
+            h.now = (h.now + 2_000).min(deadline);
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            h.deliver(outs);
+        }
+        h.pump_peer(other, false, false);
+        assert_eq!(h.turn(), turn_at_forfeit);
+
+        // `active` replaces its socket via Hello in paged mode so the level file is queued in
+        // `c.files` while the forfeited turn stays open. Clear `replay_next_seq` to isolate the
+        // pending-files check.
+        let reconn = ConnId(h.next_conn);
+        h.next_conn += 1;
+        h.peers[active].conn = Some(reconn);
+        let reconn_at = h.now;
+        let outs = h.room.handle(
+            h.now,
+            reconn,
+            ClientMsg::Hello {
+                proto: PROTO_VERSION,
+                sim_id: 42,
+                room: RoomCode("Q51TST".into()),
+                token: h.peers[active].token.clone(),
+                name: "PendingFiles".into(),
+                role: Role::Player,
+                resume_seq: None,
+            },
+            [52; 16],
+        );
+        h.deliver(outs);
+        let ci = h.room.conn_index(reconn).unwrap();
+        assert!(!h.room.conns[ci].files.is_empty());
+        h.room.conns[ci].replay_next_seq = None;
+        assert_eq!(h.turn(), turn_at_forfeit);
+
+        // Advance well past `reconn_at + 45 s` while the file is still queued: `active` is spared.
+        while h.now < reconn_at + MIN_HASH_WAIT_MS + 5_000 {
+            h.now += 2_000;
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            assert!(
+                !outs.contains(&Out::Close(reconn)),
+                "peer with pending files should not be closed by hash wait limit"
+            );
+            h.deliver(outs);
+        }
+        assert_eq!(h.peers[active].conn, Some(reconn));
+
+        // Finish sending the file via `delivery_portion`; `active` gets a full 45 s from here.
+        let done_at = h.now;
+        let outs = h
+            .room
+            .delivery_portion(done_at, reconn, 32, 256 * 1024, 256 * 1024);
+        h.deliver(outs);
+        let ci = h.room.conn_index(reconn).unwrap();
+        assert!(h.room.conns[ci].files.is_empty());
+        assert_eq!(h.room.conns[ci].ready_at, done_at);
+
+        while h.now < done_at + 44_000 {
+            h.now = (h.now + 2_000).min(done_at + 44_000);
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            assert!(!outs.contains(&Out::Close(reconn)));
+            h.deliver(outs);
+        }
+        // Once the full 45 s after file delivery elapses without a vote, `active` is closed.
+        h.now = done_at + MIN_HASH_WAIT_MS;
+        h.ping_connected();
+        let outs = h.room.tick(h.now);
+        assert!(outs.contains(&Out::Close(reconn)));
+        h.deliver(outs);
+        assert!(h.peers[active].conn.is_none());
+        assert_eq!(h.turn(), turn_at_forfeit + 1);
+    }
+
+    #[test]
+    fn forfeit_hash_wait_spares_peer_mid_replay() {
+        let rules = FakeRules {
+            intro: 1,
+            action: 100,
+            retreat: 1,
+            chaos: 1,
+            resolve: 1,
+            turn_limit: 40,
+        };
+        let mut h = DuelHarness::start(rules);
+        h.play_turns(10);
+        assert!(h.room.log().len() >= 251);
+        let active = h.active_peer();
+        let other = 1 - active;
+        let turn_at_forfeit = h.turn();
+
+        // Advance to deadline so turn 10 forfeits; `other` submits TurnHash.
+        let deadline = h.room.deadline().expect("active turn deadline");
+        while h.now < deadline {
+            h.now = (h.now + 2_000).min(deadline);
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            h.deliver(outs);
+        }
+        h.pump_peer(other, false, false);
+        assert_eq!(h.turn(), turn_at_forfeit);
+
+        // `active` replaces its socket via Hello so it has > 180 entries left to replay.
+        let reconn = ConnId(h.next_conn);
+        h.next_conn += 1;
+        h.peers[active].conn = Some(reconn);
+        h.peers[active].ls = None;
+        let reconn_at = h.now;
+        let outs = h.room.handle(
+            h.now,
+            reconn,
+            ClientMsg::Hello {
+                proto: PROTO_VERSION,
+                sim_id: 42,
+                room: RoomCode("Q51TST".into()),
+                token: h.peers[active].token.clone(),
+                name: "Replaying".into(),
+                role: Role::Player,
+                resume_seq: None,
+            },
+            [50; 16],
+        );
+        h.deliver(outs);
+        assert!(h.room.next_wake_ms(h.now).is_some());
+
+        // Advance past `reconn_at + 45 s` while `reconn` is still replaying history (2 entries
+        // every 1 s -> 100 entries over 50 s, still mid-replay).
+        for _ in 0..50 {
+            h.now += 1_000;
+            h.ping_connected();
+            let outs = h
+                .room
+                .tick_with_replay_budget(h.now, |cid| if cid == reconn { 2 } else { 64 });
+            assert!(
+                !outs.contains(&Out::Close(reconn)),
+                "peer mid-replay should not be closed by hash wait limit"
+            );
+            h.deliver(outs);
+        }
+        assert!(h.now >= reconn_at + MIN_HASH_WAIT_MS);
+        assert!(h.peers[active].conn == Some(reconn));
+        assert!(h.room.next_wake_ms(h.now).is_some());
+
+        // Finish replay, verify `ready_at` updated to replay completion, then simulate and vote.
+        h.catch_up_replays();
+        let finished_at = h.now;
+        let ci = h.room.conn_index(reconn).unwrap();
+        assert!(h.room.conns[ci].ready_at >= finished_at.saturating_sub(20));
+
+        // Wait 44 s after replay finished: still spared.
+        while h.now < finished_at + 44_000 {
+            h.now = (h.now + 2_000).min(finished_at + 44_000);
+            h.ping_connected();
+            let outs = h.room.tick(h.now);
+            assert!(!outs.contains(&Out::Close(reconn)));
+            h.deliver(outs);
+        }
+        h.pump_peers(&[false, false], &[false, false]);
+        assert_eq!(h.turn(), turn_at_forfeit + 1);
+        assert!(h.peers[active].conn == Some(reconn));
+        assert!(h.peers[other].conn.is_some());
+    }
+
+    #[test]
+    fn normal_turn_completion_closes_nobody() {
+        let rules = FakeRules {
+            intro: 1,
+            action: 100,
+            retreat: 1,
+            chaos: 1,
+            resolve: 1,
+            turn_limit: 40,
+        };
+        let mut h = DuelHarness::start(rules);
+
+        // Play several normal turns spanning > 60 s total wall time; nobody is closed and no
+        // forfeits occur.
+        for target_turn in 1..=6u32 {
+            // Pause 10 s inside each turn before completing it normally.
+            for _ in 0..5 {
+                h.now += 2_000;
+                h.ping_connected();
+                let outs = h.room.tick(h.now);
+                assert!(!outs.iter().any(|o| matches!(o, Out::Close(_))));
+                h.deliver(outs);
+            }
+            while h.turn() < target_turn {
+                h.now += 20;
+                let active = h.active_peer();
+                h.pump_peers(&[active == 0, active == 1], &[true, true]);
+                let outs = h.room.tick(h.now);
+                assert!(!outs.iter().any(|o| matches!(o, Out::Close(_))));
+                h.deliver(outs);
+            }
+        }
+        assert!(h.now >= 60_000);
+        h.pump_peers(&[false, false], &[false, false]);
+        assert!(h.peers[0].conn.is_some() && h.peers[1].conn.is_some());
+        assert!(
+            !h.room
+                .log()
+                .iter()
+                .any(|e| matches!(e, LogEntry::Ctl(Ctl::Forfeit(_))))
+        );
+        assert_eq!(
+            h.peers[0].ls.as_ref().unwrap().hash_trail(),
+            h.peers[1].ls.as_ref().unwrap().hash_trail()
+        );
     }
 }
