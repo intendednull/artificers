@@ -46,9 +46,10 @@ fn attack(book: &str, arena: Option<&str>) -> (u8, &'static str) {
         ("Cinder Rail", "Ignis") => (THIRD, "Ignite a wagon"),
         ("Sunken Orchard", "Ignis") => (THIRD, "Burn a branch"),
         // A shelf or a pillar stops every lob here. The dart flies level between them.
-        ("Drowned Apothecary" | "Crystal Conduit" | "Volcanic Forge", "Ignis") => {
-            (FIRST, "Aim straight at them")
-        }
+        (
+            "Belltower Foundry" | "Crystal Conduit" | "Drowned Apothecary" | "Volcanic Forge",
+            "Ignis",
+        ) => (FIRST, "Aim straight at them"),
         ("Acid Catacombs", "Ignis") => (THIRD, "Step in · 45° full"),
         ("Acid Catacombs", "Volta") => (THIRD, "Try 10° · 100%"),
         ("Acid Catacombs", "Vial") => (THIRD, "Try 23° · 100%"),
@@ -57,6 +58,7 @@ fn attack(book: &str, arena: Option<&str>) -> (u8, &'static str) {
         ("Alchemist's Cistern", "Volta") => (THIRD, "Try 18° · 100%"),
         ("Alchemist's Cistern", "Vial") => (THIRD, "Try 20° · 100%"),
         ("Alchemist's Cistern", "Geoclast") => (THIRD, "Try 18° · 100%"),
+        ("Belltower Foundry", "Geoclast") => (SEVENTH, "Try 18° · 100%"),
         ("Cinder Rail", "Volta") => (THIRD, "Try 15° · 100%"),
         ("Cinder Rail", "Vial") => (SECOND, "Try 17° · 100%"),
         ("Cinder Rail", "Geoclast") => (THIRD, "Try 16° · 100%"),

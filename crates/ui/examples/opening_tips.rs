@@ -144,7 +144,7 @@ const FRESH: [u64; 6] = [500, 501, 620, 621, 622, 623];
 /// How far beside the tip a shot must still hit, in degrees.
 const ROOM: i32 = 2;
 /// Arenas and books whose card names a shot. The others give advice or name something in the arena.
-const TIPS: usize = 43;
+const TIPS: usize = 45;
 
 /// The angle with the most room around it: it hits from both ledges and never hurts the caster, on the
 /// fresh seeds as well. Full power first, which is the easiest to repeat, and standing still first.
@@ -305,7 +305,7 @@ fn verify(print: bool) -> (Vec<String>, usize) {
         .collect();
     let levels = content::builtin::levels().unwrap();
     let done = std::thread::scope(|scope| {
-        let one = |(id, level): &(String, content::LevelData)| {
+        let one = |(id, level): &(&str, content::LevelData)| {
             let (mut misses, mut fired) = (Vec::new(), 0);
             for book in &books {
                 let (cfg, hint) = lobby(&t, &books, level, book);
@@ -319,7 +319,7 @@ fn verify(print: bool) -> (Vec<String>, usize) {
                 fired += 1;
                 // The first room of a visit has the Apothecary with more wind.
                 let mut winds = vec![cfg.wind];
-                if id == "drowned_apothecary" {
+                if *id == "drowned_apothecary" {
                     winds.push(sim::WindPreset::Gusty);
                 }
                 for wind in winds {

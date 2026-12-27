@@ -27,49 +27,49 @@ each map. It checks the cells after two seconds, including acid and water
 below their original containers and the consumption of gunpowder and wood.
 The lobby leaves the shot up to the player.
 
-## Workshop attack hints
+## Attack tips for each arena
 
-Stand still and face the opponent. Aim above the horizontal and use the
-listed power. On **Step**, walk briefly towards the middle and stop
-before casting. The test walks for 20 ticks and waits another six.
-Zephyr teaches gas placement with its first two shortcuts.
+Stand still, face the opponent, aim above the horizontal and use the listed power, with shortcut 3 unless the table
+names another. On **Step in**, walk a third of a second towards the middle and stop before casting. "Aim straight at
+them" means the pointer on the rival. "advice" means that no shot was found that keeps the promise below, so the
+card gives general advice without a number. Zephyr teaches gas placement with its first two shortcuts.
 
 | Arena | Ignis | Volta | Vial | Geoclast |
 | --- | --- | --- | --- | --- |
-| The Drowned Apothecary | 42° / 100% | 27° / 100% | 20° / 100% | 21° / 100% |
-| Gallows Bridges | 56° / 100% | 55° / 75% | 50° / 75% | 42° / 74% |
-| The Powder Mill | Step, 44° / 100% | 25° / 95% | 25° / 95% | 25° / 95% |
-| Crystal Conduit | 20° / 100% | 50° / 100% | 10° / 100% | 10° / 100% |
-| Alchemist's Cistern | 44° / 100% | 20° / 100% | 20° / 100% | 20° / 100% |
-| Volcanic Forge | 44° / 100% | 20° / 100% | 23° / 100% | 23° / 100% |
-| Frozen Reliquary | 23° / 100% | 13° / 100% | 13° / 100% | 13° / 100% |
-| The Acid Catacombs | 44° / 100% | 20° / 100% | 22° / 100% | 22° / 100% |
-| Skyforge Aqueducts | Step, 44° / 100% | 24° / 100% | 23° / 100% | 23° / 100% |
-| Obsidian Spire | 27° / 100% | 14° / 100% | 14° / 100% | 14° / 100% |
-| The Belltower Foundry | 30° / 100% | 15° / 100% | 15° / 100% | 15° / 100% |
+| The Drowned Apothecary | Aim straight at them (shortcut 1) | advice | advice | advice |
+| Gallows Bridges | 59° / 100% | 44° / 100% (shortcut 5) | Step in / 44° full | 50° / 76% (shortcut 7) |
+| The Powder Mill | Step in / 45° full | 29° / 90% | 27° / 100% | 43° / 84% |
+| Crystal Conduit | Aim straight at them (shortcut 1) | advice | advice | advice |
+| Alchemist's Cistern | 35° / 100% | 18° / 100% | 20° / 100% | 18° / 100% |
+| Volcanic Forge | Aim straight at them (shortcut 1) | advice | advice | advice |
+| Frozen Reliquary | 23° / 100% | 13° / 100% | 14° / 100% | 16° / 100% |
+| The Acid Catacombs | Step in / 45° full | 10° / 100% | 23° / 100% | 21° / 100% |
+| Skyforge Aqueducts | 24° / 100% (shortcut 5) | 24° / 100% | Step in / 24° full | 24° / 100% |
+| Obsidian Spire | 24° / 100% | 17° / 90% | Step in / 13° full | 13° / 100% (shortcut 7) |
+| The Belltower Foundry | advice | advice | advice | advice |
+| Mossfall Vale | 29° / 100% | 17° / 100% | Step in / 16° full | Drain the pond |
+| Helix Laboratory | Break a vessel | 18° / 100% | Step in / 19° full | 37° / 100% |
+| Cinder Rail | Ignite a wagon | 15° / 100% | 17° / 100% (shortcut 2) | 16° / 100% |
+| Sunken Orchard | Burn a branch | 25° / 100% (shortcut 5) | 29° / 100% (shortcut 2) | 26° / 70% |
 
-These are practice suggestions. A prior cast, wind, a step or a moving
-target can change where a ball lands. The tests run the actual workshop
-books from `content/workshop.json` and inspect the same tips shown in the
-room. Run `cargo test -p ui --example opening_tips` to check the numeric
-hints against a stationary target on seeds 7 and 42. Run
-`cargo test -p content --test starter_maps a_starter_can_trigger`
-to check the four landmarks.
+Every number is measured from the starting places of today, on SIM 44, with rustc 1.97.1. It hits a rival who
+stands still from both ledges and never hurts the caster, on seeds 7, 42, 500 and 501. The same holds up to 2° beside it, with
+four points less or more power (at most 100%), and after a step of 14 or 26 ticks instead of 20. The straight shot holds for
+0 to two thirds of a degree above level, at 76, 88 and 100% power: across the arena the rival is less than 2° tall. A cast
+before, wind, a step or a moving target can still change where a shot lands.
 
-### Results with the current books
+The starting places of seven arenas moved on 2026-12-26 and 27. The tips from before then missed on four of them, 30 of 88
+shots, and nobody noticed: the test that fires them was no part of CI. On the Drowned Apothecary the bomb went
+off on a shelf's rope right in front of the player. CI fires them all now:
 
-The SIM 30 opening study used rustc 1.97.1 (8bab26f4f 2026-07-14). The
-`opening_tips` example with the new lobby settings reached the stationary
-target in 880 of 880 casts across seeds 620–639. The `--nearby` run on
-seeds 500 and 501 tested 88 exact settings and 276 single-axis deviations.
-All 364 hit. The deviations change the angle by one degree or the power
-by two points. Power cannot exceed 100%.
+```sh
+cargo nextest run -p ui --example opening_tips    # in scripts/ci.sh: every tip, from both ledges
+cargo run -p ui --example opening_tips            # the same, prints every shot
+cargo run -p ui --example opening_tips -- --search    # new tips, about ten minutes on four cores
+```
 
-Vial leaves real Acid along the flight path. On eight of the 880 exact
-shots the caster also took 1–5 HP of damage. Four were in the Drowned
-Apothecary, one in Crystal Conduit and three in Volcanic Forge. Stepping
-back during Retreat did not consistently avoid the drops. One of the 364
-nearby samples also splashed the caster. Check the ground after casting.
+After moving a starting place, or a change of recipes or rules that turns the test red, take new numbers from
+`--search` into `attack` in `crates/ui/src/model/lobby.rs`.
 
 ## Earlier angle study
 
@@ -94,7 +94,9 @@ recipes](../emitter-spellcraft.md) have different payloads and trajectories.
 The test holds the matching direction for 20 ticks and rests for six.
 Walking all the way into the obstacle failed in the Skyforge check.
 
-## Method
+## Method of the earlier study
+
+These commands belong to the revision with the SIM 19 books; `opening_tips` has had other options since SIM 44.
 
 Use `cargo run --locked -p ui --example opening_tips -- --smoke` to check a
 single seed per numeric hint with the current roster. The example reports
