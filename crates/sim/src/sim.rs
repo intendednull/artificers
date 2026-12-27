@@ -690,6 +690,7 @@ impl Sim {
         self.announce(out);
         self.stands = self.world_stands();
         self.start_damage_tick();
+        let walk = self.stands.then(|| self.take_dealt());
 
         // 1. Input: applied only on interactive ticks.
         let intent = match needs {
@@ -705,8 +706,15 @@ impl Sim {
             _ => None,
         };
         let panic = self.state.turn.phase == TurnPhase::Retreat;
-        // A cast sets the world going at once.
+        // A cast sets the world going at once, with its first damage tick.
         self.stands = self.world_stands();
+        if let Some(walk) = walk {
+            if self.stands {
+                self.put_dealt(&walk);
+            } else {
+                self.stats.damage_tick = true;
+            }
+        }
         let before = active.and_then(|id| self.artificer_index(id)).map(|i| {
             let w = &self.state.artificers[i];
             (i, (w.x, w.y))

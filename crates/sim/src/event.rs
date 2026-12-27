@@ -253,6 +253,10 @@ pub struct TickStats {
     pub awake_chunks: u16,
     /// Artificers applying hover thrust this tick (`count`) and their x sum (hover hiss).
     pub hover: SfxStat,
+    /// This is the first tick of a new [`crate::DAMAGE_TICK`] of the world. Until the next one, the
+    /// [`crate::SimEvent::Damage`]s of one player and [`DamageKind`] belong together: a stronger hit reports only
+    /// what it adds. Never while the world stands ([`crate::Sim::world_stands`]).
+    pub damage_tick: bool,
     /// Contacts by pair of materials, in the order of their first contact.
     /// Only the first `contact_len` entries are valid. See [`TickStats::contacts`].
     contacts: [ContactStat; TickStats::CONTACTS],

@@ -1484,3 +1484,107 @@ fn a_knockout_that_decides_the_match_ends_it_promptly() {
     assert!(!ev.iter().any(|e| matches!(e, SimEvent::TurnBegan { .. })));
     assert!(ticks <= 65, "the third tick of damage knocks out: {ticks}");
 }
+
+/// `TickStats::damage_tick` marks the first tick of each damage tick of the world and nothing else, and what the
+/// `Damage` events say adds up to the health lost, also when a stronger hit follows a weaker one within a tick.
+#[test]
+fn stats_mark_each_damage_tick_and_events_add_up() {
+    let floor = || {
+        let mut lv = level(vec![(100, 286), (400, 286)]);
+        set(&mut lv, 0, 287, 109, 287, PLATE);
+        set(&mut lv, 110, 287, 511, 287, OTHER_PLATE);
+        lv
+    };
+    let hot = || {
+        plates(&[
+            (PLATE, DamageKind::Burn, 3, None),
+            (OTHER_PLATE, DamageKind::Burn, 8, None),
+        ])
+    };
+    let taken = |out: &[SimEvent], sum: &mut [u16; 2], more: &mut u32| {
+        for e in out {
+            if let SimEvent::Damage {
+                artificer, amount, ..
+            } = *e
+            {
+                sum[usize::from(artificer.0)] += amount;
+                *more += u32::from(amount == 5);
+            }
+        }
+    };
+    let (mut sum, mut more) = ([0; 2], 0);
+    // In turns: standing, walking on hot ground and a cast at every place within a tick of the walk.
+    let mut sim = seats(hot(), floor(), config(5_000, 600), 2);
+    let (mut ran, mut marks, mut stood) = (0u32, 0, 0);
+    for tick in 0..6_000u32 {
+        let phase = sim.turn();
+        let input = match (sim.needs(), phase.phase) {
+            (Needs::Input(_), TurnPhase::Action)
+                if phase.ticks_in_phase == 100 + 7 * phase.turn =>
+            {
+                act(Act::EndTurn, 0)
+            }
+            (Needs::Input(_), TurnPhase::Action) => press(if tick / 50 % 2 == 0 {
+                buttons::RIGHT
+            } else {
+                buttons::LEFT
+            }),
+            _ => TickInput::default(),
+        };
+        let stood_before = sim.world_stands();
+        let mut out = vec![];
+        sim.tick(input, &mut out);
+        let runs = !stood_before || !sim.world_stands();
+        if stood_before && runs {
+            ran = 0;
+        }
+        let first = runs && ran.is_multiple_of(sim::DAMAGE_TICK);
+        assert_eq!(sim.stats().damage_tick, first, "tick {tick}: {phase:?}");
+        ran += u32::from(runs);
+        marks += u32::from(first);
+        stood += u32::from(!runs);
+        taken(&out, &mut sum, &mut more);
+        for id in [0, 1] {
+            assert_eq!(
+                5_000 - wiz(&sim, id).hp,
+                sum[usize::from(id)],
+                "tick {tick}"
+            );
+        }
+    }
+    assert!(marks >= 10 * sim.turn().turn && stood > 1_000);
+    assert!(
+        sum.iter().all(|n| *n > 0) && more > 0,
+        "{sum:?}, {more} differences"
+    );
+
+    // In Live, past the spawn shields.
+    let live = MatchConfig {
+        mode: MatchMode::Live,
+        ..config(5_000, 600)
+    };
+    let mut sim = seats(hot(), floor(), live, 2);
+    (sum, more) = ([0; 2], 0);
+    for tick in 0..1_200u32 {
+        let walk = press(if tick / 50 % 2 == 0 {
+            buttons::RIGHT
+        } else {
+            buttons::LEFT
+        });
+        let mut out = vec![];
+        sim.tick_multi(&[walk; 2], &mut out);
+        assert_eq!(
+            sim.stats().damage_tick,
+            tick.is_multiple_of(sim::DAMAGE_TICK)
+        );
+        taken(&out, &mut sum, &mut more);
+        for id in [0, 1] {
+            assert_eq!(
+                5_000 - wiz(&sim, id).hp,
+                sum[usize::from(id)],
+                "tick {tick}"
+            );
+        }
+    }
+    assert!(more > 0, "{sum:?}");
+}
