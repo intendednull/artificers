@@ -2002,11 +2002,16 @@ fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
                         text: (*name).into(),
                     });
                     let card = |name| UiAction::Click(ids::CARD_CRAFT_RUNE.named(name).unwrap());
+                    for _ in 0..2 {
+                        core.act(card("pulse"));
+                        core.act(card("split"));
+                        for _ in 0..[1, 3, 9][stage - 2] {
+                            core.act(UiAction::Click(ids::BTN_CRAFT_TUNE_UP.id()));
+                        }
+                        core.act(card("ball"));
+                    }
                     core.act(card("pulse"));
                     core.act(card("split"));
-                    for _ in 0..[4, 14, 60][stage - 2] {
-                        core.act(UiAction::Click(ids::BTN_CRAFT_TUNE_UP.id()));
-                    }
                     let price = core.shell.snapshot_arc();
                     let gas = &price.nodes[&ids::CARD_CRAFT_RUNE.named("gas").unwrap()];
                     dearest = dearest.max(gas.value.as_deref().unwrap().parse::<u32>().unwrap());
