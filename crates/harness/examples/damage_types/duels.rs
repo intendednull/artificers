@@ -122,6 +122,7 @@ fn match_pair(t: &Arc<Tables>, map: &str, seed: u64, trial: Trial, turns: bool) 
         let mut taken = [[0u32; 6]; 2];
         let mut exposure = [Exposure::default(), Exposure::default()];
         let mut choices = [None; 2];
+        let mut opening_ko = false;
         let result = loop {
             if let Needs::Finished(outcome) = sim.needs() {
                 break match outcome {
@@ -151,6 +152,11 @@ fn match_pair(t: &Arc<Tables>, map: &str, seed: u64, trial: Trial, turns: bool) 
                 let inputs = live.each_mut().map(|b| b.input(&sim, &info));
                 sim.tick_multi(&inputs, &mut events);
             }
+            opening_ko |= turns
+                && turn == 0
+                && events
+                    .iter()
+                    .any(|e| matches!(e, SimEvent::Knockout { .. }));
             if sim.stats().damage_tick {
                 for e in &mut exposure {
                     e.next_tick();
@@ -231,7 +237,7 @@ fn match_pair(t: &Arc<Tables>, map: &str, seed: u64, trial: Trial, turns: bool) 
             continue;
         }
         println!(
-            "{tag}\t{seed}\t{map}\t{mode}\t{points}\t{mixed}\t{result}\t{}\t{}\t{}\t{:?}\t{:?}\t{first}",
+            "{tag}\t{seed}\t{map}\t{mode}\t{points}\t{mixed}\t{result}\t{}\t{}\t{}\t{:?}\t{:?}\t{first}\t{opening_ko}",
             sim.tick_count(),
             exposure[mixed].casts.iter().sum::<u32>(),
             exposure[1 - mixed].casts.iter().sum::<u32>(),
@@ -269,13 +275,13 @@ pub(super) fn audit(t: &Arc<Tables>, part: usize, parts: usize, seed: u64) {
     }
 }
 
-pub(super) fn impact(t: &Arc<Tables>, part: usize, parts: usize, seed: u64) {
+pub(super) fn impact(t: &Arc<Tables>, part: usize, parts: usize, seed: u64, both_live: bool) {
     for index in (part..270).step_by(parts) {
         let map = content::builtin::LEVELS[index % content::builtin::LEVELS.len()].0;
         let trial_seed = seed + (index % 180) as u64;
         match_pair(t, map, trial_seed, Trial::Burst, index < 180);
-        if index < 180 {
-            match_pair(t, map, trial_seed, Trial::Full, true);
+        if index < 180 || both_live {
+            match_pair(t, map, trial_seed, Trial::Full, index < 180);
         }
     }
 }

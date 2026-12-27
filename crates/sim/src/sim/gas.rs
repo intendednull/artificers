@@ -44,6 +44,8 @@ pub const CLOUD_DAMAGE: [(&str, u16, DamageKind); 3] = [
     ("steam cloud", 4, DamageKind::Burn),
     ("brine cloud", 4, DamageKind::Choke),
 ];
+/// How long the gas runs after a Gust Wave while the world stands.
+pub(super) const GUST_TICKS: u8 = 60;
 /// Shock per tick from touching charged mist or its own final pulse, before Wet.
 pub const CHARGED_MIST: u16 = 2;
 /// Health that lightning running through a conducting fog takes in one [`crate::DAMAGE_TICK`], however often it
@@ -2322,22 +2324,9 @@ impl Sim {
         ]
     }
 
-    /// Steps the gas field, refreshes its obstacle mask deterministically, applies species forces
-    /// & statuses using head/centre/feet sampling, and ignites flammable CA cells (Opus S1, S3, S4, S6).
-    pub(super) fn step_gas(&mut self, out: &mut Vec<SimEvent>) {
-        if self.state.gas.is_none() {
-            return;
-        }
-        if self.stands && !self.state.gas.as_ref().is_some_and(|g| g.demo) {
-            self.count_field_turn();
-            return;
-        }
+    fn sync_gas_mask_if_due(&mut self) {
         let (w, h) = (self.state.w, self.state.h);
         let tick = self.state.tick;
-        let burn_as = self.tables.flags.burning_as;
-        let lava = self.lava_mat_id();
-        spell_profile!(self, phenomena_ns, self.step_phenomena(lava));
-        self.condense_steam();
         let needs_sync = self.state.gas.as_ref().is_some_and(|g| {
             g.mask_dirty
                 || tick.is_multiple_of(MASK_RESYNC_TICKS)
@@ -2348,6 +2337,41 @@ impl Sim {
         if needs_sync {
             self.sync_gas_mask();
         }
+    }
+
+    /// A Gust Wave while somebody aims moves the clouds at once, for [`GUST_TICKS`]. Only the gas runs: it lights
+    /// nothing, and nobody is pushed, stained or hurt by it.
+    fn blow_waiting_gas(&mut self) {
+        if self.state.turn.gust == 0 {
+            return;
+        }
+        self.state.turn.gust -= 1;
+        self.sync_gas_mask_if_due();
+        let (w, h) = (self.state.w, self.state.h);
+        let tables = self.tables.clone();
+        if let Some(g) = self.state.gas.as_mut() {
+            g.step(w, h, &tables.reactions.field);
+        }
+    }
+
+    /// Steps the gas field, refreshes its obstacle mask deterministically, applies species forces
+    /// & statuses using head/centre/feet sampling, and ignites flammable CA cells (Opus S1, S3, S4, S6).
+    pub(super) fn step_gas(&mut self, out: &mut Vec<SimEvent>) {
+        if self.state.gas.is_none() {
+            return;
+        }
+        if self.stands && !self.state.gas.as_ref().is_some_and(|g| g.demo) {
+            self.count_field_turn();
+            self.blow_waiting_gas();
+            return;
+        }
+        let (w, h) = (self.state.w, self.state.h);
+        let tick = self.state.tick;
+        let burn_as = self.tables.flags.burning_as;
+        let lava = self.lava_mat_id();
+        spell_profile!(self, phenomena_ns, self.step_phenomena(lava));
+        self.condense_steam();
+        self.sync_gas_mask_if_due();
         let (still_active, ignites) = {
             let g = self.state.gas.as_mut().expect("checked is_some");
             let (flowing, ignites) = g.step(w, h, &self.tables.reactions.field);

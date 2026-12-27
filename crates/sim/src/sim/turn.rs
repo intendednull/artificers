@@ -63,6 +63,8 @@ pub(super) struct TurnState {
     /// somebody aims, things only fall and flow ([`Sim::world_stands`]).
     pub world: u16,
     pub world_end: u16,
+    /// Ticks for which the gas still runs after a Gust Wave while the world stands.
+    pub gust: u8,
 }
 
 impl TurnState {
@@ -89,6 +91,7 @@ impl TurnState {
             announce: false,
             world: 0,
             world_end: 0,
+            gust: 0,
         }
     }
 }
@@ -233,6 +236,7 @@ impl Sim {
         } else if t.phase == TurnPhase::Action && !decided {
             (t.world, t.world_end) = (0, crate::WORLD_TICKS_PER_TURN);
         }
+        t.gust = 0;
         t.phase = phase;
         t.ticks_in_phase = 0;
         out.push(SimEvent::PhaseChanged {

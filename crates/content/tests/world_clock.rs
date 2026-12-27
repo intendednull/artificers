@@ -21,10 +21,23 @@ fn scene(blocks: &[(&str, [u16; 4])]) -> Sim {
 
 /// The same with a seed, and `spell` in everybody's first slot.
 fn scene_with(seed: u64, spell: &str, blocks: &[(&str, [u16; 4])]) -> Sim {
+    scene_at([100, 400], seed, spell, blocks)
+}
+
+/// The same with the players at these places.
+fn scene_at(x: [u16; 2], seed: u64, spell: &str, blocks: &[(&str, [u16; 4])]) -> Sim {
     let t = tables();
     let mut init = MatchInit::duel(seed, &t);
     for seat in &mut init.seats {
-        *seat.spellbook.slot_mut(0).unwrap().0 = content::starter::recipe(&t, 0, spell).unwrap();
+        for slot in 0..sim::SLOTS as u8 {
+            // The whole budget is for the first one.
+            let recipe = if slot == 0 { spell } else { "ball" };
+            let recipe = content::starter::recipe(&t, slot.into(), recipe).unwrap();
+            *seat.spellbook.slot_mut(slot).unwrap().0 = recipe;
+        }
+        let gust = |u: &sim::tables::UtilityProps| u.kind == sim::tables::UtilityKind::Gust;
+        let i = t.utilities.iter().position(gust).unwrap();
+        seat.spellbook.swift = sim::UtilityId(i as u8);
     }
     init.config.hp = 1_000;
     init.config.wind = WindPreset::Calm;
@@ -34,7 +47,7 @@ fn scene_with(seed: u64, spell: &str, blocks: &[(&str, [u16; 4])]) -> Sim {
         start_round: 8,
     };
     init.level = Level::flat(512, 288);
-    init.level.spawns = vec![(100, 199), (400, 199)];
+    init.level.spawns = x.map(|x| (x, 199)).to_vec();
     let stone = mat(&t, "Stone");
     for (y, row) in init.level.cells.chunks_mut(512).enumerate() {
         row.fill(if y >= 200 { stone } else { MatId::AIR });
@@ -62,6 +75,15 @@ fn wait(sim: &mut Sim, ticks: u32) -> Vec<SimEvent> {
         sim.tick(TickInput::default(), &mut out);
     }
     out
+}
+
+fn pass_with(sim: &mut Sim, act: Act, aim: u16) {
+    let input = TickInput {
+        aim,
+        act: Some(act),
+        ..TickInput::default()
+    };
+    sim.tick(input, &mut vec![]);
 }
 
 fn pass(sim: &mut Sim) {
@@ -274,5 +296,235 @@ fn events_tell_the_world_s_damage_from_direct_hits() {
     assert!(
         seen.contains(&("gas element:Electricity", DamageKind::Shock, true)),
         "{seen:?}"
+    );
+}
+
+/// Player 1 at x 300 throws `spell` towards player 0 at x 120, `up` tenths of a degree, and then player 0 aims.
+fn after_a_throw(spell: &str, up: i32) -> Sim {
+    let mut sim = scene_at([120, 300], 3, spell, &[]);
+    assert_eq!(sim.turn().active_seat, Some(sim::SeatId(1)));
+    let throw = TickInput {
+        // Half a turn is to the left; more than that is down.
+        aim: (32_768 - up * 65_536 / 3_600) as u16,
+        act: Some(Act::Cast {
+            slot: 0,
+            power: 100,
+        }),
+        ..TickInput::default()
+    };
+    sim.tick(throw, &mut vec![]);
+    while sim.turn().phase != TurnPhase::Action {
+        sim.tick(TickInput::default(), &mut vec![]);
+    }
+    assert_eq!(sim.turn().active_seat, Some(sim::SeatId(0)));
+    assert!(sim.world_stands());
+    sim
+}
+
+fn walk(sim: &mut Sim, buttons: u8, ticks: u32) -> Vec<SimEvent> {
+    let mut out = vec![];
+    for _ in 0..ticks {
+        let step = TickInput {
+            buttons,
+            ..TickInput::default()
+        };
+        sim.tick(step, &mut out);
+    }
+    out
+}
+
+fn explodes(out: &[SimEvent]) -> bool {
+    out.iter().any(|e| matches!(e, SimEvent::Explosion { .. }))
+}
+
+/// A mine on the ground, stuck or sticky, goes off under whoever walks up to it while they aim, and that hit is direct.
+#[test]
+fn a_mine_watches_while_somebody_aims() {
+    for spell in [
+        "ball straight when_near ball explosive",
+        "ball straight sticky when_near ball explosive",
+    ] {
+        let mut sim = after_a_throw(spell, -55);
+        assert_eq!(sim.bodies().len(), 1, "{spell}: it lies there");
+        let mine = sim.bodies()[0].pos.x;
+        assert!(
+            (170..260).contains(&mine),
+            "{spell}: between them, at {mine}"
+        );
+        assert!(!explodes(&wait(&mut sim, 300)), "{spell}: nobody is near");
+        let mut out = vec![];
+        for _ in 0..600 {
+            out.extend(walk(&mut sim, sim::buttons::RIGHT, 1));
+            if explodes(&out) {
+                break;
+            }
+        }
+        assert!(explodes(&out), "{spell}: walked right over it");
+        assert_eq!(sim.turn().phase, TurnPhase::Action, "{spell}");
+        assert!(sim.world_stands(), "{spell}: and the world still stands");
+        out.extend(wait(&mut sim, 60));
+        let mut hits = out.iter().filter_map(|e| match e {
+            SimEvent::Damage {
+                artificer, ticked, ..
+            } if artificer.0 == 0 => Some(*ticked),
+            _ => None,
+        });
+        assert_eq!(hits.next(), Some(false), "{spell}: a direct hit");
+    }
+}
+
+/// What sticks to a player moves with them while they aim: a mine, and a bomb whose fuse waits meanwhile.
+#[test]
+fn what_sticks_to_a_player_follows_while_they_aim() {
+    for spell in [
+        "ball straight sticky when_near ball explosive",
+        "ball straight sticky duration_up duration_up timed_fuse ball explosive",
+    ] {
+        let mut sim = after_a_throw(spell, 0);
+        assert_eq!(sim.bodies().len(), 1, "{spell}: it sticks");
+        let gap = |sim: &Sim| {
+            let (b, w) = (sim.bodies()[0].pos, sim.artificers()[0].pos);
+            (b.x - w.x, b.y - w.y)
+        };
+        let (from, before) = (sim.artificers()[0].pos.x, gap(&sim));
+        assert!(
+            before.0.abs() <= 12 && before.1.abs() <= 14,
+            "{spell}: {before:?}"
+        );
+        let left = sim.pending_fuses().next();
+        for _ in 0..60 {
+            assert!(!explodes(&walk(&mut sim, sim::buttons::LEFT, 1)), "{spell}");
+            assert_eq!(gap(&sim), before, "{spell}");
+        }
+        assert!(
+            sim.artificers()[0].pos.x < from - 20,
+            "{spell}: they walked"
+        );
+        let still = sim.pending_fuses().next();
+        assert_eq!(
+            left.map(|f| (f.1, f.2)),
+            still.map(|f| (f.1, f.2)),
+            "{spell}"
+        );
+        assert_eq!(left.is_some(), spell.contains("timed_fuse"), "{spell}");
+    }
+}
+
+/// Every fuse at rest waits, whatever it lies in, and burns on after the pass: a ball on the floor, a sticky one, and the
+/// mark that a line leaves behind.
+#[test]
+fn a_fuse_at_rest_waits_and_then_burns_on() {
+    for (spell, up) in [
+        ("ball duration_up duration_up timed_fuse ball", -55),
+        (
+            "ball straight sticky duration_up duration_up timed_fuse ball",
+            -55,
+        ),
+        ("line duration_up duration_up timed_fuse ball", 300),
+    ] {
+        let mut sim = after_a_throw(spell, up);
+        let left = |sim: &Sim| sim.pending_fuses().next().map(|f| f.1);
+        let before = left(&sim).unwrap_or_else(|| panic!("{spell}: no fuse"));
+        wait(&mut sim, 500);
+        assert_eq!(left(&sim), Some(before), "{spell}");
+        pass(&mut sim);
+        wait(&mut sim, 99);
+        assert_eq!(left(&sim), Some(before - 100), "{spell}");
+        let mut released = false;
+        for _ in 0..2_000 {
+            released |= wait(&mut sim, 1)
+                .iter()
+                .any(|e| matches!(e, SimEvent::BodySpawned { .. }));
+            if sim.turn().phase == TurnPhase::Action {
+                pass(&mut sim);
+            }
+        }
+        assert!(released, "{spell}: it goes off in the end");
+    }
+}
+
+/// A charge falls when what it lies on is gone, also while somebody aims.
+#[test]
+fn a_resting_charge_falls_when_its_floor_goes() {
+    let mut sim = after_a_throw("ball duration_up duration_up timed_fuse ball", -55);
+    let at = sim.bodies()[0].pos;
+    for y in 200..230 {
+        for x in at.x - 12..at.x + 12 {
+            sim.paint_cell(x as u16, y, MatId::AIR);
+        }
+    }
+    wait(&mut sim, 90);
+    assert!(sim.world_stands());
+    assert!(
+        sim.bodies()[0].pos.y > at.y + 15,
+        "{:?} from {at:?}",
+        sim.bodies()[0].pos
+    );
+}
+
+/// A Gust Wave blows a cloud away while its caster still aims, and only that: nobody is hurt or pushed by the gas.
+#[test]
+fn a_gust_moves_a_waiting_cloud_at_once() {
+    let mut sim = scene_with(3, "gas element:Slime duration_up", &[]);
+    let me = sim.turn().active_seat.unwrap().0;
+    pass_with(
+        &mut sim,
+        Act::Cast {
+            slot: 0,
+            power: 100,
+        },
+        if me == 0 { 0 } else { 32_768 },
+    );
+    while sim.turn().phase != TurnPhase::Action {
+        wait(&mut sim, 1);
+    }
+    let cloud = |sim: &Sim| sim.gas_snapshot().map(|g| g.brine.clone());
+    let before = cloud(&sim).expect("a cloud");
+    wait(&mut sim, 200);
+    assert_eq!(cloud(&sim).as_ref(), Some(&before), "it stands");
+    let hp: Vec<_> = sim.artificers().iter().map(|w| w.hp).collect();
+    let other = sim.artificers()[usize::from(me)].pos;
+    pass_with(
+        &mut sim,
+        Act::Swift { power: 100 },
+        if me == 0 { 32_768 } else { 0 },
+    );
+    assert_eq!(sim.turn().phase, TurnPhase::Action);
+    wait(&mut sim, 60);
+    let after = cloud(&sim);
+    assert_ne!(after.as_ref(), Some(&before), "blown away");
+    wait(&mut sim, 200);
+    assert_eq!(cloud(&sim), after, "and it stands again");
+    assert_eq!(
+        sim.artificers().iter().map(|w| w.hp).collect::<Vec<_>>(),
+        hp
+    );
+    assert!(
+        (sim.artificers()[usize::from(me)].pos.x - other.x).abs() < 40,
+        "the gust itself may push"
+    );
+}
+
+/// A black hole that lasts over turns doesn't pull on a player who only thinks.
+#[test]
+fn a_lasting_black_hole_waits_too() {
+    let mut sim = after_a_throw(
+        "line black_hole force_up force_up duration_up duration_up",
+        -30,
+    );
+    assert!(sim.active_phenomena().next().is_some(), "it is there");
+    // It has drawn them in. They walk off unhindered and come to rest.
+    let drawn = sim.artificers()[0].pos.x;
+    walk(&mut sim, sim::buttons::LEFT, 45);
+    wait(&mut sim, 60);
+    let at = sim.artificers()[0].pos;
+    assert!(at.x < drawn - 15, "{drawn} to {}", at.x);
+    wait(&mut sim, 600);
+    assert_eq!(sim.artificers()[0].pos, at);
+    pass(&mut sim);
+    wait(&mut sim, 200);
+    assert!(
+        sim.artificers()[0].pos.x > at.x + 5,
+        "after the pass it pulls again"
     );
 }
