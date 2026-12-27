@@ -368,7 +368,7 @@ fn choice(
                 }),
             ));
             if let Some(tip) = &n.tooltip {
-                let damage = craft::damage_details(&tip.chips);
+                let damage = craft::damage_details(&tip.chips, compact, false);
                 if !damage.is_empty() {
                     body.spawn(Node {
                         width: Val::Percent(100.),

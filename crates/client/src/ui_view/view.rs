@@ -3263,7 +3263,7 @@ fn spawn_forge_right_compact(
         if let Some(node) = snap.nodes.get(&summary_id) {
             craft::mixing(bar, t, node);
             bar.spawn((
-                Text::new(craft::spell_details(node)),
+                Text::new(craft::spell_details(node, true)),
                 t.body_font_px(11.0),
                 TextColor(t.cyan),
                 Bind {
@@ -8036,7 +8036,7 @@ fn readout<'a>(
         if s == "readout.craft.spell_stats" {
             craft::mixing(c, t, n);
             c.spawn((
-                Text::new(craft::spell_details(n)),
+                Text::new(craft::spell_details(n, false)),
                 t.body_font(0.75),
                 TextColor(t.parchment),
                 Bind {
@@ -8089,7 +8089,7 @@ pub fn refresh(
             }
             Part::Value => value_text(&b.id, n),
             Part::CanvasStatus => touch_canvas::status(n),
-            Part::SpellDetails => craft::spell_details(n),
+            Part::SpellDetails => craft::spell_details(n, snap.layout == LayoutMode::CompactTouch),
             Part::LabelValue => {
                 let (label, value) = match over {
                     Some((_, label, value)) => (label, value),
