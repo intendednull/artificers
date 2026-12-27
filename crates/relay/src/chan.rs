@@ -652,3 +652,23 @@ mod share_tests {
         )));
     }
 }
+
+#[cfg(test)]
+mod portion_tests {
+    use super::*;
+    #[test]
+    fn room_share_snapshot_with_a_room_update() {
+        let (mut t, _peer) = channel(Arc::default());
+        let bytes = vec![1; 400 << 10];
+        for (i, chunk) in bytes.chunks(proto::SNAPSHOT_CHUNK_BYTES).enumerate() {
+            let frame = proto::encode(&proto::ServerMsg::SnapshotChunk {
+                transfer_id: 1,
+                offset: (i * proto::SNAPSHOT_CHUNK_BYTES) as u32,
+                bytes: chunk.to_vec(),
+            });
+            t.send(&frame).unwrap();
+        }
+        t.send(&proto::encode(&proto::ServerMsg::Pong)).unwrap();
+        assert!(t.send_spare_bytes() > 64 << 10);
+    }
+}
