@@ -1099,14 +1099,18 @@ impl Sim {
             let dvy = mag * i64::from(uy) / dd - mag * 60 / 100;
             Some((fall, Impulse(dvx, dvy)))
         };
+        let old = chain && self.state.books[0].name == "Before";
         for (w, candidate) in self.state.artificers.iter_mut().zip(shoves) {
             // A spent slot with no candidate was spent in an earlier step.
-            if !w.alive || (chain && w.dealt[BLAST_SLOT] > 0 && candidate.is_none()) {
+            if !w.alive || (chain && !old && w.dealt[BLAST_SLOT] > 0 && candidate.is_none()) {
                 continue;
             }
             let c = w.centre();
             if let Some((fall, mut kick)) = impulse(c.x - x, c.y - y) {
-                if chain {
+                if old {
+                    kick.launch(w);
+                    status::tick(&t, w, if Some(blast)==t.flags.chain_blast {30} else {b.damage}, DamageKind::Blast, DamageCause::Blast,seat(by),out);
+                } else if chain {
                     // A lone powder shove has to carry a keg. Scale the player's
                     // impulse only. Bodies still get the original per-grain push.
                     if Some(blast) == t.flags.chain_blast {

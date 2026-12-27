@@ -1,0 +1,60 @@
+//! Same Gallows test stage and input. The book label selects the film's rules.
+use sim::{Act, MatId, Needs, Sim, SimEvent, TickInput, TurnPhase};
+#[path = "league/film.rs"]
+mod film;
+fn main() {
+    let file = std::env::args().nth(1).unwrap();
+    let (t, _) = harness::play::content().unwrap();
+    let mut level = content::builtin::levels().unwrap().into_iter()
+        .find(|(m,_)| *m == "gallows_bridges").unwrap().1;
+    let mut book = t.default_spellbook.clone();
+    book.name = file.clone();
+    for s in book.spells.iter_mut().chain(&mut book.ultimates) { s.0.clear(); }
+    book.spells[0] = content::starter::recipe(&t, 0, "ball straight element:Fire explosive").unwrap();
+    let mut config = sim::MatchConfig::duel();
+    config.hp = 300;
+    let mat = |s: &str| MatId(t.materials.iter().position(|m| m.name == s).unwrap() as u8);
+    level.meta.spawns = vec![[189, 155], [295, 155]];
+    let mut rect = |a,b,c,d,m| {
+        for y in b..=d {
+            for x in a..=c { level.cells[y*512usize+x] = m; }
+        }
+    };
+    rect(114usize,0usize,398usize,155usize,MatId::AIR);
+    rect(118,156,394,161,mat("Stone"));
+    rect(118,162,394,164,mat("Wood"));
+    for x in [230,244,258,272] {
+        rect(x,142,x+13,155,mat("Wood"));
+        rect(x+1,143,x+12,154,mat("Gunpowder"));
+    }
+    assert!(level.validate(&t).ok(), "{:?}", level.validate(&t));
+    let seats = [0,1].map(|i|content::LocalSeat{team:sim::TeamId(i),spellbook:book.clone(),skin:None});
+    let (start, blobs) = content::local_start(4, config, &level, &seats).unwrap();
+    let init = content::resolve(&start, &blobs, &t).unwrap();
+    let mut sim = Sim::new(t.clone(), &init).unwrap();
+    let mut inputs = Vec::new();
+    let mut out = vec![];
+    let mut cast=false;
+    while sim.tick_count()<1400 {
+        let tick = sim.tick_count();
+        if sim.turn().turn>0 && matches!(sim.needs(),Needs::Input(_)) || matches!(sim.needs(),Needs::Finished(_)) {break;}
+        let mut input=TickInput::default();
+        if tick>=90 && !cast && sim.turn().phase==TurnPhase::Action {
+            input.aim=if sim.turn().active_seat==Some(sim::SeatId(0)) {0} else {32768};
+            input.act=Some(Act::Cast{slot:0,power:100});
+            cast=true;
+        }
+        if let Needs::Input(seat)=sim.needs(){inputs.push((seat,sim.turn().turn,input));}
+        out.clear();
+        sim.tick(input,&mut out);
+        for e in &out {
+            if matches!(e,SimEvent::Damage{..}|SimEvent::Cast{..}|SimEvent::InputRejected{..}) {println!("{tick} {e:?}");}
+        }
+        if tick%3==0 && tick>=90 && tick<=280 {
+            let p=sim.artificers()[1];
+            println!("at {tick} {} {} {}",p.pos.x,p.pos.y,p.hp);
+        }
+    }
+    let bytes=film::save(&t,&level,&init,&inputs,&["Fuse","Catch"],sim.state_hash()).unwrap();
+    std::fs::write(format!("duel/{file}.artreplay"),bytes).unwrap();
+}
