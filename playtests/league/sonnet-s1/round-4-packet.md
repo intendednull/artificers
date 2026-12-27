@@ -35,7 +35,8 @@ Snow freeze a thin track, and Electricity charges the pool. The Ball itself flie
 
 **Nobody stays buried at the top edge of the map (SIM 40).**
 
-**Four maps start duels elsewhere.** Crystal Conduit, Drowned Apothecary, Volcanic Forge and Belltower Foundry. At a table all four starting places are taken.
+**Seven maps start duels elsewhere.** Crystal Conduit, Drowned Apothecary, Volcanic Forge, Belltower Foundry, Skyforge Aqueducts, Alchemist's Cistern and
+Frozen Reliquary. At a table all four starting places are taken.
 `maps` in `catalog.json` has every place. Duels start 228 to 444 px apart, while the nearest rival at a table stands 84 to 336 px away.
 
 **One damage clock, twice a second (SIM 43).** Every 30 world ticks (half a second), the world takes a damage tick. After a cast or pass
