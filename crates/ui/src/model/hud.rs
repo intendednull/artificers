@@ -2478,6 +2478,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_a_player_who_was_in_the_match_is_told_it_is_too_late_to_return() {
+        for started in [false, true] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            let mut lobby = two_player_lobby();
+            lobby.started = started;
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(lobby),
+                seat: Some(SeatId(0)),
+            });
+            m.update(UiAction::JoinFailed(proto::ErrorCode::InProgress));
+            let view = m.view();
+            let (id, expected) = if started {
+                (
+                    ids::TOAST_LOBBY_LATE_RETURN,
+                    "It's too late to rejoin this match.",
+                )
+            } else {
+                (
+                    ids::TOAST_LOBBY_HOST_LEFT,
+                    "The match started while you were away",
+                )
+            };
+            assert_eq!(view.nodes[&id.id()].label, expected);
+        }
+    }
+
     fn local_action_model() -> UiModel {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);

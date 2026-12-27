@@ -10612,7 +10612,159 @@ pub(crate) mod tests {
         )
     }
 
-    /// A Live Trial just started over emulated links, one human peer per seat.
+    #[test]
+    fn short_and_long_returns_in_turns_and_live_play() {
+        for mode in [MatchMode::Duel, MatchMode::Live] {
+            for gap in [1_000, 10_000] {
+                return_during_a_hit(mode, gap, false);
+            }
+        }
+    }
+
+    #[test]
+    fn a_fresh_live_page_stays_quiet_through_a_second_drop() {
+        return_during_a_hit(MatchMode::Live, 10_000, true);
+    }
+
+    fn return_during_a_hit(mode: MatchMode, gap: u64, fresh: bool) {
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            pipes,
+            dials,
+            base,
+            mut t,
+        } = netem_match(mode, 2, 0, 0, 0, 0, Recovery::Tcp, None, 23, Some(5000));
+        let mut idle = HumanFrame::default();
+        for _ in 0..100 {
+            t += 16;
+            link.clock.set(t);
+            room.pump(base + t);
+            for p in &mut peers {
+                p.step(16, &mut idle);
+                p.records.clear();
+            }
+        }
+        let live = mode == MatchMode::Live;
+        let caster = if live || peers[0].human_turn() { 0 } else { 1 };
+        let away = 1 - caster;
+        let mut down = HumanFrame {
+            aim: 16_384,
+            ..Default::default()
+        };
+        let token = peers[away].session.token().cloned();
+        pipes[away].borrow_mut().cut = Some([false; 2]);
+        let mut truth = Show::default();
+        let mut elapsed = 0;
+        while elapsed < gap {
+            t += 16;
+            link.clock.set(t);
+            room.pump(base + t);
+            if elapsed == 128 {
+                peers[caster].m.as_mut().unwrap().pending = Some(Act::Cast { slot: 5, power: 30 });
+            }
+            peers[caster].step(16, &mut down);
+            for (_, ev) in peers[caster].records.drain(..) {
+                ev.iter().for_each(|e| truth.add(e));
+            }
+            elapsed += 16;
+        }
+        assert_eq!(truth.casts, 1, "{mode:?} gap={gap}");
+        assert!(truth.damage > 0, "{mode:?} gap={gap}");
+
+        // Stop the room clock here. Let the page finish the exact same log.
+        let (client, server, pipe) = NetemEnd::pair(link.clone(), 99);
+        room.accept(server).unwrap();
+        let dial = dials[away].clone();
+        dial.borrow_mut().push_back(AnyTransport(Box::new(client)));
+        if fresh {
+            peers[away] = Net::new_with_token(
+                Link::Remote,
+                "NETEM1",
+                "Ada",
+                TransportKind::Relay,
+                token,
+                Box::new(move || dial.borrow_mut().pop_front().unwrap()),
+            );
+        }
+        let read = |room: &mut RoomHost<NetemEnd>, p: &mut Net| {
+            for _ in 0..16 {
+                room.pump(base + link.clock.get());
+                p.pump();
+            }
+        };
+        let reference = fresh.then(|| {
+            let other = &mut peers[caster];
+            read(&mut room, other);
+            other.step(100, &mut idle);
+            (
+                other.session.lockstep().unwrap().sim().score.clone(),
+                other.m.as_ref().unwrap().log.clone(),
+            )
+        });
+        let p = &mut peers[away];
+        read(&mut room, p);
+        if fresh {
+            p.begin_match();
+            p.step(16, &mut idle);
+            assert!(p.replaying_history && p.records.is_empty());
+            pipe.borrow_mut().cut = Some([false; 2]);
+            let (client, server, _) = NetemEnd::pair(link.clone(), 100);
+            room.accept(server).unwrap();
+            dials[away]
+                .borrow_mut()
+                .push_back(AnyTransport(Box::new(client)));
+            link.clock.set(t + 50);
+            read(&mut room, p);
+            assert!(p.replaying_history);
+        }
+        assert_eq!(p.reconnects, 1);
+        let mut shown = Show::default();
+        for _ in 0..60 {
+            p.step(16, &mut idle);
+            for (_, ev) in p.records.drain(..) {
+                ev.iter().for_each(|e| shown.add(e));
+            }
+            if !p.catching_up() && p.held.is_empty() {
+                break;
+            }
+        }
+        assert!(!p.catching_up());
+        let short = gap <= catch_up::FREEZE_MS;
+        assert_eq!(shown.casts, u32::from(short));
+        assert_eq!(shown.damage, if short { truth.damage } else { 0 });
+        assert_eq!(p.cast_seq, 1);
+        assert_eq!(p.recent_casts.back().unwrap().shown, short);
+        assert!(!p.m.as_ref().unwrap().log.is_empty());
+        if !short {
+            assert!(p.callout.is_none() && p.held.is_empty());
+        }
+        if let Some((score, log)) = reference {
+            assert_eq!(p.session.lockstep().unwrap().sim().score, score);
+            assert_eq!(p.m.as_ref().unwrap().log, log);
+            // A later live cast should be shown exactly once.
+            let before = p.cast_seq;
+            for f in 0..80 {
+                t += 16;
+                link.clock.set(t + 50);
+                room.pump(base + link.clock.get());
+                if f == 3 {
+                    p.m.as_mut().unwrap().pending = Some(Act::Cast { slot: 5, power: 30 });
+                }
+                p.step(16, &mut down);
+                for (_, ev) in p.records.drain(..) {
+                    ev.iter().for_each(|e| shown.add(e));
+                }
+            }
+            assert_eq!(p.cast_seq, before + 1);
+            assert_eq!(shown.casts, 1);
+            assert!(shown.damage > 0 && p.recent_casts.back().unwrap().shown);
+        }
+        EMULATED_CLOCK.set(None);
+    }
+
+    /// A match just started over emulated links, one human peer per seat.
     struct NetemRoom {
         link: Rc<NetemLink>,
         room: RoomHost<NetemEnd>,
@@ -10637,14 +10789,24 @@ pub(crate) mod tests {
         seed: u64,
         hp: Option<u16>,
     ) -> NetemRoom {
-        netem_room_with_bots(
-            seats, 0, rtt_ms, loss_ppm, jitter_ms, recovery, burst, seed, hp,
+        netem_match(
+            MatchMode::Live,
+            seats,
+            0,
+            rtt_ms,
+            loss_ppm,
+            jitter_ms,
+            recovery,
+            burst,
+            seed,
+            hp,
         )
     }
 
     /// [`netem_room`] with `bots` Tactical bots, driven by the first peer.
     #[allow(clippy::too_many_arguments)]
-    fn netem_room_with_bots(
+    fn netem_match(
+        mode: MatchMode,
         seats: usize,
         bots: usize,
         rtt_ms: u64,
@@ -10731,7 +10893,7 @@ pub(crate) mod tests {
         let (_, blob) = level_table()[index].clone();
         peers[0].session.set_level(blob).unwrap();
         let mut cfg = peers[0].session.lobby().unwrap().config.clone();
-        cfg.mode = MatchMode::Live;
+        cfg.mode = mode;
         if let Some(hp) = hp {
             cfg.hp = hp;
         }
@@ -10753,7 +10915,7 @@ pub(crate) mod tests {
         settle(&mut room, &mut peers, 2_000, &mut t);
         for (i, p) in peers.iter_mut().enumerate() {
             p.begin_match();
-            assert!(p.is_live_match(), "peer {i} of {seats}: live match started");
+            assert_eq!(p.is_live_match(), mode == MatchMode::Live, "peer {i}");
         }
         for pipe in &pipes {
             pipe.borrow_mut().bundle_arrivals.clear();
@@ -11962,7 +12124,8 @@ pub(crate) mod tests {
             base,
             mut t,
             ..
-        } = netem_room_with_bots(
+        } = netem_match(
+            MatchMode::Live,
             2,
             bots,
             rtt_ms,
