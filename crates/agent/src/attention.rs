@@ -137,8 +137,8 @@ mod tests {
 
     use super::*;
 
-    /// Two players cast up into the air every second, the third never does a thing. The nearer of the
-    /// two goes looking for the third, and the other one only if that takes too long.
+    /// Two players keep firing straight up, the third never does a thing. The nearer of the two goes
+    /// looking for the third, and the other one only if that takes too long.
     #[test]
     fn one_bot_after_another_is_drawn_to_whoever_keeps_out_of_the_fight() {
         let files = content::builtin::files();
@@ -147,6 +147,7 @@ mod tests {
         let mut init = MatchInit::duel(3, &t);
         init.config.mode = MatchMode::Live;
         init.config.sudden_death.calamity = None;
+        init.config.hp = 30_000;
         init.level = Level::flat(1024, 288);
         init.level.spawns = vec![(100, 192), (400, 192), (900, 192)];
         for (i, cell) in init.level.cells.iter_mut().enumerate() {
@@ -155,12 +156,13 @@ mod tests {
         init.seats.push(init.seats[0].clone());
         for (i, s) in init.seats.iter_mut().enumerate() {
             s.team = TeamId(i as u8);
-            *s.spellbook.slot_mut(0).unwrap().0 =
-                content::starter::recipe(&t, 0, "ball element:Water").unwrap();
+            *s.spellbook.slot_mut(0).unwrap().0 = content::starter::recipe(&t, 0, "ball").unwrap();
         }
         let mut sim = Sim::new(t, &init).unwrap();
         let mut minds = [Attention::default(), Attention::default()];
         let mut since = [None, None];
+        let mut casts = [0, 0];
+        let mut ev = vec![];
         for tick in 0..1_400u32 {
             let actors = sim.artificers();
             for (i, mind) in minds.iter_mut().enumerate() {
@@ -176,9 +178,18 @@ mod tests {
                 act: (tick % 60 == 0).then_some(Act::Cast { slot: 0, power: 40 }),
                 ..TickInput::default()
             };
-            sim.tick_multi(&[up, up, TickInput::default()], &mut vec![]);
+            sim.tick_multi(&[up, up, TickInput::default()], &mut ev);
+            for e in ev.drain(..) {
+                if let sim::SimEvent::Cast { artificer, .. } = e {
+                    casts[usize::from(artificer.0)] += 1;
+                }
+            }
         }
         let [far, near] = since;
+        assert!(
+            casts.iter().all(|n| *n >= 20),
+            "both stay in the fight: {casts:?}"
+        );
         let quiet = OPENING_TICKS + QUIET_TICKS;
         assert!(
             near.is_some_and(|t| (quiet - 2..quiet + 2).contains(&t)),
