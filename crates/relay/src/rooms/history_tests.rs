@@ -121,6 +121,78 @@ fn history_is_shared_by_ipv6_prefix() {
     );
 }
 
+/// Builds a live room with a 32 KiB map floor and 180 s of six-seat moving history,
+/// ready to export and adopt into a relay's shared history pool.
+pub(crate) fn live_room_with_map(code: &str, seed: u32, map_bytes: usize) -> RoomCore {
+    let mut cfg = RoomConfig::new(RoomCode(code.into()), RoomKind::Relay);
+    cfg.away_grace_ms = u64::MAX / 4;
+    let mut r = RoomCore::new(cfg);
+    for i in 1..=6u16 {
+        let hello = ClientMsg::Hello {
+            proto: PROTO_VERSION,
+            sim_id: 1,
+            room: RoomCode(code.into()),
+            role: Role::Player,
+            name: "Ada".into(),
+            token: None,
+            resume_seq: None,
+        };
+        r.handle(0, ConnId(i), hello, [i as u8; 16]);
+    }
+    let mut bytes = vec![7u8; map_bytes];
+    bytes[..4].copy_from_slice(&seed.to_le_bytes());
+    let level = BlobHash::of(&bytes);
+    for (n, part) in bytes.chunks(proto::room::BLOB_CHUNK).enumerate() {
+        r.handle(
+            0,
+            ConnId(1),
+            ClientMsg::Blob {
+                hash: level,
+                offset: (n * proto::room::BLOB_CHUNK) as u32,
+                bytes: part.to_vec(),
+            },
+            [1; 16],
+        );
+    }
+    let mut config = MatchConfig::duel();
+    config.mode = MatchMode::Live;
+    for op in [LobbyOp::SetConfig(config), LobbyOp::SetLevel(level)] {
+        r.handle(0, ConnId(1), ClientMsg::Lobby(op), [0; 16]);
+    }
+    for i in 1..=6u16 {
+        for op in [LobbyOp::BlobOk(level), LobbyOp::SetReady(true)] {
+            r.handle(5_000, ConnId(i), ClientMsg::Lobby(op), [0; 16]);
+        }
+    }
+    r.handle(5_000, ConnId(1), ClientMsg::Lobby(LobbyOp::Start), [0; 16]);
+    assert!(r.is_live());
+    for t in (0..180_001u64).step_by(33).chain([180_001]) {
+        let now = 5_000 + t;
+        for i in 1..=6u16 {
+            if t % 990 == 0 {
+                r.handle(now, ConnId(i), ClientMsg::Ping, [0; 16]);
+            }
+            let f = |a: u64| TickInput {
+                aim: ((t + a) % 900) as _,
+                ..Default::default()
+            };
+            let frames = Frames::encode(&[f(0), f(1)]);
+            r.handle(
+                now,
+                ConnId(i),
+                ClientMsg::LiveInput {
+                    seat: SeatId(i as u8 - 1),
+                    frames,
+                },
+                [0; 16],
+            );
+        }
+        r.tick(now);
+    }
+    assert_eq!(r.file_bytes(), map_bytes);
+    r
+}
+
 /// Exercise the same admission path used after a move, including the last partial page.
 pub(crate) fn full_pool(pool: &Pool) -> Vec<RoomCore> {
     let saved = trial(&Pool::default(), None, 6, true, 180_001).export(185_000);
@@ -131,6 +203,37 @@ pub(crate) fn full_pool(pool: &Pool) -> Vec<RoomCore> {
     }
     assert_eq!(pool.bytes(), SERVER_BYTES);
     rooms
+}
+
+#[test]
+fn adopted_live_rooms_attach_history_before_returning() {
+    use super::{Clock, Entropy, Rooms};
+    use crate::siblings::Siblings;
+
+    let rooms = Rooms::start(
+        Entropy::open().unwrap(),
+        Clock::new(),
+        Siblings::None,
+        "m-hist".into(),
+    )
+    .unwrap();
+    let template = live_room_with_map("ABC123", 1, crate::shares::ROOM_MAP_FLOOR);
+    let expected = template.history_bytes();
+    assert!(expected > 0);
+    let exported = template.export(185_000);
+
+    for i in 0..48usize {
+        let code = format!("H{i:05}");
+        let room =
+            RoomCore::import(rooms.room_config("ABC123".into()), &exported, 200_000).unwrap();
+        rooms.adopt(&code, room, 100).unwrap();
+        assert!(rooms.history.bytes() > 0);
+        assert!(rooms.history.bytes() <= SERVER_BYTES);
+        if i == 0 {
+            assert_eq!(rooms.history.bytes(), expected);
+        }
+    }
+    assert_eq!(rooms.history.bytes(), SERVER_BYTES);
 }
 
 #[test]

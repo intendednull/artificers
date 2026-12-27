@@ -545,6 +545,7 @@ async fn try_handoff(
     let weight = host
         .room()
         .file_bytes()
+        .saturating_add(host.room().history_bytes())
         .clamp(MIN_HANDOFF_BYTES, HANDOFF_BUDGET_BYTES) as u32;
     let Ok(_permit) = rooms.handoff_out.try_acquire_many(weight) else {
         return HandoffResult::Deferred;

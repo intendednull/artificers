@@ -9,7 +9,7 @@ use net::{
     TransportEvent, TransportKind, WsNative,
 };
 use proto::room::BLOB_CHUNK;
-use proto::testkit::{FakeRules, FakeSim, default_spellbook};
+use proto::testkit::{FakeRules, FakeSim};
 use proto::{
     BlobHash, ClientMsg, ConnId, ErrorCode, LevelAck, LobbyOp, LockstepSim, MatchConfig, MatchMode,
     MatchStart, PROTO_VERSION, Role, RoomCode, RoomConfig, RoomCore, RoomKind, ServerMsg,
@@ -321,7 +321,7 @@ fn pump_until(
 fn live_reconnect_succeeds_when_shared_files_are_full() {
     let rt = runtime();
     let relay = start_relay(&rt, "live-full");
-    // Require donor snapshots after 6 live ticks so a reloading player uses snapshot sync.
+    // Require donor snapshots after 6 live ticks so a late/reloading Lab player uses snapshot sync.
     relay.set_live_timings(6, 2_000, 10_000, 30_000);
     let addr = relay.addr;
     let t0 = Instant::now();
@@ -339,21 +339,9 @@ fn live_reconnect_succeeds_when_shared_files_are_full() {
     let live_map = vec![0x2A; 16 << 10];
     let live_hash = p1.set_level(live_map).unwrap();
     p1.lobby_op(LobbyOp::SetConfig(MatchConfig {
-        mode: MatchMode::Live,
+        mode: MatchMode::Sandbox,
         ..MatchConfig::duel()
     }))
-    .unwrap();
-    let s1 = p1.owned_seats()[0];
-    let s2 = p2.owned_seats()[0];
-    p1.lobby_op(LobbyOp::SetSpellbook {
-        seat: s1,
-        spellbook: default_spellbook("Ada"),
-    })
-    .unwrap();
-    p2.lobby_op(LobbyOp::SetSpellbook {
-        seat: s2,
-        spellbook: default_spellbook("Bo"),
-    })
     .unwrap();
 
     pump_until(t0, &mut [&mut p1, &mut p2], Duration::from_secs(5), |ss| {
@@ -362,17 +350,10 @@ fn live_reconnect_succeeds_when_shared_files_are_full() {
             && ss[0].lobby().is_some_and(|l| {
                 l.level == Some(live_hash)
                     && l.seats.iter().all(|s| s.level_ack == LevelAck::Ok)
-                    && l.config.mode == MatchMode::Live
+                    && l.config.mode == MatchMode::Sandbox
             })
     });
-    p1.lobby_op(LobbyOp::SetReady(true)).unwrap();
-    p2.lobby_op(LobbyOp::SetReady(true)).unwrap();
-    pump_until(t0, &mut [&mut p1, &mut p2], Duration::from_secs(5), |ss| {
-        ss[0]
-            .lobby()
-            .is_some_and(|l| l.seats.iter().all(|s| s.ready))
-    });
-    p1.lobby_op(LobbyOp::Start).unwrap();
+    p1.start_open_session().unwrap();
 
     pump_until(t0, &mut [&mut p1, &mut p2], Duration::from_secs(10), |ss| {
         ss[0]
