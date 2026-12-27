@@ -32,6 +32,8 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
       for (let i = 1; i <= 8; i++) { await touch('touchMove', at.y + 80 - dy * i / 8); await sleep(20); }
       await touch('touchEnd', null);
     } else {
+      await send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...at});
+      await synced();
       await send('Input.dispatchMouseEvent', {type: 'mouseWheel', x: at.x, y: at.y, deltaX: 0, deltaY: dy});
     }
     await sleep(150);

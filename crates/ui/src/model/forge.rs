@@ -33,7 +33,7 @@ pub const TESTBOX_H: i32 = 120;
 const FILTERS: &[&str] = &["all", "delivery", "modifier", "trigger", "enhancement"];
 
 /// Spellcraft state. Edits go to a draft of the whole list of books; save commits it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ForgeState {
     /// Index of the open book in the draft, or of the equipped one in the saved list.
     pub sel: usize,
@@ -73,28 +73,6 @@ impl ForgeState {
             self.on_entry.0
         } else {
             self.sel
-        }
-    }
-}
-
-impl Default for ForgeState {
-    fn default() -> Self {
-        ForgeState {
-            sel: 0,
-            spell: 0,
-            undo_clear: None,
-            trial: None,
-            util_open: false,
-            filter: 0,
-            slot: None,
-            picked: false,
-            start: 0,
-            stamp: 0,
-            testbox_readout: None,
-            work: None,
-            undo_remove: None,
-            on_entry: (0, 0),
-            waiting_code: String::new(),
         }
     }
 }
