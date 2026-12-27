@@ -221,6 +221,8 @@ pub(crate) struct LiveHashBucket {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ActiveSnapshot {
+    buffer: Vec<u8>,
+    state_hash: Option<u64>,
     pub transfer_id: u32,
     pub donor: ConnId,
     pub tick: u32,
@@ -252,6 +254,7 @@ pub(crate) struct CompletedSnapshot {
 /// Live Trial and Open-Session Sandbox room state (`Phase::Live`).
 #[derive(Clone, Debug)]
 pub(crate) struct LivePlay {
+    pages: Option<Pages>,
     pub open_session: bool,
     pub epoch: u32,
     /// Wall-clock ms when `tick == 0` of the current epoch started.
@@ -327,6 +330,7 @@ impl LivePlay {
             next_transfer_id: 1,
             active_snapshot: None,
             last_completed_snapshot: None,
+            pages: None,
             waiting_snapshot: Vec::new(),
             last_snapshot_req_ms: None,
             last_epoch_restart_ms: None,
@@ -384,6 +388,7 @@ impl LivePlay {
             next_transfer_id: 1,
             active_snapshot: None,
             last_completed_snapshot: None,
+            pages: None,
             waiting_snapshot: Vec::new(),
             last_snapshot_req_ms: None,
             last_epoch_restart_ms: None,
@@ -502,10 +507,11 @@ impl RoomCore {
     /// Milliseconds until the next Live / Open-Session bundle closes or the next replay portion
     /// is due (`None` when idle outside live mode).
     pub fn next_wake_ms(&self, now: u64) -> Option<u64> {
-        let replaying = self
-            .conns
-            .iter()
-            .any(|c| !c.files.is_empty() || c.replay_next_seq.is_some());
+        let replaying = matches!(&self.phase,Phase::Live(l) if l.pages.is_some())
+            || self
+                .conns
+                .iter()
+                .any(|c| !c.files.is_empty() || c.replay_next_seq.is_some());
         let Phase::Live(l) = &self.phase else {
             return replaying.then_some(LIVE_REPLAY_WAKE_MS);
         };
@@ -1038,6 +1044,7 @@ impl RoomCore {
 
         // 5. Prune expired completed-snapshot record.
         if let Phase::Live(l) = &mut self.phase
+            && l.pages.is_none()
             && l.last_completed_snapshot
                 .as_ref()
                 .is_some_and(|c| now.saturating_sub(c.completed_at) >= COMPLETED_SNAPSHOT_KEEP_MS)
@@ -1303,6 +1310,7 @@ impl RoomCore {
                         l.pending_split_restart = true;
                     }
                 } else {
+                    self.disconnect_syncing(out);
                     self.phase = Phase::Desynced(tick);
                     self.broadcast(&ServerMsg::Desync { turn: tick }, out);
                     self.broadcast_lobby(out);
@@ -1383,6 +1391,7 @@ impl RoomCore {
             ));
         }
         if ended && !open_session {
+            self.disconnect_syncing(out);
             self.phase = Phase::Over;
             self.broadcast_lobby(out);
         }
@@ -1688,6 +1697,7 @@ impl RoomCore {
             l.hash_buckets.clear();
             l.canon_hashes.clear();
             l.last_completed_snapshot = None;
+            l.pages = None;
             l.waiting_snapshot.clear();
             l.last_epoch_restart_ms = Some(now);
             l.pending_split_restart = false;
@@ -1746,6 +1756,7 @@ impl RoomCore {
     fn cleanup_conn_snapshot_state(&mut self, now: u64, id: ConnId, out: &mut Vec<Out>) {
         let donor_dropped = if let Phase::Live(l) = &mut self.phase {
             l.waiting_snapshot.retain(|c| *c != id);
+            l.stop_download(id);
             if let Some(comp) = &mut l.last_completed_snapshot {
                 comp.recipients.retain(|c| *c != id);
             }
@@ -1809,6 +1820,123 @@ impl RoomCore {
         self.conns.iter().find(|c| eligible(c)).map(|c| c.id)
     }
 
+    fn disconnect_syncing(&mut self, out: &mut Vec<Out>) {
+        if !self.paged {
+            return;
+        }
+        self.conns.retain(|c| {
+            if c.syncing_snapshot {
+                err(out, c.id, ErrorCode::RoomNotFound);
+                out.push(Out::Close(c.id));
+                false
+            } else {
+                true
+            }
+        });
+        for seat in &mut self.seats {
+            if seat
+                .s
+                .owner
+                .is_some_and(|id| !self.conns.iter().any(|c| c.id == id))
+            {
+                seat.s.owner = None;
+            }
+        }
+    }
+    pub(crate) fn snapshot_reservation(&self) -> usize {
+        if self.paged
+            && matches!(&self.phase,Phase::Live(l) if l.active_snapshot.is_some() || l.pages.is_some())
+        {
+            MAX_SNAPSHOT_COMPRESSED_BYTES
+        } else {
+            0
+        }
+    }
+    fn snapshot_space(&self) -> bool {
+        !self.paged
+            || self.snapshot_reservation() == 0
+                && self.file_bytes() + MAX_SNAPSHOT_COMPRESSED_BYTES <= self.file_limit
+    }
+    pub(crate) fn send_snapshot_portion(
+        &mut self,
+        now: u64,
+        i: usize,
+        mut frames: usize,
+        mut bytes: usize,
+        out: &mut Vec<Out>,
+    ) {
+        let Phase::Live(l) = &mut self.phase else {
+            return;
+        };
+        let Some(pages) = &mut l.pages else { return };
+        let Some(comp) = &mut l.last_completed_snapshot else {
+            return;
+        };
+        let id = self.conns[i].id;
+        let Some(offset) = pages.cursors.get_mut(&id) else {
+            return;
+        };
+        let transfer_id = comp.transfer_id;
+        if l.ring.front().is_none_or(|item| item.seq > pages.tail) {
+            for recipient in pages.cursors.keys() {
+                out.push(Out::Send(
+                    *recipient,
+                    ServerMsg::SnapshotAbort { transfer_id },
+                ));
+                if !l.waiting_snapshot.contains(recipient) {
+                    l.waiting_snapshot.push(*recipient);
+                }
+            }
+            l.pages = None;
+            l.last_completed_snapshot = None;
+            return;
+        }
+        if *offset == 0 {
+            if frames < 2 || bytes < 128 + SNAPSHOT_CHUNK_BYTES {
+                return;
+            }
+            out.push(Out::Send(
+                id,
+                ServerMsg::SnapshotBegin {
+                    transfer_id,
+                    epoch: l.epoch,
+                    tick: pages.tick,
+                    tail_from_seq: pages.tail,
+                    total_len: pages.bytes.len() as u32,
+                    hash: pages.hash,
+                    state_hash: pages.state_hash,
+                },
+            ));
+            frames -= 1;
+            bytes -= 96;
+        }
+        for _ in 0..frames {
+            let end = (*offset + SNAPSHOT_CHUNK_BYTES).min(pages.bytes.len());
+            let cost = end - *offset + 32;
+            if bytes < cost {
+                break;
+            }
+            bytes -= cost;
+            out.push(Out::Send(
+                id,
+                ServerMsg::SnapshotChunk {
+                    transfer_id,
+                    offset: *offset as u32,
+                    bytes: pages.bytes[*offset..end].to_vec(),
+                },
+            ));
+            *offset = end;
+            self.conns[i].file_progress = None;
+            if end == pages.bytes.len() {
+                comp.completed_at = now;
+                self.conns[i].syncing_snapshot = false;
+                self.conns[i].replay_next_seq = Some(pages.tail);
+                l.stop_download(id);
+                break;
+            }
+        }
+    }
+
     pub(crate) fn enqueue_snapshot_joiner(
         &mut self,
         now: u64,
@@ -1824,11 +1952,32 @@ impl RoomCore {
                 }
             }
         }
+        if let Phase::Live(l) = &mut self.phase
+            && let Some(pages) = &mut l.pages
+            && let Some(comp) = &mut l.last_completed_snapshot
+            && !failed_donors.contains(&comp.donor)
+            && l.ring.front().is_some_and(|item| item.seq <= pages.tail)
+        {
+            if !comp.recipients.contains(&conn) {
+                comp.recipients.push(conn);
+            }
+            pages.cursors.entry(conn).or_insert(0);
+            out.push(Out::Send(
+                conn,
+                ServerMsg::SnapshotPending {
+                    epoch: l.epoch,
+                    target_tick: pages.tick,
+                },
+            ));
+            return;
+        }
         let (epoch, coalesce, waiting_tick) = match &mut self.phase {
             Phase::Live(l) => {
                 if let Some(act) = &mut l.active_snapshot {
-                    let can_coalesce = act.begun_at.is_none()
-                        && now.saturating_sub(act.requested_at) <= self.cfg.snapshot_coalesce_ms
+                    let can_coalesce = (self.paged
+                        || act.begun_at.is_none()
+                            && now.saturating_sub(act.requested_at)
+                                <= self.cfg.snapshot_coalesce_ms)
                         && !failed_donors.contains(&act.donor)
                         && (!from_reject || act.from_reject);
                     if can_coalesce {
@@ -1934,7 +2083,7 @@ impl RoomCore {
                 }
                 _ => return,
             };
-        if cooldown_blocked {
+        if cooldown_blocked || !self.snapshot_space() {
             if let Phase::Live(l) = &mut self.phase {
                 for r in &recipients {
                     if !l.waiting_snapshot.contains(r) {
@@ -1988,6 +2137,8 @@ impl RoomCore {
             l.last_snapshot_req_ms = Some(now);
             let target_reached_at = (l.next_bundle_tick >= target_tick).then_some(now);
             l.active_snapshot = Some(ActiveSnapshot {
+                buffer: Vec::new(),
+                state_hash: None,
                 transfer_id: tid,
                 donor,
                 tick: target_tick,
@@ -2114,6 +2265,9 @@ impl RoomCore {
             self.failover_active_snapshot(now, !waiting_for_votes, false, out);
             return;
         }
+        if !self.snapshot_space() {
+            return;
+        }
         let ready_waiting = match &mut self.phase {
             Phase::Live(l)
                 if l.active_snapshot.is_none()
@@ -2176,6 +2330,10 @@ impl RoomCore {
                 None
             } else if let Some(tail_seq) = tail_from_seq {
                 act.begun_at = Some(now);
+                if self.paged {
+                    act.buffer = Vec::with_capacity(total_len as usize);
+                    act.state_hash = canon;
+                }
                 act.total_len = total_len;
                 act.expected_hash = hash;
                 act.received_offset = 0;
@@ -2190,6 +2348,9 @@ impl RoomCore {
             self.failover_active_snapshot(now, true, false, out);
             return;
         };
+        if self.paged {
+            return;
+        }
         let msg = ServerMsg::SnapshotBegin {
             transfer_id,
             epoch,
@@ -2240,6 +2401,9 @@ impl RoomCore {
             if !valid {
                 None
             } else {
+                if self.paged {
+                    act.buffer.extend_from_slice(&bytes);
+                }
                 act.received_offset = offset + bytes.len() as u32;
                 let done = act.received_offset == act.total_len;
                 Some((act.recipients.clone(), done))
@@ -2250,15 +2414,16 @@ impl RoomCore {
             self.failover_active_snapshot(now, true, false, out);
             return;
         };
-        // Forward chunk directly without storing snapshot bytes in relay memory.
-        let chunk_msg = ServerMsg::SnapshotChunk {
-            transfer_id,
-            offset,
-            bytes,
-        };
-        for &r in &recipients {
-            if self.conn_index(r).is_some() {
-                out.push(Out::Send(r, chunk_msg.clone()));
+        if !self.paged {
+            let chunk_msg = ServerMsg::SnapshotChunk {
+                transfer_id,
+                offset,
+                bytes,
+            };
+            for &r in &recipients {
+                if self.conn_index(r).is_some() {
+                    out.push(Out::Send(r, chunk_msg.clone()));
+                }
             }
         }
         if done {
@@ -2270,6 +2435,16 @@ impl RoomCore {
                     return;
                 };
                 let tail_from = act.tail_from_seq;
+                if self.paged {
+                    l.pages = Some(Pages {
+                        tick: act.tick,
+                        tail: tail_from,
+                        hash: act.expected_hash,
+                        state_hash: act.state_hash,
+                        bytes: act.buffer,
+                        cursors: act.recipients.iter().map(|&id| (id, 0)).collect(),
+                    });
+                }
                 let comp = CompletedSnapshot {
                     transfer_id: act.transfer_id,
                     donor: act.donor,
@@ -2280,13 +2455,14 @@ impl RoomCore {
                 l.last_completed_snapshot = Some(comp.clone());
                 (comp, tail_from)
             };
+            if self.paged {
+                return;
+            }
             for r in completed.recipients {
                 if let Some(ci) = self.conn_index(r) {
                     self.conns[ci].syncing_snapshot = false;
                     self.conns[ci].replay_next_seq = Some(tail_from_seq);
-                    if !self.paged {
-                        self.pump_replay_for_conn(now, r, LIVE_REPLAY_PAGE_ENTRIES, out);
-                    }
+                    self.pump_replay_for_conn(now, r, LIVE_REPLAY_PAGE_ENTRIES, out);
                 }
             }
             // Kick off next coalesced batch if any joiners queued while chunks were streaming.
@@ -2362,6 +2538,12 @@ impl RoomCore {
             let Phase::Live(l) = &mut self.phase else {
                 return;
             };
+            if l.last_completed_snapshot
+                .as_ref()
+                .is_some_and(|c| c.transfer_id == transfer_id)
+            {
+                l.stop_download(from);
+            }
             if let Some(comp) = &mut l.last_completed_snapshot
                 && comp.transfer_id == transfer_id
                 && comp.recipients.contains(&from)
@@ -2928,5 +3110,27 @@ mod portion_tests {
         assert!(matches!(r.phase, Phase::Over));
         assert_eq!(r.file_bytes(), 0);
         assert!(r.conns.iter().all(|c| !c.syncing_snapshot));
+    }
+}
+
+// A completed donation stays in the room until each recipient has its own
+// copy on the wire. Only the cursors vary by recipient. Handoffs start fresh.
+#[derive(Clone, Debug)]
+struct Pages {
+    tick: u32,
+    tail: Seq,
+    hash: BlobHash,
+    state_hash: Option<u64>,
+    bytes: Vec<u8>,
+    cursors: BTreeMap<ConnId, usize>,
+}
+impl LivePlay {
+    fn stop_download(&mut self, id: ConnId) {
+        if let Some(pages) = &mut self.pages {
+            pages.cursors.remove(&id);
+            if pages.cursors.is_empty() {
+                self.pages = None;
+            }
+        }
     }
 }

@@ -316,7 +316,7 @@ const MAX_PARKED: usize = MAX_SEATS as usize;
 #[derive(Clone, Debug)]
 pub struct RoomCore {
     pub(crate) paged: bool,
-    file_limit: usize,
+    pub(crate) file_limit: usize,
     pub(crate) cfg: RoomConfig,
     /// Helloed connections, ascending by id.
     pub(crate) conns: Vec<Conn>,
@@ -967,6 +967,7 @@ impl RoomCore {
 
     pub fn file_bytes(&self) -> usize {
         self.blob_bytes
+            + self.snapshot_reservation()
             + self
                 .conns
                 .iter()
@@ -978,7 +979,7 @@ impl RoomCore {
     /// Host-owned pacing. File contents stay in the room between pumps.
     pub fn pace_delivery(&mut self, limit: usize) {
         self.paged = true;
-        self.file_limit = limit.min(MAX_ROOM_BLOB_BYTES);
+        self.file_limit = limit.min(MAX_ROOM_BLOB_BYTES + crate::MAX_SNAPSHOT_COMPRESSED_BYTES);
     }
 
     pub fn delivery_portion(
@@ -994,13 +995,13 @@ impl RoomCore {
             return out;
         };
         let c = &mut self.conns[i];
-        if c.files.is_empty() && c.replay_next_seq.is_none() && !c.snapshot_after_files {
+        if c.files.is_empty() && c.replay_next_seq.is_none() && !c.syncing_snapshot {
             c.delivery_since = None;
             c.file_progress = None;
             return out;
         }
         let started = *c.delivery_since.get_or_insert(now);
-        let unit = if c.files.is_empty() {
+        let unit = if c.files.is_empty() && !c.syncing_snapshot {
             crate::MAX_ROSTER_MSG as usize
         } else {
             BLOB_CHUNK + 32
@@ -1056,10 +1057,16 @@ impl RoomCore {
         }
         if c.files.is_empty() {
             if c.snapshot_after_files {
-                if bytes >= 400 * 1024 && frames.saturating_sub(out.len()) >= 16 {
-                    c.snapshot_after_files = false;
-                    self.enqueue_snapshot_joiner(now, id, Vec::new(), false, &mut out);
-                }
+                c.snapshot_after_files = false;
+                self.enqueue_snapshot_joiner(now, id, Vec::new(), false, &mut out);
+            } else if c.syncing_snapshot {
+                self.send_snapshot_portion(
+                    now,
+                    i,
+                    frames.saturating_sub(out.len()),
+                    bytes,
+                    &mut out,
+                );
             } else if c.replay_next_seq.is_some() {
                 let budget = frames
                     .saturating_sub(out.len())
@@ -2110,6 +2117,10 @@ impl RoomCore {
         let full = !open
             && self.blobs.len() + self.conns.iter().map(|c| c.uploads.len()).sum::<usize>()
                 >= MAX_MATCH_BLOBS;
+        let available = self
+            .file_limit
+            .saturating_sub(self.snapshot_reservation())
+            .min(MAX_ROOM_BLOB_BYTES);
         let uploads = &mut self.conns[ci].uploads;
         let i = match uploads.iter().position(|(h, _)| *h == hash) {
             Some(i) => i,
@@ -2124,7 +2135,7 @@ impl RoomCore {
         let partial = &mut uploads[i].1;
         if offset as usize != partial.len()
             || bytes.len() > limit.saturating_sub(partial.len())
-            || bytes.len() > self.file_limit.saturating_sub(self.blob_bytes + pending)
+            || bytes.len() > available.saturating_sub(self.blob_bytes + pending)
             || (open && self.blobs.len() + reserved >= MAX_OPEN_BLOBS)
         {
             uploads.remove(i);

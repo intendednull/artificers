@@ -541,7 +541,17 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
             host.set_draining(now);
         }
         // No await between taking the available allowance and returning the unused part.
-        host.pump_with_file_limit(now, files.reserve(proto::room::MAX_ROOM_BLOB_BYTES));
+        host.pump_with_file_limit(
+            now,
+            files.reserve(
+                proto::room::MAX_ROOM_BLOB_BYTES
+                    + if host.room().is_live() {
+                        proto::MAX_SNAPSHOT_COMPRESSED_BYTES
+                    } else {
+                        0
+                    },
+            ),
+        );
         files.release_to(host.room().file_bytes());
         let phase = host.room().phase();
         playing.store(

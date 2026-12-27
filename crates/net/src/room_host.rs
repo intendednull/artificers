@@ -134,7 +134,10 @@ impl<T: Transport> RoomHost<T> {
     }
 
     pub fn pump(&mut self, now: u64) {
-        self.pump_with_file_limit(now, proto::room::MAX_ROOM_BLOB_BYTES);
+        self.pump_with_file_limit(
+            now,
+            proto::room::MAX_ROOM_BLOB_BYTES + proto::MAX_SNAPSHOT_COMPRESSED_BYTES,
+        );
     }
 
     pub fn pump_with_file_limit(&mut self, now: u64, file_limit: usize) {
