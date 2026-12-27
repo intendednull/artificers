@@ -1984,7 +1984,7 @@ fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
         ] {
             let size = Vec2::from(size);
             // With the ready-made books, with one's own, and with wide names and dear emitters.
-            for stage in 0..5 {
+            for stage in 0usize..5 {
                 let what = format!("{size} with {cutout}, stage {stage}");
                 let mut core = core::Core::with_mode(Mode::Real);
                 core.manual_clock = true;
