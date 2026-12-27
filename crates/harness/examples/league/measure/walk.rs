@@ -92,7 +92,7 @@ fn pair(start: &Sim, launch: TickInput, live: bool) -> Result<Value, String> {
         let mut cast = false;
         let mut peak = 0;
         let mut first = None;
-        let mut trace=Vec::new();
+        let mut trace = Vec::new();
         let mut types = std::collections::BTreeMap::<String, u32>::new();
         let mut ev = Vec::new();
         let mut action = 0;
@@ -156,23 +156,35 @@ fn pair(start: &Sim, launch: TickInput, live: bool) -> Result<Value, String> {
                     _ => {}
                 }
             }
-            if lag.is_none() && hit.is_some_and(|h| frame<=h+5) {
-                let p=actor(&sim,1);
-                let mask=|offset:i32,up:i32|{
-                    let mut blockers=std::collections::BTreeMap::<String,u32>::new();
+            if lag.is_none() && hit.is_some_and(|h| frame <= h + 5) {
+                let p = actor(&sim, 1);
+                let mask = |offset: i32, up: i32| {
+                    let mut blockers = std::collections::BTreeMap::<String, u32>::new();
                     for dy in -7..7 {
                         for dx in -4..4 {
-                            if let Some(mat)=sim.range_blocker(p.pos.x+dx+offset,p.pos.y+dy+up) {
-                                *blockers.entry(sim.tables().mat(mat).unwrap().name.clone()).or_default()+=1;
+                            if let Some(mat) =
+                                sim.range_blocker(p.pos.x + dx + offset, p.pos.y + dy + up)
+                            {
+                                *blockers
+                                    .entry(sim.tables().mat(mat).unwrap().name.clone())
+                                    .or_default() += 1;
                             }
                         }
                     }
                     blockers
                 };
-                let damage=ev.iter().filter_map(|e|match e {
-                    SimEvent::Damage{artificer:ArtificerId(1),cause,amount,..}=>Some((format!("{cause:?}"),*amount)),
-                    _=>None
-                }).collect::<Vec<_>>();
+                let damage = ev
+                    .iter()
+                    .filter_map(|e| match e {
+                        SimEvent::Damage {
+                            artificer: ArtificerId(1),
+                            cause,
+                            amount,
+                            ..
+                        } => Some((format!("{cause:?}"), *amount)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
                 trace.push(json!({
                     "tick":frame,"pos":[p.pos.x,p.pos.y],"vx":p.vx,"vy":p.vy,
                     "here":mask(0,0),"right":mask(1,0),"up":mask(0,-1),"damage":damage
