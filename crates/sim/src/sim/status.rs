@@ -85,13 +85,26 @@ pub(super) fn hurt(
     deal(w, scaled(t, w, amount, kind), kind, cause, by, out);
 }
 
-/// Deals `amount` (already scaled by statuses) of `kind` to `w` and reports it.
+/// Deals `amount` (already scaled by statuses) of `kind` to `w` directly and reports it.
 pub(super) fn deal(
     w: &mut Artificer,
     amount: u16,
     kind: DamageKind,
     cause: DamageCause,
     by: Option<SeatId>,
+    out: &mut Vec<SimEvent>,
+) {
+    take(w, amount, kind, cause, by, false, out);
+}
+
+/// Takes `amount` from `w` and reports it, `ticked` or direct.
+fn take(
+    w: &mut Artificer,
+    amount: u16,
+    kind: DamageKind,
+    cause: DamageCause,
+    by: Option<SeatId>,
+    ticked: bool,
     out: &mut Vec<SimEvent>,
 ) {
     if amount == 0 || !w.alive {
@@ -105,6 +118,7 @@ pub(super) fn deal(
         at: w.centre(),
         cause,
         by,
+        ticked,
     });
 }
 
@@ -128,7 +142,7 @@ pub(super) fn tick(
     if w.alive && amount > w.dealt[slot] {
         let more = amount - w.dealt[slot];
         w.dealt[slot] = amount;
-        deal(w, more, kind, cause, by, out);
+        take(w, more, kind, cause, by, true, out);
     }
 }
 

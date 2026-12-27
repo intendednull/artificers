@@ -114,6 +114,7 @@ mod tests {
             at: Px { x: 0, y: 0 },
             cause: DamageCause::Hit,
             by: None,
+            ticked: false,
         }
     }
 
