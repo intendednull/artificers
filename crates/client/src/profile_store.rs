@@ -341,8 +341,9 @@ pub struct Workshop {
     books: BTreeMap<Handle, Binding>,
     /// The list as the editor last got or saved it. `None` before the first saved list.
     shown: Option<file::CodexLayout>,
-    /// Changes that found no room. They are tried again with every save of the list.
-    unsaved: BTreeSet<Handle>,
+    /// Changes that could not be stored, tried again with every save of the list. One that only
+    /// found no room is a whole book, which an export includes.
+    unsaved: BTreeMap<Handle, Option<Item>>,
     import: Option<(Profile, BTreeSet<Id>)>,
     browsing: Option<Id>,
     state: &'static str,
@@ -445,7 +446,7 @@ impl Workshop {
             bindings: BTreeMap::new(),
             books: BTreeMap::new(),
             shown: None,
-            unsaved: BTreeSet::new(),
+            unsaved: BTreeMap::new(),
             attention: BTreeSet::new(),
             import: None,
             browsing: None,
@@ -710,12 +711,12 @@ impl Workshop {
     /// `None` when the book cannot be stored. Nothing about it changes then.
     fn keep_book(&mut self, handle: Handle, entry: &WireEntry, at: u64) -> Option<bool> {
         let binding = self.books.get(&handle);
-        let changed = entry.changed || self.unsaved.contains(&handle);
+        let changed = entry.changed || self.unsaved.contains_key(&handle);
         if binding.is_some() && !changed && !entry.painted {
             return Some(false);
         }
         // Until it is stored, the change is tried again with every save of the list.
-        self.unsaved.insert(handle);
+        self.unsaved.insert(handle, None);
         let old = binding.and_then(|b| {
             self.doc
                 .items
@@ -752,11 +753,9 @@ impl Workshop {
             return Some(false);
         }
         // A version from another tab stays beside this one.
-        let id = match old {
-            Some((item, true)) => item.id,
-            // One book too many and nothing could be saved or exported any more.
-            _ if self.doc.item_counts().spellbooks >= file::MAX_SPELLBOOKS => return None,
-            _ => mint(),
+        let (id, new) = match old {
+            Some((item, true)) => (item.id, false),
+            _ => (mint(), true),
         };
         let item = Item {
             id,
@@ -769,6 +768,11 @@ impl Workshop {
             provenance: binding.and_then(|b| b.credit.clone()),
             bytes,
         };
+        // One book too many and nothing could be saved any more.
+        if new && self.doc.item_counts().spellbooks >= file::MAX_SPELLBOOKS {
+            self.unsaved.insert(handle, Some(item));
+            return None;
+        }
         self.books.insert(handle, Binding::read(&item));
         self.unsaved.remove(&handle);
         self.doc.items.retain(|i| i.id != id);
@@ -843,12 +847,7 @@ impl Workshop {
             match self.keep_books(bytes, at) {
                 Ok(changed) => changed,
                 Err(()) => {
-                    let full = self.doc.item_counts().spellbooks >= file::MAX_SPELLBOOKS;
-                    self.state = if full {
-                        NO_ROOM
-                    } else {
-                        "Creation could not be saved"
-                    };
+                    self.state = self.trouble();
                     #[cfg(target_arch = "wasm32")]
                     {
                         self.notice = Some(self.state);
@@ -921,6 +920,22 @@ impl Workshop {
         web::save_profile(&bytes, creation);
         #[cfg(not(target_arch = "wasm32"))]
         let _ = (bytes, creation);
+    }
+
+    /// Why the changes in `unsaved` are not stored.
+    fn trouble(&self) -> &'static str {
+        if self.unsaved.values().any(Option::is_some) {
+            NO_ROOM
+        } else {
+            "Creation could not be saved"
+        }
+    }
+
+    /// Everything the player has here: the profile, and changes that wait for room in it.
+    fn export(&self, at: u64) -> (Vec<Vec<u8>>, usize) {
+        let mut doc = self.doc.clone();
+        doc.items.extend(self.unsaved.values().flatten().cloned());
+        backup_files(&doc, at)
     }
 
     fn extras(&self) -> impl Iterator<Item = &Item> {
@@ -1110,7 +1125,7 @@ impl Workshop {
             }
             Op::Browse(delta) => vec![self.browse(delta)],
             Op::Export => {
-                let (files, lost) = backup_files(&self.doc, at);
+                let (files, lost) = self.export(at);
                 #[cfg(target_arch = "wasm32")]
                 for (n, bytes) in files.iter().enumerate() {
                     let name = self.doc.display_name().unwrap_or("Guest");
@@ -1217,7 +1232,10 @@ impl Workshop {
     #[cfg(any(target_arch = "wasm32", test))]
     fn acknowledge_write(&mut self, merged: bool) {
         if self.writable && self.state != MISSING {
-            self.state = if merged {
+            // The rest is saved, but a change is still waiting.
+            self.state = if !self.unsaved.is_empty() {
+                self.trouble()
+            } else if merged {
                 "Tabs merged · reload to refresh"
             } else {
                 SAVED
@@ -2545,7 +2563,16 @@ mod tests {
         save(&mut b, &mut sb, keys::DISPLAY_NAME, b"Reed");
         b.reconcile(&base, &backup(&a), now()).unwrap();
         save(&mut b, &mut sb, "book.1", &book("Stale tab"));
+        // Saving the rest does not hide that, and a backup has both versions.
+        b.acknowledge_write(false);
         assert_eq!(b.state, NO_ROOM);
+        let (files, lost) = b.export(now());
+        assert_eq!((files.len(), lost), (2, 0));
+        let exported: Vec<String> = files.iter().flat_map(|f| names(&load(f).1)).collect();
+        assert_eq!(exported.len(), 129);
+        for name in ["Stale tab", "Other tab"] {
+            assert!(exported.iter().any(|n| n == name), "{name}");
+        }
         assert!(!names(&load(&backup(&b)).1).contains(&"Stale tab".into()));
         // Nothing may throw the waiting change away.
         assert!(b.handle(Op::Merge).unwrap_err().contains("Remove a book"));
@@ -2557,6 +2584,9 @@ mod tests {
         assert!(list.contains(&"Stale tab".into()) && list.contains(&"Other tab".into()));
         assert!(!list.contains(&"Test 5".into()));
         assert!(b.unsaved.is_empty());
+        b.acknowledge_write(false);
+        assert_eq!(b.state, SAVED);
+        assert_eq!(b.export(now()).0.len(), 1);
     }
 
     #[test]
