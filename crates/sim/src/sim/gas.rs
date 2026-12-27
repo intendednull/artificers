@@ -2791,7 +2791,7 @@ mod tests {
         assert!(sim.state.artificers[0].stains[StatusKind::Choking as usize] > 0);
         sim.ensure_gas().brine[GasField::idx(gx as usize, gy as usize)] = 2800;
         for _ in 0..60 {
-            sim.contact_artificers(&mut out);
+            sim.contact_artificers(None, &mut out);
         }
         assert_eq!(
             sim.state.artificers[0].hp,
