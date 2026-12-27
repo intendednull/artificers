@@ -67,7 +67,7 @@ jobs:
     needs: [targets, build]
     if: always() && needs.targets.result == 'success' && needs.build.result != 'failure' && needs.build.result != 'cancelled'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -88,7 +88,7 @@ jobs:
           run-id: ${{ matrix.play.run || github.run_id }}
           github-token: ${{ github.token }}
       - name: Old profiles of the version that is played
-        if: matrix.play.story == 'codex'
+        if: matrix.play.story == 'codex' || matrix.play.story == 'halfhour'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.play.commit }}
