@@ -16,8 +16,16 @@ fn mat(t: &Tables, name: &str) -> MatId {
 
 /// Two players on a stone floor at y 200, with blocks of material above it.
 fn scene(blocks: &[(&str, [u16; 4])]) -> Sim {
+    scene_with(3, "ball", blocks)
+}
+
+/// The same with a seed, and `spell` in everybody's first slot.
+fn scene_with(seed: u64, spell: &str, blocks: &[(&str, [u16; 4])]) -> Sim {
     let t = tables();
-    let mut init = MatchInit::duel(3, &t);
+    let mut init = MatchInit::duel(seed, &t);
+    for seat in &mut init.seats {
+        *seat.spellbook.slot_mut(0).unwrap().0 = content::starter::recipe(&t, 0, spell).unwrap();
+    }
     init.config.hp = 1_000;
     init.config.wind = WindPreset::Calm;
     init.config.phase_ticks.action = Some(100_000);
@@ -136,4 +144,51 @@ fn a_barrel_of_gunpowder_is_one_explosion_a_tick() {
         hits.values().all(|(hp, n)| (*hp, *n) == (30, 1)),
         "{hits:?}"
     );
+}
+
+/// Powder painted onto embers goes off within the world's time after the cast, however long its painter aimed: the
+/// embers neither cool nor fall asleep meanwhile.
+#[test]
+fn powder_painted_onto_embers_goes_off_after_any_thought() {
+    for seed in 0..6 {
+        for think in [0, 40, 600, 2_000] {
+            let mut sim = scene_with(
+                seed,
+                "brush:Gunpowder",
+                &[
+                    ("Ember", [140, 196, 156, 199]),
+                    ("Ember", [344, 196, 360, 199]),
+                ],
+            );
+            let me = sim.turn().active_seat.unwrap().0;
+            let glowing = count(&sim, "Ember");
+            wait(&mut sim, think);
+            assert_eq!(
+                count(&sim, "Ember"),
+                glowing,
+                "none cooled in {think} ticks"
+            );
+            let x = if me == 0 { 140 } else { 344 };
+            let points = [(x, 194), (x + 16, 194)];
+            let paint = TickInput {
+                act: Some(Act::CastStroke {
+                    slot: 0,
+                    stroke: sim::Stroke::from_slice(&points).unwrap(),
+                }),
+                ..TickInput::default()
+            };
+            let mut out = vec![];
+            sim.tick(paint, &mut out);
+            assert!(!sim.world_stands(), "the stroke was cast: {out:?}");
+            let mut at = None;
+            for tick in 1..u32::from(sim::WORLD_TICKS_PER_TURN) {
+                let went_off = |e: &SimEvent| matches!(e, SimEvent::Explosion { .. });
+                if at.is_none() && wait(&mut sim, 1).iter().any(went_off) {
+                    at = Some(tick);
+                }
+            }
+            println!("seed {seed}, {think} ticks of thought: off after {at:?}");
+            assert!(at.is_some_and(|t| t <= 120), "seed {seed}, {think}: {at:?}");
+        }
+    }
 }
