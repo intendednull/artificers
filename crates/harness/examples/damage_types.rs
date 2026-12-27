@@ -370,6 +370,39 @@ fn search(t: &Arc<Tables>, part: usize, parts: usize, seed: u64) {
     }
 }
 
+// The same payload can lay down a pool and a mist together. Unlike two
+// heavy mists, the two substances need not compete for one vapor channel.
+fn layers(points: u16, dual: bool, a: &str, b: &str) -> String {
+    let count = match points {
+        42 => 1,
+        64 => 2,
+        100 => 3,
+        _ => unreachable!(),
+    };
+    let cost = if dual { 16 } else { 18 };
+    let levels = (points - 4 - count * cost) / 2;
+    let mut s = String::from("ball on_impact");
+    for i in 0..count * 2 {
+        if i % 2 == 0 {
+            s.push_str(&format!(" liquid:{a}"));
+        } else if dual {
+            s.push_str(&format!(" liquid:{b}"));
+        } else {
+            s.push_str(&format!(" gas element:{b}"));
+        }
+        for _ in (i..levels).step_by(usize::from(count * 2)) {
+            s.push_str(" size_up");
+        }
+    }
+    s
+}
+const LAYERS: &[(&str, &str)] = &[
+    ("Lava", "Lava"),
+    ("Acid", "Acid"),
+    ("Lava", "Acid"),
+    ("Acid", "Lava"),
+];
+
 fn main() {
     let (t, _) = harness::play::content().unwrap();
     let args: Vec<_> = std::env::args().collect();
@@ -380,7 +413,7 @@ fn main() {
     if suite == "search" {
         return search(&t, part, parts, seed);
     }
-    if suite == "panel" || suite == "duels" {
+    if matches!(suite, "panel" | "duels" | "final") {
         let books = books(&t);
         for i in (part..270).step_by(parts) {
             duel(&t, &books, i);
@@ -403,6 +436,38 @@ fn main() {
             }
         }
     };
+    for recipe in [
+        "ball element:Lava on_impact gas element:Acid",
+        "ball element:Acid on_impact gas element:Electricity",
+        "ball element:Gunpowder on_impact gas element:Electricity",
+        "ball element:Gunpowder on_impact ball explosive gas element:Electricity",
+        "ball element:Fire explosive",
+        "ball element:Acid explosive",
+        "ball element:Acid when_near gas element:Electricity",
+        "ball on_impact liquid:Lava gas element:Acid",
+        "ball on_impact liquid:Acid gas element:Electricity",
+        "ball on_impact liquid:Lava liquid:Acid",
+        "ball on_impact liquid:Acid liquid:Acid",
+        "ball on_impact liquid:Lava liquid:Lava",
+    ] {
+        run(recipe, "simple", true);
+    }
+    if suite == "layers" || suite == "final" {
+        for &(points, _) in SETS {
+            for dual in [true, false] {
+                for &(a, b) in LAYERS {
+                    let recipe = layers(points, dual, a, b);
+                    let rail = content::starter::recipe(&t, 0, &recipe).unwrap().0;
+                    assert_eq!(sim::spell_points(&t, &rail), points, "{recipe}");
+                    let family = if dual { "pool" } else { "mist" };
+                    run(&recipe, &format!("{family}-{a}-{b}"), false);
+                }
+            }
+        }
+        if suite == "layers" {
+            return;
+        }
+    }
     if suite == "pairs" {
         for &(points, _) in SETS {
             let set = overlap(points);
