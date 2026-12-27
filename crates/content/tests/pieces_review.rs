@@ -221,22 +221,27 @@ fn other_maps_stay_out() {
 }
 
 /// Solid groups of eight cells or more inside the masks that touch nothing outside them.
-fn afloat(s: &Sim, masks: &[&sim::pieces::Mask]) -> usize {
+fn afloat(s: &Sim, masks: &[&sim::pieces::Mask]) -> usize { afloat_at(s, masks).0 }
+/// The largest such group, its box and what it is made of.
+fn afloat_at(s: &Sim, masks: &[&sim::pieces::Mask]) -> (usize, [usize; 4], [u32; 32]) {
     let (w, h) = (usize::from(s.size().0), usize::from(s.size().1));
     let t = tables();
     let solid: Vec<bool> = s.cells().iter().map(|c| t.mat(c.mat).is_some_and(|p| matches!(p.phase, sim::Phase::Solid | sim::Phase::Powder))).collect();
     let mut inside = vec![false; w * h];
     for m in masks { for i in 0..m.cells.len() { let (x, y) = m.position(i); if m.cells[i] != MatId::AIR { inside[usize::from(y) * w + usize::from(x)] = true; } } }
     let mut seen = vec![false; w * h];
-    let mut worst = 0;
+    let mut worst = (0, [0; 4], [0; 32]);
     for a in 0..w * h {
         if !solid[a] || seen[a] || !inside[a] { continue; }
         let (mut todo, mut n, mut out) = (vec![a], 0, false);
+        let (mut b, mut mats) = ([w, h, 0, 0], [0u32; 32]);
         seen[a] = true;
         while let Some(i) = todo.pop() {
             n += 1;
             out |= !inside[i];
             let (x, y) = (i % w, i / w);
+            b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+            mats[usize::from(s.cells()[i].mat.0) & 31] += 1;
             for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
                 let (nx, ny) = (x as i32 + dx, y as i32 + dy);
                 if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 { continue; }
@@ -244,7 +249,7 @@ fn afloat(s: &Sim, masks: &[&sim::pieces::Mask]) -> usize {
                 if solid[j] && !seen[j] { seen[j] = true; todo.push(j); }
             }
         }
-        if !out { worst = worst.max(n); }
+        if !out && n > worst.0 { worst = (n, b, mats); }
     }
     worst
 }
@@ -277,20 +282,50 @@ fn sweep_apothecary() { sweep("drowned_apothecary"); }
 fn sweep_reliquary() { sweep("frozen_reliquary"); }
 
 #[test]
-fn the_turn_waits_for_the_fall() {
-    let mut s = Sim::new(tables(), &init(&level(G))).unwrap();
-    while !matches!(s.needs(), sim::Needs::Input(_)) { tick(&mut s); }
-    s.tick(TickInput { act: Some(Act::EndTurn), ..Default::default() }, &mut vec![]);
-    let turn = s.turn().turn;
-    let mut cut = false;
-    let mut log = vec![];
-    for t in 0..700 {
-        // Release late: near the end of the chaos phase.
-        if !cut && s.turn().phase == sim::TurnPhase::Chaos && s.turn().ticks_in_phase >= 85 { fill(&mut s, 91, 79, 2, 1, 0); cut = true; log.push((t, s.turn().phase, s.piece_counts())); }
-        let was = (s.turn().phase, s.piece_counts());
-        tick(&mut s);
-        if cut && was != (s.turn().phase, s.piece_counts()) { log.push((t, s.turn().phase, s.piece_counts())); }
-        if s.turn().turn > turn + 1 { break; }
+fn what_floats_after_the_crossbar_falls() {
+    let t = tables();
+    let key = level(G).to_sim().piece_set.unwrap();
+    let set = t.piece_sets.iter().find(|s| s.level == key).unwrap();
+    let masks: Vec<_> = set.pieces.iter().map(|p| &p.body).collect();
+    let m = masks[0];
+    for dx in [1u16, 17, 21, 25] {
+        let mut s = world(G);
+        fill(&mut s, m.x + dx, m.y, 2, m.h, 0);
+        let (mut counts, mut size) = ([9; 3], 0);
+        for t in 0..900 {
+            tick(&mut s);
+            let f = afloat_at(&s, &masks);
+            if s.piece_counts() != counts || (f.0 >= 8) != (size >= 8) || t == 899 {
+                let mats: Vec<_> = f.2.iter().enumerate().filter(|(_, n)| **n > 0).collect();
+                println!("floats dx={dx} t={t} {:?} falling {:?} group {} box {:?} mats {mats:?}", s.piece_counts(), s.falling_pieces().collect::<Vec<_>>(), f.0, f.1);
+            }
+            counts = s.piece_counts();
+            size = f.0;
+        }
     }
-    println!("turn waits: cut {cut} {log:?}");
+}
+
+#[test]
+fn the_turn_waits_for_the_fall() {
+    for release in [false, true] {
+        let mut s = Sim::new(tables(), &init(&level(G))).unwrap();
+        while !matches!(s.needs(), sim::Needs::Input(_)) { tick(&mut s); }
+        let mut e = vec![];
+        s.tick(TickInput { act: Some(Act::Cast { slot: 0, power: 30 }), aim: 2700, ..Default::default() }, &mut e);
+        let mut cut = false;
+        let mut log = vec![];
+        let first = s.turn().turn;
+        for t in 0..1200 {
+            if release && !cut && s.turn().phase == sim::TurnPhase::Chaos && s.turn().ticks_in_phase >= 80 {
+                fill(&mut s, 91, 79, 2, 1, 0);
+                cut = true;
+                log.push((t, s.turn().phase, s.turn().ticks_in_phase, s.piece_counts()));
+            }
+            let was = (s.turn().phase, s.piece_counts());
+            tick(&mut s);
+            if was != (s.turn().phase, s.piece_counts()) { log.push((t, s.turn().phase, s.turn().ticks_in_phase, s.piece_counts())); }
+            if s.turn().turn > first { break; }
+        }
+        println!("turn waits release={release} cut={cut}: {log:?}");
+    }
 }
