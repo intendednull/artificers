@@ -712,6 +712,12 @@ export async function runSharedLab({
     // The party window closes by itself once the code is accepted.
     await meeting(all, 'by code', typed);
     await shot(host, 'meet-code');
+    if (process.env.STATUS_PICTURES) {
+      const { statusPictures } = await import('./status-pictures.mjs');
+      const me = mobile ? linked : host;
+      return statusPictures({ me, others: all.filter(p => p !== me), hit, until, openParty, enterPractice, frames,
+        dir: process.env.STATUS_PICTURES, tag: process.env.STATUS_TAG, mobile });
+    }
 
     if (!meet && watching) return watchMatch(all);
     if (await hasLabels(host)) {

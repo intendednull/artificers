@@ -699,7 +699,10 @@ pub(super) fn console(
                     Text::new(match friend {
                         Some(m) => {
                             let name = hub::short_name(&m.name);
-                            format!("{}. Join in whenever you like.", Status::Practice.sentence(&name))
+                            format!(
+                                "{}. Join in whenever you like.",
+                                Status::Practice.sentence(&name)
+                            )
                         }
                         None => "Practice is real time. Enter or leave whenever you like.".into(),
                     }),

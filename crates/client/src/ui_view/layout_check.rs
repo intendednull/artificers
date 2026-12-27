@@ -265,17 +265,15 @@ fn a_long_name_gives_way_to_the_word_in_the_party_window() {
     ] {
         let phone_size = layout == LayoutMode::CompactTouch;
         let mut c = core::Core::with_mode(Mode::Stub);
-        ui::shell::Storage::save(
-            &mut c.shell.storage,
-            ui::model::keys::DISPLAY_NAME,
-            b"Ada",
-        );
+        ui::shell::Storage::save(&mut c.shell.storage, ui::model::keys::DISPLAY_NAME, b"Ada");
         c.manual_clock = true;
         c.layout_override = Some(layout);
-        c.shell.model.update(UiAction::Party(ui::PartyUiEvent::Welcome {
-            member_id: proto::MemberId(1),
-            state: Box::new(state.clone()),
-        }));
+        c.shell
+            .model
+            .update(UiAction::Party(ui::PartyUiEvent::Welcome {
+                member_id: proto::MemberId(1),
+                state: Box::new(state.clone()),
+            }));
         c.shell.model.open_party_modal();
         core::with(|core| *core = c);
         let safe = if phone_size {
@@ -296,12 +294,9 @@ fn a_long_name_gives_way_to_the_word_in_the_party_window() {
         let list = bounds[&ids::LIST_PARTY_MEMBERS.id()];
         let join = bounds[&ids::BTN_PARTY_JOIN_PRACTICE.id()];
         assert!(!phone_size || join.h >= 44, "{size} {join:?}");
-        let mut texts = app.world_mut().query::<(
-            &Text,
-            &ComputedNode,
-            &UiGlobalTransform,
-            &TextLayoutInfo,
-        )>();
+        let mut texts = app
+            .world_mut()
+            .query::<(&Text, &ComputedNode, &UiGlobalTransform, &TextLayoutInfo)>();
         let mut found: Vec<(String, ui::Rect)> = texts
             .iter(app.world())
             .filter(|(_, node, ..)| node.size().x > 0.)
