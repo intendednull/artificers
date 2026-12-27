@@ -1,7 +1,7 @@
 //! Landings, launches and self-harm in ordinary bot matches.
 //!
 //! ```sh
-//! cargo run --release -p harness --example match_census [matches per map] [live]
+//! cargo run --release -p harness --example match_census [matches per map] [live|both] [first match]
 //! ```
 //! Every shipped map gets as many turn-based duels and four-player Live Trials (90 s). Run it
 //! before and after a movement or launch change and compare. Same seeds, same matches.
@@ -242,13 +242,16 @@ fn main() {
         .nth(1)
         .map_or(4, |n| n.parse().expect("a number"));
     let live_only = std::env::args().nth(2).is_some_and(|a| a == "live");
+    let first: u64 = std::env::args()
+        .nth(3)
+        .map_or(0, |n| n.parse().expect("a number"));
     let mut jobs = Vec::new();
     for (map, _) in content::builtin::levels().unwrap() {
         for live in [false, true] {
             if !live && live_only {
                 continue;
             }
-            jobs.extend((0..each).map(|n| (map, 500 + n, live)));
+            jobs.extend((first..first + each).map(|n| (map, 500 + n, live)));
         }
     }
     // Three unless `CI_JOBS` says otherwise.
