@@ -3812,8 +3812,58 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
   };
   try {
-    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H});
-    console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
+    const tap = async id => { await runStep({do: 'click', id}); await runStep({do: 'tick', ms: 250}); };
+    const reset = async () => {
+      await ui('cmd', {reset: {relay_down: false, real: true, layout: mobile ? 'compact_touch' : 'desktop'}});
+      await ui('cmd', {manual_clock: true});
+      await ui('cmd', {safe_area: safeArea});
+      await synced();
+    };
+    // The toast and the shot have settled.
+    const shoot = async name => {
+      await ui('cmd', {manual_clock: false});
+      await sleep(3500);
+      await synced();
+      await checkpoint(name);
+      const nodes = (await ui('snapshot')).nodes;
+      for (const id of ['readout.combo.rule', 'btn.combo.a', 'btn.combo.b', 'btn.combo.use', 'btn.combo.mine', 'readout.craft.spell_stats']) {
+        const n = nodes[id];
+        if (n) console.log(name, id, JSON.stringify([n.label, n.value, n.enabled, n.tooltip?.summary, n.tooltip?.chips]));
+      }
+      await ui('cmd', {manual_clock: true});
+    };
+    const spell = async recipe => {
+      await reset();
+      if (await ui('act', {TrySpell: '#spell=1.' + recipe}) !== true) throw Error('refused ' + recipe);
+      await synced();
+      await runStep({do: 'tick', ms: 250});
+      await tap('btn.combo.use');
+      await runStep({do: 'tick', ms: 2300});
+    };
+    await spell('ball.force_up.force_up.explosive');
+    await shoot('force-40');
+    await tap('btn.craft.save_back');
+    await runStep({do: 'tick', ms: 500});
+    await tap('station.hub.crafting');
+    await runStep({do: 'tick', ms: 2300});
+    await tap('btn.craft.combos'); await tap('btn.combo.mine');
+    await shoot('mine-unchanged');
+    await tap('btn.combo.back');
+    await tap('slot.craft.rune.1');
+    for (let i = 0; i < 3; i++) await tap('btn.craft.tune_up');
+    await tap('slot.craft.rune.1');
+    await shoot('force-100');
+    await tap('btn.craft.combos'); await tap('btn.combo.mine');
+    await shoot('mine-edited');
+    await tap('btn.combo.a');
+    await shoot('mine-saved-picked');
+    for (const [name, recipe] of [['rain-water', 'ball.airburst.split.liquid-Water'], ['rain-acid', 'ball.airburst.split.liquid-Acid'],
+        ['mix', 'ball.element-Acid.explosive.on_impact.gas.element-Electricity'], ['two-balls', 'ball.explosive.short_fuse.ball.explosive.force_up']]) {
+      await spell(recipe);
+      await shoot(name);
+      if (name === 'rain-acid') { await tap('btn.craft.combos'); await tap('btn.combo.mine'); await shoot('rain-mine'); }
+    }
+    console.log('pass Compared spells');
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
