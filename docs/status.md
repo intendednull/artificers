@@ -14,7 +14,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **While a book is over budget, every spell tab shows its points,** and the message points at them. They go once the book fits. On phones the points stand in place of "Spell 3", so no tab grows
   (`points_on_the_spell_tabs_fit_every_workshop`). It comes from [the second evening](playtest/second-evening.md): what gets in the way of a spell of one's own.
 - **The Workshop's buttons hold their words on the narrowest phones.** At 667 px "Emitters", "Triggers" and "Enhance" ran 1 to 8 px over their frames, and "+ Add" and "All 6" began below the edge. The sign of a filter now
-  stands above its word there, "Save + Duel" has two lines, and four books fit beside the target. Below 575 px of usable width one still swipes for the last books.
+  stands above its word there, "Save + Duel" has two lines, and four books fit beside the target. Below 575 px of usable width one still swipes for the last books. Rune cards stand two in a row where three have no room for "Emitter 3+5 pts".
 - **Liquid opens its choice of material when it is added,** as Element does. It starts as Water, which harms nobody.
 - **No more boxes in explanations.** The top of "a Ball□s arc" has its apostrophe, and a test reads every explanation and names any sign that the font there can't draw.
 - **Every waiting spell shows the same hourglass and a number,** "26s" in a Live Trial and "5" in turns, Swift too. In Live a waiting spell looked almost like a ready one. The tooltip and the screen reader's text name the unit.

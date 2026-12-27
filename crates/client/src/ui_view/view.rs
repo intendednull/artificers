@@ -4531,14 +4531,15 @@ fn spawn_hud_pause(
 const TOUCH_LIBRARY_PERCENT: f32 = 47.5;
 const TOUCH_LIBRARY_PAD: f32 = 4.;
 const TOUCH_RUNE_PERCENT: f32 = 32.35;
-/// Three cards in a row with 4 px between them, or two on the narrowest phones.
+/// Three cards in a row, or two on the narrowest phones: "Emitter 3+5 pts" and "Boomerang" need 92 px with the
+/// frame, and three times that with the gaps is more than such a library has.
 fn touch_rune_percent(usable_width: f32) -> f32 {
     let grid =
         (usable_width * TOUCH_LIBRARY_PERCENT / 100.).floor() - 2. * (TOUCH_LIBRARY_PAD + 1.);
-    if grid * (100. - 3. * TOUCH_RUNE_PERCENT) / 100. >= 2. * 4. {
-        TOUCH_RUNE_PERCENT
-    } else {
+    if grid * TOUCH_RUNE_PERCENT / 100. < 92. {
         49.
+    } else {
+        TOUCH_RUNE_PERCENT
     }
 }
 // A short landscape window must fit four rows above the cast description,
