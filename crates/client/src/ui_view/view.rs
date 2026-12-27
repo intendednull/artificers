@@ -1107,6 +1107,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             if !live {
                 e.insert(BackgroundColor(Color::NONE));
             }
+            if live && is_match && r.panel {
+                e.insert(super::roster::Frame);
+            }
             e.with_children(|rg| {
                 if !compact
                     && let Some((_, px)) = sl.header.filter(|(h, _)| *h == r.name)

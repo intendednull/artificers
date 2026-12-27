@@ -238,6 +238,11 @@ fn say(
     lab: Option<Res<crate::hub::Lab>>,
     paint: Option<Res<crate::paint::PaintState>>,
     fonts: Res<crate::fonts::Fonts>,
+    window: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    frames: Query<
+        (&bevy::ui::ComputedNode, &bevy::ui::UiGlobalTransform),
+        With<crate::ui_view::roster::Frame>,
+    >,
     // Reads `crate::play`'s thread-local match.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
@@ -294,7 +299,10 @@ fn say(
             let text = words(&hand, pulling);
             let half = half_size(&text, font_px(rig.view));
             let aim = crate::juice::aim_runs();
-            let mut at = place(me, &actors, &rig, half, &hud_panels(), &aim, pulling);
+            let scale = window.single().map_or(1., Window::scale_factor);
+            let mut hud = hud_panels();
+            hud.extend(crate::ui_view::roster::frames(frames.iter(), scale));
+            let mut at = place(me, &actors, &rig, half, &hud, &aim, pulling);
             // The dots move with every step of the finger. The line stays where it is until
             // they reach it.
             let own = actors.artificers[me].pos;
