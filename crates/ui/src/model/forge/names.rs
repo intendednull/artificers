@@ -326,8 +326,13 @@ mod tests {
         let mut cat = (*m.cat).clone();
         let current = content::starter::books(&cat.tables).unwrap();
         for (b, names) in &current {
-            cat.spell_names
-                .extend(b.spells.iter().chain(&b.ultimates).cloned().zip(names.iter().cloned()));
+            cat.spell_names.extend(
+                b.spells
+                    .iter()
+                    .chain(&b.ultimates)
+                    .cloned()
+                    .zip(names.iter().cloned()),
+            );
         }
         let without = cat.clone();
         let cat = cat.with_former_names().unwrap();
