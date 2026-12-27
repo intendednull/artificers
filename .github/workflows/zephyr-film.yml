@@ -1,0 +1,118 @@
+name: Storm Dart in the charged mist
+
+# Only for its own branch: a scripted duel on the new rules, filmed in the game's replay viewer.
+on:
+  push:
+    branches: [wip/astra-storm-film]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  duel:
+    name: The duel as a replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: headless
+      - shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p duel
+          nix develop .#headless --command rustc --version
+          nix develop .#headless --command cargo build --release -p harness --example storm_film
+          nix develop .#headless --command target/release/examples/storm_film | tee duel/takes.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: duel
+          path: duel
+          retention-days: 1
+  web:
+    name: Page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - run: nix develop --command trunk build --release --cargo-profile web --dist dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page
+          path: dist
+          retention-days: 1
+  film:
+    name: Record the two openings
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [A, B, C]
+    needs: [duel, web]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: duel
+          path: in/duel
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: page
+          path: in/page
+      - name: Capture the game viewer with audio muted
+        shell: bash
+        env:
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '3'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':71'
+        run: |
+          set -euo pipefail
+          "$XVFB" :71 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 3; kill -0 $!
+          mkdir -p film shots
+          ff=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#ffmpeg.bin | head -1)/bin/ffmpeg
+          cp in/duel/takes.txt film
+          font=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#dejavu_fonts | head -1)
+          face=$(find "$font" -iname DejaVuSans-Bold.ttf | head -1)
+          for arena in gallows_bridges crystal_conduit; do
+            m="${{ matrix.variant }}$arena"
+            nix develop .#browser --command node scripts/ui-walk.mjs --dist in/page --replay-strip "in/duel/$m.artreplay" --strip-every 2 --strip-to 200 --shots "shots/$m" | tee "film/$m.log"
+            dir=$(dirname "$(find "shots/$m" -name f-0000.png | head -1)")
+            when=$(awk -v m="$m" '$1 $2==m {print $7;exit}' film/takes.txt)
+            at=$((when/2))
+            vf="crop=iw*0.52:ih*0.52:iw*0.24:ih*0.245,scale=1280:720:flags=neighbor,setsar=1"
+            vf="$vf,drawbox=x=0:y=0:w=iw:h=70:color=0x131222@0.9:t=fill,drawtext=fontfile=$face:text='ZEPHYR':fontsize=26:fontcolor=0xffce84:x=36:y=21"
+            vf="$vf,drawtext=fontfile=$face:text='1    Shock Fog':fontsize=28:fontcolor=0x8dfae3:x=260:y=20:enable='lt(n,$at)',drawtext=fontfile=$face:text='4    Storm Dart':fontsize=28:fontcolor=0x8dfae3:x=260:y=20:enable='gte(n,$at)'"
+            "$ff" -v error -y -framerate 16 -i "$dir/f-%04d.png" -vf "$vf" -an -pix_fmt yuv420p -crf 16 -movflags +faststart "film/$arena.mp4"
+            "$ff" -v error -i "film/$arena.mp4" -vf "select='not(mod(n,6))',scale=350:-2,tile=3x6" -frames:v 1 "film/$arena.jpg"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: '!cancelled()'
+        with:
+          name: storm-film-${{ matrix.variant }}
+          path: film
+          retention-days: 1
+          if-no-files-found: warn

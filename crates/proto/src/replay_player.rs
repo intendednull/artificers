@@ -494,7 +494,17 @@ impl<S: ReplaySim> ReplayDriver<S> {
                 DriverStep::Read
             }
             Needs::Finished(_) => DriverStep::Blocked,
-            Needs::All => DriverStep::Blocked,
+            Needs::All => {
+                // Film branch only. These scripted two-seat clips contain exactly two inputs per bundle.
+                let Some(LogEntry::Bundle {inputs,..})=log.get(self.cursor) else {return DriverStep::Blocked};
+                let sub=(self.sim.tick_count()%crate::BUNDLE_TICKS) as usize;
+                let row:Vec<_>=inputs.iter().map(|f|f.decode().nth(sub).unwrap_or_default()).collect();
+                scratch.clear();
+                self.sim.tick_multi(&row,scratch);
+                out.extend_from_slice(scratch);
+                if sub+1==crate::BUNDLE_TICKS as usize{self.cursor+=1;}
+                DriverStep::Ticked
+            },
             Needs::Nothing => {
                 self.frames = None;
                 self.tick(TickInput::default(), scratch, out);
