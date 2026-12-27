@@ -1114,4 +1114,28 @@ mod tests {
         assert_eq!(sh.model.active_book(), selected);
         assert_eq!(sh.model.open_book(), Some(99));
     }
+
+    #[test]
+    fn find_review_an_explicit_title_survives_clearing_its_runes_and_is_searchable() {
+        let mut m = super::super::tests::workshop();
+        for _ in 0..FIND_FROM {
+            m.update(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+        }
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(6).unwrap()));
+        m.update(UiAction::Type {
+            id: ids::INPUT_CRAFT_SPELL_NAME.id(),
+            text: "Early Spring".into(),
+        });
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        let at = m.open_book().unwrap();
+        let book = m.forge_preview().0;
+        assert!(book.slot(6).unwrap().0.0.is_empty());
+        assert_eq!(m.cat.display_spell_name(book, 6), "Early Spring");
+        m.update(UiAction::Click(ids::BTN_CRAFT_BOOKS.id()));
+        m.update(UiAction::Type {
+            id: ids::INPUT_CODEX_FIND.id(),
+            text: "early spring".into(),
+        });
+        assert_eq!(m.found(), vec![(at, Some("Early Spring".to_owned()))]);
+    }
 }
