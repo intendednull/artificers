@@ -145,7 +145,7 @@ come back with `Watch` and a new proof.
 - **A watcher is a `Conn` with a new internal role `Watcher`.** At most `MAX_SPECTATORS` (8), counted apart from players. One per member: a new valid proof closes the older connection.
 - **An allowlist at the top of `handle`:** for a `Watcher` only `Ping`, `WatchProof` and, in a live room, `SnapshotReject`. Everything else closes it. Do not rely on checks in the single handlers.
 - **Watching needs a running match:** `Playing`, or `Live` without an open session. The room checks that after the proof and answers `InProgress` for a lobby or an open session, where the
-  member joins as a player instead, and `CannotWatch` for a match that is over.
+  member joins as a player instead, and `CannotWatch` for a match that is over. **Until step 5 it answers `CannotWatch` for every Live Trial,** whatever a page offered: without the delay nobody may watch one.
 - **`Hello` with `Role::Spectator` is refused** unless the room is `RoomKind::Local`. A player who removes the own last seat in a lobby is disconnected, not kept.
 - Send watchers no `Ephemeral` and no `ClaimToken`. Never count them in quorum, admin choice, `level_ack` or donor choice.
 - In a live room, `MAX_ROOM_CONNS` must not let watchers push out a returning player.
@@ -157,7 +157,9 @@ last player is gone. Sockets that haven't sent their first message yet delay the
 
 - **`net::Session`:** a watching session sends `Watch`, passes a challenge up as an event, sends the proof it is given, and afterwards only pings. It drops everything `Lockstep` queues, turn hashes included.
   It reconnects with `resume_seq`. `CannotWatch` is final.
-- **The creator's page** asks for the ticket once the room is announced as the party's `game`, and passes it on with `OfferWatch`. While its room is the `game` and `watchable` is false, it offers again every 10 s, also after a reconnect.
+- **The creator's page** asks for the ticket once the room is announced as the party's `game`, and keeps it. It passes it on with `OfferWatch` when the
+  match has started, until step 5 only for a turn match: a lobby can still change its mode, and before the start a member joins instead of watching. While its room is the `game`, the match runs and `watchable` is false, it offers again every
+  10 s, also after a reconnect. If the creator leaves before the start, that match has no watching.
 - **Ways in:** `Watch` on the line "Mara is in a match · You join the next one" (`view_party_follow`), and in the party panel. Shown only when `watchable` is true.
 - **"Keep watching"** after a forfeit or last life stays on the player's own connection. No new message. List such players among the watchers in the page.
 - **Picture:** free camera that follows whoever acts; a drag or key frees it, `Follow again` returns. **Hide** the spell row, Swift, Pass, aim dots and guides, and cooldowns. `HudFacts` follows the active
@@ -238,6 +240,7 @@ Names are suggestions. "Untouched" means: the same log, lobby, admin, deadline a
 | is offered `Watch` too early | `a_party_waits_for_the_room`: no signature before the 200; 403 and 409 end it | `proto/src/party.rs` tests |
 | makes the party sign for something else | `the_party_signs_only_for_its_own_running_match`: other room, cleared slot, not a member, over the limit | `proto/src/party.rs` tests |
 | sees a rival's spell row or aim on our page | `a_watcher_has_no_spell_row_no_aim_and_no_cooldowns` over the whole `UiSnapshot` | `ui/src/model/hud.rs`, and the walk |
+| watches a Live Trial before step 5 | `a_live_trial_cannot_be_watched_yet`: key set in the lobby by a modified page, mode changed, started, valid proof refused | `proto/tests/watching.rs` |
 | sees a Live Trial in time | `a_live_watcher_is_five_seconds_behind` (step 5) | `proto/tests/watching.rs` |
 
 Also, for the ticket: `a_repeated_offer_after_a_lost_answer_is_ready`; `the_same_room_is_watchable_again`, announced by another member too, and after another room was announced and answered in between; `a_wrong_ticket_does_not_block_the_right_one`; `one_room_always_gets_one_key`; `a_silent_room_server_does_not_delay_the_party`; `watchers_leave_when_the_party_is_gone`; and over
