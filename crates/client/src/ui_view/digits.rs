@@ -270,6 +270,8 @@ pub(super) fn draw(
                         pen = x + w as f32 + 1.;
                         x
                     } else {
+                        // Put the spare column before the figure. Otherwise
+                        // a decimal point can join the foot of 1 in 0.13.
                         origin.x + ((cluster.advance() - w as f32) * 0.5).floor().max(1.)
                     };
                     let size = Vec2::new(w as f32, h as f32);

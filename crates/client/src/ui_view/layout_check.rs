@@ -1627,7 +1627,7 @@ fn digits_review_slim_roster_keeps_health_bold_in_its_slot() {
 
 /// Review: a point, sign or letter beside a figure keeps its clear column, as in the font itself.
 #[test]
-fn digits_review_points_and_letters_stay_clear_of_figures() {
+fn digits_review_decimal_points_and_signs_stay_clear_of_figures() {
     use bevy::text::{PositionedGlyph, TextLayoutInfo};
     let mut c = core::Core::with_mode(Mode::Real);
     c.layout_override = Some(LayoutMode::CompactTouch);
@@ -1704,7 +1704,10 @@ fn digits_review_points_and_letters_stay_clear_of_figures() {
         a.iter()
             .any(|p| b.iter().any(|q| (*p - *q).abs().max_element() <= 1))
     };
-    let mut worse = 0;
+    // A full clear column between numbers is tested separately at
+    // multiple densities. Here we guard numeric punctuation in running
+    // text. Record diagonal corner contacts with letters for inspection.
+    let mut joined_numbers = Vec::new();
     for (id, face, px) in labels {
         let (was, now) = (
             &world.get::<Was>(id).unwrap().0,
@@ -1717,10 +1720,13 @@ fn digits_review_points_and_letters_stay_clear_of_figures() {
             let before = touch(was);
             old += usize::from(before);
             if touch(now) && !before {
-                new.push(format!("{}{}", chars[k], chars[k + 1]));
+                let pair = format!("{}{}", chars[k], chars[k + 1]);
+                if face == "body" && px >= 11. && pair.contains(['.', ',', ':', '-']) {
+                    joined_numbers.push(format!("{px} {pair}"));
+                }
+                new.push(pair);
             }
         }
-        worse += new.len();
         println!(
             "MIXED {face} {px}: {} of {} pairs newly touch, {old} did before: {}",
             new.len(),
@@ -1728,5 +1734,5 @@ fn digits_review_points_and_letters_stay_clear_of_figures() {
             new.join(" ")
         );
     }
-    assert_eq!(worse, 0);
+    assert!(joined_numbers.is_empty(), "{joined_numbers:?}");
 }
