@@ -3814,6 +3814,37 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     const tick = ms => runStep({do:'tick',ms});
     const own=['Big Red Fire Ball','Big Ice Fire Ball','Big Red Ice Ball','Lightningstorm','Lightningbolt','Down Under','Up!'];
     for(const [book,slots] of [[4,[0,3,5,6]],[1,[2,3,4,5,6]],[2,[0]],[0,[1]],[3,[5]],['own',[3,4,6]]]){
+      if(mobile && book==='own') {
+        await ui('cmd',{reset:{relay_down:false,real:true,layout:'compact_touch'}});
+        await ui('cmd',{manual_clock:true});
+        await ui('cmd',{safe_area:safeArea});
+        await synced();
+        await tap('station.hub.crafting');await tick(2200);
+        await tap('tab.craft.book.4');await tap('btn.craft.save_back');await tick(500);
+        await tap('station.hub.simulator'); await tap('btn.title.quick_duel'); await tick(100);
+        await tap('btn.lobby.toggle_ready'); await tap('btn.lobby.start_match');
+        for(let i=0;i<60;i++){
+          await tick(500);
+          const {nodes}=await ui('snapshot');
+          if(!nodes['btn.hud.spell.0']?.enabled) continue;
+          await checkpoint('turn');
+          const cooldowns = async () => Object.entries((await ui('snapshot')).nodes)
+            .filter(([k,n]) => k.startsWith('btn.hud.spell.') && n.value?.startsWith('CD: '))
+            .map(([k,n])=>[k,n.label,n.value]);
+          if((await cooldowns()).length===0){
+            await tap('btn.hud.spell.5');
+            const p={id:nextTouchId++,x:Math.round(W*0.58),y:Math.round(H*0.44)};
+            const q={id:p.id,x:p.x-64,y:p.y+24};
+            await touchDispatch('touchStart',[p]);await synced();
+            await touchDispatch('touchMove',[q]);await synced();
+            await touchDispatch('touchEnd',[q]);await tick(250);
+            for(let k=0;k<100 && !(await cooldowns()).length;k++) await tick(500);
+          }
+          console.log('Cooling:',await cooldowns());
+          if((await cooldowns()).length) await checkpoint('cooling');
+          break;
+        }
+      }
       await ui('cmd',{reset:{relay_down:false,real:true,layout:mobile?'compact_touch':'desktop'}});
       await ui('cmd',{manual_clock:true});
       await ui('cmd',{safe_area:safeArea});
