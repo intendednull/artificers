@@ -14,6 +14,9 @@ const QUEUE: usize = 256;
 /// A connection that sends nothing (not even `Hello`) for this long is closed. After `Hello`
 /// the room's own silence rule applies.
 pub const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bound on sending a single frame over a stalled socket so a peer that stops reading is
+/// dropped instead of wedging the socket task indefinitely.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct ChanTransport {
     inbound: mpsc::Receiver<TransportEvent>,
@@ -138,7 +141,7 @@ impl SocketEnds {
                 }
                 out = self.outbound.recv() => match out {
                     Some(bytes) => {
-                        if self.outbound.len() >= QUEUE / 4 {
+                        if self.outbound.len() >= QUEUE / 8 {
                             burst_draining = true;
                         }
                         if !logged
@@ -148,14 +151,31 @@ impl SocketEnds {
                             logged = true;
                             on_first_outcome(&msg);
                         }
-                        if let Err(e) = ws.send(Message::Binary(bytes.into())).await {
-                            self.deliver(TransportEvent::Closed(CloseReason::Error(e.to_string())))
+                        match tokio::time::timeout(
+                            WRITE_TIMEOUT,
+                            ws.send(Message::Binary(bytes.into())),
+                        )
+                        .await
+                        {
+                            Ok(Ok(())) => {}
+                            Ok(Err(e)) => {
+                                self.deliver(TransportEvent::Closed(CloseReason::Error(
+                                    e.to_string(),
+                                )))
                                 .await;
-                            return;
+                                return;
+                            }
+                            Err(_) => {
+                                self.deliver(TransportEvent::Closed(CloseReason::Error(
+                                    "write timeout".into(),
+                                )))
+                                .await;
+                                return;
+                            }
                         }
                         // Wake the room task once a queued replay burst drains below the low
                         // watermark so the next page streams without waiting for the timer.
-                        if burst_draining && self.outbound.len() <= QUEUE / 4 {
+                        if burst_draining && self.outbound.len() < QUEUE / 8 {
                             burst_draining = false;
                             self.wake.notify_one();
                         }
@@ -198,7 +218,10 @@ const CLOSE_LINGER: Duration = Duration::from_secs(2);
 /// unread input makes the kernel reset the connection, which can discard the last messages
 /// (an `Error` explaining the close) before the client reads them.
 pub async fn close_gracefully(mut ws: WebSocket) {
-    if ws.send(Message::Close(None)).await.is_err() {
+    if !matches!(
+        tokio::time::timeout(CLOSE_LINGER, ws.send(Message::Close(None))).await,
+        Ok(Ok(()))
+    ) {
         return;
     }
     let _ = tokio::time::timeout(CLOSE_LINGER, async {

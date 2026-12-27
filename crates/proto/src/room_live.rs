@@ -499,11 +499,12 @@ impl RoomCore {
         }
     }
 
-    /// Milliseconds until the next Live / Open-Session bundle closes (`None` outside live mode).
-    /// Relay room tasks use this to wake at the 30 Hz bundle cadence instead of 100 ms.
+    /// Milliseconds until the next Live / Open-Session bundle closes or the next replay portion
+    /// is due (`None` when idle outside live mode).
     pub fn next_wake_ms(&self, now: u64) -> Option<u64> {
+        let replaying = self.conns.iter().any(|c| c.replay_next_seq.is_some());
         let Phase::Live(l) = &self.phase else {
-            return None;
+            return replaying.then_some(LIVE_REPLAY_WAKE_MS);
         };
         let target_ticks = u64::from(l.next_bundle_tick).saturating_add(u64::from(BUNDLE_TICKS));
         // Ceiling division: smallest `dt` such that `dt * 60 >= target_ticks * 1000`.
@@ -511,7 +512,7 @@ impl RoomCore {
             .start_ms
             .saturating_add((target_ticks.saturating_mul(1000)).div_ceil(60));
         let bundle_wake = target_ms.saturating_sub(now);
-        if self.conns.iter().any(|c| c.replay_next_seq.is_some()) {
+        if replaying {
             Some(bundle_wake.min(LIVE_REPLAY_WAKE_MS))
         } else {
             Some(bundle_wake)
@@ -662,6 +663,7 @@ impl RoomCore {
             limited: false,
             syncing_snapshot: false,
             replay_next_seq: None,
+            replay_stalled_since: None,
             hidden_since: None,
             snapshot_rejects: 0,
             ejected: false,
