@@ -24,7 +24,7 @@ all_are() { machines | jq -e --arg s "$1" 'length >= 2 and all(.[]; .state == $s
 log=$(mktemp); test_pid=
 trap '[[ -n $test_pid ]] && kill "$test_pid" 2>/dev/null; rm -f "$log"' EXIT
 # Built first, so that the Machines don't fall asleep meanwhile.
-cargo nextest run -p relay --run-ignored only --no-run >/dev/null
+cargo nextest run -p relay --features net/wss --run-ignored only --no-run >/dev/null
 
 for id in $(machines | jq -r '.[] | select(.state != "started") | .id'); do
   curl -s -o /dev/null -m 20 -H "fly-force-instance-id: $id" "$url/healthz" || true
@@ -34,7 +34,7 @@ say "start: $(states)"
 all_are started || { echo "idle-proof: FAIL: not every Machine is awake; run it right after a deploy" >&2; exit 1; }
 began=$(date +%s)
 
-RELAY_URL=$url QUIET_SECS=$((minutes * 60)) cargo nextest run -p relay --run-ignored only \
+RELAY_URL=$url QUIET_SECS=$((minutes * 60)) cargo nextest run -p relay --features net/wss --run-ignored only \
   --no-capture -E 'test(quiet_match)' >"$log" 2>&1 &
 test_pid=$!
 last=
