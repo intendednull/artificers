@@ -118,7 +118,8 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   await until('watcher names the retreat', async () => {
     const s = await spectator.snap();
     return s.nodes['hud.phase']?.value === 'retreat' &&
-      /^(Mara|Sol)’s retreat$/.test(s.nodes['hud.banner.turn']?.value);
+      (spectator.width === 667 ? /^[A-Za-z]{16}’s retreat$/ : /^(Mara|Sol)’s retreat$/)
+        .test(s.nodes['hud.banner.turn']?.value);
   }, 6000);
   await frames(spectator);
   await shot(spectator, 'watch-retreat');

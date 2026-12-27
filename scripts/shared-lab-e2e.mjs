@@ -204,7 +204,9 @@ export async function runSharedLab({
       name + ' did not enter the live guest shell with a clean URL');
     await acceptWelcome({ send, evaluate, sid: sessionId, mobile: touch,
       party: invite ? 'fresh' : undefined,
-      name: watching ? {host: 'Mara', coded: 'Sol', linked: 'Moonstone'}[name] : undefined,
+      name: watching ? (W === 667
+        ? {host: 'WindwardWayfarer', coded: 'MoonlitWanderers', linked: 'Moonstone'}
+        : {host: 'Mara', coded: 'Sol', linked: 'Moonstone'})[name] : undefined,
       checkpoint: s => inspect(p, s),
       beforeChoice: async () => requireState(await p.eval('window.__welcomeContacts() === 0'),
         name + ' initiated a connection before accepting the invitation'),
