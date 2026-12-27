@@ -34,34 +34,31 @@ fn small_figures_keep_their_original_layout_and_neighbouring_letters() {
     );
     let theme = app.world().resource::<Theme>().clone();
     let mut labels = vec![];
-    for px in [10.5, 11., 12., 14., 20., 24.] {
-        let id = app
-            .world_mut()
-            .spawn((
-                Text::new(sample),
-                theme.body_font_px(px),
-                TextLayout::no_wrap(),
-            ))
-            .id();
-        labels.push((id, px));
-    }
-    for font in [theme.header_font_px(20.), theme.mono_font(12.)] {
+    // Large type keeps its figures, and so does the heading face where it can be read.
+    let fonts = [10.5, 11., 12., 14., 20., 24.]
+        .map(|px| (theme.body_font_px(px), px, px <= 20.))
+        .into_iter()
+        .chain([
+            (theme.header_font_px(20.), 20., false),
+            (theme.mono_font(12.), 12., true),
+        ]);
+    for (font, px, redrawn) in fonts {
         let id = app
             .world_mut()
             .spawn((Text::new(sample), font, TextLayout::no_wrap()))
             .id();
-        labels.push((id, 12.));
+        labels.push((id, px, redrawn));
     }
     for _ in 0..3 {
         app.update();
     }
-    for &(id, px) in &labels {
+    for &(id, px, redrawn) in &labels {
         let info = app.world().get::<TextLayoutInfo>(id).unwrap();
         let original = &app.world().get::<Original>(id).unwrap().0;
         assert_eq!(info.size, original.size);
         assert_eq!(info.glyphs.len(), sample.len());
         for (k, (ch, g)) in sample.bytes().zip(&info.glyphs).enumerate() {
-            let changed = px <= 20. && (ch.is_ascii_digit() || matches!(ch, b'/' | b'%') || k == 0);
+            let changed = redrawn && (ch.is_ascii_digit() || matches!(ch, b'/' | b'%') || k == 0);
             if !changed {
                 let old = &original.glyphs[k];
                 assert_eq!(g.position, old.position);
@@ -105,7 +102,6 @@ fn small_figures_leave_a_clear_column_and_stay_inside_the_health_slot() {
         t.body_font_px(14.),
         t.body_font_px(20.),
         t.mono_font(11.),
-        t.header_font_px(20.),
     ] {
         let id = app
             .world_mut()
@@ -1316,9 +1312,79 @@ fn digits_review_shared_pages_in_every_face_density_and_world() {
                     replaced.get() / 2,
                     runs.get() / 2
                 );
-                assert!(replaced.get() > 0);
+                // The smallest label here has 10 px.
+                assert_eq!(replaced.get() > 0, !heading || 10. * sharp < 16.);
                 assert_eq!(runs.get(), 0);
             }
         }
     }
+}
+
+/// "Live Trial · 5 s behind" said ":" on a phone: our narrowest 5, stretched over the height of a heading.
+#[test]
+fn a_number_in_a_phones_heading_keeps_the_shape_of_the_heading() {
+    use bevy::text::TextLayoutInfo;
+    let mut core = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut core, 0);
+    core.manual_clock = true;
+    core.layout_override = Some(LayoutMode::CompactTouch);
+    // Two people share this phone, and the second has a number in the name.
+    let mut lobby = core.shell.model.room().unwrap().lobby.clone();
+    lobby.seats[0].owner = Some(proto::ConnId(2));
+    lobby.seats[1].owner = lobby.seats[0].owner;
+    lobby.seats[1].kind = proto::SeatKind::Human;
+    lobby.seats[1].name = "Ada 2".into();
+    core.shell.model.update(UiAction::RoomJoined {
+        lobby: Box::new(lobby),
+        seat: Some(sim::SeatId(0)),
+    });
+    let mut facts = core.shell.model.hud_facts().clone();
+    facts.active_seat = Some(sim::SeatId(1));
+    facts.phase = Some(sim::TurnPhase::Action);
+    core.shell.model.update(UiAction::HudFacts(Box::new(facts)));
+    core::with(|c| *c = core);
+    let mut app = phone(Vec2::new(667., 375.), SafeAreaInsets::default());
+    let theme = app.world().resource::<Theme>().clone();
+    for px in [16., 18., 20.] {
+        for text in [
+            "Live Trial · 5 s behind",
+            "Catching up · 18 s left",
+            "Catching up · 58 s left",
+        ] {
+            app.world_mut().spawn((
+                Text::new(text),
+                theme.header_font_px(px),
+                TextLayout::no_wrap(),
+            ));
+        }
+        // The small print keeps the figures that can be told apart there.
+        app.world_mut()
+            .spawn((Text::new("small 5 18 58"), theme.header_font_px(12.)));
+    }
+    for _ in 0..4 {
+        app.update();
+    }
+    let (mut headings, mut banner, mut small) = (0, 0, 0);
+    let mut texts = app
+        .world_mut()
+        .query::<(&Text, &TextFont, &TextLayoutInfo)>();
+    for (text, font, info) in texts.iter(app.world()) {
+        let ours = info
+            .glyphs
+            .iter()
+            .filter(|g| g.atlas_info.texture == theme.figures.id())
+            .count();
+        if text.starts_with("small") {
+            small += ours;
+        } else if font.font == theme.header_font(24.).font
+            && text.chars().any(|c| c.is_ascii_digit())
+        {
+            assert_eq!(ours, 0, "{:?} at {:?}", text.0, font.font_size);
+            headings += 1;
+            banner += usize::from(text.contains("Ada 2"));
+        }
+    }
+    assert!(headings >= 10, "{headings}");
+    assert!(banner > 0, "no turn banner with the name");
+    assert!(small > 0, "nothing drawn at 12 px");
 }
