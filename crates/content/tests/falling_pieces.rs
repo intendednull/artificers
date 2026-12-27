@@ -153,3 +153,128 @@ fn a_heavy_brazier_is_not_capped_at_one_health_bar(){
     }
     panic!("the brazier missed the staged target");
 }
+
+#[test]
+fn all_supports_can_fail_together_within_the_join_budget(){
+    let t=tables();
+    for (name, map) in content::builtin::levels().unwrap() {
+        let mut setup=init(&map);
+        let Some(set)=t.piece_sets.iter().find(|set|Some(set.level)==setup.level.piece_set) else {continue};
+        setup.config.mode=MatchMode::Live;
+        setup.config.hp=30_000;
+        let mut s=Sim::new(t.clone(),&setup).unwrap();
+        for _ in 0..120 {tick(&mut s);}
+        for piece in &set.pieces {
+            for support in &piece.supports {
+                let strip=&support.strip;
+                for (i,&m) in strip.cells.iter().enumerate() {
+                    if m!=MatId::AIR {
+                        let (x,y)=strip.position(i);
+                        s.paint_cell(x,y,MatId::AIR);
+                    }
+                }
+            }
+        }
+        let first=tick(&mut s);
+        assert_eq!(first.iter().filter(|e|matches!(e,SimEvent::SupportLost{..})).count(),set.pieces.len(),"{name}");
+        assert_eq!(s.piece_counts(),[0,set.pieces.len() as u8,0],"{name}");
+        let mut other=Sim::restore(t.clone(),&s.snapshot()).unwrap();
+        let mut raw_max=0;
+        let mut zip_max=0;
+        let mut moving=0;
+        for frame in 0..260 {
+            if frame%32==0 || frame==1 {
+                let raw=s.snapshot();
+                raw_max=raw_max.max(raw.len()+20);
+                let mut message=Vec::from(*b"ARH\x01");
+                message.extend_from_slice(&set.level.0.to_le_bytes());
+                message.extend_from_slice(&raw);
+                zip_max=zip_max.max(miniz_oxide::deflate::compress_to_vec_zlib(&message,6).len());
+            }
+            moving+=u32::from(s.piece_counts()[1]>0);
+            assert_eq!(tick(&mut s), tick(&mut other),"{name} {frame}");
+            assert_eq!(s.state_hash(),other.state_hash(),"{name} {frame}");
+            s.check_cells().unwrap();
+            s.check_actors().unwrap();
+        }
+        println!("{name} pieces={} moving={moving} raw={raw_max} zipped={zip_max}",set.pieces.len());
+        assert_eq!(s.piece_counts()[1],0,"{name}");
+        assert!(raw_max<=content::snapshot::MAX_RAW_BYTES);
+        assert!(zip_max<=content::snapshot::MAX_COMPRESSED_BYTES);
+    }
+}
+
+#[test]
+fn a_forged_map_header_cannot_install_a_rig_on_another_map(){
+    let map=level(GALLOWS);
+    let mut setup=init(&map);
+    setup.config.mode=MatchMode::Sandbox;
+    let world=Sim::new_open_sandbox(tables(),&setup).unwrap();
+    let forged=sim::BlobHash(42);
+    let bytes=content::snapshot::encode_open(&world,forged).unwrap();
+    assert!(content::snapshot::restore_open(tables(),&bytes,forged,world.size()).is_err());
+}
+
+#[test]
+fn the_supported_stub_cannot_hold_a_severed_piece(){
+    let mut s=world(GALLOWS);
+    cut(&mut s,242,74,2,26);
+    tick(&mut s);
+    assert_eq!(s.piece_counts(),[6,1,0]);
+    for _ in 0..10{tick(&mut s);}
+    assert_eq!(s.cells()[76*512+240].mat,MatId(4));
+    assert_ne!(s.cells()[76*512+250].mat,MatId(4));
+
+    let mut s=world(GALLOWS);
+    cut(&mut s,200,120,2,20);
+    for _ in 0..10{tick(&mut s);}
+    assert_eq!(s.piece_counts(),[7,0,0],"both halves are still held");
+    cut(&mut s,230,118,1,10);
+    for _ in 0..10{tick(&mut s);}
+    assert_eq!(s.piece_counts(),[6,1,0]);
+    assert_eq!(s.cells()[133*512+190].mat,MatId(4));
+    assert_ne!(s.cells()[131*512+209].mat,MatId(4));
+}
+
+#[test]
+fn fire_releases_the_beam_and_span_without_embers_propping_them_up(){
+    for (x,rects,goal) in [
+        (181,[(178,124,50,4),(185,128,20,3)],168),
+        (240,[(238,72,34,4),(236,84,2,20)],108),
+    ] {
+        let mut s=world(GALLOWS);
+        for (left,top,w,h) in rects {
+            for j in top..top+h {for i in left..left+w {s.paint_cell(i,j,MatId(26));}}
+        }
+        let mut bottom=0;
+        for _ in 0..500 {
+            tick(&mut s);
+            if let Some((_,_,y))=s.falling_pieces().find(|(lo,_,_)| *lo==x) {
+                bottom=bottom.max(y);
+            } else if bottom!=0 {break;}
+        }
+        assert!(bottom>=goal,"{x} stopped at {bottom}");
+    }
+}
+
+#[test]
+fn flying_shards_and_a_holed_powder_barrel_do_not_act_as_ground(){
+    for (id,hook,y,damage,goal) in [
+        (GALLOWS,91,79,(92,0,1,12),137),
+        (GALLOWS,91,79,(92,9,1,12),137),
+        (GALLOWS,91,79,(88,-2,1,14),137),
+        (SHELF,209,26,(209,3,4,0),162),
+    ]{
+        let mut s=world(id);
+        cut(&mut s,hook,y,2,1);
+        for _ in 0..12 {tick(&mut s);}
+        let mut row=s.falling_pieces().next().unwrap().2;
+        let (x,up,h,material)=damage;
+        for j in 0..h {s.paint_cell(x,row.wrapping_add_signed(-up)+j,MatId(material));}
+        for _ in 0..120 {
+            tick(&mut s);
+            if let Some((_,_,y))=s.falling_pieces().next(){row=y;}else{break;}
+        }
+        assert!(row>=goal,"{damage:?} stopped at {row}");
+    }
+}

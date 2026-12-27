@@ -198,7 +198,8 @@ impl Sim {
     /// grounded (or floating in a liquid) and below rest speed. Ambient CA activity does not
     /// count.
     fn quiescent(&self) -> bool {
-        !self.state.bodies.iter().any(|b| b.holds_turn())
+        self.falling_pieces().next().is_none()
+            && !self.state.bodies.iter().any(|b| b.holds_turn())
             && self.state.effects.is_empty()
             && self.state.artificers.iter().filter(|w| w.alive).all(|w| {
                 w.grounded && w.vx.abs() < REST_SPEED && w.vy.abs() < REST_SPEED

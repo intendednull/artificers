@@ -341,6 +341,7 @@ pub(super) struct MatInfo {
     pub valid: bool,
     pub phase: Phase,
     pub density: u8,
+    pub piece_weight: u8,
     pub flow: u8,
     pub wind: u8,
     pub hardness: u8,
@@ -373,6 +374,7 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo; 256]> {
         let Some(m) = t.materials.get(i) else {
             return MatInfo {
                 valid: false,
+                piece_weight: 0,
                 phase: Phase::Solid,
                 density: 255,
                 flow: 0,
@@ -400,6 +402,7 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo; 256]> {
         }
         MatInfo {
             valid: true,
+            piece_weight: if m.name=="Crystal" {2} else {1},
             phase: m.phase,
             density: m.density,
             flow: m.flow,
