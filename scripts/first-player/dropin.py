@@ -5,8 +5,9 @@ from threading import Thread
 mara,nina=Player('host'),Player('nina',touch=True); W={'host':(1280,720),'nina':(844,390)}; LAST=time.time()+900
 def setup(h):
     h.send(op='select',id='select.lobby.play_style',option='Live Trial')
-    for _ in range(3): h.click('btn.lobby.add_bot'); h.send(op='wait',ms=500)
+    for _ in range(2): h.click('btn.lobby.add_bot'); h.send(op='wait',ms=500)
 together(mara,nina,'Mara','Nina',(844,390),setup=setup); mara.shot('lobby'); start(mara,nina)
+if 'match_hud' not in mara.look()[0]['screen']: mara.problem('the trial never started'); done(mara,nina)
 def line(p): h,u,_=p.look(); return u.get('hud.banner.turn',{}).get('value','') or u.get('hud.banner.turn',{}).get('label',''),h
 def out(t): return any(w in t for w in ('Knocked out','Dropping','Choose respawn'))
 def me(g): return next((a for a in ((g or {}).get('observed') or {}).get('artificers',[]) if a.get('you')),None)
