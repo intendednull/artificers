@@ -9,7 +9,19 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**On top of v0.41.0 in the browser** from 2026-12-26 (same `sim_id`, so no tag; desktop gets it with the next version):
+**v0.42.0 (SIM 42, protocol 8)** is the next version. It holds these and everything the browser got since v0.41.0, listed below.
+
+- **What a caster throws flies through embers in the air** ([rule](emitter-spellcraft.md)). The first ray of an exploding Fan used to throw up embers that set off
+  the other rays. Payloads still go off in the embers of their carrier, and embers that rest on something stop every shot. It is the only change to the rules.
+- **The game says how to cast** (from a play-through with a friend's link). Until a device has cast once, a line stands over the player's own Artificer: "Pull back anywhere, let go to
+  cast" by touch, "Aim, hold and let go" with a mouse, "Aim and click to cast" in a Live Trial. A tap that casts nothing makes it jump. It keeps clear of rivals,
+  the controls and the player's own aim. The desktop app keeps no device settings, so it shows there again after each start.
+- **One button to play with the party.** "Play together" opens a room that everyone in the Lab follows into; "Join room" brings back whoever sat out.
+- **New Room keeps the play style, the rules and the map.** Teams still start fresh, and a custom map that only the old host had is replaced by the first map.
+- **Left out for a larger version of the rules:** a limit on what blasts of powder cells take, electric clouds counting towards the limit of 100, and
+  the Live Trial's budget counting woken cells only.
+
+**On top of v0.41.0 in the browser** from 2026-12-26 (same `sim_id`, so no tag; desktop gets it with v0.42.0):
 
 - **A running match can be joined at any moment** (2026-12-26). In 136 of 300 six-player Live Trials between bots there was a moment, up to 6 seconds long, when the
   match could not be restored from its own snapshot, so nobody could join late or come back after a desync; in duels it was 13 of 300. A shot's
@@ -63,8 +75,8 @@ browser has had since v0.40.0.
   recipes. In 240 duels under the v0.41.0 rules the median stays at 7 turns, none ends on turn 1, Zephyr wins 38% (51% before) and the other books 38 to 59%.
   Zephyr has nothing to cast on 34% of its turns (33%). The Easy Bot wins 60.0% of 240 duels against the beginner stand-in (57.5%).
 - **A slow press on a phone counts.** A button explains itself after 500 ms instead of 350.
-- **Not in it, waiting for the operator:** a limit of 45 health on what powder blasts take until your own turn ends, electric clouds counting towards the limit
-  of 100, and thrown Balls that fly through airborne embers. `release/v0.41.0-all` has all three.
+- **Not in it:** a limit on what powder blasts take, electric clouds counting towards the limit of 100, and thrown Balls that fly through
+  airborne embers (in v0.42.0).
 
 **On top of v0.40.0 in the browser** from 2026-12-24 (same `sim_id`, so no tag; desktop gets it with the next version):
 
@@ -626,8 +638,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **Open question for the operator: Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). May one 16-point spell knock out a
-  player at full health, on the first turn too, or should the chain of powder blasts be limited? In 90 duels between scripts, 33 were over on
+- **Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). The chain of powder blasts has no limit in SIM 42; a larger version
+  of the rules takes it up. In 90 duels between scripts, 33 were over on
   turn 1 and 46 by turn 2. All 33 first-turn knockouts opened with a Gunpowder spell, and in 33 of the 89 duels with a winner the loser never
   cast. At tables of four, all 155 knockouts by a rival in the first four turns, over 180 matches, opened with one too. The plainest recipe,
   `ball element:Gunpowder on_impact ball explosive`, took 133 to 174 health from a target standing 100 and 220 px away, where players have 120.
@@ -636,7 +648,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   it is, not how often players will meet it.
 - **A low ray can waste the whole Fan** (2026-12-23): `ball straight explosive split split`, fired level, does no damage at 100 and 220 px, because
   the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. The Tactical Bot never wasted one
-  (239 casts), since it plays its shots forward. Easy wasted all of them; it now looks at every ray and mostly takes another spell.
+  (239 casts), since it plays its shots forward. Easy wasted all of them; it now looks at every ray and mostly takes another spell. Measured before
+  SIM 42, where thrown Balls pass embers in the air: measure again with the harness example `fan_reach`.
 - **Every first-turn knockout between Tactical Bots is Ignis' Caldera** (2026-12-25): 25 of 240 duels with the books of v0.40.0, on seven maps from 197 to
   308 px apart, always by whoever goes first. SIM 41 has When Near instead of On Impact, so
   the volcano waits for someone to come near. Burning Veil is a cloud of fire that hangs for a turn (16 points), and Fire Drill is shorter but waits 4 turns
@@ -656,9 +669,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   scripts only cast at opponents, so 18 of 41 runes were in no book. First let a script spend a turn on a move, a wall or a trap when it has no good
   shot, as its entrant asks. Then play four at a table: longer matches and more than one threat give a wall or a trap time to pay off.
   Live Trials come later, because real-time play tests reactions more than book building.
-- **Shots explode on airborne embers** (league round 3, 2026-12-23): a level exploding Fan's first blast throws up embers, and the other rays go off on
-  those specks 10 to 25 px from the start. A Phase Step only moves that burst 48 px forward, which is why one step seemed to spoil a Fan at 100 px.
-  A trial that lets shots pass is on `proto/ember-flight`. It would change the sim, so the operator decides.
 - **League checker, from the round 3 entrants:** say why no shot was found (none in reach, or too risky); add a target behind a wall and one 30
   to 50 px away; keep measuring the other files when one is over budget; say that `damage_if_every_ray_lands` leaves out slams, falls and Gunpowder;
   and let the warning for a rune after a trigger say that the stage has no emitter.

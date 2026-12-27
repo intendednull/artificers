@@ -70,7 +70,7 @@ impl Plugin for RespawnPickPlugin {
 }
 
 #[derive(Component)]
-struct Ghost;
+pub(crate) struct Ghost;
 
 /// Shown where the player clicked when the room refuses the spot. The prompt stays open.
 const REFUSED: &str = "Not safe there";
@@ -87,37 +87,59 @@ fn refused_at(cell: (u16, u16), size: (u16, u16), rig: &CameraRig, hud: &[Rect])
     let limit = (half - REFUSED_HALF - 4.).max(Vec2::ZERO);
     let over = f32::from(sim::ARTIFICER_H) / 2. * rig.ppc + 14.;
     let at = (at + Vec2::Y * over).clamp(-limit, limit);
-    // The panels' edges are where a covered message can first be read.
-    let panels: Vec<Rect> = hud
-        .iter()
+    clear_of(at, limit, &on_screen(hud, rig.view, REFUSED_HALF)).round()
+}
+
+/// Window rectangles in screen coordinates (centred, y up), grown by half a message, so that
+/// they say where its middle may not be.
+pub(crate) fn on_screen(hud: &[Rect], view: Vec2, message: Vec2) -> Vec<Rect> {
+    let half = view * 0.5;
+    hud.iter()
         .map(|r| Rect {
-            min: Vec2::new(r.min.x - half.x, half.y - r.max.y) - REFUSED_HALF,
-            max: Vec2::new(r.max.x - half.x, half.y - r.min.y) + REFUSED_HALF,
+            min: Vec2::new(r.min.x - half.x, half.y - r.max.y) - message,
+            max: Vec2::new(r.max.x - half.x, half.y - r.min.y) + message,
         })
-        .collect();
+        .collect()
+}
+
+/// `at`, or the nearest place within `limit` that none of `panels` covers.
+pub(crate) fn clear_of(at: Vec2, limit: Vec2, panels: &[Rect]) -> Vec2 {
+    // The panels' edges are where a covered message can first be read.
     let covered = |p: Vec2| {
         panels
             .iter()
             .any(|r| p.x > r.min.x && p.x < r.max.x && p.y > r.min.y && p.y < r.max.y)
     };
-    let beside = panels.iter().flat_map(|r| {
-        [
-            Vec2::new(at.x, r.min.y),
-            Vec2::new(at.x, r.max.y),
-            Vec2::new(r.min.x, at.y),
-            Vec2::new(r.max.x, at.y),
-        ]
-    });
+    if !covered(at) {
+        return at;
+    }
+    // Only what is near can offer the nearest free place.
+    let near: Vec<&Rect> = panels
+        .iter()
+        .filter(|r| at.distance(at.clamp(r.min, r.max)) < 260.)
+        .collect();
+    let edges = |lo: fn(&Rect) -> f32, hi: fn(&Rect) -> f32, own: f32| -> Vec<f32> {
+        near.iter()
+            .flat_map(|r| [lo(r), hi(r)])
+            .chain([own])
+            .collect()
+    };
+    let (xs, ys) = (
+        edges(|r| r.min.x, |r| r.max.x, at.x),
+        edges(|r| r.min.y, |r| r.max.y, at.y),
+    );
+    let beside = xs
+        .iter()
+        .flat_map(|&x| ys.iter().map(move |&y| Vec2::new(x, y)));
     core::iter::once(at)
         .chain(beside.filter(|p| p.abs().cmple(limit).all()))
         .filter(|&p| !covered(p))
         .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
         .unwrap_or(at)
-        .round()
 }
 
 /// Every HUD node on screen but the arena itself, in window pixels.
-fn hud_panels() -> Vec<Rect> {
+pub(crate) fn hud_panels() -> Vec<Rect> {
     crate::ui_view::core::with(|c| {
         c.bounds
             .iter()
@@ -173,7 +195,7 @@ fn ghost_centre(feet: (u16, u16)) -> Vec2 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn pick(
+pub(crate) fn pick(
     mut commands: Commands,
     gate: Res<InputGate>,
     rig: Res<CameraRig>,

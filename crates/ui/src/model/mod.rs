@@ -1080,6 +1080,7 @@ impl UiModel {
                 self.lobby.create_name = self.profile_name.clone();
                 self.clear_errs("err.create.");
                 self.suggest_create_mode();
+                self.lobby.next_setup = None;
                 self.open(Modal::LobbyCreate);
                 Vec::new()
             }
