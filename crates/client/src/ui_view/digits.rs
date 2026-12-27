@@ -32,7 +32,7 @@ const MIN: usize = 5;
 const MAX: usize = 26;
 /// Physical pixels from which the figures of the heading face read better than a drawing in their narrow
 /// place: at 20 px a 5 three columns wide looked like two dots.
-const HEADING_READS: f32 = 16.;
+const HEADING_READS: f32 = 99.;
 
 /// Size in physical pixels. The last row covers a 20 px label at 2x.
 fn cap(px: f32) -> usize {
