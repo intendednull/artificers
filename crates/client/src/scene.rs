@@ -443,6 +443,15 @@ impl WorldSource {
         }
     }
 
+    /// Somebody aims, so fire and gas wait ([`sim::Sim::world_stands`]).
+    pub fn world_stands(&self) -> bool {
+        match self {
+            WorldSource::Sim { sim, .. } => sim.world_stands(),
+            WorldSource::Match(m) => m.world_stands,
+            WorldSource::Synthetic { .. } => false,
+        }
+    }
+
     /// Read from the same live or replay snapshot as the rendered terrain.
     pub fn full_tide(&self) -> bool {
         match self {

@@ -60,6 +60,7 @@ const FEAT_SHADING: u32 = 1u;
 const FEAT_BACKDROP: u32 = 2u;
 const FEAT_REDUCED: u32 = 4u;
 const FEAT_FULL_TIDE: u32 = 8u;
+const FEAT_WAITING_FIRE: u32 = 16u;
 
 // ---------------------------------------------------------------------------------- helpers
 
@@ -75,6 +76,24 @@ fn hash2(x: i32, y: i32) -> f32 {
     h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
     h = (h >> 22u) ^ h;
     return f32(h & 0xffffu) / 65536.0;
+}
+
+// While the world stands its flames do too. Draw loose ones a cell beside or above their place, another way about
+// ten times a second, so that they keep dancing. Everything they rest on or in stays where it is.
+fn waiting_flame(own: vec4<u32>, p: vec2<i32>, size: vec2<i32>, t: f32) -> vec4<u32> {
+    let flame = own.r != 0u && bits(lut_row(own.r, 4).a) == ANIM_FLICKER;
+    if own.r != 0u && !flame { return own; }
+    // Neighbours change at different moments.
+    let beat = i32(floor(t * 10.0 + 4.0 * hash2(p.x >> 1u, p.y >> 1u)));
+    let side = i32(floor(3.0 * hash2(p.x + 31 * beat, p.y))) - 1;
+    let below = i32(floor(2.0 * hash2(p.x, p.y + 17 * beat)));
+    let from = textureLoad(cells, clamp(p + vec2(side, below), vec2(0), size - vec2(1)), 0);
+    if from.r != 0u && bits(lut_row(from.r, 4).a) == ANIM_FLICKER {
+        // Another of its three colours as well.
+        return vec4(from.r, from.g, from.b, u32(floor(4.0 * hash2(p.x + beat, p.y - beat))));
+    }
+    if flame && from.r == 0u { return vec4(0u); }
+    return own;
 }
 
 fn mat_at(p: vec2<i32>, size: vec2<i32>) -> u32 {
@@ -416,7 +435,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let feat = u32(params.misc.z);
     let cam = vec2(view.world_position.x, -view.world_position.y);
 
-    let c = textureLoad(cells, p, 0);
+    var c = textureLoad(cells, p, 0);
+    if (feat & FEAT_WAITING_FIRE) != 0u && (feat & FEAT_REDUCED) == 0u {
+        c = waiting_flame(c, p, size, t);
+    }
     let m = c.r;
     // A workshop has real layers behind the terrain. Other maps have
     // their procedural sky baked into the cell material as before.
