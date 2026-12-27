@@ -1,0 +1,111 @@
+name: Top row of Try combos, before and after
+
+# Temporary visual check. Never merged.
+on:
+  push:
+    branches: [wip/combos-pictures]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  web:
+    name: Web build ${{ matrix.side }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - side: before
+            ref: 6bbcc6cfe84b28788a49b6157557d3a410356625
+          - side: after
+            ref: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-web
+          cmd-format: nix develop --command {0}
+          cache-on-failure: false
+          save-if: false
+      - name: Build the page as it ships
+        shell: bash
+        run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
+      - name: Size of the game file
+        shell: bash
+        run: nix develop --command bash scripts/check-wasm-size.sh out/dist/client-*.wasm | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-${{ matrix.side }}
+          path: out
+          retention-days: 1
+          if-no-files-found: error
+
+  pictures:
+    needs: web
+    name: ${{ matrix.side }} ${{ matrix.view.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [before, after]
+        view:
+          - {name: 640-59, size: 640x360, flags: '--mobile --safe-area 0,59,0,59'}
+          - {name: 667-44, size: 667x375, flags: '--mobile --safe-area 0,44,0,44'}
+          - {name: 667, size: 667x375, flags: --mobile}
+          - {name: 1280, size: 1280x720, flags: ''}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-${{ matrix.side }}
+          path: out
+      - name: Play and take the pictures
+        shell: bash
+        env:
+          SIZE: ${{ matrix.view.size }}
+          FLAGS: ${{ matrix.view.flags }}
+          DISPLAY: ':83'
+          LP_NUM_THREADS: '2'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          UI_WALK_MESA: '1'
+        run: |
+          "$XVFB" :83 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 3
+          kill -0 $!
+          mkdir -p pictures
+          read -ra flags <<< "$FLAGS"
+          nix develop .#browser --command node scripts/ui-walk.mjs --books --size "$SIZE" --dist out/dist --shots pictures "${flags[@]}" | tee pictures/walk.log
+          test "${PIPESTATUS[0]}" = 0
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: combos-${{ matrix.side }}-${{ matrix.view.name }}
+          path: pictures
+          retention-days: 1

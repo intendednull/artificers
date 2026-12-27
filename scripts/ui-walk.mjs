@@ -3812,8 +3812,45 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
   };
   try {
-    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H});
-    console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
+    const tap = async id => { await runStep({do: 'click', id}); await runStep({do: 'tick', ms: 250}); };
+    const shoot = async name => {
+      await synced();
+      await sleep(900);
+      await checkpoint(name);
+      const nodes = (await ui('snapshot')).nodes;
+      const n = nodes['btn.combo.use'];
+      console.log(name, JSON.stringify([n?.label, n?.bounds, n?.tooltip?.summary]));
+    };
+    const reset = async () => {
+      await ui('cmd', {reset: {relay_down: false, real: true, layout: mobile ? 'compact_touch' : 'desktop'}});
+      await ui('cmd', {manual_clock: true});
+      await ui('cmd', {safe_area: safeArea});
+      await synced();
+    };
+    const combos = async () => {
+      if ((await ui('snapshot')).nodes['select.craft.more']) {
+        await runStep({do: 'select', id: 'select.craft.more', option: 'Combos'});
+        await runStep({do: 'tick', ms: 250});
+      } else await tap('btn.craft.combos');
+    };
+    await reset();
+    await tap('station.hub.crafting');
+    await runStep({do: 'tick', ms: 2300});
+    await combos();
+    await shoot('example');
+    await tap('btn.combo.b');
+    await shoot('example-b');
+    await reset();
+    if (await ui('act', {TrySpell: '#spell=1.ball.on_impact.gas'}) !== true) throw Error('refused');
+    await synced();
+    await runStep({do: 'tick', ms: 250});
+    await shoot('shared');
+    await tap('btn.combo.use');
+    await runStep({do: 'tick', ms: 2300});
+    await combos();
+    await tap('btn.combo.mine');
+    await shoot('mine');
+    console.log('pass Top row of Try combos');
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
