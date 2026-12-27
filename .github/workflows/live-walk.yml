@@ -1,0 +1,79 @@
+name: Live walk
+
+# After a deployment: two browsers play a Live Trial and a short turn match on the live site. Only on this branch, with a
+# read-only token and no secrets. It opens rooms of its own by code, as any visitor can.
+on:
+  push:
+    branches: [wip/live-walk]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: live-walk
+  cancel-in-progress: true
+
+env:
+  # The client file before the deployment that is to be checked.
+  OLD_CLIENT: client-158b1e6623e5a6bc
+
+jobs:
+  deployed:
+    name: The new build is live
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for the deployment and the new client file
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/wait-for-deploy.sh "$OLD_CLIENT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  walk:
+    name: ${{ matrix.name }}
+    needs: deployed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Live Trial with two browsers, dir: live, args: --e2e --live}
+          - {name: Turn match with two browsers, dir: turns, args: --e2e}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - name: Play on the live site
+        shell: bash
+        env:
+          RELAY_ORIGIN: https://artificers.fly.dev
+          ARTIFICERS_NO_AUDIO: '1'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '2'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':92'
+          ARGS: ${{ matrix.args }}
+          DIR: ${{ matrix.dir }}
+        run: |
+          mkdir -p "walk/$DIR"
+          "$XVFB" :92 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 &
+          sleep 2
+          # shellcheck disable=SC2086
+          timeout 20m nix develop .#browser --command node scripts/ui-walk.mjs $ARGS --shots "walk/$DIR" 2>&1 | tee "walk/$DIR.log"
+          grep -E '^(e2e: PASS|pass )' "walk/$DIR.log" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the log and the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-walk-${{ matrix.dir }}
+          path: walk
+          retention-days: 1
