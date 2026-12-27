@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Per-room baseline allowance for a map, independent of the shared file pool.
-pub(crate) const ROOM_MAP_FLOOR: usize = 64 << 10;
+pub(crate) const ROOM_MAP_FLOOR: usize = 32 << 10;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Key {
@@ -27,7 +27,7 @@ impl Share {
             inbound: pool(2),
             outbound: pool(8),
             files: pool(12),
-            snapshots: pool(3),
+            snapshots: pool(2),
         }
     }
 }
@@ -207,7 +207,7 @@ mod tests {
             (12 << 20) + ROOM_MAP_FLOOR
         );
         let mut snaps = a.snapshots(ip);
-        assert_eq!(snaps.reserve(3 << 20), 3 << 20);
+        assert_eq!(snaps.reserve(2 << 20), 2 << 20);
         assert_eq!(a.snapshots(ip).reserve(1 << 20), 0);
         assert_eq!(a.snapshots(peer).reserve(1 << 20), 1 << 20);
         snaps.release_to(0);

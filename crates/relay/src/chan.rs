@@ -135,6 +135,13 @@ impl Output {
         }
     }
 }
+struct WakeOnDrop(Arc<Notify>);
+impl Drop for WakeOnDrop {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
+}
+
 pub struct ChanTransport {
     inbound: mpsc::Receiver<Frame<TransportEvent>>,
     out: Arc<Output>,
@@ -146,7 +153,8 @@ pub struct SocketEnds {
     in_bytes: Arc<Semaphore>,
     in_control: Arc<Semaphore>,
     out: Arc<Output>,
-    wake: Arc<Notify>,
+    // Declared after `inbound` so the channel closes before the host is woken.
+    wake: WakeOnDrop,
 }
 pub fn channel(wake: Arc<Notify>) -> (ChanTransport, SocketEnds) {
     channel_for(wake, Shares::default())
@@ -181,18 +189,13 @@ pub(crate) fn channel_with_limits(
             in_bytes: Arc::new(Semaphore::new(limits.in_bytes)),
             in_control: Arc::new(Semaphore::new(limits.in_control)),
             out,
-            wake,
+            wake: WakeOnDrop(wake),
         },
     )
 }
 impl Drop for ChanTransport {
     fn drop(&mut self) {
         self.out.close();
-    }
-}
-impl Drop for SocketEnds {
-    fn drop(&mut self) {
-        self.wake.notify_one();
     }
 }
 impl Transport for ChanTransport {
@@ -300,7 +303,7 @@ impl SocketEnds {
             })
             .await
             .is_ok();
-        self.wake.notify_one();
+        self.wake.0.notify_one();
         ok
     }
     pub async fn run(self, ws: WebSocket) {
@@ -383,7 +386,7 @@ impl SocketEnds {
                         let result=tokio::time::timeout(WRITE_TIMEOUT,ws.send(Message::Binary(value.into()))).await;
                         drop((_local,_pool,_address,_control));
                         if !matches!(result,Ok(Ok(()))){return;}
-                        if large || self.out.lock().frames.len()==self.out.limits.queue/8{self.wake.notify_one();}
+                        if large || self.out.lock().frames.len()==self.out.limits.queue/8{self.wake.0.notify_one();}
                     }
                     None=>return close_gracefully(ws).await,
                 }
@@ -841,7 +844,22 @@ mod portion_tests {
 mod usage_tests {
     use super::*;
     use crate::rooms::{Clock, Entropy, Rooms, file_tests::filled};
+    use crate::shares::ROOM_MAP_FLOOR;
     use crate::siblings::Siblings;
+
+    fn resident_kib() -> usize {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        status
+            .lines()
+            .find(|l| l.starts_with("VmRSS:"))
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
     #[test]
     fn room_share_combined_resident_size() {
         if run_in_own_process("chan::usage_tests::room_share_combined_resident_size") {
@@ -856,7 +874,7 @@ mod usage_tests {
         .unwrap();
         for i in 0..5 {
             let code = format!("R{i:05}");
-            rooms.adopt(&code, filled(&code), 32).unwrap();
+            rooms.adopt(&code, filled(&code), 300).unwrap();
         }
         let mut sockets: Vec<_> = (0..1500).map(|_| channel(Arc::default())).collect();
         let large = vec![1; 64 << 10];
@@ -879,20 +897,83 @@ mod usage_tests {
                 assert!(s.deliver(TransportEvent::Message(vec![1; 4096])).await);
             }
         });
+        let rss_rooms_sockets = resident_kib();
+        eprintln!("combined base (5 full rooms + 1500 room sockets) KiB {rss_rooms_sockets}");
+
+        // Fill the remaining 295 rooms up to their guaranteed map floor (300 rooms total).
+        for i in 5..300u32 {
+            let code = format!("R{i:05}");
+            let mut r = proto::RoomCore::new(proto::RoomConfig::new(
+                proto::RoomCode(code.clone()),
+                proto::RoomKind::Relay,
+            ));
+            r.handle(
+                0,
+                proto::ConnId(1),
+                proto::ClientMsg::Hello {
+                    proto: proto::PROTO_VERSION,
+                    sim_id: 1,
+                    room: proto::RoomCode(code.clone()),
+                    role: proto::Role::Player,
+                    name: "Ada".into(),
+                    token: None,
+                    resume_seq: None,
+                },
+                [1; 16],
+            );
+            let mut bytes = vec![7u8; ROOM_MAP_FLOOR];
+            bytes[..4].copy_from_slice(&i.to_le_bytes());
+            let hash = proto::BlobHash::of(&bytes);
+            for (n, part) in bytes.chunks(proto::room::BLOB_CHUNK).enumerate() {
+                r.handle(
+                    0,
+                    proto::ConnId(1),
+                    proto::ClientMsg::Blob {
+                        hash,
+                        offset: (n * proto::room::BLOB_CHUNK) as u32,
+                        bytes: part.to_vec(),
+                    },
+                    [1; 16],
+                );
+            }
+            assert_eq!(r.file_bytes(), ROOM_MAP_FLOOR);
+            let room =
+                proto::RoomCore::import(rooms.room_config(code.clone()), &r.export(0), 0).unwrap();
+            rooms.adopt(&code, room, 300).unwrap();
+        }
+        let rss_floors = resident_kib();
+        eprintln!("plus 295 rooms at 32 KiB floor KiB {rss_floors}");
+
+        // Dedicated late-joiner snapshot pool (8 MiB).
+        let snapshots: Vec<Vec<u8>> = (0..8).map(|i| vec![i + 1; 1 << 20]).collect();
+        let rss_snapshots = resident_kib();
+        eprintln!("plus 8 MiB snapshots KiB {rss_snapshots}");
+
+        // 1,000 party sockets using their own control allowance (8 KiB out + 4 KiB in).
+        let mut party: Vec<_> = (0..1000)
+            .map(|_| {
+                channel_with_limits(
+                    Arc::default(),
+                    Shares::default(),
+                    party_limits(FIRST_MESSAGE_TIMEOUT),
+                )
+            })
+            .collect();
+        rt.block_on(async {
+            for (transport, s) in &mut party {
+                transport.send(&[1; PARTY_OUT_CONTROL]).unwrap();
+                assert!(
+                    s.deliver(TransportEvent::Message(vec![1; PARTY_IN_CONTROL]))
+                        .await
+                );
+            }
+        });
         assert_eq!(IN_POOL.available_permits(), 0);
         assert_eq!(OUT_POOL.available_permits(), 0);
-        assert_eq!(rooms.count(), 5);
-        let status = std::fs::read_to_string("/proc/self/status").unwrap();
-        let rss: usize = status
-            .lines()
-            .find(|l| l.starts_with("VmRSS:"))
-            .unwrap()
-            .split_whitespace()
-            .nth(1)
-            .unwrap()
-            .parse()
-            .unwrap();
-        eprintln!("combined resident KiB {rss}");
-        assert!(rss <= 150 * 1024);
+        assert_eq!(rooms.count(), 300);
+        let rss = resident_kib();
+        eprintln!("combined resident KiB (with floors, snapshots, 1000 party sockets) {rss}");
+        assert!(rss <= 165 * 1024, "combined resident KiB too high: {rss}");
+        drop((snapshots, party, sockets));
     }
 }
