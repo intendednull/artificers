@@ -312,6 +312,13 @@ impl Relay {
         self.rooms.set_open_session_empty_ttl_ms(ms);
     }
 
+    /// Advance the room pump clock for socket tests without sleeping for minutes.
+    #[doc(hidden)]
+    pub fn advance_rooms_for_test(&self, ms: u64) {
+        self.rooms
+            .clock_offset_ms
+            .fetch_add(ms, std::sync::atomic::Ordering::Relaxed);
+    }
     /// Overrides Live / Open-Session timing thresholds for fast integration tests.
     pub fn set_live_timings(
         &self,

@@ -1,7 +1,7 @@
 //! End to end over real sockets (tech §4.5 local verification): relays on ephemeral ports,
 //! `net::Session` clients over `WsNative`, `FakeSim` bots.
 //!
-//! - a 3-player + spectator match: create, join, level upload and acks, ready, start, play,
+//! - a 3-player match: create, join, level upload and acks, ready, start, play,
 //!   one client's socket dropped mid-match and resumed, everyone converges;
 //! - two relays and the dev proxy: a join that lands on the relay that does not own the room
 //!   is replayed (`fly-replay: instance=`) to the one that does; creation on a draining relay

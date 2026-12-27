@@ -163,6 +163,7 @@ pub struct Rooms {
     draining: AtomicBool,
     siblings: Siblings,
     machine_id: String,
+    pub(crate) clock_offset_ms: AtomicU64,
     handoff_deadline_ms: AtomicU64,
     adopt_timeout_ms: AtomicU64,
     open_session_empty_ttl_ms: AtomicU64,
@@ -189,6 +190,7 @@ impl Rooms {
             draining: AtomicBool::new(false),
             siblings,
             machine_id,
+            clock_offset_ms: AtomicU64::new(0),
             handoff_deadline_ms: AtomicU64::new(HANDOFF_DEADLINE_MS),
             adopt_timeout_ms: AtomicU64::new(ADOPT_TIMEOUT.as_millis() as u64),
             open_session_empty_ttl_ms: AtomicU64::new(OPEN_SESSION_EMPTY_TTL_MS),
@@ -501,7 +503,10 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         while let Ok(t) = joins.try_recv() {
             host.accept(t);
         }
-        let now = rooms.clock.now();
+        let now = rooms
+            .clock
+            .now()
+            .saturating_add(rooms.clock_offset_ms.load(Ordering::Relaxed));
         let turn_before = match host.room().phase() {
             RoomPhase::Playing { turn, .. } => Some(turn),
             RoomPhase::Live { tick, .. } => Some(tick / proto::LIVE_HASH_INTERVAL_TICKS),
