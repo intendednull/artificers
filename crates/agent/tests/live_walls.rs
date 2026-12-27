@@ -117,10 +117,21 @@ fn each_solid_starter_brush_blocks_sight_and_leaves_an_exit() {
             .material
             .unwrap();
         sim.tick_multi(&[input, TickInput::default()], &mut vec![]);
-        for _ in 1..60 {
+        for frame in 1..60 {
+            if frame < 6 || frame % 5 == 0 {
+                println!(
+                    "{brush} {frame} {:?} wall={} bodies={}",
+                    sim.artificers()[0].pos,
+                    agent::world::blocks(&sim, 122, 195),
+                    sim.bodies().len()
+                );
+            }
             let follow = bot.input(&sim, &info);
             sim.tick_multi(&[follow, TickInput::default()], &mut vec![]);
-            assert!(sim.artificers()[0].pos.x < 110);
+            assert!(
+                sim.artificers()[0].pos.x < 110,
+                "{brush} frame {frame} {follow:?}"
+            );
         }
         for _ in 0..12 {
             let act = TickInput {
