@@ -2856,6 +2856,8 @@ mod tests {
         ] {
             let mut sim = test_sim();
             sim.tables = Arc::new(t.clone());
+            // Above the lowest row, which is wall for gas.
+            sim.state.artificers[0].y = 200 << 8;
             let c = sim.state.artificers[0].centre();
             let infusion = t
                 .reactions
