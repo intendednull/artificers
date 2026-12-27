@@ -816,7 +816,7 @@ impl UiModel {
                 "tab.craft.utility" => self.forge.util_open = !self.forge.util_open,
                 "btn.craft.testbox_reset" => {
                     self.forge.testbox_readout = None;
-                    return vec![UiEffect::Testbox(TestboxOp::Reset)];
+                    return vec![UiEffect::Testbox(crate::TestboxOp::Reset)];
                 }
                 "btn.craft.export" => {
                     let mut book = self.active_book();
@@ -1942,6 +1942,52 @@ mod tests {
                 .label
                 .contains("When the stuck Ball detonates")
         );
+    }
+
+    #[test]
+    fn toolbar_review_reset_key_still_works_when_reset_is_folded() {
+        let mut m = workshop();
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        for count in [0, 3, 4] {
+            m.fold_tools(count);
+            let effects = m.update(UiAction::Key("KeyR".into()));
+            assert!(
+                matches!(
+                    effects.as_slice(),
+                    [UiEffect::Testbox(crate::TestboxOp::Reset)]
+                ),
+                "folded {count}"
+            );
+        }
+    }
+
+    #[test]
+    fn toolbar_review_export_is_rechecked_and_invisible_selects_do_nothing() {
+        let mut m = workshop();
+        let more = ids::SELECT_CRAFT_MORE.id();
+        let pick = |m: &mut UiModel, name: &str| {
+            m.update(UiAction::Select {
+                id: more.clone(),
+                option: name.into(),
+            })
+        };
+        m.fold_tools(4);
+        assert!(pick(&mut m, "Import").is_empty());
+        assert!(m.modals().is_empty());
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        assert!(m.options(&more).contains(&("Export".into(), true)));
+        m.fold_tools(3);
+        assert!(pick(&mut m, "Reset").is_empty());
+        m.fold_tools(0);
+        assert!(pick(&mut m, "Import").is_empty());
+        assert!(m.modals().is_empty());
+        m.fold_tools(4);
+        while sim::validate_spellbook(&m.cat.tables, &m.active_book()).is_ok() {
+            add_runes(&mut m, &["ball"]);
+        }
+        assert!(m.options(&more).contains(&("Export".into(), false)));
+        assert!(pick(&mut m, "Export").is_empty());
+        assert!(m.modals().is_empty());
     }
 
     #[test]
