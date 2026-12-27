@@ -11,6 +11,7 @@ import { matchKeepsRunning } from './feedback-e2e.mjs';
 import { assertLabHome } from './hub-e2e.mjs';
 import { describeTrace, installTrace } from './page-trace.mjs';
 import { tapTouch } from './walk-input.mjs';
+import { missingPartyControls } from './watching-e2e.mjs';
 
 const HOME = 'screen.title';
 const HUD = 'screen.match_hud';
@@ -259,6 +260,10 @@ export async function runSharedLab({
       if (skipIf?.(s)) return 'skip';
       const n = s.nodes[id];
       if (!(n?.enabled && n.bounds?.w > 0 && n.bounds.h > 0)) return false;
+      if (id.includes('.party.')) {
+        const missing = missingPartyControls(s);
+        requireState(!missing.length, p.name + ' party controls missing ' + missing.join(', '));
+      }
       inspect(p, s);
       return n.bounds;
     };
@@ -374,6 +379,9 @@ export async function runSharedLab({
     const tapped = Date.now();
     await until(p.name + ' Party panel after one press', async () =>
       (await p.snap()).open_modals.join() === 'modal.party', 5000);
+    await frames(p);
+    const missing = missingPartyControls(await p.snap());
+    requireState(!missing.length, p.name + ' party panel missing ' + missing.join(', '));
     log(p.name + ' Party panel open ' + (Date.now() - tapped) + ' ms after the press');
   }
 
