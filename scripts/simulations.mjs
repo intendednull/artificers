@@ -5,7 +5,7 @@
 //   play PACK RESULTS    this runner's share, in four processes with one thread each
 //   collect PACK RESULTS all.txt from every process's output, and a short summary in Markdown
 import {spawn} from 'node:child_process';
-import {createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -42,6 +42,9 @@ async function play(pack, out) {
   const all = shares(request(process.env));
   const first = Number(process.env.RUNNER_NUMBER) * PROCESSES;
   const lib = resolve(pack, 'lib');
+  const loader = join(lib, readdirSync(lib).find((f) => f.startsWith('ld-linux')));
+  // An artifact forgets what was executable.
+  chmodSync(loader, 0o755);
   mkdirSync(out, {recursive: true});
   const codes = await Promise.all(all.slice(first, first + PROCESSES).map((args, i) => new Promise((done) => {
     const name = String(first + i).padStart(2, '0');
@@ -50,11 +53,11 @@ async function play(pack, out) {
     mkdirSync(json);
     const to = createWriteStream(join(out, `${name}.txt`));
     const started = Date.now();
-    const loader = readdirSync(lib).find((f) => f.startsWith('ld-linux'));
-    const child = spawn(join(lib, loader), ['--library-path', lib, resolve(pack, 'example'), ...args],
+    const child = spawn(loader, ['--library-path', lib, resolve(pack, 'example'), ...args],
       {env: {...process.env, JSON: json, JOBS: '1', CI_JOBS: '1'}, stdio: ['ignore', 'pipe', 'pipe']});
     child.stdout.pipe(to, {end: false});
     child.stderr.pipe(to, {end: false});
+    child.on('error', (e) => to.write(`${e.message}\n`));
     child.on('close', (code, signal) => {
       const seconds = Math.round((Date.now() - started) / 1000);
       writeFileSync(join(out, `${name}.json`), JSON.stringify({args, code: code ?? signal, seconds}));
