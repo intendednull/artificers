@@ -128,6 +128,21 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
   need(JSON.stringify(list(nodes)) === JSON.stringify(before), 'Books are missing after the search');
   inView(nodes, ROW, 'after the search');
   // Sorting is one step, and Undo takes it back. The open book stays open and in view.
+  if(!mobile){
+    const visit=async combo=>{
+      const order=[];
+      for(let i=0;i<40;i++){
+        await key(combo);
+        const focus=(await ui("view")).focus;
+        if(order.includes(focus)) break;
+        order.push(focus);
+      }
+      console.log('Review focus',combo,JSON.stringify(order));
+      return order;
+    };
+    const order=[...await visit('Tab'),...await visit('Shift+Tab')];
+    console.log('Review keyboard sort reachable',order.includes('btn.codex.sort'));
+  }
   nodes = await tap('btn.codex.sort');
   need(JSON.stringify(list(nodes)) !== JSON.stringify(before) && !nodes['btn.codex.sort'].enabled, 'The list was not sorted');
   need(nodes[inView(nodes, ROW, 'after sorting')].label === 'Lantern', 'Sorting opened another book');
@@ -135,6 +150,20 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
   nodes = await tap('btn.codex.undo');
   need(JSON.stringify(list(nodes)) === JSON.stringify(before), 'Undo did not bring the order back');
   need(nodes[inView(nodes, ROW, 'after undo')].label === 'Lantern', 'Undo opened another book');
+  // One visible search result, but the open book is not among the results.
+  await runStep({do:'type',id:'input.codex.find',text:'night'});
+  nodes=(await state()).nodes;
+  await checkpoint('review-hidden');
+  console.log('Review filtered',JSON.stringify(list(nodes)),nodes['input.codex.name'].value,nodes['btn.codex.remove'].enabled);
+  if(nodes['btn.codex.remove'].enabled){
+    nodes=await tap('btn.codex.remove');
+    console.log('Review after remove',JSON.stringify(list(nodes)),nodes['input.codex.name'].value,nodes['btn.codex.undo']?.value);
+    await checkpoint('review-hidden-remove');
+    await tap('btn.codex.undo');
+  }
+  if((await state()).nodes['btn.codex.find_clear'])await tap('btn.codex.find_clear');
+  nodes=(await state()).nodes;
+  need(JSON.stringify(list(nodes))===JSON.stringify(before),'Books changed after Undo');
   const saved = list(nodes);
   await tap('btn.codex.close');
   const save = (await state()).nodes['btn.craft.save_back'].bounds;
