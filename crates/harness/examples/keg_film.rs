@@ -4,7 +4,7 @@ use sim::{Act, MatId, Needs, Sim, SimEvent, TickInput, TurnPhase};
 mod film;
 fn main() {
     let part:usize=std::env::args().nth(1).unwrap().parse().unwrap();
-    for label in ["Before","After"] {
+    for label in ["100","125","150","175","200","225","250","300"] {
         println!("mode {part} {label}");
         run(part,label.to_string());
     }
