@@ -40,6 +40,7 @@ Picture *Noita*'s volatile elemental sandbox meeting *Hyper Light Drifter* / *Tu
 | `noir.amber_warn` | `#F5AD3B` | Molten amber (P2 accent, P2P fallback badge, Retreat urgency & warnings) |
 
 - **Typography (`content/theme.ron`):** `PixelifySans-Variable.ttf` for crisp UI body/captions; `Jacquard12-Regular.ttf` for display headers until a visually verified carved geometric pixel display font pass runs.
+- **Small figures.** In text through 20 logical px, draw the narrow numbers, percent and slash from `ui_view/digits`. Use the matching S before a digit in labels like S5. Health readings and the turn timer use bold figures where their slot has at least 20 logical px. Content-sized slots keep that weight when the number gets shorter and still fits. Leave the separate three-by-five damage and fuse sprites alone. Preserve all text advances, line breaks and touch bounds.
 
 #### B. Physical Material Pixel Ramps (28 IDs — Base + Dither Grain + Emissive)
 Each material hashes `(x, y)` (or carries a 2-bit visual variant) across a 3-tone ramp so solid masses have tactile pixel grain:
@@ -373,6 +374,7 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `btn.combo.a`, `btn.combo.b` | Buttons | — | Both recipes show their glyphs, price, wait, peak hit and any sustained damage, including the combined rate | Each tap fires that row in a fresh practice cavern |
 | `btn.combo.use`, `btn.combo.back` | Buttons | Esc goes back | Adopt one spell or leave the draft untouched | Undo combo restores the prior recipe before another edit |
 | `card.craft.rune.<id>` | Draggable/Click | — | Tap to place it behind the selected rune, or at the end without one; a trigger or a further emitter goes behind everything that belongs to that emitter. Drag to an exact position. The card shows what it costs now (**2+5 pts** for a second emitter), its explanation what it does to the wait (**Then every 3rd turn**). Active Apex runes raise the spell’s weight to at least 9 in any tab | Cards are disabled only when all five spaces are full |
+| `select.craft.more` | Select | — | **More**, only on a phone with less than 650 px between its cutouts: Combos, Export and Import, and below 551 px also Reset. Their own buttons are gone then, so that Back and Save stay on the screen | — |
 | `select.craft.mat_param` | Sub-Picker | — | Selects bound material for parameterized Runes (`flask`, `material_brush`, `material_trail`, `brimstone_wake`, `alchemical_deluge`, `transmute`) | — |
 | `meter.craft.spell_budget` | Meter | — | **Weight** shows effective weight as a number. Inspect for rune contributions and the Apex minimum | No weight limit |
 | `meter.craft.book_budget` | Meter | — | **Slots** shows occupied spaces on this rail as `n / 5` | Idle runes still occupy space |
@@ -510,7 +512,7 @@ On phones the compact lobby identifies each seat by number. With five or six pla
 | `hud.toast.callout` | Upper Center | Highlight callout (`SELF-OWN!`, `CONDUCTED!`, `FLOOR GONE!`, `TOAD DUNK!`, `ALCHEMICAL MASTERPIECE!`) |
 
 #### B. Phase-Specific, Respawn, Inspect & Simultaneous Controls
-- **`TURN_INTRO` / `ACTION_PHASE` / `RETREAT_PHASE` / `CHAOS_RESOLUTION` / `TURN_RESOLVE`:** Verified via `hud.phase`, `hud.world.aim_arc`, `hud.aim.angle`, `hud.aim.power`, `hud.selected_spell`, `badge.hud.cast_warn` (attempting to cast a cooling spell), `hud.bar.retreat`, `hud.retreat.remaining_ms`, and `badge.hud.camera_director`.
+- **`TURN_INTRO` / `ACTION_PHASE` / `RETREAT_PHASE` / `CHAOS_RESOLUTION` / `TURN_RESOLVE`:** Verified via `hud.phase`, `hud.world.aim_arc`, `hud.aim.angle`, `hud.aim.power`, `hud.selected_spell`, `badge.hud.cast_warn` (attempting to cast a cooling spell), `hud.bar.retreat`, and `hud.retreat.remaining_ms`.
 - **Pick-Anywhere Respawn (`TurnPhase::Respawn`, `lives-spec.md` §6):** Whole-arena overview camera, `CHOOSE RESPAWN · 9s` banner, snapped ghost Artificer at cursor (cyan `DROP` valid; vermilion `Blocked`/`Hazard`/`Too Close` invalid). On `CompactTouch`, dock & move pad hide, tap/drag places beacon, and **`btn.hud.respawn.confirm`** (`"Drop Here"`, `160×48 px`) or double-tap confirms.
 - **Non-Modal Build Inspect & Cast Log (`replays-and-inspect-spec.md` §1–§3):** Hovering/pinning (`I`) an Artificer opens non-modal **`panel.hud.inspect`** (`btn.inspect.save_book`, `btn.inspect.save_skin` saving with `Provenance::Player`); `L` toggles the non-modal Cast Log (`All | Highlights | Me`). Neither ever steals focus or blocks live movement/casting.
 - **Simultaneous (`WeGo`) Plan Controls (`live-and-wego-spec.md` §3.3):** `btn.hud.plan.reset` (restores frozen planning clone) and `btn.hud.plan.lock` (seals final input slice).

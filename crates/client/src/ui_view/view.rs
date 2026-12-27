@@ -76,6 +76,8 @@ pub struct Layer(pub u8);
 pub const LAYER_WORLD: Layer = Layer(0);
 pub const LAYER_SCREEN: Layer = Layer(1);
 pub const LAYER_MODAL: Layer = Layer(2);
+/// The explanation of a card, over everything.
+pub const LAYER_TIP: Layer = Layer(3);
 pub const LAYER_DROPDOWN: Layer = Layer(3);
 
 /// A text or bar bound to a node field, updated in place.
@@ -135,6 +137,8 @@ pub struct BuildCtx<'a> {
     pub small_rail: bool,
     pub focus: Option<&'a QaId>,
     pub open_select: Option<&'a QaId>,
+    /// The entry that the arrow keys have reached in a list of actions.
+    pub menu_cursor: Option<usize>,
     pub(super) arena_grid: Option<arena_picker::Grid>,
     /// Rects of the last layout, in UI logical px (for anchoring the dropdown).
     pub ui_rects: &'a BTreeMap<QaId, Rect>,
@@ -578,6 +582,11 @@ fn compact_round(raw: &str) -> String {
 fn compact_timer(raw: &str) -> String {
     if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) {
         format!("{raw}s")
+    } else if raw.contains(':') {
+        // A Live Trial counts down to the lava. A bare 1:27 told a new player nothing, nor did SD.
+        format!("Lava in {raw}")
+    } else if raw == "SD" {
+        "Lava rising".to_owned()
     } else {
         raw.to_owned()
     }
@@ -938,6 +947,8 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             || s.starts_with("modal.")
             || s.starts_with("toast.")
             || *id == ui::ids::BTN_FEEDBACK_OPEN.id()
+            // Drawn in the explanation itself (`tooltip.rs`).
+            || *id == ui::ids::BTN_CRAFT_ADD_RUNE.id()
             || layout::QA_ONLY.contains(&s)
         {
             continue;
@@ -2298,6 +2309,7 @@ fn spawn_forge_top_compact(
             "btn.craft.combos" => Some("Combos".to_owned()),
             "btn.craft.export" => Some("Export".to_owned()),
             "btn.craft.import" => Some("Import".to_owned()),
+            "select.craft.more" => Some("More".to_owned()),
             "btn.party.open" => Some("Party".to_owned()),
             "btn.craft.duel" => Some("Save + Duel".to_owned()),
             "btn.craft.save_back" => Some("Save".to_owned()),
@@ -2380,11 +2392,36 @@ fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
 const TOUCH_SLOT: f32 = 44.;
 const TOUCH_SLOT_GAP: f32 = 2.;
 
+/// Width of each of the seven spell tabs: all in one row, or four and three below each other where
+/// seven would be too narrow for a finger.
+fn spell_tab_width(row: f32) -> f32 {
+    let fit = |n: f32| ((row - (n - 1.) * TOUCH_SLOT_GAP) / n).floor();
+    if fit(7.) >= TOUCH_SLOT {
+        fit(7.)
+    } else {
+        fit(4.)
+    }
+}
+
+/// Width inside the left half of a phone's Workshop, without the panel's border and padding.
+fn forge_row(usable_width: f32) -> f32 {
+    usable_width * 0.5 - 2. * 5.
+}
+
+/// How many tools of the Workshop's top row go behind one button, so that Back and Save always
+/// stay on the screen. The whole row needs 650 px, which a phone with cutouts may not have.
+pub(super) fn tools_without_room(usable_width: f32) -> usize {
+    match usable_width {
+        w if w >= 650. => 0,
+        // One button in place of three saves 99 px, and one in place of four 145.
+        w if w >= 551. => 3,
+        _ => 4,
+    }
+}
+
 /// How many runes fit beside both arrows in the left half of a phone's Workshop.
 pub(super) fn rail_room(usable_width: f32) -> usize {
-    // Half the width without the panel's border and padding.
-    let row = usable_width * 0.5 - 2. * 5.;
-    let cells = (row + TOUCH_SLOT_GAP) / (TOUCH_SLOT + TOUCH_SLOT_GAP);
+    let cells = (forge_row(usable_width) + TOUCH_SLOT_GAP) / (TOUCH_SLOT + TOUCH_SLOT_GAP);
     (cells.floor() as usize).saturating_sub(2)
 }
 
@@ -2401,16 +2438,19 @@ fn spawn_forge_left_compact(
         .filter(|(_, id, _)| id.as_str().starts_with("tab.craft.spell."))
         .collect();
     if !spell_tabs.is_empty() {
+        let width = spell_tab_width(forge_row(ctx.usable_viewport().x));
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(2.0),
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(TOUCH_SLOT_GAP),
+            row_gap: Val::Px(TOUCH_SLOT_GAP),
             flex_shrink: 0.0,
             ..default()
         })
         .with_children(|row| {
             for (_, id, n) in spell_tabs {
-                spawn_forge_compact_tab(row, ctx, id, n, live);
+                spawn_forge_compact_tab(row, ctx, id, n, width, live);
             }
         });
     }
@@ -2555,7 +2595,10 @@ fn spawn_forge_left_compact(
     let metrics: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| {
-            id.as_str().starts_with("meter.craft.") || id.as_str().starts_with("readout.craft.")
+            // The note stands in the summary of the spell.
+            **id != ui::ids::READOUT_CRAFT_WAIT_NOTE.id()
+                && (id.as_str().starts_with("meter.craft.")
+                    || id.as_str().starts_with("readout.craft."))
         })
         .collect();
     if !metrics.is_empty() {
@@ -2828,6 +2871,7 @@ fn spawn_forge_compact_tab(
     ctx: &BuildCtx,
     id: &QaId,
     n: &UiNode,
+    width: f32,
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
@@ -2865,9 +2909,8 @@ fn spawn_forge_compact_tab(
     };
     let mut e = row.spawn((
         Node {
-            flex_grow: 1.0,
-            flex_basis: Val::Px(0.0),
-            min_width: Val::Px(44.0),
+            width: Val::Px(width),
+            flex_shrink: 0.0,
             height: Val::Px(44.0),
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::Center,
@@ -3375,6 +3418,28 @@ fn spawn_forge_right_compact(
                 ));
             });
         }
+        let note_id = ui::ids::READOUT_CRAFT_WAIT_NOTE.id();
+        let note = snap.nodes.get(&note_id);
+        if let Some(note) = note {
+            let mut e = bar.spawn((
+                Text::new(note.label.clone()),
+                t.body_font_px(11.0),
+                line,
+                TextColor(t.brass_bright),
+                Bind {
+                    id: note_id.clone(),
+                    part: Part::Label,
+                },
+                Node {
+                    flex_shrink: 0.,
+                    align_self: AlignSelf::FlexStart,
+                    ..default()
+                },
+            ));
+            if let Some(layer) = live {
+                e.insert((QaTag(note_id), layer));
+            }
+        }
         bar.spawn((
             Text::new(inspect_text),
             Bind {
@@ -3389,16 +3454,18 @@ fn spawn_forge_right_compact(
                 ..default()
             },
         ));
-        bar.spawn((
-            Text::new(craft::MIXING),
-            t.body_font_px(11.0),
-            line,
-            TextColor(t.brass_bright),
-            Node {
-                flex_shrink: 0.,
-                ..default()
-            },
-        ));
+        if note.is_none() {
+            bar.spawn((
+                Text::new(craft::MIXING),
+                t.body_font_px(11.0),
+                line,
+                TextColor(t.brass_bright),
+                Node {
+                    flex_shrink: 0.,
+                    ..default()
+                },
+            ));
+        }
     });
 }
 
@@ -3559,43 +3626,88 @@ pub(super) fn caption_limit(layout: LayoutMode) -> usize {
     }
 }
 
+/// Fit whole facts in the space left by Power. Let the layout engine
+/// measure the actual font. A fact and its separator wrap as one unit,
+/// and only the first row is visible.
+pub(super) fn phone_cast_line(row: &mut ChildSpawnerCommands, t: &Theme, stats: &str) {
+    row.spawn(Node {
+        align_self: AlignSelf::Stretch,
+        height: Val::Px(14.),
+        flex_shrink: 0.,
+        flex_wrap: FlexWrap::Wrap,
+        align_content: AlignContent::FlexStart,
+        justify_content: JustifyContent::Center,
+        column_gap: Val::Px(3.),
+        row_gap: Val::Px(2.),
+        overflow: Overflow::clip(),
+        ..default()
+    })
+    .with_children(|line| {
+        for (i, fact) in stats.split(" · ").enumerate() {
+            line.spawn((
+                Text::new(if i == 0 {
+                    fact.to_owned()
+                } else {
+                    format!("· {fact}")
+                }),
+                TextLayout::no_wrap(),
+                // Pixelify Sans loses the difference between 1 and 7 at
+                // 10.5 px with smoothing off. Match the caption below.
+                t.body_font_px(11.),
+                TextColor(t.cyan),
+                Node {
+                    flex_shrink: 0.,
+                    height: Val::Px(14.),
+                    ..default()
+                },
+            ));
+        }
+    });
+}
+
+pub(super) fn spell_plate(compact: bool) -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        min_height: Val::Px(if compact { 21. } else { 27. }),
+        // Hover moved above the player, so only Power shares this row.
+        max_width: Val::Percent(if compact { 100. } else { 64. }),
+        padding: UiRect::axes(Val::Px(if compact { 5. } else { 8. }), Val::Px(3.)),
+        overflow: Overflow::clip(),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
+
 fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &UiNode) {
     let t = ctx.theme;
     let compact = ctx.compact();
     let caption = spell_caption(spell, ctx.short_cast.as_deref(), caption_limit(ctx.layout));
-    rg.spawn((
-        Node {
-            flex_direction: FlexDirection::Column,
-            min_height: Val::Px(if compact { 21. } else { 27. }),
-            max_width: Val::Percent(if compact { 59. } else { 64. }),
-            padding: UiRect::axes(Val::Px(if compact { 5. } else { 8. }), Val::Px(3.)),
-            overflow: Overflow::clip(),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            ..default()
-        },
-        t.metal.plate(Finish::Inset),
-    ))
-    .with_children(|row| {
-        if let Some(stats) = &ctx.cast_stats {
+    rg.spawn((spell_plate(compact), t.metal.plate(Finish::Inset)))
+        .with_children(|row| {
+            if let Some(stats) = &ctx.cast_stats {
+                if compact {
+                    phone_cast_line(row, t, stats);
+                } else {
+                    row.spawn((
+                        Text::new(stats.clone()),
+                        TextLayout::no_wrap(),
+                        t.body_font_px(12.),
+                        TextColor(t.cyan),
+                    ));
+                }
+            }
             row.spawn((
-                Text::new(stats.clone()),
+                Text::new(caption),
                 TextLayout::no_wrap(),
-                t.body_font_px(if compact { 10.5 } else { 12.0 }),
-                TextColor(t.cyan),
+                t.body_font_px(if compact { 11.0 } else { 13.0 }),
+                TextColor(if ultimate(spell) {
+                    t.brass_bright
+                } else {
+                    t.parchment
+                }),
             ));
-        }
-        row.spawn((
-            Text::new(caption),
-            TextLayout::no_wrap(),
-            t.body_font_px(if compact { 11.0 } else { 13.0 }),
-            TextColor(if ultimate(spell) {
-                t.brass_bright
-            } else {
-                t.parchment
-            }),
-        ));
-    });
+        });
 }
 
 /// CompactTouch bottom-right `Pass` (`84×44`, 2-tap confirm) + `Swift` (`84×50`) cluster (§3.6).
@@ -4857,7 +4969,14 @@ fn spawn_artificer_row(
         // Line 2: [48×4 micro HP bar] [120] [Burning] [!]
         row.spawn(Node {
             flex_direction: FlexDirection::Row,
-            flex_wrap: FlexWrap::Wrap,
+            // On a phone one line of a fixed height, so that nothing moves when a status or the
+            // warning comes and goes.
+            flex_wrap: if compact {
+                FlexWrap::NoWrap
+            } else {
+                FlexWrap::Wrap
+            },
+            height: if compact { Val::Px(16.0) } else { Val::Auto },
             align_items: AlignItems::Center,
             column_gap: Val::Px(if compact { 4.0 } else { 6.0 }),
             row_gap: Val::Px(2.0),
@@ -4867,37 +4986,80 @@ fn spawn_artificer_row(
         })
         .insert(BackgroundColor(t.void.with_alpha(0.6)))
         .with_children(|stats| {
-            let bar_color = if low_hp { t.crimson } else { pc };
-            stats
-                .spawn((
-                    Node {
-                        width: Val::Px(if compact { 36.0 } else { 48.0 }),
-                        height: Val::Px(4.0),
-                        flex_shrink: 0.0,
+            // Live Trial lives: one square pip per life in the seat colour, spent ones dimmed.
+            let lives_of = |stats: &mut ChildSpawnerCommands| {
+                if let Some((lives_id, _)) = lives_item {
+                    let left = wz.and_then(|w| w.lives).unwrap_or(0);
+                    let pip = if compact { 4.0 } else { 5.0 };
+                    let mut e = stats.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(2.0),
                         ..default()
-                    },
-                    BackgroundColor(t.void.with_alpha(0.9)),
-                ))
-                .with_children(|bar| {
-                    let mut fill = bar.spawn((
+                    });
+                    if let Some(layer) = live {
+                        e.insert((QaTag((*lives_id).clone()), layer));
+                    }
+                    e.with_children(|pips| {
+                        for k in 0..sim::LIVE_TRIAL_LIVES {
+                            pips.spawn((
+                                Node {
+                                    width: Val::Px(pip),
+                                    height: Val::Px(pip),
+                                    flex_shrink: 0.0,
+                                    ..default()
+                                },
+                                BackgroundColor(if k < left { pc } else { pc.with_alpha(0.18) }),
+                            ));
+                        }
+                    });
+                }
+            };
+
+            let bar_color = if low_hp { t.crimson } else { pc };
+            // A narrow phone has no room for the lives beside the health.
+            let lives_below = compact && lives_item.is_some() && ctx.usable_viewport().x < 640.0;
+            let mut health = stats.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(2.0),
+                flex_shrink: 0.0,
+                ..default()
+            });
+            health.with_children(|health| {
+                health
+                    .spawn((
                         Node {
-                            width: Val::Percent(frac * 100.0),
-                            height: Val::Percent(100.0),
+                            width: Val::Px(if compact { 26.0 } else { 48.0 }),
+                            height: Val::Px(4.0),
+                            flex_shrink: 0.0,
                             ..default()
                         },
-                        BackgroundColor(if dead {
-                            bar_color.with_alpha(0.35)
-                        } else {
-                            bar_color
-                        }),
-                    ));
-                    if let Some((hp_id, _)) = hp_item {
-                        fill.insert(Bind {
-                            id: (*hp_id).clone(),
-                            part: Part::ArtificerHpFill,
-                        });
-                    }
-                });
+                        BackgroundColor(t.void.with_alpha(0.9)),
+                    ))
+                    .with_children(|bar| {
+                        let mut fill = bar.spawn((
+                            Node {
+                                width: Val::Percent(frac * 100.0),
+                                height: Val::Percent(100.0),
+                                ..default()
+                            },
+                            BackgroundColor(if dead {
+                                bar_color.with_alpha(0.35)
+                            } else {
+                                bar_color
+                            }),
+                        ));
+                        if let Some((hp_id, _)) = hp_item {
+                            fill.insert(Bind {
+                                id: (*hp_id).clone(),
+                                part: Part::ArtificerHpFill,
+                            });
+                        }
+                    });
+                if lives_below {
+                    lives_of(health);
+                }
+            });
 
             if let Some((hp_id, hp_node)) = hp_item {
                 let mut e = stats.spawn(Node {
@@ -4926,41 +5088,25 @@ fn spawn_artificer_row(
                 });
             }
 
-            // Live Trial lives: one square pip per life in the seat colour, spent ones dimmed.
-            if let Some((lives_id, _)) = lives_item {
-                let left = wz.and_then(|w| w.lives).unwrap_or(0);
-                let pip = if compact { 4.0 } else { 5.0 };
-                let mut e = stats.spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(2.0),
-                    ..default()
-                });
-                if let Some(layer) = live {
-                    e.insert((QaTag((*lives_id).clone()), layer));
-                }
-                e.with_children(|pips| {
-                    for k in 0..sim::LIVE_TRIAL_LIVES {
-                        pips.spawn((
-                            Node {
-                                width: Val::Px(pip),
-                                height: Val::Px(pip),
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            BackgroundColor(if k < left { pc } else { pc.with_alpha(0.18) }),
-                        ));
-                    }
-                });
+            if !lives_below {
+                lives_of(stats);
             }
 
             if let Some((stain_id, stain_node)) = stain_item {
                 let stain = stain_node.value.clone().unwrap_or_default();
                 let sc = t.stain_color(&stain);
+                // Beside the lives of a Live Trial, on a narrow phone or for the longest word only the
+                // picture has room, as in a longer list.
+                let narrow = ctx.usable_viewport().x < 640.;
+                let picture = compact && (lives_item.is_some() || narrow || stain.len() > 8);
                 let mut e = stats.spawn((
                     Node {
-                        padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
+                        padding: UiRect::axes(
+                            Val::Px(if compact { 3.0 } else { 5.0 }),
+                            Val::Px(if compact { 0.0 } else { 1.0 }),
+                        ),
                         border: UiRect::all(Val::Px(1.0)),
+                        flex_shrink: 0.0,
                         ..default()
                     },
                     BackgroundColor(t.void.with_alpha(0.72)),
@@ -4970,9 +5116,25 @@ fn spawn_artificer_row(
                     e.insert((QaTag((*stain_id).clone()), layer));
                 }
                 e.with_children(|c| {
+                    if picture {
+                        c.spawn((
+                            Node {
+                                width: Val::Px(10.0),
+                                height: Val::Px(10.0),
+                                ..default()
+                            },
+                            ImageNode::new(t.stain_icon(&stain)).with_color(sc),
+                        ));
+                        return;
+                    }
                     c.spawn((
                         Text::new(stain),
-                        t.body_font(0.75),
+                        TextLayout::no_wrap(),
+                        if compact {
+                            t.body_font_px(10.0)
+                        } else {
+                            t.body_font(0.75)
+                        },
                         TextColor(sc),
                         Bind {
                             id: (*stain_id).clone(),
@@ -4985,8 +5147,12 @@ fn spawn_artificer_row(
             if let Some((danger_id, _)) = danger_item {
                 let mut e = stats.spawn((
                     Node {
-                        padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
+                        padding: UiRect::axes(
+                            Val::Px(if compact { 3.0 } else { 5.0 }),
+                            Val::Px(if compact { 0.0 } else { 1.0 }),
+                        ),
                         border: UiRect::all(Val::Px(1.0)),
+                        flex_shrink: 0.0,
                         ..default()
                     },
                     // High-contrast crimson badge so `!` pops on both cyan and amber-tinted active cards.
@@ -4999,7 +5165,11 @@ fn spawn_artificer_row(
                 e.with_children(|c| {
                     c.spawn((
                         Text::new("!"),
-                        t.body_font(0.75),
+                        if compact {
+                            t.body_font_px(10.0)
+                        } else {
+                            t.body_font(0.75)
+                        },
                         TextColor(Color::srgb_u8(0xFF, 0xF5, 0xF5)),
                     ));
                 });
@@ -6159,8 +6329,13 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                 2 => 48.5,
                 _ => 100.0,
             };
-            for (label, enabled) in opts {
-                let on = label == current;
+            let menu = super::input::is_menu(sel);
+            for (i, (label, enabled)) in opts.into_iter().enumerate() {
+                let on = if menu {
+                    ctx.menu_cursor == Some(i)
+                } else {
+                    label == current
+                };
                 let coming_soon =
                     sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
                 let tag = book_label(&label).1.map(str::to_owned);
@@ -7937,6 +8112,24 @@ fn readout<'a>(
         });
         return e;
     }
+    if s == "readout.craft.wait_note" {
+        let mut e = p.spawn(Node {
+            flex_shrink: 0.0,
+            ..default()
+        });
+        e.with_children(|c| {
+            c.spawn((
+                Text::new(n.label.clone()),
+                t.body_font_px(11.0),
+                TextColor(t.brass_bright),
+                Bind {
+                    id: id.clone(),
+                    part: Part::Label,
+                },
+            ));
+        });
+        return e;
+    }
     if s == "readout.settings.instant_movement" {
         let mut e = p.spawn(Node {
             width: Val::Percent(100.0),
@@ -8029,7 +8222,9 @@ fn readout<'a>(
                 AlignItems::Center
             },
             column_gap: Val::Px(if is_canvas_validator { 5.0 } else { 6.0 }),
-            padding: if is_your_turn_callout || is_sudden_death_callout {
+            padding: if is_sudden_death_callout && ctx.compact() {
+                UiRect::axes(Val::Px(10.0), Val::Px(2.0))
+            } else if is_your_turn_callout || is_sudden_death_callout {
                 UiRect::axes(Val::Px(18.0), Val::Px(6.0))
             } else if is_canvas_validator {
                 UiRect::axes(Val::Px(7.0), Val::Px(3.0))
@@ -8085,7 +8280,12 @@ fn readout<'a>(
             // Neon: Jacquard 12 at 36 px, 2 px noir.void shadow, over a subtle scrim.
             c.spawn((
                 Text::new(value_text(id, n)),
-                if is_your_turn_callout && ctx.compact() && n.label.chars().count() > 16 {
+                if is_sudden_death_callout && ctx.compact() {
+                    // One line between the player list and the buttons, so that it never lies
+                    // over the middle of the arena. It is about 13 times as wide as its size.
+                    let free = ctx.usable_viewport().x - 2. * 164. - 24.;
+                    t.header_font_px((free / 13.).floor().clamp(12., 24.))
+                } else if is_your_turn_callout && ctx.compact() && n.label.chars().count() > 16 {
                     t.header_font_px(24.0)
                 } else {
                     t.header_font(36.0)
@@ -8754,8 +8954,14 @@ mod tests {
 
         assert_eq!(compact_round("Round 2"), "Rd 2");
         assert_eq!(compact_timer("18"), "18s");
-        for live_clock in ["1:30", "0:01", "SD", "∞"] {
-            assert_eq!(compact_timer(live_clock), live_clock);
+        for (clock, drawn) in [
+            ("1:30", "Lava in 1:30"),
+            ("0:01", "Lava in 0:01"),
+            ("SD", "Lava rising"),
+            ("LAVA", "LAVA"),
+            ("∞", "∞"),
+        ] {
+            assert_eq!(compact_timer(clock), drawn);
         }
 
         assert_eq!(compact_spell_value("ready"), "");

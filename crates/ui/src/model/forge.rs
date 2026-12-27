@@ -32,6 +32,14 @@ pub const TESTBOX_W: i32 = 160;
 pub const TESTBOX_H: i32 = 120;
 const FILTERS: &[&str] = &["all", "delivery", "modifier", "trigger", "enhancement"];
 
+/// Tools that give way to Back and Save, in the order they do, with their names in the list.
+const FOLDING: [(ids::FixedId, &str); 4] = [
+    (ids::BTN_CRAFT_COMBOS, "Combos"),
+    (ids::BTN_CRAFT_EXPORT, "Export"),
+    (ids::BTN_CRAFT_IMPORT, "Import"),
+    (ids::BTN_CRAFT_TESTBOX_RESET, "Reset"),
+];
+
 /// Spellcraft state. Edits go to a draft of the whole list of books; save commits it.
 #[derive(Clone, Debug, Default)]
 pub struct ForgeState {
@@ -46,9 +54,13 @@ pub struct ForgeState {
     /// The player chose that rune. A rune that has just been added is selected too, but that alone doesn't
     /// say where the next one belongs.
     picked: bool,
+    /// The card in the library whose explanation is open after a tap or a click.
+    pub(super) asked: Option<QaId>,
     start: usize,
     /// How many groups fewer than usual a narrow phone has room for.
     rail_short: u8,
+    /// How many of [`FOLDING`] stand behind one button, because a narrow phone has no room.
+    folded: usize,
     stamp: u64,
     pub(super) testbox_readout: Option<String>,
     work: Option<Codex>,
@@ -121,6 +133,17 @@ fn spell_label(slot: u8) -> String {
 
 fn wait_label(t: &sim::Tables, rail: &[ModuleRef]) -> String {
     super::comparison::wait(sim::spell_cooldown_ticks(t, rail))
+}
+
+/// How often a player gets to cast a spell that rests `rest` turns. In bot matches a player has three to six
+/// turns of their own whether two or six play (`crates/harness/examples/own_turns.rs`), so one sentence is true
+/// for all of them. A short wait needs none.
+fn casts_a_match(rest: u8) -> Option<&'static str> {
+    match rest {
+        0..=2 => None,
+        3..=4 => Some("Once or twice a match"),
+        _ => Some("About once a match"),
+    }
 }
 
 fn is_fork(m: &sim::tables::ModuleProps) -> bool {
@@ -516,7 +539,47 @@ impl UiModel {
         &mut self.edit_entry().book
     }
 
+    /// How many tools of the top row this phone has no room for. `true` if that has changed.
+    pub fn fold_tools(&mut self, count: usize) -> bool {
+        let count = count.min(FOLDING.len());
+        let changed = self.forge.folded != count;
+        if changed {
+            self.forge.folded = count;
+            self.bump_view();
+        }
+        changed
+    }
+
+    /// The tools behind the one button, each with whether it works now.
+    fn folded_tools(&self) -> Vec<(ids::FixedId, &'static str, bool)> {
+        let mut v = View::default();
+        self.view_tools(&mut v);
+        let on = |id: &ids::FixedId| v.nodes.get(&id.id()).is_some_and(|n| n.enabled);
+        let folded = FOLDING.iter().take(self.forge.folded);
+        folded.map(|(id, name)| (*id, *name, on(id))).collect()
+    }
+
+    pub(super) fn folded_tool_works(&self, id: &QaId) -> bool {
+        self.screen == Screen::Spellcraft
+            && self.modals.is_empty()
+            && self.combo().is_none()
+            && self.layout == crate::LayoutMode::CompactTouch
+            && (self.folded_tools().iter()).any(|(tool, _, on)| tool.id() == *id && *on)
+    }
+
+    pub(super) fn pick_tool(&mut self, option: &str) -> Vec<UiEffect> {
+        let tools = self.folded_tools();
+        match tools.iter().find(|(_, name, on)| *name == option && *on) {
+            Some((id, ..)) => self.click(&id.id()),
+            None => Vec::new(),
+        }
+    }
+
     pub(super) fn forge_options(&self, id: &QaId) -> Option<Vec<(String, bool)>> {
+        if *id == ids::SELECT_CRAFT_MORE.id() {
+            let tools = self.folded_tools().into_iter();
+            return Some(tools.map(|(_, name, on)| (name.to_owned(), on)).collect());
+        }
         (id.as_str() == "select.craft.mat_param").then(|| {
             self.selected_module()
                 .map(|(m, _)| {
@@ -692,8 +755,15 @@ impl UiModel {
         }
     }
 
+    /// The card whose explanation is open after a tap or a click.
+    pub fn asked_card(&self) -> Option<&QaId> {
+        self.forge.asked.as_ref()
+    }
+
     pub(super) fn forge_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         let s = id.as_str();
+        // Whatever is pressed, the explanation has been read.
+        let asked = self.forge.asked.take();
         // The same examples, offered in the spell row while a spell has only its first piece.
         let s = if s == "btn.craft.rail_combos" {
             "btn.craft.combos"
@@ -734,7 +804,11 @@ impl UiModel {
                 self.forge.picked = false;
                 self.forge.filter = if self.rail_groups().is_empty() { 1 } else { 0 };
             }
-        } else if let Some(name) = s.strip_prefix("card.craft.rune.") {
+        } else if let Some(name) = s.strip_prefix("card.craft.rune.").or_else(|| {
+            // Add in the explanation of a card does what the card does.
+            let asked = asked.as_ref().filter(|_| s == "btn.craft.add_rune")?;
+            asked.as_str().strip_prefix("card.craft.rune.")
+        }) {
             if let Some(m) = self.module_by_slug(name) {
                 self.add_module(m, None);
             }
@@ -1034,6 +1108,18 @@ impl UiModel {
         Some((w, id, msg))
     }
 
+    /// The price of one more Cooldown level at the end of the spell, if that shortens its wait by a turn.
+    fn shorter_wait(&self, rail: &[ModuleRef]) -> Option<u16> {
+        let t = &self.cat.tables;
+        let mut shorter = rail.to_vec();
+        shorter.push(ModuleRef {
+            module: self.cat.module("cooldown_up")?,
+            material: None,
+        });
+        (sim::spell_cooldown_turns(t, &shorter) < sim::spell_cooldown_turns(t, rail))
+            .then(|| sim::spell_points(t, &shorter).saturating_sub(sim::spell_points(t, rail)))
+    }
+
     /// `err.craft.*` nodes for the active book and spell.
     pub(super) fn forge_errors(&self, v: &mut View) {
         let book = self.active_book();
@@ -1066,6 +1152,19 @@ impl UiModel {
     }
 
     pub(super) fn view_forge(&self, v: &mut View) {
+        self.view_tools(v);
+        if self.layout == crate::LayoutMode::CompactTouch && self.forge.folded > 0 {
+            for (id, _) in &FOLDING[..self.forge.folded] {
+                v.nodes.remove(&id.id());
+            }
+            v.put(
+                ids::SELECT_CRAFT_MORE,
+                UiNode::new(Role::Select, "More").tip("Tools that have no room here."),
+            );
+        }
+    }
+
+    fn view_tools(&self, v: &mut View) {
         let f = &self.forge;
         let book = self.active_book();
         let errs = sim::validate_spellbook(&self.cat.tables, &book)
@@ -1498,6 +1597,15 @@ impl UiModel {
             card.tooltip = Some(tooltip);
             v.named(ids::CARD_CRAFT_RUNE, &slug(&m.id), card);
         }
+        if let Some(card) = f.asked.as_ref().and_then(|id| v.nodes.get(id))
+            && card.enabled
+        {
+            let what = format!("Put {} into this spell", card.label);
+            v.put(
+                ids::BTN_CRAFT_ADD_RUNE,
+                UiNode::new(Role::Button, "Add").tip(what),
+            );
+        }
         if let Some((m, _)) = self.selected_module()
             && modern
             && let Some(g) = variants::group(&m.id)
@@ -1614,6 +1722,23 @@ impl UiModel {
                 std::iter::empty::<&str>(),
             ),
         );
+        // Beside an idle rune the reason for that matters more.
+        let idle = f
+            .slot
+            .is_some_and(|raw| ctx.idle_reason(usize::from(raw)).is_some());
+        if let Some(often) = casts_a_match(sim::spell_cooldown_turns(t, rail)).filter(|_| !idle) {
+            let shorter = self
+                .shorter_wait(rail)
+                .map(|pts| format!(" · Cooldown −1: {}", crate::fmt_pts(pts)));
+            v.put(
+                ids::READOUT_CRAFT_WAIT_NOTE,
+                UiNode::new(
+                    Role::Readout,
+                    format!("{often}{}", shorter.unwrap_or_default()),
+                )
+                .tip("Most players get three to six turns in a match played in turns. Each Cooldown −1 shortens the wait."),
+            );
+        }
         self.forge_errors(v);
         let mut tb = UiNode::new(Role::Canvas, "Testbox 160×120").on(!spell_bad(f.spell));
         if let Some(r) = &f.testbox_readout {
@@ -1881,6 +2006,179 @@ mod tests {
                 .label
                 .contains("When the stuck Ball detonates")
         );
+    }
+
+    #[test]
+    fn toolbar_review_desktop_ignores_saved_phone_folds() {
+        let mut m = workshop();
+        let more = ids::SELECT_CRAFT_MORE.id();
+        let before = m.view().nodes;
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        m.fold_tools(4);
+        assert!(m.view().nodes.contains_key(&more));
+        m.set_layout(crate::LayoutMode::Desktop);
+        let now = m.view().nodes;
+        assert!(!now.contains_key(&more));
+        assert_eq!(
+            before.keys().collect::<Vec<_>>(),
+            now.keys().collect::<Vec<_>>()
+        );
+        for (id, _) in super::FOLDING {
+            let id = id.id();
+            assert_eq!(before[&id].enabled, now[&id].enabled);
+            assert_eq!(before[&id].label, now[&id].label);
+        }
+    }
+
+    #[test]
+    fn toolbar_review_reset_key_still_works_when_reset_is_folded() {
+        let mut m = workshop();
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        for count in [0, 3, 4] {
+            m.fold_tools(count);
+            let effects = m.update(UiAction::Key("KeyR".into()));
+            assert!(
+                matches!(
+                    effects.as_slice(),
+                    [UiEffect::Testbox(crate::TestboxOp::Reset)]
+                ),
+                "folded {count}"
+            );
+        }
+    }
+
+    #[test]
+    fn toolbar_review_export_is_rechecked_and_invisible_selects_do_nothing() {
+        let mut m = workshop();
+        let more = ids::SELECT_CRAFT_MORE.id();
+        let pick = |m: &mut UiModel, name: &str| {
+            m.update(UiAction::Select {
+                id: more.clone(),
+                option: name.into(),
+            })
+        };
+        m.fold_tools(4);
+        assert!(pick(&mut m, "Import").is_empty());
+        assert!(m.modals().is_empty());
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        assert!(m.options(&more).contains(&("Export".into(), true)));
+        m.fold_tools(3);
+        assert!(pick(&mut m, "Reset").is_empty());
+        m.fold_tools(0);
+        assert!(pick(&mut m, "Import").is_empty());
+        assert!(m.modals().is_empty());
+        m.fold_tools(4);
+        while sim::validate_spellbook(&m.cat.tables, &m.active_book()).is_ok() {
+            add_runes(&mut m, &["ball"]);
+        }
+        assert!(m.options(&more).contains(&("Export".into(), false)));
+        assert!(pick(&mut m, "Export").is_empty());
+        assert!(m.modals().is_empty());
+    }
+
+    #[test]
+    fn a_narrow_phones_tools_behind_one_button_all_work() {
+        let more = ids::SELECT_CRAFT_MORE.id();
+        let mut m = workshop();
+        m.fold_tools(3);
+        assert!(!m.view().nodes.contains_key(&more), "desktop has room");
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        let nodes = m.view().nodes;
+        assert!(nodes.contains_key(&more));
+        for id in [ids::BTN_CRAFT_CANCEL, ids::BTN_CRAFT_SAVE_BACK] {
+            assert!(nodes[&id.id()].enabled);
+        }
+        for (id, name) in super::FOLDING {
+            for count in 1..=super::FOLDING.len() {
+                m.fold_tools(count);
+                let options: Vec<_> = m.options(&more).into_iter().map(|o| o.0).collect();
+                let folded = options.iter().any(|o| o == name);
+                assert_ne!(
+                    m.view().nodes.contains_key(&id.id()),
+                    folded,
+                    "{name} {count}"
+                );
+            }
+        }
+        m.fold_tools(4);
+        let pick = |m: &mut UiModel, name: &str| {
+            m.update(UiAction::Select {
+                id: ids::SELECT_CRAFT_MORE.id(),
+                option: name.into(),
+            })
+        };
+        assert!(
+            pick(&mut m, "Export")
+                .iter()
+                .all(|e| !matches!(e, UiEffect::Storage(_)))
+        );
+        assert_eq!(m.modals(), &[Modal::ShareCode]);
+        m.modals.clear();
+        pick(&mut m, "Import");
+        assert_eq!(m.modals(), &[Modal::ImportCode]);
+        m.modals.clear();
+        assert!(
+            !pick(&mut m, "Reset").is_empty(),
+            "the practice target starts over"
+        );
+        let key = m.update(UiAction::Key("KeyR".into()));
+        assert!(!key.is_empty(), "so does its key");
+        for (id, name) in super::FOLDING {
+            assert!(m.update(UiAction::Click(id.id())).is_empty(), "{name}");
+            assert!(
+                m.modals().is_empty() && m.combo().is_none(),
+                "{name} is not on the screen"
+            );
+        }
+        pick(&mut m, "Combos");
+        assert!(m.combo().is_some());
+    }
+
+    #[test]
+    fn a_book_with_a_fault_cannot_be_exported_from_the_list_either() {
+        let mut m = workshop();
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        m.fold_tools(3);
+        while sim::validate_spellbook(&m.cat.tables, &m.active_book()).is_ok() {
+            add_runes(&mut m, &["ball"]);
+        }
+        let more = ids::SELECT_CRAFT_MORE.id();
+        assert!(m.options(&more).contains(&("Export".into(), false)));
+        m.update(UiAction::Select {
+            id: more,
+            option: "Export".into(),
+        });
+        assert!(m.modals().is_empty());
+    }
+
+    #[test]
+    fn add_puts_a_rune_in_once_at_the_selected_group_and_never_beyond_the_limit() {
+        let mut m = workshop();
+        add_runes(&mut m, &["ball", "on_impact", "gas"]);
+        let card = ids::CARD_CRAFT_RUNE.named("bounce").unwrap();
+        m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(0).unwrap()));
+        let mut expected = m.clone();
+        expected.update(UiAction::Click(card.clone()));
+        m.update(UiAction::Inspect(Some(card.clone())));
+        for _ in 0..3 {
+            m.update(UiAction::Click(ids::BTN_CRAFT_ADD_RUNE.id()));
+        }
+        assert_eq!(rail_names(&m), rail_names(&expected));
+        assert_eq!(rail_names(&m), ["ball", "bounce", "on_impact", "gas"]);
+        let mut m = workshop();
+        add_runes(&mut m, &["ball"]);
+        let b = m.edit_book();
+        let r = b.spells[0].0[0];
+        b.spells[0].0.resize(sim::SPELL_MAX_MODULES - 1, r);
+        m.update(UiAction::Inspect(Some(card.clone())));
+        m.update(UiAction::Click(ids::BTN_CRAFT_ADD_RUNE.id()));
+        assert_eq!(rail_names(&m).len(), sim::SPELL_MAX_MODULES);
+        m.update(UiAction::Inspect(Some(card)));
+        assert!(m.asked_card().is_none());
+        assert!(!m.view().nodes.contains_key(&ids::BTN_CRAFT_ADD_RUNE.id()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_ADD_RUNE.id()));
+        assert_eq!(rail_names(&m).len(), sim::SPELL_MAX_MODULES);
+        assert!(!m.view().nodes[&ids::BTN_CRAFT_SAVE_BACK.id()].enabled);
     }
 
     #[test]
@@ -2197,6 +2495,13 @@ mod tests {
                     let dock = &m.view().nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()];
                     assert!(dock.tooltip.as_ref().unwrap().chips.starts_with(chips));
                     let line = m.hud_cast_stats().unwrap();
+                    if layout == crate::LayoutMode::CompactTouch {
+                        assert!(line.starts_with(&format!("{cost} · Hit {hit}")), "{line}");
+                        assert!(
+                            line.ends_with(reach.split_whitespace().last().unwrap()),
+                            "{line}"
+                        );
+                    }
                     let turn_value = if turns == 0 {
                         "Every turn".into()
                     } else {

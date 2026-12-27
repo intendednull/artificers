@@ -53,6 +53,7 @@ pub struct Theme {
     pub amber: Color,
     pub header: Handle<Font>,
     pub body: Handle<Font>,
+    pub(super) figures: Handle<Image>,
     /// Crisp monospace font (Bevy's built-in FiraMono) for Room Codes, Share Codes,
     /// and small tooltip body copy where `0/O`, `1/I/L`, and `2/Z` must be unmistakable.
     pub mono: Handle<Font>,
@@ -608,6 +609,7 @@ impl Theme {
             amber: tok("noir.amber_warn", "#F5AD3B"),
             header: fonts.head.clone(),
             body: fonts.body.clone(),
+            figures: images.add(super::digits::atlas()),
             mono: Handle::default(),
             body_px: f32::from(size) * 2.0,
             materials,

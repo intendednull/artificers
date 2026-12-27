@@ -26,6 +26,9 @@ enum PartyPlay {
 /// Countdown length (ms) for the 3-2-1 party match-launch auto-follow banner.
 pub const FOLLOW_COUNTDOWN_MS: u32 = 3_000;
 
+/// How long somebody who has just finished a match is taken to be reading its summary (ms).
+const SUMMARY_MS: u32 = 120_000;
+
 /// How long the server may show an old presence before we send ours again (ms).
 const PRESENCE_RETRY_MS: u32 = 2_000;
 
@@ -84,6 +87,9 @@ pub struct PartyUiState {
     shared_room: Option<RoomCode>,
     /// `New Room` was pressed after a party match, and the new room is not settled yet.
     regroup: bool,
+    /// Who came out of a match, and for how much longer they may be reading its summary (ms). Their page
+    /// already says "in the Lab", since the match is over, but they have no figure there yet.
+    summaries: Vec<(MemberId, u32)>,
 }
 
 impl PartyUiState {
@@ -95,6 +101,29 @@ impl PartyUiState {
         self.follow_opted_out = false;
         self.shared_room = None;
         self.regroup = false;
+        self.summaries.clear();
+    }
+
+    /// Notices who comes out of a match, and who has gone somewhere else since.
+    fn note_summaries(&mut self, new: &PartyState) {
+        let was = |id| {
+            let old = self.state.as_ref()?.members.iter().find(|m| m.id == id)?;
+            Some(old.presence)
+        };
+        let mut now = Vec::new();
+        for m in new
+            .members
+            .iter()
+            .filter(|m| m.online && m.presence == Presence::InLab)
+        {
+            // Knocked out, or a guest: they watched it to the end.
+            if matches!(was(m.id), Some(Presence::InMatch | Presence::Watching)) {
+                now.push((m.id, SUMMARY_MS));
+            } else if let Some(old) = self.summaries.iter().find(|(id, _)| *id == m.id) {
+                now.push(*old);
+            }
+        }
+        self.summaries = now;
     }
 
     /// The party's current game room, if its code is well formed.
@@ -112,13 +141,18 @@ impl PartyUiState {
 
     /// The party's match has begun: somebody plays and nobody waits in a room any more.
     fn game_running(&self) -> bool {
-        let Some(p) = &self.state else { return false };
-        let any = |want| {
+        let watched =
+            self.state.as_ref().is_some_and(|p| p.watchable) && self.any_friend(Presence::Watching);
+        (self.any_friend(Presence::InMatch) || watched)
+            && !self.any_friend(Presence::AtStation(Presence::STATION_SIMULATOR))
+    }
+
+    fn any_friend(&self, want: Presence) -> bool {
+        self.state.as_ref().is_some_and(|p| {
             p.members
                 .iter()
                 .any(|m| Some(m.id) != self.me && m.online && m.presence == want)
-        };
-        any(Presence::InMatch) && !any(Presence::AtStation(Presence::STATION_SIMULATOR))
+        })
     }
 
     /// Who to name for the party's room: a member waiting in it, else the leader.
@@ -511,7 +545,21 @@ impl UiModel {
         }
     }
 
+    /// Whether this friend has just finished a match and may still be reading its summary.
+    pub fn party_reads_summary(&self, id: MemberId) -> bool {
+        self.party.summaries.iter().any(|(m, _)| *m == id)
+    }
+
+    /// This friend stands in the Lab again. Should their page be hidden after that, they are away.
+    pub fn party_is_back(&mut self, id: MemberId) {
+        self.party.summaries.retain(|(m, _)| *m != id);
+    }
+
     pub(super) fn party_tick(&mut self, dt_ms: u32) -> Vec<UiEffect> {
+        self.party.summaries.retain_mut(|(_, left)| {
+            *left = left.saturating_sub(dt_ms);
+            *left > 0
+        });
         // Keep the invitation until the viewer returns. A hidden countdown
         // must never pull the player out of a recording.
         if self.screen == Screen::Replay || self.party.conn != PartyConnStatus::Connected {
@@ -554,10 +602,11 @@ impl UiModel {
             return Vec::new();
         }
         // Never count down behind an editor, another room or an obscuring
-        // modal. In Practice a deliberate Join Now is still available.
+        // modal. The party's own window shows the countdown itself.
+        // In Practice a deliberate Join Now is still available.
         if self.feedback_active
             || self.screen != Screen::Title
-            || !self.modals.is_empty()
+            || !(self.modals.is_empty() || self.in_party_window())
             || self.pending().is_some()
             || self.party.game_running()
             || self.can_watch()
@@ -579,6 +628,25 @@ impl UiModel {
         }
     }
 
+    /// The party window is what the player sees, over nothing but the Lab's own panels.
+    fn in_party_window(&self) -> bool {
+        self.modals.split_last().is_some_and(|(top, below)| {
+            *top == Modal::Party
+                && (below.iter()).all(|m| matches!(m, Modal::HubSimulator | Modal::HubMenu))
+        })
+    }
+
+    /// Whom the player is about to follow, and in how many seconds, while that is counted down in
+    /// the Lab.
+    fn party_countdown(&self) -> Option<(&str, u32)> {
+        let f = self.party.follow.as_ref().filter(|f| f.auto_join)?;
+        (self.screen == Screen::Title
+            && self.party.conn == PartyConnStatus::Connected
+            && !self.party.game_running()
+            && !self.can_watch())
+        .then(|| (&*f.leader_name, f.remaining_ms.div_ceil(1000).clamp(1, 3)))
+    }
+
     pub fn watching_room(&self) -> Option<&str> {
         if self.watching() && self.in_running_match() {
             self.room.as_ref().map(|r| r.lobby.room.0.as_str())
@@ -590,6 +658,8 @@ impl UiModel {
         self.party.conn == PartyConnStatus::Connected
             && self.party.state.as_ref().is_some_and(|p| p.watchable)
             && self.party.game().is_some()
+            // Messages cross at the start and the end of a match. Then the room is there to join.
+            && self.party.game_running()
             && self.party.watching.is_none()
             && self.pending().is_none()
             && matches!(self.screen, Screen::Title | Screen::Match { sandbox: true })
@@ -783,6 +853,15 @@ impl UiModel {
     pub(super) fn party_event(&mut self, ev: PartyUiEvent) -> Vec<UiEffect> {
         match ev {
             PartyUiEvent::Welcome { member_id, state } => {
+                // The window has done its work: the friends are in the Lab. Whoever made the party
+                // still needs it, for the invite link.
+                if self.pending() == Some(Pending::PartyJoin) {
+                    if self.in_party_window() {
+                        self.modals.clear();
+                    } else {
+                        self.close(Modal::Party);
+                    }
+                }
                 if matches!(
                     self.pending(),
                     Some(Pending::PartyCreate | Pending::PartyJoin)
@@ -797,6 +876,8 @@ impl UiModel {
                 {
                     self.party.shared_room = None;
                     self.party.regroup = false;
+                    // The same member number is somebody else there.
+                    self.party.summaries.clear();
                 }
                 self.party.conn = PartyConnStatus::Connected;
                 self.party.me = Some(member_id);
@@ -808,6 +889,7 @@ impl UiModel {
                 self.party_on_screen_changed()
             }
             PartyUiEvent::State(state) => {
+                self.party.note_summaries(&state);
                 self.party.state = Some(*state);
                 self.sync_follow_from_state();
                 Vec::new()
@@ -1280,10 +1362,24 @@ impl UiModel {
             }
             Some(p) => {
                 let is_leader = self.party.is_leader();
+                // The countdown takes the place of the status, so that nothing in the window moves
+                // under a finger.
+                let countdown = self.party_countdown();
+                let status = match countdown {
+                    Some((name, secs)) => format!("{name} opened a room · Joining in {secs}…"),
+                    None => party_status_text(self.party.conn, p),
+                };
                 v.put(
                     ids::BADGE_PARTY_STATUS,
-                    UiNode::new(Role::Badge, "Status").val(party_status_text(self.party.conn, p)),
+                    UiNode::new(Role::Badge, "Status").val(status),
                 );
+                if countdown.is_some() {
+                    v.put(
+                        ids::BTN_PARTY_FOLLOW_CANCEL,
+                        UiNode::new(Role::Button, "Sit Out")
+                            .tip("Dismiss this match invite and stay in your party"),
+                    );
+                }
                 v.put(
                     ids::READOUT_PARTY_CODE,
                     UiNode::new(Role::Readout, "Party Code")
@@ -1469,6 +1565,230 @@ mod tests {
             assert!(sh.model.party().is_none());
             assert_eq!(saved(&sh).as_deref(), Some(&b"Ada"[..]));
             assert_eq!(sh.model.profile_name(), "Ada");
+        }
+    }
+
+    /// Somebody who typed the code of a party whose room is already open.
+    fn joined_by_code() -> HeadlessShell {
+        let mut sh = HeadlessShell::stub();
+        for id in [ids::STATION_HUB_SIMULATOR, ids::BTN_PARTY_OPEN] {
+            sh.act(UiAction::Click(id.id()));
+        }
+        sh.act(UiAction::Type {
+            id: ids::INPUT_PARTY_CODE.id(),
+            text: "0000000000002".into(),
+        });
+        sh.act(UiAction::Click(ids::BTN_PARTY_JOIN.id()));
+        assert!(sh.model.party().is_some());
+        sh
+    }
+
+    /// The party window stayed open after the code was accepted, and no countdown ran behind it: the
+    /// friends left for their match without the one who had typed the code.
+    #[test]
+    fn whoever_joins_by_code_is_taken_along_like_everybody_else() {
+        let mut sh = joined_by_code();
+        assert!(sh.model.modals.is_empty(), "{:?}", sh.model.modals);
+        assert!(
+            (sh.snapshot().nodes).contains_key(&ids::BTN_PARTY_FOLLOW_CANCEL.id()),
+            "the Lab counts down and offers Sit Out"
+        );
+        sh.tick(FOLLOW_COUNTDOWN_MS + 100);
+        assert_eq!(sh.model.screen(), Screen::LobbyRoom);
+
+        // From a workbench only the party window goes. The work stays.
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        sh.act(UiAction::Click(ids::BTN_PARTY_OPEN.id()));
+        sh.act(UiAction::Type {
+            id: ids::INPUT_PARTY_CODE.id(),
+            text: "0000000000002".into(),
+        });
+        sh.act(UiAction::Click(ids::BTN_PARTY_JOIN.id()));
+        assert!(sh.model.party().is_some() && sh.model.modals.is_empty());
+        sh.tick(10_000);
+        assert_eq!(sh.model.screen(), Screen::Spellcraft);
+
+        // Whoever makes a party keeps the window with the invite link.
+        let mut sh = HeadlessShell::stub();
+        for id in [
+            ids::STATION_HUB_SIMULATOR,
+            ids::BTN_PARTY_OPEN,
+            ids::BTN_PARTY_CREATE,
+        ] {
+            sh.act(UiAction::Click(id.id()));
+        }
+        assert_eq!(sh.model.modals.last(), Some(&Modal::Party));
+    }
+
+    #[test]
+    fn the_party_window_counts_down_and_lets_its_reader_sit_out() {
+        let open = |sh: &mut HeadlessShell| {
+            for id in [ids::STATION_HUB_SIMULATOR, ids::BTN_PARTY_OPEN] {
+                sh.act(UiAction::Click(id.id()));
+            }
+            assert_eq!(sh.model.modals.last(), Some(&Modal::Party));
+        };
+        let status = |sh: &HeadlessShell| {
+            sh.snapshot().nodes[&ids::BADGE_PARTY_STATUS.id()]
+                .value
+                .clone()
+                .unwrap()
+        };
+        let cancel = ids::BTN_PARTY_FOLLOW_CANCEL.id();
+        let mut sh = joined_by_code();
+        open(&mut sh);
+        assert!(status(&sh).ends_with("opened a room · Joining in 3…"));
+        sh.tick(1_100);
+        assert!(status(&sh).ends_with("Joining in 2…"), "{}", status(&sh));
+
+        // Sit Out: the window stays, and nobody is taken along later either.
+        let mut out = joined_by_code();
+        open(&mut out);
+        out.act(UiAction::Click(cancel.clone()));
+        out.tick(10_000);
+        assert_eq!(out.model.screen(), Screen::Title);
+        assert_eq!(out.model.modals.last(), Some(&Modal::Party));
+        let snap = out.snapshot();
+        assert!(!snap.nodes.contains_key(&cancel));
+        assert_eq!(snap.nodes[&ids::BTN_PARTY_PLAY.id()].label, "Join room");
+        assert!(status(&out).starts_with("Connected"));
+
+        // Writing feedback, or in any other window: as before.
+        let mut busy = sh.model.clone();
+        busy.set_feedback_active(true);
+        assert!(!joins(&busy.party_tick(10_000)));
+        for other in [Modal::HubSimulator, Modal::Settings] {
+            let mut busy = sh.model.clone();
+            busy.open(other);
+            assert!(!joins(&busy.party_tick(10_000)), "{other:?}");
+        }
+
+        sh.tick(2_000);
+        assert_eq!(sh.model.screen(), Screen::LobbyRoom);
+        assert!(sh.model.modals.is_empty());
+    }
+
+    fn mira(sh: &mut HeadlessShell, presence: Presence, game: bool, watchable: bool) {
+        let mut state = sh.model.party().unwrap().clone();
+        state.members.retain(|m| m.id != MemberId(9));
+        state.members.push(PartyMember {
+            id: MemberId(9),
+            name: "Mira".into(),
+            presence,
+            online: true,
+        });
+        state.game = game.then(|| RoomCode("234567".into()));
+        state.watchable = watchable;
+        sh.act(UiAction::Party(PartyUiEvent::State(Box::new(state))));
+    }
+
+    #[test]
+    fn summary_does_not_block_play_or_offer_a_finished_game() {
+        let mut sh = leader();
+        sh.model.open_party_modal();
+        mira(&mut sh, Presence::InMatch, true, true);
+        assert!(sh.model.can_watch());
+        assert!(sh.model.party_play().is_none());
+        mira(&mut sh, Presence::InLab, false, false);
+        assert!(sh.model.party_reads_summary(MemberId(9)));
+        assert!(!sh.model.can_watch());
+        assert!(matches!(sh.model.party_play(), Some(PartyPlay::Open)));
+        mira(
+            &mut sh,
+            Presence::AtStation(Presence::STATION_SIMULATOR),
+            true,
+            false,
+        );
+        assert!(!sh.model.party_reads_summary(MemberId(9)));
+        assert!(matches!(sh.model.party_play(), Some(PartyPlay::Join(_))));
+        mira(&mut sh, Presence::InMatch, true, true);
+        assert!(sh.model.can_watch());
+        assert!(sh.model.party_play().is_none());
+    }
+
+    #[test]
+    fn watch_and_join_never_stand_side_by_side() {
+        for (presence, watch) in [
+            (Presence::InMatch, true),
+            (Presence::Watching, true),
+            (Presence::InLab, false),
+            (Presence::AtStation(Presence::STATION_SIMULATOR), false),
+        ] {
+            let mut sh = leader();
+            mira(&mut sh, presence, true, true);
+            assert_eq!(sh.model.can_watch(), watch, "{presence:?}");
+            let join = matches!(sh.model.party_play(), Some(PartyPlay::Join(_)));
+            assert_eq!(join, !watch, "{presence:?}");
+        }
+    }
+
+    #[test]
+    fn joining_a_different_party_forgets_the_old_summary() {
+        let mut sh = leader();
+        mira(&mut sh, Presence::InMatch, true, true);
+        mira(&mut sh, Presence::InLab, false, false);
+        assert!(sh.model.party_reads_summary(MemberId(9)));
+        let mut state = sh.model.party().unwrap().clone();
+        let me = sh.model.party_member_id().unwrap();
+        state.code = derive_party_code(&PartySecret([0x37; 16]));
+        assert_ne!(state.code, sh.model.party().unwrap().code);
+        state
+            .members
+            .iter_mut()
+            .find(|m| m.id == MemberId(9))
+            .unwrap()
+            .name = "Another friend".into();
+        sh.act(UiAction::Party(PartyUiEvent::Welcome {
+            member_id: me,
+            state: Box::new(state),
+        }));
+        assert!(!sh.model.party_reads_summary(MemberId(9)));
+    }
+
+    #[test]
+    fn a_friend_who_reads_the_summary_is_not_away() {
+        let mut sh = leader();
+        let base = sh.model.party().unwrap().clone();
+        let show = |sh: &mut HeadlessShell, presence, online| {
+            let mut state = base.clone();
+            state.members.push(PartyMember {
+                id: MemberId(9),
+                name: "Mira".into(),
+                presence,
+                online,
+            });
+            sh.act(UiAction::Party(PartyUiEvent::State(Box::new(state))));
+            sh.model.party_reads_summary(MemberId(9))
+        };
+        assert!(!show(&mut sh, Presence::InLab, true), "just arrived");
+        assert!(!show(&mut sh, Presence::InMatch, true));
+        assert!(show(&mut sh, Presence::InLab, true));
+        assert!(
+            show(&mut sh, Presence::InLab, true),
+            "another state says nothing new"
+        );
+        // Back in the Lab, and then the page is hidden.
+        sh.model.party_is_back(MemberId(9));
+        assert!(!show(&mut sh, Presence::InLab, true));
+        // Whoever watched to the end reads the summary too.
+        show(&mut sh, Presence::Watching, true);
+        assert!(show(&mut sh, Presence::InLab, true));
+        // Somebody whose page is hidden for longer really is away.
+        sh.tick(SUMMARY_MS + 1);
+        assert!(!sh.model.party_reads_summary(MemberId(9)));
+
+        for (presence, online) in [
+            (Presence::AtStation(Presence::STATION_CRAFTING), true),
+            (Presence::InLab, false),
+        ] {
+            show(&mut sh, Presence::InMatch, true);
+            assert!(show(&mut sh, Presence::InLab, true));
+            assert!(!show(&mut sh, presence, online));
+            assert!(
+                !show(&mut sh, Presence::InLab, true),
+                "that was another visit"
+            );
         }
     }
 
@@ -2023,6 +2343,7 @@ mod tests {
         fn over(&mut self, i: usize, decided: bool) {
             let facts = crate::PostMatchFacts {
                 cast_log: Vec::new(),
+                gave_up: false,
                 has_replay: false,
                 outcome: decided.then_some(sim::Outcome::Draw),
                 rows: Vec::new(),

@@ -160,11 +160,17 @@ pub const READOUT_CODEX_COUNT: FixedId = FixedId("readout.codex.count");
 /// Stored books that this version cannot open, beside the desktop editor and in `modal.codex`.
 pub const READOUT_CODEX_KEPT: FixedId = FixedId("readout.codex.kept");
 pub const BTN_STAMP_CANCEL: FixedId = FixedId("btn.stamp.cancel");
+/// On a narrow phone, the tools of the top row that have no room beside Back and Save.
+pub const SELECT_CRAFT_MORE: FixedId = FixedId("select.craft.more");
 pub const SELECT_CRAFT_MAT_PARAM: FixedId = FixedId("select.craft.mat_param");
 pub const METER_CRAFT_SPELL_BUDGET: FixedId = FixedId("meter.craft.spell_budget");
 pub const METER_CRAFT_BOOK_BUDGET: FixedId = FixedId("meter.craft.book_budget");
 pub const READOUT_CRAFT_SPELL_STATS: FixedId = FixedId("readout.craft.spell_stats");
+/// What a long wait means in a match, and what shortens it.
+pub const READOUT_CRAFT_WAIT_NOTE: FixedId = FixedId("readout.craft.wait_note");
 pub const ERR_CRAFT_MISSING_DELIVERY: FixedId = FixedId("err.craft.missing_delivery");
+/// In the explanation of a rune, for whoever tapped it once.
+pub const BTN_CRAFT_ADD_RUNE: FixedId = FixedId("btn.craft.add_rune");
 pub const BTN_CRAFT_COMBOS: FixedId = FixedId("btn.craft.combos");
 pub const BTN_CRAFT_RAIL_COMBOS: FixedId = FixedId("btn.craft.rail_combos");
 pub const BTN_COMBO_MINE: FixedId = FixedId("btn.combo.mine");
@@ -288,7 +294,6 @@ pub const HUD_AIM_POWER: FixedId = FixedId("hud.aim.power");
 pub const HUD_SELECTED_SPELL: FixedId = FixedId("hud.selected_spell");
 pub const HUD_BAR_RETREAT: FixedId = FixedId("hud.bar.retreat");
 pub const HUD_RETREAT_REMAINING_MS: FixedId = FixedId("hud.retreat.remaining_ms");
-pub const BADGE_HUD_CAMERA_DIRECTOR: FixedId = FixedId("badge.hud.camera_director");
 pub const HUD_SANDBOX_TOOLBAR: FixedId = FixedId("hud.sandbox.toolbar");
 pub const TOGGLE_SANDBOX_NO_COOLDOWNS: FixedId = FixedId("toggle.sandbox.no_cooldowns");
 pub const SELECT_SANDBOX_PAINT_MAT: FixedId = FixedId("select.sandbox.paint_mat");
@@ -836,11 +841,14 @@ pub const FIXED: &[FixedId] = &[
     READOUT_CODEX_COUNT,
     READOUT_CODEX_KEPT,
     BTN_STAMP_CANCEL,
+    SELECT_CRAFT_MORE,
     SELECT_CRAFT_MAT_PARAM,
     METER_CRAFT_SPELL_BUDGET,
     METER_CRAFT_BOOK_BUDGET,
     READOUT_CRAFT_SPELL_STATS,
+    READOUT_CRAFT_WAIT_NOTE,
     ERR_CRAFT_MISSING_DELIVERY,
+    BTN_CRAFT_ADD_RUNE,
     BTN_CRAFT_COMBOS,
     BTN_CRAFT_RAIL_COMBOS,
     BTN_COMBO_MINE,
@@ -954,7 +962,6 @@ pub const FIXED: &[FixedId] = &[
     HUD_SELECTED_SPELL,
     HUD_BAR_RETREAT,
     HUD_RETREAT_REMAINING_MS,
-    BADGE_HUD_CAMERA_DIRECTOR,
     HUD_SANDBOX_TOOLBAR,
     TOGGLE_SANDBOX_NO_COOLDOWNS,
     SELECT_SANDBOX_PAINT_MAT,
@@ -1178,6 +1185,7 @@ pub fn scope(id: &str) -> crate::Scope {
             | "tab.anvil.inks"
             | "tab.anvil.shapes"
             | "btn.settings.touch_controls"
+            | "select.craft.more"
     ) {
         return crate::Scope::CompactTouch;
     }

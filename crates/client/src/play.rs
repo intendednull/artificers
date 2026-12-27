@@ -1013,6 +1013,9 @@ pub struct Match {
     /// Local seat that initiated a continuing-match `concede_and_leave` (Q5-1).
     leaving_concede: Option<SeatId>,
     offered_watch: bool,
+    /// Sudden Death was announced. The lava of a Live Trial rises every three seconds, and each step
+    /// is an event of its own.
+    sudden_death_told: bool,
     /// Reactive bots for the bot seats this client drives in a Live Trial (`live.rs`).
     live_bots: Vec<Option<agent::LiveBot>>,
     /// Sub-tick remainder of the Live Trial input clock, in tick-milliseconds.
@@ -1051,6 +1054,8 @@ struct RecordedTickFlags {
     full_tide_began: bool,
 }
 
+/// The first seconds of a Live Trial, for whoever has never finished one.
+const LIVE_BEGINS: &str = "Everyone plays at once";
 pub(crate) const FINAL_TIDE_ALERT: &str = "Final tide — everyone burns!";
 
 /// The callout one tick raises, and how long it shows in milliseconds. A frame that runs a
@@ -1538,6 +1543,7 @@ impl Net {
             over_sent: false,
             leaving_concede: None,
             offered_watch: false,
+            sudden_death_told: false,
             live_bots: vec![None],
             live_units: 0,
             live_buffer: live::LiveBuffer::default(),
@@ -2294,6 +2300,7 @@ impl Net {
             over_sent: false,
             leaving_concede: None,
             offered_watch: false,
+            sudden_death_told: false,
             live_bots,
             live_units: 0,
             live_buffer: live::LiveBuffer::default(),
@@ -2305,6 +2312,17 @@ impl Net {
         self.cast_seq = 0;
         self.generation = next_generation();
         self.callout = None;
+        // Somebody who only knows turns waits for theirs. Said until this device has finished one.
+        let begins = self
+            .sim()
+            .is_some_and(|s| s.tick_count() < sim::TICKS_PER_SECOND);
+        if begins
+            && self.is_live_match()
+            && self.local_human_seat().is_some()
+            && !crate::cast_hint::device_knows(crate::cast_hint::LIVE_DONE_KEY)
+        {
+            self.show_callout(LIVE_BEGINS, 3_000);
+        }
         set_human(|h| {
             h.end_turn = false;
             h.power = None;
@@ -2366,6 +2384,10 @@ impl Net {
 
     /// The active seat is a local human's (aim arc, mouse casts). Always `false` while replaying
     /// historical catch-up ticks so local input and wand tracking stay suppressed until live.
+    /// In Practice, alone or with friends, and not in a match.
+    pub(crate) fn practising(&self) -> bool {
+        self.sandbox.is_some()
+    }
     pub(crate) fn watching(&self) -> bool {
         self.session.watching()
     }
@@ -2448,6 +2470,14 @@ impl Net {
     /// Shows a C3 highlight callout in `hud.toast.callout` for `ms`.
     pub fn show_callout(&mut self, text: &str, ms: u32) {
         if self.callout_ms > 0 && self.callout.as_deref() == Some(FINAL_TIDE_ALERT) {
+            return;
+        }
+        // Once a match: shown again at every step, it lay over the arena until the end. The later
+        // steps still shake the picture (`juice.rs`).
+        if text.to_ascii_lowercase().contains("sudden death")
+            && let Some(m) = &mut self.m
+            && std::mem::replace(&mut m.sudden_death_told, true)
+        {
             return;
         }
         // Never let a routine turn banner clobber an active Sudden Death alert.
@@ -2974,6 +3004,7 @@ impl Net {
         let has_replay = self.recorded_start.borrow().is_some();
         let highlight = Some(highlight(&rows, &cast_log));
         Some(PostMatchFacts {
+            gave_up: false,
             outcome,
             rows,
             highlight,
@@ -4717,6 +4748,9 @@ impl SimService for ClientSim {
                 {
                     out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
                 }
+                if n.is_live_match() && n.local_human_seat().is_some() {
+                    crate::cast_hint::device_learns(crate::cast_hint::LIVE_DONE_KEY);
+                }
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
                 }
@@ -4735,7 +4769,7 @@ impl SimService for ClientSim {
                         m.offered_watch = true;
                     }
                     p.has_replay = false;
-                    p.highlight = Some("Forfeited · the match continues".into());
+                    p.gave_up = true;
                     out.push(UiAction::ContinuingMatch(Box::new(p)));
                 }
             } else if not_sent && n.should_leave_after_concede() {
@@ -4747,7 +4781,7 @@ impl SimService for ClientSim {
                 n.record_completed_replay();
                 if let Some(mut p) = n.post_match() {
                     if p.outcome.is_none() {
-                        p.highlight = Some("Forfeited — match continues without you".into());
+                        p.gave_up = true;
                     }
                     out.push(UiAction::MatchOver(Box::new(p)));
                 }
@@ -7352,15 +7386,9 @@ pub(crate) mod tests {
             with_net(|n| n.session.state().clone()),
             Some(SessionState::Playing)
         );
-        let hl = c
-            .shell
-            .snapshot()
-            .nodes
-            .get(&QaId::parse("badge.post.highlight").unwrap())
-            .map(|n| n.label.clone());
-        assert!(
-            hl.as_deref().is_some_and(|s| s.contains("Forfeited")),
-            "unexpected post-match highlight: {hl:?}"
+        assert_eq!(
+            val(&c, "readout.post.winner").as_deref(),
+            Some("You gave up · the match goes on")
         );
         let snap = c.shell.snapshot();
         let button = &snap.nodes[&QaId::parse("btn.post.rematch").unwrap()];
@@ -9595,6 +9623,73 @@ pub(crate) mod tests {
             n.callout.clone()
         });
         assert_eq!(shown.flatten().as_deref(), Some(FINAL_TIDE_ALERT));
+    }
+
+    #[test]
+    fn a_first_live_trial_says_that_everybody_plays_at_once() {
+        let begins = |code| {
+            let (mut room, mut host, mut guest) = live_trial_room_with(code, None, &[], None);
+            let mut now = wall_ms();
+            let mut shown_ms = 0;
+            for _ in 0..50 {
+                now += 100;
+                room.pump(now);
+                shown_ms += 100 * u32::from(host.callout.as_deref() == Some(LIVE_BEGINS));
+                for net in [&mut host, &mut guest] {
+                    net.step(100, &mut HumanFrame::default());
+                    net.records.clear();
+                }
+            }
+            shown_ms
+        };
+        assert!((2_800..=3_100).contains(&begins("LIVEFIRST")));
+        // Until this device has finished one.
+        crate::cast_hint::device_learns(crate::cast_hint::LIVE_DONE_KEY);
+        assert_eq!(begins("LIVEAGAIN"), 0);
+    }
+
+    #[test]
+    fn a_match_in_turns_does_not_say_that_everybody_plays_at_once() {
+        let mut c = Core::with_mode(Mode::Real);
+        quick_duel(&mut c, 0);
+        c.tick(100);
+        let said = with_net(|n| n.callout.clone()).flatten();
+        assert_ne!(said.as_deref(), Some(LIVE_BEGINS));
+    }
+
+    /// The lava of a Live Trial rises every three seconds and says so each time. The plate stayed for
+    /// three seconds each time, thus until the end, over the upper half of a phone's arena.
+    #[test]
+    fn live_trial_sudden_death_is_announced_once() {
+        let (mut room, mut host, mut guest) = live_trial_room_with("TIDEONCE", None, &[], None);
+        let mut now = wall_ms();
+        let (mut shown_ms, mut steps, mut since) = (0, 0, None);
+        for _ in 0..1_300 {
+            now += 100;
+            room.pump(now);
+            for net in [&mut host, &mut guest] {
+                net.step(100, &mut HumanFrame::default());
+            }
+            guest.records.clear();
+            for (_, events) in std::mem::take(&mut host.records) {
+                let step = |e: &&SimEvent| matches!(e, SimEvent::SuddenDeath { .. });
+                steps += events.iter().filter(step).count();
+            }
+            let plate = |c: &String| c.contains("SUDDEN DEATH");
+            if host.callout.as_ref().is_some_and(plate) {
+                shown_ms += 100;
+                since.get_or_insert(now);
+            }
+            if steps >= 5 {
+                break;
+            }
+        }
+        assert!(steps >= 5, "only {steps} steps of the lava");
+        assert!(since.is_some() && now - since.unwrap() > 10_000);
+        assert!(
+            (2_000..=3_200).contains(&shown_ms),
+            "the plate was shown for {shown_ms} ms"
+        );
     }
 
     #[test]

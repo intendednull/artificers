@@ -221,7 +221,7 @@ A status fades at the **end** of its victim's own turn (every 2 s in a Live Tria
 
 | Kind | Sources, `HP` a tick |
 | :--- | :--- |
-| Blast | A chain explosion of gunpowder `30`, flat, however many grains go off; a gas flash `20` |
+| Blast | Gunpowder, gas flashes and Slime reacting with Flux or Electricity share one flat `20` hit and one shove per player per damage tick. The strongest shove in the first 1/60 s step that reaches you sets the launch. The first reaction gets credit and wins ties. A spawn shield blocks the damage and allows the shove. Direct spell blasts and impulses on spell bodies remain separate. |
 | Burn | Lava `6`, flame cloud `5`, steam `4`, Fire `3`, Ember `2`, Burning `1`; the `+12` burst of an Oiled coat |
 | Corrode | Acid `5`, acid mist `4`, Corroding `1` |
 | Shock | Charged mist and its automatic last pulse `2`, charged cells `5`, a bolt through a cloud (including a later stage) `5`. On a Wet player that bolt raises the tick from `4` to `10` |

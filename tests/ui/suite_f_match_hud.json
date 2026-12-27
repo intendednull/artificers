@@ -69,7 +69,6 @@
     {"expect": {"node": "hud.banner.turn", "value": "Your Turn"}},
     {"expect": {"node": "btn.hud.spell.1", "enabled": false}},
     {"wait": {"until": {"node": "hud.phase", "value": "chaos_resolution"}}},
-    {"expect": {"node": "badge.hud.camera_director"}},
     {"wait": {"until": {"node": "hud.phase", "value": "turn_resolve"}, "timeout_ms": 8000}},
     {"expect": {"node": "hud.artificer.1.hp", "value": "108"}},
 

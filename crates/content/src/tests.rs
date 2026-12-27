@@ -393,6 +393,28 @@ fn tag_rules_expand_and_names_resolve() {
     assert_eq!(t.flags.charged_as, mat_id(&t, "Electricity"));
 }
 
+/// The first reaction reaching a player spends the entire Blast slot in blast_actors.
+#[test]
+fn reaction_blasts_share_one_flat_hit() {
+    let t = compile(&shipped()).unwrap();
+    let rules = t.reactions.rules.iter().flatten();
+    let indices = rules.filter_map(|r| match r.effect {
+        Some(ReactionEffect::Explode { blast } | ReactionEffect::FlashFill { blast }) => {
+            Some(blast)
+        }
+        _ => None,
+    });
+    let mut names = std::collections::BTreeSet::new();
+    for index in indices.chain(t.flags.chain_blast) {
+        let blast = &t.blasts[usize::from(index)];
+        assert_eq!(blast.damage, 20, "{}", blast.name);
+        names.insert(blast.name.as_str());
+    }
+    for name in ["gunpowder_cell", "gas_flash", "slime_flux"] {
+        assert!(names.contains(name), "missing reaction {name}");
+    }
+}
+
 #[test]
 fn lava_tide_is_present() {
     let t = compile(&shipped()).unwrap();

@@ -11,7 +11,7 @@
 
 use super::MAX_SEATS;
 use super::Sim;
-use super::actors::{Artificer, HOVER_FULL, NO_SEAT, TICK_KINDS};
+use super::actors::{Artificer, BLAST_SLOT, HOVER_FULL, NO_SEAT, TICK_KINDS};
 use super::live::{LiveKind, MAX_INVULN_TICKS, MAX_LIVE_ACTORS};
 use crate::{ARTIFICER_H, ARTIFICER_W, ArtificerId, STATUS_KINDS, SimEvent};
 
@@ -121,7 +121,7 @@ impl Sim {
 
     /// Drops from `snap` every Artificer whose own accepted cast ended its shield this tick
     /// (between [`Self::shield_capture`] and here only a cast changes `invuln`).
-    pub(super) fn shield_release_casters(&self, snap: &mut ShieldSnapshot) {
+    pub(super) fn shield_release_casters(&mut self, snap: &mut ShieldSnapshot) {
         let Some(live) = &self.state.live else {
             return;
         };
@@ -135,6 +135,9 @@ impl Sim {
             {
                 snap.held[kept] = snap.held[k];
                 kept += 1;
+            } else if let Some(w) = self.state.artificers.iter_mut().find(|w| w.id == id) {
+                // A protected shove cannot absorb the hit after a cast ends the shield.
+                w.dealt[BLAST_SLOT] = 0;
             }
         }
         snap.n = kept;
@@ -179,7 +182,16 @@ impl Sim {
                 if w.alive {
                     w.hp = hp;
                     w.stains = stains;
+                    // Timers already ran. Keep the shove only while still shielded,
+                    // so the first unprotected reaction can hurt in full.
+                    let protected = self
+                        .state
+                        .live
+                        .as_ref()
+                        .is_some_and(|live| live.actors[usize::from(id)].invuln > 0);
+                    let blast = w.dealt[BLAST_SLOT];
                     w.dealt = dealt;
+                    w.dealt[BLAST_SLOT] = if protected { blast } else { 0 };
                     shielded |= 1 << id;
                 }
             }

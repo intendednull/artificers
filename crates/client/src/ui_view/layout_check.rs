@@ -1,5 +1,7 @@
 //! Lays the real view out without a window or a GPU and checks where the nodes land. A browser
 //! walk sees the few states it happens to meet. This sees every one we name.
+mod figures;
+
 use super::*;
 use crate::play::Mode;
 use bevy::camera::RenderTargetInfo;
@@ -38,7 +40,8 @@ fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
     .init_resource::<crate::pointer::Pointer>()
     .add_systems(Startup, (setup, joystick::setup).chain())
     .add_systems(Update, (scale_to_window, sync, joystick::update).chain())
-    .add_systems(PostUpdate, measure.after(UiSystems::PostLayout));
+    .add_systems(PostUpdate, measure.after(UiSystems::PostLayout))
+    .add_systems(Last, digits::draw);
     let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
     let fonts = crate::fonts::Fonts::add(&mut fonts);
     app.insert_resource(fonts);
@@ -153,6 +156,83 @@ fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
                 }
             }
         }
+    }
+}
+
+/// The old centered label lost both the price and half the range at 667.
+#[test]
+fn phone_cast_line_keeps_whole_facts_beside_power() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut core = core::Core::with_mode(Mode::Real);
+    core.layout_override = Some(LayoutMode::CompactTouch);
+    core.manual_clock = true;
+    core::with(|c| *c = core);
+    let mut app = phone(Vec2::new(844., 390.), SafeAreaInsets::default());
+    let stats = "7 pts · Hit 12 · Lightning 10/s · Every 3rd turn/1.8s · Reach 147px";
+    // The bars sit between the touch controls (124 and 98 px).
+    for width in [667. - 88., 667., 844.] {
+        let plate = app
+            .world_mut()
+            .run_system_once(move |mut commands: Commands, theme: Res<Theme>| {
+                let mut plate = Entity::PLACEHOLDER;
+                commands
+                    .spawn(Node {
+                        width: Val::Px(width - 124. - 98.),
+                        column_gap: Val::Px(3.),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    })
+                    .with_children(|bars| {
+                        bars.spawn(Node {
+                            width: Val::Px(86.),
+                            flex_shrink: 0.,
+                            ..default()
+                        });
+                        plate = bars
+                            .spawn(view::spell_plate(true))
+                            .with_children(|row| {
+                                view::phone_cast_line(row, &theme, stats);
+                                row.spawn((Text::new("Lightning Line"), theme.body_font_px(11.)));
+                            })
+                            .id();
+                    });
+                plate
+            })
+            .unwrap();
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world();
+        let bounds = |id| {
+            rect_of(
+                world.get::<ComputedNode>(id).unwrap(),
+                world.get::<UiGlobalTransform>(id).unwrap(),
+            )
+        };
+        let row = world.get::<Children>(plate).unwrap()[0];
+        let clip = bounds(row);
+        let mut visible = Vec::new();
+        for child in world.get::<Children>(row).unwrap().iter() {
+            let fact = bounds(child);
+            if fact.min.y >= clip.max.y {
+                continue;
+            }
+            let label = world.get::<Text>(child).unwrap().as_str();
+            assert!(
+                clip.contains(fact.min) && clip.contains(fact.max),
+                "{width} {label} {fact:?} outside {clip:?}"
+            );
+            visible.push(label);
+        }
+        assert!(
+            visible.starts_with(&["7 pts", "· Hit 12", "· Lightning 10/s"]),
+            "{width}: {visible:?}"
+        );
+        assert_eq!(
+            visible.contains(&"· Reach 147px"),
+            width >= 667.,
+            "{width}: {visible:?}"
+        );
     }
 }
 
@@ -378,6 +458,64 @@ fn a_phones_network_readout_never_covers_the_rest_of_a_live_trial_hud() {
     );
 }
 
+/// On phones the plate took two lines and covered the upper middle of the arena.
+#[test]
+fn a_phones_sudden_death_plate_is_one_line_above_the_middle() {
+    let mut core = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut core, 0);
+    core.manual_clock = true;
+    core.layout_override = Some(LayoutMode::CompactTouch);
+    let playing = core.shell.model.hud_facts().clone();
+    core::with(|c| *c = core);
+    let cutout = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    for size in [
+        Vec2::new(640., 360.),
+        Vec2::new(667., 375.),
+        Vec2::new(800., 360.),
+        Vec2::new(844., 390.),
+    ] {
+        for safe in [SafeAreaInsets::default(), cutout] {
+            core::with(|c| {
+                c.safe_area = safe;
+                c.synced = false;
+            });
+            let mut app = phone(size, safe);
+            for text in [
+                "SUDDEN DEATH — LAVA TIDE RISING!",
+                "SUDDEN DEATH!",
+                crate::play::FINAL_TIDE_ALERT,
+            ] {
+                let mut facts = playing.clone();
+                facts.phase = Some(sim::TurnPhase::Sandbox);
+                facts.live = Some(HudLive {
+                    lives: 3,
+                    sudden_death: true,
+                    ..Default::default()
+                });
+                facts.callout = Some(text.into());
+                core::with(|c| c.shell.model.update(UiAction::HudFacts(Box::new(facts))));
+                for _ in 0..3 {
+                    app.update();
+                }
+                let plate = core::with(|c| c.bounds[&ids::HUD_TOAST_CALLOUT.id()]);
+                let what = format!("{text} at {size}, safe {}: {plate:?}", safe.left);
+                assert!(plate.w > 60 && plate.h > 10, "{what}");
+                assert!(plate.h <= 40, "more than one line: {what}");
+                assert!((plate.y + plate.h) as f32 <= size.y * 0.3, "{what}");
+                let (left, right) = (safe.left + 160., size.x - safe.right - 160.);
+                assert!(
+                    plate.x as f32 >= left && (plate.x + plate.w) as f32 <= right,
+                    "{what}"
+                );
+            }
+        }
+    }
+}
+
 /// At 667 × 375 the arrow to the last runes of a long spell lay under the library.
 #[test]
 fn a_phone_shows_every_rune_of_every_ready_made_spell_beside_free_arrows() {
@@ -505,5 +643,699 @@ fn check_rail(cases: &[(Vec2, SafeAreaInsets, usize)]) {
         }
         assert_eq!(spells, 35);
         assert!(paged > 3, "{size}: no spell was long enough");
+    }
+}
+
+/// Every ready-made spell on the real match screen. What a narrow phone leaves out is only what
+/// comes last: never the price or the damage.
+#[test]
+fn a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell() {
+    let cut = |side| SafeAreaInsets {
+        left: side,
+        right: side,
+        bottom: side / 2.,
+        ..default()
+    };
+    let presets = crate::play::real_catalog().presets.clone();
+    let mut left_out = std::collections::BTreeMap::<String, u32>::new();
+    let mut seen = 0;
+    for preset in &presets {
+        let mut core = core::Core::with_mode(Mode::Real);
+        for id in ["station.hub.simulator", "btn.title.quick_duel"] {
+            core.act(UiAction::Click(QaId::parse(id).unwrap()));
+        }
+        core.tick(16);
+        let seat = QaId::parse("select.lobby.spellbook.0").unwrap();
+        let books = core.shell.model.options(&seat);
+        let (option, _) = books
+            .iter()
+            .find(|(o, _)| o.contains(&preset.name))
+            .unwrap_or_else(|| panic!("{books:?}"))
+            .clone();
+        core.act(UiAction::Select { id: seat, option });
+        for id in ["btn.lobby.toggle_ready", "btn.lobby.start_match"] {
+            core.act(UiAction::Click(QaId::parse(id).unwrap()));
+        }
+        for _ in 0..4000 {
+            if core.shell.model.my_turn() {
+                break;
+            }
+            core.tick(16);
+        }
+        assert!(core.shell.model.my_turn(), "{}", preset.name);
+        assert_eq!(core.shell.model.hud_book_ref().spells, preset.spells);
+        core.manual_clock = true;
+        core.layout_override = Some(LayoutMode::CompactTouch);
+        let turns = core.shell.model.hud_facts().clone();
+        core::with(|c| *c = core);
+        for (size, safe) in [
+            (Vec2::new(667., 375.), cut(0.)),
+            (Vec2::new(667., 375.), cut(44.)),
+            (Vec2::new(844., 390.), cut(0.)),
+        ] {
+            core::with(|c| {
+                c.safe_area = safe;
+                c.synced = false;
+            });
+            let mut app = phone(size, safe);
+            for live in [false, true] {
+                for spell in 0..7 {
+                    let mut facts = turns.clone();
+                    facts.phase = Some(sim::TurnPhase::Action);
+                    facts.spell_cooldowns = Default::default();
+                    if live {
+                        facts.phase = Some(sim::TurnPhase::Sandbox);
+                        facts.live = Some(HudLive {
+                            lives: 3,
+                            sudden_death_in: Some(3_000),
+                            ..Default::default()
+                        });
+                    }
+                    core::with(|c| {
+                        c.shell.model.update(UiAction::HudFacts(Box::new(facts)));
+                        c.shell.model.set_selected_spell(spell);
+                    });
+                    for _ in 0..3 {
+                        app.update();
+                    }
+                    let at = format!(
+                        "{size} cut {} live {live} {} {spell}",
+                        safe.left, preset.name
+                    );
+                    let stats =
+                        core::with(|c| c.shell.model.hud_cast_stats()).unwrap_or_else(|| {
+                            panic!(
+                                "{at}: no figures, {:?}",
+                                core::with(|c| c.shell.model.cast_selection())
+                            )
+                        });
+                    let facts: Vec<_> = stats.split(" · ").map(str::to_owned).collect();
+                    let world = app.world_mut();
+                    let mut texts = world.query::<(Entity, &Text)>();
+                    let first: Vec<_> = texts
+                        .iter(world)
+                        .filter(|(_, x)| x.0 == facts[0])
+                        .map(|(e, _)| e)
+                        .collect();
+                    assert_eq!(first.len(), 1, "{at}: {stats}");
+                    let line = world.get::<ChildOf>(first[0]).unwrap().parent();
+                    let plate = world.get::<ChildOf>(line).unwrap().parent();
+                    let rect = |e| {
+                        rect_of(
+                            world.get::<ComputedNode>(e).unwrap(),
+                            world.get::<UiGlobalTransform>(e).unwrap(),
+                        )
+                    };
+                    let clip = rect(line);
+                    let mut shown = 0;
+                    for (i, child) in world.get::<Children>(line).unwrap().iter().enumerate() {
+                        let r = rect(child);
+                        if r.min.y >= clip.max.y {
+                            continue;
+                        }
+                        assert_eq!(i, shown, "{at}: a fact in the middle is missing: {stats}");
+                        shown += 1;
+                        assert!(
+                            clip.contains(r.min) && clip.contains(r.max),
+                            "{at}: {r:?} outside {clip:?}"
+                        );
+                    }
+                    let must = facts
+                        .iter()
+                        .rposition(|f| {
+                            f.starts_with("Hit ") || f.starts_with("Blast ") || f.ends_with("/s")
+                        })
+                        .unwrap();
+                    assert!(shown > must, "{at}: only {shown} of {stats}");
+                    if shown < facts.len() {
+                        *left_out
+                            .entry(format!(
+                                "{size} cut {}: {}",
+                                safe.left,
+                                facts[shown..].join(" · ")
+                            ))
+                            .or_default() += 1;
+                    }
+                    // Power is the other part of this row.
+                    let bars = world.get::<ChildOf>(plate).unwrap().parent();
+                    let others: Vec<_> = world
+                        .get::<Children>(bars)
+                        .unwrap()
+                        .iter()
+                        .filter(|e| *e != plate)
+                        .collect();
+                    assert!(!others.is_empty(), "{at}: no Power");
+                    for other in others {
+                        let both = rect(plate).intersect(rect(other));
+                        assert!(
+                            both.is_empty() || both.width() < 0.5,
+                            "{at}: the line covers Power by {both:?}"
+                        );
+                        let (r, row) = (rect(other), rect(bars));
+                        assert!(
+                            r.min.x >= row.min.x - 0.5 && r.max.x <= row.max.x + 0.5,
+                            "{at}: Power {r:?} outside {row:?}"
+                        );
+                    }
+                    let p = rect(plate);
+                    let plate = ui::Rect {
+                        x: p.min.x.ceil() as i32,
+                        y: p.min.y.ceil() as i32,
+                        w: p.width().floor() as i32,
+                        h: p.height().floor() as i32,
+                    };
+                    core::with(|c| {
+                        for (id, b) in &c.bounds {
+                            let id = id.as_str();
+                            if (id.starts_with("btn.")
+                                || id.starts_with("hold.")
+                                || id.starts_with("hud.aim"))
+                                && overlap(plate, *b)
+                            {
+                                panic!("{at}: the line {plate:?} covers {id} {b:?}");
+                            }
+                        }
+                    });
+                    seen += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(seen, 35 * 3 * 2);
+    println!("LEFT OUT {left_out:#?}");
+}
+
+/// With cutouts at both sides, Save stood beyond the edge of phones up to 750 px wide.
+#[test]
+fn back_and_save_stay_on_every_phone_and_no_tool_gets_lost() {
+    let tools = [
+        (ids::BTN_CRAFT_COMBOS, "Combos"),
+        (ids::BTN_CRAFT_EXPORT, "Export"),
+        (ids::BTN_CRAFT_IMPORT, "Import"),
+        (ids::BTN_CRAFT_TESTBOX_RESET, "Reset"),
+    ];
+    let more = ids::SELECT_CRAFT_MORE.id();
+    let mut faults = vec![];
+    let mut folded = 0;
+    for side in [0., 34., 44., 59.] {
+        let safe = SafeAreaInsets {
+            left: side,
+            right: side,
+            ..default()
+        };
+        for width in (640..=850).step_by(10) {
+            let mut core = core::Core::with_mode(Mode::Real);
+            core.manual_clock = true;
+            core.layout_override = Some(LayoutMode::CompactTouch);
+            core.safe_area = safe;
+            core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            core::with(|c| *c = core);
+            let mut app = phone(Vec2::new(width as f32, 375.), safe);
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(|c| {
+                let snap = c.shell.snapshot_arc();
+                let row: Vec<_> = (c.bounds.iter())
+                    .filter(|(id, b)| b.y < 50 && b.h <= 60 && snap.nodes[*id].role != Role::Screen)
+                    .collect();
+                let (left, right) = (side as i32, width - side as i32);
+                for (k, (id, a)) in row.iter().enumerate() {
+                    if a.x < left || a.x + a.w > right || a.w < 44 || a.h < 44 {
+                        faults.push(format!("{width} with {side}: {id} {a:?}"));
+                    }
+                    for (other, b) in &row[..k] {
+                        if overlap(**a, **b) {
+                            faults.push(format!("{width} with {side}: {id} covers {other}"));
+                        }
+                    }
+                }
+                for id in [ids::BTN_CRAFT_CANCEL, ids::BTN_CRAFT_SAVE_BACK] {
+                    assert!(
+                        row.iter().any(|(i, _)| **i == id.id()),
+                        "{width} {side} {id:?}"
+                    );
+                }
+                // All seven spells below it, whole and apart.
+                for tab in ids::TAB_CRAFT_SPELL.all() {
+                    let a = c.bounds[&tab];
+                    if a.w < 44 || a.h < 44 || a.x < left || a.x + a.w > right {
+                        faults.push(format!("{width} with {side}: {tab} {a:?}"));
+                    }
+                    for (other, b) in &c.bounds {
+                        let around = snap.nodes[other].role == Role::Screen;
+                        if *other != tab && !around && overlap(a, *b) {
+                            faults.push(format!("{width} with {side}: {tab} and {other}"));
+                        }
+                    }
+                }
+                let list = c.shell.model.options(&more);
+                assert_eq!(c.bounds.contains_key(&more), !list.is_empty());
+                folded += usize::from(!list.is_empty());
+                for (id, name) in &tools {
+                    let drawn = c.bounds.contains_key(&id.id());
+                    let listed = list.iter().any(|(o, _)| o == name);
+                    assert!(
+                        drawn != listed,
+                        "{width} with {side}: {name} {drawn} {listed}"
+                    );
+                }
+            });
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+    assert!(folded > 10, "no phone was narrow enough");
+}
+
+/// Widening the safe area can remove the control which owns a dropdown.
+#[test]
+fn toolbar_review_an_open_menu_does_not_outlive_its_button() {
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.manual_clock = true;
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    let side = SafeAreaInsets {
+        left: 59.,
+        right: 59.,
+        ..default()
+    };
+    c.safe_area = side;
+    c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+    core::with(|x| *x = c);
+    let mut app = phone(Vec2::new(740., 360.), side);
+    let more = ids::SELECT_CRAFT_MORE.id();
+    for _ in 0..3 {
+        app.update();
+    }
+    core::with(|c| {
+        assert!(c.bounds.contains_key(&more));
+        c.open_select = Some(more.clone());
+        c.synced = false;
+    });
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(core::with(|c| c.options[&more].len()), 3);
+    app.insert_resource(SafeAreaInsets::default());
+    for _ in 0..4 {
+        app.update();
+    }
+    let root = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query_filtered::<Entity, With<UiRoot>>()
+            .single(world)
+            .unwrap()
+    };
+    let a = root(&mut app);
+    app.update();
+    let b = root(&mut app);
+    let stale = core::with(|c| {
+        assert!(!c.bounds.contains_key(&more));
+        assert!(c.bounds.contains_key(&ids::BTN_CRAFT_SAVE_BACK.id()));
+        c.open_select.clone()
+    });
+    app.insert_resource(side);
+    for _ in 0..3 {
+        app.update();
+    }
+    let returned = core::with(|c| c.options.get(&more).map_or(0, Vec::len));
+    assert!(
+        stale.is_none() && returned == 0 && a == b,
+        "menu after widening {stale:?}, idle roots {a:?} then {b:?}, options reopened {returned}"
+    );
+}
+
+#[test]
+fn toolbar_review_exact_cutoffs_and_the_lobby_without_duel() {
+    for lobby in [false, true] {
+        for usable in [
+            512, 522, 549, 550, 551, 552, 579, 622, 649, 650, 651, 719, 720, 779, 780, 799, 800,
+            844,
+        ] {
+            let width = usable.max(640);
+            let side = (width - usable) as f32 / 2.;
+            let safe = SafeAreaInsets {
+                left: side,
+                right: side,
+                ..default()
+            };
+            let mut c = core::Core::with_mode(Mode::Real);
+            c.manual_clock = true;
+            c.layout_override = Some(LayoutMode::CompactTouch);
+            c.safe_area = safe;
+            if lobby {
+                c.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+                c.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+                c.tick(16);
+                c.act(UiAction::Click(ids::BTN_LOBBY_OPEN_CRAFT.id()));
+            } else {
+                c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            }
+            core::with(|x| *x = c);
+            let mut app = phone(Vec2::new(width as f32, 360.), safe);
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(|c| {
+                let at = format!("lobby={lobby}, usable={usable}");
+                let more = ids::SELECT_CRAFT_MORE.id();
+                let tools = c.shell.model.options(&more);
+                assert_eq!(
+                    c.bounds.contains_key(&ids::BTN_CRAFT_DUEL.id()),
+                    !lobby,
+                    "{at}"
+                );
+                assert_eq!(c.bounds.contains_key(&more), !tools.is_empty(), "{at}");
+                for (id, label) in [
+                    (ids::BTN_CRAFT_COMBOS, "Combos"),
+                    (ids::BTN_CRAFT_IMPORT, "Import"),
+                    (ids::BTN_CRAFT_EXPORT, "Export"),
+                    (ids::BTN_CRAFT_TESTBOX_RESET, "Reset"),
+                ] {
+                    let count = tools.iter().filter(|(n, _)| n == label).count()
+                        + usize::from(c.bounds.contains_key(&id.id()));
+                    assert_eq!(count, 1, "{at} {label}");
+                }
+                for id in [ids::BTN_CRAFT_SAVE_BACK, ids::BTN_CRAFT_CANCEL] {
+                    let a = c.bounds[&id.id()];
+                    assert!(
+                        a.x >= side.floor() as i32
+                            && a.x + a.w <= width - side.floor() as i32
+                            && a.w >= 44
+                            && a.h >= 44,
+                        "{at} {id:?} {a:?}"
+                    );
+                    for (other, b) in &c.bounds {
+                        assert!(
+                            *other == id.id()
+                                || other.as_str().starts_with("screen.")
+                                || !overlap(a, *b),
+                            "{at} {id:?} {a:?} over {other} {b:?}"
+                        );
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// One tap on a card only explained it, and what adds it stood in small print. The button lies over the
+/// library, so it has to win the tap there, be large enough for a finger, and go with the explanation.
+#[test]
+fn the_explanation_of_a_card_has_an_add_button_that_takes_the_tap() {
+    use super::tooltip::{TooltipState, setup as setup_tip, update as update_tip};
+    let add = ids::BTN_CRAFT_ADD_RUNE.id();
+    let cutout = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    for (size, safe, layout) in [
+        (Vec2::new(1280., 720.), default(), LayoutMode::Desktop),
+        (Vec2::new(800., 360.), cutout, LayoutMode::CompactTouch),
+        (Vec2::new(844., 390.), default(), LayoutMode::CompactTouch),
+        (Vec2::new(667., 375.), cutout, LayoutMode::CompactTouch),
+    ] {
+        let compact = layout == LayoutMode::CompactTouch;
+        let mut tried = 0;
+        for name in ["ball", "element", "bounce", "split"] {
+            let card = QaId::parse(&format!("card.craft.rune.{name}")).unwrap();
+            let mut core = core::Core::with_mode(Mode::Real);
+            core.manual_clock = true;
+            core.layout_override = Some(layout);
+            core.safe_area = safe;
+            core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+            core::with(|c| *c = core);
+            let mut app = phone(size, safe);
+            app.init_resource::<TooltipState>()
+                .init_resource::<bevy::input::touch::Touches>()
+                .add_systems(Update, update_tip.after(sync));
+            app.world_mut().run_system_cached(setup_tip).unwrap();
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(!core::with(|c| c.bounds.contains_key(&add)));
+
+            // On a short phone the lower cards wait below the edge of the library.
+            if !core::with(|c| c.bounds.contains_key(&card)) {
+                continue;
+            }
+            tried += 1;
+            // What the first tap does (`RuneTaps::dispatch`).
+            let (rect, tip) = core::with(|c| {
+                let r = c.bounds[&card];
+                let min = Vec2::new(r.x as f32, r.y as f32);
+                let rect = Rect::from_corners(min, min + Vec2::new(r.w as f32, r.h as f32));
+                let tip = c.shell.snapshot_arc().nodes[&card].tooltip.clone();
+                (rect, tip.unwrap())
+            });
+            if compact {
+                let mut state = app.world_mut().resource_mut::<TooltipState>();
+                state.inspect_rune(card.clone(), rect, tip);
+            }
+            core::with(|c| c.act(UiAction::Inspect(Some(card.clone()))));
+            for _ in 0..4 {
+                app.update();
+            }
+            let what = format!("{name} at {size}");
+            let r = core::with(|c| *c.bounds.get(&add).unwrap_or_else(|| panic!("{what}")));
+            let least = if compact { 44 } else { 30 };
+            assert!(r.w >= 90 && r.h >= least, "{what}: {r:?}");
+            let (right, bottom) = (size.x - safe.right, size.y - safe.bottom);
+            assert!(
+                r.x as f32 >= safe.left
+                    && r.y >= 0
+                    && (r.x + r.w) as f32 <= right
+                    && (r.y + r.h) as f32 <= bottom,
+                "{what}: {r:?}"
+            );
+            let middle = Vec2::new((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+            let hits = app.world().resource::<HitList>();
+            assert!(
+                matches!(hits.at(middle), Some((_, Hit::Node(id))) if *id == add),
+                "{what}"
+            );
+
+            core::with(|c| c.act(UiAction::Click(add.clone())));
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(!core::with(|c| c.bounds.contains_key(&add)), "{what}");
+            let tips = app.world().resource::<HitList>();
+            assert!(
+                !matches!(tips.at(middle), Some((_, Hit::Node(id))) if *id == add),
+                "{what}: an invisible button"
+            );
+        }
+        assert!(tried >= 2, "{size}: {tried} cards");
+    }
+}
+
+/// A second tap on a card puts the rune in and lets the player choose its material or variant at once. Add only
+/// put it in.
+#[test]
+fn add_opens_the_choice_that_a_second_tap_on_the_card_opens() {
+    let choice = |name: &str, by_add: bool| {
+        let card = QaId::parse(&format!("card.craft.rune.{name}")).unwrap();
+        let mut core = core::Core::with_mode(Mode::Real);
+        core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+        if by_add {
+            core.act(UiAction::Inspect(Some(card)));
+            assert_eq!(core.open_select, None, "{name}: only explained");
+            core.act(UiAction::Click(ids::BTN_CRAFT_ADD_RUNE.id()));
+        } else {
+            core.act(UiAction::Click(card));
+        }
+        core.open_select
+    };
+    let mut opened = 0;
+    for name in [
+        "ball",
+        "liquid",
+        "gas",
+        "element",
+        "bounce",
+        "on_impact",
+        "split",
+    ] {
+        let tapped = choice(name, false);
+        opened += usize::from(tapped.is_some());
+        assert_eq!(choice(name, true), tapped, "{name}");
+    }
+    assert!(opened > 0, "no rune here has a choice");
+}
+
+/// The explanation offers "Add, Enter". After Tab, Enter would have added another card.
+#[test]
+fn enter_adds_the_explained_card_or_nothing_is_offered() {
+    let card = |name: &str| QaId::parse(&format!("card.craft.rune.{name}")).unwrap();
+    let explained = || {
+        let mut core = core::Core::with_mode(Mode::Real);
+        core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+        core.focus = Some(card("gas"));
+        core.act(UiAction::Inspect(Some(card("gas"))));
+        assert!(core.shell.model.asked_card().is_some());
+        core
+    };
+    for (next, stays) in [
+        (Some(card("line")), false),
+        (Some(ids::BTN_CRAFT_SAVE_BACK.id()), false),
+        (None, false),
+        (Some(card("gas")), true),
+        (Some(ids::BTN_CRAFT_ADD_RUNE.id()), true),
+    ] {
+        let mut core = explained();
+        core.move_focus(next.clone());
+        assert_eq!(core.shell.model.asked_card().is_some(), stays, "{next:?}");
+        assert_eq!(core.focus, next);
+    }
+    let mut core = explained();
+    core.act(UiAction::Key("Escape".into()));
+    assert_eq!(core.shell.model.asked_card(), None);
+    assert_eq!(core.focus, None, "Enter would add it unseen");
+}
+
+/// "Burning" and the red "!" each took a line of their own in a phone's list of two players, so the list grew
+/// and everything under it jumped.
+#[test]
+fn a_status_and_a_warning_never_move_the_players_on_a_phone() {
+    use sim::tables::StatusKind::*;
+    let mut core = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut core, 0);
+    core.manual_clock = true;
+    core.layout_override = Some(LayoutMode::CompactTouch);
+    let playing = core.shell.model.hud_facts().clone();
+    assert_eq!(playing.artificers.len(), 2);
+    core::with(|c| *c = core);
+    let cutout = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    for (size, safe) in [
+        (Vec2::new(667., 375.), cutout),
+        (Vec2::new(800., 360.), cutout),
+        (Vec2::new(844., 390.), default()),
+    ] {
+        core::with(|c| {
+            c.safe_area = safe;
+            c.synced = false;
+        });
+        let mut app = phone(size, safe);
+        for lives in [None, Some(3)] {
+            let mut usual = None;
+            for stain in [None, Some(Burning), Some(Corroding), Some(Polymorphed)] {
+                for danger in [false, true] {
+                    let mut facts = playing.clone();
+                    if lives.is_some() {
+                        facts.phase = Some(sim::TurnPhase::Sandbox);
+                        facts.live = Some(HudLive {
+                            lives: 3,
+                            ..Default::default()
+                        });
+                    }
+                    for a in &mut facts.artificers {
+                        a.hp = 120;
+                        a.stain = stain.map(|s| (s, 9));
+                        a.danger = danger;
+                        a.lives = lives;
+                    }
+                    core::with(|c| c.shell.model.update(UiAction::HudFacts(Box::new(facts))));
+                    for _ in 0..3 {
+                        app.update();
+                    }
+                    let what = format!("{size}, {stain:?}, warning {danger}, lives {lives:?}");
+                    let rows = core::with(|c| {
+                        let of = |family: ids::FamilyId, i| {
+                            family.at(i).and_then(|id| c.bounds.get(&id)).copied()
+                        };
+                        [0, 1].map(|i| {
+                            let hp = of(ids::HUD_ARTIFICER_HP, i).expect(&what);
+                            let status = of(ids::HUD_ARTIFICER_STAIN, i);
+                            let warning = of(ids::HUD_ARTIFICER_DANGER, i);
+                            assert_eq!(status.is_some(), stain.is_some(), "{what}");
+                            assert_eq!(warning.is_some(), danger, "{what}");
+                            let line: Vec<_> =
+                                [Some(hp), status, warning].into_iter().flatten().collect();
+                            for pair in line.windows(2) {
+                                assert!(pair[0].x + pair[0].w <= pair[1].x, "{what}: {line:?}");
+                                let middle = |r: &ui::Rect| r.y + r.h / 2;
+                                let apart = middle(&pair[0]).abs_diff(middle(&pair[1]));
+                                assert!(apart <= 2, "another line, {what}: {line:?}");
+                            }
+                            // The list takes a fifth of the width.
+                            let end = line.last().map_or(0, |r| r.x + r.w) as f32;
+                            let edge = safe.left + (size.x - safe.left - safe.right) * 0.21;
+                            assert!(end <= edge, "{what}: {end} beyond {edge}");
+                            hp
+                        })
+                    });
+                    assert_eq!(*usual.get_or_insert(rows), rows, "moved: {what}");
+                }
+            }
+        }
+    }
+}
+
+/// What a long wait means in a match stands beside the wait: whole, on one line and inside the window.
+#[test]
+fn a_long_wait_is_explained_on_one_line_in_every_workshop() {
+    let note = ids::READOUT_CRAFT_WAIT_NOTE.id();
+    let cutout = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    for (size, safe, layout) in [
+        (Vec2::new(1280., 720.), default(), LayoutMode::Desktop),
+        (Vec2::new(800., 360.), cutout, LayoutMode::CompactTouch),
+        (Vec2::new(844., 390.), default(), LayoutMode::CompactTouch),
+        (Vec2::new(667., 375.), cutout, LayoutMode::CompactTouch),
+    ] {
+        let mut core = core::Core::with_mode(Mode::Real);
+        core.manual_clock = true;
+        core.layout_override = Some(layout);
+        core.safe_area = safe;
+        core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+        core::with(|c| *c = core);
+        let mut app = phone(size, safe);
+        let mut said = std::collections::BTreeSet::new();
+        for name in [
+            "ball",
+            "on_impact",
+            "liquid",
+            "on_impact",
+            "ball",
+            "power_up",
+        ] {
+            let card = QaId::parse(&format!("card.craft.rune.{name}")).unwrap();
+            core::with(|c| c.act(UiAction::Click(card)));
+            for _ in 0..3 {
+                app.update();
+            }
+            let (text, place) = core::with(|c| {
+                let node = c.shell.snapshot_arc().nodes.get(&note).cloned();
+                (node.map(|n| n.label), c.bounds.get(&note).copied())
+            });
+            let what = format!("{size}, after {name}: {text:?} at {place:?}");
+            assert_eq!(text.is_some(), place.is_some(), "{what}");
+            let (Some(text), Some(r)) = (text, place) else {
+                continue;
+            };
+            said.insert(text);
+            assert!(r.h <= 17, "more than one line, {what}");
+            assert!(
+                r.x as f32 >= safe.left
+                    && (r.x + r.w) as f32 <= size.x - safe.right
+                    && r.y >= 0
+                    && (r.y + r.h) as f32 <= size.y,
+                "{what}"
+            );
+        }
+        assert!(!said.is_empty(), "{size}");
     }
 }

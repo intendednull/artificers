@@ -252,9 +252,16 @@ impl RuneTaps {
                         tooltip.inspect_rune(id.clone(), press.rect, tip);
                     } else {
                         c.inspect_on_release = Some(id.clone());
+                        if card {
+                            // Enter adds it now, as after Tab.
+                            c.focus = Some(id.clone());
+                        }
                     }
                     if card || n.selected {
                         c.act(UiAction::Hover(id.clone()));
+                        if card {
+                            c.act(UiAction::Inspect(Some(id.clone())));
+                        }
                         return;
                     }
                 } else if !card && n.label != "(empty)" && !n.selected {
@@ -265,6 +272,11 @@ impl RuneTaps {
         }
         c.act(action);
     }
+}
+
+/// The Add button in the explanation of a card.
+fn is_add(hit: Option<&Hit>) -> bool {
+    matches!(hit, Some(Hit::Node(id)) if *id == ui::ids::BTN_CRAFT_ADD_RUNE.id())
 }
 
 /// Editor canvases whose brush/shape strokes paint continuously during pointer drag instead of
@@ -561,6 +573,27 @@ pub fn step_focus(order: &[QaId], current: Option<&QaId>, backward: bool) -> Opt
 
 /// Steps a discrete `Role::Slider` or `Role::Select` option list by `delta` (`-1` or `+1`),
 /// clamping when `wrap == false` and wrapping when `wrap == true`.
+/// A list of actions has no current value: arrow keys only move through it, and Enter does the one
+/// they have reached.
+pub fn is_menu(id: &QaId) -> bool {
+    *id == ui::ids::SELECT_CRAFT_MORE.id()
+}
+
+/// Whether a menu has the keyboard: it is in focus, or a touch has opened it. The sideways keys do
+/// nothing then, and above all don't reach the rune that is selected behind it.
+fn on_menu(focus: Option<&QaId>, open: Option<&QaId>) -> bool {
+    focus.is_some_and(is_menu) || open.is_some_and(is_menu)
+}
+
+/// The next entry that works, from none to the first or the last one.
+fn step_menu(options: &[(String, bool)], cursor: Option<usize>, delta: isize) -> Option<usize> {
+    let n = options.len() as isize;
+    let from = cursor.map_or(if delta > 0 { -1 } else { n }, |i| i as isize);
+    (1..=n)
+        .map(|k| (from + k * delta).rem_euclid(n) as usize)
+        .find(|i| options[*i].1)
+}
+
 pub fn step_option(
     options: &[(String, bool)],
     current: Option<&str>,
@@ -837,9 +870,13 @@ pub fn pointer_and_keys(
             // 1. Newly pressed fingers.
             for t in touches.iter_just_pressed() {
                 let tid = t.id();
-                tooltip.begin_touch(tid);
                 let pos = touch_logical_pos(t.position(), &window);
                 let hit_under_layered = hits.at_with_layer(pos).map(|(r, l, h)| (*r, l, h.clone()));
+                // Add stands in the strip, which has to stay until the finger is up again.
+                if !is_add(hit_under_layered.as_ref().map(|(_, _, h)| h)) {
+                    tooltip.begin_touch(tid);
+                    c.act(UiAction::Inspect(None));
+                }
                 let hit_under = hit_under_layered.as_ref().map(|(r, _, h)| (*r, h.clone()));
                 let first_tap = rune_taps.begin(hit_under.as_ref().map(|(_, h)| h), true);
                 if let Some((_, Hit::Node(id))) = &hit_under
@@ -1464,6 +1501,9 @@ pub fn pointer_and_keys(
                         }
                         _ => None,
                     };
+                    if !is_add(under.as_ref().map(|(_, h)| h)) {
+                        c.act(UiAction::Inspect(None));
+                    }
                     *press = Press {
                         first_tap: rune_taps.begin(under.as_ref().map(|(_, h)| h), false),
                         dragged: false,
@@ -1977,11 +2017,17 @@ pub fn pointer_and_keys(
                         }
                         c.open_select_idx = None;
                         let order = focusable_order(&cur_snap, &c.bounds);
-                        c.focus = step_focus(&order, c.focus.as_ref(), shift);
+                        let next = step_focus(&order, c.focus.as_ref(), shift);
+                        c.move_focus(next);
                         if c.focus.is_some() {
                             c.cue(core::CUE_HOVER);
                         }
                         c.synced = false;
+                        continue;
+                    }
+                    KeyCode::ArrowLeft | KeyCode::ArrowRight
+                        if on_menu(c.focus.as_ref(), c.open_select.as_ref()) =>
+                    {
                         continue;
                     }
                     KeyCode::ArrowLeft | KeyCode::ArrowRight => {
@@ -2025,7 +2071,11 @@ pub fn pointer_and_keys(
                             let cur_val =
                                 cur_snap.nodes.get(&sel_id).and_then(|n| n.value.as_deref());
                             let opts = c.shell.model.options(&sel_id);
-                            if let Some(next) = step_option(&opts, cur_val, delta, true) {
+                            if is_menu(&sel_id) {
+                                c.open_select_idx = step_menu(&opts, c.open_select_idx, delta);
+                                c.generation = c.generation.wrapping_add(1);
+                                c.cue(core::CUE_HOVER);
+                            } else if let Some(next) = step_option(&opts, cur_val, delta, true) {
                                 c.act(UiAction::Select {
                                     id: sel_id,
                                     option: next,
@@ -2061,9 +2111,13 @@ pub fn pointer_and_keys(
                         }
                     }
                     KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
-                        if c.open_select.take().is_some() {
+                        if let Some(sel_id) = c.open_select.take() {
+                            let at = c.open_select_idx.take().filter(|_| is_menu(&sel_id));
+                            let mut options = c.shell.model.options(&sel_id).into_iter();
+                            if let Some((option, _)) = at.and_then(|i| options.nth(i)) {
+                                c.act(UiAction::Select { id: sel_id, option });
+                            }
                             c.scroll_offsets.remove("dropdown");
-                            c.open_select_idx = None;
                             c.cue(core::CUE_CLICK);
                             c.synced = false;
                             continue;
@@ -2453,6 +2507,28 @@ mod tests {
         let hl = HitList(vec![(r, 2, a.clone()), (r, 1, b)]);
         assert_eq!(hl.at(Vec2::new(5.0, 5.0)).map(|x| x.1), Some(&a));
         assert!(hl.at(Vec2::new(50.0, 5.0)).is_none());
+    }
+
+    #[test]
+    fn arrow_keys_walk_through_a_menu_and_past_what_does_not_work() {
+        let menu = [("Combos", true), ("Export", false), ("Import", true)];
+        let menu = menu.map(|(name, on)| (name.to_owned(), on));
+        assert_eq!(step_menu(&menu, None, 1), Some(0));
+        assert_eq!(step_menu(&menu, None, -1), Some(2));
+        assert_eq!(step_menu(&menu, Some(0), 1), Some(2));
+        assert_eq!(step_menu(&menu, Some(2), 1), Some(0));
+        assert_eq!(step_menu(&menu, Some(2), -1), Some(0));
+        assert_eq!(step_menu(&menu[1..2], None, 1), None);
+        assert_eq!(step_menu(&[], None, 1), None);
+        assert!(is_menu(&ui::ids::SELECT_CRAFT_MORE.id()));
+        assert!(!is_menu(&ui::ids::SELECT_CRAFT_MAT_PARAM.id()));
+        let (more, rune) = (
+            ui::ids::SELECT_CRAFT_MORE.id(),
+            ui::ids::SLOT_CRAFT_RUNE.at(1),
+        );
+        assert!(on_menu(Some(&more), None), "by keyboard");
+        assert!(on_menu(rune.as_ref(), Some(&more)), "by touch");
+        assert!(!on_menu(rune.as_ref(), None));
     }
 
     #[test]
