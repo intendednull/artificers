@@ -2046,9 +2046,11 @@ fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
                             faults.push(format!("{what}: {id} {text:?} is {by} over"));
                         }
                     }
-                    // Whole at first sight, without scrolling.
+                    // Whole at first sight, without scrolling. Only below 575 px one swipes for the last books, on a
+                    // page that can be swiped.
                     let edge = size.y - 4.;
-                    if place == 2 && button.max.y > edge {
+                    let swipes = size.x - 2. * cutout < 575.;
+                    if place == 2 && button.max.y > edge && !swipes {
                         faults.push(format!("{what}: {id} ends {} below", button.max.y - edge));
                     }
                 }

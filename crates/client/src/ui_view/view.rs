@@ -2397,9 +2397,14 @@ fn spawn_forge_top_compact(
 /// Reserve four 44px book buttons plus gaps, and keep the 4:3 practice
 /// target above the bottom inset even with a material picker beneath it.
 fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
-    // Beside a wider one the narrowest phones had three books in a row, and a third row below the edge.
+    // Beside 104 px a phone with cutouts had three books in a row, and began a third row below the edge. A target
+    // below 88 px would show too little, so the narrowest phones still swipe for the last books.
     let beside_books = (forge_row(available.x) - 5. - (4. * 44. + 3. * 3.)).floor();
-    let least = beside_books.clamp(88., 104.);
+    let least = if beside_books < 88. {
+        104.
+    } else {
+        beside_books.min(104.)
+    };
     if crowded {
         return least;
     }
@@ -3242,8 +3247,8 @@ fn spawn_forge_right_compact(
         .collect();
     if !filters.is_empty() {
         // "Emitters" beside its sign needs 66 px with the frame. Where five of them don't fit, the sign stands above.
-        let row = ctx.usable_viewport().x * TOUCH_LIBRARY_PERCENT / 100. - 2. * 5.;
-        let above = (row - 4. * 3.) / 5. < 66.;
+        let row_px = ctx.usable_viewport().x * TOUCH_LIBRARY_PERCENT / 100. - 2. * 5.;
+        let above = (row_px - 4. * 3.) / 5. < 66.;
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
@@ -3272,7 +3277,9 @@ fn spawn_forge_right_compact(
                 let mut e = row.spawn((
                     Node {
                         flex_grow: 1.0,
-                        flex_basis: Val::Px(0.0),
+                        // Where room is short, "All" leaves some to "Emitters".
+                        flex_basis: if above { Val::Auto } else { Val::Px(0.0) },
+                        padding: UiRect::horizontal(Val::Px(1.0)),
                         min_width: Val::Px(44.0),
                         height: Val::Px(44.0),
                         flex_direction: if above {
@@ -3308,7 +3315,8 @@ fn spawn_forge_right_compact(
                     filter_icon(b, t, id);
                     b.spawn((
                         Text::new(short),
-                        t.body_font_px(11.0),
+                        TextLayout::no_wrap(),
+                        t.body_font_px(if row_px < 246. { 10.0 } else { 11.0 }),
                         TextColor(if n.selected || is_ult {
                             t.brass_bright
                         } else {
