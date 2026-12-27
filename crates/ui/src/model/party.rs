@@ -11,6 +11,7 @@ use proto::{
 };
 
 use super::lobby::RoomKind;
+use super::status::Status;
 use super::{Modal, NodeExt, Pending, Screen, UiModel, View, on_off};
 use crate::ids::{self, QaId};
 use crate::{LayoutMode, PartyConnStatus, PartyOp, PartyUiEvent, Role, UiEffect, UiNode};
@@ -170,23 +171,6 @@ impl PartyUiState {
     }
 }
 
-/// Human-readable presence badge text (`In Hub`, `In Lobby`, `Crafting`, `Practice`, `In Match`, `Away`).
-pub fn presence_label(presence: Presence, online: bool) -> &'static str {
-    if !online {
-        return "Away";
-    }
-    match presence {
-        Presence::InLab => "In Hub",
-        Presence::AtStation(0) => "In Lobby",
-        Presence::AtStation(_) => "Crafting",
-        Presence::InPractice => "Practice",
-        Presence::InMatch => "In Match",
-        Presence::Watching => "Watching",
-        Presence::ReadingSummary => "Reading the summary",
-        Presence::Away => "Away",
-    }
-}
-
 /// Maps the active screen to a client-settable `proto::Presence`.
 pub fn screen_presence(screen: Screen) -> Presence {
     match screen {
@@ -272,11 +256,18 @@ fn format_members_summary(p: &PartyState, me: Option<MemberId>) -> String {
         .map(|m| {
             let crown = if m.id == p.leader { "[Leader] " } else { "" };
             let you = if Some(m.id) == me { " (You)" } else { "" };
-            let pres = presence_label(m.presence, m.online);
-            format!("{crown}{}{you} [{pres}]", m.name)
+            format!("{crown}{}{you} [{}]", m.name, Status::of(m).word())
         })
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+/// The same in full sentences, for whoever has the list read out.
+fn format_members_sentences(p: &PartyState, me: Option<MemberId>) -> String {
+    (p.members.iter().filter(|m| Some(m.id) != me))
+        .map(|m| Status::of(m).sentence(&m.name))
+        .collect::<Vec<_>>()
+        .join(". ")
 }
 
 fn party_status_text(conn: PartyConnStatus, p: &PartyState) -> String {
@@ -683,7 +674,7 @@ impl UiModel {
                     .find(|m| m.online && m.presence == Presence::InMatch)
             })
             .map_or("A friend", |m| m.name.as_str());
-        format!("{name} is in a match · You join the next one")
+        format!("{} · You join the next one", Status::Match.sentence(name))
     }
     fn can_watch(&self) -> bool {
         !self.too_late_to_watch() && self.party.conn == PartyConnStatus::Connected
@@ -787,6 +778,23 @@ impl UiModel {
         }
         let friends = p.members.iter().filter(|m| m.online).count() >= 2;
         (friends && self.party.can_launch()).then_some(PartyPlay::Open)
+    }
+
+    /// The first friend in Practice, while `Practice` in the Lab leads to them. The party has one
+    /// Practice, so one entry with a button is enough.
+    pub fn practice_friend(&self) -> Option<MemberId> {
+        if self.screen != Screen::Title
+            || self.pending().is_some()
+            || self.party.conn != PartyConnStatus::Connected
+        {
+            return None;
+        }
+        let p = self.party.state.as_ref()?;
+        let mut there = (p.members.iter())
+            .filter(|m| Some(m.id) != self.party.me && Status::of(m) == Status::Practice);
+        let first = there.next()?.id;
+        // Whoever comes when all places are taken only watches.
+        (there.count() + 1 < usize::from(proto::MAX_SEATS)).then_some(first)
     }
 
     /// `New Room` after a relay match in `finished`. Effects if the party already waits in its
@@ -1286,7 +1294,8 @@ impl UiModel {
             v.put(
                 ids::LIST_PARTY_MEMBERS,
                 UiNode::new(Role::List, "Party Members")
-                    .val(format_members_summary(p, self.party.me)),
+                    .val(format_members_summary(p, self.party.me))
+                    .tip(format_members_sentences(p, self.party.me)),
             );
             v.put(
                 ids::BADGE_PARTY_CODE,
@@ -1327,7 +1336,10 @@ impl UiModel {
                 {
                     "Live Trial · 5 s behind".to_owned()
                 } else {
-                    format!("{} is in a match · You join the next one", f.leader_name)
+                    format!(
+                        "{} · You join the next one",
+                        Status::Match.sentence(&f.leader_name)
+                    )
                 }),
             );
             return;
@@ -1493,6 +1505,16 @@ impl UiModel {
                             .tip("Allow any member to broadcast a match room to the party"),
                     );
                 }
+                if self.practice_friend().is_some() {
+                    v.put(
+                        ids::BTN_PARTY_JOIN_PRACTICE,
+                        UiNode::new(
+                            Role::Button,
+                            format!("{} · join in", Status::Practice.word()),
+                        )
+                        .tip("Practice is shared with your party"),
+                    );
+                }
                 match self.party_play() {
                     Some(PartyPlay::Join(_)) => v.put(
                         ids::BTN_PARTY_PLAY,
@@ -1552,14 +1574,24 @@ mod tests {
     }
 
     #[test]
-    fn presence_badges_match_spec() {
-        assert_eq!(presence_label(Presence::InLab, true), "In Hub");
-        assert_eq!(presence_label(Presence::AtStation(0), true), "In Lobby");
-        assert_eq!(presence_label(Presence::AtStation(1), true), "Crafting");
-        assert_eq!(presence_label(Presence::InPractice, true), "Practice");
-        assert_eq!(presence_label(Presence::InMatch, true), "In Match");
-        assert_eq!(presence_label(Presence::InLab, false), "Away");
-        assert_eq!(presence_label(Presence::Away, true), "Away");
+    fn a_friend_in_practice_can_be_joined_from_their_entry() {
+        let mut sh = leader();
+        sh.model.open_party_modal();
+        let join = ids::BTN_PARTY_JOIN_PRACTICE.id();
+        for presence in [Presence::InLab, Presence::InMatch] {
+            mira(&mut sh, presence, false, false);
+            assert!(!sh.snapshot().nodes.contains_key(&join), "{presence:?}");
+        }
+        mira(&mut sh, Presence::InPractice, false, false);
+        let snap = sh.snapshot();
+        assert_eq!(snap.nodes[&join].label, "Practice · join in");
+        let list = &snap.nodes[&ids::LIST_PARTY_MEMBERS.id()];
+        assert!(list.value.as_ref().unwrap().contains("Mira [Practice]"));
+        sh.act(UiAction::Click(join.clone()));
+        assert_eq!(sh.model.screen(), Screen::Match { sandbox: true });
+        assert_eq!(sh.snapshot().open_modals, []);
+        sh.act(UiAction::Click(join.clone()));
+        assert!(!sh.snapshot().nodes.contains_key(&join));
     }
 
     fn leader() -> HeadlessShell {
@@ -1863,10 +1895,6 @@ mod tests {
         assert!(sh.model.can_watch());
         assert!(sh.model.party_play().is_none());
         mira(&mut sh, Presence::ReadingSummary, false, false);
-        assert_eq!(
-            presence_label(Presence::ReadingSummary, true),
-            "Reading the summary"
-        );
         assert!(!sh.model.can_watch());
         assert!(matches!(sh.model.party_play(), Some(PartyPlay::Open)));
         mira(

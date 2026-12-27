@@ -220,6 +220,128 @@ fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
     }
 }
 
+/// The status of every friend stays whole beside the longest name and the leader's buttons.
+#[test]
+fn a_long_name_gives_way_to_the_word_in_the_party_window() {
+    use bevy::text::TextLayoutInfo;
+    use bevy::ui::UiGlobalTransform;
+    use proto::Presence::*;
+    use ui::model::status::Status;
+    let doing = [
+        InLab,
+        InPractice,
+        InPractice,
+        Watching,
+        InMatch,
+        AtStation(1),
+        ReadingSummary,
+        Away,
+    ];
+    let members: Vec<_> = (1..)
+        .zip(doing)
+        .map(|(i, presence)| proto::PartyMember {
+            id: proto::MemberId(i),
+            name: "W".repeat(16),
+            online: presence != Away,
+            presence,
+        })
+        .collect();
+    let state = proto::PartyState {
+        code: proto::PartyCode("23456789ABCDE".into()),
+        leader: proto::MemberId(1),
+        members: members.clone(),
+        open: true,
+        members_can_launch: true,
+        lab: None,
+        practice: None,
+        game: None,
+        watchable: false,
+        live_watch: None,
+    };
+    for (size, layout) in [
+        (Vec2::new(667., 375.), LayoutMode::CompactTouch),
+        (Vec2::new(844., 390.), LayoutMode::CompactTouch),
+        (Vec2::new(1280., 720.), LayoutMode::Desktop),
+    ] {
+        let phone_size = layout == LayoutMode::CompactTouch;
+        let mut c = core::Core::with_mode(Mode::Stub);
+        ui::shell::Storage::save(
+            &mut c.shell.storage,
+            ui::model::keys::DISPLAY_NAME,
+            b"Ada",
+        );
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.shell.model.update(UiAction::Party(ui::PartyUiEvent::Welcome {
+            member_id: proto::MemberId(1),
+            state: Box::new(state.clone()),
+        }));
+        c.shell.model.open_party_modal();
+        core::with(|core| *core = c);
+        let safe = if phone_size {
+            SafeAreaInsets {
+                top: 0.,
+                right: 44.,
+                bottom: 16.,
+                left: 44.,
+            }
+        } else {
+            SafeAreaInsets::default()
+        };
+        let mut app = phone(size, safe);
+        for _ in 0..4 {
+            app.update();
+        }
+        let bounds = core::with(|c| c.bounds.clone());
+        let list = bounds[&ids::LIST_PARTY_MEMBERS.id()];
+        let join = bounds[&ids::BTN_PARTY_JOIN_PRACTICE.id()];
+        assert!(!phone_size || join.h >= 44, "{size} {join:?}");
+        let mut texts = app.world_mut().query::<(
+            &Text,
+            &ComputedNode,
+            &UiGlobalTransform,
+            &TextLayoutInfo,
+        )>();
+        let mut found: Vec<(String, ui::Rect)> = texts
+            .iter(app.world())
+            .filter(|(_, node, ..)| node.size().x > 0.)
+            .map(|(text, node, at, info)| {
+                let whole = info.size.x <= node.size().x + 1.;
+                assert!(whole, "{size} {:?} is cut", text.0);
+                let corner = at.translation - node.size() / 2.;
+                let rect = ui::Rect {
+                    x: corner.x as i32,
+                    y: corner.y as i32,
+                    w: node.size().x as i32,
+                    h: node.size().y as i32,
+                };
+                (text.0.clone(), rect)
+            })
+            .filter(|(_, r)| overlap(*r, list))
+            .collect();
+        found.sort_by_key(|(_, r)| r.y);
+        for (i, m) in members.iter().enumerate() {
+            let want = if i == 1 {
+                "Practice · join in"
+            } else {
+                Status::of(m).word()
+            };
+            let at = found.iter().position(|(text, _)| text == want);
+            let (_, word) = found.remove(at.unwrap_or_else(|| panic!("{size} no {want}")));
+            assert!(word.x + word.w <= list.x + list.w, "{size} {want} {word:?}");
+            for family in [ids::BTN_PARTY_PROMOTE, ids::BTN_PARTY_KICK] {
+                if let Some(b) = family.at(i as u16).and_then(|id| bounds.get(&id)) {
+                    assert!(!overlap(word, *b), "{size} {want} {word:?} {b:?}");
+                    assert!(b.x + b.w <= list.x + list.w, "{size} {b:?} {list:?}");
+                }
+            }
+            for (text, r) in &found {
+                assert!(!overlap(word, *r), "{size} {want} over {text}");
+            }
+        }
+    }
+}
+
 /// The old centered label lost both the price and half the range at 667.
 #[test]
 fn phone_cast_line_keeps_whole_facts_beside_power() {

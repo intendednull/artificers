@@ -675,6 +675,7 @@ fn sync(
             state: model.party(),
             me: model.party_member_id(),
             follow_remaining_ms: model.party_follow_remaining_ms(),
+            practice_friend: model.practice_friend(),
         };
         let behind_ptr = behind
             .as_ref()

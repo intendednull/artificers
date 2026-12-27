@@ -691,8 +691,18 @@ pub(super) fn console(
                 });
             }
             if simulator {
+                let friend = ctx.party.practice_friend.and_then(|id| {
+                    let party = ctx.party.state?;
+                    party.members.iter().find(|m| m.id == id)
+                });
                 p.spawn((
-                    Text::new("Practice is real time. Enter or leave whenever you like."),
+                    Text::new(match friend {
+                        Some(m) => {
+                            let name = hub::short_name(&m.name);
+                            format!("{}. Join in whenever you like.", Status::Practice.sentence(&name))
+                        }
+                        None => "Practice is real time. Enter or leave whenever you like.".into(),
+                    }),
                     t.body_font_px(if compact { 12. } else { 15. }),
                     TextColor(t.ash),
                 ));

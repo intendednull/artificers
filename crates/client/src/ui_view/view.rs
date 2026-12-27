@@ -22,6 +22,7 @@ pub(super) use lobby::LobbyGuide;
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use ui::model::status::Status;
 use ui::{LayoutMode, QaId, Role, UiNode, UiSnapshot};
 
 use super::canvas::CanvasImages;
@@ -2827,8 +2828,6 @@ fn spawn_book_party(
             } else {
                 truncate_chars(&member.name, 11)
             };
-            let state = ui::model::party::presence_label(member.presence, member.online);
-            let color = super::party::presence_color(t, member.presence, member.online);
             rows.spawn(Node {
                 width: Val::Percent(100.),
                 align_items: AlignItems::Center,
@@ -2850,16 +2849,7 @@ fn spawn_book_party(
                         ..default()
                     },
                 ));
-                row.spawn((
-                    Text::new(state),
-                    t.body_font_px(11.),
-                    TextColor(color),
-                    TextLayout::no_wrap(),
-                    Node {
-                        flex_shrink: 0.,
-                        ..default()
-                    },
-                ));
+                super::party::spawn_status(row, t, Status::of(member), false);
             });
         }
     });

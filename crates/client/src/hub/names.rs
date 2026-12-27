@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use bevy::text::TextLayoutInfo;
 use proto::{MAX_PARTY_MEMBERS, MemberId, PartyState, Presence};
-use ui::model::party::presence_label;
+use ui::model::status::Status;
 
 /// Six bodies, or up to seven ghosts, never more than the party plus a body whose owner just left.
 const TAGS: usize = MAX_PARTY_MEMBERS as usize + proto::MAX_SEATS as usize;
@@ -59,7 +59,7 @@ pub(crate) fn short(name: &str) -> String {
 pub(super) struct Ghost {
     pub member: usize,
     pub name: String,
-    pub note: &'static str,
+    pub note: Status,
 }
 
 /// A friend's body: its seat, name and what they are busy with.
@@ -67,7 +67,7 @@ pub(super) struct Ghost {
 pub(super) struct Body {
     pub seat: usize,
     pub name: String,
-    pub note: Option<&'static str>,
+    pub note: Option<Status>,
 }
 
 fn may_stand(online: bool, presence: Presence) -> bool {
@@ -91,11 +91,10 @@ pub(super) fn sort(
         .map(|&(seat, name)| {
             let mut doing = friends()
                 .filter(|(_, m)| m.name == name && may_stand(m.online, m.presence))
-                .map(|(_, m)| m.presence);
-            let first = doing.next();
-            let note = first
-                .filter(|&p| p != Presence::InLab && doing.all(|q| q == p))
-                .map(|p| presence_label(p, true));
+                .map(|(_, m)| Status::of(m));
+            let note = doing
+                .next()
+                .filter(|&s| s != Status::Lab && doing.all(|o| o == s));
             Body {
                 seat,
                 name: name.to_owned(),
@@ -117,13 +116,11 @@ pub(super) fn sort(
         if before < bodies {
             continue;
         }
-        let note = match m.presence {
+        let note = match Status::of(m) {
             // Here, says the party, but without a body: no free place, or the tab is hidden.
-            Presence::InLab if m.online && seats.len() + 1 >= usize::from(proto::MAX_SEATS) => {
-                "Waiting"
-            }
-            Presence::InLab => "Away",
-            p => presence_label(p, m.online),
+            Status::Lab if seats.len() + 1 >= usize::from(proto::MAX_SEATS) => Status::Waiting,
+            Status::Lab => Status::Away,
+            s => s,
         };
         ghosts.push(Ghost {
             member: i,
@@ -160,7 +157,7 @@ impl Patience {
 pub(super) struct Tag {
     pub foot: Vec2,
     pub name: String,
-    pub note: Option<&'static str>,
+    pub note: Option<Status>,
     pub color: Color,
     pub ghost: bool,
 }
@@ -245,6 +242,7 @@ pub(super) struct Label {
     slot: usize,
     name: Entity,
     note: Entity,
+    sign: Entity,
     /// Height above its own head, so that labels glide past each other.
     lift: Option<f32>,
     /// Frames since it came into view, up to [`FRESH`].
@@ -271,12 +269,21 @@ pub(super) fn spawn(mut commands: Commands) {
                 .id()
         };
         let (name, note) = (line(Anchor::CENTER), line(Anchor::CENTER));
+        let sign = commands
+            .spawn((
+                Sprite::default(),
+                Transform::default(),
+                Visibility::Hidden,
+                layer.clone(),
+            ))
+            .id();
         commands
             .spawn((
                 Label {
                     slot,
                     name,
                     note,
+                    sign,
                     lift: None,
                     age: 0,
                 },
@@ -285,7 +292,7 @@ pub(super) fn spawn(mut commands: Commands) {
                 Visibility::Hidden,
                 layer.clone(),
             ))
-            .add_children(&[name, note]);
+            .add_children(&[name, note, sign]);
     }
 }
 
@@ -307,6 +314,10 @@ pub(super) fn draw(
         ),
         Without<Label>,
     >,
+    mut signs: Query<
+        (&mut Sprite, &mut Transform, &mut Visibility),
+        (Without<Label>, Without<Text2d>),
+    >,
     _main: bevy::ecs::system::NonSendMarker,
 ) {
     let mut report = Vec::new();
@@ -315,6 +326,9 @@ pub(super) fn draw(
     // As large as "YOU" over the own head (`juice.rs`).
     let name_px = (6. * ppc).max(11.).round();
     let note_px = (4.6 * ppc).max(10.).round();
+    // Whole pixels, and a little air before the word.
+    let sign_px = 9. * (note_px / 9.).round().max(1.);
+    let sign_room = sign_px + (sign_px / 3.).round();
     let to_screen = |cell: Vec2| (cell_to_world(cell, actors.size) - rig.center) * rig.ppc;
 
     // The own mark keeps its place, and so do the friends' labels nearest the left.
@@ -348,7 +362,7 @@ pub(super) fn draw(
             ),
             (
                 label.note,
-                tag.note.unwrap_or_default().to_owned(),
+                tag.note.map_or("", Status::word).to_owned(),
                 note_px,
                 theme.parchment,
             ),
@@ -378,7 +392,8 @@ pub(super) fn draw(
             } else {
                 text.chars().count() as f32 * px * 0.7
             };
-            size = vec2(size.x.max(width), size.y + px + 1.);
+            let sign = if entity == label.note { sign_room } else { 0. };
+            size = vec2(size.x.max(width + sign), size.y + px + 1.);
         }
         wanted.push((label.slot, to_screen(tag.foot), size + vec2(8., 4.)));
     }
@@ -414,16 +429,34 @@ pub(super) fn draw(
         } else {
             0.
         };
-        for (entity, y) in [
-            (label.name, name_y),
-            (label.note, -size.y / 2. + 2. + note_px / 2.),
+        let note_y = -size.y / 2. + 2. + note_px / 2.;
+        let mut word = 0.;
+        for (entity, x, y) in [
+            (label.name, 0., name_y),
+            (label.note, sign_room / 2., note_y),
         ] {
-            if let Ok((.., mut line)) = lines.get_mut(entity) {
-                line.translation = vec2(0., y).round().extend(0.1);
+            if let Ok((.., info, mut line)) = lines.get_mut(entity) {
+                line.translation = vec2(x, y).round().extend(0.1);
+                word = info.size.x / info.scale_factor.max(0.01);
             }
         }
+        if let Ok((mut sprite, mut line, mut shown)) = signs.get_mut(label.sign) {
+            if let Some(status) = tag.note {
+                sprite.image = theme.status_icon(status).clone();
+                sprite.color = theme.parchment;
+                sprite.custom_size = Some(Vec2::splat(sign_px));
+                // The edges on whole pixels, though the size is odd.
+                let corner = vec2(-(word + sign_room) / 2., note_y - sign_px / 2.).round();
+                line.translation = (corner + sign_px / 2.).extend(0.1);
+            }
+            shown.set_if_neq(if tag.note.is_some() {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            });
+        }
         report.push(serde_json::json!({
-            "ghost": tag.ghost, "note": tag.note, "cut": short(&tag.name) != tag.name,
+            "ghost": tag.ghost, "note": tag.note.map(Status::word), "cut": short(&tag.name) != tag.name,
             "x": rect.min.x + rig.view.x / 2., "y": rig.view.y / 2. - rect.max.y,
             "w": size.x, "h": size.y,
         }));
@@ -488,12 +521,19 @@ mod tests {
         ]);
         let (bodies, ghosts) = sort(&p, ME, &[(1, "Mira"), (2, "Tom")]);
         let b: Vec<_> = bodies.iter().map(|b| (b.seat, &*b.name, b.note)).collect();
-        assert_eq!(b, [(1, "Mira", Some("Crafting")), (2, "Tom", None)]);
+        assert_eq!(b, [(1, "Mira", Some(Status::Anvil)), (2, "Tom", None)]);
         let g: Vec<_> = ghosts.iter().map(|g| (&*g.name, g.note)).collect();
-        assert_eq!(g, [("Ana", "In Match"), ("Ben", "Away"), ("Hid", "Away")]);
+        assert_eq!(
+            g,
+            [
+                ("Ana", Status::Match),
+                ("Ben", Status::Offline),
+                ("Hid", Status::Away)
+            ]
+        );
     }
 
-    /// Friends were "In Lobby" when the match began. Back in the Lab the names were right, but the lines under
+    /// Friends were in a lobby when the match began. Back in the Lab the names were right, but the lines under
     /// them still said that, or nothing.
     #[test]
     fn what_changed_while_the_lab_was_out_of_sight_is_drawn() {
@@ -542,7 +582,7 @@ mod tests {
             physical_size: UVec2::new(800, 360),
             scale_factor: 1.,
         });
-        let widths = |app: &mut App, note: Option<&'static str>| {
+        let widths = |app: &mut App, note: Option<Status>| {
             app.world_mut().resource_mut::<Tags>().0 = note
                 .map(|note| Tag {
                     foot: ghost_foot(ghost_place(0)),
@@ -561,23 +601,23 @@ mod tests {
             app.world().get::<TextLayoutInfo>(line).unwrap().size.x
         };
         // The words as they are when nothing hides them in between.
-        let lobby = widths(&mut app, Some("In Lobby"));
-        let waiting = widths(&mut app, Some("Waiting"));
-        let short = widths(&mut app, Some("Away"));
+        let lobby = widths(&mut app, Some(Status::Lobby));
+        let waiting = widths(&mut app, Some(Status::Waiting));
+        let short = widths(&mut app, Some(Status::Away));
         assert!(
             short > 0. && short < lobby && waiting != short,
             "{lobby} {waiting} {short}"
         );
         // The match covers the Lab, and somebody goes away meanwhile.
-        widths(&mut app, Some("In Lobby"));
+        widths(&mut app, Some(Status::Lobby));
         widths(&mut app, None);
-        assert_eq!(widths(&mut app, Some("Away")), short);
+        assert_eq!(widths(&mut app, Some(Status::Away)), short);
         widths(&mut app, None);
-        assert_eq!(widths(&mut app, Some("In Lobby")), lobby);
+        assert_eq!(widths(&mut app, Some(Status::Lobby)), lobby);
     }
 
     #[test]
-    fn a_friend_at_the_summary_has_the_word_of_the_match() {
+    fn a_friend_at_the_summary_is_not_in_a_match() {
         let p = party(&[
             ("Me", Presence::InLab, true),
             ("Mira", Presence::ReadingSummary, true),
@@ -589,9 +629,9 @@ mod tests {
         assert_eq!(
             g,
             [
-                ("Mira", "Reading the summary"),
-                ("Hid", "Away"),
-                ("Off", "Away")
+                ("Mira", Status::Summary),
+                ("Hid", Status::Away),
+                ("Off", Status::Offline)
             ]
         );
     }
@@ -604,7 +644,7 @@ mod tests {
         let (bodies, ghosts) = sort(&p, ME, &seats);
         assert_eq!(bodies.len(), 5);
         let g: Vec<_> = ghosts.iter().map(|g| (&*g.name, g.note)).collect();
-        assert_eq!(g, [("F", "Waiting"), ("G", "Waiting")]);
+        assert_eq!(g, [("F", Status::Waiting), ("G", Status::Waiting)]);
     }
 
     #[test]
@@ -624,7 +664,7 @@ mod tests {
             "either may be crafting"
         );
         assert_eq!(ghosts.len(), 1);
-        assert_eq!((ghosts[0].member, ghosts[0].note), (1, "In Match"));
+        assert_eq!((ghosts[0].member, ghosts[0].note), (1, Status::Match));
         let (bodies, ghosts) = sort(&p, ME, &[(1, "Sam")]);
         assert_eq!((bodies.len(), ghosts.len()), (1, 2));
         // A body whose owner has just left the party keeps its name and shows no status.

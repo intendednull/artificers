@@ -112,7 +112,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.42.0 in the browser** (same `sim_id`, so no tag; desktop gets it with v0.43.0):
 
-- **You see your party in the Lab.** Every friend has their name overhead in their colour and a short status while they are busy, such as "Crafting". Friends in Practice or a
+- **You see your party in the Lab.** Every friend has their name overhead in their colour and a short status while they are busy, such as "Anvil". Friends in Practice or a
   match, with a hidden tab or offline are named ghosts by the portal; before, a hidden tab made a friend vanish after 30 seconds. The release checks walk three friends through
   it on desktop and phone.
 - **Reloading in a long turn-based match works.** The room sent its whole history at once, and in a match of more than about 250 inputs the relay then closed the connection as too slow, on
