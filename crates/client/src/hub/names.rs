@@ -15,22 +15,41 @@ use ui::model::party::presence_label;
 
 /// Six bodies, or up to seven ghosts, never more than the party plus a body whose owner just left.
 const TAGS: usize = MAX_PARTY_MEMBERS as usize + proto::MAX_SEATS as usize;
-/// Characters of a name before "…". Names have at most 16.
-const NAME_CHARS: usize = 12;
+/// Room for a name, in Latin letters. Names have at most 16 characters. A guest's "Artificer-1234"
+/// has to fit: only the number tells two guests apart.
+const NAME_CHARS: usize = 14;
 /// A friend who arrives, changes books or walks in from Practice has no body for a moment.
 const PATIENCE: f32 = 1.5;
 /// Over the hat and the team's mark, in cells above the middle of the body.
 const OVER_HEAD: f32 = 23.;
-const PLATE_ALPHA: f32 = 0.9;
+/// Hardly anything shines through, not even the bright portal.
+const PLATE_ALPHA: f32 = 0.97;
 /// WCAG's figure for small text.
 const CONTRAST: f32 = 7.;
 
+/// Letters of East Asian scripts and most pictures are twice as wide as Latin ones.
+fn width(c: char) -> usize {
+    match c {
+        '\u{200d}' | '\u{fe00}'..='\u{fe0f}' => 0,
+        '\u{1100}'..='\u{115f}' | '\u{2e80}'..='\u{d7ff}' | '\u{f900}'..='\u{faff}' => 2,
+        '\u{ff00}'..='\u{ff60}' | '\u{1f000}'..='\u{3ffff}' => 2,
+        _ => 1,
+    }
+}
+
 /// Without its last characters if it is long. No joiner is left dangling before the "…".
 pub(super) fn short(name: &str) -> String {
-    if name.chars().count() <= NAME_CHARS {
+    if name.chars().map(width).sum::<usize>() <= NAME_CHARS {
         return name.to_owned();
     }
-    let cut: String = name.chars().take(NAME_CHARS - 1).collect();
+    let mut used = 1; // the "…"
+    let cut: String = name
+        .chars()
+        .take_while(|&c| {
+            used += width(c);
+            used <= NAME_CHARS
+        })
+        .collect();
     let cut = cut.trim_end_matches(|c: char| c.is_whitespace() || c == '\u{200d}');
     format!("{cut}…")
 }
@@ -491,12 +510,18 @@ mod tests {
     #[test]
     fn long_names_are_cut_and_markup_stays_text() {
         assert_eq!(short("Ada"), "Ada");
-        assert_eq!(short("Twelve chars"), "Twelve chars");
-        assert_eq!(short("Sixteen letters!"), "Sixteen let…");
-        assert_eq!(short("Ten chars   more"), "Ten chars…");
-        assert_eq!(short("<b>[x](y)</b>"), "<b>[x](y)</…");
+        assert_eq!(short("Artificer-1049"), "Artificer-1049");
+        assert_eq!(short("Sixteen letters!"), "Sixteen lette…");
+        assert_eq!(short("Twelve chars  no"), "Twelve chars…");
+        assert_eq!(short("<b>[x](y)</b>..."), "<b>[x](y)</b>…");
         assert_eq!(short("ÄÖÜßÄÖÜßÄÖÜßÄÖÜß").chars().count(), NAME_CHARS);
-        assert_eq!(short("abcdefghij\u{200d}klm"), "abcdefghij…");
+        assert_eq!(short("魔法使いの弟子"), "魔法使いの弟子");
+        assert_eq!(short("魔法使いの弟子たち"), "魔法使いの弟…");
+        assert_eq!(
+            short("abcdefghijkl\u{200d}mno"),
+            "abcdefghijklm…".replace('m', "\u{200d}m")
+        );
+        assert_eq!(short("abcdefghijklm\u{200d}no"), "abcdefghijklm…");
     }
 
     #[test]

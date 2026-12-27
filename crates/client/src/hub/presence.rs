@@ -177,7 +177,7 @@ fn party_marks(
         let color = match (m.online, m.presence) {
             (true, Presence::InPractice) => Color::srgba(0.44, 1., 0.96, 0.84),
             (true, Presence::InMatch) => Color::srgba(1., 0.69, 0.34, 0.9),
-            _ => Color::srgba(0.6, 0.68, 0.9, 0.52),
+            _ => Color::srgba(0.66, 0.74, 0.95, 0.78),
         };
         let pos = names::ghost_place(k);
         projections[k] = Some(Projection { pos, color });
