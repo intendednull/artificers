@@ -85,7 +85,12 @@ impl UiModel {
     /// A name typed outside the profile, such as in the party form, is the player's name from then
     /// on, also after a reload. The name they have already is not written again.
     pub(super) fn keep_name(&mut self, name: &str) -> Option<UiEffect> {
-        if name == self.profile_name || !super::usable_name(name) {
+        if name == self.profile_name {
+            return None;
+        }
+        if !super::usable_name(name) {
+            // The party took it, the profile cannot hold it: for this visit only.
+            self.profile_name = name.to_owned();
             return None;
         }
         self.set_name(name);
