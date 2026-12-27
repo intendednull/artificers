@@ -11,11 +11,13 @@
 
 use sim::tables::DeliveryKind;
 use sim::{
-    Act, ArtificerView, CastExtent, PreviewHit, SLOTS, SeatId, ShotPreview, Sim, TickInput, buttons,
+    Act, ArtificerView, CastExtent, PreviewHit, Px, SLOTS, SeatId, ShotPreview, Sim, TickInput,
+    buttons,
 };
 
 use crate::aim::ShotParams;
 use crate::footwork::{Brake, Care, Footwork, brakes, room_beside};
+use crate::stride::Stride;
 use crate::terrain::{GAS_BRINE_CONDUCT, MaterialRoles, SpellProfile, gas_at_artificer};
 use crate::{BotKind, MatchInfo, world};
 
@@ -46,6 +48,21 @@ const CARE: Care = Care {
     cover: false,
 };
 
+/// Out of position and less than this far along in so many ticks: this way leads nowhere, so it
+/// tries the other for a while.
+const STUCK_PX: i32 = 16;
+const MARK_TICKS: u32 = 60;
+const DETOUR_TICKS: u32 = 80;
+
+/// How far off Easy's shots go, at most, at somebody who walks: tenths of a degree. At a runaway in
+/// the air it is up to twice that, at one who stands still nothing.
+const EASY_WOBBLE: i32 = 200;
+
+/// Ticks between two looks at where the feet are going.
+const STEP_TICKS: u32 = 10;
+/// And from aiming to the next look.
+const STEER_AFTER: u32 = 3;
+
 /// Tactical drops in about this far from the nearest enemy, in pixels.
 const RESPAWN_RANGE_PX: i32 = 160;
 
@@ -56,14 +73,26 @@ pub struct LiveBot {
     kind: BotKind,
     /// Tick of the next decision.
     next: u32,
-    /// Movement held until the next decision.
-    held: u8,
+    /// Keys held until the next decision, if it is not simply going somewhere.
+    held: Option<u8>,
     lift: crate::footwork::Lift,
     /// Decisions in a row that found no shot: the bot is out of position.
     stalled: u16,
     aim: u16,
     preview: ShotPreview,
     feet: Footwork,
+    stride: Stride,
+    /// Up was pressed last tick.
+    up: bool,
+    /// When it looks where it is going again. Both bots do that equally often: only their aim
+    /// differs.
+    look: u32,
+    /// The keys it would like to hold, or else the way it would like to go: tried out on the next
+    /// tick.
+    wish: Option<(Option<u8>, i32)>,
+    /// Where it was a second ago, and until when it goes the other way because that got it nowhere.
+    mark: (u32, Px),
+    detour: u32,
     /// Getting out of its own cloud: until this tick, and which way.
     clear: (u32, i32),
 }
@@ -74,12 +103,18 @@ impl LiveBot {
             seat,
             kind,
             next: 0,
-            held: 0,
+            held: None,
             lift: Default::default(),
             stalled: 0,
             aim: 0,
             preview: ShotPreview::default(),
             feet: Footwork::default(),
+            stride: Stride::default(),
+            up: false,
+            look: 0,
+            wish: None,
+            mark: (0, Px { x: 0, y: 0 }),
+            detour: 0,
             clear: (0, 0),
         }
     }
@@ -105,25 +140,41 @@ impl LiveBot {
             .iter()
             .find(|a| a.seat == Some(self.seat) && a.alive && a.hp > 0)
         else {
-            self.held = 0;
+            self.held = None;
+            self.stride = Stride::default();
+            self.wish = None;
             return TickInput {
                 act: self.pick_respawn(sim),
                 ..TickInput::default()
             };
         };
         if tick < self.next {
+            // Aiming and looking where it goes never fall on the same tick.
+            if tick >= self.look {
+                self.steer(sim, me, &actors);
+            } else if let Some((keys, dir)) = self.wish.take() {
+                self.set_out(sim, info, me, keys, dir);
+            }
             return TickInput {
-                buttons: self.lift.press(me, self.held | self.brake(me)),
+                buttons: self.press(sim, me),
                 aim: self.aim,
                 act: None,
             };
         }
         self.next = tick + self.period() + u32::from(self.seat.0) % 3;
-        let foe = actors
-            .iter()
-            .filter(|a| a.team != me.team && a.alive && a.hp > 0)
-            .min_by_key(|a| (world::dist(a.pos.x - me.pos.x, a.pos.y - me.pos.y), a.id));
-        let cast = foe.and_then(|foe| self.pick_cast(sim, info, me, foe));
+        self.look = tick + STEER_AFTER;
+        let foe = nearest(me, &actors);
+        let mut cast = foe.and_then(|foe| self.pick_cast(sim, info, me, foe));
+        if self.kind == BotKind::Easy
+            && let (Some((_, aim, _)), Some(foe)) = (&mut cast, foe)
+        {
+            // It shoots at where they are, and not steadily at somebody who runs.
+            let speed = world::dist(foe.vx, foe.vy).min(512);
+            let off = speed * EASY_WOBBLE / 256;
+            let die = sim::rng::rng(info.seed, tick, u16::from(self.seat.0), 0, 21);
+            let by = (die % (2 * off as u32 + 1)) as i32 - off; // off is not negative
+            *aim = crate::angle_from_decideg(crate::decideg_from_angle(*aim) + by);
+        }
         match cast {
             Some((_, aim, _)) => {
                 self.aim = aim;
@@ -138,29 +189,74 @@ impl LiveBot {
             let left = (900..2700).contains(&crate::decideg_from_angle(aim));
             self.clear = (tick + CLEAR_TICKS, if left { 1 } else { -1 });
         }
-        self.held = match self.kind {
-            BotKind::Easy => movement(sim, me, foe, self.stalled),
-            BotKind::Tactical => {
-                let keys = self.feet.keys(sim, me, CARE);
-                let walk = movement(sim, me, foe, self.stalled);
-                let dir =
-                    i32::from(walk & buttons::RIGHT != 0) - i32::from(walk & buttons::LEFT != 0);
-                if tick < self.clear.0 {
-                    self.step_clear(sim, me)
-                } else if self.feet.in_trouble() {
-                    keys
-                } else if dir != 0 && self.feet.trouble_ahead(dir) {
-                    0
-                } else {
-                    walk
-                }
-            }
-        };
         TickInput {
-            buttons: self.lift.press(me, self.held | self.brake(me)),
+            buttons: self.press(sim, me),
             aim: self.aim,
             act: cast.map(|(slot, _, power)| Act::Cast { slot, power }),
         }
+    }
+
+    /// Decides where to put its feet until it looks again.
+    fn steer(&mut self, sim: &Sim, me: &ArtificerView, actors: &[ArtificerView]) {
+        let tick = sim.tick_count();
+        self.look = tick + STEP_TICKS;
+        if tick >= self.mark.0 {
+            let was = self.mark.1;
+            let gone = world::dist(me.pos.x - was.x, me.pos.y - was.y);
+            if self.stalled >= 2 && gone < STUCK_PX {
+                self.detour = tick + DETOUR_TICKS;
+            }
+            self.mark = (tick + MARK_TICKS, me.pos);
+        }
+        let dir = movement(
+            sim,
+            me,
+            nearest(me, actors),
+            self.stalled >= 2,
+            tick < self.detour,
+        );
+        // What cannot wait: out of its own cloud, or away from something that burns or comes down.
+        let keys = match self.kind {
+            BotKind::Easy => None,
+            BotKind::Tactical => {
+                let keys = self.feet.keys(sim, me, CARE);
+                if tick < self.clear.0 {
+                    Some(self.step_clear(sim, me))
+                } else {
+                    self.feet.in_trouble().then_some(keys)
+                }
+            }
+        };
+        let dir = match keys {
+            Some(k) => side(k),
+            None if self.kind == BotKind::Tactical && self.feet.trouble_ahead(dir) => 0,
+            None => dir,
+        };
+        self.wish = Some((keys, dir));
+    }
+
+    /// Goes where it wished to, if that is not into a pit, whatever burns here.
+    fn set_out(
+        &mut self,
+        sim: &Sim,
+        info: &MatchInfo,
+        me: &ArtificerView,
+        keys: Option<u8>,
+        dir: i32,
+    ) {
+        self.stride.set_pull(info.config.gravity.pct());
+        self.held = keys.filter(|&k| self.stride.holds(sim, me, k));
+        if self.held.is_none() {
+            self.stride.choose(sim, me, dir, self.up);
+        }
+    }
+
+    /// The buttons for this tick.
+    fn press(&mut self, sim: &Sim, me: &ArtificerView) -> u8 {
+        let keys = self.held.unwrap_or_else(|| self.stride.keys(sim, me));
+        let keys = self.lift.press(me, keys | self.brake(me));
+        self.up = keys & buttons::HOVER != 0;
+        keys
     }
 
     /// A tap of hover in a fall that is about to hurt. Easy forgets, as people do.
@@ -359,55 +455,39 @@ impl LiveBot {
     }
 }
 
-/// Approach to mid range, back off when crowded, hover over walls and away from hot ground.
-/// Out of position (`stalled` decisions without a shot) it closes in, and every few decisions it
-/// tries the other way to climb out of a pocket.
-fn movement(sim: &Sim, me: &ArtificerView, foe: Option<&ArtificerView>, stalled: u16) -> u8 {
+fn nearest<'a>(me: &ArtificerView, actors: &'a [ArtificerView]) -> Option<&'a ArtificerView> {
+    actors
+        .iter()
+        .filter(|a| a.team != me.team && a.alive && a.hp > 0)
+        .min_by_key(|a| (world::dist(a.pos.x - me.pos.x, a.pos.y - me.pos.y), a.id))
+}
+
+fn side(keys: u8) -> i32 {
+    i32::from(keys & buttons::RIGHT != 0) - i32::from(keys & buttons::LEFT != 0)
+}
+
+/// Which way to go: approach to mid range, back off when crowded and away from hot ground. Without
+/// a shot (`lost`) it closes in, or goes the other way for a while (`back`) to get out of a pocket.
+fn movement(
+    sim: &Sim,
+    me: &ArtificerView,
+    foe: Option<&ArtificerView>,
+    lost: bool,
+    back: bool,
+) -> i32 {
     if let Some(world::Danger::Hot { .. }) = world::danger(sim, me) {
-        // Up and away from the nearest hot cell: hover and keep walking the way we face.
-        let dir = foe.map_or(1, |f| if f.pos.x >= me.pos.x { -1 } else { 1 });
-        return buttons::HOVER
-            | if dir > 0 {
-                buttons::RIGHT
-            } else {
-                buttons::LEFT
-            };
+        return foe.map_or(1, |f| if f.pos.x >= me.pos.x { -1 } else { 1 });
     }
     let Some(foe) = foe else {
         return 0;
     };
     let dx = foe.pos.x - me.pos.x;
-    let d = dx.abs();
-    let dir = if stalled >= 2 {
-        let toward = if dx >= 0 { 1 } else { -1 };
-        if (stalled / 6) % 2 == 1 {
-            -toward
-        } else {
-            toward
-        }
-    } else if d > 220 {
-        dx.signum()
-    } else if d < 70 {
-        -dx.signum()
-    } else {
-        0
-    };
-    if dir == 0 {
-        return 0;
-    }
-    let walk = if dir > 0 {
-        buttons::RIGHT
-    } else {
-        buttons::LEFT
-    };
-    // A wall or a gap ahead: hover across it while hover lasts. A wall can be jumped without.
-    let room = world::walk_room(sim, me, dir, 12);
-    if room < 12 && (me.hover > 20 || (me.grounded && world::low_wall(sim, me, dir))) {
-        walk | buttons::HOVER
-    } else if room == 0 && stalled < 2 {
-        0
-    } else {
-        // Pressing into a wall still lets the sim auto-step and slide off ledges.
-        walk
+    let toward = if dx >= 0 { 1 } else { -1 };
+    match dx.abs() {
+        _ if lost && back => -toward,
+        _ if lost => toward,
+        221.. => toward,
+        ..70 => -toward,
+        _ => 0,
     }
 }
