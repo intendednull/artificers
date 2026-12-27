@@ -174,7 +174,7 @@ impl RoomCore {
         });
         let pos = self.conns.partition_point(|c| c.id < id);
         self.conns.insert(pos, conn);
-        self.welcome(id, pos, asked.resume_seq, out);
+        self.welcome(now, id, pos, asked.resume_seq, out);
     }
 
     fn expired(&self, c: &Conn, now: u64) -> bool {
