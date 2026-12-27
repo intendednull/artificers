@@ -312,6 +312,9 @@ pub struct Rect {
 /// Vec<UiEffect>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UiAction {
+    Watchers(Vec<String>),
+    ResumeWatch,
+    CameraFree(bool),
     // --- Input, addressed by QA id (UA §3.1 semantic actions).
     Click(QaId),
     Hover(QaId),
@@ -636,6 +639,11 @@ pub struct HudArtificer {
 /// [`UiAction`]s.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UiEffect {
+    WatchRoom {
+        code: proto::RoomCode,
+        name: String,
+    },
+    OfferWatch,
     CreateRoom {
         name: String,
         mode: sim::MatchMode,

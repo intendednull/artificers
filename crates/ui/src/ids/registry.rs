@@ -403,6 +403,10 @@ pub const TOGGLE_PARTY_MEMBERS_LAUNCH: FixedId = FixedId("toggle.party.members_l
 pub const BTN_PARTY_LEAVE: FixedId = FixedId("btn.party.leave");
 pub const BTN_PARTY_CLOSE: FixedId = FixedId("btn.party.close");
 pub const PANEL_PARTY_FOLLOW: FixedId = FixedId("panel.party.follow");
+pub const BTN_PARTY_WATCH: FixedId = FixedId("btn.party.watch");
+pub const BTN_HUD_WATCHERS: FixedId = FixedId("btn.hud.watchers");
+pub const BTN_HUD_FOLLOW: FixedId = FixedId("btn.hud.follow");
+pub const BTN_HUD_LEAVE: FixedId = FixedId("btn.hud.leave");
 pub const BTN_PARTY_FOLLOW_NOW: FixedId = FixedId("btn.party.follow_now");
 pub const BTN_PARTY_FOLLOW_CANCEL: FixedId = FixedId("btn.party.follow_cancel");
 
@@ -1030,6 +1034,10 @@ pub const FIXED: &[FixedId] = &[
     BTN_PARTY_LEAVE,
     BTN_PARTY_CLOSE,
     PANEL_PARTY_FOLLOW,
+    BTN_PARTY_WATCH,
+    BTN_HUD_WATCHERS,
+    BTN_HUD_FOLLOW,
+    BTN_HUD_LEAVE,
     BTN_PARTY_FOLLOW_NOW,
     BTN_PARTY_FOLLOW_CANCEL,
     TAB_ANVIL_PALETTE,

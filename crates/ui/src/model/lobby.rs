@@ -660,6 +660,29 @@ impl UiModel {
 
     pub(super) fn join_failed(&mut self, code: proto::ErrorCode) -> Vec<UiEffect> {
         use proto::ErrorCode as E;
+        if let Some(room) = self.party.watching.clone() {
+            let ended = self.party.state.as_ref().and_then(|p| p.game.as_ref()) != Some(&room);
+            let msg = match code {
+                E::RoomFull => "8 friends are watching already. You join the next match.",
+                E::RateLimited => "Couldn't join. Try again.",
+                E::VersionMismatch => {
+                    if cfg!(target_arch = "wasm32") {
+                        "Reload to watch this match"
+                    } else {
+                        "Update to watch this match"
+                    }
+                }
+                E::InProgress => "That match is over",
+                E::RoomNotFound | E::CannotWatch if ended => "That match is over",
+                E::CannotWatch if self.party.conn == crate::PartyConnStatus::Connected => {
+                    "You can't watch this match"
+                }
+                _ => "Connection lost",
+            };
+            let out = self.go_title();
+            self.toast(ids::TOAST_PARTY_NOTICE, msg);
+            return out;
+        }
         let was_joining = matches!(self.pending(), Some(Pending::Join));
         let was_starting = matches!(self.pending(), Some(Pending::Start));
         self.pending = None;
@@ -1005,6 +1028,9 @@ impl UiModel {
             self.errs.clear();
             self.screen = Screen::Match { sandbox: false };
             self.hud.begin(false);
+            if self.party_host_can_offer() {
+                return vec![UiEffect::OfferWatch];
+            }
         }
         Vec::new()
     }

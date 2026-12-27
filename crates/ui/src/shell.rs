@@ -43,6 +43,10 @@ const MAX_CASCADE: usize = 256;
 
 /// Lobby and transport service.
 pub trait RoomService {
+    fn watch(&mut self, _code: &RoomCode, _name: &str) -> Vec<UiAction> {
+        vec![UiAction::JoinFailed(proto::ErrorCode::CannotWatch)]
+    }
+    fn offer_watch(&mut self) {}
     fn create(&mut self, name: &str, mode: MatchMode, transport: RoomTransport) -> Vec<UiAction>;
     fn join(&mut self, code: &RoomCode, name: &str) -> Vec<UiAction>;
     fn lobby(&mut self, op: &LobbyOp) -> Vec<UiAction>;
@@ -1423,6 +1427,8 @@ impl<R: RoomService, S: Storage, M: SimService, P: PartyService> HeadlessShell<R
                 mode,
                 transport,
             } => q.extend(self.rooms.create(&name, mode, transport)),
+            UiEffect::WatchRoom { code, name } => q.extend(self.rooms.watch(&code, &name)),
+            UiEffect::OfferWatch => self.rooms.offer_watch(),
             UiEffect::JoinRoom { code, name } => q.extend(self.rooms.join(&code, &name)),
             UiEffect::Lobby(op) => {
                 if let LobbyOp::SetLevel(doc_hash) = &op

@@ -1201,6 +1201,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             self.cfg.backoff_ms = vec![2_000, 4_000, 8_000];
         }
     }
+    pub fn watch_room(&self) -> &RoomCode {
+        &self.cfg.room
+    }
     pub fn watching(&self) -> bool {
         self.watching
     }

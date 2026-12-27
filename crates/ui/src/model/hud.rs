@@ -62,6 +62,8 @@ impl CastSelection {
 
 #[derive(Clone, Debug, Default)]
 pub struct HudState {
+    pub(super) watchers: Vec<String>,
+    pub(super) free: bool,
     pub(super) active: bool,
     sandbox: bool,
     pub(super) facts: HudFacts,
@@ -415,7 +417,56 @@ impl UiModel {
         }
     }
 
+    pub fn camera_free(&self) -> bool {
+        self.hud.free
+    }
+    pub fn watching(&self) -> bool {
+        if self.hud.sandbox || self.hud.facts.live.is_some() {
+            return false;
+        }
+        self.room.as_ref().is_some_and(|r| {
+            r.lobby.started
+                && r.kind == super::lobby::RoomKind::Relay
+                && (r.seat.is_none()
+                    || self.hud.facts.artificers.iter().any(|w| w.is_local)
+                        && !self
+                            .hud
+                            .facts
+                            .artificers
+                            .iter()
+                            .any(|w| w.is_local && w.hp > 0))
+        })
+    }
+    fn watcher_names(&self) -> Vec<String> {
+        let mut names = self.hud.watchers.clone();
+        if let Some(r) = &self.room
+            && r.kind == super::lobby::RoomKind::Relay
+            && self.hud.facts.live.is_none()
+        {
+            for (i, s) in r.lobby.seats.iter().enumerate() {
+                let seat = Some(sim::SeatId(i as u8));
+                let mut bodies = self
+                    .hud
+                    .facts
+                    .artificers
+                    .iter()
+                    .filter(|w| w.seat == seat)
+                    .peekable();
+                if s.kind == proto::SeatKind::Human
+                    && s.owner.is_some()
+                    && bodies.peek().is_some()
+                    && bodies.all(|w| w.hp == 0)
+                {
+                    names.push(s.name.clone());
+                }
+            }
+        }
+        names
+    }
     pub fn my_turn(&self) -> bool {
+        if self.watching() {
+            return false;
+        }
         if self.hud.sandbox {
             return self.hud.facts.phase.is_none() || self.hud_seat().is_some();
         }
@@ -736,6 +787,12 @@ impl UiModel {
         }
         match s {
             "btn.practice.return_lab" if self.hud.sandbox => return self.go_title(),
+            "btn.hud.leave" => return self.go_title(),
+            "btn.hud.follow" => self.hud.free = false,
+            "btn.hud.watchers" => {
+                let names = self.watcher_names().join(" · ");
+                self.toast(ids::TOAST_PARTY_NOTICE, &names);
+            }
             "btn.hud.pause" => self.open(Modal::Pause),
             "btn.hud.touch.cancel_cast" => {
                 self.hud.refused = None;
@@ -939,7 +996,22 @@ impl UiModel {
         );
         let mine = self.my_turn();
         // Resolve the incoming seat once for both the persistent banner and the intro flash.
-        let banner = self.turn_banner(phase, mine);
+        let watching = self.watching();
+        let banner = if watching {
+            let name = f
+                .active_seat
+                .and_then(|s| self.room.as_ref()?.lobby.seats.get(usize::from(s.0)))
+                .map(|s| s.name.as_str());
+            match name {
+                Some(n) if self.layout == crate::LayoutMode::CompactTouch => {
+                    format!("Watching · {n}")
+                }
+                Some(n) => format!("Watching · {n}’s turn"),
+                None => "Watching".to_string(),
+            }
+        } else {
+            self.turn_banner(phase, mine)
+        };
         if !f.catching_up
             && let Some(c) = &f.callout
         {
@@ -1054,13 +1126,31 @@ impl UiModel {
                     .tip("Leave Practice without resetting the arena for anyone else."),
             );
         }
-        v.put(ids::BTN_HUD_PAUSE, UiNode::new(Role::Button, "Pause"));
+        if watching {
+            v.put(ids::BTN_HUD_LEAVE, UiNode::new(Role::Button, "Leave"));
+            if h.free {
+                v.put(
+                    ids::BTN_HUD_FOLLOW,
+                    UiNode::new(Role::Button, "Follow again"),
+                );
+            }
+        } else {
+            v.put(ids::BTN_HUD_PAUSE, UiNode::new(Role::Button, "Pause"));
+        }
+        let names = self.watcher_names();
+        if !names.is_empty() {
+            v.put(
+                ids::BTN_HUD_WATCHERS,
+                UiNode::new(Role::Button, format!("{} watching", names.len()))
+                    .tip(names.join(" · ")),
+            );
+        }
         // On a phone, a Live Trial player who is down or out can neither move nor cast, and the
         // dock, move pad and aim row would cover arena it may want to tap to drop in on
         // (`lives-spec.md` §6). The banner, cards and Pause stay.
         let act = self.can_act();
         let touch_sidelined =
-            self.layout == crate::LayoutMode::CompactTouch && self.live_sidelined();
+            watching || self.layout == crate::LayoutMode::CompactTouch && self.live_sidelined();
         if !touch_sidelined {
             v.put(ids::HUD_DOCK_SPELLS, UiNode::new(Role::Panel, "Spells"));
             let hover = self.active_hover();
@@ -1198,7 +1288,7 @@ impl UiModel {
             }
             _ => {}
         }
-        if let Some(choice) = h.refused {
+        if !watching && let Some(choice) = h.refused {
             let mut n = UiNode::new(Role::Badge, "Cannot cast");
             n.error_text = Some(
                 self.cast_block(choice)
@@ -1840,6 +1930,41 @@ mod tests {
                     .map(|n| n.label.as_str()),
                 (seat == 0).then_some("Your Turn!")
             );
+        }
+    }
+
+    #[test]
+    fn a_watcher_has_no_spell_row_no_aim_and_no_cooldowns() {
+        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            m.set_layout(layout);
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(two_player_lobby()),
+                seat: None,
+            });
+            m.update(UiAction::HudFacts(Box::new(HudFacts {
+                phase: Some(TurnPhase::Action),
+                active_seat: Some(SeatId(1)),
+                spell_cooldowns: [3; sim::SLOTS],
+                swift_cooldown: 4,
+                aim: Some(crate::HudAim {
+                    power: 55,
+                    angle: 21,
+                }),
+                ..Default::default()
+            })));
+            m.update(UiAction::Watchers(vec!["Mara".into()]));
+            let snap = m.view();
+            assert!(snap.nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
+            assert!(snap.nodes.contains_key(&ids::BTN_HUD_WATCHERS.id()));
+            for (id, node) in snap.nodes {
+                let text = format!("{} {node:?}", id.as_str()).to_lowercase();
+                for forbidden in [
+                    "spell", "swift", "cooldown", "aim", "pass", "utility", "touch.",
+                ] {
+                    assert!(!text.contains(forbidden), "{text}");
+                }
+            }
         }
     }
 

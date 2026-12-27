@@ -349,7 +349,7 @@ pub fn spawn_party_follow(
         .find(|(_, id, _)| id.as_str() == "panel.party.follow");
     let now_item = items
         .iter()
-        .find(|(_, id, _)| id.as_str() == "btn.party.follow_now");
+        .find(|(_, id, _)| matches!(id.as_str(), "btn.party.follow_now" | "btn.party.watch"));
     let cancel_item = items
         .iter()
         .find(|(_, id, _)| id.as_str() == "btn.party.follow_cancel");
@@ -560,7 +560,9 @@ fn spawn_connected_party_body(
     let t = ctx.theme;
     let compact = ctx.compact();
     let party = ctx.party.state;
-
+    if let Some((id, n)) = snap.nodes.get_key_value(&ui::ids::BTN_PARTY_WATCH.id()) {
+        spawn_compact_action_btn(body, ctx, id, n, live, true, false);
+    }
     // Header card: status + monospace 13-char code + Copy Invite Link.
     body.spawn((
         Node {

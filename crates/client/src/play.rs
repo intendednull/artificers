@@ -485,6 +485,15 @@ pub(crate) fn try_human_aim(aim: Option<u16>) -> Option<(u8, u16)> {
 }
 
 #[cfg(test)]
+pub(crate) fn answer_watch(
+    room: &RoomCode,
+    nonce: [u8; 16],
+    member: proto::MemberId,
+    name: String,
+    mac: proto::WatchMac,
+) {
+    try_with_net(|n| n.session.answer_watch(room, nonce, member, name, mac));
+}
 pub fn current_seat_token() -> Option<proto::SeatToken> {
     with_net(|n| n.session.token().cloned()).flatten()
 }
@@ -1854,6 +1863,16 @@ impl Net {
         }
         for e in self.session.drain_events() {
             match &e {
+                SessionEvent::WatchChallenge(nonce) => {
+                    if let Link::Remote = self.link {
+                        crate::party::challenge(self.session.watch_room().clone(), *nonce);
+                    }
+                    continue;
+                }
+                SessionEvent::WatchKey(key) => {
+                    crate::party::watch_key(self.session.watch_room().clone(), key.clone());
+                    continue;
+                }
                 SessionEvent::Failed(f) => bevy::log::warn!("session failed: {f:?}"),
                 SessionEvent::Reconnected => {
                     self.reconnects += 1;
@@ -2309,6 +2328,9 @@ impl Net {
 
     /// The active seat is a local human's (aim arc, mouse casts). Always `false` while replaying
     /// historical catch-up ticks so local input and wand tracking stay suppressed until live.
+    pub(crate) fn watching(&self) -> bool {
+        self.session.watching()
+    }
     pub fn human_turn(&self) -> bool {
         if self.sandbox.is_some() {
             return self.local_human_seat().is_some();
@@ -2804,6 +2826,7 @@ impl Net {
                 .filter(|w| w.seat == Some(seat))
                 .or_else(|| artificers.iter().find(|w| w.seat == Some(seat) && w.alive))
                 .or_else(|| artificers.iter().find(|w| w.seat == Some(seat))),
+            None if self.session.watching() => None,
             None => active,
         };
         let dock_turn = local_seat.is_none() || t.active_seat == local_seat;
@@ -3842,6 +3865,7 @@ impl ClientRooms {
                     return out;
                 }
                 // Read whole from the session below.
+                (_, SessionEvent::Watchers(names)) => out.push(UiAction::Watchers(names)),
                 (_, SessionEvent::ClaimToken { .. }) => {}
                 (_, e) => bevy::log::info!("online: {e:?}"),
             }
@@ -3975,6 +3999,30 @@ impl RoomService for ClientRooms {
             ],
             None => vec![UiAction::CreateFailed],
         }
+    }
+
+    fn watch(&mut self, code: &RoomCode, name: &str) -> Vec<UiAction> {
+        self.close_room();
+        self.online_room = Some(code.0.clone());
+        let mut net = Net::connect(&code.0, name);
+        net.session.watch();
+        self.install_net(net);
+        self.local = true;
+        self.online = Some(OnlineRoom {
+            kind: OnlineKind::Relay,
+            phase: OnlinePhase::Joining { create: None },
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+        self.online_tick()
+    }
+    fn offer_watch(&mut self) {
+        with_net(|n| {
+            let _ = n.session.want_watch_key();
+        });
     }
 
     fn join(&mut self, code: &RoomCode, name: &str) -> Vec<UiAction> {

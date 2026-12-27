@@ -30,6 +30,30 @@ let fallbackInterval = null;
 let workerPeriodMs = 1500;
 let idleOverrideMs = MAX_IDLE_MS;
 let visibleIdleMs = MAX_IDLE_MS;
+let watching = false;
+let resumed = false;
+let storedWatch = '';
+const watchSlot = 'artificers.watch.room';
+export function party_resume_watch() {
+  if (resumed) return '';
+  resumed = true;
+  try {
+    const code = sessionStorage.getItem(watchSlot);
+    sessionStorage.removeItem(watchSlot);
+    return code || '';
+  } catch { return ''; }
+}
+export function party_watching(room) {
+  if (room !== storedWatch) {
+    storedWatch = room;
+    try {
+      if (room) sessionStorage.setItem(watchSlot, room);
+      else sessionStorage.removeItem(watchSlot);
+    } catch {}
+  }
+  if (room && hiddenSince === null && !afk) visibleDeadline = Date.now() + visibleIdleMs;
+  watching = !!room;
+}
 let visibleTimer = null;
 let visibleDeadline = 0;
 let inSession = false;
@@ -76,6 +100,7 @@ function armVisibleTimer() {
   visibleTimer = setTimeout(() => {
     visibleTimer = null;
     if (!inSession || hiddenSince !== null || afk) return;
+    if (watching) visibleDeadline = Date.now() + visibleIdleMs;
     if (Date.now() < visibleDeadline) return armVisibleTimer();
     afk = dbg.afk = true;
     fireHeartbeatTick();
@@ -283,7 +308,7 @@ export function party_is_suspended() {
   if (!inSession) return false;
   if (afk) return true;
   const now = Date.now();
-  return hiddenSince === null ? now >= visibleDeadline : now - hiddenSince >= idleOverrideMs;
+  return hiddenSince === null ? !watching && now >= visibleDeadline : now - hiddenSince >= idleOverrideMs;
 }
 
 export function party_is_hidden() {

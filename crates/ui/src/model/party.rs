@@ -54,6 +54,7 @@ enum LaunchStage {
 /// Pure UI state for the global persistent party layer.
 #[derive(Clone, Debug, Default)]
 pub struct PartyUiState {
+    pub(super) watching: Option<RoomCode>,
     pub conn: PartyConnStatus,
     pub me: Option<MemberId>,
     pub state: Option<PartyState>,
@@ -412,7 +413,13 @@ impl UiModel {
                     self.pending = None;
                 }
                 self.clear_errs("err.party.");
-                vec![UiEffect::Party(PartyOp::Leave)]
+                let mut out = if self.party.watching.is_some() {
+                    self.go_title()
+                } else {
+                    Vec::new()
+                };
+                out.push(UiEffect::Party(PartyOp::Leave));
+                out
             }
             "toggle.party.open" => {
                 let Some(open) = self.party.state.as_ref().map(|p| !p.open) else {
@@ -426,6 +433,7 @@ impl UiModel {
                 };
                 vec![UiEffect::Party(PartyOp::SetMembersCanLaunch(allow))]
             }
+            "btn.party.watch" => self.watch_party_game(),
             "btn.party.follow_now" => {
                 self.party.follow_opted_out = false;
                 self.accept_party_follow()
@@ -545,7 +553,52 @@ impl UiModel {
     }
 
     /// What friends see of us. Reading the summary is no longer being in the match.
+    pub(super) fn party_host_can_offer(&self) -> bool {
+        self.room.as_ref().is_some_and(|r| {
+            r.kind == RoomKind::Relay
+                && r.lobby.config.mode != sim::MatchMode::Live
+                && self.party.launch.as_ref().is_some_and(
+                    |l| matches!(&l.stage,LaunchStage::Announced(code) if *code==r.lobby.room),
+                )
+        })
+    }
+    pub fn watching_room(&self) -> Option<&str> {
+        self.party
+            .watching
+            .as_ref()
+            .filter(|_| self.in_running_match())
+            .map(|r| r.0.as_str())
+    }
+    fn can_watch(&self) -> bool {
+        self.party.conn == PartyConnStatus::Connected
+            && self.party.state.as_ref().is_some_and(|p| p.watchable)
+            && self.party.game().is_some()
+            && self.party.watching.is_none()
+            && self.pending().is_none()
+            && matches!(self.screen, Screen::Title | Screen::Match { sandbox: true })
+    }
+    pub(super) fn watch_party_game(&mut self) -> Vec<UiEffect> {
+        if !self.can_watch() {
+            return Vec::new();
+        }
+        let Some(code) = self.party.game() else {
+            return Vec::new();
+        };
+        let mut out = self.go_title();
+        self.party.follow = None;
+        self.party.watching = Some(code.clone());
+        self.set_pending(Pending::Join);
+        self.toast(ids::TOAST_PARTY_NOTICE, "Joining…");
+        out.push(UiEffect::WatchRoom {
+            code,
+            name: self.profile_name.clone(),
+        });
+        out
+    }
     fn my_presence(&self) -> Presence {
+        if self.watching_room().is_some() {
+            return Presence::Watching;
+        }
         match self.screen {
             Screen::Match { sandbox: false } if !self.in_running_match() => Presence::InLab,
             screen => screen_presence(screen),
@@ -623,7 +676,8 @@ impl UiModel {
     }
 
     fn party_clear_game(&self, room: &RoomCode) -> Vec<UiEffect> {
-        if self.party.conn == PartyConnStatus::Connected
+        if self.party.watching.is_none()
+            && self.party.conn == PartyConnStatus::Connected
             && self.party.can_launch()
             && self.party.shared_room.as_ref() == Some(room)
             && self.party.game().as_ref() == Some(room)
@@ -757,7 +811,14 @@ impl UiModel {
                 if matches!(ended, PartyUiEvent::Kicked) {
                     self.toast(ids::TOAST_PARTY_NOTICE, "You were removed from the party");
                 }
-                Vec::new()
+                if self.party.watching.is_some() {
+                    self.go_title()
+                } else {
+                    Vec::new()
+                }
+            }
+            PartyUiEvent::Error(PartyErrorCode::CannotWatch) if self.party.watching.is_some() => {
+                self.join_failed(proto::ErrorCode::CannotWatch)
             }
             PartyUiEvent::Error(code) => {
                 let msg = party_error_message(code);
@@ -813,6 +874,10 @@ impl UiModel {
             return;
         };
         // Already in this game room, already in a real match, or explicitly dismissed.
+        if self.party.watching.as_ref() == Some(&game) {
+            self.party.follow = None;
+            return;
+        }
         let in_same_room = self.room.as_ref().is_some_and(|r| r.lobby.room == game);
         if in_same_room {
             self.party.shared_room = Some(game.clone());
@@ -919,6 +984,9 @@ impl UiModel {
         if self.party.follow.as_ref().is_some_and(|f| f.room == code) {
             self.party.follow = None;
         }
+        if self.party.watching.is_some() {
+            return Vec::new();
+        }
         self.party.shared_room = self.party.game().filter(|g| *g == code);
         let Some(launch) = &self.party.launch else {
             return Vec::new();
@@ -952,6 +1020,11 @@ impl UiModel {
     /// the party's room clears `party.game`; while others stay, the room is still the party's.
     /// We are not asked back into a room we just left.
     pub(super) fn party_on_room_left(&mut self, old: Option<super::RoomState>) -> Vec<UiEffect> {
+        if self.party.watching.take().is_some() {
+            self.party.shared_room = None;
+            self.sync_follow_from_state();
+            return Vec::new();
+        }
         self.party.launch = None;
         self.party.regroup = false;
         let Some(room) = old.filter(|r| r.kind == RoomKind::Relay) else {
@@ -1066,7 +1139,10 @@ impl UiModel {
         let Some(f) = &self.party.follow else {
             return;
         };
-        if self.party.game_running() {
+        if self.party.game_running() || self.can_watch() {
+            if self.can_watch() {
+                v.put(ids::BTN_PARTY_WATCH, UiNode::new(Role::Button, "Watch"));
+            }
             // They are playing. The next room brings its own countdown.
             v.put(
                 ids::PANEL_PARTY_FOLLOW,
@@ -1106,6 +1182,9 @@ impl UiModel {
 
     /// Contents of `modal.party`.
     pub(super) fn view_party_modal(&self, v: &mut View) {
+        if self.can_watch() {
+            v.put(ids::BTN_PARTY_WATCH, UiNode::new(Role::Button, "Watch"));
+        }
         let busy = matches!(
             self.pending(),
             Some(Pending::PartyCreate | Pending::PartyJoin)

@@ -670,6 +670,15 @@ impl UiModel {
                 }
                 out
             }
+            UiAction::CameraFree(free) => {
+                self.hud.free = free;
+                Vec::new()
+            }
+            UiAction::ResumeWatch => self.watch_party_game(),
+            UiAction::Watchers(names) => {
+                self.hud.watchers = names;
+                Vec::new()
+            }
             UiAction::JoinFailed(code) => self.join_failed(code),
             UiAction::MatchBuildFailed(why) => {
                 self.pending = None;
@@ -825,7 +834,13 @@ impl UiModel {
         if let Some((p, waited)) = self.pending {
             let waited = waited.saturating_add(dt);
             self.pending = Some((p, waited));
-            if waited >= PENDING_TIMEOUT_MS {
+            if waited
+                >= if self.party.watching.is_some() && p == Pending::Join {
+                    60_000
+                } else {
+                    PENDING_TIMEOUT_MS
+                }
+            {
                 out.extend(self.pending_timed_out(p));
             }
         }
@@ -959,7 +974,7 @@ impl UiModel {
         let mut out = Vec::new();
         let old_room = self.room.take();
         // Leaving also ends a local session with no room (the Alchemy Lab).
-        if old_room.is_some() || self.hud.active {
+        if old_room.is_some() || self.hud.active || self.party.watching.is_some() {
             out.push(UiEffect::LeaveRoom);
         }
         out.extend(self.party_on_room_left(old_room));

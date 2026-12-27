@@ -3726,6 +3726,7 @@ fn simulate(
     if fx.juice
         && cfg.local_input
         && !in_paint_mode
+        && !crate::play::with_net(|n| n.watching()).unwrap_or(false)
         && !actors.stand_in
         && !pointer.slingshot.is_some_and(|s| s.in_deadzone)
         && actors.turn.is_some_and(|t| {

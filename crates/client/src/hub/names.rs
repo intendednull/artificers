@@ -120,7 +120,7 @@ pub(super) fn sort(
         let note = match m.presence {
             // Here, says the party, but without a body: no free place, or the tab is hidden.
             Presence::InLab if m.online && seats.len() + 1 >= usize::from(proto::MAX_SEATS) => {
-                "Watching"
+                "Waiting"
             }
             Presence::InLab => "Away",
             p => presence_label(p, m.online),
@@ -462,7 +462,7 @@ mod tests {
         let (bodies, ghosts) = sort(&p, ME, &seats);
         assert_eq!(bodies.len(), 5);
         let g: Vec<_> = ghosts.iter().map(|g| (&*g.name, g.note)).collect();
-        assert_eq!(g, [("F", "Watching"), ("G", "Watching")]);
+        assert_eq!(g, [("F", "Waiting"), ("G", "Waiting")]);
     }
 
     #[test]
