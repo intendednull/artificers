@@ -526,13 +526,15 @@ impl UiModel {
         &mut self.edit_entry().book
     }
 
-    /// How many tools of the top row this phone has no room for.
-    pub fn fold_tools(&mut self, count: usize) {
+    /// How many tools of the top row this phone has no room for. `true` if that has changed.
+    pub fn fold_tools(&mut self, count: usize) -> bool {
         let count = count.min(FOLDING.len());
-        if self.forge.folded != count {
+        let changed = self.forge.folded != count;
+        if changed {
             self.forge.folded = count;
             self.bump_view();
         }
+        changed
     }
 
     /// The tools behind the one button, each with whether it works now.
@@ -2059,6 +2061,13 @@ mod tests {
         );
         let key = m.update(UiAction::Key("KeyR".into()));
         assert!(!key.is_empty(), "so does its key");
+        for (id, name) in super::FOLDING {
+            assert!(m.update(UiAction::Click(id.id())).is_empty(), "{name}");
+            assert!(
+                m.modals().is_empty() && m.combo().is_none(),
+                "{name} is not on the screen"
+            );
+        }
         pick(&mut m, "Combos");
         assert!(m.combo().is_some());
     }
