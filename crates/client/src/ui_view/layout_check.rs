@@ -946,7 +946,7 @@ fn small_figures_leave_a_clear_column_and_stay_inside_the_health_slot() {
                 t.body_font_px(11.),
                 Bind {
                     id: QaId::parse("hud.artificer.0.hp").unwrap(),
-                    part: Part::Value,
+                    part: view::Part::Value,
                 },
             ))
             .id();

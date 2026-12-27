@@ -239,7 +239,7 @@ pub(super) fn draw(
                     };
                     let (x, y, w) = cell(h, face, i);
                     let left = if fixed {
-                        let inset = slot.map_or(0., |(b, _)| b.padding.left);
+                        let inset = slot.map_or(0., |(b, _)| b.padding.min_inset.x);
                         let extra = room + 1. - (step * text.len()) as f32;
                         (step * k) as f32 + (extra * 0.5 - inset).floor()
                     } else {
