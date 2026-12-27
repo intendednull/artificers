@@ -47,7 +47,7 @@ impl Beginner {
         };
         if !(me.alive && me.hp > 0) {
             self.cast = now + 60;
-            if !sim.live_pick_open(me.id) || sim.live_life(me.id).is_none_or(|l| l.down > 420) {
+            if !sim.live_pick_open(me.id) || sim.live_life(me.id).is_none_or(|l| l.down > (sim::RESPAWN_PICK_TICKS - 60).max(2)) {
                 return TickInput::default();
             }
             let mut spots = vec![];

@@ -21,7 +21,7 @@ pub const LIVE_TRIAL_LIVES: u8 = 4;
 pub const DOWN_TICKS: u16 = 120;
 /// How long a down Artificer's seat may pick its spot before the fallback places it
 /// (`lives-spec.md` §2: 480 ticks, 8 s).
-pub const RESPAWN_PICK_TICKS: u16 = 480;
+pub const RESPAWN_PICK_TICKS: u16 = 180;
 /// The whole time a knocked-out Artificer stays down when nobody picks.
 pub const DOWN_TOTAL_TICKS: u16 = DOWN_TICKS + RESPAWN_PICK_TICKS;
 /// Spawn shield after placement; casting ends it (`lives-spec.md` §2: `invuln = 120`).
