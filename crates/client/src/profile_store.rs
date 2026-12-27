@@ -961,7 +961,10 @@ impl Workshop {
             && let Some(layout) = doc.codex_layout()
         {
             let layout = shelf::with_waiting(layout, &waiting);
-            write_layout(&mut doc, &layout, at);
+            // Without a change, every press must give the same files: a backup in several parts
+            // goes on only while they are equal. So this list keeps the time of the stored one.
+            let saved = doc.field(file::FIELD_CODEX).map_or(0, |f| f.updated);
+            write_layout(&mut doc, &layout, saved);
         }
         doc.items.extend(self.unsaved.values().flatten().cloned());
         backup_files(&doc, at)
@@ -3088,6 +3091,23 @@ mod tests {
                 assert_eq!(shown(&s).2, "Waiting");
             }
         }
+    }
+
+    #[test]
+    fn every_press_gives_the_same_parts_until_something_changes() {
+        let (mut b, mut s) = review_waiting_case();
+        let first = b.export(now());
+        assert_eq!(first.0.len(), 2);
+        for later in [1, 500, 60_000, 24 * 60 * 60 * 1000] {
+            assert!(b.export(now() + later) == first, "{later} ms later");
+        }
+        save(&mut b, &mut s, "book.3", &book("Changed since"));
+        let second = b.export(now());
+        assert!(second != first);
+        assert!(b.export(now() + 60_000) == second);
+        // The same without a waiting change.
+        let (w, _) = review_list(3);
+        assert!(w.export(now()) == w.export(now() + 60_000));
     }
 
     #[test]
