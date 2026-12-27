@@ -612,6 +612,9 @@ fn main() {
     if suite == "matches" {
         return duels::matches(&t, part, parts, seed);
     }
+    if suite == "impact" {
+        return duels::impact(&t, part, parts, seed);
+    }
     if suite == "audit" {
         return duels::audit(&t, part, parts, seed);
     }

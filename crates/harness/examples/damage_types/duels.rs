@@ -13,10 +13,23 @@ const FULL: [&str; 7] = [
     "liquid:Lava liquid:Acid range_up",
 ];
 
+// The comparison keeps every detonation and projectile. Only
+// substances change, so the common direct blast is still available.
+const BURST: [&str; 7] = [
+    "ball element:Gunpowder on_impact ball explosive liquid:Acid",
+    "ball element:Gunpowder on_impact ball explosive gas element:Electricity",
+    "ball element:Acid on_impact liquid:Lava",
+    "ball element:Gunpowder on_impact liquid:Lava",
+    "line element:Acid explosive",
+    "ball element:Gunpowder explosive",
+    "ball element:Acid explosive",
+];
+
 #[derive(Clone, Copy)]
 enum Trial {
     Single(u16),
     Full,
+    Burst,
     Choice,
 }
 
@@ -30,6 +43,8 @@ impl Trial {
                 text.to_owned()
             } else {
                 text.replace("Acid", "Lava")
+                    .replace("Gunpowder", "Lava")
+                    .replace("Electricity", "Lava")
             };
             let spell = content::starter::recipe(t, usize::from(slot), &recipe).unwrap();
             assert!(
@@ -45,8 +60,13 @@ impl Trial {
                 put(0, &layers(p, true, "Acid", "Lava"), mix);
                 p
             }
-            Self::Full => {
-                for (i, s) in FULL.iter().enumerate() {
+            Self::Full | Self::Burst => {
+                let spells = if matches!(self, Self::Full) {
+                    &FULL
+                } else {
+                    &BURST
+                };
+                for (i, s) in spells.iter().enumerate() {
                     put(i as u8, s, mix);
                 }
                 100
@@ -78,7 +98,7 @@ struct Exposure {
 impl Exposure {
     fn next_tick(&mut self) {
         if self.ticks > 0 {
-            self.both += u8::from(self.mask == 3);
+            self.both += u8::from(self.mask.count_ones() >= 2);
             self.any += u8::from(self.mask != 0);
             self.mask = 0;
             self.ticks -= 1;
@@ -117,6 +137,7 @@ fn match_pair(t: &Arc<Tables>, map: &str, seed: u64, trial: Trial, turns: bool) 
         }
         let info = MatchInfo::from_init(&init);
         let mut sim = Sim::new(t.clone(), &init).unwrap();
+        let first = sim.turn().active_seat.map_or(255, |s| s.0);
         let seats = [SeatId(0), SeatId(1)];
         let mut live = seats.map(|s| agent::LiveBot::new(BotKind::Tactical, s));
         let mut controllers = seats.map(Controller::new);
@@ -167,7 +188,7 @@ fn match_pair(t: &Arc<Tables>, map: &str, seed: u64, trial: Trial, turns: bool) 
                     let e = &mut exposure[i];
                     e.casts[usize::from(slot)] += 1;
                     e.stop();
-                    if slot == 0 || matches!(trial, Trial::Full) {
+                    if slot == 0 || matches!(trial, Trial::Full | Trial::Burst) {
                         e.ticks = 10;
                     }
                     choices[i].get_or_insert(slot);
@@ -187,6 +208,7 @@ fn match_pair(t: &Arc<Tables>, map: &str, seed: u64, trial: Trial, turns: bool) 
                     let e = &mut exposure[1 - i];
                     if ticked && e.ticks > 0 {
                         e.mask |= match kind {
+                            _ if matches!(trial, Trial::Burst) => 1 << kind as u8,
                             DamageKind::Burn => 1,
                             DamageKind::Corrode => 2,
                             _ => 0,
@@ -209,12 +231,13 @@ fn match_pair(t: &Arc<Tables>, map: &str, seed: u64, trial: Trial, turns: bool) 
         let mode = if turns { "turns" } else { "live" };
         let points = match trial {
             Trial::Single(p) => p,
-            Trial::Full => 100,
+            Trial::Full | Trial::Burst => 100,
             Trial::Choice => 40,
         };
         let tag = match trial {
             Trial::Single(_) => "match",
             Trial::Full => "full",
+            Trial::Burst => "burst",
             Trial::Choice => "choice",
         };
         for (i, e) in exposure.iter().enumerate() {
@@ -231,7 +254,7 @@ fn match_pair(t: &Arc<Tables>, map: &str, seed: u64, trial: Trial, turns: bool) 
             continue;
         }
         println!(
-            "{tag}\t{seed}\t{map}\t{mode}\t{points}\t{mixed}\t{result}\t{}\t{}\t{}\t{:?}\t{:?}",
+            "{tag}\t{seed}\t{map}\t{mode}\t{points}\t{mixed}\t{result}\t{}\t{}\t{}\t{:?}\t{:?}\t{first}",
             sim.tick_count(),
             exposure[mixed].casts.iter().sum::<u32>(),
             exposure[1 - mixed].casts.iter().sum::<u32>(),
@@ -269,6 +292,17 @@ pub(super) fn audit(t: &Arc<Tables>, part: usize, parts: usize, seed: u64) {
     }
 }
 
+pub(super) fn impact(t: &Arc<Tables>, part: usize, parts: usize, seed: u64) {
+    for index in (part..270).step_by(parts) {
+        let map = content::builtin::LEVELS[index % content::builtin::LEVELS.len()].0;
+        let trial_seed = seed + (index % 180) as u64;
+        match_pair(t, map, trial_seed, Trial::Burst, index < 180);
+        if index < 180 {
+            match_pair(t, map, trial_seed, Trial::Full, true);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,13 +335,15 @@ mod tests {
         let (t, _) = harness::play::content().unwrap();
         let mut a = t.default_spellbook.clone();
         let mut b = a.clone();
-        Trial::Full.equip(&t, &mut a, true);
-        Trial::Full.equip(&t, &mut b, false);
-        for slot in 0..sim::SLOTS as u8 {
-            let mixed = &a.slot(slot).unwrap().0.0;
-            let single = &b.slot(slot).unwrap().0.0;
-            assert_ne!(mixed, single);
-            assert_eq!(sim::spell_points(&t, mixed), sim::spell_points(&t, single));
+        for trial in [Trial::Full, Trial::Burst] {
+            trial.equip(&t, &mut a, true);
+            trial.equip(&t, &mut b, false);
+            for slot in 0..sim::SLOTS as u8 {
+                let mixed = &a.slot(slot).unwrap().0.0;
+                let single = &b.slot(slot).unwrap().0.0;
+                assert_ne!(mixed, single);
+                assert_eq!(sim::spell_points(&t, mixed), sim::spell_points(&t, single));
+            }
         }
     }
 }
