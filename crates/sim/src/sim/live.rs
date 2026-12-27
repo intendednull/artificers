@@ -85,6 +85,10 @@ pub(super) struct LiveActor {
     pub lives: u8,
     /// Live Trial ticks until a down Artificer is placed again; 0 when not down.
     pub down: u16,
+    /// Experiment: knockouts scored, the last rival who hurt this one and when.
+    pub kos: u8,
+    pub hurt_by: Option<u8>,
+    pub hurt_at: u32,
 }
 
 /// One tick of the live hover gauge: nothing while thrusting, then a delay, then a steady refill.
@@ -138,6 +142,8 @@ pub(super) struct LiveState {
     pub sd_warning_ticks: u16,
     /// Next tick at which a sudden-death warning starts.
     pub sd_next_tick: u32,
+    /// Experiment `exp/live-knockouts`: which rules are on, see `Sim::set_live_rule`.
+    pub rule: u8,
     /// Per-artificer timers indexed by `Artificer::id`.
     pub actors: [LiveActor; MAX_LIVE_ACTORS],
 }
@@ -284,6 +290,7 @@ impl Sim {
             sd_step: 0,
             sd_warning_ticks: 0,
             sd_next_tick: sd_start,
+            rule: 0,
             actors: [LiveActor::default(); MAX_LIVE_ACTORS],
         };
 
@@ -627,6 +634,7 @@ impl Sim {
                 self.burn_final_tide(out);
                 self.resolve_deaths(out);
                 self.clear_removed_seats();
+                self.credit_hits(out);
                 self.step_live_lives(&picks, out);
                 self.step_live_sudden_death(out);
                 self.win_check(out);
@@ -1125,6 +1133,9 @@ impl Sim {
                     round: live.sd_step,
                 });
             }
+        }
+        if do_rise {
+            self.rain_on_the_idle();
         }
         if do_rise && calamity == Calamity::LavaTide {
             let Some(&CalamityProps::LavaTide { mat, .. }) =

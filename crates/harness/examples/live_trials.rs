@@ -127,7 +127,56 @@ impl Beginner {
 enum Player {
     Bot(Box<agent::LiveBot>),
     Beginner(Beginner),
+    /// Never presses a key. The page drops it in after five seconds, at the safest place.
     Still,
+    /// Stands still, but walks out of what burns and climbs from the tide, as an Easy Bot would. Never casts.
+    Stander(Box<agent::LiveBot>),
+}
+
+/// What the page sends for somebody who does nothing after a knockout.
+fn page_drops_in(sim: &Sim, seat: SeatId) -> Option<Act> {
+    let me = sim
+        .artificers()
+        .into_iter()
+        .find(|a| a.seat == Some(seat))?;
+    let due = sim::DOWN_TOTAL_TICKS - 300;
+    (sim.live_pick_open(me.id) && sim.live_life(me.id)?.down <= due).then(|| {
+        let (x, y) = sim.respawn_fallback(me.id);
+        Act::Respawn { x, y }
+    })
+}
+
+fn stander(
+    bot: &mut agent::LiveBot,
+    sim: &Sim,
+    info: &agent::MatchInfo,
+    seat: SeatId,
+) -> TickInput {
+    let wish = bot.input(sim, info);
+    let all = sim.artificers();
+    let Some(me) = all
+        .iter()
+        .find(|a| a.seat == Some(seat) && a.alive && a.hp > 0)
+    else {
+        return TickInput {
+            act: page_drops_in(sim, seat),
+            ..TickInput::default()
+        };
+    };
+    let lava = i32::from(sim.size().1) - i32::from(sim.lava_tide_px());
+    let hot = matches!(
+        agent::world::danger(sim, me),
+        Some(agent::world::Danger::Hot { .. })
+    );
+    let tide = sim.turn().sudden_death && me.pos.y > lava - 40;
+    TickInput {
+        buttons: if hot || tide || !me.grounded {
+            wish.buttons
+        } else {
+            0
+        },
+        ..TickInput::default()
+    }
 }
 
 fn gap(a: &ArtificerView, b: &ArtificerView) -> i32 {
@@ -162,9 +211,9 @@ struct Second {
     ground: u32,
 }
 
-fn play(kinds: &str, seed: u64, t: &Arc<sim::Tables>) -> Value {
+fn play(kinds: &str, seed: u64, t: &Arc<sim::Tables>, rule: u8, turned: bool) -> Value {
     let name = kinds;
-    let kinds: Vec<char> = kinds.chars().collect();
+    let mut kinds: Vec<char> = kinds.chars().collect();
     let n = kinds.len();
     let books = content::starter::books(t).unwrap();
     let levels: Vec<_> = content::builtin::levels()
@@ -172,6 +221,10 @@ fn play(kinds: &str, seed: u64, t: &Arc<sim::Tables>) -> Value {
         .into_iter()
         .filter(|(_, l)| l.meta.spawns.len() >= n)
         .collect();
+    if turned {
+        // Everybody gets every seat, with every map.
+        kinds.rotate_right(((seed / levels.len() as u64) % n as u64) as usize);
+    }
     let (map, level) = &levels[(seed % levels.len() as u64) as usize];
     let mut config = MatchConfig::duel();
     config.mode = MatchMode::Live;
@@ -190,6 +243,9 @@ fn play(kinds: &str, seed: u64, t: &Arc<sim::Tables>) -> Value {
     let init = content::resolve(&start, &blobs, t).unwrap();
     let info = agent::MatchInfo::from_init(&init);
     let mut sim = Sim::new(t.clone(), &init).unwrap();
+    sim.set_live_rule(rule);
+    let mut lives: Vec<Value> = vec![];
+    let mut had = vec![4u8; n];
     let mut players: Vec<_> = (0..n)
         .map(|i| match kinds[i] {
             'T' => Player::Bot(Box::new(agent::LiveBot::new(
@@ -208,6 +264,10 @@ fn play(kinds: &str, seed: u64, t: &Arc<sim::Tables>) -> Value {
                 cast: 30,
             }),
             'P' => Player::Still,
+            'S' => Player::Stander(Box::new(agent::LiveBot::new(
+                agent::BotKind::Easy,
+                SeatId(i as u8),
+            ))),
             k => panic!("no such player: {k}"),
         })
         .collect();
@@ -240,7 +300,11 @@ fn play(kinds: &str, seed: u64, t: &Arc<sim::Tables>) -> Value {
             inputs[i] = match &mut players[i] {
                 Player::Bot(b) => b.input(&sim, &info),
                 Player::Beginner(b) => b.input(&sim, SeatId(i as u8), &paint[i]),
-                Player::Still => TickInput::default(),
+                Player::Still => TickInput {
+                    act: page_drops_in(&sim, SeatId(i as u8)),
+                    ..TickInput::default()
+                },
+                Player::Stander(b) => stander(b, &sim, &info, SeatId(i as u8)),
             };
         }
         for i in 0..n {
@@ -294,6 +358,13 @@ fn play(kinds: &str, seed: u64, t: &Arc<sim::Tables>) -> Value {
         sim.tick_multi(&inputs, &mut ev);
         let now = sim.tick_count();
         let arts = sim.artificers();
+        for i in 0..n {
+            let l = sim.live_life(arts[i].id).map_or(0, |l| l.lives);
+            if l != had[i] {
+                had[i] = l;
+                lives.push(json!([now, i, l]));
+            }
+        }
         for e in ev.drain(..) {
             match e {
                 SimEvent::Cast {
@@ -477,7 +548,12 @@ fn play(kinds: &str, seed: u64, t: &Arc<sim::Tables>) -> Value {
         Needs::Finished(Outcome::Draw) => -1,
         _ => -2,
     };
-    json!({"kinds": name, "seed": seed, "map": map, "size": [level.w, level.h], "books": (0..n).map(|i| &books[book(i)].0.name).collect::<Vec<_>>(), "paint": paint, "win": win, "ticks": sim.tick_count(), "sd": sd_at, "steps": step, "full": sim.full_lava_tide(),
+    let knockouts: Vec<u8> = sim
+        .artificers()
+        .iter()
+        .map(|a| sim.live_knockouts(a.id))
+        .collect();
+    json!({"rule": rule, "seats": kinds.iter().collect::<String>(), "lives": lives, "knockouts": knockouts, "kinds": name, "seed": seed, "map": map, "size": [level.w, level.h], "books": (0..n).map(|i| &books[book(i)].0.name).collect::<Vec<_>>(), "paint": paint, "win": win, "ticks": sim.tick_count(), "sd": sd_at, "steps": step, "full": sim.full_lava_tide(),
         "secs": secs, "casts": casts, "hits": hits, "falls": falls, "drops": drops, "near": near, "unused": unused})
 }
 
@@ -486,6 +562,48 @@ fn n(v: &Value) -> i64 {
 }
 fn list(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
+}
+
+/// One short line a trial, for shares that have to be added up later.
+fn row(m: &Value) -> Value {
+    let seats = list(&m["books"]).len();
+    let sum = |own: bool| -> Vec<i64> {
+        (0..seats as i64)
+            .map(|i| {
+                list(&m["hits"])
+                    .iter()
+                    .filter(|h| h[2].as_i64() == Some(i) && (n(&h[1]) == i) == own)
+                    .map(|h| n(&h[4]))
+                    .sum()
+            })
+            .collect()
+    };
+    // Whose knockout it was: the last rival to hurt them in five seconds, else whoever hurt them last, themselves
+    // included, else nobody. And what took the last health.
+    let falls: Vec<Value> = list(&m["falls"])
+        .iter()
+        .map(|f| {
+            let (at, who) = (n(&f[0]), n(&f[1]));
+            let recent = || {
+                list(&m["hits"])
+                    .iter()
+                    .rev()
+                    .filter(move |h| n(&h[1]) == who && (at - 300..=at).contains(&n(&h[0])))
+            };
+            let rival = recent().find(|h| h[2].as_i64().is_some_and(|b| b != who));
+            let last = recent().next();
+            let by = rival
+                .or_else(|| recent().find(|h| h[2].is_i64()))
+                .map(|h| h[2].clone());
+            json!([at, who, by, last.map(|h| &h[3]), f[2]])
+        })
+        .collect();
+    let casts: Vec<usize> = (0..seats as i64)
+        .map(|i| list(&m["casts"]).iter().filter(|c| n(&c[1]) == i).count())
+        .collect();
+    json!({"kinds": m["kinds"], "rule": m["rule"], "seed": m["seed"], "map": m["map"], "seats": m["seats"], "win": m["win"],
+        "ticks": m["ticks"], "sd": m["sd"], "lives": m["lives"], "kos": m["knockouts"], "falls": falls, "casts": casts,
+        "dealt": sum(false), "own": sum(true)})
 }
 
 /// The figures the aims are about.
@@ -598,6 +716,21 @@ fn main() {
         .ok()
         .and_then(|j| j.parse().ok())
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
+    // `rows=0,1` prints a line for each trial under each rule, with the seats turned.
+    let rows = args.iter().find_map(|a| a.strip_prefix("rows="));
+    if let Some(rules) = rows {
+        for name in args[2..].iter().filter(|a| !a.contains('=')) {
+            for rule in rules.split(',') {
+                for seed in from..from + count {
+                    println!(
+                        "{}",
+                        row(&play(name, seed, &t, rule.parse().unwrap(), true))
+                    );
+                }
+            }
+        }
+        return;
+    }
     for name in &args[2..] {
         let next = AtomicU64::new(from);
         let mut trials: Vec<(u64, Value)> = std::thread::scope(|s| {
@@ -610,7 +743,7 @@ fn main() {
                             if seed >= from + count {
                                 return done;
                             }
-                            done.push((seed, play(name, seed, &t)));
+                            done.push((seed, play(name, seed, &t, 0, false)));
                         }
                     })
                 })

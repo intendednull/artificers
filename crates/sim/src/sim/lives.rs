@@ -252,6 +252,7 @@ impl Sim {
             }
         }
         let mut place: Vec<u8> = Vec::new();
+        let mut fresh: Vec<u8> = Vec::new();
         if let Some(live) = &mut self.state.live {
             for w in &self.state.artificers {
                 if w.seat == NO_SEAT || removed & (1 << (w.seat & 7)) != 0 || w.alive {
@@ -271,11 +272,124 @@ impl Sim {
                     if a.lives > 0 {
                         a.down = DOWN_TOTAL_TICKS;
                     }
+                    fresh.push(w.id);
                 }
             }
         }
+        self.reward_knockouts(&fresh);
         for id in place {
             self.place_live_respawn(id, None, out);
+        }
+    }
+
+    /// Experiment `exp/live-knockouts`. Bits: 1 a knockout gives a life back, up to the starting number; 2 it heals
+    /// in full; 4 lava falls on whoever has the fewest knockouts at each step of the tide; 8 it takes a life from a
+    /// victim who had more lives than the scorer.
+    pub fn set_live_rule(&mut self, rule: u8) {
+        if let Some(live) = &mut self.state.live {
+            live.rule = rule;
+        }
+    }
+
+    pub fn live_knockouts(&self, artificer: ArtificerId) -> u8 {
+        self.state
+            .live
+            .as_ref()
+            .and_then(|l| l.actors.get(usize::from(artificer.0)))
+            .map_or(0, |a| a.kos)
+    }
+
+    /// Remembers the last rival who hurt each Artificer.
+    pub(super) fn credit_hits(&mut self, out: &[SimEvent]) {
+        let tick = self.state.tick;
+        let Some(live) = &mut self.state.live else {
+            return;
+        };
+        for e in out {
+            if let SimEvent::Damage {
+                artificer,
+                by: Some(by),
+                amount,
+                ..
+            } = *e
+                && amount > 0
+                && by.0 != artificer.0
+                && let Some(a) = live.actors.get_mut(usize::from(artificer.0))
+            {
+                a.hurt_by = Some(by.0);
+                a.hurt_at = tick;
+            }
+        }
+    }
+
+    /// Live Trials seat one Artificer each, so a seat's number is its Artificer's.
+    fn reward_knockouts(&mut self, fresh: &[u8]) {
+        let tick = self.state.tick;
+        for &id in fresh {
+            let Some(live) = &mut self.state.live else {
+                return;
+            };
+            let v = live.actors[usize::from(id)];
+            live.actors[usize::from(id)].hurt_by = None;
+            let Some(by) = v.hurt_by.filter(|_| tick - v.hurt_at <= 300) else {
+                continue;
+            };
+            let rule = live.rule;
+            let a = &mut live.actors[usize::from(by)];
+            a.kos = a.kos.saturating_add(1);
+            if a.lives == 0 {
+                continue;
+            }
+            // The victim has already lost the life.
+            if rule & 1 != 0 || rule & 8 != 0 && v.lives + 1 > a.lives {
+                a.lives = (a.lives + 1).min(LIVE_TRIAL_LIVES);
+            }
+            if rule & 2 != 0
+                && let Some(w) = self.state.artificers.iter_mut().find(|w| w.id == by)
+                && w.standing()
+            {
+                w.hp = w.max_hp;
+            }
+        }
+    }
+
+    /// A blob of lava over the head of everyone in play with the fewest knockouts, unless all have the same.
+    pub(super) fn rain_on_the_idle(&mut self) {
+        let Some(live) = &self.state.live else { return };
+        if live.rule & 4 == 0 {
+            return;
+        }
+        let kos: Vec<(u8, (i32, i32), bool)> = self
+            .state
+            .artificers
+            .iter()
+            .filter(|w| live.actors[usize::from(w.id)].lives > 0)
+            .map(|w| {
+                let c = w.centre();
+                (live.actors[usize::from(w.id)].kos, (c.x, c.y), w.alive)
+            })
+            .collect();
+        let (Some(least), Some(most)) =
+            (kos.iter().map(|k| k.0).min(), kos.iter().map(|k| k.0).max())
+        else {
+            return;
+        };
+        let Some(&crate::tables::CalamityProps::LavaTide { mat, .. }) =
+            self.tables.calamity(crate::Calamity::LavaTide)
+        else {
+            return;
+        };
+        let key = super::ca::tick_key(self.state.seed, self.state.tick, 0x5241_494E);
+        for (_, (cx, cy), _) in kos.iter().filter(|k| k.0 == least && least < most && k.2) {
+            for y in cy - 44..cy - 32 {
+                for x in cx - 10..cx + 10 {
+                    if self.cell_mat(x, y) == Some(crate::MatId::AIR) {
+                        let (x, y) = (x as u16, y as u16);
+                        let lava = self.new_cell(mat, super::ca::cell_rng(key, x, y));
+                        self.put(x, y, lava);
+                    }
+                }
+            }
         }
     }
 
