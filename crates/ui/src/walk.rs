@@ -294,6 +294,10 @@ impl core::fmt::Display for CoverageReport {
 /// UI-2 exemptions: ids the headless stubs cannot produce yet, with the reason.
 pub const EXEMPT: &[(&str, &str)] = &[
     (
+        "toast.lobby.late_return",
+        "the stub has no stored-seat reload; live-reload-e2e exercises the real relay refusal",
+    ),
+    (
         "toast.lobby.host_left",
         "needs a room-closed event from the transport (F1/D3)",
     ),

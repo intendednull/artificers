@@ -63,8 +63,11 @@ fn overlap(a: ui::Rect, b: ui::Rect) -> bool {
 
 #[test]
 fn a_late_return_notice_leaves_watch_in_reach() {
+    use ui::shell::Storage;
     for size in [Vec2::new(667., 375.), Vec2::new(844., 390.)] {
-        let mut c = core::Core::with_mode(Mode::Real);
+        let mut c = core::Core::with_mode(Mode::Stub);
+        // This player already has a name. Startup must go straight to the Lab.
+        c.shell.storage.save(ui::model::keys::DISPLAY_NAME, b"Ada");
         c.manual_clock = true;
         c.layout_override = Some(LayoutMode::CompactTouch);
         let m = &mut c.shell.model;
@@ -107,6 +110,8 @@ fn a_late_return_notice_leaves_watch_in_reach() {
             app.update();
         }
         core::with(|c| {
+            assert!(!c.shell.model.waiting_for_name());
+            assert!(c.shell.snapshot().nodes[&ids::BTN_PARTY_WATCH.id()].enabled);
             let watch = c.bounds[&ids::BTN_PARTY_WATCH.id()];
             let notice = c.bounds[&ids::TOAST_LOBBY_LATE_RETURN.id()];
             assert!(watch.w >= 44 && watch.h >= 44);
