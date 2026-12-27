@@ -361,7 +361,7 @@ mod tests {
             }
             for i in 0..k {
                 all(k - 1, a, f);
-                a.swap(if k % 2 == 0 { i } else { 0 }, k - 1);
+                a.swap(if k.is_multiple_of(2) { i } else { 0 }, k - 1);
             }
         }
         for wet in [false, true] {
