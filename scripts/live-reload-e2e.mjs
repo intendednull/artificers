@@ -153,7 +153,7 @@ export async function reloadPlayer({host, guest, mobile, phase, until, requireSt
         if (!b.live) return false;
         requireState(b.your_seats?.length === 1 && b.your_seats[0] === seat
           && b.level_hash === g.level_hash, 'Reload changed seat or map');
-        if (b.catching_up && !captured) {
+        if (b.catching_up && !captured && b.tick > 720) {
           const since = Date.now();
           await shot(guest, 'live-reload-loading');
           picture = Date.now() - since;
