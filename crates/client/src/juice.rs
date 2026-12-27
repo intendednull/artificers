@@ -4864,6 +4864,64 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_watcher_sees_an_outlined_damage_number_above_the_player_hit() {
+        let (sim, _) = crate::play::tests::a_four_player_fight();
+        for view in [
+            Vec2::new(1280., 720.),
+            Vec2::new(844., 390.),
+            Vec2::new(667., 375.),
+        ] {
+            let mut app = fx_app(GameData::load().unwrap(), Config::defaults(), view);
+            app.insert_resource(WorldSource::Sim {
+                sim: Box::new(sim.clone()),
+                spawns: vec![],
+                books: vec![],
+            });
+            let at = sim::Px { x: 256, y: 144 };
+            let victim = {
+                let mut actors = app.world_mut().resource_mut::<Actors>();
+                actors.match_generation = 1;
+                actors.local_seat = None;
+                actors.artificers = sim.artificers();
+                actors.artificers[0].pos = at;
+                actors.artificers[0].id
+            };
+            app.world_mut().resource_mut::<CameraRig>().ppc = (view.y / 290.).round().max(1.);
+            app.world_mut().resource_mut::<SimClock>().frame_events = vec![SimEvent::Damage {
+                artificer: victim,
+                at,
+                amount: 17,
+                kind: DamageKind::Impact,
+                cause: sim::DamageCause::Hit,
+                by: Some(sim::SeatId(1)),
+                ticked: false,
+            }];
+            let mut draw = Schedule::default();
+            draw.add_systems((events, simulate).chain());
+            draw.run(app.world_mut());
+            app.world_mut()
+                .resource_mut::<SimClock>()
+                .frame_events
+                .clear();
+            draw.run(app.world_mut());
+            let world = app.world();
+            let j = world.resource::<Juice>();
+            let n = j.floaters.iter().find(|f| f.number.is_some()).unwrap();
+            let pos = world.get::<Transform>(n.root).unwrap().translation;
+            assert!(pos.y > 0. && pos.y < view.y / 2. && pos.x.abs() < 20.);
+            assert_eq!(
+                world.get::<Visibility>(n.root),
+                Some(&Visibility::Inherited)
+            );
+            for e in n.texts {
+                assert_eq!(world.get::<Text2d>(e).unwrap().0, "-17");
+            }
+            let ink = |e| world.get::<TextColor>(e).unwrap().0;
+            assert_ne!(ink(n.texts[4]), ink(n.texts[0]));
+        }
+    }
+
     /// A page that froze can show a knockout after the victim has dropped back in elsewhere. The
     /// effect belongs to where they fell. Without a new life it stays at the drawn body.
     #[test]

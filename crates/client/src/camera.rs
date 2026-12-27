@@ -598,9 +598,6 @@ fn drive_camera(
             rig.vel = Vec2::ZERO;
         }
     }
-    if watching && free == rig.follow {
-        crate::ui_view::core::with(|c| c.act(ui::UiAction::CameraFree(!rig.follow)));
-    }
     let active = actors.active();
     if active.map(|w| w.id) != rig.last_active {
         rig.last_active = active.map(|w| w.id);
@@ -657,7 +654,8 @@ fn drive_camera(
     }
     rig.ppc = ppc;
 
-    if rig.follow {
+    let extent = ((Vec2::new(gw, gh) + 2.) * 0.5 - view / (2. * ppc)).max(Vec2::ZERO);
+    if rig.follow || watching {
         let wpos = |p: sim::Px| cell_to_world(Vec2::new(p.x as f32, p.y as f32), actors.size);
         let phase = actors.turn.map(|t| t.phase);
         let target = if rig.picking {
@@ -686,28 +684,41 @@ fn drive_camera(
         } else {
             Vec2::ZERO
         };
-        let accel = (target - rig.center) * OMEGA * OMEGA - rig.vel * 2.0 * OMEGA;
-        rig.vel += accel * dt;
-        let v = rig.vel;
-        rig.center += v * dt;
+        if watching {
+            rig.update_watcher_follow(free, target, extent);
+            if free == rig.follow {
+                crate::ui_view::core::with(|c| c.act(ui::UiAction::CameraFree(!rig.follow)));
+            }
+        }
+        if rig.follow {
+            let accel = (target - rig.center) * OMEGA * OMEGA - rig.vel * 2.0 * OMEGA;
+            rig.vel += accel * dt;
+            let v = rig.vel;
+            rig.center += v * dt;
+        }
     }
 
     // Keep the view on the arena: centre an axis that fits, clamp one that doesn't.
-    let half = view / (2.0 * ppc);
-    let (ax, ay) = ((gw + 2.0) / 2.0, (gh + 2.0) / 2.0);
-    rig.center.x = if half.x >= ax {
-        0.0
-    } else {
-        rig.center.x.clamp(-ax + half.x, ax - half.x)
-    };
-    rig.center.y = if half.y >= ay {
-        0.0
-    } else {
-        rig.center.y.clamp(-ay + half.y, ay - half.y)
-    };
+    rig.center = rig.center.clamp(-extent, extent);
     if cfg.int_scale {
         rig.center = (rig.center * ppc).round() / ppc;
     }
+}
+
+impl CameraRig {
+    fn update_watcher_follow(&mut self, was_free: bool, target: Vec2, extent: Vec2) {
+        // A swipe that cannot move the picture leaves follow on. Once the
+        // watcher has moved away, a player arriving there cannot take it back.
+        let unmoved = !was_free && same_view(self.center, target, extent, self.ppc);
+        if extent == Vec2::ZERO || unmoved {
+            self.follow = true;
+        }
+    }
+}
+
+fn same_view(center: Vec2, target: Vec2, extent: Vec2, ppc: f32) -> bool {
+    let shown = |p: Vec2| (p.clamp(-extent, extent) * ppc).round();
+    shown(center) == shown(target)
 }
 
 /// Keep both basins clear of the tools at right and the charge strip
@@ -887,6 +898,39 @@ mod tests {
             target_size: UVec2::ZERO,
             picking: false,
         }
+    }
+
+    #[test]
+    fn a_watcher_can_only_leave_follow_if_the_picture_changes() {
+        let actor = Vec2::new(-220., 34.);
+        let swipe = Vec2::new(60., -30.);
+        assert!(same_view(swipe, actor, Vec2::ZERO, 1.));
+        let wide = Vec2::new(80., 0.);
+        assert!(same_view(Vec2::new(-100., -42.), actor, wide, 2.));
+        assert!(!same_view(swipe, actor, wide, 2.));
+        assert!(same_view(
+            actor + Vec2::splat(0.1),
+            actor,
+            Vec2::splat(250.),
+            2.
+        ));
+        assert!(!same_view(actor + Vec2::Y, actor, Vec2::splat(250.), 2.));
+    }
+
+    #[test]
+    fn a_turn_at_the_same_corner_does_not_take_back_a_free_camera() {
+        let extent = Vec2::new(91., 94.);
+        let mut camera = rig(-extent, 1., Vec2::new(844., 390.));
+        camera.follow = false;
+        camera.update_watcher_follow(false, Vec2::splat(240.), extent);
+        assert!(!camera.follow);
+        for target in [Vec2::splat(-240.), Vec2::splat(240.)] {
+            camera.update_watcher_follow(true, target, extent);
+            assert!(!camera.follow);
+            assert_eq!(camera.center, -extent);
+        }
+        camera.update_watcher_follow(true, Vec2::splat(240.), Vec2::ZERO);
+        assert!(camera.follow);
     }
 
     #[test]

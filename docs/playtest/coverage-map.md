@@ -182,8 +182,10 @@ Vial, Volta, Zephyr).
   shutdown over WebSockets. `net/tests/session.rs` checks convergence after watcher reconnect.
 - `scripts/ui-walk.mjs --watching` uses two players and a watcher. The friends and friends-phone
   release parts include this walk. It checks names, casting controls, reload, leaving, turn hashes,
-  the result and joining the next room. At 844×390 and 667×375 the watcher drags from the
-  player's thumbstick position and taps Follow again. The client layout tests
+  the result and joining the next room. At 844×390 and 667×375 the watcher swipes the fitted
+  map, zooms in, drags from the player's thumbstick position and taps Follow again.
+  `a_watcher_sees_an_outlined_damage_number_above_the_player_hit` checks the damage text at
+  both sizes and on desktop. The client layout tests
   `watching_on_a_phone_*` check the actual joystick overlay and control bounds at both sizes.
 - `a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone` measures the header for a host
   and a guest with 44 px side insets at both sizes, during map sync and after it.

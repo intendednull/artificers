@@ -12,6 +12,10 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**Following a turn.** Swiping a map that already fit could offer Follow again while the
+camera stayed still. The phone walk checks both fit and zoom. Keep watcher controls clear
+of the right edge and name the player in retreat (`a_watcher_sees_whose_retreat_it_is`).
+
 **Watching regression watch.** A spectator Hello previously admitted an invisible viewer with a
 room code. Removing the last owned lobby seat could also leave a hidden connection. Keep
 `a_spectator_hello_is_refused_outside_local_rooms` and

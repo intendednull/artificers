@@ -1016,6 +1016,7 @@ impl UiModel {
                 .and_then(|s| self.room.as_ref()?.lobby.seats.get(usize::from(s.0)))
                 .map(|s| s.name.as_str());
             match name {
+                Some(n) if phase == Some(TurnPhase::Retreat) => format!("{n}’s retreat"),
                 Some(n) if self.layout == crate::LayoutMode::CompactTouch => {
                     format!("Watching · {n}")
                 }
@@ -2003,6 +2004,36 @@ mod tests {
         assert!(m.watching());
         assert_eq!(m.room().unwrap().seat, Some(SeatId(0)));
         assert!(m.view().nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
+    }
+
+    #[test]
+    fn a_watcher_sees_whose_retreat_it_is() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: None,
+        });
+        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
+            m.set_layout(layout);
+            for (seat, name) in [(0, "Morgana"), (1, "Hecate")] {
+                m.update(UiAction::HudFacts(Box::new(HudFacts {
+                    phase: Some(TurnPhase::Retreat),
+                    active_seat: Some(SeatId(seat)),
+                    ticks_left: Some(144),
+                    ..Default::default()
+                })));
+                let snap = m.view();
+                assert_eq!(
+                    snap.nodes[&ids::HUD_BANNER_TURN.id()].value,
+                    Some(format!("{name}’s retreat"))
+                );
+                assert_eq!(
+                    snap.nodes[&ids::HUD_BAR_RETREAT.id()].value.as_deref(),
+                    Some("2.4s")
+                );
+                assert!(!snap.nodes.contains_key(&ids::HUD_SELECTED_SPELL.id()));
+            }
+        }
     }
 
     #[test]
