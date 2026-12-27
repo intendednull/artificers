@@ -33,6 +33,10 @@ pub const HANDOFF_DEADLINE_MS: u64 = 20_000;
 pub(crate) const HANDOFF_BUDGET_BYTES: usize = 32 << 20;
 /// Minimum byte weight reserved for one room handoff.
 pub(crate) const MIN_HANDOFF_BYTES: usize = 64 << 10;
+/// Pause before retrying a room handoff after a sibling answered `429 Too Many Requests`.
+const HANDOFF_BUSY_RETRY_MS: u64 = 500;
+/// After this long receiving only `429` busy answers, fall back to running locally.
+const HANDOFF_BUSY_LIMIT_MS: u64 = 60_000;
 /// Room tasks pump at least this often (deadlines, silence) even without traffic.
 const TICK: Duration = Duration::from_millis(100);
 
@@ -502,6 +506,8 @@ struct DrainState {
     since: u64,
     start_turn: Option<Turn>,
     fallback: bool,
+    retry_at: u64,
+    busy_since: Option<u64>,
 }
 
 enum HandoffResult {
@@ -511,6 +517,8 @@ enum HandoffResult {
     Fallback,
     /// Outgoing handoff byte budget is full; room keeps running and retries next pump.
     Deferred,
+    /// Receiver answered `429` busy before reading the body; pause before retrying.
+    Busy,
 }
 
 /// Exports the room, posts it to a sibling, and on `Adopted` or `Ambiguous` deletes the room and
@@ -542,7 +550,7 @@ async fn try_handoff(
             let label = match outcome {
                 AdoptOutcome::Adopted => "handed_off",
                 AdoptOutcome::Ambiguous => "ambiguous_deleted",
-                AdoptOutcome::Refused => unreachable!(),
+                AdoptOutcome::Busy | AdoptOutcome::Refused => unreachable!(),
             };
             println!(
                 "relay: handoff machine={} outcome={label}",
@@ -554,6 +562,13 @@ async fn try_handoff(
                 t.close();
             }
             HandoffResult::Done
+        }
+        AdoptOutcome::Busy => {
+            println!(
+                "relay: handoff machine={} outcome=deferred(busy)",
+                rooms.machine_id
+            );
+            HandoffResult::Busy
         }
         AdoptOutcome::Refused => {
             println!(
@@ -654,42 +669,28 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                     _ => None,
                 }),
                 fallback: false,
+                retry_at: 0,
+                busy_since: None,
             });
             if !ds.fallback {
-                match phase {
+                let attempt = match phase {
                     RoomPhase::Over | RoomPhase::Desynced { .. } => {
                         handoff_pending.store(false, Ordering::SeqCst);
+                        false
                     }
                     RoomPhase::Lobby
                         if host.room().player_connections() == 0
                             && host.room().lobby().seats.is_empty() =>
                     {
                         handoff_pending.store(false, Ordering::SeqCst);
+                        false
                     }
-                    RoomPhase::Lobby => {
-                        match try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
-                            HandoffResult::Done => return,
-                            HandoffResult::Fallback => {
-                                ds.fallback = true;
-                                handoff_pending.store(false, Ordering::SeqCst);
-                            }
-                            HandoffResult::Deferred => {}
-                        }
-                    }
+                    RoomPhase::Lobby => true,
                     RoomPhase::Playing { turn, .. } => {
                         let quorum_reached = ds.start_turn.is_some_and(|t0| turn != t0);
                         let deadline_hit = now.saturating_sub(ds.since)
                             >= rooms.handoff_deadline_ms.load(Ordering::Relaxed);
-                        if quorum_reached || deadline_hit || host.room().player_connections() == 0 {
-                            match try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
-                                HandoffResult::Done => return,
-                                HandoffResult::Fallback => {
-                                    ds.fallback = true;
-                                    handoff_pending.store(false, Ordering::SeqCst);
-                                }
-                                HandoffResult::Deferred => {}
-                            }
-                        }
+                        quorum_reached || deadline_hit || host.room().player_connections() == 0
                     }
                     RoomPhase::Live { tick, .. } => {
                         let checkpoint_reached = ds
@@ -697,17 +698,24 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                             .is_some_and(|t0| tick / proto::LIVE_HASH_INTERVAL_TICKS != t0);
                         let deadline_hit = now.saturating_sub(ds.since)
                             >= rooms.handoff_deadline_ms.load(Ordering::Relaxed);
-                        if checkpoint_reached
-                            || deadline_hit
-                            || host.room().player_connections() == 0
-                        {
-                            match try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
-                                HandoffResult::Done => return,
-                                HandoffResult::Fallback => {
-                                    ds.fallback = true;
-                                    handoff_pending.store(false, Ordering::SeqCst);
-                                }
-                                HandoffResult::Deferred => {}
+                        checkpoint_reached || deadline_hit || host.room().player_connections() == 0
+                    }
+                };
+                if attempt && now >= ds.retry_at {
+                    match try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
+                        HandoffResult::Done => return,
+                        HandoffResult::Fallback => {
+                            ds.fallback = true;
+                            handoff_pending.store(false, Ordering::SeqCst);
+                        }
+                        HandoffResult::Deferred => {}
+                        HandoffResult::Busy => {
+                            let first = *ds.busy_since.get_or_insert(now);
+                            if now.saturating_sub(first) >= HANDOFF_BUSY_LIMIT_MS {
+                                ds.fallback = true;
+                                handoff_pending.store(false, Ordering::SeqCst);
+                            } else {
+                                ds.retry_at = now.saturating_add(HANDOFF_BUSY_RETRY_MS);
                             }
                         }
                     }

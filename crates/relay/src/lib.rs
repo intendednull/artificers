@@ -64,8 +64,6 @@ const CODE_DRAWS: usize = 8;
 const MAX_ADOPT_BODY: usize = 12 * 1024 * 1024;
 /// Time limit for reading an incoming `/internal/adopt` body.
 const ADOPT_BODY_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-/// Time limit for waiting on incoming handoff byte budget.
-const ADOPT_BUDGET_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -1231,28 +1229,13 @@ async fn adopt(State(app): State<Arc<App>>, uri: Uri, headers: HeaderMap, body: 
         return (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response();
     }
     let weight = declared_len.clamp(rooms::MIN_HANDOFF_BYTES, rooms::HANDOFF_BUDGET_BYTES) as u32;
-    let Ok(Ok(_permit)) = tokio::time::timeout(
-        ADOPT_BUDGET_WAIT_TIMEOUT,
-        app.handoff_in.acquire_many(weight),
-    )
-    .await
-    else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "handoff busy").into_response();
+    let Ok(_permit) = app.handoff_in.try_acquire_many(weight) else {
+        println!(
+            "relay: handoff machine={} outcome=refused(busy)",
+            app.machine_id
+        );
+        return (StatusCode::TOO_MANY_REQUESTS, "handoff busy").into_response();
     };
-    if app.rooms.draining() {
-        println!(
-            "relay: handoff machine={} outcome=refused(draining)",
-            app.machine_id
-        );
-        return (StatusCode::SERVICE_UNAVAILABLE, "draining").into_response();
-    }
-    if app.rooms.count() >= app.max_rooms {
-        println!(
-            "relay: handoff machine={} outcome=refused(capacity)",
-            app.machine_id
-        );
-        return (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response();
-    }
     let body = match tokio::time::timeout(
         ADOPT_BODY_READ_TIMEOUT,
         axum::body::to_bytes(body, declared_len.min(MAX_ADOPT_BODY)),

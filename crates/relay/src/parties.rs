@@ -973,7 +973,7 @@ pub async fn adopt_party_with_timeout(
         match post_adopt(addr, &path, body, timeout).await {
             AdoptOutcome::Adopted => return AdoptOutcome::Adopted,
             AdoptOutcome::Ambiguous => return AdoptOutcome::Ambiguous,
-            AdoptOutcome::Refused => continue,
+            AdoptOutcome::Busy | AdoptOutcome::Refused => continue,
         }
     }
     AdoptOutcome::Refused
@@ -1797,7 +1797,7 @@ async fn try_party_handoff(
             let label = match outcome {
                 AdoptOutcome::Adopted => "handed_off",
                 AdoptOutcome::Ambiguous => "ambiguous_deleted",
-                AdoptOutcome::Refused => unreachable!(),
+                AdoptOutcome::Busy | AdoptOutcome::Refused => unreachable!(),
             };
             println!(
                 "relay: party_handoff machine={} party={log_id} outcome={label}",
@@ -1811,7 +1811,7 @@ async fn try_party_handoff(
             }
             true
         }
-        AdoptOutcome::Refused => {
+        AdoptOutcome::Busy | AdoptOutcome::Refused => {
             println!(
                 "relay: party_handoff machine={} party={log_id} outcome=refused(fallback)",
                 parties.machine_id
