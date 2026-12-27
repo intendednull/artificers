@@ -19,67 +19,85 @@ pub struct OpeningMove {
     pub tip: &'static str,
 }
 
-// These are starting points for a player who has not moved. Keyed by
-// the trusted arena in the catalog, never a title received from the room.
-// See docs/playtest/opening-guides.md for the measurements.
-fn attack_tip(book: &str, arena: Option<&str>) -> &'static str {
-    let Some(arena) = arena else {
-        return match book {
-            "Volta" => "Bank off a wall",
-            "Vial" => "Lob past cover",
-            "Geoclast" => "Bury a route",
-            "Zephyr" => "Ignite a cloud",
-            _ => "Aim at a ledge",
-        };
+/// The first attack of a ready-made book: the shortcut and what to do with it.
+///
+/// Keyed by the trusted arena in the catalog, never a title received from the room. Every number,
+/// "Step in" and "Aim straight at them" is measured from today's starting places: it hits from both sides,
+/// also a little beside, and never hurts the caster. `opening_tips` checks that in CI and finds new ones
+/// (docs/playtest/opening-guides.md). Where no shot does, the advice promises none.
+fn attack(book: &str, arena: Option<&str>) -> (u8, &'static str) {
+    const FIRST: u8 = 0;
+    const SECOND: u8 = 1;
+    const THIRD: u8 = 2;
+    const FIFTH: u8 = 4;
+    const SEVENTH: u8 = 6;
+    let general = match book {
+        "Volta" => "Bank off a wall",
+        "Vial" => "Lob past cover",
+        "Geoclast" => "Bury a route",
+        "Zephyr" => "Ignite a cloud",
+        _ => "Aim at a ledge",
     };
-    // The lob, bouncing arc, acid trail and Drill Bit have different
-    // trajectories. Recheck the real starter spells on any recipe change.
-    let arena = arena.strip_prefix("The ").unwrap_or(arena);
-    match (arena, book) {
-        ("Mossfall Vale", "Geoclast") => "Drain the pond",
-        ("Mossfall Vale", _) => "Aim down the slope",
-        ("Helix Laboratory", "Volta") => "Arc through water",
-        ("Helix Laboratory", _) => "Break a vessel",
-        ("Cinder Rail", "Ignis") => "Ignite a wagon",
-        ("Cinder Rail", _) => "Aim along the rail",
-        ("Sunken Orchard", "Ignis") => "Burn a branch",
-        ("Sunken Orchard", _) => "Aim low in low G",
-        ("Drowned Apothecary", "Ignis") => "Try 42° · 100%",
-        ("Drowned Apothecary", "Volta") => "Try 27° · 100%",
-        ("Drowned Apothecary", "Vial") => "Try 20° · 100%",
-        ("Drowned Apothecary", _) => "Try 21° · 100%",
-        ("Gallows Bridges", "Ignis") => "Try 56° · 100%",
-        ("Gallows Bridges", "Volta") => "Try 55° · 75%",
-        ("Gallows Bridges", "Vial") => "Try 50° · 75%",
-        ("Gallows Bridges", _) => "Try 42° · 74%",
-        ("Powder Mill" | "Skyforge Aqueducts", "Ignis") => "Step in · 44° full",
-        ("Powder Mill", _) => "Try 25° · 95%",
-        ("Crystal Conduit", "Ignis") => "Try 20° · 100%",
-        ("Crystal Conduit", "Volta") => "Try 50° · 100%",
-        ("Crystal Conduit", _) => "Try 10° · 100%",
-        ("Alchemist's Cistern" | "Volcanic Forge" | "Acid Catacombs", "Ignis") => "Try 44° · 100%",
-        ("Alchemist's Cistern", _) | ("Volcanic Forge" | "Acid Catacombs", "Volta") => {
-            "Try 20° · 100%"
+    let arena = arena.unwrap_or_default();
+    match (arena.strip_prefix("The ").unwrap_or(arena), book) {
+        // What the arena itself offers (`a_starter_can_trigger_each_landmark_from_either_side`).
+        ("Mossfall Vale", "Geoclast") => (THIRD, "Drain the pond"),
+        ("Helix Laboratory", "Ignis") => (THIRD, "Break a vessel"),
+        ("Cinder Rail", "Ignis") => (THIRD, "Ignite a wagon"),
+        ("Sunken Orchard", "Ignis") => (THIRD, "Burn a branch"),
+        // A shelf or a pillar stops every lob here. The dart flies level between them.
+        ("Drowned Apothecary" | "Crystal Conduit" | "Volcanic Forge", "Ignis") => {
+            (FIRST, "Aim straight at them")
         }
-        ("Skyforge Aqueducts", "Volta") => "Try 24° · 100%",
-        ("Frozen Reliquary", "Ignis") | ("Volcanic Forge" | "Skyforge Aqueducts", _) => {
-            "Try 23° · 100%"
-        }
-        ("Frozen Reliquary", _) => "Try 13° · 100%",
-        ("Acid Catacombs", _) => "Try 22° · 100%",
-        ("Obsidian Spire", "Ignis") => "Try 27° · 100%",
-        ("Obsidian Spire", _) => "Try 14° · 100%",
-        ("Belltower Foundry", "Ignis") => "Try 30° · 100%",
-        ("Belltower Foundry", _) => "Try 15° · 100%",
-        _ => attack_tip(book, None),
+        ("Acid Catacombs", "Ignis") => (THIRD, "Step in · 45° full"),
+        ("Acid Catacombs", "Volta") => (THIRD, "Try 10° · 100%"),
+        ("Acid Catacombs", "Vial") => (THIRD, "Try 23° · 100%"),
+        ("Acid Catacombs", "Geoclast") => (THIRD, "Try 21° · 100%"),
+        ("Alchemist's Cistern", "Ignis") => (THIRD, "Try 35° · 100%"),
+        ("Alchemist's Cistern", "Volta") => (THIRD, "Try 18° · 100%"),
+        ("Alchemist's Cistern", "Vial") => (THIRD, "Try 20° · 100%"),
+        ("Alchemist's Cistern", "Geoclast") => (THIRD, "Try 18° · 100%"),
+        ("Cinder Rail", "Volta") => (THIRD, "Try 15° · 100%"),
+        ("Cinder Rail", "Vial") => (SECOND, "Try 17° · 100%"),
+        ("Cinder Rail", "Geoclast") => (THIRD, "Try 16° · 100%"),
+        ("Frozen Reliquary", "Ignis") => (THIRD, "Try 23° · 100%"),
+        ("Frozen Reliquary", "Volta") => (THIRD, "Try 13° · 100%"),
+        ("Frozen Reliquary", "Vial") => (THIRD, "Try 14° · 100%"),
+        ("Frozen Reliquary", "Geoclast") => (THIRD, "Try 16° · 100%"),
+        ("Gallows Bridges", "Ignis") => (THIRD, "Try 59° · 100%"),
+        ("Gallows Bridges", "Volta") => (FIFTH, "Try 44° · 100%"),
+        ("Gallows Bridges", "Vial") => (THIRD, "Step in · 44° full"),
+        ("Gallows Bridges", "Geoclast") => (SEVENTH, "Try 50° · 76%"),
+        ("Helix Laboratory", "Volta") => (THIRD, "Try 18° · 100%"),
+        ("Helix Laboratory", "Vial") => (THIRD, "Step in · 19° full"),
+        ("Helix Laboratory", "Geoclast") => (THIRD, "Try 37° · 100%"),
+        ("Mossfall Vale", "Ignis") => (THIRD, "Try 29° · 100%"),
+        ("Mossfall Vale", "Volta") => (THIRD, "Try 17° · 100%"),
+        ("Mossfall Vale", "Vial") => (THIRD, "Step in · 16° full"),
+        ("Obsidian Spire", "Ignis") => (THIRD, "Try 24° · 100%"),
+        ("Obsidian Spire", "Volta") => (THIRD, "Try 17° · 90%"),
+        ("Obsidian Spire", "Vial") => (THIRD, "Step in · 13° full"),
+        ("Obsidian Spire", "Geoclast") => (SEVENTH, "Try 13° · 100%"),
+        ("Powder Mill", "Ignis") => (THIRD, "Step in · 45° full"),
+        ("Powder Mill", "Volta") => (THIRD, "Try 29° · 90%"),
+        ("Powder Mill", "Vial") => (THIRD, "Try 27° · 100%"),
+        ("Powder Mill", "Geoclast") => (THIRD, "Try 43° · 84%"),
+        ("Skyforge Aqueducts", "Ignis") => (FIFTH, "Try 24° · 100%"),
+        ("Skyforge Aqueducts", "Volta" | "Geoclast") => (THIRD, "Try 24° · 100%"),
+        ("Skyforge Aqueducts", "Vial") => (THIRD, "Step in · 24° full"),
+        ("Sunken Orchard", "Volta") => (FIFTH, "Try 25° · 100%"),
+        ("Sunken Orchard", "Vial") => (SECOND, "Try 29° · 100%"),
+        ("Sunken Orchard", "Geoclast") => (THIRD, "Try 26° · 70%"),
+        _ => (THIRD, general),
     }
 }
 
 fn first_moves(name: &str, arena: Option<&str>) -> Option<[OpeningMove; 3]> {
+    let (slot, tip) = attack(name, arena);
     let attack = OpeningMove {
-        slot: 2,
+        slot,
         role: "Attack",
-        tip: attack_tip(name, arena),
+        tip,
     };
     let build = |slot, tip| OpeningMove {
         slot,
@@ -1147,7 +1165,19 @@ impl UiModel {
             .presets
             .iter()
             .find(|p| p.spells[..4] == book.spells[..4])
-            .and_then(|p| first_moves(&p.name, arena))
+            .and_then(|p| {
+                let moves = first_moves(&p.name, arena)?;
+                // The attack can be one of the later shortcuts, which the player may have changed.
+                let same = |m: &OpeningMove| {
+                    let spell = |b: &sim::Spellbook| b.slot(m.slot).map(|(s, _)| s.0.clone());
+                    spell(p) == spell(book)
+                };
+                if moves.iter().all(same) {
+                    Some(moves)
+                } else {
+                    first_moves(&p.name, None)
+                }
+            })
     }
 
     pub(super) fn lobby_click(&mut self, id: &QaId) -> Vec<UiEffect> {
@@ -1834,7 +1864,7 @@ mod tests {
         book.name = "Ignis".into();
         lobby.seats[0].spellbook = Some(book.clone());
         sh.act(UiAction::LobbyChanged(Box::new(lobby.clone())));
-        assert_eq!(sh.model.lobby_openers().unwrap()[0].tip, "Try 27° · 100%");
+        assert_eq!(sh.model.lobby_openers().unwrap()[0].tip, "Bank off a wall");
         book.spells.swap(0, 1);
         lobby.seats[0].spellbook = Some(book);
         sh.act(UiAction::LobbyChanged(Box::new(lobby.clone())));

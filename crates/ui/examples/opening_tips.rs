@@ -1,23 +1,39 @@
-//! Check the recommendations presented by the lobby. Each pair uses
-//! the same sim and idle target. A card showing Step adds 20 movement
-//! ticks toward the centre, then six ticks of rest before the cast.
-//! Run with `cargo run --locked -p ui --example opening_tips`.
-//! `--nearby` checks small manual aiming errors using separate seeds.
-//! `--smoke` checks the full roster with one seed per numeric setting.
-//! `--verify` requires each advertised shot to hit from either ledge, up to two degrees beside it too.
-//! `--search` measures new ones, after a change of starting places, recipes or rules.
-//! Landmark and technique tips go to stderr. They have no numeric aim.
+//! The lobby's aiming tips, fired as the lobby shows them, from today's starting places on every map.
+//!
+//! `cargo run -p ui --example opening_tips` prints every shot, `-- --search` measures new tips after a change of
+//! starting places, recipes or rules (about ten minutes on four cores). CI runs the tests in here: a tip hits from
+//! both ledges, also a little beside, and never hurts the caster. docs/playtest/opening-guides.md has the results.
 
 use sim::{Act, MatchConfig, Needs, Sim, SimEvent, TeamId, TickInput};
 use std::sync::Arc;
-use ui::{Catalog, UiAction, docs::LevelDoc, ids, shell::HeadlessShell};
+use ui::{Catalog, UiAction, docs::LevelDoc, ids, model::OpeningMove, shell::HeadlessShell};
 
-fn read_setting(text: &str) -> Option<(i32, u8)> {
-    if let Some(step) = text.strip_prefix("Step in · ") {
-        return Some((step.strip_suffix("° full")?.parse().ok()?, 100));
+/// What a card tells the player to do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Advice {
+    /// "Try 42° · 100%", or after a step towards the rival "Step in · 44° full".
+    Lob { step: bool, degrees: i32, power: u8 },
+    /// "Aim straight at them": with the pointer on the rival, however hard.
+    Straight,
+}
+
+fn read(tip: &str) -> Option<Advice> {
+    if tip == "Aim straight at them" {
+        return Some(Advice::Straight);
     }
-    let (a, p) = text.strip_prefix("Try ")?.split_once("° · ")?;
-    Some((a.parse().ok()?, p.strip_suffix('%')?.parse().ok()?))
+    if let Some(step) = tip.strip_prefix("Step in · ") {
+        return Some(Advice::Lob {
+            step: true,
+            degrees: step.strip_suffix("° full")?.parse().ok()?,
+            power: 100,
+        });
+    }
+    let (degrees, power) = tip.strip_prefix("Try ")?.split_once("° · ")?;
+    Some(Advice::Lob {
+        step: false,
+        degrees: degrees.parse().ok()?,
+        power: power.strip_suffix('%')?.parse().ok()?,
+    })
 }
 
 fn opening(
@@ -46,25 +62,25 @@ fn opening(
     panic!("opening turn unavailable");
 }
 
-/// What the third shortcut does, which the Attack card names.
-fn cast(sim: &Sim, degrees: i32, power: u8) -> (u32, u32, u32) {
-    cast_slot(sim, 2, degrees, power)
+/// Elevation in 65536ths of a turn, positive upwards.
+const fn turn(degrees: i32) -> i32 {
+    degrees * 65_536 / 360
 }
 
-fn cast_slot(sim: &Sim, spell: u8, degrees: i32, power: u8) -> (u32, u32, u32) {
+/// One cast towards the rival and three seconds after it: damage to them and to the caster.
+fn cast(sim: &Sim, slot: u8, elevation: i32, power: u8) -> (u32, u32) {
     let mut sim = sim.clone();
     let me = sim.turn().active_artificer.unwrap();
-    let art = sim.artificers();
-    let from = art.iter().find(|a| a.id == me).unwrap();
-    let foe = art.iter().find(|a| a.id != me).unwrap();
-    assert_eq!(from.cooldowns[usize::from(spell)], 0);
-    let elevation = degrees * 65536 / 360;
+    let all = sim.artificers();
+    let from = all.iter().find(|a| a.id == me).unwrap();
+    let foe = all.iter().find(|a| a.id != me).unwrap();
+    assert_eq!(from.cooldowns[usize::from(slot)], 0);
     let aim = if from.pos.x < foe.pos.x {
         elevation
     } else {
-        32768 - elevation
+        32_768 - elevation
     } as u16;
-    let (mut them, mut us, mut blasts) = (0, 0, 0);
+    let (mut them, mut us) = (0, 0);
     let mut events = Vec::new();
     let mut fired = false;
     for tick in 0..180 {
@@ -72,7 +88,7 @@ fn cast_slot(sim: &Sim, spell: u8, degrees: i32, power: u8) -> (u32, u32, u32) {
         sim.tick(
             TickInput {
                 aim,
-                act: (tick == 0).then_some(Act::Cast { slot: spell, power }),
+                act: (tick == 0).then_some(Act::Cast { slot, power }),
                 ..TickInput::default()
             },
             &mut events,
@@ -80,20 +96,19 @@ fn cast_slot(sim: &Sim, spell: u8, degrees: i32, power: u8) -> (u32, u32, u32) {
         for ev in &events {
             match *ev {
                 SimEvent::Cast {
-                    artificer, slot, ..
-                } if artificer == me && slot == spell => fired = true,
+                    artificer, slot: s, ..
+                } if artificer == me && s == slot => fired = true,
                 SimEvent::Damage {
                     artificer, amount, ..
                 } if artificer == me => us += u32::from(amount),
                 SimEvent::Damage { amount, .. } => them += u32::from(amount),
-                SimEvent::Explosion { .. } => blasts += 1,
                 SimEvent::InputRejected { .. } => panic!("opening rejected"),
                 _ => {}
             }
         }
     }
     assert!(fired);
-    (them, us, blasts)
+    (them, us)
 }
 
 /// Walks towards the rival, 20 ticks as a card with Step says, and rests for six.
@@ -128,6 +143,8 @@ const ENDS: [u64; 2] = [7, 42];
 const FRESH: [u64; 6] = [500, 501, 620, 621, 622, 623];
 /// How far beside the tip a shot must still hit, in degrees.
 const ROOM: i32 = 2;
+/// Arenas and books whose card names a shot. The others give advice or name something in the arena.
+const TIPS: usize = 43;
 
 /// The angle with the most room around it: it hits from both ledges and never hurts the caster, on the
 /// fresh seeds as well. Full power first, which is the easiest to repeat, and standing still first.
@@ -144,8 +161,8 @@ fn search() {
         for (id, level) in &levels {
             let (t, books) = (&t, &books);
             scope.spawn(move || {
-                let cfg = duel_config(t, level);
                 for book in books {
+                    let (cfg, _) = lobby(t, books, level, book);
                     println!("{}", best(t, id, level, book, &cfg));
                 }
             });
@@ -194,8 +211,8 @@ fn best(
         let shot = |sims: &[Sim], angle, power| {
             let mut least = u32::MAX;
             for s in sims {
-                match cast_slot(s, slot, angle, power) {
-                    (them @ 1.., 0, _) => least = least.min(them),
+                match cast(s, slot, turn(angle), power) {
+                    (them @ 1.., 0) => least = least.min(them),
                     _ => return 0,
                 }
             }
@@ -225,10 +242,16 @@ fn best(
     format!("NONE {id} {}", book.name)
 }
 
-/// What Quick Duel sets up for this arena.
-fn duel_config(t: &Arc<sim::Tables>, level: &content::LevelData) -> MatchConfig {
+/// What Quick Duel sets up for this arena, and the Attack card it shows with this book.
+fn lobby(
+    t: &Arc<sim::Tables>,
+    books: &[sim::Spellbook],
+    level: &content::LevelData,
+    book: &sim::Spellbook,
+) -> (MatchConfig, OpeningMove) {
     let mut catalog = Catalog::stub();
     catalog.tables = t.clone();
+    catalog.presets = books.to_vec();
     catalog.arenas = vec![(level.meta.title.clone(), LevelDoc::from_level_data(level))];
     let mut sh = HeadlessShell::with_catalog(Arc::new(catalog));
     sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
@@ -237,229 +260,135 @@ fn duel_config(t: &Arc<sim::Tables>, level: &content::LevelData) -> MatchConfig 
         id: ids::SELECT_LOBBY_MAP.id(),
         option: level.meta.title.clone(),
     });
+    sh.act(UiAction::Select {
+        id: ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap(),
+        option: format!("{} · ready-made", book.name),
+    });
     let cfg = sh.model.room().unwrap().lobby.config.clone();
     assert_eq!(cfg.gravity, level.meta.gravity().unwrap());
     assert_eq!(cfg.wind, level.meta.wind());
-    cfg
+    assert_eq!(sh.model.lobby_book(), Some(book));
+    (cfg, sh.model.lobby_openers().unwrap()[0])
 }
 
-fn main() {
-    if std::env::args().any(|v| v == "--search") {
-        return search();
-    }
-    measure(
-        std::env::args().any(|v| v == "--nearby"),
-        std::env::args().any(|v| v == "--smoke"),
-        std::env::args().any(|v| v == "--verify"),
-    );
-}
-
-fn measure(nearby: bool, smoke: bool, verify: bool) {
-    let mut checked = 0;
-    let mut misses = Vec::new();
-    let set = content::load(&content::builtin::files()).unwrap();
-    let t = Arc::new(content::compile(&set).unwrap());
-    let books: Vec<_> = content::starter::books(&t)
-        .unwrap()
-        .into_iter()
-        .map(|(book, _)| book)
-        .collect();
-    let levels = content::builtin::levels().unwrap();
-    let mut catalog = Catalog::stub();
-    catalog.tables = t.clone();
-    catalog.presets = books.clone();
-    catalog.arenas = levels
-        .iter()
-        .map(|(_, l)| (l.meta.title.clone(), LevelDoc::from_level_data(l)))
-        .collect();
-    let mut sh = HeadlessShell::with_catalog(Arc::new(catalog));
-    sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
-    sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
-    println!("arena,book,seed,guide,angle,power,walk,angle_offset,power_offset,foe,self,blasts");
-    for (id, level) in &levels {
-        sh.act(UiAction::Select {
-            id: ids::SELECT_LOBBY_MAP.id(),
-            option: level.meta.title.clone(),
-        });
-        let cfg = sh.model.room().unwrap().lobby.config.clone();
-        assert_eq!(cfg.gravity, level.meta.gravity().unwrap(), "{id}");
-        assert_eq!(cfg.wind, level.meta.wind(), "{id}");
-        for book in &books {
-            sh.act(UiAction::Select {
-                id: ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap(),
-                option: format!("{} · ready-made", book.name),
-            });
-            let hint = sh.model.lobby_openers().unwrap()[0];
-            assert_eq!(sh.model.lobby_book(), Some(book));
-            let Some(new) = read_setting(hint.tip) else {
-                assert!(!hint.tip.contains('°'), "malformed guide {}", hint.tip);
-                eprintln!("{id},{}: {}", book.name, hint.tip);
-                continue;
-            };
-            assert_eq!(hint.slot, 2);
-            let step = hint.tip.starts_with("Step in · ");
-            let old = if book.name == "Volta" {
-                (25, 55)
-            } else {
-                (45, 100)
-            };
-            let seeds = if verify {
-                vec![7, 42]
-            } else if smoke {
-                vec![620]
-            } else if nearby {
-                vec![500, 501]
-            } else {
-                (620..640).collect()
-            };
-            for seed in seeds {
-                let sim = opening(&t, level, book, seed, cfg.clone());
-                for (kind, (angle, power)) in [("book", old), ("arena", new)] {
-                    if verify && kind == "book" {
-                        continue;
-                    }
-                    let walk = kind == "arena" && step;
-                    let mut ready = sim.clone();
-                    if walk {
-                        let me = ready.turn().active_artificer.unwrap();
-                        let players = ready.artificers();
-                        let toward = if players.iter().find(|a| a.id == me).unwrap().pos.x
-                            < players.iter().find(|a| a.id != me).unwrap().pos.x
-                        {
-                            sim::buttons::RIGHT
-                        } else {
-                            sim::buttons::LEFT
-                        };
-                        let mut events = Vec::new();
-                        for tick in 0..26 {
-                            events.clear();
-                            ready.tick(
-                                TickInput {
-                                    buttons: if tick < 20 { toward } else { 0 },
-                                    ..TickInput::default()
-                                },
-                                &mut events,
-                            );
-                        }
-                    }
-                    let errors: &[(i32, i16)] = if nearby {
-                        &[(0, 0), (-1, 0), (1, 0), (0, -2), (0, 2)]
-                    } else {
-                        &[(0, 0)]
-                    };
-                    for &(da, dp) in errors {
-                        let p = (i16::from(power) + dp).clamp(5, 100) as u8;
-                        if dp != 0 && p == power {
-                            continue;
-                        }
-                        let (them, us, blasts) = cast(&ready, angle + da, p);
-                        if verify && da == 0 && dp == 0 {
-                            checked += 1;
-                            if them == 0 || us > 0 {
-                                misses.push((id, &book.name, seed, them, us));
-                            }
-                        }
-                        println!(
-                            "{id},{},{seed},{kind},{angle},{power},{walk},{da},{dp},{them},{us},{blasts}",
-                            book.name
-                        );
-                    }
-                }
-            }
+/// Every way a player may follow the tip and still has to hit: `(walk, elevation, power)`.
+fn ways(advice: Advice) -> Vec<(u32, i32, u8)> {
+    match advice {
+        // Across the arena the rival is less than two degrees tall.
+        Advice::Straight => [100, 88, 76]
+            .into_iter()
+            .flat_map(|power| [0, turn(1) / 3, turn(1) * 2 / 3].map(|e| (0, e, power)))
+            .collect(),
+        Advice::Lob {
+            step,
+            degrees,
+            power,
+        } => {
+            let walks: &[u32] = if step { &[20, 14, 26] } else { &[0] };
+            let mut all: Vec<_> = (-ROOM..=ROOM)
+                .map(|d| (walks[0], turn(degrees + d), power))
+                .collect();
+            all.push((walks[0], turn(degrees), power - 4));
+            all.push((walks[0], turn(degrees), (power + 4).min(100)));
+            all.extend(walks[1..].iter().map(|&w| (w, turn(degrees), power)));
+            all
         }
     }
-    if verify {
-        assert_eq!(checked, 11 * 4 * 2, "numeric hints must stay covered");
-        assert!(misses.is_empty(), "missed or hurt the caster: {misses:?}");
-    }
 }
 
-#[test]
-fn numeric_tips_reach_a_stationary_target_from_both_ends() {
-    measure(false, false, true);
-}
-
-/// `cargo nextest run -p ui --example opening_tips --run-ignored only --no-capture` prints new tips.
-#[test]
-#[ignore = "a measurement: about two minutes on four cores"]
-fn search_for_new_tips() {
-    search();
-}
-
-/// Every spell at every power for the pairs without a tip: what comes closest, and what it leaves out.
-#[test]
-#[ignore = "a measurement"]
-fn look_closer() {
+/// Fires every tip the lobby shows. Returns the misses and how many tips were fired.
+fn verify(print: bool) -> (Vec<String>, usize) {
     let set = content::load(&content::builtin::files()).unwrap();
     let t = Arc::new(content::compile(&set).unwrap());
     let books: Vec<_> = (content::starter::books(&t).unwrap().into_iter())
         .map(|(book, _)| book)
         .collect();
     let levels = content::builtin::levels().unwrap();
-    let jobs: Vec<_> = [
-        (
-            "drowned_apothecary",
-            ["Ignis", "Volta", "Vial", "Geoclast"].as_slice(),
-        ),
-        ("crystal_conduit", &["Ignis", "Volta", "Vial", "Geoclast"]),
-        ("volcanic_forge", &["Ignis", "Volta", "Vial", "Geoclast"]),
-        ("gallows_bridges", &["Geoclast"]),
-        ("powder_mill", &["Geoclast"]),
-    ]
-    .iter()
-    .flat_map(|(id, names)| names.iter().map(move |n| (*id, *n)))
-    .collect();
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
-                loop {
-                    let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(&(id, name)) = jobs.get(n) else {
-                        return;
+    let done = std::thread::scope(|scope| {
+        let one = |(id, level): &(String, content::LevelData)| {
+            let (mut misses, mut fired) = (Vec::new(), 0);
+            for book in &books {
+                let (cfg, hint) = lobby(&t, &books, level, book);
+                let Some(advice) = read(hint.tip) else {
+                    assert!(!hint.tip.contains(['°', '%']), "malformed tip {}", hint.tip);
+                    if print {
+                        println!("{id} {}: {}", book.name, hint.tip);
+                    }
+                    continue;
+                };
+                fired += 1;
+                // The first room of a visit has the Apothecary with more wind.
+                let mut winds = vec![cfg.wind];
+                if id == "drowned_apothecary" {
+                    winds.push(sim::WindPreset::Gusty);
+                }
+                for wind in winds {
+                    let cfg = MatchConfig {
+                        wind,
+                        ..cfg.clone()
                     };
-                    let level = &levels.iter().find(|(l, _)| *l == id).unwrap().1;
-                    let book = books.iter().find(|b| b.name.as_str() == name).unwrap();
-                    let cfg = duel_config(&t, level);
-                    let ends = ENDS.map(|seed| opening(&t, level, book, seed, cfg.clone()));
-                    let mut found = Vec::new();
-                    for slot in 0..7u8 {
-                        let me = ends[0].turn().active_artificer.unwrap();
-                        let all = ends[0].artificers();
-                        if all.iter().find(|a| a.id == me).unwrap().cooldowns[usize::from(slot)] > 0 {
-                            continue;
-                        }
-                        for power in [100u8, 92, 84, 76, 68, 60, 50] {
-                            // (damage, own damage) of the worse ledge at each angle
-                            let line: Vec<(u32, u32)> = (-20..=88)
-                                .map(|a| {
-                                    let (x, xs, _) = cast_slot(&ends[0], slot, a, power);
-                                    if x == 0 {
-                                        return (0, xs);
-                                    }
-                                    let (y, ys, _) = cast_slot(&ends[1], slot, a, power);
-                                    (x.min(y), xs.max(ys))
-                                })
-                                .collect();
-                            for (own, limit) in [("safe", 0), ("own<=10", 10)] {
-                                let mut from = None;
-                                for (i, &(them, us)) in line.iter().chain([&(0, 0)]).enumerate() {
-                                    if them > 0 && us <= limit {
-                                        from.get_or_insert(i);
-                                    } else if let Some(f) = from.take() {
-                                        let mid = usize::midpoint(f, i - 1);
-                                        found.push((i - f, power, line[mid].0, slot + 1, mid as i32 - 20, own));
-                                    }
-                                }
+                    let sims = [ENDS[0], ENDS[1], FRESH[0], FRESH[1]]
+                        .map(|seed| (seed, opening(&t, level, book, seed, cfg.clone())));
+                    let side = |s: &Sim| s.turn().active_artificer.unwrap();
+                    assert_ne!(side(&sims[0].1), side(&sims[1].1), "both ledges open");
+                    for (walk, elevation, power) in ways(advice) {
+                        for (seed, sim) in &sims {
+                            let (them, us) = cast(&step_in(sim, walk), hint.slot, elevation, power);
+                            let shot = format!(
+                                "{id} {}: {} with shortcut {}, seed {seed}, walk {walk}, {:.1} degrees, {power}%: {them} to them, {us} to the caster",
+                                book.name,
+                                hint.tip,
+                                hint.slot + 1,
+                                f64::from(elevation) * 360. / 65_536.
+                            );
+                            if print {
+                                println!("{shot}");
+                            }
+                            if them == 0 || us > 0 {
+                                misses.push(shot);
                             }
                         }
                     }
-                    found.sort_unstable();
-                    found.reverse();
-                    let best: Vec<_> = found.iter().take(8).collect();
-                    println!("NEAR {id} {name} (degrees wide, power, damage, shortcut, middle, own): {best:?}");
                 }
-            });
-        }
+            }
+            (misses, fired)
+        };
+        let one = &one;
+        let running: Vec<_> = (levels.iter())
+            .map(|level| scope.spawn(move || one(level)))
+            .collect();
+        (running.into_iter())
+            .map(|r| r.join().unwrap())
+            .collect::<Vec<_>>()
     });
+    let fired = done.iter().map(|(_, n)| n).sum();
+    (done.into_iter().flat_map(|(m, _)| m).collect(), fired)
+}
+
+fn main() {
+    if std::env::args().any(|v| v == "--search") {
+        return search();
+    }
+    let (misses, fired) = verify(true);
+    println!("{fired} tips, {} misses", misses.len());
+}
+
+/// Moving a starting place, a recipe or a rule turns this red: measure new tips with `--search`.
+#[test]
+fn every_tip_hits_from_both_ledges_and_spares_the_caster() {
+    let (misses, fired) = verify(false);
+    assert!(
+        misses.is_empty(),
+        "{} misses, first:\n{}",
+        misses.len(),
+        misses[..misses.len().min(200)].join("\n")
+    );
+    assert_eq!(fired, TIPS, "arenas and books with a shot to follow");
+}
+
+/// `cargo nextest run -p ui --example opening_tips --run-ignored only --no-capture` prints new tips.
+#[test]
+#[ignore = "a measurement: about ten minutes on four cores"]
+fn search_for_new_tips() {
+    search();
 }

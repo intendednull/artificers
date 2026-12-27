@@ -395,17 +395,15 @@ mod tests {
         sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         for (map, book, expected) in [
-            ("The Drowned Apothecary", "Ignis", "Try 42° · 100%"),
-            ("Gallows Bridges", "Ignis", "Try 56° · 100%"),
-            ("The Belltower Foundry", "Ignis", "Try 30° · 100%"),
-            ("The Belltower Foundry", "Volta", "Try 15° · 100%"),
-            ("Skyforge Aqueducts", "Vial", "Try 23° · 100%"),
-            ("Skyforge Aqueducts", "Geoclast", "Try 23° · 100%"),
+            ("The Drowned Apothecary", "Ignis", "Aim straight at them"),
+            ("Gallows Bridges", "Ignis", "Try 59° · 100%"),
+            ("Skyforge Aqueducts", "Vial", "Step in · 24° full"),
+            ("Skyforge Aqueducts", "Geoclast", "Try 24° · 100%"),
             ("Mossfall Vale", "Geoclast", "Drain the pond"),
-            ("Helix Laboratory", "Vial", "Break a vessel"),
+            ("Helix Laboratory", "Ignis", "Break a vessel"),
             ("Cinder Rail", "Ignis", "Ignite a wagon"),
             ("Sunken Orchard", "Ignis", "Burn a branch"),
-            ("Frozen Reliquary", "Geoclast", "Try 13° · 100%"),
+            ("Frozen Reliquary", "Geoclast", "Try 16° · 100%"),
         ] {
             sh.act(UiAction::Select {
                 id: ids::SELECT_LOBBY_MAP.id(),
@@ -423,6 +421,28 @@ mod tests {
                     .contains(expected)
             );
         }
+        // A tip for the seventh shortcut goes when the player has put another spell there.
+        sh.act(UiAction::Select {
+            id: ids::SELECT_LOBBY_MAP.id(),
+            option: "Gallows Bridges".into(),
+        });
+        let tip = sh.model.lobby_openers().unwrap()[0];
+        assert_eq!((tip.slot, tip.tip), (6, "Try 50° · 76%"));
+        let mut changed = sh.model.room().unwrap().lobby.clone();
+        let mut book = sh.model.lobby_book().unwrap().clone();
+        book.spells.swap(5, 6);
+        changed.seats[0].spellbook = Some(book);
+        sh.act(UiAction::LobbyChanged(Box::new(changed)));
+        let tip = sh.model.lobby_openers().unwrap()[0];
+        assert_eq!((tip.slot, tip.tip), (2, "Bury a route"));
+        sh.act(UiAction::Select {
+            id: ids::SELECT_LOBBY_MAP.id(),
+            option: "Frozen Reliquary".into(),
+        });
+        sh.act(UiAction::Select {
+            id: ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap(),
+            option: "Geoclast · ready-made".into(),
+        });
         let room = sh.model.room().unwrap().lobby.clone();
         let mut alternate = room.clone();
         alternate.config.gravity = sim::GravityPreset::Heavy;
