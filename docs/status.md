@@ -738,6 +738,22 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - Phase 1 editors (World Canvas, Pixel Wardrobe) ship minimal but functional so UI suites D and E
   pass on the prototype (Neon's recommendation, accepted by PM).
 
+## Closed without building
+
+- **Open books from before emitters as a draft over budget** (raised 2026-12-26, closed 2026-12-27). Practically nobody can still have one.
+  Browser saves belong to a web address, and the game moved to today's on 15 December with a new, empty profile. Emitters arrived on 20 December. So only
+  books saved in about five days before the first tagged release can exist, in a browser or a backup file. We don't count visitors, so this is an estimate: of the 41 feedback notes read by 19 December,
+  36 came from agents and 5 did not, all from one day. Nothing is lost: such books stay stored, travel with a backup, and the list, the profile page and a backup's preview say that they
+  can't be opened (`a_player_is_told_about_books_that_cannot_be_opened`). Look at this again if a player asks about that message. Converted spell by spell, where a book may cost 100 points:
+
+  | Book | Spells that convert | Points together |
+  | :--- | ---: | ---: |
+  | Ignis | 7 of 7 | 126 |
+  | Vial | 7 of 7 | 117 |
+  | Volta | 7 of 7 | 130 |
+  | Zephyr | 7 of 7 | 126 |
+  | Geoclast | 5 of 7 (not the two with metal) | 63 |
+
 ## Backlog
 
 - **A chain explosion can bury the player it throws** (2026-12-27, SIM 44). In 5 of 36 traced contacts with kegs and powder trails the victim hardly moves: the embers of the same explosion appear inside their body and block the one shove.
@@ -750,16 +766,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **Turn-based hash wait limit scope** (2026-12-26): the post-forfeit wait limit for `TurnHash` reports applies to forfeited turns, so matches
   without a turn timer are not covered unless a turn is forfeited by disconnect or leave. After the wait limit closes unreported voters, one
   remaining player's result decides the turn.
-- **Open books from before emitters as a draft over budget** (2026-12-26). The game keeps them and says that they can't be opened. Converted spell by spell, most of them survive, but whole books
-  cost too much, and the game should not choose which spells go. The Workshop could open such a book as a draft over 100 points, which the player trims before saving.
-
-  | Book | Spells that convert | Points together |
-  | :--- | ---: | ---: |
-  | Ignis | 7 of 7 | 126 |
-  | Vial | 7 of 7 | 117 |
-  | Volta | 7 of 7 | 130 |
-  | Zephyr | 7 of 7 | 126 |
-  | Geoclast | 5 of 7 (not the two with metal) | 63 |
 - **Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). The chain of powder blasts has no limit in SIM 42; a larger version
   of the rules takes it up. In 90 duels between scripts, 33 were over on
   turn 1 and 46 by turn 2. All 33 first-turn knockouts opened with a Gunpowder spell, and in 33 of the 89 duels with a winner the loser never
