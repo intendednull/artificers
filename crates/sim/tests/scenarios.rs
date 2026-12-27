@@ -1526,7 +1526,7 @@ fn stats_mark_each_damage_tick_and_events_add_up() {
             {
                 act(Act::EndTurn, 0)
             }
-            (Needs::Input(_), TurnPhase::Action) => press(if tick / 50 % 2 == 0 {
+            (Needs::Input(_), TurnPhase::Action) => press(if (tick / 50).is_multiple_of(2) {
                 buttons::RIGHT
             } else {
                 buttons::LEFT
@@ -1568,7 +1568,7 @@ fn stats_mark_each_damage_tick_and_events_add_up() {
     let mut sim = seats(hot(), floor(), live, 2);
     (sum, more) = ([0; 2], 0);
     for tick in 0..1_200u32 {
-        let walk = press(if tick / 50 % 2 == 0 {
+        let walk = press(if (tick / 50).is_multiple_of(2) {
             buttons::RIGHT
         } else {
             buttons::LEFT
