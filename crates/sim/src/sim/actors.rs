@@ -456,6 +456,11 @@ impl Sim {
         }
     }
 
+    /// Read-only experiment probe for a step of an artificer's swept hitbox.
+    pub fn range_blocker(&self, x:i32,y:i32) -> Option<MatId>{
+        self.artificer_blocks(x,y).then(||self.cell_mat(x,y)).flatten()
+    }
+
     /// The hitbox at top-left `(px, py)` overlaps no blocking cell and stays inside the map's
     /// bounds for artificers: below the top edge, and between the side edges unless
     /// [`SIDE_EDGES_RING_OUT`]. Below the bottom edge is open (the abyss).
