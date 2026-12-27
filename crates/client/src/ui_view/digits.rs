@@ -22,7 +22,9 @@ enum Face {
 use Face::*;
 
 const NARROW_ONE: usize = 13;
-const COLUMNS: usize = 14;
+/// The same 1 without the left corner of its foot, where a decimal point stands against it.
+const ONE_AFTER_POINT: usize = 14;
+const COLUMNS: usize = 15;
 const MIN: usize = 5;
 const MAX: usize = 26;
 
@@ -32,6 +34,7 @@ fn cap(px: f32) -> usize {
 }
 
 fn width(h: usize, face: Face, index: usize) -> usize {
+    let index = mask(index);
     if face == Condensed {
         return if index == NARROW_ONE {
             (h / 5).max(1)
@@ -48,6 +51,11 @@ fn width(h: usize, face: Face, index: usize) -> usize {
         h * 3 / 4 + usize::from(h >= 13)
     };
     regular + usize::from(face == Bold)
+}
+
+/// Which drawing a cell of the sheet uses.
+fn mask(index: usize) -> usize {
+    index.min(NARROW_ONE)
 }
 
 fn top(h: usize) -> usize {
@@ -71,8 +79,9 @@ pub(super) fn atlas() -> Image {
     let mut bytes = vec![0; w * height * 4];
     for h in MIN..=MAX {
         for face in [Narrow, Bold, Condensed] {
-            for i in 0..COLUMNS {
-                let (left, y0, ink) = cell(h, face, i);
+            for column in 0..COLUMNS {
+                let i = mask(column);
+                let (left, y0, ink) = cell(h, face, column);
                 let (mut source, rows): (usize, &[u8]) = match (face, h) {
                     (Condensed, _) | (_, 5..=6) => (3, &MINI[i]),
                     (Narrow, 7..=8 | 13..=15) => (5, &A7[i]),
@@ -88,7 +97,8 @@ pub(super) fn atlas() -> Image {
                     };
                 }
                 for y in 0..h {
-                    let row = rows[(y * rows.len() + rows.len() / 2) / h];
+                    let line = (y * rows.len() + rows.len() / 2) / h;
+                    let row = rows[line];
                     for x in 0..ink {
                         let sx = (x * source + source / 2) / ink;
                         let filled = if i == NARROW_ONE && face == Bold && ink == 3 && h >= 7 {
@@ -98,7 +108,9 @@ pub(super) fn atlas() -> Image {
                         } else {
                             row & (1 << (source - 1 - sx)) != 0
                         };
-                        if filled {
+                        // The stem is one column from the right end.
+                        let corner = line + 1 == rows.len() && sx + 2 < source;
+                        if filled && !(column == ONE_AFTER_POINT && corner) {
                             let offset = ((y0 + y) * w + left + x) * 4;
                             bytes[offset..offset + 4].fill(255);
                         }
@@ -260,7 +272,7 @@ pub(super) fn draw(
                             continue;
                         }
                     };
-                    let (x, y, w) = cell(h, face, i);
+                    let (mut x, y, w) = cell(h, face, i);
                     let left = if fixed {
                         let inset = slot.map_or(0., |(b, _)| b.padding.min_inset.x);
                         let extra = room + 1. - (step * text.len()) as f32;
@@ -270,22 +282,24 @@ pub(super) fn draw(
                         pen = x + w as f32 + 1.;
                         x
                     } else {
-                        // Put the spare column before the figure. At half-pixel
-                        // sizes the first digit after a decimal sometimes has
-                        // two spare columns after snapping (0.13). Use both
-                        // when the point is only one column from its origin.
-                        let mut pad = ((cluster.advance() - w as f32) * 0.5).floor().max(1.);
-                        if k > 0
+                        // Put the spare column before the figure.
+                        let pad = ((cluster.advance() - w as f32) * 0.5).floor().max(1.);
+                        let left = origin.x + pad;
+                        // The font can snap a decimal point right against the
+                        // foot of a 1, and 0.13 would read 0 13.
+                        if i == NARROW_ONE
+                            && face == Narrow
+                            && k > 0
                             && range.start > 0
                             && text[range.start - 1] == b'.'
-                            && text.get(range.end).is_some_and(u8::is_ascii_digit)
-                            && origin.x - baseline(&layout.glyphs[k - 1]).x == 1.
-                            && let Some(after) = layout.glyphs.get(k + 1)
-                            && baseline(after).x - origin.x >= w as f32 + 2.
                         {
-                            pad = 2.;
+                            let point = &layout.glyphs[k - 1];
+                            let end = point.position.x + point.atlas_info.rect.width() * 0.5;
+                            if left - end < 1. {
+                                x = cell(h, face, ONE_AFTER_POINT).0;
+                            }
                         }
-                        origin.x + pad
+                        left
                     };
                     let size = Vec2::new(w as f32, h as f32);
                     let start = Vec2::new(x as f32, y as f32);
