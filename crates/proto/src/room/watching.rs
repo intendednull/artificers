@@ -76,7 +76,7 @@ impl RoomCore {
                 .is_some_and(|i| self.conns[i].watcher.is_some())
     }
 
-    pub(super) fn watchers(&self) -> ServerMsg {
+    pub(crate) fn watchers(&self) -> ServerMsg {
         ServerMsg::Watchers(
             self.conns
                 .iter()
@@ -148,6 +148,7 @@ impl RoomCore {
         }
         match self.phase {
             Phase::Playing(_) => {}
+            Phase::Live(ref l) if !l.open_session && l.ring_has_start_for_epoch() => {}
             Phase::Lobby => return refuse(id, ErrorCode::InProgress, out),
             Phase::Live(ref live) if live.open_session => {
                 return refuse(id, ErrorCode::InProgress, out);
@@ -167,6 +168,7 @@ impl RoomCore {
             return refuse(id, ErrorCode::RoomFull, out);
         }
         let mut conn = self.new_conn(now, id, Role::Spectator, name);
+        conn.delayed = self.is_live();
         conn.watcher = Some(Watcher {
             member,
             proved: asked.issued,
@@ -177,7 +179,7 @@ impl RoomCore {
         self.welcome(now, id, pos, asked.resume_seq, out);
     }
 
-    fn expired(&self, c: &Conn, now: u64) -> bool {
+    pub(super) fn expired(&self, c: &Conn, now: u64) -> bool {
         c.watcher.as_ref().is_some_and(|w| {
             now.saturating_sub(c.last_heard) >= SILENCE_MS
                 || now.saturating_sub(w.proved) >= 2 * RENEW_MS

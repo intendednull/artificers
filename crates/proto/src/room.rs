@@ -21,6 +21,8 @@ use crate::{
 mod watching;
 use crate::WatchKey;
 use watching::{Asked, Watcher};
+mod delayed;
+use delayed::Delay;
 
 /// Handoff wire format version carried in [`RoomCore::export`] alongside [`PROTO_VERSION`].
 pub const HANDOFF_VERSION: u16 = 2;
@@ -231,6 +233,7 @@ pub enum RoomPhase {
 #[derive(Clone, Debug)]
 pub(crate) struct Conn {
     watcher: Option<Watcher>,
+    pub(crate) delayed: bool,
     pub(crate) files: std::collections::VecDeque<BlobHash>,
     pub(crate) file_offset: usize,
     pub(crate) delivery_since: Option<u64>,
@@ -352,6 +355,7 @@ pub struct RoomCore {
     ticket: Option<crate::WatchTicket>,
     watch_key: Option<WatchKey>,
     finished_at: Option<u64>,
+    pub(crate) delay: Delay,
     pub(crate) paged: bool,
     pub(crate) file_limit: usize,
     pub(crate) cfg: RoomConfig,
@@ -384,6 +388,7 @@ impl RoomCore {
             ticket: None,
             watch_key: None,
             finished_at: None,
+            delay: Delay::default(),
             cfg,
             conns: Vec::new(),
             paged: false,
@@ -689,6 +694,7 @@ impl RoomCore {
             creator: body.creator,
             ticket: body.ticket,
             watch_key: body.watch_key,
+            delay: Delay::imported(&phase, now),
             finished_at: None,
             cfg,
             conns: Vec::new(),
@@ -871,6 +877,7 @@ impl RoomCore {
     ) -> Vec<Out> {
         let mut out = Vec::new();
         self.expire_watchers(now, &mut out);
+        self.tick_delayed(now, &mut replay_budget, &mut out);
         // Silent connections are closed and treated as dropped.
         let silent: Vec<(ConnId, u64)> = self
             .conns
@@ -1068,7 +1075,7 @@ impl RoomCore {
         let replaying: Vec<ConnId> = self
             .conns
             .iter()
-            .filter(|c| c.files.is_empty() && c.replay_next_seq.is_some())
+            .filter(|c| !c.delayed && c.files.is_empty() && c.replay_next_seq.is_some())
             .map(|c| c.id)
             .collect();
         let mut timed_out = Vec::new();
@@ -1154,6 +1161,19 @@ impl RoomCore {
             return out;
         };
         let was_catching_up = self.conns[i].catching_up();
+        if self.expired(&self.conns[i], now) {
+            return out;
+        }
+        if self.conns[i].delayed
+            && self.conns[i].files.is_empty()
+            && self.conns[i]
+                .replay_next_seq
+                .is_none_or(|seq| seq >= self.delay.cutoff(now))
+        {
+            self.conns[i].delivery_since = None;
+            self.conns[i].file_progress = None;
+            return out;
+        }
         let c = &mut self.conns[i];
         if c.files.is_empty() && c.replay_next_seq.is_none() && !c.syncing_snapshot {
             c.delivery_since = None;
@@ -1232,7 +1252,9 @@ impl RoomCore {
                     .saturating_sub(out.len())
                     .min(bytes / crate::MAX_ROSTER_MSG as usize)
                     .min(crate::LIVE_REPLAY_PAGE_ENTRIES);
-                if matches!(self.phase, Phase::Live(_)) {
+                if c.delayed {
+                    self.page_delayed(now, id, budget, &mut out);
+                } else if matches!(self.phase, Phase::Live(_)) {
                     self.pump_replay_for_conn(now, id, budget, &mut out);
                 } else {
                     self.pump_turn_replay_for_conn(now, id, budget, &mut out);
@@ -1277,6 +1299,7 @@ impl RoomCore {
     pub(crate) fn new_conn(&self, now: u64, from: ConnId, role: Role, name: String) -> Conn {
         Conn {
             watcher: None,
+            delayed: false,
             files: Default::default(),
             file_offset: 0,
             delivery_since: None,
@@ -1463,18 +1486,30 @@ impl RoomCore {
     ) {
         let seat = self.owned(from).next();
         let token = self.conns[pos].token.clone();
-        let log_len = self.log.len() as u64;
-        let log_from = resume_seq.map_or(0, |s| u64::from(s) + 1).min(log_len) as Seq; // log_len fits: Seq-indexed
-        self.conns[pos].replay_next_seq = (u64::from(log_from) < log_len).then_some(log_from);
+        let delayed = self.conns[pos].delayed;
+        let mut lobby = self.lobby();
+        let log_end = if delayed {
+            // Show the initial setup without giving away a later disconnect or migration.
+            lobby.admin = SeatId(0);
+            for s in &mut lobby.seats {
+                s.owner = None;
+                s.ready = true;
+            }
+            self.delay.cutoff(now)
+        } else {
+            self.log.len() as Seq
+        };
+        let log_from = resume_seq.map_or(0, |s| s.saturating_add(1)).min(log_end);
+        self.conns[pos].replay_next_seq = (delayed || log_from < log_end).then_some(log_from);
         out.push(Out::Send(
             from,
             ServerMsg::Welcome {
                 conn: from,
                 seat,
                 token,
-                lobby: self.lobby(),
+                lobby,
                 log_from,
-                log_end: log_len as Seq,
+                log_end,
             },
         ));
         let before = out.len();
@@ -1496,13 +1531,17 @@ impl RoomCore {
             self.send_claims(from, out);
         }
         let header_frames = out.len().saturating_sub(before);
-        if !self.paged && u64::from(log_from) < log_len {
+        if !self.paged && log_from < log_end {
             // Page the initial catch-up burst so Hello stays within the relay's 256-frame
             // per-socket queue. Remaining entries stream in `tick_with_replay_budget`.
             let init_budget = crate::LIVE_REPLAY_PAGE_ENTRIES
                 .saturating_sub(header_frames)
                 .max(1);
-            self.pump_turn_replay_for_conn(now, from, init_budget, out);
+            if delayed {
+                self.page_delayed(now, from, init_budget, out);
+            } else {
+                self.pump_turn_replay_for_conn(now, from, init_budget, out);
+            }
         }
         if self.conns[pos].watcher.is_none() {
             self.broadcast_lobby_except(from, out);
@@ -1844,6 +1883,9 @@ impl RoomCore {
 
     pub(crate) fn broadcast(&self, msg: &ServerMsg, out: &mut Vec<Out>) {
         for c in &self.conns {
+            if c.delayed && !matches!(msg, ServerMsg::Watchers(_) | ServerMsg::Draining) {
+                continue;
+            }
             out.push(Out::Send(c.id, msg.clone()));
         }
     }
@@ -1855,7 +1897,7 @@ impl RoomCore {
     pub(crate) fn broadcast_lobby_except(&self, except: ConnId, out: &mut Vec<Out>) {
         let msg = ServerMsg::LobbyState(self.lobby());
         for c in &self.conns {
-            if c.id != except {
+            if c.id != except && !c.delayed {
                 out.push(Out::Send(c.id, msg.clone()));
             }
         }
