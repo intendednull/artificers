@@ -11,6 +11,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.44.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **"Is my new one better?" has an answer.** In Try combos, My spell starts with the saved version beside the one being edited. Orders that are the same cast are gone.
+- **The card says who hits and how hard a hit throws:** "Ball hits 14 · Water hits 5" for rain, where "Peak hit 14" was the Ball's, and "Throws up to 450 px/s", measured against real shots (`crates/content/tests/throws.rs`).
 - **Every waiting spell shows the same hourglass and a number,** "26s" in a Live Trial and "5" in turns, Swift too. In Live a waiting spell looked almost like a ready one. The tooltip and the screen reader's text name the unit.
 - **Three friends' names in the Lab stay readable on a phone;** the third one stood under the Runic Simulator's sign.
 - **The phone's dock names spells so that one knows them.** A name that fits stays whole, a long one takes two lines, and two different names never get the same label. "Eye of the Storm" was "the".
@@ -758,6 +760,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Should the top levels of Force do more?** (2026-12-27, a rules question for SIM 45.) Nobody flies faster than 12 px per tick (720 px/s) sideways. An exploding Ball that touches a standing player gives 450 px/s, 540 with one level of
+  Force, 630 with two and 720 with three. Levels four and up cost points and wait and add no speed for a hit from the side, only height and a better throw for slanted or distant hits. A plain Ball starts at 180 and needs 15 levels.
 - **A chain explosion can bury the player it throws** (2026-12-27, SIM 44). In 5 of 36 traced contacts with kegs and powder trails the victim hardly moves: the embers of the same explosion appear inside their body and block the one shove.
   Leaving those embers out was tried (branch `feat/powder-embers`, commit `34418cd2`). All five then fly, but out of what burns: beside a rival, at 40 px, powder fell from 74 to 49 health and powder with lava or acid from 116 and 124 to 49. It needs a way that keeps
   the damage. The rounds stayed the same (7 of 90 duels over on turn one, 343 of 430 knockouts from powder). [All measurements](playtest/sim44-powder.md). In 15 of the 36 a stronger grain also comes one or two frames after the first and is ignored, 2.17 times as strong at worst; counting it would take a stored value.

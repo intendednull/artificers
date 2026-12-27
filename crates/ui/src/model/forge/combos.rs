@@ -1343,8 +1343,8 @@ mod tests {
         assert!(a.label.starts_with("Saved · ") && b.label.starts_with("Editing · ") && b.selected);
         assert!(a.value.unwrap().starts_with("9 pts") && b.value.unwrap().starts_with("15 pts"));
         let chips = |n: &Option<crate::Tooltip>| n.as_ref().unwrap().chips.clone();
-        assert!(chips(&a.tooltip).contains(&"Throws 630 px/s".into()));
-        assert!(chips(&b.tooltip).contains(&"Throws 720 px/s (limit)".into()));
+        assert!(chips(&a.tooltip).contains(&"Throws up to 630 px/s".into()));
+        assert!(chips(&b.tooltip).contains(&"Throws up to 720 px/s (limit)".into()));
         // Keeping B changes nothing, not even Undo.
         assert_eq!(v.nodes[&ids::BTN_COMBO_USE.id()].label, "Keep editing B");
         click(&mut m, ids::BTN_COMBO_USE);

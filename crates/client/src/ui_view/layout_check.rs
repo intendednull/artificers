@@ -1439,6 +1439,90 @@ fn a_status_and_a_warning_never_move_the_players_on_a_phone() {
     }
 }
 
+/// The longest damage lines in the Workshop and in Try combos: two rows at most, inside their box.
+#[test]
+fn a_phone_shows_who_hits_what_lasts_and_how_fast_it_throws() {
+    for side in [0., 44.] {
+        let size = Vec2::new(667., 375.);
+        let safe = SafeAreaInsets {
+            left: side,
+            right: side,
+            ..default()
+        };
+        for (spell, kept) in [
+            (
+                "ball.airburst.split.liquid-Water",
+                &["Ball hits 14", "Water hits 5"][..],
+            ),
+            (
+                "ball.airburst.split.liquid-Acid",
+                &["Ball hits 14", "Corrode 10"],
+            ),
+            (
+                "ball.explosive.force_up.force_up.force_up",
+                &["Blast 18", "Throws up to 720 px/s (limit)"],
+            ),
+            (
+                "ball.element-Acid.explosive.on_impact.gas.element-Electricity",
+                &["Ball hits 14", "Blast 18", "Corrode 10", "Shock"],
+            ),
+        ] {
+            let mut core = core::Core::with_mode(Mode::Real);
+            core.manual_clock = true;
+            core.layout_override = Some(LayoutMode::CompactTouch);
+            core.safe_area = safe;
+            core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            core.act(UiAction::Click(ids::BTN_CRAFT_CANCEL.id()));
+            core.act(UiAction::TrySpell(format!("#spell=1.{spell}")));
+            core::with(|c| *c = core);
+            let mut app = phone(size, safe);
+            for workshop in [false, true] {
+                if workshop {
+                    core::with(|c| c.act(UiAction::Click(ids::BTN_COMBO_USE.id())));
+                }
+                for _ in 0..4 {
+                    app.update();
+                }
+                let world = app.world_mut();
+                let mut labels = world.query::<(Entity, &Text)>();
+                let at = format!("{spell} cut {side} workshop {workshop}");
+                let found = labels
+                    .iter(world)
+                    .find(|(_, s)| kept.iter().all(|k| s.0.contains(k)))
+                    .map(|(e, _)| e);
+                let text = found.unwrap_or_else(|| {
+                    let all: Vec<_> = labels.iter(world).map(|(_, s)| s.0.clone()).collect();
+                    panic!("{at}: no line with {kept:?} in {all:?}")
+                });
+                let rect = |e| {
+                    rect_of(
+                        world.get::<ComputedNode>(e).unwrap(),
+                        world.get::<UiGlobalTransform>(e).unwrap(),
+                    )
+                };
+                let line = rect(text);
+                // The row with the signs, the body of the card or the summary, and the card.
+                let mut parent = text;
+                for _ in 0..3 {
+                    parent = world.get::<ChildOf>(parent).unwrap().parent();
+                    let around = rect(parent).inflate(1.);
+                    assert!(
+                        around.contains(line.min) && around.contains(line.max),
+                        "{at}: {line:?} outside {around:?}"
+                    );
+                }
+                // A mix has always had a line of its own for the rates.
+                let rows = if spell.contains("Electricity") {
+                    4.
+                } else {
+                    2.
+                };
+                assert!(line.height() <= rows * 13.5, "{at}: {line:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn every_live_pair_hint_fits_on_one_line_with_cutouts() {
     let size = Vec2::new(667., 375.);

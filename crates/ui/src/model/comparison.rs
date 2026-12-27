@@ -77,10 +77,10 @@ impl Comparison {
             rest => format!("{}.{rest}", tenths / 10),
         };
         Some(format!(
-            "A direct hit throws a standing player sideways at {times} times walking speed ({} px/s).{}",
+            "At its best, a hit from the side throws a standing player at {times} times walking speed ({} px/s).{}",
             tens(t.speed),
             if t.limit {
-                " That is the limit. More Force only throws higher."
+                " Nothing throws faster sideways. More Force still helps hits that are slanted or a little off."
             } else {
                 ""
             }
@@ -113,7 +113,7 @@ impl Comparison {
         if throws {
             let (speed, limit) = self.throw.map_or((0, false), |t| (tens(t.speed), t.limit));
             let limit = if limit { " (limit)" } else { "" };
-            chips.push(format!("Throws {speed} px/s{limit}"));
+            chips.push(format!("Throws up to {speed} px/s{limit}"));
         }
         chips
     }
@@ -441,22 +441,25 @@ mod tests {
             assert_eq!(read(quiet).throw_note(), None, "{quiet}");
         }
         let hard = read("ball explosive");
-        assert_eq!(throws(hard.chips()).unwrap(), "Throws 450 px/s");
+        assert_eq!(throws(hard.chips()).unwrap(), "Throws up to 450 px/s");
         assert_eq!(
             hard.throw_note().unwrap(),
-            "A direct hit throws a standing player sideways at 7.5 times walking speed (450 px/s)."
+            "At its best, a hit from the side throws a standing player at 7.5 times walking speed (450 px/s)."
         );
         // Beside a spell that throws, a plain Ball says how fast too.
         assert_eq!(
             throws(read("ball").chips_beside(&hard)).unwrap(),
-            "Throws 180 px/s"
+            "Throws up to 180 px/s"
         );
         assert_eq!(throws(read("ball").chips_beside(&read("line"))), None);
         let limit = read("ball explosive force_up force_up force_up force_up force_up");
-        assert_eq!(throws(limit.chips()).unwrap(), "Throws 720 px/s (limit)");
+        assert_eq!(
+            throws(limit.chips()).unwrap(),
+            "Throws up to 720 px/s (limit)"
+        );
         assert!(
             limit.throw_note().unwrap().contains("at 12 times")
-                && limit.throw_note().unwrap().ends_with("only throws higher.")
+                && limit.throw_note().unwrap().ends_with("a little off.")
         );
         assert!(
             crate::keywords::module_summary("force_up")

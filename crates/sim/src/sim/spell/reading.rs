@@ -2,8 +2,9 @@
 use super::super::actors::{MAX_SPEED, WALK};
 use super::*;
 
-/// How fast a direct hit sends a standing player sideways, in pixels per second: the strongest stage, all of
-/// its rays together. It is the same wherever the hit lands. How high and how far the player flies is not.
+/// How fast a hit from the side sends a standing player sideways at best, in pixels per second: the strongest
+/// stage, all of its rays together. A blast counts where a shot touches the player, a slanted or distant one
+/// throws less. How high and how far the player flies differs from hit to hit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Throw {
     pub speed: u16,
@@ -42,9 +43,8 @@ fn sideways(t: &Tables, n: &Node) -> i64 {
         DeliveryKind::Arc => scaled(ARC_IMPULSE),
         DeliveryKind::Drill if n.lightning => scaled(ARC_IMPULSE),
         DeliveryKind::Drill => scaled(n.impulse),
-        DeliveryKind::Bolt | DeliveryKind::Lob | DeliveryKind::Flask | DeliveryKind::Mine
-            if blast.is_none() =>
-        {
+        // A waiting mine lies still, and only a shot in flight has a direction to push in.
+        DeliveryKind::Bolt | DeliveryKind::Lob | DeliveryKind::Flask if blast.is_none() => {
             scaled(HIT_IMPULSE)
         }
         _ => 0,

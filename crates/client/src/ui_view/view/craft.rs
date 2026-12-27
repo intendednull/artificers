@@ -809,9 +809,64 @@ pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
         });
 }
 
-/// Price and wait have separate controls. For a mix, put the unit on
-/// the sum and keep the occasional discharge outside the addition.
+/// The room for a row of this on the narrowest phone, beside two signs: 667 px with 44 px cutouts on both sides.
+const PHONE_ROW_PX: f32 = 216.;
+
+/// The rows that a text takes at [`PHONE_ROW_PX`].
+fn phone_rows(text: &str) -> usize {
+    text.lines()
+        .map(|line| {
+            let (mut rows, mut x) = (1, 0.);
+            for word in line.split(' ') {
+                let w = casting::name_width(word);
+                if x > 0. && x + w > PHONE_ROW_PX {
+                    (rows, x) = (rows + 1, 0.);
+                }
+                x += w + casting::name_width(" ");
+            }
+            rows
+        })
+        .sum()
+}
+
+/// Price and wait have separate controls. On a phone two rows have to do, or as many as a mix needs without the
+/// second hit of a chain and the throw. A longer line loses first that second hit, then the extent, then the
+/// lightning of another spell, and at last the throw. The explanation still has them. What goes on hurting always stays.
 pub(super) fn damage_details(chips: &[String], compact: bool, with_extent: bool) -> String {
+    let all = damage_line(chips, compact, with_extent);
+    if !compact || phone_rows(&all) <= 2 {
+        return all;
+    }
+    let mut chips = chips.to_vec();
+    let parts: Vec<_> = chips[2].split(" · ").collect();
+    let hits = |s: &&str| s.contains(" hits ");
+    if let Some((drop, _)) = parts.iter().enumerate().filter(|(_, s)| hits(s)).nth(1) {
+        let kept = parts.iter().enumerate().filter(|(i, _)| *i != drop);
+        chips[2] = kept.map(|(_, s)| *s).collect::<Vec<_>>().join(" · ");
+    }
+    let quiet: Vec<_> = (chips.iter())
+        .filter(|c| !c.starts_with("Throws "))
+        .cloned()
+        .collect();
+    // The Workshop's summary has three rows in all.
+    let most = if with_extent { 3 } else { 4 };
+    let room = phone_rows(&damage_line(&quiet, compact, with_extent)).clamp(2, most);
+    for extent in [with_extent, false] {
+        let shorter = damage_line(&chips, compact, extent);
+        if phone_rows(&shorter) <= room {
+            return shorter;
+        }
+    }
+    // It takes a second spell.
+    chips.retain(|c| !c.starts_with("Lightning cast"));
+    if phone_rows(&damage_line(&chips, compact, false)) > room {
+        chips.retain(|c| !c.starts_with("Throws "));
+    }
+    damage_line(&chips, compact, false)
+}
+
+/// For a mix, put the unit on the sum and keep the occasional discharge outside the addition.
+fn damage_line(chips: &[String], compact: bool, with_extent: bool) -> String {
     let Some([power, extent, hazards @ ..]) = chips.get(2..) else {
         return String::new();
     };
@@ -1180,6 +1235,39 @@ pub(super) fn name_field<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phone_keeps_the_first_hit_and_what_goes_on_hurting() {
+        let chips = |power: &str, rest: &[&str]| -> Vec<String> {
+            let head = ["19 pts", "Every turn", power, "Ball radius 3px"];
+            head.iter().chain(rest).map(|s| (*s).to_owned()).collect()
+        };
+        let rain = chips("Ball hits 14 · Water hits 5", &[]);
+        let acid = chips("Ball hits 14 · Acid hits 5", &["Corrode 10 per second"]);
+        assert_eq!(
+            damage_details(&rain, true, true),
+            "Ball hits 14 · Water hits 5 · Ball radius 3px"
+        );
+        assert_eq!(
+            damage_details(&acid, true, true),
+            "Ball hits 14 · Acid hits 5 · Corrode 10 per second · Ball radius 3px"
+        );
+        let long = chips(
+            "1st Ball hits 14 · 2nd Ball hits 14 · Blast 25",
+            &["Corrode 10 per second", "Throws up to 720 px/s"],
+        );
+        assert!(damage_details(&long, false, true).contains("2nd Ball hits 14"));
+        let phone = damage_details(&long, true, true);
+        assert!(!phone.contains("2nd") && phone_rows(&phone) <= 2, "{phone}");
+        for kept in [
+            "1st Ball hits 14",
+            "Blast 25",
+            "Corrode 10",
+            "Throws up to 720",
+        ] {
+            assert!(phone.contains(kept), "{phone}");
+        }
+    }
 
     #[test]
     fn the_line_under_a_spell_names_what_goes_on_hurting() {

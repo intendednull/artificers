@@ -74,6 +74,8 @@ fn a_direct_hit_throws_as_fast_as_the_card_says() {
         "liquid:Water",
         "liquid:Water explosive",
         "brush:Stone",
+        "ball sticky explosive",
+        "ball sticky short_fuse gas",
     ] {
         for force in [0, 1, 2, 3, 5] {
             let spec = format!("{base}{}", " force_up".repeat(force));
@@ -119,7 +121,18 @@ fn an_exploding_ball_reaches_the_limit_at_three_levels_of_force() {
             (720, true)
         ]
     );
-    let gas = content::starter::recipe(&t, 0, "gas element:Electricity force_up").unwrap();
-    assert_eq!(sim::throw(&t, &gas.0), None);
+    // A plume pushes with its wind. A mine lies still, so only what it releases can throw.
+    let read = |spec| sim::throw(&t, &content::starter::recipe(&t, 0, spec).unwrap().0);
+    for still in [
+        "gas element:Electricity force_up",
+        "ball force_up force_up when_near gas",
+        "ball when_near line",
+    ] {
+        assert_eq!(read(still), None, "{still}");
+    }
+    assert_eq!(
+        read("ball when_near ball explosive").unwrap().speed / 10,
+        45
+    );
     assert_eq!((sim::PLAIN_THROW, sim::WALK_SPEED), (180, 60));
 }
