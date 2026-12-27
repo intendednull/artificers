@@ -467,6 +467,10 @@ impl UiModel {
                 vec![UiEffect::Party(PartyOp::SetMembersCanLaunch(allow))]
             }
             "btn.party.watch" => self.watch_party_game(),
+            "btn.party.join_practice" if self.practice_friend().is_some() => {
+                self.modals.clear();
+                self.start_sandbox()
+            }
             "btn.party.follow_now" => {
                 self.party.follow_opted_out = false;
                 self.accept_party_follow()
