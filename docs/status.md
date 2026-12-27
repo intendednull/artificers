@@ -774,6 +774,17 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Restore a Live Trial after its start has gone** (deferred). Keep replay first. A returning player missing history would need a verified snapshot.
+  The match factory needs Live versions of `encode_snapshot` and `restore_snapshot`, the original setup and files, and a contiguous tail from the agreed tick.
+  Add donor capability and decline to a future room protocol. Choose one visible, caught-up seated player with time and upload capacity to spare.
+  Clone at a 120-tick checkpoint, compress off the frame path and pace behind inputs. Earlier medium Wasm measurements took 3.7 ms to serialize and 8.2 ms to compress before cloning.
+  [Six busy seats at 1024×576](perf/2026-12-27-snapshot-size.md) peaked at 653,909 B in SIM 43, 62% of 1 MiB, or 5.2 s at 1 Mbit/s. Recheck late play on a slow phone.
+  Reuse one shared buffer per room, 8 MiB per server and 2 MiB per address or wider IPv6 prefix. Give returning players priority.
+  Bound inflation to 2.5 MiB. Validate the map, rules, seats, tick and majority hash. A duel with only one donor has no independent witness.
+  Mark partial scores and cast history, and disable incomplete replay export. A failed transfer must never reset the match.
+  Later, watchers could reuse a checkpoint after the relay holds its last byte for five seconds, with the same delay on metadata, tail and result.
+  Require a security review and compare play with zero and eight watchers, including a room move and a return at match end.
+
 - **Two small things in the Workshop on a phone** (2026-12-27). While a book is being renamed, its button may show the old name until the text field loses focus (`structure_key` leaves out the labels of `tab.craft.book`; found by reading). At 667 px with cutouts, "Paint icon" begins below the edge and takes a swipe.
 - **Coming back after a Live Trial split** (2026-12-27). If the pages of a Live Trial disagree about the world, the room ends it as desynced, without an outcome. A player who returns then finds a lobby and no word about the ending.
 - **Should the top levels of Force do more?** (2026-12-27, a rules question for SIM 45.) Nobody flies faster than 12 px per tick (720 px/s) sideways. An exploding Ball that touches a standing player gives 450 px/s, 540 with one level of
