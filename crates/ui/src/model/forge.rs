@@ -2197,6 +2197,13 @@ mod tests {
                     let dock = &m.view().nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()];
                     assert!(dock.tooltip.as_ref().unwrap().chips.starts_with(chips));
                     let line = m.hud_cast_stats().unwrap();
+                    if layout == crate::LayoutMode::CompactTouch {
+                        assert!(line.starts_with(&format!("{cost} · Hit {hit}")), "{line}");
+                        assert!(
+                            line.ends_with(reach.split_whitespace().last().unwrap()),
+                            "{line}"
+                        );
+                    }
                     let turn_value = if turns == 0 {
                         "Every turn".into()
                     } else {

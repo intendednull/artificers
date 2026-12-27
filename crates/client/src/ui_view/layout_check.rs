@@ -156,6 +156,83 @@ fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
     }
 }
 
+/// The old centered label lost both the price and half the range at 667.
+#[test]
+fn phone_cast_line_keeps_whole_facts_beside_power() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut core = core::Core::with_mode(Mode::Real);
+    core.layout_override = Some(LayoutMode::CompactTouch);
+    core.manual_clock = true;
+    core::with(|c| *c = core);
+    let mut app = phone(Vec2::new(844., 390.), SafeAreaInsets::default());
+    let stats = "7 pts · Hit 12 · Lightning 10/s · Every 3rd turn/1.8s · Reach 147px";
+    // The bars sit between the touch controls (124 and 98 px).
+    for width in [667. - 88., 667., 844.] {
+        let plate = app
+            .world_mut()
+            .run_system_once(move |mut commands: Commands, theme: Res<Theme>| {
+                let mut plate = Entity::PLACEHOLDER;
+                commands
+                    .spawn(Node {
+                        width: Val::Px(width - 124. - 98.),
+                        column_gap: Val::Px(3.),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    })
+                    .with_children(|bars| {
+                        bars.spawn(Node {
+                            width: Val::Px(86.),
+                            flex_shrink: 0.,
+                            ..default()
+                        });
+                        plate = bars
+                            .spawn(view::spell_plate(true))
+                            .with_children(|row| {
+                                view::phone_cast_line(row, &theme, stats);
+                                row.spawn((Text::new("Lightning Line"), theme.body_font_px(11.)));
+                            })
+                            .id();
+                    });
+                plate
+            })
+            .unwrap();
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world();
+        let bounds = |id| {
+            rect_of(
+                world.get::<ComputedNode>(id).unwrap(),
+                world.get::<UiGlobalTransform>(id).unwrap(),
+            )
+        };
+        let row = world.get::<Children>(plate).unwrap()[0];
+        let clip = bounds(row);
+        let mut visible = Vec::new();
+        for child in world.get::<Children>(row).unwrap().iter() {
+            let fact = bounds(child);
+            if fact.min.y >= clip.max.y {
+                continue;
+            }
+            let label = world.get::<Text>(child).unwrap().as_str();
+            assert!(
+                clip.contains(fact.min) && clip.contains(fact.max),
+                "{width} {label} {fact:?} outside {clip:?}"
+            );
+            visible.push(label);
+        }
+        assert!(
+            visible.starts_with(&["7 pts", "· Hit 12", "· Lightning 10/s"]),
+            "{width}: {visible:?}"
+        );
+        assert_eq!(
+            visible.contains(&"· Reach 147px"),
+            width >= 667.,
+            "{width}: {visible:?}"
+        );
+    }
+}
+
 fn watching_phones(check: impl Fn(&App, &BTreeMap<QaId, ui::Rect>)) {
     let mut core = core::Core::with_mode(Mode::Real);
     crate::play::tests::quick_duel(&mut core, 0);
@@ -506,4 +583,183 @@ fn check_rail(cases: &[(Vec2, SafeAreaInsets, usize)]) {
         assert_eq!(spells, 35);
         assert!(paged > 3, "{size}: no spell was long enough");
     }
+}
+
+/// Every ready-made spell on the real match screen. What a narrow phone leaves out is only what
+/// comes last: never the price or the damage.
+#[test]
+fn a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell() {
+    let cut = |side| SafeAreaInsets {
+        left: side,
+        right: side,
+        bottom: side / 2.,
+        ..default()
+    };
+    let presets = crate::play::real_catalog().presets.clone();
+    let mut left_out = std::collections::BTreeMap::<String, u32>::new();
+    let mut seen = 0;
+    for preset in &presets {
+        let mut core = core::Core::with_mode(Mode::Real);
+        for id in ["station.hub.simulator", "btn.title.quick_duel"] {
+            core.act(UiAction::Click(QaId::parse(id).unwrap()));
+        }
+        core.tick(16);
+        let seat = QaId::parse("select.lobby.spellbook.0").unwrap();
+        let books = core.shell.model.options(&seat);
+        let (option, _) = books
+            .iter()
+            .find(|(o, _)| o.contains(&preset.name))
+            .unwrap_or_else(|| panic!("{books:?}"))
+            .clone();
+        core.act(UiAction::Select { id: seat, option });
+        for id in ["btn.lobby.toggle_ready", "btn.lobby.start_match"] {
+            core.act(UiAction::Click(QaId::parse(id).unwrap()));
+        }
+        for _ in 0..4000 {
+            if core.shell.model.my_turn() {
+                break;
+            }
+            core.tick(16);
+        }
+        assert!(core.shell.model.my_turn(), "{}", preset.name);
+        assert_eq!(core.shell.model.hud_book_ref().spells, preset.spells);
+        core.manual_clock = true;
+        core.layout_override = Some(LayoutMode::CompactTouch);
+        let turns = core.shell.model.hud_facts().clone();
+        core::with(|c| *c = core);
+        for (size, safe) in [
+            (Vec2::new(667., 375.), cut(0.)),
+            (Vec2::new(667., 375.), cut(44.)),
+            (Vec2::new(844., 390.), cut(0.)),
+        ] {
+            core::with(|c| {
+                c.safe_area = safe;
+                c.synced = false;
+            });
+            let mut app = phone(size, safe);
+            for live in [false, true] {
+                for spell in 0..7 {
+                    let mut facts = turns.clone();
+                    facts.phase = Some(sim::TurnPhase::Action);
+                    facts.spell_cooldowns = Default::default();
+                    if live {
+                        facts.phase = Some(sim::TurnPhase::Sandbox);
+                        facts.live = Some(HudLive {
+                            lives: 3,
+                            sudden_death_in: Some(3_000),
+                            ..Default::default()
+                        });
+                    }
+                    core::with(|c| {
+                        c.shell.model.update(UiAction::HudFacts(Box::new(facts)));
+                        c.shell.model.set_selected_spell(spell);
+                    });
+                    for _ in 0..3 {
+                        app.update();
+                    }
+                    let at = format!(
+                        "{size} cut {} live {live} {} {spell}",
+                        safe.left, preset.name
+                    );
+                    let stats =
+                        core::with(|c| c.shell.model.hud_cast_stats()).unwrap_or_else(|| {
+                            panic!(
+                                "{at}: no figures, {:?}",
+                                core::with(|c| c.shell.model.cast_selection())
+                            )
+                        });
+                    let facts: Vec<_> = stats.split(" · ").map(str::to_owned).collect();
+                    let world = app.world_mut();
+                    let mut texts = world.query::<(Entity, &Text)>();
+                    let first: Vec<_> = texts
+                        .iter(world)
+                        .filter(|(_, x)| x.0 == facts[0])
+                        .map(|(e, _)| e)
+                        .collect();
+                    assert_eq!(first.len(), 1, "{at}: {stats}");
+                    let line = world.get::<ChildOf>(first[0]).unwrap().parent();
+                    let plate = world.get::<ChildOf>(line).unwrap().parent();
+                    let rect = |e| {
+                        rect_of(
+                            world.get::<ComputedNode>(e).unwrap(),
+                            world.get::<UiGlobalTransform>(e).unwrap(),
+                        )
+                    };
+                    let clip = rect(line);
+                    let mut shown = 0;
+                    for (i, child) in world.get::<Children>(line).unwrap().iter().enumerate() {
+                        let r = rect(child);
+                        if r.min.y >= clip.max.y {
+                            continue;
+                        }
+                        assert_eq!(i, shown, "{at}: a fact in the middle is missing: {stats}");
+                        shown += 1;
+                        assert!(
+                            clip.contains(r.min) && clip.contains(r.max),
+                            "{at}: {r:?} outside {clip:?}"
+                        );
+                    }
+                    let must = facts
+                        .iter()
+                        .rposition(|f| {
+                            f.starts_with("Hit ") || f.starts_with("Blast ") || f.ends_with("/s")
+                        })
+                        .unwrap();
+                    assert!(shown > must, "{at}: only {shown} of {stats}");
+                    if shown < facts.len() {
+                        *left_out
+                            .entry(format!(
+                                "{size} cut {}: {}",
+                                safe.left,
+                                facts[shown..].join(" · ")
+                            ))
+                            .or_default() += 1;
+                    }
+                    // Power is the other part of this row.
+                    let bars = world.get::<ChildOf>(plate).unwrap().parent();
+                    let others: Vec<_> = world
+                        .get::<Children>(bars)
+                        .unwrap()
+                        .iter()
+                        .filter(|e| *e != plate)
+                        .collect();
+                    assert!(!others.is_empty(), "{at}: no Power");
+                    for other in others {
+                        let both = rect(plate).intersect(rect(other));
+                        assert!(
+                            both.is_empty() || both.width() < 0.5,
+                            "{at}: the line covers Power by {both:?}"
+                        );
+                        let (r, row) = (rect(other), rect(bars));
+                        assert!(
+                            r.min.x >= row.min.x - 0.5 && r.max.x <= row.max.x + 0.5,
+                            "{at}: Power {r:?} outside {row:?}"
+                        );
+                    }
+                    let p = rect(plate);
+                    let plate = ui::Rect {
+                        x: p.min.x.ceil() as i32,
+                        y: p.min.y.ceil() as i32,
+                        w: p.width().floor() as i32,
+                        h: p.height().floor() as i32,
+                    };
+                    core::with(|c| {
+                        for (id, b) in &c.bounds {
+                            let id = id.as_str();
+                            if (id.starts_with("btn.")
+                                || id.starts_with("hold.")
+                                || id.starts_with("hud.aim"))
+                                && overlap(plate, *b)
+                            {
+                                panic!("{at}: the line {plate:?} covers {id} {b:?}");
+                            }
+                        }
+                    });
+                    seen += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(seen, 35 * 3 * 2);
+    println!("LEFT OUT {left_out:#?}");
 }

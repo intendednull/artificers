@@ -383,6 +383,8 @@ Run these from the full flake with a local browser build.
 
 ### Live Trial and mobile controls
 
+`phone_cast_line_keeps_whole_facts_beside_power` checks the selected spell above the phone dock with real font metrics at 667 and 844 px, including 44 px cutouts on both sides at 667. `dock_cast_and_editor_quote_the_same_numbers_of_all_rays_and_both_clocks` checks the price and damage lead and the extent comes last.
+
 Run these against a browser build in the full flake. The first two commands exercise the scripted countdown, a four-player local game through Sudden Death and a duel with Sudden Death off. A timer reading in the model can pass even when nothing is drawn. The browser checks the measured rectangle between the banner and lives and saves a frame for each explicit timer check.
 
 ```sh
