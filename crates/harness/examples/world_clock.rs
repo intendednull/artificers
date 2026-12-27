@@ -121,7 +121,6 @@ fn main() {
     let mut sums = [Sums::default(), Sums::default()];
     for (map, level) in content::builtin::levels().unwrap() {
         for n in from..from + count {
-            println!("MATCH\t{map}\t{n}");
             for live in [false, true] {
                 let seats = if live {
                     level.meta.spawns.len().min(6)
@@ -174,7 +173,21 @@ fn main() {
                                 let to = s.by.entry((format!("{kind:?}"), name)).or_default();
                                 to[0] += u64::from(amount);
                                 to[1] += 1;
-                                if direct(cause) {
+                                if kind == DamageKind::Shock
+                                    && !matches!(cause, DamageCause::Contact { .. })
+                                {
+                                    let mode = if live { "live" } else { "duel" };
+                                    let what = if cause == DamageCause::Slam {
+                                        "FOG"
+                                    } else {
+                                        "BOLT"
+                                    };
+                                    println!(
+                                        "{what}\t{mode}\t{map}\t{n}\t{tick}\t{}\t{amount}",
+                                        artificer.0
+                                    );
+                                }
+                                if direct(cause) && kind != DamageKind::Shock {
                                     *other.entry(artificer.0).or_default() += u64::from(amount)
                                 } else {
                                     hits.push((tick, artificer.0, kind, u64::from(amount)))
