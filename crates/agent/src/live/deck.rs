@@ -7,6 +7,7 @@ use sim::{DamageKind, ModuleRef, Spellbook, Tables, tables::VaporChannel};
 pub(super) struct Deck {
     book: Spellbook,
     tables: u64,
+    pub brushes: [Option<i32>; SLOTS],
     pub shots: [Option<Shot>; SLOTS],
 }
 
@@ -26,10 +27,12 @@ impl Deck {
 
     pub fn new(t: &Tables, book: &Spellbook) -> Self {
         let roles = MaterialRoles::from_tables(t);
+        let mut brushes = [None; SLOTS];
         let shots = std::array::from_fn(|i| {
             let rail = &book.slot(i as u8)?.0.0;
             let profile = SpellProfile::of_spell(t, &roles, i as u8, rail)?;
             if profile.is_paint {
+                brushes[i] = wall::radius(t, rail, &profile.shot);
                 return None;
             }
             let area = sim::cast_stats(t, rail).map_or(0, |stats| match stats.extent {
@@ -47,6 +50,7 @@ impl Deck {
         });
         Self {
             shots,
+            brushes,
             book: book.clone(),
             tables: t.content_hash,
         }

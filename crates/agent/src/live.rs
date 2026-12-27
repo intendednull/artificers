@@ -10,6 +10,7 @@
 //! including memory of the last cast. No wall clock or external random state.
 
 mod deck;
+mod wall;
 use deck::Deck;
 use sim::{
     Act, ArtificerId, ArtificerView, CastExtent, PreviewHit, Px, SLOTS, SeatId, ShotPreview, Sim,
@@ -296,10 +297,20 @@ impl LiveBot {
             let left = (900..2700).contains(&crate::decideg_from_angle(aim));
             self.clear = (tick + CLEAR_TICKS, if left { 1 } else { -1 });
         }
+        let mut act = cast.map(|(slot, _, power)| Act::Cast { slot, power });
+        if act.is_none()
+            && ready
+            && !early
+            && self.kind == BotKind::Tactical
+            && let Some(deck) = self.deck.as_ref()
+            && let Some(rival) = foes.iter().find(|(hidden, _, _)| !hidden)
+        {
+            act = wall::plan(sim, deck, me, rival.2, &actors);
+        }
         TickInput {
             buttons: self.press(sim, me),
             aim: self.aim,
-            act: cast.map(|(slot, _, power)| Act::Cast { slot, power }),
+            act,
         }
     }
 
