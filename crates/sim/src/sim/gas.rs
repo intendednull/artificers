@@ -68,7 +68,7 @@ const MASK_RESYNC_TICKS: u32 = 8;
 const MAX_CA_IGNITES_PER_TICK: usize = 32;
 const MAX_SNOW_SPAWNS_PER_TICK: usize = 24;
 /// Maximum cells visited during a single `Brine` lightning conductance wave.
-const BRINE_ARC_FLOOD_CAP: usize = 256;
+const BRINE_ARC_FLOOD_CAP: usize = crate::view::Discharge::CELLS;
 const SALT_GAS: u64 = 0x4741_535F_4649_454C;
 
 /// Internal fluid channels. The old species are still used by legacy books
@@ -2251,6 +2251,20 @@ impl Sim {
         let hits = g.arc_electrify_brine(wx, wy, w, h);
         if hits.is_empty() {
             return false;
+        }
+        if !plume_pulse {
+            if self.discharges.len() == crate::view::Discharge::KEPT {
+                self.discharges.pop_front();
+            }
+            let cell = |&(x, y, _): &(i32, i32, u8)| {
+                let (gx, gy) = GasField::world_to_gas(x, y, w, h);
+                gy as u16 * GAS_W + gx as u16 // a cell of the field
+            };
+            self.discharges.push_back(crate::view::Discharge {
+                tick: self.state.tick.wrapping_add(1),
+                at: Px { x: wx, y: wy },
+                cells: hits.iter().map(cell).collect(),
+            });
         }
         let shock_targets: Vec<usize> = self
             .state

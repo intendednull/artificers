@@ -99,6 +99,7 @@ mod tests {
             line_flashes,
             ball_traces,
             warps,
+            discharges,
             stands,
             emissions_left,
             #[cfg(feature = "profile")]
@@ -121,6 +122,7 @@ mod tests {
         assert_eq!(*render_dirty, after.render_dirty);
         assert_eq!(*emissions_left, after.emissions_left);
         assert_eq!(*stands, after.stands);
+        assert_eq!(*discharges, after.discharges);
         assert_eq!(*awake, after.awake);
         assert_eq!(*cur_woken, after.cur_woken);
         assert_eq!(*cur_slot, after.cur_slot);
