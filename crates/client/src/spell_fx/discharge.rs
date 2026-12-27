@@ -8,6 +8,8 @@ use sim::{BodyId, GasSnapshot, Px, SimEvent, view::EmitterHead};
 
 const LIFE: f32 = 0.46;
 const SPREAD: f32 = 0.16;
+const QUIET_SPREAD: f32 = 0.36;
+const QUIET_LIFE: f32 = 0.84;
 const MAX_CELLS: usize = 256;
 
 #[derive(Default, Resource)]
@@ -107,11 +109,11 @@ fn wave(g: &GasSnapshot, size: (u16, u16), from: Vec2, to: Vec2) -> Option<Wave>
 }
 
 impl Discharges {
-    fn advance(&mut self, dt: f32) {
+    fn advance(&mut self, dt: f32, reduced: bool) {
         self.sound = None;
         self.waves.retain_mut(|wave| {
             wave.age += dt;
-            wave.age < LIFE
+            wave.age < if reduced { QUIET_LIFE } else { LIFE }
         });
     }
 
@@ -164,8 +166,14 @@ impl Discharges {
         }
     }
 
-    pub fn preview(&mut self, sim: &sim::Sim, events: &[SimEvent], size: (u16, u16)) {
-        self.advance(1. / 60.);
+    pub fn preview(
+        &mut self,
+        sim: &sim::Sim,
+        events: &[SimEvent],
+        size: (u16, u16),
+        reduced: bool,
+    ) {
+        self.advance(1. / 60., reduced);
         let mut rays = Vec::new();
         self.rays(
             events,
@@ -188,21 +196,29 @@ impl Discharges {
     pub fn draw(&self, reduced: bool, rect: &mut Rect<'_>) {
         for wave in &self.waves {
             for (i, cell) in wave.cells.iter().enumerate() {
-                let arrival = if reduced {
-                    0.
+                let (spread, life) = if reduced {
+                    (QUIET_SPREAD, QUIET_LIFE)
                 } else {
-                    SPREAD * cell.depth as f32 / wave.radius
+                    (SPREAD, LIFE)
                 };
+                let arrival = spread * cell.depth as f32 / wave.radius;
                 let age = wave.age - arrival;
                 if age < 0. {
                     continue;
                 }
-                let fade = (1. - age / (LIFE - arrival)).clamp(0., 1.);
+                // The quiet wave takes longer to cross the mist. Each branch
+                // comes up gently and falls once, without a white core or spark.
+                let rise = if reduced { 0.11 } else { 0. };
+                let fade = if age < rise {
+                    age / rise
+                } else {
+                    (1. - (age - rise) / (life - arrival - rise)).clamp(0., 1.)
+                };
                 let p = cell.pos;
                 let light = |rgb: [u8; 3], alpha: f32| -> Rgba {
                     [rgb[0], rgb[1], rgb[2], (alpha * fade) as u8]
                 };
-                let side = if reduced { 4 } else { 9 };
+                let side = if reduced { 7 } else { 9 };
                 if !reduced {
                     // One local bloom per cell, with no full-screen flash or strobe.
                     let peak = (1. - age / 0.12).max(0.);
@@ -219,7 +235,7 @@ impl Discharges {
                     p.y as i32 - side / 2,
                     side,
                     side,
-                    light([63, 196, 255], if reduced { 26. } else { 66. }),
+                    light([63, 196, 255], if reduced { 42. } else { 66. }),
                 );
                 let from = wave.cells[cell.parent].pos;
                 let d = p - from;
@@ -233,7 +249,7 @@ impl Discharges {
                         rect(x - 1, y - 1, 3, 3, light([40, 160, 255], 110.));
                     }
                     let color = if reduced {
-                        light([92, 215, 246], 125.)
+                        light([92, 215, 246], 158.)
                     } else if cell.main {
                         light([233, 255, 255], 255.)
                     } else {
@@ -258,6 +274,7 @@ pub(crate) fn update(
     source: Res<WorldSource>,
     clock: Res<SimClock>,
     actors: Res<Actors>,
+    cfg: Res<crate::config::Config>,
     time: Res<Time<Real>>,
 ) {
     if fx.generation != actors.match_generation {
@@ -266,7 +283,7 @@ pub(crate) fn update(
             ..Default::default()
         };
     }
-    fx.advance(time.delta_secs().min(0.05));
+    fx.advance(time.delta_secs().min(0.05), cfg.fx.reduced_flash);
     if clock.frame_ticks.is_empty() {
         return;
     }
@@ -345,12 +362,19 @@ mod tests {
         };
         let first = paint(&fx, false);
         assert!(first.0 < 50 && first.1 > 0);
-        fx.advance(SPREAD);
+        fx.advance(SPREAD, false);
         assert!(fx.sound.is_none());
         let full = paint(&fx, false);
         assert!(full.0 > 130 && full.0 < 151 && full.1 > 0);
         assert_eq!(paint(&fx, true).1, 0);
-        fx.advance(LIFE);
+        assert!(
+            paint(&fx, true).0 < 100,
+            "the slower wave is still travelling"
+        );
+        fx.advance(QUIET_SPREAD - SPREAD + 0.11, true);
+        let quiet = paint(&fx, true);
+        assert!(quiet.0 > 130 && quiet.1 == 0);
+        fx.advance(QUIET_LIFE, true);
         assert_eq!(paint(&fx, false), (0, 0));
         g.gust.fill(0);
         fx.strike(&g, (192, 64), &[ray]);
@@ -422,7 +446,7 @@ mod tests {
                     sim.recent_lines().count(),
                 ));
             }
-            fx.preview(&sim, &ev, (512, 288));
+            fx.preview(&sim, &ev, (512, 288), false);
             if fx.sound.is_some() {
                 assert!(tick >= 80);
                 bolts += 1;
