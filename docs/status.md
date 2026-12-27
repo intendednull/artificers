@@ -11,15 +11,17 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **Next in the browser: the first half hour of a new player** (same `sim_id`; branch `feat/first-half-hour-2`):
 
-- **The explanation of a rune has an Add button** (`btn.craft.add_rune`), by tap, click and Enter. A first tap only explained the card, and what adds it stood in small print. Escape closes the explanation before it leaves the Workshop.
+- **The explanation of a rune has an Add button** (`btn.craft.add_rune`), by tap, click and Enter, and opens the choice of material or variant as a second tap does. A first tap only explained the card, and what adds it stood in small print. Escape closes the explanation before it leaves the Workshop. The offer goes when the keyboard's focus moves to something else.
 - **A long wait says what it means in a match** and what shortens it: "Every 7th turn", then "About once a match · Cooldown −1: 4 pts". Measured in bot matches, a player has three to six turns whether two or six play
   (`cargo run --release -p harness --example own_turns -- 0 32`), so one sentence holds for all: "Once or twice a match" for every 4th or 5th turn, "About once a match" above, nothing below.
-- **The lobby's measured tip stands in the match too,** for the first turn of a player who has never hit anybody on this device. It goes when they changed that spell.
+- **The lobby's measured tip stands in the match too,** in the first round, for a player who has never hit anybody on this device. It belongs to one seat and one shortcut with exactly that spell. Any first cast uses it up, and it goes when the player
+  leaves the starting place; a "Step in" holds for the measured step towards the rival.
 - **Whoever gave up reads "You gave up · the match goes on"** while the others play, instead of "No Contest". A match in turns offers to watch the rest; a Live Trial does not.
 - **A first Live Trial opens with "Everyone plays at once"** for three seconds, until this device has finished one. Its clock says "Lava in 1:27" and then "Lava rising". The camera's name is gone from the screen.
-- **A friend who reads the summary counts as "In Match"** for up to two minutes, not as "Away". Known limit: somebody already back in the Lab who hides the page within that time shows "In Match" for the rest of it.
+- **A friend who reads the summary is "In Match" in the Lab,** not "Away", for up to two minutes or until they stand in the Lab again. That goes for whoever watched to the end, too. The party list still says "In Hub" for them.
 - **The words under friends' names in the Lab are current again.** Whatever changed while a match or a lobby covered the Lab was lost, and the label kept its old word or none. Bevy lays a `Text2d` out only if its camera saw one
   in the frame before, and forgets an earlier change; a label that comes back asks again (`what_changed_while_the_lab_was_out_of_sight_is_drawn`).
+- **Watch and Join room never stand side by side** in the party window when messages cross; the room to join wins.
 - **A status and the red "!" stand on the health's line on a phone,** so the list of two players keeps its height. On the narrowest phones the lives of a Live Trial stand under the health bar.
 
 **v0.44.0 (SIM 44, protocol 9)** is live since 2026-12-27: clouds that keep their kind, drop-ins that land on solid ground, and what came to the browser since v0.43.0. The rules are in [the design](creative-design.md), section 2.4.

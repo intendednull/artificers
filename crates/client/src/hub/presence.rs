@@ -141,7 +141,7 @@ fn party_marks(
     reads_summary: impl Fn(MemberId) -> bool,
     seat_color: impl Fn(usize) -> Color,
     dt: f32,
-) -> ([Option<Projection>; PARTY], Vec<Tag>) {
+) -> ([Option<Projection>; PARTY], Vec<Tag>, Vec<MemberId>) {
     let standing: Vec<(usize, Vec2, &str)> = actors
         .artificers
         .iter()
@@ -161,6 +161,17 @@ fn party_marks(
         .map(|&(seat, _, name)| (seat, name))
         .collect();
     let (bodies, mut ghosts) = names::sort(party, me, &seats);
+    // Whoever has a body here has left the summary.
+    let back = party
+        .members
+        .iter()
+        .enumerate()
+        .filter(|(i, m)| {
+            let here = m.online && m.presence == Presence::InLab && Some(m.id) != me;
+            here && ghosts.iter().all(|g| g.member != *i)
+        })
+        .map(|(_, m)| m.id)
+        .collect();
     patience.filter(party, &mut ghosts, dt);
     names::still_at_the_summary(party, &mut ghosts, reads_summary);
     let mut tags: Vec<Tag> = bodies
@@ -192,7 +203,7 @@ fn party_marks(
             ghost: true,
         });
     }
-    (projections, tags)
+    (projections, tags, back)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -217,6 +228,7 @@ pub(super) fn animate(
             .map_or(Color::WHITE, |t| t.player_color(seat))
     };
     tags.0.clear();
+    let mut back = Vec::new();
     core::with(|c| {
         let Some(party) = c.shell.model.party() else {
             return;
@@ -225,7 +237,7 @@ pub(super) fn animate(
             active = true;
             memory.update(actors.match_generation, &actors, time.delta_secs());
             super::shared::with_names(|roster| {
-                (portals, tags.0) = party_marks(
+                (portals, tags.0, back) = party_marks(
                     party,
                     c.shell.model.party_member_id(),
                     roster,
@@ -248,6 +260,13 @@ pub(super) fn animate(
             });
         }
     });
+    if !back.is_empty() {
+        core::with(|c| {
+            for id in back {
+                c.shell.model.party_is_back(id);
+            }
+        });
+    }
     if !active && memory.generation != 0 {
         *memory = default();
     }

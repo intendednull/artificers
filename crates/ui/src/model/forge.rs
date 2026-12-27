@@ -2152,6 +2152,36 @@ mod tests {
     }
 
     #[test]
+    fn add_puts_a_rune_in_once_at_the_selected_group_and_never_beyond_the_limit() {
+        let mut m = workshop();
+        add_runes(&mut m, &["ball", "on_impact", "gas"]);
+        let card = ids::CARD_CRAFT_RUNE.named("bounce").unwrap();
+        m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(0).unwrap()));
+        let mut expected = m.clone();
+        expected.update(UiAction::Click(card.clone()));
+        m.update(UiAction::Inspect(Some(card.clone())));
+        for _ in 0..3 {
+            m.update(UiAction::Click(ids::BTN_CRAFT_ADD_RUNE.id()));
+        }
+        assert_eq!(rail_names(&m), rail_names(&expected));
+        assert_eq!(rail_names(&m), ["ball", "bounce", "on_impact", "gas"]);
+        let mut m = workshop();
+        add_runes(&mut m, &["ball"]);
+        let b = m.edit_book();
+        let r = b.spells[0].0[0];
+        b.spells[0].0.resize(sim::SPELL_MAX_MODULES - 1, r);
+        m.update(UiAction::Inspect(Some(card.clone())));
+        m.update(UiAction::Click(ids::BTN_CRAFT_ADD_RUNE.id()));
+        assert_eq!(rail_names(&m).len(), sim::SPELL_MAX_MODULES);
+        m.update(UiAction::Inspect(Some(card)));
+        assert!(m.asked_card().is_none());
+        assert!(!m.view().nodes.contains_key(&ids::BTN_CRAFT_ADD_RUNE.id()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_ADD_RUNE.id()));
+        assert_eq!(rail_names(&m).len(), sim::SPELL_MAX_MODULES);
+        assert!(!m.view().nodes[&ids::BTN_CRAFT_SAVE_BACK.id()].enabled);
+    }
+
+    #[test]
     fn a_narrow_phone_shows_fewer_groups_and_still_reaches_the_last() {
         let mut m = workshop();
         m.set_layout(crate::LayoutMode::CompactTouch);

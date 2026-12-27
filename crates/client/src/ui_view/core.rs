@@ -390,10 +390,12 @@ impl Core {
             _ => None,
         };
         let clicked = matches!(action, UiAction::Click(_)) && activated.is_some();
+        // Add does the same as the second tap on the card.
         let choose_rune = clicked
-            && activated
-                .as_ref()
-                .is_some_and(|id| id.as_str().starts_with("card.craft.rune."));
+            && activated.as_ref().is_some_and(|id| {
+                id.as_str().starts_with("card.craft.rune.")
+                    || *id == ui::ids::BTN_CRAFT_ADD_RUNE.id()
+            });
         let cancel_cast = matches!(&action, UiAction::Click(id) if id.as_str() == "btn.hud.touch.cancel_cast")
             && activated.is_some();
         if let UiAction::Click(id) | UiAction::Hover(id) = &action
@@ -418,6 +420,13 @@ impl Core {
         let previous_selection = self.shell.model.selection_revision();
         let open_book = self.shell.model.open_book();
         let search = self.shell.model.book_search().to_owned();
+        // Escape closes the explanation of a clicked card. The next Enter must not add it unseen.
+        if matches!(&action, UiAction::Key(k) if k == "Escape")
+            && self.focus.is_some()
+            && self.focus.as_ref() == self.shell.model.asked_card()
+        {
+            self.focus = None;
+        }
         self.shell.act(action);
         if self.mode == Mode::Real
             && self.shell.model.selection_revision() != previous_selection
@@ -468,6 +477,17 @@ impl Core {
             self.select_all = false;
             #[cfg(target_arch = "wasm32")]
             self.resume_entry();
+        }
+    }
+
+    /// Moves the keyboard's focus. An explanation says "Add, Enter", which is true only while Enter is for
+    /// that card.
+    pub fn move_focus(&mut self, next: Option<QaId>) {
+        self.focus = next;
+        let add = ui::ids::BTN_CRAFT_ADD_RUNE.id();
+        let asked = self.shell.model.asked_card();
+        if asked.is_some() && self.focus.as_ref() != asked && self.focus.as_ref() != Some(&add) {
+            self.act(UiAction::Inspect(None));
         }
     }
 
