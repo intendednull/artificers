@@ -492,3 +492,33 @@ mod tests {
         assert_eq!(b, before);
     }
 }
+
+#[cfg(test)]
+mod why {
+    use super::*;
+    #[test]
+    fn why_old_books_are_not_converted() {
+        let set = crate::load(&crate::builtin::files()).unwrap();
+        let t = crate::compile(&set).unwrap();
+        for b in crate::spellbooks(&set, &t).unwrap() {
+            let mut whole = b.clone();
+            println!("WHY {}: {:?}", b.name, upgrade_workshop_book(&t, &mut whole));
+            let mut sum = 0;
+            for slot in 0..sim::SLOTS as u8 {
+                let mut one = b.clone();
+                for i in 0..sim::SLOTS as u8 {
+                    if i != slot {
+                        one.slot_mut(i).unwrap().0.0.clear();
+                    }
+                }
+                let r = upgrade_workshop_book(&t, &mut one);
+                let pts = sim::spell_points(&t, &one.slot(slot).unwrap().0.0);
+                if r.is_ok() {
+                    sum += pts;
+                }
+                println!("WHY   {} spell {}: {r:?}, {pts} points", b.name, slot + 1);
+            }
+            println!("WHY   {} converted spells: {sum} points", b.name);
+        }
+    }
+}
