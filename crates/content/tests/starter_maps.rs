@@ -694,7 +694,7 @@ fn alchemists_cistern() -> LevelData {
     c.rect(244, 160, 256, 165, CRYSTAL);
     c.rect(235, 140, 256, 160, ARCANE_FLUX);
 
-    // Mid-tier Duel Pedestal (Spawn 0: [126, 141]) + corrodible outer walkway under the Acid cistern.
+    // Mid-tier stone pedestal and corrodible outer walkway. The duel starts at [135, 141].
     c.rect(104, 142, 150, 154, STONE);
     c.rect(104, 154, 150, 160, DIRT);
     c.rect(58, 148, 104, 151, DIRT);
@@ -743,7 +743,7 @@ fn alchemists_cistern() -> LevelData {
         100,
         WindProfile::Calm,
         c,
-        mirrored_spawns(&[[126, 141], [36, 237], [36, 87]]),
+        mirrored_spawns(&[[135, 141], [36, 237], [36, 87]]),
     )
 }
 
@@ -962,7 +962,7 @@ fn frozen_reliquary() -> LevelData {
     c.rect(196, 246, 202, 284, STONE);
     c.fill_air(60, 248, 196, 284, WATER);
 
-    // Mid-Field Ice Spire Duel Pedestal (Spawn 0: [124, 137], mirrors to [388, 137] -> 264 px span).
+    // Mid-Field Ice Spire Duel Pedestal (Spawn 0: [116, 137], mirrors to [396, 137] -> 280 px span).
     // Flat solid Stone footing (x = 108..140) prevents Spawn 0 from sliding on Ice and keeps
     // Ember Dart 100 % safe, flanked by gleaming Ice spire wings and a Metal conductor spine
     // plunging directly into the conductive Water lagoon below!
@@ -980,7 +980,7 @@ fn frozen_reliquary() -> LevelData {
         c.rect(132, 152 + dy, 148 - dy / 2, 153 + dy, ICE);
     }
     // Tall sculpted Ice needle rising cleanly outside the pedestal (x = 103..108, clear of both
-    // Spawn 0 clearance box x = 116..=131 and the High Brazier x = 64..98!).
+    // Spawn 0 clearance box x = 108..=123 and the High Brazier x = 64..98!).
     for dy in 0..26 {
         let w = (1 + dy / 8).min(3);
         c.rect(105 - w, 114 + dy, 105 + w, 115 + dy, ICE);
@@ -1003,7 +1003,7 @@ fn frozen_reliquary() -> LevelData {
     // High Suspended Molten Reliquary Brazier (x = 64..98, y = 96..118) hung by Metal chains
     // beneath the Crystal arch, poised directly over the Lower Ice & Snowdrift Bridge!
     // Uses permanent molten Lava (0 idle decay) inside a Stone+Metal bowl with Crystal bottom lens.
-    // Safely clear of Spawn 2 ([38, 77]), Spawn 0 ([124, 137]), and the Ice spire tip (x = 105)!
+    // Safely clear of Spawn 2 ([38, 77]), Spawn 0 ([116, 137]), and the Ice spire tip (x = 105)!
     c.fill_air(68, 74, 70, 96, METAL);
     c.fill_air(92, 72, 94, 96, METAL);
     c.rect(64, 96, 70, 118, STONE);
@@ -1069,7 +1069,7 @@ fn frozen_reliquary() -> LevelData {
         65,
         WindProfile::Gusty,
         c,
-        mirrored_spawns(&[[124, 137], [36, 189], [38, 77]]),
+        mirrored_spawns(&[[116, 137], [36, 189], [38, 77]]),
     )
 }
 
@@ -1265,7 +1265,7 @@ fn skyforge_aqueducts() -> LevelData {
         c.rect(16, y, w.min(44), y + 1, STONE);
     }
 
-    // Mid-Tier Aqueduct Duel Pier (Spawn 0: [108, 145], mirrors to [404, 145] -> 296 px span).
+    // Mid-Tier Aqueduct Duel Pier (Spawn 0: [102, 145], mirrors to [410, 145] -> 308 px span).
     // Twin arched Stone-and-Metal legs stand over the outer dock & canal, leaving an open archway!
     c.rect(88, 150, 128, 160, STONE);
     c.rect(88, 146, 128, 150, DIRT);
@@ -1310,7 +1310,7 @@ fn skyforge_aqueducts() -> LevelData {
     // Upper Suspended Wood & Gunpowder Trestle Bridge (x = 128..232, y = 148..156).
     // Spans from Spawn 0 pier to the Central Brimstone Spire right under the Oil aqueduct!
     c.plank(128, 150, 232, 152, 5, 4, WOOD);
-    // Elevated Gunpowder Trestle Magazine (x = 152..176, y = 136..154; 44+ px from Spawn 0!).
+    // Elevated Gunpowder Trestle Magazine (x = 152..176, y = 136..154; 50 px from Spawn 0!).
     c.rect(152, 136, 176, 154, WOOD);
     c.rect(154, 138, 174, 152, GUNPOWDER);
 
@@ -1344,7 +1344,7 @@ fn skyforge_aqueducts() -> LevelData {
         100,
         WindProfile::Gusty,
         c,
-        mirrored_spawns(&[[108, 145], [36, 203], [36, 65]]),
+        mirrored_spawns(&[[102, 145], [36, 203], [36, 65]]),
     )
 }
 

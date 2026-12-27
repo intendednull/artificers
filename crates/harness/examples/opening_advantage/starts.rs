@@ -271,7 +271,14 @@ fn site_duels(
     }
 }
 
-pub(super) fn compare(part: usize, parts: usize, from: u64, rounds: usize, sites: &[String]) {
+pub(super) fn compare(
+    part: usize,
+    parts: usize,
+    from: u64,
+    rounds: usize,
+    sites: &[String],
+    human_only: bool,
+) {
     let (t, books) = harness::play::content().unwrap();
     let levels = content::builtin::levels().unwrap();
     let bot = SeatKind::Bot(BotKind::Tactical);
@@ -296,6 +303,9 @@ pub(super) fn compare(part: usize, parts: usize, from: u64, rounds: usize, sites
                 println!("version\t{map}\t{pos:?}\t{:?}", level.blob_hash().unwrap());
             }
             for error in ["3,3", "0,0"] {
+                if human_only && error == "0,0" {
+                    continue;
+                }
                 site_duels(&t, &init, &books, from, rounds, (part, parts), (map, error));
             }
         }

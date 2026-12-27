@@ -86,13 +86,14 @@ fn main() {
     if args.get(3).is_some_and(|x| x == "rosters") {
         return starts::rosters(part, parts, args[4].parse().unwrap());
     }
-    if args.get(3).is_some_and(|x| x == "compare") {
+    if args.get(3).is_some_and(|x| x == "compare" || x == "hold") {
         return starts::compare(
             part,
             parts,
             args[4].parse().unwrap(),
             args[5].parse().unwrap(),
             &args[6..],
+            args[3] == "hold",
         );
     }
     if args.get(3).is_some_and(|x| x == "starts") {
