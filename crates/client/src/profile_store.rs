@@ -2702,4 +2702,249 @@ mod tests {
         assert_eq!(list[..2], ["Edited by old", "Zephyr"]);
         assert_eq!(equipped, "Zephyr");
     }
+
+    // A new book of the same name and recipe is not a conflict copy.
+    // A stale tab never saw it, so its Remove must not delete it.
+    #[test]
+    fn review_stale_remove_does_not_delete_a_new_identical_replacement() {
+        let (mut a, mut sa) = review_list(2);
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        save(&mut a, &mut sa, "book.0", &book("Updated"));
+        save(&mut a, &mut sa, "book.2", &book("Test 0"));
+        save(&mut b, &mut sb, keys::DISPLAY_NAME, b"Reed");
+        let merged = b.reconcile(&base, &backup(&a), now()).unwrap();
+        assert_eq!(names(&load(&merged).1).len(), 3);
+        let mut stale = wire(&sb);
+        stale.deleted = vec![stale.entries.remove(0).handle.unwrap()];
+        stale.chosen = (stale.entries[0].handle, None);
+        keep(&mut b, &mut sb, stale);
+        let mut after = names(&load(&backup(&b)).1);
+        after.sort();
+        assert_eq!(after, ["Test 0", "Test 1", "Updated"]);
+    }
+
+    #[test]
+    fn review_import_keeps_a_list_of_only_ready_made_books() {
+        let (mut w, mut s) = load(&[]);
+        let fresh = ui::codex::Codex::fresh(&crate::play::real_catalog());
+        let mut local: Wire = proto::decode(&fresh.wire(&fresh, 2)).unwrap();
+        local.entries.swap(0, 1);
+        local
+            .removed
+            .push(local.entries.pop().unwrap().origin.unwrap());
+        keep(&mut w, &mut s, local);
+        let before = shown(&load(&backup(&w)).1);
+        assert_eq!(before.2, "Vial");
+        assert_eq!(before.1, ["Volta", "Ignis", "Vial", "Geoclast"]);
+        let (incoming, _) = review_list(1);
+        w.preview(&backup(&incoming), now()).unwrap();
+        w.apply(false, now()).unwrap();
+        let (_, list, chosen) = shown(&load(&backup(&w)).1);
+        assert_eq!(chosen, "Vial", "{list:?}");
+        assert_eq!(list, ["Volta", "Ignis", "Vial", "Geoclast", "Test 0"]);
+    }
+
+    #[test]
+    fn review_save_acknowledgement_cannot_claim_a_waiting_book_was_saved() {
+        let (mut a, mut sa) = review_list(128);
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        save(&mut a, &mut sa, "book.1", &book("Other tab"));
+        save(&mut b, &mut sb, keys::DISPLAY_NAME, b"Reed");
+        b.reconcile(&base, &backup(&a), now()).unwrap();
+        save(&mut b, &mut sb, "book.1", &book("Local tab"));
+        b.acknowledge_write(true);
+        let stored = names(&load(&backup(&b)).1);
+        assert!(
+            stored.contains(&"Local tab".to_string()) || b.state.contains("128"),
+            "{}",
+            b.state
+        );
+    }
+
+    #[test]
+    fn review_edited_twins_keep_both_new_versions_and_both_original_ids() {
+        let (mut a, mut sa) = review_list(2);
+        save(&mut a, &mut sa, "book.1", &book("Test 0"));
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        save(&mut a, &mut sa, "book.0", &book("Left"));
+        save(&mut b, &mut sb, "book.1", &book("Right"));
+        let merged = b.reconcile(&base, &backup(&a), now()).unwrap();
+        assert_eq!(names(&load(&merged).1), ["Left", "Right"]);
+        save(&mut b, &mut sb, "book.1", &book("Right again"));
+        assert_eq!(names(&load(&backup(&b)).1), ["Left", "Right again"]);
+    }
+
+    #[test]
+    fn review_stale_tab_edit_does_not_move_a_copy_to_the_originals_place() {
+        let (mut a, mut sa) = review_list(3);
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        save(&mut a, &mut sa, "book.0", &book("Updated"));
+        save(&mut a, &mut sa, "book.3", &book("Test 0"));
+        save(&mut b, &mut sb, keys::DISPLAY_NAME, b"Reed");
+        b.reconcile(&base, &backup(&a), now()).unwrap();
+        save(&mut b, &mut sb, "book.0", &book("My edit"));
+        let mut after = names(&load(&backup(&b)).1);
+        after.sort();
+        assert_eq!(after, ["My edit", "Test 0", "Test 1", "Test 2", "Updated"]);
+    }
+
+    fn review_waiting_case() -> (Workshop, MemStorage) {
+        let (mut a, mut sa) = review_list(128);
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        save(&mut a, &mut sa, "book.1", &book("Other tab"));
+        save(&mut b, &mut sb, keys::DISPLAY_NAME, b"Reed");
+        b.reconcile(&base, &backup(&a), now()).unwrap();
+        let mut local: sim::Spellbook = proto::decode(&book("Waiting")).unwrap();
+        local.spell_names[6] = "Seventh".into();
+        local.spells.swap(0, 1);
+        let mut list = wire(&sb);
+        list.chosen = (list.entries[1].handle, None);
+        list.entries[1].book = proto::encode(&local);
+        list.entries[1].changed = true;
+        keep(&mut b, &mut sb, list);
+        assert_eq!(b.unsaved.len(), 1);
+        (b, sb)
+    }
+
+    fn review_payloads(doc: &Profile) -> Vec<Vec<u8>> {
+        let mut payloads: Vec<_> = doc
+            .items
+            .iter()
+            .filter(|i| !i.deleted)
+            .map(|i| i.bytes.clone())
+            .collect();
+        payloads.sort();
+        payloads
+    }
+
+    #[test]
+    fn review_backup_restore_split_in_both_orders_and_retry() {
+        let (b, _) = review_waiting_case();
+        let (parts, lost) = b.export(now());
+        assert_eq!((parts.len(), lost), (2, 0));
+        let mut all = review_payloads(&b.doc);
+        let extra = b.unsaved.values().flatten().next().unwrap().bytes.clone();
+        all.push(extra.clone());
+        all.sort();
+        let mut decoded: Vec<_> = parts
+            .iter()
+            .flat_map(|p| review_payloads(&load(p).0.doc))
+            .collect();
+        decoded.sort();
+        assert_eq!(decoded.len(), 129);
+        assert_eq!(decoded, all);
+        for first in [0, 1] {
+            let mut restored = load(&[]).0;
+            restored.preview(&parts[first], now()).unwrap();
+            restored.apply(true, now()).unwrap();
+            let before = review_payloads(&restored.doc);
+            let other = &parts[1 - first];
+            restored.preview(other, now()).unwrap();
+            let note = restored.apply(false, now()).unwrap();
+            assert!(note.contains("1 over"), "{note}");
+            let (mut restored, mut mem) = load(&backup(&restored));
+            let after = review_payloads(&restored.doc);
+            assert_eq!(after.len(), 128);
+            assert!(before.iter().all(|x| after.contains(x)));
+            let mut list = wire(&mem);
+            let drop_at = list
+                .entries
+                .iter()
+                .position(|x| name_of(x) == "Test 5")
+                .unwrap();
+            let removed = list.entries.remove(drop_at);
+            list.deleted = vec![removed.handle.unwrap()];
+            keep(&mut restored, &mut mem, list);
+            restored.preview(other, now()).unwrap();
+            restored.apply(false, now()).unwrap();
+            let after = review_payloads(&restored.doc);
+            assert_eq!(after.len(), 128);
+            assert!(after.contains(&extra));
+            let mut want = all.clone();
+            want.retain(|p| file::decode_stored_book(p, &tables()).unwrap().book.name != "Test 5");
+            assert_eq!(after, want, "missing or doubled after retry, first={first}");
+        }
+    }
+
+    #[test]
+    fn review_waiting_edit_after_freeing_room_reloads_equipped_once() {
+        let (mut w, mut mem) = review_waiting_case();
+        let mut list = wire(&mem);
+        list.deleted = vec![list.entries.remove(7).handle.unwrap()];
+        keep(&mut w, &mut mem, list);
+        let (files, lost) = w.export(now());
+        assert_eq!((files.len(), lost), (1, 0));
+        let (_, s) = load(&files[0]);
+        let names = names(&s);
+        assert_eq!(names.len(), 128);
+        for title in ["Other tab", "Waiting"] {
+            assert_eq!(names.iter().filter(|n| *n == title).count(), 1);
+        }
+        let (m, _, equipped) = shown(&s);
+        assert_eq!(equipped, "Waiting");
+        assert_eq!(m.lab_book().spell_names[6], "Seventh");
+    }
+
+    #[test]
+    fn review_over_limit_tab_merge_refuses_without_changing_either_export() {
+        let (mut a, mut sa) = review_list(127);
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        save(&mut a, &mut sa, "book.127", &book("Left"));
+        save(&mut b, &mut sb, "book.127", &book("Right"));
+        let (left, right) = (backup(&a), backup(&b));
+        assert!(b.reconcile(&base, &left, now()).is_err());
+        assert_eq!(backup(&a), left);
+        assert_eq!(backup(&b), right);
+        assert_eq!(b.export(now()).0, vec![right]);
+    }
+
+    #[test]
+    fn review_three_tabs_all_edit_the_same_book_and_one_edits_again() {
+        let (mut a, mut sa) = review_list(3);
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        let (mut c, mut sc) = load(&base);
+        save(&mut a, &mut sa, "book.1", &book("Left"));
+        save(&mut b, &mut sb, "book.1", &book("Middle"));
+        save(&mut c, &mut sc, "book.1", &book("Right"));
+        let two = b.reconcile(&base, &backup(&a), now()).unwrap();
+        let three = c.reconcile(&base, &two, now()).unwrap();
+        let mut titles = names(&load(&three).1);
+        titles.sort();
+        assert_eq!(titles, ["Left", "Middle", "Right", "Test 0", "Test 2"]);
+        save(&mut c, &mut sc, "book.1", &book("Right again"));
+        let mut after = names(&load(&backup(&c)).1);
+        after.sort();
+        assert_eq!(after, ["Left", "Middle", "Right again", "Test 0", "Test 2"]);
+    }
+
+    #[test]
+    fn review_three_tabs_reorder_choose_and_rename_independently() {
+        let (mut a, mut sa) = review_list(4);
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        let (mut c, mut sc) = load(&base);
+        let mut one = wire(&sa);
+        one.entries.swap(2, 3);
+        keep(&mut a, &mut sa, one);
+        let mut two = wire(&sb);
+        two.chosen = (two.entries[2].handle, None);
+        keep(&mut b, &mut sb, two);
+        save(&mut c, &mut sc, "book.2", &book("Updated"));
+        let two = b.reconcile(&base, &backup(&a), now()).unwrap();
+        let three = c.reconcile(&base, &two, now()).unwrap();
+        let (_, s) = load(&three);
+        assert_eq!(names(&s), ["Test 0", "Test 1", "Test 3", "Updated"]);
+        assert_eq!(shown(&s).2, "Updated");
+        save(&mut c, &mut sc, "book.0", &book("Followup"));
+        let (_, s) = load(&backup(&c));
+        assert_eq!(names(&s), ["Followup", "Test 1", "Test 3", "Updated"]);
+        assert_eq!(shown(&s).2, "Updated");
+    }
 }
