@@ -38,12 +38,14 @@ pub(super) const CLOUD_EDGE: u16 = 200;
 const BURN_DENSITY: u16 = 900;
 const SCALD_DENSITY: u16 = 1100;
 const CHOKE_DENSITY: u16 = 900;
-/// Health a second a dense cloud takes: flame, steam and brine. Below Lava's 15 (SIM 37).
+/// Damage per tick of dense flame, steam and ordinary heavy clouds.
 pub const CLOUD_DAMAGE: [(&str, u16, DamageKind); 3] = [
     ("flame cloud", 6, DamageKind::Burn),
     ("steam cloud", 5, DamageKind::Burn),
     ("brine cloud", 4, DamageKind::Choke),
 ];
+/// Shock per tick from touching charged mist or its own final pulse, before Wet.
+pub const CHARGED_MIST: u16 = 2;
 /// Health that lightning running through a conducting fog takes in one [`crate::DAMAGE_TICK`], however often it
 /// strikes, before the double for a wet target.
 pub const FOG_LIGHTNING: u16 = 5;
@@ -2237,6 +2239,7 @@ impl Sim {
         wx: i32,
         wy: i32,
         caster: SeatId,
+        plume_pulse: bool,
         out: &mut Vec<SimEvent>,
     ) -> bool {
         let (w, h) = (self.state.w, self.state.h);
@@ -2265,7 +2268,11 @@ impl Sim {
             status::tick(
                 &t,
                 &mut self.state.artificers[wi],
-                FOG_LIGHTNING,
+                if plume_pulse {
+                    CHARGED_MIST
+                } else {
+                    FOG_LIGHTNING
+                },
                 DamageKind::Shock,
                 DamageCause::Arc,
                 Some(caster),
@@ -2300,7 +2307,12 @@ impl Sim {
         let flame = flame_c.max(flame_f).max(flame_h) >= BURN_DENSITY;
         let heavy = |y: i32| {
             let (kind, stain) = heavy_harm(&self.tables, g, (c.x, y), (w, h))?;
-            Some(harm(("", CLOUD_DAMAGE[2].1, kind), stain))
+            let hit = if kind == DamageKind::Shock {
+                CHARGED_MIST
+            } else {
+                CLOUD_DAMAGE[2].1
+            };
+            Some(harm(("", hit, kind), stain))
         };
         [
             flame.then(|| harm(CLOUD_DAMAGE[0], StatusKind::Burning)),
@@ -2856,6 +2868,8 @@ mod tests {
         ] {
             let mut sim = test_sim();
             sim.tables = Arc::new(t.clone());
+            // Above the lowest row, which is wall for gas.
+            sim.state.artificers[0].y = 200 << 8;
             let c = sim.state.artificers[0].centre();
             let infusion = t
                 .reactions
@@ -2884,7 +2898,10 @@ mod tests {
             sim.step_gas(&mut Vec::new());
             let w = &sim.state.artificers[0];
             assert!(
-                !harms.is_empty() && harms.iter().all(|h| (h.kind, h.hit) == (kind, 4)),
+                !harms.is_empty()
+                    && harms
+                        .iter()
+                        .all(|h| (h.kind, h.hit) == (kind, if element == charged { 2 } else { 4 })),
                 "{element:?}: {harms:?}"
             );
             assert_eq!(
@@ -2997,13 +3014,16 @@ mod tests {
         let hp0 = sim.state.artificers[0].hp;
         sim.emit_gas(GasSpecies::Brine, ax, ay, 4, 3400, 0);
         let mut out = Vec::new();
-        sim.gas_on_arc(ax - 24, ay, SeatId(0), &mut out);
+        sim.gas_on_arc(ax - 24, ay, SeatId(0), true, &mut out);
+        assert_eq!(sim.state.artificers[0].hp, hp0 - CHARGED_MIST);
+        sim.emit_gas(GasSpecies::Brine, ax, ay, 4, 3400, 0);
+        sim.gas_on_arc(ax - 24, ay, SeatId(0), false, &mut out);
         assert!(
             sim.state.artificers[0].hp == hp0 - FOG_LIGHTNING,
             "lightning through Brine pool must shock Artificer inside"
         );
         sim.emit_gas(GasSpecies::Brine, ax, ay, 4, 3400, 0);
-        sim.gas_on_arc(ax - 24, ay, SeatId(0), &mut out);
+        sim.gas_on_arc(ax - 24, ay, SeatId(0), false, &mut out);
         assert_eq!(
             sim.state.artificers[0].hp,
             hp0 - FOG_LIGHTNING,
@@ -3800,7 +3820,7 @@ mod tests {
                 22 => sim.gas_impulse_radial(256, 150, 4, 500, 800, 600, 0),
                 26 => {
                     sim.gas_on_cryo(100, 80, 30);
-                    sim.gas_on_arc(256, 200, SeatId(0), &mut out);
+                    sim.gas_on_arc(256, 200, SeatId(0), false, &mut out);
                 }
                 30 => sim.gas_on_explosion(300, 150, 20, 0),
                 _ => {}

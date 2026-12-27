@@ -103,6 +103,9 @@ fn world(t: &Arc<Tables>, recipe: &str, gap: u16, turns: bool, seed: u64) -> Opt
         s.0.clear();
     }
     book.spells[0] = content::starter::recipe(t, 0, recipe).ok()?;
+    if recipe == "gas element:Electricity" {
+        book.spells[1] = content::starter::recipe(t, 1, "line element:Electricity").ok()?;
+    }
     sim::validate_spellbook(t, book).ok()?;
     let mut sim = Sim::new(t.clone(), &init).ok()?;
     // On to the caster's own turn.
@@ -519,6 +522,68 @@ fn matches(t: &Arc<Tables>, part: usize, parts: usize, seed: u64) {
     }
 }
 
+// At the same aim as the stand-alone five-point cloud, wait just
+// over a second and fire a separate Line through it. Include misses
+// of the direct bolt, which can still discharge a conducting fog.
+fn discharge(t: &Arc<Tables>, seed: u64, line: Option<i32>) -> [u32; 4] {
+    let mut sim = world(t, "gas element:Electricity", 100, false, seed).unwrap();
+    let mut out = vec![];
+    let mut shock = 0;
+    let mut direct = 0;
+    let mut bucket = 0;
+    let mut peak = 0;
+    let mut arc = 0;
+    let mut fired = false;
+    for tick in 0..300 {
+        let mut input = TickInput::default();
+        if tick == 0 {
+            input.aim = (345 * 65536u32 / 360) as u16;
+            input.act = Some(Act::Cast { slot: 0, power: 50 });
+        } else if tick == 65
+            && let Some(deg) = line
+        {
+            input.aim = (deg.rem_euclid(360) * 65536 / 360) as u16;
+            input.act = Some(Act::Cast {
+                slot: 1,
+                power: 100,
+            });
+        }
+        out.clear();
+        sim.tick_multi(&[input, TickInput::default()], &mut out);
+        if sim.stats().damage_tick {
+            bucket = 0;
+        }
+        for event in &out {
+            match *event {
+                SimEvent::Cast { slot: 1, .. } => fired = true,
+                SimEvent::Damage {
+                    artificer: ArtificerId(1),
+                    kind: DamageKind::Shock,
+                    amount,
+                    ticked,
+                    cause,
+                    ..
+                } => {
+                    let hit = u32::from(amount);
+                    if ticked {
+                        if tick == 65 && cause == DamageCause::Arc {
+                            arc += hit;
+                        }
+                        shock += hit;
+                        bucket += hit;
+                        peak = peak.max(bucket);
+                    } else {
+                        direct += hit;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(fired, line.is_some());
+    [shock, peak, arc, direct]
+}
+
 fn main() {
     let (t, _) = harness::play::content().unwrap();
     let args: Vec<_> = std::env::args().collect();
@@ -526,6 +591,24 @@ fn main() {
     let parts: usize = args[3].parse().unwrap();
     let seed: u64 = args.get(4).map_or(11, |a| a.parse().unwrap());
     let suite = args[1].as_str();
+    if matches!(suite, "verify" | "rates" | "shock") {
+        for i in (part..8).step_by(parts) {
+            let trial = seed + i as u64;
+            for line in [None, Some(-15), Some(0), Some(15)] {
+                let amounts = discharge(&t, trial, line);
+                println!("shock\t{trial}\t{line:?}\t{amounts:?}");
+            }
+        }
+        if suite == "shock" {
+            return;
+        }
+    }
+    let suite = if suite == "verify" {
+        search(&t, part, parts, seed);
+        "final"
+    } else {
+        suite
+    };
     if suite == "matches" {
         return matches(&t, part, parts, seed);
     }
@@ -836,8 +919,19 @@ mod tests {
     #[test]
     fn even_wet_discharges_leave_time_to_escape() {
         let ticks = u32::from(sim::WORLD_TICKS_PER_TURN) / sim::DAMAGE_TICK;
-        assert!(ticks * 2 * u32::from(sim::FOG_LIGHTNING.max(sim::CLOUD_DAMAGE[2].1)) <= 100);
+        assert!(ticks * 2 * u32::from(sim::FOG_LIGHTNING.max(sim::CHARGED_MIST)) <= 100);
         let (t, _) = harness::play::content().unwrap();
+        let alone = discharge(&t, 11, None);
+        assert!(alone[0] > 0 && alone[1] <= 4, "{alone:?}");
+        let mut strongest = 0;
+        for angle in [-15, 0, 15] {
+            let follow = discharge(&t, 11, Some(angle));
+            assert!(follow[1] <= 10, "{follow:?}");
+            if follow[2] > 0 {
+                strongest = strongest.max(follow[1]);
+            }
+        }
+        assert_eq!(strongest, 10);
         for turns in [false, true] {
             let base = world(&t, "gas element:Electricity", 100, turns, 11).unwrap();
             let mut worst = 0;
