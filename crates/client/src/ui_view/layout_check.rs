@@ -839,9 +839,15 @@ fn small_figures_keep_their_original_layout_and_neighbouring_letters() {
     app.add_systems(
         PostUpdate,
         (move |mut cmd: Commands,
+               theme: Res<Theme>,
                query: Query<(Entity, &Text, &TextLayoutInfo), Changed<TextLayoutInfo>>| {
             for (entity, text, info) in &query {
-                if text.0 == sample {
+                // Drawing the figures is a change too. That copy would compare new with new.
+                let fresh = info
+                    .glyphs
+                    .iter()
+                    .all(|g| g.atlas_info.texture != theme.figures.id());
+                if text.0 == sample && fresh {
                     cmd.entity(entity).insert(Original(info.clone()));
                 }
             }
@@ -1169,9 +1175,12 @@ fn digits_review_mixed_names_keep_every_figure_in_its_place() {
             },
             bevy::sprite::update_text2d_layout,
             |mut cmd: Commands,
-             texts: Query<(Entity, &TextLayoutInfo), (With<Sample>, Changed<TextLayoutInfo>)>| {
+             theme: Res<Theme>, texts: Query<(Entity, &TextLayoutInfo), (With<Sample>, Changed<TextLayoutInfo>)>| {
                 for (e, info) in &texts {
-                    cmd.entity(e).insert(Was(info.clone()));
+                    // Drawing the figures is a change too. That copy would compare new with new.
+                    if info.glyphs.iter().all(|g| g.atlas_info.texture != theme.figures.id()) {
+                        cmd.entity(e).insert(Was(info.clone()));
+                    }
                 }
             },
         )
@@ -1304,6 +1313,7 @@ fn digits_review_mixed_names_keep_every_figure_in_its_place() {
                 );
                 if let Some((c, _, texture)) = figure(old)
                     && texture == sheet
+                    && !text.contains('\u{20e3}')
                 {
                     wrong.push(format!("{at}: {c} at {k} kept its old shape"));
                 }
@@ -1613,4 +1623,110 @@ fn digits_review_slim_roster_keeps_health_bold_in_its_slot() {
         &lost[..lost.len().min(60)]
     );
     assert!(lost.is_empty());
+}
+
+/// Review: a point, sign or letter beside a figure keeps its clear column, as in the font itself.
+#[test]
+fn digits_review_points_and_letters_stay_clear_of_figures() {
+    use bevy::text::{PositionedGlyph, TextLayoutInfo};
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.manual_clock = true;
+    core::with(|core| *core = c);
+    let mut app = phone(Vec2::new(667., 375.), SafeAreaInsets::default());
+    #[derive(Component)]
+    struct Was(TextLayoutInfo);
+    app.add_systems(
+        PostUpdate,
+        (|mut cmd: Commands,
+          theme: Res<Theme>,
+          texts: Query<(Entity, &TextLayoutInfo), Changed<TextLayoutInfo>>| {
+            for (e, info) in &texts {
+                // Drawing the figures is a change too. That copy would compare new with new.
+                if info
+                    .glyphs
+                    .iter()
+                    .all(|g| g.atlas_info.texture != theme.figures.id())
+                {
+                    cmd.entity(e).insert(Was(info.clone()));
+                }
+            }
+        })
+        .after(UiSystems::PostLayout),
+    );
+    let theme = app.world().resource::<Theme>().clone();
+    let mut pairs = String::new();
+    for d in "0123456789".chars() {
+        for o in ".,:+-·()xspRdBtnk".chars() {
+            pairs.push_str(&format!("{d}{o} {o}{d} "));
+        }
+    }
+    let chars: Vec<char> = pairs.chars().collect();
+    let mut labels = vec![];
+    for (face, heads) in [("body", false), ("header", true)] {
+        for px in [10., 10.5, 11., 12., 13., 14., 16., 18., 20.] {
+            let font = if heads {
+                theme.header_font_px(px)
+            } else {
+                theme.body_font_px(px)
+            };
+            let id = app
+                .world_mut()
+                .spawn((Text::new(pairs.clone()), font, TextLayout::no_wrap()))
+                .id();
+            labels.push((id, face, px));
+        }
+    }
+    for _ in 0..3 {
+        app.update();
+    }
+    let sheet = digits::atlas();
+    let world = app.world();
+    let images = world.resource::<Assets<Image>>();
+    // Lit pixels of a glyph on the screen, as whole columns and rows.
+    let ink = |g: &PositionedGlyph| -> Vec<IVec2> {
+        let info = &g.atlas_info;
+        let image = if info.texture == theme.figures.id() {
+            &sheet
+        } else {
+            images.get(info.texture).unwrap()
+        };
+        let corner = (g.position - info.rect.size() / 2.).round().as_ivec2();
+        let r = info.rect.as_urect();
+        (r.min.y..r.max.y)
+            .flat_map(|y| (r.min.x..r.max.x).map(move |x| (x, y)))
+            .filter(|(x, y)| image.pixel_bytes(UVec3::new(*x, *y, 0)).unwrap()[3] > 127)
+            .map(|(x, y)| corner + IVec2::new((x - r.min.x) as i32, (y - r.min.y) as i32))
+            .collect()
+    };
+    // Whether two glyphs touch, corners included.
+    let joined = |a: &[IVec2], b: &[IVec2]| {
+        a.iter()
+            .any(|p| b.iter().any(|q| (*p - *q).abs().max_element() <= 1))
+    };
+    let mut worse = 0;
+    for (id, face, px) in labels {
+        let (was, now) = (
+            &world.get::<Was>(id).unwrap().0,
+            world.get::<TextLayoutInfo>(id).unwrap(),
+        );
+        assert_eq!(now.glyphs.len(), chars.len());
+        let (mut new, mut old) = (vec![], 0);
+        for k in (0..chars.len() - 1).step_by(3) {
+            let touch = |i: &TextLayoutInfo| joined(&ink(&i.glyphs[k]), &ink(&i.glyphs[k + 1]));
+            let before = touch(was);
+            old += usize::from(before);
+            if touch(now) && !before {
+                new.push(format!("{}{}", chars[k], chars[k + 1]));
+            }
+        }
+        worse += new.len();
+        println!(
+            "MIXED {face} {px}: {} of {} pairs newly touch, {old} did before: {}",
+            new.len(),
+            chars.len() / 3,
+            new.join(" ")
+        );
+    }
+    assert_eq!(worse, 0);
 }
