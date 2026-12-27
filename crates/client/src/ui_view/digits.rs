@@ -12,6 +12,15 @@ use bevy::{
     text::{ComputedTextBlock, GlyphAtlasInfo, TextLayoutInfo},
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Face {
+    Narrow,
+    Bold,
+    // Jacquard's figures can be barely half as wide as the body face.
+    Condensed,
+}
+use Face::*;
+
 const NARROW_ONE: usize = 13;
 const COLUMNS: usize = 14;
 const MIN: usize = 5;
@@ -22,48 +31,72 @@ fn cap(px: f32) -> usize {
     (px * 0.65 + 0.25) as usize
 }
 
-fn width(h: usize, bold: bool, index: usize) -> usize {
-    if index == NARROW_ONE {
-        return (h / 2).max(3);
+fn width(h: usize, face: Face, index: usize) -> usize {
+    if face == Condensed {
+        return if index == NARROW_ONE {
+            (h / 5).max(1)
+        } else {
+            (h / 3).max(3)
+        };
     }
-    let regular = h * 3 / 4 + usize::from(h >= 13);
-    regular + usize::from(bold && h != 8)
+    if index == NARROW_ONE {
+        return ((h - 1) / 2).max(3);
+    }
+    let regular = if h == 8 {
+        5
+    } else {
+        h * 3 / 4 + usize::from(h >= 13)
+    };
+    regular + usize::from(face == Bold)
 }
 
 fn top(h: usize) -> usize {
     (h - MIN) * (h + MIN - 1) / 2
 }
 
-fn cell(h: usize, bold: bool, index: usize) -> (usize, usize, usize) {
-    let stride = width(h, true, 0);
-    let column = usize::from(bold) * COLUMNS + index;
-    (column * stride, top(h), width(h, bold, index))
+fn cell(h: usize, face: Face, index: usize) -> (usize, usize, usize) {
+    let stride = width(h, Bold, 0);
+    let left = match face {
+        Narrow => index * stride,
+        Bold => (COLUMNS + index) * stride,
+        Condensed => 2 * COLUMNS * stride + index * width(h, Condensed, 0),
+    };
+    (left, top(h), width(h, face, index))
 }
 
 pub(super) fn atlas() -> Image {
     use masks::*;
-    let w = 2 * COLUMNS * width(MAX, true, 0);
+    let w = COLUMNS * (2 * width(MAX, Bold, 0) + width(MAX, Condensed, 0));
     let height = top(MAX + 1);
     let mut bytes = vec![0; w * height * 4];
     for h in MIN..=MAX {
-        for bold in [false, true] {
+        for face in [Narrow, Bold, Condensed] {
             for i in 0..COLUMNS {
-                let (left, y0, ink) = cell(h, bold, i);
-                let (mut source, rows): (usize, &[u8]) = match (bold, h) {
-                    (_, 5..=6) => (3, &MINI[i]),
-                    (false, 7..=8 | 13..=15) => (5, &A7[i]),
-                    (false, _) => (6, &A9[i]),
-                    (true, 5..=8) => (6, &B7[i]),
-                    (true, _) => (7, &B9[i]),
+                let (left, y0, ink) = cell(h, face, i);
+                let (mut source, rows): (usize, &[u8]) = match (face, h) {
+                    (Condensed, _) | (_, 5..=6) => (3, &MINI[i]),
+                    (Narrow, 7..=8 | 13..=15) => (5, &A7[i]),
+                    (Narrow, _) => (6, &A9[i]),
+                    (Bold, 7..=8) => (6, &B7[i]),
+                    (Bold, _) => (7, &B9[i]),
                 };
-                if i == NARROW_ONE && h > 6 {
-                    source = if !bold && rows.len() == 7 { 3 } else { 4 };
+                if i == NARROW_ONE && rows.len() > 5 {
+                    source = if face == Narrow && rows.len() == 7 {
+                        3
+                    } else {
+                        4
+                    };
                 }
                 for y in 0..h {
                     let row = rows[(y * rows.len() + rows.len() / 2) / h];
                     for x in 0..ink {
                         let sx = (x * source + source / 2) / ink;
-                        if row & (1 << (source - 1 - sx)) != 0 {
+                        let filled = if i == NARROW_ONE && ink < 3 {
+                            x + 1 == ink || y == 1
+                        } else {
+                            row & (1 << (source - 1 - sx)) != 0
+                        };
+                        if filled {
                             let offset = ((y0 + y) * w + left + x) * 4;
                             bytes[offset..offset + 4].fill(255);
                         }
@@ -139,9 +172,8 @@ pub(super) fn draw(
         }
         let scale = layout.scale_factor;
         let id = bind.map_or("", |b| b.id.as_str());
-        let room = parent
-            .and_then(|p| boxes.get(p.parent()).ok())
-            .map_or(0., |b| b.size.x);
+        let slot = parent.and_then(|p| boxes.get(p.parent()).ok());
+        let room = slot.map_or(0., |b| b.size.x);
         let heavy = bold(id, room / scale);
         let mut next = 0;
         for line in block.buffer().lines() {
@@ -150,8 +182,13 @@ pub(super) fn draw(
                 // Include compact room codes and captions in the heading
                 // face. Preserve the original glyphs for large display type.
                 let replace = run.font_size() <= 20. * scale && (MIN..=MAX).contains(&h);
-                let step = width(h, heavy, 0) + 1;
-                let fixed = heavy && id.ends_with(".hp") && (step * text.len()) as f32 - 1. <= room;
+                let step = width(h, Bold, 0) + 1;
+                // Only health has its own numeric slot. The full row has
+                // padding and the slim row reserves exactly 20 px.
+                let fixed = heavy
+                    && id.ends_with(".hp")
+                    && text.iter().all(u8::is_ascii_digit)
+                    && (step * text.len()) as f32 - 1. <= room;
                 for cluster in run.visual_clusters() {
                     let n = cluster.glyphs().count();
                     let k = next;
@@ -179,12 +216,30 @@ pub(super) fn draw(
                     if i == 1 && !fixed {
                         i = NARROW_ONE;
                     }
-                    let strong = heavy && (i < 10 || i == NARROW_ONE);
-                    let (x, y, w) = cell(h, strong, i);
-                    let left = if fixed {
-                        (step * k) as f32
+                    let face = if fixed {
+                        Bold
                     } else {
-                        origin.x + ((cluster.advance() - w as f32) * 0.5).floor().max(0.)
+                        // Leave one clear column before the next glyph, even
+                        // when the next origin rounds down to a whole pixel.
+                        let fits = |face| (width(h, face, i) + 1) as f32 <= cluster.advance();
+                        if heavy && (i < 10 || i == NARROW_ONE) && fits(Bold) {
+                            Bold
+                        } else if fits(Narrow) {
+                            Narrow
+                        } else if fits(Condensed) {
+                            Condensed
+                        } else {
+                            // No room for a bitmap and a gap. Keep the font's own ink.
+                            continue;
+                        }
+                    };
+                    let (x, y, w) = cell(h, face, i);
+                    let left = if fixed {
+                        let inset = slot.map_or(0., |b| b.padding.left);
+                        let extra = room + 1. - (step * text.len()) as f32;
+                        (step * k) as f32 + (extra * 0.5 - inset).floor()
+                    } else {
+                        origin.x + ((cluster.advance() - w as f32) * 0.5).floor()
                     };
                     let size = Vec2::new(w as f32, h as f32);
                     let start = Vec2::new(x as f32, y as f32);
@@ -209,10 +264,10 @@ mod tests {
     fn figures_keep_their_identity_at_every_raster_size() {
         let image = atlas();
         for h in MIN..=MAX {
-            for heavy in [false, true] {
+            for face in [Narrow, Bold, Condensed] {
                 let mut seen = Vec::new();
                 for i in 0..13 {
-                    let (x, y, w) = cell(h, heavy, i);
+                    let (x, y, w) = cell(h, face, i);
                     let mut ink = Vec::new();
                     for dy in 0..h {
                         for dx in 0..w {
@@ -224,7 +279,7 @@ mod tests {
                         }
                     }
                     assert!(ink.contains(&255));
-                    assert!(!seen.contains(&ink), "duplicate {i} at {h} bold={heavy}");
+                    assert!(!seen.contains(&ink), "duplicate {i} at {h} face={face:?}");
                     seen.push(ink);
                 }
             }

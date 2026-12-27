@@ -902,3 +902,74 @@ fn small_figures_keep_their_original_layout_and_neighbouring_letters() {
         assert_eq!(a.atlas_info.rect, b.atlas_info.rect);
     }
 }
+
+#[test]
+fn small_figures_leave_a_clear_column_and_stay_inside_the_health_slot() {
+    use bevy::text::TextLayoutInfo;
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.manual_clock = true;
+    core::with(|core| *core = c);
+    let mut app = phone(Vec2::new(667., 375.), SafeAreaInsets::default());
+    let t = app.world().resource::<Theme>().clone();
+    let mut rows = Vec::new();
+    let digits = "1201801518588578S5/35%1234567890";
+    for font in [
+        t.body_font_px(10.5),
+        t.body_font_px(11.),
+        t.body_font_px(12.),
+        t.body_font_px(14.),
+        t.body_font_px(20.),
+        t.mono_font(11.),
+        t.header_font_px(20.),
+    ] {
+        let id = app
+            .world_mut()
+            .spawn((Text::new(digits), font, TextLayout::no_wrap()))
+            .id();
+        rows.push((id, None));
+    }
+    for (label, room) in [("120", 20.), ("180", 20.), ("111", 20.), ("85", 18.)] {
+        let parent = app
+            .world_mut()
+            .spawn(Node {
+                width: Val::Px(room),
+                ..default()
+            })
+            .id();
+        let id = app
+            .world_mut()
+            .spawn((
+                ChildOf(parent),
+                Text::new(label),
+                TextLayout::no_wrap(),
+                t.body_font_px(11.),
+                Bind {
+                    id: QaId::parse("hud.artificer.0.hp").unwrap(),
+                    part: Part::Value,
+                },
+            ))
+            .id();
+        rows.push((id, Some(room)));
+    }
+    for _ in 0..3 {
+        app.update();
+    }
+    for (id, room) in rows {
+        let info = app.world().get::<TextLayoutInfo>(id).unwrap();
+        let text = app.world().get::<Text>(id).unwrap();
+        assert_eq!(text.len(), info.glyphs.len());
+        let mut right = -1.;
+        for (n, glyph) in info.glyphs.iter().enumerate() {
+            let w = glyph.atlas_info.rect.width();
+            let left = glyph.position.x - w * 0.5;
+            assert_eq!(glyph.atlas_info.texture, t.figures.id(), "{text:?} at {n}");
+            assert!(left >= right + 1., "{text:?} at {n}: {left} after {right}");
+            right = left + w;
+            if let Some(px) = room {
+                assert!(right <= px, "{text:?} at {n}: {right} exceeds {px}");
+                assert_eq!(w, if px >= 20. { 6. } else { 5. });
+            }
+        }
+    }
+}
