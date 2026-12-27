@@ -387,6 +387,12 @@ fn target(
     let mut events = Vec::new();
     let fired = take_turn(&mut sim, &info, script, &mut events);
     let first = lost(&sim);
+    let mut first_hits = Vec::new();
+    for ev in &events {
+        if let SimEvent::Damage {artificer:ArtificerId(1),kind,cause,ticked,amount,..}=ev {
+            first_hits.push(json!([format!("{kind:?}"), super::cause_name(t,cause), ticked, amount]));
+        }
+    }
     // The opponent's turn, yours and theirs again: fields, pools and gas show up here.
     rest(&mut sim, 3, &mut events);
     let later = lost(&sim);
@@ -405,7 +411,7 @@ fn target(
             *by_type.entry(format!("{kind:?}")).or_default() += u32::from(*amount);
         }
     }
-    let mut row = json!({"gap_px": gap, "cast": fired, "damage_that_turn": first[1],
+    let mut row = json!({"gap_px": gap, "cast": fired, "damage_that_turn": first[1], "first_hits":first_hits,
         "damage_if_they_stay_3_turns": later[1], "from": sources, "by_type": by_type,
         "own_health_lost": first[0], "pushed_px": actor(&sim, 1).pos.x - from[1].pos.x});
     if fired.is_null() {
