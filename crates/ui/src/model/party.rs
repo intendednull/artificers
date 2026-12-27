@@ -1473,7 +1473,8 @@ impl UiModel {
                 v.put(
                     ids::LIST_PARTY_MEMBERS,
                     UiNode::new(Role::List, "Members")
-                        .val(format_members_summary(p, self.party.me)),
+                        .val(format_members_summary(p, self.party.me))
+                        .tip(format_members_sentences(p, self.party.me)),
                 );
                 if is_leader {
                     for (idx, m) in p.members.iter().enumerate() {
@@ -1591,6 +1592,8 @@ mod tests {
         assert_eq!(snap.nodes[&join].label, "Practice · join in");
         let list = &snap.nodes[&ids::LIST_PARTY_MEMBERS.id()];
         assert!(list.value.as_ref().unwrap().contains("Mira [Practice]"));
+        let read_out = &list.tooltip.as_ref().unwrap().summary;
+        assert!(read_out.contains("Mira is in Practice"), "{read_out}");
         sh.act(UiAction::Click(join.clone()));
         assert_eq!(sh.model.screen(), Screen::Match { sandbox: true });
         assert_eq!(sh.snapshot().open_modals, []);
