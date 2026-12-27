@@ -8,7 +8,7 @@ export RELAY_BIN=$PWD/out/relay RELAY_STATIC_DIR=$PWD/out/dist ARTIFICERS_NO_AUD
 "${XVFB:-Xvfb}" :88 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & display=$!
 sleep 2
 first=(--seat "host=$out/host@1280x720"); [[ $story != visit ]] || { first=(); export RELAY_ORIGIN=https://artificers.fly.dev; }   # the live page, once
-more=(); [[ $story != watch && $story != halfhour && $story != look2 ]] || more=(--seat "theo=$out/theo@1280x720" --seat "ada=$out/ada@390x844" --cold theo --cold ada)
+more=(); [[ $story != watch && $story != halfhour && $story != look2 && $story != look3 ]] || more=(--seat "theo=$out/theo@1280x720" --seat "ada=$out/ada@390x844" --cold theo --cold ada)
 node scripts/qa-seat.mjs "${first[@]}" --seat "nina=$out/nina@360x800" --cold nina "${more[@]}" >"$out/seats.log" 2>&1 & seats=$!
 trap 'kill $seats $display 2>/dev/null || true' EXIT
 for _ in $(seq 150); do grep -q 'qa-seat: ready' "$out/seats.log" && break; kill -0 $seats || { cat "$out/seats.log"; exit 1; }; sleep 2; done
