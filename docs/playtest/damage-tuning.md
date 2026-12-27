@@ -1,5 +1,34 @@
 # Damage per tick in SIM 43
 
+## Release decision
+
+Use two ticks a second. A player in both pools for five seconds now loses **110 of 120 HP** to the pools themselves. A direct hit, fall or another kind can finish them off.
+
+- Lava deals **6 per tick**, or 60 over a standard turn.
+- Acid pools deal **5 per tick**, or 50 over a standard turn.
+- Flame clouds deal **5**, steam **4**, Fire **3** and Ember **2** per tick.
+- Acid and slime mists deal **4** per tick.
+- Charged mist and its automatic pulse deal **2**, or **4 Wet**. A paid lightning discharge raises the tick to **5**, or **10 Wet**.
+- A powder chain deals **30** per tick.
+
+On the same 180 seed pairs (10401–10580) used in the opening study, A used Lava 8 and Acid 7. B used Lava 6 and Acid 5 with the previous clouds (flame 6, steam 5). The release also lowers flame and steam by one so Lava stays hottest. Aim error means 3° and 3 power points. Each cell counts 360 games. The last column excludes draws.
+
+| Book, aim | A → B opening KOs | A → B opener wins | A → B mixed win share |
+| --- | --- | --- | --- |
+| Pools, exact | 136 → 24 | 304 → 299 | 57.5% → 58.9% |
+| Pools, error | 45 → 6 | 237 → 249 | 61.0% → 58.4% |
+| Burst, exact | 124 → 85 | 260 → 257 | 69.5% → 68.6% |
+| Burst, error | 29 → 25 | 226 → 199 | 59.1% → 59.7% |
+| Ready-made, exact | 8 → 0 | 241 → 243 | — |
+| Ready-made, error | 2 → 0 | 193 → 184 | — |
+
+With error the pool KO rate fell from 12.5% to 1.7%. All six happened when the mixed book opened, as did all 25 burst KOs. The conditional rates are 6/180 and 25/180. On the original aim grid the B pool mix at 100 px scored 128, 130 and 145 in Live and 123, 133 and 149 in turns against 84, 94 and 104. Across the 96 held-out shots, 84 reached 1.25×. The two lowest mean ratios were 129.75/104 Live and 129.875/104 turns at 100 points and 100 px.
+
+A error runs used `fec3e636` (52065108474). B used `acf009cc` (52065119714, 52065122088 and 52065136400). Use `opening_advantage` with `{part} {parts} human` to repeat the three error rows.
+
+## Earlier calibration on A
+
+The remaining tables document the earlier experiments and explain the choice to revisit the pools. Values below refer to A unless marked otherwise.
 Keep **two world damage ticks per second**. The 42-, 64- and 100-point mixed pools beat their single-liquid controls by at least 25% in 90 of 96 held-out shots. Over complete mirrored matches with seven-slot books, that became 57.0% of decided games in turns and 58.7% in Live on the first 540 games.
 
 - Acid pools deal **7 HP per tick**. Acid mist stays at 4.

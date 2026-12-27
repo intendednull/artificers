@@ -40,8 +40,8 @@ const SCALD_DENSITY: u16 = 1100;
 const CHOKE_DENSITY: u16 = 900;
 /// Damage per tick of dense flame, steam and ordinary heavy clouds.
 pub const CLOUD_DAMAGE: [(&str, u16, DamageKind); 3] = [
-    ("flame cloud", 6, DamageKind::Burn),
-    ("steam cloud", 5, DamageKind::Burn),
+    ("flame cloud", 5, DamageKind::Burn),
+    ("steam cloud", 4, DamageKind::Burn),
     ("brine cloud", 4, DamageKind::Choke),
 ];
 /// Shock per tick from touching charged mist or its own final pulse, before Wet.
@@ -2804,7 +2804,7 @@ mod tests {
         sim.state.tick = 8;
         sim.step_gas(&mut Vec::new());
         let harm = sim.cloud_harm(&sim.state.artificers[0])[0].expect("in the flames");
-        assert_eq!((harm.hit, harm.by), (6, Some(SeatId(0))));
+        assert_eq!((harm.hit, harm.by), (5, Some(SeatId(0))));
         let actor = &sim.state.artificers[0];
         assert_eq!(
             actor.hp, hp,
@@ -2998,13 +2998,13 @@ mod tests {
         let all = [true; 3];
         assert_eq!(
             lost(0, all, None),
-            6 + 4,
+            5 + 4,
             "flames and brine; the steam burns less"
         );
         assert_eq!(lost(20, [false; 3], None), 20);
-        assert_eq!(lost(20, all, None), 20 + 6 + 4);
-        assert_eq!(lost(20, all, Some(StatusKind::Oiled)), 20 + 12 + 4);
-        assert_eq!(lost(9, all, Some(StatusKind::Wet)), 18 + 6 + 4);
+        assert_eq!(lost(20, all, None), 20 + 5 + 4);
+        assert_eq!(lost(20, all, Some(StatusKind::Oiled)), 20 + 10 + 4);
+        assert_eq!(lost(9, all, Some(StatusKind::Wet)), 18 + 5 + 4);
     }
 
     #[test]

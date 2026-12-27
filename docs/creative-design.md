@@ -163,7 +163,7 @@ Engineered to fit cleanly inside a `u8` (`0..=27`, append-only frozen indices in
 | `15` | **Water** | Shimmering clear blue | Density `1.0`. Extinguishes `Fire`, washes off `Acid`/`Oil`/`Slime`, freezes to `Ice`, boils to `Steam` on `Lava` (forming `Stone` crust!), **conducts `Electricity`** across entire pools! |
 | `16` | **Oil** | Iridescent slick obsidian-violet | Density `0.8` (**floats on `Water`!**). Stains Artificers `Oiled`; survives blast craters and ignites into roaring sustained `Fire` (non-dousable, burning down to the waterline) while venting `Smoke`! |
 | `17` | **Acid** | Bubbling neon-lime green | Density `1.2`. **Corrodes downward** through `Stone`, `Dirt`, `Wood`, `Metal`, `Ice` (bounded corrosion budget so small drops don't drill infinitely while pools devour whole bunkers!). |
-| `18` | **Lava** | Viscous glowing molten orange | Density `2.0`. Slow-flowing magma; ignites flammables, melts `Ice`/`Snow`, quenches into **`Stone` + `Steam`** on `Water` contact, the worst thing to stand in: `15 HP/sec` (see lingering damage in §2.3). |
+| `18` | **Lava** | Viscous glowing molten orange | Density `2.0`. Slow-flowing magma; ignites flammables, melts `Ice`/`Snow`, quenches into **`Stone` + `Steam`** on `Water` contact, deals `12 HP/sec` (see §2.4). |
 | `19` | **Slime** | Thick glowing chartreuse-violet goo | Density `1.4`. Clings sluggishly; heavily slows Artificers & halves Hover lift. **Alchemical Combo:** Touching `ArcaneFlux` or `Electricity` triggers a **violet shockwave blast!** |
 | `20` | **ArcaneFlux** | Shimmering cyan-magenta runic liquid | Density `0.9`. Inspired by *Noita*'s Teleportatium: dipping/splashing **warps an Artificer `45–85 px`** in a safe-checked arc (escaping traps OR warping straight into chaos!) and ignites into volatile sparks. |
 | `21` | **HexOoze** | Bubbling hot-pink runic elixir | Density `1.1`. Inspired by *Noita*'s Polymorphine: splashing an Artificer transforms them into a **1-Turn Cursed Toad** *(see §2.3 — pure dark-comedy slapstick, fair in PvP!)*. |
@@ -221,8 +221,8 @@ A status fades at the **end** of its victim's own turn (every 2 s in a Live Tria
 | Kind | Sources, `HP` a tick |
 | :--- | :--- |
 | Blast | A chain explosion of gunpowder `30`, flat, however many grains go off; a gas flash `20` |
-| Burn | Lava `8`, flame cloud `6`, steam `5`, Fire `3`, Ember `2`, Burning `1`; the `+12` burst of an Oiled coat |
-| Corrode | Acid `7`, acid mist `4`, Corroding `1` |
+| Burn | Lava `6`, flame cloud `5`, steam `4`, Fire `3`, Ember `2`, Burning `1`; the `+12` burst of an Oiled coat |
+| Corrode | Acid `5`, acid mist `4`, Corroding `1` |
 | Shock | Charged mist and its automatic last pulse `2`, charged cells `5`, a bolt through a cloud (including a later stage) `5`. On a Wet player that bolt raises the tick from `4` to `10` |
 | Choke | Slime and Hex Ooze fog `4`, `ToxicGas` `2`, Choking `1` |
 

@@ -100,6 +100,9 @@ fn main() {
             if args.get(3).is_some_and(|s| s == "A") && (label == "starter" || error == "0,0") {
                 continue;
             }
+            if args.get(3).is_some_and(|s| s == "human") && error != "3,3" {
+                continue;
+            }
             let shake = shake::Shake::parse(error).unwrap();
             for swap in [false, true] {
                 for (i, seat) in init.seats.iter_mut().enumerate() {
