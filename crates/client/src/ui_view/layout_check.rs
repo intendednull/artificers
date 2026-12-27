@@ -1150,6 +1150,7 @@ fn digits_review_short_health_and_time_stay_bold() {
 /// Review: the figure drawn at a place is the one the font put there, whatever stands around it,
 /// in the interface and in the world.
 #[test]
+#[allow(clippy::type_complexity)] // One query, used once.
 fn digits_review_mixed_names_keep_every_figure_in_its_place() {
     use bevy::text::TextLayoutInfo;
     let mut c = core::Core::with_mode(Mode::Real);
