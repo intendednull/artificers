@@ -256,7 +256,7 @@ fn shot(
     } else {
         (5, &[35, 48, 61, 74, 87, 100])
     };
-    let mut best = (0, 0, 100);
+    let mut best = (0, -30, powers[0]);
     for degrees in (-30..=85).step_by(step) {
         for &power in powers {
             let (one, _) = cast(&base, degrees, power, turns, false);
@@ -423,6 +423,29 @@ fn main() {
         return;
     }
     let mut index = 0;
+    // Held-out batches sample the same small aim grid for each recipe and seed.
+    if suite == "holdout" {
+        for trial in seed..seed + 8 {
+            for &(points, _) in SETS {
+                for dual in [true, false] {
+                    let family = if dual { "pool" } else { "mist" };
+                    for &(a, b) in LAYERS {
+                        let recipe = layers(points, dual, a, b);
+                        let label = format!("{family}-{a}-{b}");
+                        for turns in [false, true] {
+                            for gap in [100, 220] {
+                                if index % parts == part {
+                                    shot(&t, &recipe, &label, turns, trial, gap, true);
+                                }
+                                index += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
     let mut run = |recipe: &str, label: &str, coarse: bool| {
         for turns in [false, true] {
             for gap in [100, 220] {
