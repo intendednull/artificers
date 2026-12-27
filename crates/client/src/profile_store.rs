@@ -1134,18 +1134,12 @@ impl Workshop {
             Op::Browse(delta) => vec![self.browse(delta)],
             Op::Export => {
                 let (files, lost) = self.export(at);
-                let mut note = String::new();
-                if files.len() > 1 {
-                    note = format!(
-                        "The backup has {} files. Keep them all, and restore file 1 first.",
-                        files.len()
-                    );
-                }
-                if lost > 0 {
-                    note.push_str(&format!(" {lost} damaged entries could not be saved."));
-                }
-                let note = note.trim();
-                // The browser reports the result of the whole export, with this note.
+                let note = match lost {
+                    0 => String::new(),
+                    1 => "1 damaged entry could not be saved.".into(),
+                    n => format!("{n} damaged entries could not be saved."),
+                };
+                // One file for each press. The browser reports each result, with this note.
                 #[cfg(target_arch = "wasm32")]
                 {
                     let parts: js_sys::Array = files
@@ -1153,14 +1147,14 @@ impl Workshop {
                         .map(|f| js_sys::Uint8Array::from(f.as_slice()))
                         .collect();
                     let name = self.doc.display_name().unwrap_or("Guest");
-                    web::export_profile(&parts, name, file::PROFILE_FILE_EXT, note);
+                    web::export_profile(&parts, name, file::PROFILE_FILE_EXT, &note);
                     vec![]
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                if note.is_empty() {
+                if files.len() < 2 && note.is_empty() {
                     vec![]
                 } else {
-                    vec![Event::Message(note.into())]
+                    vec![Event::Message(format!("{} files. {note}", files.len()))]
                 }
             }
             Op::Pick => {

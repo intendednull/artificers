@@ -333,7 +333,8 @@ earliest `earned_ms`.
 refused with a clear message, and the player trims or exports single items. Import skips and
 reports the items that would exceed a cap. Creations that this profile never had come before those that the player
 deleted here, so merging a file again after making room brings what was missing.
-A backup that one file cannot hold is exported in several, each a complete profile file.
+A backup that one file cannot hold is exported in several, each a complete profile file. Each takes its own press and has
+its own result, and the order in which they are restored doesn't matter.
 
 `merge` is pure and deterministic apart from `new_id`. Tests: every row of the table; commutativity
 up to conflict-copy ids (`merge(a,b)` and `merge(b,a)` hold the same contents); idempotence
