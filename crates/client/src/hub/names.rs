@@ -243,7 +243,7 @@ pub(super) struct Label {
 /// Bevy lays a `Text2d` out only while its camera saw a sprite in the frame before, and forgets a change that
 /// comes earlier. What changed while the Lab was out of sight would never show, so a label that comes back
 /// asks for its layout again until its own plate has been seen.
-const FRESH: u8 = 3;
+const FRESH: u8 = 0;
 
 pub(super) fn spawn(mut commands: Commands) {
     let layer = RenderLayers::layer(SCREEN_LAYER);
