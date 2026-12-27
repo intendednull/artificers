@@ -25,6 +25,7 @@ pub mod matchcmd;
 pub mod matchdir;
 pub mod play;
 pub mod replay;
+pub mod restores;
 
 use std::sync::Arc;
 

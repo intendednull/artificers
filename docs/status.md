@@ -11,6 +11,14 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.41.0 in the browser** from 2026-12-26 (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **A running match can be joined at any moment** (2026-12-26). In 136 of 300 six-player Live Trials between bots there was a moment, up to 6 seconds long, when the
+  match could not be restored from its own snapshot, so nobody could join late or come back after a desync; in duels it was 13 of 300. A shot's
+  direction made from a slow movement comes out up to 1.42 times too long, and the check on snapshots refused it. Now 0 of 1,050 matches, random legal spells
+  included. CI plays three of those matches, and the harness example `restore_census` searches for more. No match plays differently.
+- **A friend's link explains itself** (2026-12-26, from a play-through with one). A phone held upright says what waits, for example "A friend invited you to their party. Turn
+  your phone sideways to join", and mentions the rotation lock. Create Room offers a party of three or more Arcane Party first. In a lobby, a press on a row that
+  moved up in the last 1.5 s no longer hits somebody else: kicks and team changes are ignored then, and a book or outfit goes to one's own seat.
+  The Workshop says "3 on cast" instead of "3 now".
 - **Friends stay together for the next match** (2026-12-26, from a play-through with a friend's link). New Room after a party's match brings the party along; the finished
   room no longer pulls people in with "already started". Leaving a lobby frees the seat at once, a lost connection after 120 s, and a returning player takes a seat back.
   If the host leaves, the next player is told they are the host now. Rooms from outside the party are still never announced.
