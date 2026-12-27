@@ -18,23 +18,48 @@ pub(super) struct Walk {
     approach: Option<(Trap, u8)>,
 }
 
-pub(super) fn starts_with_mine(tables: &Tables, spell: &SpellRef) -> bool {
-    let first = spell.0.iter().enumerate().find_map(|(index, rune)| {
-        let module = tables.modules.get(usize::from(rune.module))?;
-        matches!(module.kind, ModuleKind::Delivery(_)).then_some(index)
-    });
-    first
-        .is_some_and(|index| sim::emitter_kind(tables, &spell.0, index) == Some(DeliveryKind::Mine))
+pub(super) fn mine_launch(sim: &Sim, spell: &SpellRef, slot: u8) -> Option<(u16, u8)> {
+    let tables = sim.tables();
+    let first = spell.0.iter().position(|rune| {
+        tables
+            .modules
+            .get(usize::from(rune.module))
+            .is_some_and(|m| matches!(m.kind, ModuleKind::Delivery(_)))
+    })?;
+    if sim::emitter_kind(tables, &spell.0, first)? != DeliveryKind::Mine {
+        return None;
+    }
+    if sim::emitter_stats(tables, &spell.0, first)?.bounces == 0 {
+        return Some((0, 55));
+    }
+    // Caldera needs the usual lob to settle after two bounces. With a
+    // single bounce a shorter toss can leave more room for the walk.
+    let lob = crate::input::angle_of(Vec2::new(1.0, 0.28));
+    let mut path = ShotPreview::default();
+    let reach = i32::from(sim::near_radius(tables, &spell.0, first)?);
+    [(lob, 79), (0, 38), (0, 45)]
+        .into_iter()
+        .find(|&(aim, power)| {
+            sim.preview_shot(CASTER, slot, aim, power, 60, &mut path)
+                .is_ok()
+                && path.impact.is_some_and(|hit| {
+                    matches!(hit.hit, sim::PreviewHit::Terrain(_))
+                        && hit.at.x > i32::from(CASTER_X) + reach
+                        && hit.at.x < i32::from(DUMMY_X) - reach
+                        && hit.at.y >= i32::from(FLOOR_Y) - 4
+                })
+        })
 }
 
 fn control(id: ArtificerId) -> Act {
     Act::Sandbox(SandboxOp::Control { artificer: id })
 }
 
-pub(super) fn return_control(sim: &Sim) -> Option<TickInput> {
+pub(super) fn return_control(sim: &Sim, aim: u16) -> Option<TickInput> {
     (sim.turn().active_artificer == Some(DUMMY)
         && sim.artificers().first().is_some_and(|a| a.alive))
     .then(|| TickInput {
+        aim,
         act: Some(control(CASTER)),
         ..default()
     })
@@ -70,7 +95,7 @@ impl Walk {
             if sim.turn().active_artificer != Some(DUMMY) {
                 input.act = Some(control(DUMMY));
             }
-        } else if let Some(back) = return_control(sim) {
+        } else if let Some(back) = return_control(sim, aim) {
             input = back;
         }
         input
@@ -160,6 +185,46 @@ mod tests {
             mine.at,
             world(&tb).artificers()[1].pos
         );
+    }
+
+    #[test]
+    fn caldera_and_one_bounce_plant_before_the_dummy_walks_in() {
+        let cat = crate::play::real_catalog();
+        let mut caldera = LiveTestbox::default();
+        caldera.reset(&cat.tables, &cat.presets[0], 6);
+        for mut tb in [
+            caldera,
+            preview("ball lob bounce when_near line volcano"),
+            preview("ball bounce when_near gas"),
+        ] {
+            tb.cast_now(tb.last_aim, tb.last_power);
+            let mut approached = None;
+            for tick in 1..=180 {
+                if world(&tb).turn().active_artificer == Some(DUMMY) && approached.is_none() {
+                    let mine = world(&tb)
+                        .body_adornments()
+                        .find(|b| b.mine && b.sensor_armed && b.planted)
+                        .unwrap();
+                    approached = Some(mine.id);
+                }
+                tb.step_one_tick();
+                if tb
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, SimEvent::Impact {body, ..} if Some(body.0) == approached))
+                {
+                    assert!(world(&tb).artificers()[1].pos.x < i32::from(DUMMY_X));
+                    println!("{} at {}%, hit at {tick}", tb.last_aim, tb.last_power);
+                    break;
+                }
+                assert!(
+                    tick < 180,
+                    "no walk and hit at {} / {}: {approached:?}",
+                    tb.last_aim,
+                    tb.last_power
+                );
+            }
+        }
     }
 
     #[test]

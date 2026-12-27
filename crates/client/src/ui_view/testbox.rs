@@ -360,7 +360,11 @@ impl LiveTestbox {
 
     fn cast_now(&mut self, aim: u16, power: u8) {
         // A click can interrupt the walk. Control and Cast are separate actions.
-        if let Some(input) = self.sim.as_ref().and_then(trap::return_control) {
+        if let Some(input) = self
+            .sim
+            .as_ref()
+            .and_then(|s| trap::return_control(s, self.last_aim))
+        {
             self.step_sim_only(input);
         }
         self.walk = self
@@ -562,9 +566,9 @@ impl LiveTestbox {
         // manual shots and paired lessons at the player's or lesson's aim.
         if self.comparison.is_none()
             && let Some((spell, _)) = book.slot(slot)
-            && trap::starts_with_mine(tables, spell)
+            && let Some(launch) = trap::mine_launch(sim, spell, slot)
         {
-            return (0, 55);
+            return launch;
         }
         let (rise, power) = match primary_delivery_kind(tables, book, slot) {
             Some(DeliveryKind::Lob | DeliveryKind::Flask | DeliveryKind::Mine) => (0.28, 79),
