@@ -3805,6 +3805,7 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
   };
   try {
+    const need=(ok,msg)=>{if(!ok)throw Error(msg)};
     const ADD='btn.craft.add_rune', BALL='card.craft.rune.ball', EL='card.craft.rune.element';
     const observe=async label=>{
       await synced();const snap=await ui('snapshot'),v=await ui('view');
@@ -3821,27 +3822,46 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
         if(s.focus && s.focus.startsWith('card.craft.rune.') && s.focus!==BALL) break;
       }
       await checkpoint('focus-mismatch');
+      need(!(await ui('snapshot')).nodes[ADD], 'Offer follows a different focus');
       await press('Enter');await observe('after-tab-enter');await checkpoint('focus-result');
       await openWorkshop();await ask(BALL);await press('Escape');await observe('escape');
-      await press('Enter');await observe('escape-enter');
+      await press('Enter');need((await observe('escape-enter')).slots.length===0,'Escape left a pending addition');
     }
     await openWorkshop();
     await ask(BALL);await observe('one');await checkpoint('one');
     const push=await at(ADD);
     await click(push);await observe('add');await checkpoint('add');
-    await click(push);await observe('same-coords');await checkpoint('second');
+    await click(push);need((await observe('same-coords')).slots.length===1,'Double tap on Add');await checkpoint('second');
     await openWorkshop();
-    await editRune(BALL);await observe('doubletap');
+    await editRune(BALL);need((await observe('doubletap')).slots.length===1,'Double tap on card');
     await openWorkshop();
     await ask(BALL);
     if(!mobile){
       await key('rawKeyDown');for(let n=0;n<6;n++)await key('rawKeyDown',true);await key('keyUp');
-      await observe('held-enter');
+      need((await observe('held-enter')).slots.length===1,'Held Enter');
     } else await click(await at(ADD));
     await ask(EL);await observe('ask-element');await checkpoint('element');
-    await click(await at(ADD));await observe('add-element');await checkpoint('add-element');
+    await click(await at(ADD));const offer=await observe('add-element');await checkpoint('add-element');
     await openWorkshop();await editRune(BALL);await editRune(EL);
-    await observe('direct-element');await checkpoint('direct-element');
+    const tapped=await observe('direct-element');await checkpoint('direct-element');
+    need(offer.list===tapped.list && tapped.list==='select.craft.mat_param','Different lists');
+    const hit=id=>runStep({do:'click',id}), tick=ms=>runStep({do:'tick',ms});
+    const game=()=>evaluate('window.__artificers_game.state()');
+    await ui('cmd',{reset:{relay_down:false,real:true,layout:mobile?'compact_touch':'desktop'}});
+    await ui('cmd',{manual_clock:true});await synced();
+    await hit('station.hub.simulator');await hit('btn.title.quick_duel');await tick(120);
+    await hit('btn.lobby.toggle_ready');await hit('btn.lobby.start_match');
+    for(let n=0;n<80;n++){
+      await tick(300); const s=await game();
+      if(s.driver==='human' && s.phase==='Action')break;
+    }
+    const hint=async name=>{await synced();const s=await game();console.log('REVIEW aim',name,s.driver,s.phase,JSON.stringify(s.cast_hint));await checkpoint('tip-'+name);return s.cast_hint?.text||''};
+    await hit('btn.hud.spell.0');await tick(50);
+    const first=await hint('first');
+    await hit('btn.hud.spell.1');await tick(50);
+    const second=await hint('other');
+    need(!second.includes('Ember Dart'),'Wrong shortcut retains Ember Dart');
+    await hit('btn.hud.spell.0');await tick(50);await hint('return');
     console.log('pass rune explanation diagnostics');
     results.push({suite: 'books', pass: true});
   } catch (e) {
