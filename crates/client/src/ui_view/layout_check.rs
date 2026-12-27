@@ -79,11 +79,12 @@ fn a_phones_network_readout_never_covers_the_rest_of_a_live_trial_hud() {
         (p2p(u16::MAX), None, 0),
         (TransportState::Reconnecting, None, 0),
     ];
-    // Playing with a long clock, choosing where to drop in, and Sudden Death.
+    // Playing with a long clock, choosing where to drop in, about to be dropped in, and Sudden Death.
     let trials = [
-        (Some(36_000), None, false),
-        (Some(3_000), Some(400), false),
-        (None, None, true),
+        (Some(36_000), None, false, false),
+        (Some(3_000), Some(400), false, false),
+        (Some(3_000), Some(400), false, true),
+        (None, None, true, false),
     ];
     let cutout = SafeAreaInsets {
         top: 0.,
@@ -101,13 +102,14 @@ fn a_phones_network_readout_never_covers_the_rest_of_a_live_trial_hud() {
             });
             let mut app = phone(size, safe);
             for (net, input_delay_ms, stutters_10s) in nets {
-                for (sudden_death_in, down_ticks, sudden_death) in trials {
+                for (sudden_death_in, down_ticks, sudden_death, dropping_in) in trials {
                     let mut facts = playing.clone();
                     facts.phase = Some(sim::TurnPhase::Sandbox);
                     facts.live = Some(HudLive {
                         lives: 3,
                         sudden_death_in,
                         down_ticks,
+                        dropping_in,
                         sudden_death,
                         input_delay_ms,
                         stutters_10s,
