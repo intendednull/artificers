@@ -1905,9 +1905,45 @@ mod tests {
         assert_eq!(shown(&m), [3, 4, 5, 6, 7]);
         // Turned to a wider place and back: the rune in hand stays in view.
         m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(3).unwrap()));
-        for room in [9, 4, 5] {
+        for room in [9, 4, 1, 5] {
             m.set_rail_room(room);
             assert!(shown(&m).contains(&3), "{room}: {:?}", shown(&m));
+        }
+        // With room for a single one, that is the selected rune, and the arrows still go on.
+        m.set_rail_room(0);
+        assert_eq!(shown(&m), [3]);
+        m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_NEXT.id()));
+        while m.view().nodes[&ids::BTN_CRAFT_RAIL_NEXT.id()].enabled {
+            m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_NEXT.id()));
+        }
+        m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_PREV.id()));
+        m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(6).unwrap()));
+        m.set_rail_room(2);
+        assert_eq!(shown(&m), [6, 7]);
+        m.set_rail_room(1);
+        assert_eq!(shown(&m), [6], "the last rune, not the open end");
+        m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_PREV.id()));
+        let mut seen = shown(&m);
+        while m.view().nodes[&ids::BTN_CRAFT_RAIL_NEXT.id()].enabled {
+            m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_NEXT.id()));
+            assert_ne!(shown(&m), seen);
+            seen = shown(&m);
+        }
+        assert_eq!(seen, [7]);
+    }
+
+    #[test]
+    fn a_selected_rune_stays_in_view_when_the_layout_changes() {
+        let mut m = workshop();
+        add_runes(&mut m, &LONG[..8]);
+        for at in [0, 7] {
+            m.set_layout(crate::LayoutMode::Desktop);
+            let slot = ids::SLOT_CRAFT_RUNE.at(at).unwrap();
+            m.update(UiAction::Click(slot.clone()));
+            for layout in [crate::LayoutMode::CompactTouch, crate::LayoutMode::Desktop] {
+                m.set_layout(layout);
+                assert!(m.view().nodes.contains_key(&slot), "{layout:?} {at}");
+            }
         }
     }
 

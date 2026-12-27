@@ -245,16 +245,21 @@ impl UiModel {
 
     /// The number of groups that this phone has room for beside both arrows.
     pub fn set_rail_room(&mut self, groups: usize) {
-        let short = PHONE_GROUPS.saturating_sub(groups).min(PHONE_GROUPS - 2) as u8;
+        let short = PHONE_GROUPS.saturating_sub(groups).min(PHONE_GROUPS - 1) as u8;
         if short == self.forge.rail_short {
             return;
         }
         self.forge.rail_short = short;
+        self.fit_rail();
+        self.bump_view();
+    }
+
+    /// After a change of the window: it ends with the rail, and the selected rune stays in view.
+    pub(in crate::model) fn fit_rail(&mut self) {
         self.clamp_window();
         if let Some(raw) = self.forge.slot {
             self.focus_rune(raw.into());
         }
-        self.bump_view();
     }
 
     pub(super) fn rail_groups(&self) -> Vec<Range<usize>> {
@@ -274,7 +279,8 @@ impl UiModel {
             self.forge.slot = u8::try_from(groups[ordinal].start).ok();
             let len = window_len(&self.cat.tables, &groups);
             let width = self.visible_len(len);
-            let end = if ordinal + 1 == groups.len() {
+            // The open end comes along with the last rune, unless there is room for one only.
+            let end = if ordinal + 1 == groups.len() && width > 1 {
                 len
             } else {
                 ordinal + 1
@@ -294,7 +300,7 @@ impl UiModel {
     }
 
     pub(super) fn shift_window(&mut self, forward: bool) {
-        let page = self.window() as i32 - 1;
+        let page = (self.window() as i32 - 1).max(1);
         self.scroll_rail(if forward { page } else { -page });
         self.forge.slot = None;
     }

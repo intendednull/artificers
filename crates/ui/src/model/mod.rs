@@ -2017,6 +2017,7 @@ impl UiModel {
     pub fn set_layout(&mut self, layout: crate::LayoutMode) {
         self.layout = layout;
         self.holds = 0;
+        self.fit_rail();
         self.bump_view();
     }
 

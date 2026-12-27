@@ -2434,7 +2434,9 @@ fn spawn_forge_left_compact(
             for (_, id, n) in slots {
                 spawn_forge_compact_slot(row, ctx, id, n, live);
             }
-            if count < 3 {
+            // A page of a long spell on a very narrow phone has as few, and no room for the hint.
+            let paged = (items.iter()).any(|(_, id, _)| **id == ui::ids::BTN_CRAFT_RAIL_NEXT.id());
+            if count < 3 && !paged {
                 craft::rail_hint(row, ctx, items, live, count);
             }
             craft::page_button(row, ctx, items, live, true);
