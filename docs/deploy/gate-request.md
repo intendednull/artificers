@@ -28,7 +28,7 @@ relay speaks plain `ws://` on 8080).
 
 ## Files
 
-- `deploy/fly.toml`: region `sjc`; `auto_stop_machines = "stop"`, `auto_start_machines = true`,
+- `deploy/fly.toml` (as first requested; since then the relay stops itself, tech §4.5): region `sjc`; `auto_stop_machines = "stop"`, `auto_start_machines = true`,
   `min_machines_running = 0`; `shared-cpu-1x`, 256 MB; `force_https`; concurrency by
   connections (soft 1500, hard 2500); `kill_timeout = 300` so running matches drain on SIGTERM.
   No `app`, no org: both are parameters. No health checks configured (see risks).
