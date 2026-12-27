@@ -633,11 +633,22 @@ impl Net {
         let Some(ls) = self.session.lockstep() else {
             return;
         };
+        let more = ls.next_seq() < self.session.welcome_log_end();
         if buffered == 0 {
+            self.replaying_history &= more;
             return;
         }
         let finishing = self.session.closing_trial(buffered, elapsed);
-        let catchup = finishing.map_or(buffered > CATCHUP_BACKLOG, |(_, fast)| fast);
+        // A viewer plays the final seconds at normal speed, even if the
+        // match ended during entry. Those seconds have their own effects.
+        self.replaying_history |= buffered > CATCHING_UP_TICKS;
+        if let Some((_, fast)) = finishing {
+            self.replaying_history &= fast;
+        }
+        let catchup = finishing.map_or(
+            self.replaying_history || buffered > CATCHUP_BACKLOG,
+            |(_, fast)| fast,
+        );
         let budget = if let Some((ticks, _)) = finishing {
             ticks.min(MAX_CATCHUP_TICKS)
         } else if catchup {
@@ -669,6 +680,7 @@ impl Net {
                 break;
             }
         }
+        self.replaying_history &= more || ran < buffered;
     }
 
     /// One fresh sample per seat, even on a frame spanning several ticks.

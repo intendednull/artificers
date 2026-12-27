@@ -1091,6 +1091,9 @@ impl UiModel {
                 v.put(ids::HUD_TOAST_CALLOUT, UiNode::new(Role::Toast, c.clone()));
             }
         }
+        let sync_banner = banner == "Catching up..."
+            || banner == "Syncing…"
+            || live_viewer && f.live.is_some_and(|l| l.watch_remaining.is_some());
         v.put(
             ids::HUD_BANNER_TURN,
             UiNode::new(Role::Hud, "Turn")
@@ -1183,10 +1186,12 @@ impl UiModel {
                 Some(TransportState::Local) | None => "Local".to_owned(),
             }
         };
-        v.put(
-            ids::HUD_NET_TRANSPORT,
-            UiNode::new(Role::Hud, "Network").val(net),
-        );
+        if !sync_banner {
+            v.put(
+                ids::HUD_NET_TRANSPORT,
+                UiNode::new(Role::Hud, "Network").val(net),
+            );
+        }
         if sandbox {
             v.put(
                 ids::BTN_PRACTICE_RETURN_LAB,
@@ -2355,10 +2360,7 @@ mod tests {
             s.nodes[&ids::HUD_TIMER_TURN.id()].value.as_deref(),
             Some("—")
         );
-        assert_eq!(
-            s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
-            Some("Syncing...")
-        );
+        assert!(!s.nodes.contains_key(&ids::HUD_NET_TRANSPORT.id()));
 
         // At the same boundary as Sim::live_pick_open the player can
         // choose, even if the jitter buffer is still draining.
@@ -2473,6 +2475,33 @@ mod tests {
                     Some(clock)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn only_a_player_who_was_in_the_match_is_told_it_is_too_late_to_return() {
+        for started in [false, true] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            let mut lobby = two_player_lobby();
+            lobby.started = started;
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(lobby),
+                seat: Some(SeatId(0)),
+            });
+            m.update(UiAction::JoinFailed(proto::ErrorCode::InProgress));
+            let view = m.view();
+            let (id, expected) = if started {
+                (
+                    ids::TOAST_LOBBY_LATE_RETURN,
+                    "It's too late to rejoin this match.",
+                )
+            } else {
+                (
+                    ids::TOAST_LOBBY_HOST_LEFT,
+                    "The match started while you were away",
+                )
+            };
+            assert_eq!(view.nodes[&id.id()].label, expected);
         }
     }
 
@@ -3198,10 +3227,7 @@ mod tests {
             s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
             Some("Catching up...")
         );
-        assert_eq!(
-            s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
-            Some("Syncing...")
-        );
+        assert!(!s.nodes.contains_key(&ids::HUD_NET_TRANSPORT.id()));
         assert!(!s.nodes.contains_key(&ids::HUD_TOAST_CALLOUT.id()));
         assert!(!s.nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()].enabled);
         assert!(!s.nodes[&ids::BTN_HUD_UTILITY.id()].enabled);

@@ -62,6 +62,66 @@ fn overlap(a: ui::Rect, b: ui::Rect) -> bool {
 }
 
 #[test]
+fn a_late_return_notice_leaves_watch_in_reach() {
+    use ui::shell::Storage;
+    for size in [Vec2::new(667., 375.), Vec2::new(844., 390.)] {
+        let mut c = core::Core::with_mode(Mode::Stub);
+        // This player already has a name. Startup must go straight to the Lab.
+        c.shell.storage.save(ui::model::keys::DISPLAY_NAME, b"Ada");
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        let m = &mut c.shell.model;
+        m.update(UiAction::Party(ui::PartyUiEvent::Welcome {
+            member_id: proto::MemberId(2),
+            state: Box::new(proto::PartyState {
+                code: proto::PartyCode("23456789ABCDE".into()),
+                leader: proto::MemberId(1),
+                members: [proto::Presence::InMatch, proto::Presence::InLab]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, presence)| proto::PartyMember {
+                        id: proto::MemberId(i as u16 + 1),
+                        name: format!("Friend {i}"),
+                        online: true,
+                        presence,
+                    })
+                    .collect(),
+                open: true,
+                members_can_launch: true,
+                lab: None,
+                practice: None,
+                game: Some(proto::RoomCode("ABC234".into())),
+                watchable: true,
+                live_watch: Some(proto::LiveWatch::All),
+            }),
+        }));
+        m.update(UiAction::LateReturn);
+        core::with(|core| *core = c);
+        let mut app = phone(
+            size,
+            SafeAreaInsets {
+                left: 44.,
+                right: 44.,
+                bottom: 16.,
+                top: 0.,
+            },
+        );
+        for _ in 0..3 {
+            app.update();
+        }
+        core::with(|c| {
+            assert!(!c.shell.model.waiting_for_name());
+            assert!(c.shell.snapshot().nodes[&ids::BTN_PARTY_WATCH.id()].enabled);
+            let watch = c.bounds[&ids::BTN_PARTY_WATCH.id()];
+            let notice = c.bounds[&ids::TOAST_LOBBY_LATE_RETURN.id()];
+            assert!(watch.w >= 44 && watch.h >= 44);
+            assert!(notice.w > 0 && notice.h > 0);
+            assert!(!overlap(watch, notice));
+        });
+    }
+}
+
+#[test]
 fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
     let mut core = core::Core::with_mode(Mode::Real);
     crate::play::tests::quick_duel(&mut core, 0);

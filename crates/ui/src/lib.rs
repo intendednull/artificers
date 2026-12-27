@@ -429,6 +429,8 @@ pub enum UiAction {
     Party(PartyUiEvent),
     /// Bounded recipe fragment. Opens a read-only comparison from an idle title.
     TrySpell(String),
+    /// The room declined a stored seat before Welcome because play is too far along.
+    LateReturn,
 }
 
 /// Connection lifecycle of the global persistent party socket, surfaced in the Party Banner/Panel.
