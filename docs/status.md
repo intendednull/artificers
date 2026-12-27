@@ -786,7 +786,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   shot, as its entrant asks. Then play four at a table: longer matches and more than one threat give a wall or a trap time to pay off.
   Live Trials come later, because real-time play tests reactions more than book building.
 - **League checker, from the round 4 entrants** (2026-12-27): say why a job doesn't fire, as `no_cast_because` does for shots. Look at why move jobs hardly fire at 220 px on the range
-  although `stand` allows it, and whether the trap job's test is too strict: nobody laid one. Start the next dry run with [round 4's books](../playtests/league/organizer/sonnet-s1-after-round-4.md).
+  although `stand` allows it, and whether the trap job's test is too strict: nobody laid one. Round 4's books are the [standing dry run](github-checks.md#a-rules-change-against-books-made-for-the-rules) now.
 - **League checker, from the round 3 entrants:** say why no shot was found (none in reach, or too risky); add a target behind a wall and one 30
   to 50 px away; keep measuring the other files when one is over budget; say that `damage_if_every_ray_lands` leaves out slams, falls and Gunpowder;
   and let the warning for a rune after a trigger say that the stage has no emitter.

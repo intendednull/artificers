@@ -76,6 +76,7 @@ gh workflow run simulations.yml -f branch=check/my-bots -f example=match_census 
 | Input | Meaning |
 | :--- | :--- |
 | `branch` | Branch or commit to play. `main` unless given. |
+| `set` | A standing set instead of an example, [see below](#a-rules-change-against-books-made-for-the-rules). It needs only `branch` and `jobs`. |
 | `example` | A file or folder in `crates/harness/examples`, without `.rs`. |
 | `args` | Its arguments. `{from}` and `{count}` become each process's first seed and number of seeds. For examples that split their own work, use `{part}`, `{parts}` and `{total}`. |
 | `from`, `count` | First seed, and seeds in total. At least one seed for each process. |
@@ -106,6 +107,60 @@ counts, but don't average percentages of unequal shares. A process that failed i
 **How fast:** 960 turn-based duels between a Tactical and an Easy Bot took 53 core minutes: about 1,100 duels an hour on
 a core, 4,300 on a runner, 35,000 on eight. Building and packing take 2 to 3 minutes before that. Live Trials
 weren't measured; the summary of a small run tells you.
+
+### A rules change against books made for the rules
+
+The ten books of [league round 4](../playtests/league/README.md) are the standing test of a change to rules, prices or damage. Older books miss what
+a new rule makes strong: on the same rules they ended 0 of 90 duels on turn 1, these ended 18.
+
+```sh
+gh workflow run simulations.yml -f branch=check/my-rules -f set=round-4-books
+```
+
+It plays 360 duels and 240 matches at tables of four, always the same ones, on eight runners unless `jobs` says otherwise. The run's page then shows
+the table below with a column for your branch. `summary.json` in the artifact holds the same numbers.
+
+| Baseline: v0.44.0, SIM 44, `4d084891` | |
+| :--- | ---: |
+| Duels over on turn 1 | 22 of 360 (6.1%) |
+| Duels over by turn 2 | 67 of 360 (18.6%) |
+| First to act wins the duel | 219 of 353 (62.0%) |
+| Loser of the duel never cast | 66 of 353 (18.7%) |
+| Median turns of a duel | 4 |
+| Tables with someone out on turn 1 | 1 of 240 (0.4%) |
+| Tables with someone out by turn 4 | 64 of 240 (26.7%) |
+| First to act wins the table | 72 of 237 (30.4%) |
+| Median turns at a table | 16 |
+| Tables won by a book without Gunpowder | 24 of 96 (25.0%) |
+| Knockouts by spell: Gunpowder alone | 363 of 553 (65.6%) |
+| Knockouts by spell: Gunpowder with Lava or Acid | 96 of 553 (17.4%) |
+| Knockouts by spell: Lava or Volcano | 79 of 553 (14.3%) |
+| Knockouts by spell: Other | 15 of 553 (2.7%) |
+| Knockouts by last hit: Blast | 195 of 553 (35.3%) |
+| Knockouts by last hit: Lava | 81 of 553 (14.6%) |
+| Knockouts by last hit: Hit | 74 of 553 (13.4%) |
+| Knockouts by last hit: Burning | 65 of 553 (11.8%) |
+| Knockouts by last hit: Slam | 45 of 553 (8.1%) |
+| Knockouts by last hit: Ember | 35 of 553 (6.3%) |
+| Knockouts by last hit: Fire | 18 of 553 (3.3%) |
+| Knockouts by last hit: Acid | 18 of 553 (3.3%) |
+| Knockouts by last hit: Fall | 15 of 553 (2.7%) |
+| Knockouts by last hit: Corroding | 7 of 553 (1.3%) |
+
+A run takes five to six minutes. The first quarter of the duels is the round itself: 7 of its 90 end on turn 1 in v0.44.0, and 18 did in v0.43.0.
+
+- **"More than chance"** marks a share so far from the baseline that two samples of the same rules differ as much less than once in twenty times.
+  With this many rows one of them can be marked by accident. The knockouts of one match depend on each other, so take their marks as a hint.
+- **Knockouts are counted at the tables**, if a rival gets the credit. "By spell" is the kind of the spell that gets it, "by last hit" what took
+  the last health. Nine of the ten books are built on Gunpowder, so its share says how the change treats these books, not how often others would pick it.
+- **What it can't show:** what entrants would build for *your* rules. It finds a problem that is there, but doesn't prove that one is gone.
+- **A red run that names a book** ("Points by shortcut …") means the change made that book too dear or a recipe invalid. Don't edit the book: play the
+  change without the new prices, or wait for the next league round.
+- The branch needs the league runner of v0.44.0 or later.
+
+**After a release that changes the rules,** play its commit, and put its `summary.json` with the release's name as `version` in place of
+`playtests/league/standing-books-baseline.json`. Update the table here. After a new league round, change the books and the rounds in
+`scripts/standing-books.mjs`, and play the baseline again.
 
 ## When something is slow or red
 
