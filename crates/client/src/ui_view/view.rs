@@ -350,6 +350,10 @@ pub fn structure_key(
             u8::from(n.selected),
             u8::from(n.error_text.is_some())
         );
+        // The points on the spell tabs come and go with the budget.
+        if n.role == Role::Tab && n.value.is_some() {
+            k.push('v');
+        }
         if matches!(
             id.as_str(),
             "readout.craft.spell_stats" | "btn.combo.a" | "btn.combo.b"
@@ -605,6 +609,13 @@ fn compact_spell_value(raw: &str) -> String {
 
 /// Display text of a readout's value part.
 pub fn value_text(id: &QaId, n: &UiNode) -> String {
+    // The narrowest spell tab has room for "130 pts", and for "1005" alone.
+    if id.as_str().starts_with("tab.craft.spell.")
+        && let Some(points) = n.value.as_deref().and_then(|v| v.strip_suffix(" pts"))
+        && points.len() > 3
+    {
+        return points.to_owned();
+    }
     if n.role == Role::Toast {
         return display_case(n.value.as_deref().unwrap_or(&n.label));
     }
@@ -2944,14 +2955,26 @@ fn spawn_forge_compact_tab(
     }
     e.with_children(|b| {
         craft::tab_status(b, t, n);
-        if let Some(icon) = spell_idx.and_then(|i| craft::book_icon(ctx, i)) {
+        // An empty shortcut has no picture, and still needs its number beside the points.
+        let icon = spell_idx.and_then(|i| craft::book_icon(ctx, i));
+        if icon.is_some() || n.value.is_some() {
             b.spawn(Node {
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(2.),
                 ..default()
             })
             .with_children(|row| {
-                item_image(row, icon, 18., 1.);
+                // In front of the picture: behind it the dot of `tab_status` would cover it.
+                if let (Some(i), Some(_)) = (spell_idx, &n.value) {
+                    row.spawn((
+                        Text::new((i + 1).to_string()),
+                        t.body_font_px(13.),
+                        TextColor(t.parchment),
+                    ));
+                }
+                if let Some(icon) = icon {
+                    item_image(row, icon, 18., 1.);
+                }
                 if is_ult {
                     item_image(row, &t.rune_apex, 9., 1.);
                 }
@@ -2967,15 +2990,29 @@ fn spawn_forge_compact_tab(
                 ImageNode::new(t.rune_apex.clone()).with_color(t.brass_bright),
             ));
         }
-        b.spawn((
-            Text::new(n.label.clone()),
+        // Over budget the points stand in place of "Spell 3". The number is then beside the picture.
+        let mut line = b.spawn((
+            Text::new(if n.value.is_some() {
+                value_text(id, n)
+            } else {
+                n.label.clone()
+            }),
+            TextLayout::no_wrap(),
             t.body_font_px(11.0),
-            TextColor(if n.selected || is_ult {
+            TextColor(if n.value.is_some() {
+                t.amber
+            } else if n.selected || is_ult {
                 t.brass_bright
             } else {
                 t.parchment
             }),
         ));
+        if n.value.is_some() {
+            line.insert(Bind {
+                id: id.clone(),
+                part: Part::Value,
+            });
+        }
     });
 }
 
@@ -7052,7 +7089,9 @@ fn button_like<'a>(
             node.padding = UiRect::axes(Val::Px(8.), Val::Px(5.));
         } else if s.starts_with("tab.craft.spell.") || s == "tab.craft.utility" {
             node.min_height = Val::Px(36.);
-            node.padding = UiRect::axes(Val::Px(6.), Val::Px(3.));
+            // The points below the number fit into the same height.
+            let points = n.value.is_some() && s != "tab.craft.utility";
+            node.padding = UiRect::axes(Val::Px(6.), Val::Px(if points { 1. } else { 3. }));
         } else if wide {
             node.height = Val::Px(34.);
             node.padding = UiRect::axes(Val::Px(9.), Val::Px(4.));
@@ -7166,17 +7205,41 @@ fn button_like<'a>(
         if let Some(index) = s
             .strip_prefix("tab.craft.spell.")
             .and_then(|v| v.parse::<usize>().ok())
-            && let Some(art) = craft::book_icon(ctx, index)
+            && let art = craft::book_icon(ctx, index)
+            && (art.is_some() || n.value.is_some())
         {
-            item_image(b, art, 18., 1.);
+            if let Some(art) = art {
+                item_image(b, art, 18., 1.);
+            }
             if star {
                 item_image(b, &t.rune_apex, 9., 1.);
             }
-            b.spawn((
-                Text::new((index + 1).to_string()),
-                t.body_font_px(15.),
-                TextColor(label_color),
-            ));
+            b.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|b| {
+                let points = n.value.is_some();
+                b.spawn((
+                    Text::new((index + 1).to_string()),
+                    t.body_font_px(if points { 13. } else { 15. }),
+                    TextColor(label_color),
+                ));
+                // Over budget: what this spell costs.
+                if points {
+                    b.spawn((
+                        Text::new(value_text(id, n)),
+                        TextLayout::no_wrap(),
+                        t.body_font_px(11.),
+                        TextColor(t.amber),
+                        Bind {
+                            id: id.clone(),
+                            part: Part::Value,
+                        },
+                    ));
+                }
+            });
         } else {
             if s == "btn.craft.paint_item"
                 && let Some(art) = ctx.anvil_textures.selected_item()
@@ -7211,7 +7274,7 @@ fn button_like<'a>(
                 },
             ));
         }
-        if n.value.is_some() {
+        if n.value.is_some() && !s.starts_with("tab.craft.spell.") {
             let shown_val = value_text(id, n);
             if !shown_val.is_empty() {
                 let mut val_color = if ready_lobby {

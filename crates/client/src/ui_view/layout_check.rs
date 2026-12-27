@@ -1309,6 +1309,11 @@ fn add_opens_the_choice_that_a_second_tap_on_the_card_opens() {
         }
         core.open_select
     };
+    // Liquid is Water at first, which harms nobody. The choice of something else opens by itself.
+    assert_eq!(
+        choice("liquid", false),
+        Some(ids::SELECT_CRAFT_MAT_PARAM.id())
+    );
     let mut opened = 0;
     for name in [
         "ball",
@@ -1487,6 +1492,335 @@ fn every_live_pair_hint_fits_on_one_line_with_cutouts() {
     }
 }
 
+/// Over budget every spell tab says what its spell costs. The tabs stay whole and large enough for a finger, and
+/// the sentence that points at them can be read to its end.
+#[test]
+fn points_on_the_spell_tabs_fit_every_workshop() {
+    let side = |x| SafeAreaInsets {
+        left: x,
+        right: x,
+        ..default()
+    };
+    use LayoutMode::{CompactTouch, Desktop};
+    let mut cases = vec![
+        (Vec2::new(1280., 720.), side(0.), Desktop),
+        (Vec2::new(1024., 700.), side(0.), Desktop),
+    ];
+    for cutout in [0., 34., 44., 59.] {
+        for size in [
+            [640., 360.],
+            [667., 375.],
+            [740., 360.],
+            [800., 360.],
+            [844., 390.],
+        ] {
+            cases.push((Vec2::from(size), side(cutout), CompactTouch));
+        }
+    }
+    let mut faults = vec![];
+    let mut narrowest = i32::MAX;
+    for (size, safe, layout) in cases {
+        let what = format!("{size} with {}", safe.left);
+        let mut core = core::Core::with_mode(Mode::Real);
+        core.manual_clock = true;
+        core.layout_override = Some(layout);
+        core.safe_area = safe;
+        core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        core::with(|c| *c = core);
+        let mut app = phone(size, safe);
+        let tabs = |app: &mut App| {
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(|c| {
+                let tabs = ids::TAB_CRAFT_SPELL.all();
+                tabs.iter().map(|id| c.bounds[id]).collect::<Vec<_>>()
+            })
+        };
+        let before = tabs(&mut app);
+        let card = |name| UiAction::Click(ids::CARD_CRAFT_RUNE.named(name).unwrap());
+        // First a rune too many. Then another shortcut is empty as well, and an empty one has no picture.
+        // Last the dearest spell that fits a shortcut, with an idle rune: the price has four digits, and a dot
+        // stands in the corner of the tab.
+        // It takes a while to build, so only on a desktop, on the narrowest phone and with the narrowest tabs.
+        let dear = [(1280., 0.), (640., 59.), (740., 34.)].contains(&(size.x, safe.left));
+        for stage in 0..if dear { 3 } else { 2 } {
+            if stage == 2 {
+                core::with(|c| {
+                    c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(0).unwrap()));
+                    c.act(card("on_impact"));
+                    for _ in 0..180 {
+                        c.act(card("gas"));
+                    }
+                    c.act(card("on_expire"));
+                    c.act(card("on_impact"));
+                });
+            } else if stage == 1 {
+                core::with(|c| {
+                    c.act(card("gas"));
+                    c.act(card("gas"));
+                    c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(1).unwrap()));
+                    c.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+                });
+            } else {
+                core::with(|c| c.act(card("explosive")));
+            }
+            let what = format!("{what}, stage {stage}");
+            let after = tabs(&mut app);
+            if before != after {
+                faults.push(format!("{what}: the tabs moved, {before:?} to {after:?}"));
+            }
+            for (k, a) in after.iter().enumerate() {
+                // A small window scales a desktop's tabs down. There they only have to stay as they were.
+                let least = if layout == CompactTouch { 44 } else { 1 };
+                let (left, right) = (safe.left as i32, (size.x - safe.right) as i32);
+                if a.w < least || a.h < least || a.x < left || a.x + a.w > right {
+                    faults.push(format!("{what}: tab {} at {a:?}", k + 1));
+                }
+                if after[..k].iter().any(|b| overlap(*a, *b)) {
+                    faults.push(format!("{what}: tab {} covers another", k + 1));
+                }
+            }
+            let error = core::with(|c| {
+                let id = ids::ERR_CRAFT_BUDGET.id();
+                (
+                    c.bounds[&id],
+                    c.shell.snapshot_arc().nodes[&id].error_text.clone(),
+                )
+            });
+            // Whole numbers inside their tabs, and the whole sentence inside its box.
+            let world = app.world_mut();
+            let mut texts = world.query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
+            let (mut points, mut sentence, mut numbers) = (0, 0, vec![]);
+            // The dot in the corner of a tab with an idle or a wrong rune: 10 px, 2 px from the edges.
+            let dots: Vec<_> = core::with(|c| {
+                let snap = c.shell.snapshot_arc();
+                let tabs = ids::TAB_CRAFT_SPELL.all();
+                (tabs.iter().zip(&after))
+                    .filter(|(id, _)| {
+                        let n = &snap.nodes[*id];
+                        let idle = |t: &ui::Tooltip| t.chips.iter().any(|chip| chip == "Idle");
+                        n.error_text.is_some() || n.tooltip.as_ref().is_some_and(idle)
+                    })
+                    .map(|(_, a)| {
+                        let corner = Vec2::new((a.x + a.w) as f32, a.y as f32);
+                        Rect::from_corners(
+                            corner + Vec2::new(-13., 3.),
+                            corner + Vec2::new(-3., 13.),
+                        )
+                    })
+                    .collect()
+            });
+            if stage == 2 {
+                narrowest = narrowest.min(after[0].w);
+            }
+            if stage == 2 && dots.is_empty() {
+                faults.push(format!("{what}: no dot to look at"));
+            }
+            for (text, node, at) in texts.iter(world) {
+                let r = rect_of(node, at);
+                let inside = |b: &ui::Rect| {
+                    r.min.x >= b.x as f32 - 0.5
+                        && r.min.y >= b.y as f32 - 0.5
+                        && r.max.x <= (b.x + b.w) as f32 + 0.5
+                        && r.max.y <= (b.y + b.h) as f32 + 0.5
+                };
+                let near = |b: &&ui::Rect| {
+                    let c = r.center();
+                    (b.x as f32..(b.x + b.w) as f32).contains(&c.x)
+                        && (b.y as f32..(b.y + b.h) as f32).contains(&c.y)
+                };
+                if let Some(tab) = after.iter().find(near) {
+                    match text.parse::<usize>() {
+                        Ok(n) if n > 999 => points += 1,
+                        Ok(n) => numbers.push(n),
+                        Err(_) => {
+                            points += usize::from(text.ends_with(" pts") || text.ends_with(" pt"));
+                        }
+                    }
+                    if dots.iter().any(|dot| !dot.intersect(r).is_empty()) {
+                        faults.push(format!("{what}: a dot covers {:?}", text.0));
+                    }
+                    if !inside(tab) {
+                        faults.push(format!("{what}: {:?} at {r:?} leaves {tab:?}", text.0));
+                    }
+                }
+                if Some(&text.0) == error.1.as_ref() {
+                    sentence += 1;
+                    if !inside(&error.0) {
+                        faults.push(format!("{what}: the sentence {r:?} leaves {:?}", error.0));
+                    }
+                }
+            }
+            numbers.sort_unstable();
+            if (points, sentence) != (7, 1) || numbers != [1, 2, 3, 4, 5, 6, 7] {
+                faults.push(format!(
+                    "{what}: {points} prices, {sentence} sentences, tabs {numbers:?}"
+                ));
+            }
+            let e = error.0;
+            if e.x < 0 || e.y < 0 || e.x + e.w > size.x as i32 || e.y + e.h > size.y as i32 {
+                faults.push(format!("{what}: the sentence is cut off, {e:?}"));
+            }
+        }
+        // Gone again once the book fits.
+        core::with(|c| {
+            c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(0).unwrap()));
+            c.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        });
+        let after = tabs(&mut app);
+        let world = app.world_mut();
+        let mut texts = world.query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
+        let left_over = texts
+            .iter(world)
+            .filter(|(text, node, at)| {
+                let c = rect_of(node, at).center();
+                text.ends_with(" pts")
+                    && after.iter().any(|b| {
+                        Rect::new(
+                            b.x as f32,
+                            b.y as f32,
+                            (b.x + b.w) as f32,
+                            (b.y + b.h) as f32,
+                        )
+                        .contains(c)
+                    })
+            })
+            .count();
+        if left_over > 0 {
+            faults.push(format!("{what}: {left_over} prices stay"));
+        }
+    }
+    assert_eq!(narrowest, 44, "no four digits on the narrowest tab");
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// Everything an explanation can say, as it is drawn there. Bevy's small font has few signs beyond ASCII, and
+/// draws a box for the others: "the top of a Ball□s arc". Whoever writes one gets its name here.
+#[test]
+fn the_font_of_the_explanations_has_every_sign_they_use() {
+    use bevy::text::TextLayoutInfo;
+    let mut said = std::collections::BTreeMap::<char, String>::new();
+    let mut read = |text: &str| {
+        for c in super::tooltip::mono_ascii(text).chars() {
+            if !c.is_ascii() {
+                said.entry(c).or_insert_with(|| text.to_owned());
+            }
+        }
+    };
+    let set = content::load(&content::builtin::files()).unwrap();
+    let tables = content::compile(&set).unwrap();
+    for m in &tables.modules {
+        read(ui::keywords::module_summary(&m.id).0);
+    }
+    for u in &tables.utilities {
+        read(ui::keywords::utility_summary(&u.id).0);
+    }
+    for k in ui::keywords::GLOSSARY {
+        read(k.key);
+        read(k.summary);
+    }
+    // And whatever the screens put together from numbers and names.
+    let mut tips = 0;
+    let mut look = |c: &core::Core, read: &mut dyn FnMut(&str)| {
+        for n in c.shell.snapshot_arc().nodes.values() {
+            if let Some(tip) = &n.tooltip {
+                tips += 1;
+                read(&tip.summary);
+                tip.chips.iter().for_each(|chip| read(chip));
+            }
+        }
+    };
+    for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
+        let fresh = || {
+            let mut c = core::Core::with_mode(Mode::Real);
+            c.layout_override = Some(layout);
+            c
+        };
+        let mut c = fresh();
+        look(&c, &mut read);
+        c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        for book in 0..5 {
+            c.act(UiAction::Click(ids::TAB_CRAFT_BOOK.at(book).unwrap()));
+            for tab in ids::TAB_CRAFT_SPELL.all() {
+                c.act(UiAction::Click(tab));
+                look(&c, &mut read);
+                for slot in 0..8 {
+                    c.act(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(slot).unwrap()));
+                    look(&c, &mut read);
+                }
+            }
+        }
+        // Every rune behind every emitter, with its choice open.
+        let cards = ids::CARD_CRAFT_RUNE;
+        for emitter in ["ball", "line", "gas", "liquid", "brush"] {
+            for m in &tables.modules {
+                let Some(card) = cards.named(&m.id) else {
+                    continue;
+                };
+                c.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+                c.act(UiAction::Click(cards.named(emitter).unwrap()));
+                c.act(UiAction::Click(card));
+                look(&c, &mut read);
+                if let Some(menu) = c.shell.model.rune_menu() {
+                    menu.options.iter().for_each(|o| read(&o.effect));
+                }
+            }
+        }
+        for open in [
+            ids::STATION_HUB_CUSTOMIZE,
+            ids::STATION_HUB_WORLDS,
+            ids::STATION_HUB_SIMULATOR,
+        ] {
+            let mut c = fresh();
+            c.act(UiAction::Click(open.id()));
+            look(&c, &mut read);
+        }
+        let mut c = fresh();
+        crate::play::tests::quick_duel(&mut c, 0);
+        look(&c, &mut read);
+    }
+    assert!(tips > 5_000, "{tips}");
+
+    let size = Vec2::new(1280., 720.);
+    let mut app = phone(size, default());
+    let font = app.world().resource::<Theme>().mono_font(12.);
+    let mut put = |c: char| {
+        let label = (
+            Text::new(c.to_string()),
+            font.clone(),
+            TextLayout::no_wrap(),
+        );
+        app.world_mut().spawn(label).id()
+    };
+    // A letter it has, and one that nobody has.
+    let (letter, nobodys) = (put('A'), put('\u{e000}'));
+    let known_missing = put('’');
+    let signs: Vec<_> = said.iter().map(|(c, text)| (*c, text, put(*c))).collect();
+    for _ in 0..3 {
+        app.update();
+    }
+    let drawn = |e: Entity| {
+        let info = app.world().get::<TextLayoutInfo>(e).unwrap();
+        info.glyphs
+            .first()
+            .map(|g| (g.atlas_info.texture, g.atlas_info.rect))
+    };
+    let (page, _) = drawn(letter).unwrap();
+    // The page in a browser has no other font to help out, so a sign from another one counts as missing.
+    let missing = |e| drawn(e).is_none_or(|at| at.0 != page || Some(at) == drawn(nobodys));
+    assert!(
+        !missing(letter) && missing(known_missing),
+        "this test sees nothing"
+    );
+    let boxes: Vec<_> = signs
+        .iter()
+        .filter(|(_, _, e)| missing(*e))
+        .map(|(c, text, _)| format!("{c:?} (U+{:04X}) in {text:?}", *c as u32))
+        .collect();
+    assert!(boxes.is_empty(), "drawn as a box: {boxes:#?}");
+}
+
 /// What a long wait means in a match stands beside the wait: whole, on one line and inside the window.
 #[test]
 fn a_long_wait_is_explained_on_one_line_in_every_workshop() {
@@ -1545,4 +1879,84 @@ fn a_long_wait_is_explained_on_one_line_in_every_workshop() {
         }
         assert!(!said.is_empty(), "{size}");
     }
+}
+
+/// Seven shortcuts fit in a row here only just. A player can still add
+/// runes past the budget and select an idle modifier on another tab.
+#[test]
+fn the_points_keep_the_idle_dot_off_the_number_and_fit_a_long_price() {
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.manual_clock = true;
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+    let card = |name| UiAction::Click(ids::CARD_CRAFT_RUNE.named(name).unwrap());
+    c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(0).unwrap()));
+    for _ in 0..130 {
+        c.act(card("gas"));
+    }
+    c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(3).unwrap()));
+    c.act(card("bounce")); // A Line cannot bounce.
+    let price_id = ids::TAB_CRAFT_SPELL.at(0).unwrap();
+    let idle_id = ids::TAB_CRAFT_SPELL.at(3).unwrap();
+    let snap = c.shell.snapshot_arc();
+    let value = snap.nodes[&price_id].value.clone().unwrap();
+    let amount = value.split_whitespace().next().unwrap();
+    assert!(amount.len() >= 4, "{value}");
+    let tip = snap.nodes[&idle_id].tooltip.as_ref().unwrap();
+    assert!(tip.chips.iter().any(|c| c == "Idle"), "{tip:?}");
+    core::with(|core| *core = c);
+    let mut app = phone(Vec2::new(667., 375.), default());
+    for _ in 0..3 {
+        app.update();
+    }
+    let world = app.world_mut();
+    let mut tags = world.query::<(Entity, &view::QaTag)>();
+    let mut faults = Vec::new();
+    for (id, expected) in [(&price_id, amount), (&idle_id, "4")] {
+        let (tile, _) = tags.iter(world).find(|(_, t)| &t.0 == id).unwrap();
+        let rect = |e| {
+            rect_of(
+                world.get::<ComputedNode>(e).unwrap(),
+                world.get::<UiGlobalTransform>(e).unwrap(),
+            )
+        };
+        let area = rect(tile);
+        let mut todo = vec![tile];
+        let mut ink = None;
+        let mut dot = None;
+        while let Some(e) = todo.pop() {
+            if let Some(children) = world.get::<Children>(e) {
+                todo.extend(children.iter());
+            }
+            if world
+                .get::<Text>(e)
+                .is_some_and(|label| label.split_whitespace().next() == Some(expected))
+            {
+                let r = rect(e);
+                let size = world.get::<bevy::text::TextLayoutInfo>(e).unwrap().size;
+                if r.min.x < area.min.x || r.max.x > area.max.x || size.x > area.width() {
+                    faults.push(format!(
+                        "{id} {expected} needs {size:?} at {r:?} in {area:?}"
+                    ));
+                }
+                ink = Some(r);
+            }
+            if e != tile
+                && world
+                    .get::<Node>(e)
+                    .is_some_and(|n| n.position_type == PositionType::Absolute)
+                && rect(e).size() == Vec2::splat(10.)
+            {
+                dot = Some(rect(e));
+            }
+        }
+        let ink = ink.unwrap_or_else(|| panic!("missing {id} {expected}"));
+        if id == &idle_id {
+            let dot = dot.expect("idle dot on the fourth tab");
+            if !dot.intersect(ink).is_empty() {
+                faults.push(format!("{id} {expected} at {ink:?} under {dot:?}"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:?}");
 }
