@@ -334,8 +334,10 @@ pub fn structure_key(
             u8::from(n.selected),
             u8::from(n.error_text.is_some())
         );
-        if id.as_str() == "readout.craft.spell_stats"
-            && let Some(tip) = &n.tooltip
+        if matches!(
+            id.as_str(),
+            "readout.craft.spell_stats" | "btn.combo.a" | "btn.combo.b"
+        ) && let Some(tip) = &n.tooltip
         {
             let _ = write!(k, "{:?}", tip.chips);
         }

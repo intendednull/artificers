@@ -367,6 +367,23 @@ mod tests {
     }
 
     #[test]
+    fn both_comparison_rows_use_their_own_damage() {
+        let mut m = super::super::super::tests::workshop();
+        assert!(
+            m.preview_pasted_spell("#spell=1.ball.element-Acid.on_impact.gas.element-Electricity")
+        );
+        for button in [ids::BTN_COMBO_A, ids::BTN_COMBO_B] {
+            click(&mut m, button);
+            let view = m.view();
+            let chips =
+                |id: ids::FixedId| view.nodes[&id.id()].tooltip.as_ref().unwrap().chips.clone();
+            let a = chips(ids::BTN_COMBO_A);
+            assert!(a.contains(&"together 18 per second".to_owned()), "{a:?}");
+            assert!(!chips(ids::BTN_COMBO_B).contains(&"together 18 per second".to_owned()));
+        }
+    }
+
+    #[test]
     fn spell_fragment_has_one_strict_meaning_and_round_trips_materials() {
         let m = title();
         let t = &m.cat.tables;

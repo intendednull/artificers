@@ -55,10 +55,8 @@ impl Labels {
                         ticked: true,
                         ..
                     } if amount > 0 && juice => {
-                        let row = if let Some(row) = self
-                            .rows
-                            .iter_mut()
-                            .find(|r| r.victim == artificer && r.tick == self.tick)
+                        let row = if let Some(row) =
+                            self.rows.iter_mut().find(|r| r.victim == artificer)
                         {
                             row
                         } else {
@@ -75,12 +73,21 @@ impl Labels {
                             });
                             self.rows.last_mut().unwrap()
                         };
+                        // A new tick replaces the amount in place. Only a second hit
+                        // within this same tick adds to the visible number.
+                        let previous = (row.total, row.kinds, row.ko);
+                        if row.tick != self.tick {
+                            row.tick = self.tick;
+                            row.total = 0;
+                            row.kinds = 0;
+                            row.ko = false;
+                        }
                         // A stronger hit of the same kind is already just the difference.
                         row.total += u32::from(amount);
                         row.kinds |= kind_bit(kind);
                         row.at = px(at);
                         row.age = 0.;
-                        row.dirty = true;
+                        row.dirty |= previous != (row.total, row.kinds, row.ko);
                     }
                     SimEvent::Knockout { artificer, .. }
                         if events.iter().rev().find_map(|e| match e {
@@ -216,7 +223,7 @@ fn place(
 ) -> Option<(Vec2, Rect)> {
     let edge = ((view.x - size.x) * 0.5).max(0.);
     let x = start.x.clamp(-edge, edge);
-    let above = start.y + 42. * ppc + age * 32. + size.y * 0.5;
+    let above = start.y + 42. * ppc + (age - 0.5).max(0.) * 32. + size.y * 0.5;
     let below = start.y - 18. * ppc - size.y * 0.5;
     for (base, dir) in [(above, 1.), (below, -1.)] {
         for step in 0..5 {
@@ -310,6 +317,16 @@ pub(super) fn draw(
         let scale = if rig.view.y >= 600. { 3. } else { 2. };
         let (w, h) = row.dimensions();
         let size = Vec2::new(w as f32, h as f32) * scale;
+        // Follow a moving victim until the hit fades. A KO belongs to
+        // the place where it happened, even after a quick respawn.
+        if !row.ko
+            && let Some(a) = actors
+                .artificers
+                .iter()
+                .find(|a| a.alive && a.id == row.victim)
+        {
+            row.at = px(a.pos);
+        }
         let start = screen(row.at);
         if (start.abs() - rig.view * 0.5).max_element() > 0. {
             if let Some(e) = row.sprite.take() {
@@ -407,19 +424,23 @@ mod tests {
         assert_eq!(labels.rows[0].image().height(), 11);
         let mut next = sim::TickStats::default();
         next.damage_tick = true;
-        clock.frame_ticks = vec![
-            (
-                default(),
-                vec![hit(0, Burn, 5, true), hit(0, Shock, 10, true)],
-            ),
-            (next, vec![hit(0, Burn, 1, true)]),
-        ];
+        clock.frame_ticks = vec![(
+            default(),
+            vec![hit(0, Burn, 5, true), hit(0, Shock, 10, true)],
+        )];
         labels.collect(&clock, true);
-        assert_eq!(labels.rows.len(), 3);
+        assert_eq!(labels.rows.len(), 2);
         assert_eq!(labels.rows[0].total, 18);
         assert_eq!(labels.rows[0].kinds, kind_bit(Burn) | kind_bit(Shock));
         assert_eq!(labels.rows[0].image().height(), 17);
-        assert_eq!(labels.rows[2].total, 1);
+        let old = Entity::PLACEHOLDER;
+        labels.rows[0].sprite = Some(old);
+        clock.frame_ticks = vec![(next, vec![hit(0, Burn, 1, true)]); 5];
+        labels.collect(&clock, true);
+        assert_eq!(labels.rows.len(), 2);
+        assert_eq!(labels.rows[0].total, 1);
+        assert_eq!(labels.rows[0].kinds, kind_bit(Burn));
+        assert_eq!(labels.rows[0].sprite, Some(old));
         clock.frame_ticks = vec![(default(), vec![]); sim::DAMAGE_TICK as usize - 1];
         clock.frame_ticks.push((
             default(),
@@ -436,7 +457,8 @@ mod tests {
             ],
         ));
         labels.collect(&clock, true);
-        let five = &labels.rows[3];
+        assert_eq!(labels.rows.len(), 2);
+        let five = &labels.rows[0];
         assert!(five.ko);
         assert_eq!(five.total, 56);
         assert_eq!(five.kinds.count_ones(), 5);

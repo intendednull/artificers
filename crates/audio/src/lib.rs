@@ -922,6 +922,17 @@ impl AudioDirector {
         self.retreat_step();
     }
 
+    /// A bolt lit a connected cloud. The renderer sees its extent even if
+    /// the cloud was empty or Shock already reached its maximum this tick.
+    pub fn cloud_discharge(&mut self, at: sim::Px) {
+        if self.sim_active
+            && !self.match_ended
+            && let Some(patch) = self.cfg.patch("cloud_discharge")
+        {
+            self.trigger(patch, Some((at.x, at.y)), None);
+        }
+    }
+
     pub fn cue(&mut self, cue: &Cue) {
         match cue {
             Cue::Ui(name) => match self.cfg.patch(name) {

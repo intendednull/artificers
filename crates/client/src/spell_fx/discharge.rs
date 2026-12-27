@@ -1,0 +1,411 @@
+//! The conductive part of a cloud lights up from the point where a bolt entered it.
+//! Gas snapshots are the visible, post-step field. This never decides who was hit.
+use super::{Rect, Rgba, Vec2, point};
+use crate::game::{Actors, SimClock};
+use crate::scene::WorldSource;
+use bevy::prelude::{Real, Res, ResMut, Resource, Time};
+use sim::{BodyId, GasSnapshot, Px, SimEvent, view::EmitterHead};
+
+const LIFE: f32 = 0.46;
+const SPREAD: f32 = 0.16;
+const MAX_CELLS: usize = 256;
+
+#[derive(Default, Resource)]
+pub(crate) struct Discharges {
+    generation: u64,
+    balls: Vec<u32>,
+    waves: Vec<Wave>,
+    pub sound: Option<Px>,
+}
+
+struct Wave {
+    age: f32,
+    radius: f32,
+    cells: Vec<Cell>,
+}
+
+struct Cell {
+    pos: Vec2,
+    parent: usize,
+    depth: usize,
+    main: bool,
+}
+
+// The field spends 280 units of brine on a discharge and adds a gust of
+// 2200. Read the remnant, allowing a few steps of drift between frames.
+fn wave(g: &GasSnapshot, size: (u16, u16), from: Vec2, to: Vec2) -> Option<Wave> {
+    let w = usize::from(g.w);
+    let h = usize::from(g.h);
+    if w < 3 || h < 3 || w * h > usize::from(sim::GAS_W) * usize::from(sim::GAS_H) {
+        return None;
+    }
+    let scale = Vec2::new(f32::from(size.0) / w as f32, f32::from(size.1) / h as f32);
+    let conducting = |i: usize| g.brine[i] >= 20 && g.gust[i] >= 350;
+    let steps = (from.distance(to) / 4.).ceil().clamp(1., 512.) as usize;
+    let seed = (0..=steps).find_map(|k| {
+        let p = from.lerp(to, k as f32 / steps as f32) / scale;
+        let (x, y) = (p.x as usize, p.y as usize);
+        (y.saturating_sub(1).max(1)..=(y + 1).min(h - 2)).find_map(|r| {
+            (x.saturating_sub(1).max(1)..=(x + 1).min(w - 2))
+                .map(|c| r * w + c)
+                .find(|&i| conducting(i) && g.brine[i] >= 50)
+        })
+    })?;
+    // A breadth-first tree gives an arrival time and an unbroken path
+    // back to the strike for each fork. Never bridge a clear gap.
+    let mut seen = vec![false; w * h];
+    seen[seed] = true;
+    let mut queue = vec![(seed, 0, 0usize)];
+    let mut cells = Vec::new();
+    while cells.len() < queue.len() {
+        let parent_index = cells.len();
+        let (i, parent, depth) = queue[parent_index];
+        let (x, y) = (i % w, i / w);
+        let j = ((i * 73) % 11) as f32 / 20. - 0.25;
+        let pos = (Vec2::new(x as f32 + j, y as f32 - j) + Vec2::splat(0.5)) * scale;
+        cells.push(Cell {
+            pos,
+            parent,
+            depth,
+            main: false,
+        });
+        for n in [i - 1, i + 1, i - w, i + w] {
+            if queue.len() >= MAX_CELLS {
+                break;
+            }
+            if !seen[n] && n % w > 0 && n % w < w - 1 && n / w > 0 && n / w < h - 1 && conducting(n)
+            {
+                seen[n] = true;
+                queue.push((n, parent_index, depth + 1));
+            }
+        }
+    }
+    // Trace a handful of widely separated tips in white. The thinner
+    // filaments keep the outline of the entire connected cloud.
+    let mut tips: Vec<Vec2> = Vec::new();
+    for i in (0..cells.len()).rev() {
+        let pos = cells[i].pos;
+        if tips.iter().any(|t| t.distance(pos) < scale.x * 3.) {
+            continue;
+        }
+        tips.push(pos);
+        let mut k = i;
+        while !cells[k].main {
+            cells[k].main = true;
+            k = cells[k].parent;
+        }
+        if tips.len() == 6 {
+            break;
+        }
+    }
+    let radius = cells.last()?.depth.max(1) as f32;
+    Some(Wave {
+        age: 0.,
+        cells,
+        radius,
+    })
+}
+
+impl Discharges {
+    fn advance(&mut self, dt: f32) {
+        self.sound = None;
+        self.waves.retain_mut(|wave| {
+            wave.age += dt;
+            wave.age < LIFE
+        });
+    }
+
+    // A Line and its instantaneous arc have separate body IDs. Only the
+    // bought Line has a LineFlash. The plume's automatic pulse has none.
+    fn rays(
+        &self,
+        events: &[SimEvent],
+        electric: impl Fn(BodyId) -> bool,
+        rays: &mut Vec<(Vec2, Vec2)>,
+    ) {
+        for (k, event) in events.iter().enumerate() {
+            if rays.len() >= 32 {
+                break;
+            }
+            if let SimEvent::Impact { body, at, .. } = *event {
+                if self.balls.contains(&body.0) {
+                    rays.push((point(at), point(at)));
+                } else if electric(body)
+                    && let Some(from) = events[..k].iter().rev().find_map(|e| match *e {
+                        SimEvent::BodySpawned { body: id, at } if id == body => Some(at),
+                        _ => None,
+                    })
+                {
+                    rays.push((point(from), point(at)));
+                }
+            }
+        }
+    }
+
+    fn strike(&mut self, gas: &GasSnapshot, size: (u16, u16), rays: &[(Vec2, Vec2)]) {
+        for &(a, b) in rays {
+            if self.waves.len() >= 4 {
+                break;
+            }
+            let Some(w) = wave(gas, size, a, b) else {
+                continue;
+            };
+            let p = w.cells[0].pos;
+            if self.waves.iter().any(|other| {
+                other.age < 0.14 && other.cells.iter().any(|c| c.pos.distance_squared(p) < 9.)
+            }) {
+                continue;
+            }
+            self.sound.get_or_insert(Px {
+                x: p.x as i32,
+                y: p.y as i32,
+            });
+            self.waves.push(w);
+        }
+    }
+
+    pub fn preview(&mut self, sim: &sim::Sim, events: &[SimEvent], size: (u16, u16)) {
+        self.advance(1. / 60.);
+        let mut rays = Vec::new();
+        self.rays(
+            events,
+            |id| sim.recent_lines().any(|l| l.body == id && l.lightning),
+            &mut rays,
+        );
+        self.balls.clear();
+        for b in sim.body_adornments() {
+            if b.emitter == EmitterHead::Ball && b.lightning {
+                self.balls.push(b.id);
+            }
+        }
+        if !rays.is_empty()
+            && let Some(g) = sim.gas_snapshot()
+        {
+            self.strike(&g, size, &rays);
+        }
+    }
+
+    pub fn draw(&self, reduced: bool, rect: &mut Rect<'_>) {
+        for wave in &self.waves {
+            for (i, cell) in wave.cells.iter().enumerate() {
+                let arrival = if reduced {
+                    0.
+                } else {
+                    SPREAD * cell.depth as f32 / wave.radius
+                };
+                let age = wave.age - arrival;
+                if age < 0. {
+                    continue;
+                }
+                let fade = (1. - age / (LIFE - arrival)).clamp(0., 1.);
+                let p = cell.pos;
+                let light = |rgb: [u8; 3], alpha: f32| -> Rgba {
+                    [rgb[0], rgb[1], rgb[2], (alpha * fade) as u8]
+                };
+                let side = if reduced { 4 } else { 9 };
+                if !reduced {
+                    // One local bloom per cell, with no full-screen flash or strobe.
+                    let peak = (1. - age / 0.12).max(0.);
+                    rect(
+                        p.x as i32 - 6,
+                        p.y as i32 - 6,
+                        13,
+                        13,
+                        light([65, 135, 255], 27. + peak * 47.),
+                    );
+                }
+                rect(
+                    p.x as i32 - side / 2,
+                    p.y as i32 - side / 2,
+                    side,
+                    side,
+                    light([63, 196, 255], if reduced { 26. } else { 66. }),
+                );
+                let from = wave.cells[cell.parent].pos;
+                let d = p - from;
+                let steps = d.length().ceil().clamp(1., 24.) as usize;
+                let bend = d.normalize_or_zero().perp() * if i % 2 == 0 { 1.6 } else { -1.6 };
+                for k in 0..=steps {
+                    let f = k as f32 / steps as f32;
+                    let v = from + d * f + bend * (1. - (2. * f - 1.).abs());
+                    let (x, y) = (v.x.round() as i32, v.y.round() as i32);
+                    if cell.main && !reduced {
+                        rect(x - 1, y - 1, 3, 3, light([40, 160, 255], 110.));
+                    }
+                    let color = if reduced {
+                        light([92, 215, 246], 125.)
+                    } else if cell.main {
+                        light([233, 255, 255], 255.)
+                    } else {
+                        light([95, 223, 255], 150.)
+                    };
+                    rect(x, y, 1, 1, color);
+                }
+                if cell.main && !reduced && age < 0.12 && (i == 0 || i % 7 == 0) {
+                    let r = if i == 0 { 8 } else { 3 };
+                    let c = light([236, 255, 255], 230.);
+                    rect(p.x as i32 - r, p.y as i32, r * 2 + 1, 1, c);
+                    rect(p.x as i32, p.y as i32 - r, r * 2 / 8 + 1, r * 2 + 1, c);
+                }
+            }
+        }
+    }
+}
+
+/// Feed the same strike to the renderer and the sound director, once per frame.
+pub(crate) fn update(
+    mut fx: ResMut<Discharges>,
+    source: Res<WorldSource>,
+    clock: Res<SimClock>,
+    actors: Res<Actors>,
+    time: Res<Time<Real>>,
+) {
+    if fx.generation != actors.match_generation {
+        *fx = Discharges {
+            generation: actors.match_generation,
+            ..Default::default()
+        };
+    }
+    fx.advance(time.delta_secs().min(0.05));
+    if clock.frame_ticks.is_empty() {
+        return;
+    }
+    let mut rays = Vec::new();
+    for (_, events) in &clock.frame_ticks {
+        fx.rays(
+            events,
+            |id| source.line_flash(id).is_some_and(|l| l.lightning),
+            &mut rays,
+        );
+    }
+    fx.balls.clear();
+    source.for_each_emitter(|b| {
+        if b.emitter == EmitterHead::Ball && b.lightning {
+            fx.balls.push(b.id);
+        }
+    });
+    if rays.is_empty() {
+        return;
+    }
+    let owned;
+    let gas = match &*source {
+        WorldSource::Match(m) => m.gas.as_ref(),
+        WorldSource::Sim { sim, .. } => {
+            owned = sim.gas_snapshot();
+            owned.as_ref()
+        }
+        WorldSource::Synthetic { .. } => None,
+    };
+    if let Some(g) = gas {
+        fx.strike(g, actors.size, &rays);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bolt_lights_the_connected_cloud_once_and_quiet_mode_has_no_white_flash() {
+        let mut g = GasSnapshot {
+            w: 24,
+            h: 8,
+            tick: 0,
+            vx: vec![],
+            vy: vec![],
+            neutral: vec![],
+            ether: vec![],
+            flame: vec![],
+            steam: vec![],
+            miasma: vec![],
+            flavor: vec![],
+            gust: vec![0; 192],
+            brine: vec![0; 192],
+        };
+        for x in (3..18).chain(20..23) {
+            g.brine[x + 72] = 700;
+            g.gust[x + 72] = 1900;
+        }
+        let ray = (Vec2::new(2., 28.), Vec2::new(190., 28.));
+        let mut fx = Discharges::default();
+        fx.strike(&g, (192, 64), &[ray, ray]);
+        assert_eq!(fx.waves.len(), 1);
+        assert!(fx.sound.is_some());
+        assert_eq!(fx.waves[0].cells.len(), 15);
+        let paint = |f: &Discharges, quiet| {
+            let mut xmax = 0;
+            let mut white = 0;
+            f.draw(quiet, &mut |x, _, _, _, c| {
+                xmax = xmax.max(x);
+                if c[0] > 200 {
+                    white += 1;
+                }
+            });
+            (xmax, white)
+        };
+        let first = paint(&fx, false);
+        assert!(first.0 < 50 && first.1 > 0);
+        fx.advance(SPREAD);
+        assert!(fx.sound.is_none());
+        let full = paint(&fx, false);
+        assert!(full.0 > 130 && full.0 < 151 && full.1 > 0);
+        assert_eq!(paint(&fx, true).1, 0);
+        fx.advance(LIFE);
+        assert_eq!(paint(&fx, false), (0, 0));
+        g.gust.fill(0);
+        fx.strike(&g, (192, 64), &[ray]);
+        assert!(fx.waves.is_empty());
+    }
+
+    #[test]
+    fn a_paid_line_through_real_mist_fires_the_effect_but_its_own_pulse_does_not() {
+        use sim::{Act, Level, MatchInit, MatchMode, Sim, TickInput, WindPreset};
+        let data = crate::scene::GameData::load().unwrap();
+        let t = &data.tables;
+        let mut init = MatchInit::duel(33, t);
+        init.config.mode = MatchMode::Sandbox;
+        init.config.wind = WindPreset::Calm;
+        init.level = Level::flat(512, 288);
+        init.level.spawns = vec![(32, 180)];
+        init.seats.truncate(1);
+        let book = &mut init.seats[0].spellbook;
+        for slot in book.spells.iter_mut().chain(&mut book.ultimates) {
+            slot.0.clear();
+        }
+        book.spells[0] =
+            content::starter::recipe(t, 0, "gas element:Electricity duration_up").unwrap();
+        book.spells[1] =
+            content::starter::recipe(t, 1, "line element:Electricity range_up").unwrap();
+        let mut sim = Sim::new(t.clone(), &init).unwrap();
+        let mut fx = Discharges::default();
+        let mut bolts = 0;
+        for tick in 0..160 {
+            let mut ev = vec![];
+            let act = match tick {
+                1 => Some(Act::Sandbox(sim::SandboxOp::NoCooldowns(true))),
+                36 => Some(Act::Cast {
+                    slot: 0,
+                    power: 100,
+                }),
+                96 | 126 | 150 => Some(Act::Cast {
+                    slot: 1,
+                    power: 100,
+                }),
+                _ => None,
+            };
+            sim.tick(
+                TickInput {
+                    act,
+                    ..Default::default()
+                },
+                &mut ev,
+            );
+            fx.preview(&sim, &ev, (512, 288));
+            if fx.sound.is_some() {
+                assert!(tick >= 96);
+                bolts += 1;
+            }
+        }
+        assert!(bolts > 0);
+    }
+}

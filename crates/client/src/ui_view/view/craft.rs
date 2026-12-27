@@ -782,16 +782,7 @@ pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
             ..default()
         })
         .with_children(|row| {
-            for sign in crate::damage::SIGNS {
-                if tip
-                    .chips
-                    .iter()
-                    .skip(4)
-                    .any(|chip| chip.starts_with(sign.name))
-                {
-                    t.damage_icon(row, sign, 14.);
-                }
-            }
+            damage_signs(row, t, tip);
             row.spawn((
                 Text::new("Damage types add up. Mix them to hit harder."),
                 t.body_font_px(11.),
@@ -800,34 +791,59 @@ pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
         });
 }
 
-/// Comparison chips are shared with the dock. Price and wait already
-/// have separate controls, so repeat just the per-ray power and extent.
-pub(super) fn spell_details(n: &UiNode) -> String {
-    let Some(chips) = n.tooltip.as_ref().map(|tip| &tip.chips) else {
-        return String::new();
-    };
-    let Some([power, extent]) = chips.get(2..4) else {
-        return String::new();
-    };
-    let mut line = power.clone();
-    for chip in &chips[4..] {
-        if chip.starts_with("Makes Wet") {
-            continue;
-        }
-        line.push_str(" · ");
-        if let Some(hit) = chip.strip_prefix("Lightning cast through it · ") {
-            line.push_str("Lightning ");
-            line.push_str(hit);
-        } else if chip.starts_with("Shock · ") {
-            line.push_str(chip);
-        } else {
-            line.push_str(
-                chip.split_once(" · ")
-                    .map_or(chip.as_str(), |(_, text)| text),
-            );
+pub(super) fn damage_signs(row: &mut ChildSpawnerCommands, t: &Theme, tip: &ui::Tooltip) {
+    for sign in crate::damage::SIGNS {
+        if tip
+            .chips
+            .iter()
+            .skip(4)
+            .any(|chip| chip.starts_with(sign.name))
+        {
+            t.damage_icon(row, sign, 14.);
         }
     }
-    format!("{line} · {extent}")
+}
+
+/// Price and wait have separate controls. For a mix, put the unit on
+/// the sum and keep the occasional discharge outside the addition.
+pub(super) fn damage_details(chips: &[String]) -> String {
+    let Some([power, _extent, hazards @ ..]) = chips.get(2..) else {
+        return String::new();
+    };
+    let mut parts = vec![power.clone()];
+    let total = hazards.iter().find(|s| s.starts_with("together "));
+    let mut rates = Vec::new();
+    for chip in hazards {
+        if let Some(rate) = chip.strip_suffix(" per second")
+            && !chip.starts_with("together ")
+        {
+            rates.push(if total.is_some() { rate } else { chip.as_str() });
+        }
+    }
+    if !rates.is_empty() {
+        parts.push(rates.join(" + "));
+    }
+    if let Some(sum) = total {
+        parts.push(sum.clone());
+    }
+    for chip in hazards {
+        if let Some(hit) = chip.strip_prefix("Lightning cast through it · ") {
+            parts.push(format!("Lightning {hit}"));
+        } else if chip.ends_with("on ignition") {
+            parts.push(chip.clone());
+        }
+    }
+    parts.join(" · ")
+}
+
+pub(super) fn spell_details(n: &UiNode) -> String {
+    let Some(tip) = &n.tooltip else {
+        return String::new();
+    };
+    let Some(extent) = tip.chips.get(3) else {
+        return String::new();
+    };
+    format!("{} · {extent}", damage_details(&tip.chips))
 }
 
 fn stage(n: &UiNode) -> Option<usize> {
@@ -1167,18 +1183,32 @@ mod tests {
         };
         let plain = ["5 pts", "Every turn", "Peak hit 5", "Reach 110px"];
         assert_eq!(line(&plain), "Peak hit 5 · Reach 110px");
-        let lava = [&plain[..], &["Burn · Lava 16 per second"]].concat();
-        assert_eq!(line(&lava), "Peak hit 5 · Lava 16 per second · Reach 110px");
+        let lava = [&plain[..], &["Burn 12 per second"]].concat();
+        assert_eq!(line(&lava), "Peak hit 5 · Burn 12 per second · Reach 110px");
         let blast = [
             "9 pts",
             "Every turn",
             "Peak hit 5 · Blast 18",
             "Wave radius 29px",
-            "Burn · Fire 12 per second",
+            "Burn 12 per second",
         ];
         assert_eq!(
             line(&blast),
-            "Peak hit 5 · Blast 18 · Fire 12 per second · Wave radius 29px"
+            "Peak hit 5 · Blast 18 · Burn 12 per second · Wave radius 29px"
+        );
+        let mixed = [
+            &plain[..],
+            &[
+                "Corrode 10 per second",
+                "Shock 8 per second",
+                "Lightning cast through it · 10 per hit",
+                "together 18 per second",
+            ],
+        ]
+        .concat();
+        assert_eq!(
+            line(&mixed),
+            "Peak hit 5 · Corrode 10 + Shock 8 · together 18 per second · Lightning 10 per hit · Reach 110px"
         );
         assert_eq!(line(&["5 pts"]), "");
     }

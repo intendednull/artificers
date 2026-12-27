@@ -8,7 +8,7 @@
 //!   the seat colour. Cell-sized sprites in the world target, so they are pixels too.
 //! - **Lights** for the post pass: explosion flashes (`explosion_frames` decay), projectiles,
 //!   the active spell tip, artificer eyes, glowing sparks. `reduced_flash` caps flash strength.
-//! - **Damage numbers:** world hits share a signed strip per tick (damage.rs). Direct hits use Pixelify Sans, coloured by
+//! - **Damage numbers:** world hits update a single strip per player (damage.rs). Direct hits use Pixelify Sans, coloured by
 //!   kind (`Self` for the caster's own damage), rising and popping; hits within
 //!   `number_batch_ms` on one artificer sum into one number.
 //! - **Callouts** (`SELF-OWN!`, `CONDUCTED!`, `FLOOR GONE!`, `ALCHEMICAL MASTERPIECE!`,
@@ -775,7 +775,12 @@ impl Plugin for JuicePlugin {
         app.add_message::<Callout>()
             .init_resource::<PresentationTimeScale>()
             .init_resource::<FxLoad>()
-            .init_resource::<hover::HoverGauges>();
+            .init_resource::<hover::HoverGauges>()
+            .init_resource::<crate::spell_fx::discharge::Discharges>()
+            .add_systems(
+                Update,
+                crate::spell_fx::discharge::update.in_set(GameSet::Camera),
+            );
         let fx = app.world().resource::<Config>().fx;
         if !(fx.juice || fx.shake > 0.0 || fx.hitstop || fx.light) {
             return;
@@ -3122,6 +3127,7 @@ struct SimFx<'w, 's> {
     meshes: ResMut<'w, Assets<Mesh>>,
     load: ResMut<'w, FxLoad>,
     hover: Res<'w, hover::HoverGauges>,
+    discharge: Option<Res<'w, crate::spell_fx::discharge::Discharges>>,
     ring_px: Local<'s, Vec<(Vec2, Color, f32)>>,
     cover: Local<'s, crate::spell_fx::cover::Cover>,
 }
@@ -3346,6 +3352,11 @@ fn simulate(
         batches.parts.push_rgba(centre, size, colour);
     };
     j.sweeps.draw(fx.reduced_flash, &mut rect);
+    if fx.juice
+        && let Some(pulse) = &sim_fx.discharge
+    {
+        pulse.draw(fx.reduced_flash, &mut rect);
+    }
     source.draw_travel(fx.reduced_flash, &mut rect);
     batches.parts.commit(meshes);
     batches.tips.clear();

@@ -998,11 +998,16 @@ impl UiModel {
             v.put(
                 id,
                 button(&pair.result[i])
-                    .tip(cast_summary(
-                        &self.cat.tables,
-                        rail,
-                        &sim::rune_targets(&self.cat.tables, rail),
-                    ))
+                    .tip_full(
+                        &pair.result[i],
+                        cast_summary(
+                            &self.cat.tables,
+                            rail,
+                            &sim::rune_targets(&self.cat.tables, rail),
+                        ),
+                        super::super::comparison::Comparison::read(&self.cat.tables, rail).chips(),
+                        std::iter::empty::<&str>(),
+                    )
                     .sel(t.pick == i)
                     .val(format!("{} · {wait}", crate::fmt_pts(cost))),
             );

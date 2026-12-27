@@ -367,6 +367,27 @@ fn choice(
                     t.parchment
                 }),
             ));
+            if let Some(tip) = &n.tooltip {
+                let damage = craft::damage_details(&tip.chips);
+                if !damage.is_empty() {
+                    body.spawn(Node {
+                        width: Val::Percent(100.),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        column_gap: Val::Px(3.),
+                        ..default()
+                    })
+                    .with_children(|line| {
+                        craft::damage_signs(line, t, tip);
+                        line.spawn((
+                            Text::new(damage),
+                            TextLayout::justify(Justify::Center),
+                            t.body_font_px(if compact { 11. } else { 15. }),
+                            TextColor(t.cyan),
+                        ));
+                    });
+                }
+            }
             body.spawn((
                 Text::new(n.value.as_deref().unwrap_or("")),
                 t.body_font_px(if compact { 11. } else { 14. }),

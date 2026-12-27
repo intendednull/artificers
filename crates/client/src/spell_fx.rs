@@ -1,6 +1,7 @@
 //! Pixel layers shared by the live world and the practice cavern. All positions
 //! are in cells, with positive y down. The match batches these into one mesh.
 pub(crate) mod cover;
+pub(crate) mod discharge;
 mod dye;
 pub(crate) mod glass;
 mod marks;

@@ -121,6 +121,7 @@ pub struct LiveTestbox {
     /// Rolling trail history per live body id.
     trails: BTreeMap<BodyId, VecDeque<(i32, i32)>>,
     sweeps: crate::spell_fx::Sweeps,
+    discharge: crate::spell_fx::discharge::Discharges,
     rings: Vec<FxRing>,
     /// Dummy damage flash countdown (ticks).
     dummy_flash: u8,
@@ -252,6 +253,7 @@ impl LiveTestbox {
     fn rebuild(&mut self, tables: &Arc<Tables>, book: &Spellbook, slot: u8) {
         self.trails.clear();
         self.sweeps.clear();
+        self.discharge = default();
         self.rings.clear();
         self.dummy_flash = 0;
         self.last_hit_dmg = None;
@@ -397,6 +399,7 @@ impl LiveTestbox {
             self.element_rgb[2],
             255,
         ];
+        self.discharge.preview(sim, &self.events, (W, H));
         self.sweeps.step(1. / 60.);
         self.sweeps.observe(
             &self.events,
@@ -849,6 +852,7 @@ impl LiveTestbox {
 
         let mut rect = |x, y, w, h, color| fill_rect(&mut px, x, y, w, h, color);
         self.sweeps.draw(self.reduced_flash, &mut rect);
+        self.discharge.draw(self.reduced_flash, &mut rect);
         use crate::spell_fx::travel;
         for (a, b) in sim.carry_links() {
             travel::tether(a, b, &mut rect);
