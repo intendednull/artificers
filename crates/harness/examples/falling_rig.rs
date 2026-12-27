@@ -48,6 +48,8 @@ fn scene(kind: &str, path: Option<&str>) {
                 jumped=true;
             }
         }
+        // Jump for the island before the span hits bottom.
+        if jumped && tick<227 {frame.buttons=buttons::HOVER | buttons::RIGHT;}
         if let Needs::Input(seat)=s.needs(){log.push((seat,s.turn().turn,frame));}
         events.clear();
         s.tick(frame,&mut events);
