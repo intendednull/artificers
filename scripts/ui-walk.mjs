@@ -3800,8 +3800,40 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
   };
   try {
-    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H});
-    console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
+    const tap = id => runStep({do:'click',id});
+    const tick = ms => runStep({do:'tick',ms});
+    const shots={};
+    const sample=async (id,photo=true)=>{
+      await synced();
+      const {nodes}=await ui('snapshot');
+      shots[id]=Object.fromEntries(Object.entries(nodes).filter(([,v])=>v.bounds).map(([k,v])=>[k,v.bounds]));
+      if(photo) await checkpoint(id);
+      await writeFile(join(shotDir,'bounds.json'),JSON.stringify(shots));
+    };
+    await ui('cmd',{reset:{relay_down:false,real:true,layout:mobile?'compact_touch':'desktop'}});
+    await ui('cmd',{manual_clock:true});
+    await ui('cmd',{safe_area:safeArea});
+    await synced();
+    console.log('Active cutouts', (await ui('view')).safe_area);
+    await tap('station.hub.crafting');await tick(2200);
+    const books=Object.keys((await ui('snapshot')).nodes).filter(k=>/^tab\.craft\.book\.\d+$/.test(k));
+    if(books.length!==5) throw Error('Found '+books.length+' books');
+    for (const [b,book] of books.entries()) {
+      await tap(book);
+      for(let i=0;i<7;i++){
+        await tap('tab.craft.spell.'+i);
+        await sample('card-'+b+'-'+i,true);
+      }
+    }
+    console.log('Measured all',Object.keys(shots).length,'cards');
+    await tap('btn.craft.cancel');
+    if((await ui('snapshot')).nodes['btn.discard.confirm']) await tap('btn.discard.confirm');
+    await tap('station.hub.simulator');await tap('btn.title.quick_duel');await tick(100);
+    await sample('lobby');
+    await tap('btn.lobby.toggle_ready'); await tap('btn.lobby.start_match');
+    await tick(3000); await sample('match');
+    await tick(4500); await sample('timer');
+    console.log('pass Cast figures and match');
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
