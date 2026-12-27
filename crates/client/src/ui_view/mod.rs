@@ -548,6 +548,7 @@ fn sync(
     core::with(|c| {
         let usable = viewport.x - c.safe_area.left - c.safe_area.right;
         (c.shell.model).set_rail_room(view::rail_room(usable.max(320.)));
+        c.shell.model.fold_tools(view::tools_without_room(usable));
         let snap = c.shell.snapshot_arc();
         if let Some(index) = c.reveal_book.take() {
             view::books::reveal(

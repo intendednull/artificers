@@ -821,3 +821,72 @@ fn a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell() {
     assert_eq!(seen, 35 * 3 * 2);
     println!("LEFT OUT {left_out:#?}");
 }
+
+/// With cutouts at both sides, Save stood beyond the edge of phones up to 750 px wide.
+#[test]
+fn back_and_save_stay_on_every_phone_and_no_tool_gets_lost() {
+    let tools = [
+        (ids::BTN_CRAFT_COMBOS, "Combos"),
+        (ids::BTN_CRAFT_EXPORT, "Export"),
+        (ids::BTN_CRAFT_IMPORT, "Import"),
+        (ids::BTN_CRAFT_TESTBOX_RESET, "Reset"),
+    ];
+    let more = ids::SELECT_CRAFT_MORE.id();
+    let mut faults = vec![];
+    let mut folded = 0;
+    for side in [0., 34., 44., 59.] {
+        let safe = SafeAreaInsets {
+            left: side,
+            right: side,
+            ..default()
+        };
+        for width in (640..=850).step_by(10) {
+            let mut core = core::Core::with_mode(Mode::Real);
+            core.manual_clock = true;
+            core.layout_override = Some(LayoutMode::CompactTouch);
+            core.safe_area = safe;
+            core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            core::with(|c| *c = core);
+            let mut app = phone(Vec2::new(width as f32, 375.), safe);
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(|c| {
+                let snap = c.shell.snapshot_arc();
+                let row: Vec<_> = (c.bounds.iter())
+                    .filter(|(id, b)| b.y < 50 && b.h <= 60 && snap.nodes[*id].role != Role::Screen)
+                    .collect();
+                let (left, right) = (side as i32, width - side as i32);
+                for (k, (id, a)) in row.iter().enumerate() {
+                    if a.x < left || a.x + a.w > right || a.w < 44 || a.h < 44 {
+                        faults.push(format!("{width} with {side}: {id} {a:?}"));
+                    }
+                    for (other, b) in &row[..k] {
+                        if overlap(**a, **b) {
+                            faults.push(format!("{width} with {side}: {id} covers {other}"));
+                        }
+                    }
+                }
+                for id in [ids::BTN_CRAFT_CANCEL, ids::BTN_CRAFT_SAVE_BACK] {
+                    assert!(
+                        row.iter().any(|(i, _)| **i == id.id()),
+                        "{width} {side} {id:?}"
+                    );
+                }
+                let list = c.shell.model.options(&more);
+                assert_eq!(c.bounds.contains_key(&more), !list.is_empty());
+                folded += usize::from(!list.is_empty());
+                for (id, name) in &tools {
+                    let drawn = c.bounds.contains_key(&id.id());
+                    let listed = list.iter().any(|(o, _)| o == name);
+                    assert!(
+                        drawn != listed,
+                        "{width} with {side}: {name} {drawn} {listed}"
+                    );
+                }
+            });
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+    assert!(folded > 10, "no phone was narrow enough");
+}

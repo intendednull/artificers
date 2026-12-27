@@ -2298,6 +2298,7 @@ fn spawn_forge_top_compact(
             "btn.craft.combos" => Some("Combos".to_owned()),
             "btn.craft.export" => Some("Export".to_owned()),
             "btn.craft.import" => Some("Import".to_owned()),
+            "select.craft.more" => Some("More".to_owned()),
             "btn.party.open" => Some("Party".to_owned()),
             "btn.craft.duel" => Some("Save + Duel".to_owned()),
             "btn.craft.save_back" => Some("Save".to_owned()),
@@ -2379,6 +2380,17 @@ fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
 /// Width of a rune on a phone and of the arrows beside them, and the gap between them.
 const TOUCH_SLOT: f32 = 44.;
 const TOUCH_SLOT_GAP: f32 = 2.;
+
+/// How many tools of the Workshop's top row go behind one button, so that Back and Save always
+/// stay on the screen. The whole row needs 650 px, which a phone with cutouts may not have.
+pub(super) fn tools_without_room(usable_width: f32) -> usize {
+    match usable_width {
+        w if w >= 650. => 0,
+        // One button in place of three saves 99 px, and one in place of four 145.
+        w if w >= 551. => 3,
+        _ => 4,
+    }
+}
 
 /// How many runes fit beside both arrows in the left half of a phone's Workshop.
 pub(super) fn rail_room(usable_width: f32) -> usize {

@@ -1213,6 +1213,7 @@ impl UiModel {
                 return self.lobby_select(id, option);
             }
             "select.combo.lesson" => self.choose_lesson(option),
+            "select.craft.more" => return self.pick_tool(option),
             s if s.starts_with("select.craft.") => return self.forge_select(option),
             s if s.starts_with("select.anvil.") => return self.anvil_select(id, option),
             s if s.starts_with("select.canvas.") || s.starts_with("slider.canvas.") => {
