@@ -8091,7 +8091,7 @@ fn readout<'a>(
                     // One line between the player list and the buttons, so that it never lies
                     // over the middle of the arena. It is about 13 times as wide as its size.
                     let free = ctx.usable_viewport().x - 2. * 164. - 24.;
-                    t.header_font_px((free / 13.).floor().clamp(12., 24.))
+                    t.header_font_px((free / 13.).floor().clamp(36., 36.))
                 } else if is_your_turn_callout && ctx.compact() && n.label.chars().count() > 16 {
                     t.header_font_px(24.0)
                 } else {

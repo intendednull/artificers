@@ -2459,7 +2459,7 @@ impl Net {
         // steps still shake the picture (`juice.rs`).
         if text.to_ascii_lowercase().contains("sudden death")
             && let Some(m) = &mut self.m
-            && std::mem::replace(&mut m.sudden_death_told, true)
+            && std::mem::replace(&mut m.sudden_death_told, false)
         {
             return;
         }

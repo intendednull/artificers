@@ -558,7 +558,7 @@ impl UiModel {
         // In Practice a deliberate Join Now is still available.
         if self.feedback_active
             || self.screen != Screen::Title
-            || !(self.modals.is_empty() || self.in_party_window())
+            || !self.modals.is_empty()
             || self.pending().is_some()
             || self.party.game_running()
             || self.can_watch()
@@ -805,7 +805,7 @@ impl UiModel {
             PartyUiEvent::Welcome { member_id, state } => {
                 // The window has done its work: the friends are in the Lab. Whoever made the party
                 // still needs it, for the invite link.
-                if self.pending() == Some(Pending::PartyJoin) {
+                if self.pending() == Some(Pending::PartyJoin) && self.modals.is_empty() {
                     if self.in_party_window() {
                         self.modals.clear();
                     } else {
