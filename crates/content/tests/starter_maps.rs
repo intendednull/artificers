@@ -1945,3 +1945,32 @@ fn write_preview(id: &str, level: &LevelData, palette: &[[u8; 3]]) {
     enc.set_color(png::ColorType::Rgb);
     enc.write_header().unwrap().write_image_data(&rgb).unwrap();
 }
+
+/// Blob hashes from shipped cartridges before moving these three pairs.
+/// Rebuilding a replay from a newly generated fixture alone cannot spot a
+/// typo in the archived places, since both ends would use the same typo.
+#[test]
+fn earlier_duel_starts_keep_their_recorded_blob_hashes() {
+    let former = content::builtin::former_levels().unwrap();
+    for (name, hash) in [
+        (
+            "skyforge_aqueducts",
+            0x132f_b2b1_b63a_856a_a758_bf66_c840_894c_u128,
+        ),
+        (
+            "alchemists_cistern",
+            0xdf2f_2a22_ed6d_a9f3_3dd7_e0ac_7043_f3af_u128,
+        ),
+        (
+            "frozen_reliquary",
+            0x30bf_14bb_345c_7e38_61e3_d8dc_6540_06c4_u128,
+        ),
+    ] {
+        assert!(
+            former
+                .iter()
+                .any(|(id, level)| *id == name && level.blob_hash().unwrap().0 == hash),
+            "{name}"
+        );
+    }
+}

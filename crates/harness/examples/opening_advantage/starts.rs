@@ -1,5 +1,6 @@
 //! Compare mirrored duel starts. Each sample plays the ten pairs of distinct
-//! starter books in both directions. Simulations args: PART PARTS starts [seed].
+//! starter books in both directions. See docs/playtest/duel-starts.md for
+//! `starts`, `compare`, `hold`, and `rosters` and their argument lists.
 use super::*;
 use content::LevelData;
 
@@ -84,9 +85,11 @@ const SITES: &[(&str, &[[u16; 2]])] = &[
 ];
 
 fn swap_or_move(level: &LevelData, [x, y]: [u16; 2]) -> LevelData {
+    assert!(x < level.w / 2, "supply the left place of the pair");
     let mut changed = level.clone();
     let starts = &mut changed.meta.spawns;
-    if let Some(i) = starts.iter().position(|p| *p == [x, y]) {
+    if let Some(pair) = starts.chunks_exact(2).position(|p| p[0] == [x, y]) {
+        let i = pair * 2;
         starts.swap(0, i);
         starts.swap(1, i + 1);
     } else {
@@ -99,8 +102,8 @@ fn swap_or_move(level: &LevelData, [x, y]: [u16; 2]) -> LevelData {
 fn safe(t: &Tables, level: &LevelData) -> bool {
     level.validate(t).ok()
         && level.meta.spawns[..2].iter().all(|&[x, y]| {
-            (y - 20..=y + 14).all(|j| {
-                (x - 16..=x + 16).all(|i| {
+            (y.saturating_sub(20)..=(y + 14).min(level.h - 1)).all(|j| {
+                (x.saturating_sub(16)..=(x + 16).min(level.w - 1)).all(|i| {
                     !matches!(
                         level.cells[usize::from(j) * usize::from(level.w) + usize::from(i)].0,
                         10 | 11 | 13 | 16 | 17 | 18
@@ -162,7 +165,12 @@ pub(super) fn scan(part: usize, parts: usize, from: u64) {
         let level = &levels.iter().find(|l| l.0 == map).unwrap().1;
         let spec = MatchSpec::duel(map, from, bot, bot);
         let (_, base, _) = harness::play::start(&spec).unwrap();
-        let candidates = level.meta.spawns.iter().step_by(2).chain(spots);
+        let candidates = level
+            .meta
+            .spawns
+            .iter()
+            .step_by(2)
+            .chain(spots.iter().filter(|s| !level.meta.spawns.contains(s)));
         for &[x, y] in candidates {
             let mut init = base.clone();
             let changed = swap_or_move(level, [x, y]);
@@ -362,7 +370,7 @@ pub(super) fn rosters(part: usize, parts: usize, from: u64) {
                         }
                     } else {
                         let (result, _, _) = play(&t, &init, shake::Shake::parse("3,3").unwrap());
-                        let first_left = sim::first_seat(seed, 6).0 % 2 == 0;
+                        let first_left = sim::first_seat(seed, 6).0.is_multiple_of(2);
                         if result == "draw" {
                             "draw"
                         } else if (result == "first") == first_left {
