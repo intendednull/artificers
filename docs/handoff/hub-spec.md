@@ -234,7 +234,8 @@ Working names; the PM lands the types.
   room clears it; while someone is still there, it stays the party's.
 - A member who misses the start can watch an announced turn match from the Lab or party panel.
   The room challenges the page. The party signs for the connected member under their party name.
-  The creator can sign directly, and all viewers have enough inputs and books to simulate the match.
+  The creator offers a one-use ticket. Only the party and room servers hold the key.
+  Viewers receive enough inputs and books to simulate the entire match.
   Players see every viewer. The page hides rival casting controls. See [Watching](watching-plan.md).
   Live Trials and peer-hosted rooms do not offer this option.
 - Rooms, their lobby, their protocol and their tokens are untouched. A room can still be joined
