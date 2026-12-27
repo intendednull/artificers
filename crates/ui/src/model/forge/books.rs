@@ -620,4 +620,67 @@ mod tests {
         assert_eq!(chosen, 1);
         assert_eq!(list.entries.last().unwrap().book.name, "Latecomer");
     }
+
+    #[test]
+    fn review_remove_undo_save_preserves_order_and_selection() {
+        let mut sh = open();
+        for _ in 0..55 {
+            click(&mut sh, ids::BTN_CODEX_ADD);
+        }
+        pick(&mut sh, 32);
+        rename(&mut sh, "Keepsake");
+        let before = names(&sh.model);
+        click(&mut sh, ids::BTN_CODEX_REMOVE);
+        click(&mut sh, ids::BTN_CODEX_UNDO);
+        let after = save_and_reload(&mut sh);
+        assert_eq!(names(&after), before);
+        assert_eq!(after.lab_book().name, "Keepsake");
+    }
+
+    #[test]
+    fn review_a_stored_edit_matching_a_later_default_remains_owned() {
+        let mut sh = open();
+        pick(&mut sh, 1);
+        rename(&mut sh, "Mine");
+        let model = save_and_reload(&mut sh);
+        let mine = model.codex.entries[1].book.clone();
+        // A future release adopts the player's recipe, under its original name.
+        let mut cat = Catalog::stub();
+        let mut wire: crate::codex::Wire = proto::decode(&sh.storage.0["codex"]).unwrap();
+        let mut custom = mine;
+        custom.name = cat.presets[1].name.clone();
+        custom.spells.swap(0, 1);
+        wire.entries[1].book = proto::encode(&custom);
+        cat.presets[1] = custom.clone();
+        let (mut list, chosen) = Codex::load(&cat, &proto::encode(&wire)).unwrap();
+        let before = list.clone();
+        list.edit(0).book.name = "Another".into();
+        list.settle(&cat);
+        let saved = list.wire(&before, chosen);
+        let outgoing: crate::codex::Wire = proto::decode(&saved).unwrap();
+        cat.presets[1].spells.swap(0, 1);
+        let (after, i) = Codex::load(&cat, &saved).unwrap();
+        assert!(
+            outgoing.deleted.is_empty(),
+            "unrequested deletions {:?}",
+            outgoing.deleted
+        );
+        assert_eq!(after.entries[i].book, custom);
+    }
+
+    #[test]
+    fn review_reset_and_save_only_resets_the_open_default() {
+        let mut sh = open();
+        let old = names(&sh.model);
+        rename(&mut sh, "One");
+        pick(&mut sh, 1);
+        rename(&mut sh, "Two");
+        save_and_reload(&mut sh);
+        click(&mut sh, ids::STATION_HUB_CRAFTING);
+        click(&mut sh, ids::BTN_CRAFT_BOOKS);
+        click(&mut sh, ids::BTN_CODEX_RESET);
+        let model = save_and_reload(&mut sh);
+        assert_eq!(names(&model)[0], "One");
+        assert_eq!(model.lab_book().name, old[1]);
+    }
 }
