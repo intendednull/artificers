@@ -1,0 +1,49 @@
+name: Lost press (throwaway)
+on:
+  push:
+    branches: [wip/lost-press]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: lost-press
+  cancel-in-progress: true
+env:
+  ARTIFICERS_NO_AUDIO: '1'
+jobs:
+  walk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: 52055424919
+          github-token: ${{ github.token }}
+      - name: Press the Anvil and Back over and over
+        shell: bash
+        run: |
+          chmod +x out/relay
+          RELAY_BIN=$PWD/out/relay nix develop .#browser --command \
+            node scripts/full-suites.mjs --out out/suites --dist out/dist --jobs 1 --part friends-phone || failed=1
+          grep -a 'press\|FAIL\|froze' out/suites/friends-phone.log | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${failed:-0}"
+      - name: Keep the logs and pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lost-press-${{ matrix.n }}
+          path: out/suites
+          retention-days: 2

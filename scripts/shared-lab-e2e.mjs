@@ -60,6 +60,15 @@ function recordConnections() {
   }, 200);
 }
 
+// Throwaway: when the finger went down and up, and when frames were drawn.
+function recordTouches() {
+  const t = window.__touches = {downs: [], ups: [], frames: []};
+  addEventListener('touchstart', (e) => t.downs.push(e.timeStamp), {capture: true, passive: true});
+  addEventListener('touchend', (e) => t.ups.push(e.timeStamp), {capture: true, passive: true});
+  const f = () => { t.frames.push(performance.now()); if (t.frames.length > 600) t.frames.shift(); requestAnimationFrame(f); };
+  requestAnimationFrame(f);
+}
+
 export async function runSharedLab({
   send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long, meet = false, mobile, safeArea, inspectLayout,
 }) {
@@ -171,7 +180,7 @@ export async function runSharedLab({
     if (idleMs) url.searchParams.set('party_visible_idle_ms', idleMs);
     if (invite) url.hash = 'p=' + invite;
     await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${countWelcomeContacts})();(${recordConnections})();(${installTrace})()` });
-    await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installAudit})()` });
+    await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installAudit})();(${recordTouches})()` });
     if (temporary) {
       // Trigger the guest profile's Session only badge, while leaving the
       // independent party and match storage available to the browser.
@@ -670,6 +679,14 @@ export async function runSharedLab({
     await meeting([host, linked], 'by link');
 
     phase('a friend joins by code');
+    const press = async (p, id) => {
+      await hit(p, id);
+      return p.eval(`(() => {
+        const t = window.__touches, d = t.downs.at(-1), u = t.ups.at(-1), v = window.__artificers_ui.view();
+        const near = t.frames.filter(f => f > d - 700 && f < u + 400).map(f => Math.round(f - d));
+        return {held: Math.round(u - d), during: near.filter(f => f > 0 && f < u - d).length, near, tooltip: v.tooltip};
+      })()`);
+    };
     const coded = await open('coded');
     await openParty(coded);
     await type(coded, 'input.party.code', invite);
@@ -681,13 +698,25 @@ export async function runSharedLab({
     await shot(host, 'meet-code');
 
     if (await hasLabels(host)) {
-      phase('a friend at the Anvil has a status');
-      await hit(linked, 'station.hub.crafting');
-      await labels(host, 2, [], ['Crafting']);
-      await shot(host, 'meet-crafting');
-      await hit(linked, 'btn.craft.cancel');
-      await labels(host, 2, []);
-
+      phase('a friend at the Anvil has a status, over and over');
+      let lost = 0;
+      const on = async (id) => (await linked.snap()).active_screen === id;
+      const rounds = Number(process.env.ROUNDS ?? 20);
+      for (let i = 0; i < rounds; i++) {
+        for (const [id, goal, see] of [['station.hub.crafting', 'screen.spellcraft', ['Crafting']], ['btn.craft.cancel', HOME, []]]) {
+          const info = await press(linked, id);
+          const done = await (async () => { for (let k = 0; k < 40; k++) { if (await on(goal)) return true; await wait(75); } return false; })();
+          log(`press ${i} ${id} ${done ? 'ok' : 'LOST'} held ${info.held} ms, ${info.during} frames, tooltip ${info.tooltip}${done ? '' : ' frames at ' + info.near.join(' ')}`);
+          if (!done) {
+            lost++;
+            await shot(linked, `lost-${i}`);
+            for (let k = 0; k < 8 && !await on(goal); k++) await press(linked, id);
+          }
+          await labels(host, 2, [], see);
+        }
+      }
+      log(`presses lost: ${lost} of ${2 * rounds}`);
+      return lost ? 1 : 0;
       phase('a friend in Practice is a named ghost');
       await enterPractice(linked);
       await labels(host, 1, ['Practice']);
