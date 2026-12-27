@@ -581,6 +581,9 @@ pub struct HudLive {
     /// Ticks until the local Artificer is placed by the fallback, while it is down. Its seat may
     /// pick a spot while this is at most `sim::RESPAWN_PICK_TICKS`.
     pub down_ticks: Option<u16>,
+    /// The player has done nothing since the knockout, so the page is about to drop them in.
+    #[serde(default)]
+    pub dropping_in: bool,
     /// Remaining spawn shield.
     pub shield_ticks: u16,
     /// Lives left for the local Artificer (0 = eliminated).
