@@ -1532,9 +1532,6 @@ impl RoomCore {
                 }
             }
             LobbyOp::SetName(name) => {
-                if role == Role::Spectator && self.cfg.kind != RoomKind::Local {
-                    return refuse(out, ErrorCode::CannotWatch);
-                }
                 if !valid_name(&name) {
                     return err(out, from, ErrorCode::Malformed);
                 }

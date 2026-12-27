@@ -862,7 +862,10 @@ impl HubSession {
                         self.emit(HubEvent::Error(code));
                     }
                 }
-                SessionEvent::Ephemeral { .. }
+                SessionEvent::WatchKey(_)
+                | SessionEvent::WatchChallenge(_)
+                | SessionEvent::Watchers(_)
+                | SessionEvent::Ephemeral { .. }
                 | SessionEvent::Draining
                 | SessionEvent::ClaimToken { .. }
                 | SessionEvent::SnapshotRejected { .. } => {}

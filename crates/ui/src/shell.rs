@@ -164,7 +164,8 @@ impl LoopbackParty {
                     PartyServerMsg::Error { code } => {
                         actions.push(UiAction::Party(PartyUiEvent::Error(code)));
                     }
-                    PartyServerMsg::ActivityResolved { .. }
+                    PartyServerMsg::WatchProof { .. }
+                    | PartyServerMsg::ActivityResolved { .. }
                     | PartyServerMsg::Draining
                     | PartyServerMsg::Pong => {}
                 }

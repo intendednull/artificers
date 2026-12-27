@@ -1460,3 +1460,62 @@ fn open_receiver_keeps_the_level_but_bounds_art_without_a_roster_update() {
             <= usize::from(proto::MAX_SEATS) + 1
     );
 }
+
+#[test]
+fn proved_watcher_reconnects_without_casting_a_vote() {
+    let mut w = World::new();
+    w.join("Ada", Role::Player);
+    w.join("Bo", Role::Player);
+    w.steps(3);
+    w.lobby_ready();
+    w.s(0).want_watch_key().unwrap();
+    w.s(0).lobby_op(LobbyOp::Start).unwrap();
+    w.steps(4);
+    let key = w
+        .events(0)
+        .iter()
+        .find_map(|e| {
+            if let SessionEvent::WatchKey(k) = e {
+                Some(k.clone())
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let id = w.join("Mara", Role::Spectator);
+    w.s(id).watch();
+    let room = RoomCode(ROOM.into());
+    let member = proto::MemberId(1);
+    for retry in [false, true] {
+        if retry {
+            w.cut(id);
+            w.steps(130);
+        }
+        w.steps(4);
+        let nonce = w
+            .events(id)
+            .iter()
+            .rev()
+            .find_map(|e| {
+                if let SessionEvent::WatchChallenge(n) = e {
+                    Some(*n)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        w.s(id).answer_watch(
+            &room,
+            nonce,
+            member,
+            "Mara".into(),
+            key.sign(&room, nonce, member, "Mara").unwrap(),
+        );
+        w.steps(10);
+        assert_eq!(w.s(id).state(), &SessionState::Playing);
+        assert!(w.s(id).token().is_none());
+        assert!(w.s(id).lobby_op(LobbyOp::Start).is_err());
+    }
+    w.play_until_over(50_000);
+    w.assert_converged();
+}
