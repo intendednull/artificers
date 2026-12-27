@@ -200,13 +200,15 @@ fn sender_large_handoffs_respect_byte_budget_and_keep_deferred_room_responsive()
         }))
         .unwrap();
 
-    // Load 5 rooms x 8 MiB = 40 MiB. With a 32 MiB outgoing budget, at most 4 can export
-    // simultaneously while the 5th defers and keeps serving its connected player.
+    // Load 4 rooms x 8 MiB (32 MiB shared pool) + 1 small room (32 KiB floor, 64 KiB handoff
+    // weight). With a 32 MiB outgoing budget, at most 4 can export simultaneously while the 5th
+    // defers and keeps serving its connected player.
     let total_rooms = 5usize;
     let mut players = Vec::new();
     for i in 0..total_rooms {
         let code = format!("T{i:05}");
-        let body = export_room_with_blobs(&code, i as u8, 8);
+        let blobs_mib = if i < 4 { 8 } else { 0 };
+        let body = export_room_with_blobs(&code, i as u8, blobs_mib);
         assert_eq!(post_adopt_raw(relay.internal_addr, &code, &body), 200);
         let mut ws = WsNative::connect(&format!("ws://{}/ws?room={code}", relay.addr));
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -274,9 +276,12 @@ fn sender_large_handoffs_respect_byte_budget_and_keep_deferred_room_responsive()
     let observed_peak = peak.load(Ordering::SeqCst);
     assert!(
         observed_peak <= 4,
-        "sending handoffs exceeded 32 MiB byte budget: peak={observed_peak} x 8 MiB"
+        "sending handoffs exceeded 32 MiB byte budget: peak={observed_peak}"
     );
-    assert_eq!(observed_peak, 4, "expected 4 parallel 8 MiB handoffs");
+    assert_eq!(
+        observed_peak, 4,
+        "expected 4 parallel handoffs within 32 MiB"
+    );
     assert!(
         players.iter().any(|(_, pongs)| *pongs >= 2),
         "deferred room should continue answering pings while waiting for handoff budget: {pongs:?}",
@@ -518,7 +523,7 @@ fn receiver_times_out_incomplete_handoff_body_and_frees_budget() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn handoff_40_mib_measures_memory_on_both_sides() {
+fn handoff_32_mib_measures_memory_on_both_sides() {
     match std::env::var(CHILD_ROLE_ENV).as_deref() {
         Ok("receiver") => {
             run_receiver_child();
@@ -535,7 +540,7 @@ fn handoff_40_mib_measures_memory_on_both_sides() {
     let mut rx_child = Command::new(&exe)
         .args([
             "--exact",
-            "handoff_40_mib_measures_memory_on_both_sides",
+            "handoff_32_mib_measures_memory_on_both_sides",
             "--nocapture",
         ])
         .env(CHILD_ROLE_ENV, "receiver")
@@ -561,7 +566,7 @@ fn handoff_40_mib_measures_memory_on_both_sides() {
     let tx_output = Command::new(&exe)
         .args([
             "--exact",
-            "handoff_40_mib_measures_memory_on_both_sides",
+            "handoff_32_mib_measures_memory_on_both_sides",
             "--nocapture",
         ])
         .env(CHILD_ROLE_ENV, "sender")
@@ -610,10 +615,10 @@ fn run_receiver_child() {
     let _ = std::io::stdout().flush();
 
     let deadline = Instant::now() + Duration::from_secs(20);
-    while relay.rooms().0 < 10 {
+    while relay.rooms().0 < 8 {
         assert!(
             Instant::now() < deadline,
-            "receiver timed out waiting for 10 rooms (got {})",
+            "receiver timed out waiting for 8 rooms (got {})",
             relay.rooms().0
         );
         std::thread::sleep(Duration::from_millis(10));
@@ -648,12 +653,12 @@ fn run_sender_child() {
         }))
         .unwrap();
 
-    for i in 0..10usize {
+    for i in 0..8usize {
         let code = format!("M{i:05}");
         let body = export_room_with_blobs(&code, i as u8, 4);
         assert_eq!(post_adopt_raw(relay.internal_addr, &code, &body), 200);
     }
-    assert_eq!(relay.rooms().0, 10);
+    assert_eq!(relay.rooms().0, 8);
     let (rss_before, _) = proc_mem_kib();
 
     relay.drain();

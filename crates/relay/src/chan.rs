@@ -872,7 +872,7 @@ mod usage_tests {
             "m-test".into(),
         )
         .unwrap();
-        for i in 0..5 {
+        for i in 0..4 {
             let code = format!("R{i:05}");
             rooms.adopt(&code, filled(&code), 300).unwrap();
         }
@@ -898,10 +898,10 @@ mod usage_tests {
             }
         });
         let rss_rooms_sockets = resident_kib();
-        eprintln!("combined base (5 full rooms + 1500 room sockets) KiB {rss_rooms_sockets}");
+        eprintln!("combined base (4 full rooms + 1500 room sockets) KiB {rss_rooms_sockets}");
 
-        // Fill the remaining 295 rooms up to their guaranteed map floor (300 rooms total).
-        for i in 5..300u32 {
+        // Fill the remaining 296 rooms up to their guaranteed map floor (300 rooms total).
+        for i in 4..300u32 {
             let code = format!("R{i:05}");
             let mut r = proto::RoomCore::new(proto::RoomConfig::new(
                 proto::RoomCode(code.clone()),
@@ -942,7 +942,7 @@ mod usage_tests {
             rooms.adopt(&code, room, 300).unwrap();
         }
         let rss_floors = resident_kib();
-        eprintln!("plus 295 rooms at 32 KiB floor KiB {rss_floors}");
+        eprintln!("plus 296 rooms at 32 KiB floor KiB {rss_floors}");
 
         // Dedicated late-joiner snapshot pool (8 MiB).
         let snapshots: Vec<Vec<u8>> = (0..8).map(|i| vec![i + 1; 1 << 20]).collect();
@@ -973,7 +973,7 @@ mod usage_tests {
         assert_eq!(rooms.count(), 300);
         let rss = resident_kib();
         eprintln!("combined resident KiB (with floors, snapshots, 1000 party sockets) {rss}");
-        assert!(rss <= 165 * 1024, "combined resident KiB too high: {rss}");
+        assert!(rss <= 156 * 1024, "combined resident KiB too high: {rss}");
         drop((snapshots, party, sockets));
     }
 }

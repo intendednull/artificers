@@ -897,7 +897,7 @@ pub(crate) mod file_tests {
             "m-a".into(),
         )
         .unwrap();
-        for i in 0..5 {
+        for i in 0..4 {
             let code = format!("A{i:05}");
             rooms.adopt(&code, filled(&code), 32).unwrap();
         }

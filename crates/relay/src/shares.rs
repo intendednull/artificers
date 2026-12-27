@@ -40,7 +40,7 @@ pub(crate) struct Accounts {
 impl Default for Accounts {
     fn default() -> Self {
         Self {
-            files: Arc::new(Semaphore::new(40 << 20)),
+            files: Arc::new(Semaphore::new(32 << 20)),
             snapshots: Arc::new(Semaphore::new(8 << 20)),
             peers: Mutex::default(),
         }
