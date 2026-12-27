@@ -698,7 +698,7 @@ pub fn build_replay_file(
             damage: c.damage,
             chain: c.chain,
             knockouts: c.knockouts,
-            detail: sanitize_text(&c.archive_line(), 128),
+            detail: sanitize_text(&c.format_line(), 128),
         })
         .collect();
 
@@ -2079,7 +2079,7 @@ mod tests {
         );
         let row = &recorder.snapshot(&t)[0];
         assert_eq!((row.damage, row.self_damage), (50, 50));
-        assert!(row.format_line().contains("hit self: 50"));
+        assert!(row.format_line().contains("self-hit: 50"));
         assert!(!row.format_line().contains("dmg"));
         assert_eq!(row.spell_name, "Kindling");
         assert!(!row.is_ultimate && !row.is_local);
@@ -2136,7 +2136,7 @@ mod tests {
         );
         let own = log.snapshot(&t)[0].format_line();
         assert!(
-            own.contains("hit yourself: 10") && !own.contains(" dmg"),
+            own.contains("self-hit: 10") && !own.contains(" dmg"),
             "{own}"
         );
         log.observe(
@@ -2146,8 +2146,10 @@ mod tests {
         );
         let rows = log.snapshot(&t);
         assert_eq!((rows[0].damage, rows[0].self_damage), (27, 13));
-        assert!(rows[0].format_line().contains("14 dmg · hit yourself: 13"));
-        assert!(rows[0].archive_line().contains("hit self: 13"));
+        assert!(rows[0].format_line().contains("14 dmg · self-hit: 13"));
+        let mut spectator = rows[0].clone();
+        spectator.is_local = false;
+        assert_eq!(spectator.format_line(), rows[0].format_line());
         assert!(rows[1].format_line().ends_with("5 dmg"));
     }
 

@@ -506,7 +506,7 @@ pub fn update(
     let pos = if compact {
         clamp_mobile_strip_pos(anchor_ui, measured, ui_vp, safe_area)
     } else {
-        clamp_desktop_pos(anchor_ui, measured, ui_vp)
+        clamp_desktop_pos(&id, anchor_ui, measured, ui_vp)
     };
     node.left = Val::Px(pos.x.round());
     node.top = Val::Px(pos.y.round());
@@ -547,9 +547,21 @@ fn estimate_card_size(tip: &Tooltip, compact: bool, viewport_w: f32) -> Vec2 {
 }
 
 /// Computes a clamped top-left position for a Desktop hover tooltip card (`UI-8` safe).
-pub fn clamp_desktop_pos(anchor: Rect, card_size: Vec2, viewport: Vec2) -> Vec2 {
+pub fn clamp_desktop_pos(id: &QaId, anchor: Rect, card_size: Vec2, viewport: Vec2) -> Vec2 {
     let max_x = (viewport.x - card_size.x - EDGE_MARGIN).max(EDGE_MARGIN);
     let max_y = (viewport.y - card_size.y - EDGE_MARGIN).max(EDGE_MARGIN);
+
+    // Above the scores are the winner and title. Open beside the table
+    // if there is room, otherwise below its right edge.
+    if *id == ui::ids::LIST_POST_STATS.id() {
+        let right = anchor.max.x + ANCHOR_GAP;
+        let y = if right <= max_x {
+            anchor.min.y
+        } else {
+            anchor.max.y + ANCHOR_GAP
+        };
+        return Vec2::new(right.clamp(EDGE_MARGIN, max_x), y.clamp(EDGE_MARGIN, max_y));
+    }
 
     let above_y = anchor.min.y - card_size.y - ANCHOR_GAP;
     let y = if above_y >= EDGE_MARGIN {
@@ -804,20 +816,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_score_tip_leaves_the_winner_above_the_table_visible() {
+        let scores = Rect::new(300., 264., 980., 394.);
+        let card = Vec2::new(CARD_MAX_W, 150.);
+        for width in [1280., 1600.] {
+            let vp = Vec2::new(width, 720.);
+            let p = clamp_desktop_pos(&ui::ids::LIST_POST_STATS.id(), scores, card, vp);
+            assert!(p.y >= scores.min.y);
+            assert!(p.x >= scores.max.x || p.y >= scores.max.y);
+            assert!(p.x + card.x <= vp.x - EDGE_MARGIN && p.y + card.y <= vp.y - EDGE_MARGIN);
+        }
+    }
+
+    #[test]
     fn desktop_tooltip_clamps_inside_viewport_on_all_edges() {
         let vp = Vec2::new(1280.0, 720.0);
         let card = Vec2::new(300.0, 120.0);
 
         // Top-left corner: flips below anchor and stays >= EDGE_MARGIN.
         let top_left = Rect::from_corners(Vec2::new(4.0, 4.0), Vec2::new(60.0, 32.0));
-        let p = clamp_desktop_pos(top_left, card, vp);
+        let p = clamp_desktop_pos(&ui::ids::BTN_HUD_UTILITY.id(), top_left, card, vp);
         assert!(p.x >= EDGE_MARGIN && p.x + card.x <= vp.x - EDGE_MARGIN);
         assert!(p.y >= top_left.max.y);
         assert!(p.y + card.y <= vp.y - EDGE_MARGIN);
 
         // Bottom-right corner: stays above anchor and clamped left of right edge.
         let bot_right = Rect::from_corners(Vec2::new(1220.0, 680.0), Vec2::new(1276.0, 716.0));
-        let p = clamp_desktop_pos(bot_right, card, vp);
+        let p = clamp_desktop_pos(&ui::ids::BTN_HUD_UTILITY.id(), bot_right, card, vp);
         assert!(p.x >= EDGE_MARGIN && p.x + card.x <= vp.x - EDGE_MARGIN);
         assert!(p.y >= EDGE_MARGIN && p.y + card.y <= bot_right.min.y);
     }

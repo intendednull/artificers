@@ -600,10 +600,11 @@ say “Almost over · you join the next one”. The summary presence reads
 #### C. `modal.post_match` (Match Summary & Cast Log)
 - `readout.post.winner` (`"<Name> Prevails!"` or `"Mutual Annihilation — Draw"`, plus local earned Runic Feat title/notification), `list.post.stats` (damage to others including the indirect share, self-damage, KOs and survival), `badge.post.highlight`, `panel.post.cast_log` (`All | Highlights | Me`), `btn.post.rematch`, `btn.post.main_menu` (`Exit Simulator` / `Main Menu`).
 
-The total matches Heaviest Hand. Hover over the scores or hold a row on a phone to learn what
+Always show total damage and survival. Omit zero indirect damage, self-damage and KOs. The total
+matches Heaviest Hand. Hover over the scores or hold a row on a phone to learn what
 counts as indirect. That share can include hazards, falls, ring-outs and the rising tide in turns.
 The score can assign ownerless damage to the active seat or a previous attacker. A cast that hits
-its caster labels that amount separately in the log.
+its caster labels that amount separately as a self-hit for every viewer.
 
 #### D. Shared Editor Modals (`modal.share_code`, `modal.import_code`, `modal.confirm_discard`)
 - `readout.share.code`, `btn.share.copy` (`toast.share.copied`), `btn.share.close`; `input.import.code`, `btn.import.paste`, `btn.import.confirm`, `btn.import.cancel`; `btn.discard.confirm`, `btn.discard.cancel`. Legacy `bs*` share codes produce `err.import.old_spellbook` (or kind equivalent).
