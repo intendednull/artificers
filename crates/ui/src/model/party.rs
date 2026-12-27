@@ -1654,6 +1654,84 @@ mod tests {
         assert!(sh.model.modals.is_empty());
     }
 
+    fn review_friend(sh: &mut HeadlessShell, presence: Presence, game: bool, watchable: bool) {
+        let mut state = sh.model.party().unwrap().clone();
+        state.members.retain(|m| m.id != MemberId(9));
+        state.members.push(PartyMember {
+            id: MemberId(9),
+            name: "Mira".into(),
+            presence,
+            online: true,
+        });
+        state.game = game.then(|| RoomCode("234567".into()));
+        state.watchable = watchable;
+        sh.act(UiAction::Party(PartyUiEvent::State(Box::new(state))));
+    }
+
+    #[test]
+    fn half_hour_review_summary_does_not_block_play_or_offer_a_finished_game() {
+        let mut sh = leader();
+        sh.model.open_party_modal();
+        review_friend(&mut sh, Presence::InMatch, true, true);
+        assert!(sh.model.can_watch());
+        assert!(sh.model.party_play().is_none());
+        review_friend(&mut sh, Presence::InLab, false, false);
+        assert!(sh.model.party_reads_summary(MemberId(9)));
+        assert!(!sh.model.can_watch());
+        assert!(matches!(sh.model.party_play(), Some(PartyPlay::Open)));
+        review_friend(
+            &mut sh,
+            Presence::AtStation(Presence::STATION_SIMULATOR),
+            true,
+            false,
+        );
+        assert!(!sh.model.party_reads_summary(MemberId(9)));
+        assert!(matches!(sh.model.party_play(), Some(PartyPlay::Join(_))));
+        review_friend(&mut sh, Presence::InMatch, true, true);
+        assert!(sh.model.can_watch());
+        assert!(sh.model.party_play().is_none());
+    }
+
+    #[test]
+    fn half_hour_review_a_watcher_can_read_the_same_summary() {
+        let mut sh = leader();
+        review_friend(&mut sh, Presence::Watching, true, true);
+        review_friend(&mut sh, Presence::InLab, false, false);
+        assert!(sh.model.party_reads_summary(MemberId(9)));
+    }
+
+    #[test]
+    fn half_hour_review_join_and_watch_are_exclusive_at_the_summary() {
+        let mut sh = leader();
+        review_friend(&mut sh, Presence::InMatch, true, true);
+        review_friend(&mut sh, Presence::InLab, true, true);
+        assert!(sh.model.can_watch());
+        assert!(sh.model.party_play().is_none());
+    }
+
+    #[test]
+    fn half_hour_review_rejoining_a_different_party_forgets_the_old_summary() {
+        let mut sh = leader();
+        review_friend(&mut sh, Presence::InMatch, true, true);
+        review_friend(&mut sh, Presence::InLab, false, false);
+        assert!(sh.model.party_reads_summary(MemberId(9)));
+        let mut state = sh.model.party().unwrap().clone();
+        let me = sh.model.party_member_id().unwrap();
+        state.code = derive_party_code(&PartySecret([0x37; 16]));
+        assert_ne!(state.code, sh.model.party().unwrap().code);
+        state
+            .members
+            .iter_mut()
+            .find(|m| m.id == MemberId(9))
+            .unwrap()
+            .name = "Another friend".into();
+        sh.act(UiAction::Party(PartyUiEvent::Welcome {
+            member_id: me,
+            state: Box::new(state),
+        }));
+        assert!(!sh.model.party_reads_summary(MemberId(9)));
+    }
+
     #[test]
     fn a_friend_who_reads_the_summary_is_not_away() {
         let mut sh = leader();
