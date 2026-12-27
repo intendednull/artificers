@@ -10,4 +10,6 @@
     ("acid_catacombs", include_str!("acid_catacombs.pieces.json")),
     ("skyforge_aqueducts", include_str!("skyforge_aqueducts.pieces.json")),
     ("obsidian_spire", include_str!("obsidian_spire.pieces.json")),
+    ("belltower_foundry", include_str!("belltower_foundry.pieces.json")),
+    ("sunken_orchard", include_str!("sunken_orchard.pieces.json")),
 ]

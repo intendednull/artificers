@@ -290,6 +290,7 @@ pub enum EventKey {
     Stamp(StampKind),
     /// The last support of a suspended structure gave way.
     SupportLost,
+    FoundryBell,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -59,6 +59,7 @@ Audio(
           duck: (db: -6.0, frames: 36)),
       (name: "stamp_transmute", max_voices: 2, priority: 58, len: 38, min_gap: 6),
       // §2.3 movement: footstep filter retuned per material by the backend (variant = MatId)
+      (name: "foundry_bell", max_voices: 1, priority: 79, len: 114, min_gap: 60),
       (name: "support_creak", max_voices: 2, priority: 77, len: 22, min_gap: 5),
       (name: "footstep", max_voices: 2, priority: 40, len: 3, min_gap: 6, micro: true),
       (name: "hover", max_voices: 1, priority: 30),                   // loop
@@ -87,6 +88,7 @@ Audio(
       (on: Impact, patch: "impact"),
       (on: Footstep, patch: "footstep"),
       (on: Landed, patch: "footstep"),
+      (on: FoundryBell, patch: "foundry_bell"),
       (on: SupportLost, patch: "support_creak"),
       (on: Explosion, patch: "gunpowder"),          // spell blasts share the cellar BOOM
       (on: Knockout, patch: "ko_bell"),
@@ -315,6 +317,14 @@ Audio(
     ]),
 
     // ---------------------------------------------------------------- §2.3 combat, movement, UI
+    // Bronze shell and clapper. Inharmonic partials decay independently.
+    Patch(name: "foundry_bell", reverb_pct: 60, layers: [
+      Layer(source: Osc(wave: Sine, hz: (points: [114.0, 110.0], ms: 90)), env: (attack_ms: 5, decay_ms: 1820), gain_db: -9.0),
+      Layer(source: Osc(wave: Sine, hz: (points: [220.8])), env: (attack_ms: 3, decay_ms: 1470), am_hz: Some(3.0), gain_db: -10.0),
+      Layer(source: Osc(wave: Sine, hz: (points: [263.4])), env: (attack_ms: 3, decay_ms: 1120), gain_db: -12.0),
+      Layer(source: Osc(wave: Sine, hz: (points: [592.0])), env: (attack_ms: 1, decay_ms: 680), gain_db: -14.0),
+      Layer(source: Noise(White), filter: Some((kind: Bandpass, hz: (points: [1750.0]), q: 1.8)), env: (attack_ms: 1, decay_ms: 76), gain_db: -9.0),
+    ]),
     // A short strain under load, splitting fibres, then the joint letting go.
     // Original synthesis using the game's own oscillators and noise.
     Patch(name: "support_creak", reverb_pct: 22, layers: [

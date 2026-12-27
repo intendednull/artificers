@@ -223,6 +223,7 @@ pub enum SimEvent {
     },
     /// The last support of an authored structure gave way.
     SupportLost {
+        bell: bool,
         at: Px,
         mat: MatId,
     },

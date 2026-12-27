@@ -51,6 +51,10 @@ struct Entry {
     supports: Vec<Strip>,
     cargo: String,
     fragile: bool,
+    #[serde(default)]
+    inlays: bool,
+    #[serde(default)]
+    bell: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,8 +101,8 @@ fn parse(t: &Tables, level: &LevelData, key: BlobHash, text: &str) -> Result<Set
         let bad = |why: &str| format!("{}: {why}", entry.name);
         let mut mask = |Shape { at: [x, y], rows }: Shape,
                         cargo: &str,
-                        budget: &mut usize|
-         -> Result<Mask, String> {
+                        support: bool|
+         -> Result<(Mask, Vec<bool>), String> {
             let w = rows.first().map_or(0, String::len);
             let h = rows.len();
             let side = 1..=usize::from(MAX_SIDE);
@@ -110,9 +114,21 @@ fn parse(t: &Tables, level: &LevelData, key: BlobHash, text: &str) -> Result<Set
             {
                 return Err(bad("invalid mask dimensions"));
             }
-            *budget = budget
-                .checked_sub(w * h)
-                .ok_or_else(|| bad("mask budget exceeded"))?;
+            // Strips use dense indices. Body sweeps use only occupied cells.
+            if support {
+                strips = strips
+                    .checked_sub(w * h)
+                    .ok_or_else(|| bad("strip budget exceeded"))?;
+            } else {
+                let n = rows
+                    .iter()
+                    .flat_map(|r| r.bytes())
+                    .filter(|&b| b != b'.')
+                    .count();
+                moving = moving
+                    .checked_sub(n)
+                    .ok_or_else(|| bad("mask budget exceeded"))?;
+            }
             let mut m = Mask {
                 x,
                 y,
@@ -172,18 +188,25 @@ fn parse(t: &Tables, level: &LevelData, key: BlobHash, text: &str) -> Result<Set
                     }
                 }
             }
-            if frame.iter().any(|&i| !seen[i]) {
-                return Err(bad("disconnected frame"));
+            for &i in &frame {
+                if !seen[i]
+                    && (support
+                        || !entry.inlays
+                        || m.neighbours(i)
+                            .any(|(x, y)| m.at(x, y).is_none_or(|j| m.cells[j] == MatId::AIR)))
+                {
+                    return Err(bad("disconnected frame"));
+                }
             }
-            Ok(m)
+            Ok((m, seen))
         };
-        let body = mask(entry.mask, &entry.cargo, &mut moving)?;
+        let (body, frame) = mask(entry.mask, &entry.cargo, false)?;
         if !(1..=4).contains(&entry.supports.len()) {
             return Err(bad("invalid support count"));
         }
         let mut supports = Vec::new();
         for Strip { at, rows, anchor } in entry.supports {
-            let strip = mask(Shape { at, rows }, "", &mut strips)?;
+            let (strip, _) = mask(Shape { at, rows }, "", true)?;
             let mut joints = vec![];
             let mut anchored = false;
             for (i, &m) in strip.cells.iter().enumerate() {
@@ -193,8 +216,7 @@ fn parse(t: &Tables, level: &LevelData, key: BlobHash, text: &str) -> Result<Set
                 anchored |= strip.on_edge(i, anchor);
                 for (px, py) in strip.neighbours(i) {
                     if let Some(j) = body.at(px, py)
-                        && t.mat(body.cells[j])
-                            .is_some_and(|p| p.phase == Phase::Solid)
+                        && frame[j]
                     {
                         joints.push((i as u16, j as u16));
                     }
@@ -209,7 +231,16 @@ fn parse(t: &Tables, level: &LevelData, key: BlobHash, text: &str) -> Result<Set
                 joints,
             });
         }
+        let occupied = body
+            .cells
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &m)| (m != MatId::AIR).then_some(i as u16))
+            .collect();
         pieces.push(Piece {
+            occupied,
+            frame,
+            bell: entry.bell,
             body,
             supports,
             fragile: entry.fragile,
@@ -245,7 +276,7 @@ mod tests {
             ("supports", json!([])),
             ("mask", json!({"at":[65535,0],"rows":["w"]})),
             ("mask", json!({"at":[240,76],"rows":["w.w"]})),
-            ("mask", json!({"at":[240,76],"rows":["w".repeat(65)]})),
+            ("mask", json!({"at":[240,76],"rows":["w".repeat(129)]})),
             (
                 "supports",
                 json!([{"at":[91,75],"rows":["ww"],"anchor":"top"}]),

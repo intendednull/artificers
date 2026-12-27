@@ -65,6 +65,8 @@ fn only_the_exact_shipped_level_selects_the_pieces() {
             "acid_catacombs" => 5,
             "skyforge_aqueducts" => 2,
             "obsidian_spire" => 8,
+            "belltower_foundry" => 5,
+            "sunken_orchard" => 4,
             _ => 0,
         };
         let setup = init(&map);
@@ -403,5 +405,60 @@ fn flying_shards_and_a_holed_powder_barrel_do_not_act_as_ground() {
             }
         }
         assert!(row >= goal, "{damage:?} stopped at {row}");
+    }
+}
+
+#[test]
+fn the_foundry_bell_rings_once_clear_of_the_clock() {
+    let mut s = world("belltower_foundry");
+    cut(&mut s, 377, 128, 15, 1);
+    let mut bells = 0;
+    let mut distance = 0;
+    for _ in 0..105 {
+        for e in tick(&mut s) {
+            if matches!(e, SimEvent::SupportLost { bell: true, .. }) {
+                bells += 1;
+            }
+        }
+        if let Some((_, _, bottom)) = s.falling_pieces().find(|&(x, _, _)| x == 332) {
+            distance = bottom - 215;
+        }
+    }
+    assert_eq!(bells, 1);
+    assert!(distance > 100, "bell fell only {distance} px");
+    assert_eq!(s.cells()[117 * 768 + 384].mat, MatId(5));
+}
+
+#[test]
+fn orchard_fruit_drop_one_at_a_time_and_old_copies_are_unchanged() {
+    let old = content::builtin::former_levels()
+        .unwrap()
+        .into_iter()
+        .find(|(name, _)| *name == "sunken_orchard")
+        .unwrap()
+        .1;
+    assert!(init(&old).level.piece_set.is_none());
+    let new = level("sunken_orchard");
+    assert_eq!(old.meta, new.meta);
+    for (i, (before, after)) in old.cells.iter().zip(&new.cells).enumerate() {
+        if before != after {
+            assert!((224..=283).contains(&(i / 1024)));
+            assert!(i % 1024 <= 54 || i % 1024 >= 969);
+        }
+    }
+    for (x, y, w) in [(36, 238, 5), (983, 238, 5), (301, 270, 9), (714, 270, 9)] {
+        let mut s = world("sunken_orchard");
+        cut(&mut s, x, y, w, 1);
+        let mut row = 0;
+        for _ in 0..45 {
+            tick(&mut s);
+            if let Some((_, _, bottom)) = s.falling_pieces().next() {
+                row = bottom;
+            }
+        }
+        if y == 238 {
+            assert!(row >= 284, "outside fruit stopped at {row}");
+        }
+        assert_eq!(s.piece_counts(), [3, 0, 1], "stem at {x}");
     }
 }

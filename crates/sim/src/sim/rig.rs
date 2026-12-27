@@ -1,7 +1,7 @@
 //! Small authored pieces. A moving bit marks a cell in the real grid.
 //! There is no second inventory to pour back into the level on landing.
 use super::{Sim, status};
-use crate::pieces::{MAX_MOVING_CELLS, MAX_PIECES, MAX_SUPPORT_CELLS, Mask, Piece, Support};
+use crate::pieces::{MAX_AREA, MAX_PIECES, MAX_SUPPORT_CELLS, Mask, Piece, Support};
 use crate::{
     ARTIFICER_H, ARTIFICER_W, BlobHash, DamageCause, DamageKind, InitError, Level, MatId, Phase,
     Px, SimEvent, Tables,
@@ -31,7 +31,7 @@ struct Fall {
     drop: u16,
     speed: u16,
     fraction: u8,
-    rows: Vec<u64>,
+    rows: Vec<u128>,
 }
 
 impl Rig {
@@ -58,8 +58,8 @@ impl Rig {
                     let allowed = m.cells[j * usize::from(m.w)..][..usize::from(m.w)]
                         .iter()
                         .enumerate()
-                        .fold(0_u64, |bits, (i, &mat)| {
-                            bits | (u64::from(mat != MatId::AIR) << i)
+                        .fold(0_u128, |bits, (i, &mat)| {
+                            bits | (u128::from(mat != MatId::AIR) << i)
                         });
                     row & !allowed == 0
                 })
@@ -133,27 +133,27 @@ impl Sim {
     /// heavy fall. Tiny splinters shed as rubble without spending it.
     fn release_piece(&mut self, p: &Piece, previous: u8, out: &mut Vec<SimEvent>) -> Part {
         let m = &p.body;
-        let mut roots = [false; MAX_MOVING_CELLS];
+        let mut roots = [false; MAX_AREA];
         let mut held = None;
         for (i, a) in p.supports.iter().enumerate() {
             if a.roots(self, m, &mut roots) {
                 held = Some(i as u8);
             }
         }
-        let mut fixed = [false; MAX_MOVING_CELLS];
-        let structural =
-            |i: usize| m.cells[i] != MatId::AIR && self.info(m.cells[i]).phase == Phase::Solid;
+        let mut fixed = [false; MAX_AREA];
+        let structural = |i: usize| p.frame[i];
+        let members = || p.occupied.iter().copied().map(usize::from);
         if let Some(support) = held {
             // The whole frame was proved connected on load.
-            if (0..m.cells.len()).all(|i| !structural(i) || intact(self, m, i)) {
+            if members().all(|i| !structural(i) || intact(self, m, i)) {
                 return Part::Held(support);
             }
-            let joints = (0..m.cells.len()).filter(|&i| roots[i]);
+            let joints = members().filter(|&i| roots[i]);
             connected(m, &mut fixed, joints, |i| {
                 structural(i) && intact(self, m, i)
             });
             let mut detached =
-                (0..m.cells.len()).filter(|&i| !fixed[i] && structural(i) && intact(self, m, i));
+                members().filter(|&i| !fixed[i] && structural(i) && intact(self, m, i));
             if detached.clone().next().is_none() {
                 return Part::Held(support);
             }
@@ -169,7 +169,7 @@ impl Sim {
             }
             // Retain cargo inside a vessel that stayed attached. Contents
             // don't supply a path back to a severed part of the frame.
-            let near_fixed = (0..m.cells.len())
+            let near_fixed = members()
                 .filter(|&i| {
                     !structural(i)
                         && m.neighbours(i)
@@ -182,7 +182,8 @@ impl Sim {
         }
         let mut rows = vec![0; usize::from(m.h)];
         let mut first = None;
-        for (i, &mat) in m.cells.iter().enumerate() {
+        for i in members() {
+            let mat = m.cells[i];
             if !fixed[i] && intact(self, m, i) {
                 let (x, y) = m.position(i);
                 if structural(i) {
@@ -202,6 +203,7 @@ impl Sim {
         }
         let (x, y, mat) = cue;
         out.push(SimEvent::SupportLost {
+            bell: p.bell,
             at: Px {
                 x: x.into(),
                 y: y.into(),
@@ -328,11 +330,12 @@ impl Sim {
         let mut riding = [false; super::turn::SANDBOX_MAX_ARTIFICERS];
         // A shot, the tide, combustion or a leak can remove cells. Never
         // restore a missing bit, even if the same material later flows in.
-        for (k, &expected) in m.cells.iter().enumerate().rev() {
+        for k in p.occupied.iter().rev().copied().map(usize::from) {
+            let expected = m.cells[k];
             let (x, y) = m.position(k);
             let row = usize::from(y - m.y);
             let y = y + f.drop;
-            let bit = 1u64 << (x - m.x);
+            let bit = 1u128 << (x - m.x);
             if f.rows[row] & bit == 0 {
                 continue;
             }
@@ -383,7 +386,7 @@ impl Sim {
         }
         let crush = hit.contains(&true);
         if crush {
-            // 4096 cells at two units each and 3 px/tick give at most 3072.
+            // 6144 cells at two units each and 3 px/tick give at most 4608.
             let damage = (mass * u32::from(f.speed)).div_ceil(8 * 256) as u16;
             for (a, touch) in self.state.artificers.iter_mut().zip(hit) {
                 if touch {
@@ -401,9 +404,10 @@ impl Sim {
         }
         let land = blocked || crush;
         let break_up = crush || p.fragile || f.drop > SHORT_DROP || top + m.h >= floor;
-        for (k, &mat) in m.cells.iter().enumerate().rev() {
+        for k in p.occupied.iter().rev().copied().map(usize::from) {
+            let mat = m.cells[k];
             let (x, y) = m.position(k);
-            if f.rows[usize::from(y - m.y)] & (1u64 << (x - m.x)) == 0 {
+            if f.rows[usize::from(y - m.y)] & (1u128 << (x - m.x)) == 0 {
                 continue;
             }
             let y = y + f.drop;
@@ -473,6 +477,9 @@ mod tests {
             level: KEY,
             size: (512, 288),
             pieces: vec![Piece {
+                occupied: (0..8).collect(),
+                frame: vec![true; 8],
+                bell: false,
                 body,
                 fragile: false,
                 supports: vec![support],

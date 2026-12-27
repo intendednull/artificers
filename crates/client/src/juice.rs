@@ -2871,7 +2871,7 @@ fn events(
                     }
                 }
             }
-            SimEvent::SupportLost { at, mat } if fx.juice => {
+            SimEvent::SupportLost { at, mat, .. } if fx.juice => {
                 let tones = j.material_tones(mat.0);
                 j.burst(
                     px(at),
