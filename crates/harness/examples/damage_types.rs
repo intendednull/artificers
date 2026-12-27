@@ -433,7 +433,16 @@ fn main() {
     assert!(part < parts);
     assert!(matches!(
         suite,
-        "panel" | "duels" | "final" | "search" | "layers" | "pairs" | "holdout" | "rates" | "blast"
+        "panel"
+            | "duels"
+            | "final"
+            | "search"
+            | "layers"
+            | "pairs"
+            | "holdout"
+            | "rates"
+            | "blast"
+            | "stack"
     ));
     if suite == "search" {
         return search(&t, part, parts, seed);
@@ -484,6 +493,48 @@ fn main() {
             }
         }
     };
+    if suite == "stack" {
+        for &(points, _) in SETS {
+            let n = match points {
+                42 => 1,
+                64 => 2,
+                _ => 3,
+            };
+            let levels = (points - 4 - n * 26) / 2;
+            for (a, b, c) in [
+                ("Lava", "Lava", "Lava"),
+                ("Acid", "Acid", "Acid"),
+                ("Acid", "Lava", "Electricity"),
+                ("Lava", "Acid", "Electricity"),
+                ("Acid", "Lava", "Slime"),
+                ("Acid", "Lava", "Acid"),
+            ] {
+                let mut recipe = String::from("ball on_impact");
+                for i in 0..n {
+                    for (j, delivery) in [
+                        format!("liquid:{a}"),
+                        format!("liquid:{b}"),
+                        format!("gas element:{c}"),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        recipe.push(' ');
+                        recipe.push_str(delivery);
+                        for _ in (usize::from(i) * 3 + j..usize::from(levels))
+                            .step_by(usize::from(n) * 3)
+                        {
+                            recipe.push_str(" size_up");
+                        }
+                    }
+                }
+                let rail = content::starter::recipe(&t, 0, &recipe).unwrap().0;
+                assert_eq!(sim::spell_points(&t, &rail), points);
+                run(&recipe, &format!("stack-{a}-{b}-{c}"), false);
+            }
+        }
+        return;
+    }
     if suite == "blast" {
         for recipe in [
             POWDER,
