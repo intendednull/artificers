@@ -144,6 +144,10 @@ pub const BTN_CRAFT_ADD_BOOK: FixedId = FixedId("btn.craft.add_book");
 /// Opens `modal.codex`.
 pub const BTN_CRAFT_BOOKS: FixedId = FixedId("btn.craft.books");
 pub const INPUT_CODEX_NAME: FixedId = FixedId("input.codex.name");
+/// Search in the list, by the name of a book or of one of its spells. Only a long list has it.
+pub const INPUT_CODEX_FIND: FixedId = FixedId("input.codex.find");
+pub const BTN_CODEX_FIND_CLEAR: FixedId = FixedId("btn.codex.find_clear");
+pub const BTN_CODEX_SORT: FixedId = FixedId("btn.codex.sort");
 pub const BTN_CODEX_ADD: FixedId = FixedId("btn.codex.add");
 pub const BTN_CODEX_COPY: FixedId = FixedId("btn.codex.copy");
 pub const BTN_CODEX_UP: FixedId = FixedId("btn.codex.up");
@@ -818,6 +822,9 @@ pub const FIXED: &[FixedId] = &[
     BTN_CRAFT_ADD_BOOK,
     BTN_CRAFT_BOOKS,
     INPUT_CODEX_NAME,
+    INPUT_CODEX_FIND,
+    BTN_CODEX_FIND_CLEAR,
+    BTN_CODEX_SORT,
     BTN_CODEX_ADD,
     BTN_CODEX_COPY,
     BTN_CODEX_UP,

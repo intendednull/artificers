@@ -499,6 +499,14 @@ fn spent_in_books(key: KeyCode, focus: Option<&QaId>) -> bool {
     }
 }
 
+/// Where Tab goes from a text field. One that Tab cannot reach is only left.
+fn tab_from_text(order: &[QaId], field: &QaId, back: bool) -> Option<QaId> {
+    let reachable = order.contains(field);
+    reachable
+        .then(|| step_focus(order, Some(field), back))
+        .flatten()
+}
+
 /// Deterministic visual reading-order list of focusable widgets in the active modal (or screen).
 pub fn focusable_order(snap: &ui::UiSnapshot, bounds: &BTreeMap<QaId, ui::Rect>) -> Vec<QaId> {
     let filter_by_bounds = !bounds.is_empty();
@@ -506,9 +514,10 @@ pub fn focusable_order(snap: &ui::UiSnapshot, bounds: &BTreeMap<QaId, ui::Rect>)
         .nodes
         .iter()
         .filter(|(id, n)| {
-            // Tab also reaches the name in the list of books. Other text fields are left out, so
+            // Tab also reaches the name and the search in the list of books. Other text fields are left out, so
             // that shortcuts never end up as text in them.
-            is_focusable_node(n) || (n.enabled && **id == ui::ids::INPUT_CODEX_NAME.id())
+            is_focusable_node(n)
+                || (n.enabled && matches!(id.as_str(), "input.codex.name" | "input.codex.find"))
         })
         .filter(|(id, _)| !filter_by_bounds || bounds.contains_key(*id))
         .map(|(id, _)| (id.clone(), bounds.get(id).copied()))
@@ -1751,15 +1760,23 @@ pub fn pointer_and_keys(
                     (_, KeyCode::Enter | KeyCode::NumpadEnter) => {
                         c.focus = None;
                         c.select_all = false;
-                        c.act(UiAction::Key("Enter".into()));
+                        match c.shell.model.enter_in_books(&fid) {
+                            Some(Some(id)) => c.act(UiAction::Click(id)),
+                            Some(None) => {}
+                            None => c.act(UiAction::Key("Enter".into())),
+                        }
                         None
                     }
-                    (_, KeyCode::Escape) | (_, KeyCode::Tab) => {
+                    (_, KeyCode::Escape) => {
                         c.focus = None;
                         c.select_all = false;
-                        if ev.key_code == KeyCode::Escape {
-                            c.act(UiAction::Key("Escape".into()));
-                        }
+                        c.act(UiAction::Key("Escape".into()));
+                        None
+                    }
+                    (_, KeyCode::Tab) => {
+                        let order = focusable_order(&cur_snap, &c.bounds);
+                        c.focus = tab_from_text(&order, &fid, shift);
+                        c.select_all = false;
                         None
                     }
                     (_, KeyCode::KeyA) if mod_cmd => {
@@ -2477,6 +2494,26 @@ mod tests {
                 || focusable_order(&modal, &BTreeMap::new()).contains(&name),
             "Neither name field is in the keyboard focus order"
         );
+    }
+
+    #[test]
+    fn tab_goes_on_from_the_search_and_the_name_of_a_book() {
+        use ui::ids::*;
+        let mut core = core::Core::with_mode(crate::play::Mode::Stub);
+        for id in [STATION_HUB_CRAFTING, BTN_CRAFT_BOOKS] {
+            core.act(UiAction::Click(id.id()));
+        }
+        while !core.shell.model.can_find_books() {
+            core.act(UiAction::Click(BTN_CODEX_ADD.id()));
+        }
+        let order = focusable_order(&core.shell.snapshot_arc(), &BTreeMap::new());
+        for field in [INPUT_CODEX_FIND.id(), INPUT_CODEX_NAME.id()] {
+            let next = tab_from_text(&order, &field, false).unwrap();
+            assert_ne!(next, field);
+            assert_eq!(tab_from_text(&order, &next, true), Some(field));
+        }
+        let elsewhere = INPUT_CRAFT_BOOK_NAME.id();
+        assert_eq!(tab_from_text(&order, &elsewhere, false), None);
     }
 
     #[test]

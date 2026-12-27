@@ -199,6 +199,13 @@ fn long_codex(layout: LayoutMode) -> Coverage {
     }
     // Take every ready-made book out and add each one again.
     click(&mut shell, BTN_CRAFT_BOOKS.id());
+    click(&mut shell, BTN_CODEX_SORT.id());
+    click(&mut shell, BTN_CODEX_UNDO.id());
+    shell.act(ui::UiAction::Type {
+        id: INPUT_CODEX_FIND.id(),
+        text: "book 7".into(),
+    });
+    click(&mut shell, BTN_CODEX_FIND_CLEAR.id());
     let again = BTN_CODEX_AGAIN.all();
     for _ in &again {
         click(&mut shell, TAB_CODEX_BOOK.at(0).unwrap());
@@ -208,6 +215,7 @@ fn long_codex(layout: LayoutMode) -> Coverage {
     for id in again.into_iter().rev() {
         click(&mut shell, id);
     }
+    cov.activated.insert(INPUT_CODEX_FIND.id());
     cov
 }
 

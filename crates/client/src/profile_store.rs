@@ -44,12 +44,40 @@ fn mint() -> Id {
     }
 }
 
-fn describe(doc: &Profile) -> String {
+/// Whether the Workshop can show this stored book.
+fn opens(item: &Item, attention: &BTreeSet<Id>) -> bool {
+    !attention.contains(&item.id)
+        && file::decode_stored_book(&item.bytes, &tables())
+            .is_ok_and(|d| content::upgrade_workshop_book(&tables(), &mut d.book.clone()).is_ok())
+}
+
+/// Ready-made books that this profile's list shows as they are.
+fn untouched(doc: &Profile, attention: &BTreeSet<Id>) -> usize {
+    let layout = doc.codex_layout().unwrap_or_default();
+    let shown = |place: &file::CodexPlace| {
+        place.item.is_none_or(|id| {
+            let mut items = doc.items.iter();
+            items.any(|i| i.id == id && !i.deleted && opens(i, attention))
+        })
+    };
+    let made = |name: &str| {
+        let mut places = layout.places.iter();
+        match places.find(|p| p.origin.as_deref() == Some(name) && shown(p)) {
+            Some(place) => place.item.is_none(),
+            None => !layout.removed.iter().any(|r| r == name),
+        }
+    };
+    let presets = &crate::play::real_catalog().presets;
+    presets.iter().filter(|b| made(&b.name)).count()
+}
+
+/// What a profile holds, with the number of books in the words that the list of books uses.
+fn describe(doc: &Profile, attention: &BTreeSet<Id>) -> String {
     let c = doc.item_counts();
     let part = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     format!(
         "{} · {} · {}",
-        part(c.spellbooks, "book"),
+        ui::codex::count_line(c.spellbooks, untouched(doc, attention)),
         part(c.skins, "outfit"),
         part(c.maps, "map")
     )
@@ -61,12 +89,7 @@ fn left_out(doc: &Profile, attention: &BTreeSet<Id>) -> String {
     let live = || doc.items.iter().filter(|i| !i.deleted);
     let books = live()
         .filter(|i| i.kind == ItemKind::Spellbook)
-        .filter(|i| {
-            attention.contains(&i.id)
-                || !file::decode_stored_book(&i.bytes, &tables()).is_ok_and(|d| {
-                    content::upgrade_workshop_book(&tables(), &mut d.book.clone()).is_ok()
-                })
-        })
+        .filter(|i| !opens(i, attention))
         .count();
     let others = live()
         .filter(|i| i.kind != ItemKind::Spellbook && attention.contains(&i.id))
@@ -978,7 +1001,7 @@ impl Workshop {
     }
 
     fn status(&self) -> Event {
-        let mut counts = describe(&self.doc);
+        let mut counts = describe(&self.doc, &self.attention);
         let mut shown = self.bindings.values().chain(self.books.values());
         if shown.any(|b| !b.future.is_empty()) {
             counts.push_str(" · newer art preserved");
@@ -1055,7 +1078,12 @@ impl Workshop {
             file::ProfileError::NotAProfile => "Choose a full profile backup.".to_string(),
             _ => e.to_string(),
         })?;
-        let mut summary = format!("{} · {} skipped", describe(&doc), report.skipped.len());
+        let attention = report.needs_attention.iter().copied().collect();
+        let mut summary = format!(
+            "{} · {} skipped",
+            describe(&doc, &attention),
+            report.skipped.len()
+        );
         if !report.cleared_looks.is_empty() {
             summary.push_str(&format!(" · {} art reset", report.cleared_looks.len()));
         }
@@ -1065,7 +1093,6 @@ impl Workshop {
                 report.cleared_provenance.len()
             ));
         }
-        let attention = report.needs_attention.into_iter().collect();
         summary.push_str(&left_out(&doc, &attention));
         self.import = Some((doc, attention));
         Ok(Event::Preview(summary))
@@ -2187,6 +2214,58 @@ mod tests {
     }
 
     #[test]
+    fn the_number_of_books_is_the_same_in_the_list_the_profile_and_a_backup() {
+        let agree = |w: &mut Workshop, s: &MemStorage| {
+            let (mut m, _, _) = shown(s);
+            for id in [ui::ids::STATION_HUB_CRAFTING, ui::ids::BTN_CRAFT_BOOKS] {
+                m.update(ui::UiAction::Click(id.id()));
+            }
+            let count = m.view().nodes[&ui::ids::READOUT_CODEX_COUNT.id()].clone();
+            let list = count.value.unwrap();
+            let Event::Status { counts, .. } = w.status() else {
+                panic!()
+            };
+            assert!(
+                counts.starts_with(&format!("{list} · ")),
+                "{list}: {counts}"
+            );
+            let Event::Preview(file) = w.preview(&backup(w), now()).unwrap() else {
+                panic!()
+            };
+            assert!(file.starts_with(&format!("{list} · ")), "{list}: {file}");
+            list
+        };
+        let (mut w, s) = load(&[]);
+        assert_eq!(agree(&mut w, &s), "5 ready-made books");
+        let (mut w, s) = load(old_profile!("before-emitters"));
+        let told = "3 books, and 5 ready-made ones unchanged";
+        assert_eq!(agree(&mut w, &s), told);
+        let (mut w, mut s) = load(old_profile!("three-slots"));
+        assert_eq!(agree(&mut w, &s), told);
+        // One ready-made book changed, one removed, one of the player's own removed.
+        let mut list = wire(&s);
+        let mine = std::mem::take(&mut list.entries);
+        let made = |n: &str| WireEntry {
+            origin: Some(n.into()),
+            ..WireEntry::default()
+        };
+        let mut volta = made("Volta");
+        volta.handle = Some(9);
+        volta.book = book("Volta");
+        volta.changed = true;
+        list.entries = vec![mine[0].clone(), volta, made("Ignis"), mine[1].clone()];
+        list.deleted = vec![mine[2].handle.unwrap()];
+        list.removed = vec!["Vial".into()];
+        keep(&mut w, &mut s, list);
+        let (mut w, s) = load(&backup(&w));
+        // Zephyr and Geoclast were never mentioned, so the list adds them to Ignis.
+        assert_eq!(
+            agree(&mut w, &s),
+            "3 books, and 3 ready-made ones unchanged"
+        );
+    }
+
+    #[test]
     fn order_edits_removals_and_the_equipped_book_survive_a_reload() {
         let (mut w, mut s) = load(old_profile!("three-slots"));
         let mut list = wire(&s);
@@ -3144,5 +3223,99 @@ mod tests {
         let next = w.export(at + 2000);
         assert!(first.0 != next.0, "A real edit must start a new series");
         assert!(next == w.export(at + 6000));
+    }
+
+    fn find_draft(s: &MemStorage, sort: bool, undo: bool, rename: bool) -> (Wire, Vec<String>) {
+        use ui::{UiAction, ids};
+        let mut model = shown(s).0;
+        for id in [ids::STATION_HUB_CRAFTING, ids::BTN_CRAFT_BOOKS] {
+            model.update(UiAction::Click(id.id()));
+        }
+        if sort {
+            model.update(UiAction::Click(ids::BTN_CODEX_SORT.id()));
+        }
+        model.update(UiAction::Type {
+            id: ids::INPUT_CODEX_FIND.id(),
+            text: "Test 17".into(),
+        });
+        model.update(UiAction::Key("Enter".into()));
+        assert_eq!(model.forge_preview().0.name, "Test 17");
+        if undo {
+            model.update(UiAction::Click(ids::BTN_CODEX_UNDO.id()));
+        }
+        if rename {
+            for text in ["Z", "Zo", "Zola"] {
+                model.update(UiAction::Type {
+                    id: ids::INPUT_CODEX_NAME.id(),
+                    text: text.into(),
+                });
+            }
+        }
+        model.update(UiAction::Click(ids::BTN_CODEX_CLOSE.id()));
+        let effects = model.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+        let outgoing = effects
+            .into_iter()
+            .find_map(|e| match e {
+                ui::UiEffect::Storage(ui::StorageOp::Save { key, bytes }) if key == keys::CODEX => {
+                    Some(proto::decode::<Wire>(&bytes).unwrap())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let order = model
+            .codex()
+            .entries
+            .iter()
+            .map(|e| e.book.name.clone())
+            .collect();
+        (outgoing, order)
+    }
+
+    #[test]
+    fn find_review_sort_and_filtered_rename_in_separate_tabs_preserve_order_and_selection() {
+        for count in [24, 128] {
+            let (mut a, mut sa) = review_list(count);
+            let mut initial = wire(&sa);
+            initial.entries.reverse();
+            keep(&mut a, &mut sa, initial);
+            let base = backup(&a);
+            let (mut a, mut sa) = load(&base);
+            let (mut b, mut sb) = load(&base);
+            let (sorted, mut expected) = find_draft(&sa, true, false, false);
+            let (edited, _) = find_draft(&sb, false, false, true);
+            assert!(sorted.deleted.is_empty() && edited.deleted.is_empty());
+            *expected.iter_mut().find(|n| *n == "Test 17").unwrap() = "Zola".into();
+            keep(&mut a, &mut sa, sorted);
+            keep(&mut b, &mut sb, edited);
+            for (mut local, remote) in [(a.clone(), backup(&b)), (b, backup(&a))] {
+                let merged = local.reconcile(&base, &remote, now()).unwrap();
+                let (stored, s) = load(&merged);
+                let (_, actual, chosen) = shown(&s);
+                assert_eq!(stored.doc.item_counts().spellbooks, count);
+                assert_eq!(actual, expected, "{count} saved books");
+                assert_eq!(chosen, "Zola");
+            }
+        }
+    }
+
+    #[test]
+    fn find_review_undo_then_rename_after_a_remote_sort_preserves_remote_order() {
+        let (mut a, mut sa) = review_list(24);
+        let mut initial = wire(&sa);
+        initial.entries.reverse();
+        keep(&mut a, &mut sa, initial);
+        let base = backup(&a);
+        let (mut a, mut sa) = load(&base);
+        let (mut b, mut sb) = load(&base);
+        let (sorted, mut expected) = find_draft(&sa, true, false, false);
+        let (draft, _) = find_draft(&sb, true, true, true);
+        keep(&mut a, &mut sa, sorted);
+        save(&mut b, &mut sb, keys::DISPLAY_NAME, b"Reed");
+        b.reconcile(&base, &backup(&a), now()).unwrap();
+        keep(&mut b, &mut sb, draft);
+        *expected.iter_mut().find(|n| *n == "Test 17").unwrap() = "Zola".into();
+        let (_, actual, chosen) = shown(&load(&backup(&b)).1);
+        assert_eq!(chosen, "Zola");
+        assert_eq!(actual, expected);
     }
 }

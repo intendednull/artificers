@@ -19,6 +19,46 @@ use crate::Catalog;
 /// refuses a profile with more of them. Untouched ready-made books are not saved and don't count.
 pub const CODEX_MAX: usize = MAX_SPELLBOOKS;
 
+/// Shown in place of the number of books when no more can be saved.
+pub const FULL: &str = "You have 128 saved books, and that is all the space there is. Remove one of them to make room.";
+
+/// The number of books, in the same words wherever it is shown. Only saved books count against the
+/// limit, so ready-made ones that nobody has changed are named apart.
+pub fn count_line(saved: usize, ready: usize) -> String {
+    let books = |n: usize| if n == 1 { "book" } else { "books" };
+    match (saved, ready) {
+        (_, 0) => format!("{saved} {}", books(saved)),
+        (0, _) => format!("{ready} ready-made {}", books(ready)),
+        (_, 1) => format!("{saved} {}, and 1 ready-made one unchanged", books(saved)),
+        _ => format!(
+            "{saved} {}, and {ready} ready-made ones unchanged",
+            books(saved)
+        ),
+    }
+}
+
+/// Names in the order that a reader expects: without regard to case, and "(2)" before "(10)".
+fn name_order(name: &str) -> Vec<NamePart> {
+    let mut parts: Vec<NamePart> = Vec::new();
+    for c in name.trim().to_lowercase().chars() {
+        match (parts.last_mut(), c.to_digit(10)) {
+            (Some(NamePart::Number(n)), Some(d)) => {
+                *n = n.saturating_mul(10).saturating_add(d.into());
+            }
+            (_, Some(d)) => parts.push(NamePart::Number(d.into())),
+            (Some(NamePart::Text(t)), None) => t.push(c),
+            (_, None) => parts.push(NamePart::Text(c.into())),
+        }
+    }
+    parts
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum NamePart {
+    Number(u128),
+    Text(String),
+}
+
 /// What the player reads about stored books that this version cannot open, wherever books are counted.
 pub fn kept_note(n: usize) -> Option<String> {
     match n {
@@ -271,6 +311,21 @@ impl Codex {
     /// Books that a save would store.
     pub(crate) fn stored(&self) -> usize {
         self.hidden + self.entries.iter().filter(|e| e.handle.is_some()).count()
+    }
+
+    /// Untouched ready-made books in the list.
+    pub(crate) fn untouched(&self) -> usize {
+        self.entries.iter().filter(|e| e.handle.is_none()).count()
+    }
+
+    pub(crate) fn is_sorted(&self) -> bool {
+        self.entries.is_sorted_by_key(|e| name_order(&e.book.name))
+    }
+
+    /// Puts the list in the order of its names, once. Equal names keep their order.
+    pub(crate) fn sort(&mut self) {
+        self.entries
+            .sort_by_cached_key(|e| name_order(&e.book.name));
     }
 
     fn mint(&mut self) -> u32 {

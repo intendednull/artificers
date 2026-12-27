@@ -31,10 +31,15 @@ fn pad(compact: bool) -> f32 {
 /// Height of the line about kept books, with the gap below it.
 const KEPT_H: f32 = 22.;
 
-fn list_height(usable: Vec2, compact: bool, kept: bool) -> f32 {
+/// Height of the search above the list, with the gap below it.
+const FIND_H: f32 = 50.;
+
+fn list_height(room: &Room) -> f32 {
     // Border, padding, the row of buttons above and the gap below it.
-    let height = panel(usable, compact).y - 4. - 2. * pad(compact) - 44. - 6.;
-    if kept { height - KEPT_H } else { height }
+    let height = panel(room.usable, room.compact).y - 4. - 2. * pad(room.compact) - 44. - 6.;
+    let kept = if room.kept { KEPT_H } else { 0. };
+    let find = if room.find { FIND_H } else { 0. };
+    height - kept - find
 }
 
 /// What decides the height of the lists.
@@ -45,6 +50,8 @@ pub(in crate::ui_view) struct Room {
     pub party: bool,
     /// The list says that some stored books cannot be opened.
     pub kept: bool,
+    /// The list has its search field.
+    pub find: bool,
 }
 
 /// Eight books and a full party of eight fit below each other.
@@ -56,20 +63,17 @@ fn column_height(party: bool) -> f32 {
     }
 }
 
-/// Moves both lists just far enough to show the open book.
+/// Moves both lists just far enough to show the open book. `row` is its row in the full list, where
+/// a search can leave it out.
 pub(in crate::ui_view) fn reveal(
     offsets: &mut BTreeMap<&'static str, f32>,
     index: usize,
-    Room {
-        usable,
-        compact,
-        party,
-        kept,
-    }: Room,
+    row: Option<usize>,
+    room: Room,
 ) {
-    for (key, row, height) in [
-        (COLUMN, COLUMN_ROW, column_height(party)),
-        (LIST, LIST_ROW, list_height(usable, compact, kept)),
+    for (key, index, row, height) in [
+        (COLUMN, index, COLUMN_ROW, column_height(room.party)),
+        (LIST, row.unwrap_or(0), LIST_ROW, list_height(&room)),
     ] {
         let top = index as f32 * (row + GAP);
         let now = offsets.get(key).copied().unwrap_or(0.);
@@ -215,6 +219,72 @@ fn kept_line(
     }
 }
 
+/// The search as it is shown: what it is for as long as nobody uses it.
+pub(super) fn find_text(n: &UiNode, focused: bool) -> String {
+    match n.value.as_deref() {
+        None | Some("") if !focused => n.label.clone(),
+        value => input_text(value.unwrap_or_default(), focused),
+    }
+}
+
+fn find_field(p: &mut ChildSpawnerCommands, ctx: &BuildCtx, n: &UiNode) {
+    let t = ctx.theme;
+    let id = INPUT_CODEX_FIND.id();
+    let focused = ctx.focus == Some(&id);
+    let edge = if focused {
+        t.brass_bright
+    } else {
+        t.ink_border
+    };
+    p.spawn((
+        QaTag(id.clone()),
+        Hit::Node(id.clone()),
+        LAYER_MODAL,
+        Node {
+            flex_grow: 1.,
+            flex_basis: Val::Px(0.),
+            min_width: Val::Px(0.),
+            height: Val::Px(44.),
+            align_items: AlignItems::Center,
+            // The end of a long text stays in view while typing.
+            justify_content: if focused {
+                JustifyContent::FlexEnd
+            } else {
+                JustifyContent::FlexStart
+            },
+            padding: UiRect::horizontal(Val::Px(8.)),
+            border: UiRect::all(Val::Px(if focused { 2. } else { 1. })),
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        BackgroundColor(t.void),
+        BorderColor::all(edge),
+        BaseBorder::all(edge),
+    ))
+    .with_children(|b| {
+        b.spawn((
+            Text::new(find_text(n, focused)),
+            t.body_font_px(14.),
+            TextColor(
+                if focused || n.value.as_deref().is_some_and(|v| !v.is_empty()) {
+                    t.parchment
+                } else {
+                    t.ash
+                },
+            ),
+            TextLayout::no_wrap(),
+            Node {
+                flex_shrink: 0.,
+                ..default()
+            },
+            Bind {
+                id: id.clone(),
+                part: Part::Input,
+            },
+        ));
+    });
+}
+
 /// The desktop editor's column.
 pub(super) fn column(
     p: &mut ChildSpawnerCommands,
@@ -260,8 +330,17 @@ pub(super) fn manager(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &U
     let usable = ctx.usable_viewport();
     let size = panel(usable, compact);
     let lay = Some(LAYER_MODAL);
-    let kept = snap.nodes.contains_key(&READOUT_CODEX_KEPT.id());
-    let list_h = list_height(usable, compact, kept);
+    let find = snap.nodes.get(&INPUT_CODEX_FIND.id());
+    let room = Room {
+        usable,
+        compact,
+        party: false,
+        kept: snap.nodes.contains_key(&READOUT_CODEX_KEPT.id()),
+        find: find.is_some(),
+    };
+    let list_h = list_height(&room);
+    // The buttons beside the list keep the whole height.
+    let body_h = list_h + if room.find { FIND_H } else { 0. };
     let button = |p: &mut ChildSpawnerCommands, key: FixedId| {
         if let Some(n) = snap.nodes.get(&key.id()) {
             pocket::button(p, ctx, &key.id(), n, lay, &n.label, None);
@@ -294,12 +373,12 @@ pub(super) fn manager(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &U
                 ));
                 if let Some(count) = snap.nodes.get(&READOUT_CODEX_COUNT.id()) {
                     let text = count.value.clone().unwrap_or_default();
-                    let full = text.len() > 4;
+                    let full = text == ui::codex::FULL;
                     top.spawn((
                         QaTag(READOUT_CODEX_COUNT.id()),
                         LAYER_MODAL,
                         Text::new(text),
-                        t.body_font_px(if full { 12. } else { 15. }),
+                        t.body_font_px(if full || compact { 12. } else { 15. }),
                         TextColor(if full { t.amber } else { t.ash }),
                         Node {
                             flex_grow: 1.,
@@ -333,9 +412,25 @@ pub(super) fn manager(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &U
                         flex_grow: 1.,
                         flex_basis: Val::Px(0.),
                         min_width: Val::Px(0.),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(FIND_H - 44.),
                         ..default()
                     })
                     .with_children(|left| {
+                        if let Some(n) = find {
+                            left.spawn(pocket::line()).with_children(|r| {
+                                find_field(r, ctx, n);
+                                r.spawn(Node {
+                                    width: Val::Px(110.),
+                                    flex_shrink: 0.,
+                                    ..default()
+                                })
+                                .with_children(|b| {
+                                    button(b, BTN_CODEX_SORT);
+                                    button(b, BTN_CODEX_FIND_CLEAR);
+                                });
+                            });
+                        }
                         left.spawn((scroller(LIST, ctx, height, height), LAYER_MODAL))
                             .with_children(|l| {
                                 for (id, n) in rows(snap, TAB_CODEX_BOOK) {
@@ -369,7 +464,7 @@ pub(super) fn manager(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &U
                         if again.is_empty() {
                             return;
                         }
-                        if list_h >= 270. && again.len() < 4 {
+                        if body_h >= 270. && again.len() < 4 {
                             side.spawn((
                                 Text::new(again[0].1.label.clone()),
                                 t.body_font_px(11.),
@@ -413,12 +508,14 @@ mod tests {
 
     #[test]
     fn the_open_book_is_always_in_view() {
-        for (x, y, compact, party, kept) in [
-            (800., 360., true, false, false),
-            (800., 360., true, false, true),
-            (568., 270., true, false, false),
-            (1280., 720., false, false, true),
-            (1280., 720., false, true, false),
+        for (x, y, compact, party, kept, find) in [
+            (800., 360., true, false, false, true),
+            (800., 360., true, false, true, true),
+            (667., 375., true, false, false, true),
+            (568., 270., true, false, false, true),
+            (568., 270., true, false, false, false),
+            (1280., 720., false, false, true, true),
+            (1280., 720., false, true, false, false),
         ] {
             let usable = Vec2::new(x, y);
             let mut offsets = BTreeMap::new();
@@ -428,17 +525,28 @@ mod tests {
                     compact,
                     party,
                     kept,
+                    find,
                 };
-                reveal(&mut offsets, index, room);
+                reveal(&mut offsets, index, Some(index), room);
                 for (key, row, height) in [
                     (COLUMN, COLUMN_ROW, column_height(party)),
-                    (LIST, LIST_ROW, list_height(usable, compact, kept)),
+                    (LIST, LIST_ROW, list_height(&room)),
                 ] {
                     let y = index as f32 * (row + GAP) - offsets[key];
                     assert!(height >= 3. * row, "{usable}: {height}");
                     assert!(y >= 0. && y + row <= height + 0.01, "{key} {index}: {y}");
                 }
             }
+            // A search that leaves the open book out starts at the top.
+            let room = Room {
+                usable,
+                compact,
+                party,
+                kept,
+                find,
+            };
+            reveal(&mut offsets, 90, None, room);
+            assert_eq!(offsets[LIST], 0.);
         }
     }
 }

@@ -9,6 +9,13 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**Next in the browser** (same `sim_id`):
+
+- **A bolt runs through the whole cloud again,** drawn from a render-only record of the sim (`Sim::recent_discharges`). Each player has one damage strip that updates, and a sign under the feet
+  shows a hazard that waits while its player aims. Cards and the A/B page add up kinds that can hit together, Wet and Oiled included; a test compares 48 pairs of hazards with the sim.
+- **Books can be found by name or by a spell's name** from 20 books on, and sorted once with Undo. The number of books is the same everywhere.
+- **Watching, polished:** the retreat names its player, Follow again shows only when it does something, and on a phone the watcher's buttons share one row.
+
 **On top of v0.43.0 in the browser** from 2026-12-27 (same `sim_id`, so no tag; desktop gets it with the next version):
 
 - **One list of books, with room for 128** (2026-12-26). The Workshop opens with the five ready-made books, and every book can be changed, renamed, copied, moved and removed. An untouched

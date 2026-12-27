@@ -551,6 +551,7 @@ fn sync(
             view::books::reveal(
                 &mut c.scroll_offsets,
                 index,
+                c.shell.model.open_row(),
                 view::books::Room {
                     usable: Vec2::new(
                         (viewport.x - c.safe_area.left - c.safe_area.right).max(320.),
@@ -559,6 +560,7 @@ fn sync(
                     compact: snap.layout == ui::LayoutMode::CompactTouch,
                     party: c.shell.model.party().is_some(),
                     kept: c.shell.model.codex().kept() > 0,
+                    find: c.shell.model.can_find_books(),
                 },
             );
         }
