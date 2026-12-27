@@ -48,6 +48,8 @@ pub struct ForgeState {
     pub spell: u8,
     undo_clear: Option<ClearSnapshot>,
     trial: Option<combos::Trial>,
+    /// What Try combos can compare the open spell with, worked out when it opens.
+    mine: Option<combos::Mine>,
     util_open: bool,
     filter: u8,
     slot: Option<u8>,
@@ -179,6 +181,29 @@ pub(super) fn spell_hazards(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<super::c
     let coat = ctx.coating();
     (0..rail.len())
         .filter_map(|i| ctx.hazard(i, coat))
+        .collect()
+}
+
+/// The direct hit of every emitter that fires, all of its rays together, under the name the player knows it by.
+pub(super) fn spell_hits(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<(String, u16)> {
+    let ctx = context::Context {
+        t,
+        rail,
+        targets: &sim::rune_targets(t, rail),
+        active: sim::rune_activity(t, rail),
+    };
+    let counts = sim::spell_shot_counts(t, rail);
+    (0..rail.len().min(counts.len()))
+        .filter(|&i| counts[i] > 0)
+        .filter_map(|i| {
+            let (direct, _) = sim::power_shares(t, rail, i)?;
+            let key = rail::id(t, &rail[i]);
+            let who = match ctx.base_material(i).filter(|_| key == "liquid") {
+                Some(mat) => crate::keywords::material_display(mat).to_owned(),
+                None => rail::label(key),
+            };
+            Some((who, direct.total))
+        })
         .collect()
 }
 
@@ -471,7 +496,7 @@ fn err_for(e: &SpellbookError) -> Option<(Option<u8>, ids::FixedId, String)> {
             None,
             ids::ERR_CRAFT_BUDGET,
             format!(
-                "Over budget by {}. Remove runes from any spell.",
+                "Over budget by {}. Each tab shows what its spell costs.",
                 crate::fmt_pts(pts.saturating_sub(sim::BOOK_MAX_PTS))
             ),
         ),
@@ -1249,6 +1274,8 @@ impl UiModel {
         );
         v.put(ids::INPUT_CRAFT_SPELL_NAME, self.spell_title_editor(&book));
         let pairs = pair_hints(&self.cat.tables, &book);
+        // Where are the points? Only while some have to go.
+        let over_budget = sim::book_points(&self.cat.tables, &book) > sim::BOOK_MAX_PTS;
         for w in 0..SLOTS as u8 {
             let Some((spell, _)) = book.slot(w) else {
                 continue;
@@ -1284,10 +1311,16 @@ impl UiModel {
                     &sim::rune_targets(&self.cat.tables, &spell.0),
                 )
             };
-            let node = UiNode::new(Role::Tab, &label)
+            let mut node = UiNode::new(Role::Tab, &label)
                 .sel(f.spell == w)
                 .err(invalid)
                 .tip_full(name, summary, chips, hint.map(|_| "Delivery"));
+            if over_budget {
+                node = node.val(crate::fmt_pts(sim::spell_points(
+                    &self.cat.tables,
+                    &spell.0,
+                )));
+            }
             v.fam(ids::TAB_CRAFT_SPELL, usize::from(w), node);
         }
         let active_util = self.cat.tables.utilities.get(usize::from(book.swift.0));
@@ -1788,7 +1821,8 @@ impl UiModel {
         let idle = f
             .slot
             .is_some_and(|raw| ctx.idle_reason(usize::from(raw)).is_some());
-        let mut chips = super::comparison::Comparison::read(t, rail).chips();
+        let numbers = super::comparison::Comparison::read(t, rail);
+        let mut chips = numbers.chips();
         if !idle && let Some(Some(pair)) = pairs.get(usize::from(f.spell)) {
             chips.push((*pair).into());
         }
@@ -1796,7 +1830,10 @@ impl UiModel {
             ids::READOUT_CRAFT_SPELL_STATS,
             UiNode::new(Role::Readout, brief).val(wait_label(t, rail)).tip_full(
                 self.cat.display_spell_name(&book, f.spell),
-                "Peak hit and blast each include all rays. Blasts weaken at the edge. Follow-ups must trigger. Twice a second, only the strongest hit of each damage type counts.",
+                format!(
+                    "Hits and blasts each include all rays. Blasts weaken at the edge. Follow-ups must trigger. Twice a second, only the strongest hit of each damage type counts.{}",
+                    numbers.throw_note().map_or(String::new(), |note| format!(" {note}"))
+                ),
                 chips,
                 std::iter::empty::<&str>(),
             ),
@@ -1963,6 +2000,47 @@ mod tests {
         assert_eq!(sim::book_points(&m.cat.tables, m.forge_preview().0), 36);
         m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
         m
+    }
+
+    /// "Remove runes from any spell", said the error, and none of the seven tabs said what its spell costs.
+    #[test]
+    fn every_tab_shows_its_points_while_the_book_is_over_budget() {
+        let mut m = workshop();
+        m.update(UiAction::Click(ids::TAB_CRAFT_BOOK.at(0).unwrap()));
+        let tabs = |m: &UiModel| -> Vec<Option<String>> {
+            let v = m.view();
+            (ids::TAB_CRAFT_SPELL.all().iter())
+                .map(|id| v.nodes[id].value.clone())
+                .collect()
+        };
+        let error = ids::ERR_CRAFT_BUDGET.id();
+        let spent = |m: &UiModel| sim::book_points(&m.cat.tables, m.forge_preview().0);
+        assert_eq!(spent(&m), sim::BOOK_MAX_PTS);
+        assert!(tabs(&m).iter().all(Option::is_none), "a full book fits");
+
+        m.update(UiAction::Click(
+            ids::CARD_CRAFT_RUNE.named("explosive").unwrap(),
+        ));
+        let over = spent(&m) - sim::BOOK_MAX_PTS;
+        assert!(over > 0);
+        let said = m.view().nodes[&error].error_text.clone().unwrap();
+        let start = format!("Over budget by {}.", crate::fmt_pts(over));
+        assert!(said.starts_with(&start) && said.contains("tab"), "{said}");
+        let book = m.forge_preview().0.clone();
+        let want: Vec<_> = (book.spells.iter().chain(&book.ultimates))
+            .map(|s| Some(crate::fmt_pts(sim::spell_points(&m.cat.tables, &s.0))))
+            .collect();
+        assert_eq!(tabs(&m), want);
+        let sum: u16 = (tabs(&m).iter().flatten())
+            .map(|v| v.split(' ').next().unwrap().parse::<u16>().unwrap())
+            .sum();
+        assert_eq!(sum, spent(&m), "the tabs add up to the book");
+
+        // Gone with the points, whichever spell gave them.
+        m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(6).unwrap()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        assert!(!m.view().nodes.contains_key(&error));
+        assert!(tabs(&m).iter().all(Option::is_none));
     }
 
     #[test]
@@ -2643,10 +2721,19 @@ mod tests {
                 for s in [
                     cost.clone(),
                     clock,
-                    if blast > 0 {
-                        format!("{all}Peak hit {hit} · Blast {blast}")
-                    } else {
-                        format!("{all}Peak hit {hit}")
+                    // Several emitters say who hits: `several_emitters_say_who_hits`.
+                    match spec
+                        .split(' ')
+                        .filter(|r| ["ball", "line"].contains(r))
+                        .count()
+                    {
+                        0 | 1 if blast > 0 => format!("{all}Peak hit {hit} · Blast {blast}"),
+                        0 | 1 => format!("{all}Peak hit {hit}"),
+                        _ => chips
+                            .iter()
+                            .find(|c| c.contains(&format!(" hits {hit}")))
+                            .unwrap()
+                            .clone(),
                     },
                     reach.into(),
                 ] {

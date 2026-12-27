@@ -15,6 +15,18 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   Before, only the first 30 s worked. Later than that needs a snapshot restore for Live Trials, as the Lab has (backlog).
 - **The relay's memory has a ceiling for everything it keeps:** 161 MiB resident with every pool full (256 MiB machine). Live history is kept in compact pages, 12 MiB for the server and 4 MiB for an address, and the
   oldest pages go first, a Lab's before a trial's. Rooms move to a new server in turn, within 32 MiB on each side, and play on while they wait.
+- **"What did my spell do?" has an answer too.** The Workshop counts "Since this shot: 48", pools and burning included, on phones as well. The match summary says "79 damage, 53 indirect" (pools, fire, falls and the tide that
+  count for you), and the cast log says when you hit yourself. The log counts damage for a player's latest cast, so an older pool can count for a newer one.
+- **A trap goes off in the Workshop's preview:** the dummy walks into it after a moment (`ui_view/testbox/trap.rs`). In Practice it still stands still; walking there needs SIM 45.
+- **Whoever comes back too late reads why:** "It's too late to rejoin this match." While a page catches up, old casts, sounds and messages stay quiet; a hit missed in a drop of up to 3 s is still shown.
+- **While a book is over budget, every spell tab shows its points,** and the message points at them. They go once the book fits. On phones the points stand in place of "Spell 3", so no tab grows
+  (`points_on_the_spell_tabs_fit_every_workshop`). It comes from [the second evening](playtest/second-evening.md): what gets in the way of a spell of one's own.
+- **Liquid opens its choice of material when it is added,** as Element does. It starts as Water, whose jet hits for 5 and whose pool does nothing.
+- **The Workshop's buttons hold their words on the narrowest phones.** At 667 px "Emitters", "Triggers" and "Enhance" ran 1 to 8 px over their frames, and "+ Add" and "All 6" began below the edge. The sign of a filter now
+  stands above its word there, "Save + Duel" has two lines, and four books fit beside the target. Below 575 px of usable width one still swipes for the last books. Rune cards stand two in a row where three have no room for "Emitter 3+5 pts".
+- **No more boxes in explanations.** The top of "a Ball□s arc" has its apostrophe, and a test reads every explanation and names any sign that the font there can't draw.
+- **"Is my new one better?" has an answer.** In Try combos, My spell starts with the saved version beside the one being edited. Orders that are the same cast are gone.
+- **The card says who hits and how hard a hit throws:** "Ball hits 14 · Water hits 5" for rain, where "Peak hit 14" was the Ball's, and "Throws up to 450 px/s", measured against real shots (`crates/content/tests/throws.rs`).
 - **Every waiting spell shows the same hourglass and a number,** "26s" in a Live Trial and "5" in turns, Swift too. In Live a waiting spell looked almost like a ready one. The tooltip and the screen reader's text name the unit.
 - **Three friends' names in the Lab stay readable on a phone;** the third one stood under the Runic Simulator's sign.
 - **The phone's dock names spells so that one knows them.** A name that fits stays whole, a long one takes two lines, and two different names never get the same label. "Eye of the Storm" was "the".
@@ -762,6 +774,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Two small things in the Workshop on a phone** (2026-12-27). While a book is being renamed, its button may show the old name until the text field loses focus (`structure_key` leaves out the labels of `tab.craft.book`; found by reading). At 667 px with cutouts, "Paint icon" begins below the edge and takes a swipe.
+- **Coming back after a Live Trial split** (2026-12-27). If the pages of a Live Trial disagree about the world, the room ends it as desynced, without an outcome. A player who returns then finds a lobby and no word about the ending.
+- **Should the top levels of Force do more?** (2026-12-27, a rules question for SIM 45.) Nobody flies faster than 12 px per tick (720 px/s) sideways. An exploding Ball that touches a standing player gives 450 px/s, 540 with one level of
+  Force, 630 with two and 720 with three. Levels four and up cost points and wait and add no speed for a hit from the side, only height and a better throw for slanted or distant hits. A plain Ball starts at 180 and needs 15 levels.
 - **A chain explosion can bury the player it throws** (2026-12-27, SIM 44). In 5 of 36 traced contacts with kegs and powder trails the victim hardly moves: the embers of the same explosion appear inside their body and block the one shove.
   Leaving those embers out was tried (branch `feat/powder-embers`, commit `34418cd2`). All five then fly, but out of what burns: beside a rival, at 40 px, powder fell from 74 to 49 health and powder with lava or acid from 116 and 124 to 49. It needs a way that keeps
   the damage. The rounds stayed the same (7 of 90 duels over on turn one, 343 of 430 knockouts from powder). [All measurements](playtest/sim44-powder.md). In 15 of the 36 a stronger grain also comes one or two frames after the first and is ignored, 2.17 times as strong at worst; counting it would take a stored value.

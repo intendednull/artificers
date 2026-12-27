@@ -1091,6 +1091,9 @@ impl UiModel {
                 v.put(ids::HUD_TOAST_CALLOUT, UiNode::new(Role::Toast, c.clone()));
             }
         }
+        let sync_banner = banner == "Catching up..."
+            || banner == "Syncing…"
+            || live_viewer && f.live.is_some_and(|l| l.watch_remaining.is_some());
         v.put(
             ids::HUD_BANNER_TURN,
             UiNode::new(Role::Hud, "Turn")
@@ -1183,10 +1186,12 @@ impl UiModel {
                 Some(TransportState::Local) | None => "Local".to_owned(),
             }
         };
-        v.put(
-            ids::HUD_NET_TRANSPORT,
-            UiNode::new(Role::Hud, "Network").val(net),
-        );
+        if !sync_banner {
+            v.put(
+                ids::HUD_NET_TRANSPORT,
+                UiNode::new(Role::Hud, "Network").val(net),
+            );
+        }
         if sandbox {
             v.put(
                 ids::BTN_PRACTICE_RETURN_LAB,
@@ -1599,13 +1604,13 @@ impl UiModel {
                             .iter()
                             .map(|r| {
                                 format!(
-                                    "{}: survived {}s, dealt {}, env {}, self {}, KOs {}",
+                                    "{}: {} damage, {} indirect · {} self-damage · KOs {} · survived {}s",
                                     r.name,
-                                    r.survived_ticks / sim::TICKS_PER_SECOND,
-                                    r.damage_dealt,
+                                    r.total_damage(),
                                     r.env_damage,
                                     r.self_damage,
-                                    r.kos
+                                    r.kos,
+                                    r.survived_ticks / sim::TICKS_PER_SECOND
                                 )
                             })
                             .collect::<Vec<_>>()
@@ -1614,7 +1619,11 @@ impl UiModel {
                     .unwrap_or_default();
                 v.put(
                     ids::LIST_POST_STATS,
-                    UiNode::new(Role::List, format!("{rows} artificers")).val(table),
+                    UiNode::new(Role::List, format!("{rows} artificers")).val(table).tip_full(
+                        "Indirect damage",
+                        "Pools, fire, falls and even the rising tide can count toward your total. A hazard nobody made can count for the last attacker or the player taking a turn.",
+                        std::iter::empty::<&str>(), std::iter::empty::<&str>(),
+                    ),
                 );
                 let next = self
                     .party_next_room()
@@ -2355,10 +2364,7 @@ mod tests {
             s.nodes[&ids::HUD_TIMER_TURN.id()].value.as_deref(),
             Some("—")
         );
-        assert_eq!(
-            s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
-            Some("Syncing...")
-        );
+        assert!(!s.nodes.contains_key(&ids::HUD_NET_TRANSPORT.id()));
 
         // At the same boundary as Sim::live_pick_open the player can
         // choose, even if the jitter buffer is still draining.
@@ -2473,6 +2479,33 @@ mod tests {
                     Some(clock)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn only_a_player_who_was_in_the_match_is_told_it_is_too_late_to_return() {
+        for started in [false, true] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            let mut lobby = two_player_lobby();
+            lobby.started = started;
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(lobby),
+                seat: Some(SeatId(0)),
+            });
+            m.update(UiAction::JoinFailed(proto::ErrorCode::InProgress));
+            let view = m.view();
+            let (id, expected) = if started {
+                (
+                    ids::TOAST_LOBBY_LATE_RETURN,
+                    "It's too late to rejoin this match.",
+                )
+            } else {
+                (
+                    ids::TOAST_LOBBY_HOST_LEFT,
+                    "The match started while you were away",
+                )
+            };
+            assert_eq!(view.nodes[&id.id()].label, expected);
         }
     }
 
@@ -2903,6 +2936,35 @@ mod tests {
     }
 
     #[test]
+    fn the_summary_counts_indirect_damage_once_and_explains_it() {
+        let mut m = local_action_model();
+        m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
+            outcome: Some(sim::Outcome::Win(TeamId(0))),
+            gave_up: false,
+            rows: vec![crate::PostMatchRow {
+                name: "Ash".into(),
+                team: TeamId(0),
+                survived_ticks: 120,
+                damage_dealt: 26,
+                env_damage: 53,
+                self_damage: 10,
+                kos: 1,
+            }],
+            highlight: None,
+            cast_log: Vec::new(),
+            has_replay: false,
+        })));
+        let snap = m.view();
+        let stats = &snap.nodes[&ids::LIST_POST_STATS.id()];
+        assert_eq!(
+            stats.value.as_deref(),
+            Some("Ash: 79 damage, 53 indirect · 10 self-damage · KOs 1 · survived 2s")
+        );
+        let tip = stats.tooltip.as_ref().unwrap();
+        assert!(tip.summary.contains("rising tide") && tip.summary.contains("last attacker"));
+    }
+
+    #[test]
     fn post_match_rematch_handles_local_relay_forfeit_and_p2p_guest() {
         use crate::{PostMatchFacts, RoomTransport, UiEffect};
         use proto::LobbyOp;
@@ -3198,10 +3260,7 @@ mod tests {
             s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
             Some("Catching up...")
         );
-        assert_eq!(
-            s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
-            Some("Syncing...")
-        );
+        assert!(!s.nodes.contains_key(&ids::HUD_NET_TRANSPORT.id()));
         assert!(!s.nodes.contains_key(&ids::HUD_TOAST_CALLOUT.id()));
         assert!(!s.nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()].enabled);
         assert!(!s.nodes[&ids::BTN_HUD_UTILITY.id()].enabled);
