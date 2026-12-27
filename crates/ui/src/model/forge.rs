@@ -182,9 +182,9 @@ pub(super) fn spell_hazards(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<super::c
         .collect()
 }
 
-const MIST: &str = "Lightning lights it";
-const BOLT: &str = "Lights your charged mist";
-const BOTH: &str = "Makes and lights charged mist";
+const MIST: &str = "In Live: lightning lights it";
+const BOLT: &str = "In Live: lights your charged mist";
+const BOTH: &str = "In Live: makes and lights charged mist";
 
 /// Advice on the open card and the matching shortcut's tooltip.
 pub fn spell_pair_hint(card: &UiNode) -> Option<&str> {
@@ -1784,8 +1784,12 @@ impl UiModel {
         } else {
             summary
         };
+        // Beside an idle rune the reason for that matters more.
+        let idle = f
+            .slot
+            .is_some_and(|raw| ctx.idle_reason(usize::from(raw)).is_some());
         let mut chips = super::comparison::Comparison::read(t, rail).chips();
-        if let Some(Some(pair)) = pairs.get(usize::from(f.spell)) {
+        if !idle && let Some(Some(pair)) = pairs.get(usize::from(f.spell)) {
             chips.push((*pair).into());
         }
         v.put(
@@ -1797,10 +1801,6 @@ impl UiModel {
                 std::iter::empty::<&str>(),
             ),
         );
-        // Beside an idle rune the reason for that matters more.
-        let idle = f
-            .slot
-            .is_some_and(|raw| ctx.idle_reason(usize::from(raw)).is_some());
         if let Some(often) = casts_a_match(sim::spell_cooldown_turns(t, rail)).filter(|_| !idle) {
             let shorter = self
                 .shorter_wait(rail)
@@ -1997,6 +1997,27 @@ mod tests {
         m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
         let view = m.view();
         assert!((0..sim::SLOTS).all(|slot| spell_pair_hint(&view.nodes[&tab(slot)]).is_none()));
+    }
+
+    #[test]
+    fn an_idle_rune_keeps_its_explanation_above_a_live_tip() {
+        use super::{BOLT, spell_pair_hint};
+        let mut m = workshop();
+        let t = m.cat.tables.clone();
+        m.edit_book().spells[0] =
+            content::starter::recipe(&t, 0, "line element:Electricity bounce").unwrap();
+        m.edit_book().spells[1] =
+            content::starter::recipe(&t, 1, "gas element:Electricity").unwrap();
+        m.forge.slot = Some(2);
+        m.bump_view();
+        let view = m.view();
+        let card = &view.nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()];
+        assert!(card.label.contains("idle"), "{}", card.label);
+        assert!(spell_pair_hint(card).is_none());
+        assert_eq!(
+            spell_pair_hint(&view.nodes[&ids::TAB_CRAFT_SPELL.at(0).unwrap()]),
+            Some(BOLT)
+        );
     }
 
     #[test]

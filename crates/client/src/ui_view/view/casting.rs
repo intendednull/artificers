@@ -103,96 +103,8 @@ fn dial_name<'a>(
     truncate_chars(label, max_chars)
 }
 
-// Rounded-up advances of the 11 px body face. Reserving a full em for
-// unfamiliar characters keeps a wide custom name inside the brass rim.
-fn advance(c: char) -> f32 {
-    match c {
-        'i' | 'l' | '.' | ' ' | '!' => 2.5,
-        'I' | '1' => 4.5,
-        'M' | 'W' | 'm' | 'w' => 8.5,
-        'a' | 't' => 7.5,
-        c if c.is_ascii_alphanumeric() => 6.5,
-        _ => 11.,
-    }
-}
-
-pub(super) fn name_width(text: &str) -> f32 {
-    text.chars().map(advance).sum()
-}
-
-fn telling(word: &str) -> bool {
-    let word = word.trim_matches(|c: char| !c.is_alphanumeric());
-    const SKIP: &str = "a an the and but or nor as at by for from in into of on onto to up off out with
-        about above across after against along among around before behind below beneath beside between
-        beyond down during inside near outside over past through toward towards under until upon via
-        within without amid amongst despite except like per since than throughout underneath
-        versus alongside besides concerning considering following opposite regarding
-        round till unlike";
-    !word.is_empty()
-        && !SKIP
-            .split_whitespace()
-            .any(|w| w.eq_ignore_ascii_case(word))
-}
-
-/// Preserve the title in reading order whenever possible. If the whole
-/// phrase won't fit, favour words that distinguish this shortcut from
-/// the others, breaking ties in favour of the start of the name.
-fn phone_name<'a>(
-    label: &str,
-    room: f32,
-    slot: usize,
-    others: impl Iterator<Item = &'a str> + Clone,
-) -> String {
-    let words: Vec<_> = label.split_whitespace().collect();
-    let mut keys: Vec<_> = words.iter().copied().filter(|w| telling(w)).collect();
-    if keys.is_empty() {
-        return format!("#{}", slot + 1);
-    }
-    let name = words.join(" ");
-    if name_width(&name) <= room {
-        return name;
-    }
-    if let Some((left, right)) = name
-        .match_indices(' ')
-        .map(|(i, _)| (&name[..i], &name[i + 1..]))
-        .filter(|(a, b)| {
-            [a, b]
-                .iter()
-                .all(|s| name_width(s) <= room && s.split_whitespace().any(telling))
-        })
-        .min_by_key(|(a, b)| (name_width(a) - name_width(b)).abs() as u32)
-    {
-        return format!("{left}\n{right}");
-    }
-    // Preserve a distinctive suffix even in a book of very similar names.
-    if keys.len() > 2 {
-        let second = keys[1..].iter().find(|word| {
-            !others
-                .clone()
-                .any(|s| s.split_whitespace().any(|w| w.eq_ignore_ascii_case(word)))
-        });
-        keys[1] = second.copied().unwrap_or(keys[keys.len() - 1]);
-        keys.truncate(2);
-    }
-    keys.into_iter()
-        .map(|word| {
-            if name_width(word) <= room {
-                return word.to_owned();
-            }
-            let mut used = 11.; // ellipsis
-            let mut prefix: String = word
-                .chars()
-                .take_while(|c| {
-                    used += advance(*c);
-                    used <= room
-                })
-                .collect();
-            prefix.push('…');
-            prefix
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
+mod names;
+pub(super) use names::name_width;
 
 pub(super) fn dock(
     parent: &mut ChildSpawnerCommands,
@@ -210,6 +122,22 @@ pub(super) fn dock(
     } else {
         (width - 77.) / 8.
     };
+    let phone = compact.then(|| {
+        let mut labels = [""; sim::SLOTS];
+        for (_, id, button) in items {
+            if let Some(i) = id
+                .as_str()
+                .strip_prefix("btn.hud.spell.")
+                .and_then(|s| s.parse::<usize>().ok())
+                && let Some(label) = labels.get_mut(i)
+            {
+                *label = strip_key_prefix(&button.label);
+            }
+        }
+        // The title has 96% of the width between the two 1 px borders.
+        let room = ((slot_w.max(ui::MIN_TOUCH_TARGET as f32).floor() - 2.) * 0.96).floor();
+        names::shortcuts(labels, ctx.custom_titles, room)
+    });
     let alpha = if dim { 0.68 } else { 1. };
     let metal = &t.metal;
     parent
@@ -346,8 +274,8 @@ pub(super) fn dock(
                         .iter()
                         .filter(|(_, key, _)| key != id)
                         .map(|(_, _, node)| strip_key_prefix(&node.label));
-                    let name = if compact {
-                        phone_name(label, slot_w - 6., index.unwrap_or_default(), others)
+                    let name = if let Some(name) = index.and_then(|i| phone.as_ref()?.get(i)) {
+                        name.clone()
                     } else {
                         dial_name(
                             label,
@@ -611,33 +539,6 @@ pub(super) fn gauges(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn phone_names_keep_the_telling_words() {
-        let short = |s| phone_name(s, 41., 6, ["Storm Dart", "Ball of Fire"].into_iter());
-        assert_eq!(short("Eye of the Storm"), "Eye\nStorm");
-        assert_eq!(short("Steam Engine"), "Steam\nEngine");
-        assert_eq!(short("Ball of Fire 2"), "Ball\n2");
-        assert_eq!(short("Of THE!"), "#7");
-        assert_eq!(short(" · › "), "#7");
-        assert_eq!(short("   Ice   "), "Ice");
-        assert_eq!(short("雨の嵐"), "雨の嵐");
-        for name in [
-            "🌀 🌀",
-            "éclairs du ciel",
-            "WWWWWWWWWWWWWWWWWWWW",
-            "水と雷の嵐",
-            "S5\n12",
-            "Fire through the Ice",
-        ] {
-            let text = short(name);
-            assert!((1..=2).contains(&text.lines().count()), "{text}");
-            assert!(
-                text.lines().all(|s| !s.is_empty() && name_width(s) <= 41.),
-                "{text}"
-            );
-        }
-    }
-
     #[test]
     fn narrow_names_keep_the_part_that_distinguishes_two_spells() {
         assert_eq!(
