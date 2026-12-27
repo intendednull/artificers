@@ -58,6 +58,13 @@ fn only_the_exact_shipped_level_selects_the_pieces() {
         let count = match id {
             GALLOWS => 7,
             SHELF | FIRE => 2,
+            "powder_mill" => 4,
+            "crystal_conduit" => 2,
+            "alchemists_cistern" => 2,
+            "volcanic_forge" => 3,
+            "acid_catacombs" => 5,
+            "skyforge_aqueducts" => 2,
+            "obsidian_spire" => 8,
             _ => 0,
         };
         let setup = init(&map);

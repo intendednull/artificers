@@ -1,0 +1,305 @@
+{
+  "version": 1,
+  "pieces": [
+    {
+      "name": "East outer oil box",
+      "mask": {
+        "at": [
+          434,
+          144
+        ],
+        "rows": [
+          "wwwwwwwwwwwwwwwwww",
+          "wwwwwwwwwwwwwwwwww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwwwwCCCCCCCCwwwww",
+          "wwwwwCCCCCCCCwwwww"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            448,
+            134
+          ],
+          "rows": [
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww"
+          ],
+          "anchor": "top"
+        },
+        {
+          "at": [
+            436,
+            134
+          ],
+          "rows": [
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "o",
+      "fragile": true
+    },
+    {
+      "name": "West outer oil box",
+      "mask": {
+        "at": [
+          60,
+          144
+        ],
+        "rows": [
+          "wwwwwwwwwwwwwwwwww",
+          "wwwwwwwwwwwwwwwwww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwwwwCCCCCCCCwwwww",
+          "wwwwwCCCCCCCCwwwww"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            62,
+            134
+          ],
+          "rows": [
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww"
+          ],
+          "anchor": "top"
+        },
+        {
+          "at": [
+            74,
+            134
+          ],
+          "rows": [
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "o",
+      "fragile": true
+    },
+    {
+      "name": "East inner oil box",
+      "mask": {
+        "at": [
+          344,
+          154
+        ],
+        "rows": [
+          "wwwwwwwwwwwwwwwwww",
+          "wwwwwwwwwwwwwwwwww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwwwwCCCCCCCCwwwww",
+          "wwwwwCCCCCCCCwwwww"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            358,
+            138
+          ],
+          "rows": [
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww"
+          ],
+          "anchor": "top"
+        },
+        {
+          "at": [
+            346,
+            138
+          ],
+          "rows": [
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "o",
+      "fragile": true
+    },
+    {
+      "name": "West inner oil box",
+      "mask": {
+        "at": [
+          150,
+          154
+        ],
+        "rows": [
+          "wwwwwwwwwwwwwwwwww",
+          "wwwwwwwwwwwwwwwwww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwooooooooooooooww",
+          "wwwwwCCCCCCCCwwwww",
+          "wwwwwCCCCCCCCwwwww"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            152,
+            138
+          ],
+          "rows": [
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww"
+          ],
+          "anchor": "top"
+        },
+        {
+          "at": [
+            164,
+            138
+          ],
+          "rows": [
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "o",
+      "fragile": true
+    }
+  ]
+}

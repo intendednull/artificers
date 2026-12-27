@@ -5,20 +5,7 @@ use serde::Deserialize;
 use sim::{BlobHash, MatId, Phase, Tables, pieces::*};
 use std::sync::OnceLock;
 
-const SOURCES: [(&str, &str); 3] = [
-    (
-        "gallows_bridges",
-        include_str!("../../../content/levels/gallows_bridges.pieces.json"),
-    ),
-    (
-        "drowned_apothecary",
-        include_str!("../../../content/levels/drowned_apothecary.pieces.json"),
-    ),
-    (
-        "frozen_reliquary",
-        include_str!("../../../content/levels/frozen_reliquary.pieces.json"),
-    ),
-];
+const SOURCES: &[(&str, &str)] = include!("../../../content/levels/pieces.rs");
 
 type Maps = Vec<(LevelData, BlobHash)>;
 fn maps() -> Result<&'static Maps, &'static str> {

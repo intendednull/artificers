@@ -4,7 +4,7 @@ use crate::{BlobHash, MatId};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_PIECES: usize = 8;
-pub const MAX_MOVING_CELLS: usize = 4096;
+pub const MAX_MOVING_CELLS: usize = 6144;
 pub const MAX_SUPPORT_CELLS: usize = 1024;
 pub const MAX_SIDE: u16 = 64;
 
