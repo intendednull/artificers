@@ -90,15 +90,25 @@ impl Comparison {
     }
 }
 
-/// A rate of zero means a reaction on ignition, never continuous damage.
-pub(super) struct Hazard {
-    kind: DamageKind,
-    name: String,
-    rate: u16,
-    discharge: Option<u16>,
+/// What a spell leaves behind that goes on hurting, read from the sim rules.
+/// A `per_tick` of zero means a reaction on ignition, never continuous damage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hazard {
+    pub kind: DamageKind,
+    pub name: String,
+    /// Damage in one [`sim::DAMAGE_TICK`]. Zero means a reaction on ignition.
+    pub per_tick: u16,
+    /// Damage per second (`per_tick * sim::TICKS_PER_SECOND / sim::DAMAGE_TICK`).
+    pub rate: u16,
+    /// Damage of a lightning hit cast through a charged cloud (scaled for Wet).
+    pub discharge: Option<u16>,
 }
 
 impl Hazard {
+    /// Damage over one full turn (`sim::WORLD_TICKS_PER_TURN`) if a target stays in it.
+    pub fn per_turn(&self) -> u16 {
+        self.per_tick * (u32::from(sim::WORLD_TICKS_PER_TURN) / sim::DAMAGE_TICK) as u16
+    }
     fn short(&self) -> String {
         format!("{} {}/s", self.name, self.rate)
     }
@@ -183,6 +193,7 @@ pub(super) fn hazard(t: &Tables, mat: sim::MatId, gas: bool) -> Option<Hazard> {
     Some(Hazard {
         kind,
         name: name.to_owned(),
+        per_tick: hit,
         discharge: (gas && mat == t.flags.charged_as).then(|| wet_shock(t, sim::FOG_LIGHTNING)),
         rate: hit * (sim::TICKS_PER_SECOND / sim::DAMAGE_TICK) as u16,
     })
@@ -190,7 +201,7 @@ pub(super) fn hazard(t: &Tables, mat: sim::MatId, gas: bool) -> Option<Hazard> {
 
 /// Keep the strongest source of each kind across active stages. A shot's own
 /// explosion is direct and stays with Peak hit, outside these rates.
-fn lasting(t: &Tables, rail: &[ModuleRef]) -> Vec<Hazard> {
+pub fn lasting(t: &Tables, rail: &[ModuleRef]) -> Vec<Hazard> {
     let mut hazards: Vec<Hazard> = Vec::new();
     for h in super::forge::spell_hazards(t, rail) {
         if let Some(old) = hazards.iter_mut().find(|old| old.kind == h.kind) {
@@ -310,6 +321,8 @@ mod tests {
             let actual = hazards(spec);
             assert_eq!(actual.len(), 1, "{spec}");
             let rate = per_tick * 2;
+            assert_eq!(actual[0].per_tick, per_tick, "{spec}");
+            assert_eq!(actual[0].per_turn(), per_tick * 10, "{spec}");
             assert_eq!(
                 actual[0].chip(),
                 format!("{kind:?} · {name} {rate} per second"),

@@ -198,8 +198,26 @@ pub fn packet(t: &Arc<Tables>) -> Value {
         640,
         220,
     );
+    let blast = |name: &str| t.blasts.iter().find(|b| b.name == name).map(|b| b.damage);
+    let tide = t.calamities.first().map(|c| match *c {
+        sim::tables::CalamityProps::LavaTide { per_tick, .. } => per_tick,
+    });
     json!({
         "health": sim::MatchConfig::duel().hp,
+        "damage_clock": {
+            "damage_tick_world_ticks": sim::DAMAGE_TICK,
+            "damage_ticks_per_second": sim::TICKS_PER_SECOND / sim::DAMAGE_TICK,
+            "world_ticks_per_turn": sim::WORLD_TICKS_PER_TURN,
+            "world_after_landing": sim::WORLD_AFTER_LANDING,
+            "damage_ticks_per_turn": u32::from(sim::WORLD_TICKS_PER_TURN) / sim::DAMAGE_TICK,
+            "ticked_types": ["Blast", "Burn", "Corrode", "Shock", "Choke"],
+            "reaction_blasts": {
+                "gunpowder_cell": blast("gunpowder_cell"),
+                "gas_flash": blast("gas_flash"),
+                "slime_flux": blast("slime_flux"),
+            },
+            "lava_tide_per_tick": tide,
+        },
         "lift": "Degrees above the straight line from you to your opponent, on whichever side they stand. On level ground that is the angle above horizontal. Negative aims below the line.",
         "range": "Level stone, no wind. Distances are where the lead ray ends, in px from the caster. null leaves the map or never lands. A homing Ball had its opponent 890 px away.",
         "lifts": LIFTS,
@@ -372,21 +390,23 @@ fn target(
     // The opponent's turn, yours and theirs again: fields, pools and gas show up here.
     rest(&mut sim, 3, &mut events);
     let later = lost(&sim);
-    let sources: std::collections::BTreeMap<String, u32> =
-        events.iter().fold(Default::default(), |mut map, ev| {
-            if let SimEvent::Damage {
-                artificer: ArtificerId(1),
-                amount,
-                cause,
-                ..
-            } = ev
-            {
-                *map.entry(super::cause_name(t, cause)).or_default() += u32::from(*amount);
-            }
-            map
-        });
+    let mut sources: std::collections::BTreeMap<String, u32> = Default::default();
+    let mut by_type: std::collections::BTreeMap<String, u32> = Default::default();
+    for ev in &events {
+        if let SimEvent::Damage {
+            artificer: ArtificerId(1),
+            amount,
+            kind,
+            cause,
+            ..
+        } = ev
+        {
+            *sources.entry(super::cause_name(t, cause)).or_default() += u32::from(*amount);
+            *by_type.entry(format!("{kind:?}")).or_default() += u32::from(*amount);
+        }
+    }
     let mut row = json!({"gap_px": gap, "cast": fired, "damage_that_turn": first[1],
-        "damage_if_they_stay_3_turns": later[1], "from": sources,
+        "damage_if_they_stay_3_turns": later[1], "from": sources, "by_type": by_type,
         "own_health_lost": first[0], "pushed_px": actor(&sim, 1).pos.x - from[1].pos.x});
     if fired.is_null() {
         row["no_cast_because"] = json!(why_not(&start));

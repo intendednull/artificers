@@ -196,6 +196,7 @@ fn play(
     let mut damage = [[0u32; SLOTS]; SEATS];
     let mut own = [[0u32; SLOTS]; SEATS];
     let mut arena = [0u32; SEATS];
+    let mut by_type: BTreeMap<String, u32> = BTreeMap::new();
     let mut last: [Option<usize>; SEATS] = [None; SEATS];
     // Who hurt each seat last, with which shortcut and what.
     let mut last_hit: [(Option<usize>, Option<usize>, String); SEATS] = Default::default();
@@ -341,6 +342,9 @@ fn play(
                         }
                     }
                 }
+                SimEvent::Damage { amount, kind, .. } => {
+                    *by_type.entry(format!("{kind:?}")).or_default() += u32::from(amount);
+                }
                 SimEvent::InputRejected { .. } => denied += 1,
                 _ => {}
             }
@@ -405,6 +409,7 @@ fn play(
         "turns": sim.turn().turn + 1, "ticks": sim.tick_count(), "hash": format!("{:016x}", sim.state_hash()),
         "tide": sim.turn().sudden_death, "turn_log": log.rows, "falls": falls,
         "casts": casts, "damage": damage, "self_damage": own, "uncredited_damage": arena,
+        "damage_by_type": by_type,
         "denied": denied, "solid_loss_pct": 100 * ground.saturating_sub(solid(&sim)) / ground.max(1)});
     row["traps"] = traps
         .iter()

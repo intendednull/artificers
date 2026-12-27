@@ -258,6 +258,38 @@ fn measurements(t: &Arc<Tables>, e: &Entry, script: &Value) -> Vec<Value> {
     })
 }
 
+fn lasting_report(t: &Tables, rail: &[sim::ModuleRef]) -> Value {
+    let mut map = serde_json::Map::new();
+    for h in ui::lasting_damage(t, rail) {
+        let mut entry = if h.per_tick > 0 {
+            json!({
+                "from": h.name,
+                "per_tick": h.per_tick,
+                "per_second": h.rate,
+                "per_turn": h.per_turn(),
+            })
+        } else {
+            let blast = match h.name.as_str() {
+                "Gunpowder" => "gunpowder_cell",
+                _ => "gas_flash",
+            };
+            let mut row = json!({
+                "from": h.name,
+                "on_ignition": true,
+            });
+            if let Some(b) = t.blasts.iter().find(|b| b.name == blast) {
+                row["per_tick"] = json!(b.damage);
+            }
+            row
+        };
+        if let Some(hit) = h.discharge {
+            entry["lightning_per_hit"] = json!(hit);
+        }
+        map.insert(format!("{:?}", h.kind), entry);
+    }
+    Value::Object(map)
+}
+
 fn report(catalog: &ui::Catalog, e: &Entry) -> Value {
     let t = &catalog.tables;
     let spells = e
@@ -272,8 +304,7 @@ fn report(catalog: &ui::Catalog, e: &Entry) -> Value {
             json!({
                 "title": catalog.display_spell_name(&e.book, slot as u8),
                 "stats": sim::cast_stats(t, rail).map(strength),
-                // As on the Workshop's cards: "Lava 15/s".
-                "goes_on_hurting": ui::lasting_damage(t, rail),
+                "goes_on_hurting": lasting_report(t, rail),
                 "points": sim::spell_points(t, rail),
                 "price_before_cooldown": sim::spell_weight(t, rail),
                 "wait": sim::cooldown_turns(ticks),
@@ -398,6 +429,7 @@ fn duel(
     // is credited with. Without these a round decided by self-damage looks like a clean win.
     let mut self_damage = [[0u32; 7]; 2];
     let mut uncredited = [0u32; 2];
+    let mut by_type: std::collections::BTreeMap<String, u32> = Default::default();
     let mut last_hit: [Option<(&str, String)>; 2] = [None, None];
     let mut falls = Vec::new();
     let mut denied = 0;
@@ -516,11 +548,13 @@ fn duel(
                     artificer,
                     by,
                     amount,
+                    kind,
                     cause,
                     ..
                 } => {
                     let v = usize::from(artificer.0);
                     let amount = u32::from(amount);
+                    *by_type.entry(format!("{kind:?}")).or_default() += amount;
                     let source = match by {
                         Some(seat) if seat.0 != artificer.0 => {
                             let i = usize::from(seat.0);
@@ -571,7 +605,7 @@ fn duel(
     };
     let mut row = json!({"map":map,"gravity_pct":level.meta.gravity_pct,"wind":level.meta.wind_profile,"seed":seed,"seats":players.map(|p|&p.book.name),"pilots":players.map(|p|p.pilot),"winner":winner,"turns":sim.turn().turn+1,
         "ticks":sim.tick_count(),"hash":format!("{:016x}",sim.state_hash()),"casts":casts,"damage":damage,"denied":denied,
-        "self_damage":self_damage,"uncredited_damage":uncredited,"falls":falls,
+        "self_damage":self_damage,"uncredited_damage":uncredited,"damage_by_type":by_type,"falls":falls,
         "solid_loss_pct":100*before.saturating_sub(terrain(&sim))/before.max(1)});
     if let Some(mut log) = turn_log {
         log.close(&scripts, &players);
@@ -909,7 +943,15 @@ mod tests {
         let catalog = title_catalog(t.clone()).unwrap();
         let mut input = json!({
             "name": "🐚".repeat(20),
-            "spells": ["ball on_impact gas element:Acid","gas element:Water","ball","ball","line","ball","ball"],
+            "spells": [
+                "ball on_impact gas element:Acid",
+                "gas element:Water",
+                "ball",
+                "ball element:Acid on_impact liquid:Lava",
+                "gas element:Electricity",
+                "ball element:Gunpowder",
+                "ball on_impact explosive"
+            ],
             "near": 80, "close": [1,2,3,4,5,6,7], "far": [7,6,5,4,3,2,1], "lift": 7, "power": 90
         });
         let base = parse(&t, &input).unwrap();
@@ -931,9 +973,68 @@ mod tests {
             info["spells"][0]["stats"],
             json!({"peak_hit":14, "peak_blast":0, "extent":"ball_radius", "px":3.0})
         );
-        assert_eq!(info["spells"][0]["goes_on_hurting"], "Acid 8/s");
-        assert_eq!(info["spells"][1]["goes_on_hurting"], "Steam 10/s");
-        assert_eq!(info["spells"][2]["goes_on_hurting"], Value::Null);
+        let ticks_per_sec = (sim::TICKS_PER_SECOND / sim::DAMAGE_TICK) as u16;
+        let ticks_per_turn = (u32::from(sim::WORLD_TICKS_PER_TURN) / sim::DAMAGE_TICK) as u16;
+        let contact = |name: &str| {
+            t.materials
+                .iter()
+                .find(|m| m.name == name)
+                .unwrap()
+                .contact_damage
+                .unwrap()
+                .per_tick
+        };
+        let steam = sim::CLOUD_DAMAGE[1].1;
+        let mist = sim::CLOUD_DAMAGE[2].1;
+        let gunpowder = t
+            .blasts
+            .iter()
+            .find(|b| b.name == "gunpowder_cell")
+            .unwrap()
+            .damage;
+        assert_eq!(
+            info["spells"][0]["goes_on_hurting"],
+            json!({"Corrode": {"from": "Acid", "per_tick": mist, "per_second": mist * ticks_per_sec, "per_turn": mist * ticks_per_turn}})
+        );
+        assert_eq!(
+            info["spells"][1]["goes_on_hurting"],
+            json!({"Burn": {"from": "Steam", "per_tick": steam, "per_second": steam * ticks_per_sec, "per_turn": steam * ticks_per_turn}})
+        );
+        assert_eq!(info["spells"][2]["goes_on_hurting"], json!({}));
+        assert_eq!(
+            info["spells"][3]["goes_on_hurting"],
+            json!({
+                "Burn": {"from": "Lava", "per_tick": contact("Lava"), "per_second": contact("Lava") * ticks_per_sec, "per_turn": contact("Lava") * ticks_per_turn},
+                "Corrode": {"from": "Acid", "per_tick": contact("Acid"), "per_second": contact("Acid") * ticks_per_sec, "per_turn": contact("Acid") * ticks_per_turn},
+            })
+        );
+        assert_eq!(
+            info["spells"][4]["goes_on_hurting"],
+            json!({
+                "Shock": {
+                    "from": "Charged mist",
+                    "per_tick": sim::CHARGED_MIST * 2,
+                    "per_second": sim::CHARGED_MIST * 2 * ticks_per_sec,
+                    "per_turn": sim::CHARGED_MIST * 2 * ticks_per_turn,
+                    "lightning_per_hit": sim::FOG_LIGHTNING * 2
+                }
+            })
+        );
+        assert_eq!(
+            info["spells"][5]["goes_on_hurting"],
+            json!({"Blast": {"from": "Gunpowder", "on_ignition": true, "per_tick": gunpowder}})
+        );
+        assert!(
+            info["spells"][6]["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w
+                    .as_str()
+                    .is_some_and(|s| s.contains("Place an emitter between them"))),
+            "{}",
+            info["spells"][6]["warnings"]
+        );
         for bad in [
             "   ",
             "in\u{202e}visible",

@@ -1,6 +1,6 @@
 # Round 4 packet
 
-For all ten entrants. Read it with your own brief, then `facts` in `catalog.json`. The game is now SIM 41. Round 3 was
+For all ten entrants. Read it with your own brief, then `facts` in `catalog.json`. The game is now SIM 43. Round 3 was
 played on SIM 39, so its results describe older rules. Where this page and the checker disagree, trust the checker.
 
 ## What you hand in
@@ -36,13 +36,38 @@ Snow freeze a thin track, and Electricity charges the pool. The Ball itself flie
 **Four maps start duels elsewhere.** Crystal Conduit, Drowned Apothecary, Volcanic Forge and Belltower Foundry. At a table all four starting places are taken.
 `maps` in `catalog.json` has every place. Duels start 228 to 444 px apart, while the nearest rival at a table stands 84 to 336 px away.
 
-**Not changed:** players have 120 health. All lingering damage together still stops at 100 until the end of the victim's own next turn. Blasts,
-direct hits and falls don't count towards that limit.
+**One damage clock, twice a second (SIM 43).** Every 30 world ticks (half a second), the world takes a damage tick. After a cast or pass
+in turns, the world runs for 300 world ticks (5 seconds, 10 damage ticks). If a shot is still in flight when that time runs out, the world
+keeps running until 60 world ticks (1 second) after it lands. While the active player is aiming or walking before casting, the world stands
+still: powders and liquids still fall, nothing reacts, burns, drifts or decays, and only the active player can take contact damage by
+moving into a hazard.
+
+**Five ticked damage types: `Blast`, `Burn`, `Corrode`, `Shock` and `Choke`.** Within one damage tick, each type counts only its strongest
+hit on a player (if a stronger hit of the same type arrives later in the same tick, only the difference is added). Different types add up
+in full. Direct projectile hits (`Impact`), a shot's own `Blast`, slams and falls land at once, outside the damage tick. Reaction blasts
+(`Gunpowder` cells: 30, `Oil` or fuel vapor flash: 20, `Slime` with `ArcaneFlux`: 20) count as ticked `Blast`.
+
+**No lingering-damage cap.** The old 100-damage cap on lingering damage and Fire's separate cap are gone.
+
+**Damage rates per damage tick (twice a second; multiply by 10 for a full 300-tick turn if a target stays in it):**
+
+- **Contact:** `Lava` 8 `Burn` (16/s, 80/turn), `Acid` 7 `Corrode` (14/s, 70/turn), `Electricity` 5 `Shock` (10/s, 50/turn), `Fire` 3 `Burn`
+  (6/s, 30/turn), `Ember` 2 `Burn` (4/s, 20/turn), `ToxicGas` 2 `Choke` (4/s, 20/turn).
+- **Clouds:** flame cloud 6 `Burn` (12/s, 60/turn), `Steam` 5 `Burn` (10/s, 50/turn), corrosive mist 4 `Corrode` (8/s, 40/turn), other
+  heavy clouds (`Slime`, `HexOoze`) 4 `Choke` (8/s, 40/turn), charged mist 2 `Shock` before `Wet` — 4 `Shock` (8/s, 40/turn) once `Wet`,
+  plus 5 `Shock` before `Wet` (10 once `Wet`) when lightning is cast through it.
+- **Statuses:** `Burning` 1 `Burn`, `Corroding` 1 `Corrode`, `Choking` 1 `Choke` per tick while active during the victim's own turns.
+  `Wet` gives −50% `Burn` and +100% `Shock`. `Oiled` gives +100% `Burn` and +15% move speed (and flashes on fire). `Chilled` gives −25%
+  move speed.
+- **Rising Lava Tide:** 15 `Burn` per tick (30/s, 150/turn).
+
+**Not changed:** players still have 120 health.
 
 ## What is new in the checker
 
-- **`goes_on_hurting`** names the worst thing a spell leaves behind and what it takes from whoever stays in it, such as "Lava 15/s" or
-  "Lightning 26+", which is one strike of a charged cloud. The game's own cards now show the same.
+- **`goes_on_hurting`** lists what a spell leaves behind by damage type (`Blast`, `Burn`, `Corrode`, `Shock`, `Choke`), with the source
+  and its `per_tick`, `per_second` and `per_turn` values read from the rules (or `on_ignition: true` for a reaction blast, and
+  `lightning_per_hit` for charged mist). Each range trial also includes `by_type` for the damage dealt.
 - **`no_cast_because`** says why your script fired nothing.
 - **Two more targets:** one at arm's length, 40 px away, and one behind a wall.
 - **`on_the_range`** replaces the damage figures for a shortcut with a job. It shows what the job would do.

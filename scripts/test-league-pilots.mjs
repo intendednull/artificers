@@ -132,7 +132,12 @@ test('unscored checks explain the active price and both cooldown units',()=>{
     assert.deepEqual(report.pricesBeforeCooldown,[6,12,14,3,2,41,2]);
     assert.deepEqual(report.cooldowns,[0,4,4,0,0,8,0]);
     assert.deepEqual(report.liveSeconds,[1.2,20,20,1.2,1.2,42.25,1.2]);
-    assert.deepEqual(report.goes_on_hurting,[null,'Acid 4/s','Acid 4/s',null,null,null,null]);
+    assert.deepEqual(report.goes_on_hurting,[
+      {Burn:{from:'Fire',per_tick:3,per_second:6,per_turn:30}},
+      {Corrode:{from:'Acid',per_tick:7,per_second:14,per_turn:70}},
+      {Corrode:{from:'Acid',per_tick:7,per_second:14,per_turn:70}},
+      {},{},{},{}
+    ]);
     const moves=['ball carry','line carry','gas carry','liquid:Water carry','brush:Water carry',
       'ball warp on_impact gas carry','line warp'];
     writeFileSync(file,JSON.stringify([{...draft,spells:moves}]));
@@ -380,6 +385,13 @@ test('the packet and checker give entrants measured facts and prices over budget
     invoke('prepare',dir,'1','2');
     const {facts}=read(join(dir,'build-1','catalog.json'));
     assert.equal(facts.health,120);
+    assert.deepEqual(facts.damage_clock,{
+      damage_tick_world_ticks:30,damage_ticks_per_second:2,world_ticks_per_turn:300,
+      world_after_landing:60,damage_ticks_per_turn:10,
+      ticked_types:['Blast','Burn','Corrode','Shock','Choke'],
+      reaction_blasts:{gunpowder_cell:30,gas_flash:20,slime_flux:20},
+      lava_tide_per_tick:15
+    });
     assert.ok(facts.own_blast.own_health_lost>0);
     assert.deepEqual(facts.fans.find(f=>f.rune==='split'&&f.copies===4).degrees_from_aim,[-40,-20,0,20,40]);
     const ball=facts.flights.find(f=>f.recipe==='ball').landing_px;
@@ -410,6 +422,7 @@ test('the packet and checker give entrants measured facts and prices over budget
     }
     const [pool]=measured[1].against_a_standing_target;
     assert.ok(pool.damage_if_they_stay_3_turns>pool.damage_that_turn);
+    assert.ok(pool.by_type.Burn>0);
     writeFileSync(file,JSON.stringify([{...draft,spells:Array(7).fill('ball explosive'+' power_up'.repeat(8))}]));
     assert.throws(()=>invoke('check',file),e=>/Points by shortcut: \[21, 21/.test(JSON.parse(e.stdout)[0].error));
   }finally{rmSync(dir,{recursive:true,force:true});}
