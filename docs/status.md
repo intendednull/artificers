@@ -9,12 +9,35 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**On top of v0.41.0 in the browser** from 2026-12-26 (same `sim_id`, so no tag; desktop gets it with the next version):
+**v0.42.0 (SIM 42, protocol 8)** is the next version. It holds these and everything the browser got since v0.41.0, listed below.
 
+- **What a caster throws flies through embers in the air** ([rule](emitter-spellcraft.md)). The first ray of an exploding Fan used to throw up embers that set off
+  the other rays. Payloads still go off in the embers of their carrier, and embers that rest on something stop every shot. It is the only change to the rules.
+- **The game says how to cast** (from a play-through with a friend's link). Until a device has cast once, a line stands over the player's own Artificer: "Pull back anywhere, let go to
+  cast" by touch, "Aim, hold and let go" with a mouse, "Aim and click to cast" in a Live Trial. A tap that casts nothing makes it jump. It keeps clear of rivals,
+  the controls and the player's own aim. The desktop app keeps no device settings, so it shows there again after each start.
+- **One button to play with the party.** "Play together" opens a room that everyone in the Lab follows into; "Join room" brings back whoever sat out.
+- **New Room keeps the play style, the rules and the map.** Teams still start fresh, and a custom map that only the old host had is replaced by the first map.
+- **Left out for a larger version of the rules:** a limit on what blasts of powder cells take, electric clouds counting towards the limit of 100, and
+  the Live Trial's budget counting woken cells only.
+
+**On top of v0.41.0 in the browser** from 2026-12-26 (same `sim_id`, so no tag; desktop gets it with v0.42.0):
+
+- **A running match can be joined at any moment** (2026-12-26). In 136 of 300 six-player Live Trials between bots there was a moment, up to 6 seconds long, when the
+  match could not be restored from its own snapshot, so nobody could join late or come back after a desync; in duels it was 13 of 300. A shot's
+  direction made from a slow movement comes out up to 1.42 times too long, and the check on snapshots refused it. Now 0 of 1,050 matches, random legal spells
+  included. CI plays three of those matches, and the harness example `restore_census` searches for more. No match plays differently.
+- **A friend's link explains itself** (2026-12-26, from a play-through with one). A phone held upright says what waits, for example "A friend invited you to their party. Turn
+  your phone sideways to join", and mentions the rotation lock. Create Room offers a party of three or more Arcane Party first. In a lobby, a press on a row that
+  moved up in the last 1.5 s no longer hits somebody else: kicks and team changes are ignored then, and a book or outfit goes to one's own seat.
+  The Workshop says "3 on cast" instead of "3 now".
+- **Friends stay together for the next match** (2026-12-26, from a play-through with a friend's link). New Room after a party's match brings the party along; the finished
+  room no longer pulls people in with "already started". Leaving a lobby frees the seat at once, a lost connection after 120 s, and a returning player takes a seat back.
+  If the host leaves, the next player is told they are the host now. Rooms from outside the party are still never announced.
 - **Four maps start duels at fairer places.** Whoever went first won 72% of 480 duels between Tactical Bots (63% with a typical aim error of 3 degrees), because every duel
   on a map starts at the same two places, and there the first shot dealt twice as much as the answer. 3v3 was even. Crystal Conduit, Drowned
   Apothecary and Volcanic Forge now start at an outer pair of places, Belltower Foundry on its inner ledges. On fresh duels the first player wins 62%
-  there with perfect aim (86% before). With the aim error it was 48% (72%), measured before the bot's last landing fix. A first shot still arrives. Acid Catacombs stays: no safe place with a first shot is fairer.
+  there with perfect aim (86% before). With the aim error it is 55% there (72%), and 58% over all 15 maps (63%). A first shot still arrives. Acid Catacombs stays: no safe place with a first shot is fairer.
 - **Replays carry their map,** so one recorded today still plays after a map has changed. Replays from before find the version they were recorded on
   (`content::builtin::former_levels`). In a match, the host's map goes to everybody as bytes, so two builds with different maps cannot drift apart.
 - **A new player sees the game sooner** (2026-12-26, `scripts/perf-wait.mjs`). The Lab's music no longer shares the line with the game file; it comes
@@ -52,8 +75,8 @@ browser has had since v0.40.0.
   recipes. In 240 duels under the v0.41.0 rules the median stays at 7 turns, none ends on turn 1, Zephyr wins 38% (51% before) and the other books 38 to 59%.
   Zephyr has nothing to cast on 34% of its turns (33%). The Easy Bot wins 60.0% of 240 duels against the beginner stand-in (57.5%).
 - **A slow press on a phone counts.** A button explains itself after 500 ms instead of 350.
-- **Not in it, waiting for the operator:** a limit of 45 health on what powder blasts take until your own turn ends, electric clouds counting towards the limit
-  of 100, and thrown Balls that fly through airborne embers. `release/v0.41.0-all` has all three.
+- **Not in it:** a limit on what powder blasts take, electric clouds counting towards the limit of 100, and thrown Balls that fly through
+  airborne embers (in v0.42.0).
 
 **On top of v0.40.0 in the browser** from 2026-12-24 (same `sim_id`, so no tag; desktop gets it with the next version):
 
@@ -126,8 +149,8 @@ everything listed under "in the browser on top of v0.38.0" below.
 
 - The Lab's picture is a lossless WebP that the page decodes itself, 422 KB smaller, and the game file loses its picture reader. It's asked for
   as soon as the game file is in. Browsers that can't read WebP get the PNG.
-- The relay can stop itself after a set time without rooms, parties or sockets (`RELAY_IDLE_EXIT_SECS`, unset means never). It isn't switched on
-  yet. Creating a room or party is tried once more if the server doesn't answer.
+- The relay stops itself after five minutes without rooms, parties or sockets (`RELAY_IDLE_EXIT_SECS`), and Fly's own auto stop, which cut
+  running matches, is off. Creating a room or party is tried once more if the server doesn't answer.
 - A turn survives a network stall. After about eight seconds without a network during your own turn, everything reached the room at once, it
   refused part of it, and the turn sat still: 33 s on a real page, now 6.7 s, with the cast shown once and no reconnect. The page holds back
   once 6.7 s of play is unconfirmed, and sends again what the room refuses, in P2P too (`crates/net/tests/lost_messages.rs`).
@@ -615,8 +638,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **Open question for the operator: Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). May one 16-point spell knock out a
-  player at full health, on the first turn too, or should the chain of powder blasts be limited? In 90 duels between scripts, 33 were over on
+- **Things that hang stay in the air when their beam burns away** (2026-12-26, seen on film on Gallows Bridges: two lanterns). Not new in SIM 43: they are cells of the
+  level, and no material uses `collapses`, so nothing solid falls when what holds it is gone.
+- **Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). The chain of powder blasts has no limit in SIM 42; a larger version
+  of the rules takes it up. In 90 duels between scripts, 33 were over on
   turn 1 and 46 by turn 2. All 33 first-turn knockouts opened with a Gunpowder spell, and in 33 of the 89 duels with a winner the loser never
   cast. At tables of four, all 155 knockouts by a rival in the first four turns, over 180 matches, opened with one too. The plainest recipe,
   `ball element:Gunpowder on_impact ball explosive`, took 133 to 174 health from a target standing 100 and 220 px away, where players have 120.
@@ -625,7 +650,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   it is, not how often players will meet it.
 - **A low ray can waste the whole Fan** (2026-12-23): `ball straight explosive split split`, fired level, does no damage at 100 and 220 px, because
   the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. The Tactical Bot never wasted one
-  (239 casts), since it plays its shots forward. Easy wasted all of them; it now looks at every ray and mostly takes another spell.
+  (239 casts), since it plays its shots forward. Easy wasted all of them; it now looks at every ray and mostly takes another spell. Measured before
+  SIM 42, where thrown Balls pass embers in the air: measure again with the harness example `fan_reach`.
 - **Every first-turn knockout between Tactical Bots is Ignis' Caldera** (2026-12-25): 25 of 240 duels with the books of v0.40.0, on seven maps from 197 to
   308 px apart, always by whoever goes first. SIM 41 has When Near instead of On Impact, so
   the volcano waits for someone to come near. Burning Veil is a cloud of fire that hangs for a turn (16 points), and Fire Drill is shorter but waits 4 turns
@@ -641,15 +667,13 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   lingering damage doesn't cover blasts and direct hits. The [options](../playtests/league/organizer/first-cast-rules.md) need measuring again
   with these books before anyone chooses. For the operator, who decided on 2026-12-22 to leave the first turn alone. Measured before SIM 40: a Split
   now shares one spell's damage, so this recipe should no longer do it. Round 4 will show.
-- **Plan for league round 4: scripts that can move, build and set traps, then four players** (agreed with the lead, 2026-12-23; [design](../playtests/league/round-4-design.md), written, not yet played). In round 3
+- **Plan for league round 4: scripts that can move, build and set traps, then four players** (agreed with the lead, 2026-12-23; [design](../playtests/league/round-4-design.md), not built). In round 3
   scripts only cast at opponents, so 18 of 41 runes were in no book. First let a script spend a turn on a move, a wall or a trap when it has no good
   shot, as its entrant asks. Then play four at a table: longer matches and more than one threat give a wall or a trap time to pay off.
   Live Trials come later, because real-time play tests reactions more than book building.
-- **Shots explode on airborne embers** (league round 3, 2026-12-23): a level exploding Fan's first blast throws up embers, and the other rays go off on
-  those specks 10 to 25 px from the start. A Phase Step only moves that burst 48 px forward, which is why one step seemed to spoil a Fan at 100 px.
-  A trial that lets shots pass is on `proto/ember-flight`. It would change the sim, so the operator decides.
-- **League checker, from the round 3 entrants:** let the warning for a rune after a trigger say that the stage has no emitter. Their other wishes
-  come with round 4.
+- **League checker, from the round 3 entrants:** say why no shot was found (none in reach, or too risky); add a target behind a wall and one 30
+  to 50 px away; keep measuring the other files when one is over budget; say that `damage_if_every_ray_lands` leaves out slams, falls and Gunpowder;
+  and let the warning for a rune after a trigger say that the stage has no emitter.
 - **The opening frame of a match is still about 120 to 170 ms on a slow phone** (2026-12-23, emulated at a quarter of the speed; it was
   160 to 218 ms, with four to six frames over 120 ms, and is now one or two). No single thing fills it. The first steps of the world are the
   largest part, about 36 ms; moving one of them to the next frame would save about 20 ms, but it touches the match's timing.

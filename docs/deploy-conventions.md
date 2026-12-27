@@ -6,8 +6,9 @@ Source: the Concierge (`30835b7b-da59-470f-b618-5a079c710fbf`), relayed by the p
 - **Parameterize org and app names** through env vars or script args. Never hardcode the org slug:
   the operator creates a dedicated org for this project.
 - **Region:** `sjc`.
-- **Scale to zero:** `auto_stop_machines = "stop"`, `auto_start_machines = true`,
-  `min_machines_running = 0`.
+- **Scale to zero:** the relay exits by itself when idle (`RELAY_IDLE_EXIT_SECS`), with
+  `auto_stop_machines = "off"`, `auto_start_machines = true` and `min_machines_running = 0`. Fly's own auto stop
+  cut running matches (tech §4.5), so don't turn it back on.
 - **Domain:** default `<app>.fly.dev` for now.
 - **Horizontal relay:** room affinity via the `fly-replay` header, or a room-to-machine mapping
   if rooms live in one machine's memory.

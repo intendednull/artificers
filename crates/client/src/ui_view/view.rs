@@ -334,6 +334,11 @@ pub fn structure_key(
             u8::from(n.selected),
             u8::from(n.error_text.is_some())
         );
+        if id.as_str() == "readout.craft.spell_stats"
+            && let Some(tip) = &n.tooltip
+        {
+            let _ = write!(k, "{:?}", tip.chips);
+        }
         // Values that change the shape or styling of a widget, not just its text.
         // Skip `hud.phase` structural churn while catching up on historical ticks.
         if matches!(
@@ -1106,6 +1111,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             }
             if !live {
                 e.insert(BackgroundColor(Color::NONE));
+            }
+            if live && is_match && r.panel {
+                e.insert(super::roster::Frame);
             }
             e.with_children(|rg| {
                 if !compact
@@ -3235,11 +3243,13 @@ fn spawn_forge_right_compact(
         Node {
             width: Val::Percent(100.0),
             min_height: Val::Px(26.0),
-            max_height: Val::Px(58.0),
+            // At 667×375, charged mist needs two stat lines and two
+            // description lines below the signs. Let the library scroll first.
+            max_height: Val::Px(86.0),
             overflow: Overflow::clip(),
             flex_shrink: 0.0,
             flex_direction: FlexDirection::Column,
-            justify_content: JustifyContent::Center,
+            justify_content: JustifyContent::FlexStart,
             padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
             border: UiRect::top(Val::Px(1.0)),
             ..default()
@@ -3249,6 +3259,7 @@ fn spawn_forge_right_compact(
     ))
     .with_children(|bar| {
         if let Some(node) = snap.nodes.get(&summary_id) {
+            craft::mixing(bar, t, node);
             bar.spawn((
                 Text::new(craft::spell_details(node)),
                 t.body_font_px(11.0),
@@ -6207,6 +6218,7 @@ pub(super) fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
             | "btn.join.confirm"
             | "btn.import.confirm"
             | "btn.post.rematch"
+            | "btn.party.play"
     );
     let is_apex_card =
         (s.starts_with("card.craft.rune.") || s.starts_with("slot.craft.rune.")) && apex(n);
@@ -6393,11 +6405,12 @@ fn button_like<'a>(
         || s.starts_with("btn.combo.")
         || s == "btn.share.spell"
         || s.starts_with("btn.anvil.")
-        || (s == "btn.party.open" && ctx.forge);
+        || (s == "btn.party.open" && ctx.forge)
+        || s == "btn.party.play";
     let gilded = n.enabled
         && matches!(
             s,
-            "btn.craft.save_back" | "btn.combo.use" | "btn.anvil.save"
+            "btn.craft.save_back" | "btn.combo.use" | "btn.anvil.save" | "btn.party.play"
         );
     if !compact {
         if s.starts_with("card.craft.rune.") {
@@ -8019,6 +8032,7 @@ fn readout<'a>(
             },
         ));
         if s == "readout.craft.spell_stats" {
+            craft::mixing(c, t, n);
             c.spawn((
                 Text::new(craft::spell_details(n)),
                 t.body_font(0.75),

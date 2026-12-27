@@ -182,7 +182,7 @@ fn final_tide_burn_reaches_a_chosen_spawn_through_shield_and_wet() {
         for s in [&mut game, &mut restored] {
             let w = &mut s.state.artificers[0];
             w.stains[StatusKind::Wet as usize] = 100;
-            w.capped_contact = 20;
+            w.dealt = [20; 5];
         }
         game.tick_multi(&[], &mut out);
         restored.tick_multi(&[], &mut other);

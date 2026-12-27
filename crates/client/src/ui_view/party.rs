@@ -645,7 +645,9 @@ fn spawn_connected_party_body(
                     });
             }
             if let Some((id, n)) = snap.nodes.get_key_value(&ui::ids::BTN_PARTY_COPY_LINK.id()) {
-                spawn_compact_action_btn(code_row, ctx, id, n, live, true, false);
+                // Once friends are here, playing comes first.
+                let first = !snap.nodes.contains_key(&ui::ids::BTN_PARTY_PLAY.id());
+                spawn_compact_action_btn(code_row, ctx, id, n, live, first, false);
             }
         });
     });

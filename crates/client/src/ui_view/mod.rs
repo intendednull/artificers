@@ -25,7 +25,7 @@ mod metalwork;
 pub mod party;
 mod rail_drag;
 pub mod replay;
-mod roster;
+pub(crate) mod roster;
 mod testbox;
 pub mod theme;
 pub mod tooltip;

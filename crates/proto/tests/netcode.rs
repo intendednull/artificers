@@ -1060,6 +1060,8 @@ fn hot_seat_bots_kick_and_admin_migration() {
         .iter()
         .position(|s| s.owner == Some(net.clients[full].conn))
         .unwrap();
+    // Bo's seat just went: once the rows have settled, a press on one means that one.
+    net.now += 1_500;
     net.lobby_op(0, LobbyOp::Kick(SeatId(six_seat as u8)));
     assert!(!net.clients[full].connected);
     assert_eq!(net.room.lobby().seats.len(), 4);
@@ -2143,4 +2145,319 @@ fn a_paint_stroke_leaves_older_actions_as_they_were() {
     assert_eq!(bytes[bytes.len() - 67 - 2..][..2], [3, 4]);
     assert!(bytes.len() * proto::MAX_SEAT_QUEUE_TICKS < proto::MAX_MSG as usize);
     assert_eq!(proto::decode::<sim::TickInput>(&bytes).ok(), Some(input));
+}
+
+/// Lobby `[Ada, Bo, Cy]` with a level, everyone's page connected.
+fn three_in_a_lobby() -> Net {
+    let mut net = ok_lobby();
+    net.join("Cy", Role::Player);
+    net.lobby_op(0, LobbyOp::SetLevel(LEVEL));
+    for i in 0..3 {
+        net.lobby_op(i, LobbyOp::BlobOk(LEVEL));
+        net.lobby_op(i, LobbyOp::SetReady(true));
+    }
+    net
+}
+
+fn names(net: &Net) -> Vec<String> {
+    let seats = net.room.lobby().seats;
+    seats.into_iter().map(|s| s.name).collect()
+}
+
+/// Client `i`'s page is gone. The others stay connected through `ms`, then the room ticks.
+fn away(net: &mut Net, i: usize, ms: u64) {
+    let conn = net.clients[i].conn;
+    let outs = net.room.closed(net.now, conn);
+    net.clients[i].connected = false;
+    net.route(outs);
+    net.settle();
+    hold(net, ms);
+}
+
+fn hold(net: &mut Net, ms: u64) {
+    let until = net.now + ms;
+    while net.now < until {
+        net.now = (net.now + 5_000).min(until);
+        for i in 0..net.clients.len() {
+            if net.clients[i].connected {
+                net.send(i, ClientMsg::Ping);
+            }
+        }
+        let outs = net.room.tick(net.now);
+        net.route(outs);
+        net.settle();
+    }
+}
+
+fn return_with_token(net: &mut Net, i: usize) {
+    let (name, token) = (net.clients[i].name.clone(), net.clients[i].token.clone());
+    net.clients[i].conn = ConnId(net.next_conn);
+    net.next_conn += 1;
+    net.clients[i].connected = true;
+    net.clients[i].errors.clear();
+    net.send(i, hello(&name, Role::Player, token, None));
+    net.settle();
+}
+
+#[test]
+fn leaving_the_lobby_frees_the_seat_and_hands_on_the_host_and_bots() {
+    let mut net = three_in_a_lobby();
+    net.lobby_op(0, LobbyOp::AddBot(proto::BotKind::Tactical));
+    net.send(0, ClientMsg::LeaveSeat(SeatId(0)));
+    net.settle();
+    assert!(!net.clients[0].connected, "the room closes the connection");
+    assert_eq!(names(&net), ["Bo", "Cy", "Tactical Bot"]);
+    let l = net.room.lobby();
+    let bo = Some(net.clients[1].conn);
+    assert_eq!((l.admin, l.seats[2].owner), (SeatId(0), bo));
+    // Nobody has to be removed before the others can play.
+    net.lobby_op(1, LobbyOp::Start);
+    assert!(net.room.lobby().started);
+}
+
+#[test]
+fn nobody_can_free_another_players_seat_and_a_match_keeps_every_seat() {
+    let mut net = three_in_a_lobby();
+    net.lobby_op(0, LobbyOp::AddBot(proto::BotKind::Easy));
+    for (from, seat) in [(1, 0), (1, 2), (0, 1), (0, 3), (1, 9), (1, 255)] {
+        net.send(from, ClientMsg::LeaveSeat(SeatId(seat)));
+        net.settle();
+        assert_eq!(last_error(&net, from), Some(ErrorCode::NotAdmin));
+        assert_eq!(names(&net), ["Ada", "Bo", "Cy", "Easy Bot"]);
+    }
+    let watcher = net.join("Eve", Role::Spectator);
+    net.send(watcher, ClientMsg::LeaveSeat(SeatId(1)));
+    net.settle();
+    assert_eq!(net.room.lobby().seats.len(), 4);
+    net.lobby_op(0, LobbyOp::Start);
+    net.send(1, ClientMsg::LeaveSeat(SeatId(1)));
+    net.settle();
+    assert_eq!(last_error(&net, 1), Some(ErrorCode::InProgress));
+    let l = net.room.lobby();
+    assert_eq!(l.seats[1].owner, Some(net.clients[1].conn));
+}
+
+#[test]
+fn an_absent_player_gives_up_the_lobby_seat_after_two_minutes() {
+    // A page from before `LeaveSeat` only closes its connection: the same rule.
+    let mut net = three_in_a_lobby();
+    let book = net.room.lobby().seats[2].clone();
+    away(&mut net, 2, 119_999);
+    assert_eq!(names(&net), ["Ada", "Bo", "Cy"]);
+    net.lobby_op(0, LobbyOp::Start);
+    assert_eq!(last_error(&net, 0), Some(ErrorCode::CannotStart));
+    hold(&mut net, 1);
+    assert_eq!(names(&net), ["Ada", "Bo"]);
+    // Long after: the next free seat, as they left it, and they say Ready again.
+    let dee = net.join("Dee", Role::Player);
+    hold(&mut net, 600_000);
+    return_with_token(&mut net, 2);
+    assert_eq!(names(&net), ["Ada", "Bo", "Dee", "Cy"]);
+    let l = net.room.lobby();
+    assert_eq!(l.seats[3].level_ack, book.level_ack);
+    assert!(!l.seats[3].ready);
+    let mut teams: Vec<_> = l.seats.iter().map(|s| s.team).collect();
+    teams.sort_unstable();
+    teams.dedup();
+    assert_eq!(teams.len(), 4, "nobody lands on a stranger's team");
+    assert!(net.clients[dee].errors.is_empty());
+    // Once the others have begun, the seat is gone and the room says why.
+    away(&mut net, 2, 120_000);
+    net.lobby_op(dee, LobbyOp::BlobOk(LEVEL));
+    net.lobby_op(dee, LobbyOp::SetReady(true));
+    net.lobby_op(0, LobbyOp::Start);
+    assert!(net.room.lobby().started);
+    return_with_token(&mut net, 2);
+    assert_eq!(last_error(&net, 2), Some(ErrorCode::InProgress));
+}
+
+#[test]
+fn a_return_in_the_second_the_seat_is_freed_never_fails() {
+    for tick_first in [false, true] {
+        let mut net = three_in_a_lobby();
+        away(&mut net, 1, 119_999);
+        net.now += 1;
+        if tick_first {
+            let outs = net.room.tick(net.now);
+            net.route(outs);
+        }
+        return_with_token(&mut net, 1);
+        let outs = net.room.tick(net.now);
+        net.route(outs);
+        net.settle();
+        hold(&mut net, 300_000);
+        assert_eq!(net.clients[1].errors, []);
+        let l = net.room.lobby();
+        let mine: Vec<_> = l
+            .seats
+            .iter()
+            .filter(|s| s.owner == Some(net.clients[1].conn))
+            .collect();
+        assert_eq!(
+            (l.seats.len(), mine.len()),
+            (3, 1),
+            "tick first: {tick_first}"
+        );
+        assert_eq!(mine[0].name, "Bo");
+    }
+}
+
+#[test]
+fn a_lobby_nobody_waits_in_keeps_its_seats_and_a_kick_is_final() {
+    let mut net = three_in_a_lobby();
+    for i in 0..3 {
+        away(&mut net, i, 0);
+    }
+    hold(&mut net, 140_000);
+    assert_eq!(names(&net), ["Ada", "Bo", "Cy"]);
+    // The first one back is the host, whoever was it before.
+    return_with_token(&mut net, 0);
+    assert_eq!(net.clients[0].errors, []);
+    hold(&mut net, 1);
+    assert_eq!(net.room.lobby().admin, SeatId(0));
+    return_with_token(&mut net, 1);
+    assert_eq!(names(&net), ["Ada", "Bo"]);
+    hold(&mut net, 1_500);
+    net.lobby_op(0, LobbyOp::Kick(SeatId(1)));
+    return_with_token(&mut net, 1);
+    assert_eq!(last_error(&net, 1), Some(ErrorCode::BadToken));
+}
+
+#[test]
+fn a_flood_of_joins_and_leaves_leaves_nothing_behind() {
+    let mut room = new_room();
+    let keep = |n: u16| {
+        let mut b = [0; 16];
+        b[..2].copy_from_slice(&n.to_le_bytes());
+        b
+    };
+    room.handle(
+        0,
+        ConnId(1),
+        hello("Ada", Role::Player, None, None),
+        keep(1),
+    );
+    let size = room.export(0).len();
+    let mut now = 0;
+    for n in 2..3_000 {
+        let c = ConnId(n);
+        room.handle(now, c, hello("Bo", Role::Player, None, None), keep(n));
+        assert_eq!(room.lobby().seats.len(), 2);
+        // Half leave properly, half just vanish.
+        if n % 2 == 0 {
+            let outs = room.handle(now, c, ClientMsg::LeaveSeat(SeatId(1)), keep(n));
+            assert!(outs.contains(&Out::Close(c)));
+            // A closed connection has no seat to give up and no second message.
+            room.handle(now, c, ClientMsg::LeaveSeat(SeatId(0)), keep(n));
+        } else {
+            room.closed(now, c);
+            for _ in 0..24 {
+                now += 5_000;
+                room.handle(now, ConnId(1), ClientMsg::Ping, keep(n));
+                room.tick(now);
+            }
+        }
+        assert_eq!(room.lobby().seats.len(), 1);
+    }
+    // At most a full room of freed seats is remembered.
+    let grown = room.export(now).len() - size;
+    assert!(grown < 6 * size.max(100), "{grown} bytes over {size}");
+}
+
+#[test]
+fn a_freed_seat_survives_the_move_to_a_new_server() {
+    let mut net = three_in_a_lobby();
+    away(&mut net, 2, 120_000);
+    let bytes = net.room.export(net.now);
+    let cfg = RoomConfig::new(room_code(), RoomKind::Relay);
+    net.room = RoomCore::import(cfg, &bytes, net.now).unwrap();
+    for i in 0..2 {
+        return_with_token(&mut net, i);
+    }
+    // Cy still does not come: the new server frees the seat in its own time.
+    hold(&mut net, 120_000);
+    assert_eq!(names(&net), ["Ada", "Bo"]);
+    return_with_token(&mut net, 2);
+    assert_eq!(net.clients[2].errors, []);
+    assert_eq!(names(&net), ["Ada", "Bo", "Cy"]);
+}
+
+#[test]
+fn a_press_on_a_row_that_just_moved_never_hits_somebody_else() {
+    // Ada presses Kick on Cy's row 2 (or changes their team) while Bo leaves: row 2 is Dee now.
+    let ops = [
+        LobbyOp::Kick(SeatId(2)),
+        LobbyOp::SetTeam {
+            seat: SeatId(2),
+            team: TeamId(0),
+        },
+    ];
+    for op in ops {
+        let mut net = three_in_a_lobby();
+        let dee = net.join("Dee", Role::Player);
+        net.send(1, ClientMsg::LeaveSeat(SeatId(1)));
+        net.settle();
+        let before = net.room.lobby();
+        net.now += 1_499;
+        net.lobby_op(0, op.clone());
+        assert_eq!(net.room.lobby(), before, "{op:?}");
+        assert!(net.clients[dee].connected);
+        assert!(net.clients[0].errors.is_empty(), "the press does nothing");
+        // Rows above the gap never moved, and a moment later every row means itself again.
+        net.lobby_op(
+            0,
+            LobbyOp::SetTeam {
+                seat: SeatId(0),
+                team: TeamId(5),
+            },
+        );
+        assert_eq!(net.room.lobby().seats[0].team, TeamId(5));
+        net.now += 1;
+        net.lobby_op(0, op);
+        assert_ne!(net.room.lobby().seats, before.seats);
+    }
+    // The host's own kick moves the rows too, and the host saw to that: two in a row work.
+    let mut net = three_in_a_lobby();
+    net.lobby_op(0, LobbyOp::Kick(SeatId(1)));
+    net.lobby_op(0, LobbyOp::Kick(SeatId(1)));
+    assert_eq!(names(&net), ["Ada"]);
+}
+
+#[test]
+fn a_book_chosen_while_the_rows_move_reaches_its_owner() {
+    let book = |name: &str| sim::Spellbook {
+        name: name.into(),
+        spell_names: Default::default(),
+        spells: core::array::from_fn(|_| sim::SpellRef(Vec::new())),
+        ultimates: core::array::from_fn(|_| sim::SpellRef(Vec::new())),
+        swift: sim::UtilityId(0),
+    };
+    let mut net = three_in_a_lobby();
+    net.join("Dee", Role::Player);
+    // Cy still believes to sit on 2, and Dee on 3, when Bo leaves.
+    net.send(1, ClientMsg::LeaveSeat(SeatId(1)));
+    net.settle();
+    for (i, old, name) in [(2, 2, "Cy's"), (3, 3, "Dee's")] {
+        let spellbook = book(name);
+        let seat = SeatId(old);
+        net.lobby_op(i, LobbyOp::SetSpellbook { seat, spellbook });
+        assert!(net.clients[i].errors.is_empty());
+    }
+    let books = |net: &Net| -> Vec<Option<String>> {
+        let seats = net.room.lobby().seats;
+        let name = |s: proto::LobbySeat| s.spellbook.map(|b| b.name);
+        seats.into_iter().map(name).collect()
+    };
+    let want = [None, Some("Cy's".to_owned()), Some("Dee's".to_owned())];
+    assert_eq!(books(&net), want);
+    // Cy has seen the move and says 1, Dee's seat stays Dee's.
+    let (seat, spellbook) = (SeatId(1), book("New"));
+    net.lobby_op(2, LobbyOp::SetSpellbook { seat, spellbook });
+    assert_eq!(books(&net)[1].as_deref(), Some("New"));
+    // Without a move, someone else's seat is refused as ever.
+    net.now += 1_500;
+    let (seat, spellbook) = (SeatId(2), book("Mine"));
+    net.lobby_op(2, LobbyOp::SetSpellbook { seat, spellbook });
+    assert_eq!(last_error(&net, 2), Some(ErrorCode::NotAdmin));
+    assert_eq!(books(&net)[2].as_deref(), Some("Dee's"));
 }

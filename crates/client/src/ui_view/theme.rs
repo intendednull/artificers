@@ -38,6 +38,7 @@ pub struct Theme {
     pub(super) workbench: Handle<Image>,
     pub(super) swift: Handle<Image>,
     pub(super) small_clock: Handle<Image>,
+    damage_icons: [Handle<Image>; 5],
     pub void: Color,
     pub slate_bg: Color,
     pub slate_panel: Color,
@@ -122,7 +123,7 @@ fn pixel_icon<const W: usize, const H: usize>(rows: [[u8; W]; H]) -> Image {
 
 /// Pictures of the statuses, `#` for a lit pixel.
 #[rustfmt::skip]
-const STAINS: [(&str, [&str; 9]); 10] = [
+const STAINS: [(&str, [&str; 9]); 6] = [
     ("Wet", [
         "....#....",
         "....#....",
@@ -145,28 +146,6 @@ const STAINS: [(&str, [&str; 9]); 10] = [
         "..#####..",
         ".........",
     ]),
-    ("Burning", [
-        "....#....",
-        "...##....",
-        "...###.#.",
-        ".#.######",
-        ".########",
-        ".###.####",
-        ".##...##.",
-        "..#...#..",
-        "...###...",
-    ]),
-    ("Corroding", [
-        "..#......",
-        ".###.....",
-        ".###..#..",
-        "..#..###.",
-        ".....###.",
-        "#.#...#..",
-        "###.#.#.#",
-        "#########",
-        "#########",
-    ]),
     ("Slimed", [
         "#########",
         "#########",
@@ -176,17 +155,6 @@ const STAINS: [(&str, [&str; 9]); 10] = [
         "..#...#..",
         "..#......",
         ".....#...",
-        ".........",
-    ]),
-    ("Choking", [
-        "..###....",
-        ".#####.#.",
-        "#########",
-        "#########",
-        ".#######.",
-        ".........",
-        "..##.##..",
-        ".##.##...",
         ".........",
     ]),
     ("Chilled", [
@@ -199,17 +167,6 @@ const STAINS: [(&str, [&str; 9]); 10] = [
         "..#.#.#..",
         ".#..#..#.",
         "....#....",
-    ]),
-    ("Shocked", [
-        "....###..",
-        "...###...",
-        "..###....",
-        ".#######.",
-        "...###...",
-        "..###....",
-        ".###.....",
-        ".##......",
-        ".........",
     ]),
     ("Polymorphed", [
         ".##...##.",
@@ -445,6 +402,29 @@ pub fn hex(s: &str) -> Option<Color> {
 }
 
 impl Theme {
+    pub(super) fn damage_icon(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        sign: crate::damage::Sign,
+        size: f32,
+    ) {
+        let Some(index) = crate::damage::SIGNS
+            .iter()
+            .position(|s| s.kind == sign.kind)
+        else {
+            return;
+        };
+        parent.spawn((
+            Node {
+                width: Val::Px(size),
+                height: Val::Px(size),
+                flex_shrink: 0.,
+                ..default()
+            },
+            ImageNode::new(self.damage_icons[index].clone()).with_color(sign.color()),
+        ));
+    }
+
     pub fn rune_icon(&self, id: &str, material: Option<&str>) -> Handle<Image> {
         let id = if id.starts_with("Carry · ") {
             "carry"
@@ -608,6 +588,12 @@ impl Theme {
             workbench: images.add(bench),
             swift: images.add(swift_icon()),
             small_clock: images.add(small_clock_icon()),
+            damage_icons: crate::damage::SIGNS.map(|s| {
+                images
+                    .add(pixel_icon(s.rows.map(|bits| {
+                        std::array::from_fn::<_, 7, _>(|x| bits & (64 >> x))
+                    })))
+            }),
             void: tok("noir.void", "#090A0F"),
             slate_bg: tok("noir.slate_bg", "#14181F"),
             slate_panel: tok("noir.slate_panel", "#1C232C"),
@@ -658,7 +644,21 @@ impl Theme {
             .unwrap_or(self.cyan)
     }
 
+    fn damage_stain(stain: &str) -> Option<usize> {
+        let kind = match stain {
+            "Burning" => sim::DamageKind::Burn,
+            "Corroding" => sim::DamageKind::Corrode,
+            "Choking" => sim::DamageKind::Choke,
+            "Shocked" => sim::DamageKind::Shock,
+            _ => return None,
+        };
+        crate::damage::SIGNS.iter().position(|s| s.kind == kind)
+    }
+
     pub fn stain_icon(&self, stain: &str) -> Handle<Image> {
+        if let Some(i) = Self::damage_stain(stain) {
+            return self.damage_icons[i].clone();
+        }
         let known = self.stain_icons.iter().find(|(n, _)| *n == stain);
         known
             .or(self.stain_icons.last())
@@ -666,15 +666,14 @@ impl Theme {
     }
 
     pub fn stain_color(&self, stain: &str) -> Color {
+        if let Some(i) = Self::damage_stain(stain) {
+            return crate::damage::SIGNS[i].color();
+        }
         let code = match stain {
             "Wet" => "#5BA4CF",
             "Oiled" => "#A66BFF",
-            "Burning" => "#FF8C24",
-            "Corroding" => "#80FF33",
             "Slimed" => "#4AE3C6",
-            "Choking" => "#5EDB4F",
             "Chilled" => "#CFEFFA",
-            "Shocked" => "#7DF2FF",
             "Polymorphed" => "#F542B3",
             _ => return self.amber,
         };

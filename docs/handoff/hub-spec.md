@@ -214,6 +214,13 @@ Working names; the PM lands the types.
   A member may sit out. When the admin starts the match, each seated client shows
   `3-2-1 Entering Match…`, leaves Practice or the Lab, and plays. After Post-Match everyone
   returns to the Lab; the party socket was never closed.
+- **The next match.** When the match in the party's room has a result, its members clear it as the
+  party's game. `New Room` in the summary then opens the party's next room: members in the Lab
+  follow with the usual countdown, and members still reading the summary get `Join Room`. If two
+  press `New Room` at once, whoever sits alone in the other room moves over. A room entered by an
+  outside code is never announced, and neither is the room that follows it. While friends play, a
+  member in the Lab sees that they are in a match and is not sent to it. The last one out of a
+  room clears it; while someone is still there, it stays the party's.
 - A member who misses the start can spectate; a turn-based match has no mid-match seat join.
 - Rooms, their lobby, their protocol and their tokens are untouched. A room can still be joined
   by code from outside any party.

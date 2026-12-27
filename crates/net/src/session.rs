@@ -636,9 +636,34 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         })
     }
 
-    /// Open-Session: immediately leaves `seat` (no grace; slot freed for reuse).
+    /// Lobby or Open-Session: immediately leaves `seat` (no grace; slot freed for reuse).
     pub fn leave_seat(&mut self, seat: SeatId) -> Result<(), NotConnected> {
         self.send(&ClientMsg::LeaveSeat(seat))
+    }
+
+    /// The player leaves the room for good. In the lobby their seats go at once, so nobody waits
+    /// for someone who left. A server from before this refuses the message, then sees the
+    /// connection close and keeps the seats, as it always did.
+    pub fn leave_for_good(&mut self) {
+        let waiting = self.state == SessionState::Lobby
+            && self.welcomed
+            && self.lobby.as_ref().is_some_and(|l| !l.started);
+        if waiting {
+            let mine: Vec<SeatId> = self
+                .owned_seats()
+                .into_iter()
+                .filter(|s| {
+                    self.lobby
+                        .as_ref()
+                        .is_some_and(|l| l.seats[usize::from(s.0)].kind == proto::SeatKind::Human)
+                })
+                .collect();
+            // From the last one: the seats after a freed one move up.
+            for seat in mine.into_iter().rev() {
+                let _ = self.leave_seat(seat);
+            }
+        }
+        self.leave();
     }
 
     /// Open-Session: requests an epoch restart (`Reset Arena` / `Reset Lab`, rate-limited 1/10 s).
@@ -1798,6 +1823,31 @@ mod tests {
             for c in clients.iter_mut() {
                 c.pump(*now);
             }
+        }
+    }
+
+    #[test]
+    fn leaving_for_good_frees_the_lobby_seats_and_a_lost_link_does_not() {
+        for for_good in [true, false] {
+            let (mut host, pending) = make_world();
+            let mut now = 0u64;
+            let mut a = join_player(&pending, "Host");
+            let mut b = join_player(&pending, "Guest");
+            pump_all(&mut host, &pending, &mut [&mut a, &mut b], &mut now, 4);
+            // Two people at one keyboard.
+            a.lobby_op(LobbyOp::AddLocalSeat).unwrap();
+            pump_all(&mut host, &pending, &mut [&mut a, &mut b], &mut now, 4);
+            assert_eq!(b.lobby().unwrap().seats.len(), 3);
+            if for_good {
+                a.leave_for_good();
+            } else {
+                a.leave();
+            }
+            pump_all(&mut host, &pending, &mut [&mut a, &mut b], &mut now, 4);
+            assert_eq!(a.state(), &SessionState::Ended);
+            let left = b.lobby().unwrap().seats.len();
+            assert_eq!(left, if for_good { 1 } else { 3 });
+            assert!(b.is_admin());
         }
     }
 

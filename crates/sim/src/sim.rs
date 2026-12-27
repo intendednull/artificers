@@ -69,7 +69,7 @@ use crate::{
 };
 
 use gas::GasField;
-pub use gas::{CLOUD_DAMAGE, FOG_LIGHTNING, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
+pub use gas::{CHARGED_MIST, CLOUD_DAMAGE, FOG_LIGHTNING, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
 pub use live::{LIVE_CELL_BUDGET, live_spell_cd_ticks, live_swift_cd as live_swift_cd_ticks};
 pub use lives::{
     DOWN_TICKS, DOWN_TOTAL_TICKS, LIVE_TRIAL_LIVES, LiveLife, RESPAWN_PICK_TICKS,
@@ -126,19 +126,22 @@ pub struct Sim {
     chunk_dirty: Vec<u8>,
     /// Chunks changed since the last [`Sim::drain_render_dirty`]. Not state.
     render_dirty: Vec<bool>,
-    /// The dirty rectangles being scanned this tick (taken from `state.awake`). Scratch.
+    /// The dirty rectangles being scanned this tick (taken from `awake`). Scratch.
     cur: Vec<Span>,
-    /// Per chunk, the cells woken for the next scan, inside `state.awake`. Not state.
-    woken: Vec<ca::WokenRows>,
+    /// Per chunk, the box round its cells in `state.woken`. Derived, not state.
+    awake: Vec<Span>,
     /// The woken cells of the chunks being scanned this tick, and where each chunk's are. Scratch.
     cur_woken: Vec<ca::WokenRows>,
     cur_slot: Vec<u16>,
-    /// The scan visits whole rectangles, not only woken cells: in a restored sim, and for tables with a
-    /// [`ca::restless`] material. The results are the same. Not state.
+    /// The scan visits whole rectangles, not only woken cells: for tables with a [`ca::restless`]
+    /// material. Follows from the tables.
     whole_rects: bool,
     /// Counts wakes, for the check of the visits left out. Not state.
     #[cfg(debug_assertions)]
     wakes: u64,
+    /// Whether to make that check: not in a restored sim.
+    #[cfg(debug_assertions)]
+    check_unwoken: bool,
     /// Scan position while the automaton runs; `None` outside the scan. Scratch.
     scan: Option<ca::ScanPos>,
     /// The last liquid cell that moved down in each column. Scratch.
@@ -155,6 +158,8 @@ pub struct Sim {
     /// Same isolation rules as the render-dirty rectangles.
     ball_traces: VecDeque<(u32, crate::view::BallTrace)>,
     warps: VecDeque<(u32, crate::Px, crate::view::WarpLanding)>,
+    /// [`Sim::world_stands`] for this tick. Not state.
+    stands: bool,
     /// Tick-local work budget shared by all trigger chains.
     emissions_left: u16,
     /// Optional non-state phase profiler clock (nanoseconds from the harness).
@@ -193,9 +198,8 @@ struct State {
     /// Wind in signed percent of the preset's maximum (`-100..=100`). The turn machine (A2)
     /// draws it per turn; until then it stays 0 outside fixtures.
     wind: i8,
-    /// Per chunk, the dirty rectangle to scan next tick (tech §2.3). State, because which cells
-    /// are updated is behaviour.
-    awake: Vec<Span>,
+    /// The cells to look at in the next scans (tech §2.3).
+    woken: ca::Woken,
     /// Pending effects, first-in first-out (tech §2.6 step 4).
     effects: VecDeque<Effect>,
     /// The lobby's choices (mode, HP, phase lengths, gravity, wind, sudden death).
@@ -533,7 +537,7 @@ impl Sim {
             cells: vec![Cell::AIR; usize::from(w) * usize::from(h)],
             seats,
             wind: 0,
-            awake: vec![Span::EMPTY; chunks],
+            woken: ca::Woken(vec![[0; CHUNK as usize]; chunks]),
             effects: VecDeque::new(),
             config: MatchConfig {
                 mode: crate::MatchMode::Sandbox,
@@ -569,11 +573,13 @@ impl Sim {
         Sim {
             whole_rects: ca::restless(&mats),
             mats,
-            woken: vec![[0; CHUNK as usize]; chunks],
+            awake: state.woken.spans(),
             cur_woken: Vec::new(),
             cur_slot: Vec::new(),
             #[cfg(debug_assertions)]
             wakes: 0,
+            #[cfg(debug_assertions)]
+            check_unwoken: true,
             liquid_falls: vec![ca::LiquidFall::default(); usize::from(state.w)],
             state,
             tables,
@@ -590,6 +596,7 @@ impl Sim {
             line_flashes: VecDeque::new(),
             ball_traces: VecDeque::new(),
             warps: VecDeque::new(),
+            stands: false,
             emissions_left: 256,
             #[cfg(feature = "profile")]
             prof_clock: None,
@@ -681,6 +688,9 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_start();
         self.announce(out);
+        self.stands = self.world_stands();
+        self.start_damage_tick();
+        let walk = self.stands.then(|| self.take_dealt());
 
         // 1. Input: applied only on interactive ticks.
         let intent = match needs {
@@ -696,6 +706,19 @@ impl Sim {
             _ => None,
         };
         let panic = self.state.turn.phase == TurnPhase::Retreat;
+        // A cast sets the world going at once, with its first damage tick.
+        self.stands = self.world_stands();
+        if let Some(walk) = walk {
+            if self.stands {
+                self.put_dealt(&walk);
+            } else {
+                self.stats.damage_tick = true;
+            }
+        }
+        let before = active.and_then(|id| self.artificer_index(id)).map(|i| {
+            let w = &self.state.artificers[i];
+            (i, (w.x, w.y))
+        });
 
         // 2. Artificers; 3. bodies; 4. effects, up to budget; 5. the automaton (its reactions queue
         // effects for next tick); 6. artificer–world contact; 7. the turn machine.
@@ -714,7 +737,11 @@ impl Sim {
         self.ca_step();
         #[cfg(feature = "profile")]
         self.prof_mark(4);
-        self.contact_artificers(out);
+        let mover = before.and_then(|(i, at)| {
+            let w = &self.state.artificers[i];
+            ((w.x, w.y) != at).then_some(w.id)
+        });
+        self.contact_artificers(mover, out);
         self.burn_final_tide(out);
         #[cfg(feature = "profile")]
         self.prof_mark(5);
@@ -794,7 +821,7 @@ impl Sim {
         // Serialising plain owned data directly into the hasher cannot fail.
         let _ = postcard::serialize_with_flavor(
             &(
-                &s.awake,
+                &s.woken,
                 &s.bodies,
                 &s.strokes,
                 &s.watches,
@@ -825,7 +852,7 @@ impl Sim {
         let stroke_bytes: usize = s.strokes.iter().map(|st| st.pts.len() * 4 + 32).sum();
         let cap = 32
             + s.cells.len() * 4
-            + s.awake.len() * 8
+            + s.woken.0.len() * 130
             + s.effects.len() * 24
             + s.books.len() * 512
             + s.artificers.len() * 128
@@ -1218,23 +1245,6 @@ impl Sim {
         }
         Ok(())
     }
-
-    fn spans_in_bounds(&self) -> bool {
-        let (w, h) = (self.state.w, self.state.h);
-        self.state.awake.iter().enumerate().all(|(ci, sp)| {
-            if sp.is_empty() {
-                return true;
-            }
-            let ci = ci as u16; // at most 32 × 18 chunks
-            let (bx, by) = ((ci % self.cw) * CHUNK, (ci / self.cw) * CHUNK);
-            sp.x0 <= sp.x1
-                && sp.y0 <= sp.y1
-                && bx + u16::from(sp.x1) < w
-                && by + u16::from(sp.y1) < h
-                && sp.x1 < CHUNK as u8
-                && sp.y1 < CHUNK as u8
-        })
-    }
 }
 
 /// An INV-4 failure: where, what, and why.
@@ -1382,7 +1392,7 @@ mod tests {
         buf.push(s.wind as u8);
         buf.extend_from_slice(
             &postcard::to_allocvec(&(
-                &s.awake,
+                &s.woken,
                 &s.bodies,
                 &s.strokes,
                 &s.watches,

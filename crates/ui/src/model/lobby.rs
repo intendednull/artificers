@@ -197,6 +197,11 @@ fn add_seat_op(local: bool, live: bool, cycle: u8) -> LobbyOp {
 pub(super) struct LobbyForms {
     pub(super) create_name: String,
     create_mode: u8,
+    /// The player picked `create_mode`; until then a party of three or more starts with
+    /// Arcane Party.
+    mode_chosen: bool,
+    /// `New Room` after a relay match: the match's rules and map, for the room being created.
+    pub(super) next_setup: Option<(sim::MatchConfig, Option<sim::BlobHash>)>,
     /// What the pending `CreateRoom` asked for.
     pub(super) creating: Option<RoomTransport>,
     pub(super) join_code: String,
@@ -426,6 +431,7 @@ impl UiModel {
         let pos = |opts: &[&str]| opts.iter().position(|o| *o == option).unwrap_or(0);
         if id.as_str() == "select.create.mode" {
             self.lobby.create_mode = pos(MODES) as u8;
+            self.lobby.mode_chosen = true;
             return Vec::new();
         }
         if id.as_str() == "select.create.visibility" {
@@ -618,7 +624,7 @@ impl UiModel {
         }
     }
 
-    fn submit_create(&mut self, transport: RoomTransport) -> Vec<UiEffect> {
+    pub(super) fn submit_create(&mut self, transport: RoomTransport) -> Vec<UiEffect> {
         let name = self.lobby.create_name.trim().to_owned();
         if name.is_empty() {
             self.reject(ids::ERR_CREATE_EMPTY_NAME, "Enter a display name");
@@ -689,7 +695,9 @@ impl UiModel {
                 .room
                 .as_ref()
                 .is_some_and(|r| r.kind == RoomKind::P2pGuest);
-            let msg = if code == E::BadToken {
+            let msg = if code == E::InProgress {
+                "The match started while you were away"
+            } else if code == E::BadToken {
                 "You were removed from the room"
             } else if code == E::RateLimited && is_p2p_guest {
                 "Your connection could not keep up with the match"
@@ -825,8 +833,29 @@ impl UiModel {
                 "—".into()
             }
         });
-        // Auto-equip the player's most recently saved custom map when hosting a new room.
-        if seat == Some(lobby.admin)
+        // The room after a match plays by the same rules on the same map. A map this player does
+        // not have stays behind, with the gravity and wind that belong to it.
+        let next = self
+            .lobby
+            .next_setup
+            .take()
+            .filter(|_| kind == RoomKind::Relay && pending == Some(Pending::Create));
+        if let Some((mut cfg, level)) = next
+            && seat == Some(lobby.admin)
+            && !lobby.started
+        {
+            match level.and_then(|l| Some((l, self.arena_name(Some(l))?))) {
+                Some((level, name)) => {
+                    map_name = name;
+                    out.push(UiEffect::Lobby(LobbyOp::SetLevel(level)));
+                }
+                None => {
+                    cfg.gravity = lobby.config.gravity;
+                    cfg.wind = lobby.config.wind;
+                }
+            }
+            out.push(UiEffect::Lobby(LobbyOp::SetConfig(cfg)));
+        } else if seat == Some(lobby.admin)
             && !lobby.started
             && matches!(kind, RoomKind::Local | RoomKind::Relay | RoomKind::P2pHost)
             && let Some(slot) = self.preferred_map
@@ -1526,6 +1555,16 @@ impl UiModel {
         v.put(ids::BTN_LOBBY_LEAVE, UiNode::new(Role::Button, "Leave"));
     }
 
+    /// The mode `Create Room` offers first.
+    pub(super) fn suggest_create_mode(&mut self) {
+        if !self.lobby.mode_chosen {
+            let online = self
+                .party()
+                .map_or(0, |p| p.members.iter().filter(|m| m.online).count());
+            self.lobby.create_mode = if online >= 3 { 2 } else { 0 };
+        }
+    }
+
     pub(super) fn view_lobby_modal(&self, v: &mut View, m: Modal) {
         let f = &self.lobby;
         match m {
@@ -1536,11 +1575,9 @@ impl UiModel {
                 );
                 v.put(
                     ids::SELECT_CREATE_VISIBILITY,
-                    UiNode::new(
-                        Role::Select,
-                        "Visibility (Public Room: No public directory in v1)",
-                    )
-                    .val(VISIBILITY[0]),
+                    UiNode::new(Role::Select, "Visibility")
+                        .val(VISIBILITY[0])
+                        .tip("Friends join with the room's link or code"),
                 );
                 v.put(
                     ids::SELECT_CREATE_MODE,

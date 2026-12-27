@@ -502,9 +502,8 @@ impl Ctx {
                     rate: s.rate,
                 }),
                 contact_damage: m.contact_damage.map(|d| ContactDamage {
-                    hp_per_second: d.hp_per_second,
+                    per_tick: d.per_tick,
                     kind: d.kind,
-                    turn_cap: d.turn_cap,
                 }),
                 rubble,
                 burn,
@@ -1004,14 +1003,14 @@ impl Ctx {
                     rise_px,
                     mat,
                     warning_rounds,
-                    hp_per_second,
+                    per_tick,
                 } => self
                     .mat(F, "LavaTide", mat)
                     .map(|mat| CalamityProps::LavaTide {
                         rise_px: *rise_px,
                         mat,
                         warning_rounds: *warning_rounds,
-                        hp_per_second: *hp_per_second,
+                        per_tick: *per_tick,
                     }),
             };
             let Some(props) = props else { continue };

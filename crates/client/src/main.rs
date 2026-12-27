@@ -9,11 +9,13 @@ mod audio;
 mod bench;
 mod biome;
 mod camera;
+mod cast_hint;
 mod churn;
 mod clipboard;
 mod config;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod console;
+mod damage;
 mod early_input;
 #[cfg(not(target_arch = "wasm32"))]
 mod element_clips;
@@ -105,7 +107,7 @@ fn main() {
         shell::ShellPlugin,
         lifecycle::LifecyclePlugin,
         sprite_fix::SpriteQuadFixPlugin,
-        respawn_pick::RespawnPickPlugin,
+        (respawn_pick::RespawnPickPlugin, cast_hint::CastHintPlugin),
         early_input::EarlyInputPlugin,
     ))
     .run();

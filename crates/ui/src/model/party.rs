@@ -15,8 +15,19 @@ use super::{Modal, NodeExt, Pending, Screen, UiModel, View, on_off};
 use crate::ids::{self, QaId};
 use crate::{LayoutMode, PartyConnStatus, PartyOp, PartyUiEvent, Role, UiEffect, UiNode};
 
+/// What `btn.party.play` does.
+enum PartyPlay {
+    /// Go to the room a friend opened.
+    Join(RoomCode),
+    /// Open one, and the party follows.
+    Open,
+}
+
 /// Countdown length (ms) for the 3-2-1 party match-launch auto-follow banner.
 pub const FOLLOW_COUNTDOWN_MS: u32 = 3_000;
+
+/// How long the server may show an old presence before we send ours again (ms).
+const PRESENCE_RETRY_MS: u32 = 2_000;
 
 /// Active match-launch follow prompt when a party member announces a game room.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,10 +75,69 @@ pub struct PartyUiState {
     /// until the player manually clicks `Join Now` or leaves/rejoins the party.
     follow_opted_out: bool,
     last_sent_presence: Option<Presence>,
+    /// How long the server has shown us somewhere else than we are.
+    presence_wrong_ms: u32,
     launch: Option<GameLaunch>,
+    /// The room we are in, once the party itself has named it as its game. Only then may the
+    /// room that follows it be announced: a room entered by an outside code stays private.
+    shared_room: Option<RoomCode>,
+    /// `New Room` was pressed after a party match, and the new room is not settled yet.
+    regroup: bool,
 }
 
 impl PartyUiState {
+    /// Forgets everything about rooms that belonged to the party just left.
+    fn forget_rooms(&mut self) {
+        self.follow = None;
+        self.launch = None;
+        self.dismissed_game = None;
+        self.follow_opted_out = false;
+        self.shared_room = None;
+        self.regroup = false;
+    }
+
+    /// The party's current game room, if its code is well formed.
+    fn game(&self) -> Option<RoomCode> {
+        let raw = self.state.as_ref()?.game.as_ref()?;
+        normalize_activity_room_code(&raw.0)
+    }
+
+    /// The slot a launch meant to take is still as it was, or has been cleared since (the match
+    /// before it ended meanwhile). Another room in it is somebody else's launch.
+    fn slot_open(&self, replacing: &Option<RoomCode>) -> bool {
+        let game = self.state.as_ref().and_then(|p| p.game.as_ref());
+        game.is_none() || game == replacing.as_ref()
+    }
+
+    /// The party's match has begun: somebody plays and nobody waits in a room any more.
+    fn game_running(&self) -> bool {
+        let Some(p) = &self.state else { return false };
+        let any = |want| {
+            p.members
+                .iter()
+                .any(|m| Some(m.id) != self.me && m.online && m.presence == want)
+        };
+        any(Presence::InMatch) && !any(Presence::AtStation(Presence::STATION_SIMULATOR))
+    }
+
+    /// Who to name for the party's room: a member waiting in it, else the leader.
+    fn host_name(&self) -> String {
+        let name = self.state.as_ref().and_then(|p| {
+            let waiting = |m: &&proto::PartyMember| {
+                Some(m.id) != self.me
+                    && m.online
+                    && m.presence == Presence::AtStation(Presence::STATION_SIMULATOR)
+            };
+            let leader = p.members.iter().find(|m| m.id == p.leader);
+            leader
+                .filter(waiting)
+                .or_else(|| p.members.iter().find(waiting))
+                .or(leader)
+                .map(|m| m.name.clone())
+        });
+        name.unwrap_or_else(|| "Party".to_owned())
+    }
+
     pub fn is_leader(&self) -> bool {
         matches!((self.me, &self.state), (Some(me), Some(s)) if s.leader == me)
     }
@@ -335,13 +405,25 @@ impl UiModel {
                     format!("#p={code}"),
                 )
             }
+            "btn.party.play" => match self.party_play() {
+                Some(PartyPlay::Join(room)) => {
+                    self.party.follow_opted_out = false;
+                    self.join_party_room(room)
+                }
+                Some(PartyPlay::Open) => {
+                    self.modals.clear();
+                    self.suggest_create_mode();
+                    self.lobby.create_name = self.profile_name.clone();
+                    self.lobby.next_setup = None;
+                    self.submit_create(crate::RoomTransport::Relay)
+                }
+                None => Vec::new(),
+            },
             "btn.party.leave" => {
                 self.party.conn = PartyConnStatus::Disconnected;
                 self.party.me = None;
                 self.party.state = None;
-                self.party.follow = None;
-                self.party.dismissed_game = None;
-                self.party.follow_opted_out = false;
+                self.party.forget_rooms();
                 self.party.last_sent_presence = None;
                 if matches!(
                     self.pending(),
@@ -421,7 +503,39 @@ impl UiModel {
         if self.screen == Screen::Replay || self.party.conn != PartyConnStatus::Connected {
             return Vec::new();
         }
-        if matches!(self.screen, Screen::Match { sandbox: false }) {
+        let mut out = self.party_presence_retry(dt_ms);
+        if self.party.regroup {
+            out.extend(self.party_regroup());
+            return out;
+        }
+        out.extend(self.party_follow_tick(dt_ms));
+        out
+    }
+
+    /// The server drops a presence that follows others too quickly. Friends decide by it whether
+    /// a match runs, so say it again until it is right.
+    fn party_presence_retry(&mut self, dt_ms: u32) -> Vec<UiEffect> {
+        let want = self.my_presence();
+        let wrong = self.party.state.as_ref().is_some_and(|p| {
+            p.members
+                .iter()
+                .any(|m| Some(m.id) == self.party.me && m.presence != want)
+        });
+        if !wrong {
+            self.party.presence_wrong_ms = 0;
+            return Vec::new();
+        }
+        self.party.presence_wrong_ms = self.party.presence_wrong_ms.saturating_add(dt_ms);
+        if self.party.presence_wrong_ms < PRESENCE_RETRY_MS {
+            return Vec::new();
+        }
+        self.party.presence_wrong_ms = 0;
+        self.party.last_sent_presence = None;
+        self.party_on_screen_changed()
+    }
+
+    fn party_follow_tick(&mut self, dt_ms: u32) -> Vec<UiEffect> {
+        if self.in_running_match() {
             self.party.follow = None;
             return Vec::new();
         }
@@ -431,6 +545,7 @@ impl UiModel {
             || self.screen != Screen::Title
             || !self.modals.is_empty()
             || self.pending().is_some()
+            || self.party.game_running()
         {
             return Vec::new();
         }
@@ -449,10 +564,125 @@ impl UiModel {
         }
     }
 
+    /// What friends see of us. Reading the summary is no longer being in the match.
+    fn my_presence(&self) -> Presence {
+        match self.screen {
+            Screen::Match { sandbox: false } if !self.in_running_match() => Presence::InLab,
+            screen => screen_presence(screen),
+        }
+    }
+
+    /// A real match that is still being played here, not its summary.
+    fn in_running_match(&self) -> bool {
+        matches!(self.screen, Screen::Match { sandbox: false }) && self.hud.post_facts().is_none()
+    }
+
+    /// Two friends pressed `New Room` at once: the party takes one room, and whoever sits alone
+    /// in the other joins it.
+    fn party_regroup(&mut self) -> Vec<UiEffect> {
+        if self.pending().is_some() {
+            return Vec::new();
+        }
+        let Some(room) = self
+            .room
+            .as_ref()
+            .filter(|_| self.screen == Screen::LobbyRoom)
+        else {
+            self.party.regroup = false;
+            return Vec::new();
+        };
+        let people = room
+            .lobby
+            .seats
+            .iter()
+            .filter(|s| s.kind == proto::SeatKind::Human)
+            .count();
+        let Some(game) = self.party.game() else {
+            return Vec::new();
+        };
+        self.party.regroup = false;
+        if people > 1 || room.lobby.room == game || self.party.game_running() {
+            return Vec::new();
+        }
+        self.join_party_room(game)
+    }
+
+    /// Joins the party's room `game`, also after sitting it out.
+    fn join_party_room(&mut self, game: RoomCode) -> Vec<UiEffect> {
+        self.party.dismissed_game = None;
+        self.party.follow = Some(FollowPrompt {
+            room: game,
+            leader_name: self.party.host_name(),
+            remaining_ms: 0,
+            auto_join: false,
+        });
+        self.accept_party_follow()
+    }
+
+    /// What the party panel's button does here. Only in the Lab or Practice: at a workbench it
+    /// would throw a draft away.
+    fn party_play(&self) -> Option<PartyPlay> {
+        let free = matches!(self.screen, Screen::Title | Screen::Match { sandbox: true })
+            && self.room.is_none()
+            && self.party.conn == PartyConnStatus::Connected;
+        if !free || self.party.game_running() {
+            return None;
+        }
+        let p = self.party.state.as_ref()?;
+        if let Some(game) = self.party.game() {
+            return Some(PartyPlay::Join(game));
+        }
+        let friends = p.members.iter().filter(|m| m.online).count() >= 2;
+        (friends && self.party.can_launch()).then_some(PartyPlay::Open)
+    }
+
+    /// `New Room` after a relay match in `finished`. Effects if the party already waits in its
+    /// next room; otherwise the new room is announced once it exists, but only if `finished`
+    /// was the party's own.
+    pub(super) fn party_next_match(&mut self, finished: &RoomCode) -> Option<Vec<UiEffect>> {
+        if self.party_next_room().is_some() {
+            return Some(self.accept_party_follow());
+        }
+        self.party.regroup = self.party.conn == PartyConnStatus::Connected
+            && self.party.can_launch()
+            && self.party.shared_room.as_ref() == Some(finished);
+        None
+    }
+
+    /// The name of whoever opened the party's next room, while it can be joined.
+    pub(super) fn party_next_room(&self) -> Option<&str> {
+        let f = self.party.follow.as_ref()?;
+        (self.party.conn == PartyConnStatus::Connected && !self.party.game_running())
+            .then_some(f.leader_name.as_str())
+    }
+
+    /// The match in our room has a result. The party's game is over, so nobody is sent to it.
+    pub(super) fn party_on_match_over(&mut self) -> Vec<UiEffect> {
+        let Some(room) = self.room.as_ref().map(|r| r.lobby.room.clone()) else {
+            return Vec::new();
+        };
+        self.party_clear_game(&room)
+    }
+
+    fn party_clear_game(&self, room: &RoomCode) -> Vec<UiEffect> {
+        if self.party.conn == PartyConnStatus::Connected
+            && self.party.can_launch()
+            && self.party.shared_room.as_ref() == Some(room)
+            && self.party.game().as_ref() == Some(room)
+        {
+            vec![UiEffect::Party(PartyOp::ClearGame { room: room.clone() })]
+        } else {
+            Vec::new()
+        }
+    }
+
     fn accept_party_follow(&mut self) -> Vec<UiEffect> {
-        // Never pull the player out of a real live match.
-        if matches!(self.screen, Screen::Match { sandbox: false }) {
+        // Never pull the player out of a real live match, nor send them to one they cannot join.
+        if self.in_running_match() {
             self.party.follow = None;
+            return Vec::new();
+        }
+        if self.party.game_running() {
             return Vec::new();
         }
         let Some(f) = self.party.follow.take() else {
@@ -485,6 +715,9 @@ impl UiModel {
             out.push(UiEffect::LeaveRoom);
             self.hud = super::HudState::default();
         }
+        if matches!(self.screen, Screen::Match { .. } | Screen::LobbyRoom) {
+            self.screen = Screen::Title;
+        }
         self.modals.clear();
         self.clear_errs("err.");
         self.set_pending(Pending::Join);
@@ -503,6 +736,15 @@ impl UiModel {
                     Some(Pending::PartyCreate | Pending::PartyJoin)
                 ) {
                     self.pending = None;
+                }
+                if self
+                    .party
+                    .state
+                    .as_ref()
+                    .is_some_and(|p| p.code != state.code)
+                {
+                    self.party.shared_room = None;
+                    self.party.regroup = false;
                 }
                 self.party.conn = PartyConnStatus::Connected;
                 self.party.me = Some(member_id);
@@ -552,10 +794,7 @@ impl UiModel {
                 self.party.conn = PartyConnStatus::Disconnected;
                 self.party.me = None;
                 self.party.state = None;
-                self.party.follow = None;
-                self.party.launch = None;
-                self.party.dismissed_game = None;
-                self.party.follow_opted_out = false;
+                self.party.forget_rooms();
                 self.party.last_sent_presence = None;
                 if matches!(ended, PartyUiEvent::Kicked) {
                     self.toast(ids::TOAST_PARTY_NOTICE, "You were removed from the party");
@@ -588,9 +827,7 @@ impl UiModel {
                 self.party.conn = PartyConnStatus::Disconnected;
                 self.party.me = None;
                 self.party.state = None;
-                self.party.follow = None;
-                self.party.dismissed_game = None;
-                self.party.follow_opted_out = false;
+                self.party.forget_rooms();
                 self.party.last_sent_presence = None;
                 if self.modals.contains(&Modal::Party) {
                     self.reject(ids::ERR_PARTY_FAILED, reason);
@@ -619,16 +856,17 @@ impl UiModel {
         };
         // Already in this game room, already in a real match, or explicitly dismissed.
         let in_same_room = self.room.as_ref().is_some_and(|r| r.lobby.room == game);
-        let in_live_match = matches!(self.screen, Screen::Match { sandbox: false });
-        if in_same_room || in_live_match || self.party.dismissed_game.as_ref() == Some(&game) {
+        if in_same_room {
+            self.party.shared_room = Some(game.clone());
+        }
+        if in_same_room
+            || self.in_running_match()
+            || self.party.dismissed_game.as_ref() == Some(&game)
+        {
             self.party.follow = None;
             return;
         }
-        let leader_name = p
-            .members
-            .iter()
-            .find(|m| m.id == p.leader)
-            .map_or_else(|| "Party".to_owned(), |m| m.name.clone());
+        let leader_name = self.party.host_name();
         if let Some(f) = &mut self.party.follow
             && f.room == game
         {
@@ -636,6 +874,15 @@ impl UiModel {
             return;
         }
         let auto_join = !self.party.follow_opted_out;
+        // The banner is in the Lab. At a workbench, a short word says where to go.
+        if matches!(
+            self.screen,
+            Screen::Spellcraft | Screen::PixelWardrobe | Screen::WorldCanvas
+        ) && !self.party.game_running()
+        {
+            let text = format!("{leader_name} opened a room · Return to the Lab to join");
+            self.toast(ids::TOAST_PARTY_NOTICE, &text);
+        }
         self.party.follow = Some(FollowPrompt {
             room: game,
             leader_name,
@@ -647,12 +894,13 @@ impl UiModel {
     /// Record intent when the UI emits the request. By the time RoomJoined
     /// arrives a party may have changed and the room may already have an admin.
     pub(super) fn party_track_launch(&mut self, effects: &[UiEffect]) {
-        // Following another player, changing rooms and ordinary rematches
-        // (LeaveRoom + CreateRoom) are not requests to launch a party game.
-        if effects
-            .iter()
-            .any(|e| matches!(e, UiEffect::LeaveRoom | UiEffect::JoinRoom { .. }))
-        {
+        // Following another player, changing rooms and rematches of an outside
+        // room (LeaveRoom + CreateRoom) are not requests to launch a party game.
+        // After the party's own match, `New Room` is one (`regroup`).
+        if effects.iter().any(|e| {
+            matches!(e, UiEffect::JoinRoom { .. })
+                || matches!(e, UiEffect::LeaveRoom) && !self.party.regroup
+        }) {
             self.party.launch = None;
             return;
         }
@@ -690,7 +938,7 @@ impl UiModel {
                     self.pending() == Some(Pending::Create)
                         && self.party.conn == PartyConnStatus::Connected
                         && self.party.can_launch()
-                        && self.party().and_then(|p| p.game.as_ref()) == replacing.as_ref()
+                        && self.party.slot_open(replacing)
                         && (!from_dialog || self.modals.contains(&Modal::LobbyCreate))
                 }
                 LaunchStage::Announced(code) => self
@@ -713,6 +961,7 @@ impl UiModel {
         if self.party.follow.as_ref().is_some_and(|f| f.room == code) {
             self.party.follow = None;
         }
+        self.party.shared_room = self.party.game().filter(|g| *g == code);
         let Some(launch) = &self.party.launch else {
             return Vec::new();
         };
@@ -726,12 +975,12 @@ impl UiModel {
             || self.party.conn != PartyConnStatus::Connected
             || !self.party.can_launch()
             || !self.party.same_membership(launch)
-            || self.party().and_then(|p| p.game.as_ref()) != replacing.as_ref()
+            || !self.party.slot_open(replacing)
             || replacing.as_ref() == Some(&code)
         {
             return Vec::new();
         }
-        let replacing = replacing.clone();
+        let replacing = self.party().and_then(|p| p.game.clone());
         if let Some(launch) = &mut self.party.launch {
             launch.stage = LaunchStage::Announced(code.clone());
         }
@@ -741,36 +990,45 @@ impl UiModel {
         })]
     }
 
-    /// Called when leaving a room (`go_title`): leaves the party intact, and clears `party.game`
-    /// if we launched it.
-    pub(super) fn party_on_room_left(
-        &mut self,
-        old: Option<(RoomKind, RoomCode)>,
-    ) -> Vec<UiEffect> {
-        let mut out = Vec::new();
-        if let Some(launch) = self.party.launch.take()
-            && self.party.same_membership(&launch)
-            && let LaunchStage::Announced(hosted) = launch.stage
-            && let Some((RoomKind::Relay, code)) = old
-            && hosted == code
-            && self.party.conn == PartyConnStatus::Connected
-            && self.party.can_launch()
-            && self.party.state.as_ref().and_then(|p| p.game.as_ref()) == Some(&code)
-        {
-            out.push(UiEffect::Party(PartyOp::ClearGame { room: code }));
+    /// Called when leaving a room (`go_title`): leaves the party intact. The last person out of
+    /// the party's room clears `party.game`; while others stay, the room is still the party's.
+    /// We are not asked back into a room we just left.
+    pub(super) fn party_on_room_left(&mut self, old: Option<super::RoomState>) -> Vec<UiEffect> {
+        self.party.launch = None;
+        self.party.regroup = false;
+        let Some(room) = old.filter(|r| r.kind == RoomKind::Relay) else {
+            self.party.shared_room = None;
+            return Vec::new();
+        };
+        let code = room.lobby.room.clone();
+        let me = room.my_seat().and_then(|s| s.owner);
+        let others = room
+            .lobby
+            .seats
+            .iter()
+            .any(|s| s.kind == proto::SeatKind::Human && s.owner.is_some() && s.owner != me);
+        let out = if others {
+            Vec::new()
+        } else {
+            self.party_clear_game(&code)
+        };
+        self.party.shared_room = None;
+        if self.party.game().as_ref() == Some(&code) {
+            self.party.dismissed_game = Some(code);
+            self.party.follow = None;
         }
         out
     }
 
     /// Syncs our screen presence to the party socket when connected and changed.
     pub(super) fn party_on_screen_changed(&mut self) -> Vec<UiEffect> {
-        if matches!(self.screen, Screen::Match { sandbox: false }) {
+        if self.in_running_match() {
             self.party.follow = None;
         }
         if self.party.conn != PartyConnStatus::Connected || self.party.state.is_none() {
             return Vec::new();
         }
-        let want = screen_presence(self.screen);
+        let want = self.my_presence();
         if self.party.last_sent_presence == Some(want) {
             return Vec::new();
         }
@@ -850,6 +1108,17 @@ impl UiModel {
         let Some(f) = &self.party.follow else {
             return;
         };
+        if self.party.game_running() {
+            // They are playing. The next room brings its own countdown.
+            v.put(
+                ids::PANEL_PARTY_FOLLOW,
+                UiNode::new(Role::Panel, "Party Match Running").val(format!(
+                    "{} is in a match · You join the next one",
+                    f.leader_name
+                )),
+            );
+            return;
+        }
         let val = if f.auto_join && self.screen == Screen::Title {
             let secs = f.remaining_ms.div_ceil(1000).clamp(1, 3);
             format!(
@@ -988,6 +1257,19 @@ impl UiModel {
                             .tip("Allow any member to broadcast a match room to the party"),
                     );
                 }
+                match self.party_play() {
+                    Some(PartyPlay::Join(_)) => v.put(
+                        ids::BTN_PARTY_PLAY,
+                        UiNode::new(Role::Button, "Join room")
+                            .tip(format!("Go to {}'s room", self.party.host_name())),
+                    ),
+                    Some(PartyPlay::Open) => v.put(
+                        ids::BTN_PARTY_PLAY,
+                        UiNode::new(Role::Button, "Play together")
+                            .tip("Open a room. Everyone in the Lab follows"),
+                    ),
+                    None => {}
+                }
                 v.put(
                     ids::BTN_PARTY_LEAVE,
                     UiNode::new(Role::Button, "Leave Party")
@@ -1056,6 +1338,12 @@ mod tests {
         }
         assert!(sh.model.party.is_leader());
         sh
+    }
+
+    fn joins(effects: &[UiEffect]) -> bool {
+        effects
+            .iter()
+            .any(|e| matches!(e, UiEffect::JoinRoom { .. }))
     }
 
     fn publishes(effect: &UiEffect) -> bool {
@@ -1231,7 +1519,7 @@ mod tests {
         let remaining = writing.party_follow_remaining_ms();
         assert!(remaining.is_some());
         writing.set_feedback_active(true);
-        assert!(writing.party_tick(60_000).is_empty());
+        assert!(!joins(&writing.party_tick(60_000)));
         assert_eq!(writing.party_follow_remaining_ms(), remaining);
         writing.set_feedback_active(false);
         writing.party_tick(1);
@@ -1294,13 +1582,13 @@ mod tests {
         ] {
             let mut busy = sh.model.clone();
             busy.screen = screen;
-            assert!(busy.party_tick(10_000).is_empty());
+            assert!(!joins(&busy.party_tick(10_000)));
             assert_eq!(busy.screen(), screen);
             assert_eq!(busy.party_follow_remaining_ms(), Some(3_000));
         }
         let mut reading = sh.model.clone();
         reading.open(super::super::Modal::HubSimulator);
-        assert!(reading.party_tick(10_000).is_empty());
+        assert!(!joins(&reading.party_tick(10_000)));
         assert_eq!(reading.party_follow_remaining_ms(), Some(3_000));
         let snap = sh.snapshot();
         assert_eq!(
@@ -1343,5 +1631,563 @@ mod tests {
             sh.model.party().is_some(),
             "party must remain intact after leaving match/lobby"
         );
+    }
+
+    /// Friends in one party on a real party server and real rooms, without a network. Each has
+    /// their own UI model; effects become messages as the client sends them.
+    struct Friends {
+        ui: Vec<super::super::UiModel>,
+        party: proto::PartyCore,
+        rooms: Vec<(RoomCode, proto::RoomCore)>,
+        /// The room (index into `rooms`) and connection of each friend.
+        at: Vec<Option<(usize, proto::ConnId)>>,
+        fresh: u8,
+        now: u64,
+        /// Server version from before `LeaveSeat` meant anything in a lobby.
+        old_server: bool,
+        failed: Vec<(usize, proto::ErrorCode)>,
+        /// Effects still to send, in order, and whether somebody is sending them.
+        queue: std::collections::VecDeque<(usize, UiEffect)>,
+        sending: bool,
+    }
+
+    impl Friends {
+        fn new(names: &[&str]) -> Friends {
+            let cfg = proto::PartyConfig::from_secret(PartySecret([7; 16]));
+            let mut f = Friends {
+                ui: Vec::new(),
+                party: proto::PartyCore::new(cfg),
+                rooms: Vec::new(),
+                at: Vec::new(),
+                fresh: 0,
+                now: 0,
+                old_server: false,
+                failed: Vec::new(),
+                queue: std::collections::VecDeque::new(),
+                sending: false,
+            };
+            for name in names {
+                f.arrive(name);
+            }
+            f
+        }
+
+        fn bytes(&mut self) -> [u8; 16] {
+            self.fresh += 1;
+            [self.fresh; 16]
+        }
+
+        /// Somebody opens the party link in a new page.
+        fn arrive(&mut self, name: &str) -> usize {
+            let mut m = HeadlessShell::stub().model;
+            m.profile_name = name.into();
+            self.ui.push(m);
+            self.at.push(None);
+            let i = self.ui.len() - 1;
+            let fresh = self.bytes();
+            let hello = proto::PartyClientMsg::Hello {
+                proto: proto::PARTY_PROTO_VERSION,
+                code: derive_party_code(&PartySecret([7; 16])),
+                token: None,
+                secret: None,
+                name: name.into(),
+            };
+            let outs = self
+                .party
+                .handle(self.now, proto::ConnId(i as u16), hello, fresh);
+            self.party_out(outs);
+            i
+        }
+
+        fn party_out(&mut self, outs: Vec<proto::PartyOut>) {
+            for o in outs {
+                let proto::PartyOut::Send(to, msg) = o else {
+                    continue;
+                };
+                let ev = match msg {
+                    proto::PartyServerMsg::Welcome {
+                        member_id, state, ..
+                    } => PartyUiEvent::Welcome {
+                        member_id,
+                        state: Box::new(state),
+                    },
+                    proto::PartyServerMsg::State(s) => PartyUiEvent::State(Box::new(s)),
+                    _ => continue,
+                };
+                self.act(to.0 as usize, UiAction::Party(ev));
+            }
+        }
+
+        fn room_out(&mut self, room: usize, outs: Vec<proto::Out>) {
+            for o in outs {
+                let proto::Out::Send(to, msg) = o else {
+                    continue;
+                };
+                let Some(i) = self.at.iter().position(|a| *a == Some((room, to))) else {
+                    continue;
+                };
+                match msg {
+                    proto::ServerMsg::Welcome { lobby, seat, .. } => self.act(
+                        i,
+                        UiAction::RoomJoined {
+                            lobby: Box::new(lobby),
+                            seat,
+                        },
+                    ),
+                    proto::ServerMsg::LobbyState(l) => {
+                        self.act(i, UiAction::LobbyChanged(Box::new(l)));
+                    }
+                    proto::ServerMsg::Error { code } => {
+                        self.failed.push((i, code));
+                        self.at[i] = None;
+                        self.act(i, UiAction::JoinFailed(code));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        fn enter(&mut self, i: usize, room: usize, name: &str) {
+            let conn = proto::ConnId(100 + u16::from(self.fresh));
+            let fresh = self.bytes();
+            self.at[i] = Some((room, conn));
+            let hello = proto::ClientMsg::Hello {
+                proto: proto::PROTO_VERSION,
+                sim_id: 1,
+                room: self.rooms[room].0.clone(),
+                token: None,
+                name: name.into(),
+                role: proto::Role::Player,
+                resume_seq: None,
+            };
+            let outs = self.rooms[room].1.handle(self.now, conn, hello, fresh);
+            self.room_out(room, outs);
+        }
+
+        fn act(&mut self, i: usize, action: UiAction) {
+            for e in self.ui[i].update(action) {
+                self.queue.push_back((i, e));
+            }
+            if std::mem::replace(&mut self.sending, true) {
+                return;
+            }
+            while let Some((i, e)) = self.queue.pop_front() {
+                self.effect(i, e);
+            }
+            self.sending = false;
+        }
+
+        fn effect(&mut self, i: usize, e: UiEffect) {
+            use proto::{ActivityKind::Game, ClientMsg, PartyClientMsg as M};
+            match e {
+                UiEffect::LeaveRoom => {
+                    let Some((room, conn)) = self.at[i].take() else {
+                        return;
+                    };
+                    let lobby = self.rooms[room].1.lobby();
+                    let seat = lobby.seats.iter().position(|s| s.owner == Some(conn));
+                    if let Some(s) = seat.filter(|_| !lobby.started && !self.old_server) {
+                        let msg = ClientMsg::LeaveSeat(sim::SeatId(s as u8));
+                        let outs = self.rooms[room].1.handle(self.now, conn, msg, [0; 16]);
+                        self.room_out(room, outs);
+                    }
+                    let outs = self.rooms[room].1.closed(self.now, conn);
+                    self.room_out(room, outs);
+                }
+                UiEffect::CreateRoom { name, .. } => {
+                    let code = RoomCode(format!("23456{}", self.rooms.len() + 2));
+                    let cfg = proto::RoomConfig::new(code.clone(), proto::RoomKind::Relay);
+                    self.rooms.push((code, proto::RoomCore::new(cfg)));
+                    self.enter(i, self.rooms.len() - 1, &name);
+                }
+                UiEffect::JoinRoom { code, name } => {
+                    let room = self.rooms.iter().position(|r| r.0 == code).unwrap();
+                    self.enter(i, room, &name);
+                }
+                UiEffect::Party(op) => {
+                    let msg = match op {
+                        PartyOp::SetPresence(p) => M::SetPresence(p),
+                        PartyOp::AnnounceGame { room, replacing } => M::AnnounceActivity {
+                            kind: Game,
+                            room,
+                            replacing,
+                        },
+                        PartyOp::ClearGame { room } => M::ClearActivity { kind: Game, room },
+                        _ => return,
+                    };
+                    let fresh = self.bytes();
+                    let conn = proto::ConnId(i as u16);
+                    let outs = self.party.handle(self.now, conn, msg, fresh);
+                    self.party_out(outs);
+                }
+                _ => {}
+            }
+        }
+
+        fn click(&mut self, i: usize, id: ids::FixedId) {
+            let node = self.ui[i].view().nodes.get(&id.id()).cloned();
+            assert!(node.is_some_and(|n| n.enabled), "{id:?} for friend {i}");
+            self.act(i, UiAction::Click(id.id()));
+        }
+
+        /// A second at a time, so that the party server's limits see real time.
+        fn wait(&mut self, seconds: u32) {
+            for _ in 0..seconds {
+                self.now += 1_000;
+                for i in 0..self.ui.len() {
+                    self.act(i, UiAction::Tick { dt_ms: 1_000 });
+                    let ping = proto::PartyClientMsg::Ping;
+                    let conn = proto::ConnId(i as u16);
+                    self.party.handle(self.now, conn, ping, [0; 16]);
+                }
+            }
+        }
+
+        fn open_room(&mut self, i: usize) {
+            self.click(i, ids::STATION_HUB_SIMULATOR);
+            self.click(i, ids::BTN_TITLE_CREATE_ROOM);
+            self.click(i, ids::BTN_CREATE_CONFIRM);
+        }
+
+        /// Everyone in friend `i`'s room is ready and the admin starts.
+        fn play(&mut self, i: usize) {
+            use proto::{ClientMsg::Lobby, LobbyOp};
+            let room = self.at[i].unwrap().0;
+            let level = sim::BlobHash(1);
+            let conns: Vec<_> = self
+                .at
+                .iter()
+                .flatten()
+                .filter(|a| a.0 == room)
+                .map(|a| a.1)
+                .collect();
+            let lobby = self.rooms[room].1.lobby();
+            let admin = lobby.seats[usize::from(lobby.admin.0)].owner.unwrap();
+            let mut ops = vec![(admin, LobbyOp::SetLevel(level))];
+            for c in conns {
+                ops.push((c, LobbyOp::BlobOk(level)));
+                ops.push((c, LobbyOp::SetReady(true)));
+            }
+            ops.push((admin, LobbyOp::Start));
+            for (c, op) in ops {
+                self.now += 100;
+                let outs = self.rooms[room].1.handle(self.now, c, Lobby(op), [9; 16]);
+                self.room_out(room, outs);
+            }
+            let lobby = self.rooms[room].1.lobby();
+            assert!(lobby.started, "{lobby:?}");
+            for i in self.inside(room) {
+                self.act(i, UiAction::LobbyChanged(Box::new(lobby.clone())));
+            }
+        }
+
+        fn inside(&self, room: usize) -> Vec<usize> {
+            (0..self.at.len())
+                .filter(|&i| self.at[i].is_some_and(|a| a.0 == room))
+                .collect()
+        }
+
+        fn over(&mut self, i: usize, decided: bool) {
+            let facts = crate::PostMatchFacts {
+                cast_log: Vec::new(),
+                has_replay: false,
+                outcome: decided.then_some(sim::Outcome::Draw),
+                rows: Vec::new(),
+                highlight: None,
+            };
+            self.act(i, UiAction::MatchOver(Box::new(facts)));
+        }
+
+        fn banner(&self, i: usize) -> Option<String> {
+            let v = self.ui[i].view();
+            v.nodes.get(&ids::PANEL_PARTY_FOLLOW.id())?.value.clone()
+        }
+
+        fn started_match(names: &[&str]) -> Friends {
+            let mut f = Friends::new(names);
+            f.open_room(0);
+            f.wait(4);
+            assert_eq!(f.inside(0).len(), names.len());
+            f.play(0);
+            f.wait(1);
+            f
+        }
+    }
+
+    #[test]
+    fn three_friends_play_two_matches_in_a_row() {
+        for old_server in [false, true] {
+            let mut f = Friends::started_match(&["Mara", "Theo", "Nina"]);
+            f.old_server = old_server;
+            // Nina gives up first and stays on her summary; then the match ends.
+            f.over(2, false);
+            f.wait(2);
+            f.over(0, true);
+            f.over(1, true);
+            f.wait(1);
+            // Theo goes to the Lab. Nobody sends him back into the finished match.
+            f.click(1, ids::BTN_POST_MAIN_MENU);
+            f.wait(8);
+            assert_eq!((f.at[1], f.banner(1)), (None, None));
+            // Mara's New Room brings Theo along; Nina reads on, and joins with one tap.
+            f.click(0, ids::BTN_POST_REMATCH);
+            f.wait(4);
+            assert_eq!(f.inside(1), [0, 1]);
+            let v = f.ui[2].view();
+            assert_eq!(v.nodes[&ids::BTN_POST_REMATCH.id()].label, "Join Room");
+            assert_eq!(
+                v.nodes[&ids::BADGE_POST_HIGHLIGHT.id()].label,
+                "Mara opened the next room"
+            );
+            f.click(2, ids::BTN_POST_REMATCH);
+            assert_eq!(f.inside(1), [0, 1, 2]);
+            f.play(0);
+            f.wait(1);
+            assert!(
+                f.ui.iter()
+                    .all(|m| m.screen() == Screen::Match { sandbox: false })
+            );
+            assert!(f.failed.is_empty(), "{:?}", f.failed);
+        }
+    }
+
+    #[test]
+    fn two_new_rooms_at_once_become_one() {
+        for (first, second) in [(0, 1), (1, 0)] {
+            let mut f = Friends::started_match(&["Mara", "Theo"]);
+            f.over(0, true);
+            f.over(1, true);
+            // Both messages leave before either friend hears of the other's room.
+            let before = f.ui[second].clone();
+            f.click(first, ids::BTN_POST_REMATCH);
+            let state = f.ui[second].party().unwrap().clone();
+            f.ui[second] = before;
+            f.click(second, ids::BTN_POST_REMATCH);
+            f.act(
+                second,
+                UiAction::Party(PartyUiEvent::State(Box::new(state))),
+            );
+            f.wait(5);
+            assert_eq!(f.inside(1), [0, 1]);
+            assert!(f.inside(2).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_friend_who_arrives_during_a_match_waits_for_the_next() {
+        let mut f = Friends::started_match(&["Mara", "Theo"]);
+        let nina = f.arrive("Nina");
+        f.wait(10);
+        assert_eq!(f.at[nina], None);
+        assert_eq!(
+            f.banner(nina).as_deref(),
+            Some("Mara is in a match · You join the next one")
+        );
+        assert!(
+            !f.ui[nina]
+                .view()
+                .nodes
+                .contains_key(&ids::BTN_PARTY_FOLLOW_NOW.id())
+        );
+        f.over(0, true);
+        f.over(1, true);
+        f.wait(1);
+        assert_eq!(f.banner(nina), None);
+        f.click(1, ids::BTN_POST_REMATCH);
+        assert_eq!(
+            f.banner(nina).as_deref(),
+            Some("Theo launched Room 234563 · Joining in 3…")
+        );
+        f.wait(4);
+        assert_eq!(f.inside(1), [1, 2]);
+        assert!(f.failed.is_empty());
+    }
+
+    #[test]
+    fn the_next_room_of_an_outside_match_stays_private() {
+        // Theo plays in a stranger's room while his party has none, then opens a new one.
+        let mut f = Friends::new(&["Mara", "Theo"]);
+        let cfg = proto::RoomConfig::new(RoomCode("ABC234".into()), proto::RoomKind::Relay);
+        f.rooms
+            .push((RoomCode("ABC234".into()), proto::RoomCore::new(cfg)));
+        f.enter(1, 0, "Theo");
+        let stranger = f.at.len();
+        f.at.push(None);
+        f.ui.push(HeadlessShell::stub().model);
+        f.enter(stranger, 0, "Stranger");
+        f.play(1);
+        f.over(1, true);
+        f.click(1, ids::BTN_POST_REMATCH);
+        for _ in 0..5 {
+            f.act(1, UiAction::Tick { dt_ms: 1_000 });
+        }
+        assert_eq!(f.inside(1), [1]);
+        assert_eq!(f.ui[0].party().unwrap().game, None);
+        assert_eq!(f.banner(0), None);
+        // The same when the party has a room of its own meanwhile: that one stays, and Theo's
+        // private room is not given up for it.
+        f.open_room(0);
+        for _ in 0..5 {
+            f.act(1, UiAction::Tick { dt_ms: 1_000 });
+        }
+        assert_eq!(f.ui[0].party().unwrap().game, Some(f.rooms[2].0.clone()));
+        assert_eq!(f.inside(1), [1]);
+    }
+
+    #[test]
+    fn the_last_one_out_closes_the_party_room_and_nobody_is_asked_back() {
+        let mut f = Friends::new(&["Mara", "Theo", "Nina"]);
+        f.open_room(0);
+        f.wait(2);
+        f.click(2, ids::BTN_PARTY_FOLLOW_CANCEL);
+        f.wait(2);
+        assert_eq!(f.inside(0), [0, 1]);
+        // The host leaves for good. Theo is host now and can start without her.
+        f.click(0, ids::BTN_LOBBY_LEAVE);
+        let toast = f.ui[1].view().nodes[&ids::TOAST_LOBBY_HOST_LEFT.id()].clone();
+        assert!(format!("{toast:?}").contains("You are the host now"));
+        f.wait(5);
+        assert_eq!((f.inside(0), f.banner(0)), (vec![1], None));
+        assert!(f.ui[1].room().unwrap().is_admin());
+        assert!(
+            f.ui[0].party().unwrap().game.is_some(),
+            "Theo still waits there"
+        );
+        f.click(1, ids::BTN_LOBBY_LEAVE);
+        f.wait(5);
+        assert!(f.ui[0].party().unwrap().game.is_none());
+        assert!(f.at.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_dropped_presence_is_sent_again() {
+        let mut f = Friends::new(&["Mara", "Theo"]);
+        let seen = |f: &Friends| f.ui[1].party().unwrap().members[0].presence;
+        // Quicker than the server takes: it keeps an early answer.
+        for _ in 0..5 {
+            f.click(0, ids::STATION_HUB_CRAFTING);
+            f.click(0, ids::BTN_CRAFT_CANCEL);
+        }
+        assert_ne!(seen(&f), Presence::InLab);
+        f.wait(3);
+        assert_eq!(seen(&f), Presence::InLab);
+    }
+
+    #[test]
+    fn someone_at_a_workbench_hears_of_the_room_and_keeps_the_draft() {
+        let mut f = Friends::new(&["Mara", "Theo"]);
+        f.click(1, ids::STATION_HUB_CRAFTING);
+        f.wait(1);
+        f.open_room(0);
+        let toast = f.ui[1].view().nodes[&ids::TOAST_PARTY_NOTICE.id()].clone();
+        assert!(format!("{toast:?}").contains("Mara opened a room · Return to the Lab to join"));
+        f.wait(10);
+        assert_eq!((f.ui[1].screen(), f.at[1]), (Screen::Spellcraft, None));
+        f.click(1, ids::BTN_CRAFT_CANCEL);
+        f.wait(4);
+        assert_eq!(f.inside(0), [0, 1]);
+    }
+
+    #[test]
+    fn a_party_of_three_is_offered_the_party_mode_until_someone_picks_another() {
+        for (names, want) in [
+            (&["Mara", "Theo"][..], "Quick Duel (1v1)"),
+            (&["Mara", "Theo", "Nina"], "Arcane Party (FFA)"),
+        ] {
+            let mut f = Friends::new(names);
+            let mode = |f: &Friends| {
+                let v = f.ui[0].view();
+                v.nodes[&ids::SELECT_CREATE_MODE.id()].value.clone()
+            };
+            f.click(0, ids::STATION_HUB_SIMULATOR);
+            f.click(0, ids::BTN_TITLE_CREATE_ROOM);
+            assert_eq!(mode(&f).as_deref(), Some(want));
+            let pick = UiAction::Select {
+                id: ids::SELECT_CREATE_MODE.id(),
+                option: "Squad Skirmish (2v2)".into(),
+            };
+            f.act(0, pick);
+            f.click(0, ids::BTN_CREATE_CANCEL);
+            f.click(0, ids::STATION_HUB_SIMULATOR);
+            f.click(0, ids::BTN_TITLE_CREATE_ROOM);
+            assert_eq!(mode(&f).as_deref(), Some("Squad Skirmish (2v2)"));
+        }
+    }
+
+    #[test]
+    fn the_party_panel_opens_a_room_for_everyone_and_brings_back_who_sat_out() {
+        let mut f = Friends::new(&["Mara", "Theo", "Nina"]);
+        let open_panel = |f: &mut Friends, i| {
+            f.click(i, ids::STATION_HUB_SIMULATOR);
+            f.click(i, ids::BTN_PARTY_OPEN);
+        };
+        let label = |f: &Friends, i: usize| {
+            let v = f.ui[i].view();
+            v.nodes
+                .get(&ids::BTN_PARTY_PLAY.id())
+                .map(|n| n.label.clone())
+        };
+        open_panel(&mut f, 0);
+        assert_eq!(label(&f, 0).as_deref(), Some("Play together"));
+        f.click(0, ids::BTN_PARTY_PLAY);
+        assert_eq!(f.inside(0), [0]);
+        f.click(2, ids::BTN_PARTY_FOLLOW_CANCEL);
+        f.wait(4);
+        assert_eq!(f.inside(0), [0, 1]);
+        assert_eq!(f.banner(2), None);
+        // Nina changes her mind.
+        open_panel(&mut f, 2);
+        assert_eq!(label(&f, 2).as_deref(), Some("Join room"));
+        f.click(2, ids::BTN_PARTY_PLAY);
+        assert_eq!(f.inside(0), [0, 1, 2]);
+        // In the room, and for a friend outside while the match runs, there is nothing to press.
+        f.click(1, ids::BTN_LOBBY_LEAVE);
+        f.wait(1);
+        f.play(0);
+        f.wait(2);
+        open_panel(&mut f, 1);
+        assert_eq!(label(&f, 1), None);
+        assert!(f.failed.is_empty());
+    }
+
+    #[test]
+    fn a_new_room_keeps_the_rules_and_the_map() {
+        let mut f = Friends::started_match(&["Mara", "Theo"]);
+        let map = {
+            let cat = &f.ui[0].cat;
+            sim::BlobHash::of(&cat.arenas.last().unwrap().1.to_bytes())
+        };
+        for known in [true, false] {
+            let mut m = f.ui[1].clone();
+            let room = m.room.as_mut().unwrap();
+            room.lobby.level = Some(if known { map } else { sim::BlobHash(99) });
+            room.lobby.config.phase_ticks.action = Some(2_400);
+            room.lobby.config.sudden_death.start_round = 3;
+            let rules = room.lobby.config.clone();
+            f.ui[1] = m;
+            f.over(1, true);
+            let made = f.ui[1].update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+            assert!(
+                made.iter()
+                    .any(|e| matches!(e, UiEffect::CreateRoom { .. }))
+            );
+            let mut shell = HeadlessShell::stub();
+            let joined = shell
+                .rooms
+                .create("Theo", rules.mode, RoomTransport::Relay)
+                .remove(0);
+            let out = f.ui[1].update(joined);
+            let sent = |want: &dyn Fn(&proto::LobbyOp) -> bool| {
+                out.iter()
+                    .any(|e| matches!(e, UiEffect::Lobby(op) if want(op)))
+            };
+            assert_eq!(sent(&|op| *op == proto::LobbyOp::SetLevel(map)), known);
+            assert!(sent(&|op| matches!(op, proto::LobbyOp::SetConfig(c)
+                if c.phase_ticks == rules.phase_ticks
+                    && c.sudden_death == rules.sudden_death
+                    && c.mode == rules.mode)));
+            // Back to a finished match for the second round.
+            f = Friends::started_match(&["Mara", "Theo"]);
+        }
     }
 }

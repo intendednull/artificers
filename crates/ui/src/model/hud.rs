@@ -84,6 +84,11 @@ pub struct HudState {
 }
 
 impl HudState {
+    /// The summary of the match just played, while it shows.
+    pub(super) fn post_facts(&self) -> Option<&PostMatchFacts> {
+        self.post.as_ref()
+    }
+
     pub(super) fn begin(&mut self, sandbox: bool) {
         *self = HudState {
             active: true,
@@ -793,6 +798,10 @@ impl UiModel {
                         ];
                     }
                     Some(super::lobby::RoomKind::Relay) => {
+                        let finished = self.room.as_ref().map(|r| r.lobby.room.clone());
+                        if let Some(join) = finished.and_then(|f| self.party_next_match(&f)) {
+                            return join;
+                        }
                         let (name, mode) = self
                             .room
                             .as_ref()
@@ -805,7 +814,8 @@ impl UiModel {
                                 (name, r.lobby.config.mode)
                             })
                             .unwrap_or_else(|| (self.profile_name.clone(), MatchMode::Duel));
-                        self.room = None;
+                        self.lobby.next_setup =
+                            self.room.take().map(|r| (r.lobby.config, r.lobby.level));
                         self.modals.clear();
                         self.errs.clear();
                         self.hud = HudState::default();
@@ -841,10 +851,16 @@ impl UiModel {
         }
         self.hud.facts.ticks_left = None;
         self.hud.facts.aim = None;
+        let decided = facts.outcome.is_some();
         self.hud.post = Some(facts);
         self.hud.active = false;
         self.modals = vec![Modal::PostMatch];
-        Vec::new()
+        // Someone who forfeits leaves a match the others still play.
+        let mut out = self.party_on_screen_changed();
+        if decided {
+            out.extend(self.party_on_match_over());
+        }
+        out
     }
 
     pub(super) fn world_op(&mut self, op: CanvasOp) -> Vec<UiEffect> {
@@ -1226,6 +1242,29 @@ impl UiModel {
             );
             if let Some((kind, gauge)) = wz.stain {
                 let stain_name = format!("{kind:?}");
+                let mut chips = vec!["Status Stain".to_owned(), format!("Gauge: {gauge}%")];
+                use sim::tables::{StatusKind, StatusMod};
+                if let Some(row) = self.cat.tables.statuses.get(kind as usize) {
+                    for modifier in &row.modifiers {
+                        match *modifier {
+                            StatusMod::DamagePerTick(hit) => {
+                                let name = match kind {
+                                    StatusKind::Corroding => "Corrode",
+                                    StatusKind::Choking => "Choke",
+                                    StatusKind::Shocked => "Shock",
+                                    _ => "Burn",
+                                };
+                                let rate =
+                                    u32::from(hit) * (sim::TICKS_PER_SECOND / sim::DAMAGE_TICK);
+                                chips.push(format!("{name} {rate} per second"));
+                            }
+                            StatusMod::DamageTakenPct { kind, pct } => {
+                                chips.push(format!("{kind:?} {pct:+}%"))
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 let related: &[&str] = match stain_name.as_str() {
                     "Wet" => &["Burning", "Shocked"],
                     "Oiled" => &["Burning"],
@@ -1241,7 +1280,7 @@ impl UiModel {
                         .tip_full(
                             stain_name.clone(),
                             crate::keywords::stain_summary(&stain_name),
-                            ["Status Stain".to_owned(), format!("Gauge: {gauge}%")],
+                            chips,
                             related.iter().copied(),
                         ),
                 );
@@ -1431,7 +1470,16 @@ impl UiModel {
                     ids::LIST_POST_STATS,
                     UiNode::new(Role::List, format!("{rows} artificers")).val(table),
                 );
-                if let Some(hl) = post.and_then(|p| p.highlight.clone()) {
+                let next = self
+                    .party_next_room()
+                    .filter(|_| {
+                        self.room
+                            .as_ref()
+                            .is_some_and(|r| r.kind == super::lobby::RoomKind::Relay)
+                    })
+                    .map(|name| format!("{name} opened the next room"));
+                let waiting = next.is_some();
+                if let Some(hl) = next.or_else(|| post.and_then(|p| p.highlight.clone())) {
                     v.put(ids::BADGE_POST_HIGHLIGHT, UiNode::new(Role::Badge, hl));
                 }
                 let forfeited_continuing = post.is_some_and(|p| p.outcome.is_none());
@@ -1439,6 +1487,9 @@ impl UiModel {
                 let rematch = match room_kind {
                     Some(super::lobby::RoomKind::Local) => {
                         UiNode::new(Role::Button, "Rematch").on(!forfeited_continuing)
+                    }
+                    Some(super::lobby::RoomKind::Relay) if waiting => {
+                        UiNode::new(Role::Button, "Join Room").tip("Join your party's next match")
                     }
                     Some(super::lobby::RoomKind::Relay) => {
                         UiNode::new(Role::Button, "New Room").on(!forfeited_continuing)

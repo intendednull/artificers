@@ -503,10 +503,14 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
     assert_eq!(code, 0, "{out}");
     // Cast slot 1 (Ember Dart) across the deck ahead of W1
     // (15°/40%) and step onto [56, 163] during retreat so W1 catches Burning from the thick
-    // Fire trail cleanly without lethal self-blast damage, then observe start-of-turn Burn
-    // ordering on round 2.
+    // Fire trail cleanly without lethal self-blast damage, then observe that the Burn comes in
+    // W1's own turn of round 2.
     let ignite = r#"{"steps":[{"cast":{"slot":1,"aim_deg":15,"power":0.40,"retreat":{"to":[56,163]},"allow_self_blast":true}}]}"#;
     let (code, out) = run_cli(&["match", "act", d, "--plan", ignite]);
+    assert_eq!(code, 0, "{out}");
+    // It burns through W1's next turn, from the pass on.
+    let pass = r#"{"steps":["end_turn"]}"#;
+    let (code, out) = run_cli(&["match", "act", d, "--plan", pass]);
     assert_eq!(code, 0, "{out}");
     let live = harness::matchdir::Live::load(&dir).expect("loads match");
     let lines = live.events.since(0);
@@ -522,17 +526,14 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
         .iter()
         .rposition(|l| l.contains("settled:"))
         .unwrap_or_else(|| panic!("missing settled before round 2 in:\n{joined}"));
-    let burn_idx = lines[round2..]
-        .iter()
-        .position(|l| l.contains("W1 took 10 Burn (Burning status)"))
-        .map(|i| round2 + i)
-        .unwrap_or_else(|| panic!("missing start-of-turn Burn after round 2 in:\n{joined}"));
-    let act_idx = lines[burn_idx..]
-        .iter()
-        .position(|l| l.contains("W1 to act"))
-        .map(|i| burn_idx + i)
-        .unwrap_or_else(|| panic!("missing W1 to act after Burn in:\n{joined}"));
-    assert!(settled_before < round2 && round2 < burn_idx && burn_idx < act_idx);
+    let after = |from: usize, needle: &str| {
+        let at = lines[from..].iter().position(|l| l.contains(needle));
+        from + at.unwrap_or_else(|| panic!("missing {needle:?} after line {from} in:\n{joined}"))
+    };
+    let act_idx = after(round2, "W1 to act");
+    let burn_idx = after(act_idx, "(Burning status)");
+    let settled = after(act_idx, "settled:");
+    assert!(settled_before < round2 && burn_idx < settled, "{joined}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

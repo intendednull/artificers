@@ -41,6 +41,9 @@
             url.hash = nextHash ? '#' + nextHash : '';
             window.history.replaceState(null, '', url.href);
           }
+          // For the turn-your-phone screen: what waits behind it. Never the code itself.
+          window.__artificers_link = code ? 'party'
+            : sp.get('room') || hp.get('room') ? 'room' : hp.has('spell') ? 'spell' : '';
           if (code) {
             // One-shot closure: deleted from JS heap the instant WASM consumes it; never logged.
             var staged = { party: code };
@@ -346,6 +349,11 @@
         color: #9E9589;
       }
 
+      #artificers-portrait-gate .artificers-gate-help {
+        margin-top: 10px;
+        font-size: 13px;
+      }
+
       /* Virtual keyboard proxy bar (mobile spec §4.1, §7.4): 16px input font prevents iOS zoom. */
       #artificers-kb-bar {
         position: fixed;
@@ -554,8 +562,19 @@
           <path d="M48 21 L53 25 L57 19" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <h1 id="artificers-gate-heading" class="artificers-gate-title">Rotate to Landscape</h1>
-        <p class="artificers-gate-copy">Turn your device sideways to aim and cast in Artificers.</p>
+        <p class="artificers-gate-copy" id="artificers-gate-why">Turn your device sideways to aim and cast in Artificers.</p>
+        <p class="artificers-gate-copy artificers-gate-help">Nothing happens? Turn off your phone's rotation lock.</p>
       </div>
     </div>
+    <script>
+      (function () {
+        var why = {
+          party: 'A friend invited you to their party. Turn your phone sideways to join.',
+          room: 'A friend invited you to a match. Turn your phone sideways to join.',
+          spell: 'Someone sent you a spell. Turn your phone sideways to try it.'
+        }[window.__artificers_link];
+        if (why) document.getElementById('artificers-gate-why').textContent = why;
+      })();
+    </script>
   </body>
 </html>

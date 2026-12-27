@@ -11,6 +11,24 @@ use crate::game::{Actors, cell_to_world};
 #[derive(Component)]
 pub struct Panel;
 
+/// A framed part of the match HUD. Its frame reaches further than the controls and numbers in
+/// it, which are all that the QA bounds know.
+#[derive(Component)]
+pub struct Frame;
+
+/// The frames on screen, in logical window pixels.
+pub(crate) fn frames<'a>(
+    nodes: impl Iterator<Item = (&'a ComputedNode, &'a UiGlobalTransform)>,
+    scale: f32,
+) -> Vec<Rect> {
+    let scale = scale.max(0.01);
+    nodes
+        .map(|(node, xf)| super::rect_of(node, xf))
+        .map(|r| Rect::from_corners(r.min / scale, r.max / scale))
+        .filter(|r| r.width() > 0. && r.height() > 0.)
+        .collect()
+}
+
 const SOLID: f32 = 0.92;
 const CLEAR: f32 = 0.35;
 /// The whole way takes a fifth of a second.

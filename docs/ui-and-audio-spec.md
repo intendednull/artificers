@@ -340,7 +340,7 @@ Carries amber privacy subtitle (`"Share P2P codes only with people you trust —
 | `btn.lobby.open_wardrobe` | Button | Opens `screen.pixel_wardrobe` (return-to-lobby breadcrumb) | Unreadies player while editing |
 | `btn.lobby.toggle_ready` | Toggle | Marks local seat Ready / Not Ready | Disabled on invalid book (`err.lobby.invalid_spellbook`) |
 | `btn.lobby.start_match` | Button (Host) | Launches `screen.match_hud` | Disabled with `err.lobby.cannot_start` if `< 2` Artificers, unready seats, or map syncing |
-| `btn.lobby.leave` | Button (`Esc`) | Leaves room → `screen.title` | Relay migrates admin; P2P host leave shows `toast.lobby.host_left` |
+| `btn.lobby.leave` | Button (`Esc`) | Leaves room → `screen.title` | Frees the seat at once. Relay migrates admin and tells the new host; P2P host leave shows `toast.lobby.host_left` |
 
 ---
 
@@ -373,7 +373,7 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `select.craft.mat_param` | Sub-Picker | — | Selects bound material for parameterized Runes (`flask`, `material_brush`, `material_trail`, `brimstone_wake`, `alchemical_deluge`, `transmute`) | — |
 | `meter.craft.spell_budget` | Meter | — | **Weight** shows effective weight as a number. Inspect for rune contributions and the Apex minimum | No weight limit |
 | `meter.craft.book_budget` | Meter | — | **Slots** shows occupied spaces on this rail as `n / 5` | Idle runes still occupy space |
-| `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Every turn**, **Every 2nd turn**, **Every 7th turn**, then the Live Trial clock. Below it stand the hit, a blast if there is one, and the worst of what any stage leaves behind for whoever stays in it (**Lava 15/s**, **Lightning 26+**, where a soaked target takes double) | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
+| `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Every turn**, **Every 2nd turn**, **Every 7th turn**, then the Live Trial clock. Below it stand the hit, a blast if there is one, and the strongest source per damage type across all active stages. Show contact damage per second and list a discharge separately. Pair the open spell’s signs with “Damage types add up. Mix them to hit harder.” | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
 | `canvas.craft.testbox` | Interactive Sim | Click to fire | Live `160 × 120` micro-sandbox (plus `128 × 96` Artificer Anvil & Magic Hammer reaction scene) | Disabled when active spell has validation errors |
 | `btn.craft.testbox_reset` | Button | — | Resets the testbox arena cleanly | — |
 | `btn.craft.export` | Button | — | Opens `modal.share_code` with `arb2.<hex>` (or `arb3.<hex>` once painted items land) | Blocked if Spellbook invalid |
@@ -493,7 +493,8 @@ On phones the compact lobby identifies each seat by number. With five or six pla
 - **Simultaneous (`WeGo`) Plan Controls (`live-and-wego-spec.md` §3.3):** `btn.hud.plan.reset` (restores frozen planning clone) and `btn.hud.plan.lock` (seals final input slice).
 
 #### C. Diegetic Per-Artificer World & Roster Badges
-- `hud.artificer.<idx>.hp`: Crisp micro HP bar + numeric damage popups.
+- `hud.artificer.<idx>.hp` keeps the micro HP bar clear. Direct hits keep their rising numbers. World hits share a bronze-edged strip per player and damage tick. One type shows its sign and loss in the same ink. Multiple types share a pale total with one sign for each contribution. A stronger hit of the same type increases the number without repeating its sign.
+- Use the same [seven-pixel signs](../crates/client/src/damage.rs) on the rail, spell cards, status badges and damaging clouds in the preview. Blast is a gold burst, Burn an orange flame, Corrode green drops eating through a ledge, Shock a cyan bolt and Choke a violet cloud. Shape carries the distinction when hues converge.
 - `hud.artificer.<idx>.lives`: Diamond pips in seat color (hidden when `lives == 1`; compacted to `◆×N` on `CompactTouch` or `6` lives).
 - `hud.artificer.<idx>.stain`: Single dominant stain icon (`Wet`, `Oiled`, `Burning`, `Corroding`, `Slimed`, `Choking`, `Chilled`, `Shocked`, `Cursed Toad`).
 - `hud.artificer.<idx>.danger`: Pulsing vermilion `!` pip when next to hot terrain (`≤ 8 px`) or at `≤ 25%` HP.
@@ -505,6 +506,16 @@ On phones the compact lobby identifies each seat by number. With five or six pla
 - **Three or more players on a phone:** each takes one line of a fixed height. The status is a 9×9 picture with a place of its own, and so is the `!`,
   so nothing moves when they come and go. A long press on the picture still names the status.
 - **High Player Counts (`seats-and-keys-spec.md` §1.2):** Roster collapses cleanly above `8` seats (`2` on `CompactTouch` with `+N` toggle), and off-screen indicators cap at `6` arrows + count.
+
+The table gives contrast against the strip (`#0A0C10`) and card (`#1C232C`), then simulated ink colours at full severity in linear RGB (Machado, Oliveira & Fernandes, 2009). Run `cargo nextest run -p client damage_contrast --no-capture` to regenerate the figures. The near match between Blast and Corrode in the deuteranopia column is why the silhouettes must remain distinct.
+
+| Kind | Ink | Strip | Card | Protanopia | Deuteranopia | Tritanopia |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| Blast | `#FFDB69` | 14.53 | 11.75 | `#F0D85D` | `#F9E26E` | `#FFCCC2` |
+| Burn | `#FF8B54` | 8.46 | 6.84 | `#AB9B4E` | `#C7B452` | `#FF747E` |
+| Corrode | `#ADF651` | 14.98 | 12.12 | `#FFE539` | `#F7DF5F` | `#B1ECD5` |
+| Shock | `#68E5FF` | 13.27 | 10.74 | `#D1DEFF` | `#BBCDFF` | `#00EFED` |
+| Choke | `#E79EFF` | 10.00 | 8.09 | `#8FB5FF` | `#A2BCFC` | `#E7AAC3` |
 
 #### D. Trial Lab Sandbox Toolbar (`screen.match_hud` when `mode == sandbox`)
 - `hud.sandbox.toolbar`: `toggle.sandbox.no_cooldowns` (`No Cooldowns`), `select.sandbox.paint_mat` (`Live Paint Material`), `btn.sandbox.spawn_dummy` (`Spawn Dummy`), `btn.sandbox.reset` (`Reset Arena`), **`btn.sandbox.craft`** (`Open Spellcraft`).

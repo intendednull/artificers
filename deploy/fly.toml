@@ -12,8 +12,16 @@ kill_timeout = 300
 [env]
   RELAY_ADDR = "0.0.0.0:8080"
   RELAY_STATIC_DIR = "/dist"
+  # Scale to zero: the relay exits 0 by itself after this long without a room, party or socket
+  # (tech §4.5). Goes together with auto_stop_machines = "off" below: neither works alone.
+  RELAY_IDLE_EXIT_SECS = "300"
   # The private listener for sibling lookups binds fly-local-6pn:8081 by default when
   # FLY_APP_NAME is set; siblings are found through <app>.internal.
+
+# Exit 0 stays stopped until the proxy starts the Machine for a request; a crash restarts. This is
+# Fly's default for apps, written out because scale to zero depends on it.
+[[restart]]
+  policy = "on-failure"
 
 [[vm]]
   size = "shared-cpu-1x"
@@ -22,7 +30,8 @@ kill_timeout = 300
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = "stop"
+  # "stop" would let the proxy set aside one of two awake Machines with matches still on it.
+  auto_stop_machines = "off"
   auto_start_machines = true
   min_machines_running = 0
   [http_service.concurrency]

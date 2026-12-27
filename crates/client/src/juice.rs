@@ -8,7 +8,7 @@
 //!   the seat colour. Cell-sized sprites in the world target, so they are pixels too.
 //! - **Lights** for the post pass: explosion flashes (`explosion_frames` decay), projectiles,
 //!   the active spell tip, artificer eyes, glowing sparks. `reduced_flash` caps flash strength.
-//! - **Damage numbers:** Pixelify Sans with a 1 px ink outline over the artificer, coloured by
+//! - **Damage numbers:** world hits share a signed strip per tick (damage.rs). Direct hits use Pixelify Sans, coloured by
 //!   kind (`Self` for the caster's own damage), rising and popping; hits within
 //!   `number_batch_ms` on one artificer sum into one number.
 //! - **Callouts** (`SELF-OWN!`, `CONDUCTED!`, `FLOOR GONE!`, `ALCHEMICAL MASTERPIECE!`,
@@ -22,6 +22,7 @@
 //! - **Hitstop, render side only:** sets [`SimClock::hold`]; the views, cell uploads and juice
 //!   hold still for 25/45 ms while the sim keeps ticking on schedule.
 
+mod damage;
 mod hover;
 
 use bevy::asset::RenderAssetUsages;
@@ -453,6 +454,7 @@ struct Juice {
     /// Cooldown preventing sustained chains from staying locked in slow-mo.
     slomo_cooldown: f32,
     floaters: Vec<Floater>,
+    damage: damage::Labels,
     turn: TurnStats,
     /// Last spell cast per artificer id (projectile colour).
     spell_of: [u8; 64],
@@ -493,6 +495,7 @@ impl Juice {
     /// Do not let effects from a later tick survive a rewind or a match
     /// change. Keep the pools' capacity, fonts, input widgets and settings.
     fn clear_world_effects(&mut self, mut remove: impl FnMut(Entity)) {
+        self.damage.clear(&mut remove);
         for f in self.floaters.drain(..) {
             remove(f.root);
         }
@@ -779,7 +782,7 @@ impl Plugin for JuicePlugin {
         }
         app.add_systems(Startup, setup).add_systems(
             Update,
-            (events, hover::track, simulate, aim_arc, shake)
+            (events, hover::track, simulate, damage::draw, aim_arc, shake)
                 .chain()
                 .in_set(GameSet::Sprites),
         );
@@ -856,6 +859,7 @@ fn setup(
         hitstop_cooldown: 0.0,
         slomo_cooldown: 0.0,
         floaters: Vec::new(),
+        damage: default(),
         turn: TurnStats::default(),
         spell_of: [0; 64],
         trail: Vec::new(),
@@ -1159,6 +1163,7 @@ pub(crate) fn spawn_text(
         commands
             .spawn((
                 Text2d::new(text),
+                TextLayout::justify(Justify::Center),
                 TextFont::from_font_size(size).with_font(font.clone()),
                 TextColor(if face { color } else { color_of(INK) }),
                 Anchor::CENTER,
@@ -1960,6 +1965,7 @@ fn events(
                 artificer,
                 amount,
                 kind,
+                ticked,
                 at,
                 cause,
                 ..
@@ -1975,7 +1981,20 @@ fn events(
                     frame_hit |= 1u64 << (artificer.0 % 64);
                 }
                 let self_hit = !heat && j.turn.caster == Some(artificer);
-                let is_ko = ko_victims.contains(&artificer);
+                let is_ko = ko_victims.contains(&artificer)
+                    && clock
+                        .frame_events
+                        .iter()
+                        .rev()
+                        .find_map(|e| match e {
+                            SimEvent::Damage {
+                                artificer: a,
+                                ticked,
+                                ..
+                            } if *a == artificer => Some(!*ticked),
+                            _ => None,
+                        })
+                        .unwrap_or(false);
                 let anchor = body_at(artificer, at);
                 if !heat && amount >= 20 {
                     let dmg_hs = if amount >= 35 { 48 } else { 34 };
@@ -1988,13 +2007,10 @@ fn events(
                 }
                 if fx.juice && !heat {
                     // Elemental hit-sparks burst off damaged Artificers.
-                    let hit_col = match kind {
-                        DamageKind::Shock => color_of("#7DF2FF"),
-                        DamageKind::Corrode => color_of("#80FF33"),
-                        DamageKind::Burn => color_of("#FF8C24"),
-                        DamageKind::Choke => color_of("#5EDB4F"),
-                        _ => color_of(GOLD_HOT),
-                    };
+                    let hit_col = crate::damage::SIGNS
+                        .iter()
+                        .find(|s| s.kind == kind)
+                        .map_or_else(|| color_of(GOLD_HOT), |s| s.color());
                     j.burst_sized(
                         anchor,
                         if amount >= 25 { 14 } else { 7 },
@@ -2010,110 +2026,112 @@ fn events(
                     );
                 }
                 if fx.juice || heat {
-                    let batch = f32::from(j.tune.number_batch_ms) / 1000.0;
-                    let kind_col = j.number_color(kind_key(kind));
-                    let base_number_secs = f32::from(j.tune.number_ms) / 1000.0 + 0.20;
-                    let merged = j.floaters.iter_mut().find(|f| {
-                        f.number
-                            .is_some_and(|(id, _, since)| id == artificer && since < batch)
-                    });
-                    if let Some(f) = merged {
-                        let (id, total, _) = f.number.unwrap_or((artificer, 0, 0.0));
-                        let total = total + u32::from(amount);
-                        f.number = Some((id, total, 0.0));
-                        f.ko |= is_ko;
-                        f.self_hit |= self_hit;
-                        f.age = f.age.min(0.08);
-                        f.pop = 1.0;
-                        let big_hit = total >= 25;
-                        f.base_scale = if f.ko {
-                            1.82
-                        } else if big_hit {
-                            1.60
-                        } else {
-                            1.22
-                        };
-                        f.max = if f.ko {
-                            1.55
-                        } else if big_hit {
-                            1.35
-                        } else {
-                            base_number_secs
-                        };
-                        let label = if f.ko {
-                            format!("-{total} KO!")
-                        } else if big_hit || f.self_hit {
-                            format!("-{total}!")
-                        } else {
-                            format!("-{total}")
-                        };
-                        let face_col = if f.ko || f.self_hit {
-                            color_of(CRIMSON_HOT)
-                        } else if big_hit {
-                            color_of(GOLD_HOT)
-                        } else {
-                            kind_col
-                        };
-                        if let Ok((_, mut tc, _)) = texts.get_mut(f.texts[4]) {
-                            tc.0 = face_col;
-                        }
-                        let f: &Floater = f;
-                        set_text(&mut texts, f, &label);
-                    } else {
-                        let total = u32::from(amount);
-                        let big_hit = total >= 25;
-                        let color = if is_ko || self_hit {
-                            color_of(CRIMSON_HOT)
-                        } else if big_hit {
-                            color_of(GOLD_HOT)
-                        } else {
-                            j.number_color(kind_key(kind))
-                        };
-                        let ppc = rig.ppc.max(1.0);
-                        let size = f32::from(j.tune.number_px) * ppc * 1.28;
-                        let font = j.body_font.clone();
-                        let label = if is_ko {
-                            format!("-{total} KO!")
-                        } else if big_hit || self_hit {
-                            format!("-{total}!")
-                        } else {
-                            format!("-{total}")
-                        };
-                        let (root, texts) = spawn_text(
-                            &mut commands,
-                            &label,
-                            &font,
-                            size,
-                            color,
-                            (ppc * 1.5).max(2.0),
-                        );
-                        let off = j.spread() * 4.5;
-                        let vx = j.spread() * 18.0 * ppc;
-                        j.floaters.push(Floater {
-                            root,
-                            texts,
-                            anchor: Some(anchor + Vec2::new(off, -14.0)),
-                            age: 0.0,
-                            max: if is_ko {
-                                1.55
-                            } else if big_hit {
-                                1.35
-                            } else {
-                                f32::from(j.tune.number_ms) / 1000.0 + 0.20
-                            },
-                            number: Some((artificer, total, 0.0)),
-                            pop: 1.0,
-                            base_scale: if is_ko {
+                    if !ticked {
+                        let batch = f32::from(j.tune.number_batch_ms) / 1000.0;
+                        let kind_col = j.number_color(kind_key(kind));
+                        let base_number_secs = f32::from(j.tune.number_ms) / 1000.0 + 0.20;
+                        let merged = j.floaters.iter_mut().find(|f| {
+                            f.number
+                                .is_some_and(|(id, _, since)| id == artificer && since < batch)
+                        });
+                        if let Some(f) = merged {
+                            let (id, total, _) = f.number.unwrap_or((artificer, 0, 0.0));
+                            let total = total + u32::from(amount);
+                            f.number = Some((id, total, 0.0));
+                            f.ko |= is_ko;
+                            f.self_hit |= self_hit;
+                            f.age = f.age.min(0.08);
+                            f.pop = 1.0;
+                            let big_hit = total >= 25;
+                            f.base_scale = if f.ko {
                                 1.82
                             } else if big_hit {
                                 1.60
                             } else {
                                 1.22
-                            },
-                            vel_x: vx,
-                            self_hit,
-                            ko: is_ko,
-                        });
+                            };
+                            f.max = if f.ko {
+                                1.55
+                            } else if big_hit {
+                                1.35
+                            } else {
+                                base_number_secs
+                            };
+                            let label = if f.ko {
+                                format!("-{total} KO!")
+                            } else if big_hit || f.self_hit {
+                                format!("-{total}!")
+                            } else {
+                                format!("-{total}")
+                            };
+                            let face_col = if f.ko || f.self_hit {
+                                color_of(CRIMSON_HOT)
+                            } else if big_hit {
+                                color_of(GOLD_HOT)
+                            } else {
+                                kind_col
+                            };
+                            if let Ok((_, mut tc, _)) = texts.get_mut(f.texts[4]) {
+                                tc.0 = face_col;
+                            }
+                            let f: &Floater = f;
+                            set_text(&mut texts, f, &label);
+                        } else {
+                            let total = u32::from(amount);
+                            let big_hit = total >= 25;
+                            let color = if is_ko || self_hit {
+                                color_of(CRIMSON_HOT)
+                            } else if big_hit {
+                                color_of(GOLD_HOT)
+                            } else {
+                                j.number_color(kind_key(kind))
+                            };
+                            let ppc = rig.ppc.max(1.0);
+                            let size = f32::from(j.tune.number_px) * ppc * 1.28;
+                            let font = j.body_font.clone();
+                            let label = if is_ko {
+                                format!("-{total} KO!")
+                            } else if big_hit || self_hit {
+                                format!("-{total}!")
+                            } else {
+                                format!("-{total}")
+                            };
+                            let (root, texts) = spawn_text(
+                                &mut commands,
+                                &label,
+                                &font,
+                                size,
+                                color,
+                                (ppc * 1.5).max(2.0),
+                            );
+                            let off = j.spread() * 4.5;
+                            let vx = j.spread() * 18.0 * ppc;
+                            j.floaters.push(Floater {
+                                root,
+                                texts,
+                                anchor: Some(anchor + Vec2::new(off, -14.0)),
+                                age: 0.0,
+                                max: if is_ko {
+                                    1.55
+                                } else if big_hit {
+                                    1.35
+                                } else {
+                                    f32::from(j.tune.number_ms) / 1000.0 + 0.20
+                                },
+                                number: Some((artificer, total, 0.0)),
+                                pop: 1.0,
+                                base_scale: if is_ko {
+                                    1.82
+                                } else if big_hit {
+                                    1.60
+                                } else {
+                                    1.22
+                                },
+                                vel_x: vx,
+                                self_hit,
+                                ko: is_ko,
+                            });
+                        }
                     }
                     let shown = j.turn.shown;
                     if self_hit && shown & SHOWN_SELF_OWN == 0 {
@@ -3778,7 +3796,7 @@ fn elevation_degrees(aim: sim::Angle) -> i32 {
     (rise * 90 + rise.signum() * 8192) / 16384
 }
 
-fn aim_label_position(actor: Vec2, view: Vec2, ppc: f32) -> Vec2 {
+pub(crate) fn aim_label_position(actor: Vec2, view: Vec2, ppc: f32) -> Vec2 {
     let x_max = (view.x * 0.5 - 64.).max(0.);
     let y_max = (view.y * 0.5 - 58.).max(0.);
     let offset = (35. * ppc + 20.).max(56.);
@@ -3908,6 +3926,18 @@ enum AimMark {
     Companion { vertical: bool },
     Contact,
     Exit,
+}
+
+/// Neighbouring dots that share one of [`aim_runs`]' boxes: close enough to follow an arc.
+const DOTS_PER_RUN: usize = 4;
+
+thread_local! {
+    static AIM_RUNS: std::cell::RefCell<Vec<Rect>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Where the player's aim dots were last drawn, in world coordinates, a few dots to a box.
+pub(crate) fn aim_runs() -> Vec<Rect> {
+    AIM_RUNS.with(|r| r.borrow().clone())
 }
 
 /// A gap this small between the drawn body and the shot's start is not bridged.
@@ -4069,6 +4099,7 @@ fn aim_arc(
 ) {
     let j = &mut *juice;
     let mut dots = Vec::new();
+    AIM_RUNS.with(|r| r.borrow_mut().clear());
     let in_match = matches!(&*source, WorldSource::Match(_));
     let deadzone_cancel = pointer.slingshot.is_some_and(|s| s.in_deadzone);
     let in_paint_mode = paint.as_ref().is_some_and(|p| p.paint_mode);
@@ -4175,6 +4206,15 @@ fn aim_arc(
     } else {
         color_of(&j.tune.arc_color)
     };
+    AIM_RUNS.with(|r| {
+        r.borrow_mut().extend(dots.chunks(DOTS_PER_RUN).map(|run| {
+            let mut all = Rect::EMPTY;
+            for (p, _) in run {
+                all = all.union_point(cell_to_world(*p, actors.size));
+            }
+            all.inflate(2.)
+        }));
+    });
     let ink = color_of(INK);
     // Per dot an ink square one cell bigger each side, then the face. All outlines go first so
     // every face draws over every outline (the sprites used z `Z_ARC` and `Z_ARC + 0.01`).
@@ -4245,8 +4285,8 @@ fn aim_arc(
         trigger.draw(actors.size, cfg.fx.reduced_flash, &mut marker);
     });
     let mut labels = crate::fuse::Labels::default();
-    source.for_each_fuse(|at, left, total| {
-        labels.draw(at, left, total, actors.size, &mut marker);
+    source.for_each_fuse(|at, left, total, waits| {
+        labels.draw(at, left, total, waits, actors.size, &mut marker);
     });
     if let Some(landing) = landing {
         crate::spell_fx::travel::guide(
@@ -4425,6 +4465,7 @@ mod tests {
             hitstop_cooldown: 0.0,
             slomo_cooldown: 0.0,
             floaters: Vec::new(),
+            damage: default(),
             turn: TurnStats::default(),
             spell_of: [0; 64],
             trail: Vec::new(),
@@ -4724,9 +4765,13 @@ mod tests {
         use ::audio::{AudioCommand, AudioDirector, DirectorConfig, NullBackend};
         let (sim, ticks) = crate::play::tests::a_four_player_fight();
         let weight = |w: &[(sim::TickStats, Vec<SimEvent>)]| w.iter().map(|t| t.1.len()).sum();
+        let boom = |e: &&SimEvent| matches!(e, SimEvent::Explosion { .. });
         let busiest: &[_] = ticks
             .windows(44)
-            .max_by_key(|w| -> usize { weight(w) })
+            .max_by_key(|w| -> (usize, usize) {
+                let blasts = w.iter().flat_map(|t| &t.1).filter(boom).count();
+                (blasts, weight(w))
+            })
             .unwrap();
         let count =
             |f: fn(&SimEvent) -> bool| (busiest.iter().flat_map(|t| &t.1)).filter(|e| f(e)).count();
@@ -4866,6 +4911,7 @@ mod tests {
             hitstop_cooldown: 0.0,
             slomo_cooldown: 0.0,
             floaters: Vec::new(),
+            damage: default(),
             turn: TurnStats::default(),
             spell_of: [0; 64],
             trail: Vec::new(),
@@ -5023,6 +5069,7 @@ mod tests {
             hitstop_cooldown: 0.0,
             slomo_cooldown: 0.0,
             floaters: Vec::new(),
+            damage: default(),
             turn: TurnStats::default(),
             spell_of: [0; 64],
             trail: Vec::new(),
@@ -5170,6 +5217,7 @@ mod tests {
             hitstop_cooldown: 0.0,
             slomo_cooldown: 0.0,
             floaters: Vec::new(),
+            damage: default(),
             turn: TurnStats::default(),
             spell_of: [0; 64],
             trail: Vec::new(),

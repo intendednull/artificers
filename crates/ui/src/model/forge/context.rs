@@ -112,6 +112,37 @@ impl Context<'_> {
         base
     }
 
+    /// Resolve the material actually placed, including an unbound fire trail,
+    /// replaced pools and the lower edge of a brush stroke.
+    pub(super) fn hazard(&self, i: usize) -> Option<super::super::comparison::Hazard> {
+        if !self.active.get(i).copied()? {
+            return None;
+        }
+        let owner = usize::from(self.targets[i]?);
+        let emitter = rail::id(self.t, &self.rail[owner]);
+        let rune = &self.rail[i];
+        let key = rail::id(self.t, rune);
+        let named = |name: &str| {
+            self.t
+                .materials
+                .iter()
+                .position(|m| m.name == name)
+                .map(|i| sim::MatId(i as u8))
+        };
+        let mat = match key {
+            "volcano" => named("Lava")?,
+            "trail" => self
+                .material(owner, "element")
+                .filter(|m| emitter != "liquid" || !crate::keywords::liquid_replacement(m))
+                .and_then(named)
+                .unwrap_or(self.t.flags.burning_as),
+            "brush" | "liquid" => named(self.base_material(owner)?)?,
+            "element" | "create_terrain" | "transmute" => rune.material?,
+            _ => return None,
+        };
+        super::super::comparison::hazard(self.t, mat, key == "element" && emitter == "gas")
+    }
+
     pub(super) fn gas_caption(&self, owner: usize) -> Option<&'static str> {
         if rail::id(self.t, self.rail.get(owner)?) != "gas" {
             return None;

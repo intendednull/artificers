@@ -668,10 +668,15 @@ mod tests {
         let blind = LeagueStrategy::from_json(&entry).unwrap();
         let (cast, lost) = one_turn(&mut sim.clone(), &info, &blind);
         assert_eq!(cast, Some((0, 100)));
-        assert!(lost[0] > 20, "the low rays hit the ground: {lost:?}");
+        assert!(lost[0] > 10, "the low rays hit the ground: {lost:?}");
+        let blind = lost[0];
         let (cast, lost) = one_turn(&mut sim, &info, &guided);
         assert!(cast.is_some_and(|(aim, _)| (200..=600).contains(&aim)));
-        assert!(lost[0] == 0 && lost[1] > 0, "{lost:?}");
+        // A spark of what it lights may still set the caster on fire.
+        assert!(
+            lost[0] * 2 < blind && lost[1] > lost[0],
+            "{lost:?}, blind {blind}"
+        );
     }
 
     /// Five exploding rays that pay for their shares: each has the Power and Size of a whole spell. Their
@@ -750,16 +755,19 @@ mod tests {
         };
         let ((same, normal), (cast, bold)) = (lost("normal"), lost("bold"));
         assert_eq!(cast, same);
-        assert!(normal[0] <= 4 && bold[0] >= 15, "{normal:?} {bold:?}");
+        assert!(
+            normal[0] * 2 < bold[0] && bold[0] >= 15,
+            "{normal:?} {bold:?}"
+        );
     }
 
-    /// Electric fog strikes whoever is still in it. The first guided pilot stays (29 lost).
+    /// Electric fog strikes whoever is still in it. The first guided pilot stays (25 lost).
     #[test]
     fn the_second_pilot_gets_out_of_its_own_fog() {
         let (sim, info) = range("gas element:Electricity", 60, None);
         let first = LeagueStrategy::from_json(&guided_entry()).unwrap();
         let (_, lost) = one_turn(&mut sim.clone(), &info, &first);
-        assert!(lost[0] >= 26, "{lost:?}");
+        assert!(lost[0] >= 15, "{lost:?}");
         let (cast, lost) = one_turn(&mut sim.clone(), &info, &second(None));
         assert!(
             cast.is_some() && lost[0] <= 4 && lost[1] >= 26,

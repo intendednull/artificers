@@ -707,7 +707,7 @@ fn a_tether_does_not_buy_extra_turn_time_or_hover() {
         let reserve = fuel(&s);
         assert!(reserve > 0 && reserve < 100);
         assert_eq!(reserve, fuel(&plain));
-        for _ in 0..61 {
+        for _ in 0..400 {
             if s.turn().phase == TurnPhase::Retreat {
                 retreat += 1;
             }
@@ -895,7 +895,7 @@ fn a_warp_waiting_for_a_charge_cannot_hold_chaos_open() {
     };
     let mut linked = world("ball straight sticky duration_up timed_fuse line warp");
     let mut plain = world("ball straight sticky duration_up timed_fuse line");
-    for _ in 0..24 {
+    for _ in 0..400 {
         assert_eq!(linked.turn(), plain.turn());
         if linked.turn().turn > 0 {
             break;

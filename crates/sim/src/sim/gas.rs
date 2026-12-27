@@ -38,14 +38,17 @@ pub(super) const CLOUD_EDGE: u16 = 200;
 const BURN_DENSITY: u16 = 900;
 const SCALD_DENSITY: u16 = 1100;
 const CHOKE_DENSITY: u16 = 900;
-/// Health a second a dense cloud takes: flame, steam and brine. Below Lava's 15 (SIM 37).
+/// Damage per tick of dense flame, steam and ordinary heavy clouds.
 pub const CLOUD_DAMAGE: [(&str, u16, DamageKind); 3] = [
-    ("flame cloud", 12, DamageKind::Burn),
-    ("steam cloud", 10, DamageKind::Burn),
-    ("brine cloud", 8, DamageKind::Choke),
+    ("flame cloud", 6, DamageKind::Burn),
+    ("steam cloud", 5, DamageKind::Burn),
+    ("brine cloud", 4, DamageKind::Choke),
 ];
-/// Health that lightning running through a conducting fog takes, before the double for a wet target.
-pub const FOG_LIGHTNING: u16 = 26;
+/// Shock per tick from touching charged mist or its own final pulse, before Wet.
+pub const CHARGED_MIST: u16 = 2;
+/// Health that lightning running through a conducting fog takes in one [`crate::DAMAGE_TICK`], however often it
+/// strikes, before the double for a wet target.
+pub const FOG_LIGHTNING: u16 = 5;
 /// Hard velocity clamp in fixed-point coarse cells/tick (`4.0` cells/tick).
 pub const MAX_VEL: i32 = 4 * FX_ONE;
 /// Hard pressure clamp (prevents runaway on extreme blasts).
@@ -2236,6 +2239,7 @@ impl Sim {
         wx: i32,
         wy: i32,
         caster: SeatId,
+        plume_pulse: bool,
         out: &mut Vec<SimEvent>,
     ) -> bool {
         let (w, h) = (self.state.w, self.state.h);
@@ -2261,10 +2265,14 @@ impl Sim {
             .collect();
         let t = self.tables.clone();
         for wi in shock_targets {
-            status::hurt(
+            status::tick(
                 &t,
                 &mut self.state.artificers[wi],
-                FOG_LIGHTNING,
+                if plume_pulse {
+                    CHARGED_MIST
+                } else {
+                    FOG_LIGHTNING
+                },
                 DamageKind::Shock,
                 DamageCause::Arc,
                 Some(caster),
@@ -2276,36 +2284,41 @@ impl Sim {
 
     /// What the clouds around a player do to them, credited to whoever made them. Sampled at the
     /// head, centre and feet like the statuses in [`Sim::step_gas`].
-    pub(super) fn cloud_harm(&self, a: &super::actors::Artificer) -> [Option<Harm>; 3] {
+    pub(super) fn cloud_harm(&self, a: &super::actors::Artificer) -> [Option<Harm>; 4] {
         let Some(g) = self.state.gas.as_ref().filter(|_| a.standing()) else {
-            return [None; 3];
+            return [None; 4];
         };
         let (w, h) = (self.state.w, self.state.h);
         let c = a.centre();
         let feet = (a.px().1 + i32::from(ARTIFICER_H) - 1).min(i32::from(h) - 1);
-        let (_, _, _, brine_c, _, steam, flame_c, owner_c) = g.sample_world(c.x, c.y, w, h);
-        let (_, _, _, brine_f, _, _, flame_f, owner_f) = g.sample_world(c.x, feet, w, h);
+        let (_, _, _, _, _, steam, flame_c, owner_c) = g.sample_world(c.x, c.y, w, h);
+        let (_, _, _, _, _, _, flame_f, owner_f) = g.sample_world(c.x, feet, w, h);
         let (_, _, _, _, _, _, flame_h, owner_h) = g.sample_world(c.x, a.px().1, w, h);
         let by = [owner_c, owner_f, owner_h]
             .into_iter()
             .find(|o| *o != NO_SEAT)
             .and_then(seat);
+        let harm = |(_, hit, kind): (&str, u16, DamageKind), stain: StatusKind| Harm {
+            hit,
+            kind,
+            cause: DamageCause::Status { stain: stain as u8 },
+            by,
+        };
         let flame = flame_c.max(flame_f).max(flame_h) >= BURN_DENSITY;
-        let brine = brine_c.max(brine_f) >= CHOKE_DENSITY;
-        let harm = |k: usize, on: bool, stain: StatusKind| {
-            let (_, hps, kind) = CLOUD_DAMAGE[k];
-            on.then_some(Harm {
-                hps,
-                kind,
-                cap: None,
-                cause: DamageCause::Status { stain: stain as u8 },
-                by,
-            })
+        let heavy = |y: i32| {
+            let (kind, stain) = heavy_harm(&self.tables, g, (c.x, y), (w, h))?;
+            let hit = if kind == DamageKind::Shock {
+                CHARGED_MIST
+            } else {
+                CLOUD_DAMAGE[2].1
+            };
+            Some(harm(("", hit, kind), stain))
         };
         [
-            harm(0, flame, StatusKind::Burning),
-            harm(1, steam >= SCALD_DENSITY, StatusKind::Burning),
-            harm(2, brine, StatusKind::Choking),
+            flame.then(|| harm(CLOUD_DAMAGE[0], StatusKind::Burning)),
+            (steam >= SCALD_DENSITY).then(|| harm(CLOUD_DAMAGE[1], StatusKind::Burning)),
+            heavy(c.y),
+            heavy(feet),
         ]
     }
 
@@ -2313,6 +2326,10 @@ impl Sim {
     /// & statuses using head/centre/feet sampling, and ignites flammable CA cells (Opus S1, S3, S4, S6).
     pub(super) fn step_gas(&mut self, out: &mut Vec<SimEvent>) {
         if self.state.gas.is_none() {
+            return;
+        }
+        if self.stands && !self.state.gas.as_ref().is_some_and(|g| g.demo) {
+            self.count_field_turn();
             return;
         }
         let (w, h) = (self.state.w, self.state.h);
@@ -2357,7 +2374,7 @@ impl Sim {
         // Apply forces, statuses, and periodic hazards to Artificers & projectiles.
         let t = self.tables.clone();
         let mut ignite_queue: Vec<usize> = Vec::new();
-        let mut brine_stain_queue: Vec<usize> = Vec::new();
+        let mut heavy_stain_queue: Vec<(usize, StatusKind)> = Vec::new();
         {
             let g = self.state.gas.as_ref().expect("checked is_some");
             for (wi, a) in self.state.artificers.iter_mut().enumerate() {
@@ -2367,12 +2384,11 @@ impl Sim {
                 let (_px, py) = a.px();
                 let c = a.centre();
                 let feet_y = (py + i32::from(ARTIFICER_H) - 1).min(i32::from(h) - 1);
-                let (vx_c, vy_c, _, brine_c, ether_c, steam_c, flame_c, _) =
+                let (vx_c, vy_c, _, _, ether_c, steam_c, flame_c, _) =
                     g.sample_world(c.x, c.y, w, h);
-                let (_, _, _, brine_f, _, _, flame_f, _) = g.sample_world(c.x, feet_y, w, h);
+                let (_, _, _, _, _, _, flame_f, _) = g.sample_world(c.x, feet_y, w, h);
                 let (_, _, _, _, ether_h, _, flame_h, _) = g.sample_world(c.x, py, w, h);
 
-                let brine = brine_c.max(brine_f);
                 let ether = ether_c.max(ether_h);
                 let steam = steam_c;
                 let flame = flame_c.max(flame_f).max(flame_h);
@@ -2401,8 +2417,12 @@ impl Sim {
                 // What the clouds do to health is in `cloud_harm`.
                 if flame >= BURN_DENSITY && tick.is_multiple_of(8) {
                     ignite_queue.push(wi);
-                } else if brine >= CHOKE_DENSITY && tick.is_multiple_of(14) {
-                    brine_stain_queue.push(wi);
+                } else if tick.is_multiple_of(14) {
+                    for y in [c.y, feet_y] {
+                        if let Some((_, stain)) = heavy_harm(&t, g, (c.x, y), (w, h)) {
+                            heavy_stain_queue.push((wi, stain));
+                        }
+                    }
                 }
             }
             for b in &mut self.state.bodies {
@@ -2432,17 +2452,45 @@ impl Sim {
             status::ignite(&t, &mut self.state.artificers[wi], out);
             status::stain(&t, &mut self.state.artificers[wi], &burn_rates, out);
         }
-        let mut brine_rates = [0u8; STATUS_KINDS];
-        brine_rates[StatusKind::Wet as usize] = 60;
-        brine_rates[StatusKind::Choking as usize] = 50;
-        for wi in brine_stain_queue {
-            status::stain(&t, &mut self.state.artificers[wi], &brine_rates, out);
+        for (wi, stain) in heavy_stain_queue {
+            let mut rates = [0u8; STATUS_KINDS];
+            // Acid mist isn't water: that would wash the acid off again.
+            if stain != StatusKind::Corroding {
+                rates[StatusKind::Wet as usize] = 60;
+            }
+            if stain != StatusKind::Shocked {
+                rates[stain as usize] = 50;
+            }
+            status::stain(&t, &mut self.state.artificers[wi], &rates, out);
         }
 
         if !still_active {
             self.state.gas = None;
         }
     }
+}
+
+/// The one kind of damage of the heavy cloud at `at`, which its colour tells, and the status that goes with it:
+/// charged mist shocks, acid mist corrodes, any other chokes. Where two clouds meet a player can stand in both.
+fn heavy_harm(
+    t: &crate::Tables,
+    g: &GasField,
+    at: (i32, i32),
+    (w, h): (u16, u16),
+) -> Option<(DamageKind, StatusKind)> {
+    let (gx, gy) = GasField::world_to_gas(at.0, at.1, w, h);
+    let i = GasField::idx(gx as usize, gy as usize);
+    if g.brine[i] < CHOKE_DENSITY {
+        return None;
+    }
+    let element = g.effects.element_of_heavy(g, i);
+    Some(if element != MatId::AIR && element == t.flags.charged_as {
+        (DamageKind::Shock, StatusKind::Shocked)
+    } else if t.reactions.field.form(element).is_some_and(|f| f.corrosive) {
+        (DamageKind::Corrode, StatusKind::Corroding)
+    } else {
+        (DamageKind::Choke, StatusKind::Choking)
+    })
 }
 
 /// Validates an untrusted `GasField` inside a restored snapshot (Opus B2).
@@ -2756,7 +2804,7 @@ mod tests {
         sim.state.tick = 8;
         sim.step_gas(&mut Vec::new());
         let harm = sim.cloud_harm(&sim.state.artificers[0])[0].expect("in the flames");
-        assert_eq!((harm.hps, harm.by), (12, Some(SeatId(0))));
+        assert_eq!((harm.hit, harm.by), (6, Some(SeatId(0))));
         let actor = &sim.state.artificers[0];
         assert_eq!(
             actor.hp, hp,
@@ -2787,13 +2835,89 @@ mod tests {
         assert!(sim.state.artificers[0].stains[StatusKind::Choking as usize] > 0);
         sim.ensure_gas().brine[GasField::idx(gx as usize, gy as usize)] = 2800;
         for _ in 0..60 {
-            sim.contact_artificers(&mut out);
+            sim.contact_artificers(None, &mut out);
         }
         assert_eq!(
             sim.state.artificers[0].hp,
-            hp0 - 8,
-            "grounded actor with Brine at feet chokes for 8 a second"
+            hp0 - 4,
+            "grounded actor with Brine at feet chokes for 4 a tick"
         );
+    }
+
+    /// A cloud does the one kind of damage that its colour tells.
+    #[test]
+    fn each_heavy_cloud_has_its_own_kind_of_damage() {
+        let mut t = crate::Tables::phase1_stub();
+        let (acid, charged, slime) = (MatId(3), MatId(4), MatId(5));
+        t.flags.charged_as = charged;
+        t.reactions.field.forms = vec![None; 8];
+        for (element, corrosive) in [(acid, true), (charged, false), (slime, false)] {
+            t.reactions.field.forms[usize::from(element.0)] = Some(crate::tables::VaporForm {
+                element,
+                channel: crate::tables::VaporChannel::Heavy,
+                settles: None,
+                cold: false,
+                corrosive,
+            });
+        }
+        for (element, kind, stain) in [
+            (acid, DamageKind::Corrode, Some(StatusKind::Corroding)),
+            (charged, DamageKind::Shock, None),
+            (slime, DamageKind::Choke, Some(StatusKind::Choking)),
+            (MatId::AIR, DamageKind::Choke, Some(StatusKind::Choking)),
+        ] {
+            let mut sim = test_sim();
+            sim.tables = Arc::new(t.clone());
+            // Above the lowest row, which is wall for gas.
+            sim.state.artificers[0].y = 200 << 8;
+            let c = sim.state.artificers[0].centre();
+            let infusion = t
+                .reactions
+                .field
+                .form(element)
+                .map_or(Infusion::default(), Infusion::from_form);
+            let (gx, gy) = GasField::world_to_gas(c.x, c.y, 512, 288);
+            let g = sim.ensure_gas();
+            g.effects.clouds = vec![Infusion::default(); GAS_N];
+            for (dx, dy) in (-2..=2).flat_map(|x| (-2..=2).map(move |y| (x, y))) {
+                let (x, y) = (gx + dx, gy + dy);
+                if (1..i32::from(GAS_W) - 1).contains(&x) && (1..i32::from(GAS_H) - 1).contains(&y)
+                {
+                    let i = GasField::idx(x as usize, y as usize);
+                    g.brine[i] = GAS_DENS_MAX;
+                    g.effects.clouds[i] = infusion;
+                }
+            }
+            let harms: Vec<_> = sim
+                .cloud_harm(&sim.state.artificers[0])
+                .into_iter()
+                .flatten()
+                .collect();
+            // On the next tick at which a cloud stains.
+            sim.state.tick = 14;
+            sim.step_gas(&mut Vec::new());
+            let w = &sim.state.artificers[0];
+            assert!(
+                !harms.is_empty()
+                    && harms
+                        .iter()
+                        .all(|h| (h.kind, h.hit) == (kind, if element == charged { 2 } else { 4 })),
+                "{element:?}: {harms:?}"
+            );
+            assert_eq!(
+                w.stains[StatusKind::Corroding as usize] > 0,
+                stain == Some(StatusKind::Corroding)
+            );
+            assert_eq!(
+                w.stains[StatusKind::Choking as usize] > 0,
+                stain == Some(StatusKind::Choking)
+            );
+            assert_eq!(
+                w.stains[StatusKind::Wet as usize] > 0,
+                element != acid,
+                "acid mist would wash itself off"
+            );
+        }
     }
 
     /// A new life's shield holds against clouds as it does against cells.
@@ -2823,18 +2947,17 @@ mod tests {
         assert_eq!(lost(60), 0);
     }
 
-    /// Two bad things at once hurt like the worse one, whichever is a cloud and whichever a
-    /// cell, and whichever the player's statuses make worse.
+    /// Of one kind only the worst counts, whether cloud or cell; different kinds add up. The player's statuses
+    /// change each kind on its own.
     #[test]
-    fn a_cloud_and_a_cell_hurt_like_the_worse_one() {
+    fn clouds_and_cells_add_up_by_kind() {
         const HOT: MatId = MatId(2);
-        let lost = |hps: u16, clouds: [bool; 3], coat: Option<StatusKind>| {
+        let lost = |hit: u16, clouds: [bool; 3], coat: Option<StatusKind>| {
             let mut sim = test_sim();
             let mut t = (*sim.tables).clone();
             t.materials[usize::from(HOT.0)].contact_damage = Some(crate::tables::ContactDamage {
-                hp_per_second: hps,
+                per_tick: hit,
                 kind: DamageKind::Shock,
-                turn_cap: None,
             });
             t.statuses = [
                 (StatusKind::Oiled, DamageKind::Burn),
@@ -2849,7 +2972,7 @@ mod tests {
             .to_vec();
             sim.tables = std::sync::Arc::new(t);
             let c = sim.state.artificers[0].centre();
-            if hps > 0 {
+            if hit > 0 {
                 let cell = sim.new_cell(HOT, 0);
                 sim.put(c.x as u16, c.y as u16, cell);
             }
@@ -2866,18 +2989,22 @@ mod tests {
                 sim.state.artificers[0].stains[k as usize] = 100;
             }
             let before = sim.state.artificers[0].hp;
-            for _ in 0..120 {
-                sim.contact_artificers(&mut Vec::new());
+            // Within one tick, however long.
+            for _ in 0..20 {
+                sim.contact_artificers(None, &mut Vec::new());
             }
             before - sim.state.artificers[0].hp
         };
         let all = [true; 3];
-        assert_eq!(lost(0, all, None), 24, "the flames, not all three");
-        assert_eq!(lost(20, [false; 3], None), 40);
-        assert_eq!(lost(20, all, None), 40, "the cell is worse");
-        assert_eq!(lost(9, all, None), 24, "the flames are worse");
-        assert_eq!(lost(20, all, Some(StatusKind::Oiled)), 48, "Oiled flames");
-        assert_eq!(lost(9, all, Some(StatusKind::Wet)), 36, "a Wet shock");
+        assert_eq!(
+            lost(0, all, None),
+            6 + 4,
+            "flames and brine; the steam burns less"
+        );
+        assert_eq!(lost(20, [false; 3], None), 20);
+        assert_eq!(lost(20, all, None), 20 + 6 + 4);
+        assert_eq!(lost(20, all, Some(StatusKind::Oiled)), 20 + 12 + 4);
+        assert_eq!(lost(9, all, Some(StatusKind::Wet)), 18 + 6 + 4);
     }
 
     #[test]
@@ -2887,10 +3014,20 @@ mod tests {
         let hp0 = sim.state.artificers[0].hp;
         sim.emit_gas(GasSpecies::Brine, ax, ay, 4, 3400, 0);
         let mut out = Vec::new();
-        sim.gas_on_arc(ax - 24, ay, SeatId(0), &mut out);
+        sim.gas_on_arc(ax - 24, ay, SeatId(0), true, &mut out);
+        assert_eq!(sim.state.artificers[0].hp, hp0 - CHARGED_MIST);
+        sim.emit_gas(GasSpecies::Brine, ax, ay, 4, 3400, 0);
+        sim.gas_on_arc(ax - 24, ay, SeatId(0), false, &mut out);
         assert!(
-            sim.state.artificers[0].hp == hp0 - 26,
+            sim.state.artificers[0].hp == hp0 - FOG_LIGHTNING,
             "lightning through Brine pool must shock Artificer inside"
+        );
+        sim.emit_gas(GasSpecies::Brine, ax, ay, 4, 3400, 0);
+        sim.gas_on_arc(ax - 24, ay, SeatId(0), false, &mut out);
+        assert_eq!(
+            sim.state.artificers[0].hp,
+            hp0 - FOG_LIGHTNING,
+            "a second discharge in the same tick adds nothing"
         );
     }
 
@@ -3251,7 +3388,7 @@ mod tests {
         assert!(sim.state.bodies.is_empty());
         assert_eq!(sim.active_phenomena().next().unwrap().left, 3);
         for turn in 1..=3 {
-            for _ in 0..4 {
+            while sim.turn().turn < turn {
                 sim.tick(TickInput::default(), &mut events);
             }
             assert_eq!(sim.turn().turn, turn);
@@ -3519,6 +3656,7 @@ mod tests {
                         share: (0, 1),
                         crater_pct: 100,
                         by: NO_SEAT,
+                        chain: false,
                     });
                     sim.gas_on_explosion(i32::from(x), i32::from(h) - 40, 12, 0);
                     let c = sim.state.cells[sim.idx(x, h - 30)];
@@ -3682,7 +3820,7 @@ mod tests {
                 22 => sim.gas_impulse_radial(256, 150, 4, 500, 800, 600, 0),
                 26 => {
                     sim.gas_on_cryo(100, 80, 30);
-                    sim.gas_on_arc(256, 200, SeatId(0), &mut out);
+                    sim.gas_on_arc(256, 200, SeatId(0), false, &mut out);
                 }
                 30 => sim.gas_on_explosion(300, 150, 20, 0),
                 _ => {}

@@ -135,6 +135,8 @@ pub struct MatchView {
     grapples: Vec<(sim::Px, sim::Px)>,
     // Replace on each sync, including rollback, reconnect and replay seeks.
     fuses: Vec<(sim::Px, u16, u16)>,
+    /// Somebody aims, so fuses at rest wait ([`sim::Sim::world_stands`]).
+    world_stands: bool,
     phenomena: Vec<sim::view::Phenomenon>,
     triggers: Vec<crate::phenomena::Signal>,
     pub turn: Option<TurnView>,
@@ -189,6 +191,7 @@ impl MatchView {
         self.grapples.extend(sim.carry_links());
         self.fuses.clear();
         self.fuses.extend(sim.pending_fuses());
+        self.world_stands = sim.world_stands();
         self.phenomena.clear();
         self.phenomena.extend(sim.active_phenomena());
         self.triggers.clear();
@@ -252,6 +255,7 @@ impl MatchView {
         self.grapples.extend(sim.carry_links());
         self.fuses.clear();
         self.fuses.extend(sim.pending_fuses());
+        self.world_stands = sim.world_stands();
         self.phenomena.clear();
         self.phenomena.extend(sim.active_phenomena());
         self.triggers.clear();
@@ -414,16 +418,17 @@ impl WorldSource {
         }
     }
 
-    pub fn for_each_fuse(&self, mut draw: impl FnMut(sim::Px, u16, u16)) {
+    /// Position, ticks left and in total, and whether it waits.
+    pub fn for_each_fuse(&self, mut draw: impl FnMut(sim::Px, u16, u16, bool)) {
         match self {
             Self::Sim { sim, .. } => {
                 for (at, left, total) in sim.pending_fuses() {
-                    draw(at, left, total);
+                    draw(at, left, total, sim.world_stands());
                 }
             }
             Self::Match(m) => {
                 for &(at, left, total) in &m.fuses {
-                    draw(at, left, total);
+                    draw(at, left, total, m.world_stands);
                 }
             }
             Self::Synthetic { .. } => {}
@@ -435,6 +440,15 @@ impl WorldSource {
             WorldSource::Sim { sim, .. } => sim.bodies(),
             WorldSource::Match(m) => m.bodies.clone(),
             WorldSource::Synthetic { .. } => Vec::new(),
+        }
+    }
+
+    /// Somebody aims, so fire and gas wait ([`sim::Sim::world_stands`]).
+    pub fn world_stands(&self) -> bool {
+        match self {
+            WorldSource::Sim { sim, .. } => sim.world_stands(),
+            WorldSource::Match(m) => m.world_stands,
+            WorldSource::Synthetic { .. } => false,
         }
     }
 

@@ -1,8 +1,12 @@
 // node --test scripts/test-full-suites.mjs
 import assert from 'node:assert/strict';
-import {readdirSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {test} from 'node:test';
-import {plan, verdict} from './full-suites.mjs';
+import {fileURLToPath} from 'node:url';
+import {PARTS, plan, verdict} from './full-suites.mjs';
 
 const at = (d) => readdirSync(new URL(`../tests/ui/${d}`, import.meta.url)).filter((f) => /^suite_.*\.json$/.test(f)).map((f) => d + f.slice(0, -5));
 const found = [...at(''), ...at('real/'), ...at('mobile/')];
@@ -15,6 +19,11 @@ test('every suite runs once without a party, a new one too', () => {
   assert.throws(() => plan(found.filter((s) => s !== 'suite_k_anvil')), /no suite suite_k_anvil/);
 });
 
+test('the release checks on GitHub run every part', () => {
+  const file = readFileSync(new URL('../.github/workflows/release-checks.yml', import.meta.url), 'utf8');
+  assert.deepEqual(file.match(/^ +part: \[(.*)\]$/m)[1].split(', ').sort(), Object.keys(PARTS).sort());
+});
+
 test('only a complete, clean report passes', () => {
   const part = {suites: ['real/suite_x'], extra: ['replay_e2e']};
   const ok = {results: [{suite: 'suite_x', pass: true}, {suite: 'replay_e2e', pass: true}], layout: [], consoleErrors: []};
@@ -24,4 +33,17 @@ test('only a complete, clean report passes', () => {
   assert.match(verdict(part, {...ok, results: [ok.results[1], {suite: 'suite_x', pass: false, failure: {msg: 'no'}}]}, 1)[0], /suite_x failed: no/);
   assert.match(verdict(part, {...ok, layout: ['a outside']}, 1)[0], /layout: a outside/);
   assert.match(verdict(part, ok, 1)[0], /ended with 1/);
+});
+
+test('a part whose display does not start says so', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'full-suites-'));
+  try {
+    writeFileSync(join(dir, 'index.html'), '');
+    const script = fileURLToPath(new URL('./full-suites.mjs', import.meta.url));
+    const run = spawnSync(process.execPath, [script, '--dist', dir, '--out', dir, '--display', '7', '--part', 'match'],
+      {encoding: 'utf8', env: {...process.env, XVFB: 'false'}});
+    assert.equal(run.status, 1);
+    assert.match(run.stdout, /FAIL match: display :7 did not start\. No check in it ran\./);
+    assert.match(run.stdout, /FAILED \(match\)/);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
 });
