@@ -7,7 +7,7 @@ use std::sync::Arc;
 #[path = "league/film.rs"]
 mod film;
 
-fn run(part: usize, path: Option<&str>) {
+fn run(part: usize, path: Option<&str>) -> (u16, u16) {
     let (t, _) = harness::play::content().unwrap();
     let mut level = content::builtin::levels()
         .unwrap()
@@ -38,6 +38,11 @@ fn run(part: usize, path: Option<&str>) {
     let (start, blobs) = content::local_start(4, config, &level, &seats).unwrap();
     let init = content::resolve(&start, &blobs, &t).unwrap();
     let mut sim = Sim::new(t.clone(), &init).unwrap();
+    let mut off = (*t).clone();
+    off.materials[4].collapses = false;
+    let mut control = Sim::new(Arc::new(off), &init).unwrap();
+    assert_eq!(control.rig_counts(), [0; 3]);
+    let mut off_events = vec![];
     let mut inputs = vec![];
     let mut out = vec![];
     let mut stats = sim.rig_counts();
@@ -62,6 +67,7 @@ fn run(part: usize, path: Option<&str>) {
             // A cut during aim: the accident still settles on a stopped clock.
             for x in [91, 92] {
                 sim.paint_cell(x, 79, MatId::AIR);
+                control.paint_cell(x, 79, MatId::AIR);
             }
         }
         if tick >= 120 && !cast && (live || sim.turn().phase == TurnPhase::Action) {
@@ -88,6 +94,12 @@ fn run(part: usize, path: Option<&str>) {
             }
         };
         advance(&mut sim, &mut out);
+        advance(&mut control, &mut off_events);
+        if tick < if part == 3 { 90 } else { 120 } {
+            assert_eq!(sim.artificers(), control.artificers());
+            assert_eq!(out, off_events);
+            assert_eq!(sim.rig_counts(), [5, 0, 0]);
+        }
         if let Some(copy) = &mut replay {
             advance(copy, &mut check);
             assert_eq!(sim.state_hash(), copy.state_hash(), "tick {tick}");
@@ -145,10 +157,7 @@ fn run(part: usize, path: Option<&str>) {
         sim.artificers().iter().map(|a| a.hp).collect::<Vec<_>>(),
         sim.state_hash()
     );
-    if !live
-        && part != 3
-        && let Some(path) = path
-    {
+    if !live && part != 3 {
         let bytes = film::save(
             &t,
             &level,
@@ -158,12 +167,29 @@ fn run(part: usize, path: Option<&str>) {
             sim.state_hash(),
         )
         .unwrap();
-        std::fs::write(path, bytes).unwrap();
+        if let Some(path) = path {
+            std::fs::write(path, bytes).unwrap();
+        }
     }
     assert!(moving >= 6 && stats[2] >= 1);
     if part <= 1 {
-        assert!(impact > 0);
+        assert_eq!(impact, 51);
+        assert_eq!(sim.artificers()[1].hp, 229);
+        assert_eq!(control.artificers()[1].hp, 300);
     }
+    if part == 3 {
+        assert_eq!(stats[2], 2, "the vat spill also severs a lantern");
+    }
+    println!(
+        "control {part} hp={:?} hash={:016x}",
+        control
+            .artificers()
+            .iter()
+            .map(|a| a.hp)
+            .collect::<Vec<_>>(),
+        control.state_hash()
+    );
+    (impact, sim.artificers()[1].hp)
 }
 
 fn main() {
@@ -173,7 +199,8 @@ fn main() {
 }
 #[test]
 fn release_lands_and_restores() {
-    for i in 0..5 {
+    assert_eq!(run(0, None), run(1, None));
+    for i in 2..5 {
         run(i, None);
     }
 }
