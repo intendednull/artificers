@@ -524,7 +524,12 @@ async fn ws(
         return ws_party(State(app), ConnectInfo(peer), upgrade, req).await;
     }
     let ip = client_ip(&app, req.headers(), peer);
+    static ROOM_SOCKETS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2500);
+    let Ok(machine_slot) = ROOM_SOCKETS.try_acquire() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
     let Some(slot) = app.room_limiter.acquire_socket_slot(ip) else {
+        println!("relay: room socket outcome=busy");
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
     let replayed = was_replayed(req.headers());
@@ -558,7 +563,7 @@ async fn ws(
     let open = app.activity.sockets.open();
     upgrade.on_upgrade(move |mut socket| async move {
         let _open = open;
-        let _slot = slot;
+        let _slot = (slot, machine_slot);
         match code.as_deref().and_then(|c| rooms.join_for(c, Some(ip))) {
             Some(ends) => {
                 ends.run_with_hook(socket, |msg| match msg {

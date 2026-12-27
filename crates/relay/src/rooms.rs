@@ -416,7 +416,11 @@ impl Rooms {
         let map = self.lock();
         let h = map.get(code)?;
         let (t, ends) = crate::chan::channel_for(Arc::clone(&h.wake), self.accounts.shares(ip));
-        h.joins.try_send(t).ok()?;
+        // A busy handoff closes the new socket without a final refusal.
+        // The session then retries against the current owner.
+        if let Err(mpsc::error::TrySendError::Closed(_)) = h.joins.try_send(t) {
+            return None;
+        }
         h.wake.notify_one();
         Some(ends)
     }
@@ -725,7 +729,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod file_tests {
+pub(crate) mod file_tests {
     use super::*;
     use proto::{
         BlobHash, ClientMsg, ConnId, Frames, LobbyOp, Out, PROTO_VERSION, Role, RoomPhase,
@@ -742,7 +746,7 @@ mod file_tests {
             resume_seq: None,
         }
     }
-    fn filled(code: &str) -> RoomCore {
+    pub(crate) fn filled(code: &str) -> RoomCore {
         let mut r = RoomCore::new(RoomConfig::new(RoomCode(code.into()), RoomKind::Relay));
         r.handle(0, ConnId(1), hello(code, Role::Player), [1; 16]);
         for i in 0..8 {

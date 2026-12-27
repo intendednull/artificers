@@ -845,7 +845,7 @@ impl RoomCore {
             }
         }
         let blob_frames = out.len().saturating_sub(before);
-        if needs_snapshot && !self.conns[pos].files.is_empty() {
+        if needs_snapshot && self.paged {
             self.conns[pos].snapshot_after_files = true;
         } else if needs_snapshot {
             self.enqueue_snapshot_joiner(now, from, Vec::new(), false, out);
@@ -861,7 +861,13 @@ impl RoomCore {
     /// Emits up to `budget` queued live-log replay entries for `conn` in strict `Seq` order.
     /// If the ring evicted `conn`'s cursor while it was catching up, transitions `conn` cleanly
     /// onto the Donor Snapshot Join path.
-    fn pump_replay_for_conn(&mut self, now: u64, conn: ConnId, budget: usize, out: &mut Vec<Out>) {
+    pub(crate) fn pump_replay_for_conn(
+        &mut self,
+        now: u64,
+        conn: ConnId,
+        budget: usize,
+        out: &mut Vec<Out>,
+    ) {
         if budget == 0 {
             return;
         }
@@ -1017,7 +1023,7 @@ impl RoomCore {
         let replaying: Vec<ConnId> = self
             .conns
             .iter()
-            .filter(|c| c.files.is_empty() && c.replay_next_seq.is_some())
+            .filter(|c| !self.paged && c.files.is_empty() && c.replay_next_seq.is_some())
             .map(|c| c.id)
             .collect();
         for cid in replaying {
@@ -2278,7 +2284,9 @@ impl RoomCore {
                 if let Some(ci) = self.conn_index(r) {
                     self.conns[ci].syncing_snapshot = false;
                     self.conns[ci].replay_next_seq = Some(tail_from_seq);
-                    self.pump_replay_for_conn(now, r, LIVE_REPLAY_PAGE_ENTRIES, out);
+                    if !self.paged {
+                        self.pump_replay_for_conn(now, r, LIVE_REPLAY_PAGE_ENTRIES, out);
+                    }
                 }
             }
             // Kick off next coalesced batch if any joiners queued while chunks were streaming.

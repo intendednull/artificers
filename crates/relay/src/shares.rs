@@ -21,7 +21,7 @@ impl Share {
         let pool = |mib: usize| Arc::new(Semaphore::new((mib * scale) << 20));
         Self {
             inbound: pool(4),
-            outbound: pool(16),
+            outbound: Arc::new(Semaphore::new(8 << 20)),
             files: pool(16),
         }
     }
@@ -77,6 +77,10 @@ impl Accounts {
 }
 
 impl Shares {
+    pub fn origin(&self) -> Option<usize> {
+        self.0.last().map(|s| Arc::as_ptr(s) as usize)
+    }
+
     pub fn incoming(&self, len: u32) -> Option<Vec<OwnedSemaphorePermit>> {
         self.0
             .iter()
@@ -153,7 +157,7 @@ mod tests {
         files.release_to(0);
         assert_eq!(a.files(ip).reserve(1), 1);
         let shares = a.shares(ip);
-        let _full = shares.outgoing(16 << 20).unwrap();
+        let _full = shares.outgoing(8 << 20).unwrap();
         assert!(a.shares(ip).outgoing(1).is_none());
         assert!(a.shares(peer).outgoing(1).is_some());
         let _full = shares.incoming(4 << 20).unwrap();

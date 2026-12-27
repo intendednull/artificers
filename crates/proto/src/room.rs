@@ -215,7 +215,7 @@ pub(crate) struct Conn {
     pub(crate) files: std::collections::VecDeque<BlobHash>,
     pub(crate) file_offset: usize,
     pub(crate) delivery_since: Option<u64>,
-    pub(crate) file_progress: Option<u64>,
+    pub(crate) file_progress: Option<(u64, usize, usize)>,
     pub(crate) snapshot_after_files: bool,
     pub(crate) id: ConnId,
     pub(crate) role: Role,
@@ -858,7 +858,7 @@ impl RoomCore {
         } else if matches!(self.phase, Phase::Live(_)) {
             self.tick_live(now, &mut replay_budget, &mut out);
         }
-        if !matches!(self.phase, Phase::Live(_)) {
+        if !self.paged && !matches!(self.phase, Phase::Live(_)) {
             self.pump_turn_replays(now, &mut replay_budget, &mut out);
         }
         out
@@ -981,31 +981,50 @@ impl RoomCore {
         self.file_limit = limit.min(MAX_ROOM_BLOB_BYTES);
     }
 
-    pub fn deliver_files(
+    pub fn delivery_portion(
         &mut self,
         now: u64,
         id: ConnId,
         frames: usize,
-        mut bytes: usize,
+        local: usize,
+        shared: usize,
     ) -> Vec<Out> {
         let mut out = Vec::new();
         let Some(i) = self.conn_index(id) else {
             return out;
         };
         let c = &mut self.conns[i];
-        if c.files.is_empty() && c.replay_next_seq.is_none() {
+        if c.files.is_empty() && c.replay_next_seq.is_none() && !c.snapshot_after_files {
             c.delivery_since = None;
+            c.file_progress = None;
             return out;
         }
         let started = *c.delivery_since.get_or_insert(now);
-        if now.saturating_sub(started) >= 180_000
-            || c.file_progress
-                .is_some_and(|t| now.saturating_sub(t) >= self.cfg.leave_grace_ms)
-        {
+        let unit = if c.files.is_empty() {
+            crate::MAX_ROSTER_MSG as usize
+        } else {
+            BLOB_CHUNK + 32
+        };
+        // Shared capacity changes independently of this connection's progress.
+        let stalled = if shared < unit || frames > 0 && local >= unit {
+            c.file_progress = None;
+            false
+        } else {
+            let (since, last_frames, last_bytes) =
+                c.file_progress.get_or_insert((now, frames, local));
+            if frames > *last_frames || local > *last_bytes {
+                *since = now;
+            }
+            *last_frames = frames;
+            *last_bytes = local;
+            now.saturating_sub(*since) >= self.cfg.leave_grace_ms
+        };
+        if now.saturating_sub(started) >= 180_000 || stalled {
             out.push(Out::Close(id));
             self.drop_conn(now, now, id, &mut out);
             return out;
         }
+        let mut bytes = local.min(shared);
         for _ in 0..frames.min(32) {
             let Some(&hash) = c.files.front() else { break };
             let Ok(index) = self.blobs.binary_search_by_key(&hash, |(h, _)| *h) else {
@@ -1029,19 +1048,29 @@ impl RoomCore {
                 },
             ));
             c.file_offset = end;
-            c.file_progress = Some(now);
+            c.file_progress = None;
             if end == data.len() {
                 c.files.pop_front();
                 c.file_offset = 0;
             }
         }
         if c.files.is_empty() {
-            c.file_progress = None;
-            if std::mem::take(&mut c.snapshot_after_files) {
-                self.enqueue_snapshot_joiner(now, id, Vec::new(), false, &mut out);
+            if c.snapshot_after_files {
+                if bytes >= 400 * 1024 && frames.saturating_sub(out.len()) >= 16 {
+                    c.snapshot_after_files = false;
+                    self.enqueue_snapshot_joiner(now, id, Vec::new(), false, &mut out);
+                }
+            } else if c.replay_next_seq.is_some() {
+                let budget = frames
+                    .saturating_sub(out.len())
+                    .min(bytes / crate::MAX_ROSTER_MSG as usize)
+                    .min(crate::LIVE_REPLAY_PAGE_ENTRIES);
+                if matches!(self.phase, Phase::Live(_)) {
+                    self.pump_replay_for_conn(now, id, budget, &mut out);
+                } else {
+                    self.pump_turn_replay_for_conn(id, budget, &mut out);
+                }
             }
-        } else {
-            c.file_progress.get_or_insert(now);
         }
         out
     }
@@ -1488,7 +1517,7 @@ impl RoomCore {
             out.push(Out::Close(from));
             // Announces the lobby as well.
             self.drop_conn(now, now, from, out);
-            self.adopt_lobby_bots();
+            self.adopt_lobby_bots(now);
         }
         self.fix_admin();
         // Seat ids after `i` shifted, and the admin may have changed.
@@ -1517,11 +1546,23 @@ impl RoomCore {
     }
 
     /// Gives built-in bots without a driver to the connected admin.
-    fn adopt_lobby_bots(&mut self) {
-        let Some(admin) = self.seats.get(usize::from(self.admin.0)) else {
-            return;
-        };
-        let (Some(owner), token) = (admin.s.owner, admin.token.clone()) else {
+    fn adopt_lobby_bots(&mut self, now: u64) {
+        let Some((owner, token)) = self
+            .seats
+            .get(usize::from(self.admin.0))
+            .filter(|s| s.s.kind == SeatKind::Human)
+            .and_then(|s| Some((s.s.owner?, s.token.clone())))
+        else {
+            for i in (0..self.seats.len()).rev() {
+                if self.seats[i].s.owner.is_none()
+                    && matches!(
+                        self.seats[i].s.kind,
+                        SeatKind::Bot(BotKind::Easy | BotKind::Tactical)
+                    )
+                {
+                    self.remove_lobby_seat(i, now, None);
+                }
+            }
             return;
         };
         for s in &mut self.seats {
@@ -1827,7 +1868,7 @@ impl RoomCore {
                 {
                     out.push(Out::Close(owner));
                     self.drop_conn(now, now, owner, out);
-                    self.adopt_lobby_bots();
+                    self.adopt_lobby_bots(now);
                 }
                 self.fix_admin();
                 // Seat ids after `i` shifted (and the admin may have changed): re-announce.

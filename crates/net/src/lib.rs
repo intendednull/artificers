@@ -85,15 +85,19 @@ pub trait Transport {
     fn send(&mut self, bytes: &[u8]) -> Result<(), SendError>;
     fn poll(&mut self) -> Option<TransportEvent>;
     fn close(&mut self);
-    /// Approximate free slots remaining in the outbound send queue (`usize::MAX` if unbounded or
-    /// unknown). Used by [`RoomHost`] to pace paged live-log catch-up without overflowing a
-    /// bounded socket queue.
+    /// Opaque group while this transport is open. Unknown peers count individually.
+    fn origin(&self) -> Option<usize> {
+        None
+    }
+    /// Shared allowance for bulk traffic, separate from local progress.
     fn shared_spare_bytes(&self) -> usize {
         usize::MAX
     }
+    /// Free bytes on this socket.
     fn send_spare_bytes(&self) -> usize {
         usize::MAX
     }
+    /// Free frames on this socket.
     fn send_spare_capacity(&self) -> usize {
         usize::MAX
     }
@@ -110,6 +114,9 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     }
     fn close(&mut self) {
         (**self).close();
+    }
+    fn origin(&self) -> Option<usize> {
+        (**self).origin()
     }
     fn shared_spare_bytes(&self) -> usize {
         (**self).shared_spare_bytes()

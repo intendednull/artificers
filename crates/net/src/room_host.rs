@@ -79,6 +79,35 @@ impl<T: Transport> RoomHost<T> {
         self.conns.clear();
     }
 
+    /// Waiting ids are in arrival order. Only comparable origins are
+    /// grouped. Equal counts therefore keep the oldest candidate.
+    fn make_room(&mut self) -> Option<ConnId> {
+        let groups: Vec<_> = self
+            .opening
+            .iter()
+            .map(|id| {
+                self.conns
+                    .iter()
+                    .find(|(c, _)| c == id)
+                    .and_then(|(_, t)| t.origin())
+            })
+            .collect();
+        let mut oldest = 0;
+        let mut most = 0;
+        for (i, g) in groups.iter().enumerate() {
+            let count = if g.is_some() {
+                groups.iter().filter(|x| *x == g).count()
+            } else {
+                1
+            };
+            if count > most {
+                oldest = i;
+                most = count;
+            }
+        }
+        (most != 0).then(|| self.opening.remove(oldest))
+    }
+
     /// Uses a fresh id, skipping open transports and any retained room references.
     pub fn accept(&mut self, transport: T) -> Option<ConnId> {
         self.opening.retain(|id| {
@@ -86,9 +115,7 @@ impl<T: Transport> RoomHost<T> {
                 && !self.room.references_connection(*id)
         });
         if self.conns.len() >= 32 {
-            // The oldest socket still waiting for its first message makes room.
-            let old = *self.opening.first()?;
-            self.opening.remove(0);
+            let old = self.make_room()?;
             let i = self.conns.binary_search_by_key(&old, |(c, _)| *c).ok()?;
             self.conns.remove(i).1.close();
         }
@@ -116,6 +143,7 @@ impl<T: Transport> RoomHost<T> {
         // either endpoint, including a superseded transport later in this pump.
         let ids: Vec<_> = self.conns.iter().map(|(id, _)| *id).collect();
         for &id in &ids {
+            let mut failed = Vec::new();
             for _ in 0..READS_PER_PUMP {
                 let Ok(i) = self.conns.binary_search_by_key(&id, |(c, _)| *c) else {
                     break;
@@ -125,7 +153,7 @@ impl<T: Transport> RoomHost<T> {
                     Some(TransportEvent::Open) => {}
                     Some(TransportEvent::Message(bytes)) => {
                         let out = self.room.handle_bytes(now, id, &bytes, (self.entropy)());
-                        self.deliver(now, out);
+                        self.dispatch(out, &mut failed);
                     }
                     Some(TransportEvent::Closed(_)) => {
                         self.conns.remove(i);
@@ -135,45 +163,34 @@ impl<T: Transport> RoomHost<T> {
                     }
                 }
             }
+            // The final input batch may contain several LeaveSeat frames
+            // even if the other end has already stopped accepting replies.
+            self.close_failed(now, failed);
         }
         for id in ids {
             let Some((_, t)) = self.conns.iter().find(|(c, _)| *c == id) else {
                 continue;
             };
             let frames = t.send_spare_capacity().saturating_sub(64);
-            let bytes = t
+            let local = t
                 .send_spare_bytes()
                 .min(512 * 1024)
                 .saturating_sub(64 * 1024);
-            let out = self.room.deliver_files(now, id, frames, bytes);
+            let out = self
+                .room
+                .delivery_portion(now, id, frames, local, t.shared_spare_bytes());
             self.deliver(now, out);
         }
-        let conns = &self.conns;
-        let mut planned = 0usize;
-        let tick_outs = self.room.tick_with_replay_budget(now, |id| {
-            let Some((_, t)) = conns.iter().find(|(c, _)| *c == id) else {
-                return 0;
-            };
-            let remaining = t.shared_spare_bytes().saturating_sub(planned);
-            let unit = proto::MAX_ROSTER_MSG as usize;
-            let frames = t
-                .send_spare_capacity()
-                .saturating_sub(64)
-                .min(
-                    t.send_spare_bytes()
-                        .min(remaining)
-                        .saturating_sub(64 * 1024)
-                        / unit,
-                )
-                .min(proto::LIVE_REPLAY_PAGE_ENTRIES);
-            planned += frames * unit;
-            frames
-        });
+        let tick_outs = self.room.tick(now);
         self.deliver(now, tick_outs);
     }
 
     fn deliver(&mut self, now: u64, outs: Vec<Out>) {
         let mut failed = Vec::new();
+        self.dispatch(outs, &mut failed);
+        self.close_failed(now, failed);
+    }
+    fn dispatch(&mut self, outs: Vec<Out>, failed: &mut Vec<ConnId>) {
         for o in outs {
             match o {
                 Out::Send(to, msg) => {
@@ -196,6 +213,8 @@ impl<T: Transport> RoomHost<T> {
                 }
             }
         }
+    }
+    fn close_failed(&mut self, now: u64, mut failed: Vec<ConnId>) {
         failed.sort();
         failed.dedup();
         for id in failed {

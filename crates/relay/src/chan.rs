@@ -20,6 +20,7 @@ const FINISH: Duration = Duration::from_secs(5);
 struct Frame<T> {
     value: T,
     _local: OwnedSemaphorePermit,
+    _control: Option<OwnedSemaphorePermit>,
     _pool: OwnedSemaphorePermit,
     _address: Vec<OwnedSemaphorePermit>,
 }
@@ -30,6 +31,7 @@ struct Queue {
     closed: bool,
 }
 struct Output {
+    control: Arc<Semaphore>,
     shares: Shares,
     state: Mutex<Queue>,
     ready: Notify,
@@ -85,6 +87,7 @@ pub struct ChanTransport {
 pub struct SocketEnds {
     inbound: mpsc::Sender<Frame<TransportEvent>>,
     in_bytes: Arc<Semaphore>,
+    in_control: Arc<Semaphore>,
     out: Arc<Output>,
     wake: Arc<Notify>,
 }
@@ -94,6 +97,7 @@ pub fn channel(wake: Arc<Notify>) -> (ChanTransport, SocketEnds) {
 pub(crate) fn channel_for(wake: Arc<Notify>, shares: Shares) -> (ChanTransport, SocketEnds) {
     let (tx, rx) = mpsc::channel(QUEUE);
     let out = Arc::new(Output {
+        control: Arc::new(Semaphore::new(16 << 10)),
         shares,
         state: Mutex::default(),
         ready: Notify::new(),
@@ -110,6 +114,7 @@ pub(crate) fn channel_for(wake: Arc<Notify>, shares: Shares) -> (ChanTransport, 
         SocketEnds {
             inbound: tx,
             in_bytes: Arc::new(Semaphore::new(IN_BYTES)),
+            in_control: Arc::new(Semaphore::new(4096)),
             out,
             wake,
         },
@@ -133,11 +138,16 @@ impl Transport for ChanTransport {
             .clone()
             .try_acquire_many_owned(len)
             .map_err(|_| SendError)?;
+        // Small frames can use the socket's reserved allowance. They
+        // still count against the socket until the write completes.
+        let control = self.out.control.clone().try_acquire_many_owned(len).ok();
+        let len = if control.is_some() { 0 } else { len };
         let pool = OUT_POOL
             .clone()
             .try_acquire_many_owned(len)
             .map_err(|_| SendError)?;
         q.frames.push_back(Frame {
+            _control: control,
             _address: self.out.shares.outgoing(len).ok_or(SendError)?,
             value: bytes.to_vec(),
             _local: local,
@@ -172,11 +182,11 @@ impl Transport for ChanTransport {
     fn send_spare_capacity(&self) -> usize {
         QUEUE - self.out.lock().frames.len()
     }
+    fn origin(&self) -> Option<usize> {
+        self.out.shares.origin()
+    }
     fn send_spare_bytes(&self) -> usize {
-        self.out
-            .bytes
-            .available_permits()
-            .min(self.shared_spare_bytes())
+        self.out.bytes.available_permits()
     }
     fn shared_spare_bytes(&self) -> usize {
         OUT_POOL
@@ -197,15 +207,22 @@ impl SocketEnds {
         let Ok(local) = self.in_bytes.clone().acquire_many_owned(len as u32).await else {
             return false;
         };
-        let Ok(pool) = IN_POOL.clone().try_acquire_many_owned(len as u32) else {
+        let control = self
+            .in_control
+            .clone()
+            .try_acquire_many_owned(len as u32)
+            .ok();
+        let len = if control.is_some() { 0 } else { len as u32 };
+        let Ok(pool) = IN_POOL.clone().try_acquire_many_owned(len) else {
             return false;
         };
-        let Some(address) = self.out.shares.incoming(len as u32) else {
+        let Some(address) = self.out.shares.incoming(len) else {
             return false;
         };
         let ok = self
             .inbound
             .send(Frame {
+                _control: control,
                 _address: address,
                 value: ev,
                 _local: local,
@@ -251,14 +268,14 @@ impl SocketEnds {
                     if !self.on_recv(m).await{return;}
                 }
                 frame=self.out.recv()=>match frame{
-                    Some(Frame{value,_local,_pool,_address})=>{
+                    Some(Frame{value,_local,_pool,_address,_control})=>{
                         if !logged && let Ok(msg)=proto::decode_server(&value)
                          && matches!(msg,proto::ServerMsg::Welcome{..}|proto::ServerMsg::Error{..}){
                              logged=true;on_first_outcome(&msg);
                         }
                         let large=value.len()>=4096;
                         let result=tokio::time::timeout(WRITE_TIMEOUT,ws.send(Message::Binary(value.into()))).await;
-                        drop((_local,_pool,_address));
+                        drop((_local,_pool,_address,_control));
                         if !matches!(result,Ok(Ok(()))){return;}
                         if large || self.out.lock().frames.len()==QUEUE/8{self.wake.notify_one();}
                     }
@@ -670,5 +687,62 @@ mod portion_tests {
         }
         t.send(&proto::encode(&proto::ServerMsg::Pong)).unwrap();
         assert!(t.send_spare_bytes() > 64 << 10);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod usage_tests {
+    use super::*;
+    use crate::rooms::{Clock, Entropy, Rooms, file_tests::filled};
+    use crate::siblings::Siblings;
+    #[test]
+    fn room_share_combined_resident_size() {
+        let rooms = Rooms::start(
+            Entropy::open().unwrap(),
+            Clock::new(),
+            Siblings::None,
+            "m-test".into(),
+        )
+        .unwrap();
+        for i in 0..8 {
+            let code = format!("R{i:05}");
+            rooms.adopt(&code, filled(&code), 32).unwrap();
+        }
+        let mut sockets: Vec<_> = (0..2500).map(|_| channel(Arc::default())).collect();
+        let large = vec![1; 64 << 10];
+        for (transport, _) in sockets.iter_mut().take(96) {
+            for _ in 0..8 {
+                transport.send(&large).unwrap();
+            }
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            for (_, s) in sockets.iter().take(64) {
+                for _ in 0..4 {
+                    assert!(s.deliver(TransportEvent::Message(large.clone())).await);
+                }
+            }
+            for (transport, s) in sockets.iter_mut().skip(96) {
+                transport.send(&[1; 16 << 10]).unwrap();
+                assert!(s.deliver(TransportEvent::Message(vec![1; 4096])).await);
+            }
+        });
+        assert_eq!(IN_POOL.available_permits(), 0);
+        assert_eq!(OUT_POOL.available_permits(), 0);
+        assert_eq!(rooms.count(), 8);
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let rss: usize = status
+            .lines()
+            .find(|l| l.starts_with("VmRSS:"))
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        eprintln!("combined resident KiB {rss}");
+        assert!(rss < 220 * 1024);
     }
 }
