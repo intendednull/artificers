@@ -484,7 +484,6 @@ pub(crate) fn try_human_aim(aim: Option<u16>) -> Option<(u8, u16)> {
     })
 }
 
-#[cfg(test)]
 pub(crate) fn answer_watch(
     room: &RoomCode,
     nonce: [u8; 16],
@@ -494,6 +493,7 @@ pub(crate) fn answer_watch(
 ) {
     try_with_net(|n| n.session.answer_watch(room, nonce, member, name, mac));
 }
+#[cfg(test)]
 pub fn current_seat_token() -> Option<proto::SeatToken> {
     with_net(|n| n.session.token().cloned()).flatten()
 }
