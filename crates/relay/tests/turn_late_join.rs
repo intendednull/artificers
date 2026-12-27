@@ -12,8 +12,8 @@ use net::{
 };
 use proto::testkit::{FakeRules, FakeSim};
 use proto::{
-    ClientMsg, LevelAck, LobbyOp, PROTO_VERSION, Role, RoomCode, SeatToken, Seq, ServerMsg,
-    TickInput, decode_server, encode,
+    ClientMsg, LevelAck, LobbyOp, LogEntry, PROTO_VERSION, Role, RoomCode, SeatToken, Seq,
+    ServerMsg, TickInput, decode_server, encode,
 };
 use relay::siblings::Siblings;
 use relay::{Config, Relay};
@@ -115,7 +115,13 @@ impl Table {
     ) -> usize {
         let url = format!("ws://{addr}/ws?room={room}");
         let connect = Box::new(move || WsNative::connect(&url));
-        let mut cfg = SessionConfig::new(RoomCode(room.into()), name, role, SIM_ID, TransportKind::Relay);
+        let mut cfg = SessionConfig::new(
+            RoomCode(room.into()),
+            name,
+            role,
+            SIM_ID,
+            TransportKind::Relay,
+        );
         cfg.token = token;
         let factory = FakeFactory {
             rules: long_match_rules(),
@@ -129,6 +135,10 @@ impl Table {
     }
 
     fn step(&mut self, play: bool, sleep: Duration) {
+        self.step_with_input(play, TickInput::default(), sleep);
+    }
+
+    fn step_with_input(&mut self, play: bool, input: TickInput, sleep: Duration) {
         let now = self.t0.elapsed().as_millis() as u64;
         for c in &mut self.clients {
             c.s.pump(now);
@@ -137,7 +147,7 @@ impl Table {
                 ls.advance(256, &mut ev);
                 if play && ls.local_turn().is_some() {
                     for _ in 0..4 {
-                        if !ls.push_local(TickInput::default(), &mut ev) {
+                        if !ls.push_local(input, &mut ev) {
                             break;
                         }
                     }
@@ -152,7 +162,14 @@ impl Table {
         }
     }
 
-    fn until(&mut self, secs: u64, what: &str, play: bool, sleep: Duration, done: impl Fn(&Table) -> bool) {
+    fn until(
+        &mut self,
+        secs: u64,
+        what: &str,
+        play: bool,
+        sleep: Duration,
+        done: impl Fn(&Table) -> bool,
+    ) {
         let deadline = Instant::now() + Duration::from_secs(secs);
         while !done(self) {
             if Instant::now() >= deadline {
@@ -452,4 +469,414 @@ fn turn_based_long_match_slow_client_catches_up_without_drop() {
     assert!(welcomed, "never received Welcome");
     let expected: Vec<Seq> = (0..target_seq).collect();
     assert_eq!(seqs, expected, "slow client log sequence must be complete and gapless");
+}
+
+fn open_spectator(addr: SocketAddr, code: &str, name: &str) -> WsNative {
+    let mut ws = WsNative::connect(&format!("ws://{addr}/ws?room={code}"));
+    let open_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < open_deadline, "{name} failed to open");
+        match ws.poll() {
+            Some(TransportEvent::Open) => break,
+            Some(TransportEvent::Closed(r)) => panic!("{name} closed before open: {r:?}"),
+            Some(_) => {}
+            None => std::thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    ws.send(&encode(&ClientMsg::Hello {
+        proto: PROTO_VERSION,
+        sim_id: SIM_ID,
+        room: RoomCode(code.into()),
+        token: None,
+        name: name.into(),
+        role: Role::Spectator,
+        resume_seq: None,
+    }))
+    .unwrap();
+    ws
+}
+
+/// A move made while history is actively streaming to a slow joiner must arrive once, in place,
+/// and never overtake older entries.
+#[test]
+fn turn_based_move_during_history_replay_arrives_once_and_in_place() {
+    let rt = runtime(1);
+    let relay = start_relay(&rt, "interleave");
+    let addr = relay.addr;
+    let code = create_room(addr);
+
+    let mut t = Table::new();
+    t.start_three_player_match(addr, &code);
+    t.play_until_log_len(800);
+    // Let any in-flight input echo settle so every client agrees on the exact pre-join seq.
+    for _ in 0..15 {
+        t.step(false, Duration::from_millis(5));
+    }
+
+    let before_seq = t.clients[0].s.lockstep().unwrap().next_seq();
+    assert!(before_seq >= 800);
+    assert!(
+        t.clients
+            .iter()
+            .all(|c| c.s.lockstep().unwrap().next_seq() == before_seq)
+    );
+
+    let proxy_addr = start_slow_read_proxy(&rt, addr, 2048, Duration::from_millis(12));
+    let mut ws = open_spectator(proxy_addr, &code, "MidJoin");
+
+    // Wait until the joiner has received Welcome and is partway through history, then play new
+    // moves with a distinctive aim marker while the rest of history is still streaming.
+    let marker_aim: u16 = 12_345;
+    let marker_input = TickInput {
+        buttons: 0,
+        aim: marker_aim,
+        act: None,
+    };
+    let mut welcomed = false;
+    let mut entries: Vec<(Seq, LogEntry)> = Vec::new();
+    let mut started_live_moves = false;
+    let mut live_moves_done = false;
+    let mut settled_final_seq: Option<Seq> = None;
+    let mut settle_steps = 0u32;
+    let target_after = before_seq + 25;
+    let mut last_ping = Instant::now();
+    let deadline = Instant::now() + Duration::from_secs(25);
+
+    loop {
+        if let Some(final_seq) = settled_final_seq
+            && entries.len() >= final_seq as usize
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out: received {}/{} entries (welcomed={welcomed}, live_done={live_moves_done})",
+            entries.len(),
+            t.clients[0].s.lockstep().unwrap().next_seq()
+        );
+
+        let should_play = started_live_moves && !live_moves_done;
+        t.step_with_input(should_play, marker_input, Duration::ZERO);
+        if should_play && t.clients[0].s.lockstep().unwrap().next_seq() >= target_after {
+            live_moves_done = true;
+        } else if live_moves_done && settled_final_seq.is_none() {
+            settle_steps += 1;
+            if settle_steps >= 15 {
+                let s = t.clients[0].s.lockstep().unwrap().next_seq();
+                if t.clients
+                    .iter()
+                    .all(|c| c.s.lockstep().unwrap().next_seq() == s)
+                {
+                    settled_final_seq = Some(s);
+                }
+            }
+        }
+
+        if last_ping.elapsed() >= Duration::from_secs(1) {
+            let _ = ws.send(&encode(&ClientMsg::Ping));
+            last_ping = Instant::now();
+        }
+
+        let mut drained = 0;
+        while drained < 16 {
+            match ws.poll() {
+                Some(TransportEvent::Message(bytes)) => {
+                    drained += 1;
+                    match decode_server(&bytes).expect("valid ServerMsg") {
+                        ServerMsg::Welcome { log_from, .. } => {
+                            assert_eq!(log_from, 0);
+                            welcomed = true;
+                        }
+                        ServerMsg::Log { seq, entry } => {
+                            entries.push((seq, entry));
+                            if !started_live_moves && entries.len() >= 20 {
+                                assert!(
+                                    entries.len() < before_seq as usize,
+                                    "expected joiner to be mid-replay when live moves start"
+                                );
+                                started_live_moves = true;
+                            }
+                        }
+                        ServerMsg::Error { code } => panic!("unexpected error: {code:?}"),
+                        _ => {}
+                    }
+                }
+                Some(TransportEvent::Closed(reason)) => {
+                    panic!(
+                        "joiner closed prematurely ({reason:?}) after {} entries",
+                        entries.len()
+                    );
+                }
+                Some(TransportEvent::Open) => {}
+                None => break,
+            }
+        }
+        std::thread::sleep(Duration::from_millis(7));
+    }
+
+    assert!(welcomed);
+    let final_seq = settled_final_seq.expect("settled final seq");
+    assert!(final_seq >= target_after);
+    // Briefly poll to ensure no duplicate Log frames trail after catch-up.
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(5));
+        while let Some(ev) = ws.poll() {
+            if let TransportEvent::Message(bytes) = ev
+                && let ServerMsg::Log { seq, .. } = decode_server(&bytes).expect("valid ServerMsg")
+            {
+                panic!(
+                    "unexpected duplicate or trailing Log seq={seq} after final_seq={final_seq}"
+                );
+            }
+        }
+    }
+    assert_eq!(entries.len(), final_seq as usize);
+    for (i, (seq, entry)) in entries.iter().enumerate() {
+        assert_eq!(*seq, i as Seq, "out-of-order, duplicate, or gap at index {i}");
+        if *seq >= before_seq {
+            match entry {
+                LogEntry::Input { frames, .. } => {
+                    assert!(
+                        frames.decode().all(|ti| ti.aim == marker_aim),
+                        "live move at seq {seq} did not carry marker aim"
+                    );
+                }
+                other => panic!("expected marked Input at seq {seq}, got {other:?}"),
+            }
+        } else if let LogEntry::Input { frames, .. } = entry {
+            assert!(
+                frames.decode().all(|ti| ti.aim == 0),
+                "pre-replay entry at seq {seq} should not have post-join marker"
+            );
+        }
+    }
+}
+
+/// Two late joiners at once (a reloading player and a slow-reading spectator) both catch up
+/// completely and gaplessly without drops.
+#[test]
+fn turn_based_two_joiners_at_once_both_catch_up_gapless() {
+    let rt = runtime(1);
+    let relay = start_relay(&rt, "two-joiners");
+    let addr = relay.addr;
+    let code = create_room(addr);
+
+    let mut t = Table::new();
+    t.start_three_player_match(addr, &code);
+    t.play_until_log_len(800);
+
+    let bo_token = t.clients[1].s.token().cloned().expect("Bo seat token");
+    let target_seq = t.clients[0].s.lockstep().unwrap().next_seq();
+    assert!(target_seq >= 800);
+
+    // Drop Bo and start BOTH a reloading player and a slow spectator simultaneously.
+    t.clients.remove(1);
+    let reloaded = t.join(addr, &code, "Bo", Role::Player, Some(bo_token));
+    let proxy_addr = start_slow_read_proxy(&rt, addr, 2048, Duration::from_millis(8));
+    let mut spec = open_spectator(proxy_addr, &code, "SpecTwo");
+
+    let mut spec_seqs: Vec<Seq> = Vec::new();
+    let mut last_ping = Instant::now();
+    let deadline = Instant::now() + Duration::from_secs(25);
+    loop {
+        let bo_done = t.clients[reloaded].s.state() == &SessionState::Playing
+            && t.clients[reloaded]
+                .s
+                .lockstep()
+                .is_some_and(|l| l.next_seq() >= target_seq);
+        if bo_done && spec_seqs.len() >= target_seq as usize {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for both joiners: bo_done={bo_done}, spec={}/{target_seq}",
+            spec_seqs.len()
+        );
+        t.step(false, Duration::ZERO);
+        assert!(
+            !matches!(t.clients[reloaded].s.state(), SessionState::Failed(_)),
+            "reloaded player failed: {:?} (events: {:?})",
+            t.clients[reloaded].s.state(),
+            t.clients[reloaded].events
+        );
+        if last_ping.elapsed() >= Duration::from_secs(1) {
+            let _ = spec.send(&encode(&ClientMsg::Ping));
+            last_ping = Instant::now();
+        }
+        for _ in 0..16 {
+            match spec.poll() {
+                Some(TransportEvent::Message(bytes)) => {
+                    match decode_server(&bytes).expect("valid ServerMsg") {
+                        ServerMsg::Log { seq, .. } => spec_seqs.push(seq),
+                        ServerMsg::Error { code } => panic!("spectator error: {code:?}"),
+                        _ => {}
+                    }
+                }
+                Some(TransportEvent::Closed(r)) => {
+                    panic!(
+                        "spectator closed prematurely ({r:?}) after {}/{target_seq} entries",
+                        spec_seqs.len()
+                    );
+                }
+                Some(TransportEvent::Open) => {}
+                None => break,
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let reconnects = t.clients[reloaded]
+        .events
+        .iter()
+        .filter(|e| matches!(e, SessionEvent::Reconnecting))
+        .count();
+    assert_eq!(
+        reconnects, 0,
+        "reloaded player dropped during dual join (events: {:?})",
+        t.clients[reloaded].events
+    );
+    let expected: Vec<Seq> = (0..target_seq).collect();
+    assert_eq!(spec_seqs, expected, "spectator sequence must be complete and gapless");
+}
+
+/// A joiner who leaves halfway through receiving history must not disturb the running match or
+/// subsequent joiners, and its socket must be cleaned up.
+#[test]
+fn turn_based_joiner_leaves_halfway_without_affecting_room() {
+    let rt = runtime(1);
+    let relay = start_relay(&rt, "leave-halfway");
+    let addr = relay.addr;
+    let code = create_room(addr);
+
+    let mut t = Table::new();
+    t.start_three_player_match(addr, &code);
+    t.play_until_log_len(800);
+
+    let target_seq = t.clients[0].s.lockstep().unwrap().next_seq();
+    let proxy_addr = start_slow_read_proxy(&rt, addr, 1024, Duration::from_millis(10));
+    let mut quitter = open_spectator(proxy_addr, &code, "Quitter");
+
+    let mut seen = 0usize;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while seen < 100 {
+        assert!(Instant::now() < deadline, "quitter only saw {seen} entries");
+        t.step(false, Duration::ZERO);
+        match quitter.poll() {
+            Some(TransportEvent::Message(bytes)) => {
+                if let ServerMsg::Log { seq, .. } = decode_server(&bytes).expect("valid ServerMsg")
+                {
+                    assert_eq!(seq, seen as Seq);
+                    seen += 1;
+                }
+            }
+            Some(TransportEvent::Closed(r)) => {
+                panic!("quitter closed unexpectedly ({r:?}) at {seen}");
+            }
+            Some(TransportEvent::Open) => {}
+            None => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    assert!(seen < target_seq as usize);
+
+    // Leave abruptly halfway through history.
+    quitter.close();
+    drop(quitter);
+
+    // Relay cleans up the departed socket while the 3 players keep playing cleanly.
+    t.until(10, "departed joiner socket closed", false, Duration::from_millis(10), |_| {
+        relay.sockets() == 3
+    });
+
+    let turn_after = t.clients[0].s.lockstep().unwrap().turn() + 2;
+    t.until(20, "players continue two turns", true, Duration::from_millis(7), |t| {
+        for (i, c) in t.clients.iter().enumerate() {
+            assert_eq!(
+                c.s.state(),
+                &SessionState::Playing,
+                "player {i} disturbed after joiner left: {:?}",
+                c.events
+            );
+        }
+        t.clients
+            .iter()
+            .all(|c| c.s.lockstep().is_some_and(|l| l.turn() >= turn_after))
+    });
+
+    // A fresh spectator joining afterward receives the full updated log gaplessly.
+    let final_seq = t.clients[0].s.lockstep().unwrap().next_seq();
+    let mut fresh = open_spectator(addr, &code, "AfterQuitter");
+    let mut fresh_seqs: Vec<Seq> = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while fresh_seqs.len() < final_seq as usize {
+        assert!(
+            Instant::now() < deadline,
+            "follow-up joiner timed out at {}/{final_seq}",
+            fresh_seqs.len()
+        );
+        t.step(false, Duration::ZERO);
+        match fresh.poll() {
+            Some(TransportEvent::Message(bytes)) => {
+                if let ServerMsg::Log { seq, .. } = decode_server(&bytes).expect("valid ServerMsg")
+                {
+                    fresh_seqs.push(seq);
+                }
+            }
+            Some(TransportEvent::Closed(r)) => {
+                panic!(
+                    "follow-up joiner closed prematurely ({r:?}) at {}/{final_seq}",
+                    fresh_seqs.len()
+                );
+            }
+            Some(TransportEvent::Open) => {}
+            None => std::thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    let expected: Vec<Seq> = (0..final_seq).collect();
+    assert_eq!(fresh_seqs, expected);
+}
+
+/// A client that connects and stops reading completely must still be dropped by the relay after
+/// its grace limit while the rest of the room stays healthy.
+#[test]
+fn turn_based_stopped_reader_is_dropped() {
+    let rt = runtime(1);
+    let relay = start_relay(&rt, "stopped");
+    let addr = relay.addr;
+    let code = create_room(addr);
+
+    let mut t = Table::new();
+    t.start_three_player_match(addr, &code);
+    t.play_until_log_len(800);
+
+    let mut stopped = open_spectator(addr, &code, "Stopped");
+    t.until(5, "stopped reader registered", false, Duration::from_millis(5), |_| {
+        relay.sockets() == 4
+    });
+
+    // Stop reading and sending completely; the relay must drop this connection after leave_grace.
+    t.until(18, "stopped reader dropped by relay", false, Duration::from_millis(25), |_| {
+        relay.sockets() == 3
+    });
+
+    // All three players stay healthy.
+    for (i, c) in t.clients.iter().enumerate() {
+        assert_eq!(
+            c.s.state(),
+            &SessionState::Playing,
+            "player {i} affected by stopped reader: {:?}",
+            c.events
+        );
+    }
+
+    // Draining the stopped socket now observes remote close.
+    let close_deadline = Instant::now() + Duration::from_secs(5);
+    let mut closed = false;
+    while !closed && Instant::now() < close_deadline {
+        match stopped.poll() {
+            Some(TransportEvent::Closed(_)) => closed = true,
+            Some(_) => {}
+            None => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    assert!(closed, "stopped reader socket was not closed by relay");
 }
