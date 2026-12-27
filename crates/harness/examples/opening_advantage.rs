@@ -91,11 +91,15 @@ fn main() {
         let (a, b) = pairing(index);
         for (label, error, books) in [
             ("starter", "0,0", None),
-            ("starter", "3,0", None),
             ("starter", "3,3", None),
             ("full", "0,0", Some(&books::FULL)),
             ("burst", "0,0", Some(&books::BURST)),
+            ("full", "3,3", Some(&books::FULL)),
+            ("burst", "3,3", Some(&books::BURST)),
         ] {
+            if args.get(3).is_some_and(|s| s == "A") && (label == "starter" || error == "0,0") {
+                continue;
+            }
             let shake = shake::Shake::parse(error).unwrap();
             for swap in [false, true] {
                 for (i, seat) in init.seats.iter_mut().enumerate() {
