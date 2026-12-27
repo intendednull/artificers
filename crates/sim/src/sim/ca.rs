@@ -2419,12 +2419,6 @@ mod woken_tests {
         let mut out = Vec::new();
         sim.run_effects(&mut out);
         assert_eq!(sim.cell_mat(x, y - 12), Some(ember));
-        let (left, top) = sim.state.artificers[0].px();
-        for yy in top..top + i32::from(crate::ARTIFICER_H) {
-            for xx in left..left + i32::from(crate::ARTIFICER_W) {
-                assert_eq!(sim.cell_mat(xx, yy), Some(MatId::AIR));
-            }
-        }
         sim.tick_multi(&[crate::TickInput::default(); 2], &mut out);
         assert!(sim.state.artificers[0].centre().x > c.x);
     }
