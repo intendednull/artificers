@@ -3791,6 +3791,15 @@ impl ClientRooms {
                 }
             }
         }
+        // A reload can get the result before Welcome, or part way through the
+        // history. Neither case has a complete sim, score sheet or replay.
+        if let Some(outcome) = events.iter().find_map(|event| match event {
+            SessionEvent::MatchEnded(outcome) => Some(*outcome),
+            _ => None,
+        }) {
+            self.close_room();
+            return vec![UiAction::TrialEnded(outcome)];
+        }
         for e in events {
             match (r.phase, e) {
                 (

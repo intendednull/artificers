@@ -87,6 +87,7 @@ impl CastSelection {
 pub struct HudState {
     pub(super) watchers: Vec<String>,
     pub(super) continuing: bool,
+    pub(super) result_only: bool,
     pub(super) free: bool,
     pub(super) active: bool,
     sandbox: bool,
@@ -1588,7 +1589,9 @@ impl UiModel {
                                     .collect()
                             })
                             .unwrap_or_default();
-                        if names.len() > 1 {
+                        if names.is_empty() {
+                            format!("Team {} wins", u16::from(team.0) + 1)
+                        } else if names.len() > 1 {
                             format!("{} — Last team standing", names.join(" & "))
                         } else {
                             format!("{} — Last Artificer Standing", names.join(" & "))
@@ -1605,6 +1608,18 @@ impl UiModel {
                     UiNode::new(Role::Readout, label).val(winner),
                 );
                 let rows = post.map_or(0, |p| p.rows.len());
+                if h.result_only
+                    && let Some(result) = post
+                {
+                    if let Some(text) = &result.highlight {
+                        v.put(ids::BADGE_POST_HIGHLIGHT, UiNode::new(Role::Badge, text));
+                    }
+                    v.put(
+                        ids::BTN_POST_MAIN_MENU,
+                        UiNode::new(Role::Button, "Back to Lab"),
+                    );
+                    return;
+                }
                 let table = post
                     .map(|p| {
                         p.rows
@@ -3021,6 +3036,36 @@ mod tests {
             Some("Heaviest Hand"),
         ))));
         assert!(!m.view().nodes[&ids::BTN_POST_REMATCH.id()].enabled);
+    }
+
+    #[test]
+    fn a_reload_can_show_the_live_result_without_a_roster_or_replay() {
+        for (result, text) in [
+            (sim::Outcome::Win(sim::TeamId(1)), "Team 2 wins"),
+            (sim::Outcome::Draw, "Draw"),
+        ] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            m.update(UiAction::TrialEnded(result));
+            let view = m.view();
+            assert!(view.open_modals.contains(&ids::MODAL_POST_MATCH.id()));
+            assert!(
+                view.nodes[&ids::READOUT_POST_WINNER.id()]
+                    .value
+                    .as_ref()
+                    .unwrap()
+                    .contains(text)
+            );
+            for missing in [
+                ids::LIST_POST_STATS,
+                ids::PANEL_POST_CAST_LOG,
+                ids::BTN_POST_WATCH_REPLAY,
+                ids::BTN_POST_EXPORT_REPLAY,
+            ] {
+                assert!(!view.nodes.contains_key(&missing.id()));
+            }
+            m.update(UiAction::Click(ids::BTN_POST_MAIN_MENU.id()));
+            assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
+        }
     }
 
     #[test]

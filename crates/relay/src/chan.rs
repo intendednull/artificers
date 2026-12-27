@@ -39,6 +39,7 @@ fn is_room_terminal(bytes: &[u8]) -> bool {
         && matches!(
             proto::decode_server(bytes),
             Ok(proto::ServerMsg::Error { .. }
+                | proto::ServerMsg::MatchEnded { .. }
                 | proto::ServerMsg::Desync { .. }
                 | proto::ServerMsg::Draining)
         )
@@ -462,6 +463,21 @@ fn run_in_own_process(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn trial_result_survives_closing_behind_a_partial_download() {
+        let (mut t, socket) = channel(Arc::new(Notify::new()));
+        t.send(&[0; 4096]).unwrap();
+        let result = proto::encode(&proto::ServerMsg::MatchEnded {
+            outcome: proto::Outcome::Draw,
+        });
+        t.send(&result).unwrap();
+        t.close();
+        let q = socket.out.lock();
+        assert!(q.closed);
+        assert_eq!(q.frames.len(), 1);
+        assert_eq!(q.frames[0].value, result);
+    }
+
     #[test]
     fn room_capacity_accounts_for_pending_frames() {
         let (mut t, _s) = channel(Arc::new(Notify::new()));

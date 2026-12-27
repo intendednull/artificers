@@ -327,7 +327,8 @@ pub(crate) enum Phase {
     Lobby,
     Playing(Play),
     Live(Box<crate::room_live::LivePlay>),
-    Over,
+    // Only Live Trials need a result without the original match log.
+    Over(Option<sim::Outcome>),
     Desynced(Turn),
 }
 
@@ -439,7 +440,7 @@ impl RoomCore {
                 epoch: l.epoch,
                 open_session: l.open_session,
             },
-            Phase::Over => RoomPhase::Over,
+            Phase::Over(_) => RoomPhase::Over,
             Phase::Desynced(t) => RoomPhase::Desynced { turn: *t },
         }
     }
@@ -510,7 +511,7 @@ impl RoomCore {
                 canon: p.canon.clone(),
             },
             Phase::Live(l) => HandoffPhase::Live(l.to_handoff(now)),
-            Phase::Over => HandoffPhase::Over,
+            Phase::Over(outcome) => HandoffPhase::Over(*outcome),
             Phase::Desynced(t) => HandoffPhase::Desynced(*t),
         };
         let body = HandoffBody {
@@ -670,7 +671,14 @@ impl RoomCore {
                         .ok_or(ImportError::Malformed)?;
                 Phase::Live(Box::new(live))
             }
-            HandoffPhase::Over => Phase::Over,
+            HandoffPhase::Over(outcome) => {
+                if outcome.is_some() != (body.config.mode == sim::MatchMode::Live)
+                    || matches!(outcome, Some(sim::Outcome::Win(team)) if !body.seats.iter().any(|s| s.s.team == team))
+                {
+                    return Err(ImportError::Malformed);
+                }
+                Phase::Over(outcome)
+            }
             HandoffPhase::Desynced(t) => Phase::Desynced(t),
         };
 
@@ -1433,6 +1441,13 @@ impl RoomCore {
                             }
                             self.seats.push(seat);
                         }
+                    }
+                    // The token was verified above. A finished trial no longer has
+                    // a player log to replay. Do not displace an existing result page.
+                    if let Phase::Over(Some(outcome)) = self.phase {
+                        out.push(Out::Send(from, ServerMsg::MatchEnded { outcome }));
+                        out.push(Out::Close(from));
+                        return;
                     }
                     // Take the seats over; an older connection of the same identity is closed.
                     let old: Vec<ConnId> = self
@@ -2648,7 +2663,7 @@ impl RoomCore {
         }
         let Some(next) = best.next_seat else {
             self.finished_at = Some(now);
-            self.phase = Phase::Over;
+            self.phase = Phase::Over(None);
             self.broadcast_lobby(out);
             return;
         };
@@ -2755,7 +2770,8 @@ enum HandoffPhase {
         hashes: Vec<(SeatToken, TurnHash)>,
         canon: Vec<TurnHash>,
     },
-    Over,
+    // Only Live Trials need a result without the original match log.
+    Over(Option<sim::Outcome>),
     Desynced(Turn),
     Live(crate::room_live::HandoffLive),
 }

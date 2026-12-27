@@ -149,7 +149,7 @@ impl RoomCore {
         match self.phase {
             Phase::Playing(_) => {}
             Phase::Live(ref l) if !l.open_session && l.ring_has_start_for_epoch() => {}
-            Phase::Over | Phase::Desynced(_)
+            Phase::Over(_) | Phase::Desynced(_)
                 if self.finished_at.is_some_and(|at| now < at) && self.delay.can_finish(member) => {
             }
             Phase::Lobby => return refuse(id, ErrorCode::InProgress, out),

@@ -726,6 +726,25 @@ impl UiModel {
                 self.hud.continuing = true;
                 self.match_over(*facts)
             }
+            UiAction::TrialEnded(outcome) => {
+                // The user may still be on the title screen when a saved
+                // seat returns. No players or scores can be inferred here.
+                let mut out = self.go_title();
+                self.screen = Screen::Match { sandbox: false };
+                self.hud.begin(false);
+                self.hud.result_only = true;
+                let facts = crate::PostMatchFacts {
+                    outcome: Some(outcome),
+                    gave_up: false,
+                    rows: Vec::new(),
+                    highlight: Some("The trial ended while you were reconnecting.".into()),
+                    cast_log: Vec::new(),
+                    has_replay: false,
+                };
+                self.replay_on_match_over(&facts);
+                out.extend(self.match_over(facts));
+                out
+            }
             UiAction::MatchOver(facts) => {
                 self.hud.continuing = false;
                 self.replay_on_match_over(&facts);

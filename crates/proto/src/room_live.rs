@@ -215,9 +215,9 @@ pub(crate) struct LiveLogItem {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct LiveHashBucket {
-    pub votes: Vec<(SeatToken, u64, bool)>,
+    pub votes: Vec<(SeatToken, u64, Option<sim::Outcome>)>,
     #[serde(skip)]
-    pub checks: Vec<(ConnId, u64, bool)>,
+    pub checks: Vec<(ConnId, u64, Option<sim::Outcome>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -1147,6 +1147,12 @@ impl RoomCore {
         let Phase::Live(l) = &mut self.phase else {
             return;
         };
+        if lh.ended != lh.outcome.is_some()
+            || (l.open_session && lh.ended)
+            || matches!(lh.outcome, Some(sim::Outcome::Win(team)) if !self.seats.iter().any(|s| s.s.team == team))
+        {
+            return err(out, from, ErrorCode::Malformed);
+        }
         // Clients run without speculation in Live mode and can never report ticks past
         // `next_bundle_tick`. Off-checkpoint `ended` reports are accepted ONLY from a seated voter
         // in Live Trial (`!open_session`), never from spectators or in open sessions.
@@ -1181,7 +1187,7 @@ impl RoomCore {
                 if let Some(bucket) = l.hash_buckets.get_mut(&lh.tick)
                     && !bucket.checks.iter().any(|(c, _, _)| *c == from)
                 {
-                    bucket.checks.push((from, lh.hash, lh.ended));
+                    bucket.checks.push((from, lh.hash, lh.outcome));
                 }
                 return;
             }
@@ -1205,7 +1211,7 @@ impl RoomCore {
                 if bucket.votes.iter().any(|(tok, _, _)| *tok == v) {
                     return;
                 }
-                bucket.votes.push((v, lh.hash, lh.ended));
+                bucket.votes.push((v, lh.hash, lh.outcome));
             }
         }
         self.check_live_quorum(now, lh.tick, out);
@@ -1236,11 +1242,11 @@ impl RoomCore {
         if n == 0 {
             return;
         }
-        let active_votes: Vec<(SeatToken, u64, bool)> = votes
+        let active_votes: Vec<(SeatToken, u64, Option<sim::Outcome>)> = votes
             .into_iter()
             .filter(|(v, _, _)| seated.contains(v))
             .collect();
-        let count = |val: &(u64, bool)| {
+        let count = |val: &(u64, Option<sim::Outcome>)| {
             active_votes
                 .iter()
                 .filter(|(_, h, e)| (*h, *e) == *val)
@@ -1285,7 +1291,7 @@ impl RoomCore {
                         l.pending_split_restart = true;
                     }
                 } else {
-                    self.disconnect_syncing(out);
+                    self.disconnect_syncing(None, out);
                     self.freeze_delayed(now);
                     self.phase = Phase::Desynced(tick);
                     self.broadcast(&ServerMsg::Desync { turn: tick }, out);
@@ -1296,7 +1302,7 @@ impl RoomCore {
         }
 
         // Strict majority reached: record canonical hash and eject dissenters.
-        let (canon_hash, ended) = best;
+        let (canon_hash, outcome) = best;
         let active_donor_for_tick = if let Phase::Live(l) = &mut self.phase {
             l.pending_split_restart = false;
             l.hash_buckets.retain(|&tk, _| tk > tick);
@@ -1366,10 +1372,10 @@ impl RoomCore {
                 },
             ));
         }
-        if ended && !open_session {
-            self.disconnect_syncing(out);
+        if let Some(result) = outcome {
+            self.disconnect_syncing(Some(result), out);
             self.freeze_delayed(now);
-            self.phase = Phase::Over;
+            self.phase = Phase::Over(Some(result));
             self.broadcast_lobby(out);
         }
     }
@@ -1798,13 +1804,18 @@ impl RoomCore {
         self.conns.iter().find(|c| eligible(c)).map(|c| c.id)
     }
 
-    fn disconnect_syncing(&mut self, out: &mut Vec<Out>) {
-        if !self.paged {
-            return;
-        }
+    fn disconnect_syncing(&mut self, outcome: Option<sim::Outcome>, out: &mut Vec<Out>) {
         self.conns.retain(|c| {
-            if c.syncing_snapshot {
-                err(out, c.id, ErrorCode::RoomNotFound);
+            // Ending drops the player log. Include a reload still receiving
+            // pages or map bytes. Watchers finish on their own delayed clock.
+            if !c.delayed
+                && (c.syncing_snapshot || c.replay_next_seq.is_some() || !c.files.is_empty())
+            {
+                if let Some(outcome) = outcome {
+                    out.push(Out::Send(c.id, ServerMsg::MatchEnded { outcome }));
+                } else {
+                    err(out, c.id, ErrorCode::RoomNotFound);
+                }
                 out.push(Out::Close(c.id));
                 false
             } else {
@@ -3075,21 +3086,106 @@ mod portion_tests {
         epoch.restart_epoch(2010, 42, &mut Vec::new());
         assert_eq!(epoch.snapshot_bytes(), 0);
         assert!(epoch.conns.iter().all(|c| !c.syncing_snapshot));
-        for i in [1, 2, 5] {
-            r.handle(
-                2010,
-                ConnId(i),
-                ClientMsg::LiveHash(crate::LiveHash {
-                    tick: 120,
-                    hash: 123,
-                    ended: true,
-                }),
-                [0; 16],
+        // The other joiner is waiting for a log page, as on a trial reload.
+        let ci = r.conn_index(ConnId(5)).unwrap();
+        r.conns[ci].replay_next_seq = Some(0);
+        let winner = sim::Outcome::Win(r.lobby().seats[0].team);
+        let mut replies = Vec::new();
+        for i in [1, 2] {
+            replies.extend(r.handle(2010, ConnId(i), final_vote(winner), [0; 16]));
+        }
+        assert!(matches!(r.phase, Phase::Over(Some(o)) if o == winner));
+        assert_eq!(r.snapshot_bytes(), 0);
+        for id in [3, 4, 5] {
+            let sent = replies
+                .iter()
+                .filter(|o| match o {
+                    Out::Send(c, _) | Out::Close(c) => *c == ConnId(id),
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            assert_eq!(
+                sent,
+                [
+                    Out::Send(ConnId(id), ServerMsg::MatchEnded { outcome: winner }),
+                    Out::Close(ConnId(id)),
+                ]
             );
         }
-        assert!(matches!(r.phase, Phase::Over));
-        assert_eq!(r.snapshot_bytes(), 0);
         assert!(r.conns.iter().all(|c| !c.syncing_snapshot));
+        let token = r.seats[2].token.clone().unwrap();
+        let mut restored = RoomCore::import(r.cfg.clone(), &r.export(2011), 2100).unwrap();
+        let hello = |token| ClientMsg::Hello {
+            proto: PROTO_VERSION,
+            sim_id: 1,
+            room: RoomCode("ABC123".into()),
+            token,
+            name: "Back".into(),
+            role: Role::Player,
+            resume_seq: None,
+        };
+        for room in [&mut r, &mut restored] {
+            for wrong in [None, Some(SeatToken([11; 16]))] {
+                let denied = room.handle(2110, ConnId(6), hello(wrong), [0; 16]);
+                assert!(
+                    !denied
+                        .iter()
+                        .any(|o| matches!(o, Out::Send(_, ServerMsg::MatchEnded { .. })))
+                );
+            }
+            assert_eq!(
+                room.handle(2111, ConnId(7), hello(Some(token.clone())), [0; 16]),
+                [
+                    Out::Send(ConnId(7), ServerMsg::MatchEnded { outcome: winner }),
+                    Out::Close(ConnId(7)),
+                ]
+            );
+        }
+    }
+
+    fn final_vote(result: sim::Outcome) -> ClientMsg {
+        ClientMsg::LiveHash(LiveHash {
+            tick: 120,
+            hash: 123,
+            ended: true,
+            outcome: Some(result),
+        })
+    }
+
+    #[test]
+    fn live_quorum_requires_the_same_result_and_rejects_inconsistent_votes() {
+        let mut r = table();
+        r.tick(2004);
+        let win = sim::Outcome::Win(r.lobby().seats[0].team);
+        for (ended, outcome) in [
+            (true, None),
+            (false, Some(win)),
+            (true, Some(sim::Outcome::Win(sim::TeamId(255)))),
+        ] {
+            let bad = ClientMsg::LiveHash(LiveHash {
+                tick: 120,
+                hash: 123,
+                ended,
+                outcome,
+            });
+            let replies = r.handle(2005, ConnId(1), bad, [0; 16]);
+            assert!(replies.contains(&Out::Send(
+                ConnId(1),
+                ServerMsg::Error {
+                    code: ErrorCode::Malformed
+                }
+            )));
+        }
+        r.handle(2006, ConnId(1), final_vote(win), [0; 16]);
+        r.handle(2006, ConnId(2), final_vote(sim::Outcome::Draw), [0; 16]);
+        r.handle(2006, ConnId(3), final_vote(win), [0; 16]);
+        assert!(
+            r.is_live(),
+            "two wins and a draw are not a majority of five"
+        );
+        let replies = r.handle(2007, ConnId(4), final_vote(win), [0; 16]);
+        assert!(matches!(r.phase, Phase::Over(Some(o)) if o == win));
+        assert!(replies.contains(&Out::Send(ConnId(2), ServerMsg::Desync { turn: 120 })));
     }
 }
 

@@ -46,8 +46,8 @@ pub use room::{
 /// Seat ids and wire-embedded sim input/config types re-exported so `net`, `relay` and tools can
 /// construct and inspect wire messages without depending directly on `sim` (tech §1).
 pub use sim::{
-    Act, BlobHash, MatId, MatchConfig, MatchMode, MatchStart, SandboxOp, SeatId, SeatStart,
-    Spellbook, TeamId, TickInput, TombstoneMask, buttons,
+    Act, BlobHash, MatId, MatchConfig, MatchMode, MatchStart, Outcome, SandboxOp, SeatId,
+    SeatStart, Spellbook, TeamId, TickInput, TombstoneMask, buttons,
 };
 
 /// Bumped on any wire-format change. `Hello` carries it.
@@ -249,6 +249,8 @@ pub struct LiveHash {
     pub hash: u64,
     /// `true` once the sim reached `Needs::Finished(_)` (lets sequencer end Live Trial without sim).
     pub ended: bool,
+    /// Present exactly on the final tick. A vote covers the result as well as the hash.
+    pub outcome: Option<sim::Outcome>,
 }
 
 /// What a connection wants to be.
@@ -464,6 +466,10 @@ pub enum ServerMsg {
         nonce: [u8; 16],
     },
     Watchers(Vec<String>),
+    /// A Live Trial ended before this returning player could reconstruct it.
+    MatchEnded {
+        outcome: sim::Outcome,
+    },
 }
 
 /// The lobby as everyone sees it.

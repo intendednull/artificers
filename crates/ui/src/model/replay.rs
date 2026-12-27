@@ -194,6 +194,9 @@ impl UiModel {
 
     /// Adds the Post-Match Cast Log panel and Watch / Export Replay buttons to `Modal::PostMatch`.
     pub(super) fn view_post_match_replay(&self, v: &mut View) {
+        if self.hud.result_only {
+            return;
+        }
         // The panel scrolls, so show the whole log rather than hiding early casts/highlights.
         let log_text =
             format_cast_log_panel(&self.replay.post_cast_log, CastLogFilter::All, usize::MAX);

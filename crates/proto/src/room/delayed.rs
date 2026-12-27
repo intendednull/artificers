@@ -79,7 +79,7 @@ impl RoomCore {
     }
 
     pub(super) fn final_setup_due(&self, i: usize, now: u64) -> bool {
-        matches!(self.phase, Phase::Over)
+        matches!(self.phase, Phase::Over(_))
             && self.finished_at.is_some_and(|at| now >= at)
             && self.conns[i]
                 .replay_next_seq

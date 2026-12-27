@@ -346,7 +346,8 @@ fn journey(seed: u64) -> (usize, usize, bool, usize) {
                 ClientMsg::LiveHash(LiveHash {
                     tick,
                     hash: 17,
-                    ended: true
+                    ended: true,
+                    outcome: Some(sim::Outcome::Draw)
                 }),
                 [0; 16]
             );
@@ -694,6 +695,7 @@ fn ending(hashes: [u64; 2], page_first: bool) -> (u64, Vec<(u64, ServerMsg)>) {
             tick: 180,
             hash,
             ended: true,
+            outcome: Some(sim::Outcome::Draw),
         };
         r.handle(end, c, ClientMsg::LiveHash(h), [0; 16]);
     }

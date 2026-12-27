@@ -862,7 +862,8 @@ impl HubSession {
                         self.emit(HubEvent::Error(code));
                     }
                 }
-                SessionEvent::WatchTicket(_)
+                SessionEvent::MatchEnded(_)
+                | SessionEvent::WatchTicket(_)
                 | SessionEvent::WatchChallenge(_)
                 | SessionEvent::Watchers(_)
                 | SessionEvent::Ephemeral { .. }

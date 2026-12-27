@@ -222,6 +222,8 @@ pub enum SessionEvent {
     },
     /// No-contest, or this client was the dissenter (tech §4.3).
     Desync(Turn),
+    /// Quorum result for a player who could not finish replaying the room.
+    MatchEnded(proto::Outcome),
     /// The relay is shutting down; this room runs to completion.
     Draining,
     Reconnecting,
@@ -1526,6 +1528,12 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             ServerMsg::Log { seq, entry } => self.log(now, seq, entry),
             ServerMsg::Ephemeral { from, bytes } => {
                 self.events.push(SessionEvent::Ephemeral { from, bytes })
+            }
+            ServerMsg::MatchEnded { outcome } => {
+                // This can precede Welcome on a reload. Discard any partial
+                // transfer and stop reconnecting even if the close arrives later.
+                self.leave();
+                self.events.push(SessionEvent::MatchEnded(outcome));
             }
             ServerMsg::Desync { turn } => {
                 self.desync = Some(turn);

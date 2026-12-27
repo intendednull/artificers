@@ -391,6 +391,8 @@ pub enum UiAction {
     /// The match is over (sim `Needs::Finished`, a resolved concede, or no-contest): opens
     /// `modal.post_match`.
     MatchOver(Box<PostMatchFacts>),
+    /// A reload got the agreed result without a complete match history.
+    TrialEnded(sim::Outcome),
     /// A read-out for a canvas node (testbox state hash, live-physics cell counts …), shown as
     /// the node's `value` so suites can assert on it.
     CanvasReadout {
