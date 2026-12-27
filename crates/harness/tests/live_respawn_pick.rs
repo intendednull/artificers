@@ -39,9 +39,29 @@ fn reactive_bots_pick_every_respawn_and_the_match_ends() {
 
 #[test]
 fn a_seat_that_never_picks_is_placed_by_the_fallback_after_the_window() {
+    let mut waits = Vec::new();
+    // Until a match in which the bot knocks them out.
+    for seed in 3..13 {
+        if waits.is_empty() {
+            waits = waits_of_an_idle_seat(seed);
+        }
+    }
+    assert!(
+        !waits.is_empty(),
+        "the idle seat was knocked out and placed"
+    );
+    assert!(
+        waits
+            .iter()
+            .all(|&w| w.abs_diff(u32::from(sim::DOWN_TOTAL_TICKS)) <= 1),
+        "placed when the 10 s window closes: {waits:?}"
+    );
+}
+
+fn waits_of_an_idle_seat(seed: u64) -> Vec<u32> {
     let spec = MatchSpec::duel(
         "drowned_apothecary",
-        3,
+        seed,
         SeatKind::Pass,
         SeatKind::Bot(Tactical),
     );
@@ -78,14 +98,5 @@ fn a_seat_that_never_picks_is_placed_by_the_fallback_after_the_window() {
     })
     .expect("live trial runs");
     assert!(r.outcome.is_some());
-    assert!(
-        !waits.is_empty(),
-        "the idle seat was knocked out and placed"
-    );
-    assert!(
-        waits
-            .iter()
-            .all(|&w| w.abs_diff(u32::from(sim::DOWN_TOTAL_TICKS)) <= 1),
-        "placed when the 10 s window closes: {waits:?}"
-    );
+    waits
 }

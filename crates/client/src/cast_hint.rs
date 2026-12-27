@@ -139,7 +139,8 @@ impl Plugin for CastHintPlugin {
                 notice_tap
                     .after(GameSet::Input)
                     .before(crate::respawn_pick::pick),
-                say.after(GameSet::Actors),
+                // The damage strips reserve the current hint rectangle.
+                say.after(GameSet::Camera).before(GameSet::Sprites),
             ),
         );
     }

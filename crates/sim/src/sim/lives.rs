@@ -11,7 +11,7 @@
 
 use super::MAX_SEATS;
 use super::Sim;
-use super::actors::{Artificer, HOVER_FULL, NO_SEAT};
+use super::actors::{Artificer, HOVER_FULL, NO_SEAT, TICK_KINDS};
 use super::live::{LiveKind, MAX_INVULN_TICKS, MAX_LIVE_ACTORS};
 use crate::{ARTIFICER_H, ARTIFICER_W, ArtificerId, STATUS_KINDS, SimEvent};
 
@@ -41,7 +41,7 @@ pub struct LiveLife {
 
 /// HP and stains of shielded Artificers, captured after inputs apply (casts end the shield).
 pub(super) struct ShieldSnapshot {
-    held: [(u8, u16, [u8; STATUS_KINDS]); MAX_LIVE_ACTORS],
+    held: [(u8, u16, [u8; STATUS_KINDS], [u16; TICK_KINDS]); MAX_LIVE_ACTORS],
     n: usize,
     events_from: usize,
 }
@@ -144,7 +144,7 @@ impl Sim {
     /// tick left still protects for this whole tick.
     pub(super) fn shield_capture(&self, out: &[SimEvent]) -> ShieldSnapshot {
         let mut snap = ShieldSnapshot {
-            held: [(0, 0, [0; STATUS_KINDS]); MAX_LIVE_ACTORS],
+            held: [(0, 0, [0; STATUS_KINDS], [0; TICK_KINDS]); MAX_LIVE_ACTORS],
             n: 0,
             events_from: out.len(),
         };
@@ -157,7 +157,7 @@ impl Sim {
                         .is_some_and(|a| a.invuln > 0)
                     && snap.n < MAX_LIVE_ACTORS
                 {
-                    snap.held[snap.n] = (w.id, w.hp, w.stains);
+                    snap.held[snap.n] = (w.id, w.hp, w.stains, w.dealt);
                     snap.n += 1;
                 }
             }
@@ -173,12 +173,13 @@ impl Sim {
         }
         let held = &snap.held[..snap.n];
         let mut shielded = 0u16;
-        for &(id, hp, stains) in held {
+        for &(id, hp, stains, dealt) in held {
             if let Some(i) = self.artificer_index(id) {
                 let w = &mut self.state.artificers[i];
                 if w.alive {
                     w.hp = hp;
                     w.stains = stains;
+                    w.dealt = dealt;
                     shielded |= 1 << id;
                 }
             }
@@ -293,9 +294,7 @@ impl Sim {
         w.alive = true;
         w.fall_top = py;
         w.stride = 0;
-        w.contact_acc = 0;
-        w.capped_contact = 0;
-        w.lingered = 0;
+        w.dealt = Default::default();
         w.stuck = 0;
         w.reel = 0;
         w.reel_x = 0;

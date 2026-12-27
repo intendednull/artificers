@@ -88,7 +88,7 @@ flowchart LR
 1. **`TURN_INTRO` (`1.0 s` / 60 ticks):**
    - Camera frames the active Artificer with a concentric seat-color pulse and `▼ YOU` marker.
    - **Wind Shift:** Wind updates subtly (`-1.0` to `+1.0`, shifting up to `±0.25` per round), affecting lobbed projectiles, falling powders (`Snow`/`Ash`), and drifting gases (`Smoke`/`ToxicGas`).
-   - **Start-of-Turn Refresh & Status:** Refills **Hover Gauge to `100`** and applies start-of-turn status ticks (`Burning`, `Corroding`, `Choking`). Pure-cooldown casting means **no mana pool or Overcast**.
+   - **Start-of-Turn Refresh & Status:** Refills **Hover Gauge to `100`** and starts the turn's clock. While somebody aims the world stands (§2.4): sand and water settle, nothing burns. Pure-cooldown casting means **no mana pool or Overcast**.
 2. **`ACTION_PHASE` (Default `20 s`; lobby options: `15 s` / `20 s` / `30 s` / `Unlimited`):**
    - Active Artificer moves freely within Hover Gauge and aims.
    - **Action Budget per Turn:**
@@ -163,7 +163,7 @@ Engineered to fit cleanly inside a `u8` (`0..=27`, append-only frozen indices in
 | `15` | **Water** | Shimmering clear blue | Density `1.0`. Extinguishes `Fire`, washes off `Acid`/`Oil`/`Slime`, freezes to `Ice`, boils to `Steam` on `Lava` (forming `Stone` crust!), **conducts `Electricity`** across entire pools! |
 | `16` | **Oil** | Iridescent slick obsidian-violet | Density `0.8` (**floats on `Water`!**). Stains Artificers `Oiled`; survives blast craters and ignites into roaring sustained `Fire` (non-dousable, burning down to the waterline) while venting `Smoke`! |
 | `17` | **Acid** | Bubbling neon-lime green | Density `1.2`. **Corrodes downward** through `Stone`, `Dirt`, `Wood`, `Metal`, `Ice` (bounded corrosion budget so small drops don't drill infinitely while pools devour whole bunkers!). |
-| `18` | **Lava** | Viscous glowing molten orange | Density `2.0`. Slow-flowing magma; ignites flammables, melts `Ice`/`Snow`, quenches into **`Stone` + `Steam`** on `Water` contact, the worst thing to stand in: `15 HP/sec` (see lingering damage in §2.3). |
+| `18` | **Lava** | Viscous glowing molten orange | Density `2.0`. Slow-flowing magma; ignites flammables, melts `Ice`/`Snow`, quenches into **`Stone` + `Steam`** on `Water` contact, deals `12 HP/sec` (see §2.4). |
 | `19` | **Slime** | Thick glowing chartreuse-violet goo | Density `1.4`. Clings sluggishly; heavily slows Artificers & halves Hover lift. **Alchemical Combo:** Touching `ArcaneFlux` or `Electricity` triggers a **violet shockwave blast!** |
 | `20` | **ArcaneFlux** | Shimmering cyan-magenta runic liquid | Density `0.9`. Inspired by *Noita*'s Teleportatium: dipping/splashing **warps an Artificer `45–85 px`** in a safe-checked arc (escaping traps OR warping straight into chaos!) and ignites into volatile sparks. |
 | `21` | **HexOoze** | Bubbling hot-pink runic elixir | Density `1.1`. Inspired by *Noita*'s Polymorphine: splashing an Artificer transforms them into a **1-Turn Cursed Toad** *(see §2.3 — pure dark-comedy slapstick, fair in PvP!)*. |
@@ -204,29 +204,42 @@ Artificers physically absorb stains (`0–100%` gauge) from touching liquids, ga
 | :--- | :--- | :--- | :--- |
 | **Wet** | `Water` / melted `Ice` | Extinguishes `Burning`; `-50%` fire damage. **Vulnerability:** `2×` Electricity damage + extra shock knockback! | Wash off `Acid`/`Oil`, but watch out for Storm Artificers! |
 | **Oiled** | `Oil` | `+15%` slide/momentum. **Vulnerability:** Any `Fire`/`Spark` ignites into **Inferno** (`2×` burn dmg & immediate `+12` burst!). | Wash off with `Water` before someone flicks a spark. |
-| **Burning** | `Fire`, `Lava`, `Ember` | `10 HP` damage at turn start (lasts 2 turns); sheds tiny sparks that ignite `Oil`/`Gunpowder` you walk over! (Direct contact with `Fire`/`Ember` is capped at `20 HP` per Artificer per turn; `Lava` takes `15 HP/sec`.) | Dive into `Water`, cast `Cleanse Splash`, or melt `Ice`. |
-| **Corroding** | `Acid` | `4 HP/sec` while immersed + `8 HP` residual DoT at turn start if coated. | Immediately wash off with `Water` or `Blink Step` clear. |
+| **Burning** | `Fire`, `Lava`, `Ember` | `1 HP` a tick through your own turn, for 2 turns (§2.4); sheds tiny sparks that ignite `Oil`/`Gunpowder` you walk over! | Dive into `Water`, cast `Cleanse Splash`, or melt `Ice`. |
+| **Corroding** | `Acid` | `1 HP` a tick through your next turn if coated (§2.4). | Immediately wash off with `Water` or `Blink Step` clear. |
 | **Slimed** | `Slime` | `-45%` walk speed & `-50%` Hover efficiency! **Vulnerability:** Explodes if hit by `ArcaneFlux` or `Electricity`. | Wash off with `Water` or use `Blink Step`. |
-| **Choking** | Dense `Smoke` / `ToxicGas` | Breath meter drains in `2.5 s`; deals `6 HP/sec` while trapped in cloud (`ToxicGas` also applies mild aim jitter). | Blow clear with `Gust Wave` or climb out of gas pockets. |
-| **Chilled** | `Cryo` spells / prolonged `Ice` | `-25%` move speed for 1 turn; takes `+25%` brittle shatter damage from blunt/explosive impacts. | Warm up near fire or take cover. |
+| **Choking** | Dense `Smoke` / `ToxicGas` | Breath meter drains in `2.5 s`; `1 HP` a tick through your next turn (§2.4). | Blow clear with `Gust Wave` or climb out of gas pockets. |
+| **Chilled** | `Cryo` spells / prolonged `Ice` | `-25%` move speed through your next turn; takes `+25%` brittle shatter damage from blunt/explosive impacts. | Warm up near fire or take cover. |
 | **Shocked** | `Electricity` | Instant burst + directional jolt knockback; disrupts hovering briefly (`0.5 s`). | Stay off conductive `Metal` and dry out! |
 | **Polymorphed** | `HexOoze` | **1-Turn Cursed Toad!** Transforms into a `10×10` grumpy swamp toad with glowing sulfur eyes (`+25%` incoming knockback, bouncy hops, tiny croak-bump, cannot cast Spells this turn). Retains real HP; breaks early if hit for `≥ 10 HP` (`+8` bonus pop damage); grants 2-turn polymorph immunity afterward! | Hop furiously behind cover — pure party-game comedy, never an unfair permastun! |
 
-**Lingering damage (SIM 37).** Standing in something nasty hurts and makes you move, without deleting you before you can react. A full-health player lasts at least 4 seconds in any one source or any mix, even Oiled or Wet.
+A status fades at the **end** of its victim's own turn (every 2 s in a Live Trial). So "2 turns" are your next two, the icon is there for as long as it hurts, and Chilled, Wet and Oiled change how you play your own turn.
 
-| Source | HP a second |
-| :--- | ---: |
-| `Lava` | 15 |
-| Flame cloud, `Electricity` | 12 |
-| Steam cloud | 10 |
-| Brine cloud | 8 |
-| `Fire` | 6 |
-| `Acid`, `ToxicGas` | 4 |
-| `Ember` | 3 |
+### 2.4 What the world does to you, and when (SIM 43)
 
-- Of everything touching you, cells and clouds alike, only the worst counts, after Wet and Oiled.
-- In turn-based matches all of it together, with Burning, Corroding and Choking at turn start, takes at most `100 HP` until your own turn ends. In a Live Trial you can always walk out, so there is no limit.
-- Blasts, direct hits, falls, the `+12` Inferno burst and the Lava Tide are separate. The tide burns at its own `30 HP/sec`, because it has to end the match.
+**One tick for all damage of the world.** Twice a second, in every mode (`sim::DAMAGE_TICK`), each kind of damage can hit you once. Of one kind only the strongest hit counts; different kinds add up in full. There is no limit on the total, so a chain that mixes kinds beats more of the same.
+
+| Kind | Sources, `HP` a tick |
+| :--- | :--- |
+| Blast | A chain explosion of gunpowder `30`, flat, however many grains go off; a gas flash `20` |
+| Burn | Lava `6`, flame cloud `5`, steam `4`, Fire `3`, Ember `2`, Burning `1`; the `+12` burst of an Oiled coat |
+| Corrode | Acid `5`, acid mist `4`, Corroding `1` |
+| Shock | Charged mist and its automatic last pulse `2`, charged cells `5`, a bolt through a cloud (including a later stage) `5`. On a Wet player that bolt raises the tick from `4` to `10` |
+| Choke | Slime and Hex Ooze fog `4`, `ToxicGas` `2`, Choking `1` |
+
+- Wet doubles Shock and halves Burn; Oiled doubles Burn. That applies to each hit, before the strongest is chosen.
+- Damage lands at once and doesn't wait for the tick. A stronger hit in the same tick adds only what it is above the last one, credited to whoever caused it. The order of hits never changes the total.
+- **Direct hits are no ticks:** what a shot hits, its own blast, every lightning bolt (also of a later stage), falls and slams.
+- **One cloud, one kind**, the one its colour tells: charged mist shocks, acid mist corrodes, slime fog chokes. Acid mist doesn't make you wet, or it would wash its own acid off. Where two clouds meet you can take both.
+- No single source takes a full `120 HP` from an uncoated player in one turn. Several kinds at once can.
+
+**The world has its own time in turn-based matches.** It runs for `300` ticks (5 s) from each cast or pass, ten ticks of damage, however long the player thought.
+
+- While somebody aims, powders and liquids fall and flow, and everything else stands: reactions, fire, decay, gas (its drift too), and the damage of all of it. A fuse at rest waits as well, on the ground or stuck to a player, and shows a pause sign; so does the pull of a black hole that lasts over turns. Flames and clouds keep moving on screen.
+- What lies in wait keeps watching: a mine goes off under whoever comes near, with a direct hit, though powder it lights waits. What sticks to a player moves with them. A Gust Wave blows clouds away at once; the gas then runs for a second and hurts nobody who stands still.
+- Whoever *moves* through a hazard while aiming is hurt by it on the usual tick. Standing still doesn't hurt.
+- If the turn's own shot is still in flight after 300 ticks, the world goes on until 60 ticks after it lands, at most to the end of the settle phase. A late shot can still set off powder.
+- Statuses hurt only in their victim's own turn. Otherwise the same Burning would take three times as much with six players as with two.
+- **The full Lava Tide keeps its own clock** and burns while somebody aims, because it is there to end the match. Without a turn timer nothing else would. The rising tide takes `15` a tick like any other hazard.
 
 ---
 

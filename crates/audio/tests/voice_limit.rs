@@ -251,6 +251,7 @@ fn long_burn_and_sizzle_crossfade_to_sustained_bed_and_fade_out() {
                 at: Px { x: 220, y: 144 },
                 cause: DamageCause::Contact { mat: MatId(1) },
                 by: None,
+                ticked: false,
             },
             SimEvent::Damage {
                 artificer: ArtificerId(1),
@@ -259,6 +260,7 @@ fn long_burn_and_sizzle_crossfade_to_sustained_bed_and_fade_out() {
                 at: Px { x: 300, y: 144 },
                 cause: DamageCause::Contact { mat: MatId(2) },
                 by: None,
+                ticked: false,
             },
         ];
 
@@ -398,6 +400,7 @@ fn match_end_and_screen_change_silence_all_sfx_within_one_second() {
                     at: Px { x: 256, y: 144 },
                     cause: DamageCause::Contact { mat: MatId(1) },
                     by: None,
+                    ticked: false,
                 },
                 SimEvent::Impact {
                     body: BodyId(t),

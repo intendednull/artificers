@@ -1,7 +1,7 @@
-//! The automaton leaves out the cells of a rectangle that nothing woke. That may never change a
-//! result. In these builds the sim runs every visit it would leave out and panics if one did
-//! something (`Sim::check_left_out`). A sim restored in mid-match visits whole rectangles, as every
-//! sim did before: it must go on exactly like the one that leaves cells out.
+//! The automaton looks only at cells that something woke. The others may never have anything to do: in
+//! these builds the sim runs every visit it leaves out and panics if one did something
+//! (`Sim::check_left_out`). Which cells are woken is part of a snapshot, so a sim restored in mid-match,
+//! as someone who joins late has it, must go on exactly like the first one.
 use std::sync::Arc;
 
 use content::LocalSeat;

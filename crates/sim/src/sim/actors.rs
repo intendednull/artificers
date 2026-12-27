@@ -14,7 +14,7 @@ use crate::tables::StatusKind;
 use crate::trig::isqrt;
 use crate::{
     ARTIFICER_H, ARTIFICER_W, ArtificerId, DamageCause, DamageKind, FOOTSTEP_PX, Fx, MatId, Phase,
-    Px, STATUS_KINDS, SeatId, SimEvent, StampKind, Tables, TurnPhase,
+    Px, STATUS_KINDS, SeatId, SimEvent, StampKind, Tables,
 };
 
 const SALT_CRUMBLE: u64 = 0x4352_554D_424C_4500;
@@ -117,14 +117,27 @@ pub(super) struct Jump {
 /// Kinds of damage, for one [`Harm`] each.
 const HARM_KINDS: usize = DamageKind::Choke as usize + 1;
 
+/// The kinds of damage that come in ticks: all but `Impact`.
+pub(super) const TICK_KINDS: usize = 5;
+
+/// Where [`Artificer::dealt`] keeps `kind`. `None`: always direct.
+pub(super) const fn tick_slot(kind: DamageKind) -> Option<usize> {
+    match kind {
+        DamageKind::Impact => None,
+        DamageKind::Blast => Some(0),
+        DamageKind::Burn => Some(1),
+        DamageKind::Corrode => Some(2),
+        DamageKind::Shock => Some(3),
+        DamageKind::Choke => Some(4),
+    }
+}
+
 /// Something that hurts for as long as a player is in it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Harm {
-    /// Before the player's statuses.
-    pub hps: u16,
+    /// In each [`crate::DAMAGE_TICK`], before the player's statuses.
+    pub hit: u16,
     pub kind: DamageKind,
-    /// Its own limit per turn ([`crate::tables::ContactDamage::turn_cap`]).
-    pub cap: Option<u16>,
     pub cause: DamageCause,
     pub by: Option<SeatId>,
 }
@@ -154,14 +167,8 @@ pub(super) struct Artificer {
     pub fall_top: i32,
     /// Pixels walked since the last footstep.
     pub stride: u16,
-    /// Contact damage owed, in HP/60.
-    pub contact_acc: u16,
-    /// Damage taken this turn from materials with a `ContactDamage::turn_cap` (reset at every
-    /// turn start).
-    pub capped_contact: u16,
-    /// Damage taken from cells, clouds and turn-start statuses since this seat's last turn ended, up to
-    /// [`crate::LINGER_LIMIT`]. Always 0 outside turn-based matches.
-    pub lingered: u16,
+    /// What each kind of damage has taken in this [`crate::DAMAGE_TICK`], by [`tick_slot`].
+    pub dealt: [u16; TICK_KINDS],
     /// Consecutive ticks spent overlapping terrain (INV-6).
     pub stuck: u8,
     /// Vine Grapple: ticks of reel-in left (0 = not reeling) and the anchor in pixels.
@@ -196,9 +203,7 @@ impl Artificer {
             alive: true,
             fall_top: py,
             stride: 0,
-            contact_acc: 0,
-            capped_contact: 0,
-            lingered: 0,
+            dealt: [0; TICK_KINDS],
             stuck: 0,
             reel: 0,
             reel_x: 0,
@@ -206,13 +211,6 @@ impl Artificer {
             travel: Default::default(),
             jump: Default::default(),
         }
-    }
-
-    /// Counts lingering damage towards [`crate::LINGER_LIMIT`]; returns what is left of it.
-    pub(super) fn linger(&mut self, dmg: u16) -> u16 {
-        let dmg = dmg.min(crate::LINGER_LIMIT.saturating_sub(self.lingered));
-        self.lingered = self.lingered.saturating_add(dmg);
-        dmg
     }
 
     pub(super) fn px(&self) -> (i32, i32) {
@@ -1037,6 +1035,7 @@ impl Sim {
         crater_pct: u16,
         share: (u16, u16),
         by: u8,
+        chain: bool,
         out: &mut Vec<SimEvent>,
     ) {
         let t = self.tables.clone();
@@ -1081,17 +1080,31 @@ impl Sim {
             }
             let c = w.centre();
             if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y, MAX_SPEED) {
-                let base = i64::from(blast_damage(b.damage, power_pct, share));
-                let dmg = (base * i64::from(fall) + reach64 - 1) / reach64;
-                status::hurt(
-                    &t,
-                    &mut w,
-                    u16::try_from(dmg).unwrap_or(u16::MAX),
-                    DamageKind::Blast,
-                    DamageCause::Blast,
-                    seat(by),
-                    out,
-                );
+                if chain {
+                    // However many grains go off, one tick feels one explosion, whole wherever it reaches.
+                    status::tick(
+                        &t,
+                        &mut w,
+                        b.damage,
+                        DamageKind::Blast,
+                        DamageCause::Blast,
+                        seat(by),
+                        out,
+                    );
+                } else {
+                    let base = i64::from(blast_damage(b.damage, power_pct, share));
+                    let dmg = (base * i64::from(fall) + reach64 - 1) / reach64;
+                    let dmg = u16::try_from(dmg).unwrap_or(u16::MAX);
+                    status::hurt(
+                        &t,
+                        &mut w,
+                        dmg,
+                        DamageKind::Blast,
+                        DamageCause::Blast,
+                        seat(by),
+                        out,
+                    );
+                }
                 w.grounded = false;
                 w.reel = 0;
             }
@@ -1110,29 +1123,45 @@ impl Sim {
 
     // -------------------------------------------------------------------- contact (step 6)
 
-    /// Whether the limits on damage until your own turn ends apply, such as [`crate::LINGER_LIMIT`]:
-    /// in a Live Trial or a sandbox you can always walk out.
-    pub(super) fn limits_damage(&self) -> bool {
-        self.state.turn.phase != TurnPhase::Sandbox && self.state.live.is_none()
+    /// Forgets what each kind of damage has taken when a new [`crate::DAMAGE_TICK`] begins.
+    pub(super) fn start_damage_tick(&mut self) {
+        if self.damage_tick_begins() {
+            self.stats.damage_tick = !self.stands;
+            for w in &mut self.state.artificers {
+                w.dealt = [0; TICK_KINDS];
+            }
+        }
     }
 
-    /// Stains and lingering damage from touching cells and clouds; ring-out. Of everything that
-    /// hurts at once only the worst counts, after the player's statuses.
-    pub(super) fn contact_artificers(&mut self, out: &mut Vec<SimEvent>) {
+    /// Before a player's input while the world stands: what the walk so far has taken, and a clean slate for the
+    /// world that a cast sets going.
+    pub(super) fn take_dealt(&mut self) -> [[u16; TICK_KINDS]; Sim::MAX_ARTIFICERS as usize] {
+        let mut taken = [[0; TICK_KINDS]; Sim::MAX_ARTIFICERS as usize];
+        for (t, w) in taken.iter_mut().zip(&mut self.state.artificers) {
+            *t = core::mem::take(&mut w.dealt);
+        }
+        taken
+    }
+
+    /// The input was no cast: the walk goes on.
+    pub(super) fn put_dealt(&mut self, taken: &[[u16; TICK_KINDS]]) {
+        for (t, w) in taken.iter().zip(&mut self.state.artificers) {
+            for (was, now) in t.iter().zip(&mut w.dealt) {
+                *now = (*now).max(*was);
+            }
+        }
+    }
+
+    /// What touching cells and clouds and active statuses do; ring-out. While the world stands only `mover`,
+    /// who walked, flew or was carried this tick, feels anything.
+    pub(super) fn contact_artificers(&mut self, mover: Option<u8>, out: &mut Vec<SimEvent>) {
         let t = self.tables.clone();
         // Cells the Rising Lava Tide has filled: its material, from row `tide_top` down.
-        let (tide_mat, tide_hps) = match t.calamity(crate::Calamity::LavaTide) {
-            Some(&crate::tables::CalamityProps::LavaTide {
-                mat, hp_per_second, ..
-            }) => (mat, hp_per_second),
+        let (tide_mat, tide_hit) = match t.calamity(crate::Calamity::LavaTide) {
+            Some(&crate::tables::CalamityProps::LavaTide { mat, per_tick, .. }) => (mat, per_tick),
             _ => (MatId::AIR, 0),
         };
         let tide_top = i32::from(self.state.h) - i32::from(self.state.turn.tide);
-        let in_turns = self.state.turn.phase != TurnPhase::Sandbox;
-        // Solo sandbox has no turns/windows; Live and open Sandbox reset the Fire cap every 120
-        // ticks (`live-and-wego-spec.md` §2.2).
-        let capped = in_turns || self.state.live.is_some();
-        let limited = self.limits_damage();
         for i in 0..self.state.artificers.len() {
             let mut w = self.state.artificers[i];
             if !w.alive {
@@ -1150,21 +1179,16 @@ impl Sim {
                 self.state.artificers[i] = w;
                 continue;
             }
+            if self.stands && mover != Some(w.id) {
+                continue;
+            }
             let mut rates = [0u8; STATUS_KINDS];
             let mut in_tide = false;
-            let left = if limited {
-                crate::LINGER_LIMIT.saturating_sub(w.lingered)
-            } else {
-                u16::MAX
-            };
-            // The worst of each kind of damage: statuses scale kinds differently. A spent cap or
-            // limit counts as nothing, so the best remaining hazard applies (P3c).
+            // The strongest of each kind.
             let mut worst = [None::<Harm>; HARM_KINDS];
             let mut hurts = |h: Harm| {
-                let spent = (h.cause != DamageCause::Tide && left == 0)
-                    || h.cap.is_some_and(|c| capped && w.capped_contact >= c);
                 let slot = &mut worst[h.kind as usize];
-                if !spent && h.hps > slot.map_or(0, |s| s.hps) {
+                if h.hit > slot.map_or(0, |s| s.hit) {
                     *slot = Some(h);
                 }
             };
@@ -1189,9 +1213,8 @@ impl Sim {
                         let tide = m == tide_mat && y >= tide_top;
                         in_tide |= tide;
                         hurts(Harm {
-                            hps: if tide { tide_hps } else { cd.hp_per_second },
+                            hit: if tide { tide_hit } else { cd.per_tick },
                             kind: cd.kind,
-                            cap: cd.turn_cap,
                             cause: if tide {
                                 DamageCause::Tide
                             } else {
@@ -1209,7 +1232,14 @@ impl Sim {
                     }
                 }
             }
-            self.cloud_harm(&w).into_iter().flatten().for_each(hurts);
+            self.cloud_harm(&w)
+                .into_iter()
+                .flatten()
+                .for_each(&mut hurts);
+            // In turns a status hurts in its victim's own turn, or it would hurt more the more rivals play.
+            if self.state.live.is_some() || self.state.turn.active_artificer == w.id {
+                status::harms(&t, &w).for_each(hurts);
+            }
             // Fire on an Oiled coat: Inferno (CD §2.3).
             if rates[StatusKind::Burning as usize] > 0 {
                 status::ignite(&t, &mut w, out);
@@ -1226,31 +1256,8 @@ impl Sim {
                 w.vy = 0;
                 w.fall_top = ny;
             }
-            // Statuses scale the rate, not the per-tick damage (0 or 1 HP at ≤ 60 HP/s,
-            // which a −50% would round to nothing) (P3c).
-            let mut most = None::<(u16, Harm)>;
             for h in worst.into_iter().flatten() {
-                let scaled = status::scaled(&t, &w, h.hps, h.kind);
-                if scaled > most.map_or(0, |(s, _)| s) {
-                    most = Some((scaled, h));
-                }
-            }
-            if let Some((scaled, h)) = most {
-                w.contact_acc = w.contact_acc.saturating_add(scaled);
-                let mut dmg = w.contact_acc / 60;
-                w.contact_acc %= 60;
-                // Capped per turn (Fire, Ember); the cap counts damage actually dealt, after
-                // scaling. A sandbox has no turns to reset it, so it is uncapped there.
-                if let Some(cap) = h.cap.filter(|_| capped) {
-                    dmg = dmg.min(cap.saturating_sub(w.capped_contact));
-                    w.capped_contact = w.capped_contact.saturating_add(dmg);
-                }
-                if limited && h.cause != DamageCause::Tide {
-                    dmg = w.linger(dmg);
-                }
-                status::deal(&mut w, dmg, h.kind, h.cause, h.by, out);
-            } else {
-                w.contact_acc = 0;
+                status::tick(&t, &mut w, h.hit, h.kind, h.cause, h.by, out);
             }
             self.state.artificers[i] = w;
         }

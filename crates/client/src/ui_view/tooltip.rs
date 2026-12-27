@@ -608,9 +608,14 @@ fn build_tooltip_contents(
         },))
             .with_children(|row| {
                 for chip in &tip.chips {
-                    let col = chip_color(t, chip);
+                    let sign = crate::damage::SIGNS
+                        .into_iter()
+                        .find(|s| chip.split_whitespace().any(|word| word == s.name));
+                    let col = sign.map_or_else(|| chip_color(t, chip), |s| s.color());
                     row.spawn((
                         Node {
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(4.),
                             padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
                             border: UiRect::all(Val::Px(1.0)),
                             flex_shrink: 0.0,
@@ -620,6 +625,9 @@ fn build_tooltip_contents(
                         BorderColor::all(col.with_alpha(0.55)),
                     ))
                     .with_children(|pill| {
+                        if let Some(s) = sign {
+                            t.damage_icon(pill, s, 14.);
+                        }
                         pill.spawn((
                             Text::new(mono_ascii(chip)),
                             t.mono_font(if compact { 9.5 } else { 10.5 }),

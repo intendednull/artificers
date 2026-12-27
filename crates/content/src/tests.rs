@@ -402,7 +402,7 @@ fn lava_tide_is_present() {
             rise_px: 14,
             mat: mat_id(&t, "Lava"),
             warning_rounds: 1,
-            hp_per_second: 30,
+            per_tick: 15,
         })
     );
     assert_eq!(t.calamity(Calamity::ArcaneMeltdown), None);
