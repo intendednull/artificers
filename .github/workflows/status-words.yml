@@ -3,6 +3,7 @@ on:
   push:
     branches: [wip/status-words]
 permissions:
+  actions: read
   contents: read
 
 concurrency: {group: status-words, cancel-in-progress: true}
@@ -54,21 +55,13 @@ jobs:
         run: nix develop --command cargo nextest run -p client -p ui -p net --no-fail-fast
 
   web:
-    name: Web build (${{ matrix.when }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {when: before, commit: ae9ecf00e51f77b54077e90497fc413a5027d6ae}
-          - {when: after, commit: ''}
+    name: Web build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-          ref: ${{ matrix.commit || github.sha }}
       - uses: ./.github/actions/shell
         with:
           shell: default
@@ -92,7 +85,7 @@ jobs:
       - name: Hand both to the suites
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: web-${{ matrix.when }}
+          name: web-after
           path: out
           retention-days: 1
           if-no-files-found: error
@@ -120,6 +113,8 @@ jobs:
         with:
           name: web-${{ matrix.when }}
           path: out
+          run-id: ${{ matrix.when == 'before' && '52187281471' || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Take the pictures
         shell: bash
         env:
@@ -147,3 +142,43 @@ jobs:
           name: status-${{ matrix.when }}-${{ matrix.size }}
           path: pictures
           retention-days: 1
+
+  walk:
+    name: Three friends (${{ matrix.size }})
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [desktop, phone]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-after
+          path: out
+      - name: Lab, Practice, match and return
+        shell: bash
+        env:
+          DISPLAY: ':88'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '4'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ARTIFICERS_NO_AUDIO: '1'
+          SIZE: ${{ matrix.size }}
+        run: |
+          chmod +x out/relay
+          export RELAY_BIN=$PWD/out/relay
+          "$XVFB" :88 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & display=$!
+          trap 'kill "$display" 2>/dev/null || true' EXIT
+          args=()
+          if [[ $SIZE == phone ]]; then args+=(--mobile --size 800x360 --safe-area 0,44,16,44); fi
+          nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --shared-lab "${args[@]}"
+          nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --shared-lab --meet "${args[@]}"
