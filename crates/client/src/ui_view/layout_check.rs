@@ -1448,21 +1448,39 @@ fn shot_result_is_below_the_live_cavern_on_a_phone() {
         c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         core::with(|core| *core = c);
         let mut app = phone(Vec2::new(w, h), default());
-        for _ in 0..3 {
-            app.update();
+        for over_budget in [false, true] {
+            if over_budget {
+                core::with(|c| {
+                    c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(3).unwrap()));
+                    c.act(UiAction::Click(
+                        ids::CARD_CRAFT_RUNE.named("explosive").unwrap(),
+                    ));
+                    assert!(
+                        c.shell
+                            .snapshot_arc()
+                            .nodes
+                            .contains_key(&ids::ERR_CRAFT_BUDGET.id())
+                    );
+                });
+            }
+            for _ in 0..3 {
+                app.update();
+            }
+            let world = app.world_mut();
+            let mut labels = world.query::<(&Bind, &Text, &ComputedNode, &UiGlobalTransform)>();
+            let (_, text, node, xf) = labels
+                .iter(world)
+                .find(|(b, _, _, _)| matches!(b.part, view::Part::ShotResult { .. }))
+                .expect("a phone needs a result under the preview");
+            let caption = rect_of(node, xf);
+            let cavern = core::with(|c| c.bounds[&ids::CANVAS_CRAFT_TESTBOX.id()]);
+            assert!(
+                !text.is_empty()
+                    && caption.min.y >= (cavern.y + cavern.h) as f32
+                    && caption.max.y <= h - 9.,
+                "{w}: {text:?} at {caption:?}, cavern {cavern:?}"
+            );
         }
-        let world = app.world_mut();
-        let mut labels = world.query::<(&Bind, &Text, &ComputedNode, &UiGlobalTransform)>();
-        let (_, text, node, xf) = labels
-            .iter(world)
-            .find(|(b, _, _, _)| matches!(b.part, view::Part::ShotResult))
-            .expect("a phone needs a result under the preview");
-        let caption = rect_of(node, xf);
-        let cavern = core::with(|c| c.bounds[&ids::CANVAS_CRAFT_TESTBOX.id()]);
-        assert!(
-            !text.is_empty() && caption.min.y >= (cavern.y + cavern.h) as f32 && caption.max.y <= h,
-            "{w}: {text:?} at {caption:?}, cavern {cavern:?}"
-        );
     }
 }
 

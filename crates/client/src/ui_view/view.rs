@@ -97,7 +97,9 @@ pub enum Part {
     /// Touch editor caption with the tool and grid readings on separate lines.
     CanvasStatus,
     /// The live preview result under a small cavern.
-    ShotResult,
+    ShotResult {
+        narrow: bool,
+    },
     /// Power and extent from the current Workshop comparison.
     SpellDetails,
     /// Meter fill width, from a `"a / b"` value.
@@ -2756,7 +2758,7 @@ fn spawn_forge_left_compact(
         })
         .with_children(|tb_col| {
             if let Some((_, id, n)) = testbox {
-                spawn_forge_compact_testbox(tb_col, ctx, id, n, live);
+                spawn_forge_compact_testbox(tb_col, ctx, id, n, live, width);
             }
             if let Some((_, id, n)) = below_cavern {
                 widget(tb_col, ctx, id, n, live);
@@ -3149,13 +3151,16 @@ fn spawn_forge_compact_book_tab(
     });
 }
 
-fn shot_result(status: Option<&str>, compact: bool) -> &str {
+fn shot_result(status: Option<&str>, compact: bool, narrow: bool) -> String {
     match status {
         Some("Click to fire") if compact => "Tap to fire",
         Some("Fix spell error to preview") if compact => "Fix spell first",
+        Some("Testbox unavailable") if narrow => "Unavailable",
+        Some(text) if narrow => return text.replacen("Since this shot", "Since shot", 1),
         Some(text) => text,
         None => "",
     }
+    .to_owned()
 }
 
 fn spawn_forge_compact_testbox(
@@ -3164,7 +3169,9 @@ fn spawn_forge_compact_testbox(
     id: &QaId,
     n: &UiNode,
     live: Option<Layer>,
+    width: f32,
 ) {
+    let narrow = width < 104.;
     let t = ctx.theme;
     let image = ctx.canvases.handle(id);
     let mut e = col.spawn((
@@ -3194,14 +3201,14 @@ fn spawn_forge_compact_testbox(
             flex_shrink: 0.,
             ..default()
         },
-        Text::new(shot_result(n.value.as_deref(), ctx.compact())),
+        Text::new(shot_result(n.value.as_deref(), ctx.compact(), narrow)),
         TextLayout::no_wrap(),
         t.body_font_px(if ctx.compact() { 11. } else { 14. }),
         bevy::text::LineHeight::Px(if ctx.compact() { 13. } else { 17. }),
         TextColor(t.brass_bright),
         Bind {
             id: id.clone(),
-            part: Part::ShotResult,
+            part: Part::ShotResult { narrow },
         },
     ));
 }
@@ -7982,6 +7989,9 @@ fn error<'a>(
         .unwrap_or_else(|| n.label.clone())
         .replace("★ ", "")
         .replace('★', "");
+    // Leave room for the result below the cavern even with the Move
+    // controls and two lines explaining the book budget on a small phone.
+    let budget = ctx.compact() && *id == ui::ids::ERR_CRAFT_BUDGET.id();
     let info_notice = is_controls_info_notice(id.as_str(), &text);
     let (bg, accent) = if info_notice {
         (t.amber.with_alpha(0.14), t.brass_bright)
@@ -7993,7 +8003,7 @@ fn error<'a>(
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             column_gap: Val::Px(8.0),
-            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+            padding: UiRect::axes(Val::Px(8.0), Val::Px(if budget { 1. } else { 4. })),
             border: UiRect::left(Val::Px(3.0)),
             ..default()
         },
@@ -8012,7 +8022,11 @@ fn error<'a>(
         ));
         c.spawn((
             Text::new(text),
-            t.body_font(1.0),
+            if budget {
+                t.body_font_px(12.)
+            } else {
+                t.body_font(1.0)
+            },
             TextColor(t.parchment),
             Bind {
                 id: id.clone(),
@@ -8524,11 +8538,11 @@ pub fn refresh(
             }
             Part::Value => value_text(&b.id, n),
             Part::CanvasStatus => touch_canvas::status(n),
-            Part::ShotResult => shot_result(
+            Part::ShotResult { narrow } => shot_result(
                 over.and_then(|(_, _, s)| s).or(n.value.as_deref()),
                 snap.layout == LayoutMode::CompactTouch,
-            )
-            .to_owned(),
+                narrow,
+            ),
             Part::SpellDetails => craft::spell_details(n, snap.layout == LayoutMode::CompactTouch),
             Part::LabelValue => {
                 let (label, value) = match over {
@@ -8700,6 +8714,19 @@ mod tests {
         let nodes = shell.snapshot().nodes;
         let tip = nodes[&fourth].tooltip.as_ref().unwrap();
         assert!(!tip.chips.iter().any(|c| c == "Break terrain"));
+    }
+
+    #[test]
+    fn the_narrow_cavern_has_room_for_three_digits() {
+        for damage in [1, 99, 120, 167, 200] {
+            let line = format!("Since this shot: {damage}");
+            let short = shot_result(Some(&line), true, true);
+            assert!(
+                casting::name_width(&short) <= 88. && short.ends_with(&damage.to_string()),
+                "{short}"
+            );
+            assert_eq!(shot_result(Some(&line), true, false), line);
+        }
     }
 
     #[test]
