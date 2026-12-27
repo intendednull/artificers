@@ -399,7 +399,8 @@ impl LiveTestbox {
             self.element_rgb[2],
             255,
         ];
-        self.discharge.preview(sim, &self.events, (W, H));
+        self.discharge
+            .preview(sim, &self.events, (W, H), self.reduced_flash);
         self.sweeps.step(1. / 60.);
         self.sweeps.observe(
             &self.events,

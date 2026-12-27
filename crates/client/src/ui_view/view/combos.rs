@@ -368,7 +368,7 @@ fn choice(
                 }),
             ));
             if let Some(tip) = &n.tooltip {
-                let damage = craft::damage_details(&tip.chips);
+                let damage = craft::damage_details(&tip.chips, compact, false);
                 if !damage.is_empty() {
                     body.spawn(Node {
                         width: Val::Percent(100.),
@@ -378,7 +378,7 @@ fn choice(
                         ..default()
                     })
                     .with_children(|line| {
-                        craft::damage_signs(line, t, tip);
+                        craft::signs(line, t, n, if compact { 13. } else { 14. });
                         line.spawn((
                             Text::new(damage),
                             TextLayout::justify(Justify::Center),

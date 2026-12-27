@@ -219,12 +219,18 @@ fn place(
     view: Vec2,
     ppc: f32,
     age: f32,
+    underfoot: bool,
     occupied: &[Rect],
 ) -> Option<(Vec2, Rect)> {
     let edge = ((view.x - size.x) * 0.5).max(0.);
     let x = start.x.clamp(-edge, edge);
     let above = start.y + 42. * ppc + (age - 0.5).max(0.) * 32. + size.y * 0.5;
-    let below = start.y - 18. * ppc - size.y * 0.5;
+    let gap = if underfoot {
+        footing::clearance(ppc) + 4.
+    } else {
+        18. * ppc
+    };
+    let below = start.y - gap - size.y * 0.5;
     for (base, dir) in [(above, 1.), (below, -1.)] {
         for step in 0..5 {
             let dy = step as f32 * (size.y + 4.);
@@ -334,7 +340,10 @@ pub(super) fn draw(
             }
             return true;
         }
-        let chosen = place(start, size, rig.view, rig.ppc, row.age, &occupied);
+        let underfoot = footing::aiming(&actors).is_some_and(|(a, _)| a.id == row.victim);
+        let chosen = place(
+            start, size, rig.view, rig.ppc, row.age, underfoot, &occupied,
+        );
         let Some((center, rect)) = chosen else {
             if let Some(e) = row.sprite.take() {
                 commands.entity(e).despawn();
@@ -379,13 +388,14 @@ mod tests {
             let size = Vec2::new(86., 34.);
             let hint = Rect::from_center_size(start + Vec2::Y * 66., Vec2::new(172., 48.));
             let body = Rect::from_center_size(start + Vec2::Y * 10., Vec2::new(64., 48.));
-            let (_, one) = place(start, size, view, 1., 0.12, &[body, hint]).unwrap();
+            let (_, one) = place(start, size, view, 1., 0.12, false, &[body, hint]).unwrap();
             let (_, two) = place(
                 start + Vec2::X * 16.,
                 size,
                 view,
                 1.,
                 0.12,
+                false,
                 &[body, hint, one],
             )
             .unwrap();
@@ -394,6 +404,26 @@ mod tests {
                 assert!(r.intersect(hint).is_empty() && r.intersect(body).is_empty());
             }
         }
+    }
+
+    #[test]
+    fn phone_damage_below_the_cast_hint_clears_the_paused_boots() {
+        let view = Vec2::new(667., 375.);
+        let at = Vec2::new(118. - view.x / 2., view.y / 2. - 206.);
+        let hint = Rect::from_center_size(at + Vec2::Y * 66., Vec2::new(172., 48.));
+        let roster = Rect::new(-333., 72., -178., 188.);
+        let (_, label) = place(
+            at,
+            Vec2::new(40., 22.),
+            view,
+            1.,
+            0.1,
+            true,
+            &[hint, roster],
+        )
+        .unwrap();
+        assert!(label.max.y < at.y - footing::clearance(1.));
+        assert!(label.min.y > view.y / 2. - 266.);
     }
 
     #[test]

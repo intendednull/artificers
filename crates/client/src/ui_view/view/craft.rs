@@ -771,9 +771,28 @@ pub(super) fn rune_menu(
     });
 }
 
+pub(super) const MIXING: &str = "Damage types add up. Mix them to hit harder.";
+
+/// The signs of the damage a spell leaves behind.
+pub(super) fn signs(row: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, size: f32) {
+    let Some(tip) = &n.tooltip else { return };
+    for sign in crate::damage::SIGNS {
+        if tip
+            .chips
+            .iter()
+            .skip(4)
+            .any(|chip| chip.starts_with(sign.name))
+        {
+            t.damage_icon(row, sign, size);
+        }
+    }
+}
+
 /// Keep the signs beside the advice, even when no stage leaves a hazard.
 pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
-    let Some(tip) = &n.tooltip else { return };
+    if n.tooltip.is_none() {
+        return;
+    }
     parent
         .spawn(Node {
             align_items: AlignItems::Center,
@@ -782,68 +801,62 @@ pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
             ..default()
         })
         .with_children(|row| {
-            damage_signs(row, t, tip);
+            signs(row, t, n, 14.);
             row.spawn((
-                Text::new("Damage types add up. Mix them to hit harder."),
+                Text::new(MIXING),
                 t.body_font_px(11.),
                 TextColor(t.brass_bright),
             ));
         });
 }
 
-pub(super) fn damage_signs(row: &mut ChildSpawnerCommands, t: &Theme, tip: &ui::Tooltip) {
-    for sign in crate::damage::SIGNS {
-        if tip
-            .chips
-            .iter()
-            .skip(4)
-            .any(|chip| chip.starts_with(sign.name))
-        {
-            t.damage_icon(row, sign, 14.);
-        }
-    }
-}
-
 /// Price and wait have separate controls. For a mix, put the unit on
 /// the sum and keep the occasional discharge outside the addition.
-pub(super) fn damage_details(chips: &[String]) -> String {
-    let Some([power, _extent, hazards @ ..]) = chips.get(2..) else {
+pub(super) fn damage_details(chips: &[String], compact: bool, with_extent: bool) -> String {
+    let Some([power, extent, hazards @ ..]) = chips.get(2..) else {
         return String::new();
     };
-    let mut parts = vec![power.clone()];
     let total = hazards.iter().find(|s| s.starts_with("together "));
     let mut rates = Vec::new();
+    let mut hits = vec![power.clone()];
     for chip in hazards {
-        if let Some(rate) = chip.strip_suffix(" per second")
-            && !chip.starts_with("together ")
-        {
-            rates.push(if total.is_some() { rate } else { chip.as_str() });
+        if chip.starts_with("together ") {
+            continue;
         }
+        if let Some(rate) = chip.strip_suffix(" per second") {
+            rates.push(if total.is_some() { rate } else { chip.as_str() });
+        } else if let Some(damage) = chip.strip_prefix("Lightning cast through it · ") {
+            hits.push(format!("Lightning {damage}"));
+        } else if chip.ends_with("on ignition") {
+            hits.push(chip.clone());
+        }
+    }
+    // On a phone the signs introduce the rates. Give the sum a whole
+    // line with its operands, and the separate hits the next line.
+    if let Some(sum) = total
+        && (compact || !with_extent)
+    {
+        if with_extent && !extent.starts_with("Ball radius") {
+            hits.push(extent.replace(" radius ", " "));
+        }
+        return format!("{} · {sum}\n{}", rates.join(" + "), hits.join(" · "));
     }
     if !rates.is_empty() {
-        parts.push(rates.join(" + "));
+        hits.insert(1, rates.join(" + "));
     }
     if let Some(sum) = total {
-        parts.push(sum.clone());
+        hits.insert(2, sum.clone());
     }
-    for chip in hazards {
-        if let Some(hit) = chip.strip_prefix("Lightning cast through it · ") {
-            parts.push(format!("Lightning {hit}"));
-        } else if chip.ends_with("on ignition") {
-            parts.push(chip.clone());
-        }
+    if with_extent {
+        hits.push(extent.clone());
     }
-    parts.join(" · ")
+    hits.join(" · ")
 }
 
-pub(super) fn spell_details(n: &UiNode) -> String {
-    let Some(tip) = &n.tooltip else {
-        return String::new();
-    };
-    let Some(extent) = tip.chips.get(3) else {
-        return String::new();
-    };
-    format!("{} · {extent}", damage_details(&tip.chips))
+pub(super) fn spell_details(n: &UiNode, compact: bool) -> String {
+    n.tooltip
+        .as_ref()
+        .map_or_else(String::new, |tip| damage_details(&tip.chips, compact, true))
 }
 
 fn stage(n: &UiNode) -> Option<usize> {
@@ -1179,7 +1192,7 @@ mod tests {
                 chips: chips.iter().map(|c| (*c).to_owned()).collect(),
                 keywords: vec![],
             });
-            spell_details(&n)
+            spell_details(&n, false)
         };
         let plain = ["5 pts", "Every turn", "Peak hit 5", "Reach 110px"];
         assert_eq!(line(&plain), "Peak hit 5 · Reach 110px");
@@ -1210,6 +1223,12 @@ mod tests {
             line(&mixed),
             "Peak hit 5 · Corrode 10 + Shock 8 · together 18 per second · Lightning 10 per hit · Reach 110px"
         );
+        let mut phone: Vec<_> = mixed.iter().map(|c| (*c).to_owned()).collect();
+        phone[3] = "Ball radius 3px".into();
+        let expected =
+            "Corrode 10 + Shock 8 · together 18 per second\nPeak hit 5 · Lightning 10 per hit";
+        assert_eq!(damage_details(&phone, true, true), expected);
+        assert_eq!(damage_details(&phone, true, false), expected);
         assert_eq!(line(&["5 pts"]), "");
     }
 }

@@ -3255,10 +3255,12 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     if (!hiddenBefore) {
       throw new Error(`expected boomerang or phase_step clipped before scrolling Mod grid on ${W}x${H}`);
     }
-    const visibleRune = Object.entries(craftBefore.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
-    if (!visibleRune) throw new Error('no visible rune card in Spellcraft Mod grid');
-    const gridX = Math.round(visibleRune[1].bounds.x + visibleRune[1].bounds.w / 2);
-    const dragStartY = Math.min(H - 54, Math.round(visibleRune[1].bounds.y + 160));
+    // Start on the lowest whole card: a fixed height can miss the library, which ends where the spell's summary begins.
+    const visibleRunes = Object.entries(craftBefore.nodes).filter(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds).map(([, n]) => n.bounds);
+    if (!visibleRunes.length) throw new Error('no visible rune card in Spellcraft Mod grid');
+    const lowest = visibleRunes.reduce((a, b) => (b.y > a.y ? b : a));
+    const gridX = Math.round(lowest.x + lowest.w / 2);
+    const dragStartY = Math.round(lowest.y + lowest.h / 2);
     const dragEndY = Math.max(88, dragStartY - 190);
     const dragPts = [];
     for (let i = 0; i <= 8; i++) {
