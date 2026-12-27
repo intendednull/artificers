@@ -14,6 +14,9 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **You see your party in the Lab.** Every friend has their name overhead in their colour and a short status while they are busy, such as "Crafting". Friends in Practice or a
   match, with a hidden tab or offline are named ghosts by the portal; before, a hidden tab made a friend vanish after 30 seconds. The release checks walk three friends through
   it on desktop and phone.
+- **Reloading in a long turn-based match works.** The room sent its whole history at once, and in a match of more than about 250 inputs the relay then closed the connection as too slow, on
+  every try. It now sends portions, as Live already does (`crates/relay/tests/turn_late_join.rs`).
+- **A press just under half a second no longer opens the explanation instead** on a phone that draws about ten frames a second. 1 of 320 presses did in the walk with three friends.
 
 **v0.42.0 (SIM 42, protocol 8)** is live since 2026-12-26. It holds these and everything the browser got since v0.41.0, listed below.
 
