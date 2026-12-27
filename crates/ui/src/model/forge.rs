@@ -50,6 +50,8 @@ pub struct ForgeState {
     /// say where the next one belongs.
     picked: bool,
     start: usize,
+    /// How many groups fewer than usual a narrow phone has room for.
+    rail_short: u8,
     stamp: u64,
     pub(super) testbox_readout: Option<String>,
     work: Option<[Spellbook; 3]>,
@@ -98,6 +100,7 @@ impl Default for ForgeState {
             slot: None,
             picked: false,
             start: 0,
+            rail_short: 0,
             stamp: 0,
             testbox_readout: None,
             work: None,
@@ -1344,7 +1347,7 @@ impl UiModel {
         let opening = rail::launch_readout(t, rail, &targets);
         let modern = t.modules.iter().any(|m| m.id == "ball");
         let len = rail::window_len(t, &slots);
-        let visible = rail::visible_len(self.layout, len);
+        let visible = self.visible_len(len);
         let start = f.start.min(len - visible);
         if len > visible {
             v.put(
@@ -2011,6 +2014,34 @@ mod tests {
                 .label
                 .contains("When the stuck Ball detonates")
         );
+    }
+
+    #[test]
+    fn a_narrow_phone_shows_fewer_groups_and_still_reaches_the_last() {
+        let mut m = workshop();
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        m.set_rail_room(5);
+        let shown = |m: &UiModel| {
+            let v = m.view();
+            (0..32)
+                .filter(|&i| v.nodes.contains_key(&ids::SLOT_CRAFT_RUNE.at(i).unwrap()))
+                .collect::<Vec<_>>()
+        };
+        // Both arrows are as wide as two groups, so six and the open end still fit without them.
+        add_runes(&mut m, &LONG[..6]);
+        assert_eq!(shown(&m), [0, 1, 2, 3, 4, 5, 6]);
+        add_runes(&mut m, &LONG[6..7]);
+        assert_eq!(shown(&m), [3, 4, 5, 6, 7]);
+        m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_PREV.id()));
+        assert_eq!(shown(&m), [0, 1, 2, 3, 4]);
+        m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_NEXT.id()));
+        assert_eq!(shown(&m), [3, 4, 5, 6, 7]);
+        // Turned to a wider place and back: the rune in hand stays in view.
+        m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(3).unwrap()));
+        for room in [9, 4, 5] {
+            m.set_rail_room(room);
+            assert!(shown(&m).contains(&3), "{room}: {:?}", shown(&m));
+        }
     }
 
     #[test]

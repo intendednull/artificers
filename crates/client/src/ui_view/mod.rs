@@ -546,6 +546,8 @@ fn sync(
 ) {
     let viewport = Vec2::new(window.width(), window.height());
     core::with(|c| {
+        let usable = viewport.x - c.safe_area.left - c.safe_area.right;
+        (c.shell.model).set_rail_room(view::rail_room(usable.max(320.)));
         let snap = c.shell.snapshot_arc();
         let op = c.shell.sim.preview_op.take();
         let mut preview_created = false;

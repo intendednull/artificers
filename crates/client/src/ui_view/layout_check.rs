@@ -3,6 +3,7 @@
 use super::*;
 use crate::play::Mode;
 use bevy::camera::RenderTargetInfo;
+use std::collections::BTreeSet;
 use ui::{HudLive, LayoutMode, TransportState, ids};
 
 /// The layout systems of [`UiViewPlugin`] on the shared core, for a phone of `size`.
@@ -242,4 +243,102 @@ fn a_phones_network_readout_never_covers_the_rest_of_a_live_trial_hud() {
         nets.len(),
         "every state of the readout: {shown:?}"
     );
+}
+
+/// At 667 × 375 the arrow to the last runes of a long spell lay under the library.
+#[test]
+fn a_phone_shows_every_rune_of_every_ready_made_spell_beside_free_arrows() {
+    let (prev, next) = (ids::BTN_CRAFT_RAIL_PREV.id(), ids::BTN_CRAFT_RAIL_NEXT.id());
+    let notch = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    for (size, safe, fits) in [
+        (Vec2::new(667., 375.), SafeAreaInsets::default(), 5),
+        (Vec2::new(844., 390.), SafeAreaInsets::default(), 6),
+        (Vec2::new(800., 360.), notch, 5),
+        (Vec2::new(640., 360.), SafeAreaInsets::default(), 4),
+    ] {
+        let mut core = core::Core::with_mode(Mode::Real);
+        core.manual_clock = true;
+        core.layout_override = Some(LayoutMode::CompactTouch);
+        core.safe_area = safe;
+        core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        let presets = core.shell.model.catalog().presets.clone();
+        core::with(|c| *c = core);
+        let mut app = phone(size, safe);
+        let click = |app: &mut App, id: &QaId| {
+            core::with(|c| c.act(UiAction::Click(id.clone())));
+            for _ in 0..3 {
+                app.update();
+            }
+        };
+        let (mut spells, mut paged) = (0, 0);
+        for preset in &presets {
+            // By its name, however the books are numbered.
+            let tab = core::with(|c| {
+                let nodes = &c.shell.snapshot_arc().nodes;
+                let mut books = nodes
+                    .iter()
+                    .filter(|(id, _)| id.as_str().starts_with("tab.craft."));
+                books
+                    .find(|(_, n)| n.label.ends_with(&preset.name))
+                    .unwrap()
+                    .0
+                    .clone()
+            });
+            click(&mut app, &tab);
+            for spell in 0..7 {
+                click(&mut app, &ids::TAB_CRAFT_SPELL.at(spell).unwrap());
+                spells += 1;
+                let mut seen = BTreeSet::new();
+                loop {
+                    let more = core::with(|c| {
+                        let snap = c.shell.snapshot_arc();
+                        let at = format!("{size}: {} {spell}", preset.name);
+                        let slots: Vec<_> = snap
+                            .nodes
+                            .keys()
+                            .filter(|id| id.as_str().starts_with("slot.craft.rune."))
+                            .collect();
+                        let arrows = snap.nodes.contains_key(&next);
+                        let row = slots
+                            .iter()
+                            .copied()
+                            .chain([&prev, &next].into_iter().filter(|_| arrows));
+                        for id in row {
+                            let a = c.bounds[id];
+                            assert!(a.w >= 44 && a.h >= 44, "{at}: {id} is {a:?}");
+                            for (other, b) in &c.bounds {
+                                let inner = other.as_str().starts_with("screen.");
+                                assert!(
+                                    other == id || inner || !overlap(a, *b),
+                                    "{at}: {id} {a:?} and {other} {b:?}"
+                                );
+                            }
+                        }
+                        assert!(!arrows || slots.len() == fits, "{at}: {}", slots.len());
+                        seen.extend(slots.into_iter().cloned());
+                        snap.nodes.get(&next).is_some_and(|n| n.enabled)
+                    });
+                    if !more {
+                        break;
+                    }
+                    paged += 1;
+                    click(&mut app, &next);
+                }
+                // The open end comes last, so the last rune has been in view.
+                let runes = core::with(|c| c.shell.model.rail_len());
+                assert!(
+                    seen.len() >= runes,
+                    "{size}: {} {spell}: {} of {runes}",
+                    preset.name,
+                    seen.len()
+                );
+            }
+        }
+        assert_eq!(spells, 35);
+        assert!(paged > 3, "{size}: no spell was long enough");
+    }
 }

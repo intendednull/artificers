@@ -95,7 +95,7 @@ const STEP_TIMEOUT = Number(opt['step-timeout'] ?? 20) * 1000;
 const FRAME_MS = 16;
 const WAIT_TIMEOUT_MS = 5000;
 const runePart = ['1', 'focused'].includes(opt.runes ?? '1') ? null : opt.runes;
-if (runePart && !['gestures','names','rail','cascade','elements','split','timing','cooldown','movement','lessons','library'].includes(runePart))
+if (runePart && !['gestures','names','rail','cascade','elements','split','timing','cooldown','movement','lessons','library','ends'].includes(runePart))
   throw Error('Unknown --runes section ' + runePart);
 const ACTIONABLE = new Set(['Button', 'Toggle', 'Tab', 'TextInput', 'Select', 'Slider', 'Slot', 'Card', 'Swatch', 'Tool', 'Canvas', 'Hold']);
 const MIN_TOUCH_TARGET = 44;
@@ -2605,10 +2605,18 @@ if (opt.runes || (!mobileInput && !relay && !opt.replay && !opt.profile && !test
   let count = 0;
   try {
     if (!runePart || runePart === 'names') await walkSpellNames();
-    if (runePart !== 'library' && runePart !== 'names') await walkEmitters(runePart);
+    if (!['library', 'names', 'ends'].includes(runePart)) await walkEmitters(runePart);
     if (runePart === 'library' || (!runePart && opt.runes !== 'focused')) {
       count = await walkRuneLibrary();
       await workshopShot('library-scrolled');
+    }
+    if (mobile && (runePart === 'ends' || (!runePart && opt.runes !== 'focused'))) {
+      const { walkRailEnds } = await import('./rail-ends-e2e.mjs');
+      try {
+        await walkRailEnds({ send, ui, synced, runStep, sleep, shot: workshopShot });
+      } finally {
+        await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: true });
+      }
     }
   } catch (e) {
     wheelFailure = e.message;
