@@ -14,6 +14,7 @@ pub mod anvil;
 mod bench_art;
 pub mod canvas;
 pub mod core;
+mod digits;
 mod glyph;
 pub mod input;
 pub mod joystick;
@@ -55,6 +56,7 @@ pub struct UiViewPlugin;
 
 impl Plugin for UiViewPlugin {
     fn build(&self, app: &mut App) {
+        digits::share_pages(app);
         app.init_resource::<HitList>()
             .init_resource::<ScrollList>()
             .init_resource::<tooltip::TooltipTargets>()
@@ -92,6 +94,7 @@ impl Plugin for UiViewPlugin {
                     .chain()
                     .after(UiSystems::PostLayout),
             )
+            .add_systems(Last, digits::draw)
             .add_systems(Update, wardrobe_preview::animate.after(sync));
     }
 }
