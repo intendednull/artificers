@@ -15,14 +15,14 @@ fn mask(a:&ArtificerView, s:&Sim,live:bool)->u8{
 fn cloud(book:usize,slot:u8)->Option<DamageKind>{
     use DamageKind::*;
     match (book,slot) {
-        (0,4)|(4,3|5|6)=>Some(Burn),
+        (0,4)|(4,5|6)=>Some(Burn),
         (1,4)|(4,0)=>Some(Shock),
         (2,3)=>Some(Corrode),
         (2,5)=>Some(Choke),
         _=>None
     }
 }
-fn bolt(book:usize,slot:u8)->bool{book==1 && matches!(slot,2|3|5|6)}
+fn bolt(book:usize,slot:u8)->bool{(book==1 && matches!(slot,2|3|5|6)) || (book==4 && slot==3)}
 
 #[derive(Default)]
 struct Shot {
@@ -42,6 +42,8 @@ impl Shot{
 }
 
 fn play(t:&Arc<Tables>, init:&MatchInit, ids:[usize;2], map:&str, mode:&str){
+    let labels=ids;
+    let ids=ids.map(|k|[0,1,3,2,4,2,4,2,4][k]);
     let live=matches!(mode,"live"|"stock");
     let noisy=matches!(mode,"turns"|"live"|"probe");
     let mut checked=[[0u8;7];2];
@@ -236,7 +238,7 @@ fn play(t:&Arc<Tables>, init:&MatchInit, ids:[usize;2], map:&str, mode:&str){
         }
     };
     let rows=shots.iter().map(Shot::value).collect::<Vec<_>>();
-    println!("{}",json!({"books":ids,"map":map,"seed":init.seed,"mode":mode,"ticks":sim.tick_count(),
+    println!("{}",json!({"books":labels,"map":map,"seed":init.seed,"mode":mode,"ticks":sim.tick_count(),
         "causes":by_type,"cooling":unavailable,"down":neither_alive,"winner":winner,"first":first,"steps":steps,"ready":available,"dry":dry,"wet":wet,"fog":fog,
         "available_bolt":bolt_ready,"discharge":marks,"paid":paid,"damage":all,"falls":fallen,"reject":rejections,"shots":rows}));
 }
@@ -311,7 +313,22 @@ fn main(){
     let seed:u64=args[4].parse().unwrap();
     let repeats:usize=args[5].parse().unwrap();
     let (t,_)=harness::play::content().unwrap();
-    let books=content::starter::books(&t).unwrap();
+    let original=content::starter::books(&t).unwrap();
+    let mut books:Vec<_>=[0,1,3].into_iter().map(|i|original[i].clone()).collect();
+    let data:serde_json::Value=serde_json::from_str(include_str!("../../../content/five-candidates.json")).unwrap();
+    for candidate in data.as_array().unwrap(){
+        let (mut book,mut names)=original.iter().find(|(b,_)|b.name==candidate["name"].as_str().unwrap()).unwrap().clone();
+        for (j,s) in candidate["spells"].as_array().unwrap().iter().enumerate(){
+            names[j]=s[0].as_str().unwrap().to_owned();
+            let spell=content::starter::recipe(&t,j,s[1].as_str().unwrap()).unwrap();
+            let active=sim::rune_activity(&t,&spell.0);
+            assert!(active[..spell.0.len()].iter().all(|a|*a),"{s}");
+            *book.slot_mut(j as u8).unwrap().0=spell;
+        }
+        assert_eq!(sim::book_points(&t,&book),100,"{}",book.name);
+        sim::validate_spellbook(&t,&book).unwrap();
+        books.push((book,names));
+    }
     let levels=content::builtin::levels().unwrap();
     assert_eq!(levels.len(),15);
     if part==0{
@@ -325,9 +342,9 @@ fn main(){
     let mut k=0;
     for n in 0..repeats*15 {
         let (map,level)=&levels[n%15];
-        for a in 0..5 {
-            for b in a+1..5 {
-                if mode=="probe" && !matches!(a,1|4) && !matches!(b,1|4) {continue;}
+        for a in 0..9 {
+            for b in a+1..9 {
+                if b<3 || (a>=3 && a%2==b%2){continue;}
                 if k%parts==part{
                     let mut init=MatchInit::duel(seed+n as u64,&t);
                     init.config.gravity=level.meta.gravity().unwrap();

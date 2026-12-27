@@ -1,0 +1,206 @@
+[
+ {
+  "name": "Vial",
+  "swift": "cleanse_splash",
+  "spells": [
+   [
+    "Springboard",
+    "brush:BouncyShroom range_up size_up"
+   ],
+   [
+    "Acid Drop",
+    "ball element:Acid power_up"
+   ],
+   [
+    "Acid Trail",
+    "ball element:Acid trail power_up"
+   ],
+   [
+    "Solvent",
+    "gas dig element:Acid range_up cooldown_up"
+   ],
+   [
+    "Geyser",
+    "ball on_impact liquid:Acid explosive size_up size_up"
+   ],
+   [
+    "Cavern Mist",
+    "ball dig on_impact gas element:ArcaneFlux size_up size_up"
+   ],
+   [
+    "Fuse Garden",
+    "ball create_terrain:Acid size_up size_up size_up short_fuse liquid:Acid explosive range_up"
+   ]
+  ]
+ },
+ {
+  "name": "Zephyr",
+  "swift": "gust_wave",
+  "spells": [
+   [
+    "Shock Fog",
+    "gas element:Electricity cooldown_up"
+   ],
+   [
+    "Updraft",
+    "ball range_up carry element:ArcaneFlux"
+   ],
+   [
+    "High Tide",
+    "ball create_terrain:Water size_up"
+   ],
+   [
+    "Storm Dart",
+    "ball element:Electricity range_up cooldown_up"
+   ],
+   [
+    "Windbreak",
+    "ball repulsion explosive force_up duration_up"
+   ],
+   [
+    "Steam Engine",
+    "ball on_impact gas element:Water size_up size_up cooldown_up"
+   ],
+   [
+    "Eye of the Storm",
+    "ball black_hole duration_up duration_up size_up on_impact gas element:Water"
+   ]
+  ]
+ },
+ {
+  "name": "Vial",
+  "swift": "cleanse_splash",
+  "spells": [
+   [
+    "Springboard",
+    "brush:BouncyShroom range_up size_up"
+   ],
+   [
+    "Acid Drop",
+    "ball element:Acid power_up"
+   ],
+   [
+    "Acid Trail",
+    "ball element:Acid trail power_up"
+   ],
+   [
+    "Solvent",
+    "gas dig element:Acid range_up cooldown_up"
+   ],
+   [
+    "Geyser",
+    "ball airburst liquid:Acid explosive size_up size_up"
+   ],
+   [
+    "Cavern Mist",
+    "ball dig on_impact gas element:ArcaneFlux size_up size_up"
+   ],
+   [
+    "Fuse Garden",
+    "ball create_terrain:Acid size_up size_up size_up short_fuse liquid:Acid explosive range_up"
+   ]
+  ]
+ },
+ {
+  "name": "Zephyr",
+  "swift": "gust_wave",
+  "spells": [
+   [
+    "Shock Fog",
+    "gas element:Electricity cooldown_up"
+   ],
+   [
+    "Updraft",
+    "ball carry element:ArcaneFlux"
+   ],
+   [
+    "High Tide",
+    "ball create_terrain:Water size_up"
+   ],
+   [
+    "Storm Dart",
+    "ball element:Electricity straight cooldown_up"
+   ],
+   [
+    "Windbreak",
+    "ball repulsion explosive force_up duration_up"
+   ],
+   [
+    "Steam Engine",
+    "ball on_impact gas element:Water size_up size_up cooldown_up"
+   ],
+   [
+    "Eye of the Storm",
+    "ball black_hole duration_up duration_up size_up on_impact gas element:Water"
+   ]
+  ]
+ },
+ {
+  "name": "Vial",
+  "swift": "cleanse_splash",
+  "spells": [
+   [
+    "Springboard",
+    "brush:BouncyShroom range_up size_up"
+   ],
+   [
+    "Acid Drop",
+    "ball element:Acid range_up"
+   ],
+   [
+    "Acid Trail",
+    "ball element:Acid trail power_up range_up"
+   ],
+   [
+    "Solvent",
+    "gas dig element:Acid range_up cooldown_up"
+   ],
+   [
+    "Geyser",
+    "ball airburst liquid:Acid explosive size_up size_up"
+   ],
+   [
+    "Cavern Mist",
+    "ball dig on_impact gas element:ArcaneFlux size_up size_up"
+   ],
+   [
+    "Fuse Garden",
+    "ball create_terrain:Acid size_up size_up size_up short_fuse liquid:Acid explosive range_up"
+   ]
+  ]
+ },
+ {
+  "name": "Zephyr",
+  "swift": "gust_wave",
+  "spells": [
+   [
+    "Shock Fog",
+    "gas element:Electricity cooldown_up"
+   ],
+   [
+    "Updraft",
+    "ball range_up carry element:ArcaneFlux"
+   ],
+   [
+    "High Tide",
+    "ball create_terrain:Water size_up"
+   ],
+   [
+    "Storm Dart",
+    "ball element:Electricity range_up power_up power_up"
+   ],
+   [
+    "Windbreak",
+    "ball repulsion explosive force_up duration_up"
+   ],
+   [
+    "Steam Engine",
+    "ball on_impact gas element:Water size_up size_up cooldown_up"
+   ],
+   [
+    "Eye of the Storm",
+    "ball black_hole duration_up duration_up size_up on_impact gas element:Water"
+   ]
+  ]
+ }
+]
