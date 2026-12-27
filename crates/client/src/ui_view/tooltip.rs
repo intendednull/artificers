@@ -411,6 +411,9 @@ pub fn update(
     let Some((id, mut tip, anchor_win)) = desired else {
         if *vis != Visibility::Hidden {
             *vis = Visibility::Hidden;
+            // Hidden nodes still take taps, and the Add button would lie over the library unseen.
+            commands.entity(root_entity).despawn_children();
+            state.shown_key = None;
         }
         return;
     };
