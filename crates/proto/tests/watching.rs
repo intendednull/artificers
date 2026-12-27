@@ -409,3 +409,79 @@ fn negative_controls_detect_bad_room_observations() {
     assert!(!seat_returned(&denied(B, ErrorCode::RoomFull)));
     assert!(!no_key(&encode(&ServerMsg::WatchKey(KEY))));
 }
+
+#[test]
+fn held_proofs_cannot_extend_access_and_renewals_update_names() {
+    let mut r = playing();
+    ask(&mut r, W, 1);
+    let first = r.handle(9_999, W, proof(1, 1), [0; 16]);
+    assert!(unseated(&first));
+    for t in (10_000..60_000).step_by(5_000) {
+        assert_eq!(
+            r.handle(t, W, ClientMsg::Ping, [6; 16]),
+            [Out::Send(W, ServerMsg::Pong)]
+        );
+    }
+    let challenge = r.handle(60_000, W, ClientMsg::Ping, [7; 16]);
+    assert!(challenge.contains(&Out::Send(W, ServerMsg::WatchChallenge { nonce: [7; 16] })));
+    for t in (65_000..120_000).step_by(5_000) {
+        r.handle(t, W, ClientMsg::Ping, [8; 16]);
+    }
+    assert!(closed(
+        &r.clone().handle(119_999, W, proof(7, 2), [0; 16]),
+        W
+    ));
+    assert!(closed(
+        &r.clone().handle(120_000, W, proof(7, 1), [0; 16]),
+        W
+    ));
+    let name = "🔥".repeat(16);
+    let member = MemberId(1);
+    let mac = KEY.sign(&code(), [7; 16], member, &name).unwrap();
+    assert!(
+        KEY.sign(&code(), [7; 16], member, &format!("{name}a"))
+            .is_none()
+    );
+    assert!(
+        KEY.sign(&code(), [7; 16], member, "12345678901234567")
+            .is_none()
+    );
+    let proof = ClientMsg::WatchProof {
+        member,
+        name: name.clone(),
+        mac,
+    };
+    let update = r.handle(119_999, W, proof.clone(), [0; 16]);
+    for id in [A, B, W] {
+        assert!(update.contains(&Out::Send(id, ServerMsg::Watchers(vec![name.clone()]))));
+    }
+    assert!(closed(&r.clone().handle(119_999, W, proof, [0; 16]), W));
+    for t in (120_000..180_000).step_by(5_000) {
+        r.handle(t, W, ClientMsg::Ping, [9; 16]);
+    }
+    assert!(!closed(&r.tick(179_999), W));
+    assert!(closed(&r.tick(180_000), W));
+}
+
+#[test]
+fn old_handoffs_and_clients_are_refused_before_any_roster() {
+    let mut r = playing();
+    let mut bytes = r.export(0);
+    bytes[4..6].copy_from_slice(&1_u16.to_le_bytes());
+    assert!(matches!(
+        RoomCore::import(RoomConfig::new(code(), RoomKind::Relay), &bytes, 0),
+        Err(ImportError::VersionMismatch)
+    ));
+    for (proto, sim_id) in [(8, 1), (PROTO_VERSION, 2)] {
+        let msg = ClientMsg::Watch {
+            proto,
+            sim_id,
+            room: code(),
+            resume_seq: None,
+        };
+        assert_eq!(
+            r.handle(0, W, msg, [1; 16]),
+            denied(W, ErrorCode::VersionMismatch)
+        );
+    }
+}
