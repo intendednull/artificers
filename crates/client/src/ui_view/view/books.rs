@@ -41,10 +41,10 @@ pub(in crate::ui_view) struct Room {
     pub party: bool,
 }
 
-/// Five books and a few members of the party fit below each other.
+/// Eight books and a full party of eight fit below each other.
 fn column_height(party: bool) -> f32 {
     if party {
-        5. * (COLUMN_ROW + GAP) - GAP
+        8. * (COLUMN_ROW + GAP) - GAP
     } else {
         COLUMN_H
     }
