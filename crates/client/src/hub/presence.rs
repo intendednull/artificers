@@ -192,6 +192,7 @@ fn party_marks(
     (projections, tags)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn animate(
     time: Res<Time<Real>>,
     cfg: Res<crate::config::Config>,
