@@ -1,0 +1,102 @@
+name: Film of an aiming player
+
+# Only for its own branch: a scripted duel on the new rules, filmed in the game's replay viewer.
+on:
+  push:
+    branches: [wip/aim-film]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  duel:
+    name: The duel as a replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: headless
+      - run: |
+          mkdir -p duel
+          nix develop .#headless --command cargo build --release -p harness --example aim_film
+          for m in gallows_bridges mossfall_vale; do
+            nix develop .#headless --command target/release/examples/aim_film "$m" 4 360 "duel/$m.artreplay" | tee "duel/$m.txt"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: duel
+          path: duel
+          retention-days: 1
+  web:
+    name: Page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - run: nix develop --command trunk build --release --cargo-profile web --dist dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page
+          path: dist
+          retention-days: 1
+  film:
+    name: Film ${{ matrix.map }}
+    needs: [duel, web]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        map: [gallows_bridges, mossfall_vale]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: in
+      - name: Film it
+        shell: bash
+        env:
+          MAP: ${{ matrix.map }}
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '3'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':71'
+        run: |
+          set -euo pipefail
+          "$XVFB" :71 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 3; kill -0 $!
+          mkdir -p film shots
+          nix develop .#browser --command node scripts/ui-walk.mjs --dist in/page --replay-strip "in/duel/$MAP.artreplay" --strip-every 4 --shots shots | tee "film/$MAP.log"
+          cp "in/duel/$MAP.txt" film/
+          dir=$(dirname "$(find shots -name f-0000.png | head -1)")
+          ff=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#ffmpeg.bin | head -1)/bin/ffmpeg
+          "$ff" -v error -y -framerate 15 -i "$dir/f-%04d.png" -pix_fmt yuv420p -crf 20 "film/$MAP.mp4"
+          "$ff" -v error -y -framerate 15 -i "$dir/f-%04d.png" -vf "select='not(mod(n,20))',scale=480:-1,tile=5x9" -frames:v 1 "film/$MAP.jpg"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: '!cancelled()'
+        with:
+          name: film-${{ matrix.map }}
+          path: film
+          retention-days: 1
