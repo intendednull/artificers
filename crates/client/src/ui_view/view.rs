@@ -427,10 +427,8 @@ pub fn structure_key(
     k
 }
 
-/// The spell summary under a phone's rune library: the line with the damage signs, three more, their padding and
-/// the rule above them.
-const PHONE_SUMMARY_PX: f32 =
-    craft::SIGN_PX + 3. * PHONE_SUMMARY_LINE_PX + 2. * PHONE_SUMMARY_PAD_PX + 1.;
+/// The spell summary under a phone's rune library: three lines, their padding and the rule above them.
+const PHONE_SUMMARY_PX: f32 = 3. * PHONE_SUMMARY_LINE_PX + 2. * PHONE_SUMMARY_PAD_PX + 1.;
 const PHONE_SUMMARY_LINE_PX: f32 = 13.;
 const PHONE_SUMMARY_PAD_PX: f32 = 2.;
 
@@ -3261,8 +3259,8 @@ fn spawn_forge_right_compact(
         Node {
             width: Val::Percent(100.0),
             min_height: Val::Px(26.0),
-            // Four whole lines. More would push the last row of runes out of a phone's library, so a long
-            // summary loses its last lines instead.
+            // Three whole lines. More would push the last row of runes out of a phone's library, so a long
+            // summary loses its last lines instead: first the general advice, then the description.
             max_height: Val::Px(PHONE_SUMMARY_PX),
             overflow: Overflow::clip(),
             flex_shrink: 0.0,
@@ -3277,17 +3275,30 @@ fn spawn_forge_right_compact(
     ))
     .with_children(|bar| {
         if let Some(node) = snap.nodes.get(&summary_id) {
-            craft::mixing(bar, t, node);
-            bar.spawn((
-                Text::new(craft::spell_details(node)),
-                t.body_font_px(11.0),
-                line,
-                TextColor(t.cyan),
-                Bind {
-                    id: summary_id.clone(),
-                    part: Part::SpellDetails,
-                },
-            ));
+            bar.spawn(Node {
+                column_gap: Val::Px(4.),
+                flex_shrink: 0.,
+                ..default()
+            })
+            .with_children(|row| {
+                craft::signs(row, t, node, PHONE_SUMMARY_LINE_PX);
+                row.spawn((
+                    Node {
+                        flex_grow: 1.,
+                        flex_basis: Val::Px(0.),
+                        min_width: Val::Px(0.),
+                        ..default()
+                    },
+                    Text::new(craft::spell_details(node)),
+                    t.body_font_px(11.0),
+                    line,
+                    TextColor(t.cyan),
+                    Bind {
+                        id: summary_id.clone(),
+                        part: Part::SpellDetails,
+                    },
+                ));
+            });
         }
         bar.spawn((
             Text::new(inspect_text),
@@ -3298,6 +3309,20 @@ fn spawn_forge_right_compact(
             t.body_font_px(11.0),
             line,
             TextColor(t.ash),
+            Node {
+                flex_shrink: 0.,
+                ..default()
+            },
+        ));
+        bar.spawn((
+            Text::new(craft::MIXING),
+            t.body_font_px(11.0),
+            line,
+            TextColor(t.brass_bright),
+            Node {
+                flex_shrink: 0.,
+                ..default()
+            },
         ));
     });
 }
@@ -8692,10 +8717,11 @@ mod tests {
 
     #[test]
     fn a_phones_spell_summary_shows_whole_lines_and_leaves_the_library_its_rows() {
-        let inside = PHONE_SUMMARY_PX - craft::SIGN_PX - 2. * PHONE_SUMMARY_PAD_PX - 1.;
+        let inside = PHONE_SUMMARY_PX - 2. * PHONE_SUMMARY_PAD_PX - 1.;
         assert_eq!(inside % PHONE_SUMMARY_LINE_PX, 0., "no line is cut in half");
-        // The library's fourth row of runes ends here on a phone of 844 by 390.
-        assert!(PHONE_SUMMARY_PX <= 58.);
+        // With 58 the library ended eight pixels above the end of its fourth row on a phone of 844 by 390,
+        // and a rune that is not whole cannot be touched.
+        assert!(PHONE_SUMMARY_PX <= 50.);
     }
 
     #[test]
