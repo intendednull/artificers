@@ -507,6 +507,16 @@ On phones the compact lobby identifies each seat by number. With five or six pla
   so nothing moves when they come and go. A long press on the picture still names the status.
 - **High Player Counts (`seats-and-keys-spec.md` §1.2):** Roster collapses cleanly above `8` seats (`2` on `CompactTouch` with `+N` toggle), and off-screen indicators cap at `6` arrows + count.
 
+The table gives contrast against the strip (`#0A0C10`) and card (`#1C232C`), then simulated ink colours at full severity in linear RGB (Machado, Oliveira & Fernandes, 2009). Run `cargo nextest run -p client damage_contrast --no-capture` to regenerate the figures. The near match between Blast and Corrode in the deuteranopia column is why the silhouettes must remain distinct.
+
+| Kind | Ink | Strip | Card | Protanopia | Deuteranopia | Tritanopia |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| Blast | `#FFDB69` | 14.53 | 11.75 | `#F0D85D` | `#F9E26E` | `#FFCCC2` |
+| Burn | `#FF8B54` | 8.46 | 6.84 | `#AB9B4E` | `#C7B452` | `#FF747E` |
+| Corrode | `#ADF651` | 14.98 | 12.12 | `#FFE539` | `#F7DF5F` | `#B1ECD5` |
+| Shock | `#68E5FF` | 13.27 | 10.74 | `#D1DEFF` | `#BBCDFF` | `#00EFED` |
+| Choke | `#E79EFF` | 10.00 | 8.09 | `#8FB5FF` | `#A2BCFC` | `#E7AAC3` |
+
 #### D. Trial Lab Sandbox Toolbar (`screen.match_hud` when `mode == sandbox`)
 - `hud.sandbox.toolbar`: `toggle.sandbox.no_cooldowns` (`No Cooldowns`), `select.sandbox.paint_mat` (`Live Paint Material`), `btn.sandbox.spawn_dummy` (`Spawn Dummy`), `btn.sandbox.reset` (`Reset Arena`), **`btn.sandbox.craft`** (`Open Spellcraft`).
 
