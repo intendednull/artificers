@@ -6207,6 +6207,7 @@ pub(super) fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
             | "btn.join.confirm"
             | "btn.import.confirm"
             | "btn.post.rematch"
+            | "btn.party.play"
     );
     let is_apex_card =
         (s.starts_with("card.craft.rune.") || s.starts_with("slot.craft.rune.")) && apex(n);

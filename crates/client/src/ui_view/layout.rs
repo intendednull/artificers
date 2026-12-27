@@ -680,6 +680,7 @@ const FOOTER: &[&str] = &[
     "rematch",
     "main_menu",
     "leave",
+    "play",
 ];
 
 pub fn screen_layout_for(screen: &str, mode: LayoutMode) -> &'static ScreenLayout {

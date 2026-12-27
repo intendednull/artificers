@@ -9,6 +9,7 @@ mod audio;
 mod bench;
 mod biome;
 mod camera;
+mod cast_hint;
 mod churn;
 mod clipboard;
 mod config;
@@ -105,7 +106,7 @@ fn main() {
         shell::ShellPlugin,
         lifecycle::LifecyclePlugin,
         sprite_fix::SpriteQuadFixPlugin,
-        respawn_pick::RespawnPickPlugin,
+        (respawn_pick::RespawnPickPlugin, cast_hint::CastHintPlugin),
         early_input::EarlyInputPlugin,
     ))
     .run();
