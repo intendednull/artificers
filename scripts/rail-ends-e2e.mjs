@@ -82,6 +82,16 @@ export async function walkTopRow({send, ui, synced, runStep, sleep, shot, W, H, 
         const b = nodes[id].bounds;
         need(b && b.x >= side && b.x + b.w <= width - side, `${at}: ${id} at ${JSON.stringify(b)}`);
       }
+      // All seven spells: one press on the far side of each tab.
+      for (let spell = 0; spell < 7; spell++) {
+        const id = 'tab.craft.spell.' + spell, b = nodes[id].bounds;
+        const at = {x: b.x + b.w - 4, y: b.y + b.h / 2, id: 9};
+        await send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [at]});
+        await synced();
+        await send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+        nodes = (await state()).nodes;
+        need(nodes[id].selected, `${width} px with ${side} px cutouts: spell ${spell + 1} cannot be opened at ${JSON.stringify(b)}`);
+      }
       need(!!nodes[MORE] === count > 0, `${at}: More is ${nodes[MORE] ? '' : 'not '}there`);
       await shot(`top-${width}-${side}`);
       if (count) {
