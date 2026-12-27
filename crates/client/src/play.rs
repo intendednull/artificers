@@ -1513,7 +1513,7 @@ impl Net {
         }
         let init = content::resolve(&resolved_start, &map, &tables)
             .map_err(|e| format!("sandbox resolve: {e:?}"))?;
-        let sim = Self::build_sandbox_sim(&tables, &init, true)?;
+        let sim = Self::build_sandbox_sim(&tables, &init, true, false)?;
         let dummy_connect = Box::new(|| {
             let (mut a, _b) = Loopback::pair();
             net::Transport::close(&mut a);
@@ -1568,6 +1568,7 @@ impl Net {
         tables: &Arc<Tables>,
         init: &MatchInit,
         no_cooldowns: bool,
+        walk: bool,
     ) -> Result<Sim, String> {
         let mut sim = Sim::new(tables.clone(), init).map_err(|e| format!("Sim::new: {e:?}"))?;
         let mut ev = Vec::new();
@@ -1578,6 +1579,15 @@ impl Net {
             },
             &mut ev,
         );
+        if walk {
+            sim.tick(
+                TickInput {
+                    act: Some(Act::Sandbox(sim::SandboxOp::WalkDummies(true))),
+                    ..TickInput::default()
+                },
+                &mut ev,
+            );
+        }
         if let Some(&(dx, dy)) = init.level.spawns.get(1) {
             ev.clear();
             sim.tick(
@@ -1591,11 +1601,13 @@ impl Net {
         Ok(sim)
     }
 
-    fn reset_sandbox_sim(&mut self, callout: Option<&str>) {
+    fn reset_sandbox_sim(&mut self, callout: Option<&str>, respawn: bool) {
         let Some(sb) = &mut self.sandbox else {
             return;
         };
-        if let Ok(fresh) = Self::build_sandbox_sim(&self.tables, &sb.init, sb.no_cooldowns) {
+        // A knockout keeps the tools the player chose. Reset Terrain starts fresh.
+        let walk = respawn && sb.sim.walking_dummies();
+        if let Ok(fresh) = Self::build_sandbox_sim(&self.tables, &sb.init, sb.no_cooldowns, walk) {
             sb.sim = fresh;
             sb.queue.clear();
             sb.respawn_ms = None;
@@ -1669,7 +1681,7 @@ impl Net {
                         1000,
                     );
                 } else {
-                    self.reset_sandbox_sim(Some("Terrain Reset"));
+                    self.reset_sandbox_sim(Some("Terrain Reset"), false);
                 }
             }
         }
@@ -2648,7 +2660,7 @@ impl Net {
                 false
             };
             if should_respawn {
-                self.reset_sandbox_sim(Some("Respawned!"));
+                self.reset_sandbox_sim(Some("Respawned!"), true);
                 return;
             }
         } else if let Some(sb) = &mut self.sandbox {
@@ -8244,7 +8256,8 @@ pub(crate) mod tests {
 
         // Start the death check on an intact platform. The wide Split
         // above can remove the floor and let a pool drain before contact.
-        with_net(|n| n.reset_sandbox_sim(None));
+        with_net(|n| n.reset_sandbox_sim(None, false));
+        click(&mut c, "toggle.sandbox.walk_dummies");
         c.tick(32);
         let lava = real_catalog().mat("Lava").expect("Lava material");
         let (px, py) = with_net(|n| {
@@ -8283,6 +8296,7 @@ pub(crate) mod tests {
             "player dying in Trial Lab Lava must auto-respawn cleanly"
         );
         c.tick(32);
+        assert!(c.shell.model.hud_facts().walking_dummies);
         let hp = with_net(|n| {
             n.sim()
                 .unwrap()

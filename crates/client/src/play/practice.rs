@@ -159,7 +159,7 @@ impl Net {
                 if let Some(m) = &mut self.m {
                     m.names = vec!["Artificer".into()];
                 }
-                self.reset_sandbox_sim(None);
+                self.reset_sandbox_sim(None, false);
             }
             if changed && state != State::Solo {
                 self.show_callout(state.label(), 1600);

@@ -240,7 +240,7 @@ impl Lab {
 }
 
 #[test]
-fn sim_version_is_44() {
+fn sim_version_is_45() {
     assert_eq!(SIM_VERSION, 45);
 }
 

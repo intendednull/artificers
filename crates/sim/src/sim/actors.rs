@@ -643,6 +643,7 @@ impl Sim {
 
     fn can_patrol(&self, w: &Artificer, button: u8) -> bool {
         let (x, y) = w.px();
+        // WALK is one pixel per tick on dry ground and slower in liquid.
         let next = x + if button == crate::buttons::LEFT {
             -1
         } else {
