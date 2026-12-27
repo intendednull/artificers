@@ -1074,7 +1074,6 @@ mod tests {
     fn the_world_clock_and_the_damage_of_a_tick_stay_in_their_bounds() {
         let tables = Arc::new(Tables::phase1_stub());
         let sim = base_duel(&tables);
-        let live = base_live(&tables);
         let ok =
             |sim: &Sim, set: &dyn Fn(&mut Snapshot)| round_trip_mutated(&tables, sim, set).is_ok();
         assert!(ok(&sim, &|s| s.state.artificers[0].dealt = [MAX_TICK_HIT; 5]));

@@ -46,7 +46,7 @@ pub const CLOUD_DAMAGE: [(&str, u16, DamageKind); 3] = [
 ];
 /// Health that lightning running through a conducting fog takes in one [`crate::DAMAGE_TICK`], however often it
 /// strikes, before the double for a wet target.
-pub const FOG_LIGHTNING: u16 = 10;
+pub const FOG_LIGHTNING: u16 = 5;
 /// Hard velocity clamp in fixed-point coarse cells/tick (`4.0` cells/tick).
 pub const MAX_VEL: i32 = 4 * FX_ONE;
 /// Hard pressure clamp (prevents runaway on extreme blasts).
@@ -2856,30 +2856,34 @@ mod tests {
         ] {
             let mut sim = test_sim();
             sim.tables = Arc::new(t.clone());
+            // Above the lowest row, which is wall for gas.
+            sim.state.artificers[0].y = 200 << 8;
             let c = sim.state.artificers[0].centre();
             let infusion = t
                 .reactions
                 .field
                 .form(element)
                 .map_or(Infusion::default(), Infusion::from_form);
-            let mut harms = vec![];
-            for _ in 0..30 {
-                sim.emit_cloud(
-                    Vapor::Reactive(GasSpecies::Brine),
-                    c.x,
-                    c.y,
-                    5,
-                    GAS_DENS_MAX,
-                    (0, infusion),
-                );
-                harms = sim
-                    .cloud_harm(&sim.state.artificers[0])
-                    .into_iter()
-                    .flatten()
-                    .collect();
-                sim.step_gas(&mut Vec::new());
-                sim.state.tick += 1;
+            let (gx, gy) = GasField::world_to_gas(c.x, c.y, 512, 288);
+            let g = sim.ensure_gas();
+            g.effects.clouds = vec![Infusion::default(); GAS_N];
+            for (dx, dy) in (-2..=2).flat_map(|x| (-2..=2).map(move |y| (x, y))) {
+                let (x, y) = (gx + dx, gy + dy);
+                if (1..i32::from(GAS_W) - 1).contains(&x) && (1..i32::from(GAS_H) - 1).contains(&y)
+                {
+                    let i = GasField::idx(x as usize, y as usize);
+                    g.brine[i] = GAS_DENS_MAX;
+                    g.effects.clouds[i] = infusion;
+                }
             }
+            let harms: Vec<_> = sim
+                .cloud_harm(&sim.state.artificers[0])
+                .into_iter()
+                .flatten()
+                .collect();
+            // On the next tick at which a cloud stains.
+            sim.state.tick = 14;
+            sim.step_gas(&mut Vec::new());
             let w = &sim.state.artificers[0];
             assert!(
                 !harms.is_empty() && harms.iter().all(|h| (h.kind, h.hit) == (kind, 4)),

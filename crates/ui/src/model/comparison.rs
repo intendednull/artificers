@@ -206,13 +206,13 @@ mod tests {
             ("ball", None),
             ("ball element:Water", None),
             ("ball element:Lava", Some("Lava 16/s")),
-            ("line element:Acid", Some("Acid 6/s")),
+            ("line element:Acid", Some("Acid 14/s")),
             ("liquid:Lava", Some("Lava 16/s")),
             ("gas", None),
             ("gas element:Water", Some("Steam 10/s")),
             ("gas element:Fire", Some("Fire 12/s")),
             ("gas element:Slime", Some("Slime 8/s")),
-            ("gas element:Electricity", Some("Lightning 20/s")),
+            ("gas element:Electricity", Some("Lightning 10/s")),
             // Also what a later stage leaves, and the worst of several.
             ("ball bounce on_impact gas element:Acid", Some("Acid 8/s")),
             (

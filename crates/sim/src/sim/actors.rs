@@ -1126,8 +1126,28 @@ impl Sim {
     /// Forgets what each kind of damage has taken when a new [`crate::DAMAGE_TICK`] begins.
     pub(super) fn start_damage_tick(&mut self) {
         if self.damage_tick_begins() {
+            self.stats.damage_tick = !self.stands;
             for w in &mut self.state.artificers {
                 w.dealt = [0; TICK_KINDS];
+            }
+        }
+    }
+
+    /// Before a player's input while the world stands: what the walk so far has taken, and a clean slate for the
+    /// world that a cast sets going.
+    pub(super) fn take_dealt(&mut self) -> [[u16; TICK_KINDS]; Sim::MAX_ARTIFICERS as usize] {
+        let mut taken = [[0; TICK_KINDS]; Sim::MAX_ARTIFICERS as usize];
+        for (t, w) in taken.iter_mut().zip(&mut self.state.artificers) {
+            *t = core::mem::take(&mut w.dealt);
+        }
+        taken
+    }
+
+    /// The input was no cast: the walk goes on.
+    pub(super) fn put_dealt(&mut self, taken: &[[u16; TICK_KINDS]]) {
+        for (t, w) in taken.iter().zip(&mut self.state.artificers) {
+            for (was, now) in t.iter().zip(&mut w.dealt) {
+                *now = (*now).max(*was);
             }
         }
     }

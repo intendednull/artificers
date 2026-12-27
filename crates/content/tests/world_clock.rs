@@ -128,10 +128,12 @@ fn a_barrel_of_gunpowder_is_one_explosion_a_tick() {
                 artificer,
                 amount,
                 kind: DamageKind::Blast,
+                ticked,
                 ..
             } = e
                 && artificer.0 == 0
             {
+                assert!(ticked, "a chain, not a shot");
                 let hit = hits.entry((tick + 1) / sim::DAMAGE_TICK).or_default();
                 hit.0 += u32::from(amount);
                 hit.1 += 1;
@@ -191,4 +193,86 @@ fn powder_painted_onto_embers_goes_off_after_any_thought() {
             assert!(at.is_some_and(|t| t <= 120), "seed {seed}, {think}: {at:?}");
         }
     }
+}
+
+/// A bolt and a shot's own blast are direct; the discharge of a cloud and what a cloud does are the world's.
+#[test]
+fn events_tell_the_world_s_damage_from_direct_hits() {
+    let mut seen = std::collections::BTreeSet::new();
+    for spell in [
+        "ball explosive",
+        "line element:Electricity",
+        "gas element:Electricity",
+    ] {
+        for aim in [0u16, 32_768] {
+            let mut sim = scene_with(3, spell, &[]);
+            let cast = TickInput {
+                aim,
+                act: Some(Act::Cast {
+                    slot: 0,
+                    power: 100,
+                }),
+                ..TickInput::default()
+            };
+            // Beside the rival, so that everything reaches them.
+            let (me, foe) = (sim.turn().active_seat.unwrap().0, sim.artificers());
+            let gap = foe[0].pos.x.abs_diff(foe[1].pos.x);
+            let towards = if me == 0 { aim == 0 } else { aim != 0 };
+            if !towards {
+                continue;
+            }
+            let walk = if me == 0 {
+                sim::buttons::RIGHT
+            } else {
+                sim::buttons::LEFT
+            };
+            for _ in 0..2_000 {
+                let w = sim.artificers();
+                if w[0].pos.x.abs_diff(w[1].pos.x) <= 50 || gap <= 50 {
+                    break;
+                }
+                let step = TickInput {
+                    buttons: walk,
+                    ..TickInput::default()
+                };
+                sim.tick(step, &mut vec![]);
+            }
+            let mut out = vec![];
+            sim.tick(cast, &mut out);
+            out.extend(wait(&mut sim, 299));
+            for e in out {
+                if let SimEvent::Damage {
+                    kind,
+                    cause,
+                    ticked,
+                    ..
+                } = e
+                {
+                    let direct = matches!(
+                        cause,
+                        sim::DamageCause::Hit | sim::DamageCause::Fall | sim::DamageCause::Slam
+                    );
+                    assert!(!(direct && ticked), "{spell}: {kind:?} {cause:?}");
+                    seen.insert((spell, kind, ticked));
+                }
+            }
+        }
+    }
+    println!("{seen:?}");
+    assert!(
+        seen.contains(&("ball explosive", DamageKind::Blast, false)),
+        "{seen:?}"
+    );
+    assert!(
+        !seen.contains(&("ball explosive", DamageKind::Blast, true)),
+        "{seen:?}"
+    );
+    assert!(
+        seen.iter().any(|s| s.0.starts_with("line") && !s.2),
+        "{seen:?}"
+    );
+    assert!(
+        seen.contains(&("gas element:Electricity", DamageKind::Shock, true)),
+        "{seen:?}"
+    );
 }
