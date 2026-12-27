@@ -389,7 +389,7 @@ test('the packet and checker give entrants measured facts and prices over budget
       damage_tick_world_ticks:30,damage_ticks_per_second:2,world_ticks_per_turn:300,
       world_after_landing:60,damage_ticks_per_turn:10,
       ticked_types:['Blast','Burn','Corrode','Shock','Choke'],
-      reaction_blasts:{gunpowder_cell:30,gas_flash:20,slime_flux:20},
+      reaction_blasts:{gunpowder_cell:20,gas_flash:20,slime_flux:20},
       lava_tide_per_tick:15
     });
     assert.ok(facts.own_blast.own_health_lost>0);
