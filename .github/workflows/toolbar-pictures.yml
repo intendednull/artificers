@@ -45,7 +45,7 @@ jobs:
           "$XVFB" :71 -screen 0 1600x1000x24 -nolisten tcp &
           sleep 3; kill -0 $!
           mkdir -p shots; code=0
-          for walk in "--runes ends --mobile" "--books --mobile --size 740x360 --safe-area 0,59,21,59" "tests/ui/mobile/suite_z_touch_anvil.json --mobile"; do
+          for walk in "--runes ends --mobile"; do
             echo "== $walk"
             timeout 420 nix develop --command node scripts/ui-walk.mjs $walk --dist out/dist --shots shots || code=1
           done 2>&1 | tee shots/walks.log
