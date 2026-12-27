@@ -5459,6 +5459,65 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn review_a_later_local_seat_gets_the_equipped_book_instead_of_a_fixed_preset() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.crafting");
+        click(&mut c, "tab.craft.book.2");
+        click(&mut c, "btn.craft.duel");
+        c.tick(16);
+        click(&mut c, "btn.lobby.kick.1");
+        click(&mut c, "btn.lobby.add_bot");
+        c.tick(16);
+        let lobby = c.shell.model.room().unwrap().lobby.clone();
+        assert_eq!(lobby.seats[0].owner, lobby.seats[1].owner);
+        assert_eq!(lobby.seats[1].kind, SeatKind::Human);
+        let wanted = c.shell.model.lab_book().clone();
+        assert_eq!(wanted.name, "Vial");
+        let id = QaId::parse("select.lobby.spellbook.1").unwrap();
+        let label = val(&c, id.as_str());
+        let enabled = c.shell.snapshot().nodes[&id].enabled;
+        click(&mut c, "btn.lobby.toggle_ready");
+        click(&mut c, "btn.lobby.start_match");
+        c.tick(16);
+        let actual = with_net(|n| n.books()).unwrap();
+        assert_eq!(actual[0], wanted);
+        assert_eq!(
+            actual[1].name, wanted.name,
+            "second seat label={label:?} can choose={enabled}"
+        );
+    }
+
+    #[test]
+    fn review_choosing_the_second_identical_book_retains_its_lobby_label() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.crafting");
+        for _ in 0..2 {
+            click(&mut c, "btn.craft.add_book");
+            c.act(UiAction::Type {
+                id: ui::ids::INPUT_CRAFT_BOOK_NAME.id(),
+                text: "Garden".into(),
+            });
+        }
+        click(&mut c, "btn.craft.duel");
+        c.tick(16);
+        let id = QaId::parse("select.lobby.spellbook.0").unwrap();
+        let label = "Garden (2)";
+        assert!(
+            c.shell
+                .model
+                .options(&id)
+                .iter()
+                .any(|(name, _)| name == label)
+        );
+        c.act(UiAction::Select {
+            id: id.clone(),
+            option: label.into(),
+        });
+        c.tick(16);
+        assert_eq!(val(&c, id.as_str()).as_deref(), Some(label));
+    }
+
+    #[test]
     fn hot_seat_passes_control_between_local_humans() {
         let mut c = Core::with_mode(Mode::Real);
         click(&mut c, "station.hub.simulator");
