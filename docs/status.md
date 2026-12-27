@@ -9,6 +9,13 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**For v0.43.0 in the browser** (protocol 9)
+
+- **Watch your party’s turn-based match.** Friends who arrive late or sit out can watch from the Lab. Players see who’s watching.
+  Drag to look around or follow each turn, then join the next room. A player who forfeits can keep watching while the others play.
+  Live Trials will need a delay before friends can watch them.
+- **A reload waits for the whole history.** Neither you nor a bot you control can move during a gap between portions of a long match.
+
 **On top of v0.42.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
 - **You see your party in the Lab.** Every friend has their name overhead in their colour and a short status while they are busy, such as "Crafting". Friends in Practice or a
