@@ -983,4 +983,135 @@ mod tests {
         assert_eq!(names(&model)[0], "One");
         assert_eq!(model.lab_book().name, old[1]);
     }
+
+    fn full_desk() -> HeadlessShell {
+        let mut sh = HeadlessShell::stub();
+        let book = sh.model.catalog().presets[0].clone();
+        let books = (0..CODEX_MAX)
+            .map(|i| {
+                let mut b = book.clone();
+                b.name = format!("Archive {}", CODEX_MAX - i);
+                b.spell_names[6] = format!("Seventh {i}");
+                (b, content::ItemLooks::default_templates())
+            })
+            .collect();
+        sh.model.load_books(books);
+        click(&mut sh, ids::STATION_HUB_CRAFTING);
+        click(&mut sh, ids::BTN_CRAFT_BOOKS);
+        assert_eq!(sh.model.books_on_desk().stored(), 128);
+        sh
+    }
+
+    fn ordered_entries(
+        sh: &HeadlessShell,
+    ) -> Vec<(crate::codex::EntryId, Spellbook, content::ItemLooks)> {
+        sh.model
+            .books_on_desk()
+            .entries
+            .iter()
+            .map(|e| (e.id(), e.book.clone(), e.looks.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn find_review_remove_undo_at_128_preserves_the_exact_book_and_place() {
+        let mut sh = full_desk();
+        let before = ordered_entries(&sh);
+        find(&mut sh, "Seventh 127");
+        assert_eq!(rows(&sh), ["Archive 1"]);
+        sh.act(UiAction::Key("Enter".into()));
+        let chosen = sh.model.active_book();
+        assert_eq!(chosen.spell_names[6], "Seventh 127");
+        click(&mut sh, ids::BTN_CODEX_REMOVE);
+        assert_eq!(sh.model.books_on_desk().stored(), 127);
+        assert!(rows(&sh).is_empty());
+        click(&mut sh, ids::BTN_CODEX_UNDO);
+        assert_eq!(sh.model.books_on_desk().stored(), 128);
+        assert_eq!(ordered_entries(&sh), before);
+        assert_eq!(sh.model.active_book(), chosen);
+        let again = save_and_reload(&mut sh);
+        assert_eq!(again.lab_book(), &chosen);
+        assert_eq!(again.codex.stored(), 128);
+    }
+
+    #[test]
+    fn find_review_a_new_book_in_the_freed_slot_consumes_undo() {
+        let mut sh = full_desk();
+        click(&mut sh, ids::BTN_CODEX_REMOVE);
+        click(&mut sh, ids::BTN_CODEX_ADD);
+        assert_eq!(sh.model.books_on_desk().stored(), 128);
+        assert!(!sh.snapshot().nodes.contains_key(&ids::BTN_CODEX_UNDO.id()));
+        let again = save_and_reload(&mut sh);
+        assert_eq!(again.codex.stored(), 128);
+        assert!(!names(&again).contains(&"Archive 128".to_owned()));
+    }
+
+    #[test]
+    fn find_review_full_add_or_copy_must_not_spend_undo_sort() {
+        for id in [ids::BTN_CODEX_ADD, ids::BTN_CODEX_COPY] {
+            let mut sh = full_desk();
+            let before = ordered_entries(&sh);
+            click(&mut sh, ids::BTN_CODEX_SORT);
+            assert!(sh.snapshot().nodes.contains_key(&ids::BTN_CODEX_UNDO.id()));
+            click(&mut sh, id);
+            assert_eq!(sh.model.books_on_desk().stored(), 128);
+            assert!(
+                sh.snapshot().nodes.contains_key(&ids::BTN_CODEX_UNDO.id()),
+                "{} was refused but discarded Undo sort",
+                id.0
+            );
+            click(&mut sh, ids::BTN_CODEX_UNDO);
+            assert_eq!(ordered_entries(&sh), before);
+        }
+    }
+
+    #[test]
+    fn find_review_one_match_cannot_remove_a_second_hidden_book() {
+        let mut sh = long();
+        rename(&mut sh, "Needle");
+        find(&mut sh, "Needle");
+        click(&mut sh, ids::BTN_CODEX_REMOVE);
+        assert!(rows(&sh).is_empty());
+        let after = names(&sh.model);
+        click(&mut sh, ids::BTN_CODEX_REMOVE);
+        assert_eq!(names(&sh.model), after);
+        click(&mut sh, ids::BTN_CODEX_UNDO);
+        assert_eq!(sh.model.active_book().name, "Needle");
+    }
+
+    #[test]
+    fn find_review_rename_can_leave_the_results_without_retargeting_or_resetting() {
+        let mut sh = long();
+        pick(&mut sh, 0);
+        rename(&mut sh, "Needle");
+        let mut expected = names(&sh.model);
+        find(&mut sh, "Needle");
+        rename(&mut sh, "P");
+        assert!(rows(&sh).is_empty());
+        rename(&mut sh, "Pine");
+        expected[0] = "Pine".into();
+        assert_eq!(names(&sh.model), expected);
+        click(&mut sh, ids::BTN_CODEX_RESET);
+        assert_eq!(names(&sh.model), expected);
+    }
+
+    #[test]
+    fn find_review_sort_then_select_a_twin_and_undo_keeps_the_selected_shortcut() {
+        let mut sh = full_desk();
+        for i in [6, 64, 99] {
+            pick(&mut sh, i);
+            rename(&mut sh, "Twin");
+        }
+        let before = ordered_entries(&sh);
+        click(&mut sh, ids::BTN_CODEX_SORT);
+        find(&mut sh, "Twin");
+        assert_eq!(rows(&sh), ["Twin", "Twin", "Twin"]);
+        sh.act(UiAction::Key("End".into()));
+        let selected = sh.model.active_book();
+        assert_eq!(selected, before[99].1);
+        click(&mut sh, ids::BTN_CODEX_UNDO);
+        assert_eq!(ordered_entries(&sh), before);
+        assert_eq!(sh.model.active_book(), selected);
+        assert_eq!(sh.model.open_book(), Some(99));
+    }
 }
