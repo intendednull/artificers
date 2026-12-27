@@ -54,7 +54,7 @@ creator's page     room's server                 party's server                 
   and stays the same for as long as the party lives, also after a kick. It is not the `PartySecret`, which members know. So one room always gets the same K, and an offer can be repeated. No message to or from a page contains S or K:
   redacted `Debug`, never logged, never in `LobbyState` or `PartyState`. S travels only in the party's handoff, K only in the room's and on the private route.
 - **`OfferWatch`** may come from any connected member, for the party's current `game`: T proves who made the room. A member may offer once per 5 s, anything faster is `RateLimited`. The party keeps one waiting offer per member, the newest,
-  until it is answered or the member leaves or is kicked. So a wrong ticket never stands in the way of the right one.
+  until it is answered or the member leaves or is kicked. So a wrong ticket never stands in the way of the right one. If the creator is gone before any call got through, that match has no watching.
 - **`watchable`** becomes true, and signing starts, only after the room's 200, which also clears the waiting offers. The party remembers the last room that answered 200.
 - **Setting the key,** `POST /internal/watch-key?room=<code>`, on the private listener only, beside `/internal/adopt`. The body is exactly 32 bytes, T then K; any other length is 400. `RoomCore` has a function for it, and no `ClientMsg` can. The room checks in this order:
 
@@ -69,7 +69,7 @@ creator's page     room's server                 party's server                 
 
 - **The call:** on the same machine the same function, without HTTP. Otherwise ask `Owners` for the owner and send to that machine only. It goes through the room task's own queue. At most 1.5 s, and
   beside the party's task, which never waits for it. One at a time per party and at most one a second, the waiting offers in turn. After 404, 503 or no answer an offer is tried again after 1, 2, 5 and 10 s, then every 10 s, for 2 minutes
-  at most. 403 and 409 end that offer, another room in the slot ends all. A result counts only for the current `game` and an offer still waiting. `PartyCore` stays pure: it emits the instruction and gets the result through a function. Logs show the outcome and the machine, nothing else.
+  at most. 403 and 409 end that offer, another room in the slot ends all. A 200 counts whenever its room is still the current `game`, whatever has become of the offer: the room has K then, and K is the same for every offer. `PartyCore` stays pure: it emits the instruction and gets the result through a function. Logs show the outcome and the machine, nothing else.
 - **Clearing `game`** or announcing another room stops signing at once. When the last room that answered 200 is announced again, by whomever, it is watchable at once. If another room has answered since, the creator's page offers again and gets 200;
   if the creator is gone by then, there is no watching for the rest of that match.
 - **The proof:** `key = blake3::derive_key("artificers 2026 watch proof v1", K || room code)`, then
@@ -137,9 +137,10 @@ come back with `Watch` and a new proof.
 | watching | challenge unanswered for 60 s, 10 s of silence, or a forbidden message | closed |
 | watching | 10 s after `Over` or `Desynced` | closed |
 
-- **Asked connections live in their own short list**, not in `conns`: at most 16. When it is full, the oldest is closed with `RateLimited` and the new one is let in.
-- **When all 32 sockets of a room are taken** (`RoomHost::accept`), a new one always gets in and the oldest makes room: asked connections and sockets before their first message together, by the time they connected. An asked
-  connection is closed with `RateLimited`. Players and watchers never make room. With 6 players and 8 watchers 18 places remain, so a returning player or a friend loses theirs only if 18 newer sockets come before their answer.
+- **Asked connections live in their own short list**, not in `conns`: at most 16.
+- **Who makes room** (`RoomHost::accept`; *to be confirmed*). Unproven connections are sockets before their first message and asked connections, both together. When all 32 sockets of a room are taken, or 16 connections are being asked, a new one
+  gets in, and the oldest unproven connection of the address that has the most of them in this room goes; on a tie the oldest of all. An asked one is closed with `RateLimited`. Players and watchers never make room. So a flood pushes out only itself.
+  `RoomHost` gets an opaque origin with each connection for this (IPv6 by its /56), the same function as for the other socket limits; it is never sent or logged.
 - **A watcher is a `Conn` with a new internal role `Watcher`.** At most `MAX_SPECTATORS` (8), counted apart from players. One per member: a new valid proof closes the older connection.
 - **An allowlist at the top of `handle`:** for a `Watcher` only `Ping`, `WatchProof` and, in a live room, `SnapshotReject`. Everything else closes it. Do not rely on checks in the single handlers.
 - **Watching needs a running match:** `Playing`, or `Live` without an open session. The room checks that after the proof and answers `InProgress` for a lobby or an open session, where the
@@ -184,7 +185,8 @@ goes back there. The words are proposals.
 | Case | How the page knows | What the member sees |
 | :--- | :--- | :--- |
 | 8 are watching already | `RoomFull`, sent only after a valid proof | "8 friends are watching already. You join the next match." The button stays, for another try |
-| Too many connections are being asked, and this one had to make room; or the party's allowance is used up | `RateLimited` from room or party | "Joining…"; the page tries again after 2, 4 and 8 s, then "Couldn't join. Try again." |
+| Too many connections are being asked, and this one had to make room | `RateLimited` from the room | "Joining…"; the page tries again after 2, 4 and 8 s, then "Couldn't join. Try again." |
+| Many new friends at once: the party's shared allowance is used up | `RateLimited` from the party | "Joining…"; the page asks the party again every 5 s for up to 90 s, then the same words. These waits don't count as tries above |
 | Kicked while watching | the party's `Kicked` | "You were removed from the party", as today. The page leaves the match at once; the room closes the connection within 2 minutes |
 | Kicked, party message missed | `CannotWatch` on the next proof | the same words once the party connection says so, otherwise "You can't watch this match" |
 | Old page or desktop build | `VersionMismatch` from room or party | the existing request to reload; on desktop, to update. No `Watch` button before that |
@@ -240,8 +242,8 @@ Names are suggestions. "Untouched" means: the same log, lobby, admin, deadline a
 Also, for the ticket: `a_repeated_offer_after_a_lost_answer_is_ready`; `the_same_room_is_watchable_again`, announced by another member too, and after another room was announced and answered in between; `a_wrong_ticket_does_not_block_the_right_one`; `one_room_always_gets_one_key`; `a_silent_room_server_does_not_delay_the_party`; `watchers_leave_when_the_party_is_gone`; and over
 sockets with two and three relays: the room moves while the party waits, the party moves while waiting with and without the first call having worked, and both at once. For the limits: `a_friend_gets_a_place_in_the_end`,
 `four_friends_who_start_at_once_are_still_there_after_five_minutes` (all four new, watching within 2 s of joining, asked again every 60 s, room and party on two machines with the clock moved by the test),
-`a_returning_player_gets_in_whatever_else_connects` (all 32 sockets taken, 8 watchers, new sockets and new `Watch` all the time, the player's `Hello` 300 ms after connecting),
-`a_friend_gets_in_whatever_else_connects` (the same with 7 watchers and a friend's proof 300 ms after connecting), `the_oldest_unproven_socket_makes_room`,
+`a_returning_player_gets_in_whatever_else_connects` (all 32 sockets taken, 8 watchers, new sockets and new `Watch` all the time from one address, the player's `Hello` 300 ms after connecting from another),
+`a_friend_gets_in_whatever_else_connects` (the same with 7 watchers and a friend's proof after 300 ms), both again with the flood spread over several addresses, fewer than there are places; `the_fullest_address_makes_room`, with a tie,
 `one_guest_takes_at_most_six_places`, `one_guest_gets_four_signatures_at_once`, `an_open_socket_at_the_end_of_the_empty_time`, and silent sockets one after the other, with the room closed by 160 s.
 
 Also: a handoff in mid-match with a watcher who comes back; old handoff versions refused; the new frames in the existing fuzz tests; limits on both sides of each number in section 11.
@@ -251,17 +253,18 @@ Also: a handoff in mid-match with a watcher who comes back; old handoff versions
 | Limit | Value | Limit | Value |
 | :--- | ---: | :--- | ---: |
 | Watchers per room | 8 | Proof asked for again | every 60 s |
-| Asked connections per room | 16, the oldest makes room | Time to answer that | 60 s |
+| Asked connections per room | 16 | Time to answer that | 60 s |
 | Time for the first proof | 10 s | Silence before closing | 10 s |
 | Connections per member | 1 | Closing after the result | 10 s |
 | `SignWatch` per member | burst 4, 1 per 5 s | Empty room, watchers or not | 150 s, 10 s more for an opening socket |
 | First signatures for a room, of all who joined less than 2 minutes ago together | 4, then 1 per 60 s | Setting the key | 1.5 s a call, 2 minutes in all |
 | `OfferWatch` per member | 1 per 5 s | Calls to set a key, per party | 1 at a time, 1 a second |
-| Sockets per room | 32, the oldest unproven one makes room | | |
+| Sockets per room | 32 | Who makes room at 16 and at 32 | section 5 |
 | Name | 16 characters, 64 bytes | Delay in a Live Trial | 5 s |
 
 **Signatures.** Every signature uses the member's own allowance. A member's FIRST signature for a room also uses the shared one, if that member joined less than 2 minutes ago. Renewals and reconnects never touch the shared allowance,
-so friends who are watching stay. One guest who keeps leaving and joining gets at most 6 places in 2 minutes. A fifth new friend may wait up to 60 s for the first signature; the page says "Joining…", asks the party again every 5 s and connects
+so friends who are watching stay. A refused `SignWatch` costs neither. One guest who keeps leaving and joining, with one membership at a time, gets at most 6 places in 2 minutes.
+Accepted: somebody who joins several times at once can hold more, up to all 8. The party sees them as that many members, and a kick frees the places within 2 minutes. A fifth new friend may wait up to 60 s for the first signature; the page says "Joining…", asks the party again every 5 s and connects
 anew when the room's 10 s are over.
 
 | File | What changes |
