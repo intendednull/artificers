@@ -1,0 +1,58 @@
+name: Codex pictures
+
+# Builds the page and walks the list of books with 3, 12 and 60 of them, for pictures. Only for its own branch.
+on:
+  push:
+    branches: [wip/review-codex-pictures]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+
+jobs:
+  pictures:
+    name: Pictures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+          browser: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-web
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - name: Build the page
+        run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
+      - name: Walk
+        shell: bash
+        env:
+          ARTIFICERS_NO_AUDIO: '1'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '3'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':71'
+        run: |
+          "$XVFB" :71 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 3; kill -0 $!
+          mkdir -p shots; code=0
+          for walk in "--books" "--books --mobile --size 844x390" "--books --mobile --size 667x375"; do
+            echo "== $walk"
+            timeout 420 nix develop --command node scripts/ui-walk.mjs $walk --dist out/dist --shots shots || code=1
+          done 2>&1 | tee shots/walks.log
+          ! grep -qE '^FAIL|^  FAIL' shots/walks.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: '!cancelled()'
+        with:
+          name: pictures
+          path: shots
+          retention-days: 1

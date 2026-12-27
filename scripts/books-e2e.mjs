@@ -111,6 +111,29 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
   nodes = await tap('btn.craft.books');
   need(JSON.stringify(list(nodes)) === JSON.stringify(saved), 'The list changed on reload');
   need(nodes[inView(nodes, ROW, 'after reload')].label === 'Lantern', 'The equipped book changed on reload');
+  if (!mobile) {
+    await key('End');
+    const sizes = [list((await state()).nodes).length];
+    const del = (type, autoRepeat) => send('Input.dispatchKeyEvent', {
+      type, key:'Delete', code:'Delete', windowsVirtualKeyCode:46, autoRepeat,
+    });
+    for(const repeat of [false, true, true, true]) {
+      await del('rawKeyDown', repeat);
+      sizes.push(list((await state()).nodes).length);
+    }
+    await del('keyUp', false);
+    console.log('Held Delete, list lengths', JSON.stringify(sizes));
+    await checkpoint('held-delete');
+    nodes = await tap('btn.codex.undo');
+    console.log('After Undo remove', list(nodes).length);
+    await tap('btn.codex.close');
+    await tap('btn.craft.save_back');
+    await reload();
+    await tap('station.hub.crafting');
+    nodes = await tap('btn.craft.books');
+    console.log('After Save and reload',list(nodes).length);
+    need(list(nodes).length===60, 'One held key removed extra books despite Undo');
+  }
   await tap('btn.codex.close');
   await tap('btn.craft.cancel');
 
