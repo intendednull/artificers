@@ -10,6 +10,12 @@ p.shot('mix-summary')
 CLOUD,BOLT,BALL,ACID='ball.on_impact.gas.element-Electricity','line.element-Electricity.range_up.range_up','ball.element-Electricity','ball.on_impact.gas.element-Acid'
 own_book(p,[CLOUD,BOLT,BALL,ACID])
 p.click('station.hub.simulator','btn.title.sandbox'); p.until(lambda h,u:'match_hud' in h['screen'],40); time.sleep(3)
+p.click('btn.hud.pause','btn.pause.settings','tab.settings.a11y')
+if 'selected' not in p.nodes()['toggle.settings.reduced_flash']['flags']:
+    p.click('toggle.settings.reduced_flash')
+tell('host','reduced flash setting',status=p.nodes()['toggle.settings.reduced_flash'])
+p.shot('quiet')
+p.click('btn.settings.close','btn.pause.resume')
 for _ in range(3):   # down from the ledge to the dummy's sand
     me=next((a for a in p.people() if a.get('you')),None)
     if me and me['pos'][1]>200: break

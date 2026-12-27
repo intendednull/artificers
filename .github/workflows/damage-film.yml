@@ -62,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        story: [practice, feet, cards, live]
+        story: [practice, feet, cards]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
