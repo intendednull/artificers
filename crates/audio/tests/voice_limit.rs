@@ -850,3 +850,24 @@ fn five_buses_isolate_music_ambience_sfx_and_ui() {
         "Bus::Music must remain audible when Bus::Ambience is 0 (peak={music_peak})"
     );
 }
+
+#[test]
+fn a_cloud_discharge_sounds_once_across_a_fork_and_respects_pause() {
+    let (_, mut d) = shipped();
+    let mut b = NullBackend::default();
+    let at = Px { x: 250, y: 144 };
+    d.set_sim_active(true);
+    d.frame(VIEW);
+    for _ in 0..6 {
+        d.cloud_discharge(at);
+    }
+    d.drain(&mut b);
+    assert_eq!(b.count("cloud_discharge"), 1);
+    d.set_sim_active(false);
+    for _ in 0..40 {
+        d.frame(VIEW);
+    }
+    d.cloud_discharge(at);
+    d.drain(&mut b);
+    assert_eq!(b.count("cloud_discharge"), 1);
+}

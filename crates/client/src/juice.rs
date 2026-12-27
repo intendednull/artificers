@@ -8,7 +8,7 @@
 //!   the seat colour. Cell-sized sprites in the world target, so they are pixels too.
 //! - **Lights** for the post pass: explosion flashes (`explosion_frames` decay), projectiles,
 //!   the active spell tip, artificer eyes, glowing sparks. `reduced_flash` caps flash strength.
-//! - **Damage numbers:** world hits share a signed strip per tick (damage.rs). Direct hits use Pixelify Sans, coloured by
+//! - **Damage numbers:** world hits update a single strip per player (damage.rs). Direct hits use Pixelify Sans, coloured by
 //!   kind (`Self` for the caster's own damage), rising and popping; hits within
 //!   `number_batch_ms` on one artificer sum into one number.
 //! - **Callouts** (`SELF-OWN!`, `CONDUCTED!`, `FLOOR GONE!`, `ALCHEMICAL MASTERPIECE!`,
@@ -23,6 +23,7 @@
 //!   hold still for 25/45 ms while the sim keeps ticking on schedule.
 
 mod damage;
+mod footing;
 mod hover;
 
 use bevy::asset::RenderAssetUsages;
@@ -775,7 +776,12 @@ impl Plugin for JuicePlugin {
         app.add_message::<Callout>()
             .init_resource::<PresentationTimeScale>()
             .init_resource::<FxLoad>()
-            .init_resource::<hover::HoverGauges>();
+            .init_resource::<hover::HoverGauges>()
+            .init_resource::<crate::spell_fx::discharge::Discharges>()
+            .add_systems(
+                Update,
+                crate::spell_fx::discharge::update.in_set(GameSet::Camera),
+            );
         let fx = app.world().resource::<Config>().fx;
         if !(fx.juice || fx.shake > 0.0 || fx.hitstop || fx.light) {
             return;
@@ -3122,6 +3128,7 @@ struct SimFx<'w, 's> {
     meshes: ResMut<'w, Assets<Mesh>>,
     load: ResMut<'w, FxLoad>,
     hover: Res<'w, hover::HoverGauges>,
+    discharge: Option<Res<'w, crate::spell_fx::discharge::Discharges>>,
     ring_px: Local<'s, Vec<(Vec2, Color, f32)>>,
     cover: Local<'s, crate::spell_fx::cover::Cover>,
 }
@@ -3320,22 +3327,33 @@ fn simulate(
         batches.parts.push(quad(pos), Vec2::splat(sz), 0.0, color);
     }
     j.sweeps.step(dt);
+    let mut stroke = |a: Vec2, b: Vec2, width: f32, colour: [u8; 4]| {
+        let centre = cell_to_world((a + b) * 0.5 + Vec2::splat(0.5), actors.size);
+        if a == b {
+            batches.parts.push_rgba(centre, Vec2::splat(width), colour);
+        } else {
+            let delta = b - a;
+            let [r, g, blue, alpha] = colour;
+            batches.parts.push(
+                centre,
+                Vec2::new(delta.length() + 0.5, width),
+                -delta.to_angle(),
+                Color::srgba_u8(r, g, blue, alpha),
+            );
+        }
+    };
     source.for_each_trace(|trace| {
-        crate::spell_fx::tracer::draw(
-            trace,
-            &data.tables,
-            fx.reduced_flash,
-            |a, b, width, [r, g, blue, alpha]| {
-                let delta = b - a;
-                batches.parts.push(
-                    cell_to_world((a + b) * 0.5 + Vec2::splat(0.5), actors.size),
-                    Vec2::new(delta.length() + 0.5, width),
-                    -delta.to_angle(),
-                    Color::srgba_u8(r, g, blue, alpha),
-                );
-            },
-        );
+        crate::spell_fx::tracer::draw(trace, &data.tables, fx.reduced_flash, &mut stroke);
     });
+    if fx.juice
+        && let Some(pulse) = &sim_fx.discharge
+    {
+        let phone = crate::ui_view::core::try_with(|c| {
+            c.shell.model.layout() == ui::LayoutMode::CompactTouch
+        })
+        .unwrap_or(rig.view.y < 500.);
+        pulse.draw(fx.reduced_flash, phone, stroke);
+    }
     let place = |x: i32, y: i32, w: i32, h: i32| {
         let size = Vec2::new(w as f32, h as f32);
         let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
@@ -4095,6 +4113,7 @@ fn aim_arc(
     mut juice: ResMut<Juice>,
     mut batches: ResMut<FxBatches>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut footing: Local<footing::Footing>,
     // Reads the lockstep sim in `crate::play`'s thread-local.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
@@ -4289,6 +4308,9 @@ fn aim_arc(
     source.for_each_fuse(|at, left, total, waits| {
         labels.draw(at, left, total, waits, actors.size, &mut marker);
     });
+    if cfg.fx.juice {
+        footing.draw(&actors, &source, &data.tables, gas, rig.ppc, &mut marker);
+    }
     if let Some(landing) = landing {
         crate::spell_fx::travel::guide(
             landing,

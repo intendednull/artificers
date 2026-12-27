@@ -149,7 +149,10 @@ pub(super) fn spell_hazards(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<super::c
         targets: &sim::rune_targets(t, rail),
         active: sim::rune_activity(t, rail),
     };
-    (0..rail.len()).filter_map(|i| ctx.hazard(i)).collect()
+    let coat = ctx.coating();
+    (0..rail.len())
+        .filter_map(|i| ctx.hazard(i, coat))
+        .collect()
 }
 
 /// Count one activation at a time. A timer may never fire, a bounce can
@@ -1244,6 +1247,7 @@ impl UiModel {
         }
         // One open end shows where to append. The number of visible
         // cards is independent from the maximum transport length.
+        let coat = ctx.coating();
         for ordinal in start..start + visible {
             let s = slots.get(ordinal).map_or(rail.len(), |g| g.start);
             let target = targets.get(s).copied().flatten();
@@ -1379,7 +1383,7 @@ impl UiModel {
                         }
                     }
                 }
-                if let Some(h) = ctx.hazard(s) {
+                if let Some(h) = ctx.hazard(s, coat) {
                     h.add_chips(&mut tip.chips);
                 }
                 n.tooltip = Some(tip);

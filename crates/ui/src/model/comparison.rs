@@ -58,7 +58,26 @@ impl Comparison {
         for hazard in &self.lasting {
             hazard.add_chips(&mut chips);
         }
+        if let Some(total) = self.together() {
+            chips.push(format!("together {total} per second"));
+        }
         chips
+    }
+
+    // The strongest contact of each kind is already selected. Ignition
+    // and a second bolt through the mist are single hits, never rates.
+    fn together(&self) -> Option<u32> {
+        // Heavy mists displace each other in a gas cell. A player may
+        // cross their boundary, but cannot sustain both rates there.
+        if self.lasting.iter().filter(|h| h.heavy_mist).count() > 1 {
+            return None;
+        }
+        let mut rates = self
+            .lasting
+            .iter()
+            .filter(|h| h.rate > 0)
+            .map(|h| u32::from(h.rate));
+        Some(rates.next()? + rates.next()? + rates.sum::<u32>())
     }
 
     /// The short version fits between the hover and power gauges on touch.
@@ -70,13 +89,12 @@ impl Comparison {
         let price = crate::fmt_pts(self.price);
         let mut hit = hit(&p);
         // A phone has room for one of the two.
-        if let Some(then) = self
-            .lasting
-            .iter()
-            .max_by_key(|h| h.rate)
-            .filter(|h| h.rate > 0 && (!compact || p.blast_total == 0))
-        {
-            hit = format!("{hit} · {}", then.short());
+        if let Some(total) = self.together() {
+            hit = format!("{hit} · together {total}/s");
+        } else if !compact || p.blast_total == 0 {
+            for h in self.lasting.iter().filter(|h| h.rate > 0) {
+                hit = format!("{hit} · {}", h.short());
+            }
         }
         Some(if compact {
             format!("{price} · {turns}/{live} · Hit {hit} · {size}")
@@ -93,80 +111,70 @@ impl Comparison {
 /// A rate of zero means a reaction on ignition, never continuous damage.
 pub(super) struct Hazard {
     kind: DamageKind,
-    name: String,
     rate: u16,
+    heavy_mist: bool,
     discharge: Option<u16>,
 }
 
 impl Hazard {
     fn short(&self) -> String {
-        format!("{} {}/s", self.name, self.rate)
+        format!("{:?} {}/s", self.kind, self.rate)
     }
     pub(super) fn caption(&self) -> String {
         if self.rate == 0 {
-            self.chip()
+            format!("{:?} on ignition", self.kind)
         } else {
             format!("{:?} {} per second", self.kind, self.rate)
         }
     }
     pub(super) fn add_chips(&self, chips: &mut Vec<String>) {
-        chips.push(self.chip());
+        chips.push(self.caption());
         if let Some(damage) = self.discharge {
             chips.push(format!("Lightning cast through it · {damage} per hit"));
             chips.push("Makes Wet. Shock counts double.".into());
         }
     }
-    fn chip(&self) -> String {
-        if self.discharge.is_some() {
-            format!("Shock · {} per second", self.rate)
-        } else if self.rate == 0 {
-            format!("{:?} on ignition", self.kind)
-        } else {
-            format!("{:?} · {} {} per second", self.kind, self.name, self.rate)
-        }
-    }
 }
 
-/// A charged plume makes its target Wet. Scale each hit before converting
-/// to a rate, using the same integer rounding as the damage rules.
-fn wet_shock(t: &Tables, hit: u16) -> u16 {
-    use sim::tables::{StatusKind, StatusMod};
-    let pct = t
-        .statuses
+/// As in sim::status::scaled, apply the coating per hit, with integer
+/// rounding before the strongest hit is chosen and converted to a rate.
+fn scaled(t: &Tables, coat: Option<sim::tables::StatusKind>, kind: DamageKind, hit: u16) -> u16 {
+    let Some(status) = coat.and_then(|s| t.statuses.get(s as usize)) else {
+        return hit;
+    };
+    let pct = status
+        .modifiers
         .iter()
-        .filter(|row| row.kind == StatusKind::Wet)
-        .flat_map(|row| &row.modifiers)
         .filter_map(|m| match *m {
-            StatusMod::DamageTakenPct {
-                kind: DamageKind::Shock,
-                pct,
-            } => Some(i32::from(pct)),
+            sim::tables::StatusMod::DamageTakenPct { kind: k, pct } if kind == k => {
+                Some(i32::from(pct))
+            }
             _ => None,
         })
         .sum::<i32>();
     (i32::from(hit) * (100 + pct) / 100).clamp(0, i32::from(u16::MAX)) as u16
 }
 
-pub(super) fn hazard(t: &Tables, mat: sim::MatId, gas: bool) -> Option<Hazard> {
+pub(super) fn hazard(
+    t: &Tables,
+    mat: sim::MatId,
+    gas: bool,
+    coat: Option<sim::tables::StatusKind>,
+) -> Option<Hazard> {
     use sim::tables::VaporChannel as V;
     let m = t.mat(mat)?;
-    let mut name = crate::keywords::material_display(&m.name);
+    let mut heavy_mist = false;
     let (hit, kind) = if gas {
         let form = t.reactions.field.form(mat)?;
+        heavy_mist = form.channel == V::Heavy;
         match form.channel {
             V::Fuel | V::Buoyant => (0, DamageKind::Blast),
-            V::Heavy if mat == t.flags.charged_as => {
-                name = "Charged mist";
-                (wet_shock(t, sim::CHARGED_MIST), DamageKind::Shock)
-            }
+            V::Heavy if mat == t.flags.charged_as => (sim::CHARGED_MIST, DamageKind::Shock),
             V::Heavy if form.corrosive => (sim::CLOUD_DAMAGE[2].1, DamageKind::Corrode),
             channel => {
                 let index = match channel {
                     V::Flame => 0,
-                    V::Steam => {
-                        name = "Steam";
-                        1
-                    }
+                    V::Steam => 1,
                     V::Heavy => 2,
                     _ => return None,
                 };
@@ -182,9 +190,10 @@ pub(super) fn hazard(t: &Tables, mat: sim::MatId, gas: bool) -> Option<Hazard> {
     };
     Some(Hazard {
         kind,
-        name: name.to_owned(),
-        discharge: (gas && mat == t.flags.charged_as).then(|| wet_shock(t, sim::FOG_LIGHTNING)),
-        rate: hit * (sim::TICKS_PER_SECOND / sim::DAMAGE_TICK) as u16,
+        heavy_mist,
+        discharge: (gas && mat == t.flags.charged_as)
+            .then(|| scaled(t, coat, DamageKind::Shock, sim::FOG_LIGHTNING)),
+        rate: scaled(t, coat, kind, hit) * (sim::TICKS_PER_SECOND / sim::DAMAGE_TICK) as u16,
     })
 }
 
@@ -195,7 +204,7 @@ fn lasting(t: &Tables, rail: &[ModuleRef]) -> Vec<Hazard> {
     for h in super::forge::spell_hazards(t, rail) {
         if let Some(old) = hazards.iter_mut().find(|old| old.kind == h.kind) {
             let discharge = old.discharge.or(h.discharge);
-            if h.rate > old.rate {
+            if h.rate > old.rate || (h.rate == old.rate && !h.heavy_mist) {
                 *old = h;
             }
             old.discharge = discharge;
@@ -261,6 +270,9 @@ impl UiModel {
 }
 
 #[cfg(test)]
+mod measured;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -285,49 +297,47 @@ mod tests {
             assert!(hazards(spec).is_empty(), "{spec}");
         }
         use DamageKind::*;
-        for (spec, kind, name, per_tick) in [
-            ("ball element:Lava", Burn, "Lava", contact("Lava")),
-            ("line element:Acid", Corrode, "Acid", contact("Acid")),
-            ("liquid:Lava", Burn, "Lava", contact("Lava")),
-            ("gas element:Water", Burn, "Steam", steam),
-            ("gas element:Fire", Burn, "Fire", flame),
-            ("gas element:Slime", Choke, "Slime", mist),
-            (
-                "ball bounce on_impact gas element:Acid",
-                Corrode,
-                "Acid",
-                mist,
-            ),
+        for (spec, kind, per_tick) in [
+            ("ball element:Lava", Burn, contact("Lava")),
+            ("line element:Acid", Corrode, contact("Acid")),
+            ("liquid:Lava", Burn, contact("Lava")),
+            ("gas element:Water", Burn, steam),
+            ("gas element:Fire", Burn, flame),
+            ("gas element:Slime", Choke, mist),
+            ("ball bounce on_impact gas element:Acid", Corrode, mist),
             (
                 "ball when_near line on_impact gas element:Fire",
                 Burn,
-                "Fire",
                 flame,
             ),
-            ("ball trail", Burn, "Fire", contact("Fire")),
-            ("line volcano", Burn, "Lava", contact("Lava")),
+            ("ball trail", Burn, contact("Fire")),
+            ("line volcano", Burn, contact("Lava")),
         ] {
             let actual = hazards(spec);
             assert_eq!(actual.len(), 1, "{spec}");
             let rate = per_tick * 2;
             assert_eq!(
-                actual[0].chip(),
-                format!("{kind:?} · {name} {rate} per second"),
+                actual[0].caption(),
+                format!("{kind:?} {rate} per second"),
                 "{spec}"
             );
         }
-        assert_eq!(hazards("gas element:Oil")[0].chip(), "Blast on ignition");
+        assert_eq!(hazards("gas element:Oil")[0].caption(), "Blast on ignition");
         assert_eq!(hazards("ball element:Acid on_impact liquid:Lava").len(), 2);
         let burn = hazards("ball element:Fire on_impact liquid:Lava");
         assert_eq!(burn.len(), 1);
         assert_eq!(burn[0].rate, contact("Lava").max(contact("Fire")) * 2);
         let rail = content::starter::recipe(&t, 0, "gas element:Electricity").unwrap();
         let chips = Comparison::read(&t, &rail.0).chips();
-        assert_eq!(wet_shock(&t, 1), 2, "the remark says double");
+        assert_eq!(
+            scaled(&t, Some(sim::tables::StatusKind::Wet), Shock, 1),
+            2,
+            "the remark says double"
+        );
         assert_eq!(
             &chips[4..],
             &[
-                format!("Shock · {} per second", sim::CHARGED_MIST * 2 * 2),
+                format!("Shock {} per second", sim::CHARGED_MIST * 2 * 2),
                 format!(
                     "Lightning cast through it · {} per hit",
                     sim::FOG_LIGHTNING * 2
@@ -335,6 +345,96 @@ mod tests {
                 "Makes Wet. Shock counts double.".to_owned(),
             ]
         );
+    }
+
+    #[test]
+    fn mixed_rates_apply_wet_or_oiled_before_rounding_each_hit() {
+        let t = content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap();
+        for (spec, burn, total) in [
+            (
+                "ball element:Lava on_impact gas element:Electricity",
+                6,
+                Some(14),
+            ),
+            ("ball element:Lava on_impact gas element:Slime", 6, Some(14)),
+            ("ball element:Lava on_impact gas element:Acid", 12, Some(20)),
+            ("ball element:Lava on_impact gas element:Water", 12, None),
+            (
+                "ball element:Fire on_impact gas element:Electricity",
+                2,
+                Some(10),
+            ),
+            ("ball element:Oil on_impact gas element:Water", 16, None),
+            ("ball element:Oil on_impact liquid:Lava", 12, None),
+            ("ball element:Water on_impact liquid:Lava", 6, None),
+        ] {
+            let spell = content::starter::recipe(&t, 0, spec).unwrap();
+            let c = Comparison::read(&t, &spell.0);
+            let chips = c.chips();
+            assert!(
+                chips.contains(&format!("Burn {burn} per second")),
+                "{spec}: {chips:?}"
+            );
+            assert_eq!(c.together(), total, "{spec}: {chips:?}");
+            if let Some(total) = total {
+                assert!(
+                    c.line(true)
+                        .unwrap()
+                        .contains(&format!("together {total}/s"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn competing_heavy_mists_have_two_rates_without_a_sustained_sum() {
+        let t = content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap();
+        for (a, b) in [
+            ("Slime", "Acid"),
+            ("Slime", "Electricity"),
+            ("Acid", "Electricity"),
+        ] {
+            for (first, second) in [(a, b), (b, a)] {
+                let spec = format!("gas element:{first} on_impact gas element:{second}");
+                let spell = content::starter::recipe(&t, 0, &spec).unwrap();
+                let c = Comparison::read(&t, &spell.0);
+                assert_eq!(c.together(), None, "{spec}");
+                assert_eq!(
+                    c.chips()
+                        .iter()
+                        .filter(|s| s.ends_with(" per second"))
+                        .count(),
+                    2,
+                    "{spec}"
+                );
+                let line = c.line(false).unwrap();
+                assert_eq!(line.matches("/s").count(), 2, "{line}");
+                assert!(!line.contains("together"), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn together_counts_only_distinct_continuous_kinds() {
+        let t = content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap();
+        let read =
+            |spec: &str| Comparison::read(&t, &content::starter::recipe(&t, 0, spec).unwrap().0);
+        let mixed = read("ball element:Acid on_impact gas element:Electricity");
+        assert_eq!(mixed.together(), Some(18));
+        for text in [
+            "Corrode 10 per second",
+            "Shock 8 per second",
+            "together 18 per second",
+        ] {
+            assert!(mixed.chips().iter().any(|s| s == text), "{text}");
+        }
+        for spec in [
+            "ball element:Fire on_impact liquid:Lava",
+            "ball element:Acid on_impact gas element:Oil",
+            "gas element:Electricity",
+        ] {
+            assert_eq!(read(spec).together(), None, "{spec}");
+        }
     }
 
     #[test]

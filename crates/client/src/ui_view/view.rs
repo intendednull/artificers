@@ -344,8 +344,10 @@ pub fn structure_key(
             u8::from(n.selected),
             u8::from(n.error_text.is_some())
         );
-        if id.as_str() == "readout.craft.spell_stats"
-            && let Some(tip) = &n.tooltip
+        if matches!(
+            id.as_str(),
+            "readout.craft.spell_stats" | "btn.combo.a" | "btn.combo.b"
+        ) && let Some(tip) = &n.tooltip
         {
             let _ = write!(k, "{:?}", tip.chips);
         }
@@ -3321,7 +3323,7 @@ fn spawn_forge_right_compact(
                         min_width: Val::Px(0.),
                         ..default()
                     },
-                    Text::new(craft::spell_details(node)),
+                    Text::new(craft::spell_details(node, true)),
                     t.body_font_px(11.0),
                     line,
                     TextColor(t.cyan),
@@ -8140,7 +8142,7 @@ fn readout<'a>(
         if s == "readout.craft.spell_stats" {
             craft::mixing(c, t, n);
             c.spawn((
-                Text::new(craft::spell_details(n)),
+                Text::new(craft::spell_details(n, false)),
                 t.body_font(0.75),
                 TextColor(t.parchment),
                 Bind {
@@ -8193,7 +8195,7 @@ pub fn refresh(
             }
             Part::Value => value_text(&b.id, n),
             Part::CanvasStatus => touch_canvas::status(n),
-            Part::SpellDetails => craft::spell_details(n),
+            Part::SpellDetails => craft::spell_details(n, snap.layout == LayoutMode::CompactTouch),
             Part::LabelValue => {
                 let (label, value) = match over {
                     Some((_, label, value)) => (label, value),

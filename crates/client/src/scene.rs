@@ -131,6 +131,8 @@ pub struct MatchView {
     adornments: Vec<sim::view::BodyAdornments>,
     lines: Vec<sim::view::LineFlash>,
     traces: Vec<sim::view::BallTrace>,
+    pub(crate) tick: u32,
+    pub(crate) discharges: Vec<sim::view::Discharge>,
     warps: Vec<(sim::Px, sim::view::WarpLanding, u8)>,
     grapples: Vec<(sim::Px, sim::Px)>,
     // Replace on each sync, including rollback, reconnect and replay seeks.
@@ -185,6 +187,9 @@ impl MatchView {
         self.lines.extend(sim.recent_lines());
         self.traces.clear();
         self.traces.extend(sim.recent_ball_traces());
+        self.tick = sim.tick_count();
+        self.discharges.clear();
+        self.discharges.extend(sim.recent_discharges().cloned());
         self.warps.clear();
         self.warps.extend(sim.recent_warps());
         self.grapples.clear();
@@ -249,6 +254,9 @@ impl MatchView {
         self.lines.extend(sim.recent_lines());
         self.traces.clear();
         self.traces.extend(sim.recent_ball_traces());
+        self.tick = sim.tick_count();
+        self.discharges.clear();
+        self.discharges.extend(sim.recent_discharges().cloned());
         self.warps.clear();
         self.warps.extend(sim.recent_warps());
         self.grapples.clear();

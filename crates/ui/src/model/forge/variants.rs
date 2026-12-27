@@ -163,7 +163,13 @@ impl UiModel {
                     let key = &t.mat(id)?.name;
                     trial[raw].material = Some(id);
                     let next = sim::spell_points(t, &trial);
-                    let active = sim::rune_activity(t, &trial)[raw];
+                    let candidate = context::Context {
+                        t,
+                        rail: &trial,
+                        targets: &target,
+                        active: sim::rune_activity(t, &trial),
+                    };
+                    let active = candidate.active[raw];
                     let effect = if !active {
                         "Idle · no added effect".to_owned()
                     } else if emitter == "brush"
@@ -184,13 +190,12 @@ impl UiModel {
                         }
                         effect
                     };
-                    let effect = if active
-                        && let Some(h) = super::super::comparison::hazard(t, id, emitter == "gas")
-                    {
-                        format!("{effect}\n{}", h.caption())
-                    } else {
-                        effect
-                    };
+                    let effect =
+                        if active && let Some(h) = candidate.hazard(raw, candidate.coating()) {
+                            format!("{effect}\n{}", h.caption())
+                        } else {
+                            effect
+                        };
                     Some(RuneOption {
                         key: key.clone(),
                         label: crate::keywords::material_display(key).to_owned(),

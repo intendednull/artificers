@@ -25,6 +25,11 @@ network readout covered the watcher count. Keep the `watching_on_a_phone_*` layo
   button extended into the right cutout. Check both sides of the table with
   `a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone` and the friends-phone walk.
 
+- **Boots under the first-cast hint.** At 667×375 the hint pushed the damage number over the hazard sign. Reserve the marker’s height below the feet, covered by `phone_damage_below_the_cast_hint_clears_the_paused_boots`.
+- **Mist after a gust or a freeze.** Inferring strikes from drifting gas could light a gust or miss a fast ball and old bolts. Check the sim's render records with `a_paid_line_through_real_mist_fires_the_effect_but_its_own_pulse_does_not` and `catch_up_keeps_simultaneous_strikes_once_within_the_phone_and_desktop_budgets`.
+- **Heavy mists.** A gas cell holds only one heavy mist. Check that their rates have a dot and no sum in `competing_heavy_mists_have_two_rates_without_a_sustained_sum` and `the_line_under_a_spell_names_what_goes_on_hurting`.
+- **Coatings in combined damage.** A wet target takes less Burn even when another stage makes it Wet. Check `mixed_rates_apply_wet_or_oiled_before_rounding_each_hit` against both the card and the comparison.
+- **Stacks in a crowded Live Trial.** Standing in a hazard left several half-second totals over one player. `type_deltas_stack_by_victim_and_sim_tick_only` checks the same sprite survives repeated ticks while the signs and total reset. Recheck a moving player through a mixed cloud.
 - **First cast on a phone.** The five-type strip overlapped the casting hint at 844×390 and 667×375. Keep both rectangles clear of each other and of adjacent players. Covered by `damage_keeps_the_first_cast_hint_and_adjacent_players_clear`.
 - **Charged mist on spell cards.** The card multiplied the discharge by the tick rate and showed that as continuous exposure. Check passive contact against `CHARGED_MIST` with the Wet modifier and the separate discharge against `FOG_LIGHTNING`. Covered by `a_card_names_what_goes_on_hurting`.
 - **Live bots picking slot zero at equal cost.** Check that either order of equally weighted slots can win, that Tactical reaches the sole usable shot after repeated misses and that the roll stays reproducible. See `live_variety`.

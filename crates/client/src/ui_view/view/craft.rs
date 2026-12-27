@@ -809,34 +809,53 @@ pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
         });
 }
 
-/// Comparison chips are shared with the dock. Price and wait already
-/// have separate controls, so repeat just the per-ray power and extent.
-pub(super) fn spell_details(n: &UiNode) -> String {
-    let Some(chips) = n.tooltip.as_ref().map(|tip| &tip.chips) else {
+/// Price and wait have separate controls. For a mix, put the unit on
+/// the sum and keep the occasional discharge outside the addition.
+pub(super) fn damage_details(chips: &[String], compact: bool, with_extent: bool) -> String {
+    let Some([power, extent, hazards @ ..]) = chips.get(2..) else {
         return String::new();
     };
-    let Some([power, extent]) = chips.get(2..4) else {
-        return String::new();
-    };
-    let mut line = power.clone();
-    for chip in &chips[4..] {
-        if chip.starts_with("Makes Wet") {
+    let total = hazards.iter().find(|s| s.starts_with("together "));
+    let mut rates = Vec::new();
+    let mut hits = vec![power.clone()];
+    for chip in hazards {
+        if chip.starts_with("together ") {
             continue;
         }
-        line.push_str(" · ");
-        if let Some(hit) = chip.strip_prefix("Lightning cast through it · ") {
-            line.push_str("Lightning ");
-            line.push_str(hit);
-        } else if chip.starts_with("Shock · ") {
-            line.push_str(chip);
-        } else {
-            line.push_str(
-                chip.split_once(" · ")
-                    .map_or(chip.as_str(), |(_, text)| text),
-            );
+        if let Some(rate) = chip.strip_suffix(" per second") {
+            rates.push(if total.is_some() { rate } else { chip.as_str() });
+        } else if let Some(damage) = chip.strip_prefix("Lightning cast through it · ") {
+            hits.push(format!("Lightning {damage}"));
+        } else if chip.ends_with("on ignition") {
+            hits.push(chip.clone());
         }
     }
-    format!("{line} · {extent}")
+    // A dot keeps competing heavy mists separate. Only a real sum
+    // gets plus signs. On phones and A/B put the rates on their own line.
+    if !rates.is_empty() {
+        let mut line = rates.join(if total.is_some() { " + " } else { " · " });
+        if let Some(sum) = total {
+            line.push_str(" · ");
+            line.push_str(sum);
+        }
+        if rates.len() > 1 && (compact || !with_extent) {
+            if with_extent && !extent.starts_with("Ball radius") {
+                hits.push(extent.replace(" radius ", " "));
+            }
+            return format!("{line}\n{}", hits.join(" · "));
+        }
+        hits.insert(1, line);
+    }
+    if with_extent {
+        hits.push(extent.clone());
+    }
+    hits.join(" · ")
+}
+
+pub(super) fn spell_details(n: &UiNode, compact: bool) -> String {
+    n.tooltip
+        .as_ref()
+        .map_or_else(String::new, |tip| damage_details(&tip.chips, compact, true))
 }
 
 fn stage(n: &UiNode) -> Option<usize> {
@@ -1172,22 +1191,57 @@ mod tests {
                 chips: chips.iter().map(|c| (*c).to_owned()).collect(),
                 keywords: vec![],
             });
-            spell_details(&n)
+            spell_details(&n, false)
         };
         let plain = ["5 pts", "Every turn", "Peak hit 5", "Reach 110px"];
         assert_eq!(line(&plain), "Peak hit 5 · Reach 110px");
-        let lava = [&plain[..], &["Burn · Lava 16 per second"]].concat();
-        assert_eq!(line(&lava), "Peak hit 5 · Lava 16 per second · Reach 110px");
+        let lava = [&plain[..], &["Burn 12 per second"]].concat();
+        assert_eq!(line(&lava), "Peak hit 5 · Burn 12 per second · Reach 110px");
         let blast = [
             "9 pts",
             "Every turn",
             "Peak hit 5 · Blast 18",
             "Wave radius 29px",
-            "Burn · Fire 12 per second",
+            "Burn 12 per second",
         ];
         assert_eq!(
             line(&blast),
-            "Peak hit 5 · Blast 18 · Fire 12 per second · Wave radius 29px"
+            "Peak hit 5 · Blast 18 · Burn 12 per second · Wave radius 29px"
+        );
+        let mixed = [
+            &plain[..],
+            &[
+                "Corrode 10 per second",
+                "Shock 8 per second",
+                "Lightning cast through it · 10 per hit",
+                "together 18 per second",
+            ],
+        ]
+        .concat();
+        assert_eq!(
+            line(&mixed),
+            "Peak hit 5 · Corrode 10 + Shock 8 · together 18 per second · Lightning 10 per hit · Reach 110px"
+        );
+        let mut phone: Vec<_> = mixed.iter().map(|c| (*c).to_owned()).collect();
+        phone[3] = "Ball radius 3px".into();
+        let expected =
+            "Corrode 10 + Shock 8 · together 18 per second\nPeak hit 5 · Lightning 10 per hit";
+        assert_eq!(damage_details(&phone, true, true), expected);
+        assert_eq!(damage_details(&phone, true, false), expected);
+        let mists = [&plain[..], &["Corrode 8 per second", "Shock 8 per second"]].concat();
+        let separate = "Corrode 8 per second · Shock 8 per second";
+        assert_eq!(
+            line(&mists),
+            format!("Peak hit 5 · {separate} · Reach 110px")
+        );
+        let mists: Vec<_> = mists.into_iter().map(str::to_owned).collect();
+        assert_eq!(
+            damage_details(&mists, true, true),
+            format!("{separate}\nPeak hit 5 · Reach 110px")
+        );
+        assert_eq!(
+            damage_details(&mists, true, false),
+            format!("{separate}\nPeak hit 5")
         );
         assert_eq!(line(&["5 pts"]), "");
     }
