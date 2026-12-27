@@ -190,6 +190,14 @@ impl Table {
         }
     }
 
+    fn until_idle(&mut self, secs: u64, what: &str, done: impl Fn(&Table) -> bool) {
+        self.until(secs, what, false, Duration::from_millis(5), done);
+    }
+
+    fn until_play(&mut self, secs: u64, what: &str, done: impl Fn(&Table) -> bool) {
+        self.until(secs, what, true, Duration::from_millis(7), done);
+    }
+
     fn admin(&self) -> usize {
         (0..self.clients.len())
             .find(|&i| {
@@ -204,7 +212,7 @@ impl Table {
         self.join(addr, code, "Ada", Role::Player, None);
         self.join(addr, code, "Bo", Role::Player, None);
         self.join(addr, code, "Cy", Role::Player, None);
-        self.until(10, "everyone in lobby", false, Duration::from_millis(2), |t| {
+        self.until_idle(10, "everyone in lobby", |t| {
             t.clients.iter().all(|c| {
                 c.s.state() == &SessionState::Lobby
                     && c.s.lobby().is_some_and(|l| l.seats.len() == 3)
@@ -212,7 +220,7 @@ impl Table {
         });
         let admin = self.admin();
         self.clients[admin].s.set_level(vec![7; 100_000]).unwrap();
-        self.until(10, "level acks", false, Duration::from_millis(2), |t| {
+        self.until_idle(10, "level acks", |t| {
             t.clients[admin]
                 .s
                 .lobby()
@@ -223,38 +231,34 @@ impl Table {
                 c.s.lobby_op(LobbyOp::SetReady(true)).unwrap();
             }
         }
-        self.until(10, "everyone ready", false, Duration::from_millis(2), |t| {
+        self.until_idle(10, "everyone ready", |t| {
             t.clients[admin]
                 .s
                 .lobby()
                 .is_some_and(|l| l.seats.iter().all(|s| s.ready))
         });
         self.clients[admin].s.lobby_op(LobbyOp::Start).unwrap();
-        self.until(10, "match started", false, Duration::from_millis(2), |t| {
-            t.clients.iter().all(|c| c.s.state() == &SessionState::Playing)
+        self.until_idle(10, "match started", |t| {
+            t.clients
+                .iter()
+                .all(|c| c.s.state() == &SessionState::Playing)
         });
     }
 
     fn play_until_log_len(&mut self, target_seq: Seq) {
-        self.until(
-            30,
-            "long turn-based history",
-            true,
-            Duration::from_millis(7),
-            |t| {
-                for (i, c) in t.clients.iter().enumerate() {
-                    assert_eq!(
-                        c.s.state(),
-                        &SessionState::Playing,
-                        "client {i} left Playing while building history (events: {:?})",
-                        c.events
-                    );
-                }
-                t.clients
-                    .iter()
-                    .all(|c| c.s.lockstep().is_some_and(|l| l.next_seq() >= target_seq))
-            },
-        );
+        self.until_play(30, "long turn-based history", |t| {
+            for (i, c) in t.clients.iter().enumerate() {
+                assert_eq!(
+                    c.s.state(),
+                    &SessionState::Playing,
+                    "client {i} left Playing while building history (events: {:?})",
+                    c.events
+                );
+            }
+            t.clients
+                .iter()
+                .all(|c| c.s.lockstep().is_some_and(|l| l.next_seq() >= target_seq))
+        });
     }
 }
 
@@ -326,7 +330,7 @@ fn turn_based_long_match_player_reload_catches_up_without_drop() {
     t.clients.remove(1);
     let reloaded = t.join(addr, &code, "Bo", Role::Player, Some(bo_token));
 
-    t.until(20, "reloaded player catches up", false, Duration::from_millis(5), |t| {
+    t.until_idle(20, "reloaded player catches up", |t| {
         let c = &t.clients[reloaded];
         assert!(
             !matches!(c.s.state(), SessionState::Failed(_)),
@@ -335,9 +339,7 @@ fn turn_based_long_match_player_reload_catches_up_without_drop() {
             c.events
         );
         c.s.state() == &SessionState::Playing
-            && c.s
-                .lockstep()
-                .is_some_and(|l| l.next_seq() >= target_seq)
+            && c.s.lockstep().is_some_and(|l| l.next_seq() >= target_seq)
     });
 
     let reconnects = t.clients[reloaded]
@@ -353,7 +355,7 @@ fn turn_based_long_match_player_reload_catches_up_without_drop() {
 
     // Continue playing two more turns so the reloaded player participates and hashes converge.
     let turn_after = t.clients[0].s.lockstep().unwrap().turn() + 2;
-    t.until(20, "two turns after reload", true, Duration::from_millis(7), |t| {
+    t.until_play(20, "two turns after reload", |t| {
         t.clients
             .iter()
             .all(|c| c.s.lockstep().is_some_and(|l| l.turn() >= turn_after))
@@ -783,12 +785,12 @@ fn turn_based_joiner_leaves_halfway_without_affecting_room() {
     drop(quitter);
 
     // Relay cleans up the departed socket while the 3 players keep playing cleanly.
-    t.until(10, "departed joiner socket closed", false, Duration::from_millis(10), |_| {
+    t.until_idle(10, "departed joiner socket closed", |_| {
         relay.sockets() == 3
     });
 
     let turn_after = t.clients[0].s.lockstep().unwrap().turn() + 2;
-    t.until(20, "players continue two turns", true, Duration::from_millis(7), |t| {
+    t.until_play(20, "players continue two turns", |t| {
         for (i, c) in t.clients.iter().enumerate() {
             assert_eq!(
                 c.s.state(),
@@ -849,12 +851,10 @@ fn turn_based_stopped_reader_is_dropped() {
     t.play_until_log_len(800);
 
     let mut stopped = open_spectator(addr, &code, "Stopped");
-    t.until(5, "stopped reader registered", false, Duration::from_millis(5), |_| {
-        relay.sockets() == 4
-    });
+    t.until_idle(5, "stopped reader registered", |_| relay.sockets() == 4);
 
     // Stop reading and sending completely; the relay must drop this connection after leave_grace.
-    t.until(18, "stopped reader dropped by relay", false, Duration::from_millis(25), |_| {
+    t.until_idle(18, "stopped reader dropped by relay", |_| {
         relay.sockets() == 3
     });
 
