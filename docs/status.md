@@ -11,6 +11,9 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.41.0 in the browser** from 2026-12-26 (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **Friends stay together for the next match** (2026-12-26, from a play-through with a friend's link). New Room after a party's match brings the party along; the finished
+  room no longer pulls people in with "already started". Leaving a lobby frees the seat at once, a lost connection after 120 s, and a returning player takes a seat back.
+  If the host leaves, the next player is told they are the host now. Rooms from outside the party are still never announced.
 - **Four maps start duels at fairer places.** Whoever went first won 72% of 480 duels between Tactical Bots (63% with a typical aim error of 3 degrees), because every duel
   on a map starts at the same two places, and there the first shot dealt twice as much as the answer. 3v3 was even. Crystal Conduit, Drowned
   Apothecary and Volcanic Forge now start at an outer pair of places, Belltower Foundry on its inner ledges. On fresh duels the first player wins 62%
