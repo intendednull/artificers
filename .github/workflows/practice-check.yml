@@ -1,0 +1,57 @@
+name: Join shared Practice
+
+# Real taps and clicks on a finished web build. Only on this branch.
+on:
+  push:
+    branches: [wip/review-practice-pictures]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  pictures:
+    name: Practice
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-after
+          path: out
+          run-id: 52187281471
+          github-token: ${{ github.token }}
+      - name: Play and take the pictures
+        shell: bash
+        env:
+          DISPLAY: ':86'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '2'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ARTIFICERS_NO_AUDIO: '1'
+        run: |
+          chmod +x out/relay
+          export RELAY_BIN="$PWD/out/relay"
+          "$XVFB" :86 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 3
+          kill -0 $!
+          mkdir -p pictures
+          for size in 667x375 1280x720; do
+            args=(--dist out/dist --shared-lab --meet --size "$size" --shots pictures/"$size")
+            if [[ $size == 667x375 ]]; then args+=(--mobile --safe-area 0,44,16,44); fi
+            nix develop .#browser --command node scripts/ui-walk.mjs "${args[@]}"
+          done
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: practice
+          path: pictures
+          retention-days: 1

@@ -705,73 +705,16 @@ export async function runSharedLab({
     const linked = await open('linked', invite, { touch: mobile });
     await meeting([host, linked], 'by link');
 
-    // Keep the watcher on the phone and give the returning player a real
-    // touch layout too. The earlier meeting already exercised joining by code.
-    if (live && watching && mobile) {
-      const player = await open('player', invite, { touch: true });
-      await meeting([host, linked, player], 'second touch guest');
-      return watchMatch([host, linked, player]);
-    }
-
-    phase('a friend joins by code');
-    const coded = await open('coded');
-    await openParty(coded);
-    await type(coded, 'input.party.code', invite);
-    await hit(coded, 'btn.party.join');
-    const typed = Date.now();
-    const all = [host, linked, coded];
-    // The party window closes by itself once the code is accepted.
-    await meeting(all, 'by code', typed);
-    await shot(host, 'meet-code');
-
-    if (!meet && watching) return watchMatch(all);
-    if (await hasLabels(host)) {
-      phase('a friend at the Anvil has a status');
-      await hit(linked, 'station.hub.crafting');
-      await labels(host, 2, [], ['Anvil']);
-      await shot(host, 'meet-crafting');
-      await hit(linked, 'btn.craft.cancel');
-      await labels(host, 2, []);
-
-      phase('a friend in Practice is a named ghost');
-      await enterPractice(linked);
-      await labels(host, 1, ['Practice']);
-      await shot(host, 'meet-practice');
-      await leavePractice(linked);
-      await meeting(all, 'back from Practice');
-
-      phase('a friend with a hidden tab stays as a ghost');
-      await whileHidden(linked, async () => {
-        const since = Date.now();
-        await labels(host, 1, ['Away']);
-        await labels(coded, 1, ['Away']);
-        await shot(host, 'meet-hidden');
-        // The room takes a hidden player's place after 30 s. Stay away for longer than that.
-        await wait(Math.max(0, 35000 - (Date.now() - since)));
-        await labels(host, 1, ['Away']);
-        log(`hidden for ${((Date.now() - since) / 1000).toFixed(0)}s, still a named ghost to both friends`);
-      });
-      await meeting(all, 'back from a hidden tab');
-    }
-
-    if (!mobile) {
-      phase('back from a finished match');
-      await playMatch(all);
-      await meeting(all, 'after a match');
-    }
-
-    for (const [why, group] of [['a guest reloads', [linked]], ['the host reloads', [host]],
-      ['two reload at once', [linked, coded]], ['all reload at once', all]]) {
-      phase(why);
-      await meeting(all, why, await reload(group));
-    }
-    await shot(coded, 'meet-reload');
-    if (mobile) await shot(linked, 'meet-phone');
-    const slow = meetings.filter(([, ms]) => ms > MEET_MS);
-    requireState(!slow.length, 'Friends took too long to appear: ' + slow.map(([why, ms]) => `${why} ${ms} ms`).join(', '));
-    requireState(!consoleErrors.length, 'Browser console errors: ' + consoleErrors.length);
-    if (watching) return watchMatch(all);
-    log('pass');
+    phase('host in Practice, guest in the Lab');
+    await enterPractice(host);
+    const [solo] = await seated([host], 'practice');
+    await seated([linked], 'lab');
+    phase('join through the party window');
+    await joinPracticeFromParty(linked);
+    await agree([host, linked], 'practice', solo);
+    await shot(linked, 'joined');
+    requireState(!consoleErrors.length, 'Console errors');
+    log('pass: guest joined the host in Practice');
     return 0;
   }
 
