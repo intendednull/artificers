@@ -63,6 +63,8 @@ pub(super) struct TurnState {
     /// somebody aims, things only fall and flow ([`Sim::world_stands`]).
     pub world: u16,
     pub world_end: u16,
+    /// Ticks for which the gas still runs after a Gust Wave while the world stands.
+    pub gust: u8,
 }
 
 impl TurnState {
@@ -89,6 +91,7 @@ impl TurnState {
             announce: false,
             world: 0,
             world_end: 0,
+            gust: 0,
         }
     }
 }
@@ -233,6 +236,7 @@ impl Sim {
         } else if t.phase == TurnPhase::Action && !decided {
             (t.world, t.world_end) = (0, crate::WORLD_TICKS_PER_TURN);
         }
+        t.gust = 0;
         t.phase = phase;
         t.ticks_in_phase = 0;
         out.push(SimEvent::PhaseChanged {
@@ -510,6 +514,12 @@ impl Sim {
             && self.state.config.sudden_death.calamity == Some(Calamity::LavaTide)
             && self.state.turn.sudden_death
             && self.state.turn.tide == self.state.h
+    }
+
+    /// How high the Rising Lava Tide stands, in pixels from the bottom of the map. For bots and
+    /// displays: nothing in the sim reads it from here.
+    pub fn lava_tide_px(&self) -> u16 {
+        self.state.turn.tide
     }
 
     /// Resolve the whole pulse before checking the surviving teams. The

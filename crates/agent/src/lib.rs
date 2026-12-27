@@ -24,6 +24,7 @@
 
 pub mod action;
 pub mod aim;
+mod attention;
 pub mod bot;
 pub mod control;
 pub mod events;
@@ -31,8 +32,10 @@ pub mod footwork;
 mod league;
 pub mod live;
 pub mod obs;
+mod stride;
 pub(crate) mod terrain;
 pub mod think;
+mod way;
 pub mod world;
 
 pub use action::{ActionError, Retreat, Step, TurnPlan};

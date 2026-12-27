@@ -79,12 +79,12 @@ fn hash2(x: i32, y: i32) -> f32 {
 }
 
 // While the world stands its flames do too. Draw loose ones a cell beside or above their place, another way about
-// ten times a second, so that they keep dancing. Everything they rest on or in stays where it is.
+// six times a second, about as lively as when they burn. Everything they rest on or in stays where it is.
 fn waiting_flame(own: vec4<u32>, p: vec2<i32>, size: vec2<i32>, t: f32) -> vec4<u32> {
     let flame = own.r != 0u && bits(lut_row(own.r, 4).a) == ANIM_FLICKER;
     if own.r != 0u && !flame { return own; }
     // Neighbours change at different moments.
-    let beat = i32(floor(t * 10.0 + 4.0 * hash2(p.x >> 1u, p.y >> 1u)));
+    let beat = i32(floor(t * 6.0 + 4.0 * hash2(p.x >> 1u, p.y >> 1u)));
     let side = i32(floor(3.0 * hash2(p.x + 31 * beat, p.y))) - 1;
     let below = i32(floor(2.0 * hash2(p.x, p.y + 17 * beat)));
     let lit = textureLoad(cells, clamp(p + vec2(side, below), vec2(0), size - vec2(1)), 0);

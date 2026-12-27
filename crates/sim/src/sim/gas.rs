@@ -40,10 +40,12 @@ const SCALD_DENSITY: u16 = 1100;
 const CHOKE_DENSITY: u16 = 900;
 /// Damage per tick of dense flame, steam and ordinary heavy clouds.
 pub const CLOUD_DAMAGE: [(&str, u16, DamageKind); 3] = [
-    ("flame cloud", 6, DamageKind::Burn),
-    ("steam cloud", 5, DamageKind::Burn),
+    ("flame cloud", 5, DamageKind::Burn),
+    ("steam cloud", 4, DamageKind::Burn),
     ("brine cloud", 4, DamageKind::Choke),
 ];
+/// How long the gas runs after a Gust Wave while the world stands.
+pub(super) const GUST_TICKS: u8 = 60;
 /// Shock per tick from touching charged mist or its own final pulse, before Wet.
 pub const CHARGED_MIST: u16 = 2;
 /// Health that lightning running through a conducting fog takes in one [`crate::DAMAGE_TICK`], however often it
@@ -2322,22 +2324,9 @@ impl Sim {
         ]
     }
 
-    /// Steps the gas field, refreshes its obstacle mask deterministically, applies species forces
-    /// & statuses using head/centre/feet sampling, and ignites flammable CA cells (Opus S1, S3, S4, S6).
-    pub(super) fn step_gas(&mut self, out: &mut Vec<SimEvent>) {
-        if self.state.gas.is_none() {
-            return;
-        }
-        if self.stands && !self.state.gas.as_ref().is_some_and(|g| g.demo) {
-            self.count_field_turn();
-            return;
-        }
+    fn sync_gas_mask_if_due(&mut self) {
         let (w, h) = (self.state.w, self.state.h);
         let tick = self.state.tick;
-        let burn_as = self.tables.flags.burning_as;
-        let lava = self.lava_mat_id();
-        spell_profile!(self, phenomena_ns, self.step_phenomena(lava));
-        self.condense_steam();
         let needs_sync = self.state.gas.as_ref().is_some_and(|g| {
             g.mask_dirty
                 || tick.is_multiple_of(MASK_RESYNC_TICKS)
@@ -2348,6 +2337,41 @@ impl Sim {
         if needs_sync {
             self.sync_gas_mask();
         }
+    }
+
+    /// A Gust Wave while somebody aims moves the clouds at once, for [`GUST_TICKS`]. Only the gas runs: it lights
+    /// nothing, and nobody is pushed, stained or hurt by it.
+    fn blow_waiting_gas(&mut self) {
+        if self.state.turn.gust == 0 {
+            return;
+        }
+        self.state.turn.gust -= 1;
+        self.sync_gas_mask_if_due();
+        let (w, h) = (self.state.w, self.state.h);
+        let tables = self.tables.clone();
+        if let Some(g) = self.state.gas.as_mut() {
+            g.step(w, h, &tables.reactions.field);
+        }
+    }
+
+    /// Steps the gas field, refreshes its obstacle mask deterministically, applies species forces
+    /// & statuses using head/centre/feet sampling, and ignites flammable CA cells (Opus S1, S3, S4, S6).
+    pub(super) fn step_gas(&mut self, out: &mut Vec<SimEvent>) {
+        if self.state.gas.is_none() {
+            return;
+        }
+        if self.stands && !self.state.gas.as_ref().is_some_and(|g| g.demo) {
+            self.count_field_turn();
+            self.blow_waiting_gas();
+            return;
+        }
+        let (w, h) = (self.state.w, self.state.h);
+        let tick = self.state.tick;
+        let burn_as = self.tables.flags.burning_as;
+        let lava = self.lava_mat_id();
+        spell_profile!(self, phenomena_ns, self.step_phenomena(lava));
+        self.condense_steam();
+        self.sync_gas_mask_if_due();
         let (still_active, ignites) = {
             let g = self.state.gas.as_mut().expect("checked is_some");
             let (flowing, ignites) = g.step(w, h, &self.tables.reactions.field);
@@ -2804,7 +2828,7 @@ mod tests {
         sim.state.tick = 8;
         sim.step_gas(&mut Vec::new());
         let harm = sim.cloud_harm(&sim.state.artificers[0])[0].expect("in the flames");
-        assert_eq!((harm.hit, harm.by), (6, Some(SeatId(0))));
+        assert_eq!((harm.hit, harm.by), (5, Some(SeatId(0))));
         let actor = &sim.state.artificers[0];
         assert_eq!(
             actor.hp, hp,
@@ -2998,13 +3022,13 @@ mod tests {
         let all = [true; 3];
         assert_eq!(
             lost(0, all, None),
-            6 + 4,
+            5 + 4,
             "flames and brine; the steam burns less"
         );
         assert_eq!(lost(20, [false; 3], None), 20);
-        assert_eq!(lost(20, all, None), 20 + 6 + 4);
-        assert_eq!(lost(20, all, Some(StatusKind::Oiled)), 20 + 12 + 4);
-        assert_eq!(lost(9, all, Some(StatusKind::Wet)), 18 + 6 + 4);
+        assert_eq!(lost(20, all, None), 20 + 5 + 4);
+        assert_eq!(lost(20, all, Some(StatusKind::Oiled)), 20 + 10 + 4);
+        assert_eq!(lost(9, all, Some(StatusKind::Wet)), 18 + 5 + 4);
     }
 
     #[test]

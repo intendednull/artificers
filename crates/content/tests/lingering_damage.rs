@@ -143,7 +143,7 @@ fn pairs_of_cells_add_up_by_kind() {
     assert!(added > 5);
     let lava = mat(&t, "Lava");
     let ticks = lasts(&t, None, &[lava], 600).expect("Lava takes a full health bar");
-    assert!((420..=450).contains(&ticks), "15 ticks of 8: {ticks}");
+    assert!((570..=600).contains(&ticks), "20 ticks of 6: {ticks}");
 }
 
 /// Waits and prices never follow damage. The digest is v0.36.3's, over every rune with every

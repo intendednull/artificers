@@ -1,5 +1,6 @@
 //! Local projections for party visitors. These sprites never occupy a seat,
 //! change terrain or travel in a replay.
+use super::names::{self, Tag, Tags};
 use super::{Lab, art, core, texture};
 use crate::game::{Actors, cell_to_world};
 use bevy::prelude::*;
@@ -8,12 +9,16 @@ use proto::{MAX_PARTY_MEMBERS, MemberId, PartyState, Presence};
 const SEATS: usize = proto::MAX_SEATS as usize;
 const PARTY: usize = MAX_PARTY_MEMBERS as usize;
 const FLASH_TIME: f32 = 0.56;
+/// From the middle of a ghost to just over its hat, in cells.
+pub(super) const GHOST_HEAD: f32 = 14.;
 
 #[derive(Component)]
 pub(super) enum Mark {
     Portal(usize),
     Craft(usize),
     Arrival(usize),
+    /// Soft light behind a friend, so that a dark outfit stands out from the dark wall.
+    Halo(usize),
 }
 
 pub(super) fn spawn(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
@@ -27,6 +32,7 @@ pub(super) fn spawn(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     };
     let echo = texture(20, 28, art::signals::echo(), &mut images);
     let glyph = texture(22, 26, art::signals::crafting(), &mut images);
+    let halo = texture(44, 44, art::signals::halo(), &mut images);
     let light = texture(28, 58, art::signals::arrival(), &mut images);
     for i in 0..PARTY {
         add(Mark::Portal(i), echo.clone());
@@ -34,6 +40,7 @@ pub(super) fn spawn(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     }
     for i in 0..SEATS {
         add(Mark::Arrival(i), light.clone());
+        add(Mark::Halo(i), halo.clone());
     }
 }
 
@@ -123,39 +130,90 @@ impl Memory {
     }
 }
 
-fn portal_positions(party: &PartyState, me: Option<MemberId>) -> [Option<Projection>; PARTY] {
+/// The ghosts beside the portal and the labels of everybody, friends' bodies included.
+fn party_marks(
+    party: &PartyState,
+    me: Option<MemberId>,
+    roster: &[String],
+    actors: &Actors,
+    patience: &mut names::Patience,
+    seat_color: impl Fn(usize) -> Color,
+    dt: f32,
+) -> ([Option<Projection>; PARTY], Vec<Tag>) {
+    let standing: Vec<(usize, Vec2, &str)> = actors
+        .artificers
+        .iter()
+        .filter(|a| a.alive && a.seat.is_some() && a.seat != actors.local_seat)
+        .filter_map(|a| {
+            let seat = usize::from(a.seat?.0);
+            let name = roster.get(seat).filter(|n| !n.is_empty())?;
+            Some((
+                seat,
+                Vec2::new(a.pos.x as f32, a.pos.y as f32),
+                name.as_str(),
+            ))
+        })
+        .collect();
+    let seats: Vec<_> = standing
+        .iter()
+        .map(|&(seat, _, name)| (seat, name))
+        .collect();
+    let (bodies, mut ghosts) = names::sort(party, me, &seats);
+    patience.filter(party, &mut ghosts, dt);
+    let mut tags: Vec<Tag> = bodies
+        .into_iter()
+        .zip(&standing)
+        .map(|(b, &(_, pos, _))| Tag {
+            foot: names::over(pos),
+            color: seat_color(b.seat),
+            name: b.name,
+            note: b.note,
+            ghost: false,
+        })
+        .collect();
     let mut projections = [None; PARTY];
-    let mut k = 0usize;
-    for m in party.members.iter().take(PARTY) {
-        if Some(m.id) == me {
-            continue;
-        }
+    for (k, g) in ghosts.into_iter().take(PARTY).enumerate() {
+        let m = &party.members[g.member];
         let color = match (m.online, m.presence) {
-            (false, _) | (_, Presence::Away) => Color::srgba(0.6, 0.68, 0.9, 0.52),
-            (_, Presence::InPractice) => Color::srgba(0.44, 1., 0.96, 0.84),
-            (_, Presence::InMatch) => Color::srgba(1., 0.69, 0.34, 0.9),
-            _ => continue,
+            (true, Presence::InPractice) => Color::srgba(0.44, 1., 0.96, 0.84),
+            (true, Presence::InMatch) => Color::srgba(1., 0.69, 0.34, 0.9),
+            _ => Color::srgba(0.66, 0.74, 0.95, 0.78),
         };
-        let offset = if k.is_multiple_of(2) { -1. } else { 1. } * (47. + 17. * (k / 2) as f32);
-        let pos = Vec2::new(256. + offset, 196. - ((k / 2) % 2) as f32 * 9.);
+        let pos = names::ghost_place(k);
         projections[k] = Some(Projection { pos, color });
-        k += 1;
+        tags.push(Tag {
+            foot: names::ghost_foot(pos),
+            name: g.name,
+            note: Some(g.note),
+            color: color.with_alpha(1.),
+            ghost: true,
+        });
     }
-    projections
+    (projections, tags)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn animate(
     time: Res<Time<Real>>,
     cfg: Res<crate::config::Config>,
     actors: Res<Actors>,
     lab: Res<Lab>,
     mut memory: Local<Memory>,
+    mut patience: Local<names::Patience>,
+    mut tags: ResMut<Tags>,
+    theme: Option<Res<crate::ui_view::theme::Theme>>,
     mut marks: Query<(&Mark, &mut Sprite, &mut Transform, &mut Visibility)>,
     _main: bevy::ecs::system::NonSendMarker,
 ) {
     let mut portals = [None; PARTY];
     let mut crafting = [None; PARTY];
     let mut active = false;
+    let seat_color = |seat| {
+        theme
+            .as_ref()
+            .map_or(Color::WHITE, |t| t.player_color(seat))
+    };
+    tags.0.clear();
     core::with(|c| {
         let Some(party) = c.shell.model.party() else {
             return;
@@ -163,7 +221,21 @@ pub(super) fn animate(
         if lab.shared && lab.visible {
             active = true;
             memory.update(actors.match_generation, &actors, time.delta_secs());
-            portals = portal_positions(party, c.shell.model.party_member_id());
+            super::shared::with_names(|roster| {
+                (portals, tags.0) = party_marks(
+                    party,
+                    c.shell.model.party_member_id(),
+                    roster,
+                    &actors,
+                    &mut patience,
+                    seat_color,
+                    time.delta_secs(),
+                );
+            });
+            // An open panel or editor covers the room.
+            if !lab.active() {
+                tags.0.clear();
+            }
         } else {
             crate::play::practice::with_roster(|generation, names| {
                 active = true;
@@ -198,6 +270,18 @@ pub(super) fn animate(
                     color: Color::srgba(0.45, 1., 0.95, remaining / FLASH_TIME),
                 })
             }
+            Mark::Halo(i) if active && lab.shared && lab.visible => actors
+                .artificers
+                .iter()
+                .find(|a| {
+                    a.alive
+                        && a.seat != actors.local_seat
+                        && a.seat.is_some_and(|s| usize::from(s.0) == i)
+                })
+                .map(|a| Projection {
+                    pos: Vec2::new(a.pos.x as f32, a.pos.y as f32 - 3.),
+                    color: seat_color(i).with_alpha(0.55),
+                }),
             _ => None,
         };
         if let Some(p) = projection {
