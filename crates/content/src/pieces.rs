@@ -127,3 +127,38 @@ fn parse(t: &Tables, level: &LevelData, key: BlobHash, text: &str) -> Result<Set
     }
     Ok(Set{level:key,size:(level.w,level.h),pieces})
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn declarations_reject_overlap_bad_anchors_wrong_cargo_and_version() {
+        let t=crate::compile(&crate::load(&crate::builtin::files()).unwrap()).unwrap();
+        let (map,key)=&maps().unwrap()[0];
+        let original:serde_json::Value=serde_json::from_str(SOURCES[0].1).unwrap();
+        let rejects=|file:&serde_json::Value| assert!(parse(&t,map,*key,&file.to_string()).is_err());
+        let mut wrong=original.clone();
+        wrong["version"]=json!(2);
+        rejects(&wrong);
+        let mut overlap=original.clone();
+        overlap["pieces"][2]=original["pieces"][1].clone();
+        rejects(&overlap);
+        for (field,v) in [
+            ("cargo",json!("w")),
+            ("supports",json!([])),
+            ("mask",json!({"at":[65535,0],"rows":["w"]})),
+            ("mask",json!({"at":[240,76],"rows":["w.w"]})),
+            ("mask",json!({"at":[240,76],"rows":["w".repeat(65)]})),
+            ("supports",json!([{"at":[91,75],"rows":["ww"],"anchor":"top"}])),
+        ] {
+            let mut file=original.clone();
+            file["pieces"][0][field]=v;
+            rejects(&file);
+        }
+        let mut too_many=original.clone();
+        too_many["pieces"]=json!(vec![original["pieces"][0].clone();MAX_PIECES+1]);
+        rejects(&too_many);
+    }
+}
