@@ -122,7 +122,16 @@ fn split(word: &str, room: f32) -> String {
             let (left, right) = (name_width(a), name_width(b));
             let root = matches!(
                 *b,
-                "ball" | "bolt" | "board" | "break" | "dart" | "head" | "storm" | "shot"
+                "ball"
+                    | "bolt"
+                    | "board"
+                    | "break"
+                    | "dart"
+                    | "draft"
+                    | "fall"
+                    | "head"
+                    | "storm"
+                    | "shot"
             ) || b.starts_with(char::is_uppercase);
             (
                 right > room,
@@ -196,6 +205,8 @@ mod tests {
         assert_eq!(short("Over and Under the"), None);
         for (input, expected) in [
             ("Down Under", "Down\nUnder"),
+            ("Sandfall", "Sand\nfall"),
+            ("Updraft", "Up\ndraft"),
             ("Eye of the Storm", "Eye\nStorm"),
             ("Steam Engine", "Steam\nEngine"),
             ("Ball of Fire 2", "Ball of\nFire 2"),

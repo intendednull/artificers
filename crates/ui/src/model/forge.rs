@@ -2025,7 +2025,7 @@ mod tests {
         use super::{BOLT, BOTH, MIST, pair_hints};
         let m = workshop();
         let t = &m.cat.tables;
-        let recipe = |s| content::starter::recipe(t, 0, s).unwrap();
+        let recipe = |s: &str| content::starter::recipe(t, 0, s).unwrap();
         let mut book = m.forge_preview().0.clone();
         let mist = "gas element:Electricity";
         let both = "ball element:Electricity on_impact gas element:Electricity";
