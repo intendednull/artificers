@@ -347,12 +347,6 @@ pub fn spawn_party_follow(
     let panel_item = items
         .iter()
         .find(|(_, id, _)| id.as_str() == "panel.party.follow");
-    let now_item = items
-        .iter()
-        .find(|(_, id, _)| matches!(id.as_str(), "btn.party.follow_now" | "btn.party.watch"));
-    let cancel_item = items
-        .iter()
-        .find(|(_, id, _)| id.as_str() == "btn.party.follow_cancel");
 
     let mut box_e = rg.spawn((
         Node {
@@ -415,11 +409,16 @@ pub fn spawn_party_follow(
             ..default()
         })
         .with_children(|btns| {
-            if let Some((_, id, n)) = now_item {
-                spawn_compact_action_btn(btns, ctx, id, n, live, true, false);
-            }
-            if let Some((_, id, n)) = cancel_item {
-                spawn_compact_action_btn(btns, ctx, id, n, live, false, false);
+            for (_, id, n) in items {
+                if id.as_str() == "panel.party.follow" {
+                    continue;
+                }
+                if n.role == ui::Role::Button {
+                    let primary = id.as_str() != "btn.party.follow_cancel";
+                    spawn_compact_action_btn(btns, ctx, id, n, live, primary, false);
+                } else {
+                    view::widget(btns, ctx, id, n, live);
+                }
             }
         });
     });

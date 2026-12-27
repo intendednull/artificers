@@ -24,7 +24,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Burning",
-        summary: "Deals 10 Burn damage at turn start or every 2s in Live Trial. Ignites fuel. In turn-based matches, all damage over time takes at most 100 health until your own turn ends.",
+        summary: "Deals Burn damage twice a second: through your own turn, or all the time in a Live Trial. Ignites fuel. Different kinds of damage add up; of one kind only the strongest counts.",
     },
     KeywordEntry {
         key: "Frozen",
@@ -36,15 +36,15 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Shocked",
-        summary: "Conducted electrical surge; deals double damage to Wet targets.",
+        summary: "Wet targets take double Shock damage.",
     },
     KeywordEntry {
         key: "Corroding",
-        summary: "Acid deals 8 damage at turn start or every 2s in Live Trial.",
+        summary: "Acid deals Corrode damage during your turn or throughout a Live Trial.",
     },
     KeywordEntry {
         key: "Chilled",
-        summary: "Cold stain that slows movement and leaves surfaces icy.",
+        summary: "Cold stain that slows your walk, in your own next turn too.",
     },
     KeywordEntry {
         key: "Slimed",
@@ -52,7 +52,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Choking",
-        summary: "Toxic cloud that suffocates artificers and flash-ignites on sparks.",
+        summary: "Toxic gas deals Choke damage and flash-ignites on sparks.",
     },
     KeywordEntry {
         key: "Polymorphed",
@@ -735,12 +735,16 @@ pub fn stain_summary(stain: &str) -> &'static str {
 mod tests {
     use super::*;
 
-    /// Every Lava tooltip expands Burning, so the limit is said there, once.
+    /// Every Lava tooltip expands Burning, so the rule is said there, once.
     #[test]
-    fn burning_states_the_real_limit_on_damage_over_time() {
-        let limit = format!("at most {} health until", sim::LINGER_LIMIT);
-        assert!(lookup("Burning").unwrap().contains(&limit));
-        assert!(!material_summary("Lava").contains(&limit));
+    fn burning_states_how_often_the_world_hurts() {
+        assert_eq!(
+            sim::TICKS_PER_SECOND / sim::DAMAGE_TICK,
+            2,
+            "the text says twice"
+        );
+        assert!(lookup("Burning").unwrap().contains("twice a second"));
+        assert!(!material_summary("Lava").contains("twice a second"));
     }
 
     #[test]

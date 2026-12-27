@@ -11,6 +11,7 @@ import { matchKeepsRunning } from './feedback-e2e.mjs';
 import { assertLabHome } from './hub-e2e.mjs';
 import { describeTrace, installTrace } from './page-trace.mjs';
 import { tapTouch } from './walk-input.mjs';
+import { missingPartyControls } from './watching-e2e.mjs';
 
 const HOME = 'screen.title';
 const HUD = 'screen.match_hud';
@@ -125,7 +126,7 @@ export async function runSharedLab({
       const safe = await page.eval(`(() => {
         const ui = window.__artificers_ui;
         const s = ui.snapshot();
-        if (!ui.view().synced || s.open_modals.length) return false;
+        if (!ui.view().synced || (s.open_modals.length && s.open_modals.join() !== 'modal.post_match')) return false;
         if (s.active_screen === 'screen.title' && window.__artificers_party?.in_party
             && !s.nodes['badge.party.code']?.bounds) return false;
         return (${coverCodes})();
@@ -189,7 +190,7 @@ export async function runSharedLab({
       name + ' did not enter the live guest shell with a clean URL');
     await acceptWelcome({ send, evaluate, sid: sessionId, mobile: touch,
       party: invite ? 'fresh' : undefined,
-      name: watching ? {host: 'Mara', coded: 'Sol', linked: 'Moonstone'}[name]
+      name: watching ? {host: 'Mara', coded: 'Sol', linked: process.env.WATCH_WIDE ? 'W'.repeat(16) : 'Moonstone'}[name]
         : touch ? 'Moonstone' : temporary ? 'Skyglass' : undefined,
       checkpoint: s => inspect(p, s),
       beforeChoice: async () => requireState(await p.eval('window.__welcomeContacts() === 0'),
@@ -210,7 +211,7 @@ export async function runSharedLab({
       await frames(p);
       const s = await p.snap();
       inspect(p, s);
-      requireState(s.nodes['badge.party.code']?.value === invite && s.nodes['list.party.members']?.value?.includes('Moonstone (You)'),
+      requireState(s.nodes['badge.party.code']?.value === invite && s.nodes['list.party.members']?.value?.includes((process.env.WATCH_WIDE ? 'W'.repeat(16) : 'Moonstone') + ' (You)'),
         'Touch guest did not join under the chosen name');
     }
     return p;
@@ -260,6 +261,10 @@ export async function runSharedLab({
       if (skipIf?.(s)) return 'skip';
       const n = s.nodes[id];
       if (!(n?.enabled && n.bounds?.w > 0 && n.bounds.h > 0)) return false;
+      if (id.includes('.party.')) {
+        const missing = missingPartyControls(s);
+        requireState(!missing.length, p.name + ' party controls missing ' + missing.join(', '));
+      }
       inspect(p, s);
       return n.bounds;
     };
@@ -375,6 +380,9 @@ export async function runSharedLab({
     const tapped = Date.now();
     await until(p.name + ' Party panel after one press', async () =>
       (await p.snap()).open_modals.join() === 'modal.party', 5000);
+    await frames(p);
+    const missing = missingPartyControls(await p.snap());
+    requireState(!missing.length, p.name + ' party panel missing ' + missing.join(', '));
     log(p.name + ' Party panel open ' + (Date.now() - tapped) + ' ms after the press');
   }
 

@@ -2,5 +2,5 @@
 // (CD: "or Acid on Ice/Metal maps" needs a per-level choice; not modelled yet.)
 [
   // The tide burns at its own rate, whatever pooled Lava does: it has to end the match.
-  LavaTide(rise_px: 14, mat: Lava, warning_rounds: 1, hp_per_second: 30),
+  LavaTide(rise_px: 14, mat: Lava, warning_rounds: 1, per_tick: 15),
 ]

@@ -1,5 +1,13 @@
 // Three isolated pages on the local relay. The shared Lab harness masks
 // invitations before screenshots and keeps URLs and credentials out of logs.
+// Read every offered action from the model, including disabled ones. A
+// renderer that forgets a control leaves the model node without a rectangle.
+export function missingPartyControls({ nodes }) {
+  const passive = new Set(['Badge', 'List', 'Panel', 'Readout', 'Error', 'Modal', 'Toast', 'Hud']);
+  return Object.entries(nodes).filter(([id, n]) => id.split('.')[1] === 'party'
+    && !passive.has(n.role) && !(n.bounds?.w > 0 && n.bounds.h > 0)).map(([id]) => id);
+}
+
 export async function runWatching({ host, spectator, guest, until, hit, phase, shot, inspect,
   requireState, chargedShot, reload, frames, openParty, mobile, safeArea }) {
   const players = [host, guest], all = [...players, spectator];
@@ -9,9 +17,15 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   const games = group => Promise.all(group.map(p => p.game()));
   const names = s => s.nodes['btn.hud.watchers']?.tooltip?.summary;
   const check = async () => {
+    await until('watcher has played the opening history', async () => {
+      const g = await spectator.game();
+      return g.running && !g.catching_up;
+    });
+    await frames(spectator);
     const states = await until('one named watcher on every page', async () => {
       const snapshots = await views(all);
-      return snapshots.every(s => names(s) === 'Moonstone') && snapshots;
+      const expected = process.env.WATCH_WIDE ? 'W'.repeat(13) + '…' : 'Moonstone';
+      return snapshots.every(s => names(s) === expected) && snapshots;
     });
     const s = states[2];
     requireState(!Object.keys(s.nodes).some(id => /spell|utility|aim|cooldown|touch\.pass/.test(id)),
@@ -33,13 +47,27 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   await Promise.all(players.map(p => hit(p, 'btn.lobby.toggle_ready', s => s.nodes['btn.lobby.toggle_ready']?.selected)));
   await hit(host, 'btn.lobby.start_match');
   phase('watch from the Lab');
-  await until('running match prompt', async () => (await spectator.snap()).nodes['btn.party.watch']?.bounds);
-  await frames(spectator, 4);
-  await shot(spectator, 'watch-lab');
+  await until('watchable match', async () => (await spectator.snap()).nodes['btn.party.watch']);
+  await frames(spectator);
+  const missing = missingPartyControls(await spectator.snap());
+  if (!missing.length) {
+    await shot(spectator, 'watch-lab');
+    await hit(spectator, 'btn.party.watch');
+    await check();
+    await hit(spectator, 'btn.hud.leave');
+    await until('both players see the watcher leave', async () => (await views(players)).every(s => !names(s)));
+  }
+  // Check the panel even if the Lab banner omitted the action.
+  phase('watch from the party panel');
+  await openParty(spectator);
   await hit(spectator, 'btn.party.watch');
   await check();
+  requireState(!missing.length, 'Party banner missing ' + missing.join(', '));
   await shot(host, 'watch-player');
   await shot(spectator, 'watch-hud');
+  await hit(host, 'btn.hud.watchers');
+  await frames(host);
+  await shot(host, 'watch-names');
   if (mobile) {
     for (const [width, height] of [[844,390], [667,375]]) {
       await spectator.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
@@ -50,21 +78,27 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
       await shot(spectator, 'watch-' + width);
     }
   }
-  phase('leave, rejoin through the party panel and reload');
-  await hit(spectator, 'btn.hud.leave');
-  await until('both players see the watcher leave', async () => (await views(players)).every(s => !names(s)));
-  await openParty(spectator);
-  await hit(spectator, 'btn.party.watch');
-  await check();
+  phase('reload while watching');
   await reload([spectator]);
   await check();
+  await shot(spectator, 'watch-reload');
   phase('observe a cast and compare all three hashes');
   const caster = await until('a player can cast', async () => {
     const states = await games(players);
     return players[states.findIndex(g => g.driver === 'human' && g.phase === 'Action' && g.player_alive)];
   });
   const before = await caster.game();
-  await chargedShot(caster);
+  const aim = type => caster.send('Input.dispatchMouseEvent', {
+    type, x: caster.width * 0.63, y: caster.height * 0.34, button: 'left', buttons: type === 'mousePressed' ? 1 : 0,
+    clickCount: 1,
+  });
+  await aim('mousePressed');
+  try {
+    await frames(caster, 5);
+    await shot(spectator, 'watch-aim');
+  } finally {
+    await aim('mouseReleased');
+  }
   await until('cast', async () => (await caster.game()).cast_seq > before.cast_seq);
   await until('matching turn hashes', async () => {
     const states = await games(all);
@@ -75,6 +109,8 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   phase('result and next party room');
   for (const id of ['btn.hud.pause', 'btn.pause.forfeit', 'btn.forfeit.confirm']) await hit(guest, id, post);
   await until('three results', async () => (await views(all)).every(post));
+  await frames(spectator);
+  await shot(spectator, 'watch-result');
   const final = await games(players);
   requireState(final[0].hash && final[0].hash === final[1].hash, 'Players disagree at result');
   await hit(host, 'btn.post.rematch');

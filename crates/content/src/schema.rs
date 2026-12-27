@@ -203,14 +203,9 @@ pub struct Stain {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContactDamage {
-    pub hp_per_second: u16,
+    /// Health lost in each `sim::DAMAGE_TICK` spent touching it.
+    pub per_tick: u16,
     pub kind: DamageKind,
-    /// Per-turn cap (P3b, Neon's F6/N4 ruling): `Some(n)` limits the damage a artificer takes
-    /// from touching *capped* materials to `n` HP per turn (after status scaling). All capped
-    /// materials share one per-artificer counter that resets at every turn start; each caps it at
-    /// its own `n`. `None`: only `sim::LINGER_LIMIT` applies (Lava, Acid, Electricity).
-    #[serde(default)]
-    pub turn_cap: Option<u16>,
 }
 
 /// Presentation of a material (tech §11.1). Never reaches the sim or `content_hash`.
@@ -481,12 +476,12 @@ pub struct Utility {
 /// `sim::tables::CalamityProps`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CalamityDef {
-    /// `LavaTide(rise_px: 14, mat: Lava, warning_rounds: 1, hp_per_second: 30)`.
+    /// `LavaTide(rise_px: 14, mat: Lava, warning_rounds: 1, per_tick: 15)`.
     LavaTide {
         rise_px: u16,
         mat: Name,
         warning_rounds: u8,
-        hp_per_second: u16,
+        per_tick: u16,
     },
 }
 
@@ -572,7 +567,7 @@ mod tests {
               aux: Budget(4),
               surface: None,
               stain: Some((kind: Corroding, rate: 12)),
-              contact_damage: Some((hp_per_second: 4, kind: Corrode)),
+              contact_damage: Some((per_tick: 5, kind: Corrode)),
               rubble: None, collapses: false,
               render: (palette: ["#7CFC00", "#66E000", "#93FF2B", "#58C800"], emissive: 40, edge: Soft, anim: Bubble),
               obs: (priority: 8, hazard: Corrode),

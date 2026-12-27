@@ -1,5 +1,5 @@
 //! TF-2 Agent, Proto & Headless Tactical Bot verification for `Act::CastStroke`, `OBS_VERSION`,
-//! `PROTO_VERSION` (6 at TF-2, now 8), and the `Geoclast` 4th starter book.
+//! `PROTO_VERSION` (6 at TF-2, now 9), and the `Geoclast` 4th starter book.
 
 use std::sync::Arc;
 
@@ -150,6 +150,12 @@ fn tactical_geoclast_bots_use_paint_dig_and_authored_stamps() {
         ("gallows_bridges", 704),
         ("drowned_apothecary", 705),
         ("gallows_bridges", 706),
+        ("drowned_apothecary", 707),
+        ("gallows_bridges", 708),
+        ("drowned_apothecary", 709),
+        ("gallows_bridges", 710),
+        ("drowned_apothecary", 711),
+        ("gallows_bridges", 712),
     ] {
         let mut spec = MatchSpec::duel(map, seed, SeatKind::Bot(Tactical), SeatKind::Bot(Tactical));
         spec.books = vec![Some("Geoclast".into()), Some("Geoclast".into())];

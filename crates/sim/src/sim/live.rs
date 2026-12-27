@@ -23,7 +23,7 @@ use crate::{
 
 // ------------------------------------------------------------------------ constants (§2.2, §2.3)
 
-/// Maximum awake cells scanned per tick in Live Trial / open Sandbox (`live-and-wego-spec.md` §2.3).
+/// Maximum woken cells scanned per tick in Live Trial / open Sandbox (`live-and-wego-spec.md` §2.3).
 /// Calibrated from S/M/L native + `wasm32-wasip1` continuous-casting benchmarks.
 pub const LIVE_CELL_BUDGET: u32 = 24_576;
 
@@ -128,7 +128,7 @@ pub(super) struct LiveState {
     pub seat_no_cooldowns: [bool; MAX_SEATS],
     /// Deterministic rotating chunk cursor for `ca_step_budgeted`.
     pub ca_cursor: u16,
-    /// Per-tick awake cell budget (defaults to [`LIVE_CELL_BUDGET`]).
+    /// Per-tick budget of woken cells (defaults to [`LIVE_CELL_BUDGET`]).
     pub ca_budget: u32,
     /// Ticks since the last 120-tick status DoT / contact-cap reset (`0..120`).
     pub status_ticks: u16,
@@ -200,12 +200,12 @@ impl Sim {
         self.state.live.as_ref().is_some_and(|live| live.lab_walk)
     }
 
-    /// Current per-tick awake cell budget (Live / open Sandbox), or `u32::MAX` in Turn-Based.
+    /// Current per-tick budget of woken cells (Live / open Sandbox), or `u32::MAX` in Turn-Based.
     pub fn live_cell_budget(&self) -> u32 {
         self.state.live.as_ref().map_or(u32::MAX, |l| l.ca_budget)
     }
 
-    /// Overrides the per-tick awake cell budget for Live / open Sandbox (clamped to `1024..=w*h`).
+    /// Overrides the per-tick budget of woken cells for Live / open Sandbox (clamped to `1024..=w*h`).
     ///
     /// **Determinism warning:** This is match/room-wide deterministic configuration and must be
     /// identical on every peer — **never** expose it as a per-client setting, or clients will
@@ -523,6 +523,8 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_start();
         self.announce_live(out);
+        self.stands = false;
+        self.start_damage_tick();
 
         let kind = self
             .state
@@ -611,7 +613,7 @@ impl Sim {
         }
         #[cfg(feature = "profile")]
         self.prof_mark(4);
-        self.contact_artificers(out);
+        self.contact_artificers(None, out);
         #[cfg(feature = "profile")]
         self.prof_mark(5);
 
@@ -1088,9 +1090,8 @@ impl Sim {
             let tables = self.tables.clone();
             for i in 0..self.state.artificers.len() {
                 let mut w = self.state.artificers[i];
-                w.capped_contact = 0;
                 if w.standing() {
-                    status::turn_start(&tables, &mut w, false, out);
+                    status::fade(&tables, &mut w, out);
                 }
                 self.state.artificers[i] = w;
             }
@@ -1232,9 +1233,7 @@ impl Sim {
             w.alive = true;
             w.fall_top = py;
             w.stride = 0;
-            w.contact_acc = 0;
-            w.capped_contact = 0;
-            w.lingered = 0;
+            w.dealt = Default::default();
             w.stuck = 0;
             w.reel = 0;
             w.reel_x = 0;

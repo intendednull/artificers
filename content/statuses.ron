@@ -9,11 +9,11 @@
   Status(kind: Oiled, threshold: 30, duration_turns: 3,             // threshold, duration TUNE(neon)
          modifiers: [MoveSpeedPct(15), DamageTakenPct(kind: Burn, pct: 100)]),
   Status(kind: Burning, threshold: 40, duration_turns: 2,           // threshold TUNE(neon)
-         modifiers: [StartOfTurnDamage(10)]),
+         modifiers: [DamagePerTick(1)]),
   Status(kind: Corroding, threshold: 25, duration_turns: 1,         // threshold, duration TUNE(neon)
-         modifiers: [StartOfTurnDamage(8)]),
+         modifiers: [DamagePerTick(1)]),
   Status(kind: Choking, threshold: 30, duration_turns: 1,           // TF-Sim-Polish: ToxicGas choke
-         modifiers: [StartOfTurnDamage(8)]),
+         modifiers: [DamagePerTick(1)]),
   Status(kind: Chilled, threshold: 40, duration_turns: 1,           // TF-Sim-Polish: Cryo chill
          modifiers: [MoveSpeedPct(-25)]),
 ]

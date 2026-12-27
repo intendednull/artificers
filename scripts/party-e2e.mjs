@@ -84,7 +84,7 @@ export function coverCodes() {
   const ui = window.__artificers_ui.snapshot();
   // The active modal omits the underlying screen's bounds. A translucent
   // backdrop can still show its invite, so never capture a modal.
-  if (ui.open_modals.length) return false;
+  if (ui.open_modals.length && !(ui.active_screen === 'screen.match_hud' && ui.open_modals.join() === 'modal.post_match')) return false;
   for (const id of ['badge.party.code', 'readout.party.code', 'badge.lobby.room_code', 'panel.party.follow']) {
     if (!ui.nodes[id]) continue;
     // Only the running match prompt has no room code. Keep the Watch button in view.

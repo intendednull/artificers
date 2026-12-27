@@ -582,9 +582,8 @@ mod tests {
             phase: Phase::Liquid,
             density: 200,
             contact_damage: Some(ContactDamage {
-                hp_per_second: 12,
+                per_tick: 6,
                 kind: DamageKind::Burn,
-                turn_cap: None,
             }),
             ..base
         });

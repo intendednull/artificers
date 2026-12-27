@@ -166,7 +166,7 @@ The array is also the GPU texture format (`Rgba8Uint`), so rendering uploads sim
 - **Scan:** only chunks with a non-empty dirty rectangle, rows bottom to top, x direction alternating by tick parity. A cell written this tick into a position the scan has not reached yet gets the `MOVED` flag, and the scan clears the flag on arrival instead of updating the cell again; this covers rising gases in a bottom-up scan. **`MOVED` is clear on every cell between ticks** (INV-4): a write into a position the scan will not reach this tick (a sleeping chunk, outside the dirty rectangle) must not set it.
 - **Movement:** powders fall, then slide diagonally; liquids fall, then spread up to `flow` cells; gases rise and drift. Denser displaces lighter by swapping. Wind biases the direction choice for materials with `wind > 0`.
 - **Reactions:** each updated cell samples one random 4-neighbour and looks up a dense `N×N` pair table. Entries carry a probability (`u16` threshold), result materials or flag changes, optional spawned by-products, optional aux consumption and an optional `Effect`.
-- **Unwoken cells:** a dirty rectangle also covers cells that nothing woke. The scan leaves them out: nothing beside them changed, so their update would do nothing (`Sim::ca_scan` has the argument). Which cells were woken is kept beside the rectangles as one bit per cell, outside state, hashes and snapshots; a restored sim always visits whole rectangles, with the same results, because a snapshot could hold a sleeping cell that ought to fall. Debug builds run every visit left out and panic if it did something. **Every write that can give a neighbour something to do must wake it.**
+- **Unwoken cells:** a dirty rectangle also covers cells that nothing woke. The scan leaves them out: nothing beside them changed, so their update would do nothing (`Sim::ca_scan` has the argument). Since SIM 42 the woken cells, one bit each, are the state that is hashed and written to snapshots; the rectangle is only the box round them. The Live Trial's cell budget counts woken cells. Debug builds run every visit left out and panic if it did something, except in a restored sim: a snapshot can hold anything, but all who restore it still agree. **Every write that can give a neighbour something to do must wake it.**
 - **Keep-awake rule:** a cell re-marks itself dirty if any 4-neighbour pair has a table entry, or if it has a running lifetime, decay, burn or charge timer. Without this, a low-probability reaction (acid on stone) freezes the first time its roll fails and the chunk sleeps.
 - **Bounds** (Neon's ruling after the first QA round: only the bottom edge is lethal). Cells leaving the left, right or bottom edge are deleted; the top edge is a ceiling for cells. Wizards are clamped at the left, right and top edges, which act as walls and a ceiling for them, so hovering never carries a wizard out of the arena; they are rung out only by falling through the bottom (the abyss). Projectiles and other bodies despawn when they leave by the left, right or bottom edge, and may arc above the top and return.
 
@@ -190,7 +190,7 @@ The array is also the GPU texture format (`Rgba8Uint`), so rendering uploads sim
 2. **Wizards:** movement intents, auto-step, hover, casting (spawns bodies or effects).
 3. **Bodies:** integrate, collide, fire triggers, enqueue effects.
 4. **Effects:** drain the queue up to budget: `Explode`, `SpawnCells`, `Conduct` (flood through conductive cells, radius and cell caps), `FlashFill` (connected gas cloud), `Warp`, `Polymorph`, `Impulse`.
-5. **CA step** over awake chunks; reactions may enqueue effects for the next tick.
+5. **CA step** over awake chunks; reactions may enqueue effects for the next tick. While somebody aims only falling and flowing go on (CD §2.4); the rest waits awake.
 6. **Wizard–world contact:** stains, contact damage, status timers, ring-out.
 7. **Turn machine:** timers, quiescence test, transitions, sudden-death director, win check. Emits `SimEvent`s.
 
@@ -260,14 +260,14 @@ Material(
   aux: Budget(4),                                // None | Lifetime(min, max, on_expire) | Decay(p, on_expire) | Budget(n)
   surface: None,                                 // solids: Some((friction: 20, bounce: 0))
   stain: Some((kind: Corroding, rate: 12)),      // gauge points per contact tick
-  contact_damage: Some((hp_per_second: 4, kind: Corrode)),   // optional turn_cap: Some(n), see below
+  contact_damage: Some((per_tick: 5, kind: Corrode)),        // health in each damage tick, see below
   rubble: None, collapses: false,
   render: (palette: ["#7CFC00", "#66E000", "#93FF2B", "#58C800"], emissive: 40, edge: Soft, anim: Bubble),
   obs: (priority: 8, hazard: Corrode),           // drives downsampling and hazard summaries (§5.2)
 )
 ```
 
-`contact_damage.turn_cap` (default `None`) limits what a wizard takes per turn from touching capped materials (Fire and Ember, 20 each). All capped materials share one per-wizard counter in sim state, reset at every turn start (any seat's); a material stops hurting once the counter reaches that material's own cap. The counter counts damage dealt, after status scaling. There is no cap in Sandbox, which has no turns. Burning cells touch as `flags.burning_as`, so they inherit its cap.
+`contact_damage.per_tick` is what the material takes in one `sim::DAMAGE_TICK` (30 ticks), before statuses. Each wizard keeps what every damage kind has dealt in the current tick (`Artificer::dealt`, state); a hit lands only for what it is above that, so the strongest of a kind counts and the order of hits doesn't matter. In turn-based matches reactions, gas and this damage run on the turn's own clock (`TurnState::world`, `Sim::world_stands`). The rules are in CD §2.4.
 
 ### 3.2 Reactions
 
