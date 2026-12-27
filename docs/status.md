@@ -736,11 +736,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   and Geyser on 7 of 10. So its judging is not the reason. They need the rival close, or a second spell to set them off, which the bot doesn't plan for.
   All but Burning Veil have new recipes since 2026-12-25. It still hardly casts Sandfall: 6 times in 240 duels.
   Since 2026-12-26 it also drops it as cover where that closes a rival's line, which is rare: 7 times in 456 turns.
-- **How the new Live Trial bots measure up** (2026-12-26, `live_trials`, 240 trials for each line-up, uncertainty about 6 points). A beginner stand-in
+- **How the new Live Trial bots measure up** (2026-12-26, `live_trials`, 240 trials for each line-up, uncertainty about 6 points; measured on
+  SIM 41, before v0.42.0, and to be repeated on SIM 43). A beginner stand-in
   wins 56% against two Easy Bots, 52% before: about the same, and the aim was 55%. Trials in which nobody casts for eight seconds fell from
   about a quarter to a tenth; the aim was a twentieth. Unforced falls into pits fell from 8.5 to 3.5 per 100 knockouts for Tactical and from 7.2 to
   4.4 for Easy.
-- **Standing still wins too often in a Live Trial** (2026-12-26). Somebody who never presses a key wins 47 to 61% against two to five bots
+- **Standing still wins too often in a Live Trial** (2026-12-26, also measured on SIM 41). Somebody who never presses a key wins 47 to 61% against two to five bots
   (`live_trials`, 240 trials for each line-up), down from 55 to 72%, where 17 to 33% would be even. The bots wear each other down and the
   last one, mostly with one life, meets a player with two. Going after whoever has most lives, and getting stuck less, changed nothing
   measurable (branch `sim/live-way`). More skill won't do it alone: consider a reason to leave the hiding place, such as points for
