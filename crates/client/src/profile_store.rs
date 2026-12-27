@@ -2160,4 +2160,175 @@ mod tests {
         let (_, s) = load(&backup(&w));
         assert_eq!(names(&s), want);
     }
+    fn review_list(n: usize) -> (Workshop, MemStorage) {
+        let (mut w, mut s) = load(&[]);
+        let mut list = wire(&s);
+        list.entries = (0..n as u32)
+            .map(|h| WireEntry {
+                handle: Some(h),
+                book: book(&format!("Test {h}")),
+                changed: true,
+                ..Default::default()
+            })
+            .collect();
+        list.chosen = (Some(0), None);
+        keep(&mut w, &mut s, list);
+        load(&backup(&w))
+    }
+
+    #[test]
+    fn review_other_tab_selecting_a_book_keeps_my_reorder() {
+        let (mut a, sa) = review_list(3);
+        let base = backup(&a);
+        let (mut b, sb) = load(&base);
+        let mut ma = wire(&sa);
+        let mut mb = wire(&sb);
+        ma.entries.swap(1, 2);
+        mb.chosen = (mb.entries[1].handle, None);
+        let at = now();
+        a.keep_books(&proto::encode(&ma), at).unwrap();
+        b.keep_books(&proto::encode(&mb), at + 1).unwrap();
+        let merged = b.reconcile(&base, &backup(&a), at + 2).unwrap();
+        let (_, out) = load(&merged);
+        assert_eq!(shown(&out).2, "Test 1");
+        assert_eq!(names(&out), ["Test 0", "Test 2", "Test 1"]);
+    }
+
+    #[test]
+    fn review_conflicting_edits_keep_the_chosen_recipe() {
+        let (mut a, sa) = review_list(2);
+        let base = backup(&a);
+        let (mut b, sb) = load(&base);
+        let mut ma = wire(&sa);
+        let mut mb = wire(&sb);
+        ma.entries[1].book = book("Chosen");
+        ma.entries[1].changed = true;
+        ma.chosen = (ma.entries[1].handle, None);
+        mb.entries[1].book = book("Other");
+        mb.entries[1].changed = true;
+        let at = now();
+        a.keep_books(&proto::encode(&ma), at).unwrap();
+        b.keep_books(&proto::encode(&mb), at + 1).unwrap();
+        let merged = b.reconcile(&base, &backup(&a), at + 2).unwrap();
+        let (_, out) = load(&merged);
+        let (_, list, chosen) = shown(&out);
+        assert!(list.contains(&"Chosen".to_string()) && list.contains(&"Other".to_string()));
+        assert_eq!(chosen, "Chosen", "{list:?}");
+    }
+
+    #[test]
+    fn review_two_intentional_identical_books_survive_unrelated_tab_updates() {
+        let (mut a, mut sa) = review_list(2);
+        save(&mut a, &mut sa, "book.1", &book("Test 0"));
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        assert_eq!(names(&sb), ["Test 0", "Test 0"]);
+        save(&mut a, &mut sa, keys::DISPLAY_NAME, b"Left");
+        save(&mut b, &mut sb, keys::DISPLAY_NAME, b"Right");
+        let merged = b.reconcile(&base, &backup(&a), now()).unwrap();
+        assert_eq!(names(&load(&merged).1), ["Test 0", "Test 0"]);
+    }
+
+    #[test]
+    fn review_a_full_legacy_profile_only_needs_one_removal_to_add_one() {
+        for n in [124, 128] {
+            let (mut w, _) = review_list(n);
+            w.doc.fields.retain(|f| f.key != file::FIELD_CODEX);
+            let (_, s) = load(&backup(&w));
+            let (model, list, chosen) = shown(&s);
+            assert_eq!(chosen, "Test 0");
+            assert_eq!(list.len(), n + READY.len());
+            assert_eq!(list.last().unwrap(), &format!("Test {}", n - 1));
+            let mut codex = model.codex().clone();
+            codex.entries.pop();
+            assert!(
+                !codex.is_full(),
+                "after a removal from {n}, still full with {} rows",
+                codex.entries.len()
+            );
+        }
+    }
+
+    #[test]
+    fn review_full_import_preserves_order_and_equipment_on_conflict() {
+        let (mut local, s) = review_list(128);
+        let (mut incoming, mut other) = load(&backup(&local));
+        save(&mut incoming, &mut other, "book.0", &book("Incoming"));
+        for i in &mut local.doc.items {
+            i.updated = now().saturating_sub(100);
+        }
+        let before = names(&s);
+        local.preview(&backup(&incoming), now()).unwrap();
+        local.apply(false, now()).unwrap();
+        let (_, out) = load(&backup(&local));
+        let after = names(&out);
+        assert_eq!(after.len(), 128);
+        assert!(after.contains(&before[0]));
+        assert_eq!(
+            shown(&out).2,
+            before[0],
+            "first={:?} last={:?}",
+            after.first(),
+            after.last()
+        );
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn review_unknown_order_field_survives_a_book_edit() {
+        let (mut w, _) = review_list(2);
+        let future = vec![2, 5, 4, 3];
+        set_field(&mut w.doc, file::FIELD_CODEX, future.clone(), now());
+        let (mut reopened, mut s) = load(&backup(&w));
+        save(&mut reopened, &mut s, "book.0", &book("Changed"));
+        assert_eq!(reopened.doc.field(file::FIELD_CODEX).unwrap().bytes, future);
+    }
+
+    #[test]
+    fn review_hand_edited_layout_does_not_duplicate_the_defaults() {
+        let (mut w, _) = review_list(1);
+        let mut layout = w.doc.codex_layout().unwrap();
+        let ready = file::CodexPlace {
+            item: None,
+            origin: Some("Ignis".into()),
+        };
+        layout.places.extend(vec![ready; 170]);
+        set_field(
+            &mut w.doc,
+            file::FIELD_CODEX,
+            layout.to_bytes().unwrap(),
+            now(),
+        );
+        let (_, s) = load(&backup(&w));
+        let (_, names, _) = shown(&s);
+        assert_eq!(names.iter().filter(|n| *n == "Ignis").count(), 1);
+    }
+
+    #[test]
+    fn review_native_session_retains_changes_without_claiming_persistence() {
+        let mut w = Workshop::start();
+        let mut mem = MemStorage::default();
+        w.populate(&mut mem);
+        save(&mut w, &mut mem, "book.0", &book("Temporary"));
+        assert!(w.session_only());
+        assert_eq!(names(&mem), ["Temporary"]);
+        assert_eq!(names(&load(&backup(&w)).1), ["Temporary"]);
+    }
+
+    #[test]
+    fn review_full_stale_tab_can_backup_a_conflicting_edit() {
+        let (mut a, mut sa) = review_list(128);
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        save(&mut a, &mut sa, "book.1", &book("Other tab"));
+        save(&mut b, &mut sb, keys::DISPLAY_NAME, b"Changed");
+        b.reconcile(&base, &backup(&a), now()).unwrap();
+        save(&mut b, &mut sb, "book.1", &book("Stale tab"));
+        assert!(
+            file::encode(&b.doc, now()).is_ok(),
+            "{} items, {}",
+            b.doc.item_counts().spellbooks,
+            b.state
+        );
+    }
 }
