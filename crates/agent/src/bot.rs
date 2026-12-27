@@ -58,7 +58,7 @@ const SELF_CLEARANCE: i32 = 40;
 const EASY_CARELESS_PCT: u32 = 12;
 const EASY_CLUMSY_PCT: u32 = 15;
 /// Spells Easy thinks through before it settles for the least painful, one turn replay each.
-const EASY_SECOND_THOUGHTS: usize = 3;
+const EASY_SECOND_THOUGHTS: usize = 1;
 /// How far ahead it thinks about one spell, and about all of them together, in ticks. A cloud
 /// takes about three seconds to do its worst. The bot plans within one frame of the browser, so the
 /// second figure is also what a plan may cost.
@@ -1117,7 +1117,7 @@ async fn easy_idle(
             allow_self_blast: true,
         };
         // A wasted turn, not a painful one.
-        if true {
+        if easy_harm(sim, info, me, step, EASY_SHRUG, &mut { EASY_FORESIGHT }).await <= EASY_SHRUG {
             return Some(vec![step]);
         }
     }
