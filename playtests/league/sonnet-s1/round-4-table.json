@@ -1,0 +1,682 @@
+[
+  {
+    "name": "Moles With Matches",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-06",
+    "points": 100,
+    "score": 46,
+    "matches": 24,
+    "places": [
+      10,
+      6,
+      5,
+      3
+    ],
+    "knockouts": 17,
+    "dealt": 2285,
+    "spells": [
+      {
+        "recipe": "ball homing_drift dig element:Gunpowder explosive power_up power_up power_up power_up",
+        "job": "shot",
+        "casts": 32,
+        "damage": 1292,
+        "winningCasts": 18
+      },
+      {
+        "recipe": "ball dig element:Gunpowder explosive power_up power_up power_up power_up",
+        "job": "shot",
+        "casts": 25,
+        "damage": 591,
+        "winningCasts": 16
+      },
+      {
+        "recipe": "ball homing_drift dig element:Gunpowder explosive power_up power_up power_up power_up",
+        "job": "shot",
+        "casts": 19,
+        "damage": 358,
+        "winningCasts": 12
+      },
+      {
+        "recipe": "ball dig element:Gunpowder explosive power_up cooldown_up",
+        "job": "shot",
+        "casts": 13,
+        "damage": 0,
+        "winningCasts": 10
+      },
+      {
+        "recipe": "ball dig element:Gunpowder explosive power_up power_up power_up",
+        "job": "shot",
+        "casts": 14,
+        "damage": 33,
+        "winningCasts": 10
+      },
+      {
+        "recipe": "brush:Stone range_up",
+        "job": "wall",
+        "casts": 3,
+        "damage": 0,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball lob warp",
+        "job": "move",
+        "casts": 14,
+        "damage": 11,
+        "winningCasts": 13
+      }
+    ]
+  },
+  {
+    "name": "Retirement Fireworks",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-09",
+    "points": 99,
+    "score": 41,
+    "matches": 24,
+    "places": [
+      7,
+      8,
+      4,
+      5
+    ],
+    "knockouts": 15,
+    "dealt": 2023,
+    "spells": [
+      {
+        "recipe": "ball element:Gunpowder explosive power_up on_impact liquid:Acid cooldown_up",
+        "job": "shot",
+        "casts": 27,
+        "damage": 1051,
+        "winningCasts": 8
+      },
+      {
+        "recipe": "ball element:Gunpowder explosive power_up on_impact ball element:Acid explosive cooldown_up",
+        "job": "shot",
+        "casts": 20,
+        "damage": 531,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "ball element:Gunpowder explosive cooldown_up",
+        "job": "shot",
+        "casts": 19,
+        "damage": 234,
+        "winningCasts": 6
+      },
+      {
+        "recipe": "ball lob element:Gunpowder explosive power_up cooldown_up",
+        "job": "shot",
+        "casts": 15,
+        "damage": 162,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "ball straight element:Gunpowder explosive power_up cooldown_up",
+        "job": "shot",
+        "casts": 11,
+        "damage": 9,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "brush:Stone range_up",
+        "job": "wall",
+        "casts": 3,
+        "damage": 0,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "ball warp",
+        "job": "move",
+        "casts": 22,
+        "damage": 36,
+        "winningCasts": 9
+      }
+    ]
+  },
+  {
+    "name": "Light Fuse, Leave",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-10",
+    "points": 98,
+    "score": 38,
+    "matches": 24,
+    "places": [
+      6,
+      7,
+      8,
+      3
+    ],
+    "knockouts": 12,
+    "dealt": 1263,
+    "spells": [
+      {
+        "recipe": "ball lob element:Gunpowder on_impact ball element:Lava",
+        "job": "shot",
+        "casts": 12,
+        "damage": 346,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "ball element:Gunpowder on_impact ball element:Lava size_up",
+        "job": "shot",
+        "casts": 14,
+        "damage": 175,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "ball lob element:Gunpowder explosive size_up power_up power_up cooldown_up",
+        "job": "shot",
+        "casts": 14,
+        "damage": 117,
+        "winningCasts": 8
+      },
+      {
+        "recipe": "ball element:Gunpowder explosive power_up power_up",
+        "job": "shot",
+        "casts": 17,
+        "damage": 163,
+        "winningCasts": 8
+      },
+      {
+        "recipe": "ball dig element:Gunpowder explosive size_up power_up cooldown_up",
+        "job": "shot",
+        "casts": 24,
+        "damage": 238,
+        "winningCasts": 12
+      },
+      {
+        "recipe": "ball element:Gunpowder bounce explosive size_up power_up",
+        "job": "shot",
+        "casts": 22,
+        "damage": 224,
+        "winningCasts": 11
+      },
+      {
+        "recipe": "ball lob warp",
+        "job": "move",
+        "casts": 24,
+        "damage": 0,
+        "winningCasts": 13
+      }
+    ]
+  },
+  {
+    "name": "Last Guest Standing",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-04",
+    "points": 100,
+    "score": 36.5,
+    "matches": 24,
+    "places": [
+      7,
+      5,
+      6,
+      6
+    ],
+    "knockouts": 17,
+    "dealt": 1986,
+    "spells": [
+      {
+        "recipe": "ball element:Gunpowder explosive on_impact ball element:Gunpowder explosive",
+        "job": "shot",
+        "casts": 21,
+        "damage": 1136,
+        "winningCasts": 8
+      },
+      {
+        "recipe": "ball element:Lava on_impact ball element:Gunpowder explosive",
+        "job": "shot",
+        "casts": 14,
+        "damage": 280,
+        "winningCasts": 6
+      },
+      {
+        "recipe": "ball lob element:Gunpowder explosive cooldown_up cooldown_up",
+        "job": "shot",
+        "casts": 23,
+        "damage": 416,
+        "winningCasts": 13
+      },
+      {
+        "recipe": "ball straight dig element:Gunpowder explosive cooldown_up",
+        "job": "shot",
+        "casts": 12,
+        "damage": 32,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball element:Gunpowder explosive cooldown_up",
+        "job": "shot",
+        "casts": 1,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball homing_drift element:Gunpowder explosive cooldown_up",
+        "job": "shot",
+        "casts": 15,
+        "damage": 122,
+        "winningCasts": 6
+      },
+      {
+        "recipe": "ball warp",
+        "job": "move",
+        "casts": 6,
+        "damage": 0,
+        "winningCasts": 2
+      }
+    ]
+  },
+  {
+    "name": "The Grey Sugar Bowl",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-07",
+    "points": 68,
+    "score": 36.5,
+    "matches": 24,
+    "places": [
+      6,
+      5,
+      9,
+      4
+    ],
+    "knockouts": 13,
+    "dealt": 1924,
+    "spells": [
+      {
+        "recipe": "ball element:Gunpowder explosive size_up power_up",
+        "job": "shot",
+        "casts": 21,
+        "damage": 682,
+        "winningCasts": 12
+      },
+      {
+        "recipe": "ball lob element:Gunpowder explosive size_up",
+        "job": "shot",
+        "casts": 12,
+        "damage": 76,
+        "winningCasts": 8
+      },
+      {
+        "recipe": "ball bounce element:Gunpowder explosive power_up",
+        "job": "shot",
+        "casts": 18,
+        "damage": 387,
+        "winningCasts": 11
+      },
+      {
+        "recipe": "ball dig element:Gunpowder explosive size_up power_up",
+        "job": "shot",
+        "casts": 22,
+        "damage": 687,
+        "winningCasts": 9
+      },
+      {
+        "recipe": "ball straight element:Gunpowder explosive power_up",
+        "job": "shot",
+        "casts": 10,
+        "damage": 81,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "brush:Stone range_up size_up",
+        "job": "wall",
+        "casts": 2,
+        "damage": 0,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball carry",
+        "job": "move",
+        "casts": 7,
+        "damage": 11,
+        "winningCasts": 4
+      }
+    ]
+  },
+  {
+    "name": "Banked Embers",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-08",
+    "points": 100,
+    "score": 35.5,
+    "matches": 24,
+    "places": [
+      4,
+      10,
+      5,
+      5
+    ],
+    "knockouts": 16,
+    "dealt": 2136,
+    "spells": [
+      {
+        "recipe": "ball element:Gunpowder on_impact ball straight explosive cooldown_up",
+        "job": "shot",
+        "casts": 14,
+        "damage": 420,
+        "winningCasts": 4
+      },
+      {
+        "recipe": "ball straight element:Gunpowder on_impact ball explosive cooldown_up",
+        "job": "shot",
+        "casts": 16,
+        "damage": 574,
+        "winningCasts": 4
+      },
+      {
+        "recipe": "ball homing_drift element:Gunpowder on_impact ball straight explosive cooldown_up",
+        "job": "shot",
+        "casts": 16,
+        "damage": 670,
+        "winningCasts": 4
+      },
+      {
+        "recipe": "ball element:Gunpowder on_impact ball explosive",
+        "job": "shot",
+        "casts": 8,
+        "damage": 281,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "ball element:Lava size_up",
+        "job": "shot",
+        "casts": 4,
+        "damage": 171,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball element:Lava",
+        "job": "shot",
+        "casts": 1,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball carry",
+        "job": "move",
+        "casts": 9,
+        "damage": 20,
+        "winningCasts": 3
+      }
+    ]
+  },
+  {
+    "name": "Powder Under Foot",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-03",
+    "points": 100,
+    "score": 33,
+    "matches": 24,
+    "places": [
+      4,
+      7,
+      7,
+      6
+    ],
+    "knockouts": 11,
+    "dealt": 1731,
+    "spells": [
+      {
+        "recipe": "ball transmute:Gunpowder size_up on_impact ball explosive power_up cooldown_up",
+        "job": "shot",
+        "casts": 25,
+        "damage": 815,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "ball transmute:Gunpowder on_impact ball explosive cooldown_up",
+        "job": "shot",
+        "casts": 19,
+        "damage": 271,
+        "winningCasts": 4
+      },
+      {
+        "recipe": "ball volcano",
+        "job": "shot",
+        "casts": 12,
+        "damage": 301,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "ball create_terrain:Lava",
+        "job": "shot",
+        "casts": 4,
+        "damage": 18,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball dig explosive power_up cooldown_up",
+        "job": "shot",
+        "casts": 32,
+        "damage": 305,
+        "winningCasts": 4
+      },
+      {
+        "recipe": "ball explosive power_up cooldown_up",
+        "job": "shot",
+        "casts": 19,
+        "damage": 21,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "line carry cooldown_up",
+        "job": "move",
+        "casts": 5,
+        "damage": 0,
+        "winningCasts": 1
+      }
+    ]
+  },
+  {
+    "name": "Floor Is Optional",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-05",
+    "points": 100,
+    "score": 32.5,
+    "matches": 24,
+    "places": [
+      7,
+      4,
+      4,
+      9
+    ],
+    "knockouts": 13,
+    "dealt": 1856,
+    "spells": [
+      {
+        "recipe": "ball volcano duration_up explosive power_up power_up power_up",
+        "job": "shot",
+        "casts": 24,
+        "damage": 1176,
+        "winningCasts": 10
+      },
+      {
+        "recipe": "ball volcano duration_up explosive power_up power_up power_up",
+        "job": "shot",
+        "casts": 13,
+        "damage": 472,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "ball volcano duration_up explosive power_up power_up power_up",
+        "job": "shot",
+        "casts": 11,
+        "damage": 70,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "ball create_terrain:Lava explosive power_up power_up",
+        "job": "shot",
+        "casts": 6,
+        "damage": 47,
+        "winningCasts": 4
+      },
+      {
+        "recipe": "ball element:Acid explosive power_up power_up cooldown_up cooldown_up",
+        "job": "shot",
+        "casts": 5,
+        "damage": 75,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "ball element:Acid",
+        "job": "shot",
+        "casts": 3,
+        "damage": 16,
+        "winningCasts": 2
+      },
+      {
+        "recipe": "ball warp",
+        "job": "move",
+        "casts": 12,
+        "damage": 0,
+        "winningCasts": 10
+      }
+    ]
+  },
+  {
+    "name": "Last Kettle Standing",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-01",
+    "points": 95,
+    "score": 31.5,
+    "matches": 24,
+    "places": [
+      8,
+      3,
+      3,
+      10
+    ],
+    "knockouts": 18,
+    "dealt": 2369,
+    "spells": [
+      {
+        "recipe": "ball homing_drift element:Gunpowder explosive power_up power_up on_impact liquid:Lava cooldown_up",
+        "job": "shot",
+        "casts": 21,
+        "damage": 971,
+        "winningCasts": 8
+      },
+      {
+        "recipe": "ball homing_drift element:Gunpowder explosive power_up power_up power_up power_up cooldown_up",
+        "job": "shot",
+        "casts": 12,
+        "damage": 575,
+        "winningCasts": 7
+      },
+      {
+        "recipe": "ball element:Gunpowder explosive bounce power_up cooldown_up",
+        "job": "shot",
+        "casts": 19,
+        "damage": 538,
+        "winningCasts": 12
+      },
+      {
+        "recipe": "ball element:Gunpowder explosive power_up cooldown_up",
+        "job": "shot",
+        "casts": 7,
+        "damage": 170,
+        "winningCasts": 5
+      },
+      {
+        "recipe": "ball element:Gunpowder explosive cooldown_up",
+        "job": "shot",
+        "casts": 4,
+        "damage": 114,
+        "winningCasts": 3
+      },
+      {
+        "recipe": "brush:Stone range_up",
+        "job": "wall",
+        "casts": 2,
+        "damage": 0,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball warp",
+        "job": "move",
+        "casts": 4,
+        "damage": 1,
+        "winningCasts": 1
+      }
+    ]
+  },
+  {
+    "name": "Kegs for Four",
+    "provider": "Anthropic",
+    "model": "claude-sonnet-5-6",
+    "entrant": "sonnet-02",
+    "points": 98,
+    "score": 29.5,
+    "matches": 24,
+    "places": [
+      1,
+      8,
+      11,
+      4
+    ],
+    "knockouts": 11,
+    "dealt": 2159,
+    "spells": [
+      {
+        "recipe": "ball straight phase_step transmute:Gunpowder explosive cooldown_up",
+        "job": "shot",
+        "casts": 17,
+        "damage": 711,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball bounce transmute:Gunpowder on_impact ball explosive",
+        "job": "shot",
+        "casts": 15,
+        "damage": 284,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball lob transmute:Gunpowder on_impact ball explosive",
+        "job": "shot",
+        "casts": 12,
+        "damage": 229,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball straight transmute:Gunpowder sticky explosive cooldown_up",
+        "job": "shot",
+        "casts": 8,
+        "damage": 170,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "ball straight dig transmute:Gunpowder explosive cooldown_up",
+        "job": "shot",
+        "casts": 17,
+        "damage": 765,
+        "winningCasts": 1
+      },
+      {
+        "recipe": "ball warp",
+        "job": "move",
+        "casts": 2,
+        "damage": 0,
+        "winningCasts": 0
+      },
+      {
+        "recipe": "brush:Stone",
+        "job": "wall",
+        "casts": 0,
+        "damage": 0,
+        "winningCasts": 0
+      }
+    ]
+  }
+]
