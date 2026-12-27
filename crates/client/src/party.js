@@ -34,6 +34,17 @@ let watching = false;
 let resumed = false;
 let storedWatch = '';
 const watchSlot = 'artificers.watch.room';
+const creatorSlot = 'artificers.created.room';
+export function party_store_room(party, room) {
+  try { sessionStorage.setItem(creatorSlot, JSON.stringify({ party, room })); } catch {}
+}
+export function party_creator_room(party) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(creatorSlot));
+    if (saved?.party === party && typeof saved.room === 'string') return saved.room;
+  } catch {}
+  return '';
+}
 export function party_resume_watch() {
   if (resumed) return '';
   resumed = true;

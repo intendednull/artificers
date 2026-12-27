@@ -3,6 +3,8 @@
 use net::{Transport, TransportEvent, WsNative};
 use proto::*;
 use relay::{Config, Relay, siblings::Siblings};
+#[path = "common/registration.rs"]
+mod registration;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
@@ -15,12 +17,15 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 fn start(rt: &tokio::runtime::Runtime, id: &str) -> Relay {
+    start_with(rt, id, Siblings::None)
+}
+fn start_with(rt: &tokio::runtime::Runtime, id: &str, siblings: Siblings) -> Relay {
     rt.block_on(Relay::start(Config {
         addr: "127.0.0.1:0".into(),
         internal_addr: "127.0.0.1:0".into(),
         static_dir: std::env::temp_dir().join("watch-test-empty"),
         machine_id: id.into(),
-        siblings: Siblings::None,
+        siblings,
         max_rooms: 8,
     }))
     .unwrap()
@@ -89,7 +94,7 @@ fn player(r: &Relay, code: &RoomCode, token: Option<SeatToken>) -> (WsNative, Se
 fn lobby(s: &mut WsNative, op: LobbyOp) {
     s.send(&encode(&ClientMsg::Lobby(op))).unwrap();
 }
-fn game(r: &Relay) -> (RoomCode, WsNative, WsNative, SeatToken, WatchKey) {
+fn game(r: &Relay) -> (RoomCode, WsNative, WsNative, SeatToken, WatchTicket) {
     let code = RoomCode(
         post(r, "rooms")
             .trim_start_matches("{\"room\":\"")
@@ -112,9 +117,9 @@ fn game(r: &Relay) -> (RoomCode, WsNative, WsNative, SeatToken, WatchKey) {
     });
     lobby(&mut a, LobbyOp::Start);
     room(&mut a, |m| matches!(m, ServerMsg::Log { .. }).then_some(()));
-    a.send(&encode(&ClientMsg::WantWatchKey)).unwrap();
+    a.send(&encode(&ClientMsg::WantWatchTicket)).unwrap();
     let k = room(&mut a, |m| match m {
-        ServerMsg::WatchKey(k) => Some(k),
+        ServerMsg::WatchTicket(k) => Some(k),
         _ => None,
     });
     (code, a, b, token, k)
@@ -166,13 +171,14 @@ fn ping(s: &mut WsNative) {
 }
 
 #[test]
-fn a_player_returns_with_eight_watchers_and_four_asked() {
+fn a_player_returns_with_eight_watchers_and_sixteen_asked() {
     let rt = runtime();
     let r = start(&rt, "m-room");
-    let (code, _a, mut b, token, k) = game(&r);
+    let (code, _a, mut b, token, ticket) = game(&r);
+    let k = registration::install(r.internal_addr, &code.0, &ticket);
     b.close();
     let mut sockets: Vec<_> = (1..=8).map(|i| watcher(&r, &code, &k, i)).collect();
-    sockets.extend((0..4).map(|_| ask(&r, &code).0));
+    sockets.extend((0..16).map(|_| ask(&r, &code).0));
     let (mut back, t) = player(&r, &code, Some(token.clone()));
     assert_eq!(t, token);
     room(&mut back, |m| {
@@ -183,8 +189,12 @@ fn a_player_returns_with_eight_watchers_and_four_asked() {
 fn a_kicked_member_is_out_within_two_minutes() {
     let rt = runtime();
     let r = start(&rt, "m-room");
-    let p = start(&rt, "m-party");
-    let (code, mut a, mut b, _, key) = game(&r);
+    let p = start_with(
+        &rt,
+        "m-party",
+        Siblings::Static(vec![r.internal_addr.to_string()]),
+    );
+    let (code, mut a, mut b, _, ticket) = game(&r);
     let (party, _) = relay::parties::parse_revive_json(post(&p, "parties").as_bytes()).unwrap();
     let join = |name: &str| {
         let mut s = connect(&p, &format!("party={}", party.0));
@@ -215,11 +225,11 @@ fn a_kicked_member_is_out_within_two_minutes() {
     .unwrap();
     host.send(&encode(&PartyClientMsg::OfferWatch {
         room: code.clone(),
-        key: key.clone(),
+        ticket: ticket.clone(),
     }))
     .unwrap();
     wait(&mut friend, |b| {
-        assert!(!b.windows(16).any(|v| v == key.0));
+        assert!(!b.windows(16).any(|v| v == ticket.0));
         matches!(decode_party_server(b).unwrap(),PartyServerMsg::State(state) if state.watchable)
             .then_some(())
     });
@@ -264,7 +274,8 @@ fn a_kicked_member_is_out_within_two_minutes() {
 fn a_room_with_only_watchers_closes() {
     let rt = runtime();
     let r = start(&rt, "m-room");
-    let (code, mut a, mut b, _, k) = game(&r);
+    let (code, mut a, mut b, _, ticket) = game(&r);
+    let k = registration::install(r.internal_addr, &code.0, &ticket);
     let mut w = watcher(&r, &code, &k, 1);
     a.close();
     b.close();
@@ -305,4 +316,102 @@ fn a_room_with_only_watchers_closes() {
     assert!(!asleep(1, idle));
     assert!(!asleep(0, Duration::ZERO));
     assert!(asleep(r.rooms().0, idle));
+}
+
+/// The socket is open before the room's time is up, the Hello comes right after it.
+#[test]
+fn an_open_socket_at_the_end_of_the_empty_time() {
+    let rt = runtime();
+    let r = start(&rt, "m-room");
+    let (code, mut a, mut b, token, _) = game(&r);
+    a.close();
+    b.close();
+    std::thread::sleep(Duration::from_millis(500));
+    r.advance_rooms_for_test(149_000);
+    let mut s = connect(&r, &format!("room={}", code.0));
+    std::thread::sleep(Duration::from_millis(1500));
+    s.send(&encode(&ClientMsg::Hello {
+        proto: PROTO_VERSION,
+        sim_id: 1,
+        room: code,
+        role: Role::Player,
+        name: "Ada".into(),
+        token: Some(token),
+        resume_seq: None,
+    }))
+    .unwrap();
+    room(&mut s, |m| {
+        matches!(m, ServerMsg::Welcome { .. }).then_some(())
+    });
+}
+
+#[test]
+fn the_key_route_is_private() {
+    let rt = runtime();
+    let r = start(&rt, "room");
+    let (code, _a, _b, _, ticket) = game(&r);
+    assert_ne!(registration::post(r.addr, &code.0, &[0; 32]), 200);
+    for n in [0, 31, 33] {
+        assert_eq!(
+            registration::post(r.internal_addr, &code.0, &vec![0; n]),
+            400
+        );
+    }
+    assert_eq!(registration::post(r.internal_addr, &code.0, &[0; 32]), 403);
+    let _ = registration::install(r.internal_addr, &code.0, &ticket);
+    let mut conflict = ticket.0.to_vec();
+    conflict.extend([5; 16]);
+    assert_eq!(registration::post(r.internal_addr, &code.0, &conflict), 409);
+}
+
+#[test]
+fn asked_sockets_retire_before_the_next_challenge() {
+    let rt = runtime();
+    let r = start(&rt, "room");
+    let (code, _a, _b, _, _) = game(&r);
+    let mut waiting: Vec<_> = (0..16).map(|_| ask(&r, &code).0).collect();
+    let mut silent: Vec<_> = (0..12)
+        .map(|_| connect(&r, &format!("room={}", code.0)))
+        .collect();
+    let another = ask(&r, &code).0;
+    let limited = |s: &mut WsNative| {
+        room(s, |m| {
+            matches!(
+                m,
+                ServerMsg::Error {
+                    code: ErrorCode::RateLimited
+                }
+            )
+            .then_some(())
+        })
+    };
+    limited(&mut waiting[0]);
+    waiting.push(another);
+    silent.extend((0..18).map(|_| connect(&r, &format!("room={}", code.0))));
+    for s in waiting.iter_mut().skip(1).take(15) {
+        limited(s);
+    }
+    let fresh: Vec<_> = (0..16).map(|_| ask(&r, &code).0).collect();
+    assert_eq!(fresh.len(), 16);
+}
+
+#[test]
+fn silent_sockets_cannot_keep_an_empty_room() {
+    let rt = runtime();
+    let r = start(&rt, "room");
+    let (code, mut a, mut b, _, _) = game(&r);
+    a.close();
+    b.close();
+    std::thread::sleep(Duration::from_millis(300));
+    let mut silent = Vec::new();
+    for _ in 0..16 {
+        silent.push(connect(&r, &format!("room={}", code.0)));
+        r.advance_rooms_for_test(10_000);
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    let end = Instant::now() + Duration::from_secs(2);
+    while r.rooms().0 != 0 {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

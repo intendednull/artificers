@@ -575,16 +575,6 @@ impl UiModel {
         }
     }
 
-    /// What friends see of us. Reading the summary is no longer being in the match.
-    pub(super) fn party_host_can_offer(&self) -> bool {
-        self.room.as_ref().is_some_and(|r| {
-            r.kind == RoomKind::Relay
-                && r.lobby.config.mode != sim::MatchMode::Live
-                && self.party.launch.as_ref().is_some_and(
-                    |l| matches!(&l.stage,LaunchStage::Announced(code) if *code==r.lobby.room),
-                )
-        })
-    }
     pub fn watching_room(&self) -> Option<&str> {
         if self.watching() && self.in_running_match() {
             self.room.as_ref().map(|r| r.lobby.room.0.as_str())

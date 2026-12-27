@@ -1198,7 +1198,7 @@ fn fresh(g: &mut Gen) -> [u8; 16] {
 fn random_msg(g: &mut Gen) -> ClientMsg {
     let seat = SeatId(g.below(8) as u8);
     match g.below(15) {
-        12 => ClientMsg::WantWatchKey,
+        12 => ClientMsg::WantWatchTicket,
         13 => ClientMsg::Watch {
             room: room_code(),
             proto: PROTO_VERSION,

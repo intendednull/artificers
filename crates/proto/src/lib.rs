@@ -26,7 +26,8 @@ pub mod room;
 mod room_live;
 pub mod testkit;
 mod watch;
-pub use watch::{WatchKey, WatchMac};
+pub use party::WatchOffer;
+pub use watch::{WatchKey, WatchMac, WatchTicket};
 
 pub use lockstep::{BATCH_TICKS, Lockstep, LockstepError, LockstepSim};
 pub use party::{
@@ -226,7 +227,7 @@ pub enum ClientMsg {
     ResetEpoch,
     /// Open-Session: client reports tab visibility (hidden >= 30 s leaves seat; skipped as donor).
     TabHidden(bool),
-    WantWatchKey,
+    WantWatchTicket,
     Watch {
         proto: u16,
         sim_id: u64,
@@ -457,7 +458,7 @@ pub enum ServerMsg {
         epoch: u32,
         target_tick: u32,
     },
-    WatchKey(WatchKey),
+    WatchTicket(WatchTicket),
     WatchChallenge {
         nonce: [u8; 16],
     },

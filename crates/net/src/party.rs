@@ -87,6 +87,13 @@ impl<T: Transport> PartyHost<T> {
         self.unwelcomed_timeout_ms = ms;
     }
 
+    pub fn next_watch_offer(&mut self, now: u64) -> Option<proto::WatchOffer> {
+        self.party.next_watch_offer(now)
+    }
+    pub fn watch_result(&mut self, now: u64, offer: &proto::WatchOffer, status: u16) {
+        let out = self.party.watch_result(offer, status);
+        self.deliver(now, out, &mut Vec::new());
+    }
     pub fn party(&self) -> &PartyCore {
         &self.party
     }
@@ -576,9 +583,9 @@ impl<T: Transport> PartySession<T> {
     pub fn offer_watch(
         &mut self,
         room: RoomCode,
-        key: proto::WatchKey,
+        ticket: proto::WatchTicket,
     ) -> Result<(), NotConnected> {
-        self.send(&PartyClientMsg::OfferWatch { room, key })
+        self.send(&PartyClientMsg::OfferWatch { room, ticket })
     }
     pub fn sign_watch(&mut self, room: RoomCode, nonce: [u8; 16]) -> Result<(), NotConnected> {
         self.send(&PartyClientMsg::SignWatch { room, nonce })

@@ -484,6 +484,28 @@ pub(crate) fn try_human_aim(aim: Option<u16>) -> Option<(u8, u16)> {
     })
 }
 
+pub(crate) fn creator_room(room: &RoomCode, ask: bool) -> bool {
+    try_with_net(|n| {
+        if n.session.watch_room() != room || n.session.watching() {
+            return false;
+        }
+        if ask {
+            let _ = n.session.want_watch_ticket();
+        }
+        n.session.lobby().is_some_and(|l| {
+            l.started && !matches!(l.config.mode, MatchMode::Live | MatchMode::Sandbox)
+        })
+    })
+    .unwrap_or(false)
+}
+pub(crate) fn watch_busy() {
+    try_with_net(|n| n.session.watch_busy());
+}
+pub(crate) fn watch_request_current(room: &RoomCode, nonce: [u8; 16]) -> bool {
+    try_with_net(|n| n.session.watch_room() == room && n.session.watch_challenge() == Some(nonce))
+        .unwrap_or(false)
+}
+
 pub(crate) fn answer_watch(
     room: &RoomCode,
     nonce: [u8; 16],
@@ -1871,8 +1893,8 @@ impl Net {
                     }
                     continue;
                 }
-                SessionEvent::WatchKey(key) => {
-                    crate::party::watch_key(self.session.watch_room().clone(), key.clone());
+                SessionEvent::WatchTicket(ticket) => {
+                    crate::party::watch_ticket(self.session.watch_room().clone(), ticket.clone());
                     continue;
                 }
                 SessionEvent::Failed(f) => bevy::log::warn!("session failed: {f:?}"),
@@ -4029,11 +4051,6 @@ impl RoomService for ClientRooms {
             over: false,
         });
         self.online_tick()
-    }
-    fn offer_watch(&mut self) {
-        with_net(|n| {
-            let _ = n.session.want_watch_key();
-        });
     }
 
     fn join(&mut self, code: &RoomCode, name: &str) -> Vec<UiAction> {

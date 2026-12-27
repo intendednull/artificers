@@ -1471,20 +1471,22 @@ fn proved_watcher_reconnects_without_casting_a_vote() {
     w.join("Bo", Role::Player);
     w.steps(3);
     w.lobby_ready();
-    w.s(0).want_watch_key().unwrap();
+    w.s(0).want_watch_ticket().unwrap();
     w.s(0).lobby_op(LobbyOp::Start).unwrap();
     w.steps(4);
-    let key = w
+    let ticket = w
         .events(0)
         .iter()
         .find_map(|e| {
-            if let SessionEvent::WatchKey(k) = e {
+            if let SessionEvent::WatchTicket(k) = e {
                 Some(k.clone())
             } else {
                 None
             }
         })
         .unwrap();
+    let key = proto::WatchKey([7; 16]);
+    assert_eq!(w.host.set_watch_key(&ticket, key.clone()), 200);
     let id = w.join("Mara", Role::Spectator);
     w.s(id).watch();
     let room = RoomCode(ROOM.into());

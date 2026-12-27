@@ -1,6 +1,8 @@
 //! Real-socket regression tests for joining or reloading late into a long turn-based match
 //! whose canonical log exceeds the relay's 256-frame per-socket outbound queue.
 
+#[path = "common/registration.rs"]
+mod registration;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -210,7 +212,8 @@ impl Table {
             .expect("an admin")
     }
 
-    fn start_three_player_match(&mut self, addr: SocketAddr, code: &str) {
+    fn start_three_player_match(&mut self, relay: &Relay, code: &str) {
+        let addr = relay.addr;
         self.join(addr, code, "Ada", Role::Player, None);
         self.join(addr, code, "Bo", Role::Player, None);
         self.join(addr, code, "Cy", Role::Player, None);
@@ -221,15 +224,17 @@ impl Table {
             })
         });
         let admin = self.admin();
-        self.clients[admin].s.want_watch_key().unwrap();
+        self.clients[admin].s.want_watch_ticket().unwrap();
         self.until_idle(10, "creator key", |t| {
             t.clients[admin]
                 .events
                 .iter()
-                .any(|e| matches!(e, SessionEvent::WatchKey(_)))
+                .any(|e| matches!(e, SessionEvent::WatchTicket(_)))
         });
         self.watch_key = self.clients[admin].events.iter().find_map(|e| match e {
-            SessionEvent::WatchKey(k) => Some(k.clone()),
+            SessionEvent::WatchTicket(ticket) => {
+                Some(registration::install(relay.internal_addr, code, ticket))
+            }
             _ => None,
         });
         self.clients[admin].s.set_level(vec![7; 100_000]).unwrap();
@@ -332,7 +337,7 @@ fn turn_based_long_match_player_reload_on_their_turn_catches_up_without_drop() {
     let code = create_room(addr);
 
     let mut t = Table::new();
-    t.start_three_player_match(addr, &code);
+    t.start_three_player_match(&relay, &code);
     t.play_until_log_len(800);
 
     t.until_idle(5, "active seat with all echoes", |t| {
@@ -426,7 +431,7 @@ fn turn_based_long_match_slow_client_catches_up_without_drop() {
     let code = create_room(addr);
 
     let mut t = Table::new();
-    t.start_three_player_match(addr, &code);
+    t.start_three_player_match(&relay, &code);
     t.play_until_log_len(800);
 
     let target_seq = t.clients[0].s.lockstep().unwrap().next_seq();
@@ -555,7 +560,7 @@ fn turn_based_move_during_history_replay_arrives_once_and_in_place() {
     let code = create_room(addr);
 
     let mut t = Table::new();
-    t.start_three_player_match(addr, &code);
+    t.start_three_player_match(&relay, &code);
     t.play_until_log_len(800);
     // Let any in-flight input echo settle so every client agrees on the exact pre-join seq.
     for _ in 0..15 {
@@ -714,7 +719,7 @@ fn turn_based_two_joiners_at_once_both_catch_up_gapless() {
     let code = create_room(addr);
 
     let mut t = Table::new();
-    t.start_three_player_match(addr, &code);
+    t.start_three_player_match(&relay, &code);
     t.play_until_log_len(800);
 
     let bo_token = t.clients[1].s.token().cloned().expect("Bo seat token");
@@ -804,7 +809,7 @@ fn turn_based_joiner_leaves_halfway_without_affecting_room() {
     let code = create_room(addr);
 
     let mut t = Table::new();
-    t.start_three_player_match(addr, &code);
+    t.start_three_player_match(&relay, &code);
     t.play_until_log_len(800);
 
     let target_seq = t.clients[0].s.lockstep().unwrap().next_seq();
@@ -900,7 +905,7 @@ fn turn_based_stopped_reader_is_dropped() {
     let code = create_room(addr);
 
     let mut t = Table::new();
-    t.start_three_player_match(addr, &code);
+    t.start_three_player_match(&relay, &code);
     t.play_until_log_len(800);
 
     let mut stopped = open_watcher(&t, addr, &code, "Stopped");

@@ -1051,9 +1051,6 @@ impl UiModel {
             self.errs.clear();
             self.screen = Screen::Match { sandbox: false };
             self.hud.begin(false);
-            if self.party_host_can_offer() {
-                return vec![UiEffect::OfferWatch];
-            }
         }
         Vec::new()
     }

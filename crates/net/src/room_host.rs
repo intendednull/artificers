@@ -11,6 +11,23 @@ use crate::{Transport, TransportEvent};
 /// Messages read per connection per pump, so one chatty peer cannot starve the others.
 const READS_PER_PUMP: usize = 256;
 
+fn fullest(waiting: &[(ConnId, Option<usize>)]) -> Option<ConnId> {
+    let mut most = 0;
+    let mut oldest = None;
+    for &(id, origin) in waiting {
+        let count = if origin.is_some() {
+            waiting.iter().filter(|(_, g)| *g == origin).count()
+        } else {
+            1
+        };
+        if count > most {
+            oldest = Some(id);
+            most = count;
+        }
+    }
+    oldest
+}
+
 pub struct RoomHost<T> {
     room: RoomCore,
     /// Fresh random bytes for every message (seat tokens, seeds): the OS generator on the
@@ -42,6 +59,12 @@ impl<T: Transport> RoomHost<T> {
         }
     }
 
+    pub fn set_watch_key(&mut self, ticket: &proto::WatchTicket, key: proto::WatchKey) -> u16 {
+        if self.draining {
+            return 503;
+        }
+        self.room.set_watch_key(ticket, key)
+    }
     pub fn room(&self) -> &RoomCore {
         &self.room
     }
@@ -81,31 +104,32 @@ impl<T: Transport> RoomHost<T> {
 
     /// Waiting ids are in arrival order. Only comparable origins are
     /// grouped. Equal counts therefore keep the oldest candidate.
-    fn make_room(&mut self) -> Option<ConnId> {
-        let groups: Vec<_> = self
+    fn make_room(&mut self, asked_only: bool) -> Option<()> {
+        let eligible: Vec<_> = self
             .opening
             .iter()
-            .map(|id| {
-                self.conns
-                    .iter()
-                    .find(|(c, _)| c == id)
-                    .and_then(|(_, t)| t.origin())
+            .filter_map(|&id| {
+                if !(self.room.asked(id) || !asked_only && self.room.opening(id)) {
+                    return None;
+                }
+                let (_, t) = self.conns.iter().find(|(c, _)| *c == id)?;
+                Some((id, t.origin()))
             })
             .collect();
-        let mut oldest = 0;
-        let mut most = 0;
-        for (i, g) in groups.iter().enumerate() {
-            let count = if g.is_some() {
-                groups.iter().filter(|x| *x == g).count()
-            } else {
-                1
-            };
-            if count > most {
-                oldest = i;
-                most = count;
-            }
+        let id = fullest(&eligible)?;
+        let i = self.conns.binary_search_by_key(&id, |(c, _)| *c).ok()?;
+        self.opening.retain(|c| *c != id);
+        let (_, mut t) = self.conns.remove(i);
+        if self.room.cancel_request(id) {
+            let _ = t.send(&encode(&ServerMsg::Error {
+                code: proto::ErrorCode::RateLimited,
+            }));
         }
-        (most != 0).then(|| self.opening.remove(oldest))
+        t.close();
+        Some(())
+    }
+    pub fn has_opening(&self) -> bool {
+        self.conns.iter().any(|(id, _)| self.room.opening(*id))
     }
 
     /// Uses a fresh id, skipping open transports and any retained room references.
@@ -115,9 +139,7 @@ impl<T: Transport> RoomHost<T> {
                 && !self.room.references_connection(*id)
         });
         if self.conns.len() >= 32 {
-            let old = self.make_room()?;
-            let i = self.conns.binary_search_by_key(&old, |(c, _)| *c).ok()?;
-            self.conns.remove(i).1.close();
+            self.make_room(false)?;
         }
         for _ in 0..u16::MAX {
             let id = ConnId(self.next_id);
@@ -155,6 +177,9 @@ impl<T: Transport> RoomHost<T> {
                     None => break,
                     Some(TransportEvent::Open) => {}
                     Some(TransportEvent::Message(bytes)) => {
+                        if self.room.needs_proof_slot(id, &bytes) {
+                            self.make_room(true);
+                        }
                         let replies = self.room.handle_bytes(now, id, &bytes, (self.entropy)());
                         let close = replies
                             .iter()
@@ -242,6 +267,22 @@ mod capacity_tests {
     use super::*;
     use crate::Loopback;
     use proto::{ClientMsg, PROTO_VERSION, Role, RoomCode, RoomKind, decode_server};
+    #[test]
+    fn the_fullest_address_makes_room() {
+        let mut peers = vec![
+            (ConnId(9), Some(1)),
+            (ConnId(1), Some(2)),
+            (ConnId(4), Some(2)),
+        ];
+        assert_eq!(fullest(&peers), Some(ConnId(1)));
+        peers.push((ConnId(2), Some(1)));
+        assert_eq!(fullest(&peers), Some(ConnId(9)));
+        assert_eq!(
+            fullest(&[(ConnId(10), None), (ConnId(3), None)]),
+            Some(ConnId(10))
+        );
+    }
+
     fn host() -> RoomHost<Loopback> {
         RoomHost::new(
             RoomConfig::new(RoomCode("ABC123".into()), RoomKind::Relay),

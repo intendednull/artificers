@@ -644,7 +644,6 @@ pub enum UiEffect {
         code: proto::RoomCode,
         name: String,
     },
-    OfferWatch,
     CreateRoom {
         name: String,
         mode: sim::MatchMode,

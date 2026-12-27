@@ -322,6 +322,7 @@ const MAX_PARKED: usize = MAX_SEATS as usize;
 pub struct RoomCore {
     asked: Vec<Asked>,
     creator: Option<SeatToken>,
+    ticket: Option<crate::WatchTicket>,
     watch_key: Option<WatchKey>,
     finished_at: Option<u64>,
     pub(crate) paged: bool,
@@ -353,6 +354,7 @@ impl RoomCore {
         RoomCore {
             asked: Vec::new(),
             creator: None,
+            ticket: None,
             watch_key: None,
             finished_at: None,
             cfg,
@@ -477,6 +479,7 @@ impl RoomCore {
         };
         let body = HandoffBody {
             creator: self.creator.clone(),
+            ticket: self.ticket.clone(),
             watch_key: self.watch_key.clone(),
             room: self.cfg.room.clone(),
             sim_id: self.cfg.sim_id,
@@ -513,7 +516,10 @@ impl RoomCore {
         }
         let mut body: HandoffBody =
             decode(&bytes[HANDOFF_HEADER_LEN..]).map_err(|_| ImportError::Malformed)?;
-        if body.room != cfg.room {
+        if body.room != cfg.room
+            || body.watch_key.is_some() && body.ticket.is_none()
+            || body.ticket.is_some() && body.creator.is_none()
+        {
             return Err(ImportError::Malformed);
         }
         if let (Some(expected), Some(actual)) = (cfg.sim_id, body.sim_id)
@@ -653,6 +659,7 @@ impl RoomCore {
         Ok(RoomCore {
             asked: Vec::new(),
             creator: body.creator,
+            ticket: body.ticket,
             watch_key: body.watch_key,
             finished_at: None,
             cfg,
@@ -713,7 +720,7 @@ impl RoomCore {
                     msg,
                     ClientMsg::Watch { .. }
                         | ClientMsg::WatchProof { .. }
-                        | ClientMsg::WantWatchKey
+                        | ClientMsg::WantWatchTicket
                 )
             {
                 self.before_welcome(now, from, msg, fresh, &mut out);
@@ -747,15 +754,15 @@ impl RoomCore {
         }
         self.conns[ci].limited = false;
         match msg {
-            ClientMsg::WantWatchKey
+            ClientMsg::WantWatchTicket
                 if self.cfg.kind == RoomKind::Relay
                     && self.creator.is_some()
                     && self.conns[ci].token == self.creator =>
             {
-                let key = self.watch_key.get_or_insert(WatchKey(fresh));
-                out.push(Out::Send(from, ServerMsg::WatchKey(key.clone())));
+                let ticket = self.ticket.get_or_insert(crate::WatchTicket(fresh));
+                out.push(Out::Send(from, ServerMsg::WatchTicket(ticket.clone())));
             }
-            ClientMsg::WantWatchKey | ClientMsg::Watch { .. } | ClientMsg::WatchProof { .. } => {
+            ClientMsg::WantWatchTicket | ClientMsg::Watch { .. } | ClientMsg::WatchProof { .. } => {
                 err(&mut out, from, ErrorCode::CannotWatch)
             }
             ClientMsg::Hello { .. } => err(&mut out, from, ErrorCode::Malformed),
@@ -2583,6 +2590,7 @@ enum HandoffPhase {
 #[derive(Serialize, Deserialize)]
 struct HandoffBody {
     creator: Option<SeatToken>,
+    ticket: Option<crate::WatchTicket>,
     watch_key: Option<WatchKey>,
     room: RoomCode,
     sim_id: Option<u64>,
@@ -3223,7 +3231,11 @@ mod tests {
 
     fn join_watcher(room: &mut RoomCore, now: u64, id: ConnId, name: &str) -> Vec<Out> {
         let key = WatchKey([9; 16]);
-        room.handle(now, ConnId(1), ClientMsg::WantWatchKey, key.0);
+        room.handle(now, ConnId(1), ClientMsg::WantWatchTicket, [8; 16]);
+        assert_eq!(
+            room.set_watch_key(&crate::WatchTicket([8; 16]), key.clone()),
+            200
+        );
         let code = room.cfg.room.clone();
         let nonce = [id.0 as u8; 16];
         room.handle(
