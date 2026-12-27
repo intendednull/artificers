@@ -96,7 +96,7 @@ fn room_capacity_counts_partial_and_complete_files() {
     r.handle(1, ConnId(2), piece, [0; 16]);
     assert_eq!(
         r.handle(1, ConnId(1), upload(63), [0; 16]),
-        [refused.clone()]
+        std::slice::from_ref(&refused)
     );
     r.closed(2, ConnId(2));
     assert!(
