@@ -100,6 +100,8 @@ if (runePart && !['gestures','names','rail','cascade','elements','split','timing
 const ACTIONABLE = new Set(['Button', 'Toggle', 'Tab', 'TextInput', 'Select', 'Slider', 'Slot', 'Card', 'Swatch', 'Tool', 'Canvas', 'Hold']);
 const MIN_TOUCH_TARGET = 44;
 const MIN_PAD_TARGET = 48;
+// The standalone walks also call inspectLayout, before any suite step runs.
+let lastStep = null;
 const e2e = !!opt.e2e;
 const p2p = !!opt.p2p;
 if (opt.arena && ((!e2e && !p2p) || opt.arena==='1'))
@@ -699,7 +701,6 @@ async function canvasPoint(id, x, y) {
   return { x: b.x + ((x + 0.5) * b.w) / cw, y: b.y + ((y + 0.5) * b.h) / ch };
 }
 
-let lastStep = null;
 async function runStep(step) {
   lastStep = step;
   if (step.expect) {
