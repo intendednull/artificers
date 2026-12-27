@@ -331,11 +331,13 @@ fn main(){
             sim::validate_spellbook(&t,b).unwrap();
             for (slot,name) in names.iter().enumerate(){
                 let rail=&b.slot(slot as u8).unwrap().0.0;
-                assert!(sim::rune_activity(&t,rail)[..rail.len()].iter().all(|a|*a));
+                // Eight stamp rows encode pixels and are always inactive.
+                assert!(rail.iter().zip(sim::rune_activity(&t,rail)).all(|(r,on)|on || t.modules[r.module as usize].id=="stamp_row"),"{i} {slot} {name}");
                 println!("cost {i} {slot} {name:?} {} {} {} {}",sim::spell_points(&t,rail),sim::spell_weight(&t,rail),sim::spell_cooldown_turns(&t,rail),sim::spell_cooldown_ticks(&t,rail));
             }
         }
     }
+    let split:usize=args.get(6).map_or(1,|n|n.parse().unwrap());
     let mut k=0;
     for n in 0..repeats*15 {
         let (map,level)=&levels[n%15];
@@ -343,7 +345,8 @@ fn main(){
             for b in a+1..6 {
                 if a==1 && b==5{continue;}
                 if mode=="probe" && !matches!(a,1|4) && !matches!(b,1|4) {continue;}
-                if (k/14+7*(k%14))%parts==part{
+                let code=k/14+7*(k%14);
+                if code%split==0 && (code/split+k%14)%parts==part{
                     let mut init=MatchInit::duel(seed+n as u64,&t);
                     init.config.gravity=level.meta.gravity().unwrap();
                     init.config.wind=level.meta.wind();
