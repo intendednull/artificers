@@ -578,6 +578,7 @@ impl CastLogRecorder {
             self_damage: p.self_damage,
             chain: p.chain,
             knockouts: p.knockouts,
+            is_archived: false,
             is_ultimate: earned_gold(tables, book, p.slot),
             is_local: self.local_seats.contains(&p.seat),
         }
@@ -870,6 +871,7 @@ impl ActiveReplay {
                         self_damage: 0,
                         chain: h.chain,
                         knockouts: h.knockouts,
+                        is_archived: true,
                         is_ultimate: gold,
                         is_local: false,
                     });
@@ -974,20 +976,10 @@ impl ActiveReplay {
             for seat in &report.seats {
                 let _ = writeln!(summary, "{} · {}", seat.name, seat.spellbook_name);
             }
-            if !report.cast_highlights.is_empty() {
+            if !facts.cast_log.is_empty() {
                 summary.push_str("\nRecorded highlights\n");
-                for h in &report.cast_highlights {
-                    let caster = self
-                        .log
-                        .seat_names
-                        .get(usize::from(h.seat.0))
-                        .map_or("Player", String::as_str);
-                    let _ = writeln!(
-                        summary,
-                        "{}  {caster} · {}",
-                        ui::model::format_tick_mmss(h.tick),
-                        h.detail
-                    );
+                for cast in &facts.cast_log {
+                    let _ = writeln!(summary, "{}", cast.format_line());
                 }
             }
         }
@@ -2217,6 +2209,70 @@ mod tests {
             ],
         );
         assert_eq!(recorder.snapshot(&t).last().unwrap().knockouts, 1);
+    }
+
+    #[test]
+    fn an_archived_highlight_is_shown_once_in_both_views() {
+        let t = crate::play::real_catalog().tables.clone();
+        let mut file = decode_replay_bytes(
+            include_bytes!("../../../tests/replays/legacy/sim18-apothecary.artreplay"),
+            &t,
+        )
+        .unwrap();
+        // This archive carries short descriptions from the recorder. Replace
+        // just the first one with a complete line as saved by the client.
+        let report = &mut file.summary;
+        let h = &mut report.cast_highlights[0];
+        let caster = report
+            .seats
+            .iter()
+            .find(|s| s.seat == h.seat)
+            .unwrap()
+            .name
+            .clone();
+        let cast = CastLogEntry {
+            tick: h.tick,
+            round: h.round,
+            turn: 1,
+            seat: h.seat,
+            caster,
+            slot: h.slot,
+            spell_name: "Acid Ball".into(),
+            rune_chain: "Ball · Acid".into(),
+            damage: 27,
+            self_damage: 13,
+            chain: h.chain,
+            knockouts: h.knockouts,
+            is_archived: false,
+            is_ultimate: true,
+            is_local: false,
+        };
+        h.damage = cast.damage;
+        h.detail = cast.format_line();
+        let first = h.detail.clone();
+        let second = &report.cast_highlights[1];
+        let who = &report
+            .seats
+            .iter()
+            .find(|s| s.seat == second.seat)
+            .unwrap()
+            .name;
+        let short = format!(
+            "{} · {who} · {}",
+            ui::model::format_tick_mmss(second.tick),
+            second.detail
+        );
+        let viewer = ActiveReplay::open(file, t.clone(), 6, KeyframeBudget::Phone, &[]).unwrap();
+        let facts = viewer.opening_facts(&t);
+        let summary = facts
+            .archive_summary
+            .split_once("Recorded highlights\n")
+            .unwrap()
+            .1;
+        let log = ui::model::format_cast_log_panel(&facts.cast_log, ui::CastLogFilter::All, 24);
+        println!("Summary {summary:?}, log {log:?}");
+        assert_eq!(summary.trim_end(), format!("{first}\n{short}"));
+        assert_eq!(log, summary.trim_end());
     }
 
     #[test]

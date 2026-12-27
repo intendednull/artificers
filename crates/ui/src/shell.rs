@@ -865,6 +865,7 @@ impl ScriptedSim {
                 self_damage: 0,
                 chain: 1,
                 knockouts: 0,
+                is_archived: false,
                 is_ultimate: false, // The scripted service always casts one unmodified spark bolt.
                 is_local: self.local == Some(SeatId(seat)),
             },
