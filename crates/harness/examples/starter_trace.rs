@@ -69,6 +69,10 @@ fn play(t:&Arc<Tables>, init:&MatchInit, ids:[usize;2], map:&str, mode:&str){
     let mut fallen=vec![];
     let mut rejections=0;
     let mut all=[0u32;2];
+    let mut by_type=[[[0u32;6];3];2];
+
+    let mut unavailable=[0u32;2];
+    let mut neither_alive=[0u32;2];
     let mut paid=[0u32;2];
     let first=sim.turn().active_seat.map(|s|s.0);
     let winner=loop{
@@ -96,6 +100,8 @@ fn play(t:&Arc<Tables>, init:&MatchInit, ids:[usize;2], map:&str, mode:&str){
         for i in 0..2{
             let a=&actors[i];let b=&actors[1-i];
             let casting=matches!(actions[i].act, Some(Act::Cast{..}|Act::CastStroke{..}));
+            if live && !(a.alive && a.hp>0 && b.alive && b.hp>0) {neither_alive[i]+=1;}
+            if live && a.alive && a.hp>0 && b.alive && b.hp>0 && !decision[i]{unavailable[i]+=1;}
             if decision[i]||casting {
                 let ready=mask(a,&sim,live);
                 let damp=b.stains[sim::tables::StatusKind::Wet as usize]>=30;
@@ -103,6 +109,7 @@ fn play(t:&Arc<Tables>, init:&MatchInit, ids:[usize;2], map:&str, mode:&str){
                 let mine=sim.trace_mist(a.pos);
                 if decision[i]{
                     steps[i]+=1;
+
                     if damp {wet[i]+=1;}
                     if mist && !mine {
                         fog[i]+=1;
@@ -170,6 +177,8 @@ fn play(t:&Arc<Tables>, init:&MatchInit, ids:[usize;2], map:&str, mode:&str){
                     let a=usize::from(artificer.0);
                     let hp=u32::from(amount);
                     all[a]+=hp;
+                    let source=match by {None=>0,Some(id) if id.0==artificer.0=>1,_=>2};
+                    by_type[a][source][kind as usize]+=hp;
                     if let Some((tr,n))=turn_slot && tr==turn {
                         let q=&mut shots[n];
                         q.taken[usize::from(a==q.who)]+=hp;
@@ -228,7 +237,7 @@ fn play(t:&Arc<Tables>, init:&MatchInit, ids:[usize;2], map:&str, mode:&str){
     };
     let rows=shots.iter().map(Shot::value).collect::<Vec<_>>();
     println!("{}",json!({"books":ids,"map":map,"seed":init.seed,"mode":mode,"ticks":sim.tick_count(),
-        "winner":winner,"first":first,"steps":steps,"ready":available,"dry":dry,"wet":wet,"fog":fog,
+        "causes":by_type,"cooling":unavailable,"down":neither_alive,"winner":winner,"first":first,"steps":steps,"ready":available,"dry":dry,"wet":wet,"fog":fog,
         "available_bolt":bolt_ready,"discharge":marks,"paid":paid,"damage":all,"falls":fallen,"reject":rejections,"shots":rows}));
 }
 // Only existing starter slots are tried. No trial input reaches the actual match.
