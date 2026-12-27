@@ -281,6 +281,95 @@ fn shot(
     );
 }
 
+// Simultaneous clouds from the same point. Two of each element at 64,
+// three at 100. Extra levels alternate between clouds.
+fn overlap(points: u16) -> String {
+    let count = match points {
+        42 => 3,
+        64 => 4,
+        100 => 6,
+        _ => unreachable!(),
+    };
+    let levels = (points - 4 - count * 10) / 2;
+    let mut s = String::from("ball on_impact");
+    for i in 0..count {
+        s.push_str(&format!(" gas element:{}", 1 + i % 2));
+        for _ in (i..levels).step_by(usize::from(count)) {
+            s.push_str(" size_up");
+        }
+    }
+    s
+}
+
+const PAIRS: &[(&str, [&str; 3])] = &[
+    ("fire", ["Fire"; 3]),
+    ("acid", ["Acid"; 3]),
+    ("shock", ["Electricity"; 3]),
+    ("choke", ["Slime"; 3]),
+    ("fire-acid", ["Fire", "Acid", "Fire"]),
+    ("fire-shock", ["Fire", "Electricity", "Fire"]),
+    ("acid-shock", ["Acid", "Electricity", "Acid"]),
+];
+
+/// All emitter-first pairs and triples of workshop cards including every
+/// material binding. Idle cards reduce to a shorter recipe. Also include
+/// single emitters so that even these equivalent casts get measured.
+fn search(t: &Arc<Tables>, part: usize, parts: usize, seed: u64) {
+    let mut runes = vec![];
+    let mut heads = vec![];
+    for m in t.modules.iter().filter(|m| sim::workshop_rune(m)) {
+        let start = runes.len();
+        if m.materials.is_empty() {
+            runes.push(m.id.clone());
+        }
+        for mat in &m.materials {
+            runes.push(format!("{}:{}", m.id, t.mat(*mat).unwrap().name));
+        }
+        if matches!(m.id.as_str(), "ball" | "line" | "gas" | "liquid" | "brush") {
+            heads.extend_from_slice(&runes[start..]);
+        }
+    }
+    let mut i = 0;
+    let mut probe = |recipe: &str| {
+        i += 1;
+        if (i - 1) % parts != part {
+            return;
+        }
+        let rail = content::starter::recipe(t, 0, recipe).unwrap().0;
+        if !sim::rune_activity(t, &rail)[..rail.len()]
+            .iter()
+            .all(|a| *a)
+        {
+            return;
+        }
+        let points = sim::spell_points(t, &rail);
+        if points > 30 {
+            return;
+        }
+        let base = world(t, recipe, 100, false, seed).unwrap();
+        let mut types = 0;
+        let mut any = 0;
+        let mut damage = 0;
+        for (angle, power) in [(0, 100), (15, 75)] {
+            let (one, _) = cast(&base, angle, power, false, false);
+            types = types.max(one.types());
+            any = any.max(one.by_type.len());
+            damage = damage.max(one.all());
+        }
+        println!("short\t{points}\t{types}\t{any}\t{damage}\t{recipe}");
+    };
+    for head in &heads {
+        probe(head);
+        for a in &runes {
+            let pair = format!("{head} {a}");
+            probe(&pair);
+            for b in &runes {
+                probe(&format!("{pair} {b}"));
+            }
+        }
+    }
+}
+
 fn main() {
     let (t, _) = harness::play::content().unwrap();
     let args: Vec<_> = std::env::args().collect();
@@ -288,6 +377,9 @@ fn main() {
     let parts: usize = args[3].parse().unwrap();
     let seed: u64 = args.get(4).map_or(11, |a| a.parse().unwrap());
     let suite = args[1].as_str();
+    if suite == "search" {
+        return search(&t, part, parts, seed);
+    }
     if suite == "panel" || suite == "duels" {
         let books = books(&t);
         for i in (part..270).step_by(parts) {
@@ -311,6 +403,20 @@ fn main() {
             }
         }
     };
+    if suite == "pairs" {
+        for &(points, _) in SETS {
+            let set = overlap(points);
+            for (name, with) in PAIRS {
+                let recipe = fill(&set, with);
+                assert_eq!(
+                    sim::spell_points(&t, &content::starter::recipe(&t, 0, &recipe).unwrap().0),
+                    points
+                );
+                run(&recipe, name, false);
+            }
+        }
+        return;
+    }
     for recipe in [POWDER, "ball create_terrain:Gunpowder volcano"] {
         run(recipe, "powder", true);
     }
