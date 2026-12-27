@@ -515,11 +515,18 @@ impl UiModel {
             return match l.down_ticks {
                 // `lives-spec.md` §6: 2 s of knockout, then the pick window.
                 Some(t) if t > sim::RESPAWN_PICK_TICKS => "Knocked out".into(),
-                Some(_) if l.dropping_in => match self.layout {
-                    crate::LayoutMode::CompactTouch => "Dropping you in · tap to choose".into(),
-                    _ => "Dropping you in · move to choose".into(),
+                Some(t) => match (l.dropping_in, self.layout) {
+                    (None, _) => format!("Choose respawn · {}s", t.div_ceil(60)),
+                    (Some(0), _) => "Dropping you in".into(),
+                    (Some(wait), layout) => {
+                        let how = match layout {
+                            crate::LayoutMode::CompactTouch => "tap",
+                            _ => "move",
+                        };
+                        let secs = wait.div_ceil(60);
+                        format!("Dropping you in · {secs}s · {how} to choose")
+                    }
                 },
-                Some(t) => format!("Choose respawn · {}s", t.div_ceil(60)),
                 None if l.lives == 0 => "Eliminated · Watching".into(),
                 None if self.hud.facts.full_tide => "Final tide".into(),
                 None if !mine => "Watching".into(),
@@ -2310,20 +2317,22 @@ mod tests {
         for (layout, says) in [
             (
                 crate::LayoutMode::Desktop,
-                "Dropping you in · move to choose",
+                "Dropping you in · 3s · move to choose",
             ),
             (
                 crate::LayoutMode::CompactTouch,
-                "Dropping you in · tap to choose",
+                "Dropping you in · 3s · tap to choose",
             ),
         ] {
             let mut m = local_action_model();
             m.set_layout(layout);
             for (down, dropping_in, syncing, banner) in [
-                (sim::RESPAWN_PICK_TICKS + 1, true, false, "Knocked out"),
-                (sim::RESPAWN_PICK_TICKS, true, false, says),
-                (sim::RESPAWN_PICK_TICKS, true, true, "Choose respawn"),
-                (sim::RESPAWN_PICK_TICKS, false, false, "Choose respawn · 8s"),
+                (sim::RESPAWN_PICK_TICKS + 1, Some(181), false, "Knocked out"),
+                (sim::RESPAWN_PICK_TICKS, Some(180), false, says),
+                (301, Some(1), false, &says.replace("3s", "1s")),
+                (300, Some(0), false, "Dropping you in"),
+                (sim::RESPAWN_PICK_TICKS, Some(180), true, "Choose respawn"),
+                (sim::RESPAWN_PICK_TICKS, None, false, "Choose respawn · 8s"),
             ] {
                 m.hud.facts.live = Some(crate::HudLive {
                     lives: 2,

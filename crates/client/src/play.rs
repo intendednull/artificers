@@ -6488,13 +6488,89 @@ pub(crate) mod tests {
                 assert!(sent.is_none(), "one pick is enough");
                 sent = Some((x, y));
             }
-            assert_eq!(host.dropping_in(), host.local_pick().is_some());
+            let due = host.dropping_in();
+            assert_eq!(due.is_some(), host.local_pick().is_some());
+            assert_eq!(due, due.map(|_| down_ticks(host).saturating_sub(300)));
+            if let Some(at) = sent {
+                assert_eq!(
+                    host.drop_place().unwrap_or(at),
+                    at,
+                    "the marker stays there"
+                );
+            }
         });
         assert!(
             early(ticks) && !by_the_room,
             "after {ticks} ticks, by the room: {by_the_room}"
         );
         assert!(sent.is_some());
+    }
+
+    /// The marker stands where the page will put the player, wherever the mouse was left. As soon as they
+    /// move it, it follows the mouse again. A phone has no marker before the first tap.
+    #[test]
+    fn live_trial_the_marker_shows_where_the_page_will_drop_the_player_in() {
+        use crate::camera::CameraRig;
+        use crate::pointer::Pointer;
+        use crate::respawn_pick::Ghost;
+        use bevy::prelude::*;
+        for layout in [ui::LayoutMode::Desktop, ui::LayoutMode::CompactTouch] {
+            let (mut room, mut host, mut guest, clock) = host_knocked_out("IDLEMARK");
+            while host.local_pick().is_none() {
+                clock.set(clock.get() + 16);
+                room.pump(wall_ms());
+                host.watch_idle(false);
+                host.step(16, &mut HumanFrame::default());
+                guest.step(16, &mut HumanFrame::default());
+            }
+            let me = host.local_pick().unwrap();
+            let sim = host.sim().unwrap();
+            let (size, place) = (sim.size(), sim.respawn_fallback(me));
+            crate::ui_view::core::with(|c| c.shell.model.set_layout(layout));
+            NET.with(|n| *n.borrow_mut() = Some(host));
+            let mut app = App::new();
+            let mut actors = crate::game::Actors::default();
+            actors.size = size;
+            let view = Vec2::new(1280., 720.);
+            let mut pointer = Pointer::default();
+            if layout == ui::LayoutMode::Desktop {
+                pointer.mouse.pos = Some(Vec2::new(640., 360.));
+            }
+            app.insert_resource(actors)
+                .insert_resource(CameraRig::for_test(Vec2::ZERO, 1., view))
+                .insert_resource(pointer)
+                .init_resource::<crate::input::InputGate>()
+                .add_systems(Update, crate::respawn_pick::pick);
+            let marker = |app: &mut App| {
+                app.update();
+                let world = app.world_mut();
+                let mut ghosts = world.query_filtered::<(&Transform, &Visibility), With<Ghost>>();
+                let (at, seen) = ghosts.iter(world).next()?;
+                (*seen != Visibility::Hidden).then(|| {
+                    // Back to the feet it stands for, to within a cell of rounding.
+                    let x = at.translation.x + f32::from(size.0) / 2.;
+                    let y = f32::from(size.1) / 2. - at.translation.y + 6.;
+                    (x, y)
+                })
+            };
+            let near = |(x, y): (f32, f32)| {
+                (x - f32::from(place.0)).abs() <= 2. && (y - f32::from(place.1)).abs() <= 4.
+            };
+            let shown = marker(&mut app);
+            match layout {
+                ui::LayoutMode::Desktop => {
+                    let at = shown.expect("a marker");
+                    assert!(near(at), "at {at:?}, the page will use {place:?}");
+                    // The player moves the mouse.
+                    with_net(|n| n.watch_idle(true));
+                    let at = marker(&mut app).expect("a marker");
+                    assert!(!near(at), "still at {at:?}");
+                }
+                _ => assert_eq!(shown, None),
+            }
+            EMULATED_CLOCK.set(None);
+            NET.with(|n| *n.borrow_mut() = None);
+        }
     }
 
     /// One look around, or a key that is still down from before the knockout, and the player has all the
@@ -6505,7 +6581,10 @@ pub(crate) mod tests {
             let game = host_knocked_out("IDLEMOVE");
             let (ticks, by_the_room, _) = until_placed(game, |host, _, frame| {
                 host.watch_idle((first..=last).contains(&frame));
-                assert!(frame < 30 || !host.dropping_in(), "{case}: no such prompt");
+                assert!(
+                    frame < 30 || host.dropping_in().is_none(),
+                    "{case}: no such prompt"
+                );
                 assert!(host.m.as_ref().unwrap().pending.is_none(), "{case}");
             });
             assert!(
@@ -6566,7 +6645,7 @@ pub(crate) mod tests {
         let (ticks, by_the_room, _) = until_placed(game, |host, _, _| {
             if (1..=250).contains(&down_ticks(host)) {
                 host.watch_idle(false);
-                assert!(!host.dropping_in());
+                assert!(host.dropping_in().is_none());
             }
         });
         assert!(late(ticks) && by_the_room, "placed after {ticks} ticks");
@@ -6583,7 +6662,7 @@ pub(crate) mod tests {
             for net in [&*host, &*guest] {
                 assert!(net.m.as_ref().unwrap().pending.is_none());
             }
-            assert!(!guest.dropping_in());
+            assert!(guest.dropping_in().is_none());
         });
         assert!(late(ticks) && by_the_room, "placed after {ticks} ticks");
     }
@@ -6598,7 +6677,7 @@ pub(crate) mod tests {
             clock.set(clock.get() + 16);
             room.pump(wall_ms());
             guest.watch_idle(false);
-            assert!(guest.m.as_ref().unwrap().pending.is_none() && !guest.dropping_in());
+            assert!(guest.m.as_ref().unwrap().pending.is_none() && guest.dropping_in().is_none());
             host.step(16, &mut HumanFrame::default());
             guest.step(16, &mut HumanFrame::default());
         }

@@ -1,0 +1,579 @@
+[
+ {
+  "entrant": "sonnet-01",
+  "provider": "Anthropic",
+  "model": "claude-sonnet-5-6",
+  "name": "Knock Before Boom",
+  "spells": [
+   "ball element:Gunpowder on_impact ball explosive",
+   "ball on_impact ball explosive split split split",
+   "brush:Gunpowder on_impact gas element:Fire",
+   "ball straight dig element:Gunpowder on_impact ball straight explosive",
+   "brush:Gunpowder short_fuse ball explosive",
+   "brush:Gunpowder on_impact ball explosive",
+   ""
+  ],
+  "spell_names": [
+   "Special Delivery",
+   "Four Callers",
+   "Smoke at the Door",
+   "Through the Wall",
+   "Short Notice",
+   "Doorstep Keg",
+   ""
+  ],
+  "pilot": "guided-3",
+  "risk": "normal",
+  "near": 100,
+  "close": [
+   2,
+   1,
+   4,
+   3,
+   6,
+   5,
+   7
+  ],
+  "far": [
+   1,
+   2,
+   4,
+   3,
+   6,
+   5,
+   7
+  ],
+  "lift": 8,
+  "power": 75,
+  "aim": {
+   "3": {
+    "lift": 5,
+    "power": 75
+   },
+   "5": {
+    "lift": 3,
+    "power": 75
+   },
+   "6": {
+    "lift": 5,
+    "power": 75
+   }
+  }
+ },
+ {
+  "entrant": "sonnet-02",
+  "provider": "Anthropic",
+  "model": "claude-sonnet-5-6",
+  "name": "Powder Before Post",
+  "spells": [
+   "ball transmute:Gunpowder on_impact ball explosive split split",
+   "ball straight transmute:Gunpowder on_impact ball explosive",
+   "ball straight dig transmute:Gunpowder on_impact ball explosive",
+   "ball transmute:Gunpowder on_impact ball explosive",
+   "ball bounce transmute:Gunpowder on_impact ball explosive",
+   "",
+   ""
+  ],
+  "spell_names": [
+   "Three Kegs",
+   "Express Keg",
+   "Keg Under the Door",
+   "Parcel Bomb",
+   "Return to Sender",
+   "",
+   ""
+  ],
+  "pilot": "guided-3",
+  "risk": "normal",
+  "near": 180,
+  "close": [
+   1,
+   2,
+   4,
+   5,
+   3,
+   6,
+   7
+  ],
+  "far": [
+   1,
+   2,
+   4,
+   3,
+   5,
+   6,
+   7
+  ],
+  "lift": 6,
+  "power": 82
+ },
+ {
+  "entrant": "sonnet-03",
+  "provider": "Anthropic",
+  "model": "claude-sonnet-5-6",
+  "name": "Seven Parting Gifts",
+  "spells": [
+   "ball on_impact ball explosive split split split split split split",
+   "ball airburst ball explosive split split split split",
+   "ball straight explosive split split split split",
+   "ball straight dig on_impact ball explosive split split split split",
+   "ball dig explosive split split split split power_up",
+   "ball bounce bounce explosive split split split split power_up",
+   ""
+  ],
+  "spell_names": [
+   "Gift That Unwraps",
+   "Overhead Present",
+   "Hand Delivery",
+   "Down the Chimney",
+   "Under the Tree",
+   "Return Policy",
+   "Lump of Coal"
+  ],
+  "pilot": "guided-3",
+  "risk": "normal",
+  "near": 100,
+  "close": [
+   3,
+   5,
+   1,
+   6,
+   4,
+   2,
+   7
+  ],
+  "far": [
+   1,
+   3,
+   2,
+   4,
+   5,
+   6,
+   7
+  ],
+  "lift": 35,
+  "power": 75,
+  "aim": {
+   "3": {
+    "lift": 0,
+    "power": 80
+   },
+   "4": {
+    "lift": 0,
+    "power": 80
+   },
+   "5": {
+    "lift": 30,
+    "power": 80
+   },
+   "6": {
+    "lift": 20,
+    "power": 85
+   }
+  }
+ },
+ {
+  "entrant": "sonnet-04",
+  "provider": "Anthropic",
+  "model": "claude-sonnet-5-6",
+  "name": "One Polite Spark",
+  "spells": [
+   "ball straight element:Gunpowder explosive cooldown_up",
+   "ball straight dig element:Gunpowder explosive cooldown_up",
+   "ball element:Gunpowder explosive",
+   "brush:Gunpowder explosive",
+   "ball straight pulse element:Gunpowder ball straight explosive",
+   "ball straight dig element:Gunpowder explosive split split",
+   "ball airburst ball element:Gunpowder explosive split split split"
+  ],
+  "spell_names": [
+   "After You",
+   "Excuse My Drill",
+   "Lobbed Regards",
+   "Doormat",
+   "String of Sorries",
+   "Three Apologies",
+   "From Upstairs"
+  ],
+  "pilot": "guided-3",
+  "risk": "normal",
+  "near": 130,
+  "close": [
+   1,
+   2,
+   4,
+   3,
+   6,
+   7,
+   5
+  ],
+  "far": [
+   1,
+   2,
+   3,
+   5,
+   6,
+   7,
+   4
+  ],
+  "lift": 8,
+  "power": 82,
+  "aim": {
+   "1": {
+    "lift": 5,
+    "power": 84
+   },
+   "2": {
+    "lift": 5,
+    "power": 84
+   },
+   "3": {
+    "lift": 18,
+    "power": 80
+   },
+   "4": {
+    "lift": 170,
+    "power": 27,
+    "max_distance": 140
+   },
+   "5": {
+    "lift": 3,
+    "power": 82
+   },
+   "6": {
+    "lift": 5,
+    "power": 84
+   },
+   "7": {
+    "lift": 20,
+    "power": 95
+   }
+  }
+ },
+ {
+  "entrant": "sonnet-05",
+  "provider": "Anthropic",
+  "model": "claude-sonnet-5-6",
+  "name": "Matryoshka Mortar",
+  "spells": [
+   "ball straight on_impact ball explosive split split split split",
+   "ball straight dig on_impact ball explosive split split split split",
+   "ball on_impact ball explosive split split split split split",
+   "ball lob on_impact ball explosive split split split split",
+   "ball homing_drift on_impact ball explosive split split split",
+   "",
+   ""
+  ],
+  "spell_names": [
+   "Flat Parcel",
+   "Burrowing Doll",
+   "Arcing Nest",
+   "Over the Roof",
+   "Nosy Little One",
+   "",
+   ""
+  ],
+  "pilot": "guided-3",
+  "risk": "normal",
+  "near": 0,
+  "close": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "far": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "lift": 3,
+  "power": 85,
+  "aim": {
+   "1": {
+    "lift": 2,
+    "power": 90
+   },
+   "2": {
+    "lift": 2,
+    "power": 90
+   },
+   "3": {
+    "lift": 25,
+    "power": 80
+   },
+   "4": {
+    "lift": 38,
+    "power": 92
+   },
+   "5": {
+    "lift": 15,
+    "power": 85
+   }
+  }
+ },
+ {
+  "entrant": "dry-01",
+  "provider": "organizer",
+  "model": "hand-written",
+  "name": "Dry Mason",
+  "spells": [
+   "ball element:Gunpowder on_impact ball explosive",
+   "ball straight dig element:Gunpowder on_impact ball straight explosive",
+   "ball on_impact ball explosive size_up",
+   "ball lob explosive size_up size_up",
+   "ball create_terrain:Stone size_up size_up size_up cooldown_up",
+   "brush:Stone range_up size_up size_up",
+   ""
+  ],
+  "pilot": "guided-3",
+  "risk": "normal",
+  "near": 90,
+  "close": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "far": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "lift": 15,
+  "power": 85,
+  "jobs": {
+   "5": {
+    "job": "wall",
+    "when": "hurt",
+    "below": 70
+   },
+   "6": {
+    "job": "wall"
+   }
+  }
+ },
+ {
+  "entrant": "dry-02",
+  "provider": "organizer",
+  "model": "hand-written",
+  "name": "Dry Poacher",
+  "spells": [
+   "ball element:Gunpowder on_impact ball explosive",
+   "ball straight dig element:Gunpowder on_impact ball straight explosive",
+   "ball on_impact ball explosive size_up",
+   "ball lob explosive size_up size_up",
+   "ball sticky when_near ball explosive size_up size_up",
+   "brush:Gunpowder when_near gas element:Fire",
+   ""
+  ],
+  "pilot": "guided-3",
+  "risk": "normal",
+  "near": 90,
+  "close": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "far": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "lift": 15,
+  "power": 85,
+  "jobs": {
+   "5": {
+    "job": "trap"
+   },
+   "6": {
+    "job": "trap",
+    "when": "opening"
+   }
+  },
+  "stand": [
+   120,
+   240
+  ]
+ },
+ {
+  "entrant": "dry-03",
+  "provider": "organizer",
+  "model": "hand-written",
+  "name": "Dry Runaway",
+  "spells": [
+   "ball element:Gunpowder on_impact ball explosive",
+   "ball straight dig element:Gunpowder on_impact ball straight explosive",
+   "ball on_impact ball explosive size_up",
+   "ball lob explosive size_up size_up",
+   "ball warp",
+   "line carry range_up range_up",
+   "gas element:ArcaneFlux carry"
+  ],
+  "pilot": "guided-3",
+  "risk": "normal",
+  "near": 90,
+  "close": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "far": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "lift": 15,
+  "power": 85,
+  "jobs": {
+   "5": {
+    "job": "move",
+    "when": "hurt",
+    "below": 80
+   },
+   "6": {
+    "job": "move"
+   },
+   "7": {
+    "job": "move"
+   }
+  },
+  "stand": [
+   160,
+   320
+  ]
+ },
+ {
+  "entrant": "dry-04",
+  "provider": "organizer",
+  "model": "hand-written",
+  "name": "Dry Caretaker",
+  "spells": [
+   "ball element:Gunpowder on_impact ball explosive",
+   "ball straight dig element:Gunpowder on_impact ball straight explosive",
+   "ball on_impact ball explosive size_up",
+   "ball create_terrain:Stone size_up size_up size_up",
+   "ball sticky when_near ball explosive size_up size_up",
+   "ball warp cooldown_up",
+   ""
+  ],
+  "pilot": "guided-3",
+  "risk": "normal",
+  "near": 90,
+  "close": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "far": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "lift": 15,
+  "power": 85,
+  "jobs": {
+   "4": {
+    "job": "wall",
+    "when": "hurt",
+    "below": 60
+   },
+   "5": {
+    "job": "trap",
+    "when": "opening"
+   },
+   "6": {
+    "job": "move"
+   }
+  }
+ },
+ {
+  "entrant": "dry-05",
+  "provider": "organizer",
+  "model": "hand-written",
+  "name": "Dry Bunker",
+  "spells": [
+   "ball element:Gunpowder on_impact ball explosive",
+   "ball straight dig element:Gunpowder on_impact ball straight explosive",
+   "ball on_impact ball explosive size_up",
+   "ball lob explosive size_up size_up",
+   "ball create_terrain:Stone size_up size_up size_up cooldown_up",
+   "brush:Stone range_up size_up size_up",
+   ""
+  ],
+  "pilot": "guided-3",
+  "risk": "bold",
+  "near": 90,
+  "close": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "far": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "lift": 15,
+  "power": 85,
+  "jobs": {
+   "5": {
+    "job": "wall",
+    "when": "opening"
+   },
+   "6": {
+    "job": "wall"
+   }
+  },
+  "stand": [
+   0,
+   140
+  ]
+ }
+]

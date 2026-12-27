@@ -123,6 +123,9 @@ const IDLE_RETRY_TICKS: u16 = 30;
 /// A page that was not drawn for this many ticks of a knockout was hidden or away. Coming back is
 /// doing something: nobody is dropped in the moment they look again.
 const IDLE_AWAY_TICKS: u16 = 60;
+/// Ticks after which the marker looks again where that would be. Rivals move, and with them the
+/// safest place.
+const PLACE_TICKS: u16 = 15;
 
 /// Whether the local player has done anything since they were knocked out. It counts in the
 /// match's own ticks, and only while the page is drawn: a hidden page leaves it to the room.
@@ -135,6 +138,8 @@ pub(crate) struct IdleDrop {
     tried: Option<u16>,
     /// The pick in `pending` is the page's own.
     waiting: bool,
+    /// Where the page will put the player, and the ticks the knockout had left when it looked.
+    place: Option<(u16, (u16, u16))>,
 }
 
 impl IdleDrop {
@@ -376,7 +381,7 @@ pub(super) fn hud_live(
         sudden_death_in: sim.live_sudden_death_in(),
         sudden_death: sim.turn().sudden_death,
         down_ticks: life.and_then(|l| (l.down > 0).then_some(l.down)),
-        dropping_in: false,
+        dropping_in: None,
         shield_ticks: life.map_or(0, |l| l.shield),
         lives: life.map_or(0, |l| l.lives),
         syncing: false,
@@ -779,18 +784,7 @@ impl Net {
     /// Called on every drawn frame with whether the player did anything: a key down or held, the
     /// pointer moved, a touch. Knocked out and still doing nothing, they are dropped in.
     pub(crate) fn watch_idle(&mut self, acted: bool) {
-        let down = self
-            .local_human_seat()
-            .filter(|_| self.is_live_match())
-            .and_then(|seat| {
-                let sim = self.sim()?;
-                let me = sim
-                    .artificers()
-                    .into_iter()
-                    .find(|w| w.seat == Some(seat))?;
-                sim.live_life(me.id)
-            })
-            .map_or(0, |l| l.down);
+        let down = self.local_down();
         if down == 0 {
             self.idle_drop = IdleDrop::default();
             return;
@@ -810,12 +804,52 @@ impl Net {
             m.pending = Some(Act::Respawn { x, y });
             self.idle_drop.waiting = true;
             self.idle_drop.tried = Some(down);
+            self.idle_drop.place = Some((down, (x, y)));
         }
     }
 
-    /// The page will drop the local player in unless they do something.
-    pub(crate) fn dropping_in(&self) -> bool {
-        !self.idle_drop.acted && self.local_pick().is_some()
+    /// Ticks until the room places the local player of a Live Trial, 0 while they stand.
+    fn local_down(&self) -> u16 {
+        self.local_human_seat()
+            .filter(|_| self.is_live_match())
+            .and_then(|seat| {
+                let sim = self.sim()?;
+                let me = sim
+                    .artificers()
+                    .into_iter()
+                    .find(|w| w.seat == Some(seat))?;
+                sim.live_life(me.id)
+            })
+            .map_or(0, |l| l.down)
+    }
+
+    /// The page will drop the local player in unless they do something: ticks until then, 0 while
+    /// that is on its way.
+    pub(crate) fn dropping_in(&self) -> Option<u16> {
+        (!self.idle_drop.acted && self.local_pick().is_some()).then(|| {
+            self.local_down()
+                .saturating_sub(sim::DOWN_TOTAL_TICKS - IDLE_DROP_TICKS)
+        })
+    }
+
+    /// Where the page will put the local player if they go on doing nothing, for the marker. Once
+    /// it has sent its pick, that place.
+    pub(crate) fn drop_place(&mut self) -> Option<(u16, u16)> {
+        self.dropping_in()?;
+        let down = self.local_down();
+        let old = self.idle_drop.place.filter(|(at, _)| {
+            let keep = match self.idle_drop.tried {
+                Some(_) => IDLE_RETRY_TICKS,
+                None => PLACE_TICKS,
+            };
+            at.saturating_sub(down) < keep
+        });
+        if old.is_none() {
+            let me = self.local_pick()?;
+            let place = self.sim()?.respawn_fallback(me);
+            self.idle_drop.place = Some((down, place));
+        }
+        self.idle_drop.place.map(|(_, place)| place)
     }
 
     /// The local player's down Artificer while its Live Trial respawn pick window is open.

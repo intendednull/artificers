@@ -366,10 +366,10 @@ fn a_phones_network_readout_never_covers_the_rest_of_a_live_trial_hud() {
     ];
     // Playing with a long clock, choosing where to drop in, about to be dropped in, and Sudden Death.
     let trials = [
-        (Some(36_000), None, false, false),
-        (Some(3_000), Some(400), false, false),
-        (Some(3_000), Some(400), false, true),
-        (None, None, true, false),
+        (Some(36_000), None, false, None),
+        (Some(3_000), Some(400), false, None),
+        (Some(3_000), Some(480), false, Some(180)),
+        (None, None, true, None),
     ];
     let cutout = SafeAreaInsets {
         top: 0.,
