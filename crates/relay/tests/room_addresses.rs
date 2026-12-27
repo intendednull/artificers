@@ -177,15 +177,15 @@ fn others_play_on_while_one_household_takes_all_it_can() {
             "2001:db8:0:1::1",
             "2001:db8:0:2::1",
         ] {
-            for k in 0..3u8 {
+            for k in 0..6u8 {
                 let code = new_room(addr, ip).await;
                 let (mut h, _) = player(addr, ip, &code, None).await;
-                for f in 0..4 {
+                for f in 0..2 {
                     upload(&mut h, k * 8 + f + 1, 1 << 20).await;
                 }
-                for _ in 0..8 {
+                for _ in 0..4 {
                     if let Some(mut s) = open(addr, ip, &code, true).await {
-                        s.say(&hello(&code, Role::Spectator, None)).await;
+                        s.say(&hello(&code, Role::Player, None)).await;
                         held.push(s);
                     }
                 }
@@ -205,7 +205,7 @@ fn others_play_on_while_one_household_takes_all_it_can() {
             }
             // Somebody new gets the whole file.
             let mut c = open(addr, "203.0.113.9", &room, false).await.unwrap();
-            c.say(&hello(&room, Role::Spectator, None)).await;
+            c.say(&hello(&room, Role::Player, None)).await;
             let mut size = 0;
             while size < 200 * 1024 {
                 if let ServerMsg::Blob { bytes, .. } = c
@@ -217,6 +217,7 @@ fn others_play_on_while_one_household_takes_all_it_can() {
                     size += bytes.len();
                 }
             }
+            c.say(&ClientMsg::LeaveSeat(SeatId(2))).await;
             joined += 1;
             drop(c);
             for p in held.iter_mut().chain(&mut hosts) {
@@ -229,9 +230,64 @@ fn others_play_on_while_one_household_takes_all_it_can() {
     });
 }
 
-/// New sockets as fast as they can be opened and closed, all from one address.
+#[path = "common/registration.rs"]
+mod registration;
+
+async fn challenge(s: &mut Peer, code: &str) -> [u8; 16] {
+    assert!(
+        s.say(&ClientMsg::Watch {
+            proto: PROTO_VERSION,
+            sim_id: 1,
+            room: RoomCode(code.into()),
+            resume_seq: None
+        })
+        .await
+    );
+    let ServerMsg::WatchChallenge { nonce } = s
+        .until("challenge", |m| {
+            matches!(m, ServerMsg::WatchChallenge { .. })
+        })
+        .await
+    else {
+        unreachable!()
+    };
+    nonce
+}
+
+async fn prove(s: &mut Peer, code: &str, nonce: [u8; 16], key: &WatchKey, id: u16) {
+    let member = MemberId(id);
+    let name = format!("Friend {id}");
+    let mac = key
+        .sign(&RoomCode(code.into()), nonce, member, &name)
+        .unwrap();
+    assert!(s.say(&ClientMsg::WatchProof { member, name, mac }).await);
+    s.until("viewer welcome", |m| {
+        matches!(
+            m,
+            ServerMsg::Welcome {
+                seat: None,
+                token: None,
+                ..
+            }
+        )
+    })
+    .await;
+}
+
 #[test]
 fn a_returning_player_gets_in_whatever_else_connects() {
+    for groups in [1, 4] {
+        arrival(false, groups);
+    }
+}
+#[test]
+fn a_friend_gets_in_whatever_else_connects() {
+    for groups in [1, 4] {
+        arrival(true, groups);
+    }
+}
+
+fn arrival(watching: bool, groups: u8) {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(3)
         .enable_all()
@@ -241,38 +297,86 @@ fn a_returning_player_gets_in_whatever_else_connects() {
         let r = relay().await;
         let addr = r.addr;
         let room = new_room(addr, "203.0.113.7").await;
-        let (a, token) = player(addr, "203.0.113.7", &room, None).await;
+        let (mut a, token) = player(addr, "203.0.113.7", &room, None).await;
         let (mut b, _) = player(addr, "203.0.113.8", &room, None).await;
-        drop(a);
+        let level = BlobHash(17);
+        a.say(&ClientMsg::Lobby(LobbyOp::SetLevel(level))).await;
+        b.until(
+            "map",
+            |m| matches!(m,ServerMsg::LobbyState(l) if l.level==Some(level)),
+        )
+        .await;
+        for s in [&mut a, &mut b] {
+            for op in [LobbyOp::BlobOk(level), LobbyOp::SetReady(true)] {
+                s.say(&ClientMsg::Lobby(op)).await;
+            }
+        }
+        a.until(
+            "ready",
+            |m| matches!(m,ServerMsg::LobbyState(l) if l.seats.iter().all(|s|s.ready)),
+        )
+        .await;
+        a.say(&ClientMsg::Lobby(LobbyOp::Start)).await;
+        a.until("started", |m| matches!(m, ServerMsg::Log { .. }))
+            .await;
+        a.say(&ClientMsg::WantWatchTicket).await;
+        let ServerMsg::WatchTicket(ticket) = a
+            .until("ticket", |m| matches!(m, ServerMsg::WatchTicket(_)))
+            .await
+        else {
+            unreachable!()
+        };
+        let key = registration::install(r.internal_addr, &room, &ticket);
+        let mut friends = Vec::new();
+        for id in 1..=if watching { 7 } else { 8 } {
+            let mut s = open(addr, "203.0.113.12", &room, false).await.unwrap();
+            let nonce = challenge(&mut s, &room).await;
+            prove(&mut s, &room, nonce, &key, id).await;
+            friends.push(s);
+        }
+        if !watching {
+            drop(a);
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let opened = Arc::new(AtomicU32::new(0));
-        for _ in 0..60 {
+        for index in 0..60u8 {
             let (stop, opened, room) = (stop.clone(), opened.clone(), room.clone());
             tokio::spawn(async move {
+                let ip = format!("192.0.2.{}", 1 + index % groups);
                 while !stop.load(Ordering::Relaxed) {
-                    if let Some(mut s) = open(addr, "192.0.2.1", &room, false).await {
+                    if let Some(mut s) = open(addr, &ip, &room, false).await {
                         opened.fetch_add(1, Ordering::Relaxed);
-                        // Goes as soon as it is asked to.
+                        if (index / groups).is_multiple_of(2) {
+                            s.say(&ClientMsg::Watch {
+                                proto: PROTO_VERSION,
+                                sim_id: 1,
+                                room: RoomCode(room.clone()),
+                                resume_seq: None,
+                            })
+                            .await;
+                            let _ = timeout(S(1), s.hear()).await;
+                        }
                         let _ = timeout(S(5), s.hear()).await;
                     }
                 }
             });
         }
-        tokio::time::sleep(S(2)).await;
-        for i in 0..8 {
-            let before = opened.load(Ordering::Relaxed);
+        tokio::time::sleep(S(1)).await;
+        for _ in 0..5 {
             let mut p = open(addr, "203.0.113.7", &room, false).await.unwrap();
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            p.say(&hello(&room, Role::Player, Some(token.clone())))
+            if watching {
+                let nonce = challenge(&mut p, &room).await;
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                prove(&mut p, &room, nonce, &key, 8).await;
+            } else {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                p.say(&hello(&room, Role::Player, Some(token.clone())))
+                    .await;
+                p.until("welcome", |m| {
+                    matches!(m, ServerMsg::Welcome { seat: Some(_), .. })
+                })
                 .await;
-            p.until(&format!("welcome {i}"), |m| {
-                matches!(m, ServerMsg::Welcome { .. })
-            })
-            .await;
-            println!(
-                "{i}: {} sockets meanwhile",
-                opened.load(Ordering::Relaxed) - before
-            );
+            }
             assert!(b.say(&ClientMsg::Ping).await);
             b.until("pong", |m| matches!(m, ServerMsg::Pong)).await;
         }
@@ -280,7 +384,6 @@ fn a_returning_player_gets_in_whatever_else_connects() {
         assert!(opened.load(Ordering::Relaxed) > 200);
     });
 }
-
 #[cfg(target_os = "linux")]
 #[test]
 fn room_share_idle_connections() {

@@ -1,6 +1,7 @@
 //! Spellcraft presets, seven equal spell tabs, the rune rail, live testbox and share codes.
 //! The simulator determines active runes, weight, cooldown and validity.
 
+mod books;
 mod choices;
 mod combos;
 mod context;
@@ -11,6 +12,7 @@ mod split;
 mod stamp;
 mod tuning;
 mod variants;
+pub(super) use books::IMPORT_FULL;
 pub use combos::{Combo, Ingredient};
 pub use context::workshop_warnings;
 pub use variants::{RuneMenu, RuneOption, variant_name, workshop_card, workshop_card_id};
@@ -20,6 +22,7 @@ use sim::tables::ModuleKind;
 use sim::{ModuleRef, SLOTS, SPELL_MAX_MODULES, Spellbook, SpellbookError};
 
 use super::{DocKind, Modal, NodeExt, Screen, UiModel, View, slug};
+use crate::codex::{Codex, Entry};
 use crate::docs::BookCodeError;
 use crate::ids::{self, QaId};
 use crate::{CanvasOp, Role, TestboxOp, UiEffect, UiNode};
@@ -29,17 +32,11 @@ pub const TESTBOX_W: i32 = 160;
 pub const TESTBOX_H: i32 = 120;
 const FILTERS: &[&str] = &["all", "delivery", "modifier", "trigger", "enhancement"];
 
-/// Which book Spellcraft shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BookSel {
-    Preset(u8),
-    Custom(u8),
-}
-
-/// Spellcraft state. Edits go to working copies of the custom slots; save commits them.
-#[derive(Clone, Debug)]
+/// Spellcraft state. Edits go to a draft of the whole list of books; save commits it.
+#[derive(Clone, Debug, Default)]
 pub struct ForgeState {
-    pub sel: BookSel,
+    /// Index of the open book in the draft, or of the equipped one in the saved list.
+    pub sel: usize,
     pub spell: u8,
     undo_clear: Option<ClearSnapshot>,
     trial: Option<combos::Trial>,
@@ -50,34 +47,32 @@ pub struct ForgeState {
     /// say where the next one belongs.
     picked: bool,
     start: usize,
+    /// How many groups fewer than usual a narrow phone has room for.
+    rail_short: u8,
     stamp: u64,
     pub(super) testbox_readout: Option<String>,
-    work: Option<[Spellbook; 3]>,
-    /// Artwork arriving with an imported or copied book belongs to the
-    /// draft until Save. A discarded draft never changes the stored icons.
-    pub(super) staged_looks: [Option<content::ItemLooks>; 3],
-    dirty: [bool; 3],
-    /// A cancelled draft cannot change the active book or shortcut.
-    on_entry: (BookSel, u8, u8),
-    last_custom: u8,
-    /// The chosen book for a pending Save + Duel lobby, kept apart from the Hub loadout.
-    pub(super) duel_book: Option<Spellbook>,
+    work: Option<Codex>,
+    /// What Undo in the list brings back, until the next change to it.
+    undo_list: Option<books::Undo>,
+    /// What the player searches for in the list.
+    find: String,
+    /// Book and shortcut before the editor opened. A cancelled draft cannot change them.
+    on_entry: (usize, u8),
+    /// An imported code that found no room in the list.
+    pub(super) waiting_code: String,
 }
 
 impl ForgeState {
-    /// A fresh library opens the first preset. Once a saved book exists,
-    /// start on the first saved Codex so a quick edit keeps the other spells.
-    /// Loading several slots in different orders must make the same choice.
-    pub(super) fn restore_codex(&mut self, index: u8) {
-        if self.work.is_none() && !matches!(self.sel,BookSel::Custom(i) if i<=index) {
-            self.sel = BookSel::Custom(index);
-            self.last_custom = index;
+    /// The equipped book as it was saved.
+    pub(super) fn load_choice(&mut self, chosen: usize) {
+        if self.work.is_none() {
+            self.sel = chosen;
         }
     }
 
     /// Until Save commits the draft, even a different *saved* tab is
     /// private to this editor. A reconnect must keep the original loadout.
-    pub(super) fn equipped(&self) -> BookSel {
+    pub(super) fn equipped(&self) -> usize {
         if self.work.is_some() {
             self.on_entry.0
         } else {
@@ -86,39 +81,12 @@ impl ForgeState {
     }
 }
 
-impl Default for ForgeState {
-    fn default() -> Self {
-        ForgeState {
-            sel: BookSel::Custom(0),
-            spell: 0,
-            undo_clear: None,
-            trial: None,
-            util_open: false,
-            filter: 0,
-            slot: None,
-            picked: false,
-            start: 0,
-            stamp: 0,
-            testbox_readout: None,
-            work: None,
-            staged_looks: Default::default(),
-            dirty: [false; 3],
-            on_entry: (BookSel::Custom(0), 0, 0),
-            last_custom: 0,
-            duel_book: None,
-        }
-    }
-}
-
-/// Clearing a preset also auto-clones it. Undo restores the overwritten custom book too.
+/// The open book before a spell was cleared or taken over from an example.
 #[derive(Clone, Debug)]
 struct ClearSnapshot {
-    selection: BookSel,
-    custom: u8,
+    book: usize,
     spell: u8,
-    book: Spellbook,
-    art: Option<content::ItemLooks>,
-    dirty: bool,
+    entry: Entry,
     combo: bool,
 }
 
@@ -128,9 +96,9 @@ impl ForgeState {
     }
 
     fn can_undo_clear(&self) -> bool {
-        self.undo_clear.as_ref().is_some_and(|undo| {
-            self.sel == BookSel::Custom(undo.custom) && self.spell == undo.spell
-        })
+        self.undo_clear
+            .as_ref()
+            .is_some_and(|undo| self.sel == undo.book && self.spell == undo.spell)
     }
 }
 
@@ -185,7 +153,10 @@ pub(super) fn spell_hazards(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<super::c
         targets: &sim::rune_targets(t, rail),
         active: sim::rune_activity(t, rail),
     };
-    (0..rail.len()).filter_map(|i| ctx.hazard(i)).collect()
+    let coat = ctx.coating();
+    (0..rail.len())
+        .filter_map(|i| ctx.hazard(i, coat))
+        .collect()
 }
 
 /// Count one activation at a time. A timer may never fire, a bounce can
@@ -463,34 +434,26 @@ fn err_for(e: &SpellbookError) -> Option<(Option<u8>, ids::FixedId, String)> {
 
 impl UiModel {
     pub(super) fn open_forge(&mut self, back: Screen) -> Vec<UiEffect> {
-        let hub_selection = (self.forge.sel, self.forge.last_custom, self.forge.spell);
+        let hub_selection = (self.forge.sel, self.forge.spell);
         // Lobby selections are authoritative. A player can pick another
         // book there without ever opening the editor. Match the complete
         // recipe (including Swift), not just a possibly duplicated label.
         if back == Screen::LobbyRoom
             && let Some(equipped) = self.lobby_book()
         {
-            let selection = self
-                .cat
-                .presets
-                .iter()
-                .position(|b| b == equipped)
-                .map(|i| BookSel::Preset(i as u8))
-                .or_else(|| {
-                    self.books
-                        .iter()
-                        .position(|b| b == equipped)
-                        .map(|i| BookSel::Custom(i as u8))
-                });
+            // Two books can be equal. Then the one that is open already is the right one.
+            let open = self.codex.entries.get(self.forge.sel);
+            let selection = if open.is_some_and(|e| &e.book == equipped) {
+                Some(self.forge.sel)
+            } else {
+                (self.codex.entries.iter()).position(|e| &e.book == equipped)
+            };
             if let Some(selection) = selection {
                 if self.forge.sel != selection {
                     self.forge.spell = 0;
                     self.forge.filter = 0;
                 }
                 self.forge.sel = selection;
-                if let BookSel::Custom(index) = selection {
-                    self.forge.last_custom = index;
-                }
             } else {
                 self.toast(
                     ids::TOAST_PROFILE_NOTICE,
@@ -501,16 +464,9 @@ impl UiModel {
         self.screen = Screen::Spellcraft;
         self.return_to = back;
         self.forge.trial = None;
-        self.forge.work = Some(self.books.clone());
-        self.forge.staged_looks = Default::default();
-        self.forge.dirty = [false; 3];
-        // A lobby edit is temporary for the room; returning to the Lab keeps
-        // the book that was equipped on the Hub.
-        self.forge.on_entry = if back == Screen::LobbyRoom {
-            hub_selection
-        } else {
-            (self.forge.sel, self.forge.last_custom, self.forge.spell)
-        };
+        self.forge.work = Some(self.codex.clone());
+        self.forge.undo_list = None;
+        self.forge.on_entry = hub_selection;
         self.forge.slot = None;
         self.forge.start = 0;
         self.forge.undo_clear = None;
@@ -529,56 +485,35 @@ impl UiModel {
 
     /// The draft below a temporary comparison, including unsaved edits.
     fn book_on_rail(&self) -> &Spellbook {
-        match self.forge.sel {
-            BookSel::Preset(i) => self.cat.presets.get(usize::from(i)),
-            BookSel::Custom(i) => self
-                .forge
-                .work
-                .as_ref()
-                .unwrap_or(&self.books)
-                .get(usize::from(i)),
-        }
-        .unwrap_or(&self.cat.tables.default_spellbook)
+        self.books_on_desk()
+            .entries
+            .get(self.forge.sel)
+            .map_or(&self.cat.tables.default_spellbook, |e| &e.book)
     }
 
     pub(super) fn active_book(&self) -> Spellbook {
         self.forge_preview().0.clone()
     }
 
-    /// The book to edit, auto-cloning a preset into the last custom slot (UA §3.5).
-    fn edit_book(&mut self) -> &mut Spellbook {
+    /// The draft while the editor is open, the saved list otherwise.
+    pub(super) fn books_on_desk(&self) -> &Codex {
+        self.forge.work.as_ref().unwrap_or(&self.codex)
+    }
+
+    fn draft(&mut self) -> &mut Codex {
+        self.forge.work.get_or_insert_with(|| self.codex.clone())
+    }
+
+    fn edit_entry(&mut self) -> &mut Entry {
         self.forge.undo_clear = None;
-        if let BookSel::Preset(preset) = self.forge.sel {
-            let mut b = self.active_book();
-            b.name = format!("{} (Custom)", b.name)
-                .chars()
-                .take(BOOK_NAME_MAX)
-                .collect();
-            let i = self.forge.last_custom;
-            if let Some(w) = self
-                .forge
-                .work
-                .as_mut()
-                .and_then(|w| w.get_mut(usize::from(i)))
-            {
-                *w = b;
-            }
-            if let Some(art) = self
-                .preset_looks
-                .get(usize::from(preset))
-                .filter(|x| !x.is_default())
-            {
-                self.stage_item_art(usize::from(i), art.clone());
-            }
-            self.forge.sel = BookSel::Custom(i);
-        }
-        let i = match self.forge.sel {
-            BookSel::Custom(i) => usize::from(i).min(2),
-            BookSel::Preset(_) => usize::from(self.forge.last_custom).min(2),
-        };
-        self.forge.dirty[i] = true;
-        let work = self.forge.work.get_or_insert_with(|| self.books.clone());
-        &mut work[i]
+        self.forge.undo_list = None;
+        let sel = self.forge.sel;
+        self.draft().edit(sel)
+    }
+
+    /// The open book, to change it. A ready-made one becomes the player's own in its place.
+    fn edit_book(&mut self) -> &mut Spellbook {
+        &mut self.edit_entry().book
     }
 
     pub(super) fn forge_options(&self, id: &QaId) -> Option<Vec<(String, bool)>> {
@@ -606,9 +541,7 @@ impl UiModel {
     }
 
     pub(super) fn forge_rename(&mut self, text: String) {
-        if let BookSel::Custom(_) = self.forge.sel {
-            self.edit_book().name = names::clean_label(&text);
-        }
+        self.edit_book().name = names::clean_label(&text);
     }
 
     pub(super) fn forge_select(&mut self, option: &str) -> Vec<UiEffect> {
@@ -668,15 +601,6 @@ impl UiModel {
                 .rposition(|pair| pair.iter().all(delivery))
                 .map(|i| i + 1),
             _ => None,
-        }
-    }
-
-    /// The name of a player's own book: "New book" until something in it has changed.
-    fn book_label(&self, index: usize, book: &Spellbook) -> String {
-        if *book == self.cat.fresh_book(index) {
-            "New book".to_owned()
-        } else {
-            book.name.clone()
         }
     }
 
@@ -745,30 +669,21 @@ impl UiModel {
         self.forge.slot = None;
         self.forge.start = 0;
         if self.forge.can_undo_clear() {
-            if let Some(undo) = self.forge.undo_clear.take() {
-                *self.edit_book() = undo.book;
-                self.forge.dirty[usize::from(undo.custom)] = undo.dirty;
-                self.forge.staged_looks[usize::from(undo.custom)] = undo.art;
-                self.forge.sel = undo.selection;
+            if let Some(undo) = self.forge.undo_clear.take()
+                && let Some(entry) = self.draft().entries.get_mut(undo.book)
+            {
+                *entry = undo.entry;
             }
             return;
         }
 
-        let custom = match self.forge.sel {
-            BookSel::Preset(_) => self.forge.last_custom,
-            BookSel::Custom(i) => i,
-        };
-        let i = usize::from(custom);
-        let Some(book) = self.forge.work.as_ref().and_then(|work| work.get(i)) else {
+        let Some(entry) = self.books_on_desk().entries.get(self.forge.sel) else {
             return;
         };
         let undo = ClearSnapshot {
-            selection: self.forge.sel,
-            custom,
+            book: self.forge.sel,
             spell: self.forge.spell,
-            book: book.clone(),
-            dirty: self.forge.dirty[i],
-            art: self.forge.staged_looks[i].clone(),
+            entry: entry.clone(),
             combo: false,
         };
         if let Some((spell, _)) = self.edit_book().slot_mut(undo.spell) {
@@ -789,15 +704,11 @@ impl UiModel {
             return self.combo_click(s);
         }
         let idx = |p: &str| s.strip_prefix(p).and_then(|i| i.parse::<u8>().ok());
-        if let Some(i) = idx("tab.craft.preset.") {
-            self.forge.sel = BookSel::Preset(i);
-            self.forge.slot = None;
-            self.forge.start = 0;
-        } else if let Some(i) = idx("tab.craft.custom.") {
-            self.forge.sel = BookSel::Custom(i);
-            self.forge.last_custom = i;
-            self.forge.slot = None;
-            self.forge.start = 0;
+        if let Some(i) = s
+            .strip_prefix("tab.craft.book.")
+            .and_then(|i| i.parse::<usize>().ok())
+        {
+            self.show_book(i);
         } else if let Some(i) = idx("tab.craft.spell.") {
             self.forge.spell = i.min((SLOTS - 1) as u8);
             self.forge.slot = None;
@@ -848,6 +759,11 @@ impl UiModel {
                 "btn.craft.tune_up" => self.tune(true),
                 "btn.craft.tune_down" => self.tune(false),
                 "btn.craft.shape" => self.open_stamp(),
+                "btn.craft.add_book" => self.add_book(),
+                "btn.craft.books" => {
+                    self.forge.find.clear();
+                    self.open(Modal::Codex);
+                }
                 "btn.craft.clear_spell" => self.clear_or_restore_spell(),
                 "tab.craft.utility" => self.forge.util_open = !self.forge.util_open,
                 "btn.craft.testbox_reset" => {
@@ -857,7 +773,7 @@ impl UiModel {
                 "btn.craft.export" => {
                     let mut book = self.active_book();
                     if !sim::Spellbook::display_name_ok(&book.name) {
-                        book.name = format!("Codex {}", self.forge.last_custom + 1);
+                        book.name = crate::catalog::NEW_BOOK.into();
                     }
                     if content::upgrade_workshop_book(&self.cat.tables, &mut book).is_err() {
                         self.toast(
@@ -879,17 +795,10 @@ impl UiModel {
                 }
                 "btn.craft.import" => self.open_import(DocKind::Spellbook),
                 "btn.craft.duel" if self.return_to == Screen::Title && self.room.is_none() => {
-                    let hub_selection = self.forge.on_entry;
                     let mut effects = self.forge_save_back();
                     // A failed save selects its incomplete slot and stays in
                     // Spellcraft. Never open a room over the recovery dialog.
                     if self.screen == Screen::Title && self.modals.is_empty() {
-                        // The duel lobby equips the chosen book, but ordinary
-                        // rooms keep the Hub loadout that was equipped before.
-                        // Saving may repair a blank title. Send the validated
-                        // saved book to the room, including all custom spell names.
-                        self.forge.duel_book = Some(self.active_book());
-                        (self.forge.sel, self.forge.last_custom, self.forge.spell) = hub_selection;
                         effects.extend(self.local_duel(super::Pending::CraftDuel));
                     }
                     return effects;
@@ -899,13 +808,7 @@ impl UiModel {
                         .forge
                         .work
                         .as_ref()
-                        .is_some_and(|work| work != &self.books)
-                        || self
-                            .forge
-                            .staged_looks
-                            .iter()
-                            .zip(&self.item_looks)
-                            .any(|(draft, stored)| draft.as_ref().is_some_and(|d| d != stored))
+                        .is_some_and(|work| !work.same(&self.codex))
                     {
                         self.open(Modal::ConfirmDiscard);
                         return Vec::new();
@@ -965,22 +868,19 @@ impl UiModel {
                 content::ItemCodecError::OldCode => BookCodeError::OldFormat,
                 _ => BookCodeError::Invalid,
             })?;
-        let mut incoming = report.doc.book;
-        incoming.name = names::import_label(
-            &incoming.name,
-            &self.cat.presets,
-            self.forge.work.as_ref().unwrap_or(&self.books),
-        );
-        *self.edit_book() = incoming;
-        // A plain second import cancels an earlier staged icon set but
-        // preserves art already saved in the destination book. Strip any
-        // colours a third-party code included without using on an item.
-        let index = usize::from(self.forge.last_custom);
-        if let Some(looks) = report.doc.looks.as_ref() {
-            self.stage_item_art(index, public_looks(looks));
-        } else {
-            self.forge.staged_looks[index] = None;
+        let books = self.books_on_desk();
+        if books.is_full() {
+            return Err(BookCodeError::Full);
         }
+        let mut incoming = report.doc.book;
+        incoming.name = names::import_label(&incoming.name, &self.cat.presets, books);
+        // Strip any colours a third-party code included without using on an item.
+        let looks = report
+            .doc
+            .looks
+            .as_ref()
+            .map_or_else(content::ItemLooks::default_templates, public_looks);
+        self.append_book(incoming, looks);
         if report.dropped_looks.is_some() {
             self.toast(
                 ids::TOAST_PROFILE_NOTICE,
@@ -998,35 +898,36 @@ impl UiModel {
     }
 
     pub(super) fn cancel_forge(&mut self) {
-        (self.forge.sel, self.forge.last_custom, self.forge.spell) = self.forge.on_entry;
+        (self.forge.sel, self.forge.spell) = self.forge.on_entry;
         self.forge_discard();
     }
 
     pub(super) fn forge_discard(&mut self) {
         self.forge.trial = None;
         self.forge.work = None;
-        self.forge.staged_looks = Default::default();
-        self.forge.dirty = [false; 3];
         self.forge.undo_clear = None;
+        self.forge.undo_list = None;
     }
 
+    /// Commits the draft and equips the open book, in the room as well as in the Lab.
     fn forge_save_back(&mut self) -> Vec<UiEffect> {
         let mut work = self
             .forge
             .work
             .clone()
-            .unwrap_or_else(|| self.books.clone());
-        // A blank label is convenient while typing but cannot round-trip in
-        // a portable book. Give it the same name as a fresh slot on save.
-        for (i, book) in work.iter_mut().enumerate() {
-            if !self.forge.dirty[i] {
+            .unwrap_or_else(|| self.codex.clone());
+        for (i, entry) in work.entries.iter_mut().enumerate() {
+            if !entry.changed {
                 continue;
             }
+            let book = &mut entry.book;
+            // A blank label is convenient while typing but cannot round-trip in
+            // a portable book. Give it the same name as a new book on save.
             if !sim::Spellbook::display_name_ok(&book.name) {
-                book.name = format!("Codex {}", i + 1);
+                book.name = crate::catalog::NEW_BOOK.into();
             }
             if let Err(errs) = sim::validate_spellbook(&self.cat.tables, book) {
-                self.forge.sel = BookSel::Custom(i as u8);
+                self.forge.sel = i;
                 let first = errs.iter().find_map(|e| self.visible_error(book, e));
                 if let Some((w, id, _)) = first {
                     if let Some(w) = w {
@@ -1038,7 +939,7 @@ impl UiModel {
                 return Vec::new();
             }
             if content::upgrade_workshop_book(&self.cat.tables, book).is_err() {
-                self.forge.sel = BookSel::Custom(i as u8);
+                self.forge.sel = i;
                 self.toast(
                     ids::TOAST_PROFILE_NOTICE,
                     "This book uses retired runes that cannot fit the workshop.",
@@ -1046,47 +947,41 @@ impl UiModel {
                 return Vec::new();
             }
         }
-        let mut out = Vec::new();
-        for (i, book) in work.iter().enumerate() {
-            if self.forge.dirty[i] {
-                out.push(UiEffect::Storage(crate::StorageOp::Save {
-                    key: format!("{}{i}", super::keys::BOOK_PREFIX),
-                    bytes: proto::encode(book),
-                }));
-                if let Some(looks) = self.forge.staged_looks[i].take()
-                    && let Ok(bytes) = looks.to_blob()
-                {
-                    for (slot, look) in looks.items.iter().enumerate() {
-                        if *look
-                            != content::ItemLook::template(content::ItemKind::SLOT_DEFAULTS[slot])
-                        {
-                            self.newer_art[i] &= !(1 << slot);
-                        }
-                    }
-                    self.item_looks[i] = looks;
-                    out.push(UiEffect::Storage(crate::StorageOp::Save {
-                        key: format!("{}{i}", super::keys::LOOKS_PREFIX),
-                        bytes,
-                    }));
-                }
-            }
+        work.settle(&self.cat);
+        if work.stored() > crate::codex::CODEX_MAX {
+            self.toast(ids::TOAST_PROFILE_NOTICE, crate::codex::FULL);
+            return Vec::new();
         }
-        self.books = work;
+        let chosen = self.forge.sel.min(work.entries.len() - 1);
+        let changed = work.entries.iter().any(|e| e.changed || e.painted);
+        let mut out = Vec::new();
+        if changed || !work.same(&self.codex) || chosen != self.forge.on_entry.0 {
+            out.push(self.store_codex(&work, chosen));
+        }
+        work.saved();
+        self.codex = work;
         self.forge_discard();
-        let chosen = self.active_book();
+        self.forge.sel = chosen;
         if self.return_to == Screen::LobbyRoom
             && let Some(seat) = self.room.as_ref().and_then(|r| r.seat)
         {
             out.push(UiEffect::Lobby(proto::LobbyOp::SetSpellbook {
                 seat,
-                spellbook: chosen,
+                spellbook: self.lab_book().clone(),
             }));
-            (self.forge.sel, self.forge.last_custom, self.forge.spell) = self.forge.on_entry;
         } else if matches!(self.return_to, Screen::Match { sandbox: true }) {
             out.extend(self.refresh_sandbox_book(self.lab_book().clone()));
         }
         out.extend(self.leave_editor());
         out
+    }
+
+    /// Saves `list`, which replaces the saved one.
+    pub(super) fn store_codex(&self, list: &Codex, chosen: usize) -> UiEffect {
+        UiEffect::Storage(crate::StorageOp::Save {
+            key: super::keys::CODEX.into(),
+            bytes: list.wire(&self.codex, chosen),
+        })
     }
 
     pub(super) fn testbox_op(&mut self, op: CanvasOp) -> Vec<UiEffect> {
@@ -1181,38 +1076,12 @@ impl UiModel {
                 .filter_map(err_for)
                 .any(|(slot, _, _)| slot == Some(w))
         };
-        for i in 0..self.cat.presets.len().min(6) {
-            v.fam(
-                ids::TAB_CRAFT_PRESET,
-                i,
-                UiNode::new(Role::Tab, self.cat.presets[i].name.clone())
-                    .sel(f.sel == BookSel::Preset(i as u8)),
-            );
-        }
-        let customs = f.work.as_ref().unwrap_or(&self.books);
-        for (i, b) in customs.iter().enumerate() {
-            v.fam(
-                ids::TAB_CRAFT_CUSTOM,
-                i,
-                // A Codex that nobody has touched yet is where a book of one's own begins.
-                UiNode::new(Role::Tab, self.book_label(i, b))
-                    .sel(f.sel == BookSel::Custom(i as u8)),
-            );
-        }
-        let is_custom = matches!(f.sel, BookSel::Custom(_));
+        self.view_books(v);
         v.put(
             ids::INPUT_CRAFT_BOOK_NAME,
-            UiNode::new(Role::TextInput, "Spellbook Name")
-                .on(is_custom)
-                .val(match f.sel {
-                    BookSel::Custom(i) => self.book_label(usize::from(i), &book),
-                    BookSel::Preset(_) => book.name.clone(),
-                }),
+            UiNode::new(Role::TextInput, "Spellbook Name").val(book.name.clone()),
         );
-        v.put(
-            ids::INPUT_CRAFT_SPELL_NAME,
-            self.spell_title_editor(&book, is_custom),
-        );
+        v.put(ids::INPUT_CRAFT_SPELL_NAME, self.spell_title_editor(&book));
         for w in 0..SLOTS as u8 {
             let Some((spell, _)) = book.slot(w) else {
                 continue;
@@ -1303,7 +1172,7 @@ impl UiModel {
                 "Try the examples or compare orders of your own spell. Back keeps your draft.",
             ),
         );
-        if rail.len() == 1 && is_custom && self.cat.module("ball").is_some() {
+        if rail.len() == 1 && self.cat.module("ball").is_some() {
             v.put(
                 ids::BTN_CRAFT_RAIL_COMBOS,
                 UiNode::new(Role::Button, "Try combos")
@@ -1344,7 +1213,7 @@ impl UiModel {
         let opening = rail::launch_readout(t, rail, &targets);
         let modern = t.modules.iter().any(|m| m.id == "ball");
         let len = rail::window_len(t, &slots);
-        let visible = rail::visible_len(self.layout, len);
+        let visible = self.visible_len(len);
         let start = f.start.min(len - visible);
         if len > visible {
             v.put(
@@ -1385,6 +1254,7 @@ impl UiModel {
         }
         // One open end shows where to append. The number of visible
         // cards is independent from the maximum transport length.
+        let coat = ctx.coating();
         for ordinal in start..start + visible {
             let s = slots.get(ordinal).map_or(rail.len(), |g| g.start);
             let target = targets.get(s).copied().flatten();
@@ -1520,7 +1390,7 @@ impl UiModel {
                         }
                     }
                 }
-                if let Some(h) = ctx.hazard(s) {
+                if let Some(h) = ctx.hazard(s, coat) {
                     h.add_chips(&mut tip.chips);
                 }
                 n.tooltip = Some(tip);
@@ -1884,8 +1754,8 @@ mod tests {
         cat.tables = Arc::new(tables);
         let mut m = UiModel::new(Arc::new(cat), 7);
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        assert!(m.view().nodes[&ids::TAB_CRAFT_PRESET.at(0).unwrap()].selected);
-        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(0).unwrap()));
+        assert!(m.view().nodes[&ids::TAB_CRAFT_BOOK.at(0).unwrap()].selected);
+        m.update(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
         assert_eq!(
             m.view().nodes[&ids::SLOT_CRAFT_RUNE.at(0).unwrap()].label,
             "Ball"
@@ -2014,6 +1884,70 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_phone_shows_fewer_groups_and_still_reaches_the_last() {
+        let mut m = workshop();
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        m.set_rail_room(5);
+        let shown = |m: &UiModel| {
+            let v = m.view();
+            (0..32)
+                .filter(|&i| v.nodes.contains_key(&ids::SLOT_CRAFT_RUNE.at(i).unwrap()))
+                .collect::<Vec<_>>()
+        };
+        // Both arrows are as wide as two groups, so six and the open end still fit without them.
+        add_runes(&mut m, &LONG[..6]);
+        assert_eq!(shown(&m), [0, 1, 2, 3, 4, 5, 6]);
+        add_runes(&mut m, &LONG[6..7]);
+        assert_eq!(shown(&m), [3, 4, 5, 6, 7]);
+        m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_PREV.id()));
+        assert_eq!(shown(&m), [0, 1, 2, 3, 4]);
+        m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_NEXT.id()));
+        assert_eq!(shown(&m), [3, 4, 5, 6, 7]);
+        // Turned to a wider place and back: the rune in hand stays in view.
+        m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(3).unwrap()));
+        for room in [9, 4, 1, 5] {
+            m.set_rail_room(room);
+            assert!(shown(&m).contains(&3), "{room}: {:?}", shown(&m));
+        }
+        // With room for a single one, that is the selected rune, and the arrows still go on.
+        m.set_rail_room(0);
+        assert_eq!(shown(&m), [3]);
+        m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_NEXT.id()));
+        while m.view().nodes[&ids::BTN_CRAFT_RAIL_NEXT.id()].enabled {
+            m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_NEXT.id()));
+        }
+        m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_PREV.id()));
+        m.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(6).unwrap()));
+        m.set_rail_room(2);
+        assert_eq!(shown(&m), [6, 7]);
+        m.set_rail_room(1);
+        assert_eq!(shown(&m), [6], "the last rune, not the open end");
+        m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_PREV.id()));
+        let mut seen = shown(&m);
+        while m.view().nodes[&ids::BTN_CRAFT_RAIL_NEXT.id()].enabled {
+            m.update(UiAction::Click(ids::BTN_CRAFT_RAIL_NEXT.id()));
+            assert_ne!(shown(&m), seen);
+            seen = shown(&m);
+        }
+        assert_eq!(seen, [7]);
+    }
+
+    #[test]
+    fn a_selected_rune_stays_in_view_when_the_layout_changes() {
+        let mut m = workshop();
+        add_runes(&mut m, &LONG[..8]);
+        for at in [0, 7] {
+            m.set_layout(crate::LayoutMode::Desktop);
+            let slot = ids::SLOT_CRAFT_RUNE.at(at).unwrap();
+            m.update(UiAction::Click(slot.clone()));
+            for layout in [crate::LayoutMode::CompactTouch, crate::LayoutMode::Desktop] {
+                m.set_layout(layout);
+                assert!(m.view().nodes.contains_key(&slot), "{layout:?} {at}");
+            }
+        }
+    }
+
+    #[test]
     fn a_long_spell_shows_more_groups_and_pages_only_when_they_do_not_fit() {
         for (layout, most) in [
             (crate::LayoutMode::Desktop, 8),
@@ -2120,6 +2054,46 @@ mod tests {
     }
 
     #[test]
+    fn rail_review_change_layout_with_last_rune_selected() {
+        let mut m = workshop();
+        m.set_layout(crate::LayoutMode::Desktop);
+        m.set_rail_room(12);
+        add_runes(&mut m, &LONG[..8]);
+        let id = ids::SLOT_CRAFT_RUNE.at(7).unwrap();
+        assert!(m.view().nodes[&id].selected);
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        m.set_rail_room(6);
+        assert!(
+            m.view().nodes.get(&id).is_some_and(|node| node.selected),
+            "the last rune fell out of view on the phone"
+        );
+    }
+
+    #[test]
+    fn rail_review_resize_while_dragging_a_group() {
+        let mut m = workshop();
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        add_runes(&mut m, &LONG);
+        let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
+        m.scroll_rail(-100);
+        m.update(UiAction::Click(slot(0)));
+        let mut expected = rail_names(&m);
+        for room in [5, 4, 6, 2, 5] {
+            m.scroll_rail(7);
+            m.set_rail_room(room);
+            assert_eq!(rail_names(&m), expected);
+            assert!(m.view().nodes[&slot(0)].selected);
+        }
+        m.scroll_rail(100);
+        m.update(UiAction::Drag {
+            from: slot(0),
+            to: slot(15),
+        });
+        expected.rotate_left(1);
+        assert_eq!(rail_names(&m), expected);
+    }
+
+    #[test]
     fn the_rail_scrolls_under_a_dragged_rune_and_takes_it_at_the_far_end() {
         let mut m = workshop();
         add_runes(&mut m, &LONG);
@@ -2223,6 +2197,13 @@ mod tests {
                     let dock = &m.view().nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()];
                     assert!(dock.tooltip.as_ref().unwrap().chips.starts_with(chips));
                     let line = m.hud_cast_stats().unwrap();
+                    if layout == crate::LayoutMode::CompactTouch {
+                        assert!(line.starts_with(&format!("{cost} · Hit {hit}")), "{line}");
+                        assert!(
+                            line.ends_with(reach.split_whitespace().last().unwrap()),
+                            "{line}"
+                        );
+                    }
                     let turn_value = if turns == 0 {
                         "Every turn".into()
                     } else {
@@ -2304,33 +2285,31 @@ mod tests {
         assert!(warn(&["ball", "on_bounce", "split"])[0].contains("add Bounce"));
         assert!(warn(&["ball", "bounce", "on_bounce", "split"]).is_empty());
         assert!(warn(&["ball", "brine", "on_impact", "gas", "aether"]).is_empty());
+        // The Ball before the trigger is no use to a rune after it.
+        assert!(warn(&["ball", "on_impact", "size_up"])[1].contains("Place an emitter between"));
     }
 
     #[test]
     fn loading_and_pasting_old_gas_books_changes_only_the_draft() {
         let cat = workshop().cat;
-        let mut legacy = cat.fresh_book(0);
+        let mut legacy = cat.fresh_book();
         let rune = |name: &str| sim::ModuleRef {
             module: cat.module(name).unwrap(),
             material: None,
         };
+        legacy.name = "Marsh".into();
         legacy.spells[0].0 = vec![rune("gas"), rune("aether")];
-        let bytes = proto::encode(&legacy);
         let mut expected = legacy.clone();
         assert!(content::upgrade_workshop_book(&cat.tables, &mut expected).unwrap());
+        let plain = content::ItemLooks::default_templates;
         let mut m = UiModel::new(cat.clone(), 21);
-        let result = m.update(UiAction::Loaded {
-            key: "book.0".into(),
-            bytes: Some(bytes.clone()),
-        });
-        assert!(result.is_empty());
-        assert_eq!(m.custom_books()[0], expected);
-        assert_eq!(proto::decode::<sim::Spellbook>(&bytes).unwrap(), legacy);
+        m.load_books(vec![(legacy.clone(), plain())]);
+        assert_eq!(m.lab_book(), &expected);
+        assert!(m.codex.entries.iter().all(|e| !e.changed));
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
-        let saved = m.custom_books().clone();
+        let saved = m.codex.clone();
         m.forge_import(&content::spellbook_code(&legacy)).unwrap();
-        expected.name = "Codex 1 (2)".into();
+        expected.name = "Marsh (2)".into();
         assert_eq!(m.active_book(), expected);
         let mut unsupported = legacy;
         unsupported.spells[1].0 = vec![sim::ModuleRef {
@@ -2342,50 +2321,38 @@ mod tests {
                 .is_err()
         );
         assert_eq!(m.active_book(), expected);
-        assert_eq!(m.custom_books(), &saved);
-        assert!(
-            m.update(UiAction::Loaded {
-                key: "book.0".into(),
-                bytes: Some(proto::encode(&unsupported))
-            })
-            .is_empty()
-        );
-        assert_eq!(m.custom_books(), &saved);
+        assert!(m.codex.same(&saved));
+        // A stored book that cannot be converted is not on show, and no save deletes it.
+        let mut m = UiModel::new(cat.clone(), 21);
+        m.load_books(vec![(unsupported, plain())]);
+        assert_eq!(m.codex.entries.len(), cat.presets.len());
+        let wire: crate::codex::Wire = proto::decode(&m.codex.wire(&m.codex, 0)).unwrap();
+        assert!(wire.deleted.is_empty());
+        assert_eq!(wire.hidden, 1);
     }
 
     #[test]
-    fn saved_codex_reopens_without_replacing_other_spells_with_a_preset() {
+    fn the_equipped_book_reopens_without_replacing_its_other_spells() {
         let cat = workshop().cat;
-        for order in [[2, 1, 0], [0, 1, 2], [1, 2, 2]] {
-            let mut m = UiModel::new(cat.clone(), 7);
-            let first = *order.iter().min().unwrap();
-            let mut saved = cat.fresh_book(first);
-            saved.name = "Tidepool".into();
-            saved.spells.swap(1, 3);
-            for i in order {
-                let b = if i == first {
-                    saved.clone()
-                } else {
-                    cat.fresh_book(i)
-                };
-                m.update(UiAction::Loaded {
-                    key: format!("book.{i}"),
-                    bytes: Some(proto::encode(&b)),
-                });
-            }
-            assert_eq!(m.lab_book(), &saved);
-            m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-            assert!(m.view().nodes[&ids::TAB_CRAFT_CUSTOM.at(first as u16).unwrap()].selected);
-            m.update(UiAction::Click(
-                ids::CARD_CRAFT_RUNE.named("bounce").unwrap(),
-            ));
-            m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
-            let edited = &m.custom_books()[first];
-            assert_eq!(edited.name, saved.name);
-            assert_ne!(edited.spells[0], saved.spells[0]);
-            assert_eq!(edited.spells[1..], saved.spells[1..]);
-            assert_eq!(edited.ultimates, saved.ultimates);
-        }
+        let mut m = UiModel::new(cat.clone(), 7);
+        let mut saved = cat.fresh_book();
+        saved.name = "Tidepool".into();
+        saved.spells.swap(1, 3);
+        let plain = content::ItemLooks::default_templates;
+        m.load_books(vec![(saved.clone(), plain()), (cat.fresh_book(), plain())]);
+        assert_eq!(m.lab_book(), &saved);
+        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        let at = cat.presets.len();
+        assert!(m.view().nodes[&ids::TAB_CRAFT_BOOK.at(at as u16).unwrap()].selected);
+        m.update(UiAction::Click(
+            ids::CARD_CRAFT_RUNE.named("bounce").unwrap(),
+        ));
+        m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+        let edited = &m.codex.entries[at].book;
+        assert_eq!(edited.name, saved.name);
+        assert_ne!(edited.spells[0], saved.spells[0]);
+        assert_eq!(edited.spells[1..], saved.spells[1..]);
+        assert_eq!(edited.ultimates, saved.ultimates);
     }
 
     #[test]
@@ -2823,10 +2790,8 @@ mod tests {
             vec![content::CUSTOM_SLOT_START + 1; 256],
         )
         .unwrap();
-        source.act(UiAction::Loaded {
-            key: "looks.0".into(),
-            bytes: Some(looks.to_blob().unwrap()),
-        });
+        let book = source.model.cat.presets[0].clone();
+        source.model.load_books(vec![(book, looks.clone())]);
         source.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         source.act(UiAction::Click(ids::BTN_CRAFT_EXPORT.id()));
         let snap = source.snapshot();
@@ -2845,64 +2810,59 @@ mod tests {
         let painted = decoded.effective_looks();
         assert_eq!(painted.custom[1], looks.custom[1]);
         assert_eq!(painted.custom[4], [0; 3]);
-        assert_eq!(source.model.custom_item_looks()[0], looks);
+        assert_eq!(source.model.lab_looks(), &looks);
 
         let mut sh = HeadlessShell::stub();
-        let previous = sh.model.custom_books()[1].clone();
+        let before = sh.model.codex.clone();
         sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        sh.act(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
         sh.model.forge_import(code).unwrap();
         assert_eq!(sh.model.visible_item_art(), Some(&painted));
-        assert!(sh.storage.load("looks.1").is_none());
-        let plain =
-            content::encode_spellbook_doc_code(&content::SpellbookDoc::unpainted(previous.clone()))
-                .unwrap();
-        sh.model.forge_import(&plain).unwrap();
-        assert!(sh.model.forge.staged_looks[1].is_none());
-        sh.model.forge_discard();
-        assert_eq!(sh.model.custom_books()[1], previous);
-        assert!(sh.model.custom_item_looks()[1].is_default());
+        assert!(sh.storage.load("codex").is_none());
+        sh.act(UiAction::Click(ids::BTN_CRAFT_CANCEL.id()));
+        sh.act(UiAction::Click(ids::BTN_DISCARD_CONFIRM.id()));
+        assert!(sh.model.codex.same(&before));
         sh.model.open_forge(Screen::Title);
         sh.model.forge_import(code).unwrap();
         sh.act(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
-        let stored = sh.storage.load("looks.1").unwrap();
-        assert_eq!(content::decode_looks_blob(&stored).unwrap(), painted);
         let mut imported = decoded.book;
-        imported.name = "Codex 1 (2)".into();
-        assert_eq!(sh.model.custom_books()[1], imported);
+        imported.name = "Ignis (2)".into();
         let mut reloaded = HeadlessShell::stub();
         reloaded.storage = sh.storage.clone();
         reloaded.boot();
-        assert_eq!(reloaded.model.custom_books()[1], imported);
-        assert_eq!(reloaded.model.custom_item_looks()[1], painted);
+        for m in [&sh.model, &reloaded.model] {
+            assert_eq!(m.codex.entries.len(), before.entries.len() + 1);
+            assert_eq!(
+                m.lab_book(),
+                &imported,
+                "an imported book is saved and equipped"
+            );
+            assert_eq!(m.lab_looks(), &painted);
+        }
     }
 
     #[test]
-    fn copying_a_painted_preset_keeps_its_art_and_undo_restores_the_previous_draft() {
+    fn an_icon_on_a_ready_made_book_stays_with_it_and_out_of_the_others() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
         m.open_forge(Screen::Title);
-        let mut original = content::ItemLooks::default_templates();
-        original.items[0] = content::ItemLook::template(content::ItemKind::Lantern);
-        m.item_looks[0] = original.clone();
-        m.update(UiAction::Click(ids::TAB_CRAFT_PRESET.at(1).unwrap()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_BOOK.at(1).unwrap()));
         m.update(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
-        assert!(
-            m.view().nodes[&ids::MODAL_ANVIL.id()]
-                .label
-                .contains("Export")
-        );
         m.update(UiAction::Select {
             id: ids::SELECT_ANVIL_TEMPLATE.id(),
             option: "Mask".into(),
         });
+        assert_eq!(
+            m.view().nodes[&ids::BTN_ANVIL_SAVE.id()].label,
+            "Apply to draft"
+        );
         m.update(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
         let painted = m.visible_item_art().unwrap().clone();
         assert_eq!(painted.items[0].item_kind(), Some(content::ItemKind::Mask));
         m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
         assert_eq!(m.visible_item_art(), Some(&painted));
         m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
-        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(0).unwrap()));
-        assert_eq!(m.visible_item_art(), Some(&original));
+        assert_eq!(m.visible_item_art(), Some(&painted));
+        m.update(UiAction::Click(ids::TAB_CRAFT_BOOK.at(0).unwrap()));
+        assert_eq!(m.visible_item_art(), None);
     }
 
     #[test]
@@ -2947,7 +2907,7 @@ mod tests {
         assert!(m.update(UiAction::Click(save_back.clone())).is_empty());
         assert_eq!(m.screen(), Screen::Spellcraft);
         assert!(m.update(UiAction::Click(duel.clone())).is_empty());
-        m.update(UiAction::Click(ids::TAB_CRAFT_PRESET.at(1).unwrap()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_BOOK.at(1).unwrap()));
         let out = m.update(UiAction::Click(duel.clone()));
         assert!(!out.iter().any(|e| matches!(e, UiEffect::CreateRoom { .. })));
         assert!(m.room().is_none());
@@ -2966,33 +2926,32 @@ mod tests {
             text: "Slipstream".into(),
         });
         m.update(UiAction::Click(ids::BTN_CRAFT_DUEL.id()));
-        let book = m.forge.duel_book.as_ref().expect("duel requested");
-        assert_eq!(book.name, "Codex 1");
-        assert_eq!(book.spell_names[0], "Slipstream");
-        assert_eq!(book, &m.custom_books()[0]);
+        assert_eq!(m.screen(), Screen::Title);
+        assert_eq!(m.lab_book().name, "New book");
+        assert_eq!(m.lab_book().spell_names[0], "Slipstream");
     }
 
     #[test]
     fn blank_name_gets_a_portable_default_only_on_save() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
+        m.update(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
         m.forge_rename(" \r\n".to_owned());
         assert_eq!(m.active_book().name, " ");
         m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
-        assert_eq!(m.custom_books()[1].name, "Codex 2");
+        assert_eq!(m.lab_book().name, "New book");
     }
 
     #[test]
-    fn undo_clear_on_preset_restores_previous_custom_edits() {
+    fn undo_clear_gives_back_an_untouched_ready_made_book() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 7);
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         m.update(UiAction::Click(
             ids::CARD_CRAFT_RUNE.named("bouncy").unwrap(),
         ));
         let edited = m.active_book();
-        let preset = ids::TAB_CRAFT_PRESET.at(1).unwrap();
-        m.update(UiAction::Click(preset.clone()));
+        let other = ids::TAB_CRAFT_BOOK.at(1).unwrap();
+        m.update(UiAction::Click(other.clone()));
         let clear = ids::BTN_CRAFT_CLEAR_SPELL.id();
         m.update(UiAction::Click(clear.clone()));
         assert!(m.active_book().spells[0].0.is_empty());
@@ -3001,9 +2960,10 @@ mod tests {
         m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(0).unwrap()));
         assert_eq!(m.view().nodes[&clear].label, "Undo clear");
         m.update(UiAction::Click(clear));
-        assert!(m.view().nodes[&preset].selected);
+        assert!(m.view().nodes[&other].selected);
         m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
-        assert_eq!(m.custom_books()[0], edited);
+        assert_eq!(m.codex.entries[0].book, edited);
+        assert!(m.codex.entries[1].handle.is_none());
     }
 
     #[test]

@@ -38,7 +38,7 @@ fn width(c: char) -> usize {
 }
 
 /// Without its last characters if it is long. No joiner is left dangling before the "…".
-pub(super) fn short(name: &str) -> String {
+pub(crate) fn short(name: &str) -> String {
     if name.chars().map(width).sum::<usize>() <= NAME_CHARS {
         return name.to_owned();
     }
@@ -120,7 +120,7 @@ pub(super) fn sort(
         let note = match m.presence {
             // Here, says the party, but without a body: no free place, or the tab is hidden.
             Presence::InLab if m.online && seats.len() + 1 >= usize::from(proto::MAX_SEATS) => {
-                "Watching"
+                "Waiting"
             }
             Presence::InLab => "Away",
             p => presence_label(p, m.online),
@@ -413,6 +413,7 @@ mod tests {
 
     fn party(members: &[(&str, Presence, bool)]) -> PartyState {
         PartyState {
+            watchable: false,
             code: PartyCode("0123456789ABC".into()),
             leader: MemberId(1),
             members: members
@@ -461,7 +462,7 @@ mod tests {
         let (bodies, ghosts) = sort(&p, ME, &seats);
         assert_eq!(bodies.len(), 5);
         let g: Vec<_> = ghosts.iter().map(|g| (&*g.name, g.note)).collect();
-        assert_eq!(g, [("F", "Watching"), ("G", "Watching")]);
+        assert_eq!(g, [("F", "Waiting"), ("G", "Waiting")]);
     }
 
     #[test]

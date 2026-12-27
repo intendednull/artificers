@@ -62,6 +62,9 @@ impl CastSelection {
 
 #[derive(Clone, Debug, Default)]
 pub struct HudState {
+    pub(super) watchers: Vec<String>,
+    pub(super) continuing: bool,
+    pub(super) free: bool,
     pub(super) active: bool,
     sandbox: bool,
     pub(super) facts: HudFacts,
@@ -415,7 +418,57 @@ impl UiModel {
         }
     }
 
+    pub fn camera_free(&self) -> bool {
+        self.hud.free
+    }
+    pub fn watching(&self) -> bool {
+        if self.hud.sandbox || self.hud.facts.live.is_some() {
+            return false;
+        }
+        self.room.as_ref().is_some_and(|r| {
+            r.lobby.started
+                && r.kind == super::lobby::RoomKind::Relay
+                && (r.seat.is_none()
+                    || self.hud.continuing
+                    || self.hud.facts.artificers.iter().any(|w| w.is_local)
+                        && !self
+                            .hud
+                            .facts
+                            .artificers
+                            .iter()
+                            .any(|w| w.is_local && w.hp > 0))
+        })
+    }
+    fn watcher_names(&self) -> Vec<String> {
+        let mut names = self.hud.watchers.clone();
+        if let Some(r) = &self.room
+            && r.kind == super::lobby::RoomKind::Relay
+            && self.hud.facts.live.is_none()
+        {
+            for (i, s) in r.lobby.seats.iter().enumerate() {
+                let seat = Some(sim::SeatId(i as u8));
+                let mut bodies = self
+                    .hud
+                    .facts
+                    .artificers
+                    .iter()
+                    .filter(|w| w.seat == seat)
+                    .peekable();
+                if s.kind == proto::SeatKind::Human
+                    && s.owner.is_some()
+                    && bodies.peek().is_some()
+                    && bodies.all(|w| w.hp == 0)
+                {
+                    names.push(s.name.clone());
+                }
+            }
+        }
+        names
+    }
     pub fn my_turn(&self) -> bool {
+        if self.watching() {
+            return false;
+        }
         if self.hud.sandbox {
             return self.hud.facts.phase.is_none() || self.hud_seat().is_some();
         }
@@ -462,7 +515,18 @@ impl UiModel {
             return match l.down_ticks {
                 // `lives-spec.md` §6: 2 s of knockout, then the pick window.
                 Some(t) if t > sim::RESPAWN_PICK_TICKS => "Knocked out".into(),
-                Some(t) => format!("Choose respawn · {}s", t.div_ceil(60)),
+                Some(t) => match (l.dropping_in, self.layout) {
+                    (None, _) => format!("Choose respawn · {}s", t.div_ceil(60)),
+                    (Some(0), _) => "Dropping you in".into(),
+                    (Some(wait), layout) => {
+                        let how = match layout {
+                            crate::LayoutMode::CompactTouch => "tap",
+                            _ => "move",
+                        };
+                        let secs = wait.div_ceil(60);
+                        format!("Dropping you in · {secs}s · {how} to choose")
+                    }
+                },
                 None if l.lives == 0 => "Eliminated · Watching".into(),
                 None if self.hud.facts.full_tide => "Final tide".into(),
                 None if !mine => "Watching".into(),
@@ -736,6 +800,12 @@ impl UiModel {
         }
         match s {
             "btn.practice.return_lab" if self.hud.sandbox => return self.go_title(),
+            "btn.hud.leave" => return self.go_title(),
+            "btn.hud.follow" => self.hud.free = false,
+            "btn.hud.watchers" => {
+                let names = self.watcher_names().join(" · ");
+                self.toast(ids::TOAST_PARTY_NOTICE, &names);
+            }
             "btn.hud.pause" => self.open(Modal::Pause),
             "btn.hud.touch.cancel_cast" => {
                 self.hud.refused = None;
@@ -776,6 +846,12 @@ impl UiModel {
                 self.modals.clear();
                 self.set_pending(Pending::Concede);
                 return vec![UiEffect::Concede];
+            }
+            "btn.post.rematch" if self.hud.continuing => {
+                self.hud.post = None;
+                self.hud.active = true;
+                self.modals.clear();
+                return self.party_on_screen_changed();
             }
             "btn.post.rematch" => {
                 let kind = self.room.as_ref().map(|r| r.kind);
@@ -940,7 +1016,23 @@ impl UiModel {
         );
         let mine = self.my_turn();
         // Resolve the incoming seat once for both the persistent banner and the intro flash.
-        let banner = self.turn_banner(phase, mine);
+        let watching = self.watching();
+        let banner = if watching {
+            let name = f
+                .active_seat
+                .and_then(|s| self.room.as_ref()?.lobby.seats.get(usize::from(s.0)))
+                .map(|s| s.name.as_str());
+            match name {
+                Some(n) if phase == Some(TurnPhase::Retreat) => format!("{n}’s retreat"),
+                Some(n) if self.layout == crate::LayoutMode::CompactTouch => {
+                    format!("Watching · {n}")
+                }
+                Some(n) => format!("Watching · {n}’s turn"),
+                None => "Watching".to_string(),
+            }
+        } else {
+            self.turn_banner(phase, mine)
+        };
         if !f.catching_up
             && let Some(c) = &f.callout
         {
@@ -1055,13 +1147,31 @@ impl UiModel {
                     .tip("Leave Practice without resetting the arena for anyone else."),
             );
         }
-        v.put(ids::BTN_HUD_PAUSE, UiNode::new(Role::Button, "Pause"));
+        if watching {
+            v.put(ids::BTN_HUD_LEAVE, UiNode::new(Role::Button, "Leave"));
+            if h.free {
+                v.put(
+                    ids::BTN_HUD_FOLLOW,
+                    UiNode::new(Role::Button, "Follow again"),
+                );
+            }
+        } else {
+            v.put(ids::BTN_HUD_PAUSE, UiNode::new(Role::Button, "Pause"));
+        }
+        let names = self.watcher_names();
+        if !names.is_empty() {
+            v.put(
+                ids::BTN_HUD_WATCHERS,
+                UiNode::new(Role::Button, format!("{} watching", names.len()))
+                    .tip(names.join(" · ")),
+            );
+        }
         // On a phone, a Live Trial player who is down or out can neither move nor cast, and the
         // dock, move pad and aim row would cover arena it may want to tap to drop in on
         // (`lives-spec.md` §6). The banner, cards and Pause stay.
         let act = self.can_act();
         let touch_sidelined =
-            self.layout == crate::LayoutMode::CompactTouch && self.live_sidelined();
+            watching || self.layout == crate::LayoutMode::CompactTouch && self.live_sidelined();
         if !touch_sidelined {
             v.put(ids::HUD_DOCK_SPELLS, UiNode::new(Role::Panel, "Spells"));
             let hover = self.active_hover();
@@ -1199,7 +1309,7 @@ impl UiModel {
             }
             _ => {}
         }
-        if let Some(choice) = h.refused {
+        if !watching && let Some(choice) = h.refused {
             let mut n = UiNode::new(Role::Badge, "Cannot cast");
             n.error_text = Some(
                 self.cast_block(choice)
@@ -1485,6 +1595,14 @@ impl UiModel {
                 let forfeited_continuing = post.is_some_and(|p| p.outcome.is_none());
                 let room_kind = self.room.as_ref().map(|r| r.kind);
                 let rematch = match room_kind {
+                    Some(super::lobby::RoomKind::Relay) if h.continuing => {
+                        UiNode::new(Role::Button, "Keep watching")
+                    }
+                    Some(super::lobby::RoomKind::Relay)
+                        if self.party.watching.is_some() && !waiting =>
+                    {
+                        UiNode::new(Role::Button, "Join Room").on(false)
+                    }
                     Some(super::lobby::RoomKind::Local) => {
                         UiNode::new(Role::Button, "Rematch").on(!forfeited_continuing)
                     }
@@ -1868,6 +1986,120 @@ mod tests {
     }
 
     #[test]
+    fn keeping_watch_after_a_forfeit_preserves_the_player_connection() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: Some(SeatId(0)),
+        });
+        m.update(UiAction::ContinuingMatch(Box::new(crate::PostMatchFacts {
+            outcome: None,
+            rows: vec![],
+            highlight: None,
+            cast_log: vec![],
+            has_replay: false,
+        })));
+        assert_eq!(
+            m.view().nodes[&ids::BTN_POST_REMATCH.id()].label,
+            "Keep watching"
+        );
+        let effects = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+        assert!(!effects.iter().any(|e| matches!(
+            e,
+            crate::UiEffect::LeaveRoom | crate::UiEffect::WatchRoom { .. }
+        )));
+        assert!(m.watching());
+        assert_eq!(m.room().unwrap().seat, Some(SeatId(0)));
+        assert!(m.view().nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
+    }
+
+    #[test]
+    fn a_watcher_sees_whose_retreat_it_is() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.update(UiAction::RoomJoined {
+            lobby: Box::new(two_player_lobby()),
+            seat: None,
+        });
+        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
+            m.set_layout(layout);
+            for (seat, name) in [(0, "Morgana"), (1, "Hecate")] {
+                m.update(UiAction::HudFacts(Box::new(HudFacts {
+                    phase: Some(TurnPhase::Retreat),
+                    active_seat: Some(SeatId(seat)),
+                    ticks_left: Some(144),
+                    ..Default::default()
+                })));
+                let snap = m.view();
+                assert_eq!(
+                    snap.nodes[&ids::HUD_BANNER_TURN.id()].value,
+                    Some(format!("{name}’s retreat"))
+                );
+                assert_eq!(
+                    snap.nodes[&ids::HUD_BAR_RETREAT.id()].value.as_deref(),
+                    Some("2.4s")
+                );
+                assert!(!snap.nodes.contains_key(&ids::HUD_SELECTED_SPELL.id()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_watcher_has_no_spell_row_no_aim_and_no_cooldowns() {
+        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            m.set_layout(layout);
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(two_player_lobby()),
+                seat: None,
+            });
+            m.update(UiAction::HudFacts(Box::new(HudFacts {
+                phase: Some(TurnPhase::Action),
+                active_seat: Some(SeatId(1)),
+                spell_cooldowns: [3; sim::SLOTS],
+                swift_cooldown: 4,
+                aim: Some(crate::HudAim {
+                    power: 55,
+                    angle: 21,
+                }),
+                ..Default::default()
+            })));
+            m.update(UiAction::Watchers(vec!["Mara".into()]));
+            let snap = m.view();
+            assert!(snap.nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
+            assert!(snap.nodes.contains_key(&ids::BTN_HUD_WATCHERS.id()));
+            let clear = |s: &crate::UiSnapshot| {
+                s.nodes.iter().all(|(id, node)| {
+                    let text = format!("{} {node:?}", id.as_str()).to_lowercase();
+                    ![
+                        "spell", "swift", "cooldown", "aim", "pass", "utility", "touch.",
+                    ]
+                    .iter()
+                    .any(|term| text.contains(term))
+                })
+            };
+            assert!(clear(&snap));
+            for id in [
+                ids::HUD_AIM_POWER,
+                ids::HUD_DOCK_SPELLS,
+                ids::BTN_HUD_UTILITY,
+            ] {
+                let mut leaked = snap.clone();
+                leaked
+                    .nodes
+                    .insert(id.id(), crate::UiNode::new(crate::Role::Hud, "Visible"));
+                assert!(!clear(&leaked));
+            }
+            let mut leaked = snap;
+            leaked
+                .nodes
+                .get_mut(&ids::HUD_BANNER_TURN.id())
+                .unwrap()
+                .label = "Cooldown 4".into();
+            assert!(!clear(&leaked));
+        }
+    }
+
+    #[test]
     fn enemy_turn_banner_and_roster_use_real_names_and_you_tag() {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
@@ -2076,6 +2308,45 @@ mod tests {
             s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
             Some("Relay 52ms · input 85ms · stutters 0/10s")
         );
+    }
+
+    /// Whoever does nothing reads that they are about to be dropped in and how to stop it. Before the
+    /// window opens and while the clock settles, the prompt is as for everyone.
+    #[test]
+    fn the_prompt_says_when_the_page_is_about_to_drop_the_player_in() {
+        for (layout, says) in [
+            (
+                crate::LayoutMode::Desktop,
+                "Dropping you in · 3s · move to choose",
+            ),
+            (
+                crate::LayoutMode::CompactTouch,
+                "Dropping you in · 3s · tap to choose",
+            ),
+        ] {
+            let mut m = local_action_model();
+            m.set_layout(layout);
+            for (down, dropping_in, syncing, banner) in [
+                (sim::RESPAWN_PICK_TICKS + 1, Some(181), false, "Knocked out"),
+                (sim::RESPAWN_PICK_TICKS, Some(180), false, says),
+                (301, Some(1), false, &says.replace("3s", "1s")),
+                (300, Some(0), false, "Dropping you in"),
+                (sim::RESPAWN_PICK_TICKS, Some(180), true, "Choose respawn"),
+                (sim::RESPAWN_PICK_TICKS, None, false, "Choose respawn · 8s"),
+            ] {
+                m.hud.facts.live = Some(crate::HudLive {
+                    lives: 2,
+                    down_ticks: Some(down),
+                    dropping_in,
+                    syncing,
+                    ..Default::default()
+                });
+                assert_eq!(
+                    m.view().nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+                    Some(banner)
+                );
+            }
+        }
     }
 
     #[test]
@@ -2615,7 +2886,7 @@ mod tests {
 
         // A high-energy ingredient can be equipped on the first shortcut.
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_BOOK.at(1).unwrap()));
         let before_slot0 = m.hud_book().spells[0].clone();
         let before_ult0 = m.hud_book().ultimates[0].clone();
         m.update(UiAction::Click(

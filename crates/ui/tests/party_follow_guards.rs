@@ -9,6 +9,7 @@ use ui::{PartyUiEvent, UiAction, ids};
 
 fn party_state(game: Option<&str>) -> PartyState {
     PartyState {
+        watchable: false,
         code: derive_party_code(&PartySecret([0x33; 16])),
         leader: MemberId(1),
         members: vec![

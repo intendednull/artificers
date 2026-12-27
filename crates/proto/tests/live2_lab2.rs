@@ -765,10 +765,10 @@ fn enter_seat_req(room: &mut RoomCore, now: u64, c: ConnId, team: u8) -> Vec<Out
 /// is ignored for non-voters and in open sessions, and a minority cannot displace honest pending
 /// checkpoints via bucket eviction.
 #[test]
-fn spectator_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_requires_live_trial_voter()
+fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_requires_live_trial_voter()
  {
     // 1. Open session: dissenter c3 is ejected in BOTH baseline (`attack = false`) and attack
-    //    (`attack = true`, spectator sending 8 `ended: true` messages above tick 120 before and
+    //    (`attack = true`, unseated sending 8 `ended: true` messages above tick 120 before and
     //    after tick 120 is emitted).
     for attack in [false, true] {
         let mut room = empty_open_room();
@@ -782,7 +782,7 @@ fn spectator_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_re
             );
             let _ = enter_seat_req(&mut room, 5, c, i as u8);
         }
-        let _ = room.handle(6, spec, hello("S", Role::Spectator, None, None), [9; 16]);
+        let _ = room.handle(6, spec, hello("S", Role::Player, None, None), [9; 16]);
         let _ = room.tick(1_900);
         let mut all = Vec::new();
         if attack {
@@ -898,11 +898,11 @@ fn spectator_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_re
     assert!(matches!(trial.phase(), RoomPhase::Live { .. }));
 }
 
-/// Regression (B2): A joiner/spectator exhausting donors via `SnapshotReject` is CLOSED and NEVER
+/// Regression (B2): A joiner/unseated exhausting donors via `SnapshotReject` is CLOSED and NEVER
 /// restarts the epoch. Genuine automatic epoch restarts (no visible donor at all) obey the 10 s
 /// `epoch_restart_cooldown_ms` and close joiners needing one sooner.
 #[test]
-fn spectator_snapshot_reject_never_restarts_epoch_and_automatic_restart_obeys_10s_cooldown() {
+fn unseated_snapshot_reject_never_restarts_epoch_and_automatic_restart_obeys_10s_cooldown() {
     let mut room = empty_open_room();
     let c1 = ConnId(1);
     let _ = room.handle(0, c1, hello("Host", Role::Player, None, None), [1; 16]);
@@ -914,7 +914,7 @@ fn spectator_snapshot_reject_never_restarts_epoch_and_automatic_restart_obeys_10
     }
     for round in 0..4u8 {
         let s = ConnId(10 + u16::from(round));
-        let outs = room.handle(now, s, hello("S", Role::Spectator, None, None), [9; 16]);
+        let outs = room.handle(now, s, hello("S", Role::Player, None, None), [9; 16]);
         let tid = outs
             .iter()
             .find_map(|o| match o {
@@ -939,11 +939,11 @@ fn spectator_snapshot_reject_never_restarts_epoch_and_automatic_restart_obeys_10
                     }
                 )
             )),
-            "spectator SnapshotReject must NEVER restart the epoch"
+            "unseated SnapshotReject must NEVER restart the epoch"
         );
         assert!(
             r.iter().any(|o| matches!(o, Out::Close(c) if *c == s)),
-            "spectator exhausting donors via SnapshotReject must be closed"
+            "unseated exhausting donors via SnapshotReject must be closed"
         );
         assert!(matches!(room.phase(), RoomPhase::Live { epoch: 1, .. }));
         let until = now + 2_100;
@@ -1563,7 +1563,7 @@ fn two_colluding_voters_cannot_evict_honest_checkpoint_votes() {
             let _ = enter_seat_req(&mut room, 5 + i as u64, *c, i as u8);
             let _ = room.tick(40 + 40 * i as u64);
         }
-        let _ = room.handle(300, spec, hello("S", Role::Spectator, None, None), [9; 16]);
+        let _ = room.handle(300, spec, hello("S", Role::Player, None, None), [9; 16]);
         // Run to tick ~2400 (40 s) with nobody voting, so old checkpoints have no agreed hash.
         let mut now = 300u64;
         while now < 40_100 {
@@ -1601,7 +1601,7 @@ fn two_colluding_voters_cannot_evict_honest_checkpoint_votes() {
                 vote(&mut room, bad[0], w, 7, &mut all);
             }
         }
-        // A spectator with a wrong hash for `c` is ejected ONLY if the room agreed on a hash.
+        // A unseated with a wrong hash for `c` is ejected ONLY if the room agreed on a hash.
         vote(&mut room, spec, c, 43, &mut all);
         let agreed = all
             .iter()
@@ -1629,7 +1629,7 @@ fn reject_failover_closes_only_rejecter_and_serves_innocent_waiting_joiner() {
     }
     let a = ConnId(10);
     let j = ConnId(11);
-    let o = room.handle(now, a, hello("A", Role::Spectator, None, None), [9; 16]);
+    let o = room.handle(now, a, hello("A", Role::Player, None, None), [9; 16]);
     let (tid, t) = o
         .iter()
         .find_map(|x| match x {
@@ -1765,7 +1765,7 @@ fn known_token_reconnect_refused_by_conn_cap_leaves_seat_owner_unchanged() {
 }
 
 /// Standard room timings, including the 30 s fast-forward cutoff, vote interval
-/// and donor timeout. Leave at least one connection as a possible spectator donor.
+/// and donor timeout. Leave at least one connection as a possible unseated donor.
 fn scheduled_open_snapshot(voters: u8) -> (RoomCore, u32, u32) {
     let level = vec![3; 8];
     let start = MatchStart {
@@ -1782,11 +1782,7 @@ fn scheduled_open_snapshot(voters: u8) -> (RoomCore, u32, u32) {
     );
     for i in 1..=voters.max(1) {
         let c = ConnId(u16::from(i));
-        let role = if voters == 0 {
-            Role::Spectator
-        } else {
-            Role::Player
-        };
+        let role = Role::Player;
         room.handle(0, c, hello("Donor", role, None, None), [i; 16]);
         if voters > 0 {
             let _ = enter_seat_req(&mut room, 0, c, i - 1);
@@ -1942,7 +1938,7 @@ fn slow_voter_releases_the_exact_capture_once_then_guest_gets_its_agreed_hash_an
 }
 
 #[test]
-fn single_or_spectator_donor_can_still_serve_without_a_vote_at_the_exact_tick() {
+fn single_or_unseated_donor_can_still_serve_without_a_vote_at_the_exact_tick() {
     for voters in [0, 1] {
         let (mut room, id, tick) = scheduled_open_snapshot(voters);
         room.tick(32_000);
@@ -2276,7 +2272,7 @@ fn six_changing_outfits_share_only_active_blobs_on_log_resume_and_snapshot_joins
     let welcome = room.handle(
         now,
         watch,
-        hello("Watcher", Role::Spectator, None, None),
+        hello("Watcher", Role::Player, None, None),
         [10; 16],
     );
     assert_open_welcome(&welcome, watch, &map, &current, false);
@@ -2310,7 +2306,7 @@ fn six_changing_outfits_share_only_active_blobs_on_log_resume_and_snapshot_joins
     let resume = room.handle(
         now,
         ConnId(11),
-        hello("Resume", Role::Spectator, None, Some(175)),
+        hello("Resume", Role::Player, None, Some(175)),
         [11; 16],
     );
     assert_open_welcome(&resume, ConnId(11), &map, &current, false);
@@ -2359,7 +2355,7 @@ fn fresh_and_impossible_future_cursors_replay_the_current_open_epoch_from_its_re
         let out = room.handle(
             1_502,
             guest,
-            hello("Guest", Role::Spectator, None, cursor),
+            hello("Guest", Role::Player, None, cursor),
             [4; 16],
         );
         assert!(out.iter().any(|o| matches!(o,

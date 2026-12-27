@@ -8,6 +8,7 @@ const args=process.argv.slice(2);
 const logs=args.filter(a=>a!=='--blind-vs-guided').map(readLog);
 if(logs.length===args.length) requireSamePilots(logs);
 for(const {file,header,games,pilots} of logs) {
+  if(header.table) throw Error(file+' holds matches at tables of four. Read it with league-tables.mjs.');
   const decided={rival_spell:0,own_spell:0,arena:0,draw:0};
   const credited={rival:0,self:0,none:0};
   for(const {winner,falls} of games) {

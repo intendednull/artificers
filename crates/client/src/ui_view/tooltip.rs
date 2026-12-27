@@ -840,9 +840,7 @@ mod tests {
             *c = core::Core::new();
             c.shell.set_layout(LayoutMode::CompactTouch);
             c.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
-            c.act(ui::UiAction::Click(
-                ui::ids::TAB_CRAFT_CUSTOM.at(0).unwrap(),
-            ));
+            c.act(ui::UiAction::Click(ui::ids::BTN_CRAFT_ADD_BOOK.id()));
             let node = &c.shell.snapshot_arc().nodes[&card];
             assert!(node.enabled && node.tooltip.is_some());
         });

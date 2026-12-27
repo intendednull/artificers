@@ -212,6 +212,7 @@ fn join(party: &mut ClientParty, seed: u8, member: u16) -> PartyState {
     let secret = PartySecret([seed; 16]);
     let member_id = MemberId(member);
     let roster = PartyState {
+        watchable: false,
         code: derive_party_code(&secret),
         leader: member_id,
         members: vec![PartyMember {

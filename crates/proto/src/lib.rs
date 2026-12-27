@@ -25,6 +25,9 @@ pub mod replay_player;
 pub mod room;
 mod room_live;
 pub mod testkit;
+mod watch;
+pub use party::WatchOffer;
+pub use watch::{WatchKey, WatchMac, WatchTicket};
 
 pub use lockstep::{BATCH_TICKS, Lockstep, LockstepError, LockstepSim};
 pub use party::{
@@ -47,7 +50,7 @@ pub use sim::{
 };
 
 /// Bumped on any wire-format change. `Hello` carries it.
-pub const PROTO_VERSION: u16 = 8;
+pub const PROTO_VERSION: u16 = 9;
 
 /// Maximum message size in bytes (tech §4.3); blob and snapshot chunks may use [`MAX_BLOB_MSG`].
 pub const MAX_MSG: u32 = 4 * 1024;
@@ -224,6 +227,18 @@ pub enum ClientMsg {
     ResetEpoch,
     /// Open-Session: client reports tab visibility (hidden >= 30 s leaves seat; skipped as donor).
     TabHidden(bool),
+    WantWatchTicket,
+    Watch {
+        proto: u16,
+        sim_id: u64,
+        room: RoomCode,
+        resume_seq: Option<Seq>,
+    },
+    WatchProof {
+        member: MemberId,
+        name: String,
+        mac: WatchMac,
+    },
 }
 
 /// Periodic state-hash report in Live Trial and Open-Session rooms (`live-and-wego-spec.md` §2.1).
@@ -376,6 +391,8 @@ pub enum ServerMsg {
         token: Option<SeatToken>,
         lobby: LobbyState,
         log_from: Seq,
+        /// First sequence number beyond the history at admission.
+        log_end: Seq,
     },
     LobbyState(LobbyState),
     Blob {
@@ -441,6 +458,11 @@ pub enum ServerMsg {
         epoch: u32,
         target_tick: u32,
     },
+    WatchTicket(WatchTicket),
+    WatchChallenge {
+        nonce: [u8; 16],
+    },
+    Watchers(Vec<String>),
 }
 
 /// The lobby as everyone sees it.
@@ -518,6 +540,7 @@ pub enum ErrorCode {
     /// `Start` refused: the level has fewer spawn points than the seats need
     /// ([`sim::MatchMode::fits_map`]). Appended in PROTO 8.
     MapTooSmall,
+    CannotWatch,
 }
 
 // ---------------------------------------------------------------------------------------------

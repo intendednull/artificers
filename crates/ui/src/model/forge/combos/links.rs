@@ -178,9 +178,19 @@ fn pasted(text: &str) -> Option<&str> {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Incoming {
-    pub book: u8,
+    pub book: usize,
     pub slot: u8,
     pub from_title: bool,
+}
+
+/// "Nightbird · Spell 3". A long name is cut so that the shortcut always shows.
+fn place(book: &str, slot: u8) -> String {
+    let mut name: String = book.chars().take(12).collect();
+    if book.chars().count() > 12 {
+        name.truncate(name.trim_end().len());
+        name.push('…');
+    }
+    format!("{name} · Spell {}", slot + 1)
 }
 
 impl Trial {
@@ -212,11 +222,7 @@ impl Trial {
         *book.slot_mut(preview_slot)?.0 = spells[0].clone();
         book.spell_names[usize::from(preview_slot)].clone_from(&labels[0]);
         let display = Combo {
-            title: format!(
-                "Codex {} · Spell {}",
-                destination.book + 1,
-                destination.slot + 1
-            ),
+            title: place(&local.name, destination.slot),
             rule: if labels[0].is_empty() {
                 "A is shared. B is yours. Save to keep changes.".into()
             } else {
@@ -254,6 +260,10 @@ impl Trial {
 }
 
 impl UiModel {
+    pub(super) fn place(&self, book: usize, slot: u8) -> String {
+        place(&self.book_or_new(book).name, slot)
+    }
+
     pub(in crate::model) fn current_spell_link(&self) -> Option<String> {
         if self.screen != Screen::Spellcraft
             || (self.combo().is_none() && !self.share.starts_with("arb"))
@@ -275,20 +285,12 @@ impl UiModel {
     }
 
     fn preview_incoming(&mut self, spell: (SpellRef, String), destination: Incoming) -> bool {
-        let Some(local) = self
-            .forge
-            .work
-            .as_ref()
-            .unwrap_or(&self.books)
-            .get(usize::from(destination.book))
-        else {
-            return false;
-        };
+        let local = self.book_or_new(destination.book);
         let Some(next) = Trial::shared(
             &self.cat.tables,
             spell,
             destination,
-            local,
+            &local,
             self.forge.spell,
         ) else {
             return false;
@@ -298,9 +300,9 @@ impl UiModel {
         true
     }
 
-    fn selected_destination(&self, from_title: bool) -> Incoming {
+    fn selected_destination(&self, spell: &SpellRef, from_title: bool) -> Incoming {
         Incoming {
-            book: self.forge.last_custom,
+            book: self.home_for(spell, self.forge.spell),
             slot: self.forge.spell,
             from_title,
         }
@@ -326,7 +328,8 @@ impl UiModel {
         self.toasts
             .retain(|(_, message, _)| !matches!(message.as_str(), INVALID_LINK | SESSION_BUSY));
         self.open_forge(Screen::Title);
-        self.preview_incoming(shared, self.selected_destination(true));
+        let destination = self.selected_destination(&shared.0, true);
+        self.preview_incoming(shared, destination);
     }
 
     pub(in crate::model) fn preview_pasted_spell(&mut self, text: &str) -> bool {
@@ -335,17 +338,23 @@ impl UiModel {
         }
         pasted(text)
             .and_then(|s| decode_shared(&self.cat.tables, s))
-            .is_some_and(|s| self.preview_incoming(s, self.selected_destination(false)))
+            .is_some_and(|s| {
+                let destination = self.selected_destination(&s.0, false);
+                self.preview_incoming(s, destination)
+            })
     }
 
-    pub(super) fn move_destination(&mut self, book_delta: u8, slot_delta: isize) {
+    pub(super) fn move_destination(&mut self, book_delta: usize, slot_delta: isize) {
         let Some(trial) = self.forge.trial.as_ref() else {
             return;
         };
         let Some(mut dest) = trial.incoming() else {
             return;
         };
-        dest.book = (dest.book + book_delta) % self.books.len() as u8;
+        // A new book is one of the choices, unless the list is full.
+        let list = self.books_on_desk();
+        let choices = list.entries.len() + usize::from(!list.is_full());
+        dest.book = (dest.book + book_delta) % choices;
         dest.slot = (dest.slot as isize + slot_delta).rem_euclid(SLOTS as isize) as u8;
         self.preview_incoming((trial.spells[0].clone(), trial.labels[0].clone()), dest);
     }
@@ -362,8 +371,29 @@ mod tests {
         UiModel::new(Arc::new(Catalog::stub()), 311)
     }
 
+    fn saved_books(m: &UiModel) -> Vec<Spellbook> {
+        m.codex.entries.iter().map(|e| e.book.clone()).collect()
+    }
+
     fn click(m: &mut UiModel, id: ids::FixedId) -> Vec<UiEffect> {
         m.update(UiAction::Click(id.id()))
+    }
+
+    #[test]
+    fn both_comparison_rows_use_their_own_damage() {
+        let mut m = super::super::super::tests::workshop();
+        assert!(
+            m.preview_pasted_spell("#spell=1.ball.element-Acid.on_impact.gas.element-Electricity")
+        );
+        for button in [ids::BTN_COMBO_A, ids::BTN_COMBO_B] {
+            click(&mut m, button);
+            let view = m.view();
+            let chips =
+                |id: ids::FixedId| view.nodes[&id.id()].tooltip.as_ref().unwrap().chips.clone();
+            let a = chips(ids::BTN_COMBO_A);
+            assert!(a.contains(&"together 18 per second".to_owned()), "{a:?}");
+            assert!(!chips(ids::BTN_COMBO_B).contains(&"together 18 per second".to_owned()));
+        }
     }
 
     #[test]
@@ -419,8 +449,12 @@ mod tests {
         let shared = decode(&m.cat.tables, LINK).unwrap();
         let named = encode_shared(&m.cat.tables, &shared, label).unwrap();
         assert!(named.starts_with(NAMED) && !named.contains(label));
-        let destination = m.selected_destination(true);
-        m.books[usize::from(destination.book)].spell_names[usize::from(destination.slot)] =
+        m.load_books(vec![(
+            m.cat.fresh_book(),
+            content::ItemLooks::default_templates(),
+        )]);
+        let destination = m.selected_destination(&shared, true);
+        m.codex.entries[destination.book].book.spell_names[usize::from(destination.slot)] =
             "Mine".into();
         m.update(UiAction::TrySpell(named.clone()));
         assert_eq!(m.current_spell_link().unwrap(), named);
@@ -443,6 +477,36 @@ mod tests {
         assert!(m.preview_pasted_spell(LINK));
         click(&mut m, ids::BTN_COMBO_USE);
         assert!(m.active_book().spell_names[usize::from(destination.slot)].is_empty());
+    }
+
+    #[test]
+    fn a_shared_spell_that_a_ready_made_book_has_no_points_for_goes_into_a_new_book() {
+        let mut m = super::super::super::tests::workshop();
+        click(&mut m, ids::BTN_CRAFT_CANCEL);
+        click(&mut m, ids::BTN_DISCARD_CONFIRM);
+        let made = saved_books(&m);
+        m.update(UiAction::TrySpell("#spell=1.ball.on_impact.line".into()));
+        let label = |m: &UiModel| m.view().nodes[&ids::BTN_COMBO_USE.id()].label.clone();
+        assert_eq!(label(&m), "Use A in New book · Spell 1");
+        // Every book is a choice, and so is the new one.
+        for book in &made {
+            click(&mut m, ids::BTN_COMBO_MINE);
+            assert_eq!(label(&m), format!("Use A in {} · Spell 1", book.name));
+        }
+        click(&mut m, ids::BTN_COMBO_MINE);
+        click(&mut m, ids::BTN_COMBO_USE);
+        assert_eq!(m.active_book().spells[0].0.len(), 3);
+        assert!(m.view().nodes[&ids::BTN_CRAFT_SAVE_BACK.id()].enabled);
+        click(&mut m, ids::BTN_CRAFT_SAVE_BACK);
+        let books = saved_books(&m);
+        assert_eq!(books[..made.len()], made[..]);
+        assert_eq!(books.len(), made.len() + 1);
+        assert_eq!(m.lab_book().name, "New book");
+        // The player's own book is where the next one goes.
+        m.update(UiAction::TrySpell("#spell=1.ball.on_impact.line".into()));
+        assert_eq!(label(&m), "Use A in New book · Spell 1");
+        click(&mut m, ids::BTN_COMBO_USE);
+        assert_eq!(m.books_on_desk().entries.len(), books.len());
     }
 
     #[test]
@@ -497,7 +561,7 @@ mod tests {
     #[test]
     fn preview_has_no_effects_and_save_changes_only_the_chosen_custom_slot() {
         let mut m = title();
-        let old = m.books.clone();
+        let old = saved_books(&m);
         assert!(
             m.update(UiAction::TrySpell("#spell=1.no_such_rune".into()))
                 .is_empty()
@@ -517,7 +581,7 @@ mod tests {
             click(&mut m, ids::BTN_SHARE_SPELL),
             vec![UiEffect::CopyToClipboard(LINK.into())]
         );
-        assert_eq!(m.books, old);
+        assert_eq!(saved_books(&m), old);
         assert!(m.update(UiAction::Key("Escape".into())).is_empty());
         assert!(m.leaks().is_empty());
         assert_eq!(m.screen, Screen::Title);
@@ -527,7 +591,7 @@ mod tests {
         click(&mut m, ids::BTN_COMBO_PREV);
         assert_eq!(
             m.view().nodes[&ids::READOUT_COMBO_RULE.id()].label,
-            "Codex 2 · Spell 7"
+            "Volta · Spell 7"
         );
         let shared = decode(&m.cat.tables, LINK).unwrap();
         click(&mut m, ids::BTN_COMBO_B);
@@ -540,7 +604,7 @@ mod tests {
         let mut expected = old.clone();
         *expected[1].slot_mut(6).unwrap().0 = shared;
         assert_eq!(m.active_book(), expected[1]);
-        assert_eq!(m.books, old);
+        assert_eq!(saved_books(&m), old);
         assert_eq!(m.forge_preview().1, 6);
         assert!(m.update(UiAction::Key("Escape".into())).is_empty());
         assert_eq!(m.modals(), &[Modal::ConfirmDiscard]);
@@ -550,24 +614,24 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, UiEffect::Storage(_)))
         );
-        assert_eq!(m.books, expected);
+        assert_eq!(saved_books(&m), expected);
     }
 
     #[test]
     fn back_restores_receiver_selection_and_all_original_books() {
         let mut m = title();
-        let saved = m.books.clone();
-        let entry = (m.forge.sel, m.forge.last_custom, m.forge.spell);
+        let saved = saved_books(&m);
+        let entry = (m.forge.sel, m.forge.spell);
         m.update(UiAction::TrySpell(LINK.into()));
         for id in [ids::BTN_COMBO_MINE, ids::BTN_COMBO_NEXT, ids::BTN_COMBO_USE] {
             click(&mut m, id);
         }
-        assert_ne!(m.forge.spell, entry.2);
+        assert_ne!(m.forge.spell, entry.1);
         assert!(click(&mut m, ids::BTN_CRAFT_CANCEL).is_empty());
         assert_eq!(m.modals(), &[Modal::ConfirmDiscard]);
         assert!(click(&mut m, ids::BTN_DISCARD_CONFIRM).is_empty());
-        assert_eq!((m.forge.sel, m.forge.last_custom, m.forge.spell), entry);
-        assert_eq!(m.books, saved);
+        assert_eq!((m.forge.sel, m.forge.spell), entry);
+        assert_eq!(saved_books(&m), saved);
         assert_eq!(m.screen, Screen::Title);
     }
 
@@ -577,7 +641,7 @@ mod tests {
         click(&mut m, ids::STATION_HUB_CRAFTING);
         m.forge_rename("Private name".into());
         let draft = m.active_book();
-        let saved = m.books.clone();
+        let saved = saved_books(&m);
         for action in [ids::BTN_COMBO_BACK, ids::BTN_COMBO_USE] {
             click(&mut m, ids::BTN_CRAFT_IMPORT);
             m.update(UiAction::Type {
@@ -598,7 +662,7 @@ mod tests {
                 click(&mut m, ids::BTN_CRAFT_CLEAR_SPELL);
             }
             assert_eq!(m.active_book(), draft);
-            assert_eq!(m.books, saved);
+            assert_eq!(saved_books(&m), saved);
         }
     }
 }

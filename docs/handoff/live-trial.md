@@ -23,8 +23,8 @@ post-match screen.
   - The touch slingshot works unchanged, with power from the pull.
   - The dock shows each spell's remaining cooldown in whole seconds ("4s"). A spell is dimmed during the
     0.6 s global recovery.
-  - The turn banner reads Live Trial, Shielded, Knocked out, Choose respawn · Ns, or Eliminated ·
-    Watching.
+  - The turn banner reads Live Trial, Shielded, Knocked out, Choose respawn · Ns, Dropping you in · Ns · move to
+    choose ("tap to choose" on a phone), or Eliminated · Watching.
   - The timer shows time to Sudden Death, then SD, then LAVA. At the ceiling, the arena
     glows and a brief “Final tide — everyone burns!” warning appears. Damage numbers
     show the heat pulses. Reduced Flash keeps the heat pattern still. The respawn prompt
@@ -35,7 +35,8 @@ post-match screen.
   to drop in there (`Act::Respawn`, SIM 32 / PROTO 7). The sim snaps the pick to the nearest valid
   spot within 16 px. A ghost shows that spot under the cursor: cyan when it's valid, red when nothing
   near is valid. If the player doesn't pick, the fallback places it at the open spot farthest from
-  enemies. Either way it gets full HP and hover, plus a 2 s shield that blocks ordinary damage and ends on any
+  enemies. Whoever does nothing at all is dropped in there by their own page 5 s after the knockout
+  (see [below](#dropped-in-after-five-idle-seconds)). Either way it gets full HP and hover, plus a 2 s shield that blocks ordinary damage and ends on any
   cast. A down Artificer is still in play for the win check, and the last team standing wins. Bots
   drop in as soon as the window opens: Easy at a seeded random candidate, Tactical at a candidate
   with a sightline to an enemy, about 160 px away.
@@ -206,6 +207,35 @@ The Gallows test uses real terrain and lava. The command
 `artificers-cli live --map gallows_bridges --seed 17 --seats pass,pass,pass,pass --max-ticks 27000`
 reproduces the idle match. The CI script compares native and WASI reports. The local
 browser check is `node scripts/ui-walk.mjs --e2e --final-tide --size 1280x720`.
+
+## Dropped in after five idle seconds
+
+A knocked-out player can't be hurt for up to 10 s, so somebody who did nothing at all got a long rest with every
+life, and in some line-ups won more than an even share. Now the page of a player who does nothing for 5 s after the knockout
+sends an ordinary `Act::Respawn` at `Sim::respawn_fallback`, the place the room would choose. The rules, the
+protocol and `sim_id` stay the same, and the room still places everybody after 10 s.
+
+- **What counts as doing something:** a key pressed or held, a mouse button, the wheel, a pointer that moved, or a
+  finger. Once is enough: that player keeps the whole 10 s of this knockout. A key held since before the knockout counts too.
+- **What the player reads:** "Dropping you in · 3s · move to choose", counting down from the moment a place can be picked. As soon as they do
+  anything it is "Choose respawn · Ns".
+- **What the player sees:** on the desktop the cyan marker stands where the page will put them, and follows the mouse again once it moves.
+- **A refused place** (somebody just walked there) is tried again every half second, without "Not safe there".
+- **Hidden pages** aren't drawn, so they leave it to the room. Coming back to the page counts as doing something.
+- Each page only drops in its own player. Bots, Turn-Based matches and spectators are untouched.
+
+Measured on SIM 43 with bots, 240 matches per line-up (±6 points). Wins of a player who never does anything, in percent:
+
+| Against | Even share | Dropped in after 10 s | After 5 s |
+| :--- | ---: | ---: | ---: |
+| 2 Easy | 33 | 57 | 36 |
+| 2 Tactical | 33 | 45 | 36 |
+| 1 Easy, 1 Tactical | 33 | 44 | 33 |
+| 3 Easy, 2 Tactical | 17 | 62 | 43 |
+| 5 Tactical | 17 | 67 | 54 |
+
+With five opponents standing still therefore still pays, only less. 3 s brought it down a little further (38 and 47) and
+leaves hardly any time to look around. In those runs the rules themselves placed the idle player after 5 s.
 
 ## Pick-anywhere respawn (SIM 32, PROTO 7)
 

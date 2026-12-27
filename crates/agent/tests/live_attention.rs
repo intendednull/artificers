@@ -3,10 +3,7 @@
 use std::sync::Arc;
 
 use agent::{BotKind, LiveBot, MatchInfo};
-use sim::{
-    Level, MatId, MatchInit, MatchMode, SeatId, Sim, SimEvent, Tables, TeamId, TickInput,
-    WindPreset,
-};
+use sim::{Level, MatId, MatchInit, MatchMode, SeatId, Sim, SimEvent, Tables, TeamId, WindPreset};
 
 const KINDS: [BotKind; 2] = [BotKind::Easy, BotKind::Tactical];
 

@@ -1,6 +1,7 @@
 {
  "name": "Suite G (real) — Live Trial in phone landscape on the real live sequencer",
  "description": "The four-seat real-services Live Trial in CompactTouch (run with --mobile): lobby choice, the real-time HUD with lives pips and the Sudden Death clock on a phone, then bots play the match to its end while the local player stands idle.",
+ "setup": {"layout": "compact_touch"},
  "steps": [
   {
    "do": "click",

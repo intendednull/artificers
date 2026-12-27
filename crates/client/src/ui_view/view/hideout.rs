@@ -337,17 +337,14 @@ fn party(
         ));
     }
     if follow {
-        let list: Vec<_> = snap
+        let screen = layout::screen_layout_for(snap.active_screen.as_str(), snap.layout);
+        let mut list: Vec<_> = snap
             .nodes
             .iter()
-            .filter(|(id, _)| {
-                matches!(
-                    id.as_str(),
-                    "panel.party.follow" | "btn.party.follow_now" | "btn.party.follow_cancel"
-                )
-            })
-            .map(|(id, n)| (layout::place_modal(id), id, n))
+            .map(|(id, n)| (layout::place_screen(screen, id), id, n))
+            .filter(|(place, _, _)| place.region == "party_follow")
             .collect();
+        list.sort_by_key(|(place, _, _)| place.order);
         let room = (width - w - if compact { 22. } else { 62. }).min(600.);
         stage
             .spawn(Node {

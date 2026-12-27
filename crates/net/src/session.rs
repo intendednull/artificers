@@ -202,6 +202,9 @@ pub enum SessionState {
 /// Everything the UI model reacts to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionEvent {
+    WatchTicket(proto::WatchTicket),
+    WatchChallenge([u8; 16]),
+    Watchers(Vec<String>),
     Welcome {
         conn: ConnId,
         seat: Option<SeatId>,
@@ -362,6 +365,7 @@ impl BlobStore {
 pub struct NotConnected;
 
 pub struct Session<T, S, F> {
+    log_end: Seq,
     cfg: SessionConfig,
     connect: Box<dyn FnMut() -> T>,
     factory: F,
@@ -408,6 +412,9 @@ pub struct Session<T, S, F> {
     retry_at: u64,
     /// The server sent a fatal error; the close that follows is final.
     fatal: Option<ErrorCode>,
+    watching: bool,
+    waiting_party: bool,
+    challenge: Option<[u8; 16]>,
     desync: Option<Turn>,
     /// Claim tokens of `LLM Harness Slot` seats (admin only), one per seat.
     claims: Vec<(SeatId, SeatToken)>,
@@ -433,6 +440,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     pub fn new(cfg: SessionConfig, connect: Box<dyn FnMut() -> T>, factory: F) -> Self {
         let token = cfg.token.clone();
         Session {
+            log_end: 0,
             cfg,
             connect,
             factory,
@@ -465,6 +473,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             attempts: 0,
             retry_at: 0,
             fatal: None,
+            watching: false,
+            waiting_party: false,
+            challenge: None,
             desync: None,
             claims: Vec::new(),
             conceded: Vec::new(),
@@ -870,7 +881,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             // leave grace; past `dead_ms` it only shows `Reconnecting` (ICE may recover).
             // Before the first `Welcome`, bound each connect attempt so a stalled cold-start
             // handshake retries inside the UI's join timeout.
-            let limit = if p2p {
+            let limit = if self.watching && !self.welcomed && self.challenge.is_some() {
+                9000
+            } else if p2p {
                 P2P_LEAVE_GRACE_MS
             } else if initial {
                 self.cfg.dead_ms.min(INITIAL_CONNECT_DEAD_MS)
@@ -962,6 +975,12 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     }
 
     fn flush_at(&mut self, now: u64) {
+        if self.watching {
+            if let Some(ls) = &mut self.ls {
+                ls.drain_outgoing(&mut Vec::new());
+            }
+            return;
+        }
         if !self.welcomed {
             return;
         }
@@ -1137,7 +1156,13 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     }
 
     fn send_at(&mut self, now: u64, msg: &ClientMsg) -> Result<(), NotConnected> {
-        if !self.welcomed {
+        if self.watching {
+            if !(matches!(msg, ClientMsg::WatchProof { .. }) && self.hello_sent
+                || self.welcomed && matches!(msg, ClientMsg::Ping))
+            {
+                return Err(NotConnected);
+            }
+        } else if !self.welcomed {
             return Err(NotConnected);
         }
         let Some(t) = &mut self.t else {
@@ -1171,6 +1196,49 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         }
     }
 
+    /// Select the proof handshake before the first pump.
+    pub fn watch(&mut self) {
+        if !self.hello_sent && self.conn.is_none() && self.cfg.kind == TransportKind::Relay {
+            self.watching = true;
+            self.cfg.role = Role::Spectator;
+            self.cfg.token = None;
+            self.token = None;
+            self.cfg.give_up_ms = 60_000;
+            self.cfg.backoff_ms = vec![2_000, 4_000, 8_000];
+        }
+    }
+    pub fn watch_challenge(&self) -> Option<[u8; 16]> {
+        self.challenge
+    }
+    pub fn watch_busy(&mut self) {
+        if self.watching && !self.welcomed && self.challenge.is_some() {
+            self.waiting_party = true;
+        }
+    }
+    pub fn watch_room(&self) -> &RoomCode {
+        &self.cfg.room
+    }
+    pub fn watching(&self) -> bool {
+        self.watching
+    }
+    pub fn want_watch_ticket(&mut self) -> Result<(), NotConnected> {
+        self.send(&ClientMsg::WantWatchTicket)
+    }
+    pub fn answer_watch(
+        &mut self,
+        room: &RoomCode,
+        nonce: [u8; 16],
+        member: proto::MemberId,
+        name: String,
+        mac: proto::WatchMac,
+    ) {
+        if self.watching && room == &self.cfg.room && self.challenge == Some(nonce) {
+            self.challenge = None;
+            self.waiting_party = false;
+            let _ = self.send(&ClientMsg::WatchProof { member, name, mac });
+        }
+    }
+
     fn hello(&mut self, now: u64) {
         if self.hello_sent {
             return;
@@ -1184,17 +1252,27 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             }
             None => None,
         };
-        let msg = ClientMsg::Hello {
-            proto: PROTO_VERSION,
-            sim_id: self.cfg.sim_id,
-            room: self.cfg.room.clone(),
-            token: match self.cfg.role {
-                Role::Player => self.token.clone(),
-                Role::Spectator => None,
-            },
-            name: self.cfg.name.clone(),
-            role: self.cfg.role,
-            resume_seq,
+        self.challenge = None;
+        let msg = if self.watching {
+            ClientMsg::Watch {
+                proto: PROTO_VERSION,
+                sim_id: self.cfg.sim_id,
+                room: self.cfg.room.clone(),
+                resume_seq,
+            }
+        } else {
+            ClientMsg::Hello {
+                proto: PROTO_VERSION,
+                sim_id: self.cfg.sim_id,
+                room: self.cfg.room.clone(),
+                token: match self.cfg.role {
+                    Role::Player => self.token.clone(),
+                    Role::Spectator => None,
+                },
+                name: self.cfg.name.clone(),
+                role: self.cfg.role,
+                resume_seq,
+            }
         };
         if let Some(t) = &mut self.t
             && t.send(&encode(&msg)).is_err()
@@ -1219,6 +1297,10 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         let welcomed_at = self.welcomed_at.take();
         self.welcomed = false;
         self.hello_sent = false;
+        if self.watching && self.ls.as_ref().is_some_and(|ls| ls.outcome().is_some()) {
+            self.state = SessionState::Ended;
+            return;
+        }
         if let Some(code) = self.fatal {
             return self.fail(Failure::Refused(code));
         }
@@ -1251,7 +1333,12 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             }
         }
         let initial = self.conn.is_none();
-        let give_up = if initial {
+        if initial && std::mem::take(&mut self.waiting_party) {
+            self.challenge = None;
+            self.retry_at = now;
+            return;
+        }
+        let give_up = if initial && !self.watching {
             self.cfg.give_up_ms.min(INITIAL_JOIN_GIVE_UP_MS)
         } else {
             self.cfg.give_up_ms
@@ -1301,13 +1388,32 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
 
     fn receive(&mut self, now: u64, msg: ServerMsg) {
         match msg {
+            ServerMsg::WatchChallenge { nonce } => {
+                if self.watching {
+                    self.challenge = Some(nonce);
+                    self.events.push(SessionEvent::WatchChallenge(nonce));
+                }
+            }
+            ServerMsg::WatchTicket(key) => self.events.push(SessionEvent::WatchTicket(key)),
+            ServerMsg::Watchers(names) => {
+                if names.len() <= usize::from(proto::MAX_SPECTATORS)
+                    && names.iter().all(|n| proto::valid_party_name(n))
+                {
+                    self.events.push(SessionEvent::Watchers(names));
+                }
+            }
             ServerMsg::Welcome {
                 conn,
                 seat,
                 token,
                 lobby,
                 log_from,
+                log_end,
             } => {
+                self.log_end = log_end;
+                if let Some(ls) = &mut self.ls {
+                    ls.set_log_end(log_end);
+                }
                 let reconnected = self.conn.is_some();
                 // Beyond the replay ring, Welcome advertises a new log cursor before
                 // the blobs and SnapshotPending arrive. A separate poll in that gap
@@ -1389,11 +1495,19 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 }
             }
             ServerMsg::Error { code } => {
+                if self.watching && code == ErrorCode::RateLimited && !self.welcomed {
+                    self.waiting_party = false;
+                    if self.attempts >= 3 {
+                        self.fatal = Some(code);
+                    }
+                    return;
+                }
                 self.events.push(SessionEvent::Error(code));
                 if code == ErrorCode::RateLimited {
                     self.refused(now);
                 }
-                if is_fatal(code, self.welcomed) {
+                if is_fatal(code, self.welcomed) || self.watching && code == ErrorCode::CannotWatch
+                {
                     self.fatal = Some(code);
                 } else if self.leaving_after_concede.is_some() {
                     self.leave();
@@ -1657,7 +1771,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                         Role::Spectator => Vec::new(),
                     };
                     let was_started = self.epoch > 0;
-                    self.ls = Some(Lockstep::new(sim, seq, local));
+                    let mut ls = Lockstep::new(sim, seq, local);
+                    ls.set_log_end(self.log_end);
+                    self.ls = Some(ls);
                     self.epoch = epoch;
                     self.awaiting_snapshot = false;
                     self.incoming_snapshot = None;
@@ -1696,7 +1812,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                             Role::Player => self.owned_seats(),
                             Role::Spectator => Vec::new(),
                         };
-                        self.ls = Some(Lockstep::new(sim, seq, local));
+                        let mut ls = Lockstep::new(sim, seq, local);
+                        ls.set_log_end(self.log_end);
+                        self.ls = Some(ls);
                         self.state = SessionState::Playing;
                         self.events.push(SessionEvent::Started);
                     }

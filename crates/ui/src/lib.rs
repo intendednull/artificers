@@ -14,6 +14,7 @@
 //! The snapshot, action and effect types and the [`ids`] registry are the contract.
 
 pub mod catalog;
+pub mod codex;
 pub mod docs;
 pub mod ids;
 pub mod keys;
@@ -61,8 +62,8 @@ pub mod walk;
 pub use catalog::Catalog;
 pub use keys::{KeyAction, KeyBinds, KeyContext};
 pub use model::{
-    CastSelection, RuneMenu, RuneOption, UiModel, variant_name, workshop_card, workshop_card_id,
-    workshop_warnings,
+    CastSelection, Hazard, RuneMenu, RuneOption, UiModel, lasting_damage, variant_name,
+    workshop_card, workshop_card_id, workshop_warnings,
 };
 
 use std::collections::BTreeMap;
@@ -312,6 +313,10 @@ pub struct Rect {
 /// Vec<UiEffect>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UiAction {
+    ContinuingMatch(Box<PostMatchFacts>),
+    Watchers(Vec<String>),
+    ResumeWatch,
+    CameraFree(bool),
     // --- Input, addressed by QA id (UA §3.1 semantic actions).
     Click(QaId),
     Hover(QaId),
@@ -581,6 +586,10 @@ pub struct HudLive {
     /// Ticks until the local Artificer is placed by the fallback, while it is down. Its seat may
     /// pick a spot while this is at most `sim::RESPAWN_PICK_TICKS`.
     pub down_ticks: Option<u16>,
+    /// The player has done nothing since the knockout: ticks until the page drops them in, 0 while
+    /// that is on its way.
+    #[serde(default)]
+    pub dropping_in: Option<u16>,
     /// Remaining spawn shield.
     pub shield_ticks: u16,
     /// Lives left for the local Artificer (0 = eliminated).
@@ -636,6 +645,10 @@ pub struct HudArtificer {
 /// [`UiAction`]s.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UiEffect {
+    WatchRoom {
+        code: proto::RoomCode,
+        name: String,
+    },
     CreateRoom {
         name: String,
         mode: sim::MatchMode,

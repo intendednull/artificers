@@ -14,6 +14,9 @@ function clickWindow(st) {
   return {start:st.tick, end:st.tick + remaining, sent:st.respawn.sent.count};
 }
 
+/** The prompt while a place can be picked: whoever has done nothing yet reads that they will be dropped in. */
+export const PICKING = /^(Choose respawn|Dropping you in)/;
+
 // The guest's own seat. When the host's connection drops, the relay hands the bots to the guest,
 // whose page then lists their seats beside its own, so the bot's seat is no error.
 function ownSeat(st) {
@@ -95,7 +98,7 @@ export function livePicker(log, send) {
     /** Call once per loop iteration per page with its HUD snapshot and game state. */
     async step(p, s, st, label = '') {
       const banner = s.nodes['hud.banner.turn']?.value ?? '';
-      const open = banner.startsWith('Choose respawn');
+      const open = PICKING.test(banner);
       const pend = pending.get(p.name);
       const r = st.respawn;
       const click = async () => {
