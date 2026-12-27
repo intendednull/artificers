@@ -42,6 +42,7 @@ pub use anvil::{
     AnvilState, AnvilTool, ItemArt, ItemArtCodeError, decode_item_art_code, encode_item_art_code,
 };
 pub use canvas::{CanvasState, CanvasTool, LevelLinePreview};
+pub use comparison::{Hazard, lasting as lasting_damage};
 pub use forge::{
     Combo, ForgeState, Ingredient, RuneMenu, RuneOption, variant_name, workshop_card,
     workshop_card_id, workshop_warnings,
