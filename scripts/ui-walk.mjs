@@ -3866,8 +3866,23 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
       await reset();
       await act({TrySpell:'#spell=1.'+recipe});await tick(200);
       await tap('btn.combo.use');await tick(2300);
-      await shoot(name,...(name==='trap'?[66,92]:[]));
+      if(name==='trap'){
+        await tap('btn.craft.testbox_reset');await tick(100);
+        await shoot('untriggered',69,87);
+      } else await shoot(name);
     }
+    await reset();
+    await tap('station.hub.crafting');await tick(2200);
+    await tap('btn.craft.combos');await tick(200);
+    await shoot('combos');
+    await reset();
+    await act({TrySpell:'#spell=1.ball.straight.explosive'+'.power_up'.repeat(22)});await tick(200);
+    await tap('btn.combo.use');await tick(2200);
+    await tap('slot.craft.rune.3');await tick(150);
+    await tap('btn.craft.testbox_reset');await tick(150);
+    const v=await ui('snapshot');
+    console.log('Crowded preview',v.nodes['canvas.craft.testbox']?.bounds,v.nodes['meter.craft.spell_budget']?.value);
+    await shoot('crowded',118,84);
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
