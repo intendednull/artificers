@@ -28,6 +28,36 @@ fn live(doc: &Profile) -> impl Iterator<Item = &Item> {
         .filter(|i| i.kind == ItemKind::Spellbook && !i.deleted)
 }
 
+fn deleted(doc: &Profile, id: &Id) -> bool {
+    doc.items.iter().any(|i| i.id == *id && i.deleted)
+}
+
+/// The list without places of books that this profile has never had.
+pub(super) fn without_missing(layout: &CodexLayout, doc: &Profile) -> CodexLayout {
+    let here = |p: &CodexPlace| p.item.is_none_or(|id| live(doc).any(|i| i.id == id));
+    CodexLayout {
+        places: layout.places.iter().filter(|p| here(p)).cloned().collect(),
+        ..layout.clone()
+    }
+}
+
+/// The list with changes that wait for room: each stands behind the version it was made from, and
+/// is the equipped one if the player has equipped it.
+pub(super) fn with_waiting(
+    mut layout: CodexLayout,
+    waiting: &[(Id, Option<Id>, bool)],
+) -> CodexLayout {
+    for (id, from, equipped) in waiting {
+        let at = from.and_then(|f| layout.places.iter().position(|p| p.item == Some(f)));
+        let at = at.map_or(layout.places.len(), |i| i + 1);
+        layout.places.insert(at, own(*id));
+        if *equipped {
+            layout.chosen = own(*id);
+        }
+    }
+    layout
+}
+
 /// `true` if the order was written by a newer version. Then it must stay as it is.
 pub(super) fn unreadable(doc: &Profile) -> bool {
     doc.field(file::FIELD_CODEX).is_some() && doc.codex_layout().is_none()
@@ -51,6 +81,7 @@ impl Side {
             updated,
             doc,
             &follow(doc, merged, report),
+            merged,
         )
     }
 
@@ -61,6 +92,7 @@ impl Side {
         updated: u64,
         doc: &Profile,
         now: &BTreeMap<Id, Id>,
+        merged: &Profile,
     ) -> Self {
         let layout = layout.unwrap_or_else(|| {
             let places: Vec<_> = book_order(doc, &BTreeSet::new())
@@ -73,8 +105,14 @@ impl Side {
                 places,
             }
         });
+        // A book that the merged profile has never had keeps its place: it may still come with
+        // another part of a backup. One that was deleted does not.
+        let find = |id: Id| {
+            let there = now.get(&id).copied();
+            there.or_else(|| (!deleted(merged, &id)).then_some(id))
+        };
         let moved = |p: &CodexPlace| CodexPlace {
-            item: p.item.and_then(|id| now.get(&id).copied()),
+            item: p.item.and_then(find),
             origin: p.origin.clone(),
         };
         Self {
@@ -262,9 +300,9 @@ pub(super) fn resaved(
 ) -> CodexLayout {
     let here = live(doc).map(|i| (i.id, i.id)).collect();
     let known = shown.is_some();
-    let m = Side::new(Some(mine), at, doc, &here);
-    let t = Side::new(doc.codex_layout(), 0, doc, &here);
-    let b = Side::new(shown, 0, doc, &here);
+    let m = Side::new(Some(mine), at, doc, &here, doc);
+    let t = Side::new(doc.codex_layout(), 0, doc, &here, doc);
+    let b = Side::new(shown, 0, doc, &here, doc);
     three_way(&m, &t, Some(&(b, known)), doc)
 }
 
