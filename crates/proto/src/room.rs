@@ -230,8 +230,10 @@ pub(crate) struct Conn {
     pub(crate) limited: bool,
     /// `true` while waiting for a donor snapshot (live bundles are held back until snapshot completes).
     pub(crate) syncing_snapshot: bool,
-    /// Next live-log `Seq` waiting to be paged to this connection (`None` when caught up).
+    /// Next canonical log `Seq` waiting to be paged to this connection (`None` when caught up).
     pub(crate) replay_next_seq: Option<Seq>,
+    /// When a pending turn-based replay first got zero send budget; closed after `leave_grace_ms`.
+    pub(crate) replay_stalled_since: Option<u64>,
     /// When the client reported its tab hidden (`None` while visible).
     pub(crate) hidden_since: Option<u64>,
     /// Number of `SnapshotReject`s received from this connection (anti-DoS cap).
@@ -888,7 +890,76 @@ impl RoomCore {
         } else if matches!(self.phase, Phase::Live(_)) {
             self.tick_live(now, &mut replay_budget, &mut out);
         }
+        if !matches!(self.phase, Phase::Live(_)) {
+            self.pump_turn_replays(now, &mut replay_budget, &mut out);
+        }
         out
+    }
+
+    /// Emits up to `budget` queued turn-based log entries for `conn` in strict `Seq` order.
+    fn pump_turn_replay_for_conn(&mut self, conn: ConnId, budget: usize, out: &mut Vec<Out>) {
+        if budget == 0 {
+            return;
+        }
+        let Some(ci) = self.conn_index(conn) else {
+            return;
+        };
+        let Some(cursor) = self.conns[ci].replay_next_seq else {
+            return;
+        };
+        let start = cursor as usize;
+        if start >= self.log.len() {
+            self.conns[ci].replay_next_seq = None;
+            self.conns[ci].replay_stalled_since = None;
+            return;
+        }
+        let end = start.saturating_add(budget).min(self.log.len());
+        for (i, entry) in self.log[start..end].iter().enumerate() {
+            out.push(Out::Send(
+                conn,
+                ServerMsg::Log {
+                    seq: (start + i) as Seq,
+                    entry: entry.clone(),
+                },
+            ));
+        }
+        self.conns[ci].replay_next_seq = (end < self.log.len()).then_some(end as Seq);
+        self.conns[ci].replay_stalled_since = None;
+    }
+
+    /// Pages pending turn-based log catch-up within each connection's transport budget and drops
+    /// readers stalled with zero budget past `leave_grace_ms`.
+    fn pump_turn_replays(
+        &mut self,
+        now: u64,
+        replay_budget: &mut impl FnMut(ConnId) -> usize,
+        out: &mut Vec<Out>,
+    ) {
+        let replaying: Vec<ConnId> = self
+            .conns
+            .iter()
+            .filter(|c| c.replay_next_seq.is_some())
+            .map(|c| c.id)
+            .collect();
+        let mut stalled = Vec::new();
+        for cid in replaying {
+            let budget = replay_budget(cid);
+            if budget > 0 {
+                self.pump_turn_replay_for_conn(cid, budget, out);
+            } else if let Some(ci) = self.conn_index(cid) {
+                let since = *self.conns[ci].replay_stalled_since.get_or_insert(now);
+                if now.saturating_sub(since) >= self.cfg.leave_grace_ms {
+                    stalled.push((cid, since));
+                }
+            }
+        }
+        for &(cid, since) in &stalled {
+            out.push(Out::Close(cid));
+            self.drop_conn(since, now, cid, out);
+        }
+        if !stalled.is_empty() && matches!(self.phase, Phase::Playing(_)) {
+            self.check_quorum(now, out);
+        }
     }
 
     // -----------------------------------------------------------------------------------------
@@ -934,6 +1005,7 @@ impl RoomCore {
             limited: false,
             syncing_snapshot: false,
             replay_next_seq: None,
+            replay_stalled_since: None,
             hidden_since: None,
             snapshot_rejects: 0,
             ejected: false,
@@ -1091,11 +1163,12 @@ impl RoomCore {
 
         self.welcome(from, pos, resume_seq, out);
     }
-    fn welcome(&self, from: ConnId, pos: usize, resume_seq: Option<Seq>, out: &mut Vec<Out>) {
+    fn welcome(&mut self, from: ConnId, pos: usize, resume_seq: Option<Seq>, out: &mut Vec<Out>) {
         let seat = self.owned(from).next();
         let token = self.conns[pos].token.clone();
         let log_len = self.log.len() as u64;
         let log_from = resume_seq.map_or(0, |s| u64::from(s) + 1).min(log_len) as Seq; // log_len fits: Seq-indexed
+        self.conns[pos].replay_next_seq = (u64::from(log_from) < log_len).then_some(log_from);
         out.push(Out::Send(
             from,
             ServerMsg::Welcome {
@@ -1106,6 +1179,7 @@ impl RoomCore {
                 log_from,
             },
         ));
+        let before = out.len();
         if self.conns[pos].watcher.is_some() {
             self.broadcast(&self.watchers(), out);
         } else if self.cfg.kind == RoomKind::Relay {
@@ -1116,22 +1190,21 @@ impl RoomCore {
                 send_blob(out, from, *hash, bytes);
             }
         }
-        for (i, entry) in self.log.iter().enumerate().skip(log_from as usize) {
-            out.push(Out::Send(
-                from,
-                ServerMsg::Log {
-                    seq: i as Seq,
-                    entry: entry.clone(),
-                },
-            ));
-        }
-        if self.conns[pos].watcher.is_some() {
-            return;
-        }
-        if self.is_admin(from) {
+        if self.conns[pos].watcher.is_none() && self.is_admin(from) {
             self.send_claims(from, out);
         }
-        self.broadcast_lobby_except(from, out);
+        let header_frames = out.len().saturating_sub(before);
+        if u64::from(log_from) < log_len {
+            // Page the initial catch-up burst so Hello never overflows the relay's 256-frame
+            // per-socket queue. Remaining entries stream in `tick_with_replay_budget`.
+            let init_budget = crate::LIVE_REPLAY_PAGE_ENTRIES
+                .saturating_sub(header_frames)
+                .max(1);
+            self.pump_turn_replay_for_conn(from, init_budget, out);
+        }
+        if self.conns[pos].watcher.is_none() {
+            self.broadcast_lobby_except(from, out);
+        }
     }
 
     /// Sends the admin's connection the claim token of every `LlmHarness` seat (tech §4.3: the
@@ -1476,13 +1549,15 @@ impl RoomCore {
 
     fn append(&mut self, entry: LogEntry, out: &mut Vec<Out>) {
         let seq = self.log.len() as Seq; // bounded by the turn caps
-        self.broadcast(
-            &ServerMsg::Log {
-                seq,
-                entry: entry.clone(),
-            },
-            out,
-        );
+        let msg = ServerMsg::Log {
+            seq,
+            entry: entry.clone(),
+        };
+        for c in &self.conns {
+            if c.replay_next_seq.is_none() {
+                out.push(Out::Send(c.id, msg.clone()));
+            }
+        }
         self.log.push(entry);
     }
 
@@ -2820,5 +2895,270 @@ mod tests {
         let lobby = room.lobby();
         assert_eq!(lobby.admin, SeatId(2));
         assert_eq!(lobby.seats[3].owner, Some(g2));
+    }
+
+    fn start_long_turn_room(input_count: u32) -> (RoomCore, ConnId, ConnId, SeatId, ConnId, u64) {
+        let mut room = relay_room();
+        let host = ConnId(1);
+        let guest = ConnId(2);
+        let level_bytes = vec![7u8; 64];
+        let level = BlobHash::of(&level_bytes);
+        let _ = room.handle(0, host, hello_player("Host"), [1; 16]);
+        let _ = room.handle(10, guest, hello_player("Guest"), [2; 16]);
+        let _ = room.handle(20, host, piece(level, 0, &level_bytes), [3; 16]);
+        let _ = room.handle(
+            30,
+            host,
+            ClientMsg::Lobby(LobbyOp::SetLevel(level)),
+            [4; 16],
+        );
+        for c in [host, guest] {
+            let _ = room.handle(40, c, ClientMsg::Lobby(LobbyOp::BlobOk(level)), [5; 16]);
+            let _ = room.handle(50, c, ClientMsg::Lobby(LobbyOp::SetReady(true)), [6; 16]);
+        }
+        let _ = room.handle(60, host, ClientMsg::Lobby(LobbyOp::Start), [7; 16]);
+        let RoomPhase::Playing { turn: 0, active } = room.phase() else {
+            panic!("expected Playing turn 0, got {:?}", room.phase());
+        };
+        let active_conn = if active == SeatId(0) { host } else { guest };
+        let other_conn = if active_conn == host { guest } else { host };
+        let mut now = 100u64;
+        for i in 0..input_count {
+            now += 20;
+            let _ = room.handle(
+                now,
+                active_conn,
+                ClientMsg::Input {
+                    seat: active,
+                    turn: 0,
+                    frames: Frames::encode(&[TickInput {
+                        buttons: 0,
+                        aim: (i % 360) as u16,
+                        act: None,
+                    }]),
+                },
+                [8; 16],
+            );
+            if i.is_multiple_of(100) {
+                let _ = room.handle(now, other_conn, ClientMsg::Ping, [9; 16]);
+            }
+        }
+        assert_eq!(room.log().len(), input_count as usize + 1);
+        (room, host, guest, active, active_conn, now)
+    }
+
+    fn join_watcher(room: &mut RoomCore, now: u64, id: ConnId, name: &str) -> Vec<Out> {
+        let key = WatchKey([9; 16]);
+        room.handle(now, ConnId(1), ClientMsg::WantWatchKey, key.0);
+        let code = room.cfg.room.clone();
+        let nonce = [id.0 as u8; 16];
+        room.handle(
+            now,
+            id,
+            ClientMsg::Watch {
+                proto: PROTO_VERSION,
+                sim_id: 42,
+                room: code.clone(),
+                resume_seq: None,
+            },
+            nonce,
+        );
+        let member = crate::MemberId(id.0);
+        room.handle(
+            now,
+            id,
+            ClientMsg::WatchProof {
+                member,
+                name: name.into(),
+                mac: key.sign(&code, nonce, member, name).unwrap(),
+            },
+            [0; 16],
+        )
+    }
+
+    #[test]
+    fn turn_replay_paged_order_interleaved_move_two_joiners_and_leave() {
+        let (mut room, host, guest, active, active_conn, mut now) = start_long_turn_room(300);
+        assert_eq!(room.next_wake_ms(now), None);
+
+        let j1 = ConnId(3);
+        let j2 = ConnId(4);
+        let outs1 = join_watcher(&mut room, now, j1, "Eye1");
+        let outs2 = join_watcher(&mut room, now, j2, "Eye2");
+
+        let to_j1 = outs1
+            .iter()
+            .filter(|o| matches!(o, Out::Send(c, _) if *c == j1))
+            .count();
+        let to_j2 = outs2
+            .iter()
+            .filter(|o| matches!(o, Out::Send(c, _) if *c == j2))
+            .count();
+        assert!(
+            to_j1 <= crate::LIVE_REPLAY_PAGE_ENTRIES + 4,
+            "j1 hello burst too large: {to_j1}"
+        );
+        assert!(
+            to_j2 <= crate::LIVE_REPLAY_PAGE_ENTRIES + 4,
+            "j2 hello burst too large: {to_j2}"
+        );
+        assert!(room.next_wake_ms(now).is_some());
+
+        let mut j1_logs: Vec<(Seq, LogEntry)> = outs1
+            .into_iter()
+            .filter_map(|o| match o {
+                Out::Send(c, ServerMsg::Log { seq, entry }) if c == j1 => Some((seq, entry)),
+                _ => None,
+            })
+            .collect();
+        assert!(!j1_logs.is_empty() && j1_logs.len() < room.log().len());
+
+        // Active player makes a move while BOTH j1 and j2 are mid-replay.
+        let marker_frames = Frames::encode(&[TickInput {
+            buttons: 0,
+            aim: 12_345,
+            act: None,
+        }]);
+        now += 20;
+        let move_outs = room.handle(
+            now,
+            active_conn,
+            ClientMsg::Input {
+                seat: active,
+                turn: 0,
+                frames: marker_frames.clone(),
+            },
+            [12; 16],
+        );
+        let move_seq = (room.log().len() - 1) as Seq;
+        assert_eq!(move_seq, 301);
+        // Caught-up players receive the live move immediately.
+        for c in [host, guest] {
+            assert!(move_outs.iter().any(|o| matches!(
+                o,
+                Out::Send(to, ServerMsg::Log { seq, .. }) if *to == c && *seq == move_seq
+            )));
+        }
+        // Neither replaying joiner may see the new move overtake its history.
+        for c in [j1, j2] {
+            assert!(
+                !move_outs
+                    .iter()
+                    .any(|o| matches!(o, Out::Send(to, ServerMsg::Log { .. }) if *to == c)),
+                "new move overtook history for {c:?}"
+            );
+        }
+
+        // j2 leaves halfway through history replay.
+        let _ = room.closed(now, j2);
+        assert!(room.conn_index(j2).is_none());
+
+        // Temporary zero budget pauses j1 without dropping it before leave_grace_ms.
+        now += 100;
+        let paused = room.tick_with_replay_budget(now, |_| 0);
+        assert!(
+            !paused
+                .iter()
+                .any(|o| matches!(o, Out::Send(c, ServerMsg::Log { .. }) if *c == j1))
+        );
+        assert!(room.conn_index(j1).is_some());
+
+        // Stream remaining pages to j1 with budget 32; j2 must never receive anything.
+        for _ in 0..32 {
+            now += 20;
+            let page = room.tick_with_replay_budget(now, |cid| if cid == j1 { 32 } else { 0 });
+            assert!(
+                !page
+                    .iter()
+                    .any(|o| matches!(o, Out::Send(c, _) if *c == j2)),
+                "departed joiner j2 received output"
+            );
+            let logs: Vec<(Seq, LogEntry)> = page
+                .into_iter()
+                .filter_map(|o| match o {
+                    Out::Send(c, ServerMsg::Log { seq, entry }) if c == j1 => Some((seq, entry)),
+                    _ => None,
+                })
+                .collect();
+            assert!(logs.len() <= 32, "page exceeded budget: {}", logs.len());
+            if logs.is_empty() {
+                break;
+            }
+            j1_logs.extend(logs);
+        }
+
+        assert_eq!(j1_logs.len(), room.log().len());
+        for (i, (seq, entry)) in j1_logs.iter().enumerate() {
+            assert_eq!(*seq, i as Seq, "gap or reorder at index {i}");
+            assert_eq!(entry, &room.log()[i], "entry mismatch at seq {i}");
+        }
+        assert_eq!(
+            j1_logs[move_seq as usize].1,
+            LogEntry::Input {
+                seat: active,
+                turn: 0,
+                frames: marker_frames,
+            }
+        );
+        assert_eq!(room.next_wake_ms(now), None);
+
+        // Once caught up, the next live move broadcasts directly to j1.
+        now += 20;
+        let after = room.handle(
+            now,
+            active_conn,
+            ClientMsg::Input {
+                seat: active,
+                turn: 0,
+                frames: Frames::encode(&[TickInput::default()]),
+            },
+            [13; 16],
+        );
+        assert!(after.iter().any(|o| matches!(
+            o,
+            Out::Send(c, ServerMsg::Log { seq, .. }) if *c == j1 && *seq == move_seq + 1
+        )));
+    }
+
+    #[test]
+    fn turn_replay_stalled_reader_is_dropped_after_leave_grace() {
+        let (mut room, host, guest, _, _, mut now) = start_long_turn_room(200);
+        let stalled = ConnId(3);
+        let _ = join_watcher(&mut room, now, stalled, "Stalled");
+        assert!(room.conn_index(stalled).is_some());
+
+        let grace = room.cfg.leave_grace_ms;
+        // First zero-budget tick starts the stall clock.
+        let t0 = now + 100;
+        let _ = room.tick_with_replay_budget(t0, |_| 0);
+        assert!(room.conn_index(stalled).is_some());
+
+        // Keep Ping traffic flowing so last_heard stays fresh; zero budget must still drop it.
+        now = t0;
+        while now.saturating_sub(t0) + 1_000 < grace {
+            now += 1_000;
+            for c in [host, guest, stalled] {
+                let _ = room.handle(now, c, ClientMsg::Ping, [21; 16]);
+            }
+            let outs = room.tick_with_replay_budget(now, |_| 0);
+            assert!(
+                !outs.contains(&Out::Close(stalled)),
+                "stalled reader dropped too early at dt={}",
+                now - t0
+            );
+            assert!(room.conn_index(stalled).is_some());
+        }
+
+        now = t0 + grace;
+        for c in [host, guest, stalled] {
+            let _ = room.handle(now, c, ClientMsg::Ping, [22; 16]);
+        }
+        let outs = room.tick_with_replay_budget(now, |_| 0);
+        assert!(
+            outs.contains(&Out::Close(stalled)),
+            "stalled reader must be closed at leave_grace_ms"
+        );
+        assert!(room.conn_index(stalled).is_none());
+        assert_eq!(room.next_wake_ms(now), None);
     }
 }
