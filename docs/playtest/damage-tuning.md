@@ -26,6 +26,19 @@ With error the pool KO rate fell from 12.5% to 1.7%. All six happened when the m
 
 A error runs used `fec3e636` (52065108474). B used `acf009cc` (52065119714, 52065122088 and 52065136400). Use `opening_advantage` with `{part} {parts} human` to repeat the three error rows.
 
+### Final confirmation with flame 5 and steam 4
+
+| Book | Opening KOs, exact | Opening KOs, 3° / 3 power | Mixed wins, exact | Mixed wins, 3° / 3 power | Mixed wins, Live |
+| --- | --- | --- | --- | --- | --- |
+| Pools | 24/360 | 6/360 (1.7%) | 205/349 (58.7%) | 204/347 (58.8%) | 105/180 (58.3%) |
+| Burst | 85/360 | 25/360 (6.9%) | 244/353 (69.1%) | 207/347 (59.7%) | 145/179 (81.0%) |
+
+The win denominators exclude draws. In the 360 ready-made games with aim error the opener won 180, with eight draws and no opening knockouts. Human-aim KO counts were unchanged from B, and mixed win shares with error moved less than half a percentage point. For a sense of uncertainty, the approximate 95% half-widths across maps on mixed win share with error were 5.0 percentage points for pools and 6.7 for burst.
+
+The mixed shot beat the stronger single in all 96 comparisons and reached 1.25× in 84. All twelve mean pairs matched B. At 100 px, mixed / single means at 42, 64 and 100 points were 120.5/84, 124.25/94, 129.875/104 in turns and 123.25/84, 121.375/94, 129.75/104 in Live.
+
+Reproduce on `d26597dd` using `opening_advantage` with `{part} {parts} human` (52067295085), `damage_types` with `confirm {part} {parts} 10401` (52067415839), and `holdout {part} {parts} 7301` (52067297055). The first and last used `938e94f4` with identical rules. The confirm rows end with the initial seat and a flag for a knockout during turn zero.
+
 ## Earlier calibration on A
 
 The remaining tables document the earlier experiments and explain the choice to revisit the pools. Values below refer to A unless marked otherwise.
