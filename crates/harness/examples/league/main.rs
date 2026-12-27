@@ -10,6 +10,7 @@ mod explain;
 mod film;
 mod live;
 mod measure;
+mod powder;
 mod reach;
 mod shake;
 mod table;
@@ -374,6 +375,7 @@ fn seat_input(
             shake.apply(info.seed, sim.turn().turn.into(), input)
         }
         // The bots bring their own error.
+        Pilot::Bot(..) if players[i].pilot == "tactical" && shake.aim > 0 => shake.apply(info.seed, sim.turn().turn.into(), input),
         Pilot::Bot(..) => input,
     }
 }
@@ -460,7 +462,7 @@ fn duel(
     // What each turn was spent on, once a script can do more than shoot.
     let mut turn_log = players
         .iter()
-        .any(|p| p.pilot == "guided-3")
+        .any(|p| matches!(p.pilot, "guided-3" | "tactical"))
         .then(|| turns::Log::new(options.times));
     let winner = loop {
         assert!(sim.tick_count() < 100_000, "stalled duel {seed} {map}");
@@ -658,6 +660,9 @@ fn duel(
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().collect();
     let (t, _) = harness::play::content()?;
+    if args.get(1).is_some_and(|s| s == "--powder") {
+        return powder::run(t, &args[2..]);
+    }
     let input = args
         .get(1)
         .ok_or("use --catalog, --check FILE, --range RECIPES or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--guided-3] [--tables] [--effect] [--part=FROM,COUNT] [--idle-jobs] [--times] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
