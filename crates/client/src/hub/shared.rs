@@ -31,6 +31,15 @@ pub(super) fn report() -> Option<serde_json::Value> {
         .or_else(crate::play::practice::report)
 }
 
+/// The names in the shared Lab's room, by seat. Other players chose them.
+pub(super) fn with_names(f: impl FnOnce(&[String])) {
+    LAB.with(|s| {
+        if let Some(world) = s.borrow().session() {
+            f(world.names());
+        }
+    });
+}
+
 impl Lab {
     pub(crate) fn shared_frame(
         &mut self,

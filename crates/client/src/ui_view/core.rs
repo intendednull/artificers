@@ -135,6 +135,8 @@ impl Default for RuntimeVisuals {
 
 pub struct Core {
     pub hub: crate::hub::Status,
+    /// The labels drawn over friends and ghosts in the Lab, for the walks. No names.
+    pub hub_friends: Vec<serde_json::Value>,
     pub station_prompt: Option<(&'static str, Rect)>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) party_invite: Option<proto::PartyCode>,
@@ -242,6 +244,7 @@ impl Core {
         coverage.observe(&shell.snapshot_arc());
         Core {
             hub: Default::default(),
+            hub_friends: Vec::new(),
             station_prompt: None,
             #[cfg(target_arch = "wasm32")]
             party_invite: None,
@@ -837,6 +840,7 @@ impl Core {
             .map(|(act, slot)| json!({ "action": act.id(), "slot": slot }));
         json!({
             "hub": self.hub.report(),
+            "hub_friends": self.hub_friends,
             "station_prompt": self.station_prompt,
             // Letters drawn so far, by font and size: a match should not have to draw many.
             "glyphs": crate::fonts::drawn_glyphs(),
