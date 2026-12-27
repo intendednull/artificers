@@ -1,7 +1,4 @@
 [
- {
-  "story": "second3",
-  "run": null,
-  "commit": "62ec12805bd55826439d0e0303f32ba0cc7e3c9b"
- }
+ {"story": "third1", "run": 52186517087, "commit": "6bbcc6cfe84b28788a49b6157557d3a410356625"},
+ {"story": "third2", "run": 52186517087, "commit": "6bbcc6cfe84b28788a49b6157557d3a410356625"}
 ]
