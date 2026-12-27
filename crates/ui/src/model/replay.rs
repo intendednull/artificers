@@ -575,6 +575,7 @@ mod tests {
             .chain((1..16u32).map(|i| sample_entry(60 + i * 30, 1, false, 0, 1)))
             .collect();
         let facts = PostMatchFacts {
+            gave_up: false,
             outcome: Some(sim::Outcome::Win(sim::TeamId(0))),
             rows: vec![],
             highlight: None,

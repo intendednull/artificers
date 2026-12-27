@@ -320,6 +320,9 @@ pub enum UiAction {
     // --- Input, addressed by QA id (UA §3.1 semantic actions).
     Click(QaId),
     Hover(QaId),
+    /// A tap or a click opened the explanation of a rune in the library, or it closed again. While it is
+    /// open it offers Add.
+    Inspect(Option<QaId>),
     /// Replace the text of an input.
     Type {
         id: QaId,
@@ -794,8 +797,11 @@ pub struct PaintedCell {
 /// Match summary for `modal.post_match` (UA §3.9 C).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PostMatchFacts {
-    /// `None` = no contest (desync).
+    /// `None` = no contest (desync), or the player gave up and the others play on.
     pub outcome: Option<sim::Outcome>,
+    /// The player gave up while the match goes on without them.
+    #[serde(default)]
+    pub gave_up: bool,
     /// One row per artificer.
     pub rows: Vec<PostMatchRow>,
     /// Award card text, if any (`badge.post.highlight`).

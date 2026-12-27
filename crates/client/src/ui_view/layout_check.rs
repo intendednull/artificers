@@ -1038,3 +1038,238 @@ fn toolbar_review_exact_cutoffs_and_the_lobby_without_duel() {
         }
     }
 }
+
+/// One tap on a card only explained it, and what adds it stood in small print. The button lies over the
+/// library, so it has to win the tap there, be large enough for a finger, and go with the explanation.
+#[test]
+fn the_explanation_of_a_card_has_an_add_button_that_takes_the_tap() {
+    use super::tooltip::{TooltipState, setup as setup_tip, update as update_tip};
+    let add = ids::BTN_CRAFT_ADD_RUNE.id();
+    let cutout = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    for (size, safe, layout) in [
+        (Vec2::new(1280., 720.), default(), LayoutMode::Desktop),
+        (Vec2::new(800., 360.), cutout, LayoutMode::CompactTouch),
+        (Vec2::new(844., 390.), default(), LayoutMode::CompactTouch),
+        (Vec2::new(667., 375.), cutout, LayoutMode::CompactTouch),
+    ] {
+        let compact = layout == LayoutMode::CompactTouch;
+        let mut tried = 0;
+        for name in ["ball", "element", "bounce", "split"] {
+            let card = QaId::parse(&format!("card.craft.rune.{name}")).unwrap();
+            let mut core = core::Core::with_mode(Mode::Real);
+            core.manual_clock = true;
+            core.layout_override = Some(layout);
+            core.safe_area = safe;
+            core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+            core::with(|c| *c = core);
+            let mut app = phone(size, safe);
+            app.init_resource::<TooltipState>()
+                .init_resource::<bevy::input::touch::Touches>()
+                .add_systems(Update, update_tip.after(sync));
+            app.world_mut().run_system_cached(setup_tip).unwrap();
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(!core::with(|c| c.bounds.contains_key(&add)));
+
+            // On a short phone the lower cards wait below the edge of the library.
+            if !core::with(|c| c.bounds.contains_key(&card)) {
+                continue;
+            }
+            tried += 1;
+            // What the first tap does (`RuneTaps::dispatch`).
+            let (rect, tip) = core::with(|c| {
+                let r = c.bounds[&card];
+                let min = Vec2::new(r.x as f32, r.y as f32);
+                let rect = Rect::from_corners(min, min + Vec2::new(r.w as f32, r.h as f32));
+                let tip = c.shell.snapshot_arc().nodes[&card].tooltip.clone();
+                (rect, tip.unwrap())
+            });
+            if compact {
+                let mut state = app.world_mut().resource_mut::<TooltipState>();
+                state.inspect_rune(card.clone(), rect, tip);
+            }
+            core::with(|c| c.act(UiAction::Inspect(Some(card.clone()))));
+            for _ in 0..4 {
+                app.update();
+            }
+            let what = format!("{name} at {size}");
+            let r = core::with(|c| *c.bounds.get(&add).unwrap_or_else(|| panic!("{what}")));
+            let least = if compact { 44 } else { 30 };
+            assert!(r.w >= 90 && r.h >= least, "{what}: {r:?}");
+            let (right, bottom) = (size.x - safe.right, size.y - safe.bottom);
+            assert!(
+                r.x as f32 >= safe.left
+                    && r.y >= 0
+                    && (r.x + r.w) as f32 <= right
+                    && (r.y + r.h) as f32 <= bottom,
+                "{what}: {r:?}"
+            );
+            let middle = Vec2::new((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+            let hits = app.world().resource::<HitList>();
+            assert!(
+                matches!(hits.at(middle), Some((_, Hit::Node(id))) if *id == add),
+                "{what}"
+            );
+
+            core::with(|c| c.act(UiAction::Click(add.clone())));
+            for _ in 0..3 {
+                app.update();
+            }
+            assert!(!core::with(|c| c.bounds.contains_key(&add)), "{what}");
+            let tips = app.world().resource::<HitList>();
+            assert!(
+                !matches!(tips.at(middle), Some((_, Hit::Node(id))) if *id == add),
+                "{what}: an invisible button"
+            );
+        }
+        assert!(tried >= 2, "{size}: {tried} cards");
+    }
+}
+
+/// "Burning" and the red "!" each took a line of their own in a phone's list of two players, so the list grew
+/// and everything under it jumped.
+#[test]
+fn a_status_and_a_warning_never_move_the_players_on_a_phone() {
+    use sim::tables::StatusKind::*;
+    let mut core = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut core, 0);
+    core.manual_clock = true;
+    core.layout_override = Some(LayoutMode::CompactTouch);
+    let playing = core.shell.model.hud_facts().clone();
+    assert_eq!(playing.artificers.len(), 2);
+    core::with(|c| *c = core);
+    let cutout = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    for (size, safe) in [
+        (Vec2::new(667., 375.), cutout),
+        (Vec2::new(800., 360.), cutout),
+        (Vec2::new(844., 390.), default()),
+    ] {
+        core::with(|c| {
+            c.safe_area = safe;
+            c.synced = false;
+        });
+        let mut app = phone(size, safe);
+        for lives in [None, Some(3)] {
+            let mut usual = None;
+            for stain in [None, Some(Burning), Some(Corroding), Some(Polymorphed)] {
+                for danger in [false, true] {
+                    let mut facts = playing.clone();
+                    if lives.is_some() {
+                        facts.phase = Some(sim::TurnPhase::Sandbox);
+                        facts.live = Some(HudLive {
+                            lives: 3,
+                            ..Default::default()
+                        });
+                    }
+                    for a in &mut facts.artificers {
+                        a.hp = 120;
+                        a.stain = stain.map(|s| (s, 9));
+                        a.danger = danger;
+                        a.lives = lives;
+                    }
+                    core::with(|c| c.shell.model.update(UiAction::HudFacts(Box::new(facts))));
+                    for _ in 0..3 {
+                        app.update();
+                    }
+                    let what = format!("{size}, {stain:?}, warning {danger}, lives {lives:?}");
+                    let rows = core::with(|c| {
+                        let of = |family: ids::FamilyId, i| {
+                            family.at(i).and_then(|id| c.bounds.get(&id)).copied()
+                        };
+                        [0, 1].map(|i| {
+                            let hp = of(ids::HUD_ARTIFICER_HP, i).expect(&what);
+                            let status = of(ids::HUD_ARTIFICER_STAIN, i);
+                            let warning = of(ids::HUD_ARTIFICER_DANGER, i);
+                            assert_eq!(status.is_some(), stain.is_some(), "{what}");
+                            assert_eq!(warning.is_some(), danger, "{what}");
+                            let line: Vec<_> =
+                                [Some(hp), status, warning].into_iter().flatten().collect();
+                            for pair in line.windows(2) {
+                                assert!(pair[0].x + pair[0].w <= pair[1].x, "{what}: {line:?}");
+                                let middle = |r: &ui::Rect| r.y + r.h / 2;
+                                let apart = middle(&pair[0]).abs_diff(middle(&pair[1]));
+                                assert!(apart <= 2, "another line, {what}: {line:?}");
+                            }
+                            // The list takes a fifth of the width.
+                            let end = line.last().map_or(0, |r| r.x + r.w) as f32;
+                            let edge = safe.left + (size.x - safe.left - safe.right) * 0.21;
+                            assert!(end <= edge, "{what}: {end} beyond {edge}");
+                            hp
+                        })
+                    });
+                    assert_eq!(*usual.get_or_insert(rows), rows, "moved: {what}");
+                }
+            }
+        }
+    }
+}
+
+/// What a long wait means in a match stands beside the wait: whole, on one line and inside the window.
+#[test]
+fn a_long_wait_is_explained_on_one_line_in_every_workshop() {
+    let note = ids::READOUT_CRAFT_WAIT_NOTE.id();
+    let cutout = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    for (size, safe, layout) in [
+        (Vec2::new(1280., 720.), default(), LayoutMode::Desktop),
+        (Vec2::new(800., 360.), cutout, LayoutMode::CompactTouch),
+        (Vec2::new(844., 390.), default(), LayoutMode::CompactTouch),
+        (Vec2::new(667., 375.), cutout, LayoutMode::CompactTouch),
+    ] {
+        let mut core = core::Core::with_mode(Mode::Real);
+        core.manual_clock = true;
+        core.layout_override = Some(layout);
+        core.safe_area = safe;
+        core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+        core::with(|c| *c = core);
+        let mut app = phone(size, safe);
+        let mut said = std::collections::BTreeSet::new();
+        for name in [
+            "ball",
+            "on_impact",
+            "liquid",
+            "on_impact",
+            "ball",
+            "power_up",
+        ] {
+            let card = QaId::parse(&format!("card.craft.rune.{name}")).unwrap();
+            core::with(|c| c.act(UiAction::Click(card)));
+            for _ in 0..3 {
+                app.update();
+            }
+            let (text, place) = core::with(|c| {
+                let node = c.shell.snapshot_arc().nodes.get(&note).cloned();
+                (node.map(|n| n.label), c.bounds.get(&note).copied())
+            });
+            let what = format!("{size}, after {name}: {text:?} at {place:?}");
+            assert_eq!(text.is_some(), place.is_some(), "{what}");
+            let (Some(text), Some(r)) = (text, place) else {
+                continue;
+            };
+            said.insert(text);
+            assert!(r.h <= 17, "more than one line, {what}");
+            assert!(
+                r.x as f32 >= safe.left
+                    && (r.x + r.w) as f32 <= size.x - safe.right
+                    && r.y >= 0
+                    && (r.y + r.h) as f32 <= size.y,
+                "{what}"
+            );
+        }
+        assert!(!said.is_empty(), "{size}");
+    }
+}

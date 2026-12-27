@@ -252,9 +252,16 @@ impl RuneTaps {
                         tooltip.inspect_rune(id.clone(), press.rect, tip);
                     } else {
                         c.inspect_on_release = Some(id.clone());
+                        if card {
+                            // Enter adds it now, as after Tab.
+                            c.focus = Some(id.clone());
+                        }
                     }
                     if card || n.selected {
                         c.act(UiAction::Hover(id.clone()));
+                        if card {
+                            c.act(UiAction::Inspect(Some(id.clone())));
+                        }
                         return;
                     }
                 } else if !card && n.label != "(empty)" && !n.selected {
@@ -265,6 +272,11 @@ impl RuneTaps {
         }
         c.act(action);
     }
+}
+
+/// The Add button in the explanation of a card.
+fn is_add(hit: Option<&Hit>) -> bool {
+    matches!(hit, Some(Hit::Node(id)) if *id == ui::ids::BTN_CRAFT_ADD_RUNE.id())
 }
 
 /// Editor canvases whose brush/shape strokes paint continuously during pointer drag instead of
@@ -858,9 +870,13 @@ pub fn pointer_and_keys(
             // 1. Newly pressed fingers.
             for t in touches.iter_just_pressed() {
                 let tid = t.id();
-                tooltip.begin_touch(tid);
                 let pos = touch_logical_pos(t.position(), &window);
                 let hit_under_layered = hits.at_with_layer(pos).map(|(r, l, h)| (*r, l, h.clone()));
+                // Add stands in the strip, which has to stay until the finger is up again.
+                if !is_add(hit_under_layered.as_ref().map(|(_, _, h)| h)) {
+                    tooltip.begin_touch(tid);
+                    c.act(UiAction::Inspect(None));
+                }
                 let hit_under = hit_under_layered.as_ref().map(|(r, _, h)| (*r, h.clone()));
                 let first_tap = rune_taps.begin(hit_under.as_ref().map(|(_, h)| h), true);
                 if let Some((_, Hit::Node(id))) = &hit_under
@@ -1485,6 +1501,9 @@ pub fn pointer_and_keys(
                         }
                         _ => None,
                     };
+                    if !is_add(under.as_ref().map(|(_, h)| h)) {
+                        c.act(UiAction::Inspect(None));
+                    }
                     *press = Press {
                         first_tap: rune_taps.begin(under.as_ref().map(|(_, h)| h), false),
                         dragged: false,

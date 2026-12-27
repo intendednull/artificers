@@ -594,6 +594,12 @@ impl UiModel {
                 }
                 Vec::new()
             }
+            UiAction::Inspect(id) => {
+                self.forge.asked = id.filter(|id| {
+                    id.as_str().starts_with("card.craft.rune.") && self.actionable(id)
+                });
+                Vec::new()
+            }
             UiAction::Type { id, text } => {
                 match self.visible_node(&id) {
                     Some(n) if n.enabled && n.role == Role::TextInput => self.type_text(&id, text),
@@ -614,6 +620,10 @@ impl UiModel {
                 } else {
                     Vec::new()
                 }
+            }
+            // Closes the explanation first, before it leaves the Workshop.
+            UiAction::Key(key) if key == "Escape" && self.forge.asked.take().is_some() => {
+                Vec::new()
             }
             UiAction::Key(key) => self.key(&key),
             UiAction::Drag { from, to } => {

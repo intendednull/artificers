@@ -730,6 +730,9 @@ async function runStep(step) {
   switch (step.do) {
     case 'click':
       return click(center((await node(step.id)).bounds));
+    // One tap on a card of the library only explains it (a click there is the pair, see editRune).
+    case 'ask':
+      return click(center((await node(step.id)).bounds));
     case 'hover': {
       const p = center((await node(step.id, { enabled: false })).bounds);
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
@@ -938,7 +941,8 @@ function inspectLayout(snap, width, height, insets, issues) {
         issues.set(`touch:${id}`, `${id} smaller than ${min}x${min} CSS px: ${b.w}x${b.h}`);
     }
   }
-  const act = nodes.filter(([id, n]) => actionable(id, n) && id !== 'canvas.hud.world');
+  // Add stands in the explanation of a card, which lies over the library until the next press.
+  const act = nodes.filter(([id, n]) => actionable(id, n) && id !== 'canvas.hud.world' && id !== 'btn.craft.add_rune');
   for (let i = 0; i < act.length; i++)
     for (let j = i + 1; j < act.length; j++) {
       const [a, A] = act[i], [b, B] = act[j];

@@ -9,6 +9,19 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**Next in the browser: the first half hour of a new player** (same `sim_id`; branch `feat/first-half-hour-2`):
+
+- **The explanation of a rune has an Add button** (`btn.craft.add_rune`), by tap, click and Enter. A first tap only explained the card, and what adds it stood in small print. Escape closes the explanation before it leaves the Workshop.
+- **A long wait says what it means in a match** and what shortens it: "Every 7th turn", then "About once a match · Cooldown −1: 4 pts". Measured in bot matches, a player has three to six turns whether two or six play
+  (`cargo run --release -p harness --example own_turns -- 0 32`), so one sentence holds for all: "Once or twice a match" for every 4th or 5th turn, "About once a match" above, nothing below.
+- **The lobby's measured tip stands in the match too,** for the first turn of a player who has never hit anybody on this device. It goes when they changed that spell.
+- **Whoever gave up reads "You gave up · the match goes on"** while the others play, instead of "No Contest". A match in turns offers to watch the rest; a Live Trial does not.
+- **A first Live Trial opens with "Everyone plays at once"** for three seconds, until this device has finished one. Its clock says "Lava in 1:27" and then "Lava rising". The camera's name is gone from the screen.
+- **A friend who reads the summary counts as "In Match"** for up to two minutes, not as "Away". Known limit: somebody already back in the Lab who hides the page within that time shows "In Match" for the rest of it.
+- **The words under friends' names in the Lab are current again.** Whatever changed while a match or a lobby covered the Lab was lost, and the label kept its old word or none. Bevy lays a `Text2d` out only if its camera saw one
+  in the frame before, and forgets an earlier change; a label that comes back asks again (`what_changed_while_the_lab_was_out_of_sight_is_drawn`).
+- **A status and the red "!" stand on the health's line on a phone,** so the list of two players keeps its height. On the narrowest phones the lives of a Live Trial stand under the health bar.
+
 **v0.44.0 (SIM 44, protocol 9)** is live since 2026-12-27: clouds that keep their kind, drop-ins that land on solid ground, and what came to the browser since v0.43.0. The rules are in [the design](creative-design.md), section 2.4.
 
 - **A mist keeps its element** when steam or flame mixes in. A gas cell remembered only its main cloud, so the mist in it hurt as a nameless one: Choke on top, and Wet even from acid. Now each cell also holds the

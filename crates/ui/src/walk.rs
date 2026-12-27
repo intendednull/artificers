@@ -607,6 +607,12 @@ fn run_step(shell: &mut HeadlessShell, step: &Step, cov: &mut Coverage) -> Resul
             cov.activated.insert(id.clone());
             UiAction::Click(id)
         }
+        // One tap on a card of the library, which only explains it.
+        "ask" => {
+            let id = need(&step.id, "id")?;
+            usable(shell, &id)?;
+            UiAction::Inspect(Some(id))
+        }
         "hover" => {
             let id = need(&step.id, "id")?;
             if !shell.snapshot().nodes.contains_key(&id) {
