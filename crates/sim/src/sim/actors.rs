@@ -88,7 +88,7 @@ pub(super) const MAX_BODIES: usize = super::MAX_SEATS * crate::MAX_RAYS as usize
 /// Explosions reach this far beyond their crater radius (Juice-2: 8 → 12 px shockwave envelope).
 const BLAST_REACH: i32 = 12;
 /// Experimental player impulse for the paired SIM 45 range.
-const POWDER_SHOVE_PCT: i64 = 175;
+const POWDER_SHOVE_PCT: i64 = 200;
 /// Vine Grapple reel-in speed, Fx/tick (TUNE(neon)).
 const REEL_SPEED: Fx = 6 * 256;
 /// The reel ends this close to the anchor, in pixels.
