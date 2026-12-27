@@ -262,6 +262,7 @@ fn a_long_name_gives_way_to_the_word_in_the_party_window() {
         (Vec2::new(667., 375.), LayoutMode::CompactTouch),
         (Vec2::new(844., 390.), LayoutMode::CompactTouch),
         (Vec2::new(1280., 720.), LayoutMode::Desktop),
+        (Vec2::new(1024., 600.), LayoutMode::Desktop),
     ] {
         let phone_size = layout == LayoutMode::CompactTouch;
         let mut c = core::Core::with_mode(Mode::Stub);
@@ -310,6 +311,31 @@ fn a_long_name_gives_way_to_the_word_in_the_party_window() {
         let list = bounds[&ids::LIST_PARTY_MEMBERS.id()];
         let join = bounds[&ids::BTN_PARTY_JOIN_PRACTICE.id()];
         assert!(!phone_size || join.h >= 44, "{size} {join:?}");
+        // The visible part of the list still says the full sentences.
+        let targets = &app.world().resource::<tooltip::TooltipTargets>().0;
+        let list_id = ids::LIST_PARTY_MEMBERS.id();
+        let read_out = |t: &&(Rect, u8, QaId)| t.2 == list_id && t.1 == view::LAYER_MODAL.0;
+        let shown = targets
+            .iter()
+            .find(read_out)
+            .expect("the list explains itself")
+            .0;
+        assert!(
+            shown.height() >= 44. && shown.max.y <= size.y,
+            "{size} {shown:?}"
+        );
+        // Eight friends once pushed these through the bottom of the window.
+        let window = bounds[&ids::MODAL_PARTY.id()];
+        assert!(window.y >= 0 && window.y + window.h <= size.y as i32);
+        for id in [ids::BTN_PARTY_CLOSE, ids::BTN_PARTY_LEAVE] {
+            let b = bounds[&id.id()];
+            let below = window.y + window.h - (b.y + b.h);
+            assert!(below >= 6, "{size} {id:?} ends {below} px above the frame");
+            if size.y == 720. {
+                let last = bounds[&ids::TOGGLE_PARTY_OPEN.id()];
+                assert!(last.y + last.h <= b.y, "{size} {last:?} {id:?} {b:?}");
+            }
+        }
         let mut texts = app
             .world_mut()
             .query::<(&Text, &ComputedNode, &UiGlobalTransform, &TextLayoutInfo)>();

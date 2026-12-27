@@ -668,12 +668,16 @@ fn spawn_connected_party_body(
                 name.to_owned()
             }
         };
+        // A full party fits a 720 px desktop without scrolling.
+        let tight = compact || party.is_some_and(|p| p.members.len() > 6);
         body.spawn((
             QaTag(list_id.clone()),
+            LAYER_MODAL,
             Node {
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(if compact { 4.0 } else { 6.0 }),
+                flex_shrink: 0.0,
+                row_gap: Val::Px(if tight { 4.0 } else { 6.0 }),
                 ..default()
             },
         ))
@@ -696,7 +700,11 @@ fn spawn_connected_party_body(
                             column_gap: Val::Px(8.0),
                             padding: UiRect::axes(
                                 Val::Px(10.0),
-                                Val::Px(if compact { 5.0 } else { 7.0 }),
+                                Val::Px(match (compact, tight) {
+                                    (true, _) => 5.0,
+                                    (_, true) => 2.0,
+                                    _ => 7.0,
+                                }),
                             ),
                             border: UiRect {
                                 left: Val::Px(3.0),

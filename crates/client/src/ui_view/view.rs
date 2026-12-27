@@ -5755,6 +5755,9 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         continue;
                     };
                     let compact_body = compact && name == "body";
+                    // Eight friends can need more than a desktop window has, too.
+                    let scrolls =
+                        compact_body || name == "body" && *modal == ui::ids::MODAL_PARTY.id();
                     let wrap_row_body =
                         compact_body && matches!(modal.as_str(), "modal.pause" | "modal.settings");
                     let settings_footer = name == "footer" && modal.as_str() == "modal.settings";
@@ -5782,7 +5785,7 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         } else {
                             8.0
                         }),
-                        flex_wrap: if settings_footer || (compact_body && !wrap_row_body) {
+                        flex_wrap: if settings_footer || (scrolls && !wrap_row_body) {
                             FlexWrap::NoWrap
                         } else {
                             FlexWrap::Wrap
@@ -5809,14 +5812,10 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         } else {
                             UiRect::ZERO
                         },
-                        flex_grow: if compact_body { 1.0 } else { 0.0 },
-                        flex_shrink: if compact_body { 1.0 } else { 0.0 },
-                        min_height: if compact_body {
-                            Val::Px(0.0)
-                        } else {
-                            Val::Auto
-                        },
-                        overflow: if compact_body {
+                        flex_grow: if scrolls { 1.0 } else { 0.0 },
+                        flex_shrink: if scrolls { 1.0 } else { 0.0 },
+                        min_height: if scrolls { Val::Px(0.0) } else { Val::Auto },
+                        overflow: if scrolls {
                             Overflow::scroll_y()
                         } else {
                             Overflow::DEFAULT
@@ -5826,7 +5825,7 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                     if settings_footer {
                         sec.insert(BorderColor::all(t.ink_border));
                     }
-                    if compact_body {
+                    if scrolls {
                         sec.insert((
                             ScrollClip("modal.body"),
                             ctx.scroll_pos("modal.body"),

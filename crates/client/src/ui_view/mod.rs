@@ -1340,7 +1340,11 @@ fn measure(
                 let r = logical(rect_of(node, xf));
                 // The score table can be taller than the phone's scroll
                 // area. Its visible rows still explain indirect damage.
-                let r = if tag.0 == ui::ids::LIST_POST_STATS.id() {
+                // So can a party of eight.
+                let r = if tag.0 == ui::ids::LIST_POST_STATS.id()
+                    || tag.0 == ui::ids::LIST_PARTY_MEMBERS.id()
+                        && layer == Some(&view::LAYER_MODAL)
+                {
                     scroll_list
                         .0
                         .iter()
