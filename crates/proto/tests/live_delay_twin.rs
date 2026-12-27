@@ -652,3 +652,107 @@ fn a_new_match_within_the_wait_is_the_last_word() {
     p.tick(14_500);
     assert_eq!(p.state().members[1].presence, Presence::InMatch);
 }
+
+fn viewer(r: &mut RoomCore, now: u64) -> ConnId {
+    let id = ConnId(50);
+    let ask = ClientMsg::Watch {
+        proto: PROTO_VERSION,
+        sim_id: 1,
+        room: code(),
+        resume_seq: None,
+    };
+    r.handle(now, id, ask, [5; 16]);
+    let mac = KEY.sign(&code(), [5; 16], MemberId(1), "Mara").unwrap();
+    let proof = ClientMsg::WatchProof {
+        member: MemberId(1),
+        name: "Mara".into(),
+        mac,
+    };
+    let out = r.handle(now, id, proof, [0; 16]);
+    assert!(
+        out.iter()
+            .any(|o| matches!(o, Out::Send(c, ServerMsg::Welcome { .. }) if *c == id))
+    );
+    id
+}
+/// Everything the viewer receives from the last entry on, with its time. The
+/// two hashes arrive 1.5 s after the room last closed a bundle.
+fn ending(hashes: [u64; 2], page_first: bool) -> (u64, Vec<(u64, ServerMsg)>) {
+    let mut r = live();
+    r.handle(0, A, ClientMsg::Lobby(LobbyOp::Start), [7; 16]);
+    let id = viewer(&mut r, 0);
+    let mut got = vec![];
+    for now in (50..=3_000).step_by(50) {
+        for c in [A, B, id] {
+            r.handle(now, c, ClientMsg::Ping, [1; 16]);
+        }
+        r.tick(now);
+    }
+    let end = 4_500;
+    for (c, hash) in [A, B].into_iter().zip(hashes) {
+        let h = LiveHash {
+            tick: 180,
+            hash,
+            ended: true,
+        };
+        r.handle(end, c, ClientMsg::LiveHash(h), [0; 16]);
+    }
+    for now in (end..end + 8_000).step_by(10) {
+        let mut out = vec![];
+        if now % 1_000 == 0 {
+            out = r.handle(now, id, ClientMsg::Ping, [1; 16]);
+        }
+        if page_first {
+            out.extend(r.delivery_portion(now, id, 512, 448 << 10, 8 << 20));
+        }
+        out.extend(r.tick(now));
+        out.extend(r.delivery_portion(now, id, 512, 448 << 10, 8 << 20));
+        got.extend(out.into_iter().filter_map(|o| match o {
+            Out::Send(c, m) if c == id && !matches!(m, ServerMsg::Pong) => Some((now, m)),
+            _ => None,
+        }));
+    }
+    (end, got)
+}
+
+#[test]
+fn a_late_result_still_waits_five_seconds() {
+    for page_first in [false, true] {
+        let (end, got) = ending([17, 17], page_first);
+        let last = got
+            .iter()
+            .rfind(|(_, m)| matches!(m, ServerMsg::Log { .. }))
+            .unwrap()
+            .0;
+        assert!(last < end + 4_000, "the log ended long before the result");
+        let setup: Vec<u64> = got
+            .iter()
+            .filter(|(_, m)| matches!(m, ServerMsg::LobbyState(_)))
+            .map(|(t, _)| *t)
+            .collect();
+        assert_eq!(setup.len(), 1);
+        assert!(
+            setup[0] >= end + DELAY,
+            "result at {end}, told at {}",
+            setup[0]
+        );
+    }
+}
+
+#[test]
+fn a_split_is_never_shown_as_a_result() {
+    for page_first in [false, true] {
+        let (end, got) = ending([17, 18], page_first);
+        assert!(
+            !got.iter()
+                .any(|(_, m)| matches!(m, ServerMsg::LobbyState(_)))
+        );
+        let split: Vec<u64> = got
+            .iter()
+            .filter(|(_, m)| matches!(m, ServerMsg::Desync { .. }))
+            .map(|(t, _)| *t)
+            .collect();
+        assert_eq!(split.len(), 1);
+        assert!(split[0] >= end + DELAY);
+    }
+}
