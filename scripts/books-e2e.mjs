@@ -164,4 +164,35 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
   await runStep({do: 'select', id: seat, option: other.label});
   nodes = await tap('btn.lobby.open_craft');
   need(nodes['input.craft.book_name'].value === other.label, 'The Workshop and the lobby disagree on the book');
+
+  if (!mobile) {
+    const reach=async (id,direction='Tab')=>{
+      const visited=new Set();
+      for(let i=0;i<100;i++){
+        if((await ui('view')).focus===id)return;
+        await key(direction);
+        const f=(await ui('view')).focus;
+        if(visited.has(f))break;
+        visited.add(f);
+      }
+      need((await ui('view')).focus===id,'Could not reach '+id+' via '+direction+' '+[...visited]);
+    };
+    await reach('btn.craft.books');
+    await key('Enter');
+    await reach('input.codex.name');
+    await key('Ctrl+KeyA');
+    nodes=await key('KeyZ');
+    need(nodes['input.codex.name']?.value==='z','Failed to rename via keyboard');
+    await checkpoint('keyboard-rename');
+    await key('Tab');
+    await reach('btn.codex.remove','Shift+Tab');
+    for(const autoRepeat of [false,true,true]){
+      await send('Input.dispatchKeyEvent',{type:'keyDown',code:'Space',key:' ',text:' ',windowsVirtualKeyCode:32,autoRepeat});
+      await synced();
+    }
+    await send('Input.dispatchKeyEvent',{type:'keyUp',code:'Space',key:' ',windowsVirtualKeyCode:32});
+    nodes=(await state()).nodes;
+    console.log('Held Space over Remove',list(nodes).length);
+    need(list(nodes).length===59,'Held Space should remove one book');
+  }
 }
