@@ -2795,8 +2795,8 @@ mod tests {
         }
         assert_eq!(
             sim.state.artificers[0].hp,
-            hp0 - 8,
-            "grounded actor with Brine at feet chokes for 8 a second"
+            hp0 - 4,
+            "grounded actor with Brine at feet chokes for 4 a tick"
         );
     }
 
