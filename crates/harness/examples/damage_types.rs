@@ -1,0 +1,355 @@
+//! Damage measurements for the Simulations workflow. Arguments: SUITE PART PARTS [SEED].
+//! Each process prints tab-separated rows. The caller supplies zero-based, disjoint shares.
+use agent::{Bot, BotKind, Controller, MatchInfo};
+use harness::play::{MatchSpec, SeatKind};
+use sim::{
+    Act, ArtificerId, DamageCause, DamageKind, Level, MatId, MatchInit, MatchMode, Needs, SeatId,
+    Sim, SimEvent, Tables, TickInput, WindPreset,
+};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// Clouds one after the other from the same Ball: about how many points, and the recipe with the elements left open. Every
+/// element costs the same, so one filled with a single element and one with several differ in nothing else. Fixed, so that two
+/// versions of the rules can be compared.
+const SETS: &[(u16, &str)] = &[
+    (
+        42,
+        "ball on_impact gas element:1 on_expire gas element:2 size_up on_expire gas element:3 size_up",
+    ),
+    (
+        64,
+        "ball on_impact gas element:1 size_up on_expire gas element:2 size_up size_up on_expire gas element:3 size_up size_up on_expire gas element:1 size_up size_up",
+    ),
+    (
+        100,
+        "ball split split on_impact gas element:1 size_up size_up on_expire gas element:2 size_up size_up size_up on_expire gas element:3 size_up size_up size_up on_expire gas element:1 size_up size_up size_up on_expire gas element:2 size_up size_up",
+    ),
+];
+/// The elements, and in which order they are mixed.
+const FILLS: &[(&str, [&str; 3])] = &[
+    ("fire only", ["Fire"; 3]),
+    ("lightning only", ["Electricity"; 3]),
+    ("acid only", ["Acid"; 3]),
+    ("mixed", ["Fire", "Electricity", "Acid"]),
+    ("mixed, other order", ["Acid", "Fire", "Electricity"]),
+];
+
+fn fill(set: &str, with: &[&str; 3]) -> String {
+    (1..=3).fold(set.to_owned(), |s, k| {
+        s.replace(&format!("element:{k}"), &format!("element:{}", with[k - 1]))
+    })
+}
+
+/// Event kinds. Blast and Shock include direct detonations and bolts because
+/// their event causes are shared with reactions.
+#[derive(Clone, Default, Debug)]
+struct Dealt {
+    by_type: BTreeMap<&'static str, u32>,
+    direct: u32,
+}
+
+impl Dealt {
+    fn all(&self) -> u32 {
+        self.direct + self.by_type.values().sum::<u32>()
+    }
+
+    /// Types that matter: at least 8 health.
+    fn types(&self) -> usize {
+        self.by_type.values().filter(|d| **d >= 8).count()
+    }
+
+    fn add(&mut self, amount: u16, kind: DamageKind, cause: DamageCause) {
+        let name = match (kind, cause) {
+            // A spell's own hit, a fall and a wall are no ticks of the world.
+            (_, DamageCause::Hit | DamageCause::Fall | DamageCause::Slam) => {
+                self.direct += u32::from(amount);
+                return;
+            }
+            (DamageKind::Impact, _) => "Impact",
+            (DamageKind::Blast, _) => "Blast",
+            (DamageKind::Burn, _) => "Burn",
+            (DamageKind::Corrode, _) => "Corrode",
+            (DamageKind::Shock, _) => "Shock",
+            (DamageKind::Choke, _) => "Choke",
+        };
+        *self.by_type.entry(name).or_default() += u32::from(amount);
+    }
+}
+fn world(t: &Arc<Tables>, recipe: &str, gap: u16, turns: bool, seed: u64) -> Option<Sim> {
+    let mut init = MatchInit::duel(seed, t);
+    if !turns {
+        init.config.mode = MatchMode::Live;
+    }
+    init.config.wind = WindPreset::Calm;
+    init.config.hp = 5_000;
+    init.config.sudden_death.calamity = None;
+    init.level = Level::flat(512, 256);
+    init.level.spawns = vec![(100, 199), (100 + gap, 199)];
+    let stone = MatId(t.materials.iter().position(|m| m.name == "Stone")? as u8);
+    for (y, row) in init.level.cells.chunks_mut(512).enumerate() {
+        row.fill(if y >= 200 { stone } else { MatId::AIR });
+    }
+    let book = &mut init.seats[0].spellbook;
+    for s in book.spells.iter_mut().chain(&mut book.ultimates) {
+        s.0.clear();
+    }
+    book.spells[0] = content::starter::recipe(t, 0, recipe).ok()?;
+    let mut sim = Sim::new(t.clone(), &init).ok()?;
+    // On to the caster's own turn.
+    while turns && sim.needs() != Needs::Input(SeatId(0)) && sim.tick_count() < 10_000 {
+        let input = pass(&sim);
+        sim.tick(input, &mut vec![]);
+    }
+    sim::validate_spellbook(t, book).ok()?;
+    Some(sim)
+}
+
+fn pass(sim: &Sim) -> TickInput {
+    TickInput {
+        act: matches!(sim.needs(), Needs::Input(_)).then_some(Act::EndTurn),
+        ..TickInput::default()
+    }
+}
+
+/// Damage to the target within one turn, and within three.
+fn cast(base: &Sim, degrees: i32, power: u8, turns: bool, long: bool) -> (Dealt, Dealt) {
+    let mut sim = base.clone();
+    let aim = (degrees.rem_euclid(360) * 65536 / 360) as u16;
+    let (mut one, mut three) = (Dealt::default(), Dealt::default());
+    let (start, turn) = (sim.tick_count(), sim.turn().turn);
+    let mut events = vec![];
+    let act = Act::Cast { slot: 0, power };
+    for tick in 0.. {
+        let first = if turns {
+            sim.turn().turn == turn
+        } else {
+            tick < 300
+        };
+        let on = if turns {
+            sim.turn().turn < turn + if long { 3 } else { 1 } && sim.tick_count() < start + 20_000
+        } else {
+            tick < if long { 900 } else { 300 }
+        };
+        if !on || matches!(sim.needs(), Needs::Finished(_)) {
+            break;
+        }
+        events.clear();
+        let mut input = if turns {
+            pass(&sim)
+        } else {
+            TickInput::default()
+        };
+        if tick == 0 {
+            input = TickInput {
+                aim,
+                act: Some(act),
+                ..TickInput::default()
+            };
+        }
+        if turns {
+            sim.tick(input, &mut events);
+        } else {
+            sim.tick_multi(&[input, TickInput::default()], &mut events);
+        }
+        for e in &events {
+            if let SimEvent::Damage {
+                artificer: ArtificerId(1),
+                amount,
+                kind,
+                cause,
+                ..
+            } = e
+            {
+                three.add(*amount, *kind, *cause);
+                if first {
+                    one.add(*amount, *kind, *cause);
+                }
+            }
+        }
+    }
+    (one, three)
+}
+
+const POWDER: &str = "ball element:Gunpowder on_impact ball explosive";
+
+fn books(t: &Tables) -> Vec<sim::Spellbook> {
+    let starters = content::starter::books(t).unwrap();
+    (0..10)
+        .map(|i| {
+            let mut b = starters[i % 5].0.clone();
+            if i < 8 {
+                // Two versions of each lesson, with different backup slots.
+                b.spells[0] = content::starter::recipe(t, 0, POWDER).unwrap();
+                for slot in if i < 5 { [1, 2, 3] } else { [4, 5, 6] } {
+                    b.slot_mut(slot).unwrap().0.0.clear();
+                }
+            }
+            sim::validate_spellbook(t, &b).unwrap();
+            b
+        })
+        .collect()
+}
+
+// Every ordered pair once in a block. Use ordinary Tactical plans and actual
+// match events only. Count a mutual knockout or self-knockout as one lost opener.
+fn duel(t: &Arc<Tables>, books: &[sim::Spellbook], index: usize) {
+    let a = index / 9 % 10;
+    let b = (a + 1 + index % 9) % 10;
+    let map = content::builtin::LEVELS[(index * 7 + index / 90) % content::builtin::LEVELS.len()].0;
+    let bot = SeatKind::Bot(BotKind::Tactical);
+    let spec = MatchSpec::duel(map, 43000 + index as u64, bot, bot);
+    let (_, mut init, _) = harness::play::start(&spec).unwrap();
+    init.seats[0].spellbook = books[a].clone();
+    init.seats[1].spellbook = books[b].clone();
+    let info = MatchInfo::from_init(&init);
+    let mut sim = Sim::new(t.clone(), &init).unwrap();
+    let seat = sim.turn().active_seat.unwrap();
+    let mut ctl = Controller::new(seat);
+    let mut events = vec![];
+    let mut powder = false;
+    let mut ko = false;
+    let mut damage = 0u32;
+    let opener = [a, b][usize::from(seat.0)];
+    while sim.turn().turn == 0 && !matches!(sim.needs(), Needs::Finished(_)) {
+        assert!(sim.tick_count() < 5000);
+        let input = if let Needs::Input(s) = sim.needs() {
+            assert_eq!(s, seat);
+            if ctl.wants_plan(&sim) {
+                ctl.set_plan(&sim, &Bot::new(BotKind::Tactical, s).plan(&sim, &info));
+            }
+            ctl.input(&sim, &info)
+        } else {
+            TickInput::default()
+        };
+        events.clear();
+        sim.tick(input, &mut events);
+        ctl.observe(&events);
+        for event in &events {
+            match event {
+                SimEvent::Cast { slot: 0, .. } if opener < 8 => powder = true,
+                SimEvent::Knockout { .. } => ko = true,
+                SimEvent::Damage { amount, .. } => damage += u32::from(*amount),
+                _ => {}
+            }
+        }
+    }
+    println!("duel\t{index}\t{map}\t{opener}\t{powder}\t{ko}\t{damage}");
+}
+
+fn shot(
+    t: &Arc<Tables>,
+    recipe: &str,
+    label: &str,
+    turns: bool,
+    seed: u64,
+    gap: u16,
+    coarse: bool,
+) {
+    let Some(base) = world(t, recipe, gap, turns, seed) else {
+        panic!("invalid: {recipe}")
+    };
+    let rail = content::starter::recipe(t, 0, recipe).unwrap().0;
+    let points = sim::spell_points(t, &rail);
+    let (step, powers): (usize, &[u8]) = if coarse {
+        (15, &[50, 75, 100])
+    } else {
+        (5, &[35, 48, 61, 74, 87, 100])
+    };
+    let mut best = (0, 0, 100);
+    for degrees in (-30..=85).step_by(step) {
+        for &power in powers {
+            let (one, _) = cast(&base, degrees, power, turns, false);
+            if one.all() > best.0 {
+                best = (one.all(), degrees, power);
+            }
+        }
+    }
+    let (one, three) = cast(&base, best.1, best.2, turns, true);
+    let mode = if turns { "turns" } else { "live" };
+    let kinds = ["Blast", "Burn", "Corrode", "Shock", "Choke"]
+        .map(|k| one.by_type.get(k).copied().unwrap_or(0));
+    println!(
+        "shot\t{label}\t{seed}\t{mode}\t{gap}\t{points}\t{}\t{}\t{}\t{}\t{:?}\t{}\t{}\t{recipe}",
+        one.all(),
+        three.all(),
+        one.types(),
+        one.direct,
+        kinds,
+        best.1,
+        best.2
+    );
+}
+
+fn main() {
+    let (t, _) = harness::play::content().unwrap();
+    let args: Vec<_> = std::env::args().collect();
+    let part: usize = args[2].parse().unwrap();
+    let parts: usize = args[3].parse().unwrap();
+    let seed: u64 = args.get(4).map_or(11, |a| a.parse().unwrap());
+    let suite = args[1].as_str();
+    if suite == "panel" || suite == "duels" {
+        let books = books(&t);
+        for i in (part..270).step_by(parts) {
+            duel(&t, &books, i);
+        }
+    }
+    if suite == "duels" {
+        return;
+    }
+    let mut index = 0;
+    let mut run = |recipe: &str, label: &str, coarse: bool| {
+        for turns in [false, true] {
+            for gap in [100, 220] {
+                if coarse && gap == 220 {
+                    continue;
+                }
+                if index % parts == part {
+                    shot(&t, recipe, label, turns, seed, gap, coarse);
+                }
+                index += 1;
+            }
+        }
+    };
+    for recipe in [POWDER, "ball create_terrain:Gunpowder volcano"] {
+        run(recipe, "powder", true);
+    }
+    for e in [
+        "Electricity",
+        "Acid",
+        "Fire",
+        "Lava",
+        "Slime",
+        "HexOoze",
+        "Water",
+        "Oil",
+        "ArcaneFlux",
+        "Snow",
+        "Gunpowder",
+        "Ice",
+        "Brimstone",
+    ] {
+        for prefix in [
+            "gas element",
+            "ball on_impact gas element",
+            "ball on_impact liquid",
+            "ball element",
+        ] {
+            let recipe = format!("{prefix}:{e}");
+            if content::starter::recipe(&t, 0, &recipe).is_ok() {
+                run(&recipe, "alone", true);
+            }
+        }
+    }
+    for (_, set) in SETS {
+        for (name, with) in FILLS {
+            let recipe = fill(set, with);
+            run(&recipe, &format!("serial {name}"), false);
+            run(
+                &recipe.replace("on_expire", "when_near"),
+                &format!("near {name}"),
+                false,
+            );
+        }
+    }
+}
