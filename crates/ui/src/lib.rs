@@ -847,6 +847,15 @@ impl CastLogEntry {
 
     /// Formats a crisp single-line summary for Post-Match and Replay Viewer panels.
     pub fn format_line(&self) -> String {
+        self.line(self.is_local)
+    }
+
+    /// A saved highlight can be read by somebody other than the caster.
+    pub fn archive_line(&self) -> String {
+        self.line(false)
+    }
+
+    fn line(&self, local: bool) -> String {
         let mut tags = Vec::new();
         if self.is_ultimate {
             tags.push("ULT".to_owned());
@@ -856,7 +865,7 @@ impl CastLogEntry {
             tags.push(format!("{other} dmg"));
         }
         if self.self_damage > 0 {
-            let who = if self.is_local { "yourself" } else { "self" };
+            let who = if local { "yourself" } else { "self" };
             tags.push(format!("hit {who}: {}", self.self_damage));
         }
         if self.chain >= 3 {
