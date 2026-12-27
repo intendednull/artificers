@@ -24,4 +24,4 @@ jobs:
         with:
           shell: default
       - run: nix develop --command cargo fmt --all --check
-      - run: nix develop --command cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: nix develop --command cargo clippy --workspace --all-targets --all-features --keep-going -- -D warnings
