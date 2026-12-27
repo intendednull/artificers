@@ -156,4 +156,12 @@ test('damage by type is added up per book, and a mix takes a fifth of the ticked
   const mixed=damageTypes([game(['A'],[3],[{Burn:4,Shock:1}],[{Burn:4,Shock:1}])]);
   assert.deepEqual(mixed.books[0].mix,['Burn','Shock']);
   assert.equal(mixed.mixing.points_a_match,3);
+  // By design: B's one spell leaves two types, A's two spells one each, C nothing.
+  const none=[{},{},{}];
+  const planned=damageTypes([game(['A','B','C'],[3,1,0],none,none)],[
+    {name:'A',goes_on_hurting:[{Burn:{}},{Shock:{}}]},{name:'B',goes_on_hurting:[{Burn:{},Blast:{}},{}]},{name:'C',goes_on_hurting:[{},null]}]);
+  assert.deepEqual(planned.books.map(r=>[r.planned,r.mixed_spells]),[[['Burn','Shock'],0],[['Blast','Burn'],1],[[],0]]);
+  assert.deepEqual(planned.by_design.two_or_more_types,{books:2,points_a_match:2});
+  assert.deepEqual(planned.by_design.with_a_mixed_spell,{books:1,points_a_match:1});
+  assert.throws(()=>damageTypes([game(['A'],[3],[{}],[{}])],[]),/no A/);
 });

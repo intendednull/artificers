@@ -1,6 +1,8 @@
 // Matches with four scripts at a table: the standings, and what the organizer wants to know about them.
-//   node scripts/league-tables.mjs round-4.jsonl [the same round with --idle-jobs]
+//   node scripts/league-tables.mjs round-4.jsonl [the same round with --idle-jobs] [--checked REPORT]
+// REPORT is what `league-pilots.mjs collect` or `check` printed for the same books.
 // Reads logs only. Starts no model, plays no match.
+import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {readLog} from './league-logs.mjs';
 
@@ -41,8 +43,12 @@ export function standings(games,entries,books) {
 export const TICKED=['Blast','Burn','Corrode','Shock','Choke'];
 /** A type counts as part of a mix from this share of a book's ticked damage on. Fixed before round 4 was played. */
 export const MIXED=0.2;
-/** What each book took from its rivals by type, and whether books that mix types place better. */
-export function damageTypes(games) {
+/**
+ * What each book took from its rivals by type, and whether books that mix types place better.
+ * Any explosion scatters embers, so most books end up with two types without meaning to. `checked`, the
+ * checker's report, tells what a book leaves behind by design: the types of all its spells, and the spells with two or more.
+ */
+export function damageTypes(games,checked) {
   const books=new Map();
   for(const game of games) game.seats.forEach((name,seat)=>{
     const row=books.get(name)??{name,score:0,matches:0,dealt:{},ticked:{}};
@@ -57,11 +63,22 @@ export function damageTypes(games) {
     const types=TICKED.filter(t=>all>0 && (row.ticked[t]??0)>=MIXED*all);
     return {...row,ticked_total:all,mix:types,mixes:types.length>1};
   }).sort((a,b)=>b.score/b.matches-a.score/a.matches || a.name.localeCompare(b.name,'en'));
-  const side=mixes=>{
-    const of=rows.filter(r=>r.mixes===mixes), matches=sum(of.map(r=>r.matches));
+  for(const row of rows) {
+    const report=checked?.find(r=>r.name===row.name);
+    if(checked && !report?.goes_on_hurting) throw Error('The checked report has no '+row.name);
+    if(!report) continue;
+    const spells=report.goes_on_hurting.map(s=>Object.keys(s??{}));
+    row.planned=TICKED.filter(t=>spells.flat().includes(t));
+    row.mixed_spells=spells.filter(s=>s.length>1).length;
+  }
+  const side=wanted=>{
+    const of=rows.filter(wanted), matches=sum(of.map(r=>r.matches));
     return {books:of.length,points_a_match:matches?sum(of.map(r=>r.score))/matches:null};
   };
-  return {books:rows,mixing:side(true),one_type:side(false)};
+  const report={books:rows,mixing:side(r=>r.mixes),one_type:side(r=>!r.mixes)};
+  if(checked) report.by_design={two_or_more_types:side(r=>r.planned.length>1),fewer:side(r=>r.planned.length<2),
+    with_a_mixed_spell:side(r=>r.mixed_spells>0),without:side(r=>r.mixed_spells===0)};
+  return report;
 }
 
 /** How often hiding won, how games ended, and what became of every turn spent on a job. */
@@ -128,7 +145,10 @@ export function jobsWorth(games,idle) {
   return worth;
 }
 
-function main([file,without]) {
+function main(args) {
+  const at=args.indexOf('--checked');
+  const checked=at<0?undefined:JSON.parse(readFileSync(args.splice(at,2)[1],'utf8'));
+  const [file,without]=args;
   if(!file) throw Error('Usage: node scripts/league-tables.mjs LOG [LOG OF THE SAME ROUND WITH --idle-jobs]');
   const {header,games}=readLog(file);
   if(!header.table) throw Error(file+' holds duels. Play it with --tables.');
@@ -139,7 +159,7 @@ function main([file,without]) {
     if(idle.header.sim!==header.sim || idle.header.content!==header.content) throw Error('These two logs come from different game versions.');
     report.points_the_jobs_were_worth=jobsWorth(games,idle.games);
   }
-  if(games[0]?.dealt_by_type) report.damage_types=damageTypes(games);
+  if(games[0]?.dealt_by_type) report.damage_types=damageTypes(games,checked);
   report.falls=knockouts(games);
   console.log(JSON.stringify(report,null,2));
 }
