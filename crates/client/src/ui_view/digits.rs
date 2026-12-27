@@ -9,7 +9,7 @@ use bevy::{
     image::ImageSampler,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-    text::{ComputedTextBlock, GlyphAtlasInfo, TextLayoutInfo},
+    text::{ComputedTextBlock, GlyphAtlasInfo, PositionedGlyph, TextLayoutInfo},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +141,30 @@ fn index(text: &[u8], at: usize) -> Option<usize> {
     }
 }
 
+fn baseline(g: &PositionedGlyph) -> Vec2 {
+    (g.position - g.atlas_info.rect.size() * 0.5 - g.atlas_info.offset).round()
+}
+
+// The typeface pulls a 1 closer after 3 and 4. Fit the whole clock
+// reading, so 31s and 41s don't switch weight midway through a number.
+// Only the dedicated ASCII readouts have this single-line geometry.
+fn bold_fits(text: &[u8], layout: &TextLayoutInfo, h: usize) -> bool {
+    if !text.is_ascii() || text.len() != layout.glyphs.len() {
+        return false;
+    }
+    let mut pen = 0f32;
+    for (&ch, g) in text.iter().zip(&layout.glyphs) {
+        let x = baseline(g).x;
+        if ch.is_ascii_digit() {
+            let i = if ch == b'1' { NARROW_ONE } else { 0 };
+            pen = x.max(pen) + (width(h, Bold, i) + 1) as f32;
+        } else if pen > x + 1. {
+            return false;
+        }
+    }
+    pen <= layout.size.x.ceil() + 1.
+}
+
 // Bevy emits one PositionedGlyph per shaped glyph in visual cluster
 // order. Use the original byte ranges, so accents, ligatures and RTL
 // names cannot shift a digit onto a letter.
@@ -193,6 +217,8 @@ pub(super) fn draw(
                     && id.ends_with(".hp")
                     && text.iter().all(u8::is_ascii_digit)
                     && (step * text.len()) as f32 - 1. <= room;
+                let strong = fixed || (replace && heavy && bold_fits(text, &layout, h));
+                let mut pen = 0f32;
                 for cluster in run.visual_clusters() {
                     let n = cluster.glyphs().count();
                     let k = next;
@@ -210,25 +236,22 @@ pub(super) fn draw(
                     let Some(g) = layout.glyphs.get_mut(k) else {
                         continue;
                     };
-                    let old = &g.atlas_info;
-                    if old.texture == theme.figures.id() {
+                    if g.atlas_info.texture == theme.figures.id() {
                         continue;
                     }
-                    let origin = (g.position - old.rect.size() * 0.5 - old.offset).round();
+                    let origin = baseline(g);
                     // The full foot on 1 fits in the health slot. Elsewhere
                     // the typeface may reserve less space for it than for 8.
                     if i == 1 && !fixed {
                         i = NARROW_ONE;
                     }
-                    let face = if fixed {
+                    let face = if strong && (i < 10 || i == NARROW_ONE) {
                         Bold
                     } else {
                         // Leave one clear column before the next glyph, even
                         // when the next origin rounds down to a whole pixel.
                         let fits = |face| (width(h, face, i) + 1) as f32 <= cluster.advance();
-                        if heavy && (i < 10 || i == NARROW_ONE) && fits(Bold) {
-                            Bold
-                        } else if fits(Narrow) {
+                        if fits(Narrow) {
                             Narrow
                         } else if fits(Condensed) {
                             Condensed
@@ -242,6 +265,10 @@ pub(super) fn draw(
                         let inset = slot.map_or(0., |(b, _)| b.padding.min_inset.x);
                         let extra = room + 1. - (step * text.len()) as f32;
                         (step * k) as f32 + (extra * 0.5 - inset).floor()
+                    } else if face == Bold {
+                        let x = origin.x.max(pen);
+                        pen = x + w as f32 + 1.;
+                        x
                     } else {
                         origin.x + ((cluster.advance() - w as f32) * 0.5).floor()
                     };
