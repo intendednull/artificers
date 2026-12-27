@@ -8,6 +8,12 @@ Turn-based first (steps 1 to 4), Live Trial after that (step 5).
 **Settled:** party members only; visible to the players; no time limit of its own while the match runs and the page is visible; watchers of a Live Trial see it 5 s late.
 It ships with `SIM_VERSION` 43 if both are ready at the same time, since either makes every page reload. Neither waits for the other.
 
+**Not decided yet; don't build these three until this list is gone:**
+
+1. Whether renewed signatures count towards the shared allowance of new members (section 11), or only a member's first one for a room.
+2. How the party makes K (section 3): at random and kept while the room is in the slot, or derived from a value of its own and the room code. With it, who may repeat an offer, and whether the limit on offers is per party or per member.
+3. Who makes room when all 32 sockets of a room are taken: the oldest unanswered proof before the oldest opening socket, or not.
+
 ## 1. Rules
 
 1. Only a current member of the party whose match it is gets in. The room code alone is never enough.
@@ -32,28 +38,62 @@ Do not describe this as secret anywhere.
 ## 3. How a watcher gets in
 
 ```text
-creator's page      room (relay)          party (relay, maybe another Machine)     watcher's page
-     |-- WantWatchKey -->|                               |                               |
-     |<-- WatchKey K ----|                               |                               |
-     |-- OfferWatch{room, K} --------------------------->|-- State{watchable: true} ---->|
-     |                   |<------------------------------- Watch{proto, sim_id, room} ---|
-     |                   |-------------------------------- WatchChallenge{nonce} ------->|
-     |                   |                               |<-- SignWatch{room, nonce} ----|
-     |                   |                               |--- WatchProof{...} ---------->|
-     |                   |<------------------------------- WatchProof{member,name,mac} --|
-     |<- Watchers[names]-|-------------------------------- Welcome, blobs, log --------->|
+creator's page     room's server                 party's server                     watcher's page
+     |-- WantWatchTicket ->|                            |                               |
+     |<-- WatchTicket T ---|                            |                               |
+     |-- OfferWatch{room, T} -------------------------->|  makes K                      |
+     |                     |<- POST /internal/watch-key-|  T, K                         |
+     |                     |-- 200 -------------------->|-- State{watchable: true} ---->|
+     |                     |<------------------------------- Watch{proto, sim_id, room} -|
+     |                     |-------------------------------- WatchChallenge{nonce} ----->|
+     |                     |                            |<-- SignWatch{room, nonce} -----|
+     |                     |                            |--- WatchProof{...} ----------->|
+     |                     |<------------------------------- WatchProof{member,name,mac}-|
+     |<-- Watchers[names] -|-------------------------------- Welcome, blobs, log ------->|
 ```
 
-- **K** is 16 random bytes, made by the room on the first `WantWatchKey` from the `fresh` bytes of that message. Only the connection holding the room creator's seat token may ask (remember
-  that token at the first player `Hello`). Asking again returns the same K. It is a secret: redacted `Debug`, never logged, never in `LobbyState` or `PartyState`.
-- **`OfferWatch`** is accepted only if `room` is the party's current `game` and the sender announced it (store the announcer). The party drops K whenever the `game` slot changes or clears.
+**No page ever holds a key that can sign.** The room's creator gets a ticket that works once; the party's server makes the key and sets it in the room, server to server.
+
+- **The ticket T** is 16 random bytes, made by the room from the `fresh` bytes of the first `WantWatchTicket`. Only the connection holding the room creator's seat token may ask (remember that token at the first player
+  `Hello`). Asking again returns the same T, also after K is set. A type of its own, with redacted `Debug` and constant-time comparison.
+- **The key K** is 16 bytes made by the party's server. No message to or from a page contains it. Redacted `Debug`, never logged, never in `LobbyState` or `PartyState`. Only the two handoffs and the private route carry it.
+- **`OfferWatch`** counts only if `room` is the party's current `game`. The party remembers room, T and K as waiting. `watchable` becomes true, and signing starts, only after the room's 200.
+- **Setting the key,** `POST /internal/watch-key?room=<code>`, on the private listener only, beside `/internal/adopt`. The body is exactly 32 bytes, T then K; any other length is 400. `RoomCore` has a function for it, and no `ClientMsg` can. The room checks in this order:
+
+| Situation | Result | Answer |
+| :--- | :--- | :--- |
+| no ticket given out, or a wrong one | nothing changes | 403 |
+| right ticket, no key yet | key set | 200 |
+| right ticket, the same key again | nothing changes | 200 |
+| right ticket, another key | nothing changes | 409 |
+| the room isn't on this machine | | 404 |
+| the room is just moving or closing | | 503 |
+
+- **The call:** on the same machine the same function, without HTTP. Otherwise ask `Owners` for the owner and send to that machine only. It goes through the room task's own queue. At most 1.5 s, one at a time per party, and
+  beside the party's task, which never waits for it. After 404, 503 or no answer, again after 1, 2, 5 and 10 s, then every 10 s, for 2 minutes at most. 403 and 409 end it, and so does another room in the slot. A result counts
+  only for the room and K still waiting. `PartyCore` stays pure: it emits the instruction and gets the result through a function. Logs show the outcome and the machine, nothing else.
+- **Clearing `game`** stops signing at once. The same room announced again, by whomever, is watchable again.
 - **The proof:** `key = blake3::derive_key("artificers 2026 watch proof v1", K || room code)`, then
   `mac = blake3::keyed_hash(key, nonce[16] || member as u16 LE || name length as u8 || name)`. Compare in constant time (`subtle`). `proto` has both crates already.
 - **A nonce works once**, on the connection that got it. Room and party share no clock and compare no times.
 - **Again every 60 s:** when a watcher's `Ping` arrives and its last proof is 60 s old, the room uses that message's `fresh` bytes for a new challenge (`tick` has no entropy). No valid answer within
   60 s closes the connection. The party signs only for connected members, so a kick ends it.
 
-The creator's page knows K and could sign for an outsider. That is accepted: the same player could share their screen. The outsider would still be listed.
+**Accepted:** the room's creator decides which party the room belongs to, until the key is set. A modified page can tie it to another party of its own; `Watch` is then missing for the first party. Every watcher is
+still shown to all players.
+
+**When a server moves or goes away**
+
+| Case | What happens |
+| :--- | :--- |
+| Room moves while the party is waiting | 404 or 503; the next try finds the new machine. T and K are in the room's handoff |
+| Room moves after K is set | K goes with it. Watchers come back with `Watch` and a new proof |
+| Party moves while waiting | room, T, K and "waiting" are in its handoff. The new machine sends the same K again; if the first call had worked, the answer is 200 |
+| Party moves after the 200 | K and "ready" go with it |
+| Both at once | both of the above, in either order |
+| Handoff refused, versions differ | both stay where they are until `kill_timeout` (section 8) |
+| Party's server is gone without a handoff | nobody can sign, so watchers are out within 2 minutes. Watching returns with the next match |
+| Room's server is gone | the match is gone. The party stops trying after 2 minutes |
 
 ## 4. Messages (append only; the order is the wire tag)
 
@@ -61,10 +101,10 @@ The creator's page knows K and could sign for an outsider. That is accepted: the
 
 | Direction | Message | Notes |
 | :--- | :--- | :--- |
-| page → room | `WantWatchKey` | creator only, otherwise `CannotWatch` |
+| page → room | `WantWatchTicket` | creator only, otherwise `CannotWatch` |
 | page → room | `Watch { proto, sim_id, room, resume_seq }` | first message, instead of `Hello` |
 | page → room | `WatchProof { member, name, mac }` | answers the latest challenge |
-| room → page | `WatchKey(WatchKey)` | to the asking connection only |
+| room → page | `WatchTicket(WatchTicket)` | to the asking connection only |
 | room → page | `WatchChallenge { nonce }` | |
 | room → all | `Watchers(Vec<String>)` | on every change, and after each `Welcome` |
 | room → page | `Welcome { …, log_end }` | new last field, for players and watchers: see below |
@@ -83,10 +123,10 @@ Input for an old turn is ignored, but input for the current one costs that turn 
 - **Tests:** `a_page_between_two_portions_does_not_play` (own current turn, own old turn, a bot's turn; no `Input` leaves until `log_end`, and play starts right after it); `a_reconnect_puts_back_input_already_sent`;
   `welcome_names_the_end_of_the_history` (fresh, resumed, level, lobby, Live); a reload over a real socket during the own turn, with over 256 entries.
 
-`PARTY_PROTO_VERSION` 2, `PARTY_HANDOFF_VERSION` 2: `OfferWatch { room, key }`, `SignWatch { room, nonce }`, `WatchProof { room, nonce, member, name, mac }`, `PartyState::watchable`,
+`PARTY_PROTO_VERSION` 2, `PARTY_HANDOFF_VERSION` 2: `OfferWatch { room, ticket }`, `SignWatch { room, nonce }`, `WatchProof { room, nonce, member, name, mac }`, `PartyState::watchable`,
 `Presence::Watching`, `PartyErrorCode::CannotWatch`. `SignWatch` has its own limit: burst 4, then one per 5 s.
 
-The room's handoff carries K and the creator's token, the party's carries K and the announcer. Both go over the private listener only, as tokens do today. Watchers themselves are not handed over; they
+The room's handoff carries T, K and the creator's token; the party's carries room, T, K, waiting or ready, the announcer and the signing allowances. Both go over the private listener only, as tokens do today. Watchers themselves are not handed over; they
 come back with `Watch` and a new proof.
 
 ## 5. The room (`crates/proto/src/room.rs`)
@@ -98,7 +138,7 @@ come back with `Watch` and a new proof.
 | watching | challenge unanswered for 60 s, 10 s of silence, or a forbidden message | closed |
 | watching | 10 s after `Over` or `Desynced` | closed |
 
-- **Asked connections live in their own short list**, not in `conns`: at most 4. A fifth is refused.
+- **Asked connections live in their own short list**, not in `conns`: at most 16. When it is full, the oldest is closed with `RateLimited` and the new one is let in.
 - **A watcher is a `Conn` with a new internal role `Watcher`.** At most `MAX_SPECTATORS` (8), counted apart from players. One per member: a new valid proof closes the older connection.
 - **An allowlist at the top of `handle`:** for a `Watcher` only `Ping`, `WatchProof` and, in a live room, `SnapshotReject`. Everything else closes it. Do not rely on checks in the single handlers.
 - **Watching needs a running match:** `Playing`, or `Live` without an open session. The room checks that after the proof and answers `InProgress` for a lobby or an open session, where the
@@ -108,12 +148,13 @@ come back with `Watch` and a new proof.
 - In a live room, `MAX_ROOM_CONNS` must not let watchers push out a returning player.
 
 **Relay** (`relay/src/rooms.rs`): the loop keeps a room while `host.connections() > 0`. Count connections that aren't watchers instead, so that `ROOM_IDLE_TTL_MS` (150 s) starts when the
-last player is gone. The server's sleep then needs no change: rooms, parties and sockets decide it (`idle.rs`).
+last player is gone. Sockets that haven't sent their first message yet delay the end by at most 10 s; watchers and unanswered proofs don't. The server's sleep then needs no change: rooms, parties and sockets decide it (`idle.rs`).
 
 ## 6. The page
 
 - **`net::Session`:** a watching session sends `Watch`, passes a challenge up as an event, sends the proof it is given, and afterwards only pings. It drops everything `Lockstep` queues, turn hashes included.
   It reconnects with `resume_seq`. `CannotWatch` is final.
+- **The creator's page** asks for the ticket once the room is announced as the party's `game`, and passes it on with `OfferWatch`. It asks and offers again after a reconnect while `watchable` is false.
 - **Ways in:** `Watch` on the line "Mara is in a match · You join the next one" (`view_party_follow`), and in the party panel. Shown only when `watchable` is true.
 - **"Keep watching"** after a forfeit or last life stays on the player's own connection. No new message. List such players among the watchers in the page.
 - **Picture:** free camera that follows whoever acts; a drag or key frees it, `Follow again` returns. **Hide** the spell row, Swift, Pass, aim dots and guides, and cooldowns. `HudFacts` follows the active
@@ -142,12 +183,12 @@ goes back there. The words are proposals.
 | Case | How the page knows | What the member sees |
 | :--- | :--- | :--- |
 | 8 are watching already | `RoomFull`, sent only after a valid proof | "8 friends are watching already. You join the next match." The button stays, for another try |
-| 4 connections are being asked right now | `RateLimited` | "Joining…"; the page tries again after 2, 4 and 8 s, then "Couldn't join. Try again." |
+| Too many connections are being asked, and this one had to make room; or the party's allowance is used up | `RateLimited` from room or party | "Joining…"; the page tries again after 2, 4 and 8 s, then "Couldn't join. Try again." |
 | Kicked while watching | the party's `Kicked` | "You were removed from the party", as today. The page leaves the match at once; the room closes the connection within 2 minutes |
 | Kicked, party message missed | `CannotWatch` on the next proof | the same words once the party connection says so, otherwise "You can't watch this match" |
 | Old page or desktop build | `VersionMismatch` from room or party | the existing request to reload; on desktop, to update. No `Watch` button before that |
 | Match just ended, or its room is gone; or the next room is still a lobby | `RoomNotFound` or `CannotWatch`, with the party's slot empty or changed; `InProgress` | "That match is over", or `Join Room` if the next one is open |
-| The room's creator uses no key (left early, or the match didn't start from the party) | `watchable` is false | the line as today, without the button |
+| The party has no key in the room: the creator left early, the match didn't start from the party, or the room hasn't confirmed yet | `watchable` is false | the line as today, without the button |
 | Party connection lost while watching | no answer to `SignWatch` | nothing at first: both sides retry. After 60 s the match closes with "Connection lost" and `Watch` appears again |
 
 ## 8. Old and new versions
@@ -165,7 +206,7 @@ Versions must match exactly, as today: an old page is asked to reload, an old de
 5. **Live Trial.** The room sends watchers bundles that are 5 s old, from its log ring. A watcher who needs a snapshot shares one with other watchers, waits behind returning players, and is never served by a page that is behind or
    hidden. Same tests, and measure that players' delay does not change.
 
-**Where the review should push:** forged, replayed and borrowed proofs; the creator as holder of K; `SignWatch` as a signing service; crowding out players or watchers with half-open connections; the two handoffs; names;
+**Where the review should push:** forged, replayed and borrowed proofs; the ticket, before and after it is used, and with a creator who has been kicked; the private route; `SignWatch` as a signing service; crowding out players or watchers with half-open connections; the two handoffs; names;
 what a watcher learns in a Live Trial despite the delay; `log_end` with a page that reconnects at any moment.
 
 Update with the code: tech architecture §4.3, §4.4 and §4.7, hub-spec §4.1 and §4.4, UI spec, coverage map.
@@ -183,14 +224,21 @@ Names are suggestions. "Untouched" means: the same log, lobby, admin, deadline a
 | becomes admin or counts for a quorum | `the_last_player_leaving_makes_no_watcher_admin`, `watchers_never_complete_a_quorum` | same |
 | supplies the state of a live room | `a_watcher_is_never_a_donor` (step 5) | `proto/tests/watching.rs` |
 | stays unseen | `players_hear_of_every_watcher_that_comes_and_goes`; `a_player_who_gives_up_the_seat_does_not_stay` | same |
-| crowds out a player | `a_player_returns_with_eight_watchers_and_four_asked` | same, and over sockets in `relay/tests/watching.rs` (new) |
+| crowds out a player | `a_player_returns_with_eight_watchers_and_sixteen_asked` | same, and over sockets in `relay/tests/watching.rs` (new) |
 | stays after a kick | `a_kicked_member_is_out_within_two_minutes`, room and party on two Machines | `relay/tests/watching.rs` |
 | watches twice | `a_second_connection_of_a_member_replaces_the_first` | `proto/tests/watching.rs` |
 | keeps a room or the server awake | `a_room_with_only_watchers_closes`; the idle count starts afterwards | `relay/tests/watching.rs`, `relay/tests/idle.rs` |
-| gets the key | `the_key_is_nowhere_but_with_the_creator_and_the_party`: no `State`, `LobbyState`, `Debug` or log line has it; others who ask get `CannotWatch` | `proto` and `relay` |
+| gets the key | `no_page_ever_receives_the_key`: every frame to every connection of room and party, and no `Debug` or log line; `the_key_route_is_private`: not on the public listener, bodies of 0, 31 and 33 bytes refused | `proto` and `relay` |
+| signs or admits anybody after a kick | `a_kicked_creator_cannot_admit_anyone`: with everything that page ever received, no proof is accepted, for a stranger or in a friend's name, and the friend stays | `relay/tests/watching.rs` |
+| uses a ticket twice | `a_ticket_sets_one_key`: every row of the table in section 3 | `proto/tests/watching.rs` |
+| is offered `Watch` too early | `a_party_waits_for_the_room`: no signature before the 200; 403 and 409 end it | `proto/src/party.rs` tests |
 | makes the party sign for something else | `the_party_signs_only_for_its_own_running_match`: other room, cleared slot, not a member, over the limit | `proto/src/party.rs` tests |
 | sees a rival's spell row or aim on our page | `a_watcher_has_no_spell_row_no_aim_and_no_cooldowns` over the whole `UiSnapshot` | `ui/src/model/hud.rs`, and the walk |
 | sees a Live Trial in time | `a_live_watcher_is_five_seconds_behind` (step 5) | `proto/tests/watching.rs` |
+
+Also, for the ticket: `a_repeated_offer_after_a_lost_answer_is_ready`; `the_same_room_is_watchable_again`, by another member too; `a_silent_room_server_does_not_delay_the_party`; `watchers_leave_when_the_party_is_gone`; and over
+sockets with two and three relays: the room moves while the party waits, the party moves while waiting with and without the first call having worked, and both at once. For the limits: `a_friend_gets_a_place_in_the_end`,
+`one_guest_takes_at_most_six_places`, `one_guest_gets_four_signatures_at_once`, `an_open_socket_at_the_end_of_the_empty_time`, and silent sockets one after the other, with the room closed by 160 s.
 
 Also: a handoff in mid-match with a watcher who comes back; old handoff versions refused; the new frames in the existing fuzz tests; limits on both sides of each number in section 11.
 
@@ -199,22 +247,24 @@ Also: a handoff in mid-match with a watcher who comes back; old handoff versions
 | Limit | Value | Limit | Value |
 | :--- | ---: | :--- | ---: |
 | Watchers per room | 8 | Proof asked for again | every 60 s |
-| Asked connections per room | 4 | Time to answer that | 60 s |
+| Asked connections per room | 16, the oldest makes room | Time to answer that | 60 s |
 | Time for the first proof | 10 s | Silence before closing | 10 s |
 | Connections per member | 1 | Closing after the result | 10 s |
-| `SignWatch` per member | burst 4, 1 per 5 s | Empty room, watchers or not | 150 s |
+| `SignWatch` per member | burst 4, 1 per 5 s | Empty room, watchers or not | 150 s, 10 s more for an opening socket |
+| Members who joined less than 2 minutes ago, together | 4 signatures, then 1 per 60 s | Setting the key | 1.5 s a call, 2 minutes in all |
+| New offers | 1 per 5 s | Sockets per room | 32 |
 | Name | 16 characters, 64 bytes | Delay in a Live Trial | 5 s |
 
 | File | What changes |
 | :--- | :--- |
-| `crates/proto/src/lib.rs` | messages, `WatchKey`, error code, `PROTO_VERSION`, size checks |
-| `crates/proto/src/watch.rs` (new) | the proof: making and checking it, used by room and party |
+| `crates/proto/src/lib.rs` | messages, error code, `PROTO_VERSION`, size checks |
+| `crates/proto/src/watch.rs` (new) | `WatchTicket`, `WatchKey` and the proof: making and checking it, used by room and party |
 | `crates/proto/src/lockstep.rs` | the mark from `log_end` |
-| `crates/proto/src/room.rs` | `log_end`, asked list, role, allowlist, key, list of watchers, closing, handoff |
+| `crates/proto/src/room.rs` | `log_end`, asked list, role, allowlist, ticket and key, list of watchers, closing, handoff |
 | `crates/proto/src/room_live.rs` | `Role::Spectator` and `pick_donor`; the delay in step 5 |
-| `crates/proto/src/party.rs` | `OfferWatch`, `SignWatch`, `watchable`, `Presence::Watching`, handoff |
+| `crates/proto/src/party.rs` | `OfferWatch`, making K, waiting and ready, `SignWatch` and its allowances, `watchable`, `Presence::Watching`, handoff |
 | `crates/net/src/{session,party,room_host}.rs` | watching session, party calls, counting connections that aren't watchers |
-| `crates/relay/src/{rooms,lib,chan}.rs` | closing rules; `run_with_hook` logs `Welcome` and errors; no names or keys in logs |
+| `crates/relay/src/{rooms,parties,siblings,lib,chan}.rs` | the private route, the call and its retries; closing rules; `run_with_hook` logs `Welcome` and errors; no names or keys in logs |
 | `crates/ui/src/model/{party,hud,lobby,mod}.rs`, `ids/registry.rs`, `shell.rs` | button, statuses, notices, list of watchers, HUD without a seat |
 | `crates/client/src/{play,party,camera,juice,relay_link}.rs`, `party.js`, `hub/names.rs`, `ui_view/` | entry, bridge between party and room, camera, idle rule, drawing |
 | `scripts/` | the walk (`watching-e2e.mjs`), `ui-walk.mjs`, `full-suites.mjs` with its test and the workflow |
