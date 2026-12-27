@@ -328,6 +328,28 @@ pub async fn close_gracefully(mut ws: WebSocket) {
     .await;
 }
 
+/// Tests using the entire process allowance need their own relay process.
+/// Nextest already provides one. Keep the same coverage under cargo test.
+#[cfg(test)]
+fn run_in_own_process(name: &str) -> bool {
+    const CHILD: &str = "ARTIFICERS_QUEUE_TEST";
+    if std::env::var_os("NEXTEST").is_some() || std::env::var(CHILD).as_deref() == Ok(name) {
+        return false;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--color", "never"])
+        .env(CHILD, name)
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && report.contains("1 passed"),
+        "{name}: {report}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,7 +364,7 @@ mod tests {
     }
     #[test]
     fn room_capacity_many_independent_queues() {
-        if !own_process() {
+        if run_in_own_process("chan::tests::room_capacity_many_independent_queues") {
             return;
         }
         let mut sockets: Vec<_> = (0..96).map(|_| channel(Arc::new(Notify::new()))).collect();
@@ -589,16 +611,16 @@ mod share_tests {
             .iter()
             .any(|f| test(decode_server(&f.value).unwrap()))
     }
-    fn join(s: &SocketEnds) {
+    fn join(s: &SocketEnds, identity: u8) {
         let mut msg = hello();
-        if let ClientMsg::Hello { role, .. } = &mut msg {
-            *role = Role::Spectator;
+        if let ClientMsg::Hello { token, .. } = &mut msg {
+            *token = Some(proto::SeatToken([identity; 16]));
         }
         send(s, msg);
     }
     #[test]
     fn room_share_small_frames_still_flow() {
-        if !own_process() {
+        if run_in_own_process("chan::share_tests::room_share_small_frames_still_flow") {
             return;
         }
         let (mut t, _s) = channel(Arc::default());
@@ -622,7 +644,7 @@ mod share_tests {
             let a = Accounts::default();
             let mut h = match_room(files);
             let w = connect(&mut h, &a, address(1));
-            join(&w);
+            join(&w, 1);
             let shares = a.shares(Some(address(1)));
             let held = shares.outgoing(shares.spare() as u32).unwrap();
             for t in [0, 5000, 10000, 15000] {
@@ -641,9 +663,9 @@ mod share_tests {
         let mut h = match_room(false);
         let a = Accounts::default();
         let s = connect(&mut h, &a, address(1));
-        join(&s);
+        join(&s, 1);
         let b = connect(&mut h, &a, address(2));
-        join(&b);
+        join(&b, 2);
         let shares = a.shares(Some(address(1)));
         let _held = shares.outgoing(shares.spare() as u32).unwrap();
         h.pump(0);
@@ -696,17 +718,6 @@ mod portion_tests {
     }
 }
 
-/// Tests that fill or empty the pools of the whole process need one of their own. nextest gives every test one; `cargo test`,
-/// as in the deployment, would run them beside each other.
-#[cfg(test)]
-fn own_process() -> bool {
-    let own = std::env::var_os("NEXTEST").is_some();
-    if !own {
-        eprintln!("skipped: run it with cargo nextest");
-    }
-    own
-}
-
 #[cfg(all(test, target_os = "linux"))]
 mod usage_tests {
     use super::*;
@@ -714,7 +725,7 @@ mod usage_tests {
     use crate::siblings::Siblings;
     #[test]
     fn room_share_combined_resident_size() {
-        if !own_process() {
+        if run_in_own_process("chan::usage_tests::room_share_combined_resident_size") {
             return;
         }
         let rooms = Rooms::start(

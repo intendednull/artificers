@@ -131,7 +131,7 @@ fn measure(nearby: bool, smoke: bool, verify: bool) {
         for book in &books {
             sh.act(UiAction::Select {
                 id: ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap(),
-                option: format!("Preset: {}", book.name),
+                option: format!("{} · ready-made", book.name),
             });
             let hint = sh.model.lobby_openers().unwrap()[0];
             assert_eq!(sh.model.lobby_book(), Some(book));

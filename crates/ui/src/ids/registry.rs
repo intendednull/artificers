@@ -138,6 +138,23 @@ pub const CANVAS_STAMP_GRID: FixedId = FixedId("canvas.stamp.grid");
 pub const READOUT_STAMP_FOOTPRINT: FixedId = FixedId("readout.stamp.footprint");
 pub const BTN_STAMP_CLEAR: FixedId = FixedId("btn.stamp.clear");
 pub const BTN_STAMP_APPLY: FixedId = FixedId("btn.stamp.apply");
+/// The whole list of books with everything that can be done to it.
+pub const MODAL_CODEX: FixedId = FixedId("modal.codex");
+pub const BTN_CRAFT_ADD_BOOK: FixedId = FixedId("btn.craft.add_book");
+/// Opens `modal.codex`.
+pub const BTN_CRAFT_BOOKS: FixedId = FixedId("btn.craft.books");
+pub const INPUT_CODEX_NAME: FixedId = FixedId("input.codex.name");
+pub const BTN_CODEX_ADD: FixedId = FixedId("btn.codex.add");
+pub const BTN_CODEX_COPY: FixedId = FixedId("btn.codex.copy");
+pub const BTN_CODEX_UP: FixedId = FixedId("btn.codex.up");
+pub const BTN_CODEX_DOWN: FixedId = FixedId("btn.codex.down");
+pub const BTN_CODEX_RESET: FixedId = FixedId("btn.codex.reset");
+pub const BTN_CODEX_REMOVE: FixedId = FixedId("btn.codex.remove");
+pub const BTN_CODEX_UNDO: FixedId = FixedId("btn.codex.undo");
+pub const BTN_CODEX_CLOSE: FixedId = FixedId("btn.codex.close");
+pub const READOUT_CODEX_COUNT: FixedId = FixedId("readout.codex.count");
+/// Stored books that this version cannot open, beside the desktop editor and in `modal.codex`.
+pub const READOUT_CODEX_KEPT: FixedId = FixedId("readout.codex.kept");
 pub const BTN_STAMP_CANCEL: FixedId = FixedId("btn.stamp.cancel");
 pub const SELECT_CRAFT_MAT_PARAM: FixedId = FixedId("select.craft.mat_param");
 pub const METER_CRAFT_SPELL_BUDGET: FixedId = FixedId("meter.craft.spell_budget");
@@ -405,6 +422,10 @@ pub const BTN_PARTY_PLAY: FixedId = FixedId("btn.party.play");
 pub const BTN_PARTY_LEAVE: FixedId = FixedId("btn.party.leave");
 pub const BTN_PARTY_CLOSE: FixedId = FixedId("btn.party.close");
 pub const PANEL_PARTY_FOLLOW: FixedId = FixedId("panel.party.follow");
+pub const BTN_PARTY_WATCH: FixedId = FixedId("btn.party.watch");
+pub const BTN_HUD_WATCHERS: FixedId = FixedId("btn.hud.watchers");
+pub const BTN_HUD_FOLLOW: FixedId = FixedId("btn.hud.follow");
+pub const BTN_HUD_LEAVE: FixedId = FixedId("btn.hud.leave");
 pub const BTN_PARTY_FOLLOW_NOW: FixedId = FixedId("btn.party.follow_now");
 pub const BTN_PARTY_FOLLOW_CANCEL: FixedId = FixedId("btn.party.follow_cancel");
 
@@ -468,16 +489,23 @@ pub const BTN_LOBBY_COPY_LLM_TOKEN: FamilyId = FamilyId {
     suffix: "",
     family: Family::Indexed(0, 6),
 };
-pub const TAB_CRAFT_PRESET: FamilyId = FamilyId {
-    prefix: "tab.craft.preset",
+/// Every book in the player's list, in its order.
+pub const TAB_CRAFT_BOOK: FamilyId = FamilyId {
+    prefix: "tab.craft.book",
+    suffix: "",
+    family: Family::Indexed(0, 160),
+};
+/// The same books as rows of `modal.codex`.
+pub const TAB_CODEX_BOOK: FamilyId = FamilyId {
+    prefix: "tab.codex.book",
+    suffix: "",
+    family: Family::Indexed(0, 160),
+};
+/// Brings back a removed ready-made book.
+pub const BTN_CODEX_AGAIN: FamilyId = FamilyId {
+    prefix: "btn.codex.again",
     suffix: "",
     family: Family::Indexed(0, 6),
-};
-/// Custom spellbook slots.
-pub const TAB_CRAFT_CUSTOM: FamilyId = FamilyId {
-    prefix: "tab.craft.custom",
-    suffix: "",
-    family: Family::Indexed(0, 3),
 };
 /// Seven spell tabs.
 pub const TAB_CRAFT_SPELL: FamilyId = FamilyId {
@@ -786,6 +814,20 @@ pub const FIXED: &[FixedId] = &[
     READOUT_STAMP_FOOTPRINT,
     BTN_STAMP_CLEAR,
     BTN_STAMP_APPLY,
+    MODAL_CODEX,
+    BTN_CRAFT_ADD_BOOK,
+    BTN_CRAFT_BOOKS,
+    INPUT_CODEX_NAME,
+    BTN_CODEX_ADD,
+    BTN_CODEX_COPY,
+    BTN_CODEX_UP,
+    BTN_CODEX_DOWN,
+    BTN_CODEX_RESET,
+    BTN_CODEX_REMOVE,
+    BTN_CODEX_UNDO,
+    BTN_CODEX_CLOSE,
+    READOUT_CODEX_COUNT,
+    READOUT_CODEX_KEPT,
     BTN_STAMP_CANCEL,
     SELECT_CRAFT_MAT_PARAM,
     METER_CRAFT_SPELL_BUDGET,
@@ -1033,6 +1075,10 @@ pub const FIXED: &[FixedId] = &[
     BTN_PARTY_LEAVE,
     BTN_PARTY_CLOSE,
     PANEL_PARTY_FOLLOW,
+    BTN_PARTY_WATCH,
+    BTN_HUD_WATCHERS,
+    BTN_HUD_FOLLOW,
+    BTN_HUD_LEAVE,
     BTN_PARTY_FOLLOW_NOW,
     BTN_PARTY_FOLLOW_CANCEL,
     TAB_ANVIL_PALETTE,
@@ -1068,8 +1114,9 @@ pub const FAMILIES: &[FamilyId] = &[
     BTN_LOBBY_KICK,
     READOUT_LOBBY_LLM_TOKEN,
     BTN_LOBBY_COPY_LLM_TOKEN,
-    TAB_CRAFT_PRESET,
-    TAB_CRAFT_CUSTOM,
+    TAB_CRAFT_BOOK,
+    TAB_CODEX_BOOK,
+    BTN_CODEX_AGAIN,
     TAB_CRAFT_SPELL,
     BTN_CRAFT_UTIL,
     SLOT_CRAFT_RUNE,

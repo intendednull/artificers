@@ -33,7 +33,7 @@ pub fn presence_color(t: &Theme, presence: Presence, online: bool) -> Color {
     match presence {
         Presence::InLab | Presence::AtStation(0) => t.cyan,
         Presence::AtStation(_) | Presence::InPractice => t.amber,
-        Presence::InMatch => t.acid,
+        Presence::Watching | Presence::InMatch => t.acid,
         Presence::Away => t.ash,
     }
 }
@@ -347,12 +347,6 @@ pub fn spawn_party_follow(
     let panel_item = items
         .iter()
         .find(|(_, id, _)| id.as_str() == "panel.party.follow");
-    let now_item = items
-        .iter()
-        .find(|(_, id, _)| id.as_str() == "btn.party.follow_now");
-    let cancel_item = items
-        .iter()
-        .find(|(_, id, _)| id.as_str() == "btn.party.follow_cancel");
 
     let mut box_e = rg.spawn((
         Node {
@@ -415,11 +409,16 @@ pub fn spawn_party_follow(
             ..default()
         })
         .with_children(|btns| {
-            if let Some((_, id, n)) = now_item {
-                spawn_compact_action_btn(btns, ctx, id, n, live, true, false);
-            }
-            if let Some((_, id, n)) = cancel_item {
-                spawn_compact_action_btn(btns, ctx, id, n, live, false, false);
+            for (_, id, n) in items {
+                if id.as_str() == "panel.party.follow" {
+                    continue;
+                }
+                if n.role == ui::Role::Button {
+                    let primary = id.as_str() != "btn.party.follow_cancel";
+                    spawn_compact_action_btn(btns, ctx, id, n, live, primary, false);
+                } else {
+                    view::widget(btns, ctx, id, n, live);
+                }
             }
         });
     });
@@ -560,7 +559,9 @@ fn spawn_connected_party_body(
     let t = ctx.theme;
     let compact = ctx.compact();
     let party = ctx.party.state;
-
+    if let Some((id, n)) = snap.nodes.get_key_value(&ui::ids::BTN_PARTY_WATCH.id()) {
+        spawn_compact_action_btn(body, ctx, id, n, live, true, false);
+    }
     // Header card: status + monospace 13-char code + Copy Invite Link.
     body.spawn((
         Node {

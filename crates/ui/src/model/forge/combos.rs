@@ -817,46 +817,53 @@ impl UiModel {
         }
     }
 
+    /// Another order of the player's own spell stays in its book.
+    fn home_of(&self, trial: &Trial) -> usize {
+        if trial.display.personal {
+            self.forge.sel
+        } else {
+            self.home_for(&trial.spells[trial.pick], self.forge.spell)
+        }
+    }
+
     fn use_combo(&mut self) {
         let Some(trial) = self.forge.trial.take() else {
             return;
         };
-        let f = &mut self.forge;
         // When B is a local shortcut the action is always "Use A". The
         // player may have just checked B to see what would be replaced.
-        let pick = if let Some(dest) = trial.incoming() {
-            f.last_custom = dest.book;
-            f.spell = dest.slot;
-            f.sel = BookSel::Custom(dest.book);
-            0
-        } else {
-            trial.pick
+        let (pick, home) = match trial.incoming() {
+            Some(dest) => {
+                self.forge.spell = dest.slot;
+                (0, dest.book)
+            }
+            None => (trial.pick, self.home_of(&trial)),
         };
-        let custom = f.last_custom;
-        let i = usize::from(custom);
-        let Some(book) = f.work.as_mut().and_then(|work| work.get_mut(i)) else {
+        if home < self.books_on_desk().entries.len() {
+            self.forge.sel = home;
+        } else {
+            self.add_book();
+        }
+        let Some(entry) = self.books_on_desk().entries.get(self.forge.sel) else {
             return;
         };
-        // A preset may be open. Only change the chosen custom shortcut, never
-        // copy the other six preset spells over a player's draft.
+        // Undo gives back the whole book as it was, ready-made or not.
         let old = ClearSnapshot {
-            selection: f.sel,
-            custom,
-            spell: f.spell,
-            book: book.clone(),
-            dirty: f.dirty[i],
-            art: f.staged_looks[i].clone(),
+            book: self.forge.sel,
+            spell: self.forge.spell,
+            entry: entry.clone(),
             combo: true,
         };
-        let Some((selected, _)) = book.slot_mut(f.spell) else {
+        let slot = self.forge.spell;
+        let book = self.edit_book();
+        let Some((selected, _)) = book.slot_mut(slot) else {
             return;
         };
         *selected = trial.spells[pick].clone();
-        book.spell_names[usize::from(f.spell)].clone_from(&trial.labels[pick]);
+        book.spell_names[usize::from(slot)].clone_from(&trial.labels[pick]);
+        let f = &mut self.forge;
         f.slot = None;
         f.start = 0;
-        f.sel = BookSel::Custom(custom);
-        f.dirty[i] = true;
         f.util_open = false;
         f.undo_clear = Some(old);
         f.testbox_readout = None;
@@ -940,7 +947,7 @@ impl UiModel {
                 button("Next book")
                     .tip("Switch the local book for comparison. Nothing is saved here."),
             );
-            format!("Use A in Codex {} · Spell {}", dest.book + 1, dest.slot + 1)
+            format!("Use A in {}", self.place(dest.book, dest.slot))
         } else {
             let available = self
                 .book_on_rail()
@@ -964,10 +971,9 @@ impl UiModel {
                     }),
             );
             format!(
-                "Use {} in Codex {} · Spell {}",
+                "Use {} in {}",
                 if t.pick == 0 { "A" } else { "B" },
-                self.forge.last_custom + 1,
-                self.forge.spell + 1
+                self.place(self.home_of(t), self.forge.spell)
             )
         };
         let can_step =
@@ -1179,7 +1185,7 @@ mod tests {
         assert_eq!(m.active_book(), want);
         m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
         assert_eq!(m.active_book(), edited);
-        assert_eq!(m.books[0], book);
+        assert_eq!(m.lab_book(), &book);
     }
 
     #[test]
@@ -1202,20 +1208,17 @@ mod tests {
     }
 
     #[test]
-    fn keeping_from_preset_changes_one_custom_spell_until_undo() {
+    fn taking_an_example_into_a_ready_made_book_changes_one_spell_until_undo() {
         let mut m = create();
-        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(2).unwrap()));
-        m.forge_rename("Rain".into());
-        let draft = m.active_book();
-        m.update(UiAction::Click(ids::TAB_CRAFT_PRESET.at(1).unwrap()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_BOOK.at(1).unwrap()));
         m.update(UiAction::Click(ids::TAB_CRAFT_SPELL.at(6).unwrap()));
-        let preset = m.active_book();
+        let made = m.active_book();
         m.update(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
         m.update(UiAction::Click(ids::BTN_COMBO_NEXT.id()));
         m.update(UiAction::Click(ids::BTN_COMBO_B.id()));
-        let mut want = draft.clone();
+        let mut want = made.clone();
         *want.slot_mut(6).unwrap().0 = m.active_book().slot(6).unwrap().0.clone();
-        assert_ne!(want, draft);
+        assert_ne!(want, made);
         let effects = m.update(UiAction::Click(ids::BTN_COMBO_USE.id()));
         assert!(
             !effects
@@ -1223,12 +1226,11 @@ mod tests {
                 .any(|eff| matches!(eff, UiEffect::Storage(_)))
         );
         assert_eq!(m.active_book(), want);
-        assert_eq!(m.forge.sel, BookSel::Custom(2));
+        assert_eq!(m.forge.sel, 1);
+        assert!(m.books_on_desk().entries[1].handle.is_some());
         m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
-        assert_eq!(m.active_book(), preset);
-        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(2).unwrap()));
-        assert_eq!(m.active_book(), draft);
-        assert!(m.forge.dirty[2]);
+        assert_eq!(m.active_book(), made);
+        assert!(m.books_on_desk().entries[1].handle.is_none());
     }
 
     #[test]
@@ -1237,12 +1239,12 @@ mod tests {
         m.update(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
         assert_eq!(
             m.view().nodes[&ids::BTN_COMBO_USE.id()].label,
-            "Use A in Codex 1 · Spell 1"
+            "Use A in Ignis · Spell 1"
         );
         m.update(UiAction::Click(ids::BTN_COMBO_B.id()));
         assert_eq!(
             m.view().nodes[&ids::BTN_COMBO_USE.id()].label,
-            "Use B in Codex 1 · Spell 1"
+            "Use B in Ignis · Spell 1"
         );
         m.update(UiAction::Click(ids::BTN_COMBO_BACK.id()));
 
@@ -1252,12 +1254,12 @@ mod tests {
         ));
         assert_eq!(
             shared.view().nodes[&ids::BTN_COMBO_USE.id()].label,
-            "Use A in Codex 1 · Spell 1"
+            "Use A in Ignis · Spell 1"
         );
         shared.update(UiAction::Click(ids::BTN_COMBO_MINE.id()));
         assert_eq!(
             shared.view().nodes[&ids::BTN_COMBO_USE.id()].label,
-            "Use A in Codex 2 · Spell 1"
+            "Use A in Volta · Spell 1"
         );
     }
 }

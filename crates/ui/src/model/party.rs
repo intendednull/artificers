@@ -62,6 +62,7 @@ enum LaunchStage {
 /// Pure UI state for the global persistent party layer.
 #[derive(Clone, Debug, Default)]
 pub struct PartyUiState {
+    pub(super) watching: Option<RoomCode>,
     pub conn: PartyConnStatus,
     pub me: Option<MemberId>,
     pub state: Option<PartyState>,
@@ -165,6 +166,7 @@ pub fn presence_label(presence: Presence, online: bool) -> &'static str {
         Presence::AtStation(_) => "Crafting",
         Presence::InPractice => "Practice",
         Presence::InMatch => "In Match",
+        Presence::Watching => "Watching",
         Presence::Away => "Away",
     }
 }
@@ -243,6 +245,7 @@ fn party_error_message(code: PartyErrorCode) -> &'static str {
         PartyErrorCode::VersionMismatch => "Client version mismatch with party relay",
         PartyErrorCode::RateLimited => "Too many party requests — wait a moment",
         PartyErrorCode::TooLarge | PartyErrorCode::Malformed => "Invalid party request",
+        PartyErrorCode::CannotWatch => "You can’t watch this match",
         PartyErrorCode::CannotKickSelf => "You cannot kick yourself — use Leave Party",
     }
 }
@@ -354,11 +357,13 @@ impl UiModel {
                     );
                     return Vec::new();
                 }
-                self.profile_name = name.clone();
+                let saved = self.keep_name(&name);
                 self.clear_errs("err.party.");
                 self.party.conn = PartyConnStatus::Creating;
                 self.set_pending(Pending::PartyCreate);
-                vec![UiEffect::Party(PartyOp::Create { name })]
+                let mut out = vec![UiEffect::Party(PartyOp::Create { name })];
+                out.extend(saved);
+                out
             }
             "btn.party.paste_code" => self.paste_effect(ids::INPUT_PARTY_CODE),
             "btn.party.join" => {
@@ -378,16 +383,18 @@ impl UiModel {
                 }
                 match code {
                     Some(code) if valid_party_name(&name) => {
-                        self.profile_name = name.clone();
+                        let saved = self.keep_name(&name);
                         self.party.code_input = code.0.clone();
                         self.clear_errs("err.party.");
                         self.party.conn = PartyConnStatus::Connecting;
                         self.set_pending(Pending::PartyJoin);
-                        vec![UiEffect::Party(PartyOp::Join {
+                        let mut out = vec![UiEffect::Party(PartyOp::Join {
                             code,
                             name,
                             secret: None,
-                        })]
+                        })];
+                        out.extend(saved);
+                        out
                     }
                     _ => Vec::new(),
                 }
@@ -432,7 +439,13 @@ impl UiModel {
                     self.pending = None;
                 }
                 self.clear_errs("err.party.");
-                vec![UiEffect::Party(PartyOp::Leave)]
+                let mut out = if self.party.watching.is_some() {
+                    self.go_title()
+                } else {
+                    Vec::new()
+                };
+                out.push(UiEffect::Party(PartyOp::Leave));
+                out
             }
             "toggle.party.open" => {
                 let Some(open) = self.party.state.as_ref().map(|p| !p.open) else {
@@ -446,6 +459,7 @@ impl UiModel {
                 };
                 vec![UiEffect::Party(PartyOp::SetMembersCanLaunch(allow))]
             }
+            "btn.party.watch" => self.watch_party_game(),
             "btn.party.follow_now" => {
                 self.party.follow_opted_out = false;
                 self.accept_party_follow()
@@ -546,6 +560,7 @@ impl UiModel {
             || !self.modals.is_empty()
             || self.pending().is_some()
             || self.party.game_running()
+            || self.can_watch()
         {
             return Vec::new();
         }
@@ -564,8 +579,43 @@ impl UiModel {
         }
     }
 
-    /// What friends see of us. Reading the summary is no longer being in the match.
+    pub fn watching_room(&self) -> Option<&str> {
+        if self.watching() && self.in_running_match() {
+            self.room.as_ref().map(|r| r.lobby.room.0.as_str())
+        } else {
+            None
+        }
+    }
+    fn can_watch(&self) -> bool {
+        self.party.conn == PartyConnStatus::Connected
+            && self.party.state.as_ref().is_some_and(|p| p.watchable)
+            && self.party.game().is_some()
+            && self.party.watching.is_none()
+            && self.pending().is_none()
+            && matches!(self.screen, Screen::Title | Screen::Match { sandbox: true })
+    }
+    pub(super) fn watch_party_game(&mut self) -> Vec<UiEffect> {
+        if !self.can_watch() {
+            return Vec::new();
+        }
+        let Some(code) = self.party.game() else {
+            return Vec::new();
+        };
+        let mut out = self.go_title();
+        self.party.follow = None;
+        self.party.watching = Some(code.clone());
+        self.set_pending(Pending::Join);
+        self.toast(ids::TOAST_PARTY_NOTICE, "Joining…");
+        out.push(UiEffect::WatchRoom {
+            code,
+            name: self.profile_name.clone(),
+        });
+        out
+    }
     fn my_presence(&self) -> Presence {
+        if self.watching_room().is_some() {
+            return Presence::Watching;
+        }
         match self.screen {
             Screen::Match { sandbox: false } if !self.in_running_match() => Presence::InLab,
             screen => screen_presence(screen),
@@ -641,6 +691,7 @@ impl UiModel {
     /// was the party's own.
     pub(super) fn party_next_match(&mut self, finished: &RoomCode) -> Option<Vec<UiEffect>> {
         if self.party_next_room().is_some() {
+            self.party.watching = None;
             return Some(self.accept_party_follow());
         }
         self.party.regroup = self.party.conn == PartyConnStatus::Connected
@@ -665,7 +716,8 @@ impl UiModel {
     }
 
     fn party_clear_game(&self, room: &RoomCode) -> Vec<UiEffect> {
-        if self.party.conn == PartyConnStatus::Connected
+        if self.party.watching.is_none()
+            && self.party.conn == PartyConnStatus::Connected
             && self.party.can_launch()
             && self.party.shared_room.as_ref() == Some(room)
             && self.party.game().as_ref() == Some(room)
@@ -799,7 +851,14 @@ impl UiModel {
                 if matches!(ended, PartyUiEvent::Kicked) {
                     self.toast(ids::TOAST_PARTY_NOTICE, "You were removed from the party");
                 }
-                Vec::new()
+                if self.party.watching.is_some() {
+                    self.go_title()
+                } else {
+                    Vec::new()
+                }
+            }
+            PartyUiEvent::Error(PartyErrorCode::CannotWatch) if self.party.watching.is_some() => {
+                self.join_failed(proto::ErrorCode::CannotWatch)
             }
             PartyUiEvent::Error(code) => {
                 let msg = party_error_message(code);
@@ -855,13 +914,17 @@ impl UiModel {
             return;
         };
         // Already in this game room, already in a real match, or explicitly dismissed.
+        if self.party.watching.as_ref() == Some(&game) {
+            self.party.follow = None;
+            return;
+        }
         let in_same_room = self.room.as_ref().is_some_and(|r| r.lobby.room == game);
         if in_same_room {
             self.party.shared_room = Some(game.clone());
         }
         if in_same_room
             || self.in_running_match()
-            || self.party.dismissed_game.as_ref() == Some(&game)
+            || self.party.dismissed_game.as_ref() == Some(&game) && !p.watchable
         {
             self.party.follow = None;
             return;
@@ -961,6 +1024,9 @@ impl UiModel {
         if self.party.follow.as_ref().is_some_and(|f| f.room == code) {
             self.party.follow = None;
         }
+        if self.party.watching.is_some() {
+            return Vec::new();
+        }
         self.party.shared_room = self.party.game().filter(|g| *g == code);
         let Some(launch) = &self.party.launch else {
             return Vec::new();
@@ -994,6 +1060,11 @@ impl UiModel {
     /// the party's room clears `party.game`; while others stay, the room is still the party's.
     /// We are not asked back into a room we just left.
     pub(super) fn party_on_room_left(&mut self, old: Option<super::RoomState>) -> Vec<UiEffect> {
+        if self.party.watching.take().is_some() {
+            self.party.shared_room = None;
+            self.sync_follow_from_state();
+            return Vec::new();
+        }
         self.party.launch = None;
         self.party.regroup = false;
         let Some(room) = old.filter(|r| r.kind == RoomKind::Relay) else {
@@ -1108,7 +1179,10 @@ impl UiModel {
         let Some(f) = &self.party.follow else {
             return;
         };
-        if self.party.game_running() {
+        if self.party.game_running() || self.can_watch() {
+            if self.can_watch() {
+                v.put(ids::BTN_PARTY_WATCH, UiNode::new(Role::Button, "Watch"));
+            }
             // They are playing. The next room brings its own countdown.
             v.put(
                 ids::PANEL_PARTY_FOLLOW,
@@ -1148,6 +1222,9 @@ impl UiModel {
 
     /// Contents of `modal.party`.
     pub(super) fn view_party_modal(&self, v: &mut View) {
+        if self.can_watch() {
+            v.put(ids::BTN_PARTY_WATCH, UiNode::new(Role::Button, "Watch"));
+        }
         let busy = matches!(
             self.pending(),
             Some(Pending::PartyCreate | Pending::PartyJoin)
@@ -1290,7 +1367,7 @@ pub fn normalize_code_for_join(raw: &str) -> Option<PartyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell::{HeadlessShell, RoomService};
+    use crate::shell::{HeadlessShell, RoomService, Storage};
     use crate::{RoomTransport, UiAction, ids};
     use proto::{PartyMember, PartySecret, derive_party_code};
 
@@ -1338,6 +1415,61 @@ mod tests {
         }
         assert!(sh.model.party.is_leader());
         sh
+    }
+
+    #[test]
+    fn a_name_typed_in_the_party_form_is_still_there_after_a_reload() {
+        use super::super::keys::DISPLAY_NAME;
+        let typed = |sh: &mut HeadlessShell, name: Option<&str>, join: bool| {
+            for id in [ids::STATION_HUB_SIMULATOR, ids::BTN_PARTY_OPEN] {
+                sh.act(UiAction::Click(id.id()));
+            }
+            let text = |sh: &mut HeadlessShell, id: ids::FixedId, text: &str| {
+                sh.act(UiAction::Type {
+                    id: id.id(),
+                    text: text.into(),
+                });
+            };
+            if let Some(name) = name {
+                text(sh, ids::INPUT_PARTY_NAME, name);
+            }
+            if join {
+                text(sh, ids::INPUT_PARTY_CODE, "0000000000002");
+                sh.act(UiAction::Click(ids::BTN_PARTY_JOIN.id()));
+            } else {
+                sh.act(UiAction::Click(ids::BTN_PARTY_CREATE.id()));
+            }
+        };
+        let saved = |sh: &HeadlessShell| sh.storage.load(DISPLAY_NAME);
+        for join in [false, true] {
+            // A name of one's own, over a saved one or none.
+            for before in [None, Some("Ada")] {
+                let mut sh = HeadlessShell::stub();
+                if let Some(name) = before {
+                    sh.storage.save(DISPLAY_NAME, name.as_bytes());
+                    sh = sh.reload();
+                    assert_eq!(sh.model.profile_name(), name);
+                }
+                typed(&mut sh, Some(" Mara "), join);
+                assert!(sh.model.party().is_some());
+                assert_eq!(saved(&sh).as_deref(), Some(&b"Mara"[..]));
+                assert_eq!(sh.reload().model.profile_name(), "Mara");
+            }
+            // Untouched: nothing is written, also for somebody without a saved name.
+            let mut sh = HeadlessShell::stub();
+            let guest = sh.model.profile_name().to_owned();
+            typed(&mut sh, None, join);
+            assert!(sh.model.party().is_some());
+            assert_eq!((saved(&sh), sh.model.profile_name()), (None, &*guest));
+            // Empty: refused, and the name stays.
+            let mut sh = HeadlessShell::stub();
+            sh.storage.save(DISPLAY_NAME, b"Ada");
+            let mut sh = sh.reload();
+            typed(&mut sh, Some("  "), join);
+            assert!(sh.model.party().is_none());
+            assert_eq!(saved(&sh).as_deref(), Some(&b"Ada"[..]));
+            assert_eq!(sh.model.profile_name(), "Ada");
+        }
     }
 
     fn joins(effects: &[UiEffect]) -> bool {
@@ -1488,6 +1620,7 @@ mod tests {
         let mut sh = HeadlessShell::stub();
         let code = derive_party_code(&PartySecret([0x33; 16]));
         let state = PartyState {
+            watchable: false,
             code,
             leader: MemberId(1),
             members: vec![

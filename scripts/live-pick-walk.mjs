@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {checkFrames} from './blank-frames.mjs';
-import {cellToScreen} from './live-pick.mjs';
+import {cellToScreen, PICKING} from './live-pick.mjs';
 import {checkPassCasts} from './walk-input.mjs';
 
 const MAP = 'Sunken Orchard';
@@ -63,7 +63,6 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
 
   for (const step of [
     {do: 'click', id: 'station.hub.crafting'},
-    {do: 'click', id: 'tab.craft.custom.0'},
     {do: 'click', id: 'btn.craft.import'},
     {do: 'type', id: 'input.import.code', text: BOOK_CODE},
     {do: 'click', id: 'btn.import.confirm'},
@@ -76,7 +75,7 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
     {do: 'select', id: 'select.lobby.map', option: MAP},
     {do: 'select', id: 'select.lobby.play_style', option: 'Live Trial'},
     {wait: {settled: true}},
-    {do: 'select', id: 'select.lobby.spellbook.0', option: `Custom 1: ${BOOK}`},
+    {do: 'select', id: 'select.lobby.spellbook.0', option: BOOK},
     {wait: {settled: true}},
     {do: 'click', id: 'btn.lobby.add_bot'},
     {wait: {settled: true}},
@@ -144,7 +143,7 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
   const down = await until((st, b) => b === 'Knocked out', 'the knockout', 1_000);
   const outAt = down.st.respawn.me;
   log(`knocked out at tick ${down.st.tick}, centre ${JSON.stringify(outAt)}`);
-  await until((st, b) => b.startsWith('Choose respawn') && st.respawn.open, 'the pick window', 4_000);
+  await until((st, b) => PICKING.test(b) && st.respawn.open, 'the pick window', 4_000);
   // The camera fits the arena within a few frames of the window opening.
   const open = await until((st) => st.respawn.open && fits(st.respawn.view), 'the whole arena in view while picking', 1_000);
   const {center, ppc, size} = open.st.respawn.view;
@@ -230,7 +229,7 @@ export async function walkLivePick({ui, send, evaluate, runStep, click, tap, tou
     throw e;
   });
   log(`picks sent: ${JSON.stringify(placed.st.respawn.sent)}`);
-  assert(!(await banner()).startsWith('Choose respawn'), 'the window closed');
+  assert(!PICKING.test(await banner()), 'the window closed');
   const at = placed.st.respawn.me;
   log(`dropped in at centre ${JSON.stringify(at)} (picked feet ${tx}, ${ty}), banner ${JSON.stringify(placed.b)}`);
   assert(Math.abs(at[0] - tx) <= 16 && Math.abs(at[1] - (ty - 6)) <= 16,

@@ -484,6 +484,37 @@ pub(crate) fn try_human_aim(aim: Option<u16>) -> Option<(u8, u16)> {
     })
 }
 
+pub(crate) fn creator_room(room: &RoomCode, ask: bool) -> bool {
+    try_with_net(|n| {
+        if n.session.watch_room() != room || n.session.watching() {
+            return false;
+        }
+        if ask {
+            let _ = n.session.want_watch_ticket();
+        }
+        n.session.lobby().is_some_and(|l| {
+            l.started && !matches!(l.config.mode, MatchMode::Live | MatchMode::Sandbox)
+        })
+    })
+    .unwrap_or(false)
+}
+pub(crate) fn watch_busy() {
+    try_with_net(|n| n.session.watch_busy());
+}
+pub(crate) fn watch_request_current(room: &RoomCode, nonce: [u8; 16]) -> bool {
+    try_with_net(|n| n.session.watch_room() == room && n.session.watch_challenge() == Some(nonce))
+        .unwrap_or(false)
+}
+
+pub(crate) fn answer_watch(
+    room: &RoomCode,
+    nonce: [u8; 16],
+    member: proto::MemberId,
+    name: String,
+    mac: proto::WatchMac,
+) {
+    try_with_net(|n| n.session.answer_watch(room, nonce, member, name, mac));
+}
 #[cfg(test)]
 pub fn current_seat_token() -> Option<proto::SeatToken> {
     with_net(|n| n.session.token().cloned()).flatten()
@@ -897,6 +928,8 @@ pub struct Net {
     input_echo: live::InputEcho,
     /// What the room said to the local player's respawn picks.
     pick_answers: live::PickAnswers,
+    /// Live Trial: whether the knocked-out player does anything (`live.rs`).
+    idle_drop: live::IdleDrop,
     /// Live Trial: the local player's controls the log has not shown yet (`predict.rs`).
     own_input: predict::OwnInput,
     /// Live Trial: where the local player's Artificer is drawn (`predict.rs`).
@@ -979,6 +1012,7 @@ pub struct Match {
     pub over_sent: bool,
     /// Local seat that initiated a continuing-match `concede_and_leave` (Q5-1).
     leaving_concede: Option<SeatId>,
+    offered_watch: bool,
     /// Reactive bots for the bot seats this client drives in a Live Trial (`live.rs`).
     live_bots: Vec<Option<agent::LiveBot>>,
     /// Sub-tick remainder of the Live Trial input clock, in tick-milliseconds.
@@ -1421,6 +1455,7 @@ impl Net {
             live_sync: live::LiveSync::default(),
             input_echo: live::InputEcho::default(),
             pick_answers: Default::default(),
+            idle_drop: live::IdleDrop::default(),
             own_input: predict::OwnInput::default(),
             own_body: predict::OwnBody::default(),
             init,
@@ -1502,6 +1537,7 @@ impl Net {
             calamity: None,
             over_sent: false,
             leaving_concede: None,
+            offered_watch: false,
             live_bots: vec![None],
             live_units: 0,
             live_buffer: live::LiveBuffer::default(),
@@ -1854,12 +1890,27 @@ impl Net {
         }
         for e in self.session.drain_events() {
             match &e {
+                SessionEvent::WatchChallenge(nonce) => {
+                    if let Link::Remote = self.link {
+                        crate::party::challenge(self.session.watch_room().clone(), *nonce);
+                    }
+                    continue;
+                }
+                SessionEvent::Error(ErrorCode::CannotWatch) if !self.session.watching() => {
+                    crate::party::ticket_refused(self.session.watch_room());
+                    continue;
+                }
+                SessionEvent::WatchTicket(ticket) => {
+                    crate::party::watch_ticket(self.session.watch_room().clone(), ticket.clone());
+                    continue;
+                }
                 SessionEvent::Failed(f) => bevy::log::warn!("session failed: {f:?}"),
                 SessionEvent::Reconnected => {
                     self.reconnects += 1;
                     self.own_input.restart();
                     // A pick may have been lost with the connection: no answer will come.
                     self.pick_answers = live::PickAnswers::default();
+                    self.idle_drop.pick_lost();
                     if let Some(m) = self.m.as_mut() {
                         m.live_controls.fill(live::SentControls::default());
                     }
@@ -2019,6 +2070,11 @@ impl Net {
                         held.push(k);
                         &presets[k]
                     }
+                    // Another player on this device starts with the book that is equipped here.
+                    (None, SeatKind::Human) => (l.seats.iter())
+                        .filter(|o| o.kind == SeatKind::Human && o.owner == s.owner)
+                        .find_map(|o| o.spellbook.as_ref())
+                        .unwrap_or(&presets[i % presets.len()]),
                     _ => &presets[i % presets.len()],
                 }
                 .clone();
@@ -2237,6 +2293,7 @@ impl Net {
             calamity,
             over_sent: false,
             leaving_concede: None,
+            offered_watch: false,
             live_bots,
             live_units: 0,
             live_buffer: live::LiveBuffer::default(),
@@ -2309,6 +2366,9 @@ impl Net {
 
     /// The active seat is a local human's (aim arc, mouse casts). Always `false` while replaying
     /// historical catch-up ticks so local input and wand tracking stay suppressed until live.
+    pub(crate) fn watching(&self) -> bool {
+        self.session.watching()
+    }
     pub fn human_turn(&self) -> bool {
         if self.sandbox.is_some() {
             return self.local_human_seat().is_some();
@@ -2804,6 +2864,7 @@ impl Net {
                 .filter(|w| w.seat == Some(seat))
                 .or_else(|| artificers.iter().find(|w| w.seat == Some(seat) && w.alive))
                 .or_else(|| artificers.iter().find(|w| w.seat == Some(seat))),
+            None if self.session.watching() => None,
             None => active,
         };
         let dock_turn = local_seat.is_none() || t.active_seat == local_seat;
@@ -2813,6 +2874,7 @@ impl Net {
             .then(|| live::hud_live(sim, local_seat, dock_artificer.map(|w| w.id)))
             .flatten()
             .map(|l| ui::HudLive {
+                dropping_in: self.dropping_in(),
                 syncing: self.live_sync.syncing(),
                 input_delay_ms: self.input_echo.delay_ms(),
                 stutters_10s: self.input_echo.stutters_10s(),
@@ -3845,6 +3907,12 @@ impl ClientRooms {
                     return out;
                 }
                 // Read whole from the session below.
+                (_, SessionEvent::Watchers(names)) => out.push(UiAction::Watchers(
+                    names
+                        .iter()
+                        .map(|name| crate::hub::short_name(name))
+                        .collect(),
+                )),
                 (_, SessionEvent::ClaimToken { .. }) => {}
                 (_, e) => bevy::log::info!("online: {e:?}"),
             }
@@ -3978,6 +4046,25 @@ impl RoomService for ClientRooms {
             ],
             None => vec![UiAction::CreateFailed],
         }
+    }
+
+    fn watch(&mut self, code: &RoomCode, name: &str) -> Vec<UiAction> {
+        self.close_room();
+        self.online_room = Some(code.0.clone());
+        let mut net = Net::connect(&code.0, name);
+        net.session.watch();
+        self.install_net(net);
+        self.local = true;
+        self.online = Some(OnlineRoom {
+            kind: OnlineKind::Relay,
+            phase: OnlinePhase::Joining { create: None },
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+        self.online_tick()
     }
 
     fn join(&mut self, code: &RoomCode, name: &str) -> Vec<UiAction> {
@@ -4548,7 +4635,9 @@ impl SimService for ClientSim {
                     .find(|s| m.kinds[usize::from(s.0)] == SeatKind::Human)
             });
             if let Some(s) = seat {
-                if n.match_continues_after_concede(s) {
+                if n.match_continues_after_concede(s)
+                    && (n.transport_kind != TransportKind::Relay || n.is_live_match())
+                {
                     if let Some(m) = &mut n.m {
                         m.leaving_concede = Some(s);
                     }
@@ -4631,6 +4720,23 @@ impl SimService for ClientSim {
                     m.over_sent = true;
                 }
                 crate::seat_storage::clear();
+            } else if not_sent
+                && n.should_leave_after_concede()
+                && n.transport_kind == TransportKind::Relay
+                && !n.is_live_match()
+            {
+                // Stay subscribed on the player socket. This is a provisional
+                // summary only. The real result and replay still arrive later.
+                if n.m.as_ref().is_some_and(|m| !m.offered_watch)
+                    && let Some(mut p) = n.post_match()
+                {
+                    if let Some(m) = &mut n.m {
+                        m.offered_watch = true;
+                    }
+                    p.has_replay = false;
+                    p.highlight = Some("Forfeited · the match continues".into());
+                    out.push(UiAction::ContinuingMatch(Box::new(p)));
+                }
             } else if not_sent && n.should_leave_after_concede() {
                 // Continuing multi-player match (3+/4-player): leave cleanly once the room
                 // canonically echoed our concede (or `concede_and_leave`'s bounded timeout
@@ -5330,7 +5436,7 @@ pub(crate) mod tests {
         assert_eq!(l.seats[1].name, "League #1");
         assert_eq!(l.seats[1].spellbook.as_ref(), Some(&roster[0].0));
         assert!(c.shell.snapshot().nodes[&id].enabled);
-        let option = format!("Preset: {}", roster[2].0.name);
+        let option = format!("{}{}", roster[2].0.name, ui::model::READY_MADE_TAG);
         c.act(UiAction::Select { id, option });
         c.tick(16);
         let updated = &c.shell.model.room().unwrap().lobby;
@@ -5414,6 +5520,107 @@ pub(crate) mod tests {
                 assert_eq!(screen(&c), "screen.title");
             }
         }
+    }
+
+    #[test]
+    fn review_second_local_player_sees_the_spellbook_the_sim_uses() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.crafting");
+        click(&mut c, "tab.craft.book.1");
+        click(&mut c, "btn.craft.duel");
+        c.tick(16);
+        click(&mut c, "btn.lobby.kick.1");
+        click(&mut c, "btn.lobby.add_bot");
+        let room = c.shell.model.room().unwrap();
+        assert_eq!(room.lobby.seats[1].kind, SeatKind::Human);
+        assert_eq!(room.lobby.seats[0].owner, room.lobby.seats[1].owner);
+        assert_eq!(c.shell.model.lab_book().name, "Volta");
+        let second = val(&c, "select.lobby.spellbook.1");
+        click(&mut c, "btn.lobby.toggle_ready");
+        click(&mut c, "btn.lobby.start_match");
+        c.tick(16);
+        let actual = with_net(|n| n.books()).unwrap();
+        assert_eq!(actual.len(), 2);
+        let mut seen = [false; 2];
+        for _ in 0..4000 {
+            c.tick(16);
+            let s = state();
+            if s["phase"] == "Action" {
+                let i = s["active_seat"].as_u64().unwrap() as usize;
+                assert_eq!(c.shell.model.hud_seat(), Some(SeatId(i as u8)));
+                assert_eq!(
+                    c.shell.model.hud_book_ref().name,
+                    actual[i].name,
+                    "seat {i}, second lobby label {second:?}"
+                );
+                assert_eq!(c.shell.model.hud_book_ref(), &actual[i]);
+                seen[i] = true;
+                if seen == [true, true] {
+                    return;
+                }
+                set_human(|h| h.end_turn = true);
+            }
+        }
+        panic!("no handoff {seen:?}");
+    }
+
+    #[test]
+    fn review_a_later_local_seat_gets_the_equipped_book_instead_of_a_fixed_preset() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.crafting");
+        click(&mut c, "tab.craft.book.2");
+        click(&mut c, "btn.craft.duel");
+        c.tick(16);
+        click(&mut c, "btn.lobby.kick.1");
+        click(&mut c, "btn.lobby.add_bot");
+        c.tick(16);
+        let lobby = c.shell.model.room().unwrap().lobby.clone();
+        assert_eq!(lobby.seats[0].owner, lobby.seats[1].owner);
+        assert_eq!(lobby.seats[1].kind, SeatKind::Human);
+        let wanted = c.shell.model.lab_book().clone();
+        assert_eq!(wanted.name, "Vial");
+        let id = QaId::parse("select.lobby.spellbook.1").unwrap();
+        let label = val(&c, id.as_str());
+        let enabled = c.shell.snapshot().nodes[&id].enabled;
+        click(&mut c, "btn.lobby.toggle_ready");
+        click(&mut c, "btn.lobby.start_match");
+        c.tick(16);
+        let actual = with_net(|n| n.books()).unwrap();
+        assert_eq!(actual[0], wanted);
+        assert_eq!(
+            actual[1].name, wanted.name,
+            "second seat label={label:?} can choose={enabled}"
+        );
+    }
+
+    #[test]
+    fn review_choosing_the_second_identical_book_retains_its_lobby_label() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.crafting");
+        for _ in 0..2 {
+            click(&mut c, "btn.craft.add_book");
+            c.act(UiAction::Type {
+                id: ui::ids::INPUT_CRAFT_BOOK_NAME.id(),
+                text: "Garden".into(),
+            });
+        }
+        click(&mut c, "btn.craft.duel");
+        c.tick(16);
+        let id = QaId::parse("select.lobby.spellbook.0").unwrap();
+        let label = "Garden (2)";
+        assert!(
+            c.shell
+                .model
+                .options(&id)
+                .iter()
+                .any(|(name, _)| name == label)
+        );
+        c.act(UiAction::Select {
+            id: id.clone(),
+            option: label.into(),
+        });
+        c.tick(16);
+        assert_eq!(val(&c, id.as_str()).as_deref(), Some(label));
     }
 
     #[test]
@@ -6161,6 +6368,229 @@ pub(crate) mod tests {
         verify_live_pick(true);
     }
 
+    /// Two pages in a Live Trial without bots, and the host just knocked out by its own spell. With one
+    /// health each the first damage of any kind does it.
+    fn host_knocked_out(code: &str) -> (RoomHost<Loopback>, Net, Net, Rc<std::cell::Cell<u64>>) {
+        let clock = Rc::new(std::cell::Cell::new(0u64));
+        EMULATED_CLOCK.set(Some((1_000_000, Rc::clone(&clock))));
+        let (mut room, mut host, mut guest) = live_trial_room_with(code, Some(1), &[], None);
+        let mut feet = HumanFrame {
+            aim: 49_152,
+            ..HumanFrame::default()
+        };
+        for frame in 0..1_800 {
+            clock.set(clock.get() + 16);
+            room.pump(wall_ms());
+            if frame % 6 == 0
+                && let Some(m) = host.m.as_mut()
+            {
+                m.pending = Some(Act::Cast { slot: 6, power: 20 });
+            }
+            host.step(16, &mut feet);
+            guest.step(16, &mut HumanFrame::default());
+            host.records.clear();
+            guest.records.clear();
+            if down_ticks(&host) > 0 {
+                host.m.as_mut().unwrap().pending = None;
+                return (room, host, guest, clock);
+            }
+        }
+        panic!("the host never knocked itself out");
+    }
+
+    /// Ticks until the room places this page's own player, 0 while they stand.
+    fn down_ticks(net: &Net) -> u16 {
+        let seat = net.local_human_seat();
+        let sim = net.sim().unwrap();
+        (sim.artificers().iter())
+            .find(|w| w.seat == seat)
+            .and_then(|w| sim.live_life(w.id))
+            .map_or(0, |l| l.down)
+    }
+
+    /// Plays on until the host stands again: how many ticks after the knockout, whether the room had
+    /// to place them, and whether "Not safe there" was ever shown. `page` stands for what a
+    /// drawn page does before each step.
+    fn until_placed(
+        (mut room, mut host, mut guest, clock): (
+            RoomHost<Loopback>,
+            Net,
+            Net,
+            Rc<std::cell::Cell<u64>>,
+        ),
+        mut page: impl FnMut(&mut Net, &mut Net, u32),
+    ) -> (u32, bool, bool) {
+        let out_at = host.sim().unwrap().tick_count() + u32::from(down_ticks(&host))
+            - u32::from(sim::DOWN_TOTAL_TICKS);
+        let me = host.local_human_seat().unwrap();
+        let mut complained = false;
+        for frame in 0..900 {
+            clock.set(clock.get() + 16);
+            room.pump(wall_ms());
+            page(&mut host, &mut guest, frame);
+            host.step(16, &mut HumanFrame::default());
+            guest.step(16, &mut HumanFrame::default());
+            guest.records.clear();
+            complained |= host.refused_pick().is_some();
+            for (_, events) in std::mem::take(&mut host.records) {
+                for e in events {
+                    if let SimEvent::Respawned {
+                        artificer,
+                        fallback,
+                        ..
+                    } = e
+                        && artificer.0 == me.0
+                    {
+                        EMULATED_CLOCK.set(None);
+                        let now = host.sim().unwrap().tick_count();
+                        return (now - out_at, fallback, complained);
+                    }
+                }
+            }
+        }
+        panic!("nobody was placed");
+    }
+
+    /// Five seconds after the knockout, give or take the way to the room and back.
+    fn early(ticks: u32) -> bool {
+        (300..340).contains(&ticks)
+    }
+
+    /// Ten seconds, as the room does it by itself.
+    fn late(ticks: u32) -> bool {
+        (598..=606).contains(&ticks)
+    }
+
+    #[test]
+    fn live_trial_whoever_does_nothing_is_dropped_in_where_the_room_would() {
+        let game = host_knocked_out("IDLEDROP");
+        let mut sent = None;
+        let (ticks, by_the_room, _) = until_placed(game, |host, _, _| {
+            host.watch_idle(false);
+            if let Some(Act::Respawn { x, y }) = host.m.as_ref().unwrap().pending {
+                let sim = host.sim().unwrap();
+                let me = host.local_pick().unwrap();
+                assert_eq!((x, y), sim.respawn_fallback(me), "the safest place");
+                assert!(sent.is_none(), "one pick is enough");
+                sent = Some((x, y));
+            }
+            assert_eq!(host.dropping_in(), host.local_pick().is_some());
+        });
+        assert!(
+            early(ticks) && !by_the_room,
+            "after {ticks} ticks, by the room: {by_the_room}"
+        );
+        assert!(sent.is_some());
+    }
+
+    /// One look around, or a key that is still down from before the knockout, and the player has all the
+    /// time there is.
+    #[test]
+    fn live_trial_whoever_does_anything_keeps_the_whole_time_to_choose() {
+        for (case, first, last) in [("moves once", 30, 30), ("holds a key", 0, 900)] {
+            let game = host_knocked_out("IDLEMOVE");
+            let (ticks, by_the_room, _) = until_placed(game, |host, _, frame| {
+                host.watch_idle((first..=last).contains(&frame));
+                assert!(frame < 30 || !host.dropping_in(), "{case}: no such prompt");
+                assert!(host.m.as_ref().unwrap().pending.is_none(), "{case}");
+            });
+            assert!(
+                late(ticks) && by_the_room,
+                "{case}: placed after {ticks} ticks"
+            );
+        }
+    }
+
+    /// Moving at the very last moment still stops it.
+    #[test]
+    fn live_trial_a_late_move_stops_the_drop() {
+        let game = host_knocked_out("IDLELATE");
+        let (ticks, by_the_room, _) = until_placed(game, |host, _, _| {
+            let down = down_ticks(host);
+            host.watch_idle((301..=310).contains(&down));
+        });
+        assert!(late(ticks) && by_the_room, "placed after {ticks} ticks");
+    }
+
+    /// The place is taken when the pick arrives. The page tries again without a word.
+    #[test]
+    fn live_trial_a_refused_drop_is_tried_again_quietly() {
+        let game = host_knocked_out("IDLETAKEN");
+        let mut tries = 0;
+        let (ticks, by_the_room, complained) = until_placed(game, |host, _, _| {
+            host.watch_idle(false);
+            let (_, bottom) = host.sim().unwrap().size();
+            if let Some(Act::Respawn { x, y }) = host.m.as_mut().unwrap().pending.as_mut() {
+                tries += 1;
+                if tries == 1 {
+                    // Nowhere to stand within reach of there.
+                    (*x, *y) = (0, bottom - 1);
+                }
+            }
+        });
+        assert_eq!(tries, 2);
+        assert!(
+            (330..380).contains(&ticks) && !by_the_room,
+            "after {ticks} ticks"
+        );
+        assert!(!complained, "the player did not pick anything");
+    }
+
+    /// Nobody draws a hidden page, so nothing watches its player, and the room places them as ever.
+    #[test]
+    fn live_trial_a_hidden_page_leaves_it_to_the_room() {
+        let game = host_knocked_out("IDLEHIDDEN");
+        let (ticks, by_the_room, _) = until_placed(game, |_, _, _| {});
+        assert!(late(ticks) && by_the_room, "placed after {ticks} ticks");
+    }
+
+    /// Hidden at the knockout and shown again after more than five seconds: looking again counts as
+    /// doing something, so the player isn't dropped in under their eyes.
+    #[test]
+    fn live_trial_whoever_comes_back_to_the_page_can_still_choose() {
+        let game = host_knocked_out("IDLEBACK");
+        let (ticks, by_the_room, _) = until_placed(game, |host, _, _| {
+            if (1..=250).contains(&down_ticks(host)) {
+                host.watch_idle(false);
+                assert!(!host.dropping_in());
+            }
+        });
+        assert!(late(ticks) && by_the_room, "placed after {ticks} ticks");
+    }
+
+    /// Each page looks after its own player only: the other one doing nothing is no reason to drop
+    /// this one in, and the other way round.
+    #[test]
+    fn live_trial_a_page_drops_in_nobody_but_its_own_player() {
+        let game = host_knocked_out("IDLEOTHER");
+        let (ticks, by_the_room, _) = until_placed(game, |host, guest, _| {
+            host.watch_idle(true);
+            guest.watch_idle(false);
+            for net in [&*host, &*guest] {
+                assert!(net.m.as_ref().unwrap().pending.is_none());
+            }
+            assert!(!guest.dropping_in());
+        });
+        assert!(late(ticks) && by_the_room, "placed after {ticks} ticks");
+    }
+
+    /// A page without a player of its own in the match only watches.
+    #[test]
+    fn live_trial_a_watching_page_drops_nobody_in() {
+        let (mut room, mut host, mut guest, clock) = host_knocked_out("IDLEWATCH");
+        guest.m.as_mut().unwrap().local.clear();
+        assert_eq!(guest.local_human_seat(), None);
+        for _ in 0..420 {
+            clock.set(clock.get() + 16);
+            room.pump(wall_ms());
+            guest.watch_idle(false);
+            assert!(guest.m.as_ref().unwrap().pending.is_none() && !guest.dropping_in());
+            host.step(16, &mut HumanFrame::default());
+            guest.step(16, &mut HumanFrame::default());
+        }
+        EMULATED_CLOCK.set(None);
+    }
+
     fn verify_live_pick(on_zero_tick: bool) {
         // One HP each: the first damage of any kind is a knockout, on any map.
         let (mut room_host, mut host, mut guest) = live_trial_room_with_hp("LIVEPICK", Some(1));
@@ -6742,9 +7172,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn multiplayer_forfeit_leaves_promptly_while_duel_forfeit_finishes_normally() {
+    fn multiplayer_forfeit_offers_watching_promptly_while_duel_forfeit_finishes_normally() {
         // Part A: 4-player Relay FFA (Host + Guest + Easy Bot + Tactical Bot).
-        // Host forfeits via the real UI flow and leaves promptly (< 500 ms, never hanging 10 s).
+        // Host forfeits via the real UI flow and sees the result promptly (< 500 ms, never hanging 10 s).
         let mut c = Core::with_mode(Mode::Real);
         let mut room_host = RoomHost::new(
             RoomConfig::new(RoomCode("Q5FORF".into()), RoomKind::Relay),
@@ -6840,7 +7270,7 @@ pub(crate) mod tests {
         assert_eq!(c.shell.model.pending(), None);
         assert_eq!(
             with_net(|n| n.session.state().clone()),
-            Some(SessionState::Ended)
+            Some(SessionState::Playing)
         );
         let hl = c
             .shell
@@ -6852,24 +7282,25 @@ pub(crate) mod tests {
             hl.as_deref().is_some_and(|s| s.contains("Forfeited")),
             "unexpected post-match highlight: {hl:?}"
         );
-        // QM-8: "Forfeited — match continues without you" disables Rematch and labels Main Menu
-        // "Return to Lab", so clicking Rematch never drops Host into a dead zombie lobby.
-        {
-            let snap = c.shell.snapshot();
-            let rematch_btn = &snap.nodes[&QaId::parse("btn.post.rematch").unwrap()];
-            assert!(
-                !rematch_btn.enabled,
-                "Rematch must be disabled after continuing-match forfeit: {rematch_btn:?}"
-            );
-            let menu_btn = &snap.nodes[&QaId::parse("btn.post.main_menu").unwrap()];
-            assert_eq!(menu_btn.label, "Return to Lab");
-        }
+        let snap = c.shell.snapshot();
+        let button = &snap.nodes[&QaId::parse("btn.post.rematch").unwrap()];
+        assert!(button.enabled);
+        assert_eq!(button.label, "Keep watching");
+        assert_eq!(
+            snap.nodes[&QaId::parse("btn.post.main_menu").unwrap()].label,
+            "Return to Lab"
+        );
+        let conn = with_net(|n| n.session.conn());
         click(&mut c, "btn.post.rematch");
         c.tick(16);
-        assert_eq!(
-            modals(&c),
-            vec!["modal.post_match"],
-            "disabled Rematch must not leave modal.post_match"
+        assert!(modals(&c).is_empty());
+        assert!(c.shell.model.watching());
+        assert_eq!(with_net(|n| n.session.conn()), conn);
+        assert!(
+            !c.shell
+                .snapshot()
+                .nodes
+                .contains_key(&ui::ids::HUD_DOCK_SPELLS.id())
         );
 
         // Guest immediately inherited admin + both bots.
@@ -6878,7 +7309,7 @@ pub(crate) mod tests {
         assert!(guest_net.m.as_ref().unwrap().bots[3].is_some());
 
         // Returning to main menu leaves zero UI leaks.
-        click(&mut c, "btn.post.main_menu");
+        click(&mut c, "btn.hud.leave");
         c.tick(16);
         assert_eq!(screen(&c), "screen.title");
         assert!(
@@ -7142,7 +7573,7 @@ pub(crate) mod tests {
         let mut c = Core::with_mode(Mode::Real);
         for id in [
             "station.hub.crafting",
-            "tab.craft.custom.1",
+            "btn.craft.add_book",
             "btn.craft.combos",
             "btn.combo.b",
             "btn.combo.use",
@@ -7164,7 +7595,7 @@ pub(crate) mod tests {
         assert_eq!(room.lobby.seats[1].kind, SeatKind::Bot(BotKind::Easy));
         assert_eq!(room.lobby.seats[0].spellbook.as_ref(), Some(&wanted));
         assert!(!room.lobby.seats[0].ready);
-        assert_eq!(c.shell.model.custom_books()[1], wanted);
+        assert_eq!(c.shell.model.lab_book(), &wanted);
         assert!(c.shell.effects.iter().any(|effect| matches!(
             effect,
             ui::UiEffect::CreateRoom {
@@ -7197,19 +7628,29 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ordinary_duel_is_unaffected_when_a_preset_duel_closes() {
+    fn the_workshop_the_lobby_and_the_next_duel_agree_on_the_book() {
         let mut c = Core::with_mode(Mode::Real);
-        click(&mut c, "station.hub.crafting");
-        click(&mut c, "tab.craft.preset.1");
-        let preset = c.shell.model.forge_preview().0.clone();
-        click(&mut c, "btn.craft.duel");
-        c.tick(16);
-        assert_eq!(
+        let seat = |c: &Core| {
             c.shell.model.room().unwrap().lobby.seats[0]
                 .spellbook
-                .as_ref(),
-            Some(&preset)
-        );
+                .clone()
+                .unwrap()
+        };
+        click(&mut c, "station.hub.crafting");
+        click(&mut c, "tab.craft.book.1");
+        let volta = c.shell.model.forge_preview().0.clone();
+        click(&mut c, "btn.craft.duel");
+        c.tick(16);
+        assert_eq!(seat(&c), volta);
+        assert_eq!(c.shell.model.lab_book(), &volta);
+        c.act(UiAction::Select {
+            id: QaId::parse("select.lobby.spellbook.0").unwrap(),
+            option: "Vial · ready-made".into(),
+        });
+        c.tick(16);
+        let vial = seat(&c);
+        assert_eq!(vial.name, "Vial");
+        assert_eq!(c.shell.model.lab_book(), &vial);
         click(&mut c, "btn.lobby.open_craft");
         assert!(
             !c.shell
@@ -7217,18 +7658,14 @@ pub(crate) mod tests {
                 .nodes
                 .contains_key(&ui::ids::BTN_CRAFT_DUEL.id())
         );
+        assert_eq!(c.shell.model.forge_preview().0, &vial);
         click(&mut c, "btn.craft.save_back");
         click(&mut c, "btn.lobby.leave");
         c.tick(16);
         click(&mut c, "station.hub.simulator");
         click(&mut c, "btn.title.quick_duel");
         c.tick(16);
-        assert_ne!(
-            c.shell.model.room().unwrap().lobby.seats[0]
-                .spellbook
-                .as_ref(),
-            Some(&preset)
-        );
+        assert_eq!(seat(&c), vial);
     }
 
     /// More seats than the map has spawns: the host's lobby says so and keeps Start disabled,
@@ -9481,7 +9918,7 @@ pub(crate) mod tests {
         let mut c = Core::with_mode(Mode::Real);
         // Equip Geoclast (preset 3; Slot 0 = Runic Painter freehand Stone paint spell).
         click(&mut c, "station.hub.crafting");
-        click(&mut c, "tab.craft.preset.3");
+        click(&mut c, "tab.craft.book.3");
         click(&mut c, "btn.craft.save_back");
         assert_eq!(screen(&c), "screen.title");
 

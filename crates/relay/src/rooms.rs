@@ -137,7 +137,13 @@ pub enum AdoptRefuse {
     Stopped,
 }
 
+type Registration = (
+    proto::WatchTicket,
+    proto::WatchKey,
+    tokio::sync::oneshot::Sender<u16>,
+);
 struct Handle {
+    registration: mpsc::Sender<Registration>,
     _slot: Option<Arc<crate::parties::SlotGuard>>,
     joins: mpsc::Sender<ChanTransport>,
     wake: Arc<Notify>,
@@ -149,6 +155,7 @@ struct Handle {
 
 use crate::shares::{Accounts, Files};
 struct Spawn {
+    registration: mpsc::Receiver<Registration>,
     files: Files,
     code: String,
     /// `Some(room)` when adopted via `/internal/adopt`; `None` for a newly created room.
@@ -167,6 +174,7 @@ pub struct Rooms {
     draining: AtomicBool,
     siblings: Siblings,
     machine_id: String,
+    pub(crate) clock_offset_ms: AtomicU64,
     handoff_deadline_ms: AtomicU64,
     adopt_timeout_ms: AtomicU64,
     open_session_empty_ttl_ms: AtomicU64,
@@ -194,6 +202,7 @@ impl Rooms {
             draining: AtomicBool::new(false),
             siblings,
             machine_id,
+            clock_offset_ms: AtomicU64::new(0),
             handoff_deadline_ms: AtomicU64::new(HANDOFF_DEADLINE_MS),
             adopt_timeout_ms: AtomicU64::new(ADOPT_TIMEOUT.as_millis() as u64),
             open_session_empty_ttl_ms: AtomicU64::new(OPEN_SESSION_EMPTY_TTL_MS),
@@ -330,6 +339,7 @@ impl Rooms {
             return false;
         }
         let (joins_tx, joins_rx) = mpsc::channel(32);
+        let (register, registration) = mpsc::channel(8);
         let wake = Arc::new(Notify::new());
         let playing = Arc::new(AtomicBool::new(false));
         let handoff_pending = Arc::new(AtomicBool::new(false));
@@ -338,6 +348,7 @@ impl Rooms {
             adopted: None,
             files: self.accounts.files(ip),
             joins: joins_rx,
+            registration,
             wake: Arc::clone(&wake),
             playing: Arc::clone(&playing),
             handoff_pending: Arc::clone(&handoff_pending),
@@ -350,6 +361,7 @@ impl Rooms {
             Handle {
                 _slot: slot,
                 joins: joins_tx,
+                registration: register,
                 wake,
                 playing,
                 handoff_pending,
@@ -380,6 +392,7 @@ impl Rooms {
             RoomPhase::Playing { .. } | RoomPhase::Live { .. }
         );
         let (joins_tx, joins_rx) = mpsc::channel(32);
+        let (register, registration) = mpsc::channel(8);
         let wake = Arc::new(Notify::new());
         let playing = Arc::new(AtomicBool::new(is_playing));
         let handoff_pending = Arc::new(AtomicBool::new(false));
@@ -388,6 +401,7 @@ impl Rooms {
             adopted: Some(room),
             files,
             joins: joins_rx,
+            registration,
             wake: Arc::clone(&wake),
             playing: Arc::clone(&playing),
             handoff_pending: Arc::clone(&handoff_pending),
@@ -400,12 +414,36 @@ impl Rooms {
             Handle {
                 _slot: None,
                 joins: joins_tx,
+                registration: register,
                 wake,
                 playing,
                 handoff_pending,
             },
         );
         Ok(())
+    }
+
+    pub(crate) async fn register(
+        &self,
+        code: &str,
+        ticket: proto::WatchTicket,
+        key: proto::WatchKey,
+    ) -> u16 {
+        if self.draining() {
+            return 503;
+        }
+        let Some(sender) = self.lock().get(code).map(|r| r.registration.clone()) else {
+            return 404;
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if sender.try_send((ticket, key, tx)).is_err() {
+            return 503;
+        }
+        tokio::time::timeout(Duration::from_millis(1500), rx)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(503)
     }
 
     /// Hands a new socket to room `code`: the socket task's ends, or `None` if not here.
@@ -499,6 +537,7 @@ async fn try_handoff(
 async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
     let Spawn {
         mut files,
+        mut registration,
         code,
         adopted,
         mut joins,
@@ -525,13 +564,20 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                     host.accept(t);
                 }
             }
+            Some((ticket,key,reply))=registration.recv()=>{
+                let result=if rooms.draining(){503}else{host.set_watch_key(&ticket,key)};
+                let _=reply.send(result);
+            }
             _ = wake.notified() => {}
             _ = tokio::time::sleep(sleep_dur) => {}
         }
         while let Ok(t) = joins.try_recv() {
             host.accept(t);
         }
-        let now = rooms.clock.now();
+        let now = rooms
+            .clock
+            .now()
+            .saturating_add(rooms.clock_offset_ms.load(Ordering::Relaxed));
         let turn_before = match host.room().phase() {
             RoomPhase::Playing { turn, .. } => Some(turn),
             RoomPhase::Live { tick, .. } => Some(tick / proto::LIVE_HASH_INTERVAL_TICKS),
@@ -575,7 +621,8 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                         handoff_pending.store(false, Ordering::SeqCst);
                     }
                     RoomPhase::Lobby
-                        if host.connections() == 0 && host.room().lobby().seats.is_empty() =>
+                        if host.room().player_connections() == 0
+                            && host.room().lobby().seats.is_empty() =>
                     {
                         handoff_pending.store(false, Ordering::SeqCst);
                     }
@@ -590,7 +637,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                         let quorum_reached = ds.start_turn.is_some_and(|t0| turn != t0);
                         let deadline_hit = now.saturating_sub(ds.since)
                             >= rooms.handoff_deadline_ms.load(Ordering::Relaxed);
-                        if quorum_reached || deadline_hit || host.connections() == 0 {
+                        if quorum_reached || deadline_hit || host.room().player_connections() == 0 {
                             if try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
                                 return;
                             }
@@ -604,7 +651,10 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                             .is_some_and(|t0| tick / proto::LIVE_HASH_INTERVAL_TICKS != t0);
                         let deadline_hit = now.saturating_sub(ds.since)
                             >= rooms.handoff_deadline_ms.load(Ordering::Relaxed);
-                        if checkpoint_reached || deadline_hit || host.connections() == 0 {
+                        if checkpoint_reached
+                            || deadline_hit
+                            || host.room().player_connections() == 0
+                        {
                             if try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
                                 return;
                             }
@@ -616,7 +666,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
             }
         }
 
-        if host.connections() > 0 {
+        if host.room().player_connections() > 0 {
             empty_since = now;
             continue;
         }
@@ -628,11 +678,22 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         };
         // Draining: rooms nobody is connected to go at once (once any handoff resolved).
         let can_retire_draining = rooms.draining() && !handoff_pending.load(Ordering::SeqCst);
+        if !host.room().is_open_session() && !can_retire_draining {
+            if idle >= ROOM_IDLE_TTL_MS + 10_000 {
+                rooms.remove(&code);
+                return;
+            }
+            if host.has_opening() {
+                continue;
+            }
+        }
         if idle >= idle_ttl || can_retire_draining {
             match rooms.retire(&code, &mut joins) {
                 Some(t) => {
                     host.accept(t);
-                    empty_since = now;
+                    if host.room().is_open_session() {
+                        empty_since = now;
+                    }
                 }
                 None => return,
             }
@@ -848,9 +909,11 @@ pub(crate) mod file_tests {
         player.send(&encode(&msg)).unwrap();
         let (mut client, t) = Loopback::pair();
         h.accept(t).unwrap();
-        client
-            .send(&encode(&hello("ABC123", Role::Spectator)))
-            .unwrap();
+        let mut reload = hello("ABC123", Role::Player);
+        if let ClientMsg::Hello { token, .. } = &mut reload {
+            *token = Some(proto::SeatToken([2 - active.0; 16]));
+        }
+        client.send(&encode(&reload)).unwrap();
         let mut received = 0;
         let mut next = 0;
         let mut file = Vec::new();
@@ -876,9 +939,7 @@ pub(crate) mod file_tests {
                 let (back, t) = Loopback::pair();
                 client = back;
                 h.accept(t).unwrap();
-                client
-                    .send(&encode(&hello("ABC123", Role::Spectator)))
-                    .unwrap();
+                client.send(&encode(&reload)).unwrap();
                 assert!(received > 0);
                 received = 0;
                 file.clear();
@@ -940,6 +1001,7 @@ mod waiting_tests {
             Handle {
                 _slot: None,
                 joins: tx,
+                registration: mpsc::channel(1).0,
                 wake: Arc::default(),
                 playing: Arc::default(),
                 handoff_pending: Arc::default(),

@@ -164,6 +164,7 @@ impl Relay {
             Arc::clone(&party_owners),
             cfg.machine_id.clone(),
         )?;
+        parties.attach_rooms(rooms.clone());
         let party_limiter = Arc::new(PartyLimiter::new(PartyRateLimits::default()));
         // Only trust `Fly-Client-IP` when deployed behind Fly Proxy (`FLY_APP_NAME` set).
         let trust_fly_client_ip = std::env::var("FLY_APP_NAME")
@@ -215,6 +216,10 @@ impl Relay {
         // Private 6PN listener ONLY: `/internal/owns` and `/internal/adopt` (contains seat/party tokens).
         let internal = Router::new()
             .route("/internal/owns", get(owns))
+            .route(
+                "/internal/watch-key",
+                post(register_watch).layer(DefaultBodyLimit::max(32)),
+            )
             .route(
                 "/internal/adopt",
                 post(adopt).layer(DefaultBodyLimit::max(MAX_ADOPT_BODY)),
@@ -327,6 +332,19 @@ impl Relay {
         self.rooms.set_open_session_empty_ttl_ms(ms);
     }
 
+    /// Advance the room pump clock for socket tests without sleeping for minutes.
+    #[doc(hidden)]
+    pub fn advance_party_for_test(&self, ms: u64) {
+        self.parties
+            .clock_offset_ms
+            .fetch_add(ms, Ordering::Relaxed);
+    }
+    #[doc(hidden)]
+    pub fn advance_rooms_for_test(&self, ms: u64) {
+        self.rooms
+            .clock_offset_ms
+            .fetch_add(ms, std::sync::atomic::Ordering::Relaxed);
+    }
     /// Overrides Live / Open-Session timing thresholds for fast integration tests.
     pub fn set_live_timings(
         &self,
@@ -1097,8 +1115,33 @@ async fn ws_party(
     })
 }
 
-/// `GET /internal/owns?room=<code>` or `GET /internal/owns?party=<code>` (private listener):
-/// `200 <machine id>` (plus `x-party-owner-state` header for parties, R3) or `404`.
+/// Install a room key on the private listener. The request body is never logged.
+async fn register_watch(
+    State(app): State<Arc<App>>,
+    uri: Uri,
+    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+) -> StatusCode {
+    let Some(code) = query_param(uri.query(), "room").and_then(normalize_code) else {
+        return StatusCode::BAD_REQUEST;
+    };
+    let Ok(bytes) = body else {
+        return StatusCode::BAD_REQUEST;
+    };
+    if bytes.len() != 32 {
+        return StatusCode::BAD_REQUEST;
+    }
+    let mut ticket = [0; 16];
+    let mut key = [0; 16];
+    ticket.copy_from_slice(&bytes[..16]);
+    key.copy_from_slice(&bytes[16..]);
+    StatusCode::from_u16(
+        app.rooms
+            .register(&code, proto::WatchTicket(ticket), proto::WatchKey(key))
+            .await,
+    )
+    .unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+}
+/// Private room and party ownership lookup. Returns the owning machine id or 404.
 async fn owns(State(app): State<Arc<App>>, req: Request) -> Response {
     let q = req.uri().query();
     if let Some(code) = query_param(q, "room").and_then(normalize_code) {

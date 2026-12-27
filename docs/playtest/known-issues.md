@@ -11,8 +11,23 @@ an issue. Recheck with another scripted seat or agent. File a missing reproducti
 the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+
+**Watching regression watch.** A spectator Hello previously admitted an invisible viewer with a
+room code. Removing the last owned lobby seat could also leave a hidden connection. Keep
+`a_spectator_hello_is_refused_outside_local_rooms` and
+`a_player_who_gives_up_the_seat_does_not_stay` in the protocol sweep. A watcher with no seat
+must never inherit a rival's casting HUD. Check `a_watcher_has_no_spell_row_no_aim_and_no_cooldowns`
+and the friends walks. The Lab banner once dropped Watch even when the panel offered it.
+The walks require both entry points. The phone overlay also drew an idle joystick and the
+network readout covered the watcher count. Keep the `watching_on_a_phone_*` layout tests.
+
+- **Party lobby on a narrow phone.** After joining the next room at 667×375, the Feedback
+  button extended into the right cutout. Check both sides of the table with
+  `a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone` and the friends-phone walk.
+
 - **First cast on a phone.** The five-type strip overlapped the casting hint at 844×390 and 667×375. Keep both rectangles clear of each other and of adjacent players. Covered by `damage_keeps_the_first_cast_hint_and_adjacent_players_clear`.
 - **Charged mist on spell cards.** The card multiplied the discharge by the tick rate and showed that as continuous exposure. Check passive contact against `CHARGED_MIST` with the Wet modifier and the separate discharge against `FOG_LIGHTNING`. Covered by `a_card_names_what_goes_on_hurting`.
+- **Live bots picking slot zero at equal cost.** Check that either order of equally weighted slots can win, that Tactical reaches the sole usable shot after repeated misses and that the roll stays reproducible. See `live_variety`.
 - **Stranded without fuel (#33ef8500).** An empty tank left no way up. Check a jump from the ground, off a ledge, on landing and in water, on every input. A tap must not burn fuel and a held press must still fly.
 - **Falls that did nothing.** Two landings in five passed without a sound, dust or damage: the fall ended exactly on the ground, or the ground formed under the body between ticks. Every fall over 70 px now hurts. `a_fall_that_ends_exactly_on_the_ground_is_a_landing_too`, `ground_that_forms_under_a_falling_body_is_a_landing`.
 - **Charged mist discharging itself.** The automatic pulse used to get the same damage as another cast. Check a plume alone, then a separate bolt through it. A Wet target should take 4 and 10 respectively in that tick, plus any direct hit. Covered by `even_wet_discharges_leave_time_to_escape` and `brine_conducts_lightning_and_damages_artificer_in_pool`.

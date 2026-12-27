@@ -555,6 +555,15 @@ fn drive_camera(
         )
     });
 
+    let (watching, free) = if ui_present {
+        crate::ui_view::core::try_with(|c| (c.shell.model.watching(), c.shell.model.camera_free()))
+            .unwrap_or_default()
+    } else {
+        (false, false)
+    };
+    if watching {
+        rig.follow = !free;
+    }
     // Two-finger pinch-zoom and pan on `canvas.hud.world` (mobile spec §3.4).
     if pointer.pinch.active {
         apply_pinch_to_rig(&mut rig, pointer.pinch);
@@ -566,7 +575,7 @@ fn drive_camera(
         if lines != 0.0 {
             rig.zoom = (rig.zoom * 1.15f32.powf(lines)).clamp(1.0, 3.0);
         }
-        if pan_held && motion.delta != Vec2::ZERO {
+        if (pan_held || watching && pointer.mouse.left_pressed) && motion.delta != Vec2::ZERO {
             rig.follow = false;
             let d = motion.delta / rig.ppc.max(0.01);
             rig.center += Vec2::new(-d.x, d.y);
@@ -576,10 +585,28 @@ fn drive_camera(
     if center_just_pressed || pointer.take_refollow_camera() {
         rig.follow = true;
     }
+    if watching && !gate.keys_captured {
+        let d = Vec2::new(
+            f32::from(u8::from(keys.pressed(KeyCode::ArrowRight)))
+                - f32::from(u8::from(keys.pressed(KeyCode::ArrowLeft))),
+            f32::from(u8::from(keys.pressed(KeyCode::ArrowUp)))
+                - f32::from(u8::from(keys.pressed(KeyCode::ArrowDown))),
+        );
+        if d != Vec2::ZERO {
+            rig.follow = false;
+            rig.center += d * dt * 150.;
+            rig.vel = Vec2::ZERO;
+        }
+    }
+    if watching && free == rig.follow {
+        crate::ui_view::core::with(|c| c.act(ui::UiAction::CameraFree(!rig.follow)));
+    }
     let active = actors.active();
     if active.map(|w| w.id) != rig.last_active {
         rig.last_active = active.map(|w| w.id);
-        rig.follow = true;
+        if !watching {
+            rig.follow = true;
+        }
     }
     // Live Trial respawn pick (`lives-spec.md` §6): the whole arena fits while the window is
     // open, so any spot can be picked. Dropping in returns the camera to the Artificer; the
@@ -595,7 +622,7 @@ fn drive_camera(
     if phase != rig.last_phase {
         let re_follow = matches!(phase, Some(TurnPhase::TurnIntro | TurnPhase::Chaos))
             || (rig.last_phase == Some(TurnPhase::Action) && phase == Some(TurnPhase::Retreat));
-        if re_follow {
+        if re_follow && !watching {
             rig.follow = true;
         }
         rig.last_phase = phase;

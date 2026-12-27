@@ -1289,7 +1289,7 @@ mod tests {
         let mut forge = UiModel::new(cat.clone(), 42);
         forge.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         // Select Geoclast preset (4th tab = preset 3), slot 0 = runic_painter[Stone].
-        forge.update(UiAction::Click(ids::TAB_CRAFT_PRESET.at(3).unwrap()));
+        forge.update(UiAction::Click(ids::TAB_CRAFT_BOOK.at(3).unwrap()));
         forge.update(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(0).unwrap()));
         let mat_opts = forge.options(&ids::SELECT_CRAFT_MAT_PARAM.id());
         assert!(

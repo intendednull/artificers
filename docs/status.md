@@ -9,7 +9,55 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**On top of v0.42.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
+**On top of v0.43.0 in the browser** from 2026-12-27 (same `sim_id`, so no tag; desktop gets it with the next version):
+
+- **One list of books, with room for 128** (2026-12-26). The Workshop opens with the five ready-made books, and every book can be changed, renamed, copied, moved and removed. An untouched
+  ready-made book follows changes to its recipes; an edited one is the player's own, and Reset or Add again brings the original back. The limit of 128 counts saved books, not untouched ready-made ones, and
+  comes from the profile format: an older client refuses a profile with more. An import is always a new book, and so is a shared spell or example that a ready-made book has no points left for. The equipped book is saved now, and the
+  Lab, the lobby and the Workshop agree on it. Order and equipped book are in profile field 6 ([format](handoff/profiles-spec.md)). Tested with profiles that the client before this one
+  wrote, and with that client opening and saving a list of 62 books: nothing was lost or reordered. Pictures and a reload with 3, 12 and 60 books: `ui-walk.mjs --books [--mobile]`.
+- **Who does nothing after a knockout drops in after five seconds,** at the safest place, and is told so before. Any key, pointer or touch keeps the full time to choose. A player who
+  never presses a key wins 36% of trials against two Easy Bots now (57% before; an even share is 33%).
+- **A name typed in the party form is kept** after a reload, and Create Room and Join Room show it.
+- **A turn-based room bounds its wait for the result of a forfeited turn.** After 45 seconds or more it goes on, and whoever hasn't answered can come back as after a lost connection.
+  A page that just came back gets the full time.
+- **Live bots vary their shots.** With seven equally priced Balls, Easy used 2.34 different spells a match before and 7 now, Tactical 5.78 and 7. With the ready-made books they already used nearly every spell they could aim. [The comparison](playtest/live-variety.md) includes strength, timing, mixing and lightning through mist.
+- **Three more duel starts move on their ledge.** On fresh seeds with 3° and 3 power points of aim error, opening wins per 100 games fell from 67 to 51
+  on Skyforge Aqueducts, 55 to 49 on Alchemist’s Cistern and 58 to 56 on Frozen Reliquary. Perfect aim still favours the opener on Skyforge and Cistern
+  (71–73%). Acid Catacombs, Belltower Foundry and Sunken Orchard keep their places. Both sides can still reach each other on turn one.
+  [Mirrored duels, 3v3, Live and replay checks](playtest/duel-starts.md).
+
+**v0.43.0 (SIM 43, protocol 9)** is live since 2026-12-27: a new rule for damage, livelier bots in Live Trials, and watching a match. The rules are in [the design](creative-design.md), section 2.4.
+
+- **Kinds of damage add up, and there is no limit on the total.** Twice a second (`sim::DAMAGE_TICK`), in every mode, the world can hit a player once with each
+  kind: Blast, Burn, Corrode, Shock, Choke. Of one kind the strongest hit counts, whatever the order. What a shot hits, its own blast, bolts and falls stay direct.
+  This replaces the limit of 100 on lingering damage and the cap of 20 for Fire and Ember.
+- **What a tick takes:** lava 6, acid 5, flame cloud 5, steam, acid mist and slime fog 4, fire 3, ember 2. Five seconds in lava and acid together take 110 of 120 health. The first try, lava 8 and acid 7,
+  took 150: with books full of such pools and exact aim, 136 of 360 duels had a knockout in the first turn. Now it is 24, and 6 with an aim error of 3 degrees and 3 points of power.
+- **An explosion is one hit.** A chain of gunpowder takes 30 a tick, flat. In 270 openings between Tactical Bots, most of whose books held Gunpowder, games with a knockout on the
+  first turn fell from 173 to 7.
+- **Mixing pays** ([report](playtest/damage-tuning.md)). At the same price and with the same delivery, acid and lava together beat the better of the two alone in all 96 shots on fresh seeds, by a quarter or
+  more in 84. Over whole matches a book of mixed pools wins 58.7% of the decided duels in turns with exact aim, 58.8% with an aim error, and 58.3% in Live Trials. Combinations that hit at once win
+  69.1%, 59.7% and 81.0%. With those, 85 of 360 duels have a knockout in the first turn with exact aim and 25 with the error.
+- **Going first did not clearly gain.** With ready-made books and the aim error the starting player wins 180 of 360 duels (188 on the old rules), without a knockout in the first turn. With exact aim it
+  was 243 (234), measured with flame clouds and steam one point higher.
+- **One cloud, one kind,** the one its colour tells. Until now almost all lightning damage in Live Trials (93%, 480 matches between bots) came from lightning that ran through
+  a cloud, 26 health a time and double when wet. Charged mist and its own pulse now take 2 a tick, a bolt cast through it 5, double when wet.
+- **The world has its own time in turns.** It runs for 300 ticks from each cast or pass, however long somebody thought. While they aim, powders and liquids settle; reactions, fire,
+  gas, lasting black holes and damage wait, and so does a fuse at rest. Mines keep watch, and a Gust Wave blows clouds away at once. A turn used to last 390 ticks of the world at least and up to 1,980. Whoever walks through a hazard while aiming is still hurt.
+  The full Lava Tide keeps its own clock, because it ends matches without a turn timer.
+- **Statuses hurt through their victim's own turn,** 1 health a tick, and fade at its end. Before, Burning took 10 at once as that turn began. Because it stays with the victim's own turn,
+  it doesn't grow with the number of players. Chilled, Wet and Oiled now last through that turn too, so Chilled slows its victim's walk.
+- **The Live Trial's budget counts woken cells.** On Sunken Orchard sand and fire ran at about a seventh of their speed. The woken cells are state now, hashed and in snapshots.
+- **On screen** each kind has its own colour and sign, and cards name what goes on hurting. `SimEvent::Damage::ticked` and `TickStats::damage_tick` tell the client what belongs together;
+  neither is stored or sent.
+- **Bots in Live Trials** move on foot, stay out of pits and find their way back to a fight ([how](handoff/live-trial.md)). They hold their fire for four seconds, and whoever hasn't cast for eight draws one of them,
+  five seconds later a second. Trials between bots in which nobody casts for eight seconds: 5 to 8%, a quarter of them before. A stand-in for a beginner wins 56% against two Easy Bots. Somebody who
+  never presses a key still wins too often; that needs a change to the rules (backlog).
+- **Watch your party play.** Friends who arrive late or sit out a turn-based match can watch from the Lab. Players see who’s watching. Drag to look around or follow each turn, then join the next room. If you forfeit while others play on, you can keep watching. When you reload, you and your bots wait until the whole match history has played before taking a turn.
+- **Checks:** the full release checks (run 52079442330). Replays and element map recorded again.
+
+**On top of v0.42.0 in the browser** (same `sim_id`, so no tag; desktop gets it with v0.43.0):
 
 - **You see your party in the Lab.** Every friend has their name overhead in their colour and a short status while they are busy, such as "Crafting". Friends in Practice or a
   match, with a hidden tab or offline are named ghosts by the portal; before, a hidden tab made a friend vanish after 30 seconds. The release checks walk three friends through
@@ -651,6 +699,19 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 - **Things that hang stay in the air when their beam burns away** (2026-12-26, seen on film on Gallows Bridges: two lanterns). Not new in SIM 43: they are cells of the
   level, and no material uses `collapses`, so nothing solid falls when what holds it is gone.
+- **Turn-based hash wait limit scope** (2026-12-26): the post-forfeit wait limit for `TurnHash` reports applies to forfeited turns, so matches
+  without a turn timer are not covered unless a turn is forfeited by disconnect or leave. After the wait limit closes unreported voters, one
+  remaining player's result decides the turn.
+- **Open books from before emitters as a draft over budget** (2026-12-26). The game keeps them and says that they can't be opened. Converted spell by spell, most of them survive, but whole books
+  cost too much, and the game should not choose which spells go. The Workshop could open such a book as a draft over 100 points, which the player trims before saving.
+
+  | Book | Spells that convert | Points together |
+  | :--- | ---: | ---: |
+  | Ignis | 7 of 7 | 126 |
+  | Vial | 7 of 7 | 117 |
+  | Volta | 7 of 7 | 130 |
+  | Zephyr | 7 of 7 | 126 |
+  | Geoclast | 5 of 7 (not the two with metal) | 63 |
 - **Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). The chain of powder blasts has no limit in SIM 42; a larger version
   of the rules takes it up. In 90 duels between scripts, 33 were over on
   turn 1 and 46 by turn 2. All 33 first-turn knockouts opened with a Gunpowder spell, and in 33 of the 89 duels with a winner the loser never
@@ -659,8 +720,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   Without the Gunpowder it takes 50 to 72. Measured on SIM 40 with `guided-3` scripts and an aim error of 3 degrees and 3 points of power, on
   `feat/league-round-4` at `bc28327a`. Eight of the ten books held Gunpowder (five from round 3, five by the organizer), so this shows how strong
   it is, not how often players will meet it.
-- **Check duel starts on Belltower Foundry and Sunken Orchard.** In the [SIM 42 to 43 comparison](playtest/damage-tuning.md), exact Tactical opener wins rose from 11 to 18 and from 16 to 22 respectively in 24 games each. Repeat on fresh seeds with both exact and human aim before moving starts.
-- **Live Tactical picks the first equally priced option.** In 120 opening choices between identical Ball deliveries with two different 20-point payloads, the bot took slot zero every time, including after swapping their order. Compare all acceptable landings in the same weight class, including the second material. Reproduce with the [damage audit](playtest/damage-tuning.md) choice rows.
 - **Empty slots obscure the result of spell comparisons.** With just the test spell equipped, Live Tactical used it on 184/3,509 casts on the mixed side and 187/3,508 on the Lava side. Keep a seven-slot comparison and report fallback share separately in future league measurements. See [the paired books](playtest/damage-tuning.md).
 - **A low ray can waste the whole Fan** (2026-12-23): `ball straight explosive split split`, fired level, does no damage at 100 and 220 px, because
   the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. The Tactical Bot never wasted one
@@ -672,8 +731,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   (11 points). In 240 duels under the v0.41.0 rules no match ends on turn 1 (25 before), the median stays at 7 turns, Ignis wins 38% and the others 38 to 59%.
   The bot doesn't plan traps: it cast the waiting Caldera once in those duels, so Ignis is worth more to a player than that share says. Two more recipe
   sets, a smaller Firebomb with a wider trap and one with quicker waits, gave 38% and 33% (measured with the three open rules on, where this one also had 38%): no better, so the first one stays.
-- **Other maps still favour whoever goes first** (2026-12-26, 32 fresh duels each, perfect aim): Skyforge Aqueducts 84%, Alchemist's Cistern 81%, Acid Catacombs 78%.
-  Frozen Reliquary favours the second player (22%).
+- **Duel starts with perfect aim.** Acid Catacombs still gives the opener 64/80 wins with exact Tactical aim, despite 100/180 with human-like error.
+  Skyforge and Cistern also lean toward the opener with perfect aim. Recheck new ledges or sightlines against [the SIM 43 samples](playtest/duel-starts.md).
 - **Vial's Geyser can end a duel on turn 1 on Gallows Bridges** (2026-12-26): it knocks the rival off the bridge. 2 of 600 duels between Tactical Bots,
   both on the same start (seed 3241, Vial against Vial), one from the bot before 2026-12-26 and one from the one after.
 - **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three

@@ -306,15 +306,14 @@ pub(super) fn bridge(
     });
 }
 
-pub(super) fn small_book(p: &mut ChildSpawnerCommands, t: &Theme, id: &str, n: &UiNode) {
+pub(super) fn small_book(p: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
     let tint = match n.label.as_str() {
         "Ignis" => Color::srgb_u8(253, 143, 96),
         "Volta" => t.cyan,
         "Vial" => Color::srgb_u8(201, 151, 253),
         "Geoclast" => t.brass_bright,
         "Zephyr" => Color::srgb_u8(126, 224, 210),
-        _ if id.starts_with("tab.craft.custom.") => Color::srgb_u8(140, 193, 219),
-        _ => t.ash,
+        _ => Color::srgb_u8(140, 193, 219),
     };
     p.spawn((
         Node {
@@ -771,9 +770,28 @@ pub(super) fn rune_menu(
     });
 }
 
+pub(super) const MIXING: &str = "Damage types add up. Mix them to hit harder.";
+
+/// The signs of the damage a spell leaves behind.
+pub(super) fn signs(row: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, size: f32) {
+    let Some(tip) = &n.tooltip else { return };
+    for sign in crate::damage::SIGNS {
+        if tip
+            .chips
+            .iter()
+            .skip(4)
+            .any(|chip| chip.starts_with(sign.name))
+        {
+            t.damage_icon(row, sign, size);
+        }
+    }
+}
+
 /// Keep the signs beside the advice, even when no stage leaves a hazard.
 pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
-    let Some(tip) = &n.tooltip else { return };
+    if n.tooltip.is_none() {
+        return;
+    }
     parent
         .spawn(Node {
             align_items: AlignItems::Center,
@@ -782,18 +800,9 @@ pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
             ..default()
         })
         .with_children(|row| {
-            for sign in crate::damage::SIGNS {
-                if tip
-                    .chips
-                    .iter()
-                    .skip(4)
-                    .any(|chip| chip.starts_with(sign.name))
-                {
-                    t.damage_icon(row, sign, 14.);
-                }
-            }
+            signs(row, t, n, 14.);
             row.spawn((
-                Text::new("Damage types add up. Mix them to hit harder."),
+                Text::new(MIXING),
                 t.body_font_px(11.),
                 TextColor(t.brass_bright),
             ));

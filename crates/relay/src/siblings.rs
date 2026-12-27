@@ -251,6 +251,35 @@ impl Owners {
         }
     }
 
+    /// Confirm ownership before sending the ticket and room key.
+    pub(crate) async fn register_watch(&self, offer: &proto::WatchOffer) -> u16 {
+        let code = &offer.room.0;
+        let Some(owner) = self.find(code).await else {
+            return 404;
+        };
+        let Some((_, addr)) = self.cached(code).filter(|(id, _)| *id == owner) else {
+            return 503;
+        };
+        let Ok(mut stream) = TcpStream::connect(addr).await else {
+            return 503;
+        };
+        let head = format!(
+            "POST /internal/watch-key?room={code} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: 32\r\n\r\n"
+        );
+        if stream.write_all(head.as_bytes()).await.is_err()
+            || stream.write_all(&offer.ticket.0).await.is_err()
+            || stream.write_all(&offer.key.0).await.is_err()
+        {
+            return 503;
+        }
+        read_http_status(
+            &mut stream,
+            tokio::time::Instant::now() + Duration::from_millis(1500),
+        )
+        .await
+        .unwrap_or(503)
+    }
+
     /// Single-pass lookup (fast path for room-code collision checks during `POST /api/rooms`).
     pub async fn find(&self, code: &str) -> Option<String> {
         self.find_once(code).await.owner

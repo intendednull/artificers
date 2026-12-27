@@ -1,6 +1,7 @@
 {
  "name": "Suite I (real) — Live Trial knockout, pick window and fallback on a phone",
  "description": "lives-spec.md §2 and §6, SIM 32 / PROTO 7, run with --mobile. In CompactTouch the idle player is knocked out; a tap during the 2 s knockout beat is not taken; the banner counts the 8 s pick window; unpicked, the fallback places the player with the spawn shield. The far-side tap pick is `ui-walk --live-pick --mobile`.",
+ "setup": {"layout": "compact_touch"},
  "steps": [
   {
    "do": "click",
@@ -167,6 +168,51 @@
    "expect": {
     "node": "hud.round.counter",
     "value": "3 lives"
+   }
+  },
+  {
+   "note": "Knocked out again, and this time the player does nothing at all: the page says so and drops them in five seconds after the knockout, half the room's time."
+  },
+  {
+   "wait": {
+    "until": {
+     "node": "hud.banner.turn",
+     "value": "Live Trial"
+    },
+    "timeout_ms": 5000
+   }
+  },
+  {
+   "wait": {
+    "until": {
+     "node": "hud.banner.turn",
+     "value": "Knocked out"
+    },
+    "timeout_ms": 360000
+   }
+  },
+  {
+   "wait": {
+    "until": {
+     "node": "hud.banner.turn",
+     "value": "Dropping you in · tap to choose"
+    },
+    "timeout_ms": 2500
+   }
+  },
+  {
+   "wait": {
+    "until": {
+     "node": "hud.banner.turn",
+     "value": "Shielded"
+    },
+    "timeout_ms": 5000
+   }
+  },
+  {
+   "expect": {
+    "node": "hud.round.counter",
+    "value": "2 lives"
    }
   }
  ]

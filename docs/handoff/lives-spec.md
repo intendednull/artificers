@@ -101,6 +101,8 @@ lockout is not re-applied.
 
 **Live Trial.** No phase. After a knockout with a life left, the Artificer is down for 120 ticks;
 then its seat's `Act::Respawn` is accepted for 480 ticks, after which the fallback places it.
+The page of a player who does nothing at all sends the fallback's place itself 300 ticks after the knockout
+([details](live-trial.md#dropped-in-after-five-idle-seconds)).
 Other players are not paused. On placement `invuln = 120`: damage is ignored while it counts
 down, and casting any spell or Swift sets it to 0.
 

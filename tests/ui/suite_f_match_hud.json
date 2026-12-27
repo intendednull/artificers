@@ -4,7 +4,7 @@
   "steps": [
     {"note": "Build Spell 4 at weight 10 in custom book 1."},
     {"do": "click", "id": "station.hub.crafting"},
-    {"do": "click", "id": "tab.craft.custom.0"},
+    {"do": "click", "id": "btn.craft.add_book"},
     {"do": "key", "key": "Digit4"},
     {"do": "click", "id": "btn.craft.clear_spell"},
     {"do": "click", "id": "card.craft.rune.triple_cast"},
@@ -24,7 +24,7 @@
     {"expect": {"node": "badge.lobby.transport", "value": "Local Simulation"}},
     {"expect": {"node": "btn.lobby.team.1", "label_contains": "Easy Bot"}},
     {"expect": {"node": "btn.lobby.copy_link", "enabled": false}},
-    {"do": "select", "id": "select.lobby.spellbook.0", "option": "Custom 1: Codex 1"},
+    {"do": "select", "id": "select.lobby.spellbook.0", "option": "New book"},
     {"do": "click", "id": "btn.lobby.toggle_ready"},
     {"do": "click", "id": "btn.lobby.start_match"},
     {"wait": {"settled": true}},

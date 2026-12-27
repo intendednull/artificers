@@ -112,7 +112,7 @@ pub const LEVELS: [(&str, &[u8]); 15] = [
 /// A replay names a built-in map by the hash of its bytes, and until 2026-12-26 it did not carry them.
 /// These bring the bytes back. Add a line whenever a shipped map changes its places; a map whose
 /// cells change needs its old file.
-const FORMER_SPAWNS: [(&str, &[[u16; 2]]); 4] = [
+const FORMER_SPAWNS: [(&str, &[[u16; 2]]); 7] = [
     (
         "drowned_apothecary",
         &[[126, 127], [386, 127], [40, 169], [472, 169]],
@@ -148,6 +148,39 @@ const FORMER_SPAWNS: [(&str, &[[u16; 2]]); 4] = [
             [474, 211],
             [36, 73],
             [476, 73],
+        ],
+    ),
+    (
+        "frozen_reliquary",
+        &[
+            [124, 137],
+            [388, 137],
+            [36, 189],
+            [476, 189],
+            [38, 77],
+            [474, 77],
+        ],
+    ),
+    (
+        "skyforge_aqueducts",
+        &[
+            [108, 145],
+            [404, 145],
+            [36, 203],
+            [476, 203],
+            [36, 65],
+            [476, 65],
+        ],
+    ),
+    (
+        "alchemists_cistern",
+        &[
+            [126, 141],
+            [386, 141],
+            [36, 237],
+            [476, 237],
+            [36, 87],
+            [476, 87],
         ],
     ),
 ];

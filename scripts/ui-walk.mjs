@@ -35,6 +35,7 @@
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
 //   scripts/ui-walk.mjs --arenas [--mobile]               lobby gallery, custom level and four local matches
 //   scripts/ui-walk.mjs --map-slots                        ninth map, confirm, preservation after reload
+//   scripts/ui-walk.mjs --books [--mobile] [--shots DIR]   the list of books with 3, 12 and 60 of them, saved and reloaded
 //   scripts/ui-walk.mjs --element-map [--mobile]         standalone map, contact and recipe links
 //   scripts/ui-walk.mjs --spell-links [--mobile]         incoming and copied single-spell links
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
@@ -78,7 +79,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['in-party', 'hub', 'welcome', 'shared-lab', 'meet', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team'].includes(k);
+    const flag = ['books', 'watching', 'in-party', 'hub', 'welcome', 'shared-lab', 'meet', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -100,12 +101,14 @@ if (runePart && !['gestures','names','rail','cascade','elements','split','timing
 const ACTIONABLE = new Set(['Button', 'Toggle', 'Tab', 'TextInput', 'Select', 'Slider', 'Slot', 'Card', 'Swatch', 'Tool', 'Canvas', 'Hold']);
 const MIN_TOUCH_TARGET = 44;
 const MIN_PAD_TARGET = 48;
+// The standalone walks also call inspectLayout, before any suite step runs.
+let lastStep = null;
 const e2e = !!opt.e2e;
 const p2p = !!opt.p2p;
 if (opt.arena && ((!e2e && !p2p) || opt.arena==='1'))
   throw Error('Use --arena with a map name and either --p2p or --e2e');
 const party = !!opt.party;
-const sharedLab = !!opt['shared-lab'];
+const sharedLab = !!opt['shared-lab'] || !!opt.watching;
 const partyWalk = party || sharedLab;
 const relay = !!opt.relay || e2e || partyWalk;
 const safeArea = opt['safe-area']
@@ -139,7 +142,7 @@ if (sharedLab) {
   }
   const local = URL.parse(RELAY);
   // --meet starts nothing but its own party, so it may also check the live game.
-  if (opt.meet && external && local?.protocol === 'https:' && local.origin === RELAY) { /* fine */ }
+  if (!opt.watching && opt.meet && external && local?.protocol === 'https:' && local.origin === RELAY) { /* fine */ }
   else if (!local || local.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(local.hostname)
       || local.origin !== RELAY) throw Error('--shared-lab requires an HTTP loopback relay origin');
 }
@@ -149,14 +152,15 @@ const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
 const livePick = !!opt['live-pick'];
-const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, opt['bot-strip'], opt['replay-strip'], opt['bot-think'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, opt['bot-strip'], opt['replay-strip'], opt['bot-think'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps, opt.books].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
   if (files.length || relay || p2p || localChecks.length !== 1) throw new Error('Choose one standalone local check');
 } else if (files.length === 0 && mobile && !sharedLab) {
-  for (const f of (await readdir(join(repo, 'tests/ui/mobile'))).sort())
-    if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/mobile', f));
+  for (const d of ['tests/ui/mobile', 'tests/ui/mobile/real'])
+    for (const f of (await readdir(join(repo, d))).sort())
+      if (/^suite_.*\.json$/.test(f)) files.push(join(repo, d, f));
 } else if (files.length === 0 && relay && !sharedLab) {
   for (const f of (await readdir(join(repo, 'tests/ui/relay'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/relay', f));
@@ -411,7 +415,7 @@ if (partyWalk) {
   let code = 1;
   try {
     code = await run({ send, evaluate, pageUrl: sharedLab ? baseUrl : pageUrl, shotDir, consoleErrors,
-      W, H, long: !!opt.long, meet: !!opt.meet, mobile, safeArea, inspectLayout });
+      W, H, long: !!opt.long, meet: !!opt.meet, watching: !!opt.watching, mobile, safeArea, inspectLayout });
   } finally {
     ws.close();
     proc.kill();
@@ -699,7 +703,6 @@ async function canvasPoint(id, x, y) {
   return { x: b.x + ((x + 0.5) * b.w) / cw, y: b.y + ((y + 0.5) * b.h) / ch };
 }
 
-let lastStep = null;
 async function runStep(step) {
   lastStep = step;
   if (step.expect) {
@@ -983,7 +986,7 @@ function checkLiveHud(snap) {
       throw Error('The network readout covers the top banner ' + JSON.stringify({net, box}));
   }
   if (snap.layout === 'compact_touch' &&
-      /^(Knocked out|Choose respawn)/.test(snap.nodes['hud.banner.turn']?.value ?? '') &&
+      /^(Knocked out|Choose respawn|Dropping you in)/.test(snap.nodes['hud.banner.turn']?.value ?? '') &&
       !snap.nodes['hud.dock.spells']) return; // Taps go to the arena during a pick.
   // The inspect cards compare both clocks. A Live countdown and the
   // Swift tooltip must still report the actual wait in seconds.
@@ -1266,7 +1269,7 @@ if (!mobile) {
 }
 for (const f of files) {
   const suite = JSON.parse(await readFile(f, 'utf8'));
-  // Suites under tests/ui/real/ run on the real local services; the others on D1's stubs.
+  // Suites under tests/ui/real/ and tests/ui/mobile/real/ run on the real local services; the others on D1's stubs.
   const real = f.split(/[\\/]/).some((d) => d === 'real' || d === 'relay');
   const layout = suite.setup?.layout ?? (mobile ? 'compact_touch' : 'desktop');
   await releaseAllTouches();
@@ -1877,7 +1880,7 @@ async function openWorkshop() {
   // Advance the frozen clock through the ordinary two-second session
   // notice before capturing the workshop and its bottom-line stat preview.
   await runStep({do:'tick', ms:2100});
-  await runStep({do:'click',id:'tab.craft.custom.0'});
+  await runStep({do:'click',id:'btn.craft.add_book'});
   if (recipeSlots(await ui('snapshot')).length) await runStep({do:'click', id:'btn.craft.clear_spell'});
 }
 
@@ -1946,13 +1949,12 @@ async function walkSpellNames() {
   const code=(await node('readout.share.code')).value;
   if(!code?.startsWith('arb4.04')) throw Error('The exported book omitted its titles');
   await click('btn.share.close');
-  await click('tab.craft.custom.1');
   await click('btn.craft.import');
   await runStep({do:'type',id:'input.import.code',text:code});
   await click('btn.import.confirm');
   await title('Sea Glass','Sea Glass');
   if((await node('input.craft.book_name')).value!==bookName+' (2)') throw Error('Import replaced a book label instead of numbering the copy');
-  await click('tab.craft.custom.0');
+  await click('tab.craft.book.5');
   await title('Sea Glass','Sea Glass');
   await type('');
   await title('Split Line · Dig');
@@ -2598,7 +2600,7 @@ async function walkRuneLibrary() {
   return ids.length;
 }
 
-if (opt.runes || (!mobileInput && !relay && !opt.replay && !opt.profile && !testingLinks && (mobile || files.some((f) => basename(f) === 'suite_c_spellforge.json')))) {
+if (opt.runes || (!mobileInput && !relay && !opt.replay && !opt.profile && !opt.books && !testingLinks && (mobile || files.some((f) => basename(f) === 'suite_c_spellforge.json')))) {
   const t0 = Date.now();
   let wheelFailure = null;
   let count = 0;
@@ -2857,7 +2859,7 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
 
     await mouseClick(center((await node('btn.sandbox.craft')).bounds));
     await waitLive((s) => s.active_screen === 'screen.spellcraft', 'Spellcraft from Trial Lab', 8000);
-    await mouseClick(center((await node('tab.craft.custom.0')).bounds));
+    await mouseClick(center((await node('btn.craft.add_book')).bounds));
     const gold = n => n.tooltip?.chips?.some(chip => chip.startsWith('Ultimate')) ?? false;
     const edits = [
       { slot: 0, rune: 'line', label: 'Line', cost: '3 pts', wait: 'Every turn · 1.2s live' },
@@ -3160,7 +3162,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_d_world_canvas.json')) {
   }
   results.push({ suite: 'live_drag_paint_before_release', pass: !dragFailure, failure: dragFailure });
 }
-if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
+if (mobile && !opt.runes && !opt.replay && !opt.profile && !opt.books && !testingLinks) {
   const t0 = Date.now();
   let mobFailure = null;
   async function checkMobileDom() {
@@ -3255,10 +3257,12 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
     if (!hiddenBefore) {
       throw new Error(`expected boomerang or phase_step clipped before scrolling Mod grid on ${W}x${H}`);
     }
-    const visibleRune = Object.entries(craftBefore.nodes).find(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds);
-    if (!visibleRune) throw new Error('no visible rune card in Spellcraft Mod grid');
-    const gridX = Math.round(visibleRune[1].bounds.x + visibleRune[1].bounds.w / 2);
-    const dragStartY = Math.min(H - 54, Math.round(visibleRune[1].bounds.y + 160));
+    // Start on the lowest whole card: a fixed height can miss the library, which ends where the spell's summary begins.
+    const visibleRunes = Object.entries(craftBefore.nodes).filter(([k, n]) => k.startsWith('card.craft.rune.') && n.bounds).map(([, n]) => n.bounds);
+    if (!visibleRunes.length) throw new Error('no visible rune card in Spellcraft Mod grid');
+    const lowest = visibleRunes.reduce((a, b) => (b.y > a.y ? b : a));
+    const gridX = Math.round(lowest.x + lowest.w / 2);
+    const dragStartY = Math.round(lowest.y + lowest.h / 2);
     const dragEndY = Math.max(88, dragStartY - 190);
     const dragPts = [];
     for (let i = 0; i <= 8; i++) {
@@ -3777,6 +3781,25 @@ if (testingMaps) {
     console.log('FAIL map slots: '+e.message);
     results.push({suite:'map_slots',pass:false,failure:e.message});
     await checkpoint('failed');
+  }
+}
+if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'suite_g_phone_play.json'].includes(basename(f))))) {
+  const { walkBooks } = await import('./books-e2e.mjs');
+  const checkpoint = async label => {
+    if (!shotDir) return;
+    await mkdir(shotDir, {recursive: true});
+    const { data } = await send('Page.captureScreenshot', {format: 'png'});
+    await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
+  };
+  try {
+    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H});
+    console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
+    results.push({suite: 'books', pass: true});
+  } catch (e) {
+    failed++;
+    console.log('FAIL books: ' + e.message);
+    results.push({suite: 'books', pass: false, failure: e.message});
+    await checkpoint('FAIL');
   }
 }
 if (testingLinks) {

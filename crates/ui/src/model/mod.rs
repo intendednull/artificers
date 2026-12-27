@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::catalog::Catalog;
+use crate::codex::Codex;
 use crate::docs::{self, Settings, SkinDoc};
 use crate::ids::{self, FamilyId, FixedId, QaId};
 use crate::keys::{
@@ -47,8 +48,8 @@ pub use forge::{
     workshop_card_id, workshop_warnings,
 };
 pub use hud::{CastSelection, HudState};
-pub use lobby::OpeningMove;
 pub use lobby::RoomState;
+pub use lobby::{OpeningMove, READY_MADE_TAG};
 pub use party::{FollowPrompt, PartyUiState};
 pub use replay::{
     MAX_CAST_LOG_ENTRIES, ReplayState, format_cast_log_panel, format_tick_mmss,
@@ -69,14 +70,8 @@ pub mod keys {
     pub const AUDIO: &str = "audio";
     /// Device-local visuals & accessibility preferences (`artificers.visuals.v1`); never synced in profiles.
     pub const VISUALS: &str = "visuals";
-    /// `book.0` … `book.2`: custom spellbook slots.
-    pub const BOOK_PREFIX: &str = "book.";
-    /// `looks.0` … `looks.2`: custom crafted-item looks blobs (`items-spec.md` §4).
-    pub const LOOKS_PREFIX: &str = "looks.";
-    /// A local display mask derived from validated books, never a profile field.
-    pub const NEWER_ART: &str = "newer_art";
-    /// Per-icon ink usage for hidden artwork. In-memory only, like NEWER_ART.
-    pub const NEWER_INKS: &str = "newer_inks";
+    /// The whole list of spellbooks with their icons ([`crate::codex::Wire`]).
+    pub const CODEX: &str = "codex";
     /// `map.0` …: saved World Canvas maps.
     pub const MAP_PREFIX: &str = "map.";
     pub const SKIN: &str = "skin";
@@ -136,6 +131,7 @@ pub enum Modal {
     HubSimulator,
     HubMenu,
     Welcome,
+    Codex,
 }
 
 impl Modal {
@@ -161,6 +157,7 @@ impl Modal {
             Modal::HubSimulator => ids::MODAL_HUB_SIMULATOR,
             Modal::HubMenu => ids::MODAL_HUB_MENU,
             Modal::Welcome => ids::MODAL_WELCOME,
+            Modal::Codex => ids::MODAL_CODEX,
         }
     }
 
@@ -186,6 +183,7 @@ impl Modal {
             Modal::CanvasSize => ids::BTN_CANVAS_SIZE_CANCEL,
             Modal::HubSimulator | Modal::HubMenu => ids::BTN_HUB_BACK,
             Modal::Welcome => ids::BTN_WELCOME_SOLO,
+            Modal::Codex => ids::BTN_CODEX_CLOSE,
         }
     }
 }
@@ -265,16 +263,10 @@ pub struct UiModel {
     import: (DocKind, String),
     /// Where an editor returns on save/discard.
     return_to: Screen,
-    /// Custom spellbook slots (persisted).
-    books: [sim::Spellbook; 3],
-    /// Custom crafted-item looks per custom spellbook slot (persisted via `looks.0..2`).
-    item_looks: [content::items::ItemLooks; 3],
+    /// The player's saved spellbooks (persisted).
+    codex: Codex,
     lab_reset: u64,
     feedback_active: bool,
-    newer_art: [u8; 3],
-    newer_inks: [u8; 3 * sim::SLOTS],
-    /// Per-preset session item looks preview (not persisted).
-    preset_looks: [content::items::ItemLooks; 6],
     /// Saved World Canvas maps (persisted).
     maps: Vec<docs::LevelDoc>,
     /// Index into `self.maps` of the most recently saved/selected custom map, auto-equipped when
@@ -296,11 +288,7 @@ impl UiModel {
     /// A fresh model on the title screen. `profile_seed` picks the default display name
     /// (`Artificer-XXXX`); the shell passes something stable per install.
     pub fn new(cat: Arc<Catalog>, profile_seed: u32) -> UiModel {
-        let books = core::array::from_fn(|i| cat.fresh_book(i));
-        let mut forge = ForgeState::default();
-        if cat.module("ball").is_some() && !cat.presets.is_empty() {
-            forge.sel = forge::BookSel::Preset(0);
-        }
+        let codex = Codex::fresh(&cat);
         let skin = cat
             .skins
             .first()
@@ -327,7 +315,7 @@ impl UiModel {
             hovered: None,
             lobby: lobby::LobbyForms::default(),
             room: None,
-            forge,
+            forge: ForgeState::default(),
             anvil: AnvilState::default(),
             canvas: CanvasState::new(),
             wardrobe: WardrobeState::new(skin.clone()),
@@ -336,13 +324,9 @@ impl UiModel {
             share: String::new(),
             import: (DocKind::Spellbook, String::new()),
             return_to: Screen::Title,
-            books,
+            codex,
             lab_reset: 0,
             feedback_active: false,
-            newer_art: [0; 3],
-            newer_inks: [u8::MAX; 3 * sim::SLOTS],
-            item_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
-            preset_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
             maps: Vec::new(),
             preferred_map: None,
             skin,
@@ -370,11 +354,8 @@ impl UiModel {
             keys::KEYBINDS.to_owned(),
             keys::SKIN.to_owned(),
             keys::PORTABLE_SETTINGS.to_owned(),
-            keys::NEWER_ART.to_owned(),
-            keys::NEWER_INKS.to_owned(),
+            keys::CODEX.to_owned(),
         ];
-        keys.extend((0..3).map(|i| format!("{}{i}", keys::BOOK_PREFIX)));
-        keys.extend((0..3).map(|i| format!("{}{i}", keys::LOOKS_PREFIX)));
         keys.extend((0..8).map(|i| format!("{}{i}", keys::MAP_PREFIX)));
         keys.into_iter()
             .map(|key| UiEffect::Storage(crate::StorageOp::Load { key }))
@@ -466,8 +447,9 @@ impl UiModel {
     pub fn skin_doc(&self) -> &SkinDoc {
         &self.wardrobe.doc
     }
-    pub fn custom_books(&self) -> &[sim::Spellbook; 3] {
-        &self.books
+    /// The saved list of spellbooks, without an unsaved draft.
+    pub fn codex(&self) -> &Codex {
+        &self.codex
     }
     pub fn saved_maps(&self) -> &[docs::LevelDoc] {
         &self.maps
@@ -671,6 +653,15 @@ impl UiModel {
                 }
                 out
             }
+            UiAction::CameraFree(free) => {
+                self.hud.free = free;
+                Vec::new()
+            }
+            UiAction::ResumeWatch => self.watch_party_game(),
+            UiAction::Watchers(names) => {
+                self.hud.watchers = names;
+                Vec::new()
+            }
             UiAction::JoinFailed(code) => self.join_failed(code),
             UiAction::MatchBuildFailed(why) => {
                 self.pending = None;
@@ -721,7 +712,12 @@ impl UiModel {
                 self.hud_facts_updated();
                 Vec::new()
             }
+            UiAction::ContinuingMatch(facts) => {
+                self.hud.continuing = true;
+                self.match_over(*facts)
+            }
             UiAction::MatchOver(facts) => {
+                self.hud.continuing = false;
                 self.replay_on_match_over(&facts);
                 self.match_over(*facts)
             }
@@ -826,7 +822,13 @@ impl UiModel {
         if let Some((p, waited)) = self.pending {
             let waited = waited.saturating_add(dt);
             self.pending = Some((p, waited));
-            if waited >= PENDING_TIMEOUT_MS {
+            if waited
+                >= if self.party.watching.is_some() && p == Pending::Join {
+                    90_000
+                } else {
+                    PENDING_TIMEOUT_MS
+                }
+            {
                 out.extend(self.pending_timed_out(p));
             }
         }
@@ -840,6 +842,9 @@ impl UiModel {
         self.pending = None;
         match p {
             Pending::Create | Pending::QuickDuel | Pending::CraftDuel => self.create_failed(),
+            Pending::Join if self.party.watching.is_some() => {
+                self.join_failed(proto::ErrorCode::RateLimited)
+            }
             Pending::Join => self.join_failed(proto::ErrorCode::RoomNotFound),
             Pending::P2pInvite | Pending::P2pAnswer | Pending::P2pAccept => {
                 self.p2p_event(crate::P2pEvent::Failed(crate::P2pError::IceFailed))
@@ -960,7 +965,7 @@ impl UiModel {
         let mut out = Vec::new();
         let old_room = self.room.take();
         // Leaving also ends a local session with no room (the Alchemy Lab).
-        if old_room.is_some() || self.hud.active {
+        if old_room.is_some() || self.hud.active || self.party.watching.is_some() {
             out.push(UiEffect::LeaveRoom);
         }
         out.extend(self.party_on_room_left(old_room));
@@ -1028,6 +1033,7 @@ impl UiModel {
             }
             Some(Modal::Anvil) => return self.anvil_click(id),
             Some(Modal::Stamp) => return self.stamp_click(id),
+            Some(Modal::Codex) => return self.codex_click(id),
             Some(Modal::CanvasReplace) => return self.canvas_replace_click(id),
             Some(Modal::CanvasLibrary) => return self.canvas_library_click(id),
             Some(Modal::CanvasSize) => return self.canvas_size_click(id),
@@ -1154,7 +1160,7 @@ impl UiModel {
             }
             "input.welcome.name" => self.welcome_type(&text),
             "input.profile.display_name" => self.profile.edit(text),
-            "input.craft.book_name" => self.forge_rename(text),
+            "input.craft.book_name" | "input.codex.name" => self.forge_rename(text),
             "input.craft.spell_name" => self.forge_rename_spell(&text),
             "input.canvas.name" => self.rename_canvas(text),
             "input.canvas.width" | "input.canvas.height" => self.type_canvas_size(id, text),
@@ -1353,6 +1359,7 @@ impl UiModel {
                     }
                 }
                 (Some(Modal::Anvil), k) => self.anvil_key(k),
+                (Some(Modal::Codex), k) => self.codex_key(k),
                 _ => None,
             };
         }
@@ -1408,10 +1415,11 @@ impl UiModel {
 
     fn loaded(&mut self, key: &str, bytes: Option<&[u8]>) {
         let Some(bytes) = bytes else { return };
-        if key == keys::NEWER_ART {
-            self.newer_art = bytes.try_into().unwrap_or_default();
-        } else if key == keys::NEWER_INKS {
-            self.newer_inks = bytes.try_into().unwrap_or([u8::MAX; 3 * sim::SLOTS]);
+        if key == keys::CODEX {
+            if let Some((list, chosen)) = Codex::load(&self.cat, bytes) {
+                self.codex = list;
+                self.forge.load_choice(chosen);
+            }
         } else if key == keys::PORTABLE_SETTINGS {
             if let Some(s) = content::profile::SyncedSettings::from_bytes(bytes) {
                 // Only the seven declared settings can ever come from an imported file.
@@ -1460,25 +1468,6 @@ impl UiModel {
             if let Some(s) = SkinDoc::from_bytes(bytes) {
                 self.skin = s.clone();
                 self.wardrobe = WardrobeState::new(s);
-            }
-        } else if let Some(i) = key.strip_prefix(keys::BOOK_PREFIX) {
-            // Convert only the in-memory draft. Even a successful upgrade
-            // is persisted only after an explicit edit and save.
-            if let (Ok(i), Ok(mut b)) = (i.parse::<usize>(), proto::decode::<sim::Spellbook>(bytes))
-                && let Some(slot) = self.books.get_mut(i)
-                && content::upgrade_workshop_book(&self.cat.tables, &mut b).is_ok()
-            {
-                *slot = b;
-                if self.cat.module("ball").is_some() && self.screen == Screen::Title {
-                    self.forge.restore_codex(i as u8);
-                }
-            }
-        } else if let Some(i) = key.strip_prefix(keys::LOOKS_PREFIX) {
-            if let (Ok(i), Ok(looks)) =
-                (i.parse::<usize>(), content::items::decode_looks_blob(bytes))
-                && let Some(slot) = self.item_looks.get_mut(i)
-            {
-                *slot = looks;
             }
         } else if let Some(i) = key.strip_prefix(keys::MAP_PREFIX)
             && let (Ok(i), Some(d)) = (i.parse::<usize>(), docs::LevelDoc::from_bytes(bytes))
@@ -1716,7 +1705,13 @@ impl UiModel {
     }
 
     fn open_import(&mut self, kind: DocKind) {
-        self.import = (kind, String::new());
+        // A code that found the list of books full waits here until there is room.
+        let text = if kind == DocKind::Spellbook {
+            std::mem::take(&mut self.forge.waiting_code)
+        } else {
+            String::new()
+        };
+        self.import = (kind, text);
         self.open(Modal::ImportCode);
     }
 
@@ -1777,6 +1772,10 @@ impl UiModel {
                             ids::ERR_IMPORT_INVALID_SPELLBOOK,
                             "Invalid spellbook. Check the code and runes.",
                         ),
+                        docs::BookCodeError::Full => {
+                            self.forge.waiting_code = text.clone();
+                            (ids::ERR_IMPORT_INVALID_SPELLBOOK, forge::IMPORT_FULL)
+                        }
                     }),
                     DocKind::Level => self.canvas_import(&text).then_some(()).ok_or((
                         ids::ERR_CANVAS_IMPORT_FAILED,
@@ -1941,9 +1940,6 @@ impl UiModel {
                     Modal::Anvil if self.newer_icon(self.anvil.book_sel, self.anvil.slot) => {
                         "Item Anvil · Newer art hidden. Repainting replaces it."
                     }
-                    Modal::Anvil if matches!(self.anvil.book_sel, forge::BookSel::Preset(_)) => {
-                        "Preset art · Export the book to keep this icon"
-                    }
                     Modal::Anvil if self.layout == crate::LayoutMode::CompactTouch => {
                         "Item Anvil · 16×16"
                     }
@@ -1980,6 +1976,7 @@ impl UiModel {
                     Modal::Party => self.view_party_modal(&mut v),
                     Modal::Anvil => self.view_anvil(&mut v),
                     Modal::Stamp => self.view_stamp(&mut v),
+                    Modal::Codex => self.view_codex(&mut v),
                     Modal::CanvasReplace => self.view_canvas_replace(&mut v),
                     Modal::CanvasLibrary => self.view_canvas_library(&mut v),
                     Modal::CanvasSize => self.view_canvas_size(&mut v),
@@ -2109,7 +2106,7 @@ impl UiModel {
             UiNode::new(Role::Readout, self.profile_name.clone()).val(format!(
                 "{} · {} · v{}",
                 self.profile_name,
-                self.books[0].name,
+                self.lab_book().name,
                 env!("CARGO_PKG_VERSION")
             ))
         };
@@ -2424,6 +2421,7 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::Party => "Party",
         Modal::Anvil => "Item Anvil — 16×16 Painter",
         Modal::Stamp => "Terrain shape",
+        Modal::Codex => "My books",
         Modal::CanvasReplace => "All eight map slots are full",
         Modal::CanvasLibrary => "Maps",
         Modal::CanvasSize => "Map size",
@@ -2553,11 +2551,11 @@ mod tests {
         };
         let load = |book: &Spellbook| {
             let mut model = UiModel::new(cat.clone(), 42);
-            model.update(UiAction::Loaded {
-                key: format!("{}0", keys::BOOK_PREFIX),
-                bytes: Some(proto::encode(book)),
-            });
-            model.custom_books()[0].clone()
+            model.load_books(vec![(
+                book.clone(),
+                content::ItemLooks::default_templates(),
+            )]);
+            model.lab_book().clone()
         };
         assert_eq!(load(&book), book);
         book.ultimates[1].0[0].module = cat.module("apex_nova").unwrap();
@@ -2566,8 +2564,10 @@ mod tests {
             vec![sim::SpellbookError::MissingDelivery { slot: 6 }]
         );
         let fallback = load(&book);
-        assert_eq!(fallback.spells, cat.tables.default_spellbook.spells);
-        assert_eq!(fallback.ultimates, cat.tables.default_spellbook.ultimates);
+        assert_eq!(
+            fallback, cat.presets[0],
+            "the bad one stays stored, out of the list"
+        );
         assert!(sim::validate_spellbook(&cat.tables, &fallback).is_ok());
     }
 
