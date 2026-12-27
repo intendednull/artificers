@@ -366,6 +366,9 @@ mod tests {
         init.config.mode = MatchMode::Sandbox;
         init.config.wind = WindPreset::Calm;
         init.level = Level::flat(512, 288);
+        // The outer gas cells are solid. Keep the aim line in the playable
+        // part of the field and the two launches at the same height.
+        init.level.cells[181 * 512..].fill(sim::MatId(1));
         init.level.spawns = vec![(32, 180)];
         init.seats.truncate(1);
         let book = &mut init.seats[0].spellbook;
@@ -379,6 +382,7 @@ mod tests {
         let mut sim = Sim::new(t.clone(), &init).unwrap();
         let mut fx = Discharges::default();
         let mut bolts = 0;
+        let mut casts = Vec::new();
         for tick in 0..160 {
             let mut ev = vec![];
             let act = match tick {
@@ -387,12 +391,13 @@ mod tests {
                     slot: 0,
                     power: 100,
                 }),
-                96 | 126 | 150 => Some(Act::Cast {
+                80 | 96 | 126 | 150 => Some(Act::Cast {
                     slot: 1,
                     power: 100,
                 }),
                 _ => None,
             };
+            let attempted = act.is_some();
             sim.tick(
                 TickInput {
                     act,
@@ -400,12 +405,29 @@ mod tests {
                 },
                 &mut ev,
             );
+            if attempted {
+                let sizes = sim
+                    .gas_snapshot()
+                    .map(|g| (g.brine.into_iter().max(), g.gust.into_iter().max()));
+                casts.push((
+                    tick,
+                    sim.artificers()[0].pos,
+                    ev.iter()
+                        .filter(|e| {
+                            matches!(e, SimEvent::Cast { .. } | SimEvent::InputRejected { .. })
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                    sizes,
+                    sim.recent_lines().count(),
+                ));
+            }
             fx.preview(&sim, &ev, (512, 288));
             if fx.sound.is_some() {
-                assert!(tick >= 96);
+                assert!(tick >= 80);
                 bolts += 1;
             }
         }
-        assert!(bolts > 0);
+        assert!(bolts > 0, "{casts:?}");
     }
 }
