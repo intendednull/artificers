@@ -19,9 +19,8 @@ const STORAGE_KEY: &str = "artificers.has_cast.v1";
 /// A mouse click without holding casts at 1 to 10 power and lands at one's own feet. That is not
 /// yet knowing how.
 const LEARNED_POWER: u8 = 15;
-const SIZE: f32 = 16.;
 /// The jump after a tap that cast nothing.
-const JUMP_SECS: f32 = 0.6;
+const JUMP_SECS: f32 = 0.9;
 /// Above Artificers and projectiles.
 const Z: f32 = 13.;
 
@@ -47,11 +46,16 @@ fn words(hand: &Hand, pulling: bool) -> String {
     }
 }
 
-/// Half the room `text` takes, in screen pixels.
-fn half_size(text: &str) -> Vec2 {
+/// Font size in a window of `view`. A desktop screen is read from further away than a phone.
+fn font_px(view: Vec2) -> f32 {
+    (view.y / 30.).round().clamp(16., 36.)
+}
+
+/// Half the room `text` takes at font size `px`, in screen pixels.
+fn half_size(text: &str, px: f32) -> Vec2 {
     let longest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
     let lines = text.lines().count();
-    Vec2::new(longest as f32 * 4.6 + 6., lines as f32 * 10. + 4.)
+    Vec2::new(longest as f32 * 4.6, lines as f32 * 10.) * (px / 16.) + Vec2::new(6., 4.)
 }
 
 fn learned(hand: &Hand, power: u8) -> bool {
@@ -59,8 +63,17 @@ fn learned(hand: &Hand, power: u8) -> bool {
 }
 
 /// Where the line stands (centred, y up): over the own head and its YOU mark, or the nearest
-/// place that covers no panel and nobody else.
-fn place(me: usize, actors: &Actors, rig: &CameraRig, half: Vec2, hud: &[Rect]) -> Vec2 {
+/// place that covers no panel, nobody else, and none of `aim`: the player's own aim dots, in
+/// world coordinates. `readout`: the angle and power are written over the head.
+fn place(
+    me: usize,
+    actors: &Actors,
+    rig: &CameraRig,
+    half: Vec2,
+    hud: &[Rect],
+    aim: &[Rect],
+    readout: bool,
+) -> Vec2 {
     let at = |w: &sim::view::ArtificerView| {
         let cell = Vec2::new(w.pos.x as f32, w.pos.y as f32);
         (cell_to_world(cell, actors.size) - rig.center) * rig.ppc
@@ -80,8 +93,28 @@ fn place(me: usize, actors: &Actors, rig: &CameraRig, half: Vec2, hud: &[Rect]) 
             .filter(|w| w.alive)
             .map(|w| body(at(w))),
     );
+    blocked.extend(aim.iter().map(|r| Rect {
+        min: (r.min - rig.center) * rig.ppc - half - 3.,
+        max: (r.max - rig.center) * rig.ppc + half + 3.,
+    }));
+    if readout {
+        let at = crate::juice::aim_label_position(own, rig.view, rig.ppc);
+        blocked.push(Rect::from_center_half_size(at, Vec2::new(60., 12.) + half));
+    }
     let over = own + Vec2::Y * (40. * rig.ppc + half.y + 2.);
     clear_of(over.clamp(-limit, limit), limit, &blocked)
+}
+
+/// No aim dot is under a line of half size `half` at `at`.
+fn clear_of_aim(at: Vec2, half: Vec2, rig: &CameraRig, aim: &[Rect]) -> bool {
+    let line = Rect::from_center_half_size(at, half);
+    aim.iter().all(|r| {
+        let dots = Rect {
+            min: (r.min - rig.center) * rig.ppc,
+            max: (r.max - rig.center) * rig.ppc,
+        };
+        line.intersect(dots).is_empty()
+    })
 }
 
 thread_local! {
@@ -118,7 +151,10 @@ struct CastHint {
     /// Seconds left of the jump.
     jump: f32,
     line: Option<Entity>,
-    text: String,
+    /// What `line` says, and its font size.
+    text: (String, f32),
+    /// Where it stood, and for which place of the player, view and words.
+    stood: Option<((sim::Px, Vec2, f32, String), Vec2)>,
 }
 
 impl Default for CastHint {
@@ -127,7 +163,8 @@ impl Default for CastHint {
             known: load(),
             jump: 0.,
             line: None,
-            text: String::new(),
+            text: default(),
+            stood: None,
         }
     }
 }
@@ -255,7 +292,19 @@ fn say(
             })?;
             let pulling = input.charge().is_some();
             let text = words(&hand, pulling);
-            let at = place(me, &actors, &rig, half_size(&text), &hud_panels());
+            let half = half_size(&text, font_px(rig.view));
+            let aim = crate::juice::aim_runs();
+            let mut at = place(me, &actors, &rig, half, &hud_panels(), &aim, pulling);
+            // The dots move with every step of the finger. The line stays where it is until
+            // they reach it.
+            let own = actors.artificers[me].pos;
+            if let Some((from, before)) = &hint.stood
+                && *from == (own, rig.center, rig.ppc, text.clone())
+                && clear_of_aim(*before, half, &rig, &aim)
+            {
+                at = *before;
+            }
+            hint.stood = Some(((own, rig.center, rig.ppc, text.clone()), at));
             Some((text, at))
         })
         .flatten();
@@ -266,6 +315,7 @@ fn say(
         }
         return;
     };
+    let text = (text, font_px(rig.view));
     if hint.text != text
         && let Some(e) = hint.line.take()
     {
@@ -274,15 +324,23 @@ fn say(
     let jump = hint.jump / JUMP_SECS;
     let e = *hint.line.get_or_insert_with(|| {
         let amber = Color::Srgba(Srgba::hex(crate::juice::AMBER).unwrap_or(Srgba::WHITE));
-        crate::juice::spawn_text(&mut commands, &text, &fonts.body, SIZE, amber, 1.5).0
+        crate::juice::spawn_text(
+            &mut commands,
+            &text.0,
+            &fonts.body,
+            text.1,
+            amber,
+            text.1 / 11.,
+        )
+        .0
     });
     commands.entity(e).insert((
         Transform::from_translation(at.round().extend(Z)).with_scale(Vec3::splat(1. + 0.35 * jump)),
         Visibility::Inherited,
     ));
     let middle = Vec2::new(rig.view.x / 2. + at.x, rig.view.y / 2. - at.y);
-    let area = Rect::from_center_half_size(middle, half_size(&text));
-    SAID.with(|s| s.replace(Some((text.clone(), area))));
+    let area = Rect::from_center_half_size(middle, half_size(&text.0, text.1));
+    SAID.with(|s| s.replace(Some((text.0.clone(), area))));
     hint.text = text;
 }
 
@@ -301,7 +359,7 @@ mod tests {
     fn at_home(x: i32, y: i32, seat: u8) -> sim::view::ArtificerView {
         let mut core = crate::ui_view::core::Core::with_mode(crate::play::Mode::Real);
         crate::play::tests::quick_duel(&mut core, 0);
-        let mut w = crate::play::with_net(|n| n.sim().unwrap().artificers()[0].clone()).unwrap();
+        let mut w = crate::play::with_net(|n| n.sim().unwrap().artificers()[0]).unwrap();
         w.id = sim::ArtificerId(seat);
         w.seat = Some(sim::SeatId(seat));
         (w.pos.x, w.pos.y) = (x, y);
@@ -330,23 +388,36 @@ mod tests {
         ] {
             let rig = CameraRig::for_test(Vec2::ZERO, ppc, view);
             for hand in [Hand::Finger, Hand::Hold(None), Hand::Click(None)] {
-                let half = half_size(&words(&hand, false));
+                let half = half_size(&words(&hand, false), font_px(view));
                 // Everywhere on the map, with a rival at every distance beside and above.
                 for (x, y) in (60..460)
                     .step_by(40)
                     .flat_map(|x| [80, 140, 200].map(|y| (x, y)))
                 {
                     for (dx, dy) in [(20, 0), (-30, 0), (0, -45), (70, 10), (-90, -40)] {
-                        let mut own = me.clone();
+                        let mut own = me;
                         (own.pos.x, own.pos.y) = (x, y);
-                        let mut rival = me.clone();
+                        let mut rival = me;
                         rival.id = sim::ArtificerId(1);
                         rival.seat = Some(sim::SeatId(1));
                         (rival.pos.x, rival.pos.y) = (x + dx, y + dy);
                         let mut actors = Actors::default();
                         actors.size = (512, 288);
                         actors.artificers = vec![own, rival];
-                        let at = place(0, &actors, &rig, half, hud);
+                        // Dots of a flat, a steep and a backward shot, as they leave the body.
+                        let from = cell_to_world(Vec2::new(x as f32, y as f32), actors.size);
+                        let dir = [(1., 0.1), (0.3, 1.), (-0.8, 0.6)][(x / 40 + dx) as usize % 3];
+                        let aim: Vec<Rect> = (1..7)
+                            .map(|i| {
+                                let p = from + Vec2::from(dir) * 14. * i as f32;
+                                Rect::from_center_half_size(p, Vec2::splat(7.))
+                            })
+                            .collect();
+                        let at = place(0, &actors, &rig, half, hud, &aim, true);
+                        assert!(
+                            clear_of_aim(at, half - 0.5, &rig, &aim),
+                            "{x},{y} over the aim"
+                        );
                         let said = Rect::from_center_half_size(
                             Vec2::new(view.x / 2. + at.x, view.y / 2. - at.y),
                             half - 0.5,

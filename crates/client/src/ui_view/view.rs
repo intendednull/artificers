@@ -6394,11 +6394,12 @@ fn button_like<'a>(
         || s.starts_with("btn.combo.")
         || s == "btn.share.spell"
         || s.starts_with("btn.anvil.")
-        || (s == "btn.party.open" && ctx.forge);
+        || (s == "btn.party.open" && ctx.forge)
+        || s == "btn.party.play";
     let gilded = n.enabled
         && matches!(
             s,
-            "btn.craft.save_back" | "btn.combo.use" | "btn.anvil.save"
+            "btn.craft.save_back" | "btn.combo.use" | "btn.anvil.save" | "btn.party.play"
         );
     if !compact {
         if s.starts_with("card.craft.rune.") {

@@ -110,9 +110,16 @@ pub(crate) fn clear_of(at: Vec2, limit: Vec2, panels: &[Rect]) -> Vec2 {
             .iter()
             .any(|r| p.x > r.min.x && p.x < r.max.x && p.y > r.min.y && p.y < r.max.y)
     };
+    if !covered(at) {
+        return at;
+    }
+    // Only what is near can offer the nearest free place.
+    let near: Vec<&Rect> = panels
+        .iter()
+        .filter(|r| at.distance(at.clamp(r.min, r.max)) < 260.)
+        .collect();
     let edges = |lo: fn(&Rect) -> f32, hi: fn(&Rect) -> f32, own: f32| -> Vec<f32> {
-        panels
-            .iter()
+        near.iter()
             .flat_map(|r| [lo(r), hi(r)])
             .chain([own])
             .collect()
