@@ -9,7 +9,7 @@ export function missingPartyControls({ nodes }) {
 }
 
 export async function runWatching({ host, spectator, guest, until, hit, phase, shot, inspect,
-  requireState, chargedShot, reload, frames, openParty, mobile, safeArea }) {
+  requireState, chargedShot, reload, frames, openParty, mobile, safeArea, gesture }) {
   const players = [host, guest], all = [...players, spectator];
   const lobby = s => s.active_screen === 'screen.lobby_room';
   const post = s => s.open_modals.includes('modal.post_match');
@@ -72,6 +72,11 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
       await frames(spectator, 6);
       await check();
       await shot(spectator, 'watch-' + width);
+      // A drag from the player's resting thumbstick must free the camera.
+      const x = safeArea.left + 64, y = height - safeArea.bottom - 62;
+      await gesture(spectator, { x, y }, { x: x + 60, y: y - 30 });
+      await hit(spectator, 'btn.hud.follow');
+      await until('following again', async () => !(await spectator.snap()).nodes['btn.hud.follow']);
     }
   }
   phase('reload while watching');

@@ -17,7 +17,9 @@ room code. Removing the last owned lobby seat could also leave a hidden connecti
 `a_spectator_hello_is_refused_outside_local_rooms` and
 `a_player_who_gives_up_the_seat_does_not_stay` in the protocol sweep. A watcher with no seat
 must never inherit a rival's casting HUD. Check `a_watcher_has_no_spell_row_no_aim_and_no_cooldowns`
-and the friends walks.
+and the friends walks. The Lab banner once dropped Watch even when the panel offered it.
+The walks require both entry points. The phone overlay also drew an idle joystick and the
+network readout covered the watcher count. Keep the `watching_on_a_phone_*` layout tests.
 
 - **First cast on a phone.** The five-type strip overlapped the casting hint at 844×390 and 667×375. Keep both rectangles clear of each other and of adjacent players. Covered by `damage_keeps_the_first_cast_hint_and_adjacent_players_clear`.
 - **Charged mist on spell cards.** The card multiplied the discharge by the tick rate and showed that as continuous exposure. Check passive contact against `CHARGED_MIST` with the Wet modifier and the separate discharge against `FOG_LIGHTNING`. Covered by `a_card_names_what_goes_on_hurting`.

@@ -29,7 +29,7 @@ const RETURN_SNAP_RATE: f32 = 18.0;
 
 #[derive(Resource)]
 pub struct JoystickOverlay {
-    root: Entity,
+    pub(super) root: Entity,
     ring_group: Entity,
     ring_base: Entity,
     arc_hover: Entity,
@@ -393,6 +393,7 @@ pub fn update(
             && ((lab && pointer.joystick.is_some())
                 || (m.touch_controls() == TouchControlMode::Joystick
                     && matches!(m.screen(), ui::model::Screen::Match { .. })
+                    && !m.watching()
                     // A Live Trial player who is down has nothing to move; the arena under
                     // the ring takes respawn-pick taps.
                     && !m.touch_pick_through()));

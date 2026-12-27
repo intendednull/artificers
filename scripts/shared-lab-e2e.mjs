@@ -743,7 +743,7 @@ export async function runSharedLab({
   async function watchMatch([host, spectator, guest]) {
     const { runWatching } = await import('./watching-e2e.mjs');
     await runWatching({ host, spectator, guest, until, hit, phase, shot, inspect, requireState,
-      chargedShot, reload, frames, openParty, mobile, safeArea });
+      chargedShot, reload, frames, openParty, mobile, safeArea, gesture });
     requireState(!consoleErrors.length, 'Errors while watching');
     log('pass');
     return 0;

@@ -1480,6 +1480,10 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node) -> boo
             rnode.align_items = AlignItems::Center;
             rnode.column_gap = Val::Px(8.0);
         }
+        ("screen.match_hud", "watch") => {
+            // Clear the 44 px buttons and the network readout underneath, even on short phones.
+            rnode.top = Val::Px(80.0);
+        }
         ("screen.match_hud", "alerts") => {
             rnode.left = Val::Px(164.0);
             rnode.right = Val::Px(164.0);

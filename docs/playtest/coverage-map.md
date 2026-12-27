@@ -178,7 +178,9 @@ Vial, Volta, Zephyr).
   shutdown over WebSockets. `net/tests/session.rs` checks convergence after watcher reconnect.
 - `scripts/ui-walk.mjs --watching` uses two players and a watcher. The friends and friends-phone
   release parts include this walk. It checks names, casting controls, reload, leaving, turn hashes,
-  the result and joining the next room. Phone pictures cover 844×390 and 667×375.
+  the result and joining the next room. At 844×390 and 667×375 the watcher drags from the
+  player's thumbstick position and taps Follow again. The client layout tests
+  `watching_on_a_phone_*` check the actual joystick overlay and control bounds at both sizes.
 - Uncovered here are physical phones and delayed Live Trial viewing.
 
 ## 2. Live agent playtests

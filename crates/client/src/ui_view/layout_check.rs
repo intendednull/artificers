@@ -34,8 +34,9 @@ fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
     .init_resource::<crate::anvil::AnvilTextures>()
     .init_resource::<Synced>()
     .insert_resource(safe)
-    .add_systems(Startup, setup)
-    .add_systems(Update, (scale_to_window, sync).chain())
+    .init_resource::<crate::pointer::Pointer>()
+    .add_systems(Startup, (setup, joystick::setup).chain())
+    .add_systems(Update, (scale_to_window, sync, joystick::update).chain())
     .add_systems(PostUpdate, measure.after(UiSystems::PostLayout));
     let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
     let fonts = crate::fonts::Fonts::add(&mut fonts);
@@ -54,6 +55,81 @@ fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
 
 fn overlap(a: ui::Rect, b: ui::Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+fn watching_phones(check: impl Fn(&App, &BTreeMap<QaId, ui::Rect>)) {
+    let mut core = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut core, 0);
+    core.manual_clock = true;
+    core.layout_override = Some(LayoutMode::CompactTouch);
+    let model = &mut core.shell.model;
+    let lobby = Box::new(model.room().unwrap().lobby.clone());
+    let facts = Box::new(model.hud_facts().clone());
+    model.update(UiAction::RoomJoined { lobby, seat: None });
+    model.update(UiAction::HudFacts(facts));
+    model.update(UiAction::Watchers(vec!["Moonstone".into()]));
+    model.update(UiAction::Transport(TransportState::Relay { rtt_ms: 68 }));
+    model.update(UiAction::CameraFree(true));
+    assert!(model.watching());
+    core::with(|c| *c = core);
+    for size in [Vec2::new(667., 375.), Vec2::new(844., 390.)] {
+        let mut app = phone(size, SafeAreaInsets::default());
+        for _ in 0..3 {
+            app.update();
+        }
+        core::with(|c| {
+            assert_eq!(c.shell.model.layout(), LayoutMode::CompactTouch);
+            assert!(c.bounds.contains_key(&ids::BTN_HUD_LEAVE.id()));
+            check(&app, &c.bounds);
+        });
+    }
+}
+
+#[test]
+fn watching_on_a_phone_draws_no_play_controls() {
+    watching_phones(|app, bounds| {
+        let root = app.world().resource::<joystick::JoystickOverlay>().root;
+        assert_eq!(
+            app.world().get::<Visibility>(root),
+            Some(&Visibility::Hidden)
+        );
+        for id in bounds.keys().map(QaId::as_str) {
+            if id.starts_with("btn.") || id.starts_with("hold.") {
+                assert!(
+                    matches!(
+                        id,
+                        "btn.feedback.open"
+                            | "btn.hud.watchers"
+                            | "btn.hud.leave"
+                            | "btn.hud.follow"
+                    ),
+                    "unexpected control {id}"
+                );
+            }
+        }
+        assert!(!bounds.contains_key(&ids::HUD_DOCK_SPELLS.id()));
+    });
+}
+
+#[test]
+fn watching_on_a_phone_keeps_the_readout_and_controls_apart() {
+    watching_phones(|_, bounds| {
+        let controls = [
+            ids::BTN_FEEDBACK_OPEN,
+            ids::HUD_NET_TRANSPORT,
+            ids::BTN_HUD_WATCHERS,
+            ids::BTN_HUD_LEAVE,
+            ids::BTN_HUD_FOLLOW,
+        ];
+        for (i, id) in controls.iter().enumerate() {
+            let a = bounds[&id.id()];
+            assert!(a.w > 0 && a.h > 0);
+            for other in &controls[..i] {
+                let b = bounds[&other.id()];
+                assert!(!overlap(a, b), "{id:?} {a:?} covers {other:?} {b:?}");
+            }
+        }
+    });
 }
 
 /// At 800 × 360 the "Relay … stutters" line lay over the Live Trial clock.
