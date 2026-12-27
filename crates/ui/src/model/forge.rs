@@ -50,8 +50,10 @@ pub struct ForgeState {
     stamp: u64,
     pub(super) testbox_readout: Option<String>,
     work: Option<Codex>,
-    /// The book that was just removed, with its place, until the next change to the list.
-    undo_remove: Option<(usize, Entry)>,
+    /// What Undo in the list brings back, until the next change to it.
+    undo_list: Option<books::Undo>,
+    /// What the player searches for in the list.
+    find: String,
     /// Book and shortcut before the editor opened. A cancelled draft cannot change them.
     on_entry: (usize, u8),
     /// An imported code that found no room in the list.
@@ -448,7 +450,7 @@ impl UiModel {
         self.return_to = back;
         self.forge.trial = None;
         self.forge.work = Some(self.codex.clone());
-        self.forge.undo_remove = None;
+        self.forge.undo_list = None;
         self.forge.on_entry = hub_selection;
         self.forge.slot = None;
         self.forge.start = 0;
@@ -489,7 +491,7 @@ impl UiModel {
 
     fn edit_entry(&mut self) -> &mut Entry {
         self.forge.undo_clear = None;
-        self.forge.undo_remove = None;
+        self.forge.undo_list = None;
         let sel = self.forge.sel;
         self.draft().edit(sel)
     }
@@ -743,7 +745,10 @@ impl UiModel {
                 "btn.craft.tune_down" => self.tune(false),
                 "btn.craft.shape" => self.open_stamp(),
                 "btn.craft.add_book" => self.add_book(),
-                "btn.craft.books" => self.open(Modal::Codex),
+                "btn.craft.books" => {
+                    self.forge.find.clear();
+                    self.open(Modal::Codex);
+                }
                 "btn.craft.clear_spell" => self.clear_or_restore_spell(),
                 "tab.craft.utility" => self.forge.util_open = !self.forge.util_open,
                 "btn.craft.testbox_reset" => {
@@ -886,7 +891,7 @@ impl UiModel {
         self.forge.trial = None;
         self.forge.work = None;
         self.forge.undo_clear = None;
-        self.forge.undo_remove = None;
+        self.forge.undo_list = None;
     }
 
     /// Commits the draft and equips the open book, in the room as well as in the Lab.
@@ -929,7 +934,7 @@ impl UiModel {
         }
         work.settle(&self.cat);
         if work.stored() > crate::codex::CODEX_MAX {
-            self.toast(ids::TOAST_PROFILE_NOTICE, books::FULL);
+            self.toast(ids::TOAST_PROFILE_NOTICE, crate::codex::FULL);
             return Vec::new();
         }
         let chosen = self.forge.sel.min(work.entries.len() - 1);

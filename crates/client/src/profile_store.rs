@@ -44,12 +44,40 @@ fn mint() -> Id {
     }
 }
 
-fn describe(doc: &Profile) -> String {
+/// Whether the Workshop can show this stored book.
+fn opens(item: &Item, attention: &BTreeSet<Id>) -> bool {
+    !attention.contains(&item.id)
+        && file::decode_stored_book(&item.bytes, &tables())
+            .is_ok_and(|d| content::upgrade_workshop_book(&tables(), &mut d.book.clone()).is_ok())
+}
+
+/// Ready-made books that this profile's list shows as they are.
+fn untouched(doc: &Profile, attention: &BTreeSet<Id>) -> usize {
+    let layout = doc.codex_layout().unwrap_or_default();
+    let shown = |place: &file::CodexPlace| {
+        place.item.is_none_or(|id| {
+            let mut items = doc.items.iter();
+            items.any(|i| i.id == id && !i.deleted && opens(i, attention))
+        })
+    };
+    let made = |name: &str| {
+        let mut places = layout.places.iter();
+        match places.find(|p| p.origin.as_deref() == Some(name) && shown(p)) {
+            Some(place) => place.item.is_none(),
+            None => !layout.removed.iter().any(|r| r == name),
+        }
+    };
+    let presets = &crate::play::real_catalog().presets;
+    presets.iter().filter(|b| made(&b.name)).count()
+}
+
+/// What a profile holds, with the number of books in the words that the list of books uses.
+fn describe(doc: &Profile, attention: &BTreeSet<Id>) -> String {
     let c = doc.item_counts();
     let part = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     format!(
         "{} · {} · {}",
-        part(c.spellbooks, "book"),
+        ui::codex::count_line(c.spellbooks, untouched(doc, attention)),
         part(c.skins, "outfit"),
         part(c.maps, "map")
     )
@@ -61,12 +89,7 @@ fn left_out(doc: &Profile, attention: &BTreeSet<Id>) -> String {
     let live = || doc.items.iter().filter(|i| !i.deleted);
     let books = live()
         .filter(|i| i.kind == ItemKind::Spellbook)
-        .filter(|i| {
-            attention.contains(&i.id)
-                || !file::decode_stored_book(&i.bytes, &tables()).is_ok_and(|d| {
-                    content::upgrade_workshop_book(&tables(), &mut d.book.clone()).is_ok()
-                })
-        })
+        .filter(|i| !opens(i, attention))
         .count();
     let others = live()
         .filter(|i| i.kind != ItemKind::Spellbook && attention.contains(&i.id))
@@ -978,7 +1001,7 @@ impl Workshop {
     }
 
     fn status(&self) -> Event {
-        let mut counts = describe(&self.doc);
+        let mut counts = describe(&self.doc, &self.attention);
         let mut shown = self.bindings.values().chain(self.books.values());
         if shown.any(|b| !b.future.is_empty()) {
             counts.push_str(" · newer art preserved");
@@ -1055,7 +1078,12 @@ impl Workshop {
             file::ProfileError::NotAProfile => "Choose a full profile backup.".to_string(),
             _ => e.to_string(),
         })?;
-        let mut summary = format!("{} · {} skipped", describe(&doc), report.skipped.len());
+        let attention = report.needs_attention.iter().copied().collect();
+        let mut summary = format!(
+            "{} · {} skipped",
+            describe(&doc, &attention),
+            report.skipped.len()
+        );
         if !report.cleared_looks.is_empty() {
             summary.push_str(&format!(" · {} art reset", report.cleared_looks.len()));
         }
@@ -1065,7 +1093,6 @@ impl Workshop {
                 report.cleared_provenance.len()
             ));
         }
-        let attention = report.needs_attention.into_iter().collect();
         summary.push_str(&left_out(&doc, &attention));
         self.import = Some((doc, attention));
         Ok(Event::Preview(summary))
@@ -2184,6 +2211,58 @@ mod tests {
         let (w, s) = load(old_profile!("three-slots"));
         assert_eq!(shown(&s).0.codex().kept(), 0);
         assert!(!told(&w));
+    }
+
+    #[test]
+    fn the_number_of_books_is_the_same_in_the_list_the_profile_and_a_backup() {
+        let agree = |w: &mut Workshop, s: &MemStorage| {
+            let (mut m, _, _) = shown(s);
+            for id in [ui::ids::STATION_HUB_CRAFTING, ui::ids::BTN_CRAFT_BOOKS] {
+                m.update(ui::UiAction::Click(id.id()));
+            }
+            let count = m.view().nodes[&ui::ids::READOUT_CODEX_COUNT.id()].clone();
+            let list = count.value.unwrap();
+            let Event::Status { counts, .. } = w.status() else {
+                panic!()
+            };
+            assert!(
+                counts.starts_with(&format!("{list} · ")),
+                "{list}: {counts}"
+            );
+            let Event::Preview(file) = w.preview(&backup(w), now()).unwrap() else {
+                panic!()
+            };
+            assert!(file.starts_with(&format!("{list} · ")), "{list}: {file}");
+            list
+        };
+        let (mut w, s) = load(&[]);
+        assert_eq!(agree(&mut w, &s), "5 ready-made books");
+        let (mut w, s) = load(old_profile!("before-emitters"));
+        let told = "3 books, and 5 ready-made ones unchanged";
+        assert_eq!(agree(&mut w, &s), told);
+        let (mut w, mut s) = load(old_profile!("three-slots"));
+        assert_eq!(agree(&mut w, &s), told);
+        // One ready-made book changed, one removed, one of the player's own removed.
+        let mut list = wire(&s);
+        let mine = std::mem::take(&mut list.entries);
+        let made = |n: &str| WireEntry {
+            origin: Some(n.into()),
+            ..WireEntry::default()
+        };
+        let mut volta = made("Volta");
+        volta.handle = Some(9);
+        volta.book = book("Volta");
+        volta.changed = true;
+        list.entries = vec![mine[0].clone(), volta, made("Ignis"), mine[1].clone()];
+        list.deleted = vec![mine[2].handle.unwrap()];
+        list.removed = vec!["Vial".into()];
+        keep(&mut w, &mut s, list);
+        let (mut w, s) = load(&backup(&w));
+        // Zephyr and Geoclast were never mentioned, so the list adds them to Ignis.
+        assert_eq!(
+            agree(&mut w, &s),
+            "3 books, and 3 ready-made ones unchanged"
+        );
     }
 
     #[test]

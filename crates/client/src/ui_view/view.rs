@@ -401,6 +401,11 @@ pub fn structure_key(
                     }
                 }
             }
+        } else if id.as_str().starts_with("tab.codex.book.")
+            || matches!(id.as_str(), "readout.codex.count" | "btn.codex.undo")
+        {
+            // Sorting, searching and renaming change rows that stay where they are.
+            let _ = write!(k, "={}:{:?}", n.label, n.value);
         } else if id.as_str() == "input.craft.spell_name" {
             // Text refresh handles each keystroke. Only the mode and slot
             // heading need a new field.
@@ -8125,6 +8130,9 @@ pub fn refresh(
             Part::Error => n.error_text.clone().unwrap_or_else(|| n.label.clone()),
             Part::Input if b.id.as_str() == "input.craft.spell_name" => {
                 craft::name_text(n, focus == Some(&b.id))
+            }
+            Part::Input if b.id.as_str() == "input.codex.find" => {
+                books::find_text(n, focus == Some(&b.id))
             }
             Part::Input => input_text(n.value.as_deref().unwrap_or(""), focus == Some(&b.id)),
             Part::MeterFill | Part::ChargeFill | Part::RetreatFill | Part::ArtificerHpFill => {

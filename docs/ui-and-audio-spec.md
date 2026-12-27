@@ -393,12 +393,14 @@ list, the right side acts on the open book. Rows and buttons are 44 px high in b
 | :--- | :--- | :---: | :--- |
 | `tab.codex.book.<n>` | Tab | `Up`, `Down`, `Home`, `End` | Opens a book. The list scrolls to it |
 | `input.codex.name` | TextInput | — | Renames the open book |
+| `input.codex.find`, `btn.codex.find_clear` | TextInput, Button | `Enter` opens the first book found | From 20 books on: shows only books with this text in their name or in the name of one of their spells, and then names that spell in the row. Opens nothing by itself. **Clear** takes the place of **Sort by name** |
+| `btn.codex.sort` | Button | — | From 20 books on: sorts the list by name, once. "(2)" comes before "(10)". **Undo sort** brings the old order back |
 | `btn.codex.add`, `btn.codex.copy` | Buttons | — | A new teaching book at the end, or a copy after the open book |
-| `btn.codex.up`, `btn.codex.down` | Buttons | `Page Up` / `Page Down` | Moves the open book in the list |
+| `btn.codex.up`, `btn.codex.down` | Buttons | `Page Up` / `Page Down` | Moves the open book in the list. Not during a search |
 | `btn.codex.reset` | Button | — | Gives an edited ready-made book its spells and icons back |
-| `btn.codex.remove`, `btn.codex.undo` | Buttons | `Delete` | Takes the open book out. **Undo remove** stays until the next change. The last book cannot be removed |
+| `btn.codex.remove`, `btn.codex.undo` | Buttons | `Delete` | Takes the open book out. **Undo remove** or **Undo sort** stays until the next change. The last book cannot be removed |
 | `btn.codex.again.<n>` | Buttons | — | **Add again**, beside the list, brings a removed ready-made book back |
-| `readout.codex.count` | Readout | — | Number of books, or a plain sentence at the limit of 128 |
+| `readout.codex.count` | Readout | — | "60 books, and 2 ready-made ones unchanged", in the same words as on the profile page and in a backup's preview. A plain sentence at the limit of 128, and "3 of 62 books" during a search |
 | `readout.codex.kept` | Readout | — | Only if there are any: "3 books from another version are kept, but can't be opened." Also below the desktop column, in a backup's preview and on the profile page |
 | `btn.codex.close` | Button | `Esc`, `Enter` | Back to the editor |
 

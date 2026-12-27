@@ -417,6 +417,7 @@ impl Core {
         }
         let previous_selection = self.shell.model.selection_revision();
         let open_book = self.shell.model.open_book();
+        let search = self.shell.model.book_search().to_owned();
         self.shell.act(action);
         if self.mode == Mode::Real
             && self.shell.model.selection_revision() != previous_selection
@@ -448,6 +449,9 @@ impl Core {
         }
         let now_open = self.shell.model.open_book();
         if now_open != open_book {
+            self.reveal_book = now_open;
+        } else if self.shell.model.book_search() != search {
+            // Fewer or more rows: back to the open one, or to the top if it is not among them.
             self.reveal_book = now_open;
         }
         self.flush_effects();

@@ -506,9 +506,10 @@ pub fn focusable_order(snap: &ui::UiSnapshot, bounds: &BTreeMap<QaId, ui::Rect>)
         .nodes
         .iter()
         .filter(|(id, n)| {
-            // Tab also reaches the name in the list of books. Other text fields are left out, so
+            // Tab also reaches the name and the search in the list of books. Other text fields are left out, so
             // that shortcuts never end up as text in them.
-            is_focusable_node(n) || (n.enabled && **id == ui::ids::INPUT_CODEX_NAME.id())
+            is_focusable_node(n)
+                || (n.enabled && matches!(id.as_str(), "input.codex.name" | "input.codex.find"))
         })
         .filter(|(id, _)| !filter_by_bounds || bounds.contains_key(*id))
         .map(|(id, _)| (id.clone(), bounds.get(id).copied()))

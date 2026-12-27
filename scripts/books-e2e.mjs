@@ -77,6 +77,7 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
     while (list(nodes).length < count) nodes = await tap('btn.codex.add');
     inView(nodes, ROW, count + ' after adding');
     await checkpoint(count + '-list');
+    need(!!nodes['input.codex.find'] === count >= 20, 'Search field with ' + count + ' books');
     // Scrolling moves the rows and opens nothing.
     const open = ids(nodes, ROW).find(k => nodes[k].selected);
     if (!mobile) {
@@ -112,6 +113,28 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
 
   await runStep({do: 'type', id: 'input.codex.name', text: 'Lantern'});
   nodes = (await state()).nodes;
+  // A search shows the books it finds and opens none of them.
+  const before = list(nodes);
+  await runStep({do: 'type', id: 'input.codex.find', text: 'night'});
+  nodes = (await state()).nodes;
+  need(JSON.stringify(list(nodes)) === '["Nightbird"]', 'Found ' + JSON.stringify(list(nodes)));
+  need(nodes['readout.codex.count'].value === '1 of 60 books', 'Count: ' + nodes['readout.codex.count'].value);
+  need(nodes['input.codex.name'].value === 'Lantern', 'Searching opened another book');
+  await runStep({do: 'type', id: 'input.codex.find', text: '(1'});
+  await checkpoint('60-found');
+  await runStep({do: 'type', id: 'input.codex.find', text: 'nothing like it'});
+  await checkpoint('60-found-none');
+  nodes = await tap('btn.codex.find_clear');
+  need(JSON.stringify(list(nodes)) === JSON.stringify(before), 'Books are missing after the search');
+  inView(nodes, ROW, 'after the search');
+  // Sorting is one step, and Undo takes it back. The open book stays open and in view.
+  nodes = await tap('btn.codex.sort');
+  need(JSON.stringify(list(nodes)) !== JSON.stringify(before) && !nodes['btn.codex.sort'].enabled, 'The list was not sorted');
+  need(nodes[inView(nodes, ROW, 'after sorting')].label === 'Lantern', 'Sorting opened another book');
+  await checkpoint('60-sorted');
+  nodes = await tap('btn.codex.undo');
+  need(JSON.stringify(list(nodes)) === JSON.stringify(before), 'Undo did not bring the order back');
+  need(nodes[inView(nodes, ROW, 'after undo')].label === 'Lantern', 'Undo opened another book');
   const saved = list(nodes);
   await tap('btn.codex.close');
   const save = (await state()).nodes['btn.craft.save_back'].bounds;
