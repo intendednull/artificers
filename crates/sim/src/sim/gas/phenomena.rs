@@ -70,6 +70,14 @@ impl Infusion {
             || self.element != MatId::AIR
     }
 
+    /// The element of the heavy cloud (`Brine`) in cell `i`; air for a bare one.
+    pub(super) fn heavy_element(self, g: &GasField, i: usize) -> MatId {
+        match self.species {
+            Some(Vapor::Reactive(GasSpecies::Brine)) if g.brine[i] > 0 => self.element,
+            _ => MatId::AIR,
+        }
+    }
+
     pub(super) fn flavor(self, g: &GasField, i: usize) -> u8 {
         if self.density(g, i) > 0 {
             self.element.0
@@ -271,6 +279,15 @@ impl GasField {
         } else if here == 0 || !local.travels() {
             self.cloud_tmp[i] = Infusion::default();
         }
+    }
+}
+
+impl Phenomena {
+    /// What colours the heavy cloud in cell `i`: [`Infusion::heavy_element`].
+    pub(super) fn element_of_heavy(&self, g: &GasField, i: usize) -> MatId {
+        self.clouds
+            .get(i)
+            .map_or(MatId::AIR, |c| c.heavy_element(g, i))
     }
 }
 
@@ -698,7 +715,8 @@ mod tests {
                 sim.active_phenomena()
                     .all(|a| a.total == 14 && a.left == remaining)
             );
-            for _ in 0..4 {
+            let turn = sim.turn().turn;
+            while sim.turn().turn == turn {
                 sim.tick(crate::TickInput::default(), &mut vec![]);
             }
         }

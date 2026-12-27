@@ -514,11 +514,11 @@ impl Sim {
 
     /// Resolve the whole pulse before checking the surviving teams. The
     /// last lives can be lost together, which is the ordinary draw case.
-    /// This is ambient heat in addition to physical contact with lava.
+    /// This is ambient heat in addition to physical contact with lava. It is what ends a match without a turn timer,
+    /// so it goes on while somebody aims.
     pub(super) fn burn_final_tide(&mut self, out: &mut Vec<SimEvent>) {
         if !self.full_lava_tide()
-            || self.stands
-            || !self.damage_tick_begins()
+            || !self.state.tick.is_multiple_of(crate::FINAL_TIDE_PERIOD)
             || (self.state.config.mode != MatchMode::Live && self.match_decided())
         {
             return;

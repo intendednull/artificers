@@ -95,7 +95,8 @@ fn medium_and_large_keep_inv3_inv4_inv5_inv6_inv8_invariants() {
                     .unwrap_or_else(|v| panic!("{label} {scene:?} tick {t}: INV-4 {v:?}"));
                 sim.check_actors()
                     .unwrap_or_else(|v| panic!("{label} {scene:?} tick {t}: INV-5/6/8 {v}"));
-                if t % 60 == 30 {
+                // Also soon after each cast, with its bodies in the air.
+                if t % 60 == 30 || t % 75 == 23 {
                     let snap = sim.snapshot();
                     let mut restored = Sim::restore(tables.clone(), &snap)
                         .unwrap_or_else(|e| panic!("{label} {scene:?} tick {t} restore: {e:?}"));

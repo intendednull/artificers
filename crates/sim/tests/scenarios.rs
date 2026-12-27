@@ -1396,8 +1396,12 @@ fn kinds_add_up_and_coats_scale_them() {
 #[test]
 fn a_status_hurts_in_its_victim_s_own_turn_only() {
     let start = |players: u8, hp: u16| {
-        let mut lv = level(vec![(60, 286), (180, 286), (300, 286), (440, 286)]);
-        set(&mut lv, 50, 287, 70, 287, PLATE);
+        let spawns = vec![(60, 286), (180, 286), (300, 286), (440, 286)];
+        // Whoever begins stands on it.
+        let me = sim::first_seat(SEED, players).0;
+        let x = spawns[usize::from(me)].0;
+        let mut lv = level(spawns);
+        set(&mut lv, x - 10, 287, x + 10, 287, PLATE);
         let mut t = plates(&[(PLATE, DamageKind::Burn, 0, Some(StatusKind::Burning))]);
         t.statuses = vec![sim::tables::StatusProps {
             kind: StatusKind::Burning,
@@ -1406,28 +1410,28 @@ fn a_status_hurts_in_its_victim_s_own_turn_only() {
             modifiers: vec![sim::tables::StatusMod::DamagePerTick(1)],
         }];
         let mut sim = seats(t, lv, config(hp, 60), players);
-        settle(&mut sim);
-        sim
+        to_action(&mut sim);
+        assert_eq!(sim.turn().active_seat, Some(SeatId(me)));
+        (sim, me)
     };
     for players in [2, 4] {
-        let mut sim = start(players, 100);
-        assert_eq!(sim.turn().active_seat, Some(SeatId(0)));
+        let (mut sim, me) = start(players, 100);
         think_and_pass(&mut sim, 0);
         assert_eq!(
-            wiz(&sim, 0).hp,
+            wiz(&sim, me).hp,
             100,
             "caught fire in this turn, hurts from the next"
         );
         for _ in 0..players {
             think_and_pass(&mut sim, 0);
         }
-        assert_eq!(wiz(&sim, 0).hp, 90, "{players} players");
+        assert_eq!(wiz(&sim, me).hp, 90, "{players} players");
     }
-    let mut sim = start(2, 10);
+    let (mut sim, me) = start(2, 10);
     for _ in 0..3 {
         think_and_pass(&mut sim, 0);
     }
-    assert_eq!(sim.needs(), Needs::Finished(Outcome::Win(TeamId(1))));
+    assert_eq!(sim.needs(), Needs::Finished(Outcome::Win(TeamId(1 - me))));
 }
 
 /// A save in the middle of a damage tick, and of a turn, goes on exactly the same.
