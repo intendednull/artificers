@@ -4765,17 +4765,18 @@ mod tests {
         use ::audio::{AudioCommand, AudioDirector, DirectorConfig, NullBackend};
         let (sim, ticks) = crate::play::tests::a_four_player_fight();
         let weight = |w: &[(sim::TickStats, Vec<SimEvent>)]| w.iter().map(|t| t.1.len()).sum();
-        let boom = |e: &&SimEvent| matches!(e, SimEvent::Explosion { .. });
+        // Most explosions first: how often the bots of the day blow something up in a moment with many
+        // events is theirs to decide.
+        let blasts_in = |w: &[(sim::TickStats, Vec<SimEvent>)]| {
+            (w.iter().flat_map(|t| &t.1))
+                .filter(|e| matches!(e, SimEvent::Explosion { .. }))
+                .count()
+        };
         let busiest: &[_] = ticks
             .windows(44)
-            .max_by_key(|w| -> (usize, usize) {
-                let blasts = w.iter().flat_map(|t| &t.1).filter(boom).count();
-                (blasts, weight(w))
-            })
+            .max_by_key(|w| -> (usize, usize) { (blasts_in(w), weight(w)) })
             .unwrap();
-        let count =
-            |f: fn(&SimEvent) -> bool| (busiest.iter().flat_map(|t| &t.1)).filter(|e| f(e)).count();
-        let blasts = count(|e| matches!(e, SimEvent::Explosion { .. }));
+        let blasts = blasts_in(busiest);
         let events_in = weight(busiest);
         assert!(blasts >= 4, "not a busy fight: {blasts} blasts");
 
