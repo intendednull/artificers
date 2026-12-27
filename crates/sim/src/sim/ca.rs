@@ -1976,6 +1976,7 @@ impl Sim {
         let tables = self.tables.clone();
         let mut next_tick: Vec<Effect> = Vec::new();
         let mut held: Vec<Effect> = Vec::new();
+        let mut shoves = super::actors::ReactionShoves::default();
         for _ in 0..EFFECTS_PER_TICK {
             let Some(e) = self.state.effects.pop_front() else {
                 break;
@@ -2008,6 +2009,7 @@ impl Sim {
                         share,
                         by,
                         chain,
+                        &mut shoves,
                         out,
                     );
                 }
@@ -2035,6 +2037,7 @@ impl Sim {
                 Effect::Conduct { x, y } => self.conduct(&tables, x, y),
             }
         }
+        self.launch_reactions(shoves);
         for e in held.into_iter().rev() {
             self.state.effects.push_front(e);
         }
