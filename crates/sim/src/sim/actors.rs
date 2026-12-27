@@ -87,6 +87,9 @@ const SEALED_CHECK_TICKS: u32 = 15;
 pub(super) const MAX_BODIES: usize = super::MAX_SEATS * crate::MAX_RAYS as usize;
 /// Explosions reach this far beyond their crater radius (Juice-2: 8 → 12 px shockwave envelope).
 const BLAST_REACH: i32 = 12;
+/// Player impulse only. Four linked kegs must still throw someone about
+/// 100 px along the bridge when just one grain supplies the impulse.
+const POWDER_SHOVE_PCT: i64 = 250;
 /// Vine Grapple reel-in speed, Fx/tick (TUNE(neon)).
 const REEL_SPEED: Fx = 6 * 256;
 /// The reel ends this close to the anchor, in pixels.
@@ -1110,7 +1113,10 @@ impl Sim {
                     // A lone powder shove has to carry a keg. Scale the player's
                     // impulse only. Bodies still get the original per-grain push.
                     if Some(blast) == t.flags.chain_blast {
-                        kick = Impulse(kick.0 * 5 / 2, kick.1 * 5 / 2);
+                        kick = Impulse(
+                            kick.0 * POWDER_SHOVE_PCT / 100,
+                            kick.1 * POWDER_SHOVE_PCT / 100,
+                        );
                     }
                     if candidate.is_none_or(|old| kick.strength() > old.strength()) {
                         *candidate = Some(kick);
@@ -1338,6 +1344,38 @@ mod tests {
         let mut shoves = ReactionShoves::default();
         sim.blast_actors(at, blast, 100, 100, 100, (0, 1), 1, chain, &mut shoves, out);
         sim.launch_reactions(shoves);
+    }
+
+    #[test]
+    fn reaction_shove_boosts_only_players_hit_by_powder() {
+        for blast in [0, 2] {
+            let mut sim = chain_scene();
+            let c = sim.state.artificers[0].centre();
+            let origin = crate::sim::spell::Origin {
+                ray: 0,
+                owner: 0,
+                book: 0,
+                slot: 0,
+                journey: sim.begin_journey(0, 0),
+                x: c.x,
+                y: c.y,
+                motion: (0, 0),
+            };
+            let mut out = Vec::new();
+            let shots = sim.cast_group(0, 0, 0).unwrap();
+            sim.launch_group(origin, 0, &shots, (1 << 14, 0), 90, &mut out);
+            let body = &mut sim.state.bodies[0];
+            (body.x, body.y, body.vx, body.vy) = (c.x << 8, c.y << 8, 0, 0);
+            // At three pixels from the centre, reach 16, weight (3*13+16)/64.
+            let raw = sim.tables.blasts[usize::from(blast)].impulse * 55 / 64;
+            detonate(&mut sim, blast, true, &mut out);
+            let player = if blast == 0 { raw * 5 / 2 } else { raw };
+            assert_eq!(sim.state.artificers[0].vx, player);
+            assert_eq!(sim.state.bodies[0].vx, raw);
+            detonate(&mut sim, blast, true, &mut out);
+            assert_eq!(sim.state.artificers[0].vx, player);
+            assert_eq!(sim.state.bodies[0].vx, raw * 2);
+        }
     }
 
     #[test]
