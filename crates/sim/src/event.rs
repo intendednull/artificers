@@ -213,6 +213,8 @@ pub enum SimEvent {
     MatchEnded {
         outcome: Outcome,
     },
+    /// The last support of an authored structure gave way.
+    SupportLost { at: Px, mat: MatId },
     /// An artificer spawned or respawned (`lives-spec.md` §1, `hub-spec.md` §5.3).
     Respawned {
         artificer: ArtificerId,
@@ -387,6 +389,8 @@ pub enum InitError {
     BadArtificers { total: u16 },
     /// A spawn outside the grid, or fewer spawns than artificers.
     BadSpawns,
+    /// The selected piece set does not fit this map.
+    BadPieces,
     /// The seat's spellbook fails `validate_spellbook`. `content::resolve` substitutes the
     /// default book first, so this means a resolve bug or a hand-built `MatchInit`.
     BadSpellbook { seat: SeatId },

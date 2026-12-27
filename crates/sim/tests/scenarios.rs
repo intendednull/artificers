@@ -103,6 +103,7 @@ fn config(hp: u16, action: u32) -> MatchConfig {
 /// A flat level (bedrock floor on the last row) with the given spawns (feet positions).
 fn level(spawns: Vec<(u16, u16)>) -> Level {
     Level {
+        piece_set: None,
         spawns,
         ..Level::flat(W, H)
     }

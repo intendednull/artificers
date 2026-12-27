@@ -2871,6 +2871,10 @@ fn events(
                     }
                 }
             }
+            SimEvent::SupportLost { at, mat } if fx.juice => {
+                let tones = j.material_tones(mat.0);
+                j.burst(px(at), 16, (16.0, 42.0), 0.85, (0.3,0.65), &tones, false, 105.0);
+            }
             SimEvent::Footstep { mat, at, .. } if fx.juice => {
                 let tones = j.material_tones(mat.0);
                 j.burst(

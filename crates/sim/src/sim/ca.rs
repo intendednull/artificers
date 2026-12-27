@@ -840,7 +840,7 @@ impl Sim {
     /// Exchanges two cells at most `flow` apart in a row, or neighbours; wakes the union of
     /// their neighbourhoods once.
     #[inline(always)]
-    fn swap(&mut self, x: u16, y: u16, nx: u16, ny: u16) {
+    pub(super) fn swap(&mut self, x: u16, y: u16, nx: u16, ny: u16) {
         let wu = usize::from(self.state.w);
         let i = usize::from(y) * wu + usize::from(x);
         let j = usize::from(ny) * wu + usize::from(nx);

@@ -654,6 +654,7 @@ fn cavern(data: &GameData, seed: u64, storm: bool) -> Level {
         .map(|&x| (x as u16, ground[x].saturating_sub(1) as u16))
         .collect();
     Level {
+        piece_set: None,
         w: W as u16,
         h: H as u16,
         cells,
@@ -671,6 +672,7 @@ pub(crate) mod match_upload {
         cells[usize::from(w) * usize::from(floor)..].fill(data.mat("Stone"));
         let init = duel_on(
             Level {
+                piece_set: None,
                 w,
                 h,
                 cells,

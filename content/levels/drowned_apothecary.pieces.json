@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "pieces": [
+    {
+      "name": "Shelf 190",
+      "mask": {
+        "at": [
+          190,
+          33
+        ],
+        "rows": [
+          "......CCC..........ww...........CCC.....",
+          "......CCC..........ww...........CCC.....",
+          "......CaC..........ww...........CoC.....",
+          "...CCCCaCCCC.......ww........CCCCoCCCC..",
+          "...CaaaaaaaC.......ww........CoooooooC..",
+          "...CaaaaaaaC.....wwwwww......CoooooooC..",
+          "...CaaaaaaaC.....wggggw......CoooooooC..",
+          "...CaaaaaaaC.....wggggw......CoooooooC..",
+          "...CaaaaaaaC.....wggggw......CoooooooC..",
+          "...CaaaaaaaC.....wggggw......CoooooooC..",
+          "...CCCCCCCCC.....wwwwww......CCCCCCCCC..",
+          "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            209,
+            12
+          ],
+          "rows": [
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "oag",
+      "fragile": true
+    },
+    {
+      "name": "Shelf 282",
+      "mask": {
+        "at": [
+          282,
+          33
+        ],
+        "rows": [
+          ".....CCC...........ww..........CCC......",
+          ".....CCC...........ww..........CCC......",
+          ".....CoC...........ww..........CaC......",
+          "..CCCCoCCCC........ww.......CCCCaCCCC...",
+          "..CoooooooC........ww.......CaaaaaaaC...",
+          "..CoooooooC......wwwwww.....CaaaaaaaC...",
+          "..CoooooooC......wggggw.....CaaaaaaaC...",
+          "..CoooooooC......wggggw.....CaaaaaaaC...",
+          "..CoooooooC......wggggw.....CaaaaaaaC...",
+          "..CoooooooC......wggggw.....CaaaaaaaC...",
+          "..CCCCCCCCC......wwwwww.....CCCCCCCCC...",
+          "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            301,
+            12
+          ],
+          "rows": [
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww",
+            "ww"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "oag",
+      "fragile": true
+    }
+  ]
+}

@@ -47,6 +47,7 @@ mod live;
 mod lives;
 mod predict;
 mod respawn;
+mod rig;
 mod restore;
 mod spell;
 mod stamp;
@@ -222,6 +223,7 @@ struct State {
     live: Option<LiveState>,
     /// Optional coarse-grid integer gas/fluid simulation (`None` when idle -> 0 bytes / 0 us).
     gas: Option<GasField>,
+    rig: Option<rig::Rig>,
 }
 
 /// Snapshot envelope.
@@ -380,6 +382,7 @@ impl Sim {
             seats as u8, // checked <= MAX_SEATS above
         );
         sim.state.config = init.config.clone();
+        sim.install_pieces(level)?;
         sim.state.books = init.seats.iter().map(|s| s.spellbook.for_sim()).collect();
         let mut id = 0u8;
         for (si, seat) in init.seats.iter().enumerate() {
@@ -502,6 +505,7 @@ impl Sim {
             mode: MatchMode::Sandbox,
             ..init.config.clone()
         };
+        sim.install_pieces(level)?;
         sim.state.books = init.seats.iter().map(|s| s.spellbook.for_sim()).collect();
         let mut id = 0u8;
         for (si, seat) in init.seats.iter().enumerate() {
@@ -554,6 +558,7 @@ impl Sim {
             turn: TurnState::sandbox(),
             live: None,
             gas: None,
+            rig: None,
         };
         let mut sim = Sim::from_state(tables, state);
         let key = ca::tick_key(seed, u32::MAX, ca::SALT_INIT);
@@ -735,6 +740,7 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_mark(2);
         self.run_effects(out);
+        self.step_pieces(out);
         #[cfg(feature = "profile")]
         self.prof_mark(3);
         self.ca_step();
@@ -839,6 +845,9 @@ impl Sim {
         );
         if let Some(live) = &s.live {
             let _ = postcard::serialize_with_flavor(live, Xxh3Flavor::new(&mut hasher));
+        }
+        if let Some(rig) = &s.rig {
+            let _ = postcard::serialize_with_flavor(rig, Xxh3Flavor::new(&mut hasher));
         }
         if let Some(gas) = &s.gas {
             gas.hash_into(&mut hasher);
@@ -1479,6 +1488,7 @@ mod tests {
         let tables = Arc::new(Tables::minimal());
         let mut init = init(11);
         init.level = crate::Level {
+            piece_set: None,
             w: MAX_W,
             h: MAX_H,
             cells: vec![crate::MatId::AIR; usize::from(MAX_W) * usize::from(MAX_H)],

@@ -477,6 +477,7 @@ impl EventLog {
             | SimEvent::Footstep { .. }
             | SimEvent::Landed { .. }
             | SimEvent::Stamp { .. }
+            | SimEvent::SupportLost { .. }
             | SimEvent::Respawned { .. } => {}
         }
     }

@@ -50,6 +50,7 @@ fn sized_duel(w: u16, h: u16) -> (Sim, MatchInfo) {
     let sx1 = w.saturating_sub(20).max(sx0 + 16).min(w.saturating_sub(10));
     let sy = (floor_y - 1) as u16;
     let level = Level {
+        piece_set: None,
         w,
         h,
         cells,

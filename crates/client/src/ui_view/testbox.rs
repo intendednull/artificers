@@ -998,6 +998,7 @@ fn build_testbox_level(tables: &Tables, slab: bool) -> Level {
     }
 
     Level {
+        piece_set: None,
         w: W,
         h: H,
         cells,

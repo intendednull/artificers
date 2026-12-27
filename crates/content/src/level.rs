@@ -724,6 +724,7 @@ impl LevelData {
     /// The sim's view: grid and spawns, no cosmetic metadata.
     pub fn to_sim(&self) -> sim::Level {
         sim::Level {
+            piece_set: crate::pieces::key(self),
             w: self.w,
             h: self.h,
             cells: self.cells.clone(),

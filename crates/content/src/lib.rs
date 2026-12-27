@@ -26,6 +26,7 @@ mod compile;
 pub mod elements;
 pub mod items;
 pub mod level;
+mod pieces;
 mod load;
 pub mod pixel;
 mod pngx;

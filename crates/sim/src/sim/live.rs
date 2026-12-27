@@ -600,6 +600,7 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_mark(2);
         self.run_effects(out);
+        self.step_pieces(out);
         #[cfg(feature = "profile")]
         self.prof_mark(3);
         let (cursor, budget) = self
