@@ -74,11 +74,16 @@ fn play(t: &Arc<Tables>, init: &MatchInit, shake: shake::Shake) -> (&'static str
     }
 }
 
+#[path = "opening_advantage/starts.rs"]
+mod starts;
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let part: usize = args[1].parse().unwrap();
     let parts: usize = args[2].parse().unwrap();
     assert!(part < parts);
+    if args.get(3).is_some_and(|x| x == "starts") {
+        return starts::scan(part, parts, args[4].parse().unwrap());
+    }
     let (t, starters) = harness::play::content().unwrap();
     let bot = SeatKind::Bot(BotKind::Tactical);
     assert_eq!(starters.len(), 5);
