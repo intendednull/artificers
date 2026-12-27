@@ -884,6 +884,7 @@ impl SnapshotEndpoint {
             seat: donor.then_some(SeatId(0)),
             token: None,
             lobby,
+            log_end: u32::MAX,
             log_from: self.session.lockstep().map_or(0, |ls| ls.next_seq()),
         });
         self.send(ServerMsg::Blob {
@@ -1236,6 +1237,7 @@ fn open_reconnect_beyond_ring_gates_the_old_world_as_soon_as_welcome_arrives() {
         seat: None,
         token: None,
         lobby,
+        log_end: u32::MAX,
         log_from: next + proto::LIVE_LOG_RING_BUNDLES as u32 + 1,
     });
     // A Welcome by itself is a legal WebSocket poll. No map or SnapshotPending yet.
@@ -1285,6 +1287,7 @@ fn open_map_interrupted_before_start_reassembles_from_offset_zero_after_reconnec
         token: None,
         lobby: lobby.clone(),
         log_from: 0,
+        log_end: u32::MAX,
     };
     let prefix = ServerMsg::Blob {
         hash,
@@ -1468,20 +1471,22 @@ fn proved_watcher_reconnects_without_casting_a_vote() {
     w.join("Bo", Role::Player);
     w.steps(3);
     w.lobby_ready();
-    w.s(0).want_watch_key().unwrap();
+    w.s(0).want_watch_ticket().unwrap();
     w.s(0).lobby_op(LobbyOp::Start).unwrap();
     w.steps(4);
-    let key = w
+    let ticket = w
         .events(0)
         .iter()
         .find_map(|e| {
-            if let SessionEvent::WatchKey(k) = e {
+            if let SessionEvent::WatchTicket(k) = e {
                 Some(k.clone())
             } else {
                 None
             }
         })
         .unwrap();
+    let key = proto::WatchKey([7; 16]);
+    assert_eq!(w.host.set_watch_key(&ticket, key.clone()), 200);
     let id = w.join("Mara", Role::Spectator);
     w.s(id).watch();
     let room = RoomCode(ROOM.into());
@@ -1518,4 +1523,113 @@ fn proved_watcher_reconnects_without_casting_a_vote() {
     }
     w.play_until_over(50_000);
     w.assert_converged();
+}
+
+/// Somebody who didn't open the room asks for the ticket. The refusal costs them nothing.
+#[test]
+fn a_refused_ticket_does_not_end_the_match_for_a_player() {
+    let mut w = World::new();
+    w.join("Ada", Role::Player);
+    let b = w.join("Bo", Role::Player);
+    w.steps(3);
+    w.lobby_ready();
+    w.s(0).lobby_op(LobbyOp::Start).unwrap();
+    w.steps(4);
+    w.s(b).want_watch_ticket().unwrap();
+    w.steps(4);
+    assert!(
+        w.events(b)
+            .contains(&SessionEvent::Error(ErrorCode::CannotWatch))
+    );
+    w.cut(b);
+    w.steps(130);
+    assert_eq!(w.s(b).state(), &SessionState::Playing);
+}
+
+/// The party asked for patience, then the room can't be reached for a while.
+#[test]
+fn a_waiting_friend_does_not_connect_without_a_pause() {
+    let tries = Rc::new(Cell::new(0usize));
+    let tries2 = Rc::clone(&tries);
+    let connect = Box::new(move || {
+        tries2.set(tries2.get() + 1);
+        let gone = TransportEvent::Closed(CloseReason::Error("502".into()));
+        if tries2.get() == 1 {
+            let nonce =
+                TransportEvent::Message(encode(&ServerMsg::WatchChallenge { nonce: [1; 16] }));
+            Scripted([TransportEvent::Open, nonce].into())
+        } else {
+            Scripted([gone].into())
+        }
+    });
+    let mut s: Session<Scripted, FakeSim, FakeFactory> = Session::new(
+        SessionConfig::new(
+            RoomCode(ROOM.into()),
+            "Mara",
+            Role::Spectator,
+            7,
+            TransportKind::Relay,
+        ),
+        connect,
+        FakeFactory::default(),
+    );
+    s.watch();
+    let mut now = 0;
+    while now < 14_000 {
+        s.pump(now);
+        if now == 160 {
+            assert!(s.watch_challenge().is_some());
+            s.watch_busy();
+        }
+        now += 16;
+    }
+    assert!(tries.get() < 10, "{} connections in 14 s", tries.get());
+}
+
+#[test]
+fn a_busy_watch_queue_retries_at_two_four_and_eight_seconds() {
+    let attempts = Rc::new(Cell::new(0));
+    let calls = Rc::clone(&attempts);
+    let connector = Box::new(move || {
+        calls.set(calls.get() + 1);
+        Scripted(
+            [
+                TransportEvent::Open,
+                TransportEvent::Message(encode(&ServerMsg::Error {
+                    code: ErrorCode::RateLimited,
+                })),
+                TransportEvent::Closed(CloseReason::Remote),
+            ]
+            .into(),
+        )
+    });
+    let mut s: Session<Scripted, FakeSim, FakeFactory> = Session::new(
+        SessionConfig::new(
+            RoomCode(ROOM.into()),
+            "Mara",
+            Role::Spectator,
+            7,
+            TransportKind::Relay,
+        ),
+        connector,
+        FakeFactory::default(),
+    );
+    s.watch();
+    for (now, n) in [
+        (0, 1),
+        (1999, 1),
+        (2000, 2),
+        (5999, 2),
+        (6000, 3),
+        (13999, 3),
+        (14000, 4),
+        (18000, 4),
+    ] {
+        s.pump(now);
+        assert_eq!(attempts.get(), n);
+    }
+    assert_eq!(
+        s.state(),
+        &SessionState::Failed(Failure::Refused(ErrorCode::RateLimited))
+    );
 }

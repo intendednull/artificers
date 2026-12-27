@@ -43,6 +43,7 @@ mod feedback;
 pub mod idle;
 pub mod parties;
 pub mod rooms;
+mod shares;
 pub mod siblings;
 pub mod statics;
 
@@ -119,6 +120,7 @@ impl Config {
 }
 
 struct App {
+    room_limiter: PartyLimiter,
     rooms: Arc<Rooms>,
     owners: Owners,
     parties: Arc<Parties>,
@@ -162,12 +164,26 @@ impl Relay {
             Arc::clone(&party_owners),
             cfg.machine_id.clone(),
         )?;
+        parties.attach_rooms(rooms.clone());
         let party_limiter = Arc::new(PartyLimiter::new(PartyRateLimits::default()));
         // Only trust `Fly-Client-IP` when deployed behind Fly Proxy (`FLY_APP_NAME` set).
         let trust_fly_client_ip = std::env::var("FLY_APP_NAME")
             .ok()
             .is_some_and(|v| !v.is_empty());
+        let room_limiter = PartyLimiter::new(PartyRateLimits {
+            create_per_window: 64,
+            ..PartyRateLimits::default()
+        });
+        room_limiter.set_concurrent_limits(PartyConcurrentLimits {
+            parties_per_v4: 48,
+            parties_per_v6_64: 48,
+            parties_per_v6_56: 96,
+            sockets_per_v4: 128,
+            sockets_per_v6_64: 128,
+            sockets_per_v6_56: 256,
+        });
         let app = Arc::new(App {
+            room_limiter,
             rooms: Arc::clone(&rooms),
             owners: Owners::new(cfg.siblings.clone()),
             parties: Arc::clone(&parties),
@@ -200,6 +216,10 @@ impl Relay {
         // Private 6PN listener ONLY: `/internal/owns` and `/internal/adopt` (contains seat/party tokens).
         let internal = Router::new()
             .route("/internal/owns", get(owns))
+            .route(
+                "/internal/watch-key",
+                post(register_watch).layer(DefaultBodyLimit::max(32)),
+            )
             .route(
                 "/internal/adopt",
                 post(adopt).layer(DefaultBodyLimit::max(MAX_ADOPT_BODY)),
@@ -313,6 +333,12 @@ impl Relay {
     }
 
     /// Advance the room pump clock for socket tests without sleeping for minutes.
+    #[doc(hidden)]
+    pub fn advance_party_for_test(&self, ms: u64) {
+        self.parties
+            .clock_offset_ms
+            .fetch_add(ms, Ordering::Relaxed);
+    }
     #[doc(hidden)]
     pub fn advance_rooms_for_test(&self, ms: u64) {
         self.rooms
@@ -459,7 +485,19 @@ fn format_join_log(machine: &str, outcome: &str, via_replay: bool, target: Optio
 }
 
 /// `POST /api/rooms`: creates a room on this Machine. `201 {"room":"XXXXXX"}`.
-async fn create_room(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+async fn create_room(
+    State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let ip = client_ip(&app, &headers, peer);
+    if !app.room_limiter.allow_create(ip) {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
+    let Some(slot) = app.room_limiter.acquire_party_slot(ip) else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    let slot = Arc::new(slot);
     if app.rooms.draining() || app.rooms.count() >= app.max_rooms {
         if was_replayed(&headers) {
             return (StatusCode::SERVICE_UNAVAILABLE, "no capacity").into_response();
@@ -475,7 +513,10 @@ async fn create_room(State(app): State<Arc<App>>, headers: HeaderMap) -> Respons
         if app.rooms.owns(&code) || app.owners.find(&code).await.is_some() {
             continue;
         }
-        if app.rooms.create(&code) {
+        if app
+            .rooms
+            .create_with_slot(&code, Some(Arc::clone(&slot)), Some(ip), app.max_rooms)
+        {
             println!("relay: room machine={} created", app.machine_id);
             let mut res = (StatusCode::CREATED, format!("{{\"room\":\"{code}\"}}")).into_response();
             res.headers_mut().insert(
@@ -500,6 +541,15 @@ async fn ws(
     {
         return ws_party(State(app), ConnectInfo(peer), upgrade, req).await;
     }
+    let ip = client_ip(&app, req.headers(), peer);
+    static ROOM_SOCKETS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1500);
+    let Ok(machine_slot) = ROOM_SOCKETS.try_acquire() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    let Some(slot) = app.room_limiter.acquire_socket_slot(ip) else {
+        println!("relay: room socket outcome=busy");
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
     let replayed = was_replayed(req.headers());
     let code = query_param(req.uri().query(), "room").and_then(normalize_code);
     if let Some(code) = &code
@@ -523,6 +573,8 @@ async fn ws(
     }
     let max = net::ws_config();
     let upgrade = upgrade
+        .read_buffer_size(4096)
+        .write_buffer_size(0)
         .max_message_size(max.max_message_size.unwrap_or(1 << 17))
         .max_frame_size(max.max_frame_size.unwrap_or(1 << 17));
     let rooms = Arc::clone(&app.rooms);
@@ -530,7 +582,8 @@ async fn ws(
     let open = app.activity.sockets.open();
     upgrade.on_upgrade(move |mut socket| async move {
         let _open = open;
-        match code.as_deref().and_then(|c| rooms.join(c)) {
+        let _slot = (slot, machine_slot);
+        match code.as_deref().and_then(|c| rooms.join_for(c, Some(ip))) {
             Some(ends) => {
                 ends.run_with_hook(socket, |msg| match msg {
                     ServerMsg::Welcome { .. } => {
@@ -1062,8 +1115,33 @@ async fn ws_party(
     })
 }
 
-/// `GET /internal/owns?room=<code>` or `GET /internal/owns?party=<code>` (private listener):
-/// `200 <machine id>` (plus `x-party-owner-state` header for parties, R3) or `404`.
+/// Install a room key on the private listener. The request body is never logged.
+async fn register_watch(
+    State(app): State<Arc<App>>,
+    uri: Uri,
+    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+) -> StatusCode {
+    let Some(code) = query_param(uri.query(), "room").and_then(normalize_code) else {
+        return StatusCode::BAD_REQUEST;
+    };
+    let Ok(bytes) = body else {
+        return StatusCode::BAD_REQUEST;
+    };
+    if bytes.len() != 32 {
+        return StatusCode::BAD_REQUEST;
+    }
+    let mut ticket = [0; 16];
+    let mut key = [0; 16];
+    ticket.copy_from_slice(&bytes[..16]);
+    key.copy_from_slice(&bytes[16..]);
+    StatusCode::from_u16(
+        app.rooms
+            .register(&code, proto::WatchTicket(ticket), proto::WatchKey(key))
+            .await,
+    )
+    .unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+}
+/// Private room and party ownership lookup. Returns the owning machine id or 404.
 async fn owns(State(app): State<Arc<App>>, req: Request) -> Response {
     let q = req.uri().query();
     if let Some(code) = query_param(q, "room").and_then(normalize_code) {

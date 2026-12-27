@@ -841,7 +841,7 @@ impl UiModel {
             self.pending = Some((p, waited));
             if waited
                 >= if self.party.watching.is_some() && p == Pending::Join {
-                    60_000
+                    90_000
                 } else {
                     PENDING_TIMEOUT_MS
                 }
@@ -859,6 +859,9 @@ impl UiModel {
         self.pending = None;
         match p {
             Pending::Create | Pending::QuickDuel | Pending::CraftDuel => self.create_failed(),
+            Pending::Join if self.party.watching.is_some() => {
+                self.join_failed(proto::ErrorCode::RateLimited)
+            }
             Pending::Join => self.join_failed(proto::ErrorCode::RoomNotFound),
             Pending::P2pInvite | Pending::P2pAnswer | Pending::P2pAccept => {
                 self.p2p_event(crate::P2pEvent::Failed(crate::P2pError::IceFailed))
@@ -1100,6 +1103,7 @@ impl UiModel {
                 self.lobby.create_name = self.profile_name.clone();
                 self.clear_errs("err.create.");
                 self.suggest_create_mode();
+                self.lobby.next_setup = None;
                 self.open(Modal::LobbyCreate);
                 Vec::new()
             }

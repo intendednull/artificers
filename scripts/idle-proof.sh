@@ -24,7 +24,7 @@ all_are() { machines | jq -e --arg s "$1" 'length >= 2 and all(.[]; .state == $s
 log=$(mktemp); test_pid=
 trap '[[ -n $test_pid ]] && kill "$test_pid" 2>/dev/null; rm -f "$log"' EXIT
 # Built first, so that the Machines don't fall asleep meanwhile.
-cargo nextest run -p relay --run-ignored only --no-run >/dev/null
+cargo nextest run -p relay --features net/wss --run-ignored only --no-run >/dev/null
 
 for id in $(machines | jq -r '.[] | select(.state != "started") | .id'); do
   curl -s -o /dev/null -m 20 -H "fly-force-instance-id: $id" "$url/healthz" || true
@@ -34,7 +34,7 @@ say "start: $(states)"
 all_are started || { echo "idle-proof: FAIL: not every Machine is awake; run it right after a deploy" >&2; exit 1; }
 began=$(date +%s)
 
-RELAY_URL=$url QUIET_SECS=$((minutes * 60)) cargo nextest run -p relay --run-ignored only \
+RELAY_URL=$url QUIET_SECS=$((minutes * 60)) cargo nextest run -p relay --features net/wss --run-ignored only \
   --no-capture -E 'test(quiet_match)' >"$log" 2>&1 &
 test_pid=$!
 last=
@@ -60,8 +60,10 @@ until all_are stopped; do
   sleep 15
 done
 say "all stopped $(($(date +%s) - left)) s after everyone left"
+# Fly leaves out an exit code of 0 and a requested stop of false.
 exits=$(machines | jq -c --argjson from "$((began * 1000))" '.[] | {id, exit: ([.events[]? | select(.type == "exit" and .timestamp >= $from)][0]
-  | {at: (.timestamp / 1000 | todate), code: .request.exit_event.exit_code, told_to: .request.exit_event.requested_stop})}')
+  | select(.request.exit_event) | {at: (.timestamp / 1000 | todate), code: (.request.exit_event.exit_code // 0),
+     told_to: (.request.exit_event.requested_stop // false)})}')
 echo "$exits"
 jq -es 'length >= 2 and all(.[]; .exit.code == 0 and .exit.told_to == false)' <<<"$exits" >/dev/null || {
   echo "idle-proof: FAIL: a Machine did not stop by itself with exit code 0" >&2; exit 1; }

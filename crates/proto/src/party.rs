@@ -33,7 +33,10 @@ use subtle::ConstantTimeEq;
 
 use crate::{ConnId, ImportError, MAX_MSG, RateLimit, RoomCode, decode, encode};
 
-/// Party wire protocol version. Checked in [`PartyClientMsg::Hello`] and [`PartyCore::import`].
+mod watching;
+pub use watching::WatchOffer;
+use watching::{MemberWatch, Watching};
+/// Party wire protocol version, checked on join and handoff.
 pub const PARTY_PROTO_VERSION: u16 = 2;
 /// Handoff format version carried in [`PartyCore::export`].
 pub const PARTY_HANDOFF_VERSION: u16 = 2;
@@ -366,7 +369,7 @@ pub enum PartyClientMsg {
     Ping,
     OfferWatch {
         room: RoomCode,
-        key: crate::WatchKey,
+        ticket: crate::WatchTicket,
     },
     SignWatch {
         room: RoomCode,
@@ -564,6 +567,7 @@ struct Conn {
 
 #[derive(Clone, Debug)]
 struct MemberSlot {
+    watch: MemberWatch,
     sign_credit: u64,
     sign_at: u64,
     id: MemberId,
@@ -586,8 +590,7 @@ impl MemberSlot {
 /// Serialised party handoff payload (private 6PN `/internal/adopt` ONLY — contains secrets).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PartyHandoff {
-    announcer: Option<MemberId>,
-    watch_key: Option<crate::WatchKey>,
+    watch: Watching,
     pub code: PartyCode,
     pub secret: PartySecret,
     /// Up to [`MAX_RETIRED_CODES`] recently rotated codes kept as aliases for offline members.
@@ -605,6 +608,7 @@ pub struct PartyHandoff {
 /// One member inside [`PartyHandoff`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HandoffMember {
+    watch: MemberWatch,
     sign_credit: u64,
     pub id: MemberId,
     pub name: String,
@@ -616,8 +620,7 @@ pub struct HandoffMember {
 /// Pure, deterministic state machine for one party (hub-spec §4).
 #[derive(Clone, Debug)]
 pub struct PartyCore {
-    announcer: Option<MemberId>,
-    watch_key: Option<crate::WatchKey>,
+    watch: Watching,
     cfg: PartyConfig,
     /// Helloed connections, ascending by [`ConnId`].
     conns: Vec<Conn>,
@@ -650,8 +653,7 @@ impl PartyCore {
             lab: None,
             practice: None,
             game: None,
-            announcer: None,
-            watch_key: None,
+            watch: Watching::default(),
         }
     }
 
@@ -695,7 +697,7 @@ impl PartyCore {
             lab: self.lab.clone(),
             practice: self.practice.clone(),
             game: self.game.clone(),
-            watchable: self.watch_key.is_some(),
+            watchable: self.watchable(),
         }
     }
 
@@ -726,6 +728,7 @@ impl PartyCore {
             .members
             .iter()
             .map(|m| HandoffMember {
+                watch: m.watch.clone(),
                 sign_credit: m.credit(now),
                 id: m.id,
                 name: m.name.clone(),
@@ -738,8 +741,7 @@ impl PartyCore {
             })
             .collect();
         let body = PartyHandoff {
-            announcer: self.announcer,
-            watch_key: self.watch_key.clone(),
+            watch: self.watch.export(now),
             code: self.cfg.code.clone(),
             secret: self.cfg.secret.clone(),
             retired_codes: self.retired_codes.clone(),
@@ -832,9 +834,7 @@ impl PartyCore {
             }
         }
 
-        if body.announcer.is_some() != body.game.is_some()
-            || (body.game.is_none() && body.watch_key.is_some())
-        {
+        if !body.watch.valid(&body) {
             return Err(ImportError::Malformed);
         }
         cfg.secret = body.secret;
@@ -842,6 +842,7 @@ impl PartyCore {
             .members
             .into_iter()
             .map(|m| MemberSlot {
+                watch: m.watch,
                 sign_credit: m.sign_credit.min(20_000),
                 sign_at: now,
                 id: m.id,
@@ -865,8 +866,7 @@ impl PartyCore {
             lab: body.lab,
             practice: body.practice,
             game: body.game,
-            announcer: body.announcer,
-            watch_key: body.watch_key,
+            watch: body.watch.imported(now),
         })
     }
 
@@ -1005,46 +1005,15 @@ impl PartyCore {
                     send_err(&mut out, from, PartyErrorCode::Malformed);
                 }
             }
-            PartyClientMsg::OfferWatch { room, key } => {
-                if self.game.as_ref() != Some(&room) || self.announcer != Some(member_id) {
-                    send_err(&mut out, from, PartyErrorCode::CannotWatch);
-                } else if self.watch_key.is_none() {
-                    self.watch_key = Some(key);
-                    self.broadcast_state(&mut out);
+            PartyClientMsg::OfferWatch { room, ticket } => {
+                if let Err(code) = self.offer(now, ci, room, ticket, fresh) {
+                    send_err(&mut out, from, code);
                 }
             }
-            PartyClientMsg::SignWatch { room, nonce } => {
-                if self.game.as_ref() != Some(&room) || self.watch_key.is_none() {
-                    send_err(&mut out, from, PartyErrorCode::CannotWatch);
-                } else if let Some(m) = self
-                    .members
-                    .iter_mut()
-                    .find(|m| m.id == member_id && m.conn == Some(from))
-                {
-                    if let Some(left) = m.credit(now).checked_sub(5000) {
-                        m.sign_credit = left;
-                        m.sign_at = now;
-                        if let Some(mac) = self
-                            .watch_key
-                            .as_ref()
-                            .and_then(|k| k.sign(&room, nonce, member_id, &m.name))
-                        {
-                            out.push(PartyOut::Send(
-                                from,
-                                PartyServerMsg::WatchProof {
-                                    room,
-                                    nonce,
-                                    member: member_id,
-                                    name: m.name.clone(),
-                                    mac,
-                                },
-                            ));
-                        }
-                    } else {
-                        send_err(&mut out, from, PartyErrorCode::RateLimited);
-                    }
-                }
-            }
+            PartyClientMsg::SignWatch { room, nonce } => match self.sign(now, from, room, nonce) {
+                Ok(proof) => out.push(PartyOut::Send(from, proof)),
+                Err(code) => send_err(&mut out, from, code),
+            },
             PartyClientMsg::Ping => {
                 out.push(PartyOut::Send(from, PartyServerMsg::Pong));
             }
@@ -1169,7 +1138,7 @@ impl PartyCore {
                 } else if secret_valid {
                     // Returning member after cold revival (old token invalidated, secret proves
                     // membership; hub-spec §4.5).
-                    match self.allocate_member(from, name, fresh) {
+                    match self.allocate_member(now, from, name, fresh) {
                         Ok(id) => id,
                         Err(e) => return refuse(out, e),
                     }
@@ -1181,7 +1150,7 @@ impl PartyCore {
                 if !secret_valid && !self.open {
                     return refuse(out, PartyErrorCode::PartyClosed);
                 }
-                match self.allocate_member(from, name, fresh) {
+                match self.allocate_member(now, from, name, fresh) {
                     Ok(id) => id,
                     Err(e) => return refuse(out, e),
                 }
@@ -1252,6 +1221,7 @@ impl PartyCore {
     /// Recycles unused `MemberId`s cleanly across `u16` wraparound (L4).
     fn allocate_member(
         &mut self,
+        now: u64,
         conn: ConnId,
         name: String,
         fresh: [u8; 16],
@@ -1273,6 +1243,7 @@ impl PartyCore {
         }
         let id = self.next_unused_member_id();
         self.members.push(MemberSlot {
+            watch: MemberWatch::at(self.watch.time(now)),
             sign_credit: 20_000,
             sign_at: 0,
             id,
@@ -1296,7 +1267,7 @@ impl PartyCore {
             if candidate == 0 {
                 candidate = 1;
             }
-            if self.announcer != Some(id) && !self.members.iter().any(|m| m.id == id) {
+            if !self.members.iter().any(|m| m.id == id) {
                 self.next_member_id = candidate;
                 return id;
             }
@@ -1481,8 +1452,7 @@ impl PartyCore {
         ));
         if accepted {
             if changed && kind == ActivityKind::Game {
-                self.announcer = Some(member_id);
-                self.watch_key = None;
+                self.clear_offers();
             }
             self.broadcast_state(out);
         }
@@ -1510,8 +1480,7 @@ impl PartyCore {
         if slot.as_ref() == Some(&room) {
             *slot = None;
             if kind == ActivityKind::Game {
-                self.announcer = None;
-                self.watch_key = None;
+                self.clear_offers();
             }
             self.broadcast_state(out);
         }
@@ -2274,10 +2243,10 @@ mod tests {
         p.handle(0, b, hello(&code, "Bo"), fresh(2));
         let room = RoomCode("AAA234".into());
         let other = RoomCode("BBB234".into());
-        let key = crate::WatchKey([73; 16]);
+        let key = crate::watch::WatchSeed(fresh(5)).for_room(&room);
         let offer = OfferWatch {
             room: room.clone(),
-            key: key.clone(),
+            ticket: crate::WatchTicket([73; 16]),
         };
         let sign = SignWatch {
             room: room.clone(),
@@ -2305,6 +2274,9 @@ mod tests {
         p.handle(0, b, offer.clone(), fresh(5));
         assert!(!p.state().watchable);
         p.handle(0, a, offer, fresh(6));
+        let call = p.next_watch_offer(0).unwrap();
+        assert_eq!(call.key, key);
+        p.watch_result(&call, 200);
         assert!(p.state().watchable);
         assert!(!encode(&p.state()).windows(16).any(|w| w == key.0));
         assert!(!format!("{p:?}").contains("73, 73, 73"));
@@ -2340,8 +2312,7 @@ mod tests {
         assert!(signed(p.handle(5000, b, sign.clone(), fresh(9))));
         let mut bytes = p.export(5000);
         let adopted = PartyCore::import(p.cfg.clone(), &bytes, 0).unwrap();
-        assert_eq!(adopted.watch_key, Some(key.clone()));
-        assert_eq!(adopted.announcer, Some(MemberId(1)));
+        assert!(adopted.state().watchable);
         bytes[4..6].copy_from_slice(&1u16.to_le_bytes());
         assert!(matches!(
             PartyCore::import(p.cfg.clone(), &bytes, 0),
@@ -2405,7 +2376,7 @@ mod tests {
                 }),
                 1 => encode(&PartyClientMsg::OfferWatch {
                     room,
-                    key: crate::WatchKey(fresh(2)),
+                    ticket: crate::WatchTicket(fresh(2)),
                 }),
                 _ => Vec::with_capacity(len),
             };

@@ -491,6 +491,7 @@ pub struct Lockstep<S> {
     d: Driver<S>,
     /// Sequence number of `log[0]` (`start_seq + 1`, or `tail_from_seq` after snapshot restore).
     base_seq: Seq,
+    log_end: Seq,
     /// Entries from `base_seq` onward; `log[i]` has sequence number `base_seq + i`.
     log: Vec<LogEntry>,
     local: Vec<SeatId>,
@@ -548,6 +549,7 @@ impl<S: LockstepSim> Lockstep<S> {
                 live_hashes: Vec::new(),
             },
             base_seq,
+            log_end: 0,
             log: Vec::new(),
             local,
             spec: None,
@@ -609,6 +611,15 @@ impl<S: LockstepSim> Lockstep<S> {
     /// `true` when driving a Live Trial or Open-Session sim (`Needs::All`).
     pub fn is_live(&self) -> bool {
         self.d.sim.is_live()
+    }
+
+    /// Refresh on each Welcome. Live streams have their own catch-up rules.
+    pub fn set_log_end(&mut self, end: Seq) {
+        self.log_end = if self.is_live() || self.d.sim.is_open_sandbox() {
+            0
+        } else {
+            end
+        };
     }
 
     /// The next sequence number this client expects. `resume_seq` on reconnect is this minus 1.
@@ -730,7 +741,7 @@ impl<S: LockstepSim> Lockstep<S> {
     /// that seat's input for one tick. None while [`MAX_UNCONFIRMED_TICKS`] wait for the room.
     pub fn local_turn(&self) -> Option<SeatId> {
         let full = |spec: &Spec<S>| spec.unconfirmed.len() >= MAX_UNCONFIRMED_TICKS;
-        if self.held || self.spec.as_ref().is_some_and(full) {
+        if self.next_seq() < self.log_end || self.held || self.spec.as_ref().is_some_and(full) {
             return None;
         }
         self.wanted()
@@ -1075,9 +1086,11 @@ impl<S: LockstepSim> Lockstep<S> {
         self.spec.is_some()
     }
 
-    /// `true` when every received entry is applied and nothing is speculative.
+    /// All promised history has arrived and been applied, with nothing speculative.
     pub fn caught_up(&self) -> bool {
-        self.spec.is_none()
+        self.next_seq() >= self.log_end
+            && !self.d.frames_pending()
+            && self.spec.is_none()
             && self.d.cursor == self.log.len()
             && self.d.live_bundle_remaining() == 0
     }
@@ -1105,6 +1118,107 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn a_page_between_two_portions_does_not_play() {
+        let start = three_seat_start();
+        let active = sim::first_seat(start.seed, 3);
+        let next = SeatId((active.0 + 1) % 3);
+        for old in [false, true] {
+            for bot in [false, true] {
+                let mut ls = Lockstep::new(
+                    FakeSim::from_start(&start, FakeRules::default()),
+                    0,
+                    vec![active, next],
+                );
+                ls.set_log_end(3);
+                let mut ev = Vec::new();
+                ls.advance(64, &mut ev);
+                if bot {
+                    ls.set_local_seats(vec![SeatId((active.0 + 2) % 3), active, next]);
+                }
+                assert_eq!(ls.local_turn(), None);
+                ls.on_log(
+                    1,
+                    if old {
+                        LogEntry::Ctl(Ctl::Forfeit(active))
+                    } else {
+                        LogEntry::Input {
+                            seat: active,
+                            turn: 0,
+                            frames: Frames::encode(&[TickInput::default(); 4]),
+                        }
+                    },
+                )
+                .unwrap();
+                ls.advance(64, &mut ev);
+                assert!(!ls.caught_up());
+                assert!(!ls.push_local(TickInput::default(), &mut ev));
+                let mut sent = vec![];
+                ls.drain_outgoing(&mut sent);
+                assert!(!sent.iter().any(|m| matches!(m, ClientMsg::Input { .. })));
+                if old {
+                    assert!(sent.iter().any(|m| matches!(m, ClientMsg::TurnHash(_))));
+                }
+                let seat = if old { next } else { active };
+                ls.on_log(
+                    2,
+                    LogEntry::Input {
+                        seat,
+                        turn: u32::from(old),
+                        frames: Frames::encode(&[TickInput::default(); 4]),
+                    },
+                )
+                .unwrap();
+                ls.advance(1, &mut ev);
+                assert!(!ls.caught_up());
+                assert_eq!(ls.local_turn(), None);
+                ls.advance(64, &mut ev);
+                assert!(ls.caught_up());
+                assert_eq!(ls.local_turn(), Some(seat));
+                assert!(ls.push_local(TickInput::default(), &mut ev));
+            }
+        }
+    }
+
+    #[test]
+    fn a_reconnect_puts_back_input_already_sent() {
+        let start = three_seat_start();
+        let active = sim::first_seat(start.seed, 3);
+        let other = SeatId((active.0 + 1) % 3);
+        let mut ls = Lockstep::new(
+            FakeSim::from_start(&start, FakeRules::default()),
+            0,
+            vec![active],
+        );
+        let mut ev = Vec::new();
+        ls.advance(64, &mut ev);
+        let input = TickInput::default();
+        for _ in 0..BATCH_TICKS {
+            assert!(ls.push_local(input, &mut ev));
+        }
+        let mut sent = vec![];
+        ls.drain_outgoing(&mut sent);
+        assert!(matches!(sent.as_slice(), [ClientMsg::Input { .. }]));
+        let tick = ls.sim().tick_count();
+        ls.set_log_end(3);
+        ls.on_log(1, LogEntry::Ctl(Ctl::SeatLeft(other))).unwrap();
+        assert_eq!(ls.rollbacks(), 1);
+        assert_eq!(ls.sim().tick_count(), tick);
+        assert!(ls.is_speculating());
+        assert_eq!(ls.local_turn(), None);
+        ls.on_log(
+            2,
+            LogEntry::Input {
+                seat: active,
+                turn: 0,
+                frames: Frames::encode(&[input; BATCH_TICKS]),
+            },
+        )
+        .unwrap();
+        assert!(ls.caught_up());
+        assert_eq!(ls.local_turn(), Some(active));
     }
 
     #[test]

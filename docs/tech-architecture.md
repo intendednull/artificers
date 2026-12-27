@@ -415,13 +415,15 @@ Implementations: `WsNative` (tokio-tungstenite, for bots and tests), `WsWeb` (`w
 - **Admin role:** the room creator administers the lobby (map, timers, kick, start). In relay rooms the role passes to the lowest seat if the admin leaves; nothing else depends on it.
 - **`Ctl::Concede(seat)`** is requested by a client with `ClientMsg::Concede(seat)` (the pause-menu forfeit) and is applied exactly like `SeatLeft`.
 - **Tokens and entropy:** a connection gets one reconnect token covering every seat it owns; bot seats move to the new admin when the admin role migrates. `RoomCore` stays pure by taking fresh random bytes from its host as an argument (the relay's OS generator, the browser's `crypto.getRandomValues`). Tokens and match seeds are those bytes, not values derived from a room secret through a non-cryptographic hash.
-- A room holds six seats. A running turn match also admits eight party watchers, independently of four pending challenges. Watchers have no seat, token, admin rights or vote. They receive no ephemeral traffic and never keep a room alive. Only local rooms accept spectator Hello. Protocol 9 keeps client messages and input bundles within 4 KiB. The server can send up to 8 KiB for Welcome, LobbyState, Start and OpenStart. Blob and snapshot chunks retain their 64 KiB limit. Validate the direction and message kind before granting extra space. Apply per-connection rate limits and close on unknown tags.
+- A room holds six seats. A running turn match also admits eight party watchers, independently of sixteen pending challenges. Watchers have no seat, token, admin rights or vote. They receive no ephemeral traffic and never keep a room alive. Only local rooms accept spectator Hello. Protocol 9 keeps client messages and input bundles within 4 KiB. The server can send up to 8 KiB for Welcome, LobbyState, Start and OpenStart. Blob and snapshot chunks retain their 64 KiB limit. Validate the direction and message kind before granting extra space. Apply per-connection rate limits and close on unknown tags.
 - A book carries up to 148 entries across seven shortcuts, including the extra rows for terrain stamps. The UI and game use the shared point budget. Per-slot titles stay in room state and are excluded from physics. Restore them from the seat roster after a snapshot join. See the [maximum roster test and migration notes](playtest/known-issues.md#workshop-review-sim-34).
 
 ### 4.4 Wire protocol
 
-Protocol 9 appends `WantWatchKey`, `Watch` and `WatchProof` to the client messages, and
-`WatchKey`, `WatchChallenge` and `Watchers` to server messages. A watcher starts with
+Protocol 9 appends `WantWatchTicket`, `Watch` and `WatchProof` to the client messages, and
+`WatchTicket`, `WatchChallenge` and `Watchers` to server messages. Welcome adds `log_end`,
+the first sequence beyond the history at admission. For turns, each new Welcome holds both
+human and bot input until that history has arrived and played. Live streams keep their own timing. A watcher starts with
 `Watch` instead of `Hello`. The room sends the roster after Welcome and whenever it changes.
 A bad proof yields only `CannotWatch`. Only Ping and the current proof are legal on a watching socket.
 A fresh challenge is due after 60 s. The room measures the 120 s maximum from challenge issue so
@@ -435,7 +437,7 @@ One binary frame per message: `[tag: u8][postcard body]`. `Hello` carries `proto
 | Direction | Messages |
 | :--- | :--- |
 | Client → sequencer | `Hello{proto, sim_id, room, token, name, role, resume_seq}`, `Lobby(op)`, `Blob{hash, offset, bytes}`, `Input{seat, turn, frames}`, `TurnHash{..}`, `Concede(seat)`, `Ephemeral(bytes)`, `Ping` |
-| Sequencer → client | `Welcome{conn, seat, token, lobby, log_from}`, `LobbyState`, `Blob{..}`, `Log{seq, entry}`, `Ephemeral{from, bytes}`, `Desync{turn}`, `Draining`, `Error{code}`, `Pong`, `ClaimToken{seat, token}` (admin only) |
+| Sequencer → client | `Welcome{conn, seat, token, lobby, log_from, log_end}`, `LobbyState`, `Blob{..}`, `Log{seq, entry}`, `Ephemeral{from, bytes}`, `Desync{turn}`, `Draining`, `Error{code}`, `Pong`, `ClaimToken{seat, token}` (admin only) |
 
 - **Live rooms add** (§4.3): client → sequencer `LiveInput{seat, frames}`, `LiveHash{..}`, `EnterSeat{start, at}`, `LeaveSeat(seat)`, `SnapshotBegin{..}`, `SnapshotChunk{..}`, `SnapshotReject{transfer_id}`, `ResetEpoch`, `TabHidden(bool)`; sequencer → client `SnapshotWanted{transfer_id, tick}`, `SnapshotPending{..}`, `SnapshotBegin{..}`, `SnapshotChunk{..}`, `SnapshotAbort{transfer_id}`. Their log entries are `OpenStart{epoch, start}` and `Bundle{first_tick, ctl, inputs}`, and `Ctl` gains `SeatJoined{seat, start, at}`. Only the two `SnapshotChunk` frames may use the 64 KB cap, and the cap is checked per direction before decoding.
 - Lobby: seats, ready flags, `MatchConfig`, each seat's spellbook and skin, the host's level. Blobs (level, skins) are content-addressed by `BlobHash` (`xxh3_128` of the canonical bytes) and capped. `BlobHash`, `MatchStart` and `SeatStart` are defined in `sim` and re-exported by `proto`, because `content::resolve` needs them and `content` may not depend on `proto`; the room checks the hash on upload and forwards blobs to joiners. Each client checks the level and reports `LobbyOp::LevelOk { level, spawns }` or `BlobBad`. A factory without a count can acknowledge the blob with `BlobOk`. The room uses the smallest reported capacity, rejects a start that fails `MatchMode::fits_map` with `MapTooSmall`, and clears the reports when the map changes. Reports survive handoff. Every peer validates the actual level at resolve time.
@@ -537,10 +539,13 @@ Phase 2, not needed for launch: **room resurrection.** Because clients hold the 
 The contract is `docs/handoff/hub-spec.md` §4; this is the architectural summary.
 
 - **A second layer beside rooms.** `PartyCore` is a pure state machine in `proto`, like `RoomCore`, hosted by the relay under a party code. A client in a party holds a **second WebSocket** (`GET /ws/party?party=<code>`) that stays open across the hub, crafting, practice and matches. The party announces room codes and signs room challenges for connected members of its current game.
-  The game announcer forwards the room creator's key with `OfferWatch`. A game change discards it.
-  `SignWatch` allows four signatures per member, then one more per five seconds. Only the member
-  receives the proof. Room and party handoffs carry the key privately, alongside creator token or
-  announcer respectively. A watcher reconnects and proves membership again.
+  At the start of a turn match, the creator forwards a ticket with `OfferWatch`. The party server
+  derives a room key from its private seed and installs it over the private listener. Only confirmation
+  by the room enables signing. The ticket binds the room to one key. Repeating that key is safe.
+  `SignWatch` allows four signatures per member, then one more per five seconds. New members
+  share four first signatures, with one restored per minute. A watcher reconnects and proves
+  membership again. The private handoffs preserve the room's ticket, key and creator token,
+  and the party's seed, confirmed room, pending offers and allowances.
 - **Its own wire version.** Party frames are versioned by `PARTY_PROTO_VERSION` (and the drain export by `PARTY_HANDOFF_VERSION`), checked in `PartyHello`. They never travel on a room socket, and the room `PROTO_VERSION` does not move for party changes.
 - **No account and no storage.** A member is a 16-byte token and a display name. The 13-character Crockford party code is derived from a 16-byte party secret with `blake3`, so a relay with no memory of a party can check that whoever revives it held the secret (`POST /api/parties/revive`, or the first `PartyHello` carrying the secret). Tokens and secrets are compared in constant time (`subtle`), redacted in `Debug` and never logged; logs carry a short hash of the code.
 - **A kick rotates the code and secret.** The old code is retired, not freed: the party keeps its last 8 and the relay answers for them, so a member who was offline returns by token and nobody can revive an old code while the party lives.

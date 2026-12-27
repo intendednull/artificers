@@ -200,6 +200,8 @@ pub(super) struct LobbyForms {
     /// The player picked `create_mode`; until then a party of three or more starts with
     /// Arcane Party.
     mode_chosen: bool,
+    /// `New Room` after a relay match: the match's rules and map, for the room being created.
+    pub(super) next_setup: Option<(sim::MatchConfig, Option<sim::BlobHash>)>,
     /// What the pending `CreateRoom` asked for.
     pub(super) creating: Option<RoomTransport>,
     pub(super) join_code: String,
@@ -622,7 +624,7 @@ impl UiModel {
         }
     }
 
-    fn submit_create(&mut self, transport: RoomTransport) -> Vec<UiEffect> {
+    pub(super) fn submit_create(&mut self, transport: RoomTransport) -> Vec<UiEffect> {
         let name = self.lobby.create_name.trim().to_owned();
         if name.is_empty() {
             self.reject(ids::ERR_CREATE_EMPTY_NAME, "Enter a display name");
@@ -854,8 +856,29 @@ impl UiModel {
                 "—".into()
             }
         });
-        // Auto-equip the player's most recently saved custom map when hosting a new room.
-        if seat == Some(lobby.admin)
+        // The room after a match plays by the same rules on the same map. A map this player does
+        // not have stays behind, with the gravity and wind that belong to it.
+        let next = self
+            .lobby
+            .next_setup
+            .take()
+            .filter(|_| kind == RoomKind::Relay && pending == Some(Pending::Create));
+        if let Some((mut cfg, level)) = next
+            && seat == Some(lobby.admin)
+            && !lobby.started
+        {
+            match level.and_then(|l| Some((l, self.arena_name(Some(l))?))) {
+                Some((level, name)) => {
+                    map_name = name;
+                    out.push(UiEffect::Lobby(LobbyOp::SetLevel(level)));
+                }
+                None => {
+                    cfg.gravity = lobby.config.gravity;
+                    cfg.wind = lobby.config.wind;
+                }
+            }
+            out.push(UiEffect::Lobby(LobbyOp::SetConfig(cfg)));
+        } else if seat == Some(lobby.admin)
             && !lobby.started
             && matches!(kind, RoomKind::Local | RoomKind::Relay | RoomKind::P2pHost)
             && let Some(slot) = self.preferred_map
@@ -1028,9 +1051,6 @@ impl UiModel {
             self.errs.clear();
             self.screen = Screen::Match { sandbox: false };
             self.hud.begin(false);
-            if self.party_host_can_offer() {
-                return vec![UiEffect::OfferWatch];
-            }
         }
         Vec::new()
     }

@@ -10,6 +10,7 @@ import { installAudit, coverCodes } from './party-e2e.mjs';
 import { matchKeepsRunning } from './feedback-e2e.mjs';
 import { assertLabHome } from './hub-e2e.mjs';
 import { describeTrace, installTrace } from './page-trace.mjs';
+import { tapTouch } from './walk-input.mjs';
 
 const HOME = 'screen.title';
 const HUD = 'screen.match_hud';
@@ -227,8 +228,9 @@ export async function runSharedLab({
     buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1,
   });
 
-  // Keep one finger from touchdown through release, including the held
-  // frame before a slingshot drag. Never fall back to a mouse click.
+  // A tap goes down and up at once: waiting for frames in between turned it into a long press on a slow page.
+  // A drag keeps one finger from touchdown through release, including the held frame before a slingshot
+  // drag. Never fall back to a mouse click.
   async function gesture(p, from, to) {
     const id = p.nextFinger++;
     const touch = (type, point) => p.send('Input.dispatchTouchEvent', {
@@ -238,15 +240,14 @@ export async function runSharedLab({
         force: type === 'touchEnd' ? 0 : 1,
       }],
     });
+    if (!to) return tapTouch(from, (type, [point]) => touch(type, point), () => frames(p));
     await touch('touchStart', from);
     try {
       await frames(p);
-      if (to) {
-        await touch('touchMove', to);
-        await frames(p);
-      }
+      await touch('touchMove', to);
+      await frames(p);
     } finally {
-      await touch('touchEnd', to ?? from);
+      await touch('touchEnd', to);
     }
     await frames(p);
   }

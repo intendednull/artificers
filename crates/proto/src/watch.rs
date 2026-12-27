@@ -3,16 +3,38 @@ use crate::{MemberId, RoomCode, valid_party_name};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WatchKey(pub [u8; 16]);
+macro_rules! secret{
+    ($vis:vis $name:ident)=>{
+        #[derive(Clone, Serialize, Deserialize)]
+        $vis struct $name(pub [u8;16]);
+        impl PartialEq for $name{
+            fn eq(&self,other:&Self)->bool{bool::from(self.0.ct_eq(&other.0))}
+        }
+        impl Eq for $name{}
+        impl std::fmt::Debug for $name{
+            fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{
+                f.write_str(concat!(stringify!($name),"([redacted])"))
+            }
+        }
+    }
+}
+secret!(pub WatchTicket);
+secret!(pub WatchKey);
+secret!(pub(crate) WatchSeed);
+
+impl WatchSeed {
+    pub(crate) fn for_room(&self, room: &RoomCode) -> WatchKey {
+        let mut material = self.0.to_vec();
+        material.extend_from_slice(room.0.as_bytes());
+        let derived = blake3::derive_key("artificers 2026 watch key v1", &material);
+        let mut key = [0; 16];
+        key.copy_from_slice(&derived[..16]);
+        WatchKey(key)
+    }
+}
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchMac(pub [u8; 32]);
 
-impl std::fmt::Debug for WatchKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("WatchKey([redacted])")
-    }
-}
 impl std::fmt::Debug for WatchMac {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("WatchMac([redacted])")

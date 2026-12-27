@@ -3,6 +3,8 @@
 use net::{Transport, TransportEvent, WsNative};
 use proto::*;
 use relay::{Config, Relay, siblings::Siblings};
+#[path = "common/registration.rs"]
+mod registration;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
@@ -15,12 +17,15 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 fn start(rt: &tokio::runtime::Runtime, id: &str) -> Relay {
+    start_with(rt, id, Siblings::None)
+}
+fn start_with(rt: &tokio::runtime::Runtime, id: &str, siblings: Siblings) -> Relay {
     rt.block_on(Relay::start(Config {
         addr: "127.0.0.1:0".into(),
         internal_addr: "127.0.0.1:0".into(),
         static_dir: std::env::temp_dir().join("watch-test-empty"),
         machine_id: id.into(),
-        siblings: Siblings::None,
+        siblings,
         max_rooms: 8,
     }))
     .unwrap()
@@ -89,7 +94,7 @@ fn player(r: &Relay, code: &RoomCode, token: Option<SeatToken>) -> (WsNative, Se
 fn lobby(s: &mut WsNative, op: LobbyOp) {
     s.send(&encode(&ClientMsg::Lobby(op))).unwrap();
 }
-fn game(r: &Relay) -> (RoomCode, WsNative, WsNative, SeatToken, WatchKey) {
+fn game(r: &Relay) -> (RoomCode, WsNative, WsNative, SeatToken, WatchTicket) {
     let code = RoomCode(
         post(r, "rooms")
             .trim_start_matches("{\"room\":\"")
@@ -112,9 +117,9 @@ fn game(r: &Relay) -> (RoomCode, WsNative, WsNative, SeatToken, WatchKey) {
     });
     lobby(&mut a, LobbyOp::Start);
     room(&mut a, |m| matches!(m, ServerMsg::Log { .. }).then_some(()));
-    a.send(&encode(&ClientMsg::WantWatchKey)).unwrap();
+    a.send(&encode(&ClientMsg::WantWatchTicket)).unwrap();
     let k = room(&mut a, |m| match m {
-        ServerMsg::WatchKey(k) => Some(k),
+        ServerMsg::WatchTicket(k) => Some(k),
         _ => None,
     });
     (code, a, b, token, k)
@@ -166,13 +171,14 @@ fn ping(s: &mut WsNative) {
 }
 
 #[test]
-fn a_player_returns_with_eight_watchers_and_four_asked() {
+fn a_player_returns_with_eight_watchers_and_sixteen_asked() {
     let rt = runtime();
     let r = start(&rt, "m-room");
-    let (code, _a, mut b, token, k) = game(&r);
+    let (code, _a, mut b, token, ticket) = game(&r);
+    let k = registration::install(r.internal_addr, &code.0, &ticket);
     b.close();
     let mut sockets: Vec<_> = (1..=8).map(|i| watcher(&r, &code, &k, i)).collect();
-    sockets.extend((0..4).map(|_| ask(&r, &code).0));
+    sockets.extend((0..16).map(|_| ask(&r, &code).0));
     let (mut back, t) = player(&r, &code, Some(token.clone()));
     assert_eq!(t, token);
     room(&mut back, |m| {
@@ -183,8 +189,12 @@ fn a_player_returns_with_eight_watchers_and_four_asked() {
 fn a_kicked_member_is_out_within_two_minutes() {
     let rt = runtime();
     let r = start(&rt, "m-room");
-    let p = start(&rt, "m-party");
-    let (code, mut a, mut b, _, key) = game(&r);
+    let p = start_with(
+        &rt,
+        "m-party",
+        Siblings::Static(vec![r.internal_addr.to_string()]),
+    );
+    let (code, mut a, mut b, _, ticket) = game(&r);
     let (party, _) = relay::parties::parse_revive_json(post(&p, "parties").as_bytes()).unwrap();
     let join = |name: &str| {
         let mut s = connect(&p, &format!("party={}", party.0));
@@ -215,11 +225,11 @@ fn a_kicked_member_is_out_within_two_minutes() {
     .unwrap();
     host.send(&encode(&PartyClientMsg::OfferWatch {
         room: code.clone(),
-        key: key.clone(),
+        ticket: ticket.clone(),
     }))
     .unwrap();
     wait(&mut friend, |b| {
-        assert!(!b.windows(16).any(|v| v == key.0));
+        assert!(!b.windows(16).any(|v| v == ticket.0));
         matches!(decode_party_server(b).unwrap(),PartyServerMsg::State(state) if state.watchable)
             .then_some(())
     });
@@ -264,7 +274,8 @@ fn a_kicked_member_is_out_within_two_minutes() {
 fn a_room_with_only_watchers_closes() {
     let rt = runtime();
     let r = start(&rt, "m-room");
-    let (code, mut a, mut b, _, k) = game(&r);
+    let (code, mut a, mut b, _, ticket) = game(&r);
+    let k = registration::install(r.internal_addr, &code.0, &ticket);
     let mut w = watcher(&r, &code, &k, 1);
     a.close();
     b.close();
@@ -305,4 +316,391 @@ fn a_room_with_only_watchers_closes() {
     assert!(!asleep(1, idle));
     assert!(!asleep(0, Duration::ZERO));
     assert!(asleep(r.rooms().0, idle));
+}
+
+/// The socket is open before the room's time is up, the Hello comes right after it.
+#[test]
+fn an_open_socket_at_the_end_of_the_empty_time() {
+    let rt = runtime();
+    let r = start(&rt, "m-room");
+    let (code, mut a, mut b, token, _) = game(&r);
+    a.close();
+    b.close();
+    std::thread::sleep(Duration::from_millis(500));
+    r.advance_rooms_for_test(149_000);
+    let mut s = connect(&r, &format!("room={}", code.0));
+    std::thread::sleep(Duration::from_millis(1500));
+    s.send(&encode(&ClientMsg::Hello {
+        proto: PROTO_VERSION,
+        sim_id: 1,
+        room: code,
+        role: Role::Player,
+        name: "Ada".into(),
+        token: Some(token),
+        resume_seq: None,
+    }))
+    .unwrap();
+    room(&mut s, |m| {
+        matches!(m, ServerMsg::Welcome { .. }).then_some(())
+    });
+}
+
+#[test]
+fn the_key_route_is_private() {
+    let rt = runtime();
+    let r = start(&rt, "room");
+    let (code, _a, _b, _, ticket) = game(&r);
+    assert_ne!(registration::post(r.addr, &code.0, &[0; 32]), 200);
+    for n in [0, 31, 33] {
+        assert_eq!(
+            registration::post(r.internal_addr, &code.0, &vec![0; n]),
+            400
+        );
+    }
+    assert_eq!(registration::post(r.internal_addr, &code.0, &[0; 32]), 403);
+    let _ = registration::install(r.internal_addr, &code.0, &ticket);
+    let mut conflict = ticket.0.to_vec();
+    conflict.extend([5; 16]);
+    assert_eq!(registration::post(r.internal_addr, &code.0, &conflict), 409);
+}
+
+#[test]
+fn asked_sockets_retire_before_the_next_challenge() {
+    let rt = runtime();
+    let r = start(&rt, "room");
+    let (code, _a, _b, _, _) = game(&r);
+    let mut waiting: Vec<_> = (0..16).map(|_| ask(&r, &code).0).collect();
+    let mut silent: Vec<_> = (0..12)
+        .map(|_| connect(&r, &format!("room={}", code.0)))
+        .collect();
+    let another = ask(&r, &code).0;
+    let limited = |s: &mut WsNative| {
+        room(s, |m| {
+            matches!(
+                m,
+                ServerMsg::Error {
+                    code: ErrorCode::RateLimited
+                }
+            )
+            .then_some(())
+        })
+    };
+    limited(&mut waiting[0]);
+    waiting.push(another);
+    silent.extend((0..18).map(|_| connect(&r, &format!("room={}", code.0))));
+    for s in waiting.iter_mut().skip(1).take(15) {
+        limited(s);
+    }
+    let fresh: Vec<_> = (0..16).map(|_| ask(&r, &code).0).collect();
+    assert_eq!(fresh.len(), 16);
+}
+
+#[test]
+fn silent_sockets_cannot_keep_an_empty_room() {
+    let rt = runtime();
+    let r = start(&rt, "room");
+    let (code, mut a, mut b, _, _) = game(&r);
+    a.close();
+    b.close();
+    std::thread::sleep(Duration::from_millis(300));
+    let mut silent = Vec::new();
+    for _ in 0..16 {
+        silent.push(connect(&r, &format!("room={}", code.0)));
+        r.advance_rooms_for_test(10_000);
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    let end = Instant::now() + Duration::from_secs(2);
+    while r.rooms().0 != 0 {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn new_party(p: &Relay) -> PartyCode {
+    relay::parties::parse_revive_json(post(p, "parties").as_bytes())
+        .unwrap()
+        .0
+}
+fn member(
+    p: &Relay,
+    code: &PartyCode,
+    token: Option<MemberToken>,
+    name: &str,
+) -> (WsNative, MemberToken, bool) {
+    let mut s = connect(p, &format!("party={}", code.0));
+    s.send(&encode(&PartyClientMsg::Hello {
+        proto: PARTY_PROTO_VERSION,
+        code: code.clone(),
+        token,
+        secret: None,
+        name: name.into(),
+    }))
+    .unwrap();
+    let (token, ready) = wait(&mut s, |bytes| match decode_party_server(bytes).unwrap() {
+        PartyServerMsg::Welcome { token, state, .. } => Some((token, state.watchable)),
+        _ => None,
+    });
+    (s, token, ready)
+}
+fn offer(s: &mut WsNative, room: &RoomCode, ticket: WatchTicket) {
+    s.send(&encode(&PartyClientMsg::AnnounceActivity {
+        kind: ActivityKind::Game,
+        room: room.clone(),
+        replacing: None,
+    }))
+    .unwrap();
+    s.send(&encode(&PartyClientMsg::OfferWatch {
+        room: room.clone(),
+        ticket,
+    }))
+    .unwrap();
+    s.send(&encode(&PartyClientMsg::Ping)).unwrap();
+    wait(s, |bytes| {
+        matches!(decode_party_server(bytes).unwrap(), PartyServerMsg::Pong).then_some(())
+    });
+}
+fn ready(s: &mut WsNative) {
+    wait(s, |bytes| {
+        matches!(decode_party_server(bytes).unwrap(),PartyServerMsg::State(state) if state.watchable).then_some(())
+    });
+}
+fn sign(s: &mut WsNative, code: &RoomCode, nonce: [u8; 16]) -> ClientMsg {
+    s.send(&encode(&PartyClientMsg::SignWatch {
+        room: code.clone(),
+        nonce,
+    }))
+    .unwrap();
+    wait(s, |bytes| match decode_party_server(bytes).unwrap() {
+        PartyServerMsg::WatchProof {
+            member,
+            name,
+            mac,
+            nonce: n,
+            room,
+        } if n == nonce && room == *code => Some(ClientMsg::WatchProof { member, name, mac }),
+        _ => None,
+    })
+}
+fn view(r: &Relay, s: &mut WsNative, code: &RoomCode) -> WsNative {
+    let (mut w, n) = ask(r, code);
+    let ClientMsg::WatchProof { member, name, mac } = sign(s, code, n) else {
+        unreachable!()
+    };
+    admit(&mut w, member, name, mac);
+    w
+}
+fn drain(rt: &tokio::runtime::Runtime, r: &Relay) {
+    r.set_handoff_deadline_ms(0);
+    r.drain();
+    rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(6), r.drained())
+            .await
+            .unwrap()
+    });
+}
+
+#[test]
+fn both_servers_move_and_a_watcher_returns() {
+    let rt = runtime();
+    let dest = start(&rt, "destination");
+    let src = start_with(
+        &rt,
+        "origin",
+        Siblings::Static(vec![dest.internal_addr.to_string()]),
+    );
+    let (code, _a, _b, token, ticket) = game(&src);
+    let group = new_party(&src);
+    let (mut host, _, _) = member(&src, &group, None, "Ada");
+    let (mut friend, credential, _) = member(&src, &group, None, "Mara");
+    offer(&mut host, &code, ticket);
+    ready(&mut friend);
+    let mut old = view(&src, &mut friend, &code);
+    ping(&mut old);
+    drain(&rt, &src);
+    let (mut returned, _) = player(&dest, &code, Some(token));
+    let (mut friend, _, available) = member(&dest, &group, Some(credential), "Mara");
+    assert!(available);
+    let mut viewer = view(&dest, &mut friend, &code);
+    ping(&mut viewer);
+    room(&mut returned, |m| {
+        matches!(m,ServerMsg::Watchers(n) if n==["Mara"]).then_some(())
+    });
+}
+
+#[test]
+fn the_room_moves_while_the_party_waits() {
+    for move_party in [false, true] {
+        let rt = runtime();
+        let dest = start(&rt, "destination");
+        let siblings = Siblings::Static(vec![dest.internal_addr.to_string()]);
+        let src = start_with(&rt, "source", siblings.clone());
+        let p = start_with(&rt, "party", siblings);
+        let (code, _a, _b, token, ticket) = game(&src);
+        let party = new_party(&p);
+        let (mut host, credential, _) = member(&p, &party, None, "Ada");
+        offer(&mut host, &code, ticket);
+        if move_party {
+            drain(&rt, &p);
+            let (back, _, available) = member(&dest, &party, Some(credential), "Ada");
+            assert!(!available);
+            host = back;
+        }
+        drain(&rt, &src);
+        let (_back, _) = player(&dest, &code, Some(token));
+        ready(&mut host);
+        let mut viewer = view(&dest, &mut host, &code);
+        ping(&mut viewer);
+    }
+}
+
+#[test]
+fn four_friends_who_start_at_once_are_still_there_after_five_minutes() {
+    let rt = runtime();
+    let r = start(&rt, "room");
+    let p = start_with(
+        &rt,
+        "party",
+        Siblings::Static(vec![r.internal_addr.to_string()]),
+    );
+    let (code, mut a, mut b, _, ticket) = game(&r);
+    let party = new_party(&p);
+    let (mut host, _, _) = member(&p, &party, None, "Ada");
+    let mut friends: Vec<_> = (0..4)
+        .map(|i| member(&p, &party, None, &format!("Mara{i}")).0)
+        .collect();
+    let start = Instant::now();
+    offer(&mut host, &code, ticket);
+    ready(&mut friends[0]);
+    let mut viewers: Vec<_> = friends.iter_mut().map(|f| view(&r, f, &code)).collect();
+    assert!(start.elapsed() < Duration::from_secs(2));
+    for step in 1..=60 {
+        p.advance_party_for_test(5000);
+        r.advance_rooms_for_test(5000);
+        ping(&mut a);
+        ping(&mut b);
+        host.send(&encode(&PartyClientMsg::Ping)).unwrap();
+        wait(&mut host, |b| {
+            matches!(decode_party_server(b).unwrap(), PartyServerMsg::Pong).then_some(())
+        });
+        for (f, v) in friends.iter_mut().zip(&mut viewers) {
+            f.send(&encode(&PartyClientMsg::Ping)).unwrap();
+            wait(f, |b| {
+                matches!(decode_party_server(b).unwrap(), PartyServerMsg::Pong).then_some(())
+            });
+            v.send(&encode(&ClientMsg::Ping)).unwrap();
+            if step % 12 == 0 {
+                let n = room(v, |m| match m {
+                    ServerMsg::WatchChallenge { nonce } => Some(nonce),
+                    _ => None,
+                });
+                v.send(&encode(&sign(f, &code, n))).unwrap();
+            }
+            room(v, |m| matches!(m, ServerMsg::Pong).then_some(()));
+        }
+    }
+    for v in &mut viewers {
+        ping(v);
+    }
+}
+
+#[test]
+fn a_kicked_creator_cannot_admit_anyone() {
+    let rt = runtime();
+    let r = start(&rt, "room");
+    let (code, mut a, _b, _, ticket) = game(&r);
+    let party = new_party(&r);
+    let (mut creator, _, _) = member(&r, &party, None, "Ada");
+    let (mut friend, _, _) = member(&r, &party, None, "Mara");
+    offer(&mut creator, &code, ticket.clone());
+    ready(&mut friend);
+    let mut w = view(&r, &mut friend, &code);
+    creator
+        .send(&encode(&PartyClientMsg::TransferLeader(MemberId(2))))
+        .unwrap();
+    wait(&mut friend, |b| {
+        matches!(decode_party_server(b).unwrap(),PartyServerMsg::State(s) if s.leader==MemberId(2))
+            .then_some(())
+    });
+    friend
+        .send(&encode(&PartyClientMsg::Kick(MemberId(1))))
+        .unwrap();
+    wait(&mut creator, |b| {
+        matches!(decode_party_server(b).unwrap(), PartyServerMsg::Kicked).then_some(())
+    });
+    for id in [2, 9] {
+        let (mut attempt, nonce) = ask(&r, &code);
+        let member = MemberId(id);
+        let mac = WatchKey(ticket.0)
+            .sign(&code, nonce, member, "Mara")
+            .unwrap();
+        attempt
+            .send(&encode(&ClientMsg::WatchProof {
+                member,
+                name: "Mara".into(),
+                mac,
+            }))
+            .unwrap();
+        room(&mut attempt, |m| {
+            matches!(
+                m,
+                ServerMsg::Error {
+                    code: ErrorCode::CannotWatch
+                }
+            )
+            .then_some(())
+        });
+        ping(&mut w);
+    }
+    ping(&mut a);
+}
+
+#[test]
+fn a_silent_room_server_does_not_delay_the_party() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let rt = runtime();
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let peer = rt.spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") && head.len() < 2048 {
+                let Ok(b) = s.read_u8().await else {
+                    break;
+                };
+                head.push(b);
+            }
+            if head.starts_with(b"GET /internal/owns?room=") {
+                let _ = s
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 6\r\n\r\nremote",
+                    )
+                    .await;
+            } else if head.starts_with(b"POST /internal/watch-key?") {
+                let _ = tx.try_send(());
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                drop(s);
+            } else {
+                let _ = s
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+            }
+        }
+    });
+    let p = start_with(&rt, "party", Siblings::Static(vec![addr.to_string()]));
+    let party = new_party(&p);
+    let (mut host, _, _) = member(&p, &party, None, "Ada");
+    offer(&mut host, &RoomCode("ABC123".into()), WatchTicket([7; 16]));
+    rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let t = Instant::now();
+    host.send(&encode(&PartyClientMsg::Ping)).unwrap();
+    wait(&mut host, |b| {
+        matches!(decode_party_server(b).unwrap(), PartyServerMsg::Pong).then_some(())
+    });
+    assert!(t.elapsed() < Duration::from_secs(1));
+    peer.abort();
 }

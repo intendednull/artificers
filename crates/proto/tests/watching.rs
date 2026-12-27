@@ -3,6 +3,7 @@ use proto::*;
 const A: ConnId = ConnId(1);
 const B: ConnId = ConnId(2);
 const W: ConnId = ConnId(3);
+const TICKET: WatchTicket = WatchTicket([36; 16]);
 const KEY: WatchKey = WatchKey([73; 16]);
 fn code() -> RoomCode {
     RoomCode("ABC123".into())
@@ -50,9 +51,10 @@ fn lobby() -> RoomCore {
         r.handle(0, c, hello(None, Role::Player), [c.0 as u8; 16]);
     }
     assert_eq!(
-        r.handle(0, A, ClientMsg::WantWatchKey, KEY.0),
-        [Out::Send(A, ServerMsg::WatchKey(KEY))]
+        r.handle(0, A, ClientMsg::WantWatchTicket, TICKET.0),
+        [Out::Send(A, ServerMsg::WatchTicket(TICKET))]
     );
+    assert_eq!(r.set_watch_key(&TICKET, KEY), 200);
     r
 }
 fn playing() -> RoomCore {
@@ -158,7 +160,7 @@ fn every_message_of_a_watcher_leaves_the_match_untouched() {
         SnapshotReject { .. } => SnapshotReject { transfer_id: 1 },
         ResetEpoch => ResetEpoch,
         TabHidden(_) => TabHidden(true),
-        WantWatchKey => WantWatchKey,
+        WantWatchTicket => WantWatchTicket,
         Watch { .. } => watch(),
         WatchProof { .. } => proof(0, 1),
     ) {
@@ -233,7 +235,7 @@ fn a_player_who_gives_up_the_seat_does_not_stay() {
     assert_eq!(r.player_connections(), 1);
 }
 #[test]
-fn a_player_returns_with_eight_watchers_and_four_asked() {
+fn a_player_returns_with_eight_watchers_and_sixteen_asked() {
     let mut r = playing();
     r.closed(0, B);
     for i in 3..11 {
@@ -243,22 +245,22 @@ fn a_player_returns_with_eight_watchers_and_four_asked() {
         join(&mut r, ConnId(11), 11),
         denied(ConnId(11), ErrorCode::RoomFull)
     );
-    for i in 12..16 {
+    for i in 12..28 {
         ask(&mut r, ConnId(i), i as u8);
     }
     assert_eq!(
-        r.handle(0, ConnId(16), watch(), [0; 16]),
-        denied(ConnId(16), ErrorCode::RateLimited)
+        r.handle(0, ConnId(28), watch(), [0; 16]),
+        denied(ConnId(28), ErrorCode::RateLimited)
     );
     let out = r.handle(
         0,
-        ConnId(17),
+        ConnId(29),
         hello(Some(SeatToken([2; 16])), Role::Player),
         [0; 16],
     );
     assert!(seat_returned(&out));
     assert!(out.contains(&Out::Send(
-        ConnId(17),
+        ConnId(29),
         ServerMsg::Watchers(vec!["Mara".into(); 8])
     )));
 }
@@ -271,14 +273,14 @@ fn a_second_connection_of_a_member_replaces_the_first() {
     assert!(!out.contains(&Out::Close(ConnId(4))));
 }
 #[test]
-fn the_key_is_nowhere_but_with_the_creator_and_the_party() {
+fn no_page_ever_receives_the_key() {
     let mut r = playing();
-    let out = r.handle(0, A, ClientMsg::WantWatchKey, [0; 16]);
-    assert_eq!(out, [Out::Send(A, ServerMsg::WatchKey(KEY))]);
+    let out = r.handle(0, A, ClientMsg::WantWatchTicket, [0; 16]);
+    assert_eq!(out, [Out::Send(A, ServerMsg::WatchTicket(TICKET))]);
     assert!(!format!("{out:?} {r:?}").contains("73, 73, 73"));
     assert!(no_key(&encode(&r.lobby())));
     assert_eq!(
-        r.handle(0, B, ClientMsg::WantWatchKey, [0; 16]),
+        r.handle(0, B, ClientMsg::WantWatchTicket, [0; 16]),
         [Out::Send(
             B,
             ServerMsg::Error {
@@ -407,7 +409,7 @@ fn negative_controls_detect_bad_room_observations() {
     assert!(!no_owners(&changed));
     assert!(!still_playing(RoomPhase::Over));
     assert!(!seat_returned(&denied(B, ErrorCode::RoomFull)));
-    assert!(!no_key(&encode(&ServerMsg::WatchKey(KEY))));
+    assert!(!no_key(&encode(&KEY)));
 }
 
 #[test]
@@ -484,4 +486,47 @@ fn old_handoffs_and_clients_are_refused_before_any_roster() {
             denied(W, ErrorCode::VersionMismatch)
         );
     }
+}
+
+#[test]
+fn a_ticket_sets_one_key() {
+    let mut r = RoomCore::new(RoomConfig::new(code(), RoomKind::Relay));
+    r.handle(0, A, hello(None, Role::Player), [1; 16]);
+    assert_eq!(r.set_watch_key(&TICKET, KEY), 403);
+    r.handle(0, A, ClientMsg::WantWatchTicket, TICKET.0);
+    assert_eq!(r.set_watch_key(&WatchTicket([37; 16]), KEY), 403);
+    assert_eq!(r.set_watch_key(&TICKET, KEY), 200);
+    assert_eq!(r.set_watch_key(&TICKET, KEY), 200);
+    assert_eq!(r.set_watch_key(&TICKET, WatchKey([53; 16])), 409);
+    let mut adopted =
+        RoomCore::import(RoomConfig::new(code(), RoomKind::Relay), &r.export(0), 100).unwrap();
+    assert_eq!(adopted.set_watch_key(&TICKET, KEY), 200);
+    adopted.handle(
+        101,
+        W,
+        hello(Some(SeatToken([1; 16])), Role::Player),
+        [3; 16],
+    );
+    assert_eq!(
+        adopted.handle(102, W, ClientMsg::WantWatchTicket, [9; 16]),
+        [Out::Send(W, ServerMsg::WatchTicket(TICKET))]
+    );
+}
+#[test]
+fn a_live_trial_cannot_be_watched_yet() {
+    let mut r = lobby();
+    let mut config = MatchConfig::duel();
+    config.mode = MatchMode::Live;
+    let level = BlobHash(17);
+    for op in [LobbyOp::SetConfig(config), LobbyOp::SetLevel(level)] {
+        r.handle(0, A, ClientMsg::Lobby(op), [0; 16]);
+    }
+    for c in [A, B] {
+        for op in [LobbyOp::BlobOk(level), LobbyOp::SetReady(true)] {
+            r.handle(0, c, ClientMsg::Lobby(op), [0; 16]);
+        }
+    }
+    r.handle(0, A, ClientMsg::Lobby(LobbyOp::Start), [0; 16]);
+    assert!(r.is_live());
+    assert_eq!(join(&mut r, W, 1), denied(W, ErrorCode::CannotWatch));
 }

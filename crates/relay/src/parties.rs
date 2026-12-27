@@ -129,16 +129,16 @@ pub fn extract_client_ip(
 
 /// Rate-limit / concurrent-cap key: IPv4 `/32` or IPv6 `/64` prefix (H2, R2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum IpKey {
+pub(crate) enum IpKey {
     V4([u8; 4]),
     V6Prefix([u8; 8]),
 }
 
 /// Aggregate IPv6 `/56` prefix key (stops a residential `/56` from multiplying limits by 256x, R2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct V6Prefix56([u8; 7]);
+pub(crate) struct V6Prefix56([u8; 7]);
 
-fn ip_key(ip: IpAddr) -> IpKey {
+pub(crate) fn ip_key(ip: IpAddr) -> IpKey {
     match canonical_ip(ip) {
         IpAddr::V4(v4) => IpKey::V4(v4.octets()),
         IpAddr::V6(v6) => {
@@ -150,7 +150,7 @@ fn ip_key(ip: IpAddr) -> IpKey {
     }
 }
 
-fn ip_v6_56_key(ip: IpAddr) -> Option<V6Prefix56> {
+pub(crate) fn ip_v6_56_key(ip: IpAddr) -> Option<V6Prefix56> {
     match canonical_ip(ip) {
         IpAddr::V4(_) => None,
         IpAddr::V6(v6) => {
@@ -1431,6 +1431,9 @@ struct Spawn {
 
 /// Every active party on this Machine.
 pub struct Parties {
+    rooms: std::sync::OnceLock<Arc<crate::rooms::Rooms>>,
+    room_owners: crate::siblings::Owners,
+    pub(crate) clock_offset_ms: AtomicU64,
     map: Mutex<BTreeMap<String, Entry>>,
     spawn: mpsc::UnboundedSender<Spawn>,
     next_instance_id: AtomicU64,
@@ -1449,6 +1452,19 @@ pub struct Parties {
 }
 
 impl Parties {
+    pub(crate) fn attach_rooms(&self, rooms: Arc<crate::rooms::Rooms>) {
+        let _ = self.rooms.set(rooms);
+    }
+    async fn register_watch(&self, offer: &proto::WatchOffer) -> u16 {
+        if let Some(rooms) = self.rooms.get()
+            && rooms.owns(&offer.room.0)
+        {
+            return rooms
+                .register(&offer.room.0, offer.ticket.clone(), offer.key.clone())
+                .await;
+        }
+        self.room_owners.register_watch(offer).await
+    }
     pub fn start(
         entropy: Entropy,
         clock: Clock,
@@ -1458,6 +1474,9 @@ impl Parties {
     ) -> std::io::Result<Arc<Parties>> {
         let (tx, mut rx) = mpsc::unbounded_channel::<Spawn>();
         let parties = Arc::new(Parties {
+            rooms: std::sync::OnceLock::new(),
+            room_owners: crate::siblings::Owners::new(siblings.clone()),
+            clock_offset_ms: AtomicU64::new(0),
             map: Mutex::new(BTreeMap::new()),
             spawn: tx,
             next_instance_id: AtomicU64::new(1),
@@ -1929,6 +1948,7 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
     let entropy_parties = Arc::clone(&parties);
     let entropy = Box::new(move || entropy_parties.entropy.bytes16());
     let mut host = PartyHost::from_party(party, entropy);
+    let mut pending: Option<tokio::sync::oneshot::Receiver<(proto::WatchOffer, u16)>> = None;
     host.set_unwelcomed_timeout_ms(parties.hello_timeout_ms.load(Ordering::Relaxed));
     let started_at = parties.clock.now();
     let mut empty_since = started_at;
@@ -1965,7 +1985,24 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
         while let Ok(t) = joins.try_recv() {
             let _ = host.accept(t);
         }
-        let now = parties.clock.now();
+        let now = parties
+            .clock
+            .now()
+            .saturating_add(parties.clock_offset_ms.load(Ordering::Relaxed));
+        if let Some(rx) = &mut pending {
+            match rx.try_recv() {
+                Ok((offer, status)) => {
+                    println!(
+                        "relay: watch machine={} outcome={status}",
+                        parties.machine_id
+                    );
+                    host.watch_result(now, &offer, status);
+                    pending = None;
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => pending = None,
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
+            }
+        }
 
         if revived
             && ever_joined
@@ -2043,6 +2080,25 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
                     code = new_code.0;
                 }
             }
+        }
+        if pending.is_none()
+            && !parties.draining()
+            && let Some(offer) = host.next_watch_offer(now)
+        {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            pending = Some(rx);
+            let service = parties.clone();
+            let wake = wake.clone();
+            tokio::task::spawn_local(async move {
+                let status = tokio::time::timeout(
+                    Duration::from_millis(1500),
+                    service.register_watch(&offer),
+                )
+                .await
+                .unwrap_or(503);
+                let _ = tx.send((offer, status));
+                wake.notify_one();
+            });
         }
         if host.party().member_count() > 0 {
             ever_joined = true;

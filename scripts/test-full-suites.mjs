@@ -26,10 +26,11 @@ test('the release checks on GitHub run every part', () => {
 
 test('friends meet in the Lab on a desktop and on a phone', () => {
   const walks = Object.values(plan(found)).filter((p) => p.walk);
-  assert.equal(walks.length, 2);
-  assert(walks.every(p => p.walk.includes('--watching')));
-  assert(walks.every((p) => p.walk.includes('--shared-lab') && p.walk.includes('--meet')));
-  assert.equal(walks.filter((p) => p.walk.includes('--mobile')).length, 1);
+  // Meeting, and everything else a party does in the Lab and Practice, each on both.
+  assert(walks.every((p) => p.walk.includes('--shared-lab')));
+  assert(walks.every(p => p.walk.includes('--watching') === p.walk.includes('--meet')));
+  const kinds = walks.map((p) => [p.walk.includes('--meet'), p.walk.includes('--mobile')].join());
+  assert.deepEqual(kinds.sort(), ['false,false', 'false,true', 'true,false', 'true,true']);
   // These write no report, so the way they ended decides.
   assert.deepEqual(verdict(walks[0], null, 0), []);
   assert.deepEqual(verdict(walks[0], null, 1), ['the walk ended with 1']);
