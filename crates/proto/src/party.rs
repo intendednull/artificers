@@ -2312,6 +2312,17 @@ mod tests {
             out.iter()
                 .all(|o| !matches!(o, PartyOut::Send(_, PartyServerMsg::WatchProof { .. })))
         };
+        // A proof delivered even to the correct member is a failure on a refused request.
+        assert!(!invalid(vec![PartyOut::Send(
+            b,
+            PartyServerMsg::WatchProof {
+                room: other.clone(),
+                nonce: [5; 16],
+                member: MemberId(2),
+                name: "Bo".into(),
+                mac: crate::WatchMac([0; 32])
+            }
+        )]));
         assert!(invalid(p.handle(
             0,
             b,

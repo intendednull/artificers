@@ -89,10 +89,7 @@ fn a_wrong_proof_is_refused_with_one_answer() {
             name: "Mara".into(),
             mac,
         };
-        assert_eq!(
-            room.clone().handle(0, W, msg, [0; 16]),
-            denied(W, ErrorCode::CannotWatch)
-        );
+        assert!(refused(&room.clone().handle(0, W, msg, [0; 16])));
     }
     room.handle(0, W, proof(1, 1), [0; 16]);
     assert!(
@@ -110,8 +107,7 @@ fn a_spectator_hello_is_refused_outside_local_rooms() {
     for kind in [RoomKind::Relay, RoomKind::P2pHost, RoomKind::Local] {
         let mut r = RoomCore::new(RoomConfig::new(code(), kind));
         assert_eq!(
-            r.handle(0, W, hello(None, Role::Spectator), [0; 16])
-                .contains(&Out::Close(W)),
+            closed(&r.handle(0, W, hello(None, Role::Spectator), [0; 16]), W),
             kind != RoomKind::Local
         );
     }
@@ -134,20 +130,37 @@ fn every_message_of_a_watcher_leaves_the_match_untouched() {
     let hash = BlobHash(0);
     let frames = Frames(vec![(TickInput::default(), 1)]);
     use ClientMsg::*;
-    macro_rules! cases{($($pattern:pat => $example:expr),+ $(,)?)=>{{
- let samples=vec![$($example),+];
- for msg in &samples{match msg{$($pattern=>()),+}}
- samples
- }}}
+    // The same list supplies an exhaustive match and one frame per tag.
+    macro_rules! cases {
+        ($($pattern:pat => $example:expr),+ $(,)?) => {{
+            let samples = vec![$($example),+];
+            for msg in &samples {
+                match msg { $($pattern => ()),+ }
+            }
+            samples
+        }};
+    }
     for msg in cases!(
-    Hello{..}=>hello(None,Role::Player),Lobby(_)=>Lobby(LobbyOp::Start),
-    Blob{..}=>Blob{hash,offset:0,bytes:vec![1]},Input{..}=>Input{seat,turn:0,frames:frames.clone()},
-    TurnHash(_)=>vote(),Concede(_)=>Concede(seat),Ephemeral(_)=>Ephemeral(vec![1]),Ping=>Ping,
-    LiveInput{..}=>LiveInput{seat,frames},LiveHash(_)=>LiveHash(proto::LiveHash{tick:0,hash:1,ended:true}),
-    EnterSeat{..}=>EnterSeat{start:Box::new(start.seats[0].clone()),at:None},LeaveSeat(_)=>LeaveSeat(seat),
-    SnapshotBegin{..}=>SnapshotBegin{transfer_id:1,tick:1,total_len:1,hash},SnapshotChunk{..}=>SnapshotChunk{transfer_id:1,offset:0,bytes:vec![1]},
-    SnapshotReject{..}=>SnapshotReject{transfer_id:1},ResetEpoch=>ResetEpoch,TabHidden(_)=>TabHidden(true),
-    WantWatchKey=>WantWatchKey,Watch{..}=>watch(),WatchProof{..}=>proof(0,1)
+        Hello { .. } => hello(None, Role::Player),
+        Lobby(_) => Lobby(LobbyOp::Start),
+        Blob { .. } => Blob { hash, offset: 0, bytes: vec![1] },
+        Input { .. } => Input { seat, turn: 0, frames: frames.clone() },
+        TurnHash(_) => vote(),
+        Concede(_) => Concede(seat),
+        Ephemeral(_) => Ephemeral(vec![1]),
+        Ping => Ping,
+        LiveInput { .. } => LiveInput { seat, frames },
+        LiveHash(_) => LiveHash(proto::LiveHash { tick: 0, hash: 1, ended: true }),
+        EnterSeat { .. } => EnterSeat { start: Box::new(start.seats[0].clone()), at: None },
+        LeaveSeat(_) => LeaveSeat(seat),
+        SnapshotBegin { .. } => SnapshotBegin { transfer_id: 1, tick: 1, total_len: 1, hash },
+        SnapshotChunk { .. } => SnapshotChunk { transfer_id: 1, offset: 0, bytes: vec![1] },
+        SnapshotReject { .. } => SnapshotReject { transfer_id: 1 },
+        ResetEpoch => ResetEpoch,
+        TabHidden(_) => TabHidden(true),
+        WantWatchKey => WantWatchKey,
+        Watch { .. } => watch(),
+        WatchProof { .. } => proof(0, 1),
     ) {
         for admitted in [false, true] {
             let mut r = twin.clone();
@@ -158,14 +171,7 @@ fn every_message_of_a_watcher_leaves_the_match_untouched() {
             }
             let out = r.handle_bytes(0, W, &encode(&msg), [0; 16]);
             assert_eq!(out.contains(&Out::Close(W)), msg != Ping, "{msg:?}");
-            assert!(out.iter().all(|o| matches!(
-                o,
-                Out::Close(_)
-                    | Out::Send(
-                        _,
-                        ServerMsg::Error { .. } | ServerMsg::Pong | ServerMsg::Watchers(_)
-                    )
-            )));
+            assert!(control_only(&out));
             assert_eq!(r.export(0), twin.export(0));
             assert_eq!(r.lobby(), twin.lobby());
             assert_eq!(r.deadline(), twin.deadline());
@@ -177,21 +183,7 @@ fn a_watcher_is_welcomed_without_seat_or_token() {
     let mut r = playing();
     for id in [W, ConnId(4)] {
         let out = join(&mut r, id, 1);
-        assert!(matches!(
-            out.first(),
-            Some(Out::Send(
-                _,
-                ServerMsg::Welcome {
-                    seat: None,
-                    token: None,
-                    ..
-                }
-            ))
-        ));
-        assert!(
-            !out.iter()
-                .any(|o| matches!(o, Out::Send(_, ServerMsg::ClaimToken { .. })))
-        );
+        assert!(unseated(&out));
         assert!(
             !r.handle(0, A, ClientMsg::Ephemeral(vec![1]), [0; 16])
                 .iter()
@@ -209,7 +201,7 @@ fn the_last_player_leaving_makes_no_watcher_admin() {
     r.closed(0, A);
     r.closed(0, B);
     assert_eq!(r.player_connections(), 0);
-    assert!(r.lobby().seats.iter().all(|s| s.owner.is_none()));
+    assert!(no_owners(&r.lobby()));
 }
 #[test]
 fn watchers_never_complete_a_quorum() {
@@ -217,7 +209,7 @@ fn watchers_never_complete_a_quorum() {
     join(&mut r, W, 1);
     r.handle(0, A, vote(), [0; 16]);
     assert!(r.handle(0, W, vote(), [0; 16]).contains(&Out::Close(W)));
-    assert!(matches!(r.phase(), RoomPhase::Playing { .. }));
+    assert!(still_playing(r.phase()));
     r.handle(0, B, vote(), [0; 16]);
     assert_eq!(r.phase(), RoomPhase::Over);
 }
@@ -227,17 +219,17 @@ fn players_hear_of_every_watcher_that_comes_and_goes() {
     let added = join(&mut r, W, 1);
     let removed = r.closed(0, W);
     for id in [A, B] {
-        assert!(added.contains(&Out::Send(id, ServerMsg::Watchers(vec!["Mara".into()]))));
+        assert!(listed(&added, id));
         assert!(removed.contains(&Out::Send(id, ServerMsg::Watchers(vec![]))));
     }
 }
 #[test]
 fn a_player_who_gives_up_the_seat_does_not_stay() {
     let mut r = lobby();
-    assert!(
-        r.handle(0, B, ClientMsg::Lobby(LobbyOp::Kick(SeatId(1))), [0; 16])
-            .contains(&Out::Close(B))
-    );
+    assert!(closed(
+        &r.handle(0, B, ClientMsg::Lobby(LobbyOp::Kick(SeatId(1))), [0; 16]),
+        B
+    ));
     assert_eq!(r.player_connections(), 1);
 }
 #[test]
@@ -264,16 +256,7 @@ fn a_player_returns_with_eight_watchers_and_four_asked() {
         hello(Some(SeatToken([2; 16])), Role::Player),
         [0; 16],
     );
-    assert!(matches!(
-        out.first(),
-        Some(Out::Send(
-            _,
-            ServerMsg::Welcome {
-                seat: Some(SeatId(1)),
-                ..
-            }
-        ))
-    ));
+    assert!(seat_returned(&out));
     assert!(out.contains(&Out::Send(
         ConnId(17),
         ServerMsg::Watchers(vec!["Mara".into(); 8])
@@ -284,7 +267,7 @@ fn a_second_connection_of_a_member_replaces_the_first() {
     let mut r = playing();
     join(&mut r, W, 1);
     let out = join(&mut r, ConnId(4), 1);
-    assert!(out.contains(&Out::Close(W)));
+    assert!(closed(&out, W));
     assert!(!out.contains(&Out::Close(ConnId(4))));
 }
 #[test]
@@ -293,7 +276,7 @@ fn the_key_is_nowhere_but_with_the_creator_and_the_party() {
     let out = r.handle(0, A, ClientMsg::WantWatchKey, [0; 16]);
     assert_eq!(out, [Out::Send(A, ServerMsg::WatchKey(KEY))]);
     assert!(!format!("{out:?} {r:?}").contains("73, 73, 73"));
-    assert!(!encode(&r.lobby()).windows(16).any(|w| w == KEY.0));
+    assert!(no_key(&encode(&r.lobby())));
     assert_eq!(
         r.handle(0, B, ClientMsg::WantWatchKey, [0; 16]),
         [Out::Send(
@@ -329,5 +312,100 @@ fn watch_expiry_boundaries() {
         );
     }
     assert!(!r.tick(119999).contains(&Out::Close(W)));
-    assert!(r.tick(120000).contains(&Out::Close(W)));
+    assert!(closed(&r.tick(120000), W));
+}
+
+// Observation checks shared by the real room tests and their negative controls.
+fn closed(out: &[Out], id: ConnId) -> bool {
+    out.contains(&Out::Close(id))
+}
+fn refused(out: &[Out]) -> bool {
+    out == denied(W, ErrorCode::CannotWatch)
+}
+fn unseated(out: &[Out]) -> bool {
+    matches!(
+        out.first(),
+        Some(Out::Send(
+            _,
+            ServerMsg::Welcome {
+                seat: None,
+                token: None,
+                ..
+            }
+        ))
+    ) && !out
+        .iter()
+        .any(|o| matches!(o, Out::Send(_, ServerMsg::ClaimToken { .. })))
+}
+fn seat_returned(out: &[Out]) -> bool {
+    matches!(
+        out.first(),
+        Some(Out::Send(
+            _,
+            ServerMsg::Welcome {
+                seat: Some(SeatId(1)),
+                ..
+            }
+        ))
+    )
+}
+fn control_only(out: &[Out]) -> bool {
+    out.iter().all(|o| {
+        matches!(
+            o,
+            Out::Close(_)
+                | Out::Send(
+                    _,
+                    ServerMsg::Error { .. } | ServerMsg::Pong | ServerMsg::Watchers(_)
+                )
+        )
+    })
+}
+fn no_owners(lobby: &LobbyState) -> bool {
+    lobby.seats.iter().all(|s| s.owner.is_none())
+}
+fn still_playing(phase: RoomPhase) -> bool {
+    matches!(phase, RoomPhase::Playing { .. })
+}
+fn listed(out: &[Out], id: ConnId) -> bool {
+    out.contains(&Out::Send(id, ServerMsg::Watchers(vec!["Mara".into()])))
+}
+fn no_key(bytes: &[u8]) -> bool {
+    !bytes.windows(16).any(|w| w == KEY.0)
+}
+
+#[test]
+fn negative_controls_detect_bad_room_observations() {
+    let mut r = playing();
+    let mut admitted = join(&mut r, W, 1);
+    assert!(!refused(&admitted));
+    assert!(!refused(&denied(W, ErrorCode::RoomFull)));
+    assert!(!closed(&admitted, W));
+    let mut hidden = admitted.clone();
+    hidden.retain(|o| !matches!(o, Out::Send(A, ServerMsg::Watchers(_))));
+    assert!(!listed(&hidden, A));
+    assert!(!closed(&hidden, B));
+    let mut leaked = admitted.clone();
+    if let Out::Send(_, ServerMsg::Welcome { token, .. }) = &mut leaked[0] {
+        *token = Some(SeatToken([1; 16]));
+    }
+    assert!(!unseated(&leaked));
+    if let Out::Send(_, ServerMsg::Welcome { seat, .. }) = &mut admitted[0] {
+        *seat = Some(SeatId(0));
+    }
+    assert!(!unseated(&admitted));
+    assert!(!control_only(&[Out::Send(
+        A,
+        ServerMsg::Ephemeral {
+            from: W,
+            bytes: vec![1]
+        }
+    )]));
+    let mut changed = r.lobby();
+    changed.seats[0].owner = Some(W);
+    changed.seats[1].owner = None;
+    assert!(!no_owners(&changed));
+    assert!(!still_playing(RoomPhase::Over));
+    assert!(!seat_returned(&denied(B, ErrorCode::RoomFull)));
+    assert!(!no_key(&encode(&ServerMsg::WatchKey(KEY))));
 }

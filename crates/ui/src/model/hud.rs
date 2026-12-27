@@ -2001,14 +2001,35 @@ mod tests {
             let snap = m.view();
             assert!(snap.nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
             assert!(snap.nodes.contains_key(&ids::BTN_HUD_WATCHERS.id()));
-            for (id, node) in snap.nodes {
-                let text = format!("{} {node:?}", id.as_str()).to_lowercase();
-                for forbidden in [
-                    "spell", "swift", "cooldown", "aim", "pass", "utility", "touch.",
-                ] {
-                    assert!(!text.contains(forbidden), "{text}");
-                }
+            let clear = |s: &crate::UiSnapshot| {
+                s.nodes.iter().all(|(id, node)| {
+                    let text = format!("{} {node:?}", id.as_str()).to_lowercase();
+                    ![
+                        "spell", "swift", "cooldown", "aim", "pass", "utility", "touch.",
+                    ]
+                    .iter()
+                    .any(|term| text.contains(term))
+                })
+            };
+            assert!(clear(&snap));
+            for id in [
+                ids::HUD_AIM_POWER,
+                ids::HUD_DOCK_SPELLS,
+                ids::BTN_HUD_UTILITY,
+            ] {
+                let mut leaked = snap.clone();
+                leaked
+                    .nodes
+                    .insert(id.id(), crate::UiNode::new(crate::Role::Hud, "Visible"));
+                assert!(!clear(&leaked));
             }
+            let mut leaked = snap;
+            leaked
+                .nodes
+                .get_mut(&ids::HUD_BANNER_TURN.id())
+                .unwrap()
+                .label = "Cooldown 4".into();
+            assert!(!clear(&leaked));
         }
     }
 

@@ -245,7 +245,7 @@ fn a_kicked_member_is_out_within_two_minutes() {
         ping(&mut w);
     }
     r.advance_rooms_for_test(5000);
-    room(&mut w, |m| {
+    let expired = |m| {
         matches!(
             m,
             ServerMsg::Error {
@@ -253,7 +253,9 @@ fn a_kicked_member_is_out_within_two_minutes() {
             }
         )
         .then_some(())
-    });
+    };
+    assert!(expired(ServerMsg::Pong).is_none());
+    room(&mut w, expired);
     room(&mut a, |m| {
         matches!(m,ServerMsg::Watchers(n) if n.is_empty()).then_some(())
     });
@@ -299,6 +301,8 @@ fn a_room_with_only_watchers_closes() {
             .await
         })
         .expect("watcher kept relay up");
-    assert!(idle >= Duration::from_millis(150));
-    assert_eq!(r.rooms().0, 0);
+    let asleep = |rooms, elapsed| rooms == 0usize && elapsed >= Duration::from_millis(150);
+    assert!(!asleep(1, idle));
+    assert!(!asleep(0, Duration::ZERO));
+    assert!(asleep(r.rooms().0, idle));
 }
