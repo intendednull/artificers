@@ -1754,3 +1754,129 @@ fn digits_review_decimal_points_and_signs_stay_clear_of_figures() {
     }
     assert!(joined_numbers.is_empty(), "{joined_numbers:?}");
 }
+
+/// Review: points, colons and minus signs in whole numbers, where each starts at another fraction of a pixel.
+#[test]
+fn digits_review_whole_numbers_keep_their_points() {
+    use bevy::text::{PositionedGlyph, TextLayoutInfo};
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.manual_clock = true;
+    core::with(|core| *core = c);
+    let mut app = phone(Vec2::new(667., 375.), SafeAreaInsets::default());
+    #[derive(Component)]
+    struct Was(TextLayoutInfo);
+    app.add_systems(
+        PostUpdate,
+        (|mut cmd: Commands,
+          theme: Res<Theme>,
+          texts: Query<(Entity, &TextLayoutInfo), Changed<TextLayoutInfo>>| {
+            for (e, info) in &texts {
+                // Drawing the figures is a change too. That copy would compare new with new.
+                if info
+                    .glyphs
+                    .iter()
+                    .all(|g| g.atlas_info.texture != theme.figures.id())
+                {
+                    cmd.entity(e).insert(Was(info.clone()));
+                }
+            }
+        })
+        .after(UiSystems::PostLayout),
+    );
+    let theme = app.world().resource::<Theme>().clone();
+    let mut pairs = String::new();
+    for n in 0..1000 {
+        pairs.push_str(&format!(
+            "{}.{:02} {}.{}s -{} {}:{:02} ",
+            n / 100,
+            n % 100,
+            n / 10,
+            n % 10,
+            n,
+            n / 60,
+            n % 60
+        ));
+    }
+    let chars: Vec<char> = pairs.chars().collect();
+    let mut labels = vec![];
+    for (face, heads) in [("body", false), ("header", true)] {
+        for px in [10., 10.5, 11., 12., 13., 14., 16., 18., 20.] {
+            let font = if heads {
+                theme.header_font_px(px)
+            } else {
+                theme.body_font_px(px)
+            };
+            let id = app
+                .world_mut()
+                .spawn((Text::new(pairs.clone()), font, TextLayout::no_wrap()))
+                .id();
+            labels.push((id, face, px));
+        }
+    }
+    for _ in 0..3 {
+        app.update();
+    }
+    let sheet = digits::atlas();
+    let world = app.world();
+    let images = world.resource::<Assets<Image>>();
+    // Lit pixels of a glyph on the screen, as whole columns and rows.
+    let ink = |g: &PositionedGlyph| -> Vec<IVec2> {
+        let info = &g.atlas_info;
+        let image = if info.texture == theme.figures.id() {
+            &sheet
+        } else {
+            images.get(info.texture).unwrap()
+        };
+        let corner = (g.position - info.rect.size() / 2.).round().as_ivec2();
+        let r = info.rect.as_urect();
+        (r.min.y..r.max.y)
+            .flat_map(|y| (r.min.x..r.max.x).map(move |x| (x, y)))
+            .filter(|(x, y)| image.pixel_bytes(UVec3::new(*x, *y, 0)).unwrap()[3] > 127)
+            .map(|(x, y)| corner + IVec2::new((x - r.min.x) as i32, (y - r.min.y) as i32))
+            .collect()
+    };
+    // Whether two glyphs touch, corners included.
+    let joined = |a: &[IVec2], b: &[IVec2]| {
+        a.iter()
+            .any(|p| b.iter().any(|q| (*p - *q).abs().max_element() <= 1))
+    };
+    // A full clear column between numbers is tested separately at
+    // multiple densities. Here we guard numeric punctuation in running
+    // text. Record diagonal corner contacts with letters for inspection.
+    let mut joined_numbers = Vec::new();
+    for (id, face, px) in labels {
+        let (was, now) = (
+            &world.get::<Was>(id).unwrap().0,
+            world.get::<TextLayoutInfo>(id).unwrap(),
+        );
+        assert_eq!(now.glyphs.len(), chars.len());
+        let (mut new, mut old) = (vec![], 0);
+        let mut tested = 0;
+        for k in 0..chars.len() - 1 {
+            let mark = |c: char| ".:-".contains(c);
+            let (a, b) = (chars[k], chars[k + 1]);
+            if !(mark(a) && b.is_ascii_digit() || a.is_ascii_digit() && mark(b)) {
+                continue;
+            }
+            tested += 1;
+            let touch = |i: &TextLayoutInfo| joined(&ink(&i.glyphs[k]), &ink(&i.glyphs[k + 1]));
+            let before = touch(was);
+            old += usize::from(before);
+            if touch(now) && !before {
+                new.push(format!("{a}{b}"));
+            }
+        }
+        let count = new.len();
+        new.sort();
+        new.dedup();
+        if face == "body" && px >= 10.5 {
+            joined_numbers.extend(new.iter().map(|p| format!("{px} {p}")));
+        }
+        println!(
+            "MIXED {face} {px}: {count} of {tested} newly touch, {old} did before: {}",
+            new.join(" ")
+        );
+    }
+    assert!(joined_numbers.is_empty(), "{joined_numbers:?}");
+}
