@@ -37,4 +37,8 @@ for s,turned in ((desk,None),(phone,(800,360))):
     now=rows(s); tell(s.name,'after copy, up, remove, undo',near=[a for a,_ in now][max(0,far-2):far+4],taps=s.taps-start_taps)
     s.click('btn.codex.close','btn.craft.save_back','station.hub.simulator','btn.title.quick_duel'); s.until(lambda h,u:'lobby_room' in h['screen']); u=s.nodes(); tell(s.name,'the lobby takes',book=u.get('select.lobby.spellbook.0',{}).get('value')); s.shot('lobby')
     s.click('select.lobby.spellbook.0'); s.shot('lobby-picker')
+    # A backup of all of them: what does the page say, and what after a second press?
+    in_hub(s); s.click('station.hub.simulator','btn.hub.menu','badge.title.profile_preview'); s.shot('profile-sixty')
+    for n in (1,2,3):
+        s.click('btn.profile.export'); s.send(op='wait',ms=2500); u=s.nodes(); s.shot(f'export-{n}'); tell(s.name,f'backup, press {n}',says={k:(v['label']+' | '+v['value'])[:200] for k,v in u.items() if 'readout.profile' in k or 'toast' in k or 'err.' in k or k=='btn.profile.export'})
 done(desk,phone)

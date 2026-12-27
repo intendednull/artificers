@@ -1,32 +1,7 @@
 [
  {
-  "story": "turns",
-  "run": 52072127197,
-  "commit": "032e773ef3aacdf1ae1e02cca4bedf53c0128b9b"
- },
- {
-  "story": "fire",
-  "run": 52072127197,
-  "commit": "032e773ef3aacdf1ae1e02cca4bedf53c0128b9b"
- },
- {
-  "story": "watch",
-  "run": 52072127197,
-  "commit": "032e773ef3aacdf1ae1e02cca4bedf53c0128b9b"
- },
- {
-  "story": "builder",
-  "run": 52072127197,
-  "commit": "032e773ef3aacdf1ae1e02cca4bedf53c0128b9b"
- },
- {
-  "story": "live",
-  "run": 52072127197,
-  "commit": "032e773ef3aacdf1ae1e02cca4bedf53c0128b9b"
- },
- {
-  "story": "bomb",
-  "run": 52072127197,
-  "commit": "032e773ef3aacdf1ae1e02cca4bedf53c0128b9b"
+  "story": "codex",
+  "run": null,
+  "commit": "c79e279e8d4d101640fd125944c2325c4d990737"
  }
 ]

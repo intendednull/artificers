@@ -21,16 +21,51 @@ jobs:
     timeout-minutes: 5
     outputs:
       plays: ${{ steps.read.outputs.plays }}
+      build: ${{ steps.read.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: read
-        run: echo "plays=$(jq -c . scripts/first-player/targets.json)" >> "$GITHUB_OUTPUT"
+        # A play without a run gets its web build from this run. One commit at most.
+        run: |
+          echo "plays=$(jq -c . scripts/first-player/targets.json)" >> "$GITHUB_OUTPUT"
+          echo "build=$(jq -r '[.[] | select(.run == null) | .commit] | unique | .[0] // ""' scripts/first-player/targets.json)" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Web build of ${{ needs.targets.outputs.build }}
+    needs: targets
+    if: needs.targets.outputs.build != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.targets.outputs.build }}
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - name: Build the page and the relay
+        shell: bash
+        env:
+          CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          TRUNK_SKIP_VERSION_CHECK: 'true'
+        run: |
+          nix develop --command trunk build --release --cargo-profile web --dist out/dist
+          nix develop --command cargo build -p relay
+          cp target/debug/relay out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web
+          path: out
+          retention-days: 1
 
   play:
     name: ${{ matrix.play.story }} on ${{ matrix.play.commit }}
-    needs: targets
+    needs: [targets, build]
+    if: always() && needs.targets.result == 'success' && needs.build.result != 'failure' && needs.build.result != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -50,7 +85,7 @@ jobs:
         with:
           name: web
           path: out
-          run-id: ${{ matrix.play.run }}
+          run-id: ${{ matrix.play.run || github.run_id }}
           github-token: ${{ github.token }}
       - name: Old profiles of the version that is played
         if: matrix.play.story == 'codex'
