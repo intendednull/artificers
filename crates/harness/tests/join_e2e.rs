@@ -14,7 +14,6 @@
 #![cfg(feature = "online")]
 
 use std::io::{BufRead, BufReader};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -36,12 +35,16 @@ fn relay_bin() -> PathBuf {
     p
 }
 
+/// A port for a process this test starts. Not one from the system (port 0): that one is free again until
+/// the process binds it, and meanwhile another test or any outgoing connection can be given it. The
+/// system hands out ports from 32768 up, so each test process takes 16 of its own from below.
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    let own = 10_000 + (std::process::id() % 1_300) as u16 * 16;
+    (0..16)
+        .map(|_| own + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 16)
+        .find(|&port| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok())
+        .expect("a free port")
 }
 
 fn tmp(name: &str) -> PathBuf {
@@ -77,7 +80,7 @@ fn wait_http(port: u16) {
 /// One relay (`machine` id, public and internal ports, siblings' internal addresses).
 fn relay(procs: &mut Procs, dir: &Path, machine: &str, port: u16, internal: u16, sib: &str) {
     let log = std::fs::File::create(dir.join(format!("relay-{machine}.log"))).unwrap();
-    let child = Command::new(relay_bin())
+    let mut child = Command::new(relay_bin())
         .env("RELAY_MACHINE_ID", machine)
         .env("RELAY_ADDR", format!("127.0.0.1:{port}"))
         .env("RELAY_INTERNAL_ADDR", format!("127.0.0.1:{internal}"))
@@ -87,6 +90,11 @@ fn relay(procs: &mut Procs, dir: &Path, machine: &str, port: u16, internal: u16,
         .stderr(log)
         .spawn()
         .expect("start relay");
+    std::thread::sleep(Duration::from_millis(100));
+    if let Some(end) = child.try_wait().unwrap() {
+        let said = std::fs::read_to_string(dir.join(format!("relay-{machine}.log"))).unwrap();
+        panic!("relay {machine} did not start ({end}): {said}");
+    }
     procs.0.push(child);
     wait_http(port);
 }

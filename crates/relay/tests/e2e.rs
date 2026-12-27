@@ -637,12 +637,16 @@ fn http_post_bytes(addr: SocketAddr, path: &str, body: &[u8]) -> (u16, String, V
     (status, head, buf[end + 4..].to_vec())
 }
 
+/// A port for a process this test starts. Not one from the system (port 0): that one is free again until
+/// the process binds it, and meanwhile another test or any outgoing connection can be given it. The
+/// system hands out ports from 32768 up, so each test process takes 16 of its own from below.
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    let own = 10_000 + (std::process::id() % 1_300) as u16 * 16;
+    (0..16)
+        .map(|_| own + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 16)
+        .find(|&port| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok())
+        .expect("a free port")
 }
 
 fn wait_tcp(addr: SocketAddr) {
