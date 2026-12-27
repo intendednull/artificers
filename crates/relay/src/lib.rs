@@ -902,9 +902,12 @@ async fn ws_party(
         );
         return replay(&format!("instance={}", owner.id));
     }
-    // Cap WS frame size tightly for party sockets (4 KiB protocol cap; allow 16 KiB wire frame so
-    // `PartyCore` can reply with `PartyErrorCode::TooLarge` cleanly on slightly oversized frames).
+    // Cap WS buffers and frame size tightly for party sockets (4 KiB protocol cap; allow 16 KiB
+    // wire frame so `PartyCore` can reply with `PartyErrorCode::TooLarge` cleanly on slightly
+    // oversized frames).
     let upgrade = upgrade
+        .read_buffer_size(4096)
+        .write_buffer_size(0)
         .max_message_size((PARTY_MAX_MSG as usize) * 4)
         .max_frame_size((PARTY_MAX_MSG as usize) * 4);
     let app_bg = Arc::clone(&app);
@@ -916,7 +919,7 @@ async fn ws_party(
         let auth_blocked = app_bg.party_limiter.is_auth_blocked(ip);
         let hello_timeout = app_bg.parties.hello_timeout();
 
-        if let Some(ends) = code_str.and_then(|c| app_bg.parties.join(c)) {
+        if let Some(ends) = code_str.and_then(|c| app_bg.parties.join_for(c, Some(ip))) {
             // L3: If this IP/64 hit the auth-failure throttle, only allow valid-token reconnects
             // through (so shared NAT members are never locked out), and mask any failure as
             // `RateLimited` so attackers get zero existence oracle.
@@ -987,7 +990,8 @@ async fn ws_party(
                 secret,
                 raw,
             } => {
-                let (ends, created_instance) = if let Some(ends) = app_bg.parties.join(&norm_code.0)
+                let (ends, created_instance) = if let Some(ends) =
+                    app_bg.parties.join_for(&norm_code.0, Some(ip))
                 {
                     (ends, None)
                 } else {
@@ -1016,11 +1020,12 @@ async fn ws_party(
                         }
                         return;
                     }
-                    let Some((_, ends, inst)) =
-                        app_bg
-                            .parties
-                            .revive_and_join(secret, app_bg.max_rooms, slot_guard)
-                    else {
+                    let Some((_, ends, inst)) = app_bg.parties.revive_and_join_for(
+                        secret,
+                        app_bg.max_rooms,
+                        slot_guard,
+                        Some(ip),
+                    ) else {
                         send_party_error_and_close(socket, PartyErrorCode::PartyNotFound).await;
                         return;
                     };

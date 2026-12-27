@@ -11,11 +11,72 @@ const QUEUE: usize = 256;
 const SOCKET_BYTES: usize = 512 * 1024;
 const IN_BYTES: usize = 256 * 1024;
 const CONTROL_RESERVE: usize = 2 << 20;
+const PARTY_QUEUE: usize = 128;
+const PARTY_SOCKET_BYTES: usize = 64 * 1024;
+const PARTY_IN_BYTES: usize = 32 * 1024;
+const PARTY_OUT_CONTROL: usize = 8 * 1024;
+const PARTY_IN_CONTROL: usize = 4 * 1024;
 static OUT_POOL: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(32 << 20)));
 static IN_POOL: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(8 << 20)));
 pub const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(10);
-const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const FINISH: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy)]
+pub(crate) struct Limits {
+    queue: usize,
+    out_bytes: usize,
+    in_bytes: usize,
+    out_control: usize,
+    in_control: usize,
+    hello_timeout: Duration,
+    max_pre_hello_controls: Option<u32>,
+    is_terminal: fn(&[u8]) -> bool,
+}
+
+fn is_room_terminal(bytes: &[u8]) -> bool {
+    bytes.len() <= 16
+        && matches!(
+            proto::decode_server(bytes),
+            Ok(proto::ServerMsg::Error { .. }
+                | proto::ServerMsg::Desync { .. }
+                | proto::ServerMsg::Draining)
+        )
+}
+
+fn is_party_terminal(bytes: &[u8]) -> bool {
+    bytes.len() <= 16
+        && matches!(
+            proto::decode_party_server(bytes),
+            Ok(proto::PartyServerMsg::Error { .. }
+                | proto::PartyServerMsg::Kicked
+                | proto::PartyServerMsg::Draining)
+        )
+}
+
+const ROOM_LIMITS: Limits = Limits {
+    queue: QUEUE,
+    out_bytes: SOCKET_BYTES,
+    in_bytes: IN_BYTES,
+    out_control: 16 << 10,
+    in_control: 4096,
+    hello_timeout: FIRST_MESSAGE_TIMEOUT,
+    max_pre_hello_controls: None,
+    is_terminal: is_room_terminal,
+};
+
+pub(crate) fn party_limits(hello_timeout: Duration) -> Limits {
+    Limits {
+        queue: PARTY_QUEUE,
+        out_bytes: PARTY_SOCKET_BYTES,
+        in_bytes: PARTY_IN_BYTES,
+        out_control: PARTY_OUT_CONTROL,
+        in_control: PARTY_IN_CONTROL,
+        hello_timeout,
+        max_pre_hello_controls: Some(crate::parties::MAX_PRE_HELLO_CONTROL_FRAMES),
+        is_terminal: is_party_terminal,
+    }
+}
 
 struct Frame<T> {
     value: T,
@@ -31,6 +92,7 @@ struct Queue {
     closed: bool,
 }
 struct Output {
+    limits: Limits,
     control: Arc<Semaphore>,
     shares: Shares,
     state: Mutex<Queue>,
@@ -49,15 +111,10 @@ impl Output {
         }
         q.closed = true;
         // Keep only the terminal notice, including on a busy connection.
-        let last = q.frames.pop_back().filter(|f| {
-            f.value.len() <= 16
-                && matches!(
-                    proto::decode_server(&f.value),
-                    Ok(proto::ServerMsg::Error { .. }
-                        | proto::ServerMsg::Desync { .. }
-                        | proto::ServerMsg::Draining)
-                )
-        });
+        let last = q
+            .frames
+            .pop_back()
+            .filter(|f| (self.limits.is_terminal)(&f.value));
         q.frames.clear();
         q.frames.extend(last);
         self.ready.notify_one();
@@ -95,14 +152,22 @@ pub fn channel(wake: Arc<Notify>) -> (ChanTransport, SocketEnds) {
     channel_for(wake, Shares::default())
 }
 pub(crate) fn channel_for(wake: Arc<Notify>, shares: Shares) -> (ChanTransport, SocketEnds) {
-    let (tx, rx) = mpsc::channel(QUEUE);
+    channel_with_limits(wake, shares, ROOM_LIMITS)
+}
+pub(crate) fn channel_with_limits(
+    wake: Arc<Notify>,
+    shares: Shares,
+    limits: Limits,
+) -> (ChanTransport, SocketEnds) {
+    let (tx, rx) = mpsc::channel(limits.queue);
     let out = Arc::new(Output {
-        control: Arc::new(Semaphore::new(16 << 10)),
+        limits,
+        control: Arc::new(Semaphore::new(limits.out_control)),
         shares,
         state: Mutex::default(),
         ready: Notify::new(),
         finish: Notify::new(),
-        bytes: Arc::new(Semaphore::new(SOCKET_BYTES)),
+        bytes: Arc::new(Semaphore::new(limits.out_bytes)),
     });
     (
         ChanTransport {
@@ -113,8 +178,8 @@ pub(crate) fn channel_for(wake: Arc<Notify>, shares: Shares) -> (ChanTransport, 
         },
         SocketEnds {
             inbound: tx,
-            in_bytes: Arc::new(Semaphore::new(IN_BYTES)),
-            in_control: Arc::new(Semaphore::new(4096)),
+            in_bytes: Arc::new(Semaphore::new(limits.in_bytes)),
+            in_control: Arc::new(Semaphore::new(limits.in_control)),
             out,
             wake,
         },
@@ -125,10 +190,15 @@ impl Drop for ChanTransport {
         self.out.close();
     }
 }
+impl Drop for SocketEnds {
+    fn drop(&mut self) {
+        self.wake.notify_one();
+    }
+}
 impl Transport for ChanTransport {
     fn send(&mut self, bytes: &[u8]) -> Result<(), SendError> {
         let mut q = self.out.lock();
-        if self.done || q.closed || q.frames.len() >= QUEUE {
+        if self.done || q.closed || q.frames.len() >= self.out.limits.queue {
             return Err(SendError);
         }
         let len = u32::try_from(bytes.len()).map_err(|_| SendError)?;
@@ -180,7 +250,7 @@ impl Transport for ChanTransport {
         self.out.close();
     }
     fn send_spare_capacity(&self) -> usize {
-        QUEUE - self.out.lock().frames.len()
+        self.out.limits.queue - self.out.lock().frames.len()
     }
     fn origin(&self) -> Option<usize> {
         self.out.shares.origin()
@@ -201,7 +271,7 @@ impl SocketEnds {
             TransportEvent::Message(bytes) => bytes.len(),
             _ => 0,
         };
-        if len > IN_BYTES {
+        if len > self.out.limits.in_bytes {
             return false;
         }
         let Ok(local) = self.in_bytes.clone().acquire_many_owned(len as u32).await else {
@@ -239,10 +309,31 @@ impl SocketEnds {
     pub async fn run_with_hook(
         self,
         ws: WebSocket,
-        on_first_outcome: impl FnMut(&proto::ServerMsg),
+        mut on_first_outcome: impl FnMut(&proto::ServerMsg),
+    ) {
+        let mut logged = false;
+        self.run_with_frame_hook(ws, None, move |value| {
+            if !logged
+                && let Ok(msg) = proto::decode_server(value)
+                && matches!(
+                    msg,
+                    proto::ServerMsg::Welcome { .. } | proto::ServerMsg::Error { .. }
+                )
+            {
+                logged = true;
+                on_first_outcome(&msg);
+            }
+        })
+        .await;
+    }
+    pub(crate) async fn run_with_frame_hook(
+        self,
+        ws: WebSocket,
+        initial_frame: Option<Vec<u8>>,
+        on_outbound: impl FnMut(&mut Vec<u8>),
     ) {
         let out = self.out.clone();
-        let driver = self.drive(ws, on_first_outcome);
+        let driver = self.drive(ws, initial_frame, on_outbound);
         tokio::pin!(driver);
         tokio::select! {
             ()=&mut driver=>{},
@@ -252,32 +343,47 @@ impl SocketEnds {
     async fn drive(
         mut self,
         mut ws: WebSocket,
-        mut on_first_outcome: impl FnMut(&proto::ServerMsg),
+        initial_frame: Option<Vec<u8>>,
+        mut on_outbound: impl FnMut(&mut Vec<u8>),
     ) {
         if !self.deliver(TransportEvent::Open).await {
             return;
         }
         let mut heard = false;
-        let mut logged = false;
-        let hello_deadline = tokio::time::Instant::now() + FIRST_MESSAGE_TIMEOUT;
+        if let Some(frame) = initial_frame {
+            heard = true;
+            if !self.deliver(TransportEvent::Message(frame)).await {
+                return;
+            }
+        }
+        let mut pre_hello_controls: u32 = 0;
+        let hello_deadline = tokio::time::Instant::now() + self.out.limits.hello_timeout;
         loop {
             tokio::select! {
                 ()=tokio::time::sleep_until(hello_deadline),if !heard=>return close_gracefully(ws).await,
                 m=ws.recv(), if !self.inbound.is_closed()=>{
-                    if matches!(m,Some(Ok(Message::Binary(_)|Message::Text(_)))){heard=true;}
+                    if matches!(m,Some(Ok(Message::Binary(_)|Message::Text(_)))){
+                        heard=true;
+                    } else if !heard
+                        && let Some(limit) = self.out.limits.max_pre_hello_controls
+                        && matches!(m, Some(Ok(Message::Ping(_) | Message::Pong(_))))
+                    {
+                        pre_hello_controls = pre_hello_controls.saturating_add(1);
+                        if pre_hello_controls > limit {
+                            close_gracefully(ws).await;
+                            return;
+                        }
+                    }
                     if !self.on_recv(m).await{return;}
                 }
                 frame=self.out.recv()=>match frame{
-                    Some(Frame{value,_local,_pool,_address,_control})=>{
-                        if !logged && let Ok(msg)=proto::decode_server(&value)
-                         && matches!(msg,proto::ServerMsg::Welcome{..}|proto::ServerMsg::Error{..}){
-                             logged=true;on_first_outcome(&msg);
-                        }
+                    Some(Frame{mut value,_local,_pool,_address,_control})=>{
+                        on_outbound(&mut value);
                         let large=value.len()>=4096;
                         let result=tokio::time::timeout(WRITE_TIMEOUT,ws.send(Message::Binary(value.into()))).await;
                         drop((_local,_pool,_address,_control));
                         if !matches!(result,Ok(Ok(()))){return;}
-                        if large || self.out.lock().frames.len()==QUEUE/8{self.wake.notify_one();}
+                        if large || self.out.lock().frames.len()==self.out.limits.queue/8{self.wake.notify_one();}
                     }
                     None=>return close_gracefully(ws).await,
                 }
@@ -358,6 +464,19 @@ mod tests {
         let (mut t, _s) = channel(Arc::new(Notify::new()));
         let bytes = vec![1; 64 * 1024];
         for _ in 0..8 {
+            assert!(t.send(&bytes).is_ok());
+        }
+        assert!(t.send(&[1]).is_err());
+    }
+    #[test]
+    fn party_capacity_accounts_for_pending_bytes() {
+        let (mut t, _s) = channel_with_limits(
+            Arc::new(Notify::new()),
+            Shares::default(),
+            party_limits(FIRST_MESSAGE_TIMEOUT),
+        );
+        let bytes = vec![1; 4 * 1024];
+        for _ in 0..16 {
             assert!(t.send(&bytes).is_ok());
         }
         assert!(t.send(&[1]).is_err());

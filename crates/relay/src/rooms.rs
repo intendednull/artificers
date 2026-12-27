@@ -261,6 +261,10 @@ impl Rooms {
             .store(hidden_tab_leave_ms, Ordering::Relaxed);
     }
 
+    pub(crate) fn shares(&self, ip: Option<std::net::IpAddr>) -> crate::shares::Shares {
+        self.accounts.shares(ip)
+    }
+
     pub(crate) fn room_config(&self, code: String) -> RoomConfig {
         let mut cfg = RoomConfig::new(RoomCode(code), RoomKind::Relay);
         cfg.fast_forward_max_ticks = self.fast_forward_max_ticks.load(Ordering::Relaxed) as u32;
