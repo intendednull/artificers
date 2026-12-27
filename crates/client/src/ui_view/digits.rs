@@ -91,7 +91,9 @@ pub(super) fn atlas() -> Image {
                     let row = rows[(y * rows.len() + rows.len() / 2) / h];
                     for x in 0..ink {
                         let sx = (x * source + source / 2) / ink;
-                        let filled = if i == NARROW_ONE && ink < 3 {
+                        let filled = if i == NARROW_ONE && face == Bold && ink == 3 && h >= 7 {
+                            x > 0 || y == 1 || y + 1 == h
+                        } else if i == NARROW_ONE && ink < 3 {
                             x + 1 == ink || y == 1
                         } else {
                             row & (1 << (source - 1 - sx)) != 0
@@ -120,10 +122,11 @@ pub(super) fn atlas() -> Image {
     sheet
 }
 
-/// The two readings a player looks up in a hurry. Room means the actual
-/// reserved space, including the slim roster's fixed 20 px health slot.
-fn bold(id: &str, room: f32) -> bool {
-    room >= 20.
+/// A fixed slot needs 20 px for three bold figures. In an auto-sized
+/// slot a shorter number shrinks its own box (99 HP or 9s). Keep its
+/// weight if the ink fits, without widening the box.
+fn bold(id: &str, room: f32, intrinsic: bool) -> bool {
+    (intrinsic || room >= 20.)
         && (id == "hud.timer.turn" || (id.starts_with("hud.artificer.") && id.ends_with(".hp")))
 }
 
@@ -144,7 +147,7 @@ fn index(text: &[u8], at: usize) -> Option<usize> {
 #[allow(clippy::type_complexity)]
 pub(super) fn draw(
     theme: Res<Theme>,
-    boxes: Query<&ComputedNode>,
+    boxes: Query<(&ComputedNode, &Node)>,
     mut labels: Query<
         (
             &ComputedTextBlock,
@@ -173,8 +176,9 @@ pub(super) fn draw(
         let scale = layout.scale_factor;
         let id = bind.map_or("", |b| b.id.as_str());
         let slot = parent.and_then(|p| boxes.get(p.parent()).ok());
-        let room = slot.map_or(0., |b| b.size.x);
-        let heavy = bold(id, room / scale);
+        let room = slot.map_or(0., |(b, _)| b.size.x);
+        let intrinsic = slot.is_some_and(|(_, node)| node.width == Val::Auto);
+        let heavy = bold(id, room / scale, intrinsic);
         let mut next = 0;
         for line in block.buffer().lines() {
             for run in line.runs() {
@@ -235,7 +239,7 @@ pub(super) fn draw(
                     };
                     let (x, y, w) = cell(h, face, i);
                     let left = if fixed {
-                        let inset = slot.map_or(0., |b| b.padding.left);
+                        let inset = slot.map_or(0., |(b, _)| b.padding.left);
                         let extra = room + 1. - (step * text.len()) as f32;
                         (step * k) as f32 + (extra * 0.5 - inset).floor()
                     } else {
@@ -255,6 +259,12 @@ pub(super) fn draw(
             }
         }
     }
+}
+
+#[cfg(test)]
+pub(super) fn bold_ink(rect: Rect) -> bool {
+    let h = rect.height() as usize;
+    (cell(h, Bold, 0).0..cell(h, Condensed, 0).0).contains(&(rect.min.x as usize))
 }
 
 #[cfg(test)]
@@ -293,8 +303,9 @@ mod tests {
             "hud.artificer.0.hp",
             "hud.artificer.11.hp",
         ] {
-            assert!(bold(id, 20.));
-            assert!(!bold(id, 19.));
+            assert!(bold(id, 20., false));
+            assert!(bold(id, 12., true));
+            assert!(!bold(id, 19., false));
         }
         for id in [
             "hud.phase",
@@ -303,7 +314,7 @@ mod tests {
             "readout.craft.spell_stats",
             "",
         ] {
-            assert!(!bold(id, 40.));
+            assert!(!bold(id, 40., true));
         }
     }
 }

@@ -1113,17 +1113,12 @@ fn digits_review_short_health_and_time_stay_bold() {
                         && x.0.contains(|c: char| c.is_ascii_digit())
                 })
                 .map(|(b, x, info, p)| {
-                    // A row has 14 regular cells, then 14 bold ones, each as wide as a bold 0.
+                    // Check the actual bold range. Condensed masks follow it.
                     let bold = info
                         .glyphs
                         .iter()
                         .filter(|g| g.atlas_info.texture == sheet)
-                        .any(|g| {
-                            let r = g.atlas_info.rect;
-                            let h = r.height() as usize;
-                            let stride = h * 3 / 4 + usize::from(h >= 13) + usize::from(h != 8);
-                            r.min.x as usize >= 14 * stride
-                        });
+                        .any(|g| digits::bold_ink(g.atlas_info.rect));
                     let room = world.get::<ComputedNode>(p.parent()).unwrap().size.x;
                     let last = info
                         .glyphs
@@ -1132,6 +1127,7 @@ fn digits_review_short_health_and_time_stay_bold() {
                     (b.id.to_string(), x.0.clone(), bold, room, last, info.size.x)
                 })
                 .collect();
+            assert!(!found.is_empty());
             for (id, text, bold, room, last, width) in found {
                 println!(
                     "BOLD {layout:?} {id} {text:?}: bold {bold}, room {room}, ink ends {last}, text {width}"
