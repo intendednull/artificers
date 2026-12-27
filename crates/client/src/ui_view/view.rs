@@ -3195,22 +3195,31 @@ fn spawn_forge_compact_testbox(
             e.insert(Hit::Node(id.clone()));
         }
     }
+    // In Try combos the lit flask on the workbench sits directly behind
+    // the digits. Keep the ink on a solid strip, on either layout.
+    let pair = ctx.combo.is_some();
     col.spawn((
         Node {
             align_self: AlignSelf::Center,
             flex_shrink: 0.,
+            padding: UiRect::horizontal(Val::Px(if pair { 8. } else { 0. })),
             ..default()
         },
-        Text::new(shot_result(n.value.as_deref(), ctx.compact(), narrow)),
-        TextLayout::no_wrap(),
-        t.body_font_px(if ctx.compact() { 11. } else { 14. }),
-        bevy::text::LineHeight::Px(if ctx.compact() { 13. } else { 17. }),
-        TextColor(t.brass_bright),
-        Bind {
-            id: id.clone(),
-            part: Part::ShotResult { narrow },
-        },
-    ));
+        BackgroundColor(if pair { t.void } else { Color::NONE }),
+    ))
+    .with_children(|line| {
+        line.spawn((
+            Text::new(shot_result(n.value.as_deref(), ctx.compact(), narrow)),
+            TextLayout::no_wrap(),
+            t.body_font_px(if ctx.compact() { 11. } else { 14. }),
+            bevy::text::LineHeight::Px(if ctx.compact() { 13. } else { 17. }),
+            TextColor(t.brass_bright),
+            Bind {
+                id: id.clone(),
+                part: Part::ShotResult { narrow },
+            },
+        ));
+    });
 }
 
 /// Compact Spellcraft right pane (mobile spec §2.5 + SB-3):
