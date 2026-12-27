@@ -190,7 +190,7 @@ The array is also the GPU texture format (`Rgba8Uint`), so rendering uploads sim
 2. **Wizards:** movement intents, auto-step, hover, casting (spawns bodies or effects).
 3. **Bodies:** integrate, collide, fire triggers, enqueue effects.
 4. **Effects:** drain the queue up to budget: `Explode`, `SpawnCells`, `Conduct` (flood through conductive cells, radius and cell caps), `FlashFill` (connected gas cloud), `Warp`, `Polymorph`, `Impulse`.
-5. **CA step** over awake chunks; reactions may enqueue effects for the next tick.
+5. **CA step** over awake chunks; reactions may enqueue effects for the next tick. While somebody aims only falling and flowing go on (CD §2.4); the rest waits awake.
 6. **Wizard–world contact:** stains, contact damage, status timers, ring-out.
 7. **Turn machine:** timers, quiescence test, transitions, sudden-death director, win check. Emits `SimEvent`s.
 
@@ -260,14 +260,14 @@ Material(
   aux: Budget(4),                                // None | Lifetime(min, max, on_expire) | Decay(p, on_expire) | Budget(n)
   surface: None,                                 // solids: Some((friction: 20, bounce: 0))
   stain: Some((kind: Corroding, rate: 12)),      // gauge points per contact tick
-  contact_damage: Some((hp_per_second: 4, kind: Corrode)),   // optional turn_cap: Some(n), see below
+  contact_damage: Some((per_tick: 3, kind: Corrode)),        // health in each damage tick, see below
   rubble: None, collapses: false,
   render: (palette: ["#7CFC00", "#66E000", "#93FF2B", "#58C800"], emissive: 40, edge: Soft, anim: Bubble),
   obs: (priority: 8, hazard: Corrode),           // drives downsampling and hazard summaries (§5.2)
 )
 ```
 
-`contact_damage.turn_cap` (default `None`) limits what a wizard takes per turn from touching capped materials (Fire and Ember, 20 each). All capped materials share one per-wizard counter in sim state, reset at every turn start (any seat's); a material stops hurting once the counter reaches that material's own cap. The counter counts damage dealt, after status scaling. There is no cap in Sandbox, which has no turns. Burning cells touch as `flags.burning_as`, so they inherit its cap.
+`contact_damage.per_tick` is what the material takes in one `sim::DAMAGE_TICK` (30 ticks), before statuses. Each wizard keeps what every damage kind has dealt in the current tick (`Artificer::dealt`, state); a hit lands only for what it is above that, so the strongest of a kind counts and the order of hits doesn't matter. In turn-based matches reactions, gas and this damage run on the turn's own clock (`TurnState::world`, `Sim::world_stands`). The rules are in CD §2.4.
 
 ### 3.2 Reactions
 

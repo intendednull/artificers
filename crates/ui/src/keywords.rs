@@ -44,7 +44,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Chilled",
-        summary: "Cold stain that slows movement and leaves surfaces icy.",
+        summary: "Cold stain that slows your walk, in your own next turn too.",
     },
     KeywordEntry {
         key: "Slimed",

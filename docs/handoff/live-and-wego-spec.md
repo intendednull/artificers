@@ -85,7 +85,7 @@ LogEntry::Bundle { first_tick: u32, inputs: Vec<Frames> }   // one Frames per se
 | Ultimate cooldowns for turn-cooldown 3 / 4 / 5 | 900 / 1200 / 1500; all start at 900 |
 | Swift cooldowns for turn-cooldown 1 / 2 | 300 / 480 |
 | Hover | recharges after 24 ticks off hover: 65 a second grounded, 20 a second airborne |
-| Status damage | every 120 ticks; the contact damage cap of 20 applies per 120-tick window |
+| Damage of the world, statuses included | one tick every 30, per kind (CD §2.4); statuses fade every 120 |
 | Sudden death | at 90 / 120 / 150 s on S / M / L; the tide rises 8 / 12 / 16 px every 180 ticks after a 30-tick warning |
 | Knockout with a life left | down 120 ticks, then up to 480 to pick, then 120 of invulnerability that ends on a cast |
 | Format | Last team standing, with the terminal Lava Tide rule below. Typical matches run about 2.5–4.5 minutes with 4 lives. |
