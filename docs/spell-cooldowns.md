@@ -49,8 +49,8 @@ These are the current results for [the five starter books](../content/workshop.j
 | Volta | Chain Fork | 27 | 27 | 0 | 35.5s | 7 |
 | Volta | Thunderhead | 22 | 22 | 0 | 33s | 7 |
 | Vial | Springboard | 6 | 6 | 0 | 5s | 1 |
-| Vial | Acid Drop | 4 | 4 | 0 | 1.2s | 0 |
-| Vial | Acid Trail | 10 | 6 | 1 | 1.2s | 0 |
+| Vial | Acid Drop | 5 | 5 | 0 | 2.5s | 1 |
+| Vial | Acid Trail | 9 | 9 | 0 | 12.5s | 3 |
 | Vial | Solvent | 13 | 9 | 1 | 7.5s | 2 |
 | Vial | Geyser | 19 | 19 | 0 | 31.5s | 6 |
 | Vial | Cavern Mist | 21 | 21 | 0 | 32.5s | 7 |
@@ -65,7 +65,7 @@ These are the current results for [the five starter books](../content/workshop.j
 | Zephyr | Shock Fog | 9 | 5 | 1 | 1.2s | 0 |
 | Zephyr | Updraft | 9 | 9 | 0 | 12.5s | 3 |
 | Zephyr | High Tide | 10 | 10 | 0 | 15s | 3 |
-| Zephyr | Scouring Mist | 9 | 9 | 0 | 12.5s | 3 |
+| Zephyr | Storm Dart | 9 | 9 | 0 | 12.5s | 3 |
 | Zephyr | Windbreak | 15 | 15 | 0 | 27.5s | 6 |
 | Zephyr | Steam Engine | 22 | 18 | 1 | 26s | 5 |
 | Zephyr | Eye of the Storm | 26 | 26 | 0 | 35s | 7 |
