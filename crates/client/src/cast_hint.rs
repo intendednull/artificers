@@ -14,8 +14,9 @@ use crate::pointer::Pointer;
 use crate::respawn_pick::{clear_of, hud_panels, on_screen};
 
 /// Device-local, like the control mode: never synced in profiles.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 const STORAGE_KEY: &str = "artificers.has_cast.v1";
+/// Set after the first Live Trial that was played to its end here.
+pub(crate) const LIVE_DONE_KEY: &str = "artificers.live_done.v1";
 /// A mouse click without holding casts at 1 to 10 power and lands at one's own feet. That is not
 /// yet knowing how.
 const LEARNED_POWER: u8 = 15;
@@ -162,7 +163,7 @@ struct CastHint {
 impl Default for CastHint {
     fn default() -> Self {
         CastHint {
-            known: load(),
+            known: device_knows(STORAGE_KEY),
             jump: 0.,
             line: None,
             text: default(),
@@ -176,22 +177,31 @@ fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
-fn load() -> bool {
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    /// The desktop app keeps no device settings: what was learned holds until it closes.
+    static LEARNED: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether this device has got past what a hint explains.
+pub(crate) fn device_knows(key: &'static str) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
-        storage().is_some_and(|s| s.get_item(STORAGE_KEY).is_ok_and(|v| v.is_some()))
+        storage().is_some_and(|s| s.get_item(key).is_ok_and(|v| v.is_some()))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        false
+        LEARNED.with_borrow(|l| l.contains(&key))
     }
 }
 
-fn save() {
+pub(crate) fn device_learns(key: &'static str) {
     #[cfg(target_arch = "wasm32")]
     if let Some(s) = storage() {
-        let _ = s.set_item(STORAGE_KEY, "1");
+        let _ = s.set_item(key, "1");
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    LEARNED.with_borrow_mut(|l| l.push(key));
 }
 
 fn notice_tap(mut hint: ResMut<CastHint>, pointer: Res<Pointer>, time: Res<Time>) {
@@ -270,7 +280,7 @@ fn say(
                     && learned(&hand, power)
                 {
                     hint.known = true;
-                    save();
+                    device_learns(STORAGE_KEY);
                     return None;
                 }
             }

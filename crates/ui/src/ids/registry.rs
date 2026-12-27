@@ -290,7 +290,6 @@ pub const HUD_AIM_POWER: FixedId = FixedId("hud.aim.power");
 pub const HUD_SELECTED_SPELL: FixedId = FixedId("hud.selected_spell");
 pub const HUD_BAR_RETREAT: FixedId = FixedId("hud.bar.retreat");
 pub const HUD_RETREAT_REMAINING_MS: FixedId = FixedId("hud.retreat.remaining_ms");
-pub const BADGE_HUD_CAMERA_DIRECTOR: FixedId = FixedId("badge.hud.camera_director");
 pub const HUD_SANDBOX_TOOLBAR: FixedId = FixedId("hud.sandbox.toolbar");
 pub const TOGGLE_SANDBOX_NO_COOLDOWNS: FixedId = FixedId("toggle.sandbox.no_cooldowns");
 pub const SELECT_SANDBOX_PAINT_MAT: FixedId = FixedId("select.sandbox.paint_mat");
@@ -957,7 +956,6 @@ pub const FIXED: &[FixedId] = &[
     HUD_SELECTED_SPELL,
     HUD_BAR_RETREAT,
     HUD_RETREAT_REMAINING_MS,
-    BADGE_HUD_CAMERA_DIRECTOR,
     HUD_SANDBOX_TOOLBAR,
     TOGGLE_SANDBOX_NO_COOLDOWNS,
     SELECT_SANDBOX_PAINT_MAT,

@@ -580,6 +580,11 @@ fn compact_round(raw: &str) -> String {
 fn compact_timer(raw: &str) -> String {
     if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) {
         format!("{raw}s")
+    } else if raw.contains(':') {
+        // A Live Trial counts down to the lava. A bare 1:27 told a new player nothing, nor did SD.
+        format!("Lava in {raw}")
+    } else if raw == "SD" {
+        "Lava rising".to_owned()
     } else {
         raw.to_owned()
     }
@@ -8810,8 +8815,14 @@ mod tests {
 
         assert_eq!(compact_round("Round 2"), "Rd 2");
         assert_eq!(compact_timer("18"), "18s");
-        for live_clock in ["1:30", "0:01", "SD", "∞"] {
-            assert_eq!(compact_timer(live_clock), live_clock);
+        for (clock, drawn) in [
+            ("1:30", "Lava in 1:30"),
+            ("0:01", "Lava in 0:01"),
+            ("SD", "Lava rising"),
+            ("LAVA", "LAVA"),
+            ("∞", "∞"),
+        ] {
+            assert_eq!(compact_timer(clock), drawn);
         }
 
         assert_eq!(compact_spell_value("ready"), "");

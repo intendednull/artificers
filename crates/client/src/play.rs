@@ -1054,6 +1054,8 @@ struct RecordedTickFlags {
     full_tide_began: bool,
 }
 
+/// The first seconds of a Live Trial, for whoever has never finished one.
+const LIVE_BEGINS: &str = "Everyone plays at once";
 pub(crate) const FINAL_TIDE_ALERT: &str = "Final tide — everyone burns!";
 
 /// The callout one tick raises, and how long it shows in milliseconds. A frame that runs a
@@ -2310,6 +2312,17 @@ impl Net {
         self.cast_seq = 0;
         self.generation = next_generation();
         self.callout = None;
+        // Somebody who only knows turns waits for theirs. Said until this device has finished one.
+        let begins = self
+            .sim()
+            .is_some_and(|s| s.tick_count() < sim::TICKS_PER_SECOND);
+        if begins
+            && self.is_live_match()
+            && self.local_human_seat().is_some()
+            && !crate::cast_hint::device_knows(crate::cast_hint::LIVE_DONE_KEY)
+        {
+            self.show_callout(LIVE_BEGINS, 3_000);
+        }
         set_human(|h| {
             h.end_turn = false;
             h.power = None;
@@ -4729,6 +4742,9 @@ impl SimService for ClientSim {
                     && let Some(l) = n.lobby_for_model(None)
                 {
                     out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
+                }
+                if n.is_live_match() && n.local_human_seat().is_some() {
+                    crate::cast_hint::device_learns(crate::cast_hint::LIVE_DONE_KEY);
                 }
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
@@ -9608,6 +9624,38 @@ pub(crate) mod tests {
             n.callout.clone()
         });
         assert_eq!(shown.flatten().as_deref(), Some(FINAL_TIDE_ALERT));
+    }
+
+    #[test]
+    fn a_first_live_trial_says_that_everybody_plays_at_once() {
+        let begins = |code| {
+            let (mut room, mut host, mut guest) = live_trial_room_with(code, None, &[], None);
+            let mut now = wall_ms();
+            let mut shown_ms = 0;
+            for _ in 0..50 {
+                now += 100;
+                room.pump(now);
+                shown_ms += 100 * u32::from(host.callout.as_deref() == Some(LIVE_BEGINS));
+                for net in [&mut host, &mut guest] {
+                    net.step(100, &mut HumanFrame::default());
+                    net.records.clear();
+                }
+            }
+            shown_ms
+        };
+        assert!((2_800..=3_100).contains(&begins("LIVEFIRST")));
+        // Until this device has finished one.
+        crate::cast_hint::device_learns(crate::cast_hint::LIVE_DONE_KEY);
+        assert_eq!(begins("LIVEAGAIN"), 0);
+    }
+
+    #[test]
+    fn a_match_in_turns_does_not_say_that_everybody_plays_at_once() {
+        let mut c = Core::with_mode(Mode::Real);
+        quick_duel(&mut c, 0);
+        c.tick(100);
+        let said = with_net(|n| n.callout.clone()).flatten();
+        assert_ne!(said.as_deref(), Some(LIVE_BEGINS));
     }
 
     /// The lava of a Live Trial rises every three seconds and says so each time. The plate stayed for

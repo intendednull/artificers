@@ -1301,12 +1301,6 @@ impl UiModel {
                     UiNode::new(Role::Hud, "Retreat ms").val(ms.to_string()),
                 );
             }
-            Some(TurnPhase::Chaos) => {
-                v.put(
-                    ids::BADGE_HUD_CAMERA_DIRECTOR,
-                    UiNode::new(Role::Badge, "Camera Director"),
-                );
-            }
             _ => {}
         }
         if !watching && let Some(choice) = h.refused {
