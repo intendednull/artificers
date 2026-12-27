@@ -240,9 +240,9 @@ pub(super) struct Label {
     age: u8,
 }
 
-/// Bevy lays a `Text2d` out only while its camera saw a sprite in the frame before, and forgets a change that
-/// comes earlier. What changed while the Lab was out of sight would never show, so a label that comes back
-/// asks for its layout again until its own plate has been seen.
+/// Bevy lays a `Text2d` out only if its camera saw one in the frame before, and forgets a change that comes
+/// earlier. What changed while the Lab was out of sight would never show, so a label that comes back asks for
+/// its layout again until its own lines have been seen.
 const FRESH: u8 = 3;
 
 pub(super) fn spawn(mut commands: Commands) {
@@ -494,7 +494,7 @@ mod tests {
             bevy::window::WindowPlugin::default(),
             bevy::image::ImagePlugin::default(),
             bevy::mesh::MeshPlugin,
-            bevy::camera::visibility::VisibilityPlugin,
+            bevy::camera::CameraPlugin,
             bevy::text::TextPlugin,
             bevy::sprite::SpritePlugin,
         ))
@@ -507,6 +507,7 @@ mod tests {
         let fonts = crate::fonts::Fonts::add(&mut app.world_mut().resource_mut::<Assets<Font>>());
         let theme = Theme::load(&fonts, &mut app.world_mut().resource_mut::<Assets<Image>>());
         app.insert_resource(theme);
+        app.world_mut().resource_mut::<Actors>().size = (512, 288);
         let camera = app
             .world_mut()
             .spawn((
