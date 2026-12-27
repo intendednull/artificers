@@ -2093,3 +2093,106 @@ fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
         "no emitter with a price of three digits: {dearest}"
     );
 }
+
+#[test]
+fn workshop_review_custom_names_and_split_prices() {
+    // The trim of a button is 2 px wide, and 4 px on the lit one.
+    const FRAME: f32 = 2.;
+    let mut faults = vec![];
+    for cutout in [0., 44.] {
+        let safe = SafeAreaInsets {
+            left: cutout,
+            right: cutout,
+            ..default()
+        };
+        for usable in [
+            522., 575., 576., 579., 606., 621., 622., 627., 640., 667., 720., 740., 741., 742.,
+            844.,
+        ] {
+            let size = Vec2::new(usable + 2. * cutout, 360.);
+            for name in ["WWWWWW", "mmmmmmm", "New book (128)"] {
+                let what = format!("{size} with {cutout}, {name}");
+                let mut core = core::Core::with_mode(Mode::Real);
+                core.manual_clock = true;
+                core.layout_override = Some(LayoutMode::CompactTouch);
+                core.safe_area = safe;
+                core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+                core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+                core.act(UiAction::Type {
+                    id: ids::INPUT_CRAFT_BOOK_NAME.id(),
+                    text: name.to_owned(),
+                });
+                for rune in [
+                    "split", "split", "split", "split", "pulse", "ball", "split", "split", "split",
+                    "split", "pulse", "ball",
+                ] {
+                    core.act(UiAction::Click(ids::CARD_CRAFT_RUNE.named(rune).unwrap()));
+                }
+                core.open_select = None;
+                core::with(|c| *c = core);
+                let mut app = phone(size, safe);
+                for _ in 0..3 {
+                    app.update();
+                }
+                let world = app.world_mut();
+                let mut tags = world.query::<(Entity, &view::QaTag)>();
+                let rect = |e| {
+                    rect_of(
+                        world.get::<ComputedNode>(e).unwrap(),
+                        world.get::<UiGlobalTransform>(e).unwrap(),
+                    )
+                };
+                let mut seen = [0; 4];
+                for (e, tag) in tags.iter(world) {
+                    let id = tag.0.as_str();
+                    let place = if id == "btn.craft.duel" || id == "btn.craft.save_back" {
+                        0
+                    } else if id.starts_with("filter.craft.category.") {
+                        1
+                    } else if id.starts_with("tab.craft.book.")
+                        || id == "btn.craft.add_book"
+                        || id == "btn.craft.books"
+                    {
+                        2
+                    } else if id.starts_with("card.craft.rune.") {
+                        3
+                    } else {
+                        continue;
+                    };
+                    seen[place] += 1;
+                    let button = rect(e);
+                    if button.width() < 44. || button.height() < 44. {
+                        faults.push(format!("{what}: {id} is {:?}", button.size()));
+                    }
+                    let lit = if id == "btn.craft.duel" { 2. } else { 0. };
+                    let room = button.inflate(-FRAME - lit);
+                    let mut todo = vec![e];
+                    while let Some(part) = todo.pop() {
+                        if let Some(children) = world.get::<Children>(part) {
+                            todo.extend(children.iter());
+                        }
+                        let text = world.get::<Text>(part).map(|t| t.0.clone());
+                        if part == e || text.is_none() && world.get::<ImageNode>(part).is_none() {
+                            continue;
+                        }
+                        // The glyphs can be wider than the box that was left for them.
+                        let mut r = rect(part);
+                        if let Some(info) = world.get::<bevy::text::TextLayoutInfo>(part) {
+                            r = Rect::from_center_size(r.center(), r.size().max(info.size));
+                        }
+                        if !(room.contains(r.min) && room.contains(r.max)) {
+                            let by = (room.min - r.min).max(r.max - room.max).max(Vec2::ZERO);
+                            faults.push(format!("{what}: {id} {text:?} is {by} over"));
+                        }
+                    }
+                }
+                if seen[0] == 0 || seen[1] != 5 || seen[2] < 7 || seen[3] < 30 {
+                    faults.push(format!("{what}: only saw {seen:?}"));
+                }
+            }
+        }
+    }
+    faults.sort();
+    faults.dedup();
+    assert!(faults.is_empty(), "{} faults {faults:#?}", faults.len());
+}
