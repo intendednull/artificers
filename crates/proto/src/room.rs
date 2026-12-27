@@ -147,7 +147,7 @@ pub struct RoomConfig {
     pub live_rate: RateLimit,
     /// Bounded Live / Open-Session input log ring length in ticks (default 10,800 = 3 min).
     pub live_log_ring_ticks: u32,
-    /// Below this tick count, late joiners replay the log instead of requesting a donor snapshot
+    /// Below this tick count, late Lab joiners replay the log instead of requesting a donor snapshot
     /// (default 1,800 = 30 s, `hub-spec.md` §5.2).
     pub fast_forward_max_ticks: u32,
     /// Time a snapshot donor has after `target_tick` to send `SnapshotBegin` (default 3 s).

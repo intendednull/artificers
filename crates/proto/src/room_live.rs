@@ -758,11 +758,14 @@ impl RoomCore {
             }
         }
 
-        let needs_snapshot = if !fresh_join {
-            !in_ring
+        // A returning trial player can replay from Start at any age.
+        // Keep the Lab's shortcut through a donor for long sessions.
+        let needs_snapshot = if !open_session && role == Role::Player {
+            false
+        } else if fresh_join {
+            !has_start || cur_tick >= self.cfg.fast_forward_max_ticks
         } else {
-            // Fresh join: fast-forward when under `fast_forward_max_ticks` and start is still in ring.
-            !(cur_tick < self.cfg.fast_forward_max_ticks && has_start)
+            !in_ring
         };
 
         self.cfg.sim_id.get_or_insert(sim_id);
