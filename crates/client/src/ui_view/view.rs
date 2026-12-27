@@ -8611,11 +8611,12 @@ mod tests {
         shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         let fourth = ui::ids::TAB_CRAFT_SPELL.at(3).unwrap();
         shell.act(ui::UiAction::Click(fourth.clone()));
-        for i in 0..5 {
+        // Storm Dart discharges mist. Leave a real breach selected for the edit check.
+        for i in (0..5).rev() {
             shell.act(ui::UiAction::Click(ui::ids::TAB_CRAFT_BOOK.at(i).unwrap()));
             let snap = shell.snapshot();
             let tip = snap.nodes[&fourth].tooltip.as_ref().unwrap();
-            assert!(tip.chips.iter().any(|c| c == "Break terrain"));
+            assert_eq!(tip.chips.iter().any(|c| c == "Break terrain"), i != 4);
         }
         shell.act(ui::UiAction::Click(
             ui::ids::CARD_CRAFT_RUNE.named("bounce").unwrap(),
