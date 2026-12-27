@@ -9,7 +9,7 @@ use sim::{
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Clouds one after the other from the same Ball: about how many points, and the recipe with the elements left open. Every
+/// Clouds one after the other from the same Ball: price, and the recipe with the elements left open. Every
 /// element costs the same, so one filled with a single element and one with several differ in nothing else. Fixed, so that two
 /// versions of the rules can be compared.
 const SETS: &[(u16, &str)] = &[
@@ -269,7 +269,7 @@ fn shot(
     } else {
         (5, &[35, 48, 61, 74, 87, 100])
     };
-    let mut best = (0, 0, 100);
+    let mut best = (0, -30, powers[0]);
     for degrees in (-30..=85).step_by(step) {
         for &power in powers {
             let (one, _) = cast(&base, degrees, power, turns, false);
@@ -430,10 +430,15 @@ fn main() {
     let parts: usize = args[3].parse().unwrap();
     let seed: u64 = args.get(4).map_or(11, |a| a.parse().unwrap());
     let suite = args[1].as_str();
+    assert!(part < parts);
+    assert!(matches!(
+        suite,
+        "panel" | "duels" | "final" | "search" | "layers" | "pairs" | "holdout" | "rates"
+    ));
     if suite == "search" {
         return search(&t, part, parts, seed);
     }
-    if matches!(suite, "panel" | "duels" | "final") {
+    if matches!(suite, "panel" | "duels" | "final" | "rates") {
         let books = books(&t);
         for i in (part..270).step_by(parts) {
             duel(&t, &books, i);
@@ -443,6 +448,29 @@ fn main() {
         return;
     }
     let mut index = 0;
+    // Held-out batches sample the same small aim grid for each recipe and seed.
+    if suite == "holdout" {
+        for trial in seed..seed + 8 {
+            for &(points, _) in SETS {
+                for dual in [true, false] {
+                    let family = if dual { "pool" } else { "mist" };
+                    for &(a, b) in LAYERS {
+                        let recipe = layers(points, dual, a, b);
+                        let label = format!("{family}-{a}-{b}");
+                        for turns in [false, true] {
+                            for gap in [100, 220] {
+                                if index % parts == part {
+                                    shot(&t, &recipe, &label, turns, trial, gap, true);
+                                }
+                                index += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
     let mut run = |recipe: &str, label: &str, coarse: bool| {
         for turns in [false, true] {
             for gap in [100, 220] {
@@ -472,7 +500,7 @@ fn main() {
     ] {
         run(recipe, "simple", true);
     }
-    if suite == "layers" || suite == "final" {
+    if matches!(suite, "layers" | "final" | "rates") {
         for &(points, _) in SETS {
             for dual in [true, false] {
                 for &(a, b) in LAYERS {
@@ -532,6 +560,9 @@ fn main() {
             }
         }
     }
+    if suite == "rates" {
+        return;
+    }
     for (_, set) in SETS {
         for (name, with) in FILLS {
             let recipe = fill(set, with);
@@ -541,6 +572,71 @@ fn main() {
                 &format!("near {name}"),
                 false,
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_openers_and_equal_cost_controls_are_playable() {
+        let (t, _) = harness::play::content().unwrap();
+        let books = books(&t);
+        let powder = content::starter::recipe(&t, 0, POWDER).unwrap();
+        assert_eq!(books.len(), 10);
+        assert_eq!(books.iter().filter(|b| b.spells[0] == powder).count(), 8);
+        for &(points, serial) in SETS {
+            let check = |s: String| {
+                let rail = content::starter::recipe(&t, 0, &s).unwrap().0;
+                assert_eq!(sim::spell_points(&t, &rail), points, "{s}");
+                assert!(
+                    sim::rune_activity(&t, &rail)[..rail.len()]
+                        .iter()
+                        .all(|on| *on),
+                    "{s}"
+                );
+            };
+            for (_, with) in FILLS {
+                check(fill(serial, with));
+                check(fill(&serial.replace("on_expire", "when_near"), with));
+            }
+            for (_, with) in PAIRS {
+                check(fill(&overlap(points), with));
+            }
+            for &(a, b) in LAYERS {
+                for dual in [false, true] {
+                    check(layers(points, dual, a, b));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn direct_shock_does_not_count_as_a_world_type() {
+        let mut d = Dealt::default();
+        d.add(20, DamageKind::Shock, DamageCause::Arc, false);
+        d.add(4, DamageKind::Shock, DamageCause::Arc, true);
+        d.add(6, DamageKind::Shock, DamageCause::Arc, true);
+        assert_eq!((d.all(), d.world["Shock"], d.peak), (30, 10, 1));
+        d.add(8, DamageKind::Blast, DamageCause::Blast, true);
+        assert_eq!((d.types(), d.peak), (2, 2));
+    }
+
+    #[test]
+    fn even_wet_discharges_leave_time_to_escape() {
+        let ticks = u32::from(sim::WORLD_TICKS_PER_TURN) / sim::DAMAGE_TICK;
+        assert!(ticks * 2 * u32::from(sim::FOG_LIGHTNING.max(sim::CLOUD_DAMAGE[2].1)) <= 100);
+        let (t, _) = harness::play::content().unwrap();
+        for turns in [false, true] {
+            let base = world(&t, "gas element:Electricity", 100, turns, 11).unwrap();
+            let mut worst = 0;
+            for aim in (-30..=85).step_by(15) {
+                let (one, _) = cast(&base, aim, 100, turns, false);
+                worst = worst.max(one.all());
+            }
+            assert!((1..=100).contains(&worst), "turns={turns} lost {worst}");
         }
     }
 }
