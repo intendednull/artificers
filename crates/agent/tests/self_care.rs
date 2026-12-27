@@ -114,8 +114,8 @@ fn dodging_walks_out_of_lava_that_standing_still_would_sit_in() {
         cover: false,
     }));
     assert!(still >= 40, "the pool hurts: {still}");
-    assert!(nimble * 2 <= still, "{nimble} of {still}");
-    assert!(late * 2 <= still, "{late} of {still}");
+    assert!(nimble * 3 <= still * 2, "{nimble} of {still}");
+    assert!(late * 3 <= still * 2, "{late} of {still}");
 }
 
 /// The way out leads through the lava itself, and the hover gauge is empty: walk anyway.

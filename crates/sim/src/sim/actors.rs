@@ -169,9 +169,6 @@ pub(super) struct Artificer {
     pub stride: u16,
     /// What each kind of damage has taken in this [`crate::DAMAGE_TICK`], by [`tick_slot`].
     pub dealt: [u16; TICK_KINDS],
-    /// One bit per status that was active as this player's turn began: it hurts all through that turn, although
-    /// its gauge fades at the start. 0 in Live, where a status hurts while it is active.
-    pub afflicted: u16,
     /// Consecutive ticks spent overlapping terrain (INV-6).
     pub stuck: u8,
     /// Vine Grapple: ticks of reel-in left (0 = not reeling) and the anchor in pixels.
@@ -207,7 +204,6 @@ impl Artificer {
             fall_top: py,
             stride: 0,
             dealt: [0; TICK_KINDS],
-            afflicted: 0,
             stuck: 0,
             reel: 0,
             reel_x: 0,
@@ -1221,10 +1217,8 @@ impl Sim {
                 .flatten()
                 .for_each(&mut hurts);
             // In turns a status hurts in its victim's own turn, or it would hurt more the more rivals play.
-            if self.state.live.is_some() {
-                status::harms(&t, status::active_bits(&t, &w)).for_each(hurts);
-            } else if self.state.turn.active_artificer == w.id {
-                status::harms(&t, w.afflicted).for_each(hurts);
+            if self.state.live.is_some() || self.state.turn.active_artificer == w.id {
+                status::harms(&t, &w).for_each(hurts);
             }
             // Fire on an Oiled coat: Inferno (CD §2.3).
             if rates[StatusKind::Burning as usize] > 0 {

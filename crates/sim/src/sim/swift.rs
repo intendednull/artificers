@@ -304,7 +304,7 @@ impl Sim {
             StatusKind::Corroding,
             StatusKind::Slimed,
         ] {
-            status::cure(&mut w, k);
+            w.stains[k as usize] = 0;
         }
         let g = &mut w.stains[StatusKind::Wet as usize];
         *g = (*g).max(CLEANSE_WET);

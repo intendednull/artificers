@@ -4862,7 +4862,7 @@ impl Sim {
             {
                 let cold = &mut w.stains[StatusKind::Chilled as usize];
                 *cold = cold.saturating_add(chill).min(100);
-                status::cure(w, StatusKind::Burning);
+                w.stains[StatusKind::Burning as usize] = 0;
                 status::report(&t, w, &before[i], out);
             }
         }

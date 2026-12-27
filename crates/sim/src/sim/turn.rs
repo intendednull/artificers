@@ -269,7 +269,6 @@ impl Sim {
         if first_turn {
             self.draw_wind(out);
         }
-        let tables = self.tables.clone();
         // The rotation's artificer.
         let t = &mut self.state.turn;
         t.active_artificer = seat_artificers.get(start).copied().unwrap_or(NONE);
@@ -277,8 +276,6 @@ impl Sim {
         if let Some(i) = self.active_index() {
             let w = &mut self.state.artificers[i];
             w.hover = HOVER_FULL;
-            w.afflicted = status::active_bits(&tables, w);
-            status::turn_start(&tables, w, out);
         }
         self.enter(TurnPhase::TurnIntro, out);
         let t = &self.state.turn;
@@ -457,6 +454,9 @@ impl Sim {
         let swift_used = self.state.turn.swift_used;
         if let Some(i) = self.active_index() {
             let w = &mut self.state.artificers[i];
+            if w.standing() {
+                status::fade(&self.tables, w, out);
+            }
             for (k, cd) in w.cooldowns.iter_mut().enumerate() {
                 if !(cast && usize::from(cast_spell) == k) {
                     *cd = cd.saturating_sub(1);

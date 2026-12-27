@@ -295,7 +295,6 @@ impl Sim {
         w.fall_top = py;
         w.stride = 0;
         w.dealt = Default::default();
-        w.afflicted = 0;
         w.stuck = 0;
         w.reel = 0;
         w.reel_x = 0;

@@ -75,7 +75,13 @@ fn while_somebody_aims_sand_falls_and_fire_waits() {
     let before = ["Wood", "Fire", "Smoke", "Sand"].map(|n| count(&sim, n));
     assert!(before.iter().all(|n| *n > 0), "{before:?}");
     assert!(sim.world_stands());
+    let smoke = |sim: &Sim| {
+        let m = mat(sim.tables(), "Smoke");
+        sim.cells().iter().position(|c| c.mat == m).unwrap() / 512
+    };
+    let top = smoke(&sim);
     wait(&mut sim, 900);
+    assert_eq!(smoke(&sim), top, "smoke hangs still");
     assert_eq!(
         ["Wood", "Fire", "Smoke", "Sand"].map(|n| count(&sim, n)),
         before
@@ -93,7 +99,7 @@ fn while_somebody_aims_sand_falls_and_fire_waits() {
     }
     assert_eq!(ran, u32::from(sim::WORLD_TICKS_PER_TURN));
     assert!(count(&sim, "Wood") < before[0]);
-    assert!(count(&sim, "Smoke") < before[2]);
+    assert!(smoke(&sim) < top, "and rises");
 }
 
 /// However many grains go off, each tick feels one explosion.

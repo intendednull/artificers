@@ -45,8 +45,8 @@ use crate::tables::{ConstructShape, DeliveryKind, ModuleKind, StatMod, TriggerKi
 use crate::trig::Q14;
 use crate::{
     ARTIFICER_H, ARTIFICER_W, Cell, FOOTSTEP_PX, MAX_COOLDOWN, MAX_LIVE_STROKES, MatchConfig,
-    MatchMode, RestoreError, SIM_VERSION, SLOTS, STATUS_KINDS, STROKE_MAX_INK, STROKE_MAX_RADIUS,
-    Spellbook, Tables, TurnPhase,
+    MatchMode, RestoreError, SIM_VERSION, SLOTS, STROKE_MAX_INK, STROKE_MAX_RADIUS, Spellbook,
+    Tables, TurnPhase,
 };
 
 /// Bounded non-grid overhead above `w * h * 4` raw cell bytes (covers the woken cells, effects,
@@ -455,8 +455,6 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
             || w.jump.early > JUMP_EARLY_TICKS
             || (w.jump.rising && !w.jump.held)
             || w.dealt.iter().any(|&n| n > MAX_TICK_HIT)
-            || u32::from(w.afflicted) >> STATUS_KINDS != 0
-            || (w.afflicted != 0 && s.live.is_some())
             || w.reel
                 > if w.travel.pull_pct != 0 {
                     super::travel::GRAPPLE_TICKS
@@ -1081,11 +1079,6 @@ mod tests {
             |sim: &Sim, set: &dyn Fn(&mut Snapshot)| round_trip_mutated(&tables, sim, set).is_ok();
         assert!(ok(&sim, &|s| s.state.artificers[0].dealt = [MAX_TICK_HIT; 5]));
         assert!(!ok(&sim, &|s| s.state.artificers[0].dealt[4] = MAX_TICK_HIT + 1));
-        assert!(ok(&sim, &|s| s.state.artificers[0].afflicted =
-            (1 << STATUS_KINDS) - 1));
-        assert!(!ok(&sim, &|s| s.state.artificers[0].afflicted =
-            1 << STATUS_KINDS));
-        assert!(!ok(&live, &|s| s.state.artificers[0].afflicted = 1));
         let clock = |phase, world, end| {
             move |s: &mut Snapshot| {
                 s.state.turn.phase = phase;

@@ -132,25 +132,9 @@ pub(super) fn tick(
     }
 }
 
-/// One bit per active status.
-pub(super) fn active_bits(t: &Tables, w: &Artificer) -> u16 {
+/// What the active statuses of `w` do in each [`crate::DAMAGE_TICK`].
+pub(super) fn harms(t: &Tables, w: &Artificer) -> impl Iterator<Item = Harm> {
     let on = KINDS.into_iter().filter(|&k| active(t, w, k));
-    on.fold(0, |bits, k| bits | bit(k))
-}
-
-const fn bit(k: StatusKind) -> u16 {
-    1 << k as u16 // < STATUS_KINDS
-}
-
-/// Ends a status, also for the rest of this turn.
-pub(super) fn cure(w: &mut Artificer, k: StatusKind) {
-    w.stains[k as usize] = 0;
-    w.afflicted &= !bit(k);
-}
-
-/// What the statuses in `bits` do in each [`crate::DAMAGE_TICK`].
-pub(super) fn harms(t: &Tables, bits: u16) -> impl Iterator<Item = Harm> {
-    let on = KINDS.into_iter().filter(move |&k| bits & bit(k) != 0);
     on.flat_map(|k| {
         let mods = row(t, k).map_or(&[][..], |r| &r.modifiers[..]);
         mods.iter().filter_map(move |m| match *m {
@@ -192,9 +176,9 @@ pub(super) fn ignite(t: &Tables, w: &mut Artificer, out: &mut Vec<SimEvent>) {
     report(t, w, &before, out);
 }
 
-/// Start of the artificer's own turn (CD §1.3 `TURN_INTRO`), and every two seconds in Live: each gauge decays by
-/// its kind's rate.
-pub(super) fn turn_start(t: &Tables, w: &mut Artificer, out: &mut Vec<SimEvent>) {
+/// End of the artificer's own turn, and every two seconds in Live: each gauge decays by its kind's rate. So a status
+/// of two turns is there, to be seen and felt, in its victim's next two.
+pub(super) fn fade(t: &Tables, w: &mut Artificer, out: &mut Vec<SimEvent>) {
     let before = w.stains;
     for k in KINDS {
         let rate = row(t, k).map_or(DEFAULT_DECAY, |r| {
@@ -233,7 +217,7 @@ pub(super) fn stain(
             StatusKind::Corroding,
             StatusKind::Slimed,
         ] {
-            cure(w, k);
+            w.stains[k as usize] = 0;
         }
     }
     report(t, w, &before, out);
@@ -327,25 +311,18 @@ mod tests {
     }
 
     #[test]
-    fn gauges_fade_at_turn_start_and_a_cure_ends_the_turn_s_harm() {
+    fn a_status_hurts_for_as_many_turns_as_it_lasts() {
         let t = tables();
         let mut w = artificer();
         w.stains[StatusKind::Burning as usize] = 100;
         w.stains[StatusKind::Corroding as usize] = 100;
-        let mut out = Vec::new();
         let mut hurts = vec![];
         for _ in 0..3 {
-            w.afflicted = active_bits(&t, &w);
-            turn_start(&t, &mut w, &mut out);
-            hurts.push(harms(&t, w.afflicted).map(|h| h.kind).collect::<Vec<_>>());
+            hurts.push(harms(&t, &w).map(|h| h.kind).collect::<Vec<_>>());
+            fade(&t, &mut w, &mut Vec::new());
         }
         use DamageKind::{Burn, Corrode};
         assert_eq!(hurts, [vec![Burn, Corrode], vec![Burn], vec![]]);
-        assert_eq!(w.hp, 120, "a turn's start itself takes nothing");
-        w.stains[StatusKind::Burning as usize] = 100;
-        w.afflicted = active_bits(&t, &w);
-        cure(&mut w, StatusKind::Burning);
-        assert_eq!(harms(&t, w.afflicted).count(), 0);
     }
 
     /// The total of a tick is the strongest hit of each kind, whatever the order; and whoever made a hit

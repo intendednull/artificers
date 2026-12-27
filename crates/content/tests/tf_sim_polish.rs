@@ -240,8 +240,8 @@ impl Lab {
 }
 
 #[test]
-fn sim_version_is_42() {
-    assert_eq!(SIM_VERSION, 42);
+fn sim_version_is_43() {
+    assert_eq!(SIM_VERSION, 43);
 }
 
 // ========================================================================= Rank 1: CT-3 Homing
@@ -373,7 +373,7 @@ fn rank1_ct3_homing_is_team_safe_and_bounced_saw_still_slices_caster() {
     };
     let mut sim = Sim::new(t.clone(), &init).expect("squad init");
     let mut ev = Vec::new();
-    for _ in 0..600 {
+    for _ in 0..2_000 {
         let turn = sim.turn();
         if turn.phase == TurnPhase::Action {
             if turn.active_seat == Some(SeatId(0)) {
@@ -589,6 +589,14 @@ fn rank2_toxic_gas_applies_choking_and_choke_damage() {
     };
     let mut sim = Sim::new(t.clone(), &init).expect("init");
     let mut ev = Vec::new();
+    while sim.turn().phase != TurnPhase::Action {
+        sim.tick(TickInput::default(), &mut ev);
+    }
+    let pass = TickInput {
+        act: Some(Act::EndTurn),
+        ..TickInput::default()
+    };
+    sim.tick(pass, &mut ev);
     for _ in 0..90 {
         sim.tick(TickInput::default(), &mut ev);
     }

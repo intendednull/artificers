@@ -541,7 +541,8 @@ mod tests {
         assert!(lost[0] > 10, "the low rays hit the ground: {lost:?}");
         let (cast, lost) = one_turn(&mut sim, &info, &guided);
         assert!(cast.is_some_and(|(aim, _)| (200..=600).contains(&aim)));
-        assert!(lost[0] == 0 && lost[1] > 0, "{lost:?}");
+        // A spark of what it lights may still reach the caster.
+        assert!(lost[0] <= 4 && lost[1] > 10, "{lost:?}");
     }
 
     /// Five exploding rays that pay for their shares: each has the Power and Size of a whole spell. Their
@@ -620,7 +621,10 @@ mod tests {
         };
         let ((same, normal), (cast, bold)) = (lost("normal"), lost("bold"));
         assert_eq!(cast, same);
-        assert!(normal[0] <= 4 && bold[0] >= 15, "{normal:?} {bold:?}");
+        assert!(
+            normal[0] * 2 < bold[0] && bold[0] >= 15,
+            "{normal:?} {bold:?}"
+        );
     }
 
     /// Electric fog strikes whoever is still in it. The first guided pilot stays (29 lost).
