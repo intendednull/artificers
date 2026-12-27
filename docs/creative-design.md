@@ -214,7 +214,7 @@ Artificers physically absorb stains (`0–100%` gauge) from touching liquids, ga
 
 A status fades at the **end** of its victim's own turn (every 2 s in a Live Trial). So "2 turns" are your next two, the icon is there for as long as it hurts, and Chilled, Wet and Oiled change how you play your own turn.
 
-### 2.4 What the world does to you, and when (SIM 43)
+### 2.4 What the world does to you, and when (since SIM 43)
 
 **One tick for all damage of the world.** Twice a second, in every mode (`sim::DAMAGE_TICK`), each kind of damage can hit you once. Of one kind only the strongest hit counts; different kinds add up in full. There is no limit on the total, so a chain that mixes kinds beats more of the same.
 
@@ -229,7 +229,7 @@ A status fades at the **end** of its victim's own turn (every 2 s in a Live Tria
 - Wet doubles Shock and halves Burn; Oiled doubles Burn. That applies to each hit, before the strongest is chosen.
 - Damage lands at once and doesn't wait for the tick. A stronger hit in the same tick adds only what it is above the last one, credited to whoever caused it. The order of hits never changes the total.
 - **Direct hits are no ticks:** what a shot hits, its own blast, every lightning bolt (also of a later stage), falls and slams.
-- **One cloud, one kind**, the one its colour tells: charged mist shocks, acid mist corrodes, slime fog chokes. Acid mist doesn't make you wet, or it would wash its own acid off. Where two clouds meet you can take both.
+- **One cloud, one kind**, the one its colour tells: charged mist shocks, acid mist corrodes, slime fog chokes. Acid mist doesn't make you wet, or it would wash its own acid off. Where two clouds meet you can take both. A mist stays what it is when steam or flame mixes in (SIM 44). Fire boils two thirds of it into plain steam, which only scalds, and the rest keeps its element.
 - No single source takes a full `120 HP` from an uncoated player in one turn. Several kinds at once can.
 
 **The world has its own time in turn-based matches.** It runs for `300` ticks (5 s) from each cast or pass, ten ticks of damage, however long the player thought.
