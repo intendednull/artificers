@@ -5,7 +5,7 @@ OUT=sys.argv[1]; T0=time.time(); LOG=open(OUT+'/story.jsonl','a')
 def tell(who,what,**more):
     e=dict(at=round(time.time()-T0,1),who=who,what=what,**more); LOG.write(json.dumps(e)+'\n'); LOG.flush(); print(f"{e['at']:7.1f} {who}: {what} {json.dumps(more) if more else ''}"[:600],flush=True)
 class Player(Seat):
-    def __init__(s,name,touch=False): super().__init__(OUT+'/'+name,name); s.touch=touch; s.films=0; s.taps=0; s.problems=[]
+    def __init__(s,name,touch=False): super().__init__(OUT+'/'+name,name); s.touch=touch; s.films=0; s.taps=0; s.lift=.25; s.lifts=[.45,.1,.6,.3]; s.problems=[]
     def look(s): s.send(op='look'); return s.ui()
     def nodes(s): return s.look()[1]
     def click(s,*ids,wait=20000):
@@ -40,8 +40,12 @@ class Player(Seat):
         if not me or not them or not g.get('view'): return None
         r=min(them,key=lambda a:math.dist(a['pos'],me['pos'])); a,b=s.on_screen(g,me['pos']),s.on_screen(g,r['pos']); dx,dy=b[0]-a[0],b[1]-a[1]
         return a,b,math.atan2(dy-lift*abs(dx),dx),math.dist(me['pos'],r['pos'])
-    def cast(s,slot,lift=.25,power=.8,live=False):
-        s.send(op='click',id=f'btn.hud.spell.{slot}'); at=s.aim(lift)
+    def learn(s,before):
+        """Nobody was hurt by the last cast: aim higher or lower the next time."""
+        now=[a.get('hp') for a in s.people() if not a.get('you')]
+        if now==before: s.lifts.append(s.lift); s.lift=s.lifts.pop(0)
+    def cast(s,slot,lift=None,power=.8,live=False):
+        s.send(op='click',id=f'btn.hud.spell.{slot}'); at=s.aim(s.lift if lift is None else lift)
         if not at: return tell(s.name,'nobody to aim at')
         a,b,angle,far=at; W,H=s.game()['view']['size']
         if s.touch:

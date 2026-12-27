@@ -1,6 +1,12 @@
 [
-  {"story": "turns", "run": 52055201276, "commit": "a2fb9ad400dc92edf61476f9979cb7ea30ffd791"},
-  {"story": "live", "run": 52055201276, "commit": "a2fb9ad400dc92edf61476f9979cb7ea30ffd791"},
-  {"story": "builder", "run": 52055201276, "commit": "a2fb9ad400dc92edf61476f9979cb7ea30ffd791"},
-  {"story": "codex", "run": 52055300305, "commit": "b535aea4ae760489b7a2acef2163fcb51b6e8e75"}
+ {
+  "story": "turns",
+  "run": 52055137862,
+  "commit": "f6327c504e111ca187a96f1c0f29603bd73c0805"
+ },
+ {
+  "story": "codex",
+  "run": 52055300305,
+  "commit": "b535aea4ae760489b7a2acef2163fcb51b6e8e75"
+ }
 ]

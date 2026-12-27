@@ -1305,7 +1305,11 @@ class QaSeat {
         // A wheel turn, or a finger's swipe: `dy` down the list.
         const a = await this.resolvePoint(cmd.at, {requireEnabled: false}), dy = Number(cmd.dy);
         if (this.touch) await this.pointerDrag(Array.from({length: 9}, (_, i) => ({x: a.x, y: a.y - (dy * i) / 8})), {stepMs: 20});
-        else await this.send('Input.dispatchMouseEvent', {type: 'mouseWheel', x: a.x, y: a.y, deltaX: 0, deltaY: dy}, this.sid);
+        else {
+          await this.mouseEvent('mouseMoved', a);
+          await this.synced();
+          await this.send('Input.dispatchMouseEvent', {type: 'mouseWheel', x: a.x, y: a.y, deltaX: 0, deltaY: dy}, this.sid);
+        }
         await sleep(150);
         await this.synced();
         return;
