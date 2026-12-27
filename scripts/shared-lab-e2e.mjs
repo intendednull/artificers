@@ -697,9 +697,14 @@ export async function runSharedLab({
 
       phase('a friend with a hidden tab stays as a ghost');
       await whileHidden(linked, async () => {
+        const since = Date.now();
         await labels(host, 1, ['Away']);
         await labels(coded, 1, ['Away']);
         await shot(host, 'meet-hidden');
+        // The room takes a hidden player's place after 30 s. Stay away for longer than that.
+        await wait(Math.max(0, 35000 - (Date.now() - since)));
+        await labels(host, 1, ['Away']);
+        log(`hidden for ${((Date.now() - since) / 1000).toFixed(0)}s, still a named ghost to both friends`);
       });
       await meeting(all, 'back from a hidden tab');
     }
