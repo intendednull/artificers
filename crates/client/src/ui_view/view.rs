@@ -8074,7 +8074,9 @@ fn readout<'a>(
                 AlignItems::Center
             },
             column_gap: Val::Px(if is_canvas_validator { 5.0 } else { 6.0 }),
-            padding: if is_your_turn_callout || is_sudden_death_callout {
+            padding: if is_sudden_death_callout && ctx.compact() {
+                UiRect::axes(Val::Px(10.0), Val::Px(2.0))
+            } else if is_your_turn_callout || is_sudden_death_callout {
                 UiRect::axes(Val::Px(18.0), Val::Px(6.0))
             } else if is_canvas_validator {
                 UiRect::axes(Val::Px(7.0), Val::Px(3.0))
@@ -8130,7 +8132,12 @@ fn readout<'a>(
             // Neon: Jacquard 12 at 36 px, 2 px noir.void shadow, over a subtle scrim.
             c.spawn((
                 Text::new(value_text(id, n)),
-                if is_your_turn_callout && ctx.compact() && n.label.chars().count() > 16 {
+                if is_sudden_death_callout && ctx.compact() {
+                    // One line between the player list and the buttons, so that it never lies
+                    // over the middle of the arena. It is about 13 times as wide as its size.
+                    let free = ctx.usable_viewport().x - 2. * 164. - 24.;
+                    t.header_font_px((free / 13.).floor().clamp(12., 24.))
+                } else if is_your_turn_callout && ctx.compact() && n.label.chars().count() > 16 {
                     t.header_font_px(24.0)
                 } else {
                     t.header_font(36.0)
