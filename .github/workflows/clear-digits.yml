@@ -98,3 +98,62 @@ jobs:
           name: digits-${{ matrix.story }}
           path: pictures
           retention-days: 1
+
+  native:
+    name: Desktop pictures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+          browser: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: release-client
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - name: Run the windowed Linux client on the private test display
+        shell: bash
+        run: |
+          mkdir -p shots
+          nix develop --command cargo build -p client
+          export DISPLAY=:83 LP_NUM_THREADS=3 LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=vulkan
+          export VK_DRIVER_FILES=$(find -L /run/opengl-driver/share/vulkan/icd.d -iname '*lvp*json' | head -1)
+          if [[ ! -f "$VK_DRIVER_FILES" ]]; then unset VK_DRIVER_FILES; fi
+          "$XVFB" :83 -screen 0 1280x720x24 -nolisten tcp &
+          sleep 3
+          kill -0 $!
+          xdo=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#xdotool | head -1)/bin/xdotool
+          grab=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#imagemagick | head -1)/bin/import
+          nix develop --command target/debug/client --no-audio > native.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 60); do
+            kill -0 "$pid" || { tail -35 native.log; exit 1; }
+            win=$("$xdo" search --onlyvisible --name Artificers | head -1 || true)
+            [[ -n "$win" ]] && break
+            sleep 2
+          done
+          "$xdo" windowfocus "$win"
+          sleep 22
+          "$grab" -silent -window root shots/01-welcome.png
+          "$xdo" type --delay 250 Mara
+          sleep 1
+          "$xdo" key Return
+          sleep 9
+          "$grab" -silent -window root shots/02-lab.png
+          "$xdo" key f
+          sleep 10
+          "$grab" -silent -window root shots/03-anvil.png
+          kill -0 "$pid"
+          grep -iE 'adapterinfo|panic|error' native.log | tail -10 || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: digits-native
+          path: shots
+          retention-days: 1
