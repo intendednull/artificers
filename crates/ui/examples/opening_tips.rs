@@ -398,13 +398,10 @@ fn look_closer() {
     let levels = content::builtin::levels().unwrap();
     let jobs: Vec<_> = [
         (
-            "drowned_apothecary",
+            "belltower_foundry",
             ["Ignis", "Volta", "Vial", "Geoclast"].as_slice(),
         ),
-        ("crystal_conduit", &["Ignis", "Volta", "Vial", "Geoclast"]),
-        ("volcanic_forge", &["Ignis", "Volta", "Vial", "Geoclast"]),
-        ("gallows_bridges", &["Geoclast"]),
-        ("powder_mill", &["Geoclast"]),
+        ("obsidian_spire", &["Volta"]),
     ]
     .iter()
     .flat_map(|(id, names)| names.iter().map(move |n| (*id, *n)))
