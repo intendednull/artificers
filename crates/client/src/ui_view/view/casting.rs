@@ -216,7 +216,9 @@ pub(super) fn dock(
                 let ready = button.enabled && !dim;
                 let apex = !utility && ultimate(button);
                 let selected = button.selected && !dim;
-                let wait = index.map_or(ctx.waits.swift, |i| ctx.waits.spells[i]);
+                let wait = index
+                    .and_then(|i| ctx.waits.spells.get(i).copied())
+                    .unwrap_or(ctx.waits.swift);
                 let spent = utility && ctx.waits.swift_used;
                 let cooling = wait > 0 || spent;
                 let ink = slot_ink(t, selected, apex, dim);
@@ -377,22 +379,10 @@ pub(super) fn dock(
                         }
                     });
                     if !compact {
-                        // Stack the clock over a whole turn count when the
-                        // right corner can hold it clear of the central socket.
-                        let width = if utility { 0.92 * slot_w } else { slot_w };
-                        let room = (width - socket_size) / 2. - 10.;
-                        let full = (wait > 0 && !spent && !ctx.waits.live)
-                            .then(|| ctx.waits.label(wait))
-                            .filter(|s| name_width(s) <= room);
                         face.spawn(Node {
                             position_type: PositionType::Absolute,
                             right: Val::Px(7.),
                             top: Val::Px(7.),
-                            flex_direction: if full.is_some() {
-                                FlexDirection::Column
-                            } else {
-                                FlexDirection::Row
-                            },
                             column_gap: Val::Px(3.),
                             align_items: AlignItems::Center,
                             ..default()
@@ -400,12 +390,10 @@ pub(super) fn dock(
                         .with_children(|state| {
                             if spent {
                                 state.spawn((
-                                    Text::new("Used"),
+                                    Text::new("USED"),
                                     t.body_font_px(11.),
                                     TextColor(t.amber.with_alpha(alpha)),
                                 ));
-                            } else if let Some(text) = full {
-                                countdown(state, t, &text, 11., alpha);
                             } else if cooling {
                                 countdown(state, t, &short_wait(wait, ctx.waits.live), 15., alpha);
                             } else if apex {

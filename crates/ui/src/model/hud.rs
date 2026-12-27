@@ -45,7 +45,7 @@ pub struct DockCooldowns {
 
 impl DockCooldowns {
     /// Full units in the accessible value, including at one.
-    pub fn label(&self, count: u8) -> String {
+    fn label(&self, count: u8) -> String {
         if count == 0 {
             return "ready".into();
         }
@@ -361,7 +361,7 @@ impl UiModel {
                 summary.push_str(&format!(" · Cooldown {before} to {delay}"));
             }
             chips.push(if cd > 0 {
-                format!("Ready in {cd}s")
+                format!("Ready in {}", self.dock_cooldowns().label(cd))
             } else if clock.recovery_ticks > 0 {
                 format!("Recovering {}", live_seconds(clock.recovery_ticks))
             } else {
@@ -370,10 +370,7 @@ impl UiModel {
         } else if round1_locked {
             chips.push("Locked Round 1 — heavy spell".to_owned());
         } else if cd > 0 {
-            chips.push(format!(
-                "Cooldown: {cd} turn{}",
-                if cd == 1 { "" } else { "s" }
-            ));
+            chips.push(format!("Cooldown: {}", self.dock_cooldowns().label(cd)));
         } else {
             chips.push("Ready".to_owned());
         }
@@ -414,7 +411,7 @@ impl UiModel {
                     "Swift: free action".to_owned(),
                     format!("Cooldown {delay}"),
                     if cd > 0 {
-                        format!("Ready in {cd}s")
+                        format!("Ready in {}", self.dock_cooldowns().label(cd))
                     } else {
                         "Ready".to_owned()
                     },
@@ -425,7 +422,7 @@ impl UiModel {
         let status_chip = if used {
             "Used this turn".to_owned()
         } else if cd > 0 {
-            format!("Cooldown: {cd} turn{}", if cd == 1 { "" } else { "s" })
+            format!("Cooldown: {}", self.dock_cooldowns().label(cd))
         } else {
             "Ready".to_owned()
         };
@@ -434,7 +431,7 @@ impl UiModel {
             summary: format!("{desc} You can still cast a spell."),
             chips: vec![
                 "Swift: free action".to_owned(),
-                format!("{base_cd}-turn CD"),
+                format!("{base_cd}-turn cooldown"),
                 status_chip,
             ],
             keywords: kws.iter().map(|s| (*s).to_owned()).collect(),
@@ -1886,7 +1883,7 @@ mod tests {
             let tip = model.spell_tooltip(&spell(text), "Test", 2);
             assert!(tip.summary.contains(expected), "{text}: {}", tip.summary);
             assert!(!tip.summary.contains(" turn"));
-            assert!(tip.chips.iter().any(|c| c == "Ready in 2s"));
+            assert!(tip.chips.iter().any(|c| c == "Ready in 2 seconds"));
         }
         let ready = model.spell_tooltip(&spell("ball cooldown_up"), "Ball", 0);
         assert!(!ready.summary.contains("Cooldown"));
@@ -1896,7 +1893,7 @@ mod tests {
         assert!(recovering.chips.iter().any(|c| c == "Recovering 0.6s"));
         let swift = model.swift_tooltip(3, false);
         assert!(!swift.summary.contains("turn"));
-        assert!(swift.chips.iter().any(|c| c == "Ready in 3s"));
+        assert!(swift.chips.iter().any(|c| c == "Ready in 3 seconds"));
         assert!(swift.chips.iter().all(|c| !c.contains("turn")));
     }
 

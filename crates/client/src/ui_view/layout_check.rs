@@ -699,12 +699,12 @@ fn a_live_wait_and_a_turn_wait_share_the_cooling_frame_and_clock() {
                     world.get::<UiGlobalTransform>(e).unwrap(),
                 )
             };
-            for (slot, turns, seconds) in [
-                (0, "1 turn", "1s"),
-                (1, "3 turns", "3s"),
-                (5, "5 turns", "60s"),
+            for (id, turns, seconds) in [
+                (ids::BTN_HUD_SPELL.at(0).unwrap(), "1", "1s"),
+                (ids::BTN_HUD_SPELL.at(1).unwrap(), "3", "3s"),
+                (ids::BTN_HUD_SPELL.at(5).unwrap(), "5", "60s"),
+                (ids::BTN_HUD_UTILITY.id(), "2", "2s"),
             ] {
-                let id = ids::BTN_HUD_SPELL.at(slot).unwrap();
                 let (tile, _) = tags.iter(world).find(|(_, tag)| tag.0 == id).unwrap();
                 let what = format!("{width} cut {side} {id} live={live}");
                 assert_eq!(
@@ -712,13 +712,7 @@ fn a_live_wait_and_a_turn_wait_share_the_cooling_frame_and_clock() {
                     cooling,
                     "{what}"
                 );
-                let expected = if live {
-                    seconds
-                } else if layout == LayoutMode::Desktop {
-                    turns
-                } else {
-                    &turns[..1]
-                };
+                let expected = if live { seconds } else { turns };
                 let mut todo = vec![tile];
                 let (mut clock, mut label) = (None, None);
                 while let Some(e) = todo.pop() {
