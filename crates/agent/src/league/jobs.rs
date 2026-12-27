@@ -308,7 +308,10 @@ pub(super) fn trials(
     me: &ArtificerView,
     slot: u8,
 ) -> Result<Vec<JobTrial>, JobMiss> {
-    let Some((job, _)) = script.jobs[usize::from(slot)] else {
+    let Some(&assignment) = script.jobs.get(usize::from(slot)) else {
+        return Err(JobMiss::NotReady);
+    };
+    let Some((job, _)) = assignment else {
         return Ok(Vec::new());
     };
     if book.slot(slot).is_none() || check_cast(sim, info, me.id, slot).is_err() {
