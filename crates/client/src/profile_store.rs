@@ -1044,7 +1044,7 @@ impl Workshop {
         let (mut result, skipped) = if replace {
             (incoming.clone(), 0)
         } else {
-            let (merged, report) = file::merge_with_mode(
+            let (mut merged, report) = file::merge_with_mode(
                 &self.doc,
                 incoming,
                 None,
@@ -1052,11 +1052,11 @@ impl Workshop {
                 at,
                 &mut mint,
             );
+            if let Some(layout) = shelf::imported(&self.doc, incoming, &merged, &report) {
+                write_layout(&mut merged, &layout, at);
+            }
             (merged, report.skipped_over_cap.len())
         };
-        if !replace && let Some(layout) = shelf::imported(&self.doc, incoming, &result) {
-            write_layout(&mut result, &layout, at);
-        }
         drop_old_tombstones(&mut result);
         // The explicit import is authored here. Keep per-item stamps so a
         // creation from another build still gets its own validation.
@@ -1183,14 +1183,14 @@ impl Workshop {
             strict(base, at)?.0
         };
         let (other, _) = strict(remote, at)?;
-        let (mut merged, _) = file::merge(
+        let (mut merged, report) = file::merge(
             &self.doc,
             &other,
             Some(&file::Base::from_profile(&base)),
             at,
             &mut mint,
         );
-        if let Some(layout) = shelf::synced(&self.doc, &other, Some(&base), &merged) {
+        if let Some(layout) = shelf::synced(&self.doc, &other, Some(&base), &merged, &report) {
             write_layout(&mut merged, &layout, at);
         }
         drop_old_tombstones(&mut merged);
@@ -1204,7 +1204,7 @@ impl Workshop {
         let bytes = file::encode(&merged, at).map_err(|_| MISSING)?;
         self.attention = invalid;
         // The editor still shows this tab's books. One of them may have a new id now.
-        let moved = shelf::follow(&self.doc, &merged);
+        let moved = shelf::follow(&self.doc, &merged, &report);
         let there = |id: &Id| moved.get(id).copied().unwrap_or(*id);
         for binding in self.books.values_mut() {
             let id = there(&binding.id);
@@ -2649,5 +2649,54 @@ mod tests {
                 .spellbooks,
             127
         );
+    }
+
+    #[test]
+    fn a_stale_tab_cannot_remove_an_equal_book_that_it_never_showed() {
+        let (mut a, mut sa) = review_list(2);
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        // The other tab changes a book and adds another one like the original.
+        save(&mut a, &mut sa, "book.0", &book("Changed"));
+        save(&mut a, &mut sa, "book.2", &book("Test 0"));
+        save(&mut b, &mut sb, keys::DISPLAY_NAME, b"Reed");
+        b.reconcile(&base, &backup(&a), now()).unwrap();
+        let mut list = wire(&sb);
+        list.deleted = vec![list.entries.remove(0).handle.unwrap()];
+        keep(&mut b, &mut sb, list);
+        let mut list = names(&load(&backup(&b)).1);
+        list.sort();
+        assert_eq!(list, ["Changed", "Test 0", "Test 1"]);
+    }
+
+    #[test]
+    fn a_backup_never_replaces_a_list_of_only_ready_made_books() {
+        let (mut mine, mut s) = load(&[]);
+        let made = |n: &str| WireEntry {
+            origin: Some(n.into()),
+            ..WireEntry::default()
+        };
+        let list = Wire {
+            entries: ["Volta", "Ignis", "Vial", "Geoclast"].map(made).into(),
+            removed: vec!["Zephyr".into()],
+            chosen: (None, Some("Vial".into())),
+            ..Wire::default()
+        };
+        keep(&mut mine, &mut s, list);
+        let (other, _) = load(old_profile!("back-from-old"));
+        mine.preview(&backup(&other), now()).unwrap();
+        mine.apply(false, now()).unwrap();
+        let (_, list, equipped) = shown(&load(&backup(&mine)).1);
+        assert_eq!(list[..4], ["Volta", "Ignis", "Vial", "Geoclast"]);
+        assert_eq!(list.len(), 4 + 60);
+        assert!(!list.contains(&"Zephyr".into()));
+        assert_eq!(equipped, "Vial");
+        // A profile that never had a list or a book takes the backup's.
+        let (mut fresh, _) = load(&[]);
+        fresh.preview(&backup(&other), now()).unwrap();
+        fresh.apply(false, now()).unwrap();
+        let (_, list, equipped) = shown(&load(&backup(&fresh)).1);
+        assert_eq!(list[..2], ["Edited by old", "Zephyr"]);
+        assert_eq!(equipped, "Zephyr");
     }
 }

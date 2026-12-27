@@ -2,10 +2,12 @@
 //! equipped one.
 //!
 //! `file::merge` decides which books exist afterwards, and may give one of two competing versions a
-//! new id. The list follows each book by its content, so that a place in it and the equipped book
+//! new id. The list follows each book by the merge's report, so that a place in it and the equipped book
 //! keep meaning what they meant in the tab or the file they come from.
 use super::{Id, book_order};
-use content::profile::{self as file, CodexLayout, CodexPlace, Item, ItemKind, Profile};
+use content::profile::{
+    self as file, CodexLayout, CodexPlace, Item, ItemKind, MergeReport, Profile,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What makes two places the same book: the ready-made book it is or was, or else its id.
@@ -42,9 +44,14 @@ struct Side {
 }
 
 impl Side {
-    fn read(doc: &Profile, merged: &Profile) -> Self {
+    fn read(doc: &Profile, merged: &Profile, report: &MergeReport) -> Self {
         let updated = doc.field(file::FIELD_CODEX).map_or(0, |f| f.updated);
-        Self::new(doc.codex_layout(), updated, doc, &follow(doc, merged))
+        Self::new(
+            doc.codex_layout(),
+            updated,
+            doc,
+            &follow(doc, merged, report),
+        )
     }
 
     /// `now` says where each live book of `doc` is in the merged profile. Without a saved list
@@ -96,32 +103,31 @@ fn own(id: Id) -> CodexPlace {
     }
 }
 
-/// Where each live book of `doc` is in `merged`.
-pub(super) fn follow(doc: &Profile, merged: &Profile) -> BTreeMap<Id, Id> {
+/// Where each live book of `doc` is in `merged`. Only the merge itself can say that a book has a new
+/// id: another book with the same content may be somebody else's.
+pub(super) fn follow(doc: &Profile, merged: &Profile, report: &MergeReport) -> BTreeMap<Id, Id> {
     let same = |a: &Item, b: &Item| a.bytes == b.bytes && a.provenance == b.provenance;
     let by_id: BTreeMap<Id, &Item> = live(merged).map(|i| (i.id, i)).collect();
-    let mut out = BTreeMap::new();
-    let mut taken = BTreeSet::new();
-    for i in live(doc) {
-        if by_id.get(&i.id).is_some_and(|m| same(m, i)) {
-            out.insert(i.id, i.id);
-            taken.insert(i.id);
-        }
-    }
-    for i in live(doc) {
-        if out.contains_key(&i.id) {
-            continue;
-        }
-        // A competing version may have kept the id. Without one, the other side has simply
-        // changed this book.
-        let elsewhere = live(merged).find(|m| !taken.contains(&m.id) && same(m, i));
-        let id = elsewhere.or(by_id.get(&i.id).copied()).map(|m| m.id);
-        if let Some(id) = id {
-            taken.insert(id);
-            out.insert(i.id, id);
-        }
-    }
-    out
+    let stays = |id: Id| {
+        let kept = report.collapsed.iter().find(|(gone, _)| *gone == id);
+        kept.map_or(id, |(_, stays)| *stays)
+    };
+    live(doc)
+        .filter_map(|i| {
+            let here = stays(i.id);
+            let mine = |id: &Id| by_id.get(id).is_some_and(|m| same(m, i));
+            let copy = (report.copies.iter())
+                .filter(|c| c.original_id == i.id)
+                .map(|c| stays(c.copy_id))
+                .find(mine);
+            let id = if mine(&here) {
+                here
+            } else {
+                copy.unwrap_or(here)
+            };
+            by_id.contains_key(&id).then_some((i.id, id))
+        })
+        .collect()
 }
 
 /// Whether the books that both lists have stand in another order.
@@ -218,6 +224,7 @@ pub(super) fn synced(
     theirs: &Profile,
     base: Option<&Profile>,
     merged: &Profile,
+    report: &MergeReport,
 ) -> Option<CodexLayout> {
     if [mine, theirs].into_iter().any(unreadable) {
         return None;
@@ -227,8 +234,11 @@ pub(super) fn synced(
     }
     let base = base
         .filter(|b| !unreadable(b))
-        .map(|b| (Side::read(b, merged), b.codex_layout().is_some()));
-    let (m, t) = (Side::read(mine, merged), Side::read(theirs, merged));
+        .map(|b| (Side::read(b, merged, report), b.codex_layout().is_some()));
+    let (m, t) = (
+        Side::read(mine, merged, report),
+        Side::read(theirs, merged, report),
+    );
     Some(three_way(&m, &t, base.as_ref(), merged))
 }
 
@@ -284,22 +294,25 @@ fn three_way(m: &Side, t: &Side, base: Option<&(Side, bool)>, merged: &Profile) 
     finish(places, removed, chosen)
 }
 
-/// The list after a backup was merged into this profile. The player's own list stays as it is, and
-/// new books go to its end. An empty profile takes the whole list of the backup.
+/// The list after a backup was merged into this profile. The player's own list stays as it is, even
+/// one with only ready-made books, and new books go to its end. Only a profile with neither a list
+/// nor books takes the list of the backup.
 pub(super) fn imported(
     mine: &Profile,
     incoming: &Profile,
     merged: &Profile,
+    report: &MergeReport,
 ) -> Option<CodexLayout> {
-    let lead = if live(mine).next().is_none() {
-        incoming
-    } else {
-        mine
-    };
-    if [mine, incoming].into_iter().any(unreadable) || lead.codex_layout().is_none() {
+    if [mine, incoming].into_iter().any(unreadable) {
         return None;
     }
-    let side = Side::read(lead, merged);
+    let lists = [mine, incoming].map(|p| p.codex_layout().is_some());
+    let lead = match lists {
+        [false, false] => return None,
+        [false, true] if live(mine).next().is_none() => incoming,
+        _ => mine,
+    };
+    let side = Side::read(lead, merged, report);
     let places = weave(&side.places, &[], &side.removed, merged);
     let chosen = side.chosen.as_ref().and_then(|c| alive(c, &places));
     Some(finish(places, side.removed, chosen))

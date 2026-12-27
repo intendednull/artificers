@@ -90,6 +90,8 @@ pub struct MergeReport {
     /// Incoming items skipped because adding them would exceed a §1 cap (populated in
     /// [`MergeMode::FileImport`]).
     pub skipped_over_cap: Vec<SkippedEntry>,
+    /// Equal creations that became one: `(id that is gone, id that stays)`.
+    pub collapsed: Vec<([u8; 16], [u8; 16])>,
 }
 
 /// Content hash for an [`Item`]: `xxh3_64` over `(kind, name, deleted, provenance, bytes)` (§4).
@@ -346,6 +348,9 @@ pub fn merge_with_mode(
         merged_items[survivor].1 = any_from_local;
 
         for &loser in &indices[1..] {
+            report
+                .collapsed
+                .push((merged_items[loser].0.id, merged_items[survivor].0.id));
             let item = &mut merged_items[loser].0;
             item.deleted = true;
             item.bytes.clear();
