@@ -23,7 +23,7 @@ post-match screen.
   - The touch slingshot works unchanged, with power from the pull.
   - The dock shows each spell's remaining cooldown in whole seconds ("4s"). A spell is dimmed during the
     0.6 s global recovery.
-  - The turn banner reads Live Trial, Shielded, Knocked out, Choose respawn · Ns, Dropping you in · move to
+  - The turn banner reads Live Trial, Shielded, Knocked out, Choose respawn · Ns, Dropping you in · Ns · move to
     choose ("tap to choose" on a phone), or Eliminated · Watching.
   - The timer shows time to Sudden Death, then SD, then LAVA. At the ceiling, the arena
     glows and a brief “Final tide — everyone burns!” warning appears. Damage numbers
@@ -217,8 +217,9 @@ protocol and `sim_id` stay the same, and the room still places everybody after 1
 
 - **What counts as doing something:** a key pressed or held, a mouse button, the wheel, a pointer that moved, or a
   finger. Once is enough: that player keeps the whole 10 s of this knockout. A key held since before the knockout counts too.
-- **What the player reads:** "Dropping you in · move to choose" from the moment a place can be picked. As soon as they do
+- **What the player reads:** "Dropping you in · 3s · move to choose", counting down from the moment a place can be picked. As soon as they do
   anything it is "Choose respawn · Ns".
+- **What the player sees:** on the desktop the cyan marker stands where the page will put them, and follows the mouse again once it moves.
 - **A refused place** (somebody just walked there) is tried again every half second, without "Not safe there".
 - **Hidden pages** aren't drawn, so they leave it to the room. Coming back to the page counts as doing something.
 - Each page only drops in its own player. Bots, Turn-Based matches and spectators are untouched.

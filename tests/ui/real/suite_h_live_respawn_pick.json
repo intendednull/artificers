@@ -201,7 +201,7 @@
    "wait": {
     "until": {
      "node": "hud.banner.turn",
-     "value": "Dropping you in · move to choose"
+     "value_contains": "s · move to choose"
     },
     "timeout_ms": 2500
    }
