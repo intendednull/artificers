@@ -2196,16 +2196,21 @@ impl RoomCore {
         self.broadcast_lobby(out);
     }
 
-    /// tech §4.3: `(intro + action + retreat + chaos cap + resolve) / 60 s + think + 5 s`, or the world's time after
-    /// a pass where that is longer.
+    /// tech §4.3: longest possible turn in the sim (a timeout pass or a cast at the last moment
+    /// with a shot still in flight at the end of `Chaos`) plus thinking time and 5 s.
     fn turn_deadline(&self, now: u64, active: SeatId) -> Option<u64> {
         let t = &self.config.phase_ticks;
         let action = t.action?;
-        // After the cast or pass: the phases, and the world's own time if that is longer.
-        let settle = u64::from(t.resolve.max(sim::WORLD_AFTER_LANDING.into()));
-        let after = (u64::from(t.retreat) + u64::from(t.chaos_cap) + settle)
-            .max(sim::WORLD_TICKS_PER_TURN.into());
-        let ticks = u64::from(t.intro) + u64::from(action) + after;
+        let intro = u64::from(t.intro.max(1));
+        let pass = intro
+            + u64::from(action)
+            + u64::from(t.resolve).max(u64::from(sim::WORLD_TICKS_PER_TURN));
+        let settle = u64::from(t.resolve.max(u32::from(sim::WORLD_AFTER_LANDING)));
+        let cast = intro
+            + u64::from(action.saturating_sub(1))
+            + (u64::from(t.retreat.max(1)) + u64::from(t.chaos_cap.max(1)) + settle)
+                .max(u64::from(sim::WORLD_TICKS_PER_TURN));
+        let ticks = pass.max(cast);
         let think = match self.seats.get(usize::from(active.0)).map(|s| s.s.kind) {
             Some(SeatKind::Bot(BotKind::LlmHarness)) => u64::from(self.llm_think_s) * 1000,
             Some(SeatKind::Bot(BotKind::Easy | BotKind::Tactical)) => self.cfg.bot_think_ms,
