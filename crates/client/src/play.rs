@@ -8088,14 +8088,19 @@ pub(crate) mod tests {
 
     /// Twenty seconds of a Live Trial between two players and two bots, who all cast: each tick's
     /// stats and events, and the sim at the end.
+    ///
+    /// On an emulated clock, so that it is the same fight on every machine. Two things in a page go by
+    /// real time: its pings, and how many ticks it runs in one frame to catch up. So its bots, which only
+    /// look at the match, saw another moment of it on a busy machine, and the fight went differently.
     pub(crate) fn a_four_player_fight() -> (Sim, Vec<(sim::TickStats, Vec<SimEvent>)>) {
+        let clock = Rc::new(std::cell::Cell::new(0u64));
+        EMULATED_CLOCK.set(Some((1_000_000, Rc::clone(&clock))));
         let (mut room, mut a, mut b) = live_trial_room("BUSYFOUR");
-        let mut now = wall_ms();
         let mut humans = [HumanFrame::default(), HumanFrame::default()];
         let mut ticks = Vec::new();
         for f in 0..1_200u32 {
-            now += 16;
-            room.pump(now);
+            clock.set(clock.get() + 16);
+            room.pump(wall_ms());
             for (i, (net, human)) in [&mut a, &mut b].into_iter().zip(&mut humans).enumerate() {
                 // 20 degrees up, at each other.
                 human.aim = if i == 0 { 3_640 } else { 29_127 };
@@ -8108,7 +8113,27 @@ pub(crate) mod tests {
             ticks.append(&mut a.records);
             b.records.clear();
         }
-        (a.sim().unwrap().clone(), ticks)
+        let sim = a.sim().unwrap().clone();
+        EMULATED_CLOCK.set(None);
+        println!(
+            "FIGHT {} ticks, {} explosions, state {:016x}",
+            ticks.len(),
+            (ticks.iter().flat_map(|t| &t.1))
+                .filter(|e| matches!(e, SimEvent::Explosion { .. }))
+                .count(),
+            sim.state_hash()
+        );
+        (sim, ticks)
+    }
+
+    /// The fight does not depend on how fast this machine is.
+    #[test]
+    fn a_four_player_fight_is_the_same_every_time() {
+        let (first, ticks) = a_four_player_fight();
+        // What went before, such as a cold cache, must not matter either.
+        let (again, more) = a_four_player_fight();
+        assert_eq!(first.state_hash(), again.state_hash());
+        assert_eq!(ticks.len(), more.len());
     }
 
     #[test]
