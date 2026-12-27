@@ -1,0 +1,143 @@
+name: Verify respawn choices
+on:
+  push:
+    branches: [wip/pick-check]
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # No debug information: half the disk, and nobody opens a debugger here.
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  client:
+    name: Client and simulation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-client
+          cmd-format: nix develop --command {0}
+          cache-on-failure: true
+          save-if: false
+      - name: Formatting
+        run: nix develop --command cargo fmt --all --check
+      - name: Page scripts
+        if: '!cancelled()'
+        shell: bash
+        run: nix develop --command scripts/test-pages.sh
+      - name: Walk diagnostics
+        shell: bash
+        run: |
+          nix develop --command node --test scripts/test-full-suites.mjs
+      - name: Check the client
+        if: '!cancelled()'
+        shell: bash
+        run: nix develop --command cargo clippy -p client -p sim --all-targets -- -D warnings
+      - name: Client tests
+        if: '!cancelled()'
+        shell: bash
+        run: nix develop --command cargo nextest run -p client -p sim --no-fail-fast
+
+      - name: Measure delivery
+        if: '!cancelled()'
+        shell: bash
+        run: |
+          mkdir reports
+          nix develop --command rustc --version | tee reports/rust.txt
+          nix develop --command cargo nextest run -p client --run-ignored only --success-output final measure_pick_delivery 2>&1 | tee reports/matrix.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: pick-times
+          path: reports
+          retention-days: 1
+
+  web:
+    name: Web build and size
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-web
+          cmd-format: nix develop --command {0}
+          cache-on-failure: true
+          save-if: false
+      - name: Build the page as it ships
+        shell: bash
+        run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
+      - name: Size of the game file
+        shell: bash
+        run: nix develop --command bash scripts/check-wasm-size.sh out/dist/client-*.wasm | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the relay for the party suites
+        shell: bash
+        run: |
+          nix develop --command cargo build -p relay
+          cp target/debug/relay out/
+      - name: Hand both to the suites
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web
+          path: out
+          retention-days: 1
+          if-no-files-found: error
+
+  walk:
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: web
+          path: out
+      - name: Two players and a bot on a runner-local relay
+        shell: bash
+        env:
+          DISPLAY: ':88'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '2'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          chmod +x out/relay
+          export RELAY_BIN=$PWD/out/relay
+          "$XVFB" :88 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & display=$!
+          trap 'kill "$display" 2>/dev/null || true' EXIT
+          sleep 2
+          mkdir reports
+          nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --e2e --live | tee reports/live.log
+          grep '^e2e: PASS' reports/live.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: pick-walk
+          path: reports
+          retention-days: 1
