@@ -89,9 +89,11 @@ impl UiModel {
                 }
                 (0..SLOTS as u8)
                     .filter(|s| {
-                        e.book
-                            .slot(*s)
-                            .is_some_and(|(spell, _)| !spell.0.is_empty())
+                        // An empty shortcut has a name only if the player gave it one.
+                        !e.book.spell_names[usize::from(*s)].is_empty()
+                            || e.book
+                                .slot(*s)
+                                .is_some_and(|(spell, _)| !spell.0.is_empty())
                     })
                     .map(|s| self.cat.display_spell_name(&e.book, s))
                     .find(|name| has(name))
@@ -118,13 +120,13 @@ impl UiModel {
     }
 
     fn insert_book(&mut self, at: usize, book: Spellbook, looks: content::ItemLooks) {
-        match self.change_list().add(at, book, looks) {
-            Some(i) => {
-                // A new book must be in view.
-                self.forge.find.clear();
-                self.show_book(i);
-            }
-            None => self.toast(ids::TOAST_PROFILE_NOTICE, FULL),
+        // Checked first: a refused book changes nothing, so Undo stays.
+        if self.books_on_desk().is_full() {
+            self.toast(ids::TOAST_PROFILE_NOTICE, FULL);
+        } else if let Some(i) = self.change_list().add(at, book, looks) {
+            // A new book must be in view.
+            self.forge.find.clear();
+            self.show_book(i);
         }
     }
 
@@ -268,6 +270,20 @@ impl UiModel {
         Vec::new()
     }
 
+    /// What Enter does in a text field of the list. `None` in any other field.
+    pub fn enter_in_books(&self, field: &QaId) -> Option<Option<QaId>> {
+        if *field == ids::INPUT_CODEX_NAME.id() {
+            // The new name can have left the results. That opens no other book.
+            Some(Some(ids::BTN_CODEX_CLOSE.id()))
+        } else if *field == ids::INPUT_CODEX_FIND.id() {
+            let first = self.found().first().map(|(i, _)| *i);
+            let first = first.filter(|_| !self.book_search().is_empty());
+            Some(first.and_then(|i| ids::TAB_CODEX_BOOK.at(i as u16)))
+        } else {
+            None
+        }
+    }
+
     /// Up and Down walk through the list, Page Up and Page Down move the open book in it. During a
     /// search only the books it has found count, and Enter opens the first of them.
     pub(in crate::model) fn codex_key(&self, key: &str) -> Option<QaId> {
@@ -340,6 +356,8 @@ impl UiModel {
         let (n, sel) = (list.entries.len(), self.forge.sel);
         let rows = self.found();
         let shown = rows.len();
+        // What throws work away acts only on a book that the list shows, like the Delete key.
+        let open_shown = rows.iter().any(|(i, _)| *i == sel);
         for (i, spell) in rows {
             v.fam(
                 ids::TAB_CODEX_BOOK,
@@ -385,10 +403,13 @@ impl UiModel {
         v.put(
             ids::BTN_CODEX_RESET,
             button("Reset")
-                .on(list.can_reset(&self.cat, sel))
+                .on(open_shown && list.can_reset(&self.cat, sel))
                 .tip("Back to the ready-made spells and icons."),
         );
-        v.put(ids::BTN_CODEX_REMOVE, button("Remove").on(n > 1));
+        v.put(
+            ids::BTN_CODEX_REMOVE,
+            button("Remove").on(n > 1 && open_shown),
+        );
         let undo = self.forge.undo_list.as_ref().map(|undo| match undo {
             Undo::Remove(_, gone) => button("Undo remove").val(gone.book.name.clone()),
             Undo::Sort(..) => button("Undo sort"),
@@ -749,6 +770,42 @@ mod tests {
         key(&mut sh, "Enter");
         key(&mut sh, "Enter");
         assert!(sh.model.modals().is_empty());
+    }
+
+    #[test]
+    fn enter_in_the_search_opens_the_first_result_and_in_the_name_none() {
+        let mut sh = long();
+        for i in [6, 9] {
+            pick(&mut sh, i);
+            rename(&mut sh, "Owl");
+        }
+        let (search, name) = (ids::INPUT_CODEX_FIND.id(), ids::INPUT_CODEX_NAME.id());
+        assert_eq!(sh.model.enter_in_books(&search), Some(None), "no search");
+        find(&mut sh, "owl");
+        assert_eq!(sh.model.open_book(), Some(9), "a match, but not the first");
+        let first = ids::TAB_CODEX_BOOK.at(6);
+        assert_eq!(sh.model.enter_in_books(&search), Some(first));
+        rename(&mut sh, "Fox");
+        let done = Some(ids::BTN_CODEX_CLOSE.id());
+        assert_eq!(sh.model.enter_in_books(&name), Some(done));
+        find(&mut sh, "no such thing");
+        assert_eq!(sh.model.enter_in_books(&search), Some(None));
+        let other = ids::INPUT_CRAFT_BOOK_NAME.id();
+        assert_eq!(sh.model.enter_in_books(&other), None);
+    }
+
+    #[test]
+    fn a_named_but_empty_shortcut_is_found_and_an_unnamed_one_is_not() {
+        let mut sh = long();
+        let book = &mut sh.model.draft().edit(10).book;
+        book.spells[2].0.clear();
+        book.spell_names[2] = "Someday".into();
+        book.spells[3].0.clear();
+        book.spell_names[3].clear();
+        find(&mut sh, "someday");
+        assert_eq!(rows(&sh).len(), 1);
+        find(&mut sh, "basic ball");
+        assert!(rows(&sh).is_empty());
     }
 
     #[test]
