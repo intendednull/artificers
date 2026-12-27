@@ -1463,6 +1463,14 @@ impl Body {
                 && self.vy.abs() < 256)
     }
 
+    /// At rest with a fuse, or lying in wait: its age counts the world's time, not a player's thought. A Sticky Ball
+    /// that only clings for a moment ([`Sim::step_attached`]) is no fuse.
+    fn age_waits(&self) -> bool {
+        !self.holds_turn()
+            && (self.node.kind == DeliveryKind::Mine
+                || matches!(self.node.trigger, Some(TriggerKind::Timer { .. })))
+    }
+
     fn px(&self) -> (i32, i32) {
         (self.x >> 8, self.y >> 8)
     }
@@ -3152,10 +3160,17 @@ impl Sim {
                 i += 1;
                 continue;
             }
-            // A fuse at rest burns in the world's time, not while somebody thinks.
-            if self.stands && !b.holds_turn() {
-                i += 1;
-                continue;
+            // A fuse at rest burns in the world's time, not while somebody thinks. All else goes on: a mine watches,
+            // what sticks to a player moves with them, and a charge falls when its hold is gone.
+            if self.stands && b.age_waits() {
+                let falls = b.mode == Mode::Fly && !self.has_hold(&b);
+                if !falls && matches!(b.mode, Mode::Fly | Mode::Marker) {
+                    i += 1;
+                    continue;
+                }
+                if !falls {
+                    b.age = b.age.saturating_sub(1); // its step counts this tick
+                }
             }
             if !turns.take(&b) {
                 i += 1;
@@ -4128,13 +4143,18 @@ impl Sim {
 
     fn step_mine(&mut self, b: &mut Body, out: &mut Vec<SimEvent>) -> bool {
         b.age = b.age.saturating_add(1);
-        let (x, y) = b.px();
         // Terrain blasted away underneath: fall again.
-        if !(-1..=1).any(|dy| (-1..=1).any(|dx| self.blocks(x + dx, y + dy))) {
+        if !self.has_hold(b) {
             b.mode = Mode::Fly;
             return true;
         }
         self.check_near(b, None, out)
+    }
+
+    /// Whether there is something firm around `b` that it can lie on or stick to.
+    fn has_hold(&self, b: &Body) -> bool {
+        let (x, y) = b.px();
+        (-1..=1).any(|dy| (-1..=1).any(|dx| self.blocks(x + dx, y + dy)))
     }
 
     fn near_armed(&self, b: &Body) -> bool {
