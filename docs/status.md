@@ -9,7 +9,7 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.42.0 (SIM 42, protocol 8)** is the next version. It holds these and everything the browser got since v0.41.0, listed below.
+**v0.42.0 (SIM 42, protocol 8)** is live since 2026-12-26. It holds these and everything the browser got since v0.41.0, listed below.
 
 - **What a caster throws flies through embers in the air** ([rule](emitter-spellcraft.md)). The first ray of an exploding Fan used to throw up embers that set off
   the other rays. Payloads still go off in the embers of their carrier, and embers that rest on something stop every shot. It is the only change to the rules.
