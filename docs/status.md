@@ -766,6 +766,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Coming back after a Live Trial split** (2026-12-27). If the pages of a Live Trial disagree about the world, the room ends it as desynced, without an outcome. A player who returns then finds a lobby and no word about the ending.
 - **A chain explosion can bury the player it throws** (2026-12-27, SIM 44). In 5 of 36 traced contacts with kegs and powder trails the victim hardly moves: the embers of the same explosion appear inside their body and block the one shove.
   Leaving those embers out was tried (branch `feat/powder-embers`, commit `34418cd2`). All five then fly, but out of what burns: beside a rival, at 40 px, powder fell from 74 to 49 health and powder with lava or acid from 116 and 124 to 49. It needs a way that keeps
   the damage. The rounds stayed the same (7 of 90 duels over on turn one, 343 of 430 knockouts from powder). [All measurements](playtest/sim44-powder.md). In 15 of the 36 a stronger grain also comes one or two frames after the first and is ignored, 2.17 times as strong at worst; counting it would take a stored value.
