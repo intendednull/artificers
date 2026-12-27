@@ -16,7 +16,7 @@ def fight(p):
     while not stop[0]:
         try:
             if 'post_match' in p.look()[0]['modals']: tell(p.name,'the match is over',match_s=since()); return
-            cast(p); p.send(op='wait',ms=9000)
+            cast(p); p.send(op='wait',ms=16000)
         except Exception as e: tell(p.name,'fight: '+repr(e)); time.sleep(2)
 def screen(p,what):
     h,u,_=p.look(); tell(p.name,what,match_s=since(),screen=h['screen'],modals=h['modals'],nodes={k:(d['label']+' | '+d['value'])[:140] for k,d in u.items() if any(w in k for w in ('toast','banner','timer','round.counter','party.follow','party.watch','party.play','transport'))}); p.shot(what.replace(' ','-')[:40]); return h,u
@@ -33,8 +33,10 @@ mara.look(); mara.click('station.hub.simulator','btn.party.open'); mara.type('in
 for p,name,size in ((nina,'Nina',(667,375)),(theo,'Theo',None),(ada,'Ada',(844,390))): first_visit(p,name,'/#p='+code,size)
 mara.until(lambda h,u:'4/8' in u.get('badge.party.status',{'value':''})['value'],60); mara.click('btn.party.play')
 for p in ALL: p.until(lambda h,u:'lobby_room' in h['screen'],40)
-for k,v in (('select.lobby.play_style','Live Trial'),('select.lobby.sudden_death','Off')):
-    if not mara.send(op='select',id=k,option=v).get('ok'): mara.problem(f'cannot choose {v}')
+def choose(k,v):
+    r=mara.send(op='select',id=k,option=v); mara.send(op='wait',ms=1500); got=(mara.nodes().get(k) or {}).get('value')
+    if got!=v: mara.problem(f'cannot choose {v}: {k} says {got}, {str(r)[:200]}')
+choose('select.lobby.play_style','Live Trial'); mara.click('btn.lobby.toggle_rules'); choose('select.lobby.sudden_death','Off'); mara.shot('the-rules'); mara.click('btn.lobby.toggle_rules')
 start(*ALL); began[0]=time.time(); tell('story','the trial begins'); f=[Thread(target=fight,args=(p,)) for p in (mara,theo)]; [x.start() for x in f]
 time.sleep(max(0,began[0]+60-time.time())); screen(nina,'a minute in')
 if comes_back(nina,'reload'): cast(nina); nina.film('casts-after-the-reload',4000,300); screen(nina,'after the reload'); mara.look()
