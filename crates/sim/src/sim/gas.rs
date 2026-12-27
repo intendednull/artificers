@@ -47,7 +47,7 @@ pub const CLOUD_DAMAGE: [(&str, u16, DamageKind); 3] = [
 /// How long the gas runs after a Gust Wave while the world stands.
 pub(super) const GUST_TICKS: u8 = 60;
 /// Shock per tick from touching charged mist or its own final pulse, before Wet.
-pub const CHARGED_MIST: u16 = 2;
+pub const CHARGED_MIST: u16 = 3;
 /// Health that lightning running through a conducting fog takes in one [`crate::DAMAGE_TICK`], however often it
 /// strikes, before the double for a wet target.
 pub const FOG_LIGHTNING: u16 = 5;
@@ -2363,6 +2363,8 @@ impl Sim {
             let (kind, stain) = heavy_harm(&self.tables, g, (c.x, y), (w, h))?;
             let hit = if kind == DamageKind::Shock {
                 CHARGED_MIST
+            } else if kind == DamageKind::Corrode {
+                5
             } else {
                 CLOUD_DAMAGE[2].1
             };
