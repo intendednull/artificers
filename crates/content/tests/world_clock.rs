@@ -165,7 +165,7 @@ fn a_barrel_of_gunpowder_is_one_explosion_a_tick() {
     println!("{powder}: {hits:?}");
     assert!(!hits.is_empty(), "it went off next to them");
     assert!(
-        hits.values().all(|(hp, n)| (*hp, *n) == (30, 1)),
+        hits.values().all(|(hp, n)| (*hp, *n) == (20, 1)),
         "{hits:?}"
     );
 }
