@@ -29,7 +29,12 @@ fn scene_at(x: [u16; 2], seed: u64, spell: &str, blocks: &[(&str, [u16; 4])]) ->
     let t = tables();
     let mut init = MatchInit::duel(seed, &t);
     for seat in &mut init.seats {
-        *seat.spellbook.slot_mut(0).unwrap().0 = content::starter::recipe(&t, 0, spell).unwrap();
+        for slot in 0..sim::SLOTS as u8 {
+            // The whole budget is for the first one.
+            let recipe = if slot == 0 { spell } else { "ball" };
+            let recipe = content::starter::recipe(&t, slot.into(), recipe).unwrap();
+            *seat.spellbook.slot_mut(slot).unwrap().0 = recipe;
+        }
         let gust = |u: &sim::tables::UtilityProps| u.kind == sim::tables::UtilityKind::Gust;
         let i = t.utilities.iter().position(gust).unwrap();
         seat.spellbook.swift = sim::UtilityId(i as u8);
