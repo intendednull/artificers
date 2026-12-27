@@ -174,7 +174,7 @@ fn scroller(key: &'static str, ctx: &BuildCtx, height: Val, max: Val) -> impl Bu
     )
 }
 
-fn rows<'a>(snap: &'a UiSnapshot, family: ui::ids::FamilyId) -> Vec<(QaId, &'a UiNode)> {
+fn rows(snap: &UiSnapshot, family: ui::ids::FamilyId) -> Vec<(QaId, &UiNode)> {
     (0..)
         .map_while(|i| family.at(i))
         .filter_map(|id| snap.nodes.get(&id).map(|n| (id, n)))
