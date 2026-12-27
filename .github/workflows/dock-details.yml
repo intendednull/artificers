@@ -100,7 +100,9 @@ jobs:
           for mode in "--books" "--shared-lab --meet"; do
             nix develop .#browser --command node scripts/ui-walk.mjs $mode "${flags[@]}" || failed=1
           done
-          if [[ $SIZE == 844x390 ]]; then
+          if [[ $SIZE == 667x375 ]]; then
+            nix develop .#browser --command node scripts/ui-walk.mjs --books --mobile --size "$SIZE" --safe-area 0,44,16,44 --dist out/dist --shots pictures/cutouts || failed=1
+          elif [[ $SIZE == 844x390 ]]; then
             nix develop .#browser --command node scripts/ui-walk.mjs --suites-only --mobile --size "$SIZE" --dist out/dist tests/ui/mobile/suite_g_phone_play.json || failed=1
           elif [[ $SIZE == 1280x720 ]]; then
             nix develop .#browser --command node scripts/ui-walk.mjs --suites-only --dist out/dist tests/ui/suite_f_match_hud.json tests/ui/real/suite_f_live_trial.json tests/ui/real/examples/named-live.json || failed=1

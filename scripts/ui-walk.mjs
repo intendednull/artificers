@@ -3814,8 +3814,19 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
   try {
     const tap=id=>runStep({do:'click',id});
     const tick=ms=>runStep({do:'tick',ms});
+    const fire=async()=>{
+      if(!mobile){
+        await runStep({do:'canvas',id:'canvas.hud.world',op:'click_at',x:300,y:100});
+      }else{
+        const p={id:nextTouchId++,x:Math.round(W*.58),y:Math.round(H*.44)};
+        const q={id:p.id,x:p.x-64,y:p.y+24};
+        await touchDispatch('touchStart',[p]);await synced();
+        await touchDispatch('touchMove',[q]);await synced();
+        await touchDispatch('touchEnd',[q]);await synced();
+      }
+    };
     const id='btn.hud.spell.5';
-    for(const mode of ['live','turns']) {
+    for(const mode of ['turns','live']) {
       await ui('cmd',{reset:{relay_down:false,real:true,layout:mobile?'compact_touch':'desktop'}});
       await ui('cmd',{manual_clock:true});
       await ui('cmd',{safe_area:safeArea});
@@ -3830,15 +3841,7 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
         if((await ui('snapshot')).nodes[id]?.enabled) break;
       }
       await tap(id);await synced();await checkpoint(mode+'-ready');
-      if(!mobile){
-        await runStep({do:'canvas',id:'canvas.hud.world',op:'click_at',x:300,y:100});
-      }else{
-        const p={id:nextTouchId++,x:Math.round(W*.58),y:Math.round(H*.44)};
-        const q={id:p.id,x:p.x-64,y:p.y+24};
-        await touchDispatch('touchStart',[p]);await synced();
-        await touchDispatch('touchMove',[q]);await synced();
-        await touchDispatch('touchEnd',[q]);await synced();
-      }
+      await fire();
       for(let i=0;i<30;i++){
         await tick(100);
         if((await ui('snapshot')).nodes[id].value!=='ready') break;
@@ -3850,6 +3853,16 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
       if(spell.value==='ready') throw Error('No cooldown in '+mode);
       if(mode==='live'){
         await tick(2000);await checkpoint(mode+'-later');
+        await tap('btn.hud.utility');await synced();await fire();await tick(250);
+        const snap=await ui('snapshot');
+        const swift=snap.nodes['btn.hud.utility'];
+        console.log('Swift and spell',swift.value,snap.nodes[id].value);
+        await checkpoint('live-both');
+        if(!swift.value.includes('second')) throw Error('Swift is not cooling');
+        if(snap.nodes['btn.hud.spell.6'].enabled) {
+          await tick(750);await tap('btn.hud.spell.6');await synced();await fire();await tick(250);
+          await checkpoint('live-long');
+        }
       }
     }
     results.push({suite: 'books', pass: true});
