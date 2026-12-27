@@ -3826,6 +3826,9 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
       }
     }
     console.log('Measured all',Object.keys(shots).length,'cards');
+    await runStep({do:'type',id:'input.craft.spell_name',text:'0.13 S5'});
+    await tick(100);
+    await checkpoint('decimal');
     await tap('btn.craft.cancel');
     if((await ui('snapshot')).nodes['btn.discard.confirm']) await tap('btn.discard.confirm');
     await tap('station.hub.simulator');await tap('btn.title.quick_duel');await tick(100);
