@@ -96,5 +96,5 @@ weren't measured; the summary of a small run tells you.
 
 - **Waiting for a runner:** more than 20 jobs are running or queued. `gh run list --status in_progress` shows whose.
 - **"No space left on device" or a lost runner:** repeat the failed job once, then look for the cause.
-- **A cold start:** caches belong to a branch. Every branch can also read those of `main`, so after a change of
-  `Cargo.lock` or the toolchain, run the release checks once on `main` by hand.
+- **A cold start:** every branch reads the caches of `main`, and only runs on `main` save them. After a change of
+  `Cargo.lock` or the toolchain there, start the release checks once on `main` by hand.
