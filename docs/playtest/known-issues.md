@@ -16,6 +16,13 @@ the owning track rather than requiring a player to reproduce it.
 camera stayed still. The phone walk checks both fit and zoom. Keep watcher controls clear
 of the right edge and name the player in retreat (`a_watcher_sees_whose_retreat_it_is`).
 
+**Live Trial results.** The party could clear its current game as soon as a player reached
+the summary. This gave away the ending before the viewers saw it. Check
+`a_live_clear_and_an_immediate_return_to_the_lab_wait_together` and the final delayed bundle
+after reconnect. The five-second delay also applies across relay moves.
+On admission, remove the Joining notice before it covers Leave and suppress round zero
+and the placeholder clock. See `a_live_viewer_sees_progress_and_lives_without_a_playable_seat`.
+
 **Watching regression watch.** A spectator Hello previously admitted an invisible viewer with a
 room code. Removing the last owned lobby seat could also leave a hidden connection. Keep
 `a_spectator_hello_is_refused_outside_local_rooms` and

@@ -196,7 +196,9 @@ Vial, Volta, Zephyr).
 - `a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone` measures the header for a host
   and a guest with 44 px side insets at both sizes, during map sync and after it.
   The walk checks the guest's next lobby once the map is ready.
-- Uncovered here are physical phones and delayed Live Trial viewing.
+- `scripts/ui-walk.mjs --watching --live` checks delayed casting and results after a reload.
+  Relay tests cover cross-machine timing and six players with eight viewers. See
+  [Live replay cost](../perf/2026-12-27-live-watch.md). Physical phones remain uncovered.
 
 ## 2. Live agent playtests
 

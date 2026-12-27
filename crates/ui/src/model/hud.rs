@@ -1103,32 +1103,35 @@ impl UiModel {
                 .map(|t| t.div_ceil(sim::TICKS_PER_SECOND))
                 .map_or("∞".to_owned(), |s| s.to_string())
         };
-        v.put(
-            ids::HUD_TIMER_TURN,
-            UiNode::new(Role::Hud, "Timer").val(timer_val),
-        );
-        let wind = i32::from(f.wind_pct);
-        v.put(
-            ids::HUD_WIND_VANE,
-            UiNode::new(Role::Hud, "Wind").val(format!(
-                "{}{}.{:02}",
-                if wind < 0 { "-" } else { "+" },
-                wind.abs() / 100,
-                wind.abs() % 100
-            )),
-        );
-        v.put(
-            ids::HUD_ROUND_COUNTER,
-            match f.live {
-                Some(_) if live_viewer => UiNode::new(Role::Hud, "Watching").val("Watching"),
-                Some(l) => UiNode::new(Role::Hud, "Lives").val(format!(
-                    "{} {}",
-                    l.lives,
-                    if l.lives == 1 { "life" } else { "lives" }
+        if !live_viewer || f.live.is_some() {
+            v.put(
+                ids::HUD_TIMER_TURN,
+                UiNode::new(Role::Hud, "Timer").val(timer_val),
+            );
+            let wind = i32::from(f.wind_pct);
+            v.put(
+                ids::HUD_WIND_VANE,
+                UiNode::new(Role::Hud, "Wind").val(format!(
+                    "{}{}.{:02}",
+                    if wind < 0 { "-" } else { "+" },
+                    wind.abs() / 100,
+                    wind.abs() % 100
                 )),
-                None => UiNode::new(Role::Hud, "Round").val(format!("Round {}", f.round)),
-            },
-        );
+            );
+        }
+        if !live_viewer {
+            v.put(
+                ids::HUD_ROUND_COUNTER,
+                match f.live {
+                    Some(l) => UiNode::new(Role::Hud, "Lives").val(format!(
+                        "{} {}",
+                        l.lives,
+                        if l.lives == 1 { "life" } else { "lives" }
+                    )),
+                    None => UiNode::new(Role::Hud, "Round").val(format!("Round {}", f.round)),
+                },
+            );
+        }
         // Live Trial adds the local input delay, so playtesters can report what they had.
         // One line a playtester can read out: transport RTT, input delay, stutters.
         let input = f.live.filter(|_| !live_viewer).map_or(String::new(), |l| {
@@ -2031,27 +2034,54 @@ mod tests {
     fn a_live_viewer_sees_progress_and_lives_without_a_playable_seat() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
         let mut lobby = two_player_lobby();
-        lobby.config.mode=sim::MatchMode::Live;
-        m.update(UiAction::RoomJoined{lobby:Box::new(lobby),seat:None});
-        for layout in [crate::LayoutMode::Desktop,crate::LayoutMode::CompactTouch] {
+        lobby.config.mode = sim::MatchMode::Live;
+        m.party.watching = Some(lobby.room.clone());
+        m.toast(ids::TOAST_PARTY_NOTICE, "Joining…");
+        m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: None,
+        });
+        let waiting = m.view();
+        for id in [
+            ids::HUD_ROUND_COUNTER,
+            ids::HUD_WIND_VANE,
+            ids::HUD_TIMER_TURN,
+            ids::TOAST_PARTY_NOTICE,
+        ] {
+            assert!(!waiting.nodes.contains_key(&id.id()));
+        }
+        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
             m.set_layout(layout);
-            for remaining in [Some(14),Some(1),None] {
-                m.update(UiAction::HudFacts(Box::new(HudFacts{
-                    phase:Some(TurnPhase::Sandbox),
-                    active_seat:Some(SeatId(0)),
-                    live:Some(crate::HudLive{
-                        watch_remaining:remaining,
-                        down_ticks:Some(60),
+            for remaining in [Some(14), Some(1), None] {
+                m.update(UiAction::HudFacts(Box::new(HudFacts {
+                    phase: Some(TurnPhase::Sandbox),
+                    active_seat: Some(SeatId(0)),
+                    live: Some(crate::HudLive {
+                        watch_remaining: remaining,
+                        down_ticks: Some(60),
                         ..Default::default()
                     }),
                     ..Default::default()
                 })));
-                let s=m.view();
-                let heading=s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref().unwrap();
-                assert_eq!(heading,remaining.map_or_else(||"Live Trial · 5 s behind".into(),|n|format!("Catching up · {n} s left")));
+                let s = m.view();
+                let heading = s.nodes[&ids::HUD_BANNER_TURN.id()]
+                    .value
+                    .as_deref()
+                    .unwrap();
+                assert_eq!(
+                    heading,
+                    remaining.map_or_else(
+                        || "Live Trial · 5 s behind".into(),
+                        |n| format!("Catching up · {n} s left")
+                    )
+                );
                 assert!(s.nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
                 assert!(!m.can_move() && !m.touch_pick_through());
-                assert!(s.nodes.keys().all(|id|!["aim","spell","touch.","utility","cooldown","respawn"].iter().any(|word|id.as_str().contains(word))));
+                assert!(s.nodes.keys().all(|id| {
+                    !["aim", "spell", "touch.", "utility", "cooldown", "respawn"]
+                        .iter()
+                        .any(|word| id.as_str().contains(word))
+                }));
             }
         }
     }
