@@ -1918,7 +1918,7 @@ fn figures_share_the_letter_texture_without_changing_ink_or_order() {
                 if !id.is_empty() {
                     e.insert(Bind {
                         id: QaId::parse(id).unwrap(),
-                        part: Part::Value,
+                        part: view::Part::Value,
                     });
                 }
                 ids.push(e.id());

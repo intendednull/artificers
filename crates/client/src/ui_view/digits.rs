@@ -193,12 +193,12 @@ fn pack(
             if pages.0.iter().any(|&(known, _)| known == id) {
                 continue;
             }
-            let Some(image) = images.get_mut(id) else {
+            let Some(mut image) = images.get_mut(id) else {
                 continue;
             };
             let rect = atlas
                 .dynamic_texture_atlas_builder
-                .add_texture(&mut atlas.texture_atlas, &raster(Some(h)), image)
+                .add_texture(&mut atlas.texture_atlas, &raster(Some(h)), &mut image)
                 .ok()
                 .map(|n| atlas.texture_atlas.textures[n].min.as_vec2());
             pages.0.push((id, rect));
