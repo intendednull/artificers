@@ -2262,7 +2262,7 @@ impl Sim {
             };
             self.discharges.push_back(crate::view::Discharge {
                 tick: self.state.tick.wrapping_add(1),
-                at: Px { x: wx, y: wy },
+                at: crate::Px { x: wx, y: wy },
                 cells: hits.iter().map(cell).collect(),
             });
         }
