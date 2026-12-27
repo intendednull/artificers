@@ -4,11 +4,19 @@ use super::*;
 use sim::{Act, MatchMode, Needs, buttons};
 
 pub(crate) fn run(t: &Arc<Tables>, text: &str, gap: u16, n: usize) -> Result<(), String> {
+    for sample in samples(t, text, gap, n)? {
+        println!("{sample}");
+    }
+    Ok(())
+}
+
+fn samples(t: &Arc<Tables>, text: &str, gap: u16, n: usize) -> Result<Vec<Value>, String> {
     let spell = content::starter::recipe(t, 0, text)?;
     let b = only(t, &spell);
+    sim::validate_spellbook(t, &b).map_err(|e| format!("invalid range spell {text}: {e:?}"))?;
     let price = sim::spell_points(t, &spell.0);
     let mut init = layout(t, [b.clone(), b], GravityPreset::Normal, 640, gap, None);
-    let mut found = 0;
+    let mut rows = Vec::new();
     // The first row is the same seed as --check. Keep only starts with seat zero on lead.
     for seed in 2..200 {
         init.seed = seed;
@@ -26,7 +34,11 @@ pub(crate) fn run(t: &Arc<Tables>, text: &str, gap: u16, n: usize) -> Result<(),
         for slot in 2..=sim::SLOTS {
             aim[slot.to_string()] = json!({"min_distance":2048});
         }
-        let script=agent::LeagueStrategy::from_json(&json!({"pilot":"guided-3","risk":"normal","near":0,"close":order,"far":order,"lift":15,"power":75,"aim":aim})).ok_or("range strategy")?;
+        let script = agent::LeagueStrategy::from_json(&json!({
+            "pilot":"guided-3", "risk":"normal", "near":0, "close":order, "far":order,
+            "lift":15, "power":75, "aim":aim
+        }))
+        .ok_or("range strategy")?;
         let mut live_init = init.clone();
         live_init.config.mode = MatchMode::Live;
         let mut live = Sim::new(t.clone(), &live_init).unwrap();
@@ -48,21 +60,20 @@ pub(crate) fn run(t: &Arc<Tables>, text: &str, gap: u16, n: usize) -> Result<(),
                 return Err("no launch".into());
             }
         };
-        let turns = pair(&duel, launch, false);
-        let realtime = pair(&live, launch, true);
-        println!(
-            "{}",
-            json!({"shot":text,"points":price,"seed":seed,"gap":gap,"aim":launch.aim,"warm":warm,"turns":turns,"live":realtime})
-        );
-        found += 1;
-        if found == n {
-            return Ok(());
+        let turns = pair(&duel, launch, false)?;
+        let realtime = pair(&live, launch, true)?;
+        rows.push(json!({
+            "shot":text, "points":price, "seed":seed, "gap":gap, "aim":launch.aim,
+            "warm":warm, "turns":turns, "live":realtime
+        }));
+        if rows.len() == n {
+            return Ok(rows);
         }
     }
     Err("insufficient starts".into())
 }
 
-fn pair(start: &Sim, launch: TickInput, live: bool) -> Value {
+fn pair(start: &Sim, launch: TickInput, live: bool) -> Result<Value, String> {
     let mut result = json!({});
     for (label, lag) in [
         ("still", None),
@@ -140,7 +151,7 @@ fn pair(start: &Sim, launch: TickInput, live: bool) -> Value {
                         hit.get_or_insert(frame);
                         *types.entry(format!("{kind:?}")).or_default() += u32::from(*amount);
                     }
-                    SimEvent::InputRejected { .. } => panic!("input refused {e:?}"),
+                    SimEvent::InputRejected { .. } => return Err(format!("input refused {e:?}")),
                     _ => {}
                 }
             }
@@ -148,12 +159,35 @@ fn pair(start: &Sim, launch: TickInput, live: bool) -> Value {
                 peak = peak.max((actor(&sim, 1).pos.x - from.pos.x).abs());
             }
         }
-        assert!(cast && first.is_some());
-        if !live {
-            assert_eq!(sim.turn().turn, turn + 2);
+        if !cast || first.is_none() || (!live && sim.turn().turn != turn + 2) {
+            return Err("incomplete range trial".into());
         }
         let end = actor(&sim, 1);
-        result[label] = json!({"hp":i32::from(from.hp)-i32::from(end.hp),"first":first,"hit":hit,"step":step,"walk_ticks":moved,"peak":peak,"dx":end.pos.x-from.pos.x,"kinds":types});
+        result[label] = json!({
+            "hp":i32::from(from.hp)-i32::from(end.hp), "first":first, "hit":hit,
+            "step":step, "walk_ticks":moved, "peak":peak, "dx":end.pos.x-from.pos.x,
+            "kinds":types
+        });
     }
-    result
+    Ok(result)
+}
+
+#[test]
+fn walking_range_respects_the_turn_and_live_reaction_delays() {
+    let (tables, _) = harness::play::content().unwrap();
+    let rows = samples(&tables, "liquid:Lava size_up size_up", 100, 1).unwrap();
+    let turns = &rows[0]["turns"];
+    assert_eq!(turns["walk"]["first"], turns["still"]["first"]);
+    assert_eq!(turns["walk"]["peak"], turns["still"]["peak"]);
+    assert!(turns["walk"]["step"].as_u64().unwrap() >= 300);
+    let live = &rows[0]["live"];
+    let hit = live["still"]["hit"].as_u64().unwrap();
+    assert_eq!(live["immediate"]["step"], hit + 1);
+    assert_eq!(live["walk"]["step"], hit + 31);
+    for mode in [turns, live] {
+        assert!(mode["still"]["step"].is_null());
+        assert_eq!(mode["walk"]["walk_ticks"], 60);
+        assert!(mode["walk"]["dx"].as_i64().unwrap() > mode["still"]["dx"].as_i64().unwrap());
+    }
+    assert!(live["walk"]["hp"].as_u64().unwrap() < live["still"]["hp"].as_u64().unwrap());
 }

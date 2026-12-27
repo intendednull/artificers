@@ -661,7 +661,7 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE, --range RECIPES or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--guided-3] [--tables] [--effect] [--part=FROM,COUNT] [--idle-jobs] [--times] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+        .ok_or("use --catalog, --check FILE, --range RECIPES, --range-walk RECIPES, --powder45 PART PARTS GROUP or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--guided-3] [--tables] [--effect] [--part=FROM,COUNT] [--idle-jobs] [--times] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
     if input == "--powder45" {
         return powder45::run(&t, &args[2..]);
     }

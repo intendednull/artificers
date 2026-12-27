@@ -8,9 +8,14 @@ const MIX: [&str; 2] = [
 ];
 
 pub(super) fn run(t: &Arc<Tables>, args: &[String]) -> Result<(), String> {
-    let part: usize = args[0].parse().unwrap();
-    let parts: usize = args[1].parse().unwrap();
-    let group = &args[2];
+    let [part, parts, group] = args else {
+        return Err("expected PART PARTS shots|duels|round|all".into());
+    };
+    let part = part.parse::<usize>().map_err(|_| "invalid part")?;
+    let parts = parts.parse::<usize>().map_err(|_| "invalid parts")?;
+    if part >= parts || !matches!(group.as_str(), "shots" | "duels" | "round" | "all") {
+        return Err("invalid shard or group".into());
+    }
     let levels = content::builtin::levels().unwrap();
     if group == "shots" || group == "all" {
         let mut index = 0;
@@ -97,7 +102,7 @@ fn barrels(t: &Arc<Tables>, part: usize, style: &str, offset: u32) {
         s.0.clear();
     }
     book.spells[0] =
-        content::starter::recipe(&t, 0, "ball straight element:Fire explosive").unwrap();
+        content::starter::recipe(t, 0, "ball straight element:Fire explosive").unwrap();
     let mut config = sim::MatchConfig::duel();
     config.hp = 300;
     let mat = |s: &str| MatId(t.materials.iter().position(|m| m.name == s).unwrap() as u8);
@@ -124,14 +129,14 @@ fn barrels(t: &Arc<Tables>, part: usize, style: &str, offset: u32) {
         rect(160, 152, 285, 155, mat("Gunpowder"));
         rect(160, 143, 165, 155, mat("Gunpowder"));
     }
-    assert!(level.validate(&t).ok(), "{:?}", level.validate(&t));
+    assert!(level.validate(t).ok(), "{:?}", level.validate(t));
     let seats = [0, 1].map(|i| content::LocalSeat {
         team: sim::TeamId(i),
         spellbook: book.clone(),
         skin: None,
     });
     let (start, blobs) = content::local_start(4, config, &level, &seats).unwrap();
-    let init = content::resolve(&start, &blobs, &t).unwrap();
+    let init = content::resolve(&start, &blobs, t).unwrap();
     let mut sim = Sim::new(t.clone(), &init).unwrap();
     let start = sim.artificers()[1];
     let mut out = vec![];
