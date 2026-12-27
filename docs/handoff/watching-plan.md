@@ -139,7 +139,8 @@ come back with `Watch` and a new proof.
 
 - **Asked connections live in their own short list**, not in `conns`: at most 16.
 - **Who makes room** (`RoomHost::accept`). Unproven connections are sockets before their first message and asked connections, both together. When all 32 sockets of a room are taken, or 16 connections are being asked, a new one
-  gets in, and the oldest unproven connection of the address that has the most of them in this room goes; on a tie the oldest of all. An asked one is closed with `RateLimited`. Players and watchers never make room. So a flood pushes out only itself.
+  gets in, and the oldest unproven connection of the address that has the most of them in this room goes; on a tie the oldest of all. At 32 sockets all unproven
+  connections are counted and can go; at 16 asked ones only those being asked, because closing a silent socket frees no place there. The new connection itself is neither counted nor closed. An asked one is closed with `RateLimited`. Players and watchers never make room. So a flood pushes out only itself.
   `RoomHost` gets an opaque origin with each connection for this (IPv6 by its /56), the same function as for the other socket limits; it is never sent or logged.
 - **A watcher is a `Conn` with a new internal role `Watcher`.** At most `MAX_SPECTATORS` (8), counted apart from players. One per member: a new valid proof closes the older connection.
 - **An allowlist at the top of `handle`:** for a `Watcher` only `Ping`, `WatchProof` and, in a live room, `SnapshotReject`. Everything else closes it. Do not rely on checks in the single handlers.
