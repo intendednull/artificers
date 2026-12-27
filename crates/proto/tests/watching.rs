@@ -773,6 +773,107 @@ fn moving_a_live_room_cannot_shorten_the_delay() {
 }
 
 #[test]
+fn a_shorter_live_history_serves_recent_cursors_and_refuses_older_ones() {
+    let mut r = live();
+    let pool = history::Pool::default();
+    r.account_history(pool.clone(), None);
+    join(&mut r, W, 1);
+    let shot = TickInput {
+        act: Some(Act::CastStroke {
+            slot: 1,
+            stroke: sim::Stroke {
+                n: 16,
+                pts: [(512, 160); 16],
+            },
+        }),
+        ..Default::default()
+    };
+    let frames = Frames::encode(&[shot, TickInput { aim: 12, ..shot }]);
+    let mut refusals = 0;
+    for seq in 1..=3600u64 {
+        let now = (seq * 1000).div_ceil(30);
+        for id in [A, B] {
+            r.handle(
+                now,
+                id,
+                ClientMsg::LiveInput {
+                    seat: SeatId(id.0 as u8 - 1),
+                    frames: frames.clone(),
+                },
+                [0; 16],
+            );
+        }
+        if seq % 60 == 0 {
+            let p = r.handle(now, W, ClientMsg::Ping, [11; 16]);
+            if p.iter()
+                .any(|o| matches!(o, Out::Send(W, ServerMsg::WatchChallenge { .. })))
+            {
+                r.handle(now, W, proof(11, 1), [0; 16]);
+            }
+        }
+        let out = r.tick_with_replay_budget(now, |_| 0);
+        assert!(
+            out.iter()
+                .any(|o| matches!(o, Out::Send(A, ServerMsg::Log { .. })))
+        );
+        assert!(r.history_bytes() <= history::ROOM_BYTES);
+        if closed(&out, W) {
+            assert!(out.contains(&Out::Send(
+                W,
+                ServerMsg::Error {
+                    code: ErrorCode::CannotWatch
+                }
+            )));
+            assert!(r.live_ring_len() < seq as usize);
+            refusals += 1;
+        }
+    }
+    assert!(r.live_ring_len() < 3600);
+    assert_eq!(r.history_bytes(), history::ROOM_BYTES);
+    let now = 120_000;
+    assert_eq!(refusals, 1);
+    r.handle(now, W, watch(), [6; 16]);
+    assert_eq!(
+        r.handle(now, W, proof(6, 2), [0; 16]),
+        denied(W, ErrorCode::CannotWatch)
+    );
+    let back = ConnId(7);
+    for last in [None, Some(0)] {
+        let mut h = hello(Some(SeatToken([1; 16])), Role::Player);
+        if let ClientMsg::Hello { resume_seq, .. } = &mut h {
+            *resume_seq = last;
+        }
+        assert_eq!(
+            r.handle(now, back, h, [0; 16]),
+            denied(back, ErrorCode::InProgress)
+        );
+        assert_eq!(r.lobby().seats[0].owner, Some(A));
+    }
+    let mut h = hello(Some(SeatToken([1; 16])), Role::Player);
+    if let ClientMsg::Hello { resume_seq, .. } = &mut h {
+        *resume_seq = Some(3597);
+    }
+    let out = r.handle(now, back, h, [0; 16]);
+    assert!(closed(&out, A));
+    assert_eq!(logs(&out, back), [3598, 3599, 3600]);
+    assert_eq!(r.lobby().seats[0].owner, Some(back));
+    for id in [back, B] {
+        r.handle(
+            now,
+            id,
+            ClientMsg::LiveHash(LiveHash {
+                tick: 7200,
+                hash: 1,
+                ended: true,
+            }),
+            [0; 16],
+        );
+    }
+    assert_eq!(r.phase(), RoomPhase::Over);
+    assert_eq!(pool.bytes(), 0);
+}
+
+#[test]
 fn a_fresh_view_requires_start_even_if_the_delayed_tail_would_fit() {
     let mut r = live();
     for now in (1000..=180000).step_by(1000) {

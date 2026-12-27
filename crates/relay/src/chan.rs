@@ -739,6 +739,8 @@ mod usage_tests {
             let code = format!("R{i:05}");
             rooms.adopt(&code, filled(&code), 32).unwrap();
         }
+        let _histories = crate::rooms::history_tests::full_pool(&rooms.history);
+        assert_eq!(rooms.history.bytes(), proto::history::SERVER_BYTES);
         let mut sockets: Vec<_> = (0..1500).map(|_| channel(Arc::default())).collect();
         let large = vec![1; 64 << 10];
         for (transport, _) in sockets.iter_mut().take(64) {

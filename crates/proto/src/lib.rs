@@ -18,6 +18,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod history;
 pub mod lockstep;
 pub mod party;
 pub mod replay_file;
@@ -265,7 +266,7 @@ pub struct Frames(pub Vec<(TickInput, u16)>);
 impl Frames {
     /// Run-length encodes a tick-by-tick input slice.
     pub fn encode(inputs: &[TickInput]) -> Frames {
-        let mut runs: Vec<(TickInput, u16)> = Vec::new();
+        let mut runs: Vec<(TickInput, u16)> = Vec::with_capacity(usize::from(!inputs.is_empty()));
         for &i in inputs {
             match runs.last_mut() {
                 Some((last, n)) if *last == i && *n < u16::MAX => *n += 1,

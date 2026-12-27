@@ -1,7 +1,7 @@
 //! One release clock for all viewers. A stalled sequencer can close many old
 //! ticks together, so measure from actual closure, never from the tick number.
 use super::*;
-use crate::room_live::LiveLogItem;
+use crate::history::History;
 use std::collections::VecDeque;
 
 const DELAY: u64 = 5_000;
@@ -11,17 +11,13 @@ const BUCKET: u64 = 50;
 pub(crate) struct Delay {
     released: Seq,
     due: VecDeque<(u64, Seq)>,
-    tail: VecDeque<LiveLogItem>,
+    tail: History,
     finishing: Vec<crate::MemberId>,
 }
 
 impl Delay {
     pub(super) fn can_finish(&self, member: crate::MemberId) -> bool {
-        self.finishing.contains(&member)
-            && self
-                .tail
-                .front()
-                .is_some_and(|i| matches!(i.entry, LogEntry::Start(_)))
+        self.finishing.contains(&member) && self.tail.has_start()
     }
     pub(super) fn imported(phase: &Phase, now: u64) -> Self {
         let mut clock = Self::default();
@@ -63,6 +59,14 @@ impl Delay {
 }
 
 impl RoomCore {
+    /// Active history or the frozen ending, including page capacity.
+    pub fn history_bytes(&self) -> usize {
+        match &self.phase {
+            Phase::Live(l) => l.ring.bytes(),
+            _ => self.delay.tail.bytes(),
+        }
+    }
+
     pub(super) fn viewer_setup(&self) -> LobbyState {
         let mut lobby = self.lobby();
         // Exclude owner changes, including who disconnected or took over bots.
@@ -79,7 +83,7 @@ impl RoomCore {
             && self.finished_at.is_some_and(|at| now >= at)
             && self.conns[i]
                 .replay_next_seq
-                .is_some_and(|next| self.delay.tail.back().is_some_and(|last| next > last.seq))
+                .is_some_and(|next| self.delay.tail.end().is_some_and(|end| next >= end))
     }
 
     pub fn delayed_viewer(&self, id: ConnId) -> bool {
@@ -129,7 +133,7 @@ impl RoomCore {
             for c in self.conns.iter().filter(|c| c.delayed) {
                 out.push(Out::Send(c.id, ServerMsg::Desync { turn }));
             }
-            self.delay.tail = VecDeque::new();
+            self.delay.tail = History::default();
         }
         if !self.paged {
             let ids: Vec<_> = self
@@ -161,24 +165,23 @@ impl RoomCore {
             Phase::Live(l) => &l.ring,
             _ => &self.delay.tail,
         };
-        let Some(first) = ring.front() else { return };
-        let Some(offset) = seq.checked_sub(first.seq) else {
+        if matches!(self.phase, Phase::Desynced(_)) && ring.is_empty() {
+            return;
+        }
+        let Some(items) = ring.portion(seq, end, budget.min(crate::LIVE_REPLAY_PAGE_ENTRIES))
+        else {
             // A slow viewer never requests a snapshot or interferes with a player.
             err(out, id, ErrorCode::CannotWatch);
             out.push(Out::Close(id));
             self.drop_conn(now, now, id, out);
             return;
         };
-        for item in ring
-            .range((offset as usize).min(ring.len())..)
-            .take(budget.min(crate::LIVE_REPLAY_PAGE_ENTRIES))
-            .take_while(|item| item.seq < end)
-        {
+        for item in items {
             out.push(Out::Send(
                 id,
                 ServerMsg::Log {
                     seq: item.seq,
-                    entry: item.entry.clone(),
+                    entry: item.entry,
                 },
             ));
             self.conns[i].replay_next_seq = Some(item.seq.saturating_add(1));
