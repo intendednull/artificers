@@ -2151,6 +2151,46 @@ mod tests {
     }
 
     #[test]
+    fn rail_review_change_layout_with_last_rune_selected() {
+        let mut m = workshop();
+        m.set_layout(crate::LayoutMode::Desktop);
+        m.set_rail_room(12);
+        add_runes(&mut m, &LONG[..8]);
+        let id = ids::SLOT_CRAFT_RUNE.at(7).unwrap();
+        assert!(m.view().nodes[&id].selected);
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        m.set_rail_room(6);
+        assert!(
+            m.view().nodes.get(&id).is_some_and(|node| node.selected),
+            "the last rune fell out of view on the phone"
+        );
+    }
+
+    #[test]
+    fn rail_review_resize_while_dragging_a_group() {
+        let mut m = workshop();
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        add_runes(&mut m, &LONG);
+        let slot = |i| ids::SLOT_CRAFT_RUNE.at(i).unwrap();
+        m.scroll_rail(-100);
+        m.update(UiAction::Click(slot(0)));
+        let mut expected = rail_names(&m);
+        for room in [5, 4, 6, 2, 5] {
+            m.scroll_rail(7);
+            m.set_rail_room(room);
+            assert_eq!(rail_names(&m), expected);
+            assert!(m.view().nodes[&slot(0)].selected);
+        }
+        m.scroll_rail(100);
+        m.update(UiAction::Drag {
+            from: slot(0),
+            to: slot(15),
+        });
+        expected.rotate_left(1);
+        assert_eq!(rail_names(&m), expected);
+    }
+
+    #[test]
     fn the_rail_scrolls_under_a_dragged_rune_and_takes_it_at_the_far_end() {
         let mut m = workshop();
         add_runes(&mut m, &LONG);

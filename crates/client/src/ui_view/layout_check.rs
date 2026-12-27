@@ -248,18 +248,47 @@ fn a_phones_network_readout_never_covers_the_rest_of_a_live_trial_hud() {
 /// At 667 × 375 the arrow to the last runes of a long spell lay under the library.
 #[test]
 fn a_phone_shows_every_rune_of_every_ready_made_spell_beside_free_arrows() {
-    let (prev, next) = (ids::BTN_CRAFT_RAIL_PREV.id(), ids::BTN_CRAFT_RAIL_NEXT.id());
     let notch = SafeAreaInsets {
         left: 44.,
         right: 44.,
         ..default()
     };
-    for (size, safe, fits) in [
+    check_rail(&[
         (Vec2::new(667., 375.), SafeAreaInsets::default(), 5),
         (Vec2::new(844., 390.), SafeAreaInsets::default(), 6),
         (Vec2::new(800., 360.), notch, 5),
         (Vec2::new(640., 360.), SafeAreaInsets::default(), 4),
-    ] {
+    ]);
+}
+
+#[test]
+fn rail_review_narrow_cutouts_and_exact_limits() {
+    let safe = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    check_rail(&[
+        (Vec2::new(667., 375.), safe, 4),
+        (Vec2::new(660., 360.), default(), 5),
+        (Vec2::new(752., 360.), default(), 6),
+        (Vec2::new(568., 320.), default(), 4),
+    ]);
+}
+
+#[test]
+fn rail_review_two_groups_beside_arrows() {
+    check_rail(&[(Vec2::new(384., 320.), default(), 2)]);
+}
+
+#[test]
+fn rail_review_minimum_width() {
+    check_rail(&[(Vec2::new(320., 240.), default(), 2)]);
+}
+
+fn check_rail(cases: &[(Vec2, SafeAreaInsets, usize)]) {
+    let (prev, next) = (ids::BTN_CRAFT_RAIL_PREV.id(), ids::BTN_CRAFT_RAIL_NEXT.id());
+    for &(size, safe, fits) in cases {
         let mut core = core::Core::with_mode(Mode::Real);
         core.manual_clock = true;
         core.layout_override = Some(LayoutMode::CompactTouch);
@@ -308,7 +337,10 @@ fn a_phone_shows_every_rune_of_every_ready_made_spell_beside_free_arrows() {
                             .copied()
                             .chain([&prev, &next].into_iter().filter(|_| arrows));
                         for id in row {
-                            let a = c.bounds[id];
+                            let a = *c
+                                .bounds
+                                .get(id)
+                                .unwrap_or_else(|| panic!("{at}: {id} has no bounds"));
                             assert!(a.w >= 44 && a.h >= 44, "{at}: {id} is {a:?}");
                             for (other, b) in &c.bounds {
                                 let inner = other.as_str().starts_with("screen.");
@@ -331,7 +363,7 @@ fn a_phone_shows_every_rune_of_every_ready_made_spell_beside_free_arrows() {
                 // The open end comes last, so the last rune has been in view.
                 let runes = core::with(|c| c.shell.model.rail_len());
                 assert!(
-                    seen.len() >= runes,
+                    (0..runes).all(|i| seen.contains(&ids::SLOT_CRAFT_RUNE.at(i as u16).unwrap())),
                     "{size}: {} {spell}: {} of {runes}",
                     preset.name,
                     seen.len()
