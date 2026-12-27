@@ -235,7 +235,7 @@ A status fades at the **end** of its victim's own turn (every 2 s in a Live Tria
 **The world has its own time in turn-based matches.** It runs for `300` ticks (5 s) from each cast or pass, ten ticks of damage, however long the player thought.
 
 - While somebody aims, powders and liquids fall and flow, and everything else stands: reactions, fire, decay, gas (its drift too), and the damage of all of it. A fuse at rest waits as well, on the ground or stuck to a player, and shows a pause sign; so does the pull of a black hole that lasts over turns. Flames and clouds keep moving on screen.
-- What lies in wait keeps watching: a mine goes off under whoever comes near, with a direct hit, though powder it lights waits. What sticks to a player moves with them. A Gust Wave blows clouds away at once; the gas then runs for a second and hurts nobody.
+- What lies in wait keeps watching: a mine goes off under whoever comes near, with a direct hit, though powder it lights waits. What sticks to a player moves with them. A Gust Wave blows clouds away at once; the gas then runs for a second and hurts nobody who stands still.
 - Whoever *moves* through a hazard while aiming is hurt by it on the usual tick. Standing still doesn't hurt.
 - If the turn's own shot is still in flight after 300 ticks, the world goes on until 60 ticks after it lands, at most to the end of the settle phase. A late shot can still set off powder.
 - Statuses hurt only in their victim's own turn. Otherwise the same Burning would take three times as much with six players as with two.
