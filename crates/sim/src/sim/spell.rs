@@ -3152,6 +3152,11 @@ impl Sim {
                 i += 1;
                 continue;
             }
+            // A fuse at rest burns in the world's time, not while somebody thinks.
+            if self.stands && !b.holds_turn() {
+                i += 1;
+                continue;
+            }
             if !turns.take(&b) {
                 i += 1;
                 continue;

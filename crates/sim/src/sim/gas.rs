@@ -2827,18 +2827,17 @@ mod tests {
         assert_eq!(lost(60), 0);
     }
 
-    /// Two bad things at once hurt like the worse one, whichever is a cloud and whichever a
-    /// cell, and whichever the player's statuses make worse.
+    /// Of one kind only the worst counts, whether cloud or cell; different kinds add up. The player's statuses
+    /// change each kind on its own.
     #[test]
-    fn a_cloud_and_a_cell_hurt_like_the_worse_one() {
+    fn clouds_and_cells_add_up_by_kind() {
         const HOT: MatId = MatId(2);
-        let lost = |hps: u16, clouds: [bool; 3], coat: Option<StatusKind>| {
+        let lost = |hit: u16, clouds: [bool; 3], coat: Option<StatusKind>| {
             let mut sim = test_sim();
             let mut t = (*sim.tables).clone();
             t.materials[usize::from(HOT.0)].contact_damage = Some(crate::tables::ContactDamage {
-                hp_per_second: hps,
+                per_tick: hit,
                 kind: DamageKind::Shock,
-                turn_cap: None,
             });
             t.statuses = [
                 (StatusKind::Oiled, DamageKind::Burn),
@@ -2853,7 +2852,7 @@ mod tests {
             .to_vec();
             sim.tables = std::sync::Arc::new(t);
             let c = sim.state.artificers[0].centre();
-            if hps > 0 {
+            if hit > 0 {
                 let cell = sim.new_cell(HOT, 0);
                 sim.put(c.x as u16, c.y as u16, cell);
             }
@@ -2870,18 +2869,22 @@ mod tests {
                 sim.state.artificers[0].stains[k as usize] = 100;
             }
             let before = sim.state.artificers[0].hp;
-            for _ in 0..120 {
-                sim.contact_artificers(&mut Vec::new());
+            // Within one tick, however long.
+            for _ in 0..20 {
+                sim.contact_artificers(None, &mut Vec::new());
             }
             before - sim.state.artificers[0].hp
         };
         let all = [true; 3];
-        assert_eq!(lost(0, all, None), 24, "the flames, not all three");
-        assert_eq!(lost(20, [false; 3], None), 40);
-        assert_eq!(lost(20, all, None), 40, "the cell is worse");
-        assert_eq!(lost(9, all, None), 24, "the flames are worse");
-        assert_eq!(lost(20, all, Some(StatusKind::Oiled)), 48, "Oiled flames");
-        assert_eq!(lost(9, all, Some(StatusKind::Wet)), 36, "a Wet shock");
+        assert_eq!(
+            lost(0, all, None),
+            6 + 4,
+            "flames and brine; the steam burns less"
+        );
+        assert_eq!(lost(20, [false; 3], None), 20);
+        assert_eq!(lost(20, all, None), 20 + 6 + 4);
+        assert_eq!(lost(20, all, Some(StatusKind::Oiled)), 20 + 12 + 4);
+        assert_eq!(lost(9, all, Some(StatusKind::Wet)), 18 + 6 + 4);
     }
 
     #[test]
@@ -2893,8 +2896,15 @@ mod tests {
         let mut out = Vec::new();
         sim.gas_on_arc(ax - 24, ay, SeatId(0), &mut out);
         assert!(
-            sim.state.artificers[0].hp == hp0 - 26,
+            sim.state.artificers[0].hp == hp0 - FOG_LIGHTNING,
             "lightning through Brine pool must shock Artificer inside"
+        );
+        sim.emit_gas(GasSpecies::Brine, ax, ay, 4, 3400, 0);
+        sim.gas_on_arc(ax - 24, ay, SeatId(0), &mut out);
+        assert_eq!(
+            sim.state.artificers[0].hp,
+            hp0 - FOG_LIGHTNING,
+            "a second discharge in the same tick adds nothing"
         );
     }
 

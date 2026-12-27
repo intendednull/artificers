@@ -87,7 +87,7 @@ impl Comparison {
     }
 }
 
-/// The worst that a spell leaves behind for whoever stays in it: "Lava 15/s", or the lightning in a fog. For
+/// The worst that a spell leaves behind for whoever stays in it: "Lava 16/s", or the lightning in a fog. For
 /// Lava, Acid and the clouds that is most of what they take.
 fn lasting(t: &Tables, rail: &[ModuleRef]) -> Option<String> {
     let targets = sim::rune_targets(t, rail);
@@ -97,6 +97,8 @@ fn lasting(t: &Tables, rail: &[ModuleRef]) -> Option<String> {
             .get(usize::from(rail[i].module))
             .map_or("", |m| &m.id)
     };
+    /// Ticks of damage a second.
+    const TICKS: u16 = (sim::TICKS_PER_SECOND / sim::DAMAGE_TICK) as u16;
     let mut worst: Option<(u16, String)> = None;
     for (i, _) in rail.iter().enumerate() {
         let element = (0..rail.len())
@@ -111,7 +113,7 @@ fn lasting(t: &Tables, rail: &[ModuleRef]) -> Option<String> {
             continue;
         };
         if gas && m.name == "Electricity" {
-            return Some(format!("Lightning {}+", sim::FOG_LIGHTNING));
+            return Some(format!("Lightning {}/s", sim::FOG_LIGHTNING * TICKS));
         }
         let rate = if gas {
             use sim::tables::VaporChannel as V;
@@ -123,7 +125,7 @@ fn lasting(t: &Tables, rail: &[ModuleRef]) -> Option<String> {
             };
             sim::CLOUD_DAMAGE[cloud].1
         } else {
-            m.contact_damage.map_or(0, |d| d.hp_per_second)
+            m.contact_damage.map_or(0, |d| d.per_tick)
         };
         if rate > worst.as_ref().map_or(0, |w| w.0) {
             let name = if gas && m.name == "Water" {
@@ -131,7 +133,8 @@ fn lasting(t: &Tables, rail: &[ModuleRef]) -> Option<String> {
             } else {
                 crate::keywords::material_display(&m.name)
             };
-            worst = Some((rate, format!("{name} {rate}/s")));
+            let second = rate * TICKS;
+            worst = Some((rate, format!("{name} {second}/s")));
         }
     }
     worst.map(|w| w.1)
@@ -202,21 +205,21 @@ mod tests {
         for (spec, says) in [
             ("ball", None),
             ("ball element:Water", None),
-            ("ball element:Lava", Some("Lava 15/s")),
-            ("line element:Acid", Some("Acid 4/s")),
-            ("liquid:Lava", Some("Lava 15/s")),
+            ("ball element:Lava", Some("Lava 16/s")),
+            ("line element:Acid", Some("Acid 6/s")),
+            ("liquid:Lava", Some("Lava 16/s")),
             ("gas", None),
             ("gas element:Water", Some("Steam 10/s")),
             ("gas element:Fire", Some("Fire 12/s")),
             ("gas element:Slime", Some("Slime 8/s")),
-            ("gas element:Electricity", Some("Lightning 26+")),
+            ("gas element:Electricity", Some("Lightning 20/s")),
             // Also what a later stage leaves, and the worst of several.
             ("ball bounce on_impact gas element:Acid", Some("Acid 8/s")),
             (
                 "ball when_near line on_impact gas element:Fire",
                 Some("Fire 12/s"),
             ),
-            ("ball element:Acid on_impact liquid:Lava", Some("Lava 15/s")),
+            ("ball element:Acid on_impact liquid:Lava", Some("Lava 16/s")),
         ] {
             assert_eq!(then(spec).as_deref(), says, "{spec}");
         }
