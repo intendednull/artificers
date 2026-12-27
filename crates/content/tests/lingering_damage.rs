@@ -1,7 +1,7 @@
 //! Standing in something nasty hurts and makes you move, but leaves time to react.
 use sim::{
-    DamageCause, Level, MatId, MatchInit, MatchMode, Sim, SimEvent, SuddenDeath, Tables, TickInput,
-    WindPreset, tables::StatusMod,
+    DamageCause, DamageKind, Level, MatId, MatchInit, MatchMode, Sim, SimEvent, SuddenDeath,
+    Tables, TickInput, WindPreset, tables::StatusMod,
 };
 use std::sync::Arc;
 
@@ -17,11 +17,13 @@ fn mat(t: &Tables, name: &str) -> MatId {
 
 /// One player on a stone floor whose hitbox is refilled with `cells`, checkerboard, every tick.
 /// Air itself keeps `coat` on them. Returns ticks until `HEALTH` is gone to lingering damage,
-/// without the burst of an Oiled coat catching fire, or `None` after `limit` ticks.
+/// without the burst of an Oiled coat catching fire, or `None` after `limit` ticks. Only `kinds` count, if there
+/// are any.
 fn lasts(
     t: &Tables,
     coat: Option<sim::tables::StatusKind>,
     cells: &[MatId],
+    kinds: &[DamageKind],
     limit: u32,
 ) -> Option<u32> {
     let mut t = t.clone();
@@ -70,10 +72,12 @@ fn lasts(
             if let SimEvent::Damage {
                 artificer,
                 amount,
+                kind,
                 cause: DamageCause::Contact { .. } | DamageCause::Status { .. },
                 ..
             } = e
                 && artificer.0 == 0
+                && (kinds.is_empty() || kinds.contains(kind))
             {
                 lost += amount;
             }
@@ -130,9 +134,10 @@ fn pairs_of_cells_add_up_by_kind() {
                 added += 1;
                 da.per_tick + db.per_tick
             };
-            // Reactions between the two can only take some of it away.
+            // Reactions between the two can only take some of it away. They may leave something else that hurts:
+            // charged toxic gas explodes and burns on, which is a third kind and not counted here.
             let least = u32::from(HEALTH.div_ceil(hit) - 1) * sim::DAMAGE_TICK;
-            if let Some(ticks) = lasts(&t, None, &[*a, *b], 600) {
+            if let Some(ticks) = lasts(&t, None, &[*a, *b], &[da.kind, db.kind], 600) {
                 assert!(
                     ticks >= least,
                     "{a:?} and {b:?}: {ticks} ticks, not {least}"
@@ -142,7 +147,7 @@ fn pairs_of_cells_add_up_by_kind() {
     }
     assert!(added > 5);
     let lava = mat(&t, "Lava");
-    let ticks = lasts(&t, None, &[lava], 600).expect("Lava takes a full health bar");
+    let ticks = lasts(&t, None, &[lava], &[], 600).expect("Lava takes a full health bar");
     assert!((570..=600).contains(&ticks), "20 ticks of 6: {ticks}");
 }
 
