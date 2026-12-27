@@ -808,7 +808,7 @@ impl UiModel {
                 "tab.craft.utility" => self.forge.util_open = !self.forge.util_open,
                 "btn.craft.testbox_reset" => {
                     self.forge.testbox_readout = None;
-                    return vec![UiEffect::Testbox(crate::TestboxOp::Reset)];
+                    return vec![UiEffect::Testbox(TestboxOp::Reset)];
                 }
                 "btn.craft.export" => {
                     let mut book = self.active_book();
@@ -1934,6 +1934,28 @@ mod tests {
                 .label
                 .contains("When the stuck Ball detonates")
         );
+    }
+
+    #[test]
+    fn toolbar_review_desktop_ignores_saved_phone_folds() {
+        let mut m = workshop();
+        let more = ids::SELECT_CRAFT_MORE.id();
+        let before = m.view().nodes;
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        m.fold_tools(4);
+        assert!(m.view().nodes.contains_key(&more));
+        m.set_layout(crate::LayoutMode::Desktop);
+        let now = m.view().nodes;
+        assert!(!now.contains_key(&more));
+        assert_eq!(
+            before.keys().collect::<Vec<_>>(),
+            now.keys().collect::<Vec<_>>()
+        );
+        for (id, _) in super::FOLDING {
+            let id = id.id();
+            assert_eq!(before[&id].enabled, now[&id].enabled);
+            assert_eq!(before[&id].label, now[&id].label);
+        }
     }
 
     #[test]
