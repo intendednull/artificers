@@ -42,7 +42,7 @@ async function run(c) {
   const total = api.begin();
   if (total !== c.ticks + c.ticks%2) throw Error('Length mismatch');
   const init = performance.now()-start;
-  const results = [60,120,180].filter(s => s*60 <= c.ticks).map(s=>({history:s}));
+  const results = [15,20,25,30,40,60,120,180].filter(s => s*60 <= c.ticks).map(s=>({history:s}));
   let cpu=0,tick=0,frames=0;
   const begin = await new Promise(requestAnimationFrame);
   let last=begin;
