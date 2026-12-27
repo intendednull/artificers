@@ -114,7 +114,7 @@ impl Context<'_> {
 
     /// Resolve the material actually placed, including an unbound fire trail,
     /// replaced pools and the lower edge of a brush stroke.
-    pub(super) fn hazard(&self, i: usize) -> Option<super::super::comparison::Hazard> {
+    pub(super) fn contact(&self, i: usize) -> Option<(sim::MatId, bool)> {
         if !self.active.get(i).copied()? {
             return None;
         }
@@ -140,7 +140,44 @@ impl Context<'_> {
             "element" | "create_terrain" | "transmute" => rune.material?,
             _ => return None,
         };
-        super::super::comparison::hazard(self.t, mat, key == "element" && emitter == "gas")
+        Some((mat, key == "element" && emitter == "gas"))
+    }
+
+    /// The coating on a target staying in all active stages together. Liquid
+    /// Water washes off oil, but steam does not. The sim's heavy_stain_queue
+    /// wets with every heavy cloud except a corrosive one.
+    pub(super) fn coating(&self) -> Option<sim::tables::StatusKind> {
+        use sim::tables::{StatusKind as S, VaporChannel as V};
+        let (mut oil, mut fire) = (false, false);
+        for (mat, gas) in (0..self.rail.len()).filter_map(|i| self.contact(i)) {
+            if gas {
+                if let Some(form) = self.t.reactions.field.form(mat) {
+                    if form.channel == V::Heavy && !form.corrosive {
+                        return Some(S::Wet);
+                    }
+                    fire |= form.channel == V::Flame;
+                }
+            } else if let Some(stain) = self.t.mat(mat).and_then(|m| m.stain).filter(|s| s.rate > 0)
+            {
+                match stain.kind {
+                    S::Wet => return Some(S::Wet),
+                    S::Oiled => oil = true,
+                    S::Burning => fire = true,
+                    _ => {}
+                }
+            }
+        }
+        // Fire consumes oil on ignition. Its burst isn't a sustained rate.
+        (oil && !fire).then_some(S::Oiled)
+    }
+
+    pub(super) fn hazard(
+        &self,
+        i: usize,
+        coat: Option<sim::tables::StatusKind>,
+    ) -> Option<super::super::comparison::Hazard> {
+        let (mat, gas) = self.contact(i)?;
+        super::super::comparison::hazard(self.t, mat, gas, coat)
     }
 
     pub(super) fn gas_caption(&self, owner: usize) -> Option<&'static str> {
