@@ -70,11 +70,14 @@ def match(v):
             if 'post_match' not in p.look()[0]['modals']: p.click('btn.hud.pause','btn.pause.forfeit','btn.forfeit.confirm'); p.send(op='wait',ms=1200)
     mara.until(lambda h,u:'post_match' in h['modals'],30)
     for p in ALL: h,u,_=p.look(); tell(p.name,f'match {v}: what the summary says',nodes={k:(d['label']+' | '+d['value'])[:900] for k,d in u.items() if 'post' in k and not k.startswith('btn')}); p.shot(f'm{v}-summary')
+def join(code):
+    for p in ALL[1:]: p.send(op='open',path='/#p='+code); hello(p,WORK[p.name][1]); p.shot('in-the-party')
 def together_in_a_room(v):
-    if v==1: mara.click('station.hub.simulator','btn.party.open'); mara.type('input.party.name','Mara'); mara.click('btn.party.create'); B['code']=mara.until(lambda h,u:'readout.party.code' in u)[1]['readout.party.code']['value']; [p.send(op='open',path='/#p='+B['code']) for p in ALL[1:]]; mara.until(lambda h,u:'4/8' in u.get('badge.party.status',{'value':''})['value'],60)
+    if v==1: mara.click('station.hub.simulator','btn.party.open'); mara.type('input.party.name','Mara'); mara.click('btn.party.create'); B['code']=mara.until(lambda h,u:'readout.party.code' in u)[1]['readout.party.code']['value']; join(B['code']); mara.until(lambda h,u:'4/8' in u.get('badge.party.status',{'value':''})['value'],60)
     else: mara.click('station.hub.simulator','btn.party.open'); mara.send(op='wait',ms=800)
     mara.click('btn.party.play')
     for p in ALL: p.until(lambda h,u:'lobby_room' in h['screen'],40)
+    if any('lobby_room' not in p.look()[0]['screen'] for p in ALL): [p.shot('not-in-the-room') for p in ALL]; mara.problem('not everybody is in the room: stopping'); done(*ALL)
     tell('story',f'room {v}',books=[(p.nodes().get(f'select.lobby.spellbook.{i}') or {}).get('value') for i,p in enumerate(ALL)]); start(*ALL)
 for v in (1,2):
     at_once(build(v)); together_in_a_room(v); match(v)
