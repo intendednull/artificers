@@ -9,10 +9,13 @@ def choose(b,option):
 def practice(b,tag,casts=3):
     """From the Workshop to Practice, some casts at the dummy, and back to the Workshop."""
     p=b.p; b.tap('btn.craft.save_back'); p.send(op='wait',ms=1500); b.tap('station.hub.simulator','btn.title.sandbox'); p.until(lambda h,u:'match_hud' in h['screen'],40); p.send(op='wait',ms=2500); b.say(tag+' is in Practice')
-    for k,lift in enumerate((.1,.3,.5)[:casts]):
-        before=[(a.get('hp'),a.get('pos')) for a in p.people()]; p.cast(SLOT[p.name],f'{b.idea}-{tag}-practice-{k}',lift=lift,deg=AIM[p.name],power=.75 if AIM[p.name] is None else .5,ms=6000,every=300)
+    for k,lift in enumerate((.55,.75,.4)[:casts]):
+        before=[(a.get('hp'),a.get('pos')) for a in p.people()]; p.cast(SLOT[p.name],f'{b.idea}-{tag}-practice-{k}',lift=lift,deg=AIM[p.name],power=.6 if AIM[p.name] is None else .5,ms=6000,every=300)
         b.say(f'{tag} cast {k+1} in Practice',before=before,after=[(a.get('hp'),a.get('pos')) for a in p.people()]); p.shot(f'{b.idea}-{tag}-practice-{k}')
     b.tap('btn.sandbox.craft'); p.until(lambda h,u:'spellcraft' in h['screen'],20); b.state(tag+' back in the Workshop')
+def home(p):
+    """Save & Back leads to where one came from: here to Practice."""
+    if 'btn.practice.return_lab' in p.nodes(): p.click('btn.practice.return_lab'); p.until(lambda h,u:'station.hub.crafting' in u,20)
 def acid(b,v):
     if v==1:
         b.tap('tab.craft.book.0','tab.craft.spell.3','btn.craft.clear_spell'); b.state('clears spell 4 of Ignis'); b.add('ball'); b.add('element','Acid'); b.add('explosive'); b.test('v1')
@@ -40,7 +43,7 @@ def build(v):
     def one(k):
         p,name,size,idea,f=WORK[k]; b=workshop(p,name,size,idea) if v==1 else B[k]
         if v>1: b.tap('station.hub.crafting'); p.send(op='wait',ms=900); k==('host') and b.tap('tab.craft.spell.3'); b.state('comes back to change it')
-        t,n=time.time(),b.taps; f(b,v); b.say(f'VERSION {v} IS BUILT',steps=b.taps-n,took=round(time.time()-t)); practice(b,f'v{v}'); v>1 and compare(b); b.tap('btn.craft.save_back'); p.send(op='wait',ms=1200)
+        t,n=time.time(),b.taps; f(b,v); b.say(f'VERSION {v} IS BUILT',steps=b.taps-n,took=round(time.time()-t)); practice(b,f'v{v}'); v>1 and compare(b); b.tap('btn.craft.save_back'); p.send(op='wait',ms=1500); home(p)
     return one
 def turn_of():
     for p in ALL:
