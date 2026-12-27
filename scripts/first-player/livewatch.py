@@ -36,7 +36,7 @@ def arrive(p,name,code,size,after,tag):
         time.sleep(max(0,began[0]+after-time.time())); tell(name,f'{tag}: opens the link',match_s=since()); p.send(op='open',path='/#p='+code)
         if size: p.send(op='viewport',w=size[0],h=size[1])
         hello(p,name); tell(name,f'{tag}: is in the Lab',match_s=since()); h,u=sees(p,f'{tag} arrives')
-        t=time.time(); found=None
+        t=time.time(); found=None; line=u.get('panel.party.follow',{}).get('value')
         while time.time()-t<25 and not found:
             h,u,_=p.look(); found='btn.party.watch' in u
             if not found: p.send(op='wait',ms=400)
@@ -56,11 +56,11 @@ def arrive(p,name,code,size,after,tag):
             p.send(op='wait',ms=300)
         tell(name,f'{tag}: 200 s without a result')
     except Exception as e: p.problem('broke off: '+repr(e)); traceback.print_exc()
-def trial(tag,code,after):
+def trial(tag,code,after,later=None):
     for p in (mara,nina): p.click('btn.lobby.toggle_ready')
     mara.until(lambda h,u:'disabled' not in u.get('btn.lobby.start_match',{'flags':'disabled'})['flags'],60); mara.click('btn.lobby.start_match')
     mara.until(lambda h,u:'match_hud' in h['screen']); began[0]=time.time(); over[0]=None; stop[0]=False; clock.clear()
-    f=[Thread(target=fight,args=a) for a in ((mara,[0,2,4,5]),(nina,[0,4,2,6]))]; w=[Thread(target=arrive,args=(*a,after,tag)) for a in ((theo,'Theo',code,None),(ada,'Ada',code,(844,390)))]
+    f=[Thread(target=fight,args=a) for a in ((mara,[0,2,4,5]),(nina,[0,4,2,6]))]; w=[Thread(target=arrive,args=(*a,(later or after) if a[0] is ada else after,tag)) for a in ((theo,'Theo',code,None),(ada,'Ada',code,(844,390)))]
     for t in f+w: t.start()
     while since()<135 and over[0] is None: time.sleep(1)
     if over[0] is None: stop[0]=True; [t.join() for t in f]; nina.click('btn.hud.pause','btn.pause.forfeit','btn.forfeit.confirm'); mara.until(lambda h,u:'post_match' in h['modals'],20); over[0]=time.time(); tell('mara','the players see the end',match_s=since(),by='giving up')
@@ -68,8 +68,8 @@ def trial(tag,code,after):
 mara.look(); mara.click('station.hub.simulator','btn.party.open'); mara.type('input.party.name','Mara'); mara.click('btn.party.create')
 code=mara.until(lambda h,u:'readout.party.code' in u)[1]['readout.party.code']['value']; first_visit(nina,'Nina','/#p='+code,(800,360))
 mara.until(lambda h,u:'btn.party.play' in u); mara.click('btn.party.play'); nina.until(lambda h,u:'lobby_room' in h['screen'],40); mara.send(op='select',id='select.lobby.play_style',option='Live Trial')
-trial('early',code,5)
+trial('new',code,30)
 # The next room takes everybody along. The two friends close their page before it starts.
 for p in (theo,ada): p.send(op='away')
 mara.click('btn.post.rematch'); mara.until(lambda h,u:'lobby_room' in h['screen'],30); nina.look(); 'btn.post.rematch' in nina.nodes() and nina.click('btn.post.rematch'); nina.until(lambda h,u:'lobby_room' in h['screen'],30); sees(mara,'second room')
-trial('twenty',code,20); done(*ALL)
+trial('known',code,30,70); done(*ALL)
