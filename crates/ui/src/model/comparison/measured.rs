@@ -5,7 +5,10 @@ use sim::{
     Act, DamageKind, Level, MatId, MatchInit, MatchMode, SandboxOp, Sim, SimEvent, Tables,
     TickInput, WindPreset,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// Cells or a cloud of a material.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,11 +170,6 @@ fn every_pair_of_hazards_takes_what_the_card_says() {
     let mut summed = 0;
     for (i, &a) in ALL.iter().enumerate() {
         for &b in &ALL[i + 1..] {
-            // A cell of the field holds one kind of mist, so two of them seldom hurt together. And a target that
-            // is painted with oil in every tick stays coated in a fire that would have burned it off.
-            if (mist(a) && mist(b)) || (a, b) == (Cells("Oil"), Cloud("Fire")) {
-                continue;
-            }
             // Fire makes steam of a mist, which burns more than the fire, and may keep the target dry.
             let steams = a == Cells("Fire") && mist(b);
             let spell = format!("{} on_impact {}", a.stage(), b.stage());
@@ -185,6 +183,20 @@ fn every_pair_of_hazards_takes_what_the_card_says() {
                 .into_iter()
                 .flat_map(|t| t[3..].to_vec())
                 .collect();
+            // Nothing hurts that the card doesn't name, whatever the two make of each other.
+            let unnamed: BTreeSet<_> = (ticks.iter().flat_map(|t| t.keys()))
+                .filter(|k| !says.contains_key(k))
+                .collect();
+            if !unnamed.is_empty() {
+                wrong += &format!(
+                    "\n{a:?} and {b:?}: the card says {says:?}, also {unnamed:?} in the sim"
+                );
+            }
+            // A cell of the field holds one kind of mist, so two of them seldom hurt together. And a target that
+            // is painted with oil in every tick stays coated in a fire that would have burned it off.
+            if (mist(a) && mist(b)) || (a, b) == (Cells("Oil"), Cloud("Fire")) {
+                continue;
+            }
             let takes: Tick = (says.keys())
                 .filter_map(|&k| Some((k, usual(&ticks, &says, k)?)))
                 .collect();
