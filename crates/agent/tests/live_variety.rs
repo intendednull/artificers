@@ -8,7 +8,6 @@ enum Mist {
     Dry,
     Target,
     Both,
-    Original,
 }
 
 fn stage(seed: u64, recipes: &[&str], fog: Mist) -> (Sim, MatchInfo) {
@@ -34,17 +33,14 @@ fn stage_at(seed: u64, recipes: &[&str], fog: Mist, gap: u16) -> (Sim, MatchInfo
     for (i, r) in recipes.iter().enumerate() {
         *book.slot_mut(i as u8).unwrap().0 = content::starter::recipe(t, i, r).unwrap();
     }
-    if fog != Mist::Dry {
-        let recipe = if fog == Mist::Target {
-            "gas phase_step phase_step element:Electricity"
-        } else {
-            "gas element:Electricity"
-        };
-        book.spells[2] = content::starter::recipe(t, 2, recipe).unwrap();
+    if fog == Mist::Both {
+        book.spells[2] = content::starter::recipe(t, 2, "gas element:Electricity").unwrap();
     }
     sim::validate_spellbook(t, book).unwrap();
-    if fog == Mist::Both {
+    if fog == Mist::Target {
         init.seats[1].spellbook = init.seats[0].spellbook.clone();
+        init.seats[1].spellbook.spells[2] =
+            content::starter::recipe(t, 2, "gas element:Electricity").unwrap();
     }
     let info = MatchInfo::from_init(&init);
     let mut sim = Sim::new(t.clone(), &init).unwrap();
@@ -53,15 +49,17 @@ fn stage_at(seed: u64, recipes: &[&str], fog: Mist, gap: u16) -> (Sim, MatchInfo
         let mut input = TickInput::default();
         let mut other = TickInput::default();
         if fog != Mist::Dry && tick == 175 {
-            input.aim = if fog == Mist::Target {
-                0
-            } else {
-                agent::angle_from_decideg(-150)
+            // A shallow plume covers its caster as well as the ground in front.
+            // From the target, aim away. From the bot, it covers both seats.
+            let cast = TickInput {
+                aim: agent::angle_from_decideg(-150),
+                act: Some(Act::Cast { slot: 2, power: 50 }),
+                ..TickInput::default()
             };
-            input.act = Some(Act::Cast { slot: 2, power: 50 });
             if fog == Mist::Both {
-                other = input;
-                other.aim = agent::angle_from_decideg(1950);
+                input = cast;
+            } else {
+                other = cast;
             }
         }
         events.clear();
@@ -87,10 +85,8 @@ fn stage_at(seed: u64, recipes: &[&str], fog: Mist, gap: u16) -> (Sim, MatchInfo
         if seed == 0 {
             println!("{fog:?}: caster and foe mist density {wet:?}");
         }
-        if fog != Mist::Original {
-            assert_eq!(wet[0] >= 350, fog == Mist::Both, "{fog:?}: {wet:?}");
-            assert!(wet[1] >= 350, "{fog:?}: {wet:?}");
-        }
+        assert_eq!(wet[0] >= 350, fog == Mist::Both, "{fog:?}: {wet:?}");
+        assert!(wet[1] >= 350, "{fog:?}: {wet:?}");
     }
     (sim, info)
 }
@@ -163,11 +159,7 @@ fn a_second_kind_is_worth_more_than_repeating_the_first() {
 #[test]
 fn a_paid_bolt_is_worth_more_when_the_target_stands_in_mist() {
     let dry = choices("line element:Electricity", "line element:Acid", Mist::Dry);
-    let _ = stage(
-        0,
-        &["line element:Electricity", "line element:Acid"],
-        Mist::Original,
-    );
+
     let mist = choices(
         "line element:Electricity",
         "line element:Acid",
