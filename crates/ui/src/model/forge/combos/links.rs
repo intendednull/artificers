@@ -261,8 +261,7 @@ impl Trial {
 
 impl UiModel {
     pub(super) fn place(&self, book: usize, slot: u8) -> String {
-        let name = self.books_on_desk().entries.get(book);
-        place(name.map_or("", |e| &e.book.name), slot)
+        place(&self.book_or_new(book).name, slot)
     }
 
     pub(in crate::model) fn current_spell_link(&self) -> Option<String> {
@@ -286,15 +285,12 @@ impl UiModel {
     }
 
     fn preview_incoming(&mut self, spell: (SpellRef, String), destination: Incoming) -> bool {
-        let Some(local) = (self.books_on_desk().entries.get(destination.book)).map(|e| &e.book)
-        else {
-            return false;
-        };
+        let local = self.book_or_new(destination.book);
         let Some(next) = Trial::shared(
             &self.cat.tables,
             spell,
             destination,
-            local,
+            &local,
             self.forge.spell,
         ) else {
             return false;
@@ -304,9 +300,9 @@ impl UiModel {
         true
     }
 
-    fn selected_destination(&self, from_title: bool) -> Incoming {
+    fn selected_destination(&self, spell: &SpellRef, from_title: bool) -> Incoming {
         Incoming {
-            book: self.forge.sel,
+            book: self.home_for(spell, self.forge.spell),
             slot: self.forge.spell,
             from_title,
         }
@@ -332,7 +328,8 @@ impl UiModel {
         self.toasts
             .retain(|(_, message, _)| !matches!(message.as_str(), INVALID_LINK | SESSION_BUSY));
         self.open_forge(Screen::Title);
-        self.preview_incoming(shared, self.selected_destination(true));
+        let destination = self.selected_destination(&shared.0, true);
+        self.preview_incoming(shared, destination);
     }
 
     pub(in crate::model) fn preview_pasted_spell(&mut self, text: &str) -> bool {
@@ -341,7 +338,10 @@ impl UiModel {
         }
         pasted(text)
             .and_then(|s| decode_shared(&self.cat.tables, s))
-            .is_some_and(|s| self.preview_incoming(s, self.selected_destination(false)))
+            .is_some_and(|s| {
+                let destination = self.selected_destination(&s.0, false);
+                self.preview_incoming(s, destination)
+            })
     }
 
     pub(super) fn move_destination(&mut self, book_delta: usize, slot_delta: isize) {
@@ -351,7 +351,10 @@ impl UiModel {
         let Some(mut dest) = trial.incoming() else {
             return;
         };
-        dest.book = (dest.book + book_delta) % self.books_on_desk().entries.len();
+        // A new book is one of the choices, unless the list is full.
+        let list = self.books_on_desk();
+        let choices = list.entries.len() + usize::from(!list.is_full());
+        dest.book = (dest.book + book_delta) % choices;
         dest.slot = (dest.slot as isize + slot_delta).rem_euclid(SLOTS as isize) as u8;
         self.preview_incoming((trial.spells[0].clone(), trial.labels[0].clone()), dest);
     }
@@ -429,7 +432,11 @@ mod tests {
         let shared = decode(&m.cat.tables, LINK).unwrap();
         let named = encode_shared(&m.cat.tables, &shared, label).unwrap();
         assert!(named.starts_with(NAMED) && !named.contains(label));
-        let destination = m.selected_destination(true);
+        m.load_books(vec![(
+            m.cat.fresh_book(),
+            content::ItemLooks::default_templates(),
+        )]);
+        let destination = m.selected_destination(&shared, true);
         m.codex.entries[destination.book].book.spell_names[usize::from(destination.slot)] =
             "Mine".into();
         m.update(UiAction::TrySpell(named.clone()));
@@ -453,6 +460,36 @@ mod tests {
         assert!(m.preview_pasted_spell(LINK));
         click(&mut m, ids::BTN_COMBO_USE);
         assert!(m.active_book().spell_names[usize::from(destination.slot)].is_empty());
+    }
+
+    #[test]
+    fn a_shared_spell_that_a_ready_made_book_has_no_points_for_goes_into_a_new_book() {
+        let mut m = super::super::super::tests::workshop();
+        click(&mut m, ids::BTN_CRAFT_CANCEL);
+        click(&mut m, ids::BTN_DISCARD_CONFIRM);
+        let made = saved_books(&m);
+        m.update(UiAction::TrySpell("#spell=1.ball.on_impact.line".into()));
+        let label = |m: &UiModel| m.view().nodes[&ids::BTN_COMBO_USE.id()].label.clone();
+        assert_eq!(label(&m), "Use A in New book · Spell 1");
+        // Every book is a choice, and so is the new one.
+        for book in &made {
+            click(&mut m, ids::BTN_COMBO_MINE);
+            assert_eq!(label(&m), format!("Use A in {} · Spell 1", book.name));
+        }
+        click(&mut m, ids::BTN_COMBO_MINE);
+        click(&mut m, ids::BTN_COMBO_USE);
+        assert_eq!(m.active_book().spells[0].0.len(), 3);
+        assert!(m.view().nodes[&ids::BTN_CRAFT_SAVE_BACK.id()].enabled);
+        click(&mut m, ids::BTN_CRAFT_SAVE_BACK);
+        let books = saved_books(&m);
+        assert_eq!(books[..made.len()], made[..]);
+        assert_eq!(books.len(), made.len() + 1);
+        assert_eq!(m.lab_book().name, "New book");
+        // The player's own book is where the next one goes.
+        m.update(UiAction::TrySpell("#spell=1.ball.on_impact.line".into()));
+        assert_eq!(label(&m), "Use A in New book · Spell 1");
+        click(&mut m, ids::BTN_COMBO_USE);
+        assert_eq!(m.books_on_desk().entries.len(), books.len());
     }
 
     #[test]

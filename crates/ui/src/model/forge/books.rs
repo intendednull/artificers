@@ -66,10 +66,42 @@ impl UiModel {
         }
     }
 
-    pub(super) fn add_book(&mut self) {
+    /// The book that Add book would put at the end of the list.
+    fn next_book(&self) -> Spellbook {
         let mut book = self.cat.fresh_book();
         book.name = names::import_label(&book.name, &self.cat.presets, self.books_on_desk());
-        self.append_book(book, content::ItemLooks::default_templates());
+        book
+    }
+
+    pub(super) fn add_book(&mut self) {
+        self.append_book(self.next_book(), content::ItemLooks::default_templates());
+    }
+
+    /// The book at this place. The place after the last one is a book that is still to be added.
+    pub(super) fn book_or_new(&self, i: usize) -> Spellbook {
+        let entry = self.books_on_desk().entries.get(i);
+        entry.map_or_else(|| self.next_book(), |e| e.book.clone())
+    }
+
+    /// Where a spell from outside goes: into the open book, but a new one if that is ready-made and
+    /// has no points left for it.
+    pub(super) fn home_for(&self, spell: &sim::SpellRef, slot: u8) -> usize {
+        let (list, open) = (self.books_on_desk(), self.forge.sel);
+        let Some(e) = list.entries.get(open) else {
+            return open;
+        };
+        if e.handle.is_some() || list.is_full() {
+            return open;
+        }
+        let mut book = e.book.clone();
+        if let Some((s, _)) = book.slot_mut(slot) {
+            s.clone_from(spell);
+        }
+        if sim::validate_spellbook(&self.cat.tables, &book).is_ok() {
+            open
+        } else {
+            list.entries.len()
+        }
     }
 
     fn copy_book(&mut self) {

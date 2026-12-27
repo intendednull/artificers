@@ -144,7 +144,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   const title = 'readout.combo.rule';
   assert(again.nodes[title]?.label === 'New book · Spell 7', 'Lost the previous local selection');
   assert(!again.nodes['toast.profile.notice']?.label.includes('Cannot open'), 'Old link error still shown');
-  for (const n of ['Ignis','Volta','Vial','Geoclast','Zephyr','New book']) {
+  for (const n of ['New book (2)','Ignis','Volta','Vial','Geoclast','Zephyr','New book']) {
     const next = await tap('btn.combo.mine');
     assert(next[title]?.label === n + ' · Spell 7', 'Book change moved the shortcut');
   }
