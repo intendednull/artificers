@@ -1267,6 +1267,12 @@ class QaSeat {
         return;
       }
 
+      case 'away':
+        // The page is closed. `open` brings it back, with what the browser remembers.
+        await this.send('Page.navigate', { url: 'about:blank' }, this.sid);
+        this.cold = true;
+        return;
+
       case 'game':
         // What the game itself says, for things that are drawn and are no control.
         await writeFile(join(this.dir, 'game.json'),
