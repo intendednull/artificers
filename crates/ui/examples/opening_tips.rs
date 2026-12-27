@@ -46,13 +46,18 @@ fn opening(
     panic!("opening turn unavailable");
 }
 
+/// What the third shortcut does, which the Attack card names.
 fn cast(sim: &Sim, degrees: i32, power: u8) -> (u32, u32, u32) {
+    cast_slot(sim, 2, degrees, power)
+}
+
+fn cast_slot(sim: &Sim, spell: u8, degrees: i32, power: u8) -> (u32, u32, u32) {
     let mut sim = sim.clone();
     let me = sim.turn().active_artificer.unwrap();
     let art = sim.artificers();
     let from = art.iter().find(|a| a.id == me).unwrap();
     let foe = art.iter().find(|a| a.id != me).unwrap();
-    assert_eq!(from.cooldowns[2], 0);
+    assert_eq!(from.cooldowns[usize::from(spell)], 0);
     let elevation = degrees * 65536 / 360;
     let aim = if from.pos.x < foe.pos.x {
         elevation
@@ -67,7 +72,7 @@ fn cast(sim: &Sim, degrees: i32, power: u8) -> (u32, u32, u32) {
         sim.tick(
             TickInput {
                 aim,
-                act: (tick == 0).then_some(Act::Cast { slot: 2, power }),
+                act: (tick == 0).then_some(Act::Cast { slot: spell, power }),
                 ..TickInput::default()
             },
             &mut events,
@@ -75,8 +80,8 @@ fn cast(sim: &Sim, degrees: i32, power: u8) -> (u32, u32, u32) {
         for ev in &events {
             match *ev {
                 SimEvent::Cast {
-                    artificer, slot: 2, ..
-                } if artificer == me => fired = true,
+                    artificer, slot, ..
+                } if artificer == me && slot == spell => fired = true,
                 SimEvent::Damage {
                     artificer, amount, ..
                 } if artificer == me => us += u32::from(amount),
@@ -91,8 +96,8 @@ fn cast(sim: &Sim, degrees: i32, power: u8) -> (u32, u32, u32) {
     (them, us, blasts)
 }
 
-/// Walks 20 ticks towards the rival and rests for six, as a card with Step says.
-fn step_in(sim: &Sim) -> Sim {
+/// Walks towards the rival, 20 ticks as a card with Step says, and rests for six.
+fn step_in(sim: &Sim, ticks: u32) -> Sim {
     let mut ready = sim.clone();
     let me = ready.turn().active_artificer.unwrap();
     let x = |mine: bool| {
@@ -105,11 +110,11 @@ fn step_in(sim: &Sim) -> Sim {
         sim::buttons::LEFT
     };
     let mut events = Vec::new();
-    for tick in 0..26 {
+    for tick in 0..ticks + 6 {
         events.clear();
         ready.tick(
             TickInput {
-                buttons: if tick < 20 { toward } else { 0 },
+                buttons: if tick < ticks { toward } else { 0 },
                 ..TickInput::default()
             },
             &mut events,
@@ -155,46 +160,65 @@ fn best(
     book: &sim::Spellbook,
     cfg: &MatchConfig,
 ) -> String {
-    let at = |seeds: &[u64], step: bool| -> Vec<Sim> {
-        (seeds.iter())
-            .map(|&seed| opening(t, level, book, seed, cfg.clone()))
-            .map(|sim| if step { step_in(&sim) } else { sim })
-            .collect()
-    };
-    for (step, powers) in [(false, &[100u8, 90, 80, 70][..]), (true, &[100])] {
-        let (ends, fresh) = (at(&ENDS, step), at(&FRESH, step));
+    // The spell the card names, standing, after a step, or after a longer walk; then the others.
+    let mut ways: Vec<(u32, u8, u8)> = [100, 90, 80, 70].map(|p| (0, 2, p)).to_vec();
+    ways.push((20, 2, 100));
+    ways.extend([0, 1, 3, 4, 5, 6].map(|slot| (0, slot, 100)));
+    ways.extend([40, 60, 80].map(|ticks| (ticks, 2, 100)));
+    ways.extend([0, 1, 3, 4, 5, 6].map(|slot| (20, slot, 100)));
+    for (walk, slot, power) in ways {
+        let at = |seeds: &[u64]| -> Vec<Sim> {
+            (seeds.iter())
+                .map(|&seed| opening(t, level, book, seed, cfg.clone()))
+                .map(|sim| step_in(&sim, walk))
+                // Whoever fell into the lava has no shot, and their turn is over.
+                .filter(|s| s.turn().active_artificer.is_some())
+                .collect()
+        };
+        let (ends, fresh) = (at(&ENDS), at(&FRESH));
+        if ends.len() < ENDS.len() || fresh.len() < FRESH.len() {
+            continue;
+        }
+        let ready = |s: &Sim| {
+            let me = s.turn().active_artificer.unwrap();
+            let all = s.artificers();
+            let me = all.iter().find(|a| a.id == me).unwrap();
+            me.cooldowns[usize::from(slot)] == 0 && matches!(s.needs(), Needs::Input(_))
+        };
+        if !ends.iter().chain(&fresh).all(ready) {
+            continue;
+        }
         let side = |s: &Sim| s.turn().active_artificer.unwrap();
         assert_ne!(side(&ends[0]), side(&ends[1]), "both ledges open");
-        for &power in powers {
-            let (low, high) = (-10, 75);
-            // Damage at each angle, the smaller of both ledges; 0 for a miss or a hurt caster.
-            let shot = |sims: &[Sim], angle| {
-                let one = |s| match cast(s, angle, power) {
-                    (them, 0, _) => them,
-                    _ => 0,
-                };
-                sims.iter().map(one).min().unwrap()
-            };
-            let hits: Vec<u32> = (low..=high).map(|a| shot(&ends, a)).collect();
-            let good = |a: i32| a >= low && a <= high && hits[(a - low) as usize] > 0;
-            let room =
-                |a: i32| (0..12).take_while(|d| good(a - d) && good(a + d)).count() as i32 - 1;
-            let mut found: Vec<_> = (low..=high)
-                .filter(|&a| room(a) >= ROOM)
-                .map(|a| (room(a).min(5), hits[(a - low) as usize], a))
-                .collect();
-            found.sort_by(|a, b| b.cmp(a));
-            for &(room, damage, angle) in found.iter().take(12) {
-                let sure = (-ROOM..=ROOM).all(|d| shot(&fresh, angle + d) > 0)
-                    && (power < 100
-                        || (fresh.iter()).all(|s| matches!(cast(s, angle, 96), (1.., 0, _))));
-                if sure {
-                    let step = if step { "step in, " } else { "" };
-                    return format!(
-                        "TIP {id} {}: {step}{angle} at {power}, room {room}, damage {damage}",
-                        book.name
-                    );
+        // Damage, the smallest of all these openings; 0 for a miss or a hurt caster.
+        let shot = |sims: &[Sim], angle, power| {
+            let mut least = u32::MAX;
+            for s in sims {
+                match cast_slot(s, slot, angle, power) {
+                    (them @ 1.., 0, _) => least = least.min(them),
+                    _ => return 0,
                 }
+            }
+            least
+        };
+        let (low, high) = (-10, 75);
+        let hits: Vec<u32> = (low..=high).map(|a| shot(&ends, a, power)).collect();
+        let good = |a: i32| a >= low && a <= high && hits[(a - low) as usize] > 0;
+        let room = |a: i32| (0..12).take_while(|d| good(a - d) && good(a + d)).count() as i32 - 1;
+        let mut found: Vec<_> = (low..=high)
+            .filter(|&a| room(a) >= ROOM)
+            .map(|a| (room(a).min(5), hits[(a - low) as usize], a))
+            .collect();
+        found.sort_by(|a, b| b.cmp(a));
+        for &(room, damage, angle) in found.iter().take(12) {
+            if (-ROOM..=ROOM).all(|d| shot(&fresh, angle + d, power) > 0)
+                && shot(&fresh, angle, power - 4) > 0
+            {
+                return format!(
+                    "TIP {id} {}: walk {walk}, shortcut {}, {angle} at {power}, room {room}, damage {damage}",
+                    book.name,
+                    slot + 1
+                );
             }
         }
     }
