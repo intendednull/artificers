@@ -504,6 +504,14 @@ impl Scout {
         };
     }
 
+    /// It has its mind on somebody else now, and nobody in sight.
+    pub(crate) fn look_elsewhere(&mut self) {
+        self.search = None;
+        self.drop_way();
+        self.bad.clear();
+        self.seen = 0;
+    }
+
     /// Somebody is in sight.
     pub(crate) fn sees(&mut self, now: u32) {
         self.seen = now;

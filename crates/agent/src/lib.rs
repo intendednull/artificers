@@ -24,6 +24,7 @@
 
 pub mod action;
 pub mod aim;
+mod attention;
 pub mod bot;
 pub mod control;
 pub mod events;

@@ -11,11 +11,12 @@
 
 use sim::tables::DeliveryKind;
 use sim::{
-    Act, ArtificerView, CastExtent, PreviewHit, Px, SLOTS, SeatId, ShotPreview, Sim, TickInput,
-    buttons,
+    Act, ArtificerId, ArtificerView, CastExtent, PreviewHit, Px, SLOTS, SeatId, ShotPreview, Sim,
+    TickInput, buttons,
 };
 
 use crate::aim::ShotParams;
+use crate::attention::{self, Attention};
 use crate::footwork::{Brake, Care, Footwork, brakes, room_beside};
 use crate::stride::Stride;
 use crate::terrain::{GAS_BRINE_CONDUCT, MaterialRoles, SpellProfile, gas_at_artificer};
@@ -101,6 +102,9 @@ pub struct LiveBot {
     mark: (u32, Px),
     detour: u32,
     scout: Scout,
+    attention: Attention,
+    /// The player it goes looking for, whoever else is nearer.
+    target: Option<ArtificerId>,
     /// Getting out of its own cloud: until this tick, and which way.
     clear: (u32, i32),
 }
@@ -124,6 +128,8 @@ impl LiveBot {
             mark: (0, Px { x: 0, y: 0 }),
             detour: 0,
             scout: Scout::default(),
+            attention: Attention::default(),
+            target: None,
             clear: (0, 0),
         }
     }
@@ -145,6 +151,7 @@ impl LiveBot {
     pub fn input(&mut self, sim: &Sim, info: &MatchInfo) -> TickInput {
         let tick = sim.tick_count();
         let actors = sim.artificers();
+        self.attention.watch(sim, &actors);
         let Some(me) = actors
             .iter()
             .find(|a| a.seat == Some(self.seat) && a.alive && a.hp > 0)
@@ -153,6 +160,8 @@ impl LiveBot {
             self.stride = Stride::default();
             self.wish = None;
             self.scout.start_again(tick);
+            self.attention.forget();
+            self.target = None;
             return TickInput {
                 act: self.pick_respawn(sim),
                 ..TickInput::default()
@@ -165,7 +174,10 @@ impl LiveBot {
             } else if let Some((keys, dir)) = self.wish.take() {
                 self.set_out(sim, info, me, keys, dir);
             } else {
-                let foes: Vec<ArtificerView> = rivals(me, &actors).copied().collect();
+                let foes: Vec<ArtificerView> = rivals(me, &actors)
+                    .filter(|a| self.target.is_none_or(|t| t == a.id))
+                    .copied()
+                    .collect();
                 let patience = match self.kind {
                     BotKind::Easy => 60,
                     BotKind::Tactical => 20,
@@ -182,6 +194,11 @@ impl LiveBot {
         }
         self.next = tick + self.period() + u32::from(self.seat.0) % 3;
         self.look = tick + STEER_AFTER;
+        let target = self.attention.target(sim, me, &actors);
+        if target.is_some() && target != self.target {
+            self.scout.look_elsewhere();
+        }
+        self.target = target;
         // Whoever is in sight first, then the nearest and the liveliest. Without a shot for a while, the others in turn.
         let mut foes: Vec<(bool, i32, &ArtificerView)> = rivals(me, &actors)
             .map(|a| {
@@ -193,8 +210,15 @@ impl LiveBot {
             })
             .collect();
         foes.sort_by_key(|(hidden, far, a)| (*hidden, *far, a.id));
-        if foes.first().is_none_or(|(hidden, ..)| !hidden) {
+        // Its own player before anyone else, once it sees them. Until then only they count as seen.
+        foes.sort_by_key(|(hidden, _, a)| *hidden || target != Some(a.id));
+        let sees = match target {
+            Some(id) => foes.iter().any(|(hidden, _, a)| !hidden && a.id == id),
+            None => foes.first().is_none_or(|(hidden, ..)| !hidden),
+        };
+        if sees {
             self.scout.sees(tick);
+            self.attention.found(tick);
         }
         let turn = usize::from(self.stalled / 2) % foes.len().max(1);
         let foe = foes.get(turn).map(|f| f.2);
@@ -202,7 +226,10 @@ impl LiveBot {
         let ready = sim
             .live_cooldowns(me.id)
             .is_some_and(|(_, _, recovery)| recovery == 0);
-        let mut cast = foe.and_then(|foe| self.pick_cast(sim, info, me, foe));
+        let early = attention::opening(sim);
+        let mut cast = foe
+            .filter(|_| !early)
+            .and_then(|foe| self.pick_cast(sim, info, me, foe));
         if self.kind == BotKind::Easy
             && let (Some((_, aim, _)), Some(foe)) = (&mut cast, foe)
         {
@@ -218,7 +245,7 @@ impl LiveBot {
                 self.aim = aim;
                 self.stalled = 0;
             }
-            None if !ready => {}
+            None if !ready || early => {}
             None => self.stalled = self.stalled.saturating_add(1),
         }
         if cast.is_none()
@@ -265,10 +292,11 @@ impl LiveBot {
             }
             self.mark = (tick + MARK_TICKS, me.pos);
         }
+        let mind = rivals(me, actors).find(|a| Some(a.id) == self.target);
         let dir = movement(
             sim,
             me,
-            nearest(me, actors),
+            mind.or_else(|| nearest(me, actors)),
             self.stalled >= 2,
             tick < self.detour,
         );
