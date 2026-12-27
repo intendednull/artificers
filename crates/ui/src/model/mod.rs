@@ -682,6 +682,13 @@ impl UiModel {
                 );
                 out
             }
+            UiAction::LateReturn => {
+                self.toast(
+                    ids::TOAST_LOBBY_LATE_RETURN,
+                    "It's too late to rejoin this match.",
+                );
+                Vec::new()
+            }
             UiAction::RoomReplacedInAnotherTab => {
                 self.pending = None;
                 let out = self.go_title();

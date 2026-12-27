@@ -229,6 +229,7 @@ pub(crate) fn next_generation() -> u64 {
 /// Recent cast or swift event observed on the real sim (for bridge inspection / CI assertions).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CastRecord {
+    pub shown: bool,
     pub tick: u32,
     pub artificer: ArtificerId,
     pub is_swift: bool,
@@ -943,6 +944,9 @@ pub struct Net {
     pub m: Option<Match>,
     /// Live real-time Trial Lab sandbox runtime (when `link == Link::Sandbox`).
     sandbox: Option<SandboxRuntime>,
+    /// Rebuilding a match on entry or reconnect. Brief frame stalls during play
+    /// still use Held so a player sees the hit that just landed.
+    replaying_history: bool,
     /// Ticks a turn-based match hurried through and has yet to show.
     held: catch_up::Held,
     /// Recent cast & swift events (for browser CI / game bridge inspection).
@@ -1470,6 +1474,7 @@ impl Net {
             sub_ms: 0,
             m: None,
             sandbox: None,
+            replaying_history: false,
             held: Default::default(),
             recent_casts: VecDeque::new(),
             cast_seq: 0,
@@ -1687,7 +1692,7 @@ impl Net {
         }
     }
 
-    fn record_casts(&mut self, tick: u32, ev: &[SimEvent]) {
+    fn record_casts(&mut self, tick: u32, ev: &[SimEvent], shown: bool) {
         for e in ev {
             let rec = match *e {
                 SimEvent::Cast {
@@ -1696,6 +1701,7 @@ impl Net {
                     aim,
                     power,
                 } => Some(CastRecord {
+                    shown,
                     tick,
                     artificer,
                     is_swift: false,
@@ -1704,6 +1710,7 @@ impl Net {
                     power,
                 }),
                 SimEvent::SwiftCast { artificer, utility } => Some(CastRecord {
+                    shown,
                     tick,
                     artificer,
                     is_swift: true,
@@ -1913,6 +1920,14 @@ impl Net {
                 SessionEvent::Failed(f) => bevy::log::warn!("session failed: {f:?}"),
                 SessionEvent::Reconnected => {
                     self.reconnects += 1;
+                    self.replaying_history = self.session.lockstep().is_some_and(|ls| {
+                        ls.next_seq() < self.session.welcome_log_end() || !ls.caught_up()
+                    });
+                    if self.replaying_history {
+                        self.held = Default::default();
+                        self.callout = None;
+                        self.callout_ms = 0;
+                    }
                     self.own_input.restart();
                     // A pick may have been lost with the connection: no answer will come.
                     self.pick_answers = live::PickAnswers::default();
@@ -2308,6 +2323,7 @@ impl Net {
         });
         self.records.clear();
         self.held = Default::default();
+        self.replaying_history = self.session.welcome_log_end() > 1;
         self.recent_casts.clear();
         self.cast_seq = 0;
         self.generation = next_generation();
@@ -2317,6 +2333,7 @@ impl Net {
             .sim()
             .is_some_and(|s| s.tick_count() < sim::TICKS_PER_SECOND);
         if begins
+            && !self.replaying_history
             && self.is_live_match()
             && self.local_human_seat().is_some()
             && !crate::cast_hint::device_knows(crate::cast_hint::LIVE_DONE_KEY)
@@ -2371,6 +2388,9 @@ impl Net {
             return false;
         }
         if self.is_live_match() {
+            if self.replaying_history {
+                return true;
+            }
             // A jitter buffer always holds a few ticks. Only a long backlog counts (§2.1).
             return self.session.lockstep().is_some_and(|ls| {
                 let n = ls.live_buffered_ticks();
@@ -2554,6 +2574,7 @@ impl Net {
             return;
         }
         let catchup = self.catching_up();
+        self.replaying_history &= catchup;
         if catchup {
             self.callout = None;
             self.callout_ms = 0;
@@ -2582,6 +2603,7 @@ impl Net {
                 self.max_tick_ns = self.max_tick_ns.max(tick_ns);
                 done += 1;
                 self.record(turn_before, ev, still_behind);
+                self.replaying_history &= still_behind;
                 if let Some(t0) = slice_start
                     && (!still_behind || t0.elapsed().as_millis() >= u128::from(CATCHUP_SLICE_MS))
                 {
@@ -2722,7 +2744,7 @@ impl Net {
             };
             let tick_ns = tick_t0.elapsed().as_nanos() as u64;
             self.max_tick_ns = self.max_tick_ns.max(tick_ns);
-            self.record_casts(tick_num, &ev);
+            self.record_casts(tick_num, &ev, true);
             if let Some(m) = &mut self.m {
                 m.log.push(&self.tables, 0, &ev);
             }
@@ -2838,6 +2860,12 @@ impl Net {
                 }
             }
         }
+        // The simulation already updated the scorecard. Keep both logs, but
+        // send no old effects to the renderer, even on the last replay tick.
+        if self.replaying_history {
+            self.record_casts(sim.tick_count(), &ev, false);
+            return;
+        }
         let (tick, mut stats) = (sim.tick_count(), *sim.stats());
         catch_up::mark_walking_tick(&mut stats, t.phase, t.ticks_in_phase);
         let calamity = self.m.as_ref().and_then(|m| m.calamity);
@@ -2872,7 +2900,7 @@ impl Net {
         if let Some((text, ms)) = tick.callout {
             self.show_callout(text, ms);
         }
-        self.record_casts(tick.tick, &tick.events);
+        self.record_casts(tick.tick, &tick.events, true);
         if self.records.len() < MAX_RECORDS {
             self.records.push((tick.stats, tick.events));
         }
@@ -3200,6 +3228,7 @@ impl Net {
             .map(|c| {
                 json!({
                     "tick": c.tick,
+                    "shown": c.shown,
                     "artificer": c.artificer.0,
                     "kind": if c.is_swift { "swift" } else { "cast" },
                     "slot": c.slot,
@@ -3854,6 +3883,13 @@ impl ClientRooms {
                 // `Session` retries inside `ROOM_IDLE_TTL_MS` / `away_grace_ms`.
                 (OnlinePhase::Rejoining, SessionEvent::Reconnecting) => {
                     r.shown = Some(TransportState::Reconnecting);
+                }
+                (
+                    OnlinePhase::Rejoining,
+                    SessionEvent::Failed(Failure::Refused(ErrorCode::InProgress)),
+                ) => {
+                    self.close_room();
+                    return vec![UiAction::LateReturn];
                 }
                 (OnlinePhase::Rejoining, SessionEvent::Failed(f)) => {
                     if should_clear_seat_on_rejoin_failure(&f) {
@@ -8851,11 +8887,10 @@ pub(crate) mod tests {
             if after.saturating_sub(before) > MAX_TICKS_PER_CALL {
                 saw_burst = true;
             }
+            assert!(reloaded.records.is_empty(), "old effects on frame {frames}");
+            assert!(reloaded.held.is_empty());
+            assert!(reloaded.callout.is_none());
             if reloaded.catching_up() {
-                assert!(
-                    reloaded.records.is_empty(),
-                    "intermediate catch-up frame must skip audio/VFX records"
-                );
                 assert!(
                     reloaded.callout.is_none(),
                     "intermediate catch-up frame must suppress callouts"
@@ -8897,6 +8932,46 @@ pub(crate) mod tests {
             .map(|w| w.hp)
             .collect();
         assert_eq!(reloaded_hps, host_hps);
+    }
+
+    #[test]
+    fn only_a_late_seat_refusal_gives_one_notice() {
+        for code in [
+            ErrorCode::InProgress,
+            ErrorCode::BadToken,
+            ErrorCode::RoomNotFound,
+            ErrorCode::RateLimited,
+        ] {
+            let mut c = Core::with_mode(Mode::Real);
+            let mut host = RoomHost::new(
+                RoomConfig::new(RoomCode("RETURN".into()), RoomKind::Relay),
+                entropy(),
+            );
+            let mut net = connect_relay_peer(&mut host, "RETURN", "Ada");
+            net.events.push(SessionEvent::Failed(Failure::Refused(code)));
+            NET.with(|n| *n.borrow_mut() = Some(net));
+            c.shell.rooms.local = true;
+            c.shell.rooms.online = Some(OnlineRoom {
+                kind: OnlineKind::Relay,
+                phase: OnlinePhase::Rejoining,
+                shown: None,
+                waiting_since: None,
+                last_change: 0,
+                tokens: Vec::new(),
+                over: false,
+            });
+            c.tick(16);
+            let notice = ui::ids::TOAST_LOBBY_LATE_RETURN.id();
+            let snap = c.shell.snapshot();
+            assert_eq!(
+                snap.nodes.get(&notice).map(|n| n.label.as_str()),
+                (code == ErrorCode::InProgress).then_some("It's too late to rejoin this match.")
+            );
+            for _ in 0..160 {
+                c.tick(16);
+            }
+            assert!(!c.shell.snapshot().nodes.contains_key(&notice));
+        }
     }
 
     #[test]

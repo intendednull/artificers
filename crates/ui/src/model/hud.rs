@@ -1091,6 +1091,9 @@ impl UiModel {
                 v.put(ids::HUD_TOAST_CALLOUT, UiNode::new(Role::Toast, c.clone()));
             }
         }
+        let sync_banner = banner == "Catching up..."
+            || banner == "Syncing…"
+            || live_viewer && f.live.is_some_and(|l| l.watch_remaining.is_some());
         v.put(
             ids::HUD_BANNER_TURN,
             UiNode::new(Role::Hud, "Turn")
@@ -1183,10 +1186,12 @@ impl UiModel {
                 Some(TransportState::Local) | None => "Local".to_owned(),
             }
         };
-        v.put(
-            ids::HUD_NET_TRANSPORT,
-            UiNode::new(Role::Hud, "Network").val(net),
-        );
+        if !sync_banner {
+            v.put(
+                ids::HUD_NET_TRANSPORT,
+                UiNode::new(Role::Hud, "Network").val(net),
+            );
+        }
         if sandbox {
             v.put(
                 ids::BTN_PRACTICE_RETURN_LAB,
@@ -2355,10 +2360,7 @@ mod tests {
             s.nodes[&ids::HUD_TIMER_TURN.id()].value.as_deref(),
             Some("—")
         );
-        assert_eq!(
-            s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
-            Some("Syncing...")
-        );
+        assert!(!s.nodes.contains_key(&ids::HUD_NET_TRANSPORT.id()));
 
         // At the same boundary as Sim::live_pick_open the player can
         // choose, even if the jitter buffer is still draining.
@@ -3198,10 +3200,7 @@ mod tests {
             s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
             Some("Catching up...")
         );
-        assert_eq!(
-            s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
-            Some("Syncing...")
-        );
+        assert!(!s.nodes.contains_key(&ids::HUD_NET_TRANSPORT.id()));
         assert!(!s.nodes.contains_key(&ids::HUD_TOAST_CALLOUT.id()));
         assert!(!s.nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()].enabled);
         assert!(!s.nodes[&ids::BTN_HUD_UTILITY.id()].enabled);
