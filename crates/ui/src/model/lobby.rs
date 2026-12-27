@@ -768,6 +768,11 @@ impl UiModel {
                 .room
                 .as_ref()
                 .is_some_and(|r| r.kind == RoomKind::P2pGuest);
+            if code == E::InProgress && self.room.as_ref().is_some_and(|r| r.lobby.started) {
+                let out = self.go_title();
+                self.late_return_notice();
+                return out;
+            }
             let msg = if code == E::InProgress {
                 "The match started while you were away"
             } else if code == E::BadToken {

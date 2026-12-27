@@ -396,6 +396,14 @@ impl Core {
                 id.as_str().starts_with("card.craft.rune.")
                     || *id == ui::ids::BTN_CRAFT_ADD_RUNE.id()
             });
+        // Water does nobody any harm, and the choice below the rail is easy to miss.
+        let liquid = ui::ids::CARD_CRAFT_RUNE.named("liquid");
+        let added = if activated == Some(ui::ids::BTN_CRAFT_ADD_RUNE.id()) {
+            self.shell.model.asked_card()
+        } else {
+            activated.as_ref()
+        };
+        let chooses_liquid = choose_rune && added == liquid.as_ref();
         let cancel_cast = matches!(&action, UiAction::Click(id) if id.as_str() == "btn.hud.touch.cancel_cast")
             && activated.is_some();
         if let UiAction::Click(id) | UiAction::Hover(id) = &action
@@ -439,7 +447,7 @@ impl Core {
             && next_snap
                 .nodes
                 .contains_key(&ui::ids::SELECT_CRAFT_MAT_PARAM.id())
-            && self.shell.model.rune_menu().is_some()
+            && (chooses_liquid || self.shell.model.rune_menu().is_some())
         {
             self.open_select = Some(ui::ids::SELECT_CRAFT_MAT_PARAM.id());
             self.open_select_idx = None;

@@ -202,9 +202,10 @@ export async function runSharedLab({
     pages.push(p);
     requireState(await p.eval('!location.hash && !window.__artificers_ui.view().manual_clock'),
       name + ' did not enter the live guest shell with a clean URL');
+    const touchName = name === 'player' ? 'Sunstone' : 'Moonstone';
     await acceptWelcome({ send, evaluate, sid: sessionId, mobile: touch,
       party: invite ? 'fresh' : undefined,
-      name: touch || (watching && name === 'linked') ? 'Moonstone' : temporary ? 'Skyglass' : undefined,
+      name: touch || (watching && name === 'linked') ? touchName : temporary ? 'Skyglass' : undefined,
       checkpoint: s => inspect(p, s),
       beforeChoice: async () => requireState(await p.eval('window.__welcomeContacts() === 0'),
         name + ' initiated a connection before accepting the invitation'),
@@ -224,7 +225,7 @@ export async function runSharedLab({
       await frames(p);
       const s = await p.snap();
       inspect(p, s);
-      requireState(s.nodes['badge.party.code']?.value === invite && s.nodes['list.party.members']?.value?.includes('Moonstone (You)'),
+      requireState(s.nodes['badge.party.code']?.value === invite && s.nodes['list.party.members']?.value?.includes(touchName + ' (You)'),
         'Touch guest did not join under the chosen name');
     }
     return p;
@@ -692,6 +693,14 @@ export async function runSharedLab({
     phase('a friend joins by link');
     const linked = await open('linked', invite, { touch: mobile });
     await meeting([host, linked], 'by link');
+
+    // Keep the watcher on the phone and give the returning player a real
+    // touch layout too. The earlier meeting already exercised joining by code.
+    if (live && watching && mobile) {
+      const player = await open('player', invite, { touch: true });
+      await meeting([host, linked, player], 'second touch guest');
+      return watchMatch([host, linked, player]);
+    }
 
     phase('a friend joins by code');
     const coded = await open('coded');
