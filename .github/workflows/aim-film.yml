@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   CARGO_TERM_COLOR: never
@@ -40,26 +41,9 @@ jobs:
           name: duel
           path: duel
           retention-days: 1
-  web:
-    name: Page
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/shell
-        with:
-          shell: default
-      - run: nix develop --command trunk build --release --cargo-profile web --dist dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: page
-          path: dist
-          retention-days: 1
   film:
     name: Film ${{ matrix.map }}
-    needs: [duel, web]
+    needs: duel
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -76,7 +60,15 @@ jobs:
           browser: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: in
+          name: duel
+          path: in/duel
+      # The page of the first try: the same game.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: page
+          path: in/page
+          run-id: 52055887842
+          github-token: ${{ github.token }}
       - name: Film it
         shell: bash
         env:
