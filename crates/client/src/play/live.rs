@@ -641,10 +641,9 @@ impl Net {
         let finishing = self.session.closing_trial(buffered, elapsed);
         // A viewer plays the final seconds at normal speed, even if the
         // match ended during entry. Those seconds have their own effects.
+        self.replaying_history |= buffered > CATCHING_UP_TICKS;
         if let Some((_, fast)) = finishing {
-            self.replaying_history = fast;
-        } else if buffered > CATCHING_UP_TICKS {
-            self.replaying_history = true;
+            self.replaying_history &= fast;
         }
         let catchup = finishing.map_or(
             self.replaying_history || buffered > CATCHUP_BACKLOG,
