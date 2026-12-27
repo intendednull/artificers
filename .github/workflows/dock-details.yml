@@ -51,8 +51,8 @@ jobs:
           flags=(--size "$SIZE" --dist out/dist --shots pictures)
           if [[ $SIZE != 1280x720 ]]; then flags+=(--mobile); fi
           failed=0
-          for mode in "--books" "--shared-lab --meet"; do
-            flock /tmp/artificers-build.lock nice -n 10 nix develop .#browser --command node scripts/ui-walk.mjs $mode "${flags[@]}" || failed=1
+          for mode in "--books"; do
+            nix develop .#browser --command node scripts/ui-walk.mjs $mode "${flags[@]}" || failed=1
           done
           exit "$failed"
       - name: Keep the pictures

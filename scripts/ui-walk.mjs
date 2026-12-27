@@ -3839,10 +3839,10 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
       }
       for(let i=0;i<30;i++){
         await tick(100);
-        if((await node(id)).value!=='ready') break;
+        if((await ui('snapshot')).nodes[id].value!=='ready') break;
       }
       await tick(100);await synced();
-      const spell=await node(id);
+      const spell=(await ui('snapshot')).nodes[id];
       console.log('Cooldown',mode,spell.label,spell.value,spell.enabled);
       await checkpoint(mode+'-cooling');
       if(spell.value==='ready') throw Error('No cooldown in '+mode);
