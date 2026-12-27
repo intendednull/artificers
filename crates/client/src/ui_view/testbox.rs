@@ -399,8 +399,7 @@ impl LiveTestbox {
             self.element_rgb[2],
             255,
         ];
-        self.discharge
-            .preview(sim, &self.events, (W, H), self.reduced_flash);
+        self.discharge.preview(sim, self.reduced_flash);
         self.sweeps.step(1. / 60.);
         self.sweeps.observe(
             &self.events,
@@ -785,28 +784,25 @@ impl LiveTestbox {
         }
 
         // 5. Glowing projectile trails & live bodies.
+        let mut stroke = |a: Vec2, b: Vec2, width: f32, color| {
+            let steps = (b - a).abs().max_element().ceil() as i32;
+            let width = width.round().max(1.) as i32;
+            for i in 0..=steps {
+                let p = a.lerp(b, i as f32 / steps.max(1) as f32).round().as_ivec2();
+                fill_rect(
+                    &mut px,
+                    p.x - width / 2,
+                    p.y - width / 2,
+                    width,
+                    width,
+                    color,
+                );
+            }
+        };
         for trace in sim.recent_ball_traces() {
-            crate::spell_fx::tracer::draw(
-                trace,
-                tables,
-                self.reduced_flash,
-                |a, b, width, color| {
-                    let steps = (b - a).abs().max_element().ceil().max(1.) as i32;
-                    let width = width.round().max(1.) as i32;
-                    for i in 0..=steps {
-                        let p = a.lerp(b, i as f32 / steps as f32).round().as_ivec2();
-                        fill_rect(
-                            &mut px,
-                            p.x - width / 2,
-                            p.y - width / 2,
-                            width,
-                            width,
-                            color,
-                        );
-                    }
-                },
-            );
+            crate::spell_fx::tracer::draw(trace, tables, self.reduced_flash, &mut stroke);
         }
+        self.discharge.draw(self.reduced_flash, true, stroke);
         let mut bindings = sim.body_materials().peekable();
         let mut tips = sim.body_adornments().peekable();
         for b in sim.bodies() {
@@ -853,7 +849,6 @@ impl LiveTestbox {
 
         let mut rect = |x, y, w, h, color| fill_rect(&mut px, x, y, w, h, color);
         self.sweeps.draw(self.reduced_flash, &mut rect);
-        self.discharge.draw(self.reduced_flash, &mut rect);
         use crate::spell_fx::travel;
         for (a, b) in sim.carry_links() {
             travel::tether(a, b, &mut rect);

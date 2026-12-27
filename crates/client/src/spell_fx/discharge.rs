@@ -1,21 +1,23 @@
 //! The conductive part of a cloud lights up from the point where a bolt entered it.
-//! Gas snapshots are the visible, post-step field. This never decides who was hit.
-use super::{Rect, Rgba, Vec2, point};
+//! The sim reports the cells it reached, even if the mist has since dispersed.
+use super::{Rgba, Vec2};
 use crate::game::{Actors, SimClock};
 use crate::scene::WorldSource;
 use bevy::prelude::{Real, Res, ResMut, Resource, Time};
-use sim::{BodyId, GasSnapshot, Px, SimEvent, view::EmitterHead};
+use sim::{GAS_H, GAS_W, Px, view::Discharge};
 
 const LIFE: f32 = 0.46;
 const SPREAD: f32 = 0.16;
 const QUIET_SPREAD: f32 = 0.36;
 const QUIET_LIFE: f32 = 0.84;
+// A single, shared allowance across every active strike. One quad per
+// segment, at most three per cell on phones and five on larger displays.
 const MAX_CELLS: usize = 256;
 
 #[derive(Default, Resource)]
 pub(crate) struct Discharges {
     generation: u64,
-    balls: Vec<u32>,
+    last_tick: u32,
     waves: Vec<Wave>,
     pub sound: Option<Px>,
 }
@@ -33,36 +35,36 @@ struct Cell {
     main: bool,
 }
 
-// The field spends 280 units of brine on a discharge and adds a gust of
-// 2200. Read the remnant, allowing a few steps of drift between frames.
-fn wave(g: &GasSnapshot, size: (u16, u16), from: Vec2, to: Vec2) -> Option<Wave> {
-    let w = usize::from(g.w);
-    let h = usize::from(g.h);
-    if w < 3 || h < 3 || w * h > usize::from(sim::GAS_W) * usize::from(sim::GAS_H) {
-        return None;
-    }
-    let scale = Vec2::new(f32::from(size.0) / w as f32, f32::from(size.1) / h as f32);
-    let conducting = |i: usize| g.brine[i] >= 20 && g.gust[i] >= 350;
-    let steps = (from.distance(to) / 4.).ceil().clamp(1., 512.) as usize;
-    let seed = (0..=steps).find_map(|k| {
-        let p = from.lerp(to, k as f32 / steps as f32) / scale;
-        let (x, y) = (p.x as usize, p.y as usize);
-        (y.saturating_sub(1).max(1)..=(y + 1).min(h - 2)).find_map(|r| {
-            (x.saturating_sub(1).max(1)..=(x + 1).min(w - 2))
-                .map(|c| r * w + c)
-                .find(|&i| conducting(i) && g.brine[i] >= 50)
-        })
-    })?;
-    // A breadth-first tree gives an arrival time and an unbroken path
-    // back to the strike for each fork. Never bridge a clear gap.
-    let mut seen = vec![false; w * h];
-    seen[seed] = true;
-    let mut queue = vec![(seed, 0, 0usize)];
-    let mut cells = Vec::new();
-    while cells.len() < queue.len() {
-        let parent_index = cells.len();
-        let (i, parent, depth) = queue[parent_index];
+fn wave(hit: &Discharge, size: (u16, u16)) -> Option<Wave> {
+    let w = usize::from(GAS_W);
+    let scale = Vec2::new(
+        f32::from(size.0) / f32::from(GAS_W),
+        f32::from(size.1) / f32::from(GAS_H),
+    );
+    // Nearest first. Connect each cell to the first neighbour the flood
+    // reached. No sampling the current field or jumping over a gap.
+    let mut visited = [u16::MAX; GAS_W as usize * GAS_H as usize];
+    let mut cells: Vec<Cell> = Vec::with_capacity(hit.cells.len());
+    for &index in &hit.cells {
+        let i = usize::from(index);
         let (x, y) = (i % w, i / w);
+        let (parent, depth) = if cells.is_empty() {
+            (0, 0)
+        } else {
+            let n = [
+                i.checked_sub(w),
+                i.checked_sub(1).filter(|_| x > 0),
+                (x + 1 < w).then_some(i + 1),
+                Some(i + w),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(|k| visited.get(k).copied())
+            .min()?;
+            let parent = usize::from(n);
+            (parent, cells.get(parent)?.depth + 1)
+        };
+        *visited.get_mut(i)? = cells.len() as u16;
         let j = ((i * 73) % 11) as f32 / 20. - 0.25;
         let pos = (Vec2::new(x as f32 + j, y as f32 - j) + Vec2::splat(0.5)) * scale;
         cells.push(Cell {
@@ -71,16 +73,6 @@ fn wave(g: &GasSnapshot, size: (u16, u16), from: Vec2, to: Vec2) -> Option<Wave>
             depth,
             main: false,
         });
-        for n in [i - 1, i + 1, i - w, i + w] {
-            if queue.len() >= MAX_CELLS {
-                break;
-            }
-            if !seen[n] && n % w > 0 && n % w < w - 1 && n / w > 0 && n / w < h - 1 && conducting(n)
-            {
-                seen[n] = true;
-                queue.push((n, parent_index, depth + 1));
-            }
-        }
     }
     // Trace a handful of widely separated tips in white. The thinner
     // filaments keep the outline of the entire connected cloud.
@@ -117,83 +109,53 @@ impl Discharges {
         });
     }
 
-    // A Line and its instantaneous arc have separate body IDs. Only the
-    // bought Line has a LineFlash. The plume's automatic pulse has none.
-    fn rays(
-        &self,
-        events: &[SimEvent],
-        electric: impl Fn(BodyId) -> bool,
-        rays: &mut Vec<(Vec2, Vec2)>,
-    ) {
-        for (k, event) in events.iter().enumerate() {
-            if rays.len() >= 32 {
-                break;
-            }
-            if let SimEvent::Impact { body, at, .. } = *event {
-                if self.balls.contains(&body.0) {
-                    rays.push((point(at), point(at)));
-                } else if electric(body)
-                    && let Some(from) = events[..k].iter().rev().find_map(|e| match *e {
-                        SimEvent::BodySpawned { body: id, at } if id == body => Some(at),
-                        _ => None,
-                    })
-                {
-                    rays.push((point(from), point(at)));
-                }
-            }
-        }
-    }
-
-    fn strike(&mut self, gas: &GasSnapshot, size: (u16, u16), rays: &[(Vec2, Vec2)]) {
-        for &(a, b) in rays {
-            if self.waves.len() >= 4 {
-                break;
-            }
-            let Some(w) = wave(gas, size, a, b) else {
-                continue;
-            };
-            let p = w.cells[0].pos;
-            if self.waves.iter().any(|other| {
-                other.age < 0.14 && other.cells.iter().any(|c| c.pos.distance_squared(p) < 9.)
-            }) {
-                continue;
-            }
-            self.sound.get_or_insert(Px {
-                x: p.x as i32,
-                y: p.y as i32,
-            });
-            self.waves.push(w);
-        }
-    }
-
-    pub fn preview(
+    fn observe<'a>(
         &mut self,
-        sim: &sim::Sim,
-        events: &[SimEvent],
+        tick: u32,
+        hits: impl Iterator<Item = &'a Discharge>,
         size: (u16, u16),
-        reduced: bool,
     ) {
-        self.advance(1. / 60., reduced);
-        let mut rays = Vec::new();
-        self.rays(
-            events,
-            |id| sim.recent_lines().any(|l| l.body == id && l.lightning),
-            &mut rays,
-        );
-        self.balls.clear();
-        for b in sim.body_adornments() {
-            if b.emitter == EmitterHead::Ball && b.lightning {
-                self.balls.push(b.id);
+        let before = std::mem::replace(&mut self.last_tick, tick);
+        if tick == before {
+            return;
+        }
+        if tick < before {
+            self.waves.clear();
+            return;
+        }
+        // Several hits can share a tick. Read them all before moving on.
+        for hit in hits.filter(|h| h.tick > before) {
+            if let Some(w) = wave(hit, size) {
+                self.sound.get_or_insert(hit.at);
+                if self.waves.len() == Discharge::KEPT {
+                    self.waves.remove(0);
+                }
+                self.waves.push(w);
             }
         }
-        if !rays.is_empty()
-            && let Some(g) = sim.gas_snapshot()
-        {
-            self.strike(&g, size, &rays);
+        if self.sound.is_some() {
+            // Give smaller clouds their full share first. A prefix of
+            // the flood always stays connected to the strike.
+            self.waves.sort_by_key(|w| w.cells.len());
+            let mut left = MAX_CELLS;
+            let mut remaining = self.waves.len();
+            for w in &mut self.waves {
+                w.cells.truncate(left / remaining);
+                left -= w.cells.len();
+                remaining -= 1;
+                w.radius = w.cells.last().map_or(1, |c| c.depth.max(1)) as f32;
+            }
+            self.waves.sort_by(|a, b| b.age.total_cmp(&a.age));
         }
     }
 
-    pub fn draw(&self, reduced: bool, rect: &mut Rect<'_>) {
+    pub fn preview(&mut self, sim: &sim::Sim, reduced: bool) {
+        self.advance(1. / 60., reduced);
+        self.observe(sim.tick_count(), sim.recent_discharges(), sim.size());
+    }
+
+    // Equal endpoints are a single square of the given width.
+    pub fn draw(&self, reduced: bool, phone: bool, mut line: impl FnMut(Vec2, Vec2, f32, Rgba)) {
         for wave in &self.waves {
             for (i, cell) in wave.cells.iter().enumerate() {
                 let (spread, life) = if reduced {
@@ -218,51 +180,39 @@ impl Discharges {
                 let light = |rgb: [u8; 3], alpha: f32| -> Rgba {
                     [rgb[0], rgb[1], rgb[2], (alpha * fade) as u8]
                 };
-                let side = if reduced { 7 } else { 9 };
-                if !reduced {
-                    // One local bloom per cell, with no full-screen flash or strobe.
+                if reduced {
+                    line(p, p, 7., light([63, 196, 255], 42.));
+                } else {
                     let peak = (1. - age / 0.12).max(0.);
-                    rect(
-                        p.x as i32 - 6,
-                        p.y as i32 - 6,
-                        13,
-                        13,
-                        light([65, 135, 255], 27. + peak * 47.),
-                    );
+                    if phone {
+                        line(p, p, 11., light([65, 168, 255], 76. + peak * 47.));
+                    } else {
+                        line(p, p, 13., light([65, 135, 255], 27. + peak * 47.));
+                        line(p, p, 9., light([63, 196, 255], 66.));
+                    }
                 }
-                rect(
-                    p.x as i32 - side / 2,
-                    p.y as i32 - side / 2,
-                    side,
-                    side,
-                    light([63, 196, 255], if reduced { 42. } else { 66. }),
-                );
+                if i == 0 && !reduced && age < 0.12 {
+                    let c = light([236, 255, 255], 230.);
+                    line(p - Vec2::X * 8., p + Vec2::X * 8., 1., c);
+                    line(p - Vec2::Y * 8., p + Vec2::Y * 8., 3., c);
+                    continue;
+                }
                 let from = wave.cells[cell.parent].pos;
                 let d = p - from;
-                let steps = d.length().ceil().clamp(1., 24.) as usize;
                 let bend = d.normalize_or_zero().perp() * if i % 2 == 0 { 1.6 } else { -1.6 };
-                for k in 0..=steps {
-                    let f = k as f32 / steps as f32;
-                    let v = from + d * f + bend * (1. - (2. * f - 1.).abs());
-                    let (x, y) = (v.x.round() as i32, v.y.round() as i32);
-                    if cell.main && !reduced {
-                        rect(x - 1, y - 1, 3, 3, light([40, 160, 255], 110.));
+                let mid = from + d * 0.5 + bend;
+                let color = if reduced {
+                    light([92, 215, 246], 158.)
+                } else if cell.main {
+                    if !phone {
+                        line(from, p, 3., light([40, 160, 255], 110.));
                     }
-                    let color = if reduced {
-                        light([92, 215, 246], 158.)
-                    } else if cell.main {
-                        light([233, 255, 255], 255.)
-                    } else {
-                        light([95, 223, 255], 150.)
-                    };
-                    rect(x, y, 1, 1, color);
-                }
-                if cell.main && !reduced && age < 0.12 && (i == 0 || i % 7 == 0) {
-                    let r = if i == 0 { 8 } else { 3 };
-                    let c = light([236, 255, 255], 230.);
-                    rect(p.x as i32 - r, p.y as i32, r * 2 + 1, 1, c);
-                    rect(p.x as i32, p.y as i32 - r, r * 2 / 8 + 1, r * 2 + 1, c);
-                }
+                    light([233, 255, 255], 255.)
+                } else {
+                    light([95, 223, 255], 150.)
+                };
+                line(from, mid, 1., color);
+                line(mid, p, 1., color);
             }
         }
     }
@@ -277,44 +227,28 @@ pub(crate) fn update(
     cfg: Res<crate::config::Config>,
     time: Res<Time<Real>>,
 ) {
-    if fx.generation != actors.match_generation {
+    let tick = match &*source {
+        WorldSource::Match(m) => m.tick,
+        WorldSource::Sim { sim, .. } => sim.tick_count(),
+        WorldSource::Synthetic { .. } => 0,
+    };
+    // A new match, a rejoin and a replay seek present a snapshot, not
+    // fresh strikes. A pause at the same tick still lets existing light fade.
+    if fx.generation != actors.match_generation
+        || (clock.frame_ticks.is_empty() && tick != fx.last_tick)
+    {
         *fx = Discharges {
             generation: actors.match_generation,
+            last_tick: tick,
             ..Default::default()
         };
+        return;
     }
     fx.advance(time.delta_secs().min(0.05), cfg.fx.reduced_flash);
-    if clock.frame_ticks.is_empty() {
-        return;
-    }
-    let mut rays = Vec::new();
-    for (_, events) in &clock.frame_ticks {
-        fx.rays(
-            events,
-            |id| source.line_flash(id).is_some_and(|l| l.lightning),
-            &mut rays,
-        );
-    }
-    fx.balls.clear();
-    source.for_each_emitter(|b| {
-        if b.emitter == EmitterHead::Ball && b.lightning {
-            fx.balls.push(b.id);
-        }
-    });
-    if rays.is_empty() {
-        return;
-    }
-    let owned;
-    let gas = match &*source {
-        WorldSource::Match(m) => m.gas.as_ref(),
-        WorldSource::Sim { sim, .. } => {
-            owned = sim.gas_snapshot();
-            owned.as_ref()
-        }
-        WorldSource::Synthetic { .. } => None,
-    };
-    if let Some(g) = gas {
-        fx.strike(g, actors.size, &rays);
+    match &*source {
+        WorldSource::Match(m) => fx.observe(tick, m.discharges.iter(), actors.size),
+        WorldSource::Sim { sim, .. } => fx.observe(tick, sim.recent_discharges(), actors.size),
+        WorldSource::Synthetic { .. } => {}
     }
 }
 
@@ -322,38 +256,30 @@ pub(crate) fn update(
 mod tests {
     use super::*;
 
+    fn row(tick: u32, y: u16) -> Discharge {
+        Discharge {
+            tick,
+            at: Px {
+                x: 28,
+                y: i32::from(y) * 8 + 4,
+            },
+            cells: (3..18).map(|x| y * GAS_W + x).collect(),
+        }
+    }
+
     #[test]
     fn a_bolt_lights_the_connected_cloud_once_and_quiet_mode_has_no_white_flash() {
-        let mut g = GasSnapshot {
-            w: 24,
-            h: 8,
-            tick: 0,
-            vx: vec![],
-            vy: vec![],
-            neutral: vec![],
-            ether: vec![],
-            flame: vec![],
-            steam: vec![],
-            miasma: vec![],
-            flavor: vec![],
-            gust: vec![0; 192],
-            brine: vec![0; 192],
-        };
-        for x in (3..18).chain(20..23) {
-            g.brine[x + 72] = 700;
-            g.gust[x + 72] = 1900;
-        }
-        let ray = (Vec2::new(2., 28.), Vec2::new(190., 28.));
+        let hit = row(1, 3);
         let mut fx = Discharges::default();
-        fx.strike(&g, (192, 64), &[ray, ray]);
+        fx.observe(30, [&hit].into_iter(), (512, 288));
         assert_eq!(fx.waves.len(), 1);
         assert!(fx.sound.is_some());
         assert_eq!(fx.waves[0].cells.len(), 15);
         let paint = |f: &Discharges, quiet| {
             let mut xmax = 0;
             let mut white = 0;
-            f.draw(quiet, &mut |x, _, _, _, c| {
-                xmax = xmax.max(x);
+            f.draw(quiet, false, |p, _, _, c| {
+                xmax = xmax.max(p.x as i32);
                 if c[0] > 200 {
                     white += 1;
                 }
@@ -376,9 +302,40 @@ mod tests {
         assert!(quiet.0 > 130 && quiet.1 == 0);
         fx.advance(QUIET_LIFE, true);
         assert_eq!(paint(&fx, false), (0, 0));
-        g.gust.fill(0);
-        fx.strike(&g, (192, 64), &[ray]);
+        fx.observe(31, [&hit].into_iter(), (512, 288));
         assert!(fx.waves.is_empty());
+        assert!(fx.sound.is_none());
+    }
+
+    #[test]
+    fn catch_up_keeps_simultaneous_strikes_once_within_the_phone_and_desktop_budgets() {
+        for size in [(512, 288), (1024, 576)] {
+            let mut fx = Discharges::default();
+            let hits: Vec<_> = (0..4)
+                .map(|i| {
+                    let mut hit = row(15, 1 + 8 * i);
+                    hit.cells = (0..256)
+                        .map(|k| (1 + 8 * i + k / 32) * GAS_W + 1 + k % 32)
+                        .collect();
+                    hit
+                })
+                .collect();
+            fx.observe(44, hits.iter(), size);
+            assert_eq!(fx.sound, Some(hits[0].at));
+            assert_eq!(fx.waves.len(), 4);
+            assert!(fx.waves.iter().all(|w| w.cells.len() == 64));
+            fx.advance(SPREAD, false);
+            fx.observe(45, hits.iter(), size);
+            assert!(fx.sound.is_none());
+            assert_eq!(fx.waves.len(), 4);
+            for (phone, limit) in [(true, 768), (false, 1280)] {
+                for quiet in [false, true] {
+                    let mut count = 0;
+                    fx.draw(quiet, phone, |_, _, _, _| count += 1);
+                    assert!((1..=limit).contains(&count), "{count}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -406,7 +363,7 @@ mod tests {
         let mut sim = Sim::new(t.clone(), &init).unwrap();
         let mut fx = Discharges::default();
         let mut bolts = 0;
-        let mut casts = Vec::new();
+        let mut view = crate::scene::MatchView::new(1, &sim, vec![], None);
         for tick in 0..160 {
             let mut ev = vec![];
             let act = match tick {
@@ -421,7 +378,6 @@ mod tests {
                 }),
                 _ => None,
             };
-            let attempted = act.is_some();
             sim.tick(
                 TickInput {
                     act,
@@ -429,29 +385,20 @@ mod tests {
                 },
                 &mut ev,
             );
-            if attempted {
-                let sizes = sim
-                    .gas_snapshot()
-                    .map(|g| (g.brine.into_iter().max(), g.gust.into_iter().max()));
-                casts.push((
-                    tick,
-                    sim.artificers()[0].pos,
-                    ev.iter()
-                        .filter(|e| {
-                            matches!(e, SimEvent::Cast { .. } | SimEvent::InputRejected { .. })
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                    sizes,
-                    sim.recent_lines().count(),
-                ));
-            }
-            fx.preview(&sim, &ev, (512, 288), false);
+            fx.preview(&sim, false);
+            let expected = sim.recent_discharges().find(|d| d.tick == sim.tick_count());
+            assert_eq!(fx.sound, expected.map(|d| d.at), "step {tick}");
             if fx.sound.is_some() {
                 assert!(tick >= 80);
                 bolts += 1;
+                view.sync(&mut sim, None, false);
+                assert_eq!(view.tick, sim.tick_count());
+                assert!(view.discharges.iter().eq(sim.recent_discharges()));
+                view.discharges.clear();
+                view.refresh_actors(&sim);
+                assert!(view.discharges.iter().eq(sim.recent_discharges()));
             }
         }
-        assert!(bolts > 0, "{casts:?}");
+        assert!(bolts > 0);
     }
 }

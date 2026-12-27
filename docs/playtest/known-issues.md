@@ -17,9 +17,13 @@ room code. Removing the last owned lobby seat could also leave a hidden connecti
 `a_spectator_hello_is_refused_outside_local_rooms` and
 `a_player_who_gives_up_the_seat_does_not_stay` in the protocol sweep. A watcher with no seat
 must never inherit a rival's casting HUD. Check `a_watcher_has_no_spell_row_no_aim_and_no_cooldowns`
-and the friends walks.
+and the friends walks. The Lab banner once dropped Watch even when the panel offered it.
+The walks require both entry points. The phone overlay also drew an idle joystick and the
+network readout covered the watcher count. Keep the `watching_on_a_phone_*` layout tests.
 
 - **Boots under the first-cast hint.** At 667×375 the hint pushed the damage number over the hazard sign. Reserve the marker’s height below the feet, covered by `phone_damage_below_the_cast_hint_clears_the_paused_boots`.
+- **Mist after a gust or a freeze.** Inferring strikes from drifting gas could light a gust or miss a fast ball and old bolts. Check the sim's render records with `a_paid_line_through_real_mist_fires_the_effect_but_its_own_pulse_does_not` and `catch_up_keeps_simultaneous_strikes_once_within_the_phone_and_desktop_budgets`.
+- **Coatings in combined damage.** A wet target takes less Burn even when another stage makes it Wet. Check `mixed_rates_apply_wet_or_oiled_before_rounding_each_hit` against both the card and the comparison.
 - **Stacks in a crowded Live Trial.** Standing in a hazard left several half-second totals over one player. `type_deltas_stack_by_victim_and_sim_tick_only` checks the same sprite survives repeated ticks while the signs and total reset. Recheck a moving player through a mixed cloud.
 - **First cast on a phone.** The five-type strip overlapped the casting hint at 844×390 and 667×375. Keep both rectangles clear of each other and of adjacent players. Covered by `damage_keeps_the_first_cast_hint_and_adjacent_players_clear`.
 - **Charged mist on spell cards.** The card multiplied the discharge by the tick rate and showed that as continuous exposure. Check passive contact against `CHARGED_MIST` with the Wet modifier and the separate discharge against `FOG_LIGHTNING`. Covered by `a_card_names_what_goes_on_hurting`.

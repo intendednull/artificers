@@ -1482,6 +1482,10 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node) -> boo
             rnode.align_items = AlignItems::Center;
             rnode.column_gap = Val::Px(8.0);
         }
+        ("screen.match_hud", "watch") => {
+            // Clear the 44 px buttons and the network readout underneath, even on short phones.
+            rnode.top = Val::Px(80.0);
+        }
         ("screen.match_hud", "alerts") => {
             rnode.left = Val::Px(164.0);
             rnode.right = Val::Px(164.0);
@@ -8723,7 +8727,7 @@ mod tests {
         assert_eq!(inside % PHONE_SUMMARY_LINE_PX, 0., "no line is cut in half");
         // With 58 the library ended eight pixels above the end of its fourth row on a phone of 844 by 390,
         // and a rune that is not whole cannot be touched.
-        assert!(PHONE_SUMMARY_PX <= 50.);
+        const { assert!(PHONE_SUMMARY_PX <= 50.) };
     }
 
     #[test]

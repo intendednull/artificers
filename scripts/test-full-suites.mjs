@@ -7,6 +7,36 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {PARTS, plan, verdict} from './full-suites.mjs';
+import {missingPartyControls} from './watching-e2e.mjs';
+import {walkFailureReason} from './shared-lab-e2e.mjs';
+
+test('a standalone walk reports script faults without passing page values to the log', () => {
+  const message = "Cannot access 'lastStep' before initialization";
+  const reason = walkFailureReason(new ReferenceError(message + '\nprivate details'));
+  assert.ok(reason.startsWith('ReferenceError: ' + message));
+  assert.ok(!reason.includes('private'));
+  const page = walkFailureReason(new Error('page: TypeError: private details'));
+  assert.ok(page.startsWith('Error: page: TypeError'));
+  assert.ok(!page.includes('private'));
+});
+
+test('the party banner and panel draw every offered control', () => {
+  const drawn = {role: 'Button', bounds: {x: 5, y: 9, w: 90, h: 44}};
+  const nodes = {
+    'panel.party.follow': {role: 'Panel'},
+    'btn.party.watch': drawn,
+    'toggle.party.open': {...drawn, role: 'Toggle'},
+    'input.party.name': {...drawn, role: 'TextInput'},
+    'btn.party.promote.1': {...drawn, enabled: false},
+    'btn.party.future_action': drawn,
+  };
+  assert.deepEqual(missingPartyControls({nodes}), []);
+  for (const [id, node] of Object.entries(nodes).slice(1)) {
+    for (const bounds of [null, {w: 0, h: 44}]) {
+      assert.deepEqual(missingPartyControls({nodes: {...nodes, [id]: {...node, bounds}}}), [id]);
+    }
+  }
+});
 
 const at = (d) => readdirSync(new URL(`../tests/ui/${d}`, import.meta.url)).filter((f) => /^suite_.*\.json$/.test(f)).map((f) => d + f.slice(0, -5));
 const found = [...at(''), ...at('real/'), ...at('mobile/')];

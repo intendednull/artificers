@@ -3327,22 +3327,33 @@ fn simulate(
         batches.parts.push(quad(pos), Vec2::splat(sz), 0.0, color);
     }
     j.sweeps.step(dt);
+    let mut stroke = |a: Vec2, b: Vec2, width: f32, colour: [u8; 4]| {
+        let centre = cell_to_world((a + b) * 0.5 + Vec2::splat(0.5), actors.size);
+        if a == b {
+            batches.parts.push_rgba(centre, Vec2::splat(width), colour);
+        } else {
+            let delta = b - a;
+            let [r, g, blue, alpha] = colour;
+            batches.parts.push(
+                centre,
+                Vec2::new(delta.length() + 0.5, width),
+                -delta.to_angle(),
+                Color::srgba_u8(r, g, blue, alpha),
+            );
+        }
+    };
     source.for_each_trace(|trace| {
-        crate::spell_fx::tracer::draw(
-            trace,
-            &data.tables,
-            fx.reduced_flash,
-            |a, b, width, [r, g, blue, alpha]| {
-                let delta = b - a;
-                batches.parts.push(
-                    cell_to_world((a + b) * 0.5 + Vec2::splat(0.5), actors.size),
-                    Vec2::new(delta.length() + 0.5, width),
-                    -delta.to_angle(),
-                    Color::srgba_u8(r, g, blue, alpha),
-                );
-            },
-        );
+        crate::spell_fx::tracer::draw(trace, &data.tables, fx.reduced_flash, &mut stroke);
     });
+    if fx.juice
+        && let Some(pulse) = &sim_fx.discharge
+    {
+        let phone = crate::ui_view::core::try_with(|c| {
+            c.shell.model.layout() == ui::LayoutMode::CompactTouch
+        })
+        .unwrap_or(rig.view.y < 500.);
+        pulse.draw(fx.reduced_flash, phone, stroke);
+    }
     let place = |x: i32, y: i32, w: i32, h: i32| {
         let size = Vec2::new(w as f32, h as f32);
         let centre = Vec2::new(x as f32, y as f32) + size * 0.5;
@@ -3353,11 +3364,6 @@ fn simulate(
         batches.parts.push_rgba(centre, size, colour);
     };
     j.sweeps.draw(fx.reduced_flash, &mut rect);
-    if fx.juice
-        && let Some(pulse) = &sim_fx.discharge
-    {
-        pulse.draw(fx.reduced_flash, &mut rect);
-    }
     source.draw_travel(fx.reduced_flash, &mut rect);
     batches.parts.commit(meshes);
     batches.tips.clear();
