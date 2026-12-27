@@ -70,7 +70,10 @@ you: outcome first, then evidence (commits, commands and their output), then dec
    (github.com/intendednull/artificers) without PM approval.** Use the main checkout for integration.
    Fetch first, preserve other agents' changes and publish only your intended batch. Before
    every push, run `gitleaks git --log-opts=<last-pushed>..main --redact` on the new commits. Never
-   force-push. Feature branches and worktrees stay local. For **release tags**, a deploy that
+   force-push. Feature branches may be pushed for GitHub's free runners
+   (from 2026-12-26), after a scan of their whole new history for secrets, local paths, private notes and
+   personal details; the lead has the script. Full checks, builds and simulations run there, on standard
+   runners only. Performance numbers come from a quiet local machine. For **release tags**, a deploy that
    changes `sim_id` or `PROTO_VERSION` is tagged at the deployed commit, which publishes native builds
    (`docs/handoff/native-spec.md`). Credit the model that actually wrote the
    commit with a trailer, e.g.
