@@ -785,6 +785,17 @@ fn a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell() {
                         .unwrap_or_else(|| panic!("{at}: missing tile"));
                     let label = check(text);
                     assert!((1..=2).contains(&label.lines().count()), "{at}: {label}");
+                    let tile = rect(world.get::<ChildOf>(text).unwrap().parent());
+                    let gap = tile.max.y - rect(text).max.y;
+                    if label.contains('\n') {
+                        assert!(gap >= 5., "{at}: {label:?} only {gap}px above the trim");
+                    } else {
+                        // The one-line name remains centred with its 24 px socket and 1 px gap.
+                        assert!(
+                            (rect(text).center().y - tile.center().y - 12.5).abs() <= 1.,
+                            "{at}: moved {label}"
+                        );
+                    }
                     assert!(
                         label.starts_with(full.chars().next().unwrap()),
                         "{at}: {label}"

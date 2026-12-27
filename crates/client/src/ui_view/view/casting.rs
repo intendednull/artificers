@@ -410,6 +410,9 @@ pub(super) fn dock(
                         }),
                         Node {
                             max_width: Val::Percent(96.),
+                            // Centred stack: four pixels below lift both rows
+                            // and their socket by two, clear of the corner trim.
+                            margin: UiRect::bottom(Val::Px(if two_lines { 4. } else { 0. })),
                             overflow: Overflow::clip(),
                             ..default()
                         },
