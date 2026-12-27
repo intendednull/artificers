@@ -11,6 +11,8 @@ an issue. Recheck with another scripted seat or agent. File a missing reproducti
 the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+- **First cast on a phone.** The five-type strip overlapped the casting hint at 844×390 and 667×375. Keep both rectangles clear of each other and of adjacent players. Covered by `damage_keeps_the_first_cast_hint_and_adjacent_players_clear`.
+- **Charged mist on spell cards.** The card multiplied the discharge by the tick rate and showed that as continuous exposure. Check passive contact against `CHARGED_MIST` with the Wet modifier and the separate discharge against `FOG_LIGHTNING`. Covered by `a_card_names_what_goes_on_hurting`.
 - **Stranded without fuel (#33ef8500).** An empty tank left no way up. Check a jump from the ground, off a ledge, on landing and in water, on every input. A tap must not burn fuel and a held press must still fly.
 - **Falls that did nothing.** Two landings in five passed without a sound, dust or damage: the fall ended exactly on the ground, or the ground formed under the body between ticks. Every fall over 70 px now hurts. `a_fall_that_ends_exactly_on_the_ground_is_a_landing_too`, `ground_that_forms_under_a_falling_body_is_a_landing`.
 - **Hit by your own Ball (#988c09aa).** A fast caster could run into the back of their own shot. Cast forwards while running, flying and being thrown, at low power too. Shots that come back must still hurt.

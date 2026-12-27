@@ -6363,7 +6363,7 @@ pub(crate) mod tests {
         let play = |room: &mut RoomHost<Loopback>, a: &mut Net, b: &mut Net| {
             let mut humans = [HumanFrame::default(), HumanFrame::default()];
             let mut seen = [const { std::collections::BTreeMap::new() }; 2];
-            for n in 0..900 {
+            for n in 0..1_400 {
                 room.pump(wall_ms());
                 for (k, net) in [&mut *a, &mut *b].into_iter().enumerate() {
                     humans[k].buttons = if n % 90 < 45 { sim::buttons::RIGHT } else { 0 };
@@ -8560,6 +8560,7 @@ pub(crate) mod tests {
                 at,
                 cause: sim::DamageCause::Tide,
                 by: None,
+                ticked: false,
             }],
             &owners,
             Some(0),
@@ -8592,6 +8593,7 @@ pub(crate) mod tests {
             at,
             cause,
             by,
+            ticked: false,
         };
         let arena = [
             burn(sim::DamageCause::Tide, None),
@@ -8657,6 +8659,7 @@ pub(crate) mod tests {
                 at: px,
                 cause: sim::DamageCause::Blast,
                 by: None,
+                ticked: false,
             },
             SimEvent::Knockout {
                 artificer: ArtificerId(0),
@@ -8687,6 +8690,7 @@ pub(crate) mod tests {
                 at: px,
                 cause: sim::DamageCause::Hit,
                 by: Some(SeatId(0)),
+                ticked: false,
             },
             SimEvent::SuddenDeath { round: 6 },
             SimEvent::TurnBegan {
@@ -8700,6 +8704,7 @@ pub(crate) mod tests {
                 at: px,
                 cause: sim::DamageCause::Tide,
                 by: None,
+                ticked: false,
             },
             SimEvent::Knockout {
                 artificer: ArtificerId(1),
@@ -8728,6 +8733,7 @@ pub(crate) mod tests {
                 at: px,
                 cause: sim::DamageCause::Tide,
                 by: None,
+                ticked: false,
             },
             SimEvent::Knockout {
                 artificer: ArtificerId(0),
@@ -8783,6 +8789,7 @@ pub(crate) mod tests {
                 at: px,
                 cause: sim::DamageCause::Hit,
                 by: Some(SeatId(0)),
+                ticked: false,
             },
             // An overkill Burn tick credits only the 81 HP left, not 391.
             SimEvent::Damage {
@@ -8792,6 +8799,7 @@ pub(crate) mod tests {
                 at: px,
                 cause: sim::DamageCause::Status { stain: 0 },
                 by: None,
+                ticked: false,
             },
             SimEvent::Knockout {
                 artificer: ArtificerId(1),
@@ -8805,6 +8813,7 @@ pub(crate) mod tests {
                 at: px,
                 cause: sim::DamageCause::Contact { mat: sim::MatId(0) },
                 by: None,
+                ticked: false,
             },
             SimEvent::Damage {
                 artificer: ArtificerId(1),
@@ -8813,6 +8822,7 @@ pub(crate) mod tests {
                 at: px,
                 cause: sim::DamageCause::Hit,
                 by: Some(SeatId(0)),
+                ticked: false,
             },
             SimEvent::Damage {
                 artificer: ArtificerId(1),
@@ -8821,6 +8831,7 @@ pub(crate) mod tests {
                 at: px,
                 cause: sim::DamageCause::Hit,
                 by: Some(SeatId(1)),
+                ticked: false,
             },
         ];
         apply_match_events(&mut m, &ev, &seat_map, Some(0), 400);
@@ -8851,6 +8862,7 @@ pub(crate) mod tests {
                 at: px,
                 cause: sim::DamageCause::Hit,
                 by: Some(SeatId(0)),
+                ticked: false,
             },
             SimEvent::RingOut {
                 artificer: ArtificerId(1),
@@ -8863,6 +8875,7 @@ pub(crate) mod tests {
                 at: px,
                 cause: sim::DamageCause::Status { stain: 0 },
                 by: None,
+                ticked: false,
             },
             SimEvent::Damage {
                 artificer: ArtificerId(1),
@@ -8871,6 +8884,7 @@ pub(crate) mod tests {
                 at: px,
                 cause: sim::DamageCause::Hit,
                 by: Some(SeatId(0)),
+                ticked: false,
             },
         ];
         apply_match_events(&mut m, &ev, &seat_map, Some(0), 500);
@@ -8924,6 +8938,7 @@ pub(crate) mod tests {
                     at: px,
                     cause: sim::DamageCause::Blast,
                     by: Some(SeatId(0)),
+                    ticked: false,
                 },
                 SimEvent::Knockout {
                     artificer: ArtificerId(0),
@@ -8952,6 +8967,7 @@ pub(crate) mod tests {
                     at: px,
                     cause: sim::DamageCause::Blast,
                     by: Some(SeatId(0)),
+                    ticked: false,
                 },
                 SimEvent::Knockout {
                     artificer: ArtificerId(2),
@@ -8977,6 +8993,7 @@ pub(crate) mod tests {
                     at: px,
                     cause: sim::DamageCause::Blast,
                     by: Some(SeatId(0)),
+                    ticked: false,
                 },
                 SimEvent::Knockout {
                     artificer: ArtificerId(1),

@@ -59,6 +59,10 @@ pub(super) struct TurnState {
     pub outcome: Option<Outcome>,
     /// The first tick's `PhaseChanged`/`TurnBegan` are still to be emitted.
     pub announce: bool,
+    /// Ticks the world has run since the cast or pass, and how many it will. Both 0 until then: while
+    /// somebody aims, things only fall and flow ([`Sim::world_stands`]).
+    pub world: u16,
+    pub world_end: u16,
 }
 
 impl TurnState {
@@ -83,6 +87,8 @@ impl TurnState {
             teams_at_start: 0,
             outcome: None,
             announce: false,
+            world: 0,
+            world_end: 0,
         }
     }
 }
@@ -129,8 +135,7 @@ impl Sim {
         let first = crate::first_seat(self.state.seed, self.state.seats);
         t.active_seat = first.0;
         self.state.turn = t;
-        // Nobody carries a status at match start, so the first turn always begins.
-        let _ = self.begin_turn(first.0, &mut Vec::new());
+        self.begin_turn(first.0, &mut Vec::new());
         self.state.turn.announce = true;
     }
 
@@ -221,7 +226,13 @@ impl Sim {
     // -------------------------------------------------------------------- transitions
 
     fn enter(&mut self, phase: TurnPhase, out: &mut Vec<SimEvent>) {
+        let decided = self.match_decided();
         let t = &mut self.state.turn;
+        if phase == TurnPhase::TurnIntro {
+            (t.world, t.world_end) = (0, 0);
+        } else if t.phase == TurnPhase::Action && !decided {
+            (t.world, t.world_end) = (0, crate::WORLD_TICKS_PER_TURN);
+        }
         t.phase = phase;
         t.ticks_in_phase = 0;
         out.push(SimEvent::PhaseChanged {
@@ -233,13 +244,7 @@ impl Sim {
 
     /// Entry of `TurnIntro` for `seat`: artificer rotation, wind (first turn of a round), hover
     /// refill, stain decay.
-    ///
-    /// When the artificer's own turn-start status damage knocks it out (QA2 N2), the KO is resolved
-    /// here and the seat's next living artificer takes the turn instead (P3c), with its own
-    /// turn-start damage. Returns `false` when every artificer on the seat was knocked out: the
-    /// turn is never handed over (no `TurnIntro`, no `TurnBegan`); the caller runs the win check
-    /// and moves on to the next seat.
-    fn begin_turn(&mut self, seat: u8, out: &mut Vec<SimEvent>) -> bool {
+    fn begin_turn(&mut self, seat: u8, out: &mut Vec<SimEvent>) {
         let seat_artificers: Vec<u8> = self
             .state
             .artificers
@@ -261,38 +266,23 @@ impl Sim {
         let start = usize::from(t.rotation[slot]) % n;
         t.cast = false;
         t.swift_used = false;
-        for w in &mut self.state.artificers {
-            w.capped_contact = 0;
-        }
         if first_turn {
             self.draw_wind(out);
         }
-        let tables = self.tables.clone();
-        // The rotation's artificer, or (P3c) the seat's next one when turn-start status damage
-        // knocks it out; the seat is skipped only when none of its artificers survive.
-        for k in 0..n {
-            let pick = (start + k) % n;
-            let t = &mut self.state.turn;
-            t.active_artificer = seat_artificers.get(pick).copied().unwrap_or(NONE);
-            t.rotation[slot] = u8::try_from((pick + 1) % n).unwrap_or(0);
-            if let Some(i) = self.active_index() {
-                let w = &mut self.state.artificers[i];
-                w.hover = HOVER_FULL;
-                status::turn_start(&tables, w, true, out);
-                if !w.standing() {
-                    self.resolve_deaths(out);
-                    continue;
-                }
-            }
-            self.enter(TurnPhase::TurnIntro, out);
-            let t = &self.state.turn;
-            out.push(SimEvent::TurnBegan {
-                seat: SeatId(t.active_seat),
-                artificer: ArtificerId(t.active_artificer),
-            });
-            return true;
+        // The rotation's artificer.
+        let t = &mut self.state.turn;
+        t.active_artificer = seat_artificers.get(start).copied().unwrap_or(NONE);
+        t.rotation[slot] = u8::try_from((start + 1) % n).unwrap_or(0);
+        if let Some(i) = self.active_index() {
+            let w = &mut self.state.artificers[i];
+            w.hover = HOVER_FULL;
         }
-        false
+        self.enter(TurnPhase::TurnIntro, out);
+        let t = &self.state.turn;
+        out.push(SimEvent::TurnBegan {
+            seat: SeatId(t.active_seat),
+            artificer: ArtificerId(t.active_artificer),
+        });
     }
 
     /// Wind shift for a new round (CD §1.3: smooth steps, bounded by the preset).
@@ -330,9 +320,51 @@ impl Sim {
         self.enter(TurnPhase::Retreat, out);
     }
 
+    /// Whether the world stands: from the start of a turn until its cast or pass, and once its time is up.
+    /// Then powders and liquids still fall, but nothing reacts, burns, decays or drifts, and only the player
+    /// who moves can be hurt by what they touch.
+    pub fn world_stands(&self) -> bool {
+        let t = &self.state.turn;
+        t.phase != TurnPhase::Sandbox && t.world >= t.world_end
+    }
+
+    /// Whether a new [`crate::DAMAGE_TICK`] begins: counted from the cast, so that every turn has the same
+    /// number of them, and while the world stands from the start of the phase.
+    pub(super) fn damage_tick_begins(&self) -> bool {
+        let t = &self.state.turn;
+        let n = if t.phase == TurnPhase::Sandbox {
+            self.state.tick
+        } else if self.stands {
+            t.ticks_in_phase
+        } else {
+            t.world.into()
+        };
+        n.is_multiple_of(crate::DAMAGE_TICK)
+    }
+
+    /// The world's own time in a turn. A shot in flight keeps it running until shortly after it landed, but not
+    /// past the end of `Chaos`.
+    fn step_world_clock(&mut self) {
+        if self.stands {
+            return;
+        }
+        let flying = matches!(self.state.turn.phase, TurnPhase::Retreat | TurnPhase::Chaos)
+            && self.state.bodies.iter().any(|b| b.holds_turn());
+        let t = &mut self.state.turn;
+        t.world = t.world.saturating_add(1);
+        if flying {
+            t.world_end = t
+                .world_end
+                .max(t.world.saturating_add(crate::WORLD_AFTER_LANDING));
+        }
+    }
+
     /// Tech §2.6 step 7.
     pub(super) fn step_turn(&mut self, out: &mut Vec<SimEvent>) {
         let pt = self.state.config.phase_ticks;
+        if self.state.turn.phase != TurnPhase::Sandbox {
+            self.step_world_clock();
+        }
         let t = &mut self.state.turn;
         t.ticks_in_phase = t.ticks_in_phase.saturating_add(1);
         let n = t.ticks_in_phase;
@@ -381,7 +413,7 @@ impl Sim {
                 }
             }
             TurnPhase::TurnResolve => {
-                if n >= pt.resolve {
+                if n >= pt.resolve && (self.world_stands() || self.match_decided()) {
                     self.end_turn(out);
                 }
             }
@@ -420,13 +452,11 @@ impl Sim {
         // just cast (so a 1-turn cooldown skips exactly one turn).
         let (cast, cast_spell) = (self.state.turn.cast, self.state.turn.cast_spell);
         let swift_used = self.state.turn.swift_used;
-        // The seat has had its chance to walk out of whatever hurts.
-        let seat = self.state.turn.active_seat;
-        for w in self.state.artificers.iter_mut().filter(|w| w.seat == seat) {
-            w.lingered = 0;
-        }
         if let Some(i) = self.active_index() {
             let w = &mut self.state.artificers[i];
+            if w.standing() {
+                status::fade(&self.tables, w, out);
+            }
             for (k, cd) in w.cooldowns.iter_mut().enumerate() {
                 if !(cast && usize::from(cast_spell) == k) {
                     *cd = cd.saturating_sub(1);
@@ -445,29 +475,20 @@ impl Sim {
         self.resolve_deaths(out);
         self.clear_removed_seats();
         self.sudden_death(out);
-        // Each skipped turn knocked a artificer out, so this ends within one pass per artificer.
-        for _ in 0..=self.state.artificers.len() {
-            if self.win_check(out) {
-                return;
-            }
-            let Some(next) = self.next_seat() else {
-                self.finish(Outcome::Draw, out);
-                return;
-            };
-            let new_round = self.state.turn.done & (1 << (next & 7)) != 0;
-            if new_round && self.state.turn.round >= self.state.config.round_limit {
-                self.finish(Outcome::Draw, out);
-                return;
-            }
-            self.state.turn.turn = self.state.turn.turn.wrapping_add(1);
-            if self.begin_turn(next, out) {
-                return;
-            }
-            // Skipped: the turn never began, so it does not count.
-            self.state.turn.turn = self.state.turn.turn.wrapping_sub(1);
+        if self.win_check(out) {
+            return;
         }
-        // Unreachable: every artificer was knocked out, and the win check above saw it.
-        self.finish(Outcome::Draw, out);
+        let Some(next) = self.next_seat() else {
+            self.finish(Outcome::Draw, out);
+            return;
+        };
+        let new_round = self.state.turn.done & (1 << (next & 7)) != 0;
+        if new_round && self.state.turn.round >= self.state.config.round_limit {
+            self.finish(Outcome::Draw, out);
+            return;
+        }
+        self.state.turn.turn = self.state.turn.turn.wrapping_add(1);
+        self.begin_turn(next, out);
     }
 
     fn next_seat(&self) -> Option<u8> {
@@ -499,7 +520,8 @@ impl Sim {
 
     /// Resolve the whole pulse before checking the surviving teams. The
     /// last lives can be lost together, which is the ordinary draw case.
-    /// This is ambient heat in addition to physical contact with lava.
+    /// This is ambient heat in addition to physical contact with lava. It is what ends a match without a turn timer,
+    /// so it goes on while somebody aims.
     pub(super) fn burn_final_tide(&mut self, out: &mut Vec<SimEvent>) {
         if !self.full_lava_tide()
             || !self.state.tick.is_multiple_of(crate::FINAL_TIDE_PERIOD)
@@ -1002,7 +1024,10 @@ impl Sim {
             TurnPhase::Action => pt.action,
             TurnPhase::Retreat => Some(pt.retreat),
             TurnPhase::Chaos => Some(pt.chaos_cap),
-            TurnPhase::TurnResolve => Some(pt.resolve),
+            TurnPhase::TurnResolve => {
+                let world = u32::from(t.world_end - t.world.min(t.world_end));
+                Some(pt.resolve.max(t.ticks_in_phase.saturating_add(world)))
+            }
             TurnPhase::Sandbox => None,
         };
         total.map(|n| n.saturating_sub(t.ticks_in_phase))

@@ -202,7 +202,7 @@ impl<'a> Looks<'a> {
         let burn = t
             .materials
             .iter()
-            .map(|m| m.contact_damage.map_or(0, |d| i32::from(d.hp_per_second)))
+            .map(|m| m.contact_damage.map_or(0, |d| i32::from(2 * d.per_tick)))
             .collect();
         let powder = t
             .materials

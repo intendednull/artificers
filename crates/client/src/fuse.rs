@@ -4,7 +4,7 @@
 const LENGTH: i32 = 19;
 const WIDTH: i32 = LENGTH + 2;
 const HEIGHT: i32 = 10;
-const DIGITS: [[u8; 5]; 10] = [
+pub(crate) const DIGITS: [[u8; 5]; 10] = [
     [7, 5, 5, 5, 7],
     [2, 6, 2, 2, 7],
     [7, 1, 7, 4, 7],
@@ -70,11 +70,14 @@ pub(crate) fn field_clock(
 pub struct Labels(Vec<(i32, i32)>);
 
 impl Labels {
+    /// While the fuse `waits` its wick is grey and has no spark, and two bars stand for the pause.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         at: sim::Px,
         left: u16,
         total: u16,
+        waits: bool,
         size: (u16, u16),
         mut rect: impl FnMut(i32, i32, i32, i32, [u8; 3]),
     ) {
@@ -108,8 +111,21 @@ impl Labels {
             (u32::from(left.min(total)) * LENGTH as u32).div_ceil(u32::from(total)) as i32;
         rect(x, y, WIDTH, HEIGHT, [10, 15, 24]);
         rect(x + 1, y + 7, LENGTH, 2, [105, 66, 44]);
-        rect(x + 1, y + 7, remaining, 2, [255, 140, 46]);
-        rect(x + remaining, y + 7, 1, 2, [255, 249, 188]);
+        let (wick, tip) = if waits {
+            ([150, 158, 172], [150, 158, 172])
+        } else {
+            ([255, 140, 46], [255, 249, 188])
+        };
+        rect(x + 1, y + 7, remaining, 2, wick);
+        rect(x + remaining, y + 7, 1, 2, tip);
+        if waits {
+            // Above the label, or below it at the top of the arena.
+            let y = if y >= 6 { y - 6 } else { y + HEIGHT + 1 };
+            let middle = x + WIDTH / 2;
+            rect(middle - 3, y, 7, 5, [10, 15, 24]);
+            rect(middle - 2, y + 1, 2, 3, [255, 235, 189]);
+            rect(middle + 1, y + 1, 2, 3, [255, 235, 189]);
+        }
         let value = tenths(left.min(total)) as usize;
         let base = x + if value >= 100 { 1 } else { 3 };
         let ink = [255, 235, 189];
@@ -160,6 +176,7 @@ mod tests {
                     sim::Px { x: 1, y: 2 },
                     left,
                     total,
+                    false,
                     (160, 120),
                     |x, y, w, h, _| {
                         assert!(x >= 0 && y >= 0 && x + w <= 160 && y + h <= 120);
@@ -183,9 +200,28 @@ mod tests {
                 sim::Px { x, y },
                 left,
                 total,
+                false,
                 (160, 120),
                 |_, _, _, _, _| panic!("invalid wick"),
             );
+        }
+    }
+
+    #[test]
+    fn a_waiting_fuse_has_no_spark_and_shows_a_pause() {
+        let paint = |waits, at_y| {
+            let mut rects = vec![];
+            let at = sim::Px { x: 80, y: at_y };
+            Labels::default().draw(at, 60, 90, waits, (160, 120), |x, y, w, h, ink| {
+                assert!(x >= 0 && y >= 0 && x + w <= 160 && y + h <= 120);
+                rects.push(ink);
+            });
+            rects
+        };
+        for at_y in [1, 17, 60, 118] {
+            let (burns, waits) = (paint(false, at_y), paint(true, at_y));
+            assert_eq!(waits.len(), burns.len() + 3);
+            assert!(burns.contains(&[255, 140, 46]) && !waits.contains(&[255, 140, 46]));
         }
     }
 
@@ -201,6 +237,7 @@ mod tests {
                 sim::Px { x: 80, y: 55 },
                 left,
                 330,
+                false,
                 (160, 120),
                 |_, _, _, _, _| {},
             );

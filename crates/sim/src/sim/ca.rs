@@ -95,6 +95,8 @@ pub(super) enum Effect {
         share: (u16, u16),
         /// The seat that set it off (damage attribution), `actors::NO_SEAT` for none.
         by: u8,
+        /// Set off by a reaction, not by a shot: its damage belongs to the [`crate::DAMAGE_TICK`].
+        chain: bool,
     },
     /// Next 8 px expanding ring of a shatter blast (`terrain-flux-spec.md` §4.4).
     ShatterWave {
@@ -117,8 +119,8 @@ pub(super) enum Effect {
     },
 }
 
-/// A chunk's dirty rectangle in chunk-local cells, inclusive. Empty when `x0 > x1`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The box round a chunk's woken cells, chunk-local and inclusive. Empty when `x0 > x1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Span {
     pub x0: u8,
     pub y0: u8,
@@ -169,10 +171,108 @@ impl Span {
     }
 }
 
-/// The cells of a chunk that something woke: bit `lx` of row `ly`. Always inside the chunk's
-/// [`Span`], which is their bounding rectangle. The rectangle is state and says what the scan may
-/// reach; this only lets the scan leave out visits that change nothing (see [`Sim::ca_scan`]).
+/// The cells of a chunk that something woke: bit `lx` of row `ly`.
 pub(super) type WokenRows = [u32; CHUNK as usize];
+
+/// The woken cells of every chunk, row-major: what the next scans look at. State, because which cells
+/// are updated, and how many a tick, is behaviour. Each chunk's [`Span`] is derived from it.
+///
+/// Written as bytes: for each chunk the number of its rows from the first to the last with a woken cell,
+/// and unless that is 0 the first row's index and the rows, 4 bytes each. There is one way to write it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Woken(pub Vec<WokenRows>);
+
+impl Woken {
+    /// The box round each chunk's cells.
+    pub fn spans(&self) -> Vec<Span> {
+        self.0.iter().map(span_of).collect()
+    }
+
+    /// Whether every woken cell lies on a `w` × `h` grid, `cw` chunks wide.
+    pub fn on_grid(&self, w: u16, h: u16, cw: u16) -> bool {
+        self.spans().into_iter().enumerate().all(|(ci, sp)| {
+            let ci = ci as u16; // at most 32 × 18 chunks
+            let (bx, by) = ((ci % cw) * CHUNK, (ci / cw) * CHUNK);
+            sp.is_empty() || (bx + u16::from(sp.x1) < w && by + u16::from(sp.y1) < h)
+        })
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.0.len() * 16);
+        for rows in &self.0 {
+            let sp = span_of(rows);
+            if sp.is_empty() {
+                out.push(0);
+                continue;
+            }
+            out.extend_from_slice(&[sp.y1 + 1 - sp.y0, sp.y0]);
+            for row in &rows[usize::from(sp.y0)..=usize::from(sp.y1)] {
+                out.extend_from_slice(&row.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// The bytes may come from anyone: no more chunks than the largest grid has.
+    fn decode(mut bytes: &[u8]) -> Option<Woken> {
+        const MOST: usize = (super::MAX_W.div_ceil(CHUNK) * super::MAX_H.div_ceil(CHUNK)) as usize;
+        let mut chunks = Vec::new();
+        while let Some((&n, rest)) = bytes.split_first() {
+            if chunks.len() == MOST {
+                return None;
+            }
+            let mut rows = [0; CHUNK as usize];
+            bytes = rest;
+            if n > 0 {
+                let (&y0, rest) = rest.split_first()?;
+                let (from, n) = (usize::from(y0), usize::from(n));
+                let (written, rest) = rest.split_at_checked(n * 4)?;
+                for (row, b) in rows
+                    .get_mut(from..from + n)?
+                    .iter_mut()
+                    .zip(written.chunks_exact(4))
+                {
+                    *row = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                }
+                if rows[from] == 0 || rows[from + n - 1] == 0 {
+                    return None;
+                }
+                bytes = rest;
+            }
+            chunks.push(rows);
+        }
+        Some(Woken(chunks))
+    }
+}
+
+impl Serialize for Woken {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bytes(&self.encode())
+    }
+}
+
+impl<'de> Deserialize<'de> for Woken {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Woken, D::Error> {
+        let bytes = Vec::<u8>::deserialize(d)?;
+        Woken::decode(&bytes).ok_or_else(|| serde::de::Error::custom("woken cells"))
+    }
+}
+
+/// The box round the woken cells of a chunk.
+fn span_of(rows: &WokenRows) -> Span {
+    let mut span = Span::EMPTY;
+    for (y, &row) in (0u8..).zip(rows) {
+        if row != 0 {
+            span.include(
+                row.trailing_zeros() as u8,
+                y,
+                31 - row.leading_zeros() as u8,
+                y,
+            );
+        }
+    }
+    span
+}
 
 /// The bits `x0..=x1` of a row, both < `CHUNK`.
 #[inline(always)]
@@ -538,7 +638,7 @@ impl Sim {
     /// Marks every cell dirty for the next tick (after `new`).
     pub(super) fn wake_all(&mut self) {
         let (w, h) = (self.state.w, self.state.h);
-        for (ci, sp) in self.state.awake.iter_mut().enumerate() {
+        for (ci, sp) in self.awake.iter_mut().enumerate() {
             let ci = ci as u16; // at most 32 × 18 chunks
             let (bx, by) = ((ci % self.cw) * CHUNK, (ci / self.cw) * CHUNK);
             let x1 = (w - bx).min(CHUNK) - 1;
@@ -549,7 +649,7 @@ impl Sim {
                 x1: x1 as u8,
                 y1: y1 as u8,
             };
-            self.woken[usize::from(ci)] = sp.rows();
+            self.state.woken.0[usize::from(ci)] = sp.rows();
         }
     }
 
@@ -635,8 +735,8 @@ impl Sim {
     /// over the rows then unrolls.
     #[inline(always)]
     fn wake_sized(&mut self, ci: usize, x0: u8, y0: u8, x1: u8, y1: u8, n: u8) {
-        self.state.awake[ci].include(x0, y0, x1, y1);
-        wake_rows(&mut self.woken[ci], y0, n, row_bits(x0, x1));
+        self.awake[ci].include(x0, y0, x1, y1);
+        wake_rows(&mut self.state.woken.0[ci], y0, n, row_bits(x0, x1));
         #[cfg(debug_assertions)]
         {
             self.wakes += 1;
@@ -836,8 +936,8 @@ impl Sim {
         let t = &*tables;
         let m = &*mats;
         self.select_none();
-        for ci in 0..self.state.awake.len() {
-            if !self.state.awake[ci].is_empty() {
+        for ci in 0..self.awake.len() {
+            if !self.awake[ci].is_empty() {
                 self.select(ci);
             }
         }
@@ -848,31 +948,31 @@ impl Sim {
     /// Starts the choice of the chunks to scan this tick.
     fn select_none(&mut self) {
         self.cur.clear();
-        self.cur.resize(self.state.awake.len(), Span::EMPTY);
-        self.cur_slot.resize(self.state.awake.len(), 0);
+        self.cur.resize(self.awake.len(), Span::EMPTY);
+        self.cur_slot.resize(self.awake.len(), 0);
         self.cur_woken.clear();
     }
 
     /// Takes chunk `ci` with its rectangle and its woken cells into this tick's scan.
     fn select(&mut self, ci: usize) {
-        let sp = core::mem::replace(&mut self.state.awake[ci], Span::EMPTY);
+        let sp = core::mem::replace(&mut self.awake[ci], Span::EMPTY);
         self.cur[ci] = sp;
         self.cur_slot[ci] = self.cur_woken.len() as u16; // at most 32 × 18 chunks
-        let woken = core::mem::replace(&mut self.woken[ci], [0; CHUNK as usize]);
+        let woken = core::mem::replace(&mut self.state.woken.0[ci], [0; CHUNK as usize]);
         self.cur_woken
             .push(if self.whole_rects { sp.rows() } else { woken });
     }
 
     /// Budgeted automaton step for Live Trial / open Sandbox (`live-and-wego-spec.md` §2.3):
     /// selects awake chunks in deterministic rotating order from `cursor` until at most `budget`
-    /// awake cells are scheduled, leaves remaining awake spans in `state.awake` for later ticks,
+    /// woken cells are scheduled, leaves the other chunks for later ticks,
     /// and scans only the selected chunks so `MOVED` is never left set (INV-4).
     pub(super) fn ca_step_budgeted(&mut self, cursor: u16, budget: u32) -> u16 {
         let tables = self.tables.clone();
         let mats = self.mats.clone();
         let t = &*tables;
         let m = &*mats;
-        let total_chunks = self.state.awake.len();
+        let total_chunks = self.awake.len();
         if total_chunks == 0 {
             return 0;
         }
@@ -885,11 +985,18 @@ impl Sim {
 
         for offset in 0..total_chunks {
             let ci = (start + offset) % total_chunks;
-            let sp = self.state.awake[ci];
+            let sp = self.awake[ci];
             if sp.is_empty() {
                 continue;
             }
-            let cells = u32::from(sp.x1 - sp.x0 + 1) * u32::from(sp.y1 - sp.y0 + 1);
+            let cells = if self.whole_rects {
+                u32::from(sp.x1 - sp.x0 + 1) * u32::from(sp.y1 - sp.y0 + 1)
+            } else {
+                self.state.woken.0[ci]
+                    .iter()
+                    .map(|row| row.count_ones())
+                    .sum()
+            };
             if selected_cells > 0 && selected_cells.saturating_add(cells) > budget {
                 next_cursor = ci;
                 break;
@@ -921,10 +1028,9 @@ impl Sim {
     /// - Random bits come from the seed, the tick and the position ([`cell_rng`]), not from a stream,
     ///   so an update left out shifts no other one's.
     ///
-    /// A snapshot can hold anything, also a cell that sleeps although it could fall, and all who restore it
-    /// must agree. So a restored sim always visits whole rectangles (`whole_rects`).
-    ///
-    /// Debug builds run the updates that release builds leave out and check that nothing changed.
+    /// Debug builds run the updates left out and check that nothing changed, except in a restored sim: a
+    /// snapshot can hold anything, also a cell that sleeps although it could fall. All who restore it
+    /// have the same woken cells, so they still agree.
     fn ca_scan(&mut self, t: &Tables, m: &[MatInfo; 256]) {
         let (h, cw) = (self.state.h, self.cw);
         let ltr = self.state.tick & 1 == 0;
@@ -951,7 +1057,7 @@ impl Sim {
                 let (mut seen, mut todo) = (0u32, 0u32);
                 loop {
                     // Woken before this scan, or by it so far.
-                    let woken = (before | self.woken[ci][row]) & rest;
+                    let woken = (before | self.state.woken.0[ci][row]) & rest;
                     let new = woken & !seen;
                     if new != 0 {
                         let (x0, x1) = (new.trailing_zeros() as u8, 31 - new.leading_zeros() as u8);
@@ -965,16 +1071,18 @@ impl Sim {
                         31u32.wrapping_sub(now.leading_zeros())
                     };
                     #[cfg(debug_assertions)]
-                    self.check_left_out(
-                        t,
-                        m,
-                        key,
-                        ltr,
-                        (bx, y),
-                        ci,
-                        self.needs_update(m, base, sp.x0, sp.x1) & rest,
-                        now,
-                    );
+                    if self.check_unwoken {
+                        self.check_left_out(
+                            t,
+                            m,
+                            key,
+                            ltr,
+                            (bx, y),
+                            ci,
+                            self.needs_update(m, base, sp.x0, sp.x1) & rest,
+                            now,
+                        );
+                    }
                     if now == 0 {
                         break;
                     }
@@ -1007,6 +1115,14 @@ impl Sim {
         }
         self.scan = None;
         self.cur_woken.clear(); // a clone need not carry it
+    }
+
+    #[cfg(test)]
+    fn check_unwoken_off(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            self.check_unwoken = false;
+        }
     }
 
     /// Runs the updates of the cells in `todo` that the scan passes on the way to the first one in
@@ -1092,6 +1208,20 @@ impl Sim {
             return;
         }
         let r = cell_rng(key, x, y);
+        if self.stands {
+            // Only falling and flowing go on. Everything else waits awake for the world's next time.
+            let falls = matches!(info.phase, Phase::Powder | Phase::Liquid);
+            let moved = falls && self.fall_or_flow(m, info, i, ci, x, y, r);
+            if !moved
+                && (flagged
+                    || !falls && info.phase != Phase::Solid
+                    || matches!(info.aux, AuxRole::Lifetime { .. } | AuxRole::Decay { .. })
+                    || (info.row != 0 && self.reactive_neighbour(t, m, i, x, y, info.row, c)))
+            {
+                self.keep_awake(ci, x, y);
+            }
+            return;
+        }
         let mut timer = false;
         let mut c = c;
 
@@ -1159,20 +1289,7 @@ impl Sim {
         // 3. Movement.
         let moved = match info.phase {
             Phase::Solid => false,
-            Phase::Powder | Phase::Liquid => {
-                // The common case inline: a straight fall into a cell this one displaces.
-                if y + 1 < self.state.h
-                    && self.displaces_at(m, info.density, i + usize::from(self.state.w))
-                {
-                    self.swap_down(i, ci, x, y);
-                    if info.phase == Phase::Liquid {
-                        self.record_fall(m, x, y + 1);
-                    }
-                    true
-                } else {
-                    self.fall(m, info, i, ci, x, y, r, info.phase == Phase::Liquid)
-                }
-            }
+            Phase::Powder | Phase::Liquid => self.fall_or_flow(m, info, i, ci, x, y, r),
             Phase::Gas => self.rise(info, i, ci, x, y, r),
             Phase::Energy => {
                 info.density > 0 && (r >> 51) & 3 == 0 && self.rise(info, i, ci, x, y, r)
@@ -1186,6 +1303,32 @@ impl Sim {
                     && self.reactive_neighbour(t, m, i, x, y, info.row, c)))
         {
             self.keep_awake(ci, x, y);
+        }
+    }
+
+    /// One step of a powder or liquid. Returns whether it moved.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn fall_or_flow(
+        &mut self,
+        m: &[MatInfo; 256],
+        info: &MatInfo,
+        i: usize,
+        ci: usize,
+        x: u16,
+        y: u16,
+        r: u64,
+    ) -> bool {
+        // The common case inline: a straight fall into a cell this one displaces.
+        if y + 1 < self.state.h && self.displaces_at(m, info.density, i + usize::from(self.state.w))
+        {
+            self.swap_down(i, ci, x, y);
+            if info.phase == Phase::Liquid {
+                self.record_fall(m, x, y + 1);
+            }
+            true
+        } else {
+            self.fall(m, info, i, ci, x, y, r, info.phase == Phase::Liquid)
         }
     }
 
@@ -1822,6 +1965,7 @@ impl Sim {
             crater_pct: 100,
             share: (0, 1),
             by,
+            chain: true,
         });
     }
 
@@ -1831,11 +1975,16 @@ impl Sim {
     pub(super) fn run_effects(&mut self, out: &mut Vec<SimEvent>) {
         let tables = self.tables.clone();
         let mut next_tick: Vec<Effect> = Vec::new();
+        let mut held: Vec<Effect> = Vec::new();
         for _ in 0..EFFECTS_PER_TICK {
             let Some(e) = self.state.effects.pop_front() else {
                 break;
             };
             match e {
+                // Reactions wait while the world stands.
+                Effect::Explode { chain: true, .. } | Effect::Conduct { .. } if self.stands => {
+                    held.push(e);
+                }
                 Effect::Explode {
                     x,
                     y,
@@ -1845,6 +1994,7 @@ impl Sim {
                     crater_pct,
                     share,
                     by,
+                    chain,
                 } => {
                     if let Some(cont) = self.explode(&tables, x, y, blast, crater_pct, by, out) {
                         next_tick.push(cont);
@@ -1857,6 +2007,7 @@ impl Sim {
                         crater_pct,
                         share,
                         by,
+                        chain,
                         out,
                     );
                 }
@@ -1883,6 +2034,9 @@ impl Sim {
                 }
                 Effect::Conduct { x, y } => self.conduct(&tables, x, y),
             }
+        }
+        for e in held.into_iter().rev() {
+            self.state.effects.push_front(e);
         }
         for e in next_tick {
             self.enqueue(e);
@@ -2279,5 +2433,64 @@ mod woken_tests {
         rows[4] = 0b1110;
         rows[5] = 0b1110;
         assert_eq!(span(1, 4, 3, 5).rows(), rows);
+    }
+
+    #[test]
+    fn woken_cells_are_written_in_one_way_and_nothing_else_is_read() {
+        let mut rows = [0; 32];
+        rows[3] = 1 << 31;
+        rows[5] = 0b110;
+        let woken = Woken(vec![[0; 32], rows, [u32::MAX; 32]]);
+        let bytes = woken.encode();
+        assert_eq!(bytes[..3], [0, 3, 3], "nothing, then three rows from row 3");
+        assert_eq!(bytes.len(), 1 + (2 + 12) + (2 + 128));
+        assert_eq!(Woken::decode(&bytes).as_ref(), Some(&woken));
+        assert_eq!(
+            woken.spans()[1],
+            Span {
+                x0: 1,
+                y0: 3,
+                x1: 31,
+                y1: 5
+            }
+        );
+        for (what, bad) in [
+            ("cut off", &bytes[..bytes.len() - 1]),
+            ("no first row", &[1][..]),
+            ("below the chunk", &[1, 32, 1, 0, 0, 0]),
+            ("33 rows", &[&[33, 0][..], &[1; 132]].concat()),
+            ("an empty first row", &[2, 0, 0, 0, 0, 0, 1, 0, 0, 0]),
+            ("an empty last row", &[2, 0, 1, 0, 0, 0, 0, 0, 0, 0]),
+            ("more chunks than any grid", &[0; 577]),
+        ] {
+            assert_eq!(Woken::decode(bad), None, "{what}");
+        }
+        assert!(Woken::decode(&[0; 576]).is_some());
+        // Bit 31 of the second chunk is off a grid 63 cells wide.
+        assert!(woken.on_grid(96, 32, 3) && !woken.on_grid(63, 64, 2));
+    }
+
+    /// Two far corners of a chunk are two cells of the budget, not the 1,024 between them.
+    #[test]
+    fn the_budget_counts_woken_cells() {
+        let t = std::sync::Arc::new(Tables::minimal());
+        let mut sim = Sim::new(t.clone(), &crate::MatchInit::duel(5, &t)).unwrap();
+        let mut corners = [0; 32];
+        corners[0] = 1;
+        corners[31] = 1 << 31;
+        let n = sim.awake.len();
+        sim.state.woken = Woken(vec![corners; n]);
+        sim.awake = sim.state.woken.spans();
+        sim.check_unwoken_off();
+        assert_eq!(
+            sim.ca_step_budgeted(0, 20),
+            10,
+            "ten chunks, two cells each"
+        );
+        assert_eq!(sim.stats.awake_chunks, 10);
+        assert!(
+            sim.awake[10..].iter().all(|sp| !sp.is_empty()),
+            "the others wait"
+        );
     }
 }

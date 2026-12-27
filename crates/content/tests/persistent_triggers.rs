@@ -393,7 +393,7 @@ fn turn_based_hold_does_not_block_quiescence_and_durations_expire() {
         1
     );
     assert_eq!(only(&s).left, 3);
-    assert!(wait(&mut s, 28).is_empty());
+    assert!(wait(&mut s, 960).is_empty());
     assert!(s.turn().turn >= 3);
     assert!(s.pending_triggers().next().is_none());
 }

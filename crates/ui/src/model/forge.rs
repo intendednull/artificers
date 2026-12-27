@@ -178,6 +178,16 @@ pub(super) fn release_cue(
     }
 }
 
+pub(super) fn spell_hazards(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<super::comparison::Hazard> {
+    let ctx = context::Context {
+        t,
+        rail,
+        targets: &sim::rune_targets(t, rail),
+        active: sim::rune_activity(t, rail),
+    };
+    (0..rail.len()).filter_map(|i| ctx.hazard(i)).collect()
+}
+
 /// Count one activation at a time. A timer may never fire, a bounce can
 /// fire several times, and a split carrier can release several payloads.
 pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Option<u8>]) -> String {
@@ -1510,6 +1520,9 @@ impl UiModel {
                         }
                     }
                 }
+                if let Some(h) = ctx.hazard(s) {
+                    h.add_chips(&mut tip.chips);
+                }
                 n.tooltip = Some(tip);
             }
             v.fam(ids::SLOT_CRAFT_RUNE, ordinal, n);
@@ -1726,7 +1739,7 @@ impl UiModel {
             ids::READOUT_CRAFT_SPELL_STATS,
             UiNode::new(Role::Readout, brief).val(wait_label(t, rail)).tip_full(
                 self.cat.display_spell_name(&book, f.spell),
-                "Peak hit and blast are separate, each for all rays together. A follow-up must trigger first. Blasts weaken toward the wave edge.",
+                "Peak hit and blast each include all rays. Blasts weaken at the edge. Follow-ups must trigger. Twice a second, only the strongest hit of each damage type counts.",
                 super::comparison::Comparison::read(t, rail).chips(),
                 std::iter::empty::<&str>(),
             ),
