@@ -1083,7 +1083,7 @@ impl Sim {
             let c = w.centre();
             // The first reaction in reach owns this tick's shove, including lifting
             // the player off the ground and cancelling a reel. Shots and bodies
-            // still get every impulse. All reaction blasts deal the same flat hit.
+            // still get every impulse. See reaction_blasts_share_one_flat_hit.
             if chain && w.dealt[BLAST_SLOT] > 0 {
                 continue;
             }
