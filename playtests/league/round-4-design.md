@@ -1,6 +1,6 @@
 # League round 4: scripts that can move, build and set traps
 
-**Built, and not yet played.** The [dry runs](organizer/round-4-dry-run.md) are done, and the lead decides when entrants start. The pilot, runner, checker and brief are written and work. For the organizer and the lead. Don't show it to entrants: they get a packet and a brief.
+**Played on 2026-12-27.** [What came out](organizer/sonnet-s1-after-round-4.md), and the [dry runs](organizer/round-4-dry-run.md) before it. For the organizer and the lead. Don't show it to entrants.
 
 ## Why
 

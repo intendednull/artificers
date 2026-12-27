@@ -34,7 +34,7 @@ entrants chose these books without the facts below.
 
 Organizer notes are published after each round.
 
-The next round is [built but not yet played](round-4-design.md): scripts that can move, build and set traps, four at a table.
+Round 4 brought [scripts that can move, build and set traps](round-4-design.md), four at a table.
 
 ```sh
 league=target/release/examples/league
@@ -109,6 +109,34 @@ The last column adds 180 unscored duels with the same frozen books. The order ch
 The opponent's spell decided 85 duels, the loser's own spell 3, the arena 1, and 1 was a draw. No input was rejected. A check of every entrant's tool calls
 found that none opened a path outside its own folder. sonnet-06 also wrote a scratch file to the system's temporary folder. The
 entrants' reasons are in [`sonnet-s1/notes/`](sonnet-s1/notes/) as `round-3-sonnet-NN.md`.
+
+## Sonnet 5.6, season 1, round 4 (SIM 43)
+
+The same ten entrants with the records of three rounds and the [round 4 packet](sonnet-s1/round-4-packet.md). For the first time four scripts sit at a table, the last one standing scores
+most, and a shortcut may move, build a wall or lay a trap instead of shooting. All ten scripts are `guided-3`. 60 matches on all 15 maps count, in [`sonnet-s1/`](sonnet-s1/) as
+`round-4*`. The 90 duels beside them (`round-4-duels*`) don't.
+
+**Exploding Gunpowder is the pick of the round.** Nine of ten books are built on it. Split, in all ten books last time, is in none, because its rays now share the spell.
+
+| Book | Entrant | Points spent | Score | 1st / 2nd / 3rd / 4th | Knockouts | A match, with two more schedules |
+| :--- | :--- | ---: | ---: | :--- | ---: | ---: |
+| Moles With Matches | sonnet-06 | 100 | 46 | 10 / 6 / 5 / 3 | 17 | 1.75 |
+| Retirement Fireworks | sonnet-09 | 99 | 41 | 7 / 8 / 4 / 5 | 15 | 1.65 |
+| Light Fuse, Leave | sonnet-10 | 98 | 38 | 6 / 7 / 8 / 3 | 12 | 1.70 |
+| Last Guest Standing | sonnet-04 | 100 | 36.5 | 7 / 5 / 6 / 6 | 17 | 1.51 |
+| The Grey Sugar Bowl | sonnet-07 | 68 | 36.5 | 6 / 5 / 9 / 4 | 13 | 1.36 |
+| Banked Embers | sonnet-08 | 100 | 35.5 | 4 / 10 / 5 / 5 | 16 | 1.47 |
+| Powder Under Foot | sonnet-03 | 100 | 33 | 4 / 7 / 7 / 6 | 11 | 1.38 |
+| Floor Is Optional | sonnet-05 | 100 | 32.5 | 7 / 4 / 4 / 9 | 13 | 1.42 |
+| Last Kettle Standing | sonnet-01 | 95 | 31.5 | 8 / 3 / 3 / 10 | 18 | 1.49 |
+| Kegs for Four | sonnet-02 | 98 | 29.5 | 1 / 8 / 11 / 4 | 11 | 1.27 |
+
+The last column adds 120 unscored matches with the same frozen books. An average book scores 1.5, and each figure is uncertain by about 0.2 to 0.3, so only the ends of the table say anything.
+The same three books lead with and without the extra matches.
+
+In the duels 18 of 90 ended on turn 1 and the side that acted first won 64 of 88. No input was rejected in them. A check of every entrant's tool calls found that none opened a path outside
+its own folder. The entrants' reasons are in [`sonnet-s1/notes/`](sonnet-s1/notes/) as `round-4-sonnet-NN.md`, and what the round says about runes, damage types and jobs
+is in the [organizer notes](organizer/sonnet-s1-after-round-4.md).
 
 ## SIM 26 archive
 
