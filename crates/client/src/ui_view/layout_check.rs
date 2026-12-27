@@ -1960,3 +1960,102 @@ fn the_points_keep_the_idle_dot_off_the_number_and_fit_a_long_price() {
     }
     assert!(faults.is_empty(), "{faults:?}");
 }
+
+/// On the narrowest phones "Save + Duel" touched its frame, the filters ran into each other, and "+ Add" and "All 6"
+/// began half below the edge. Whatever stands on these buttons keeps clear of their frames.
+#[test]
+fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
+    // The trim of a button is 2 px wide.
+    const FRAME: f32 = 2.;
+    let mut faults = vec![];
+    for cutout in [0., 34., 44., 59.] {
+        let safe = SafeAreaInsets {
+            left: cutout,
+            right: cutout,
+            ..default()
+        };
+        for size in [
+            [640., 360.],
+            [667., 375.],
+            [740., 360.],
+            [800., 360.],
+            [844., 390.],
+        ] {
+            let size = Vec2::from(size);
+            for own_book in [false, true] {
+                let what = format!("{size} with {cutout}, own book {own_book}");
+                let mut core = core::Core::with_mode(Mode::Real);
+                core.manual_clock = true;
+                core.layout_override = Some(LayoutMode::CompactTouch);
+                core.safe_area = safe;
+                core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+                if own_book {
+                    core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+                }
+                core::with(|c| *c = core);
+                let mut app = phone(size, safe);
+                for _ in 0..3 {
+                    app.update();
+                }
+                let world = app.world_mut();
+                let mut tags = world.query::<(Entity, &view::QaTag)>();
+                let rect = |e| {
+                    rect_of(
+                        world.get::<ComputedNode>(e).unwrap(),
+                        world.get::<UiGlobalTransform>(e).unwrap(),
+                    )
+                };
+                let mut seen = [0; 3];
+                for (e, tag) in tags.iter(world) {
+                    let id = tag.0.as_str();
+                    let place = if id == "btn.craft.duel" || id == "btn.craft.save_back" {
+                        0
+                    } else if id.starts_with("filter.craft.category.") {
+                        1
+                    } else if id.starts_with("tab.craft.book.")
+                        || id == "btn.craft.add_book"
+                        || id == "btn.craft.books"
+                    {
+                        2
+                    } else {
+                        continue;
+                    };
+                    seen[place] += 1;
+                    let button = rect(e);
+                    if button.width() < 44. || button.height() < 44. {
+                        faults.push(format!("{what}: {id} is {:?}", button.size()));
+                    }
+                    let room = button.inflate(-FRAME);
+                    let mut todo = vec![e];
+                    while let Some(part) = todo.pop() {
+                        if let Some(children) = world.get::<Children>(part) {
+                            todo.extend(children.iter());
+                        }
+                        let text = world.get::<Text>(part).map(|t| t.0.clone());
+                        if part == e || text.is_none() && world.get::<ImageNode>(part).is_none() {
+                            continue;
+                        }
+                        // The glyphs can be wider than the box that was left for them.
+                        let mut r = rect(part);
+                        if let Some(info) = world.get::<bevy::text::TextLayoutInfo>(part) {
+                            r = Rect::from_center_size(r.center(), r.size().max(info.size));
+                        }
+                        if !(room.contains(r.min) && room.contains(r.max)) {
+                            let by = (room.min - r.min).max(r.max - room.max).max(Vec2::ZERO);
+                            faults.push(format!("{what}: {id} {text:?} is {by} over"));
+                        }
+                    }
+                    // Whole at first sight, without scrolling.
+                    let edge = size.y - 4.;
+                    if place == 2 && button.max.y > edge {
+                        faults.push(format!("{what}: {id} ends {} below", button.max.y - edge));
+                    }
+                }
+                if seen[0] == 0 || seen[1] != 5 || seen[2] < 7 {
+                    faults.push(format!("{what}: only saw {seen:?}"));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{} faults {faults:#?}", faults.len());
+}
