@@ -58,6 +58,13 @@ pub fn echo() -> Vec<u8> {
     c.rgba
 }
 
+/// Light behind a friend. White, so that the seat's colour can tint it.
+pub fn halo() -> Vec<u8> {
+    let mut c = Canvas::new(44, 44);
+    c.glow(22, 22, 21, LIGHT, 150);
+    c.rgba
+}
+
 /// A chalked anvil and a rising spark over the last place the player stood.
 pub fn crafting() -> Vec<u8> {
     let mut c = Canvas::new(22, 26);
