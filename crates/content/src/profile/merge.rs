@@ -404,6 +404,14 @@ pub fn merge_with_mode(
             }
             let mut counts = local_live_counts;
             let mut kept = Vec::with_capacity(merged_items.len());
+            // If not everything fits, creations that this profile never had come before those that
+            // the player deleted here.
+            let deleted_here = |item: &Item| {
+                local_items
+                    .get(&item.id)
+                    .is_some_and(|l| l.deleted && !item.deleted)
+            };
+            merged_items.sort_by_key(|(item, _)| (deleted_here(item), item.id));
             for (item, from_local) in merged_items {
                 if item.deleted || from_local {
                     kept.push(item);
@@ -418,9 +426,14 @@ pub fn merge_with_mode(
                             name: item.name,
                             reason: SkipReason::OverCap,
                         });
+                        // It stays deleted.
+                        if let Some(l) = local_items.get(&item.id).filter(|l| l.deleted) {
+                            kept.push((*l).clone());
+                        }
                     }
                 }
             }
+            kept.sort_by_key(|i| i.id);
             kept
         }
     };

@@ -331,7 +331,9 @@ earliest `earned_ms`.
 **Caps:** merge never drops a live item to fit a cap. If the result exceeds §1 the profile is
 **over quota**: it stays complete in memory and in the browser store, export and cloud upload are
 refused with a clear message, and the player trims or exports single items. Import skips and
-reports the items that would exceed a cap.
+reports the items that would exceed a cap. Creations that this profile never had come before those that the player
+deleted here, so merging a file again after making room brings what was missing.
+A backup that one file cannot hold is exported in several, each a complete profile file.
 
 `merge` is pure and deterministic apart from `new_id`. Tests: every row of the table; commutativity
 up to conflict-copy ids (`merge(a,b)` and `merge(b,a)` hold the same contents); idempotence

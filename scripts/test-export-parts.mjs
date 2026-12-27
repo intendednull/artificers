@@ -22,7 +22,7 @@ const phone = (touch, handler) => {
 };
 const {export_profile, take_profile_result} = await import('../crates/client/src/profile_store.js');
 const parts = n => Array.from({length: n}, (_, i) => new Uint8Array([i + 1, 2, 3]));
-const NOTE = 'The backup has 3 files. Keep all of them.';
+const NOTE = 'The backup has 3 files. Keep them all, and restore file 1 first.';
 const refuse = name => () => { throw Object.assign(Error(name), {name}); };
 
 phone(true, () => {});

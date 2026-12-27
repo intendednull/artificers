@@ -1042,7 +1042,7 @@ impl Workshop {
     fn apply(&mut self, replace: bool, at: u64) -> Result<String, String> {
         let (incoming, attention) = self.import.as_ref().ok_or("Choose a backup again.")?;
         let (mut result, skipped) = if replace {
-            (incoming.clone(), 0)
+            (incoming.clone(), Vec::new())
         } else {
             let (mut merged, report) = file::merge_with_mode(
                 &self.doc,
@@ -1055,7 +1055,8 @@ impl Workshop {
             if let Some(layout) = shelf::imported(&self.doc, incoming, &merged, &report) {
                 write_layout(&mut merged, &layout, at);
             }
-            (merged, report.skipped_over_cap.len())
+            let names = report.skipped_over_cap.into_iter().map(|e| e.name);
+            (merged, names.collect::<Vec<_>>())
         };
         drop_old_tombstones(&mut result);
         // The explicit import is authored here. Keep per-item stamps so a
@@ -1070,8 +1071,15 @@ impl Workshop {
         assign(&mut result, &self.attention);
         self.doc = result;
         self.import = None;
-        Ok(if skipped > 0 {
-            format!("Merged · {skipped} over the library limit.")
+        Ok(if !skipped.is_empty() {
+            let mut names = skipped[..skipped.len().min(3)].join(", ");
+            if skipped.len() > 3 {
+                names.push_str(&format!(" and {} more", skipped.len() - 3));
+            }
+            let n = skipped.len();
+            format!(
+                "Merged · {n} over the library limit: {names}. Make room, then merge this file again."
+            )
         } else if replace {
             "Backup restored.".into()
         } else {
@@ -1128,7 +1136,10 @@ impl Workshop {
                 let (files, lost) = self.export(at);
                 let mut note = String::new();
                 if files.len() > 1 {
-                    note = format!("The backup has {} files. Keep all of them.", files.len());
+                    note = format!(
+                        "The backup has {} files. Keep them all, and restore file 1 first.",
+                        files.len()
+                    );
                 }
                 if lost > 0 {
                     note.push_str(&format!(" {lost} damaged entries could not be saved."));
@@ -2946,5 +2957,27 @@ mod tests {
         let (_, s) = load(&backup(&c));
         assert_eq!(names(&s), ["Followup", "Test 1", "Test 3", "Updated"]);
         assert_eq!(shown(&s).2, "Updated");
+    }
+
+    #[test]
+    fn a_merge_without_room_names_what_did_not_fit() {
+        let (mut w, _) = review_list(127);
+        let (mut other, mut s) = load(&[]);
+        for n in 0..5 {
+            save(
+                &mut other,
+                &mut s,
+                &format!("book.{n}"),
+                &book(&format!("Late {n}")),
+            );
+        }
+        w.preview(&backup(&other), now()).unwrap();
+        let note = w.apply(false, now()).unwrap();
+        assert!(note.contains("4 over the library limit: Late "), "{note}");
+        assert!(
+            note.contains(" and 1 more. Make room, then merge"),
+            "{note}"
+        );
+        assert_eq!(names(&load(&backup(&w)).1).len(), 128);
     }
 }
