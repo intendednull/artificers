@@ -1974,3 +1974,26 @@ fn earlier_duel_starts_keep_their_recorded_blob_hashes() {
         );
     }
 }
+
+#[test]
+fn orchard_picture_pair() {
+    let (tables,palette)=tables_and_palette();
+    let old=content::builtin::levels().unwrap().into_iter().find(|(id,_)|*id=="sunken_orchard").unwrap().1;
+    let new=biomes::sunken_orchard();
+    assert_eq!(old.meta,new.meta);
+    assert!(new.validate(&tables).ok());
+    for (id,mut level) in [("before",old),("after",new.clone())] {
+        println!("{id} {:032x}",level.blob_hash().unwrap().0);
+        let mut crop=Vec::new();
+        for y in 154..390 {
+            let row=&level.cells[y*1024..][..113];
+            for _ in 0..2 { for &c in row { crop.extend([c,c]); } }
+        }
+        level.cells=crop;
+        level.meta.spawns.clear();
+        level.w=226;
+        level.h=472;
+        write_preview(id,&level,&palette);
+    }
+    std::fs::write(repo_path("target/level-previews/sunken_orchard.png"),new.to_png(&palette).unwrap()).unwrap();
+}
