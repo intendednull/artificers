@@ -2384,6 +2384,10 @@ impl Net {
 
     /// The active seat is a local human's (aim arc, mouse casts). Always `false` while replaying
     /// historical catch-up ticks so local input and wand tracking stay suppressed until live.
+    /// In Practice, alone or with friends, and not in a match.
+    pub(crate) fn practising(&self) -> bool {
+        self.sandbox.is_some()
+    }
     pub(crate) fn watching(&self) -> bool {
         self.session.watching()
     }

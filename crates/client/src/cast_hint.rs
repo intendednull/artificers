@@ -17,6 +17,8 @@ use crate::respawn_pick::{clear_of, hud_panels, on_screen};
 const STORAGE_KEY: &str = "artificers.has_cast.v1";
 /// Set after the first Live Trial that was played to its end here.
 pub(crate) const LIVE_DONE_KEY: &str = "artificers.live_done.v1";
+/// Set after the first hit on somebody else.
+const HIT_KEY: &str = "artificers.has_hit.v1";
 /// A mouse click without holding casts at 1 to 10 power and lands at one's own feet. That is not
 /// yet knowing how.
 const LEARNED_POWER: u8 = 15;
@@ -44,6 +46,50 @@ fn words(hand: &Hand, pulling: bool) -> String {
         Hand::Hold(Some(key)) => format!("Aim, hold {key}\nand let go"),
         Hand::Click(None) => "Aim and click\nto cast".into(),
         Hand::Click(Some(key)) => format!("Aim and press {key}\nto cast"),
+    }
+}
+
+/// The lobby's measured tip for the first attack, short enough for the arena: the player had to remember
+/// it from the lobby, and the angle is only shown while aiming. `None` for advice without a shot.
+fn tip_words(spell: &str, tip: &str) -> Option<String> {
+    if let Some(aim) = tip.strip_prefix("Try ") {
+        Some(format!("{spell}: {aim}"))
+    } else if let Some(aim) = tip.strip_prefix("Step in · ") {
+        Some(format!("Step in, {spell}: {aim}"))
+    } else {
+        (tip == "Aim straight at them").then(|| format!("{spell}: straight at them"))
+    }
+}
+
+/// Whether the tip holds: it is measured from the starting place, for the first cast.
+#[derive(Default)]
+struct FirstShot {
+    /// The match, where the player's own Artificer stood when it began, and the tip.
+    of: Option<(u64, sim::Px, String)>,
+}
+
+impl FirstShot {
+    fn tip(
+        &mut self,
+        generation: u64,
+        own: sim::Px,
+        fresh: impl FnOnce() -> Option<String>,
+    ) -> Option<&str> {
+        if self.of.as_ref().is_none_or(|(of, ..)| *of != generation) {
+            self.of = Some((generation, own, fresh().unwrap_or_default()));
+        }
+        let (_, start, tip) = self.of.as_mut()?;
+        // A Step in is measured with the step.
+        if !tip.starts_with("Step") && *start != own {
+            tip.clear();
+        }
+        (!tip.is_empty()).then_some(&**tip)
+    }
+
+    fn spent(&mut self) {
+        if let Some((_, _, tip)) = &mut self.of {
+            tip.clear();
+        }
     }
 }
 
@@ -151,6 +197,9 @@ impl Plugin for CastHintPlugin {
 struct CastHint {
     /// This device has cast.
     known: bool,
+    /// This device has hit somebody.
+    has_hit: bool,
+    first: FirstShot,
     /// Seconds left of the jump.
     jump: f32,
     line: Option<Entity>,
@@ -164,6 +213,8 @@ impl Default for CastHint {
     fn default() -> Self {
         CastHint {
             known: device_knows(STORAGE_KEY),
+            has_hit: device_knows(HIT_KEY),
+            first: default(),
             jump: 0.,
             line: None,
             text: default(),
@@ -202,6 +253,18 @@ pub(crate) fn device_learns(key: &'static str) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     LEARNED.with_borrow_mut(|l| l.push(key));
+}
+
+/// The tip on the Attack card of the lobby this match came from.
+fn lobby_tip() -> Option<String> {
+    crate::ui_view::core::with(|c| {
+        let model = &c.shell.model;
+        let attack = model.lobby_openers()?[0];
+        let spell = model
+            .catalog()
+            .display_spell_name(model.lobby_book()?, attack.slot);
+        tip_words(&spell, attack.tip)
+    })
 }
 
 fn notice_tap(mut hint: ResMut<CastHint>, pointer: Res<Pointer>, time: Res<Time>) {
@@ -258,7 +321,20 @@ fn say(
     // Reads `crate::play`'s thread-local match.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
-    let line = (!hint.known)
+    // Damage often comes after the own turn, thus outside what follows.
+    let hit = |e: &sim::SimEvent| {
+        matches!(*e, sim::SimEvent::Damage { by: Some(by), artificer, .. }
+            if actors.local_seat == Some(by)
+                && actors.artificers.iter().any(|w| w.id == artificer && w.seat != Some(by)))
+    };
+    let in_match = actors.match_generation > 0
+        && !lab.as_deref().is_some_and(crate::hub::Lab::active)
+        && !crate::play::with_net(|n| n.practising()).unwrap_or(true);
+    if !hint.has_hit && in_match && clock.frame_events.iter().any(hit) {
+        hint.has_hit = true;
+        device_learns(HIT_KEY);
+    }
+    let line = (!hint.known || !hint.has_hit)
         .then(|| -> Option<(String, Vec2)> {
             let hand = hand(&pointer)?;
             let own = |id| {
@@ -277,11 +353,13 @@ fn say(
                 } = *e
                     && playing
                     && own(artificer)
-                    && learned(&hand, power)
                 {
-                    hint.known = true;
-                    device_learns(STORAGE_KEY);
-                    return None;
+                    hint.first.spent();
+                    if !hint.known && learned(&hand, power) {
+                        hint.known = true;
+                        device_learns(STORAGE_KEY);
+                        return None;
+                    }
                 }
             }
             let busy = gate.feedback_captured
@@ -308,7 +386,19 @@ fn say(
                     .position(|w| w.alive && w.seat == actors.local_seat)
             })?;
             let pulling = input.charge().is_some();
-            let text = words(&hand, pulling);
+            let tip = (in_match && !hint.has_hit)
+                .then(|| {
+                    let at = actors.artificers[me].pos;
+                    let tip = hint.first.tip(actors.match_generation, at, lobby_tip);
+                    tip.map(str::to_owned)
+                })
+                .flatten();
+            let how = (!hint.known).then(|| words(&hand, pulling));
+            let text = [tip, how].into_iter().flatten().collect::<Vec<_>>();
+            if text.is_empty() {
+                return None;
+            }
+            let text = text.join("\n");
             let half = half_size(&text, font_px(rig.view));
             let aim = crate::juice::aim_runs();
             let scale = window.single().map_or(1., Window::scale_factor);
@@ -368,6 +458,40 @@ fn say(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_shot_of_the_lobby_is_said_in_the_match_too() {
+        let mut core = crate::ui_view::core::Core::with_mode(crate::play::Mode::Real);
+        crate::play::tests::quick_duel(&mut core, 0);
+        crate::ui_view::core::with(|c| *c = core);
+        // The first duel of every new player.
+        assert_eq!(lobby_tip().as_deref(), Some("Ember Dart: straight at them"));
+        for (tip, said) in [
+            ("Try 57° · 100%", Some("Firebomb: 57° · 100%")),
+            ("Step in · 39° full", Some("Step in, Firebomb: 39° full")),
+            ("Bank off a wall", None),
+            ("Ignite a wagon", None),
+        ] {
+            assert_eq!(tip_words("Firebomb", tip).as_deref(), said);
+        }
+
+        let (start, away) = (sim::Px { x: 40, y: 163 }, sim::Px { x: 60, y: 163 });
+        let mut first = FirstShot::default();
+        let tip = || Some("Firebomb: 57° · 100%".to_owned());
+        assert!(first.tip(1, start, tip).is_some());
+        assert!(first.tip(1, start, || panic!("asked once")).is_some());
+        first.spent();
+        assert!(
+            first.tip(1, start, tip).is_none(),
+            "for the first cast only"
+        );
+        assert!(first.tip(2, start, tip).is_some(), "the next match");
+        assert!(first.tip(2, away, tip).is_none());
+        assert!(first.tip(2, start, tip).is_none(), "gone is gone");
+        let step = || Some("Step in, Firebomb: 39° full".to_owned());
+        assert!(first.tip(3, start, step).is_some());
+        assert!(first.tip(3, away, step).is_some(), "stepping in is the tip");
+    }
 
     #[test]
     fn a_weak_click_is_not_yet_knowing_how() {
