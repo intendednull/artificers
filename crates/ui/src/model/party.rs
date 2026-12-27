@@ -354,11 +354,13 @@ impl UiModel {
                     );
                     return Vec::new();
                 }
-                self.profile_name = name.clone();
+                let saved = self.keep_name(&name);
                 self.clear_errs("err.party.");
                 self.party.conn = PartyConnStatus::Creating;
                 self.set_pending(Pending::PartyCreate);
-                vec![UiEffect::Party(PartyOp::Create { name })]
+                let mut out = vec![UiEffect::Party(PartyOp::Create { name })];
+                out.extend(saved);
+                out
             }
             "btn.party.paste_code" => self.paste_effect(ids::INPUT_PARTY_CODE),
             "btn.party.join" => {
@@ -378,16 +380,18 @@ impl UiModel {
                 }
                 match code {
                     Some(code) if valid_party_name(&name) => {
-                        self.profile_name = name.clone();
+                        let saved = self.keep_name(&name);
                         self.party.code_input = code.0.clone();
                         self.clear_errs("err.party.");
                         self.party.conn = PartyConnStatus::Connecting;
                         self.set_pending(Pending::PartyJoin);
-                        vec![UiEffect::Party(PartyOp::Join {
+                        let mut out = vec![UiEffect::Party(PartyOp::Join {
                             code,
                             name,
                             secret: None,
-                        })]
+                        })];
+                        out.extend(saved);
+                        out
                     }
                     _ => Vec::new(),
                 }
@@ -1290,7 +1294,7 @@ pub fn normalize_code_for_join(raw: &str) -> Option<PartyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell::{HeadlessShell, RoomService};
+    use crate::shell::{HeadlessShell, RoomService, Storage};
     use crate::{RoomTransport, UiAction, ids};
     use proto::{PartyMember, PartySecret, derive_party_code};
 
@@ -1338,6 +1342,61 @@ mod tests {
         }
         assert!(sh.model.party.is_leader());
         sh
+    }
+
+    #[test]
+    fn a_name_typed_in_the_party_form_is_still_there_after_a_reload() {
+        use super::super::keys::DISPLAY_NAME;
+        let typed = |sh: &mut HeadlessShell, name: Option<&str>, join: bool| {
+            for id in [ids::STATION_HUB_SIMULATOR, ids::BTN_PARTY_OPEN] {
+                sh.act(UiAction::Click(id.id()));
+            }
+            let text = |sh: &mut HeadlessShell, id: ids::FixedId, text: &str| {
+                sh.act(UiAction::Type {
+                    id: id.id(),
+                    text: text.into(),
+                });
+            };
+            if let Some(name) = name {
+                text(sh, ids::INPUT_PARTY_NAME, name);
+            }
+            if join {
+                text(sh, ids::INPUT_PARTY_CODE, "0000000000002");
+                sh.act(UiAction::Click(ids::BTN_PARTY_JOIN.id()));
+            } else {
+                sh.act(UiAction::Click(ids::BTN_PARTY_CREATE.id()));
+            }
+        };
+        let saved = |sh: &HeadlessShell| sh.storage.load(DISPLAY_NAME);
+        for join in [false, true] {
+            // A name of one's own, over a saved one or none.
+            for before in [None, Some("Ada")] {
+                let mut sh = HeadlessShell::stub();
+                if let Some(name) = before {
+                    sh.storage.save(DISPLAY_NAME, name.as_bytes());
+                    sh = sh.reload();
+                    assert_eq!(sh.model.profile_name(), name);
+                }
+                typed(&mut sh, Some(" Mara "), join);
+                assert!(sh.model.party().is_some());
+                assert_eq!(saved(&sh).as_deref(), Some(&b"Mara"[..]));
+                assert_eq!(sh.reload().model.profile_name(), "Mara");
+            }
+            // Untouched: nothing is written, also for somebody without a saved name.
+            let mut sh = HeadlessShell::stub();
+            let guest = sh.model.profile_name().to_owned();
+            typed(&mut sh, None, join);
+            assert!(sh.model.party().is_some());
+            assert_eq!((saved(&sh), sh.model.profile_name()), (None, &*guest));
+            // Empty: refused, and the name stays.
+            let mut sh = HeadlessShell::stub();
+            sh.storage.save(DISPLAY_NAME, b"Ada");
+            let mut sh = sh.reload();
+            typed(&mut sh, Some("  "), join);
+            assert!(sh.model.party().is_none());
+            assert_eq!(saved(&sh).as_deref(), Some(&b"Ada"[..]));
+            assert_eq!(sh.model.profile_name(), "Ada");
+        }
     }
 
     fn joins(effects: &[UiEffect]) -> bool {
