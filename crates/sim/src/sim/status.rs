@@ -7,7 +7,7 @@
 //! Gauges decay at the start of their artificer's own turn by `ceil(100 / duration_turns)`, so a
 //! full gauge lasts `duration_turns` turns.
 
-use super::actors::Artificer;
+use super::actors::{Artificer, Harm, tick_slot};
 use crate::tables::{StatusKind, StatusMod, StatusProps};
 use crate::{ArtificerId, DamageCause, DamageKind, STATUS_KINDS, SeatId, SimEvent, Tables};
 
@@ -108,6 +108,63 @@ pub(super) fn deal(
     });
 }
 
+/// A hit of `kind` that belongs to the current [`crate::DAMAGE_TICK`]: it lands at once, but only what it is above
+/// the strongest one so far, which is also what its cause is credited with. So the total does not depend on
+/// the order of the hits.
+pub(super) fn tick(
+    t: &Tables,
+    w: &mut Artificer,
+    amount: u16,
+    kind: DamageKind,
+    cause: DamageCause,
+    by: Option<SeatId>,
+    out: &mut Vec<SimEvent>,
+) {
+    let amount = scaled(t, w, amount, kind);
+    let Some(slot) = tick_slot(kind) else {
+        deal(w, amount, kind, cause, by, out);
+        return;
+    };
+    if w.alive && amount > w.dealt[slot] {
+        let more = amount - w.dealt[slot];
+        w.dealt[slot] = amount;
+        deal(w, more, kind, cause, by, out);
+    }
+}
+
+/// One bit per active status.
+pub(super) fn active_bits(t: &Tables, w: &Artificer) -> u16 {
+    let on = KINDS.into_iter().filter(|&k| active(t, w, k));
+    on.fold(0, |bits, k| bits | bit(k))
+}
+
+const fn bit(k: StatusKind) -> u16 {
+    1 << k as u16 // < STATUS_KINDS
+}
+
+/// Ends a status, also for the rest of this turn.
+pub(super) fn cure(w: &mut Artificer, k: StatusKind) {
+    w.stains[k as usize] = 0;
+    w.afflicted &= !bit(k);
+}
+
+/// What the statuses in `bits` do in each [`crate::DAMAGE_TICK`].
+pub(super) fn harms(t: &Tables, bits: u16) -> impl Iterator<Item = Harm> {
+    let on = KINDS.into_iter().filter(move |&k| bits & bit(k) != 0);
+    on.flat_map(|k| {
+        let mods = row(t, k).map_or(&[][..], |r| &r.modifiers[..]);
+        mods.iter().filter_map(move |m| match *m {
+            StatusMod::DamagePerTick(hit) => Some(Harm {
+                hit,
+                kind: dot_kind(k),
+                cause: DamageCause::Status { stain: k as u8 }, // < STATUS_KINDS
+                by: None,
+            }),
+            _ => None,
+        })
+    })
+}
+
 /// Fire reached `w` (a flame cell, a spark bolt hit): an active Oiled coat flashes into an
 /// Inferno (CD §2.3): `INFERNO_BURST` burn damage at once (Oiled doubles it), the coat is
 /// consumed and the artificer is fully Burning.
@@ -120,7 +177,7 @@ pub(super) fn ignite(t: &Tables, w: &mut Artificer, out: &mut Vec<SimEvent>) {
     }
     let before = w.stains;
     if !active(t, w, StatusKind::Burning) {
-        hurt(
+        tick(
             t,
             w,
             INFERNO_BURST,
@@ -135,30 +192,9 @@ pub(super) fn ignite(t: &Tables, w: &mut Artificer, out: &mut Vec<SimEvent>) {
     report(t, w, &before, out);
 }
 
-/// Start of the artificer's own turn (CD §1.3 `TURN_INTRO`): every active status's
-/// `StartOfTurnDamage`, then each gauge decays by its kind's rate. In turn-based matches
-/// (`limited`) that damage is part of [`crate::LINGER_LIMIT`].
-pub(super) fn turn_start(t: &Tables, w: &mut Artificer, limited: bool, out: &mut Vec<SimEvent>) {
-    for k in KINDS {
-        if !active(t, w, k) {
-            continue;
-        }
-        let dmg: u16 = row(t, k).map_or(0, |r| {
-            r.modifiers
-                .iter()
-                .map(|m| match *m {
-                    StatusMod::StartOfTurnDamage(n) => n,
-                    _ => 0,
-                })
-                .fold(0, u16::saturating_add)
-        });
-        let mut dmg = scaled(t, w, dmg, dot_kind(k));
-        if limited {
-            dmg = w.linger(dmg);
-        }
-        let cause = DamageCause::Status { stain: k as u8 }; // < STATUS_KINDS
-        deal(w, dmg, dot_kind(k), cause, None, out);
-    }
+/// Start of the artificer's own turn (CD §1.3 `TURN_INTRO`), and every two seconds in Live: each gauge decays by
+/// its kind's rate.
+pub(super) fn turn_start(t: &Tables, w: &mut Artificer, out: &mut Vec<SimEvent>) {
     let before = w.stains;
     for k in KINDS {
         let rate = row(t, k).map_or(DEFAULT_DECAY, |r| {
@@ -197,7 +233,7 @@ pub(super) fn stain(
             StatusKind::Corroding,
             StatusKind::Slimed,
         ] {
-            w.stains[k as usize] = 0;
+            cure(w, k);
         }
     }
     report(t, w, &before, out);
@@ -274,13 +310,13 @@ mod tests {
                 StatusKind::Burning,
                 40,
                 2,
-                vec![StatusMod::StartOfTurnDamage(10)],
+                vec![StatusMod::DamagePerTick(1)],
             ),
             row(
                 StatusKind::Corroding,
                 25,
                 1,
-                vec![StatusMod::StartOfTurnDamage(8)],
+                vec![StatusMod::DamagePerTick(1)],
             ),
         ];
         t
@@ -291,33 +327,104 @@ mod tests {
     }
 
     #[test]
-    fn burning_ticks_ten_at_turn_start_for_two_turns() {
+    fn gauges_fade_at_turn_start_and_a_cure_ends_the_turn_s_harm() {
         let t = tables();
         let mut w = artificer();
         w.stains[StatusKind::Burning as usize] = 100;
+        w.stains[StatusKind::Corroding as usize] = 100;
         let mut out = Vec::new();
+        let mut hurts = vec![];
         for _ in 0..3 {
-            turn_start(&t, &mut w, true, &mut out);
+            w.afflicted = active_bits(&t, &w);
+            turn_start(&t, &mut w, &mut out);
+            hurts.push(harms(&t, w.afflicted).map(|h| h.kind).collect::<Vec<_>>());
         }
-        assert_eq!(w.hp, 100, "two ticks of 10, then out");
-        assert_eq!(w.stains[StatusKind::Burning as usize], 0);
+        use DamageKind::{Burn, Corrode};
+        assert_eq!(hurts, [vec![Burn, Corrode], vec![Burn], vec![]]);
+        assert_eq!(w.hp, 120, "a turn's start itself takes nothing");
+        w.stains[StatusKind::Burning as usize] = 100;
+        w.afflicted = active_bits(&t, &w);
+        cure(&mut w, StatusKind::Burning);
+        assert_eq!(harms(&t, w.afflicted).count(), 0);
+    }
+
+    /// The total of a tick is the strongest hit of each kind, whatever the order; and whoever made a hit
+    /// stronger is credited with what it adds.
+    #[test]
+    fn the_order_of_hits_in_a_tick_never_changes_the_total() {
+        use DamageKind::{Blast, Burn, Shock};
+        let t = tables();
+        let hits = [
+            (Burn, 3, 0),
+            (Burn, 8, 1),
+            (Blast, 30, 2),
+            (Shock, 5, 3),
+            (Burn, 5, 4),
+        ];
+        let mut order = [0, 1, 2, 3, 4];
+        let mut tried = 0;
+        // Every order (Heap's algorithm).
+        fn all(k: usize, a: &mut [usize; 5], f: &mut impl FnMut(&[usize; 5])) {
+            if k == 1 {
+                return f(a);
+            }
+            for i in 0..k {
+                all(k - 1, a, f);
+                a.swap(if k % 2 == 0 { i } else { 0 }, k - 1);
+            }
+        }
+        for wet in [false, true] {
+            all(5, &mut order, &mut |order| {
+                let mut w = artificer();
+                w.stains[StatusKind::Wet as usize] = if wet { 100 } else { 0 };
+                let mut out = Vec::new();
+                for &i in order {
+                    let (kind, hit, by) = hits[i];
+                    tick(
+                        &t,
+                        &mut w,
+                        hit,
+                        kind,
+                        DamageCause::Blast,
+                        Some(SeatId(by)),
+                        &mut out,
+                    );
+                }
+                let want = if wet { 30 + 4 + 10 } else { 30 + 8 + 5 };
+                assert_eq!(120 - w.hp, want, "{order:?}");
+                let strongest = |e: &&SimEvent| {
+                    matches!(
+                        e,
+                        SimEvent::Damage {
+                            kind: Burn,
+                            by: Some(SeatId(1)),
+                            ..
+                        }
+                    )
+                };
+                assert_eq!(out.iter().filter(strongest).count(), 1);
+                tried += 1;
+            });
+        }
+        assert_eq!(tried, 240);
     }
 
     #[test]
-    fn corroding_coat_ticks_once_and_oil_lasts_three_turns() {
+    fn impact_is_never_part_of_a_tick() {
         let t = tables();
         let mut w = artificer();
-        w.stains[StatusKind::Corroding as usize] = 100;
-        w.stains[StatusKind::Oiled as usize] = 100;
-        let mut out = Vec::new();
-        turn_start(&t, &mut w, true, &mut out);
-        assert_eq!(w.hp, 112);
-        assert_eq!(w.stains[StatusKind::Corroding as usize], 0);
-        assert_eq!(w.stains[StatusKind::Oiled as usize], 66);
-        turn_start(&t, &mut w, true, &mut out);
-        turn_start(&t, &mut w, true, &mut out);
-        assert_eq!(w.stains[StatusKind::Oiled as usize], 0);
-        assert_eq!(w.hp, 112);
+        for _ in 0..3 {
+            tick(
+                &t,
+                &mut w,
+                7,
+                DamageKind::Impact,
+                DamageCause::Hit,
+                None,
+                &mut Vec::new(),
+            );
+        }
+        assert_eq!((w.hp, w.dealt), (99, [0; 5]));
     }
 
     #[test]
@@ -365,6 +472,11 @@ mod tests {
         // Once the fire is out and the gauge lapses, a new coat can burst again.
         w.stains[StatusKind::Burning as usize] = 0;
         w.stains[StatusKind::Oiled as usize] = 50;
+        ignite(&t, &mut w, &mut out);
+        assert_eq!(w.hp, 120 - 2 * INFERNO_BURST, "but not twice in one tick");
+        w.stains[StatusKind::Burning as usize] = 0;
+        w.stains[StatusKind::Oiled as usize] = 50;
+        w.dealt = [0; 5];
         ignite(&t, &mut w, &mut out);
         assert_eq!(w.hp, 120 - 4 * INFERNO_BURST, "a fresh ignition bursts");
         assert!(

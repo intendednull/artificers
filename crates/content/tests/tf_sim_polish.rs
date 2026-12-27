@@ -469,7 +469,7 @@ fn rank2_cryo_bridge_arc_drill_freeze_and_chill() {
     let choking = &t.statuses[StatusKind::Choking as usize];
     assert_eq!(choking.threshold, 30);
     assert_eq!(choking.duration_turns, 1);
-    assert!(choking.modifiers.contains(&StatusMod::StartOfTurnDamage(8)));
+    assert!(choking.modifiers.contains(&StatusMod::DamagePerTick(1)));
 
     // 1. Volta S1 Cryo Bridge freezes Water along the bridge and chills an artificer near it.
     let mut lv = flat_level(&t, W, H, vec![(100, 229)]);

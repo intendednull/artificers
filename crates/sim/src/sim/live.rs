@@ -523,6 +523,8 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_start();
         self.announce_live(out);
+        self.stands = false;
+        self.start_damage_tick();
 
         let kind = self
             .state
@@ -611,7 +613,7 @@ impl Sim {
         }
         #[cfg(feature = "profile")]
         self.prof_mark(4);
-        self.contact_artificers(out);
+        self.contact_artificers(None, out);
         #[cfg(feature = "profile")]
         self.prof_mark(5);
 
@@ -1088,9 +1090,8 @@ impl Sim {
             let tables = self.tables.clone();
             for i in 0..self.state.artificers.len() {
                 let mut w = self.state.artificers[i];
-                w.capped_contact = 0;
                 if w.standing() {
-                    status::turn_start(&tables, &mut w, false, out);
+                    status::turn_start(&tables, &mut w, out);
                 }
                 self.state.artificers[i] = w;
             }
@@ -1232,9 +1233,8 @@ impl Sim {
             w.alive = true;
             w.fall_top = py;
             w.stride = 0;
-            w.contact_acc = 0;
-            w.capped_contact = 0;
-            w.lingered = 0;
+            w.dealt = Default::default();
+            w.afflicted = 0;
             w.stuck = 0;
             w.reel = 0;
             w.reel_x = 0;

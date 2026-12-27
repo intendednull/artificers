@@ -1,0 +1,133 @@
+//! The world of a turn-based match runs for a fixed time from each cast or pass. While somebody aims, sand and water
+//! still settle, but nothing burns, reacts, decays or drifts.
+use sim::{
+    Act, DamageKind, Level, MatId, MatchInit, Sim, SimEvent, SuddenDeath, Tables, TickInput,
+    TurnPhase, WindPreset,
+};
+use std::sync::Arc;
+
+fn tables() -> Arc<Tables> {
+    Arc::new(content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap())
+}
+
+fn mat(t: &Tables, name: &str) -> MatId {
+    MatId(t.materials.iter().position(|m| m.name == name).unwrap() as u8)
+}
+
+/// Two players on a stone floor at y 200, with blocks of material above it.
+fn scene(blocks: &[(&str, [u16; 4])]) -> Sim {
+    let t = tables();
+    let mut init = MatchInit::duel(3, &t);
+    init.config.hp = 1_000;
+    init.config.wind = WindPreset::Calm;
+    init.config.phase_ticks.action = Some(100_000);
+    init.config.sudden_death = SuddenDeath {
+        calamity: None,
+        start_round: 8,
+    };
+    init.level = Level::flat(512, 288);
+    init.level.spawns = vec![(100, 199), (400, 199)];
+    let stone = mat(&t, "Stone");
+    for (y, row) in init.level.cells.chunks_mut(512).enumerate() {
+        row.fill(if y >= 200 { stone } else { MatId::AIR });
+        for (name, [x0, y0, x1, y1]) in blocks {
+            if (usize::from(*y0)..=usize::from(*y1)).contains(&y) {
+                row[usize::from(*x0)..=usize::from(*x1)].fill(mat(&t, name));
+            }
+        }
+    }
+    let mut sim = Sim::new(t, &init).unwrap();
+    while sim.turn().phase != TurnPhase::Action {
+        sim.tick(TickInput::default(), &mut vec![]);
+    }
+    sim
+}
+
+fn count(sim: &Sim, name: &str) -> usize {
+    let m = mat(sim.tables(), name);
+    sim.cells().iter().filter(|c| c.mat == m).count()
+}
+
+fn wait(sim: &mut Sim, ticks: u32) -> Vec<SimEvent> {
+    let mut out = vec![];
+    for _ in 0..ticks {
+        sim.tick(TickInput::default(), &mut out);
+    }
+    out
+}
+
+fn pass(sim: &mut Sim) {
+    let end = TickInput {
+        act: Some(Act::EndTurn),
+        ..TickInput::default()
+    };
+    sim.tick(end, &mut vec![]);
+}
+
+#[test]
+fn while_somebody_aims_sand_falls_and_fire_waits() {
+    let mut sim = scene(&[
+        ("Wood", [200, 180, 230, 199]),
+        ("Fire", [200, 176, 230, 179]),
+        ("Smoke", [250, 100, 260, 110]),
+        ("Sand", [300, 100, 310, 110]),
+    ]);
+    let before = ["Wood", "Fire", "Smoke", "Sand"].map(|n| count(&sim, n));
+    assert!(before.iter().all(|n| *n > 0), "{before:?}");
+    assert!(sim.world_stands());
+    wait(&mut sim, 900);
+    assert_eq!(
+        ["Wood", "Fire", "Smoke", "Sand"].map(|n| count(&sim, n)),
+        before
+    );
+    let sand = mat(sim.tables(), "Sand");
+    let lowest = sim.cells().iter().rposition(|c| c.mat == sand).unwrap() / 512;
+    assert_eq!(lowest, 199, "the sand lies on the floor");
+    // The pass sets it going, for five seconds.
+    pass(&mut sim);
+    assert!(!sim.world_stands());
+    let mut ran = 1;
+    while !sim.world_stands() {
+        wait(&mut sim, 1);
+        ran += 1;
+    }
+    assert_eq!(ran, u32::from(sim::WORLD_TICKS_PER_TURN));
+    assert!(count(&sim, "Wood") < before[0]);
+    assert!(count(&sim, "Smoke") < before[2]);
+}
+
+/// However many grains go off, each tick feels one explosion.
+#[test]
+fn a_barrel_of_gunpowder_is_one_explosion_a_tick() {
+    let mut sim = scene(&[
+        ("Gunpowder", [105, 180, 130, 199]),
+        ("Fire", [118, 176, 121, 179]),
+    ]);
+    let powder = sim.tables().materials[usize::from(mat(sim.tables(), "Gunpowder").0)]
+        .name
+        .clone();
+    pass(&mut sim);
+    let mut hits = std::collections::BTreeMap::<u32, (u32, u32)>::new();
+    for tick in 0..300 {
+        for e in wait(&mut sim, 1) {
+            if let SimEvent::Damage {
+                artificer,
+                amount,
+                kind: DamageKind::Blast,
+                ..
+            } = e
+                && artificer.0 == 0
+            {
+                let hit = hits.entry((tick + 1) / sim::DAMAGE_TICK).or_default();
+                hit.0 += u32::from(amount);
+                hit.1 += 1;
+            }
+        }
+    }
+    println!("{powder}: {hits:?}");
+    assert!(!hits.is_empty(), "it went off next to them");
+    assert!(
+        hits.values().all(|(hp, n)| (*hp, *n) == (30, 1)),
+        "{hits:?}"
+    );
+}

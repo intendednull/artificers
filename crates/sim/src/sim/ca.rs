@@ -95,6 +95,8 @@ pub(super) enum Effect {
         share: (u16, u16),
         /// The seat that set it off (damage attribution), `actors::NO_SEAT` for none.
         by: u8,
+        /// Set off by a reaction, not by a shot: its damage belongs to the [`crate::DAMAGE_TICK`].
+        chain: bool,
     },
     /// Next 8 px expanding ring of a shatter blast (`terrain-flux-spec.md` §4.4).
     ShatterWave {
@@ -1206,6 +1208,20 @@ impl Sim {
             return;
         }
         let r = cell_rng(key, x, y);
+        if self.stands {
+            // Only falling and flowing go on. Everything else waits awake for the world's next time.
+            let falls = matches!(info.phase, Phase::Powder | Phase::Liquid);
+            let moved = falls && self.fall_or_flow(m, info, i, ci, x, y, r);
+            if !moved
+                && (flagged
+                    || !falls && info.phase != Phase::Solid
+                    || matches!(info.aux, AuxRole::Lifetime { .. } | AuxRole::Decay { .. })
+                    || (info.row != 0 && self.reactive_neighbour(t, m, i, x, y, info.row, c)))
+            {
+                self.keep_awake(ci, x, y);
+            }
+            return;
+        }
         let mut timer = false;
         let mut c = c;
 
@@ -1273,20 +1289,7 @@ impl Sim {
         // 3. Movement.
         let moved = match info.phase {
             Phase::Solid => false,
-            Phase::Powder | Phase::Liquid => {
-                // The common case inline: a straight fall into a cell this one displaces.
-                if y + 1 < self.state.h
-                    && self.displaces_at(m, info.density, i + usize::from(self.state.w))
-                {
-                    self.swap_down(i, ci, x, y);
-                    if info.phase == Phase::Liquid {
-                        self.record_fall(m, x, y + 1);
-                    }
-                    true
-                } else {
-                    self.fall(m, info, i, ci, x, y, r, info.phase == Phase::Liquid)
-                }
-            }
+            Phase::Powder | Phase::Liquid => self.fall_or_flow(m, info, i, ci, x, y, r),
             Phase::Gas => self.rise(info, i, ci, x, y, r),
             Phase::Energy => {
                 info.density > 0 && (r >> 51) & 3 == 0 && self.rise(info, i, ci, x, y, r)
@@ -1300,6 +1303,32 @@ impl Sim {
                     && self.reactive_neighbour(t, m, i, x, y, info.row, c)))
         {
             self.keep_awake(ci, x, y);
+        }
+    }
+
+    /// One step of a powder or liquid. Returns whether it moved.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn fall_or_flow(
+        &mut self,
+        m: &[MatInfo; 256],
+        info: &MatInfo,
+        i: usize,
+        ci: usize,
+        x: u16,
+        y: u16,
+        r: u64,
+    ) -> bool {
+        // The common case inline: a straight fall into a cell this one displaces.
+        if y + 1 < self.state.h && self.displaces_at(m, info.density, i + usize::from(self.state.w))
+        {
+            self.swap_down(i, ci, x, y);
+            if info.phase == Phase::Liquid {
+                self.record_fall(m, x, y + 1);
+            }
+            true
+        } else {
+            self.fall(m, info, i, ci, x, y, r, info.phase == Phase::Liquid)
         }
     }
 
@@ -1936,6 +1965,7 @@ impl Sim {
             crater_pct: 100,
             share: (0, 1),
             by,
+            chain: true,
         });
     }
 
@@ -1945,11 +1975,16 @@ impl Sim {
     pub(super) fn run_effects(&mut self, out: &mut Vec<SimEvent>) {
         let tables = self.tables.clone();
         let mut next_tick: Vec<Effect> = Vec::new();
+        let mut held: Vec<Effect> = Vec::new();
         for _ in 0..EFFECTS_PER_TICK {
             let Some(e) = self.state.effects.pop_front() else {
                 break;
             };
             match e {
+                // Reactions wait while the world stands.
+                Effect::Explode { chain: true, .. } | Effect::Conduct { .. } if self.stands => {
+                    held.push(e);
+                }
                 Effect::Explode {
                     x,
                     y,
@@ -1959,6 +1994,7 @@ impl Sim {
                     crater_pct,
                     share,
                     by,
+                    chain,
                 } => {
                     if let Some(cont) = self.explode(&tables, x, y, blast, crater_pct, by, out) {
                         next_tick.push(cont);
@@ -1971,6 +2007,7 @@ impl Sim {
                         crater_pct,
                         share,
                         by,
+                        chain,
                         out,
                     );
                 }
@@ -1997,6 +2034,9 @@ impl Sim {
                 }
                 Effect::Conduct { x, y } => self.conduct(&tables, x, y),
             }
+        }
+        for e in held.into_iter().rev() {
+            self.state.effects.push_front(e);
         }
         for e in next_tick {
             self.enqueue(e);

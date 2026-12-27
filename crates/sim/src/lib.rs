@@ -89,13 +89,17 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 42;
+pub const SIM_VERSION: u32 = 43;
 
-/// Most damage over time a player takes until their own turn ends: everything they stand in, cells
-/// and clouds together, and statuses such as Burning at turn start. Turn-based matches only: in a
-/// Live Trial you can always walk out. Blasts, hits, falls, an Oiled coat catching fire and the
-/// tide are not part of it.
-pub const LINGER_LIMIT: u16 = 100;
+/// The one tick on which the world hurts, for every kind of damage and in every mode. Within a tick each
+/// [`DamageKind`] takes only its strongest hit; different kinds add up. Hits land at once: a stronger one
+/// later in the tick adds the difference. Direct hits, falls and a shot's own blast are not part of it.
+pub const DAMAGE_TICK: u32 = TICKS_PER_SECOND / 2;
+
+/// How long reactions, fire, gas and the damage of the world run after a cast or a pass, however long the
+/// player thought. While a shot is still in flight they go on, and for [`WORLD_AFTER_LANDING`] more.
+pub const WORLD_TICKS_PER_TURN: u16 = LIVE_FIELD_TICKS_PER_TURN;
+pub const WORLD_AFTER_LANDING: u16 = 60;
 
 /// Pixels a grounded artificer walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;

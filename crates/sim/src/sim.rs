@@ -158,6 +158,8 @@ pub struct Sim {
     /// Same isolation rules as the render-dirty rectangles.
     ball_traces: VecDeque<(u32, crate::view::BallTrace)>,
     warps: VecDeque<(u32, crate::Px, crate::view::WarpLanding)>,
+    /// [`Sim::world_stands`] for this tick. Not state.
+    stands: bool,
     /// Tick-local work budget shared by all trigger chains.
     emissions_left: u16,
     /// Optional non-state phase profiler clock (nanoseconds from the harness).
@@ -594,6 +596,7 @@ impl Sim {
             line_flashes: VecDeque::new(),
             ball_traces: VecDeque::new(),
             warps: VecDeque::new(),
+            stands: false,
             emissions_left: 256,
             #[cfg(feature = "profile")]
             prof_clock: None,
@@ -685,6 +688,8 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_start();
         self.announce(out);
+        self.stands = self.world_stands();
+        self.start_damage_tick();
 
         // 1. Input: applied only on interactive ticks.
         let intent = match needs {
@@ -700,6 +705,12 @@ impl Sim {
             _ => None,
         };
         let panic = self.state.turn.phase == TurnPhase::Retreat;
+        // A cast sets the world going at once.
+        self.stands = self.world_stands();
+        let before = active.and_then(|id| self.artificer_index(id)).map(|i| {
+            let w = &self.state.artificers[i];
+            (i, (w.x, w.y))
+        });
 
         // 2. Artificers; 3. bodies; 4. effects, up to budget; 5. the automaton (its reactions queue
         // effects for next tick); 6. artificer–world contact; 7. the turn machine.
@@ -718,7 +729,11 @@ impl Sim {
         self.ca_step();
         #[cfg(feature = "profile")]
         self.prof_mark(4);
-        self.contact_artificers(out);
+        let mover = before.and_then(|(i, at)| {
+            let w = &self.state.artificers[i];
+            ((w.x, w.y) != at).then_some(w.id)
+        });
+        self.contact_artificers(mover, out);
         self.burn_final_tide(out);
         #[cfg(feature = "profile")]
         self.prof_mark(5);

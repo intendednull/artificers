@@ -3654,6 +3654,7 @@ impl Sim {
                 crater_pct: n.crater_pct,
                 share: (n.ray, n.share),
                 by: self.seat_byte(b.owner),
+                chain: false,
             });
         }
         let gas_by = self.seat_byte(b.owner);
@@ -4399,6 +4400,7 @@ impl Sim {
                     power_pct: b.node.power_pct,
                     crater_pct: b.node.crater_pct,
                     share: (b.node.ray, b.node.share),
+                    chain: false,
                 });
             }
             self.place_field(b, end.0, end.1, by);
@@ -4855,7 +4857,7 @@ impl Sim {
             {
                 let cold = &mut w.stains[StatusKind::Chilled as usize];
                 *cold = cold.saturating_add(chill).min(100);
-                w.stains[StatusKind::Burning as usize] = 0;
+                status::cure(w, StatusKind::Burning);
                 status::report(&t, w, &before[i], out);
             }
         }

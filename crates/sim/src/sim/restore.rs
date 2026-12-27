@@ -285,6 +285,9 @@ impl Sim {
     }
 }
 
+/// More than any hit of a [`crate::DAMAGE_TICK`] can be.
+const MAX_TICK_HIT: u16 = 10_000;
+
 fn validate_config(cfg: &MatchConfig) -> Result<(), RestoreError> {
     let pt = cfg.phase_ticks;
     if cfg.hp == 0
@@ -387,6 +390,16 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
         || usize::from(t.cast_spell) >= SLOTS
         || t.tide > s.h
         || usize::from(t.teams_at_start) > MAX_SEATS
+        || t.world > t.world_end
+        || t.world_end
+            > t.world
+                .max(crate::WORLD_TICKS_PER_TURN - crate::WORLD_AFTER_LANDING)
+                + crate::WORLD_AFTER_LANDING
+        || (t.world_end > 0
+            && matches!(
+                t.phase,
+                TurnPhase::Sandbox | TurnPhase::TurnIntro | TurnPhase::Action
+            ))
     {
         return Err(RestoreError::Malformed);
     }
@@ -441,10 +454,9 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
             || w.jump.grace > JUMP_GRACE_TICKS
             || w.jump.early > JUMP_EARLY_TICKS
             || (w.jump.rising && !w.jump.held)
-            || w.contact_acc > 10_000
-            || w.capped_contact > 1_000
-            || w.lingered > crate::LINGER_LIMIT
-            || (w.lingered > 0 && s.live.is_some())
+            || w.dealt.iter().any(|&n| n > MAX_TICK_HIT)
+            || u32::from(w.afflicted) >> STATUS_KINDS != 0
+            || (w.afflicted != 0 && s.live.is_some())
             || w.reel
                 > if w.travel.pull_pct != 0 {
                     super::travel::GRAPPLE_TICKS
@@ -881,6 +893,7 @@ fn validate_effect(
             crater_pct,
             share,
             by,
+            chain: _,
         } => {
             if x >= w
                 || y >= h
@@ -1060,16 +1073,45 @@ mod tests {
     }
 
     #[test]
-    fn lingering_damage_stays_within_its_limit_and_out_of_live_trials() {
+    fn the_world_clock_and_the_damage_of_a_tick_stay_in_their_bounds() {
         let tables = Arc::new(Tables::phase1_stub());
-        let set = |n: u16| move |s: &mut Snapshot| s.state.artificers[0].lingered = n;
         let sim = base_duel(&tables);
-        let limit = crate::LINGER_LIMIT;
-        assert!(round_trip_mutated(&tables, &sim, set(limit)).is_ok());
-        assert!(round_trip_mutated(&tables, &sim, set(limit + 1)).is_err());
         let live = base_live(&tables);
-        assert!(round_trip_mutated(&tables, &live, set(0)).is_ok());
-        assert!(round_trip_mutated(&tables, &live, set(1)).is_err());
+        let ok =
+            |sim: &Sim, set: &dyn Fn(&mut Snapshot)| round_trip_mutated(&tables, sim, set).is_ok();
+        assert!(ok(&sim, &|s| s.state.artificers[0].dealt = [MAX_TICK_HIT; 5]));
+        assert!(!ok(&sim, &|s| s.state.artificers[0].dealt[4] = MAX_TICK_HIT + 1));
+        assert!(ok(&sim, &|s| s.state.artificers[0].afflicted =
+            (1 << STATUS_KINDS) - 1));
+        assert!(!ok(&sim, &|s| s.state.artificers[0].afflicted =
+            1 << STATUS_KINDS));
+        assert!(!ok(&live, &|s| s.state.artificers[0].afflicted = 1));
+        let clock = |phase, world, end| {
+            move |s: &mut Snapshot| {
+                s.state.turn.phase = phase;
+                (s.state.turn.world, s.state.turn.world_end) = (world, end);
+            }
+        };
+        let turn = crate::WORLD_TICKS_PER_TURN;
+        for (world, end, fine) in [
+            (0, 0, true),
+            (0, turn, true),
+            (turn, turn, true),
+            (turn, turn + 60, true),
+            (5, 4, false),
+            (0, turn + 1, false),
+            (turn, turn + 61, false),
+        ] {
+            assert_eq!(
+                ok(&sim, &clock(TurnPhase::Chaos, world, end)),
+                fine,
+                "{world} of {end}"
+            );
+        }
+        assert!(
+            !ok(&sim, &clock(TurnPhase::Action, 0, turn)),
+            "nothing runs while somebody aims"
+        );
     }
 
     fn valid_body(sim: &Sim) -> Body {
@@ -1509,6 +1551,7 @@ mod tests {
                     crater_pct: 100,
                     share: (0, 1),
                     by: 0,
+                    chain: false,
                 });
             })
             .unwrap_err(),

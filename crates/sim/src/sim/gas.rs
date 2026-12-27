@@ -40,12 +40,13 @@ const SCALD_DENSITY: u16 = 1100;
 const CHOKE_DENSITY: u16 = 900;
 /// Health a second a dense cloud takes: flame, steam and brine. Below Lava's 15 (SIM 37).
 pub const CLOUD_DAMAGE: [(&str, u16, DamageKind); 3] = [
-    ("flame cloud", 12, DamageKind::Burn),
-    ("steam cloud", 10, DamageKind::Burn),
-    ("brine cloud", 8, DamageKind::Choke),
+    ("flame cloud", 6, DamageKind::Burn),
+    ("steam cloud", 5, DamageKind::Burn),
+    ("brine cloud", 4, DamageKind::Choke),
 ];
-/// Health that lightning running through a conducting fog takes, before the double for a wet target.
-pub const FOG_LIGHTNING: u16 = 26;
+/// Health that lightning running through a conducting fog takes in one [`crate::DAMAGE_TICK`], however often it
+/// strikes, before the double for a wet target.
+pub const FOG_LIGHTNING: u16 = 10;
 /// Hard velocity clamp in fixed-point coarse cells/tick (`4.0` cells/tick).
 pub const MAX_VEL: i32 = 4 * FX_ONE;
 /// Hard pressure clamp (prevents runaway on extreme blasts).
@@ -2261,7 +2262,7 @@ impl Sim {
             .collect();
         let t = self.tables.clone();
         for wi in shock_targets {
-            status::hurt(
+            status::tick(
                 &t,
                 &mut self.state.artificers[wi],
                 FOG_LIGHTNING,
@@ -2293,11 +2294,10 @@ impl Sim {
         let flame = flame_c.max(flame_f).max(flame_h) >= BURN_DENSITY;
         let brine = brine_c.max(brine_f) >= CHOKE_DENSITY;
         let harm = |k: usize, on: bool, stain: StatusKind| {
-            let (_, hps, kind) = CLOUD_DAMAGE[k];
+            let (_, hit, kind) = CLOUD_DAMAGE[k];
             on.then_some(Harm {
-                hps,
+                hit,
                 kind,
-                cap: None,
                 cause: DamageCause::Status { stain: stain as u8 },
                 by,
             })
@@ -2313,6 +2313,10 @@ impl Sim {
     /// & statuses using head/centre/feet sampling, and ignites flammable CA cells (Opus S1, S3, S4, S6).
     pub(super) fn step_gas(&mut self, out: &mut Vec<SimEvent>) {
         if self.state.gas.is_none() {
+            return;
+        }
+        if self.stands {
+            self.count_field_turn();
             return;
         }
         let (w, h) = (self.state.w, self.state.h);
@@ -3519,6 +3523,7 @@ mod tests {
                         share: (0, 1),
                         crater_pct: 100,
                         by: NO_SEAT,
+                        chain: false,
                     });
                     sim.gas_on_explosion(i32::from(x), i32::from(h) - 40, 12, 0);
                     let c = sim.state.cells[sim.idx(x, h - 30)];

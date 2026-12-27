@@ -604,6 +604,21 @@ impl Sim {
         changes
     }
 
+    /// While the world stands a field only counts its turns, at the start of each.
+    pub(super) fn count_field_turn(&mut self) {
+        let turn = &self.state.turn;
+        if turn.phase != TurnPhase::TurnIntro || turn.ticks_in_phase != 0 {
+            return;
+        }
+        if let Some(g) = self.state.gas.as_mut() {
+            g.sustain(true);
+            g.effects.anchors.retain_mut(|a| {
+                a.left = a.left.saturating_sub(1);
+                a.left != 0
+            });
+        }
+    }
+
     pub(super) fn step_phenomena(&mut self, lava: MatId) {
         let turn = &self.state.turn;
         let advance = turn.phase == TurnPhase::Sandbox

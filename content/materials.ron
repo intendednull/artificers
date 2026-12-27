@@ -115,7 +115,7 @@
     tags: [Igniter, Hazard],
     aux: Lifetime(90, 200, Ash),                      // TUNE(neon) ticks; "cools into Ash"
     stain: Some((kind: Burning, rate: 15)),           // TUNE(neon)
-    contact_damage: Some((hp_per_second: 3, kind: Burn, turn_cap: Some(20))), // Neon P3b: 6 → 3; Fire+Ember ≤ 20 HP/wizard/turn
+    contact_damage: Some((per_tick: 2, kind: Burn)),
     render: (palette: ["#B83214", "#F06418", "#FFD059"], glow: "#FF6A1A", emissive: 75, anim: Flicker),
     obs: (priority: 9, hazard: Burn),
   ),
@@ -166,7 +166,7 @@
     tags: [Corrosive, Hazard],
     aux: Budget(6),                                   // C4: 4 → 6 (reliable floor-breaching holes)
     stain: Some((kind: Corroding, rate: 12)),
-    contact_damage: Some((hp_per_second: 4, kind: Corrode)), // TUNE(neon): CD says "4 HP/tick" (= 240/s); tech example uses 4/s
+    contact_damage: Some((per_tick: 3, kind: Corrode)),
     render: (palette: ["#3A8C18", "#6CE026", "#C7FF66"], glow: "#80FF33", emissive: 85, edge: Soft, anim: Bubble, pattern: Clumps),
     obs: (priority: 8, hazard: Corrode),
   ),
@@ -175,7 +175,7 @@
     phase: Liquid, density: 200, flow: 1,             // "viscous, slow-flowing"; flow TUNE(neon)
     tags: [Igniter, Hazard, LongWait],                // spells that place it wait at least 30 s
     stain: Some((kind: Burning, rate: 40)),           // TUNE(neon)
-    contact_damage: Some((hp_per_second: 15, kind: Burn)), // SIM 37: 30 → 15; still the worst to stand in
+    contact_damage: Some((per_tick: 8, kind: Burn)),
     render: (palette: ["#A31B0B", "#E84C14", "#FFBF36"], glow: "#FF5514", emissive: 100, anim: Crust, pattern: Clumps),
     obs: (priority: 10, hazard: Burn),
   ),
@@ -219,7 +219,7 @@
     tags: [Hazard],
     aux: Decay(0.0004, Air),                          // TUNE(neon) mean ~42 s: must outlast a turn (CD "Bunker Buster")
     stain: Some((kind: Choking, rate: 14)),           // TF-Sim-Polish: chokes bunker campers
-    contact_damage: Some((hp_per_second: 4, kind: Choke)),
+    contact_damage: Some((per_tick: 2, kind: Choke)),
     render: (palette: ["#244F27", "#43943E", "#8CE063"], alpha: 60, glow: "#5EDB4F", emissive: 45, anim: Wisp),
     obs: (priority: 8, hazard: Choke),
   ),
@@ -239,7 +239,7 @@
     tags: [Igniter, Hazard],
     aux: Lifetime(12, 30, Air),                       // TUNE(neon) "short-lived"
     stain: Some((kind: Burning, rate: 25)),           // TUNE(neon)
-    contact_damage: Some((hp_per_second: 6, kind: Burn, turn_cap: Some(20))), // Neon P3b: 12 → 6; Fire+Ember ≤ 20 HP/wizard/turn
+    contact_damage: Some((per_tick: 3, kind: Burn)),
     render: (palette: ["#CC2914", "#FF771A", "#FFF07A"], glow: "#FF8C24", emissive: 100, anim: Flicker),
     obs: (priority: 10, hazard: Burn),
   ),
@@ -248,7 +248,7 @@
     phase: Energy,
     tags: [Hazard],
     aux: Lifetime(4, 8, Air),                         // TUNE(neon) "transient pulse"
-    contact_damage: Some((hp_per_second: 12, kind: Shock)), // SIM 37: 60 → 12
+    contact_damage: Some((per_tick: 5, kind: Shock)),
     render: (palette: ["#2EA8FF", "#99F0FF", "#FFFFFF"], glow: "#7DF2FF", emissive: 100, anim: Arc),
     obs: (priority: 10, hazard: Shock),
   ),
