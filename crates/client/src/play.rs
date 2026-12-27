@@ -2797,7 +2797,8 @@ impl Net {
                 }
             }
         }
-        let (tick, stats) = (sim.tick_count(), *sim.stats());
+        let (tick, mut stats) = (sim.tick_count(), *sim.stats());
+        catch_up::mark_walking_tick(&mut stats, t.phase, t.ticks_in_phase);
         let calamity = self.m.as_ref().and_then(|m| m.calamity);
         let mine = flags.turn_began.is_some_and(|s| self.human_seat(s));
         let now = tick_callout(&flags, catching_up, calamity, mine);

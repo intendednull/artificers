@@ -19,6 +19,15 @@ const RECENT_TICKS: usize = TICKS_PER_SECOND as usize / 2;
 /// The longest catch-up that counts as a freeze: three seconds.
 const FREEZE_TICKS: u32 = 3 * TICKS_PER_SECOND;
 
+/// The world clock stands while aiming. Stamp its separate movement
+/// boundaries on the renderer's copy before quiet ticks are dropped.
+/// Contact happened before the phase age advanced on this step.
+pub(super) fn mark_walking_tick(stats: &mut TickStats, phase: sim::TurnPhase, age: u32) {
+    if phase == sim::TurnPhase::Action && age > 0 && (age - 1).is_multiple_of(sim::DAMAGE_TICK) {
+        stats.damage_tick = true;
+    }
+}
+
 /// One tick's worth for the renderer, the sound and the callouts.
 pub(super) struct Shown {
     pub tick: u32,
@@ -165,6 +174,40 @@ mod tests {
 
     fn all(held: &mut Held) -> Vec<SimEvent> {
         held.release().flat_map(|t| t.events).collect()
+    }
+
+    #[test]
+    fn walking_hits_keep_their_half_seconds_after_quiet_steps_are_dropped() {
+        let mut held = Held::default();
+        for tick in 1..=90 {
+            let mut stats = TickStats::default();
+            mark_walking_tick(&mut stats, sim::TurnPhase::Action, tick);
+            let mut events = vec![];
+            if [28, 32].contains(&tick) {
+                let mut damage = hit(0, 5);
+                if let SimEvent::Damage { ticked, .. } = &mut damage {
+                    *ticked = true;
+                }
+                events.push(damage);
+            }
+            held.push(Shown {
+                tick,
+                stats,
+                events,
+                callout: None,
+            });
+        }
+        let mut buckets = Vec::new();
+        let mut bucket = 0;
+        for s in held.release() {
+            if s.stats.damage_tick {
+                bucket = s.tick;
+            }
+            if !s.events.is_empty() {
+                buckets.push((s.tick, bucket));
+            }
+        }
+        assert_eq!(buckets, [(28, 1), (32, 31)]);
     }
 
     #[test]
