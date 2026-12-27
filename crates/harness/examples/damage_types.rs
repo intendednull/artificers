@@ -584,6 +584,83 @@ fn discharge(t: &Arc<Tables>, seed: u64, line: Option<i32>) -> [u32; 4] {
     [shock, peak, arc, direct]
 }
 
+// Short combinations first. Repeat the payload when the budget allows,
+// then spread the remaining Size levels across the copies.
+const MIXES: &[(&str, &str, &str)] = &[
+    ("storm", "ball", "liquid:Acid gas element:Electricity"),
+    ("fog", "ball", "liquid:Acid gas element:Slime"),
+    ("scald", "ball", "liquid:Lava gas element:Acid"),
+    ("charged", "ball", "liquid:Lava gas element:Electricity"),
+    ("fumes", "ball", "liquid:Lava gas element:Slime"),
+    ("steam", "ball", "liquid:Acid gas element:Water"),
+    (
+        "thunder",
+        "ball element:Gunpowder",
+        "ball explosive gas element:Electricity",
+    ),
+    (
+        "fire",
+        "ball element:Gunpowder",
+        "ball explosive gas element:Fire",
+    ),
+    (
+        "slag",
+        "ball element:Gunpowder",
+        "ball explosive liquid:Lava",
+    ),
+    (
+        "etch",
+        "ball element:Gunpowder",
+        "ball explosive liquid:Acid",
+    ),
+    (
+        "smoke",
+        "ball element:Gunpowder",
+        "ball explosive gas element:Slime",
+    ),
+    ("arc", "ball", "liquid:Acid line element:Electricity"),
+    ("flare", "ball", "liquid:Lava line element:Electricity"),
+    (
+        "flash",
+        "ball",
+        "liquid:Acid gas element:Slime line element:Electricity",
+    ),
+    (
+        "spark",
+        "ball element:Gunpowder",
+        "gas element:Electricity line element:Electricity",
+    ),
+    ("pool", "ball", "liquid:Acid liquid:Lava"),
+    (
+        "boil",
+        "ball",
+        "liquid:Lava liquid:Acid gas element:Electricity",
+    ),
+    (
+        "vent",
+        "ball create_terrain:Gunpowder",
+        "ball volcano gas element:Acid",
+    ),
+];
+
+fn mix(t: &Tables, points: u16, head: &str, payload: &str) -> String {
+    let price = |text: &str| sim::spell_points(t, &content::starter::recipe(t, 0, text).unwrap().0);
+    let make = |n: usize| format!("{head} on_impact{}", format!(" {payload}").repeat(n));
+    let n = (1..=3).rev().find(|&n| price(&make(n)) <= points).unwrap();
+    let left = points - price(&make(n));
+    let range = if left % 2 == 1 { " range_up" } else { "" };
+    let mut recipe = format!("{head}{range} on_impact");
+    for i in 0..n {
+        recipe.push(' ');
+        recipe.push_str(payload);
+        for _ in (i..usize::from(left / 2)).step_by(n) {
+            recipe.push_str(" size_up");
+        }
+    }
+    assert_eq!(price(&recipe), points, "{recipe}");
+    recipe
+}
+
 fn main() {
     let (t, _) = harness::play::content().unwrap();
     let args: Vec<_> = std::env::args().collect();
@@ -609,6 +686,21 @@ fn main() {
     } else {
         suite
     };
+    if suite == "mixes" {
+        let mut i = 0;
+        for &(points, _) in SETS {
+            for &(label, head, payload) in MIXES {
+                let recipe = mix(&t, points, head, payload);
+                for turns in [false, true] {
+                    if i % parts == part {
+                        shot(&t, &recipe, label, turns, seed, 100, false);
+                    }
+                    i += 1;
+                }
+            }
+        }
+        return;
+    }
     if suite == "matches" {
         return matches(&t, part, parts, seed);
     }
@@ -866,6 +958,9 @@ mod tests {
                     "{s}"
                 );
             };
+            for &(_, head, payload) in MIXES {
+                check(mix(&t, points, head, payload));
+            }
             for (_, with) in FILLS {
                 check(fill(serial, with));
                 check(fill(&serial.replace("on_expire", "when_near"), with));
