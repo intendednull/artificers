@@ -36,7 +36,7 @@ fn attack(book: &str, arena: Option<&str>) -> (u8, &'static str) {
         "Volta" => "Bank off a wall",
         "Vial" => "Lob past cover",
         "Geoclast" => "Bury a route",
-        "Zephyr" => "Fire into Shock Fog",
+        "Zephyr" => "Charge a pool",
         _ => "Aim at a ledge",
     };
     let arena = arena.unwrap_or_default();
@@ -96,7 +96,7 @@ fn attack(book: &str, arena: Option<&str>) -> (u8, &'static str) {
     }
 }
 
-fn first_moves(name: &str, arena: Option<&str>) -> Option<[OpeningMove; 3]> {
+fn first_moves(name: &str, arena: Option<&str>, mode: sim::MatchMode) -> Option<[OpeningMove; 3]> {
     let (slot, tip) = attack(name, arena);
     let attack = OpeningMove {
         slot,
@@ -140,7 +140,7 @@ fn first_moves(name: &str, arena: Option<&str>) -> Option<[OpeningMove; 3]> {
             OpeningMove {
                 slot: 3,
                 role: "Bolt",
-                tip: "Fire into Shock Fog",
+                tip: if mode == sim::MatchMode::Live { "Fire into Shock Fog" } else { "Charge a pool" },
             },
         ],
         _ => return None,
@@ -1174,7 +1174,7 @@ impl UiModel {
             .iter()
             .find(|p| p.spells[..4] == book.spells[..4])
             .and_then(|p| {
-                let moves = first_moves(&p.name, arena)?;
+                let moves = first_moves(&p.name, arena, room.config.mode)?;
                 // The attack can be one of the later shortcuts, which the player may have changed.
                 let same = |m: &OpeningMove| {
                     let spell = |b: &sim::Spellbook| b.slot(m.slot).map(|(s, _)| s.0.clone());
@@ -1183,7 +1183,7 @@ impl UiModel {
                 if moves.iter().all(same) {
                     Some(moves)
                 } else {
-                    first_moves(&p.name, None)
+                    first_moves(&p.name, None, room.config.mode)
                 }
             })
     }

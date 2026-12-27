@@ -397,7 +397,7 @@ mod tests {
         for (map, book, expected) in [
             ("The Drowned Apothecary", "Ignis", "Aim straight at them"),
             ("Gallows Bridges", "Ignis", "Try 57° · 100%"),
-            ("Skyforge Aqueducts", "Vial", "Try 23° · 100%"),
+            ("Skyforge Aqueducts", "Vial", "Try 24° · 100%"),
             ("Skyforge Aqueducts", "Geoclast", "Try 24° · 100%"),
             ("Mossfall Vale", "Geoclast", "Drain the pond"),
             ("Helix Laboratory", "Ignis", "Break a vessel"),
@@ -504,7 +504,7 @@ mod tests {
             let tips = sh.model.lobby_openers().unwrap();
             if name == "Zephyr" {
                 assert_eq!(tips[2].role, "Bolt");
-                assert_eq!(tips[2].tip, "Fire into Shock Fog");
+                assert_eq!(tips[2].tip, "Charge a pool");
             }
             for (hint, expected) in tips.iter().zip(expected) {
                 let (spell, _) = book.slot(hint.slot).unwrap();
@@ -514,6 +514,12 @@ mod tests {
                     expected
                 );
                 assert!(!sim::legacy_ultimate(&cat.tables, &spell.0));
+            }
+            if name == "Zephyr" {
+                let mut live = sh.model.room().unwrap().lobby.clone();
+                live.config.mode = sim::MatchMode::Live;
+                sh.act(UiAction::LobbyChanged(Box::new(live)));
+                assert_eq!(sh.model.lobby_openers().unwrap()[2].tip, "Fire into Shock Fog");
             }
         }
     }

@@ -16,10 +16,10 @@ to shoot outward. Standing on the opposite ledge mirrors the shot.
 
 | Arena | Book and spell | Aim | Visible result |
 | --- | --- | --- | --- |
-| Mossfall Vale | Geoclast · Drill Bit | Inward, 7° down | 11° / 100% (shortcut 2) |
-| Helix Laboratory | Ignis · Firebomb | Outward, 15° up | 26° / 100% (shortcut 2) |
-| Cinder Rail | Ignis · Firebomb | Outward, 23° up | 15° / 100% (shortcut 2) |
-| Sunken Orchard | Ignis · Firebomb | Inward, 25° up | 23° / 100% (shortcut 2) |
+| Mossfall Vale | Geoclast · Drill Bit | Inward, 7° down | The pond drains through the thin floor. |
+| Helix Laboratory | Ignis · Firebomb | Outward, 15° up | Acid pours out of the upper crystal vessel. |
+| Cinder Rail | Ignis · Firebomb | Outward, 23° up | The powder wagon starts a chain of explosions. |
+| Sunken Orchard | Ignis · Firebomb | Inward, 25° up | Wood burns on the far side of the gap. |
 
 The `a_starter_can_trigger_each_landmark_from_either_side` test uses the
 shipped maps and workshop books, both opening seats and the gravity of
@@ -32,24 +32,25 @@ The lobby leaves the shot up to the player.
 Stand still, face the opponent, aim above the horizontal and use the listed power, with shortcut 3 unless the table
 names another. On **Step in**, walk a third of a second towards the middle and stop before casting. "Aim straight at
 them" means the pointer on the rival. "advice" means that no shot was found that keeps the promise below, so the
-card gives general advice without a number. Zephyr teaches Shock Fog and Updraft, then firing Storm Dart into the fog with shortcut 4.
+card gives general advice without a number. Zephyr teaches Shock Fog, Updraft and Storm Dart. In a duel aim Storm Dart at water to
+charge it in one shot. In Live, cast Shock Fog and fire Storm Dart into the cloud before it drifts away.
 
 | Arena | Ignis | Volta | Vial | Geoclast |
 | --- | --- | --- | --- | --- |
 | Acid Catacombs | 44° / 100% (shortcut 1) | 10° / 100% | 13° / 100% (shortcut 2) | 21° / 100% |
 | Alchemist's Cistern | 32° / 100% | 17° / 100% | 17° / 100% | 17° / 100% |
 | Belltower Foundry | Aim straight at them (shortcut 1) | advice | Step in / 18° full (shortcut 7) | advice |
-| Cinder Rail | Ignite a wagon | 15° / 100% | 20° / 100% (shortcut 2) | 15° / 100% |
+| Cinder Rail | Ignite a wagon | 15° / 100% | 15° / 100% (shortcut 2) | 15° / 100% |
 | Crystal Conduit | Aim straight at them (shortcut 1) | advice | advice | advice |
 | Drowned Apothecary | Aim straight at them (shortcut 1) | advice | advice | advice |
 | Frozen Reliquary | 26° / 100% | 13° / 100% | 11° / 100% (shortcut 2) | 18° / 100% |
 | Gallows Bridges | 57° / 100% | 41° / 100% (shortcut 5) | 37° / 100% | 70° / 92% (shortcut 7) |
-| Helix Laboratory | Break a vessel | 17° / 100% | 32° / 100% (shortcut 2) | 33° / 100% |
-| Mossfall Vale | 28° / 100% | 17° / 100% | 17° / 100% (shortcut 2) | Drain the pond |
+| Helix Laboratory | Break a vessel | 17° / 100% | 26° / 100% (shortcut 2) | 33° / 100% |
+| Mossfall Vale | 28° / 100% | 17° / 100% | 11° / 100% (shortcut 2) | Drain the pond |
 | Obsidian Spire | 24° / 100% | 17° / 90% | 9° / 100% (shortcut 2) | 13° / 100% (shortcut 7) |
 | Powder Mill | Step in / 39° full | 36° / 100% (shortcut 5) | 30° / 100% (shortcut 7) | 27° / 92% (shortcut 6) |
 | Skyforge Aqueducts | 24° / 100% (shortcut 5) | 23° / 100% | 24° / 100% (shortcut 6) | 24° / 100% |
-| Sunken Orchard | Burn a branch | 25° / 100% (shortcut 5) | 25° / 100% (shortcut 2) | 25° / 100% (shortcut 7) |
+| Sunken Orchard | Burn a branch | 25° / 100% (shortcut 5) | 23° / 100% (shortcut 2) | 25° / 100% (shortcut 7) |
 | Volcanic Forge | Aim straight at them (shortcut 1) | advice | advice | advice |
 
 Every number is measured from the starting places of today, on SIM 44, with rustc 1.97.1. It hits a rival who

@@ -241,3 +241,40 @@ fn a_save_in_mid_crossing_goes_on_the_same() {
     }
     assert_eq!(sim.state_hash(), again.state_hash());
 }
+
+/// Zephyr's duel card promises something that works before the rival gets a turn.
+#[test]
+fn zephyr_charges_a_pool_with_storm_dart_on_turn_one() {
+    let t = tables();
+    let (book, names) = content::starter::books(&t)
+        .unwrap()
+        .into_iter()
+        .find(|(b, _)| b.name == "Zephyr")
+        .unwrap();
+    assert_eq!(names[3], "Storm Dart");
+    let mut init = MatchInit::duel(2, &t);
+    init.config.wind = WindPreset::Calm;
+    init.level = level("Water");
+    init.level.spawns = vec![(130, FLOOR as u16), (500, FLOOR as u16)];
+    init.seats[0].spellbook = book;
+    let mut sim = Sim::new(t, &init).unwrap();
+    let mut events = Vec::new();
+    while !matches!(sim.needs(), Needs::Input(_)) {
+        sim.tick(TickInput::default(), &mut events);
+    }
+    assert_eq!(sim.needs(), Needs::Input(sim::SeatId(0)));
+    for tick in 0..40 {
+        let input = TickInput {
+            aim: (65_536 * 352 / 360) as u16,
+            act: (tick == 0).then_some(Act::Cast { slot: 3, power: 100 }),
+            ..TickInput::default()
+        };
+        events.clear();
+        sim.tick(input, &mut events);
+        if pit(&sim).2 > 0 {
+            assert_eq!(sim.turn().turn, 0);
+            return;
+        }
+    }
+    panic!("Storm Dart left the pool uncharged");
+}
