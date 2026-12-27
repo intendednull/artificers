@@ -538,6 +538,10 @@ function ensureContext() {
   sfxLimiter.attack.value = 0.002;
   sfxLimiter.release.value = 0.12;
   sfxLimiter.connect(master);
+  // Capture only the game's effects bus, never input devices or music.
+  const fxCapture = ctx.createMediaStreamDestination();
+  sfxLimiter.connect(fxCapture);
+  window.__damageAudio = fxCapture.stream;
   for (const name of ['Music', 'Ambience', 'Sfx', 'Ui']) {
     const gain = ctx.createGain();
     gain.connect(name === 'Sfx' ? sfxLimiter : master);

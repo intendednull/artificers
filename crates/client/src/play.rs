@@ -261,7 +261,29 @@ pub fn real_catalog() -> Arc<Catalog> {
 /// The shipped maps, unpacked once for the first scene, the catalog and the rooms.
 pub(crate) fn built_in_maps() -> &'static [(&'static str, content::LevelData)] {
     static MAPS: OnceLock<Vec<(&'static str, content::LevelData)>> = OnceLock::new();
-    MAPS.get_or_init(|| content::builtin::levels().unwrap_or_else(|e| panic!("levels: {e:?}")))
+    MAPS.get_or_init(|| {
+        let mut levels=content::builtin::levels().unwrap();
+        // Film fixture. A shallow basin on each side, with acid suspended above
+        // the spawn clearance. The real simulation settles it during aiming.
+        for (_,map) in &mut levels {
+            if map.meta.title!="The Drowned Apothecary" {continue;}
+            let w=usize::from(map.w);
+            for &[x,y] in map.meta.spawns.iter().take(2) {
+                let x=usize::from(x);
+                let y=usize::from(y);
+                let a=x.saturating_sub(39).max(1);
+                let b=(x+39).min(w-2);
+                for row in y-39..=y+2 {
+                    for col in a..=b{
+                        map.cells[row*w+col]=sim::MatId(if row>y || ((col==a || col==b)&&row+9>y) {1}
+                            else if row+24<=y && row+30>=y {17}
+                            else {0});
+                    }
+                }
+            }
+        }
+        levels
+    })
 }
 
 fn build_catalog() -> Result<Catalog, String> {
