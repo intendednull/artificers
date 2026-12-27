@@ -2199,7 +2199,10 @@ fn spawn_forge_top_compact(
         let s = id.as_str();
         let is_save = s == "btn.craft.duel" || (s == "btn.craft.save_back" && !has_duel);
         if is_save && !feedback_placed && live.is_some() {
-            hideout::inline_feedback_pill(rg, ctx, snap, live);
+            // On the smallest phones it would push Save off the screen. The Lab has it too.
+            if ctx.usable_viewport().x >= 720. {
+                hideout::inline_feedback_pill(rg, ctx, snap, live);
+            }
             feedback_placed = true;
         }
         let short: Option<String> = match s {

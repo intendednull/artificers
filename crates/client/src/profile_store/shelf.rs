@@ -139,8 +139,8 @@ fn reordered(a: &[Key], b: &[Key]) -> bool {
     common(a, &sb) != common(b, &sa)
 }
 
-/// Builds the merged list: `first` decides the order, books of `second` go behind the book they
-/// followed there, and any others go to the end.
+/// Builds the merged list: `first` decides the order, books of `second` go beside their
+/// neighbours there, and any others go to the end.
 fn weave(
     first: &[CodexPlace],
     second: &[CodexPlace],
@@ -177,7 +177,7 @@ fn weave(
             out.push(p);
         }
     }
-    let mut after: Option<usize> = None;
+    let mut other = Vec::new();
     for raw in second {
         let Some(mut p) = settle(raw) else { continue };
         // Two edited versions of one ready-made book: the second is an ordinary book.
@@ -187,12 +187,21 @@ fn weave(
                 origin: None,
             };
         }
-        let known = out.iter().position(|o| {
+        other.push(p);
+    }
+    let place = |out: &[CodexPlace], p: &CodexPlace| {
+        out.iter().position(|o| {
             (p.item.is_some() && o.item == p.item) || (p.item.is_none() && o.origin == p.origin)
-        });
-        after = Some(known.unwrap_or_else(|| {
-            let at = after.map_or(0, |i| i + 1);
-            out.insert(at, p);
+        })
+    };
+    let mut after: Option<usize> = None;
+    for (n, p) in other.iter().enumerate() {
+        after = Some(place(&out, p).unwrap_or_else(|| {
+            // Behind the book it followed there, or else before the next one that both have.
+            let at = after.map(|i| i + 1);
+            let next = || other[n..].iter().find_map(|q| place(&out, q));
+            let at = at.or_else(next).unwrap_or(out.len());
+            out.insert(at, p.clone());
             at
         }));
     }

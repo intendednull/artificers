@@ -652,6 +652,16 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Open books from before emitters as a draft over budget** (2026-12-26). The game keeps them and says that they can't be opened. Converted spell by spell, most of them survive, but whole books
+  cost too much, and the game should not choose which spells go. The Workshop could open such a book as a draft over 100 points, which the player trims before saving.
+
+  | Book | Spells that convert | Points together |
+  | :--- | ---: | ---: |
+  | Ignis | 7 of 7 | 126 |
+  | Vial | 7 of 7 | 117 |
+  | Volta | 7 of 7 | 130 |
+  | Zephyr | 7 of 7 | 126 |
+  | Geoclast | 5 of 7 (not the two with metal) | 63 |
 - **Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). The chain of powder blasts has no limit in SIM 42; a larger version
   of the rules takes it up. In 90 duels between scripts, 33 were over on
   turn 1 and 46 by turn 2. All 33 first-turn knockouts opened with a Gunpowder spell, and in 33 of the 89 duels with a winner the loser never
