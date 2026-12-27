@@ -567,7 +567,7 @@ mod tests {
               aux: Budget(4),
               surface: None,
               stain: Some((kind: Corroding, rate: 12)),
-              contact_damage: Some((per_tick: 3, kind: Corrode)),
+              contact_damage: Some((per_tick: 7, kind: Corrode)),
               rubble: None, collapses: false,
               render: (palette: ["#7CFC00", "#66E000", "#93FF2B", "#58C800"], emissive: 40, edge: Soft, anim: Bubble),
               obs: (priority: 8, hazard: Corrode),

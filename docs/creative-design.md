@@ -222,8 +222,8 @@ A status fades at the **end** of its victim's own turn (every 2 s in a Live Tria
 | :--- | :--- |
 | Blast | A chain explosion of gunpowder `30`, flat, however many grains go off; a gas flash `20` |
 | Burn | Lava `8`, flame cloud `6`, steam `5`, Fire `3`, Ember `2`, Burning `1`; the `+12` burst of an Oiled coat |
-| Corrode | Acid `3`, acid mist `4`, Corroding `1` |
-| Shock | Lightning running through a cloud `10`, charged cells `5`, charged mist `4` |
+| Corrode | Acid `7`, acid mist `4`, Corroding `1` |
+| Shock | Lightning running through a cloud `5`, charged cells `5`, charged mist `4` |
 | Choke | Slime and Hex Ooze fog `4`, `ToxicGas` `2`, Choking `1` |
 
 - Wet doubles Shock and halves Burn; Oiled doubles Burn. That applies to each hit, before the strongest is chosen.
