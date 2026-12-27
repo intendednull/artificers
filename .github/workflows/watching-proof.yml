@@ -1,0 +1,46 @@
+name: Watch a match on the release build
+on:
+  push:
+    branches: [wip/watching-proof]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  walk:
+    name: Friends phone ${{ matrix.attempt }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        attempt: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52079442330
+          name: web
+          path: out
+      - name: Walk through the game
+        shell: bash
+        env:
+          PART: friends-phone
+        run: |
+          nix develop .#browser --command node --test scripts/test-full-suites.mjs
+          chmod +x out/relay
+          RELAY_BIN=$PWD/out/relay nix develop .#browser --command \
+            node scripts/full-suites.mjs --out out/suites --dist out/dist --jobs 1 --part "$PART" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs and pictures of a failure, and of friends in the Lab
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phone-${{ matrix.attempt }}
+          path: out/suites
+          retention-days: 1

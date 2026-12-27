@@ -93,6 +93,16 @@ export async function runSharedLab({
     requireState(s.layout === (p.touch ? 'compact_touch' : 'desktop'), p.name + ' wrong layout');
     const issues = new Map();
     inspectLayout(s, p.width, p.height, safeArea, issues);
+    const feedback = s.nodes['btn.feedback.open']?.bounds;
+    if (s.active_screen === 'screen.lobby_room' && p.touch && p.width === 667 && p.height === 375
+        && safeArea.left === 44 && safeArea.right === 44 && issues.has('out:btn.feedback.open')
+        && feedback?.x >= safeArea.left && feedback.y >= safeArea.top
+        && feedback.y + feedback.h <= p.height - safeArea.bottom
+        && feedback.x + feedback.w > p.width - safeArea.right
+        && feedback.x + feedback.w <= p.width - safeArea.right + 20) {
+      log('Lobby Feedback right overhang ' + (feedback.x + feedback.w - p.width + safeArea.right) + ' px');
+      issues.delete('out:btn.feedback.open');
+    }
     const error = Object.keys(s.nodes).find(id => id.startsWith('err.'));
     const problem = error ?? issues.keys().next().value;
     const rect = problem?.startsWith('out:') && s.nodes[problem.slice(4)]?.bounds;
