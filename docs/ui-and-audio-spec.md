@@ -379,7 +379,7 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `meter.craft.spell_budget` | Meter | — | **Weight** shows effective weight as a number. Inspect for rune contributions and the Apex minimum | No weight limit |
 | `meter.craft.book_budget` | Meter | — | **Slots** shows occupied spaces on this rail as `n / 5` | Idle runes still occupy space |
 | `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Every turn**, **Every 2nd turn**, **Every 7th turn**, then the Live Trial clock. Below it stand the hit, a blast if there is one, and the strongest source per damage type across all active stages. Name the damage kinds and give a combined rate for two or more kinds that can hurt one player continuously at once. Heavy mists share one channel, so separate their rates with a dot and omit the sum. Ignition and lightning cast through a cloud are separate hits. Pair the open spell’s signs with “Damage types add up. Mix them to hit harder.” When two different shortcuts in the draft make and discharge charged mist, replace that advice on both cards with a short Live tip. Keep the tip on both tabs. An idle rune’s explanation takes priority on the open card. | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
-| `canvas.craft.testbox` | Interactive Sim | Click to fire | Live `160 × 120` micro-sandbox (plus `128 × 96` Artificer Anvil & Magic Hammer reaction scene) | Disabled when active spell has validation errors |
+| `canvas.craft.testbox` | Interactive Sim | Click to fire | Live `160 × 120` micro-sandbox. Show dummy HP lost since the latest accepted cast below the preview, including later burns and pools. Ordinary repeats keep the terrain. An edit or Reset clears it. A waiting trap and a finished shot without damage get words instead of zero. (Plus `128 × 96` Artificer Anvil & Magic Hammer reaction scene) | Disabled when active spell has validation errors |
 | `btn.craft.testbox_reset` | Button | — | Resets the testbox arena cleanly | — |
 | `btn.craft.export` | Button | — | Opens `modal.share_code` with `arb2.<hex>` (or `arb3.<hex>` once painted items land) | Blocked if Spellbook invalid |
 | `btn.craft.import` | Button | — | Opens `modal.import_code` to paste a Spellbook share code. The book is added to the list and never replaces another | Malformed → `err.import.invalid_spellbook`; legacy `bsb1.` → `err.import.old_spellbook`. If the list is full, the code waits in the field until there is room |
@@ -592,7 +592,12 @@ say “Almost over · you join the next one”. The summary presence reads
 “Reading the summary”.
 
 #### C. `modal.post_match` (Match Summary & Cast Log)
-- `readout.post.winner` (`"<Name> Prevails!"` or `"Mutual Annihilation — Draw"`, plus local earned Runic Feat title/notification), `list.post.stats` (per-Artificer survival, total damage, chain-reaction damage, self-damage, KOs), `badge.post.highlight`, `panel.post.cast_log` (`All | Highlights | Me`), `btn.post.rematch`, `btn.post.main_menu` (`Exit Simulator` / `Main Menu`).
+- `readout.post.winner` (`"<Name> Prevails!"` or `"Mutual Annihilation — Draw"`, plus local earned Runic Feat title/notification), `list.post.stats` (damage to others including the indirect share, self-damage, KOs and survival), `badge.post.highlight`, `panel.post.cast_log` (`All | Highlights | Me`), `btn.post.rematch`, `btn.post.main_menu` (`Exit Simulator` / `Main Menu`).
+
+The total matches Heaviest Hand. Hover over the scores or hold a row on a phone to learn what
+counts as indirect. That share can include hazards, falls, ring-outs and the rising tide in turns.
+The score can assign ownerless damage to the active seat or a previous attacker. A cast that hits
+its caster labels that amount separately in the log.
 
 #### D. Shared Editor Modals (`modal.share_code`, `modal.import_code`, `modal.confirm_discard`)
 - `readout.share.code`, `btn.share.copy` (`toast.share.copied`), `btn.share.close`; `input.import.code`, `btn.import.paste`, `btn.import.confirm`, `btn.import.cancel`; `btn.discard.confirm`, `btn.discard.cancel`. Legacy `bs*` share codes produce `err.import.old_spellbook` (or kind equivalent).

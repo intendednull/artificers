@@ -10,6 +10,8 @@ Vial, Volta, Zephyr).
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| What the spell did | `the_summary_counts_indirect_damage_once_and_explains_it`, `a_cast_separates_hits_on_the_caster_from_hits_on_others`, `a_log_without_victim_data_does_not_guess_a_self_hit` | Match the award total, keep self-hits separate, and leave old totals alone. |
+| Workshop shot | `preview_sums_the_blast_and_later_acid_then_counts_from_the_next_shot`, `a_live_trap_is_waiting_but_an_old_one_cannot_answer_for_a_new_shot`, `shot_result_is_below_the_live_cavern_on_a_phone` | Count actual dummy health lost after each shot. Cover a miss, a trap, recasting, and small phone captions. |
 | Dock cooldowns | `the_dock_names_the_actual_unit_and_honours_practice_settings`, `a_live_wait_and_a_turn_wait_share_the_cooling_frame_and_clock` | Compare the same cooling shortcut in turns and Live. Check the clock, frame, singular and plural waits, and 60 seconds on a phone with cutouts. |
 | Simulator nameplates | `the_third_friend_clears_the_simulator_prompt` | Return to the Lab while three other players stay in the match. Check the third name beside the prompt and that the earlier names stay put. |
 | Phone spell names | `phone_names_keep_the_telling_words`, `similar_custom_and_generated_names_stay_distinct`, `a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell` | All 35 buttons, two-line trim clearance and full selected captions in turns and Live at 667×375 with and without cutouts and at 844×390. Include similar names, long words, punctuation, non-ASCII text and generated upgrades. |

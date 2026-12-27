@@ -698,7 +698,7 @@ pub fn build_replay_file(
             damage: c.damage,
             chain: c.chain,
             knockouts: c.knockouts,
-            detail: sanitize_text(&c.format_line(), 128),
+            detail: sanitize_text(&c.archive_line(), 128),
         })
         .collect();
 
@@ -2147,6 +2147,7 @@ mod tests {
         let rows = log.snapshot(&t);
         assert_eq!((rows[0].damage, rows[0].self_damage), (27, 13));
         assert!(rows[0].format_line().contains("14 dmg · hit yourself: 13"));
+        assert!(rows[0].archive_line().contains("hit self: 13"));
         assert!(rows[1].format_line().ends_with("5 dmg"));
     }
 

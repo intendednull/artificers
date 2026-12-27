@@ -1809,6 +1809,21 @@ mod tests {
             tb.status(),
             format!("Since this shot: {}", hp - tb.dummy_hp)
         );
+
+        // Same shortcut, different runes. The opening cast after the
+        // edit must have a fresh dummy even if an old pool was active.
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
+        let (draft, slot) = shell.model.forge_preview();
+        assert_eq!(slot, 0);
+        assert_ne!(draft.spells[0], book.spells[0]);
+        let mut images = Assets::<Image>::default();
+        let mut fonts = Assets::<Font>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        tb.update(&shell.model, None, 0., &theme, &mut images);
+        assert_eq!(tb.shot.as_ref().unwrap().start_hp, DUMMY_HP);
+        assert_eq!(tb.dummy_hp, DUMMY_HP);
+        assert!(tb.sim.as_ref().unwrap().tick_count() < tick);
     }
 
     #[test]
@@ -1893,21 +1908,12 @@ mod tests {
         assert!(tb.update(&shell.model, None, 0.0, &theme, &mut images));
         let first = pixels(&tb, &images);
         assert_eq!(tb.ticks_since_fire, 0);
-        for _ in 0..120 {
-            tb.step_one_tick();
-        }
-        assert!(tb.dummy_hp < DUMMY_HP);
         shell.act(UiAction::Click(
             ids::CARD_CRAFT_RUNE.named("bounce").unwrap(),
         ));
         tb.update(&shell.model, None, 0.05, &theme, &mut images);
         assert!(tb.spell_valid);
         assert!(first != pixels(&tb, &images));
-        assert_eq!(
-            tb.shot.as_ref().unwrap().start_hp,
-            DUMMY_HP,
-            "edited spell starts fresh"
-        );
         shell.act(UiAction::Click(ids::BTN_CRAFT_TESTBOX_RESET.id()));
         let reset = shell.sim.preview_op.take();
         assert!(matches!(reset, Some(ui::TestboxOp::Reset)));
