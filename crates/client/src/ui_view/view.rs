@@ -1107,6 +1107,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             if !live {
                 e.insert(BackgroundColor(Color::NONE));
             }
+            if live && is_match && r.panel {
+                e.insert(super::roster::Frame);
+            }
             e.with_children(|rg| {
                 if !compact
                     && let Some((_, px)) = sl.header.filter(|(h, _)| *h == r.name)
@@ -6207,6 +6210,7 @@ pub(super) fn frame_colors(t: &Theme, id: &QaId, n: &UiNode) -> (Color, Color) {
             | "btn.join.confirm"
             | "btn.import.confirm"
             | "btn.post.rematch"
+            | "btn.party.play"
     );
     let is_apex_card =
         (s.starts_with("card.craft.rune.") || s.starts_with("slot.craft.rune.")) && apex(n);
@@ -6393,11 +6397,12 @@ fn button_like<'a>(
         || s.starts_with("btn.combo.")
         || s == "btn.share.spell"
         || s.starts_with("btn.anvil.")
-        || (s == "btn.party.open" && ctx.forge);
+        || (s == "btn.party.open" && ctx.forge)
+        || s == "btn.party.play";
     let gilded = n.enabled
         && matches!(
             s,
-            "btn.craft.save_back" | "btn.combo.use" | "btn.anvil.save"
+            "btn.craft.save_back" | "btn.combo.use" | "btn.anvil.save" | "btn.party.play"
         );
     if !compact {
         if s.starts_with("card.craft.rune.") {
