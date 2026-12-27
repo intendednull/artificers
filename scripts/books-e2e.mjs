@@ -122,7 +122,12 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
   await runStep({do: 'click', id: seat});
   await synced();
   await checkpoint('60-lobby');
-  await runStep({do: 'select', id: seat, option: 'Ignis · ready-made'});
+  // The picker opens at the current book. Take another one that is in view with it.
+  const options = await ui('options', seat);
+  need(options.find(o => o.label === 'Lantern')?.rect, 'The picker opens away from the current book');
+  const other = options.filter(o => o.rect && o.label !== 'Lantern').at(-1);
+  need(other, 'Only one book in the picker');
+  await runStep({do: 'select', id: seat, option: other.label});
   nodes = await tap('btn.lobby.open_craft');
-  need(nodes['input.craft.book_name'].value === 'Ignis', 'The Workshop and the lobby disagree on the book');
+  need(nodes['input.craft.book_name'].value === other.label, 'The Workshop and the lobby disagree on the book');
 }

@@ -6156,13 +6156,19 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         });
     };
     let long = opts.len() > 20;
+    let mut start = 0.;
     if long {
-        n.max_height = Val::Px(if below {
-            (720. - anchor.max.y - 10.).min(420.)
+        let height = if below {
+            720. - anchor.max.y - 10.
         } else {
-            (anchor.min.y - 10.).min(420.)
-        });
+            anchor.min.y - 10.
+        }
+        .min(420.);
+        n.max_height = Val::Px(height);
         n.overflow = Overflow::scroll_y();
+        // Open at the current choice. A row is 30 px high.
+        let index = opts.iter().position(|(o, _)| *o == current).unwrap_or(0);
+        start = (index % opts.len().div_ceil(2)) as f32 * 30. - height / 2.;
     }
     let mut menu = root.spawn((
         n,
@@ -6172,7 +6178,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         LAYER_DROPDOWN,
     ));
     if long {
-        menu.insert((ScrollClip("dropdown"), ctx.scroll_pos("dropdown")));
+        menu.insert((ScrollClip("dropdown"), ctx.scroll_or("dropdown", start)));
     }
     menu.with_children(|list| {
         if two_col {
