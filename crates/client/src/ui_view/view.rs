@@ -4942,7 +4942,14 @@ fn spawn_artificer_row(
         // Line 2: [48×4 micro HP bar] [120] [Burning] [!]
         row.spawn(Node {
             flex_direction: FlexDirection::Row,
-            flex_wrap: FlexWrap::Wrap,
+            // On a phone one line of a fixed height, so that nothing moves when a status or the
+            // warning comes and goes.
+            flex_wrap: if compact {
+                FlexWrap::NoWrap
+            } else {
+                FlexWrap::Wrap
+            },
+            height: if compact { Val::Px(16.0) } else { Val::Auto },
             align_items: AlignItems::Center,
             column_gap: Val::Px(if compact { 4.0 } else { 6.0 }),
             row_gap: Val::Px(2.0),
@@ -4956,7 +4963,7 @@ fn spawn_artificer_row(
             stats
                 .spawn((
                     Node {
-                        width: Val::Px(if compact { 36.0 } else { 48.0 }),
+                        width: Val::Px(if compact { 26.0 } else { 48.0 }),
                         height: Val::Px(4.0),
                         flex_shrink: 0.0,
                         ..default()
@@ -5042,10 +5049,16 @@ fn spawn_artificer_row(
             if let Some((stain_id, stain_node)) = stain_item {
                 let stain = stain_node.value.clone().unwrap_or_default();
                 let sc = t.stain_color(&stain);
+                // Beside the lives of a Live Trial only the picture has room, as in a longer list.
+                let picture = compact && lives_item.is_some();
                 let mut e = stats.spawn((
                     Node {
-                        padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
+                        padding: UiRect::axes(
+                            Val::Px(if compact { 3.0 } else { 5.0 }),
+                            Val::Px(if compact { 0.0 } else { 1.0 }),
+                        ),
                         border: UiRect::all(Val::Px(1.0)),
+                        flex_shrink: 0.0,
                         ..default()
                     },
                     BackgroundColor(t.void.with_alpha(0.72)),
@@ -5055,9 +5068,25 @@ fn spawn_artificer_row(
                     e.insert((QaTag((*stain_id).clone()), layer));
                 }
                 e.with_children(|c| {
+                    if picture {
+                        c.spawn((
+                            Node {
+                                width: Val::Px(10.0),
+                                height: Val::Px(10.0),
+                                ..default()
+                            },
+                            ImageNode::new(t.stain_icon(&stain)).with_color(sc),
+                        ));
+                        return;
+                    }
                     c.spawn((
                         Text::new(stain),
-                        t.body_font(0.75),
+                        TextLayout::no_wrap(),
+                        if compact {
+                            t.body_font_px(10.0)
+                        } else {
+                            t.body_font(0.75)
+                        },
                         TextColor(sc),
                         Bind {
                             id: (*stain_id).clone(),
@@ -5070,8 +5099,12 @@ fn spawn_artificer_row(
             if let Some((danger_id, _)) = danger_item {
                 let mut e = stats.spawn((
                     Node {
-                        padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
+                        padding: UiRect::axes(
+                            Val::Px(if compact { 3.0 } else { 5.0 }),
+                            Val::Px(if compact { 0.0 } else { 1.0 }),
+                        ),
                         border: UiRect::all(Val::Px(1.0)),
+                        flex_shrink: 0.0,
                         ..default()
                     },
                     // High-contrast crimson badge so `!` pops on both cyan and amber-tinted active cards.
@@ -5084,7 +5117,11 @@ fn spawn_artificer_row(
                 e.with_children(|c| {
                     c.spawn((
                         Text::new("!"),
-                        t.body_font(0.75),
+                        if compact {
+                            t.body_font_px(10.0)
+                        } else {
+                            t.body_font(0.75)
+                        },
                         TextColor(Color::srgb_u8(0xFF, 0xF5, 0xF5)),
                     ));
                 });

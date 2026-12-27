@@ -1121,3 +1121,85 @@ fn the_explanation_of_a_card_has_an_add_button_that_takes_the_tap() {
         }
     }
 }
+
+/// "Burning" and the red "!" each took a line of their own in a phone's list of two players, so the list grew
+/// and everything under it jumped.
+#[test]
+fn a_status_and_a_warning_never_move_the_players_on_a_phone() {
+    use sim::tables::StatusKind::*;
+    let mut core = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut core, 0);
+    core.manual_clock = true;
+    core.layout_override = Some(LayoutMode::CompactTouch);
+    let playing = core.shell.model.hud_facts().clone();
+    assert_eq!(playing.artificers.len(), 2);
+    core::with(|c| *c = core);
+    let cutout = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    for (size, safe) in [
+        (Vec2::new(667., 375.), cutout),
+        (Vec2::new(800., 360.), cutout),
+        (Vec2::new(844., 390.), default()),
+    ] {
+        core::with(|c| {
+            c.safe_area = safe;
+            c.synced = false;
+        });
+        let mut app = phone(size, safe);
+        for lives in [None, Some(3)] {
+            let mut usual = None;
+            for stain in [None, Some(Burning), Some(Corroding), Some(Polymorphed)] {
+                for danger in [false, true] {
+                    let mut facts = playing.clone();
+                    if lives.is_some() {
+                        facts.phase = Some(sim::TurnPhase::Sandbox);
+                        facts.live = Some(HudLive {
+                            lives: 3,
+                            ..Default::default()
+                        });
+                    }
+                    for a in &mut facts.artificers {
+                        a.hp = 120;
+                        a.stain = stain.map(|s| (s, 9));
+                        a.danger = danger;
+                        a.lives = lives;
+                    }
+                    core::with(|c| c.shell.model.update(UiAction::HudFacts(Box::new(facts))));
+                    for _ in 0..3 {
+                        app.update();
+                    }
+                    let what = format!("{size}, {stain:?}, warning {danger}, lives {lives:?}");
+                    let rows = core::with(|c| {
+                        let of = |family: ids::FamilyId, i| {
+                            family.at(i).and_then(|id| c.bounds.get(&id)).copied()
+                        };
+                        [0, 1].map(|i| {
+                            let hp = of(ids::HUD_ARTIFICER_HP, i).expect(&what);
+                            let status = of(ids::HUD_ARTIFICER_STAIN, i);
+                            let warning = of(ids::HUD_ARTIFICER_DANGER, i);
+                            assert_eq!(status.is_some(), stain.is_some(), "{what}");
+                            assert_eq!(warning.is_some(), danger, "{what}");
+                            let line: Vec<_> =
+                                [Some(hp), status, warning].into_iter().flatten().collect();
+                            for pair in line.windows(2) {
+                                assert!(pair[0].x + pair[0].w <= pair[1].x, "{what}: {line:?}");
+                                let middle = |r: &ui::Rect| r.y + r.h / 2;
+                                let apart = middle(&pair[0]).abs_diff(middle(&pair[1]));
+                                assert!(apart <= 2, "another line, {what}: {line:?}");
+                            }
+                            // The list takes a fifth of the width.
+                            let end = line.last().map_or(0, |r| r.x + r.w) as f32;
+                            let edge = safe.left + (size.x - safe.left - safe.right) * 0.21;
+                            assert!(end <= edge, "{what}: {end} beyond {edge}");
+                            hp
+                        })
+                    });
+                    assert_eq!(*usual.get_or_insert(rows), rows, "moved: {what}");
+                }
+            }
+        }
+    }
+}
