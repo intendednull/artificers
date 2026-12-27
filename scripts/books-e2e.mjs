@@ -136,26 +136,33 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
   need(JSON.stringify(list(nodes)) === JSON.stringify(before), 'Books are missing after the search');
   inView(nodes, ROW, 'after the search');
   // Sorting is one step, and Undo takes it back. The open book stays open and in view.
-  if(!mobile){
-    const visit=async combo=>{
-      const order=[];
-      for(let i=0;i<40;i++){
-        await key(combo);
-        const focus=(await ui("view")).focus;
-        if(order.includes(focus)) break;
-        order.push(focus);
+  const reach = async (id, combo) => {
+    const order = [];
+    for (let i = 0; i < 45; i++) {
+      const focus = (await ui('view')).focus;
+      if (order.includes(focus)) break;
+      order.push(focus);
+      if (focus === id) {
+        console.log('Review focus', combo, JSON.stringify(order));
+        return;
       }
-      console.log('Review focus',combo,JSON.stringify(order));
-      return order;
-    };
-    const order=[...await visit('Tab'),...await visit('Shift+Tab')];
-    console.log('Review keyboard sort reachable',order.includes('btn.codex.sort'));
-  }
-  nodes = await tap('btn.codex.sort');
+      await key(combo);
+    }
+    throw Error('Cannot reach ' + id + ' via ' + combo + ' ' + JSON.stringify(order));
+  };
+  if (!mobile) {
+    await reach('btn.codex.sort', 'Tab');
+    await reach('input.codex.name', 'Tab');
+    await reach('btn.codex.sort', 'Shift+Tab');
+    nodes = await key('Space');
+  } else nodes = await tap('btn.codex.sort');
   need(JSON.stringify(list(nodes)) !== JSON.stringify(before) && !nodes['btn.codex.sort'].enabled, 'The list was not sorted');
   need(nodes[inView(nodes, ROW, 'after sorting')].label === 'Lantern', 'Sorting opened another book');
   await checkpoint('60-sorted');
-  nodes = await tap('btn.codex.undo');
+  if (!mobile) {
+    await reach('btn.codex.undo','Tab');
+    nodes = await key('Space');
+  } else nodes = await tap('btn.codex.undo');
   need(JSON.stringify(list(nodes)) === JSON.stringify(before), 'Undo did not bring the order back');
   need(nodes[inView(nodes, ROW, 'after undo')].label === 'Lantern', 'Undo opened another book');
   // One visible search result, but the open book is not among the results.
@@ -163,12 +170,8 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
   nodes=(await state()).nodes;
   await checkpoint('review-hidden');
   console.log('Review filtered',JSON.stringify(list(nodes)),nodes['input.codex.name'].value,nodes['btn.codex.remove'].enabled);
-  if(nodes['btn.codex.remove'].enabled){
-    nodes=await tap('btn.codex.remove');
-    console.log('Review after remove',JSON.stringify(list(nodes)),nodes['input.codex.name'].value,nodes['btn.codex.undo']?.value);
-    await checkpoint('review-hidden-remove');
-    await tap('btn.codex.undo');
-  }
+  need(!nodes['btn.codex.remove'].enabled, 'Remove enabled with other book visible');
+  need(!nodes['btn.codex.reset'].enabled, 'Reset enabled with other book visible');
   if((await state()).nodes['btn.codex.find_clear'])await tap('btn.codex.find_clear');
   nodes=(await state()).nodes;
   need(JSON.stringify(list(nodes))===JSON.stringify(before),'Books changed after Undo');
@@ -182,7 +185,23 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
   nodes = await tap('btn.craft.books');
   need(JSON.stringify(list(nodes)) === JSON.stringify(saved), 'The list changed on reload');
   need(nodes[inView(nodes, ROW, 'after reload')].label === 'Lantern', 'The equipped book changed on reload');
-  await tap('btn.codex.close');
+  if (!mobile) {
+    const change = (id,text) => runStep({do:'type',id:'input.codex.'+id,text});
+    await change('name','Nightfall');
+    await change('find','night');
+    nodes = await tap('input.codex.find');
+    need(nodes['input.codex.name'].value === 'Nightfall' && list(nodes).length === 2, 'Expected two matching books');
+    nodes = await key('Enter');
+    need(nodes['input.codex.name']?.value === 'Nightbird', 'Enter did not open the first result');
+    await change('name','Beacon');
+    nodes = await tap('input.codex.name');
+    need(!nodes['btn.codex.reset'].enabled && !nodes['btn.codex.remove'].enabled, 'Destructive controls enabled after rename');
+    need(JSON.stringify(list(nodes)) === '["Nightfall"]','Rename did not leave one other book');
+    await checkpoint('rename-out');
+    nodes = await key('Enter');
+    need(!nodes['input.codex.name'] && nodes['input.craft.book_name'].value === 'Beacon', 'Rename equipped another book');
+    console.log('Review Enter opened Nightbird then kept Beacon after it left the results');
+  } else await tap('btn.codex.close');
   await tap('btn.craft.cancel');
 
   await tap('station.hub.simulator');
