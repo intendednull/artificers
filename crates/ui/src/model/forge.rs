@@ -46,6 +46,8 @@ pub struct ForgeState {
     /// The player chose that rune. A rune that has just been added is selected too, but that alone doesn't
     /// say where the next one belongs.
     picked: bool,
+    /// The card in the library whose explanation is open after a tap or a click.
+    pub(super) asked: Option<QaId>,
     start: usize,
     /// How many groups fewer than usual a narrow phone has room for.
     rail_short: u8,
@@ -692,8 +694,15 @@ impl UiModel {
         }
     }
 
+    /// The card whose explanation is open after a tap or a click.
+    pub fn asked_card(&self) -> Option<&QaId> {
+        self.forge.asked.as_ref()
+    }
+
     pub(super) fn forge_click(&mut self, id: &QaId) -> Vec<UiEffect> {
         let s = id.as_str();
+        // Whatever is pressed, the explanation has been read.
+        let asked = self.forge.asked.take();
         // The same examples, offered in the spell row while a spell has only its first piece.
         let s = if s == "btn.craft.rail_combos" {
             "btn.craft.combos"
@@ -734,7 +743,11 @@ impl UiModel {
                 self.forge.picked = false;
                 self.forge.filter = if self.rail_groups().is_empty() { 1 } else { 0 };
             }
-        } else if let Some(name) = s.strip_prefix("card.craft.rune.") {
+        } else if let Some(name) = s.strip_prefix("card.craft.rune.").or_else(|| {
+            // Add in the explanation of a card does what the card does.
+            let asked = asked.as_ref().filter(|_| s == "btn.craft.add_rune")?;
+            asked.as_str().strip_prefix("card.craft.rune.")
+        }) {
             if let Some(m) = self.module_by_slug(name) {
                 self.add_module(m, None);
             }
@@ -1497,6 +1510,15 @@ impl UiModel {
             }
             card.tooltip = Some(tooltip);
             v.named(ids::CARD_CRAFT_RUNE, &slug(&m.id), card);
+        }
+        if let Some(card) = f.asked.as_ref().and_then(|id| v.nodes.get(id))
+            && card.enabled
+        {
+            let what = format!("Put {} into this spell", card.label);
+            v.put(
+                ids::BTN_CRAFT_ADD_RUNE,
+                UiNode::new(Role::Button, "Add").tip(what),
+            );
         }
         if let Some((m, _)) = self.selected_module()
             && modern

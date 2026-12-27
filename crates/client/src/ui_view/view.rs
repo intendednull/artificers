@@ -76,6 +76,8 @@ pub struct Layer(pub u8);
 pub const LAYER_WORLD: Layer = Layer(0);
 pub const LAYER_SCREEN: Layer = Layer(1);
 pub const LAYER_MODAL: Layer = Layer(2);
+/// The explanation of a card, over everything.
+pub const LAYER_TIP: Layer = Layer(3);
 pub const LAYER_DROPDOWN: Layer = Layer(3);
 
 /// A text or bar bound to a node field, updated in place.
@@ -938,6 +940,8 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             || s.starts_with("modal.")
             || s.starts_with("toast.")
             || *id == ui::ids::BTN_FEEDBACK_OPEN.id()
+            // Drawn in the explanation itself (`tooltip.rs`).
+            || *id == ui::ids::BTN_CRAFT_ADD_RUNE.id()
             || layout::QA_ONLY.contains(&s)
         {
             continue;

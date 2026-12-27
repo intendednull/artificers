@@ -320,6 +320,9 @@ pub enum UiAction {
     // --- Input, addressed by QA id (UA §3.1 semantic actions).
     Click(QaId),
     Hover(QaId),
+    /// A tap or a click opened the explanation of a rune in the library, or it closed again. While it is
+    /// open it offers Add.
+    Inspect(Option<QaId>),
     /// Replace the text of an input.
     Type {
         id: QaId,
