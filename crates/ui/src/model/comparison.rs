@@ -58,7 +58,8 @@ impl Comparison {
         self.chips_if(self.throws())
     }
 
-    /// Next to another spell: if one of the two throws, both say how fast.
+    /// Next to another spell: if one of the two throws, both say how fast. A plume or a waiting mine has no such
+    /// number, which doesn't mean that it moves nobody, so it says nothing.
     pub fn chips_beside(&self, other: &Self) -> Vec<String> {
         self.chips_if(self.throws() || other.throws())
     }
@@ -76,11 +77,14 @@ impl Comparison {
             0 => (tenths / 10).to_string(),
             rest => format!("{}.{rest}", tenths / 10),
         };
+        let who = if t.bolt { "standing, dry" } else { "standing" };
         Some(format!(
-            "At its best, a hit from the side throws a standing player at {times} times walking speed ({} px/s).{}",
+            "At its best, a hit from the side throws a {who} player at {times} times walking speed ({} px/s).{}",
             tens(t.speed),
             if t.limit {
                 " Nothing throws faster sideways. More Force still helps hits that are slanted or a little off."
+            } else if t.bolt {
+                " Lightning throws a Wet one up to half again as fast."
             } else {
                 ""
             }
@@ -110,9 +114,9 @@ impl Comparison {
         if let Some(total) = self.together() {
             chips.push(format!("together {total} per second"));
         }
-        if throws {
-            let (speed, limit) = self.throw.map_or((0, false), |t| (tens(t.speed), t.limit));
-            let limit = if limit { " (limit)" } else { "" };
+        if let Some(t) = self.throw.filter(|_| throws) {
+            let speed = tens(t.speed);
+            let limit = if t.limit { " (limit)" } else { "" };
             chips.push(format!("Throws up to {speed} px/s{limit}"));
         }
         chips
@@ -452,6 +456,24 @@ mod tests {
             "Throws up to 180 px/s"
         );
         assert_eq!(throws(read("ball").chips_beside(&read("line"))), None);
+        // No number is not a zero.
+        for unmeasured in [
+            "gas element:Electricity force_up",
+            "ball force_up when_near gas",
+        ] {
+            assert_eq!(
+                throws(read(unmeasured).chips_beside(&hard)),
+                None,
+                "{unmeasured}"
+            );
+            assert!(throws(hard.chips_beside(&read(unmeasured))).is_some());
+        }
+        let bolt = read("line element:Electricity");
+        assert_eq!(throws(bolt.chips()).unwrap(), "Throws up to 360 px/s");
+        assert!(
+            bolt.throw_note().unwrap().contains("Wet")
+                && !hard.throw_note().unwrap().contains("Wet")
+        );
         let limit = read("ball explosive force_up force_up force_up force_up force_up");
         assert_eq!(
             throws(limit.chips()).unwrap(),

@@ -4,7 +4,16 @@ use sim::*;
 use std::sync::Arc;
 
 /// The highest sideways speed after the hit, in Fx per tick.
-fn thrown(t: &Arc<Tables>, spell: &SpellRef, (gap, deg, power): (u16, i32, u8)) -> Option<Fx> {
+fn thrown(t: &Arc<Tables>, spell: &SpellRef, shot: (u16, i32, u8)) -> Option<Fx> {
+    thrown_from(t, spell, shot, false)
+}
+
+fn thrown_from(
+    t: &Arc<Tables>,
+    spell: &SpellRef,
+    (gap, deg, power): (u16, i32, u8),
+    wet: bool,
+) -> Option<Fx> {
     let bedrock = MatId(
         t.materials
             .iter()
@@ -38,7 +47,16 @@ fn thrown(t: &Arc<Tables>, spell: &SpellRef, (gap, deg, power): (u16, i32, u8)) 
         y: 120,
     };
     sim.tick(act(Act::Sandbox(dummy)), &mut events);
-    for _ in 0..8 {
+    for n in 0..8 {
+        if wet && n < 6 {
+            let water = MatId(t.materials.iter().position(|m| m.name == "Water").unwrap() as u8);
+            let at = sim.artificers()[1].pos;
+            for x in at.x - 3..at.x + 3 {
+                for y in at.y - 4..at.y + 4 {
+                    sim.paint_cell(x as u16, y as u16, water);
+                }
+            }
+        }
         sim.tick(TickInput::default(), &mut events);
     }
     sim.tick(act(Act::Cast { slot: 0, power }), &mut events);
@@ -135,4 +153,20 @@ fn an_exploding_ball_reaches_the_limit_at_three_levels_of_force() {
         45
     );
     assert_eq!((sim::PLAIN_THROW, sim::WALK_SPEED), (180, 60));
+}
+
+#[test]
+fn lightning_throws_a_wet_player_half_again_as_fast() {
+    let t =
+        Arc::new(content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap());
+    let bolt = content::starter::recipe(&t, 0, "line element:Electricity").unwrap();
+    let card = sim::throw(&t, &bolt.0).unwrap();
+    assert!(card.bolt && card.speed == 360);
+    let [dry, wet] = [false, true].map(|wet| {
+        let v = thrown_from(&t, &bolt, (50, 0, 100), wet).unwrap();
+        v * TICKS_PER_SECOND as i32 / 256
+    });
+    assert!((344..=364).contains(&dry), "{dry}");
+    // Standing in water slows the first step a little.
+    assert!(wet > dry * 5 / 4 && wet <= 544, "{wet} beside {dry}");
 }

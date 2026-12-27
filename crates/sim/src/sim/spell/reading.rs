@@ -10,6 +10,8 @@ pub struct Throw {
     pub speed: u16,
     /// As fast as the rules let anybody fly. More Force only throws higher.
     pub limit: bool,
+    /// It is a bolt, which throws a Wet player half again as fast (`Sim::arc`).
+    pub bolt: bool,
 }
 
 const fn per_second(v: Fx) -> u16 {
@@ -24,10 +26,13 @@ pub const WALK_SPEED: u16 = per_second(WALK);
 /// `None` if no stage pushes in one hit. Fields and the wind of a plume push over time and are left out.
 pub fn throw(t: &Tables, rail: &[ModuleRef]) -> Option<Throw> {
     let nodes = compile(t, rail, crate::spellbook::high_damage_cap(t, rail))?;
-    let fastest = nodes.iter().map(|n| sideways(t, n)).max()?;
+    let bolt =
+        |n: &Node| n.kind == DeliveryKind::Arc || n.kind == DeliveryKind::Drill && n.lightning;
+    let (fastest, bolt) = nodes.iter().map(|n| (sideways(t, n), bolt(n))).max()?;
     (fastest > 0).then(|| Throw {
         speed: per_second(fastest.min(i64::from(MAX_SPEED)) as Fx),
         limit: fastest >= i64::from(MAX_SPEED),
+        bolt,
     })
 }
 
