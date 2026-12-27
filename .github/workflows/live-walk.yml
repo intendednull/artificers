@@ -1,0 +1,87 @@
+name: Live walk
+
+# After a deployment: two browsers play a Live Trial and a short turn match against each other on the live site. Started by
+# hand only, with a read-only token and no secrets. It opens rooms of its own by code, as any visitor can.
+# docs/github-checks.md says how to start it and how to read it.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit whose deployment to wait for; empty for the newest on main
+        default: ''
+
+run-name: Live walk ${{ inputs.commit || 'of the newest deployment' }}
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: live-walk
+  cancel-in-progress: false
+
+jobs:
+  deployed:
+    name: The deployment is live
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    outputs:
+      commit: ${{ steps.wait.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for the deployment
+        id: wait
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: scripts/wait-for-deploy.sh ${COMMIT:+"$COMMIT"} | tee -a "$GITHUB_STEP_SUMMARY"
+
+  walk:
+    name: ${{ matrix.name }}
+    needs: deployed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Live Trial with two browsers, dir: live, args: --e2e --live}
+          - {name: Turn match with two browsers, dir: turns, args: --e2e}
+    steps:
+      # The walk of the version that is live, which knows its buttons.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.deployed.outputs.commit }}
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - name: Play on the live site
+        shell: bash
+        env:
+          RELAY_ORIGIN: https://artificers.fly.dev
+          ARTIFICERS_NO_AUDIO: '1'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '2'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':92'
+          ARGS: ${{ matrix.args }}
+          DIR: ${{ matrix.dir }}
+        run: |
+          mkdir -p "walk/$DIR"
+          "$XVFB" :92 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 &
+          sleep 2
+          # shellcheck disable=SC2086
+          timeout 20m nix develop .#browser --command node scripts/ui-walk.mjs $ARGS --shots "walk/$DIR" 2>&1 | tee "walk/$DIR.log"
+          grep '^e2e: PASS' "walk/$DIR.log" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the log and the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-walk-${{ matrix.dir }}
+          path: walk
+          retention-days: 3
