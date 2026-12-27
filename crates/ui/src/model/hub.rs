@@ -1,6 +1,6 @@
 //! The Lab is the home screen. Its simulation and spatial tests belong
 //! to the client. The same actions work when only the UI is available.
-use super::{Modal, NodeExt, UiModel, View, forge::BookSel};
+use super::{Modal, NodeExt, UiModel, View};
 use crate::{QaId, Role, UiEffect, UiNode, ids::*};
 
 impl UiModel {
@@ -11,11 +11,10 @@ impl UiModel {
     /// A recipe being edited or tried in a comparison is never a loadout.
     /// Outside Spellcraft the selected book refers to a committed slot.
     pub fn lab_book(&self) -> &sim::Spellbook {
-        let book = match self.forge.equipped() {
-            BookSel::Custom(i) => self.books.get(usize::from(i)),
-            BookSel::Preset(i) => self.cat.presets.get(usize::from(i)),
-        };
-        book.unwrap_or(&self.cat.tables.default_spellbook)
+        self.codex
+            .entries
+            .get(self.forge.equipped())
+            .map_or(&self.cat.tables.default_spellbook, |e| &e.book)
     }
 
     pub(super) fn lab_action(&mut self, id: &QaId) -> Vec<UiEffect> {
@@ -197,16 +196,16 @@ mod tests {
     #[test]
     fn joining_while_browsing_preserves_the_equipped_slot_until_save() {
         let mut sh = HeadlessShell::stub();
-        sh.model.books[0].name = "Public".into();
-        sh.model.books[1].name = "Not chosen".into();
+        sh.model.codex.entries[0].book.name = "Public".into();
+        sh.model.codex.entries[1].book.name = "Not chosen".into();
         sh.act(UiAction::Click(STATION_HUB_CRAFTING.id()));
-        sh.act(UiAction::Click(TAB_CRAFT_CUSTOM.at(1).unwrap()));
+        sh.act(UiAction::Click(TAB_CRAFT_BOOK.at(1).unwrap()));
         assert_eq!(sh.model.forge_preview().0.name, "Not chosen");
         assert_eq!(sh.model.lab_book().name, "Public");
         sh.act(UiAction::Click(BTN_CRAFT_CANCEL.id()));
         assert_eq!(sh.model.lab_book().name, "Public");
         sh.act(UiAction::Click(STATION_HUB_CRAFTING.id()));
-        sh.act(UiAction::Click(TAB_CRAFT_CUSTOM.at(1).unwrap()));
+        sh.act(UiAction::Click(TAB_CRAFT_BOOK.at(1).unwrap()));
         sh.act(UiAction::Click(BTN_CRAFT_SAVE_BACK.id()));
         assert_eq!(sh.model.lab_book().name, "Not chosen");
     }

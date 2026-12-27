@@ -1,0 +1,358 @@
+//! The player's books: the column beside the desktop editor and the full list (`modal.codex`).
+//! Rows have a fixed height, so the open book can be brought into view without measuring them.
+use super::*;
+use std::collections::BTreeMap;
+use ui::ids::*;
+
+const COLUMN: &str = "forge.books";
+const LIST: &str = "codex.list";
+const GAP: f32 = 3.;
+const COLUMN_ROW: f32 = 34.;
+const LIST_ROW: f32 = 44.;
+/// Eleven books.
+const COLUMN_H: f32 = 11. * (COLUMN_ROW + GAP) - GAP;
+
+/// Outer size of the full list for the space that the screen has.
+fn panel(usable: Vec2, compact: bool) -> Vec2 {
+    if compact {
+        Vec2::new(
+            (usable.x - 12.).min(900.),
+            (usable.y - 8.).clamp(232., 440.),
+        )
+    } else {
+        Vec2::new(860., 600.)
+    }
+}
+
+fn pad(compact: bool) -> f32 {
+    if compact { 6. } else { 16. }
+}
+
+fn list_height(usable: Vec2, compact: bool) -> f32 {
+    // Border, padding, the row of buttons above and the gap below it.
+    panel(usable, compact).y - 4. - 2. * pad(compact) - 44. - 6.
+}
+
+/// What decides the height of the lists.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::ui_view) struct Room {
+    pub usable: Vec2,
+    pub compact: bool,
+    pub party: bool,
+}
+
+/// Five books and a few members of the party fit below each other.
+fn column_height(party: bool) -> f32 {
+    if party {
+        5. * (COLUMN_ROW + GAP) - GAP
+    } else {
+        COLUMN_H
+    }
+}
+
+/// Moves both lists just far enough to show the open book.
+pub(in crate::ui_view) fn reveal(
+    offsets: &mut BTreeMap<&'static str, f32>,
+    index: usize,
+    Room {
+        usable,
+        compact,
+        party,
+    }: Room,
+) {
+    for (key, row, height) in [
+        (COLUMN, COLUMN_ROW, column_height(party)),
+        (LIST, LIST_ROW, list_height(usable, compact)),
+    ] {
+        let top = index as f32 * (row + GAP);
+        let now = offsets.get(key).copied().unwrap_or(0.);
+        let next = now.min(top).max(top + row - height).max(0.);
+        offsets.insert(key, next);
+    }
+}
+
+pub(super) fn small_tag(p: &mut ChildSpawnerCommands, t: &Theme, tag: &str) {
+    p.spawn((
+        Text::new(tag),
+        t.body_font_px(10.),
+        TextColor(t.ash),
+        TextLayout::no_wrap(),
+        Node {
+            margin: UiRect::left(Val::Px(6.)),
+            flex_shrink: 0.,
+            ..default()
+        },
+    ));
+}
+
+/// One book: its picture, name and small tag.
+fn row(
+    p: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    id: &QaId,
+    n: &UiNode,
+    live: Option<Layer>,
+    height: f32,
+) {
+    let t = ctx.theme;
+    let (fill, stroke) = frame_colors(t, id, n);
+    let edge = if n.selected { t.brass_bright } else { stroke };
+    let mut e = p.spawn((
+        Node {
+            width: Val::Percent(100.),
+            height: Val::Px(height),
+            flex_shrink: 0.,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(6.),
+            padding: UiRect::horizontal(Val::Px(6.)),
+            border: UiRect::all(Val::Px(if n.selected { 2. } else { 1. })),
+            ..default()
+        },
+        BackgroundColor(fill),
+        BorderColor::all(edge),
+        BaseBorder::all(edge),
+    ));
+    if let Some(layer) = live {
+        e.insert((QaTag(id.clone()), Hit::Node(id.clone()), layer));
+    }
+    e.with_children(|b| {
+        craft::small_book(b, t, n);
+        b.spawn(Node {
+            flex_grow: 1.,
+            flex_basis: Val::Px(0.),
+            min_width: Val::Px(0.),
+            overflow: Overflow::clip(),
+            ..default()
+        })
+        .with_children(|name| {
+            name.spawn((
+                Text::new(n.label.clone()),
+                t.body_font_px(if height < 40. { 13. } else { 15. }),
+                TextColor(if n.selected {
+                    t.brass_bright
+                } else {
+                    t.parchment
+                }),
+                TextLayout::no_wrap(),
+            ));
+        });
+        if let Some(tag) = n.value.as_deref().filter(|v| !v.is_empty()) {
+            small_tag(b, t, tag);
+        }
+    });
+}
+
+fn scroller(key: &'static str, ctx: &BuildCtx, height: Val, max: Val) -> impl Bundle {
+    (
+        Node {
+            width: Val::Percent(100.),
+            height,
+            max_height: max,
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(GAP),
+            flex_shrink: 0.,
+            overflow: Overflow::scroll_y(),
+            ..default()
+        },
+        ScrollClip(key),
+        ctx.scroll_pos(key),
+    )
+}
+
+fn rows<'a>(snap: &'a UiSnapshot, family: ui::ids::FamilyId) -> Vec<(QaId, &'a UiNode)> {
+    (0..)
+        .map_while(|i| family.at(i))
+        .filter_map(|id| snap.nodes.get(&id).map(|n| (id, n)))
+        .collect()
+}
+
+/// The desktop editor's column.
+pub(super) fn column(
+    p: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    live: Option<Layer>,
+) {
+    let party = ctx.party.state.is_some();
+    if !party {
+        craft::tab_heading(p, ctx.theme, "My books");
+    }
+    let mut list = p.spawn(scroller(
+        COLUMN,
+        ctx,
+        Val::Auto,
+        Val::Px(column_height(party)),
+    ));
+    if let Some(layer) = live {
+        list.insert(layer);
+    }
+    list.with_children(|l| {
+        for (id, n) in rows(snap, TAB_CRAFT_BOOK) {
+            row(l, ctx, &id, n, live, COLUMN_ROW);
+        }
+    });
+    p.spawn(pocket::line()).with_children(|r| {
+        for (key, label) in [
+            (BTN_CRAFT_ADD_BOOK, "Add book"),
+            (BTN_CRAFT_BOOKS, "Edit list"),
+        ] {
+            if let Some(n) = snap.nodes.get(&key.id()) {
+                pocket::button(r, ctx, &key.id(), n, live, label, None);
+            }
+        }
+    });
+}
+
+/// `modal.codex`: the list on the left, what can be done to the open book on the right.
+pub(super) fn manager(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot) {
+    let t = ctx.theme;
+    let compact = ctx.compact();
+    let usable = ctx.usable_viewport();
+    let size = panel(usable, compact);
+    let lay = Some(LAYER_MODAL);
+    let button = |p: &mut ChildSpawnerCommands, key: FixedId| {
+        if let Some(n) = snap.nodes.get(&key.id()) {
+            pocket::button(p, ctx, &key.id(), n, lay, &n.label, None);
+        }
+    };
+    scrim
+        .spawn((
+            QaTag(MODAL_CODEX.id()),
+            LAYER_MODAL,
+            Hit::Blocker,
+            Node {
+                width: Val::Px(size.x),
+                height: Val::Px(size.y),
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::all(Val::Px(pad(compact))),
+                row_gap: Val::Px(6.),
+                border: UiRect::all(Val::Px(2.)),
+                ..default()
+            },
+            BackgroundColor(t.slate_bg),
+            BorderColor::all(t.brass),
+        ))
+        .with_children(|panel| {
+            panel.spawn(pocket::line()).with_children(|top| {
+                top.spawn((
+                    Text::new(snap.nodes[&MODAL_CODEX.id()].label.clone()),
+                    t.header_font_px(if compact { 22. } else { 32. }),
+                    TextColor(t.brass_bright),
+                    TextLayout::no_wrap(),
+                ));
+                if let Some(count) = snap.nodes.get(&READOUT_CODEX_COUNT.id()) {
+                    let text = count.value.clone().unwrap_or_default();
+                    let full = text.len() > 4;
+                    top.spawn((
+                        QaTag(READOUT_CODEX_COUNT.id()),
+                        LAYER_MODAL,
+                        Text::new(text),
+                        t.body_font_px(if full { 12. } else { 15. }),
+                        TextColor(if full { t.amber } else { t.ash }),
+                        Node {
+                            flex_grow: 1.,
+                            flex_basis: Val::Px(0.),
+                            margin: UiRect::horizontal(Val::Px(8.)),
+                            ..default()
+                        },
+                    ));
+                }
+                top.spawn(Node {
+                    width: Val::Px(if compact { 220. } else { 260. }),
+                    column_gap: Val::Px(5.),
+                    ..default()
+                })
+                .with_children(|b| {
+                    button(b, BTN_CODEX_ADD);
+                    button(b, BTN_CODEX_CLOSE);
+                });
+                hideout::feedback_button(top, ctx, snap);
+            });
+            panel
+                .spawn(Node {
+                    width: Val::Percent(100.),
+                    column_gap: Val::Px(if compact { 8. } else { 14. }),
+                    ..default()
+                })
+                .with_children(|body| {
+                    let height = Val::Px(list_height(usable, compact));
+                    body.spawn(Node {
+                        flex_grow: 1.,
+                        flex_basis: Val::Px(0.),
+                        min_width: Val::Px(0.),
+                        ..default()
+                    })
+                    .with_children(|left| {
+                        left.spawn((scroller(LIST, ctx, height, height), LAYER_MODAL))
+                            .with_children(|l| {
+                                for (id, n) in rows(snap, TAB_CODEX_BOOK) {
+                                    row(l, ctx, &id, n, lay, LIST_ROW);
+                                }
+                                for (id, n) in rows(snap, BTN_CODEX_AGAIN) {
+                                    let name = n.value.as_deref().unwrap_or("");
+                                    l.spawn(pocket::line()).with_children(|r| {
+                                        let label = format!("{} · {name}", n.label);
+                                        pocket::button(r, ctx, &id, n, lay, &label, None);
+                                    });
+                                }
+                            });
+                    });
+                    body.spawn(Node {
+                        width: Val::Px(if compact { 290. } else { 340. }),
+                        flex_shrink: 0.,
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(if compact { 4. } else { 8. }),
+                        ..default()
+                    })
+                    .with_children(|side| {
+                        let name = INPUT_CODEX_NAME.id();
+                        widget(side, ctx, &name, &snap.nodes[&name], lay);
+                        for pair in [
+                            [BTN_CODEX_UP, BTN_CODEX_DOWN],
+                            [BTN_CODEX_COPY, BTN_CODEX_RESET],
+                            [BTN_CODEX_REMOVE, BTN_CODEX_UNDO],
+                        ] {
+                            side.spawn(pocket::line()).with_children(|r| {
+                                for key in pair {
+                                    button(r, key);
+                                }
+                            });
+                        }
+                    });
+                });
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_open_book_is_always_in_view() {
+        for (x, y, compact, party) in [
+            (800., 360., true, false),
+            (568., 270., true, false),
+            (1280., 720., false, false),
+            (1280., 720., false, true),
+        ] {
+            let usable = Vec2::new(x, y);
+            let mut offsets = BTreeMap::new();
+            for index in [0, 5, 59, 58, 40, 2, 127, 0] {
+                let room = Room {
+                    usable,
+                    compact,
+                    party,
+                };
+                reveal(&mut offsets, index, room);
+                for (key, row, height) in [
+                    (COLUMN, COLUMN_ROW, column_height(party)),
+                    (LIST, LIST_ROW, list_height(usable, compact)),
+                ] {
+                    let y = index as f32 * (row + GAP) - offsets[key];
+                    assert!(height >= 3. * row, "{usable}: {height}");
+                    assert!(y >= 0. && y + row <= height + 0.01, "{key} {index}: {y}");
+                }
+            }
+        }
+    }
+}

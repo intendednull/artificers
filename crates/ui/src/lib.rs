@@ -14,6 +14,7 @@
 //! The snapshot, action and effect types and the [`ids`] registry are the contract.
 
 pub mod catalog;
+pub mod codex;
 pub mod docs;
 pub mod ids;
 pub mod keys;

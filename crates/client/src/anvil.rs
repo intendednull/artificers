@@ -210,9 +210,20 @@ mod tests {
             content::ItemLook::from_pixels(content::ItemKind::Amulet, vec![CUSTOM_SLOT_START; 256])
                 .unwrap();
         painted.items[6] = content::ItemLook::template(content::ItemKind::Mask);
+        let mut book = shell.model.catalog().presets[1].clone();
+        book.name = "Lantern".into();
         shell.act(UiAction::Loaded {
-            key: "looks.1".to_string(),
-            bytes: Some(painted.to_blob().unwrap()),
+            key: ui::model::keys::CODEX.into(),
+            bytes: Some(proto::encode(&ui::codex::Wire {
+                entries: vec![ui::codex::WireEntry {
+                    handle: Some(0),
+                    book: proto::encode(&book),
+                    looks: painted.to_blob().unwrap(),
+                    ..Default::default()
+                }],
+                chosen: (None, Some("Ignis".into())),
+                ..Default::default()
+            })),
         });
         let mut textures = AnvilTextures::default();
         let mut images = Assets::<Image>::default();
@@ -228,7 +239,7 @@ mod tests {
         };
         shell.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         assert!(!sync(&shell, &mut textures));
-        shell.act(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
+        shell.act(UiAction::Click(ids::TAB_CRAFT_BOOK.at(5).unwrap()));
         assert!(sync(&shell, &mut textures));
         assert!(
             textures.item(0).is_some() && textures.item(6).is_some() && textures.item(3).is_none()

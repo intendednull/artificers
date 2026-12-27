@@ -35,6 +35,7 @@
 //   scripts/ui-walk.mjs --mobile [--size WxH] [--safe-area t,r,b,l]   mobile CompactTouch suites (844x390 & 800x360)
 //   scripts/ui-walk.mjs --arenas [--mobile]               lobby gallery, custom level and four local matches
 //   scripts/ui-walk.mjs --map-slots                        ninth map, confirm, preservation after reload
+//   scripts/ui-walk.mjs --books [--mobile] [--shots DIR]   the list of books with 3, 12 and 60 of them, saved and reloaded
 //   scripts/ui-walk.mjs --element-map [--mobile]         standalone map, contact and recipe links
 //   scripts/ui-walk.mjs --spell-links [--mobile]         incoming and copied single-spell links
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
@@ -77,7 +78,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['in-party', 'hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team'].includes(k);
+    const flag = ['in-party', 'hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team', 'books'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -146,7 +147,7 @@ const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
 const livePick = !!opt['live-pick'];
-const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, opt['bot-strip'], opt['replay-strip'], opt['bot-think'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps].filter(Boolean);
+const localChecks = [opt['element-map'],opt.arenas, livePick, opt.jump, opt['bot-strip'], opt['replay-strip'], opt['bot-think'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps, opt.books].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -1874,7 +1875,7 @@ async function openWorkshop() {
   // Advance the frozen clock through the ordinary two-second session
   // notice before capturing the workshop and its bottom-line stat preview.
   await runStep({do:'tick', ms:2100});
-  await runStep({do:'click',id:'tab.craft.custom.0'});
+  await runStep({do:'click',id:'btn.craft.add_book'});
   if (recipeSlots(await ui('snapshot')).length) await runStep({do:'click', id:'btn.craft.clear_spell'});
 }
 
@@ -1943,13 +1944,12 @@ async function walkSpellNames() {
   const code=(await node('readout.share.code')).value;
   if(!code?.startsWith('arb4.04')) throw Error('The exported book omitted its titles');
   await click('btn.share.close');
-  await click('tab.craft.custom.1');
   await click('btn.craft.import');
   await runStep({do:'type',id:'input.import.code',text:code});
   await click('btn.import.confirm');
   await title('Sea Glass','Sea Glass');
   if((await node('input.craft.book_name')).value!==bookName+' (2)') throw Error('Import replaced a book label instead of numbering the copy');
-  await click('tab.craft.custom.0');
+  await click('tab.craft.book.5');
   await title('Sea Glass','Sea Glass');
   await type('');
   await title('Split Line · Dig');
@@ -2595,7 +2595,7 @@ async function walkRuneLibrary() {
   return ids.length;
 }
 
-if (opt.runes || (!mobileInput && !relay && !opt.replay && !opt.profile && !testingLinks && (mobile || files.some((f) => basename(f) === 'suite_c_spellforge.json')))) {
+if (opt.runes || (!mobileInput && !relay && !opt.replay && !opt.profile && !opt.books && !testingLinks && (mobile || files.some((f) => basename(f) === 'suite_c_spellforge.json')))) {
   const t0 = Date.now();
   let wheelFailure = null;
   let count = 0;
@@ -2854,7 +2854,7 @@ if (trialCasts || (!mobile && files.some((f) => basename(f) === 'suite_f_real_ma
 
     await mouseClick(center((await node('btn.sandbox.craft')).bounds));
     await waitLive((s) => s.active_screen === 'screen.spellcraft', 'Spellcraft from Trial Lab', 8000);
-    await mouseClick(center((await node('tab.craft.custom.0')).bounds));
+    await mouseClick(center((await node('btn.craft.add_book')).bounds));
     const gold = n => n.tooltip?.chips?.some(chip => chip.startsWith('Ultimate')) ?? false;
     const edits = [
       { slot: 0, rune: 'line', label: 'Line', cost: '3 pts', wait: 'Every turn · 1.2s live' },
@@ -3157,7 +3157,7 @@ if (!mobile && files.some((f) => basename(f) === 'suite_d_world_canvas.json')) {
   }
   results.push({ suite: 'live_drag_paint_before_release', pass: !dragFailure, failure: dragFailure });
 }
-if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
+if (mobile && !opt.runes && !opt.replay && !opt.profile && !opt.books && !testingLinks) {
   const t0 = Date.now();
   let mobFailure = null;
   async function checkMobileDom() {
@@ -3774,6 +3774,25 @@ if (testingMaps) {
     console.log('FAIL map slots: '+e.message);
     results.push({suite:'map_slots',pass:false,failure:e.message});
     await checkpoint('failed');
+  }
+}
+if (opt.books) {
+  const { walkBooks } = await import('./books-e2e.mjs');
+  const checkpoint = async label => {
+    if (!shotDir) return;
+    await mkdir(shotDir, {recursive: true});
+    const { data } = await send('Page.captureScreenshot', {format: 'png'});
+    await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
+  };
+  try {
+    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, H});
+    console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
+    results.push({suite: 'books', pass: true});
+  } catch (e) {
+    failed++;
+    console.log('FAIL books: ' + e.message);
+    results.push({suite: 'books', pass: false, failure: e.message});
+    await checkpoint('FAIL');
   }
 }
 if (testingLinks) {

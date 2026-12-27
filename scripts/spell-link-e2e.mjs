@@ -74,7 +74,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   // Baseline the shortcut that would be replaced. Probe a fragment
   // arriving over an open draft before testing the boot route.
   await tap('station.hub.crafting');
-  await tap('tab.craft.custom.1');
+  await tap('btn.craft.add_book');
   await tap('tab.craft.spell.6');
   const before = await book();
   let snap = await pasted(recipe);
@@ -94,7 +94,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await tap('btn.combo.back');
   assert((await state()).active_screen === 'screen.title','Back did not return to Title');
   await tap('station.hub.crafting');
-  await tap('tab.craft.custom.1');
+  await tap('tab.craft.book.5');
   await tap('tab.craft.spell.6');
   assert(await book() === before,'Back replaced a recipe');
   await tap('btn.craft.save_back');
@@ -142,15 +142,15 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   }
   const again = await pasted(recipe);
   const title = 'readout.combo.rule';
-  assert(again.nodes[title]?.label === 'Codex 2 · Spell 7', 'Lost the previous local selection');
+  assert(again.nodes[title]?.label === 'New book · Spell 7', 'Lost the previous local selection');
   assert(!again.nodes['toast.profile.notice']?.label.includes('Cannot open'), 'Old link error still shown');
-  for (const n of [3,1,2]) {
+  for (const n of ['Ignis','Volta','Vial','Geoclast','Zephyr','New book']) {
     const next = await tap('btn.combo.mine');
-    assert(next[title]?.label === 'Codex ' + n + ' · Spell 7', 'Book change moved the shortcut');
+    assert(next[title]?.label === n + ' · Spell 7', 'Book change moved the shortcut');
   }
-  assert((await tap('btn.combo.next'))[title]?.label === 'Codex 2 · Spell 1','Slot 7 did not wrap to 1');
+  assert((await tap('btn.combo.next'))[title]?.label === 'New book · Spell 1','Slot 7 did not wrap to 1');
   const dest=await tap('btn.combo.prev');
-  assert(dest['readout.combo.rule']?.label==='Codex 2 · Spell 7','Wrong destination');
+  assert(dest['readout.combo.rule']?.label==='New book · Spell 7','Wrong destination');
   await tap('btn.combo.b');
   await checkpoint?.('destination');
   await tap('btn.combo.use');
@@ -165,7 +165,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   assert((await state()).active_screen==='screen.title','Could not discard the trial');
   // Verify a pasted URL and explicit save independently of the boot path.
   await tap('station.hub.crafting');
-  await tap('tab.craft.custom.1');
+  await tap('tab.craft.book.5');
   await tap('tab.craft.spell.6');
   await tap('btn.craft.import');
   await runStep({do:'type',id:'input.import.code',text:page.origin+'/'+canonical});
@@ -180,7 +180,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   await afterNavigation();
   assert((await state()).active_screen==='screen.title','Reload reopened a consumed link');
   await tap('station.hub.crafting');
-  await tap('tab.craft.custom.1');
+  await tap('tab.craft.book.5');
   await tap('tab.craft.spell.6');
   assert(await copy()===page.origin+'/'+canonical,'Saved order or material changed on reload');
   await tap('btn.craft.save_back');
@@ -209,7 +209,7 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
     assert((await state()).active_screen==='screen.title','Could not discard the draft for '+code);
   }
   await tap('station.hub.crafting');
-  await tap('tab.craft.custom.1');
+  await tap('tab.craft.book.5');
   await tap('tab.craft.spell.6');
   assert(await copy()===page.origin+'/'+canonical,'Discarding an example changed the saved spell');
   await tap('btn.craft.save_back');
