@@ -67,7 +67,21 @@ The creator's page knows K and could sign for an outsider. That is accepted: the
 | room → page | `WatchKey(WatchKey)` | to the asking connection only |
 | room → page | `WatchChallenge { nonce }` | |
 | room → all | `Watchers(Vec<String>)` | on every change, and after each `Welcome` |
+| room → page | `Welcome { …, log_end }` | new last field, for players and watchers: see below |
 | room → page | `ErrorCode::CannotWatch` | same answer for every refused proof. `RoomFull` only after a valid one |
+
+**`log_end`: where the history ends.** The history of a turn match comes in portions. Between two of them a page has played all it received and may take an old turn for now: it shows "your turn" and sends input.
+Input for an old turn is ignored, but input for the current one costs that turn some ticks. So `Welcome` says how far the history goes. A small commit of its own.
+
+- **Room:** `log_end: Seq` is the number of the next entry the room will write, read at the moment of the `Welcome`: `log.len()` in a turn match, `next_seq` in a live room. `log_from == log_end` means nothing is missing, as in a lobby (0 and 0).
+- **Page:** each `Welcome` of a turn match sets the mark anew, and a new `Lockstep` takes it over. While `next_seq() < log_end`, or received entries are still to be played, the page is behind: `local_turn()` gives
+  nothing, so neither the player nor a bot this page drives acts; `caught_up()` is false; the page shows "Catching up…". Turn hashes for the replayed turns go out as today.
+- **Not in `wanted()`:** a rollback uses that to put back input already sent, which must still work after a reconnect.
+- **Live matches and open sessions** ignore the mark. They have their own catch-up, and holding input there would change play.
+- What is written after the `Welcome` follows in order right behind the history. The short moment in between is accepted.
+- The relay is trusted here as elsewhere. If the rest never comes, the usual 10 s of silence and the reconnect apply.
+- **Tests:** `a_page_between_two_portions_does_not_play` (own current turn, own old turn, a bot's turn; no `Input` leaves until `log_end`, and play starts right after it); `a_reconnect_puts_back_input_already_sent`;
+  `welcome_names_the_end_of_the_history` (fresh, resumed, level, lobby, Live); a reload over a real socket during the own turn, with over 256 entries.
 
 `PARTY_PROTO_VERSION` 2, `PARTY_HANDOFF_VERSION` 2: `OfferWatch { room, key }`, `SignWatch { room, nonce }`, `WatchProof { room, nonce, member, name, mac }`, `PartyState::watchable`,
 `Presence::Watching`, `PartyErrorCode::CannotWatch`. `SignWatch` has its own limit: burst 4, then one per 5 s.
@@ -152,7 +166,7 @@ Versions must match exactly, as today: an old page is asked to reload, an old de
    hidden. Same tests, and measure that players' delay does not change.
 
 **Where the review should push:** forged, replayed and borrowed proofs; the creator as holder of K; `SignWatch` as a signing service; crowding out players or watchers with half-open connections; the two handoffs; names;
-what a watcher learns in a Live Trial despite the delay.
+what a watcher learns in a Live Trial despite the delay; `log_end` with a page that reconnects at any moment.
 
 Update with the code: tech architecture §4.3, §4.4 and §4.7, hub-spec §4.1 and §4.4, UI spec, coverage map.
 
@@ -195,7 +209,8 @@ Also: a handoff in mid-match with a watcher who comes back; old handoff versions
 | :--- | :--- |
 | `crates/proto/src/lib.rs` | messages, `WatchKey`, error code, `PROTO_VERSION`, size checks |
 | `crates/proto/src/watch.rs` (new) | the proof: making and checking it, used by room and party |
-| `crates/proto/src/room.rs` | asked list, role, allowlist, key, list of watchers, closing, handoff |
+| `crates/proto/src/lockstep.rs` | the mark from `log_end` |
+| `crates/proto/src/room.rs` | `log_end`, asked list, role, allowlist, key, list of watchers, closing, handoff |
 | `crates/proto/src/room_live.rs` | `Role::Spectator` and `pick_donor`; the delay in step 5 |
 | `crates/proto/src/party.rs` | `OfferWatch`, `SignWatch`, `watchable`, `Presence::Watching`, handoff |
 | `crates/net/src/{session,party,room_host}.rs` | watching session, party calls, counting connections that aren't watchers |
