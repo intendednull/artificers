@@ -2322,7 +2322,15 @@ fn spawn_forge_top_compact(
             "btn.craft.import" => Some("Import".to_owned()),
             "select.craft.more" => Some("More".to_owned()),
             "btn.party.open" => Some("Party".to_owned()),
-            "btn.craft.duel" => Some("Save + Duel".to_owned()),
+            // In one line it touches the frame where the padding is small.
+            "btn.craft.duel" => Some(
+                if narrow {
+                    "Save +\nDuel"
+                } else {
+                    "Save + Duel"
+                }
+                .to_owned(),
+            ),
             "btn.craft.save_back" => Some("Save".to_owned()),
             _ => None,
         };
@@ -2369,7 +2377,7 @@ fn spawn_forge_top_compact(
             e.with_children(|b| {
                 b.spawn((
                     Text::new(lbl),
-                    TextLayout::no_wrap(),
+                    TextLayout::new(Justify::Center, bevy::text::LineBreak::NoWrap),
                     t.body_font_px(if narrow { 11.0 } else { 12.0 }),
                     TextColor(if action {
                         t.void
@@ -2389,13 +2397,21 @@ fn spawn_forge_top_compact(
 /// Reserve four 44px book buttons plus gaps, and keep the 4:3 practice
 /// target above the bottom inset even with a material picker beneath it.
 fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
+    // Beside 104 px a phone with cutouts had three books in a row, and began a third row below the edge. A target
+    // below 88 px would show too little, so the narrowest phones still swipe for the last books.
+    let beside_books = (forge_row(available.x) - 5. - (4. * 44. + 3. * 3.)).floor();
+    let least = if beside_books < 88. {
+        104.
+    } else {
+        beside_books.min(104.)
+    };
     if crowded {
-        return 104.0;
+        return least;
     }
     let room = available.y - 190.0 - if material { 48.0 } else { 0.0 };
     (available.x * 0.5 - 212.0)
         .min(room * 4.0 / 3.0)
-        .clamp(104.0, 200.0)
+        .clamp(least, 200.0)
         .floor()
 }
 
@@ -3126,22 +3142,19 @@ fn spawn_forge_compact_book_tab(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
-    let short = if *id == ui::ids::BTN_CRAFT_ADD_BOOK.id() {
-        "+ Add".to_owned()
+    let (short, label_px) = if *id == ui::ids::BTN_CRAFT_ADD_BOOK.id() {
+        ("+ Add".to_owned(), 12.)
     } else if *id == ui::ids::BTN_CRAFT_BOOKS.id() {
-        format!("All {}", n.value.as_deref().unwrap_or(""))
+        let all = format!("All {}", n.value.as_deref().unwrap_or(""));
+        let px = if all.len() > 6 { 11. } else { 12. };
+        (all, px)
     } else {
-        books::short_name(&n.label)
+        books::tab_name(&n.label)
     };
     let border = if n.selected {
         t.brass_bright
     } else {
         t.ink_border
-    };
-    let label_px = if short.chars().count() > 6 {
-        10.0
-    } else {
-        12.0
     };
     let mut e = grid.spawn((
         Node {
@@ -3230,10 +3243,13 @@ fn spawn_forge_right_compact(
         .filter(|(_, id, _)| id.as_str().starts_with("filter.craft.category."))
         .collect();
     if !filters.is_empty() {
+        // "Emitters" beside its sign needs 66 px with the frame. Where five of them don't fit, the sign stands above.
+        let row_px = ctx.usable_viewport().x * TOUCH_LIBRARY_PERCENT / 100. - 2. * 5.;
+        let above = (row_px - 4. * 3.) / 5. < 66.;
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(3.0),
+            column_gap: Val::Px(if above { 2.0 } else { 3.0 }),
             flex_shrink: 0.0,
             ..default()
         })
@@ -3258,11 +3274,18 @@ fn spawn_forge_right_compact(
                 let mut e = row.spawn((
                     Node {
                         flex_grow: 1.0,
-                        flex_basis: Val::Px(0.0),
+                        // Where room is short, "All" leaves some to "Emitters".
+                        flex_basis: if above { Val::Auto } else { Val::Px(0.0) },
+                        padding: UiRect::horizontal(Val::Px(1.0)),
                         min_width: Val::Px(44.0),
                         height: Val::Px(44.0),
-                        flex_direction: FlexDirection::Row,
+                        flex_direction: if above {
+                            FlexDirection::Column
+                        } else {
+                            FlexDirection::Row
+                        },
                         column_gap: Val::Px(3.0),
+                        row_gap: Val::Px(1.0),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         border: UiRect::all(Val::Px(if n.selected { 2.0 } else { 1.0 })),
@@ -3289,7 +3312,8 @@ fn spawn_forge_right_compact(
                     filter_icon(b, t, id);
                     b.spawn((
                         Text::new(short),
-                        t.body_font_px(11.0),
+                        TextLayout::no_wrap(),
+                        t.body_font_px(if row_px < 254. { 10.0 } else { 11.0 }),
                         TextColor(if n.selected || is_ult {
                             t.brass_bright
                         } else {
@@ -3306,6 +3330,9 @@ fn spawn_forge_right_compact(
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("card.craft.rune."))
         .collect();
+    // Where three don't fit, two take the whole row instead of leaving a third of it empty.
+    let across = touch_rune_percent(ctx.usable_viewport().x);
+    let price_room = touch_rune_grid(ctx.usable_viewport().x) * across / 100. - TOUCH_RUNE_PAD - 3.;
     let mut grid_e = rg.spawn((
         Node {
             width: Val::Percent(100.0),
@@ -3345,7 +3372,7 @@ fn spawn_forge_right_compact(
             };
             let mut e = grid.spawn((
                 Node {
-                    width: Val::Percent(TOUCH_RUNE_PERCENT),
+                    width: Val::Percent(across),
                     min_width: Val::Px(48.0),
                     height: Val::Px(card_height),
                     flex_direction: FlexDirection::Column,
@@ -3397,7 +3424,7 @@ fn spawn_forge_right_compact(
                     ));
                 });
                 b.spawn((
-                    Text::new(craft::details(n)),
+                    Text::new(touch_card_price(craft::details(n), price_room)),
                     TextLayout::no_wrap(),
                     t.body_font_px(TOUCH_RUNE_DETAIL),
                     TextColor(if n.enabled { craft::hue(t, n) } else { t.ash }),
@@ -4502,6 +4529,15 @@ fn spawn_hud_pause(
 const TOUCH_LIBRARY_PERCENT: f32 = 47.5;
 const TOUCH_LIBRARY_PAD: f32 = 4.;
 const TOUCH_RUNE_PERCENT: f32 = 32.35;
+/// Three cards in a row, or two on the narrowest phones: "Emitter 3+5 pts" and "Boomerang" need 92 px with the
+/// frame, and three times that with the gaps is more than such a library has.
+fn touch_rune_percent(usable_width: f32) -> f32 {
+    if touch_rune_grid(usable_width) * TOUCH_RUNE_PERCENT / 100. < 92. {
+        49.
+    } else {
+        TOUCH_RUNE_PERCENT
+    }
+}
 // A short landscape window must fit four rows above the cast description,
 // including when the latter needs a second line.
 const TOUCH_RUNE_MIN_HEIGHT: f32 = 46.;
@@ -4517,6 +4553,25 @@ const TOUCH_RUNE_GAP: f32 = 3.;
 const TOUCH_RUNE_GLYPH: f32 = 16.;
 const TOUCH_RUNE_TITLE: f32 = 12.;
 const TOUCH_RUNE_DETAIL: f32 = 10.;
+
+/// Width of the library's list on a phone, without its padding and outline.
+fn touch_rune_grid(usable_width: f32) -> f32 {
+    (usable_width * TOUCH_LIBRARY_PERCENT / 100.).floor() - 2. * (TOUCH_LIBRARY_PAD + 1.)
+}
+
+/// "Emitter · 3+5 pts". A further emitter behind a wide Split costs more than has room: then without "pts", and
+/// at last without the role, which the picture and the colour show as well.
+fn touch_card_price(full: String, room: f32) -> String {
+    let fits = |s: &str| casting::name_width(s) * TOUCH_RUNE_DETAIL / 11. <= room;
+    if fits(&full) {
+        return full;
+    }
+    let short = full.strip_suffix(" pts").unwrap_or(&full);
+    if fits(short) {
+        return short.to_owned();
+    }
+    full.rsplit(" · ").next().unwrap_or(&full).to_owned()
+}
 
 fn touch_card_name(id: &str) -> String {
     let name = pretty(id);
