@@ -219,3 +219,78 @@ fn other_maps_stay_out() {
     println!("spawns swapped {:?}", m.to_sim().piece_set.is_some());
     println!("sets {}, bytes {}", t.piece_sets.len(), t.piece_sets.iter().map(|s| s.pieces.iter().map(|p| p.body.cells.len()).sum::<usize>()).sum::<usize>());
 }
+
+/// Solid groups of eight cells or more inside the masks that touch nothing outside them.
+fn afloat(s: &Sim, masks: &[&sim::pieces::Mask]) -> usize {
+    let (w, h) = (usize::from(s.size().0), usize::from(s.size().1));
+    let t = tables();
+    let solid: Vec<bool> = s.cells().iter().map(|c| t.mat(c.mat).is_some_and(|p| matches!(p.phase, sim::Phase::Solid | sim::Phase::Powder))).collect();
+    let mut inside = vec![false; w * h];
+    for m in masks { for i in 0..m.cells.len() { let (x, y) = m.position(i); if m.cells[i] != MatId::AIR { inside[usize::from(y) * w + usize::from(x)] = true; } } }
+    let mut seen = vec![false; w * h];
+    let mut worst = 0;
+    for a in 0..w * h {
+        if !solid[a] || seen[a] || !inside[a] { continue; }
+        let (mut todo, mut n, mut out) = (vec![a], 0, false);
+        seen[a] = true;
+        while let Some(i) = todo.pop() {
+            n += 1;
+            out |= !inside[i];
+            let (x, y) = (i % w, i / w);
+            for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 { continue; }
+                let j = ny as usize * w + nx as usize;
+                if solid[j] && !seen[j] { seen[j] = true; todo.push(j); }
+            }
+        }
+        if !out { worst = worst.max(n); }
+    }
+    worst
+}
+
+fn sweep(id: &str) {
+    let t = tables();
+    let key = level(id).to_sim().piece_set.unwrap();
+    let set = t.piece_sets.iter().find(|s| s.level == key).unwrap();
+    let masks: Vec<_> = set.pieces.iter().map(|p| &p.body).collect();
+    let (mut n, mut fell, mut bad) = (0, 0, vec![]);
+    for (k, p) in set.pieces.iter().enumerate() {
+        let m = &p.body;
+        for x in (m.x + 1..m.x + m.w - 2).step_by(4) {
+            let mut s = world(id);
+            fill(&mut s, x, m.y, 2, m.h, 0);
+            for _ in 0..160 { tick(&mut s); s.check_cells().unwrap(); s.check_actors().unwrap(); }
+            n += 1;
+            fell += u32::from(s.piece_counts()[2] > 0);
+            let f = afloat(&s, &masks);
+            if f >= 8 || s.piece_counts()[1] > 0 { bad.push((k, x - m.x, f, s.piece_counts())); }
+        }
+    }
+    println!("sweep {id}: {n} cuts, {fell} fell, afloat {bad:?}");
+}
+#[test]
+fn sweep_gallows() { sweep(G); }
+#[test]
+fn sweep_apothecary() { sweep("drowned_apothecary"); }
+#[test]
+fn sweep_reliquary() { sweep("frozen_reliquary"); }
+
+#[test]
+fn the_turn_waits_for_the_fall() {
+    let mut s = Sim::new(tables(), &init(&level(G))).unwrap();
+    while !matches!(s.needs(), sim::Needs::Input(_)) { tick(&mut s); }
+    s.tick(TickInput { act: Some(Act::EndTurn), ..Default::default() }, &mut vec![]);
+    let turn = s.turn().turn;
+    let mut cut = false;
+    let mut log = vec![];
+    for t in 0..700 {
+        // Release late: near the end of the chaos phase.
+        if !cut && s.turn().phase == sim::TurnPhase::Chaos && s.turn().ticks_in_phase >= 85 { fill(&mut s, 91, 79, 2, 1, 0); cut = true; log.push((t, s.turn().phase, s.piece_counts())); }
+        let was = (s.turn().phase, s.piece_counts());
+        tick(&mut s);
+        if cut && was != (s.turn().phase, s.piece_counts()) { log.push((t, s.turn().phase, s.piece_counts())); }
+        if s.turn().turn > turn + 1 { break; }
+    }
+    println!("turn waits: cut {cut} {log:?}");
+}
