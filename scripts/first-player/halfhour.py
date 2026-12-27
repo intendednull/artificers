@@ -12,6 +12,7 @@ def together(*jobs):
     for x in t: x.start()
     for x in t: x.join()
 def go(p,i,tag,wait=20000): p.click(i,wait=wait); p.send(op='wait',ms=900); p.shot(tag)
+AIMS=[40,45,35,50,30,55]   # degrees: the lobby's tip first, then a bit more, a bit less, as somebody does who watches where it lands
 def over(h): return 'post_match' in h['modals'] or 'match_hud' not in h['screen']
 # --- arriving
 def mara_opens():
@@ -27,6 +28,7 @@ def ada_returns():
     go(ada,'station.hub.crafting','old-books'); go(ada,'btn.craft.cancel','lab-again')
     go(ada,'station.hub.simulator','simulator-again'); go(ada,'btn.party.open','party'); ada.type('input.party.code',CODE); ada.shot('code-typed'); go(ada,'btn.party.join','joined'); ada.shot('with-friends')
 # --- a match in turns: whoever's turn it is looks, aims by eye and casts
+TRIED={}
 def turns(people,limit,tag):
     end=time.time()+limit; n=0
     while time.time()<end:
@@ -35,7 +37,9 @@ def turns(people,limit,tag):
         p=next((q for q,h in looks if h['turn_phase']=='action' and h['whose_turn']=='Your Turn'),None)
         if p is None:
             q=people[n%len(people)]; q.film(f'{tag}-others-{n}',2500,300); n+=1; continue
-        before=[a.get('hp') for a in p.people() if not a.get('you')]; p.shot(f'{tag}-turn-{n}'); p.cast([0,2,4,5,6,3][(n//len(people))%6],f'{tag}-cast-{n}',ms=5000,every=250); p.learn(before); p.shot(f'{tag}-after-{n}'); n+=1
+        before=[a.get('hp') for a in p.people() if not a.get('you')]; p.shot(f'{tag}-turn-{n}'); k=TRIED.get((p.name,tag),0); TRIED[(p.name,tag)]=k+1
+        p.cast(0 if tag=='last' else [2,2,5,4][k%4],f'{tag}-cast-{n}',ms=5000,every=250,deg=AIMS[k%6],power=1.0)
+        after=[a.get('hp') for a in p.people() if not a.get('you')]; tell(p.name,f'{tag} cast {k+1}',degrees=AIMS[k%6],others_before=before,others_after=after); p.shot(f'{tag}-after-{n}'); n+=1
 def give_up(p,tag):
     if not over(p.look()[0]): go(p,'btn.hud.pause',tag+'-pause'); go(p,'btn.pause.forfeit',tag+'-forfeit'); p.click('btn.forfeit.confirm'); p.send(op='wait',ms=1500); p.shot(tag+'-gave-up')
 def result(p,tag): p.until(lambda h,u:'post_match' in h['modals'],25); p.shot(tag+'-result')
@@ -50,17 +54,22 @@ def theo_alone():
 def builds(p,name):
     """A spell of one's own from an empty book: a Ball of acid that bursts into a cloud of lightning. Taps the cards one after another."""
     go(p,'station.hub.crafting','workshop'); go(p,'btn.craft.add_book','new-book'); taps=p.taps; t=time.time()
-    find(p,'ball'); find(p,'element'); pick(p,'Acid'); find(p,'on_impact'); find(p,'gas'); find(p,'element'); pick(p,'Electricity')
+    find(p,'element'); pick(p,'Acid'); find(p,'on_impact'); find(p,'gas'); find(p,'element'); pick(p,'Electricity')
     tell(p.name,'built by hand',taps=p.taps-taps,seconds=round(time.time()-t,1),rail=[v['label']+' '+v['value'] for k,v in p.nodes().items() if k.startswith('slot.craft.rune')],card=p.nodes().get('readout.craft.spell_stats',{}))
     p.film('built-preview',4000,300); p.type('input.craft.spell_name',name); p.shot('named'); go(p,'btn.craft.save_back','saved')
 def find(p,rune):
+    """Looks for a card, reads what one tap says, then adds it as that says."""
     i='card.craft.rune.'+rune
+    def list_of(): return [k for k,v in p.nodes().items() if k.startswith('card.craft.rune.') and v['bounds']!='none']
+    if p.nodes().get(i,{}).get('bounds','none')=='none': c=list_of(); p.send(op='scroll',at=c[len(c)//2],dy=-3000); p.send(op='wait',ms=400)
     for n in range(14):
         b=p.nodes().get(i,{}).get('bounds','none')
         if b!='none': break
-        seen=[k for k,v in p.nodes().items() if k.startswith('card.craft.rune.') and v['bounds']!='none']; p.send(op='scroll',at=seen[len(seen)//2],dy=150); p.send(op='wait',ms=300)
+        c=list_of(); p.send(op='scroll',at=c[len(c)//2],dy=150); p.send(op='wait',ms=300)
     if n: tell(p.name,f'scrolled for {rune}',times=n); p.shot('found-'+rune)
-    go(p,i,'tapped-'+rune)
+    if rune in ('ball','element') and not TRIED.get((p.name,'tap',rune)): TRIED[(p.name,'tap',rune)]=1; go(p,i,'one-tap-'+rune)
+    a=p.send(op='double',id=i); p.taps+=2; p.send(op='wait',ms=900); p.shot('added-'+rune)
+    if not a.get('ok'): p.problem(f'cannot add {rune}: '+a.get('error','')[:160])
 def pick(p,what):
     a=p.send(op='select',id='select.craft.mat_param',option=what); p.taps+=1; p.send(op='wait',ms=900); p.shot('picked-'+what)
     if not a.get('ok'): p.problem(f'cannot pick {what}: '+a.get('error','')[:160])
@@ -69,9 +78,12 @@ def party():
     PARTY=(mara,nina,ada)
     mara.until(lambda h,u:'3/8' in u.get('badge.party.status',{'value':''})['value'],90) or mara.problem('three never met'); mara.shot('three-in-the-party')
     go(mara,'btn.party.play','lobby',wait=30000); nina.film('taken-along',3000,300)
-    for p in (nina,ada): p.until(lambda h,u:'lobby_room' in h['screen'],40); p.shot('lobby')
+    nina.until(lambda h,u:'lobby_room' in h['screen'],40); nina.shot('lobby')
+    ada.shot('still-in-the-party-window'); u=ada.nodes(); tell('ada','left behind' if 'btn.party.play' in u else 'came along',button=u.get('btn.party.play',{}).get('label'))
+    if 'btn.party.play' in u: go(ada,'btn.party.play','joins-by-hand')
+    ada.until(lambda h,u:'lobby_room' in h['screen'],40); ada.shot('lobby')
     start(mara,nina,ada); nina.film('match-begins',3000,300)
-    if not turns([mara,nina,ada],300,'party'): give_up(nina,'party'); give_up(ada,'party')
+    if not turns([mara,nina,ada],270,'party'): give_up(nina,'party'); give_up(ada,'party')
     for p in PARTY: result(p,'party')
     # The next match: a Live Trial with the same people.
     go(mara,'btn.post.rematch','next-lobby'); mara.send(op='select',id='select.lobby.play_style',option='Live Trial'); mara.send(op='wait',ms=700); mara.shot('live-chosen')
@@ -94,11 +106,11 @@ def party():
 def reunion():
     """Theo gets the link while the others are in the Lab; Nina has built a spell too. One more match together with the own spells."""
     for p in (mara,ada): (p.nodes().get('btn.post.main_menu') and p.click('btn.post.main_menu')); p.until(lambda h,u:'title' in h['screen'],20)
-    theo.send(op='open',path='/#p='+CODE); theo.film('invited',3000,300); theo.shot('in-the-party'); mara.shot('all-four')
+    theo.send(op='open',path='/#p='+CODE); theo.film('invited',3000,300); theo.shot('asked'); hello(theo,'Theo'); theo.shot('in-the-party'); mara.shot('all-four')
     go(mara,'station.hub.simulator','simulator-2'); go(mara,'btn.party.play' if 'btn.party.play' in mara.nodes() else 'btn.party.open','party-2')
     if 'lobby_room' not in mara.look()[0]['screen']: go(mara,'btn.party.play','lobby-2')
     for p in (nina,theo,ada): p.until(lambda h,u:'lobby_room' in h['screen'],40) or p.problem('never came along'); p.shot('last-lobby')
-    start(*ALL); turns([theo,nina],150,'last')
+    start(*ALL); turns([mara,nina,theo,ada],240,'last')
     for p in (nina,theo,ada): give_up(p,'last')
     for p in ALL: result(p,'last')
 mara_opens(); CODE=mara.nodes()['readout.party.code']['value']; mara.film('waits-for-friends',1500,300)

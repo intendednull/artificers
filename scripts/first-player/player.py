@@ -44,11 +44,12 @@ class Player(Seat):
         """Nobody was hurt by the last cast: aim higher or lower the next time."""
         now=[a.get('hp') for a in s.people() if not a.get('you')]
         if now==before: s.lifts.append(s.lift); s.lift=s.lifts.pop(0)
-    def cast(s,slot,film,lift=None,power=.8,live=False,ms=6500,every=150):
+    def cast(s,slot,film,lift=None,power=.8,live=False,ms=6500,every=150,deg=None):
         """Chooses the spell, aims, and is filmed from just before letting go."""
         s.send(op='click',id=f'btn.hud.spell.{slot}'); at=s.aim(s.lift if lift is None else lift)
         if not at: return tell(s.name,'nobody to aim at')
         a,b,angle,far=at; W,H=s.game()['view']['size']
+        if deg is not None: angle=math.radians(-deg if b[0]>a[0] else deg-180)
         if s.touch:
             pull=16+104*power; x,y=W*.5,H*.42; do=dict(op='drag',**{'from':[x,y],'to':[x-math.cos(angle)*pull,y-math.sin(angle)*pull],'steps':6,'step_ms':40})
         else:
@@ -67,7 +68,7 @@ def own_book(p,spells):
 def hello(p,name):
     """Answers the question for a name, if the page asks for one."""
     h,u,_=p.look()
-    if 'modal.welcome' in h['modals']: tell(p.name,'the page asks for a name'); p.type('input.welcome.name',name); p.click('btn.welcome.enter'); p.send(op='wait',ms=1500)
+    if 'modal.welcome' in h['modals']: tell(p.name,'the page asks for a name'); 'input.welcome.name' in p.nodes() and p.type('input.welcome.name',name); p.click('btn.welcome.enter'); p.send(op='wait',ms=1500)
 def first_visit(p,name,path='/',turned=None):
     p.send(op='open',path=path)
     if turned: p.send(op='viewport',w=turned[0],h=turned[1])
