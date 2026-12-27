@@ -10,6 +10,9 @@ pub(super) struct Comparison {
     pub power: Option<CastStats>,
     /// What goes on hurting after the hit.
     lasting: Vec<Hazard>,
+    /// Who hits how hard, in the order of the cast: the two strongest of several emitters. Empty for one emitter.
+    hits: Vec<(String, u16)>,
+    throw: Option<sim::Throw>,
 }
 
 /// How often a spell can be cast that rests `rest` turns: "Every turn", "Every 2nd turn". A bare "1 turn" could
@@ -46,13 +49,59 @@ impl Comparison {
             ticks: sim::spell_cooldown_ticks(t, rail),
             power: sim::cast_stats(t, rail),
             lasting: lasting(t, rail),
+            hits: strongest(super::forge::spell_hits(t, rail)),
+            throw: sim::throw(t, rail),
         }
     }
 
     pub fn chips(&self) -> Vec<String> {
+        self.chips_if(self.throws())
+    }
+
+    /// Next to another spell: if one of the two throws, both say how fast.
+    pub fn chips_beside(&self, other: &Self) -> Vec<String> {
+        self.chips_if(self.throws() || other.throws())
+    }
+
+    /// Harder than the push of every plain Ball, which nobody has to be told about.
+    fn throws(&self) -> bool {
+        self.throw.is_some_and(|t| t.speed > sim::PLAIN_THROW)
+    }
+
+    /// What the throw on the card means, for the explanation.
+    pub fn throw_note(&self) -> Option<String> {
+        let t = self.throw.filter(|_| self.throws())?;
+        let tenths = tens(t.speed) * 10 / sim::WALK_SPEED;
+        let times = match tenths % 10 {
+            0 => (tenths / 10).to_string(),
+            rest => format!("{}.{rest}", tenths / 10),
+        };
+        Some(format!(
+            "A direct hit throws a standing player sideways at {times} times walking speed ({} px/s).{}",
+            tens(t.speed),
+            if t.limit {
+                " That is the limit. More Force only throws higher."
+            } else {
+                ""
+            }
+        ))
+    }
+
+    fn chips_if(&self, throws: bool) -> Vec<String> {
         let mut chips = vec![crate::fmt_pts(self.price), wait(self.ticks)];
         if let Some(p) = self.power {
-            chips.push(format!("{}Peak hit {}", all_rays(&p), hit(&p)));
+            let peak = if self.hits.is_empty() {
+                format!("Peak hit {}", hit(&p))
+            } else {
+                let mut parts: Vec<_> = (self.hits.iter())
+                    .map(|(who, n)| format!("{who} hits {n}"))
+                    .collect();
+                if p.blast_total > 0 {
+                    parts.push(format!("Blast {}", p.blast_total));
+                }
+                parts.join(" · ")
+            };
+            chips.push(format!("{}{peak}", all_rays(&p)));
             chips.push(extent(p.extent, false));
         }
         for hazard in &self.lasting {
@@ -60,6 +109,11 @@ impl Comparison {
         }
         if let Some(total) = self.together() {
             chips.push(format!("together {total} per second"));
+        }
+        if throws {
+            let (speed, limit) = self.throw.map_or((0, false), |t| (tens(t.speed), t.limit));
+            let limit = if limit { " (limit)" } else { "" };
+            chips.push(format!("Throws {speed} px/s{limit}"));
         }
         chips
     }
@@ -238,6 +292,36 @@ pub fn lasting(t: &Tables, rail: &[ModuleRef]) -> Vec<Hazard> {
     hazards
 }
 
+/// A speed as the card shows it.
+fn tens(speed: u16) -> u16 {
+    (speed + 5) / 10 * 10
+}
+
+/// The two strongest hits of several emitters, in the order of the cast. Emitters of one name are counted.
+fn strongest(all: Vec<(String, u16)>) -> Vec<(String, u16)> {
+    if all.len() < 2 {
+        return Vec::new();
+    }
+    let mut hits: Vec<(usize, String, u16)> = (all.iter().enumerate())
+        .filter(|(_, (_, n))| *n > 0)
+        .map(|(i, (who, n))| {
+            let same = |part: &[(String, u16)]| part.iter().filter(|(w, _)| w == who).count();
+            let who = match (same(&all), same(&all[..=i])) {
+                (1, _) => who.clone(),
+                (_, 1) => format!("1st {who}"),
+                (_, 2) => format!("2nd {who}"),
+                (_, 3) => format!("3rd {who}"),
+                (_, nth) => format!("{nth}th {who}"),
+            };
+            (i, who, *n)
+        })
+        .collect();
+    hits.sort_by_key(|&(i, _, n)| (std::cmp::Reverse(n), i));
+    hits.truncate(2);
+    hits.sort_by_key(|&(i, ..)| i);
+    hits.into_iter().map(|(_, who, n)| (who, n)).collect()
+}
+
 /// "14", or "14 · Blast 18" if anything explodes.
 fn hit(p: &CastStats) -> String {
     match p.blast_total {
@@ -297,6 +381,89 @@ mod measured;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn several_emitters_say_who_hits() {
+        let t = content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap();
+        let line = |spec: &str| {
+            let chips =
+                Comparison::read(&t, &content::starter::recipe(&t, 0, spec).unwrap().0).chips();
+            chips[2].clone()
+        };
+        for (spec, want) in [
+            ("ball", "Peak hit 14"),
+            ("liquid:Water", "Peak hit 5"),
+            (
+                "ball airburst split liquid:Water",
+                "Ball hits 14 · Water hits 5",
+            ),
+            (
+                "ball airburst split liquid:Acid",
+                "Ball hits 14 · Acid hits 5",
+            ),
+            (
+                "ball airburst liquid:Water element:Acid",
+                "Ball hits 14 · Acid hits 5",
+            ),
+            (
+                "ball short_fuse ball",
+                "1st Ball hits 14 · 2nd Ball hits 14",
+            ),
+            ("ball on_impact brush:Stone", "Ball hits 14"),
+            (
+                "ball on_impact line explosive",
+                "Ball hits 14 · Line hits 12 · Blast 18",
+            ),
+            // The two strongest of three, in the order of the cast.
+            (
+                "liquid:Water on_impact ball on_impact line power_up",
+                "Ball hits 14 · Line hits 14",
+            ),
+        ] {
+            assert_eq!(line(spec).trim_start_matches("All rays: "), want, "{spec}");
+        }
+    }
+
+    #[test]
+    fn a_card_says_how_fast_a_hit_throws_only_above_a_plain_ball() {
+        let t = content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap();
+        let read =
+            |spec: &str| Comparison::read(&t, &content::starter::recipe(&t, 0, spec).unwrap().0);
+        let throws = |chips: Vec<String>| chips.into_iter().find(|c| c.starts_with("Throws"));
+        for quiet in [
+            "ball",
+            "ball split",
+            "line",
+            "gas element:Water force_up",
+            "brush:Stone",
+        ] {
+            assert_eq!(throws(read(quiet).chips()), None, "{quiet}");
+            assert_eq!(read(quiet).throw_note(), None, "{quiet}");
+        }
+        let hard = read("ball explosive");
+        assert_eq!(throws(hard.chips()).unwrap(), "Throws 450 px/s");
+        assert_eq!(
+            hard.throw_note().unwrap(),
+            "A direct hit throws a standing player sideways at 7.5 times walking speed (450 px/s)."
+        );
+        // Beside a spell that throws, a plain Ball says how fast too.
+        assert_eq!(
+            throws(read("ball").chips_beside(&hard)).unwrap(),
+            "Throws 180 px/s"
+        );
+        assert_eq!(throws(read("ball").chips_beside(&read("line"))), None);
+        let limit = read("ball explosive force_up force_up force_up force_up force_up");
+        assert_eq!(throws(limit.chips()).unwrap(), "Throws 720 px/s (limit)");
+        assert!(
+            limit.throw_note().unwrap().contains("at 12 times")
+                && limit.throw_note().unwrap().ends_with("only throws higher.")
+        );
+        assert!(
+            crate::keywords::module_summary("force_up")
+                .0
+                .contains("720 px/s")
+        );
+    }
 
     #[test]
     fn a_card_names_what_goes_on_hurting() {

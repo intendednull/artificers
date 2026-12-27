@@ -22,7 +22,7 @@ const SALT_CRUMBLE: u64 = 0x4352_554D_424C_4500;
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
 
 /// Walk speed, px/tick in Fx (60 px/s).
-const WALK: Fx = 256;
+pub(super) const WALK: Fx = 256;
 /// Panic Sprint in `Retreat` (CD §1.3: +25 %).
 const PANIC_PCT: i32 = 125;
 /// Walking while at least half submerged in a liquid.

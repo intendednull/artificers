@@ -826,7 +826,7 @@ pub(super) fn damage_details(chips: &[String], compact: bool, with_extent: bool)
             rates.push(if total.is_some() { rate } else { chip.as_str() });
         } else if let Some(damage) = chip.strip_prefix("Lightning cast through it · ") {
             hits.push(format!("Lightning {damage}"));
-        } else if chip.ends_with("on ignition") {
+        } else if chip.ends_with("on ignition") || chip.starts_with("Throws ") {
             hits.push(chip.clone());
         }
     }

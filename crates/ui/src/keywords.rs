@@ -415,7 +415,7 @@ pub fn module_summary(id: &str) -> (&'static str, &'static [&'static str]) {
             &["Trigger"],
         ),
         "force_up" => (
-            "Add 20% to knockback, a gravity field’s pull or push, or Carry movement.",
+            "Add 20% to knockback, a gravity field's pull or push, or Carry movement. A throw reaches its limit at 720 px/s sideways. From there more Force only throws higher.",
             &["Enhancement"],
         ),
         "power_up" => (
