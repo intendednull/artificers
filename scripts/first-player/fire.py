@@ -13,14 +13,15 @@ def passing(p,name):
 def play(p,turned):
     first_visit(p,'Ilse','/',turned) if turned else hello(p,'Ilse')
     own_book(p,[FLAMES,MIX]); p.click('station.hub.simulator','btn.title.quick_duel'); p.until(lambda h,u:'lobby_room' in h['screen'],30); start(p)
-    for n,(slot,power) in enumerate(((0,.12),(1,.12),(None,0),(None,0))):
+    for n,(slot,power) in enumerate(((0,.3),(None,0),(1,.3),(None,0))):
         got=p.my_turn(90)
         if not got or 'post_match' in got[0]['modals']: break
         a=me(p); p.film(f'standing-{n}',4000,250); b=me(p); tell(p.name,'stood still while thinking',before=a,after=b)
-        for right in (True,False): p.film(f"walking-{n}-{'right' if right else 'left'}",2200,150,do=walk(p,right,700))
+        for right in ((True,False) if n else ()): p.film(f"walking-{n}-{'right' if right else 'left'}",2200,150,do=walk(p,right,350))
         tell(p.name,'walked',before=b,after=me(p))
         if slot is None:
             if not passing(p,f'pass-{n}'): break
-        else: p.cast(slot,f'at-my-feet-{n}',lift=.2,power=power,ms=8000,every=250); tell(p.name,'after the cast',health=me(p))
+        # Down at the ground right in front of the feet.
+        else: p.cast(slot,f'at-my-feet-{n}',lift=-.9,power=power,ms=8000,every=250); tell(p.name,'after the cast',health=me(p))
     p.shot('end')
 t=[threading.Thread(target=play,args=a) for a in ((desk,None),(phone,(844,390)))]; [x.start() for x in t]; [x.join() for x in t]; done(desk,phone)

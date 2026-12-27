@@ -32,5 +32,6 @@ for lift in (.1,.2,.3,.05,.45,.6):   # until the Ball lands on the dummy, as one
     if dummy()!=before: break
 else: p.problem('the Ball never reached the dummy')
 for name,slot,flat in (('bolt-alone',1,True),('cloud',0,False),('bolt-into-cloud',1,True),('ball-into-cloud',2,False),('acid-into-lightning',3,False),('bolt-into-both',1,True)):
-    p.cast(slot,'practice-'+name,lift=0 if flat else lift,power=.6,ms=4000,every=100)
+    # The cloud's own film is short, so that the next cast meets it at its thickest.
+    p.cast(slot,'practice-'+name,lift=0 if flat else lift,power=.6,ms=1500 if name in ('cloud','acid-into-lightning') else 4000,every=100)
 p.shot('practice'); done(p,q)
