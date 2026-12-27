@@ -3814,6 +3814,17 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     const at=async id=>center((await node(id)).bounds);
     const ask=async id=>{await click(await at(id));await synced();await synced();};
     const key=async (kind,repeat=false)=>{await send('Input.dispatchKeyEvent',{type:kind,code:'Enter',key:'Enter',windowsVirtualKeyCode:13,autoRepeat:repeat});await synced()};
+    if(!mobile) {
+      await openWorkshop();await ask(BALL);await observe('before-tab');
+      for(let i=0;i<4;i++) {
+        await press('Tab'); const s=await observe('tab-'+i);
+        if(s.focus && s.focus.startsWith('card.craft.rune.') && s.focus!==BALL) break;
+      }
+      await checkpoint('focus-mismatch');
+      await press('Enter');await observe('after-tab-enter');await checkpoint('focus-result');
+      await openWorkshop();await ask(BALL);await press('Escape');await observe('escape');
+      await press('Enter');await observe('escape-enter');
+    }
     await openWorkshop();
     await ask(BALL);await observe('one');await checkpoint('one');
     const push=await at(ADD);
