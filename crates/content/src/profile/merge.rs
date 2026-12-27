@@ -291,11 +291,34 @@ pub fn merge_with_mode(
         }
     }
 
+    // Two equal creations that one side holds together were made on purpose. Only copies that the
+    // sides made apart, such as the same conflict copy on two devices, are one creation.
+    let live_in = |side: &BTreeMap<[u8; 16], &Item>, id| side.get(id).is_some_and(|i| !i.deleted);
+    let together = |a: &[u8; 16], b: &[u8; 16]| {
+        [&local_items, &remote_items]
+            .into_iter()
+            .any(|side| live_in(side, a) && live_in(side, b))
+    };
+    let mut same: Vec<Vec<usize>> = Vec::new();
     for mut indices in dup_groups.into_values() {
+        indices.sort_by_key(|&idx| merged_items[idx].0.id);
+        let first = same.len();
+        for idx in indices {
+            let id = merged_items[idx].0.id;
+            let home = same[first..]
+                .iter()
+                .position(|g| g.iter().all(|&o| !together(&merged_items[o].0.id, &id)));
+            match home {
+                Some(g) => same[first + g].push(idx),
+                None => same.push(vec![idx]),
+            }
+        }
+    }
+
+    for indices in same {
         if indices.len() <= 1 {
             continue;
         }
-        indices.sort_by_key(|&idx| merged_items[idx].0.id);
         let survivor = indices[0];
         let max_updated = indices
             .iter()

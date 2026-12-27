@@ -1,0 +1,320 @@
+//! Merges two versions of the player's list of books: its order, the ready-made books in it and the
+//! equipped one.
+//!
+//! `file::merge` decides which books exist afterwards, and may give one of two competing versions a
+//! new id. The list follows each book by its content, so that a place in it and the equipped book
+//! keep meaning what they meant in the tab or the file they come from.
+use super::{Id, book_order};
+use content::profile::{self as file, CodexLayout, CodexPlace, Item, ItemKind, Profile};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What makes two places the same book: the ready-made book it is or was, or else its id.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Key {
+    Made(String),
+    Own(Id),
+}
+
+fn key(place: &CodexPlace) -> Option<Key> {
+    let made = place.origin.clone().map(Key::Made);
+    made.or(place.item.map(Key::Own))
+}
+
+fn live(doc: &Profile) -> impl Iterator<Item = &Item> {
+    doc.items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Spellbook && !i.deleted)
+}
+
+/// `true` if the order was written by a newer version. Then it must stay as it is.
+pub(super) fn unreadable(doc: &Profile) -> bool {
+    doc.field(file::FIELD_CODEX).is_some() && doc.codex_layout().is_none()
+}
+
+/// One side's list, with its places pointing at the books in the merged profile.
+struct Side {
+    places: Vec<CodexPlace>,
+    removed: BTreeSet<String>,
+    chosen: Option<CodexPlace>,
+    /// The equipped book as this side stored it.
+    chose: Option<Key>,
+    updated: u64,
+}
+
+impl Side {
+    fn read(doc: &Profile, merged: &Profile) -> Self {
+        let updated = doc.field(file::FIELD_CODEX).map_or(0, |f| f.updated);
+        Self::new(doc.codex_layout(), updated, doc, &follow(doc, merged))
+    }
+
+    /// `now` says where each live book of `doc` is in the merged profile. Without a saved list
+    /// the books stand as an older client ordered them.
+    fn new(
+        layout: Option<CodexLayout>,
+        updated: u64,
+        doc: &Profile,
+        now: &BTreeMap<Id, Id>,
+    ) -> Self {
+        let layout = layout.unwrap_or_else(|| {
+            let places: Vec<_> = book_order(doc, &BTreeSet::new())
+                .into_iter()
+                .map(own)
+                .collect();
+            CodexLayout {
+                chosen: places.first().cloned().unwrap_or_default(),
+                removed: Vec::new(),
+                places,
+            }
+        });
+        let moved = |p: &CodexPlace| CodexPlace {
+            item: p.item.and_then(|id| now.get(&id).copied()),
+            origin: p.origin.clone(),
+        };
+        Self {
+            places: layout
+                .places
+                .iter()
+                .map(moved)
+                .filter(|p| key(p).is_some())
+                .collect(),
+            removed: layout.removed.iter().cloned().collect(),
+            chosen: key(&layout.chosen).map(|_| moved(&layout.chosen)),
+            chose: key(&layout.chosen),
+            updated,
+        }
+    }
+
+    fn keys(&self) -> Vec<Key> {
+        self.places.iter().filter_map(key).collect()
+    }
+}
+
+fn own(id: Id) -> CodexPlace {
+    CodexPlace {
+        item: Some(id),
+        origin: None,
+    }
+}
+
+/// Where each live book of `doc` is in `merged`.
+pub(super) fn follow(doc: &Profile, merged: &Profile) -> BTreeMap<Id, Id> {
+    let same = |a: &Item, b: &Item| a.bytes == b.bytes && a.provenance == b.provenance;
+    let by_id: BTreeMap<Id, &Item> = live(merged).map(|i| (i.id, i)).collect();
+    let mut out = BTreeMap::new();
+    let mut taken = BTreeSet::new();
+    for i in live(doc) {
+        if by_id.get(&i.id).is_some_and(|m| same(m, i)) {
+            out.insert(i.id, i.id);
+            taken.insert(i.id);
+        }
+    }
+    for i in live(doc) {
+        if out.contains_key(&i.id) {
+            continue;
+        }
+        // A competing version may have kept the id. Without one, the other side has simply
+        // changed this book.
+        let elsewhere = live(merged).find(|m| !taken.contains(&m.id) && same(m, i));
+        let id = elsewhere.or(by_id.get(&i.id).copied()).map(|m| m.id);
+        if let Some(id) = id {
+            taken.insert(id);
+            out.insert(i.id, id);
+        }
+    }
+    out
+}
+
+/// Whether the books that both lists have stand in another order.
+fn reordered(a: &[Key], b: &[Key]) -> bool {
+    let (sa, sb): (BTreeSet<_>, BTreeSet<_>) = (a.iter().collect(), b.iter().collect());
+    let common = |list: &[Key], other: &BTreeSet<&Key>| -> Vec<Key> {
+        list.iter().filter(|k| other.contains(k)).cloned().collect()
+    };
+    common(a, &sb) != common(b, &sa)
+}
+
+/// Builds the merged list: `first` decides the order, books of `second` go behind the book they
+/// followed there, and any others go to the end.
+fn weave(
+    first: &[CodexPlace],
+    second: &[CodexPlace],
+    removed: &BTreeSet<String>,
+    merged: &Profile,
+) -> Vec<CodexPlace> {
+    // An edited ready-made book wins over the untouched one in the other list.
+    let mut edited: BTreeMap<String, Id> = BTreeMap::new();
+    for p in first.iter().chain(second) {
+        if let (Some(name), Some(id)) = (&p.origin, p.item) {
+            edited.entry(name.clone()).or_insert(id);
+        }
+    }
+    let settle = |p: &CodexPlace| -> Option<CodexPlace> {
+        match &p.origin {
+            Some(name) => {
+                let item = edited.get(name).copied();
+                (item.is_some() || !removed.contains(name)).then(|| CodexPlace {
+                    item,
+                    origin: Some(name.clone()),
+                })
+            }
+            None => p.item.map(own),
+        }
+    };
+    let mut out: Vec<CodexPlace> = Vec::new();
+    let has = |out: &[CodexPlace], p: &CodexPlace| {
+        out.iter().any(|o| {
+            (p.item.is_some() && o.item == p.item) || (p.origin.is_some() && o.origin == p.origin)
+        })
+    };
+    for p in first.iter().filter_map(settle) {
+        if !has(&out, &p) {
+            out.push(p);
+        }
+    }
+    let mut after: Option<usize> = None;
+    for raw in second {
+        let Some(mut p) = settle(raw) else { continue };
+        // Two edited versions of one ready-made book: the second is an ordinary book.
+        if raw.item.is_some() && p.item != raw.item {
+            p = CodexPlace {
+                item: raw.item,
+                origin: None,
+            };
+        }
+        let known = out.iter().position(|o| {
+            (p.item.is_some() && o.item == p.item) || (p.item.is_none() && o.origin == p.origin)
+        });
+        after = Some(known.unwrap_or_else(|| {
+            let at = after.map_or(0, |i| i + 1);
+            out.insert(at, p);
+            at
+        }));
+    }
+    let mut rest = Vec::new();
+    for id in book_order(merged, &BTreeSet::new()) {
+        if !out.iter().any(|p| p.item == Some(id)) {
+            rest.push(own(id));
+        }
+    }
+    out.extend(rest);
+    out
+}
+
+fn alive(place: &CodexPlace, places: &[CodexPlace]) -> Option<CodexPlace> {
+    let by_item = places
+        .iter()
+        .find(|p| p.item.is_some() && p.item == place.item);
+    let by_name = || {
+        places
+            .iter()
+            .find(|p| p.origin.is_some() && p.origin == place.origin)
+    };
+    by_item.or_else(by_name).cloned()
+}
+
+/// The list after two tabs or devices were merged. `None` leaves the merged profile's as it is.
+pub(super) fn synced(
+    mine: &Profile,
+    theirs: &Profile,
+    base: Option<&Profile>,
+    merged: &Profile,
+) -> Option<CodexLayout> {
+    if [mine, theirs].into_iter().any(unreadable) {
+        return None;
+    }
+    if mine.codex_layout().is_none() && theirs.codex_layout().is_none() {
+        return None;
+    }
+    let base = base
+        .filter(|b| !unreadable(b))
+        .map(|b| (Side::read(b, merged), b.codex_layout().is_some()));
+    let (m, t) = (Side::read(mine, merged), Side::read(theirs, merged));
+    Some(three_way(&m, &t, base.as_ref(), merged))
+}
+
+/// The list when the editor saves `mine` after it was shown `shown`, while another tab may have
+/// changed the list in `doc`. Books that the editor doesn't know about keep their place.
+pub(super) fn resaved(
+    mine: CodexLayout,
+    shown: Option<CodexLayout>,
+    doc: &Profile,
+    at: u64,
+) -> CodexLayout {
+    let here = live(doc).map(|i| (i.id, i.id)).collect();
+    let known = shown.is_some();
+    let m = Side::new(Some(mine), at, doc, &here);
+    let t = Side::new(doc.codex_layout(), 0, doc, &here);
+    let b = Side::new(shown, 0, doc, &here);
+    three_way(&m, &t, Some(&(b, known)), doc)
+}
+
+fn three_way(m: &Side, t: &Side, base: Option<&(Side, bool)>, merged: &Profile) -> CodexLayout {
+    let newer = m.updated >= t.updated;
+    let pick = |mine: bool, theirs: bool| match (mine, theirs) {
+        (true, false) => true,
+        (false, true) => false,
+        _ => newer,
+    };
+    let (order, chose, removed) = match base {
+        Some((b, known)) => (
+            pick(
+                reordered(&m.keys(), &b.keys()),
+                reordered(&t.keys(), &b.keys()),
+            ),
+            // Before the list there was no choice to compare with.
+            pick(!known || m.chose != b.chose, !known || t.chose != b.chose),
+            m.removed
+                .union(&t.removed)
+                .filter(|n| {
+                    let both = m.removed.contains(*n) && t.removed.contains(*n);
+                    both || !b.removed.contains(*n)
+                })
+                .cloned()
+                .collect(),
+        ),
+        None => (newer, newer, m.removed.union(&t.removed).cloned().collect()),
+    };
+    let (first, second) = if order { (m, t) } else { (t, m) };
+    let places = weave(&first.places, &second.places, &removed, merged);
+    let (choice, other) = if chose { (m, t) } else { (t, m) };
+    let chosen = [&choice.chosen, &other.chosen]
+        .into_iter()
+        .flatten()
+        .find_map(|c| alive(c, &places));
+    finish(places, removed, chosen)
+}
+
+/// The list after a backup was merged into this profile. The player's own list stays as it is, and
+/// new books go to its end. An empty profile takes the whole list of the backup.
+pub(super) fn imported(
+    mine: &Profile,
+    incoming: &Profile,
+    merged: &Profile,
+) -> Option<CodexLayout> {
+    let lead = if live(mine).next().is_none() {
+        incoming
+    } else {
+        mine
+    };
+    if [mine, incoming].into_iter().any(unreadable) || lead.codex_layout().is_none() {
+        return None;
+    }
+    let side = Side::read(lead, merged);
+    let places = weave(&side.places, &[], &side.removed, merged);
+    let chosen = side.chosen.as_ref().and_then(|c| alive(c, &places));
+    Some(finish(places, side.removed, chosen))
+}
+
+fn finish(
+    places: Vec<CodexPlace>,
+    removed: BTreeSet<String>,
+    chosen: Option<CodexPlace>,
+) -> CodexLayout {
+    let there = |n: &String| places.iter().any(|p| p.origin.as_ref() == Some(n));
+    let removed = removed.into_iter().filter(|n| !there(n)).collect();
+    CodexLayout {
+        chosen: chosen.unwrap_or_default(),
+        removed,
+        places,
+    }
+}

@@ -1304,9 +1304,12 @@ impl UiModel {
                 .spellbook
                 .as_ref()
                 .unwrap_or(&self.cat.tables.default_spellbook);
-            let book_label = books
-                .iter()
-                .find(|(_, b)| b == effective)
+            // Of two equal books, the player's own seat names the one that is equipped.
+            let equipped = books
+                .get(self.forge.equipped())
+                .filter(|(_, b)| mine && b == effective);
+            let book_label = equipped
+                .or_else(|| books.iter().find(|(_, b)| b == effective))
                 .map_or_else(|| effective.name.clone(), |(o, _)| o.clone());
             v.fam(
                 ids::SELECT_LOBBY_SPELLBOOK,

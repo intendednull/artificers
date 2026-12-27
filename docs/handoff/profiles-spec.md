@@ -194,7 +194,7 @@ an item that old readers keep untouched, such as a new item template `kind`
 | 3 | active title | `FeatId` as `u16` LE; 0 = none |
 | 4 | default spellbook | item id, 16 bytes |
 | 5 | equipped skin | item id, 16 bytes |
-| 6 | the player's list of spellbooks | `content::profile::CodexLayout`: format byte 1, then the places in order (item id, or the name of an unchanged ready-made book), the ready-made books the player removed, and the equipped book. A live spellbook that it doesn't mention follows at the end of the list. An older build keeps the field unread |
+| 6 | the player's list of spellbooks | `content::profile::CodexLayout`: format byte 1, then the places in order (item id, or the name of an unchanged ready-made book), the ready-made books the player removed, and the equipped book. A live spellbook that it doesn't mention follows at the end of the list. An older build keeps the field unread. In a merge it is not one value: the order, the removed ready-made books and the equipped book are compared with the base each on their own, and places follow their book by content if a conflict gives it a new id. A build that cannot read a newer form leaves it untouched |
 | 7+ | unassigned | Keys are permanent once a build writes them. A new key is added to this table, with Fable's approval of its semantics, before any code uses it. §6 claims none. A field holds one value for the whole profile; data that belongs to a creation goes in that item (§1) |
 
 ### 2.4 Synced and device-local settings
@@ -310,6 +310,7 @@ Then, over the merged set:
 - **Duplicates:** two live items of the same kind with identical bytes, name and `provenance` but different ids
   collapse: the smaller id survives and the other becomes a tombstone. (Two devices that made the
   same conflict copy converge this way.)
+  Two that one side holds together are kept, because the player made both.
 - **Slots:** if several live items of one kind claim the same slot, the latest `updated` keeps it
   and the others become `slot: None`. They stay in the library.
 - **Tombstones** older than 180 days are dropped at encode time. A device offline for longer may

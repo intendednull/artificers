@@ -6,9 +6,8 @@ use crate::Catalog;
 /// How many books the phone's editor shows beside each other. The rest are in the list.
 const PHONE_TABS: usize = 6;
 
-pub(in crate::model) const FULL: &str =
-    "You have 128 books, and that is all the space there is. Remove one to make room.";
-pub(in crate::model) const IMPORT_FULL: &str = "You have 128 books, and that is all the space there is. Remove one, then import again. Your code stays here.";
+pub(in crate::model) const FULL: &str = "You have 128 saved books, and that is all the space there is. Remove one of them to make room.";
+pub(in crate::model) const IMPORT_FULL: &str = "You have 128 saved books, and that is all the space there is. Remove one of them, then import again. Your code stays here.";
 
 fn button(label: &str) -> UiNode {
     UiNode::new(Role::Button, label)
@@ -142,9 +141,8 @@ impl UiModel {
                 .map(str::to_owned);
             if let Some(name) = name {
                 let cat = self.cat.clone();
-                match self.change_list().restore(&cat, &name) {
-                    Some(i) => self.show_book(i),
-                    None => self.toast(ids::TOAST_PROFILE_NOTICE, FULL),
+                if let Some(i) = self.change_list().restore(&cat, &name) {
+                    self.show_book(i);
                 }
             }
         } else {
@@ -535,9 +533,10 @@ mod tests {
         while !sh.model.books_on_desk().is_full() {
             click(&mut sh, ids::BTN_CODEX_ADD);
         }
-        assert_eq!(names(&sh.model).len(), CODEX_MAX);
+        let full = names(&sh.model).len();
+        assert_eq!(full, CODEX_MAX + sh.model.cat.presets.len());
         click(&mut sh, ids::BTN_CODEX_ADD);
-        assert_eq!(names(&sh.model).len(), CODEX_MAX);
+        assert_eq!(names(&sh.model).len(), full);
         let count = &sh.snapshot().nodes[&ids::READOUT_CODEX_COUNT.id()];
         assert_eq!(count.value.as_deref(), Some(FULL));
         click(&mut sh, ids::BTN_CODEX_CLOSE);
@@ -572,7 +571,7 @@ mod tests {
         );
         click(&mut sh, ids::BTN_IMPORT_CONFIRM);
         assert_eq!(sh.model.active_book().name, "Late");
-        assert_eq!(names(&sh.model).len(), CODEX_MAX);
+        assert_eq!(names(&sh.model).len(), full);
     }
 
     #[test]

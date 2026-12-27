@@ -492,7 +492,12 @@ pub fn focusable_order(snap: &ui::UiSnapshot, bounds: &BTreeMap<QaId, ui::Rect>)
     let mut items: Vec<(QaId, Option<ui::Rect>)> = snap
         .nodes
         .iter()
-        .filter(|(id, n)| is_focusable_node(n) && (!filter_by_bounds || bounds.contains_key(*id)))
+        .filter(|(id, n)| {
+            // Tab also reaches the name in the list of books. Other text fields are left out, so
+            // that shortcuts never end up as text in them.
+            is_focusable_node(n) || (n.enabled && **id == ui::ids::INPUT_CODEX_NAME.id())
+        })
+        .filter(|(id, _)| !filter_by_bounds || bounds.contains_key(*id))
         .map(|(id, _)| (id.clone(), bounds.get(id).copied()))
         .collect();
     if filter_by_bounds {

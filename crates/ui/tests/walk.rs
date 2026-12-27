@@ -204,8 +204,8 @@ fn long_codex(layout: LayoutMode) -> Coverage {
         click(&mut shell, TAB_CODEX_BOOK.at(0).unwrap());
         click(&mut shell, BTN_CODEX_REMOVE.id());
     }
-    // The list is over its limit here, so they are refused with a notice and nothing breaks.
-    for id in again {
+    // From the last button on, because the ones behind it move up.
+    for id in again.into_iter().rev() {
         click(&mut shell, id);
     }
     cov
