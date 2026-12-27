@@ -34,38 +34,31 @@ fn small_figures_keep_their_original_layout_and_neighbouring_letters() {
     );
     let theme = app.world().resource::<Theme>().clone();
     let mut labels = vec![];
-    for px in [10.5, 11., 12., 14., 20., 24.] {
-        let id = app
-            .world_mut()
-            .spawn((
-                Text::new(sample),
-                theme.body_font_px(px),
-                TextLayout::no_wrap(),
-            ))
-            .id();
-        labels.push((id, px));
-    }
-    // The heading face keeps its own figures at this size, like any large type.
-    for (font, px) in [
-        (theme.header_font_px(20.), 24.),
-        (theme.mono_font(12.), 12.),
-    ] {
+    // Large type keeps its figures, and so does the heading face where it can be read.
+    let fonts = [10.5, 11., 12., 14., 20., 24.]
+        .map(|px| (theme.body_font_px(px), px, px <= 20.))
+        .into_iter()
+        .chain([
+            (theme.header_font_px(20.), 20., false),
+            (theme.mono_font(12.), 12., true),
+        ]);
+    for (font, px, redrawn) in fonts {
         let id = app
             .world_mut()
             .spawn((Text::new(sample), font, TextLayout::no_wrap()))
             .id();
-        labels.push((id, px));
+        labels.push((id, px, redrawn));
     }
     for _ in 0..3 {
         app.update();
     }
-    for &(id, px) in &labels {
+    for &(id, px, redrawn) in &labels {
         let info = app.world().get::<TextLayoutInfo>(id).unwrap();
         let original = &app.world().get::<Original>(id).unwrap().0;
         assert_eq!(info.size, original.size);
         assert_eq!(info.glyphs.len(), sample.len());
         for (k, (ch, g)) in sample.bytes().zip(&info.glyphs).enumerate() {
-            let changed = px <= 20. && (ch.is_ascii_digit() || matches!(ch, b'/' | b'%') || k == 0);
+            let changed = redrawn && (ch.is_ascii_digit() || matches!(ch, b'/' | b'%') || k == 0);
             if !changed {
                 let old = &original.glyphs[k];
                 assert_eq!(g.position, old.position);
