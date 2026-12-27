@@ -581,7 +581,7 @@ struct MemberSlot {
     name: String,
     token: MemberToken,
     presence: Presence,
-    summary_due: Option<u64>,
+    pending_presence: Option<(u64, Presence)>,
     conn: Option<ConnId>,
     gone_since: Option<u64>,
 }
@@ -858,7 +858,7 @@ impl PartyCore {
                 name: m.name,
                 token: m.token,
                 presence: Presence::Away,
-                summary_due: None,
+                pending_presence: None,
                 conn: None,
                 gone_since: Some(now.saturating_sub(m.gone_elapsed_ms)),
             })
@@ -964,12 +964,20 @@ impl PartyCore {
                         send_err(&mut out, from, PartyErrorCode::RateLimited);
                     }
                 } else {
-                    let delay = presence == Presence::ReadingSummary && self.live_watch().is_some();
+                    let live = self.live_watch().is_some();
                     if let Some(m) = self.member_mut(member_id) {
-                        if delay && m.presence == Presence::InMatch {
-                            m.summary_due.get_or_insert(now.saturating_add(5000));
+                        // Returning to the Lab straight from the summary must
+                        // neither announce the end nor restart the wait.
+                        if presence != Presence::InMatch
+                            && m.presence == Presence::InMatch
+                            && (live || m.pending_presence.is_some())
+                        {
+                            let pending = m
+                                .pending_presence
+                                .get_or_insert((now.saturating_add(5000), presence));
+                            pending.1 = presence;
                         } else {
-                            m.summary_due = None;
+                            m.pending_presence = None;
                             if m.presence != presence {
                                 m.presence = presence;
                                 self.broadcast_state(&mut out);
@@ -986,7 +994,7 @@ impl PartyCore {
                 self.announce_activity(from, member_id, kind, room, replacing, &mut out);
             }
             PartyClientMsg::ClearActivity { kind, room } => {
-                self.clear_activity(from, member_id, kind, room, &mut out);
+                self.clear_activity(now, from, member_id, kind, room, &mut out);
             }
             PartyClientMsg::Kick(target) => {
                 self.kick(from, member_id, target, fresh, &mut out);
@@ -1061,10 +1069,22 @@ impl PartyCore {
             self.drop_conn(last_heard, id, &mut out);
         }
         let mut changed = self.advance_live_watch(now);
+        if self
+            .watch
+            .clear_at
+            .is_some_and(|at| self.watch.time(now) >= at)
+        {
+            self.watch.clear_at = None;
+            self.game = None;
+            self.clear_offers();
+            changed = true;
+        }
         for member in &mut self.members {
-            if member.summary_due.is_some_and(|at| now >= at) {
-                member.summary_due = None;
-                member.presence = Presence::ReadingSummary;
+            if let Some((at, presence)) = member.pending_presence
+                && now >= at
+            {
+                member.pending_presence = None;
+                member.presence = presence;
                 changed = true;
             }
         }
@@ -1231,7 +1251,7 @@ impl PartyCore {
         self.members[idx].conn = Some(from);
         self.members[idx].gone_since = None;
         self.members[idx].presence = Presence::InLab;
-        self.members[idx].summary_due = None;
+        self.members[idx].pending_presence = None;
         self.members[idx].name = name;
         if let Some(old) = old_conn
             && old != from
@@ -1277,7 +1297,7 @@ impl PartyCore {
             name,
             token: MemberToken(fresh),
             presence: Presence::InLab,
-            summary_due: None,
+            pending_presence: None,
             conn: Some(conn),
             gone_since: None,
         });
@@ -1324,7 +1344,7 @@ impl PartyCore {
         {
             m.conn = None;
             m.presence = Presence::Away;
-            m.summary_due = None;
+            m.pending_presence = None;
             m.gone_since = Some(gone_at);
             self.broadcast_state(out);
         }
@@ -1481,6 +1501,7 @@ impl PartyCore {
         ));
         if accepted {
             if changed && kind == ActivityKind::Game {
+                self.watch.clear_at = None;
                 self.clear_offers();
             }
             self.broadcast_state(out);
@@ -1489,6 +1510,7 @@ impl PartyCore {
 
     fn clear_activity(
         &mut self,
+        now: u64,
         from: ConnId,
         member_id: MemberId,
         kind: ActivityKind,
@@ -1501,6 +1523,14 @@ impl PartyCore {
         let Some(room) = normalize_activity_room_code(&room.0) else {
             return send_err(out, from, PartyErrorCode::Malformed);
         };
+        if kind == ActivityKind::Game
+            && self.live_watch().is_some()
+            && self.game.as_ref() == Some(&room)
+        {
+            let at = self.watch.time(now).saturating_add(5000);
+            self.watch.clear_at.get_or_insert(at);
+            return;
+        }
         let slot = match kind {
             ActivityKind::Lab => &mut self.lab,
             ActivityKind::Practice => &mut self.practice,

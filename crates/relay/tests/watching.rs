@@ -125,76 +125,108 @@ fn game(r: &Relay) -> (RoomCode, WsNative, WsNative, SeatToken, WatchTicket) {
     (code, a, b, token, k)
 }
 
-fn live_trial(r:&Relay)->(RoomCode,Vec<WsNative>,SeatToken,WatchTicket) {
-    let code=RoomCode(post(r,"rooms").trim_start_matches("{\"room\":\"").trim_end_matches("\"}").into());
-    let mut players=vec![];
-    let mut tokens=vec![];
+fn live_trial(r: &Relay) -> (RoomCode, Vec<WsNative>, SeatToken, WatchTicket) {
+    let code = RoomCode(
+        post(r, "rooms")
+            .trim_start_matches("{\"room\":\"")
+            .trim_end_matches("\"}")
+            .into(),
+    );
+    let mut players = vec![];
+    let mut tokens = vec![];
     for _ in 0..6 {
-        let (s,token)=player(r,&code,None);
+        let (s, token) = player(r, &code, None);
         players.push(s);
         tokens.push(token);
     }
-    let mut cfg=MatchConfig::duel();
-    cfg.mode=MatchMode::Live;
-    let level=BlobHash(9);
-    lobby(&mut players[0],LobbyOp::SetConfig(cfg));
-    lobby(&mut players[0],LobbyOp::SetLevel(level));
+    let mut cfg = MatchConfig::duel();
+    cfg.mode = MatchMode::Live;
+    let level = BlobHash(9);
+    lobby(&mut players[0], LobbyOp::SetConfig(cfg));
+    lobby(&mut players[0], LobbyOp::SetLevel(level));
     for p in &mut players {
-        room(p,|m| matches!(m,ServerMsg::LobbyState(l) if l.level==Some(level)&&l.config.mode==MatchMode::Live).then_some(()));
-        lobby(p,LobbyOp::BlobOk(level));
-        lobby(p,LobbyOp::SetReady(true));
+        room(p, |m| {
+            matches!(m,ServerMsg::LobbyState(l) if l.level==Some(level)&&l.config.mode==MatchMode::Live).then_some(())
+        });
+        lobby(p, LobbyOp::BlobOk(level));
+        lobby(p, LobbyOp::SetReady(true));
     }
-    let a=&mut players[0];
-    room(a,|m| matches!(m,ServerMsg::LobbyState(l) if l.seats.len()==6&&l.seats.iter().all(|s|s.ready && s.level_ack==LevelAck::Ok)).then_some(()));
-    lobby(a,LobbyOp::Start);
-    room(a,|m|matches!(m,ServerMsg::Log{..}).then_some(()));
+    let a = &mut players[0];
+    room(a, |m| {
+        matches!(m,ServerMsg::LobbyState(l) if l.seats.len()==6&&l.seats.iter().all(|s|s.ready && s.level_ack==LevelAck::Ok)).then_some(())
+    });
+    lobby(a, LobbyOp::Start);
+    room(a, |m| matches!(m, ServerMsg::Log { .. }).then_some(()));
     a.send(&encode(&ClientMsg::WantWatchTicket)).unwrap();
-    let ticket=room(a,|m|if let ServerMsg::WatchTicket(k)=m {Some(k)}else{None});
-    (code,players,tokens.pop().unwrap(),ticket)
+    let ticket = room(a, |m| {
+        if let ServerMsg::WatchTicket(k) = m {
+            Some(k)
+        } else {
+            None
+        }
+    });
+    (code, players, tokens.pop().unwrap(), ticket)
 }
 
 #[test]
 fn live_viewers_keep_their_delay_across_two_servers() {
-    let rt=runtime();
-    let r=start(&rt,"trial");
-    let p=start_with(&rt,"party",Siblings::Static(vec![r.internal_addr.to_string()]));
-    let (code,mut players,_,ticket)=live_trial(&r);
-    let party=new_party(&p);
-    let (mut host,_,_)=member(&p,&party,None,"Ada");
-    let (mut friend,_,_)=member(&p,&party,None,"Mara");
-    offer(&mut host,&code,ticket);
-    wait(&mut friend,|b|matches!(decode_party_server(b).unwrap(),PartyServerMsg::State(s) if s.live_watch==Some(LiveWatch::All)).then_some(()));
-    let mut w=view(&r,&mut friend,&code);
-    let input=ClientMsg::LiveInput{seat:SeatId(0),frames:Frames::encode(&[TickInput{aim:77,..Default::default()}])};
-    let sent=Instant::now();
-    players[0].send(&encode(&input)).unwrap();
-    let marker=|m:ServerMsg| match m {
-        ServerMsg::Log {seq,entry:LogEntry::Bundle{inputs,..}} if inputs[0].decode().any(|t|t.aim==77)=>Some(seq),
-        _=>None
+    let rt = runtime();
+    let r = start(&rt, "trial");
+    let p = start_with(
+        &rt,
+        "party",
+        Siblings::Static(vec![r.internal_addr.to_string()]),
+    );
+    let (code, mut players, _, ticket) = live_trial(&r);
+    let party = new_party(&p);
+    let (mut host, _, _) = member(&p, &party, None, "Ada");
+    let (mut friend, _, _) = member(&p, &party, None, "Mara");
+    offer(&mut host, &code, ticket);
+    wait(&mut friend, |b| {
+        matches!(decode_party_server(b).unwrap(),PartyServerMsg::State(s) if s.live_watch==Some(LiveWatch::All)).then_some(())
+    });
+    let mut w = view(&r, &mut friend, &code);
+    let input = ClientMsg::LiveInput {
+        seat: SeatId(0),
+        frames: Frames::encode(&[TickInput {
+            aim: 77,
+            ..Default::default()
+        }]),
     };
-    let seq=room(&mut players[1],marker);
+    let sent = Instant::now();
+    players[0].send(&encode(&input)).unwrap();
+    let marker = |m: ServerMsg| match m {
+        ServerMsg::Log {
+            seq,
+            entry: LogEntry::Bundle { inputs, .. },
+        } if inputs[0].decode().any(|t| t.aim == 77) => Some(seq),
+        _ => None,
+    };
+    let seq = room(&mut players[1], marker);
     // Bound the wait helper separately from the five seconds on the wire.
     std::thread::sleep(Duration::from_millis(500));
-    assert!(matches!(w.poll(),None|Some(TransportEvent::Message(_))));
-    let received=room(&mut w,marker);
-    assert_eq!(received,seq);
-    assert!(sent.elapsed()>=Duration::from_secs(5));
+    assert!(matches!(w.poll(), None | Some(TransportEvent::Message(_))));
+    let received = room(&mut w, marker);
+    assert_eq!(received, seq);
+    assert!(sent.elapsed() >= Duration::from_secs(5));
 }
 
 #[test]
 fn six_players_can_return_while_eight_watch_a_live_trial() {
-    let rt=runtime();
-    let r=start(&rt,"trial");
-    let (code,mut players,token,ticket)=live_trial(&r);
-    let key=WatchKey([73;16]);
-    let mut body=ticket.0.to_vec();
+    let rt = runtime();
+    let r = start(&rt, "trial");
+    let (code, mut players, token, ticket) = live_trial(&r);
+    let key = WatchKey([73; 16]);
+    let mut body = ticket.0.to_vec();
     body.extend(key.0);
-    assert_eq!(registration::post(r.internal_addr,&code.0,&body),202);
-    let _viewers:Vec<_>=(1..=8).map(|i|watcher(&r,&code,&key,i)).collect();
-    let mut asked:Vec<_>=(0..16).map(|_|ask(&r,&code).0).collect();
-    let (mut back,t)=player(&r,&code,Some(token.clone()));
-    assert_eq!(t,token);
-    room(&mut back, |m|matches!(m,ServerMsg::Watchers(n) if n.len()==8).then_some(()));
+    assert_eq!(registration::post(r.internal_addr, &code.0, &body), 202);
+    let _viewers: Vec<_> = (1..=8).map(|i| watcher(&r, &code, &key, i)).collect();
+    let mut asked: Vec<_> = (0..16).map(|_| ask(&r, &code).0).collect();
+    let (mut back, t) = player(&r, &code, Some(token.clone()));
+    assert_eq!(t, token);
+    room(&mut back, |m| {
+        matches!(m,ServerMsg::Watchers(n) if n.len()==8).then_some(())
+    });
     ping(&mut players[0]);
     ping(&mut asked[0]);
 }
@@ -202,30 +234,51 @@ fn six_players_can_return_while_eight_watch_a_live_trial() {
 #[test]
 #[ignore = "input echo on a quiet host"]
 fn live_input_echo_with_zero_and_eight_watchers() {
-    let rt=runtime();
-    for n in [0,8,8,0] {
-        let r=start(&rt,"trial");
-        let (code,mut players,_,ticket)=live_trial(&r);
-        let key=WatchKey([73;16]);
-        let mut body=ticket.0.to_vec();
+    let rt = runtime();
+    for n in [0, 8, 8, 0] {
+        let r = start(&rt, "trial");
+        let (code, mut players, _, ticket) = live_trial(&r);
+        let key = WatchKey([73; 16]);
+        let mut body = ticket.0.to_vec();
         body.extend(key.0);
-        assert_eq!(registration::post(r.internal_addr,&code.0,&body),202);
-        let mut viewers:Vec<_>=(1..=n).map(|i|watcher(&r,&code,&key,i)).collect();
-        let mut times=vec![];
+        assert_eq!(registration::post(r.internal_addr, &code.0, &body), 202);
+        let mut viewers: Vec<_> = (1..=n).map(|i| watcher(&r, &code, &key, i)).collect();
+        let mut times = vec![];
         for aim in 1..=300 {
-            let start=Instant::now();
-            for (i,p) in players.iter_mut().enumerate() {
-                p.send(&encode(&ClientMsg::LiveInput{seat:SeatId(i as u8),frames:Frames::encode(&[TickInput{aim,..Default::default()}])})).unwrap();
+            let start = Instant::now();
+            for (i, p) in players.iter_mut().enumerate() {
+                p.send(&encode(&ClientMsg::LiveInput {
+                    seat: SeatId(i as u8),
+                    frames: Frames::encode(&[TickInput {
+                        aim,
+                        ..Default::default()
+                    }]),
+                }))
+                .unwrap();
             }
             for p in &mut players {
-                room(p,|m|matches!(m,ServerMsg::Log{entry:LogEntry::Bundle{inputs,..},..} if inputs[0].decode().any(|t|t.aim==aim)).then_some(()));
+                room(p, |m| {
+                    matches!(m,ServerMsg::Log{entry:LogEntry::Bundle{inputs,..},..} if inputs[0].decode().any(|t|t.aim==aim)).then_some(())
+                });
             }
-            if aim>180 {times.push(start.elapsed().as_micros());}
+            if aim > 180 {
+                times.push(start.elapsed().as_micros());
+            }
             // These viewers never poll the game stream.
-            if aim%60==0 {for w in &mut viewers {w.send(&encode(&ClientMsg::Ping)).unwrap();}}
+            if aim % 60 == 0 {
+                for w in &mut viewers {
+                    w.send(&encode(&ClientMsg::Ping)).unwrap();
+                }
+            }
         }
         times.sort_unstable();
-        println!("watchers={n} samples={} us median={} p95={} p99={}",times.len(),times[60],times[113],times[118]);
+        println!(
+            "watchers={n} samples={} us median={} p95={} p99={}",
+            times.len(),
+            times[60],
+            times[113],
+            times[118]
+        );
     }
 }
 fn ask(r: &Relay, code: &RoomCode) -> (WsNative, [u8; 16]) {

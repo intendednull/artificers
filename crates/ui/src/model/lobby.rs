@@ -711,6 +711,7 @@ impl UiModel {
                 }
                 E::InProgress => "That match is over",
                 E::RoomNotFound | E::CannotWatch if ended => "That match is over",
+                E::CannotWatch if self.too_late_to_watch() => "Almost over · you join the next one",
                 E::CannotWatch if self.party.conn == crate::PartyConnStatus::Connected => {
                     "You can't watch this match"
                 }
