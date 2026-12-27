@@ -108,15 +108,27 @@ impl Comparison {
     }
 }
 
-/// A rate of zero means a reaction on ignition, never continuous damage.
-pub(super) struct Hazard {
-    kind: DamageKind,
-    rate: u16,
+/// What a spell leaves behind that goes on hurting, read from the sim rules.
+/// A `per_tick` of zero means a reaction on ignition, never continuous damage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hazard {
+    pub kind: DamageKind,
+    pub name: String,
+    /// Damage in one [`sim::DAMAGE_TICK`], with the coating the spell gives. Zero means a reaction on ignition.
+    pub per_tick: u16,
+    /// Damage per second (`per_tick * sim::TICKS_PER_SECOND / sim::DAMAGE_TICK`).
+    pub rate: u16,
+    /// Heavy mists displace each other: two of them never hurt one player at full rate.
     heavy_mist: bool,
-    discharge: Option<u16>,
+    /// Damage of a lightning hit cast through a charged cloud (scaled for Wet).
+    pub discharge: Option<u16>,
 }
 
 impl Hazard {
+    /// Damage over one full turn (`sim::WORLD_TICKS_PER_TURN`) if a target stays in it.
+    pub fn per_turn(&self) -> u16 {
+        self.per_tick * (u32::from(sim::WORLD_TICKS_PER_TURN) / sim::DAMAGE_TICK) as u16
+    }
     fn short(&self) -> String {
         format!("{:?} {}/s", self.kind, self.rate)
     }
@@ -163,18 +175,25 @@ pub(super) fn hazard(
 ) -> Option<Hazard> {
     use sim::tables::VaporChannel as V;
     let m = t.mat(mat)?;
+    let mut name = crate::keywords::material_display(&m.name);
     let mut heavy_mist = false;
     let (hit, kind) = if gas {
         let form = t.reactions.field.form(mat)?;
         heavy_mist = form.channel == V::Heavy;
         match form.channel {
             V::Fuel | V::Buoyant => (0, DamageKind::Blast),
-            V::Heavy if mat == t.flags.charged_as => (sim::CHARGED_MIST, DamageKind::Shock),
+            V::Heavy if mat == t.flags.charged_as => {
+                name = "Charged mist";
+                (sim::CHARGED_MIST, DamageKind::Shock)
+            }
             V::Heavy if form.corrosive => (sim::CLOUD_DAMAGE[2].1, DamageKind::Corrode),
             channel => {
                 let index = match channel {
                     V::Flame => 0,
-                    V::Steam => 1,
+                    V::Steam => {
+                        name = "Steam";
+                        1
+                    }
                     V::Heavy => 2,
                     _ => return None,
                 };
@@ -188,18 +207,21 @@ pub(super) fn hazard(
         let d = m.contact_damage?;
         (d.per_tick, d.kind)
     };
+    let per_tick = scaled(t, coat, kind, hit);
     Some(Hazard {
         kind,
+        name: name.to_owned(),
         heavy_mist,
         discharge: (gas && mat == t.flags.charged_as)
             .then(|| scaled(t, coat, DamageKind::Shock, sim::FOG_LIGHTNING)),
-        rate: scaled(t, coat, kind, hit) * (sim::TICKS_PER_SECOND / sim::DAMAGE_TICK) as u16,
+        per_tick,
+        rate: per_tick * (sim::TICKS_PER_SECOND / sim::DAMAGE_TICK) as u16,
     })
 }
 
 /// Keep the strongest source of each kind across active stages. A shot's own
 /// explosion is direct and stays with Peak hit, outside these rates.
-fn lasting(t: &Tables, rail: &[ModuleRef]) -> Vec<Hazard> {
+pub fn lasting(t: &Tables, rail: &[ModuleRef]) -> Vec<Hazard> {
     let mut hazards: Vec<Hazard> = Vec::new();
     for h in super::forge::spell_hazards(t, rail) {
         if let Some(old) = hazards.iter_mut().find(|old| old.kind == h.kind) {
@@ -316,6 +338,8 @@ mod tests {
             let actual = hazards(spec);
             assert_eq!(actual.len(), 1, "{spec}");
             let rate = per_tick * 2;
+            assert_eq!(actual[0].per_tick, per_tick, "{spec}");
+            assert_eq!(actual[0].per_turn(), per_tick * 10, "{spec}");
             assert_eq!(
                 actual[0].caption(),
                 format!("{kind:?} {rate} per second"),

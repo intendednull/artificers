@@ -21,7 +21,7 @@ use sim::{
     Spellbook, TickInput,
 };
 
-use super::{LeagueStrategy, Risk, bearing};
+use super::{Job, LeagueStrategy, Risk, Thought, When, bearing, jobs};
 use crate::action::{Dir, Retreat, Step, TurnPlan, check_cast};
 use crate::aim::ShotParams;
 use crate::bot::choose_retreat;
@@ -32,7 +32,7 @@ use crate::world::{self, Danger, dist};
 use crate::{MatchInfo, angle_from_decideg};
 
 /// Whole flights: the longest the sim will preview.
-const HORIZON: u16 = 600;
+pub(super) const HORIZON: u16 = 600;
 /// Lifts tried around the line to the opponent, in tenths of a degree.
 const LIFTS: std::ops::RangeInclusive<i32> = -4..=17;
 const LIFT_STEP: i32 = 50;
@@ -55,6 +55,8 @@ const MAX_SPOTS: usize = 6;
 const FOLLOW_UP_MARGIN: i32 = 14;
 /// Spells without a blast, field or sensor must land this close to count as aimed at someone.
 const TOUCH: i32 = 12;
+/// A miss this wide, in hundredths of what would still hit, has little chance to do anything.
+const HOPELESS: i32 = 300;
 /// How far `guided-2` thinks a cast through: a throw across the map, and the three seconds a cloud
 /// or a pool takes to do its worst.
 const FORESIGHT: u32 = 300;
@@ -295,10 +297,16 @@ fn pick(
 /// Health the caster and the rivals would lose to `step` in the next [`FORESIGHT`] ticks, the
 /// caster minding its feet and everyone else standing still.
 fn trial(sim: &Sim, info: &MatchInfo, me: &ArtificerView, step: Step) -> (i32, i32) {
-    let Some(seat) = me.seat else {
-        return (0, 0);
-    };
+    let (_, lost, dealt) = play(sim, info, me, step);
+    (lost, dealt)
+}
+
+/// [`trial`], with the world it ends in.
+pub(super) fn play(sim: &Sim, info: &MatchInfo, me: &ArtificerView, step: Step) -> (Sim, i32, i32) {
     let mut s = sim.clone();
+    let Some(seat) = me.seat else {
+        return (s, 0, 0);
+    };
     let mut feet = crate::Controller::new(seat);
     feet.set_plan(&s, &TurnPlan { steps: vec![step] });
     let (turn, mut lost, mut dealt) = (s.turn().turn, 0, 0);
@@ -327,7 +335,22 @@ fn trial(sim: &Sim, info: &MatchInfo, me: &ArtificerView, step: Step) -> (i32, i
             break;
         }
     }
-    (lost, dealt)
+    (s, lost, dealt)
+}
+
+/// A cast that is not a shot, and afterwards a place out of sight.
+pub(super) fn job_cast(script: &LeagueStrategy, slot: u8, aim: i32, power: u8) -> Step {
+    Step::Cast {
+        slot,
+        aim,
+        power,
+        retreat: Retreat::Dodge(Care {
+            delay: script.risk.unwrap_or_default().reaction(),
+            cover: true,
+        }),
+        only_if_arrived: true,
+        allow_self_blast: true,
+    }
 }
 
 /// Walks and hops to try, the preferred direction first.
@@ -435,12 +458,27 @@ fn retreat(sim: &Sim, info: &MatchInfo, me: &ArtificerView, shot: Shot) -> Retre
 }
 
 /// The whole turn, decided once when the seat may first act.
-pub(super) fn plan(sim: &Sim, info: &MatchInfo, seat: SeatId, script: &LeagueStrategy) -> TurnPlan {
-    let steps = turn(sim, info, seat, script).unwrap_or_else(|| vec![Step::EndTurn]);
-    TurnPlan { steps }
+pub(super) fn plan(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    script: &LeagueStrategy,
+) -> (TurnPlan, Thought) {
+    let (why, steps) =
+        turn(sim, info, seat, script).unwrap_or_else(|| ("nothing", vec![Step::EndTurn]));
+    let moves = steps
+        .iter()
+        .any(|s| !matches!(s, Step::Cast { .. } | Step::EndTurn));
+    (TurnPlan { steps }, Thought { why, moves })
 }
 
-fn turn(sim: &Sim, info: &MatchInfo, seat: SeatId, script: &LeagueStrategy) -> Option<Vec<Step>> {
+/// The steps, and which rule led to them (see [`Thought::why`]).
+fn turn(
+    sim: &Sim,
+    info: &MatchInfo,
+    seat: SeatId,
+    script: &LeagueStrategy,
+) -> Option<(&'static str, Vec<Step>)> {
     let book = info.book(seat)?;
     let me = active(sim)?;
     let foe = nearest(sim, &me)?;
@@ -454,11 +492,25 @@ fn turn(sim: &Sim, info: &MatchInfo, seat: SeatId, script: &LeagueStrategy) -> O
                 .max(0)
         })
     };
+    // Jobs the entrant wants before any shot: when hurt, or on the first turn.
+    let early = |_: Job, when: When| match when {
+        When::Hurt(below) => i32::from(me.hp) < i32::from(below),
+        When::Opening => sim.turn().round <= 1,
+        When::NoShot | When::Never => false,
+    };
+    if !burning && let Some((when, step)) = jobs::find(sim, info, script, book, &me, early) {
+        let why = if when == When::Opening {
+            "opening"
+        } else {
+            "hurt"
+        };
+        return Some((why, vec![step]));
+    }
     let here = pick(sim, info, script, book, &me, &foe, true);
     let good = |shot: &Option<(i32, Shot)>| shot.is_some_and(|(off, _)| off <= 100);
     let off = |shot: &Option<(i32, Shot)>| shot.map_or(i32::MAX, |(off, _)| off.max(100));
     if !burning && good(&here) && outside(&me) == 0 {
-        return here.map(|(_, shot)| vec![cast(sim, info, &me, script, shot)]);
+        return here.map(|(_, shot)| ("shot", vec![cast(sim, info, &me, script, shot)]));
     }
     let closer = script
         .stand
@@ -514,7 +566,29 @@ fn turn(sim: &Sim, info: &MatchInfo, seat: SeatId, script: &LeagueStrategy) -> O
         });
         best = Some((rank, vec![step, last]));
     }
-    Some(best.map_or(stay, |(_, steps)| steps))
+    // Nowhere in reach has a good shot. Stuck in a fire, any way out will do. And with a miss that will not
+    // come anywhere near, a job meant for another moment beats throwing a spell away.
+    let miss = best.as_ref().map_or(i32::MAX, |((off, ..), _)| *off);
+    if miss > 100 {
+        let late = |job: Job, when: When| {
+            when == When::NoShot
+                || miss > HOPELESS && when != When::Never
+                || burning && best.is_none() && job == Job::Move
+        };
+        if let Some((_, step)) = jobs::find(sim, info, script, book, &me, late) {
+            let why = if burning { "burning" } else { "no_shot" };
+            return Some((why, vec![step]));
+        }
+    }
+    let (good, steps) = best.map_or((false, stay), |((off, ..), steps)| (off <= 100, steps));
+    let fires = matches!(steps.last(), Some(Step::Cast { .. }));
+    let why = match (burning, fires, good) {
+        (true, ..) => "burning",
+        (_, true, true) => "shot",
+        (_, true, false) => "nearest",
+        _ => "nothing",
+    };
+    Some((why, steps))
 }
 
 const _: () = assert!(SLOTS == 7 && SHOTS_PER_SPELL == 153);
