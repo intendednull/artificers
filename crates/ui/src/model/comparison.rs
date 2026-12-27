@@ -67,6 +67,11 @@ impl Comparison {
     // The strongest contact of each kind is already selected. Ignition
     // and a second bolt through the mist are single hits, never rates.
     fn together(&self) -> Option<u32> {
+        // Heavy mists displace each other in a gas cell. A player may
+        // cross their boundary, but cannot sustain both rates there.
+        if self.lasting.iter().filter(|h| h.heavy_mist).count() > 1 {
+            return None;
+        }
         let mut rates = self
             .lasting
             .iter()
@@ -86,13 +91,10 @@ impl Comparison {
         // A phone has room for one of the two.
         if let Some(total) = self.together() {
             hit = format!("{hit} · together {total}/s");
-        } else if let Some(then) = self
-            .lasting
-            .iter()
-            .max_by_key(|h| h.rate)
-            .filter(|h| h.rate > 0 && (!compact || p.blast_total == 0))
-        {
-            hit = format!("{hit} · {}", then.short());
+        } else if !compact || p.blast_total == 0 {
+            for h in self.lasting.iter().filter(|h| h.rate > 0) {
+                hit = format!("{hit} · {}", h.short());
+            }
         }
         Some(if compact {
             format!("{price} · {turns}/{live} · Hit {hit} · {size}")
@@ -110,6 +112,7 @@ impl Comparison {
 pub(super) struct Hazard {
     kind: DamageKind,
     rate: u16,
+    heavy_mist: bool,
     discharge: Option<u16>,
 }
 
@@ -160,8 +163,10 @@ pub(super) fn hazard(
 ) -> Option<Hazard> {
     use sim::tables::VaporChannel as V;
     let m = t.mat(mat)?;
+    let mut heavy_mist = false;
     let (hit, kind) = if gas {
         let form = t.reactions.field.form(mat)?;
+        heavy_mist = form.channel == V::Heavy;
         match form.channel {
             V::Fuel | V::Buoyant => (0, DamageKind::Blast),
             V::Heavy if mat == t.flags.charged_as => (sim::CHARGED_MIST, DamageKind::Shock),
@@ -185,6 +190,7 @@ pub(super) fn hazard(
     };
     Some(Hazard {
         kind,
+        heavy_mist,
         discharge: (gas && mat == t.flags.charged_as)
             .then(|| scaled(t, coat, DamageKind::Shock, sim::FOG_LIGHTNING)),
         rate: scaled(t, coat, kind, hit) * (sim::TICKS_PER_SECOND / sim::DAMAGE_TICK) as u16,
@@ -198,7 +204,7 @@ fn lasting(t: &Tables, rail: &[ModuleRef]) -> Vec<Hazard> {
     for h in super::forge::spell_hazards(t, rail) {
         if let Some(old) = hazards.iter_mut().find(|old| old.kind == h.kind) {
             let discharge = old.discharge.or(h.discharge);
-            if h.rate > old.rate {
+            if h.rate > old.rate || (h.rate == old.rate && !h.heavy_mist) {
                 *old = h;
             }
             old.discharge = discharge;
@@ -376,6 +382,34 @@ mod tests {
                         .unwrap()
                         .contains(&format!("together {total}/s"))
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn competing_heavy_mists_have_two_rates_without_a_sustained_sum() {
+        let t = content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap();
+        for (a, b) in [
+            ("Slime", "Acid"),
+            ("Slime", "Electricity"),
+            ("Acid", "Electricity"),
+        ] {
+            for (first, second) in [(a, b), (b, a)] {
+                let spec = format!("gas element:{first} on_impact gas element:{second}");
+                let spell = content::starter::recipe(&t, 0, &spec).unwrap();
+                let c = Comparison::read(&t, &spell.0);
+                assert_eq!(c.together(), None, "{spec}");
+                assert_eq!(
+                    c.chips()
+                        .iter()
+                        .filter(|s| s.ends_with(" per second"))
+                        .count(),
+                    2,
+                    "{spec}"
+                );
+                let line = c.line(false).unwrap();
+                assert_eq!(line.matches("/s").count(), 2, "{line}");
+                assert!(!line.contains("together"), "{line}");
             }
         }
     }

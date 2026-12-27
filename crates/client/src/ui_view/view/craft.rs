@@ -831,21 +831,21 @@ pub(super) fn damage_details(chips: &[String], compact: bool, with_extent: bool)
             hits.push(chip.clone());
         }
     }
-    // On a phone the signs introduce the rates. Give the sum a whole
-    // line with its operands, and the separate hits the next line.
-    if let Some(sum) = total
-        && (compact || !with_extent)
-    {
-        if with_extent && !extent.starts_with("Ball radius") {
-            hits.push(extent.replace(" radius ", " "));
-        }
-        return format!("{} · {sum}\n{}", rates.join(" + "), hits.join(" · "));
-    }
+    // A dot keeps competing heavy mists separate. Only a real sum
+    // gets plus signs. On phones and A/B put the rates on their own line.
     if !rates.is_empty() {
-        hits.insert(1, rates.join(" + "));
-    }
-    if let Some(sum) = total {
-        hits.insert(2, sum.clone());
+        let mut line = rates.join(if total.is_some() { " + " } else { " · " });
+        if let Some(sum) = total {
+            line.push_str(" · ");
+            line.push_str(sum);
+        }
+        if rates.len() > 1 && (compact || !with_extent) {
+            if with_extent && !extent.starts_with("Ball radius") {
+                hits.push(extent.replace(" radius ", " "));
+            }
+            return format!("{line}\n{}", hits.join(" · "));
+        }
+        hits.insert(1, line);
     }
     if with_extent {
         hits.push(extent.clone());
@@ -1229,6 +1229,21 @@ mod tests {
             "Corrode 10 + Shock 8 · together 18 per second\nPeak hit 5 · Lightning 10 per hit";
         assert_eq!(damage_details(&phone, true, true), expected);
         assert_eq!(damage_details(&phone, true, false), expected);
+        let mists = [&plain[..], &["Corrode 8 per second", "Shock 8 per second"]].concat();
+        let separate = "Corrode 8 per second · Shock 8 per second";
+        assert_eq!(
+            line(&mists),
+            format!("Peak hit 5 · {separate} · Reach 110px")
+        );
+        let mists: Vec<_> = mists.into_iter().map(str::to_owned).collect();
+        assert_eq!(
+            damage_details(&mists, true, true),
+            format!("{separate}\nPeak hit 5 · Reach 110px")
+        );
+        assert_eq!(
+            damage_details(&mists, true, false),
+            format!("{separate}\nPeak hit 5")
+        );
         assert_eq!(line(&["5 pts"]), "");
     }
 }
