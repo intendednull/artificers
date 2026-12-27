@@ -596,3 +596,113 @@ mod tests {
         assert!(!still_free(before, half, &rig, &[], &list));
     }
 }
+
+#[cfg(test)]
+mod half_hour_review {
+    use super::*;
+    use crate::ui_view::core::{self, Core};
+    use ui::UiAction;
+
+    fn duel() -> Core {
+        let mut c = Core::with_mode(crate::play::Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c
+    }
+
+    #[test]
+    fn other_shortcut_has_no_ember_dart_instructions() {
+        let mut c = duel();
+        c.shell.model.set_selected_spell(0);
+        core::with(|v| *v = c);
+        let mut first = FirstShot::default();
+        let at = sim::Px { x: 30, y: 100 };
+        assert_eq!(
+            first.tip(1, at, lobby_tip),
+            Some("Ember Dart: straight at them")
+        );
+        core::with(|v| v.shell.model.set_selected_spell(1));
+        assert_eq!(core::with(|v| v.shell.model.armed_spell()), Some(1));
+        assert_eq!(first.tip(1, at, lobby_tip), None);
+    }
+
+    #[test]
+    fn an_unseen_first_cast_spends_the_advice() {
+        let mut first = FirstShot::default();
+        first.spent();
+        assert_eq!(
+            first.tip(1, sim::Px { x: 20, y: 40 }, || Some("Next turn".to_owned())),
+            None
+        );
+    }
+
+    #[test]
+    fn second_owned_seat_uses_its_own_book() {
+        let mut c = duel();
+        let model = &mut c.shell.model;
+        let mut lobby = model.room().unwrap().lobby.clone();
+        let other = model
+            .catalog()
+            .presets
+            .iter()
+            .find(|b| b.name == "Volta")
+            .unwrap()
+            .clone();
+        lobby.seats[0].owner = Some(proto::ConnId(2));
+        lobby.seats[1].owner = lobby.seats[0].owner;
+        lobby.seats[1].kind = proto::SeatKind::Human;
+        lobby.seats[1].spellbook = Some(other);
+        model.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(sim::SeatId(0)),
+        });
+        model.update(UiAction::HudFacts(Box::new(ui::HudFacts {
+            active_seat: Some(sim::SeatId(1)),
+            phase: Some(sim::TurnPhase::Action),
+            ..default()
+        })));
+        model.set_selected_spell(0);
+        assert_eq!(model.hud_book_ref().name, "Volta");
+        core::with(|v| *v = c);
+        assert_ne!(lobby_tip().as_deref(), Some("Ember Dart: straight at them"));
+    }
+
+    #[test]
+    fn no_advice_for_watchers_or_a_changed_dart() {
+        for watching in [false, true] {
+            let mut c = duel();
+            let model = &mut c.shell.model;
+            let mut lobby = model.room().unwrap().lobby.clone();
+            let mut book = model.lobby_book().unwrap().clone();
+            book.spells[0].0.clear();
+            if !watching {
+                lobby.seats[0].spellbook = Some(book);
+            }
+            model.update(UiAction::RoomJoined {
+                lobby: Box::new(lobby),
+                seat: (!watching).then_some(sim::SeatId(0)),
+            });
+            core::with(|v| *v = c);
+            assert_eq!(lobby_tip(), None);
+        }
+    }
+
+    #[test]
+    fn add_opens_the_same_choices_as_a_direct_card_click() {
+        use ui::ids::*;
+        let mut c = Core::with_mode(crate::play::Mode::Real);
+        c.act(UiAction::Click(STATION_HUB_CRAFTING.id()));
+        c.act(UiAction::Click(BTN_CRAFT_CLEAR_SPELL.id()));
+        c.act(UiAction::Click(CARD_CRAFT_RUNE.named("ball").unwrap()));
+        let card = CARD_CRAFT_RUNE.named("element").unwrap();
+        c.act(UiAction::Inspect(Some(card)));
+        assert!(
+            c.shell
+                .snapshot_arc()
+                .nodes
+                .contains_key(&BTN_CRAFT_ADD_RUNE.id())
+        );
+        c.act(UiAction::Click(BTN_CRAFT_ADD_RUNE.id()));
+        assert!(c.shell.model.rune_menu().is_some());
+        assert_eq!(c.open_select, Some(SELECT_CRAFT_MAT_PARAM.id()));
+    }
+}
