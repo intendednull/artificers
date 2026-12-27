@@ -8,6 +8,6 @@ together(mara,nina,'Mara','Nina',(844,390),setup=setup); mara.shot('lobby'); sta
 for n in range(9):
     for p in (mara,nina):
         if 'post_match' in p.look()[0]['modals']: break
-        p.cast([4,2,0,5,6][n%5],live=True); p.film(f'fight-{n}',3500,200)
+        p.cast([4,2,0,5,6][n%5],f'fight-{n}',live=True,ms=3500,every=150)
 for q in (mara,nina): q.shot('end')
 done(mara,nina)

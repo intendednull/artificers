@@ -1277,15 +1277,20 @@ class QaSeat {
         // What a player sees for a while: a picture every so often, and what the game says at that moment.
         const dir = join(this.dir, 'film', String(cmd.name).replace(/[^A-Za-z0-9_-]/g, '-'));
         await mkdir(dir, {recursive: true});
+        // `do`: what the player does meanwhile, begun after the first pictures, so that its first moment is on film.
+        let doing = null, failed = null;
         const t0 = Date.now(), log = [];
         for (let n = 0; Date.now() - t0 < Number(cmd.ms ?? 3000); n++) {
           const at = Date.now() - t0;
           const {data} = await this.send('Page.captureScreenshot', {format: 'jpeg', quality: 80}, this.sid);
           await writeFile(join(dir, `${String(n).padStart(3, '0')}.jpg`), Buffer.from(data, 'base64'));
           log.push({n, at, game: await this.evaluate(GAME, this.sid)});
+          if (n === 1 && cmd.do) doing = this.executeCommand(cmd.do).catch((e) => { failed = e; });
           await sleep(Math.max(0, Number(cmd.every ?? 250) - (Date.now() - t0 - at)));
         }
+        await doing;
         await writeFile(join(dir, 'log.json'), JSON.stringify(log));
+        if (failed) throw failed;
         return;
       }
 

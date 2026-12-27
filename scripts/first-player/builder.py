@@ -16,11 +16,15 @@ for name,spell in SPELLS.items():
         if name in ('lightning-cloud','acid-ball-lightning-cloud','gunpowder'):
             s.click('btn.combo.use'); s.until(lambda h,u:'readout.craft.spell_stats' in u,20); u=s.nodes()
             tell(s.name,'editor '+name,stats=u.get('readout.craft.spell_stats',{}),tips=[v['label']+' '+v['value'] for k,v in u.items() if 'hint' in k or 'mix' in k][:6]); s.shot('editor-'+name)
-# In Practice: a lightning cloud on the dummy, then a bolt through it. And the same bolt without the cloud.
-p.send(op='open',path='/'); hello(p,'Ilse'); p.click('station.hub.crafting'); u=p.nodes()
-volta=next((k for k,v in u.items() if k.startswith('tab.craft.') and v['label'].startswith('Volta')),None)
-if volta: p.click(volta); p.shot('book-volta'); p.click('btn.craft.save_back')
-else: p.problem('no book named Volta in the Workshop')
-p.click('station.hub.simulator','btn.title.sandbox'); p.until(lambda h,u:'match_hud' in h['screen'],40); time.sleep(3)
-for step,slot in (('bolt-alone',2),('cloud',4),('bolt-into-cloud',2),('second-bolt',2)): p.cast(slot,live=False,power=.7); p.film('practice-'+step,3500,120)
+# In Practice, with a book of one's own: a bolt alone, a lightning cloud, the same bolt and an electric Ball through it.
+CLOUD,BOLT,BALL,ACID='ball.on_impact.gas.element-Electricity','line.element-Electricity.range_up.range_up','ball.element-Electricity','ball.on_impact.gas.element-Acid'
+own_book(p,[CLOUD,BOLT,BALL,ACID])
+p.click('station.hub.simulator','btn.title.sandbox'); p.until(lambda h,u:'match_hud' in h['screen'],40); time.sleep(3); p.shot('practice-start')
+def dummy(): return [a.get('hp') for a in p.people() if not a.get('you')]
+for lift in (0,.1,-.1,-.2,.2,.3):   # until the Ball lands on the dummy, as one does with the aim dots
+    before=dummy(); p.cast(2,'try',lift=lift,power=.6,ms=3000,every=250)
+    if dummy()!=before: break
+else: p.problem('the Ball never reached the dummy')
+for name,slot,flat in (('bolt-alone',1,True),('cloud',0,False),('bolt-into-cloud',1,True),('ball-into-cloud',2,False),('acid-into-lightning',3,False),('bolt-into-both',1,True)):
+    p.cast(slot,'practice-'+name,lift=0 if flat else lift,power=.6,ms=4000,every=100)
 p.shot('practice'); done(p,q)

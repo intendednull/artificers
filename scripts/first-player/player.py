@@ -25,8 +25,8 @@ class Player(Seat):
         s.send(op='game')
         try: return json.load(open(s.d+'/game.json')) or {}
         except (OSError,ValueError): return {}
-    def film(s,name,ms=4000,every=250):
-        s.films+=1; n=f'{s.films:02d}-{name}'; s.send(op='film',name=n,ms=ms,every=every,timeout_ms=ms*4+20000)
+    def film(s,name,ms=4000,every=250,do=None):
+        s.films+=1; n=f'{s.films:02d}-{name}'; s.send(op='film',name=n,ms=ms,every=every,timeout_ms=ms*4+20000,**({'do':do} if do else {}))
         try: log=json.load(open(f'{s.d}/film/{n}/log.json'))
         except (OSError,ValueError): return s.problem('no film '+n)
         hp=[[a.get('hp') for a in ((l['game'] or {}).get('observed') or {}).get('artificers',[])] for l in log]
@@ -44,16 +44,26 @@ class Player(Seat):
         """Nobody was hurt by the last cast: aim higher or lower the next time."""
         now=[a.get('hp') for a in s.people() if not a.get('you')]
         if now==before: s.lifts.append(s.lift); s.lift=s.lifts.pop(0)
-    def cast(s,slot,lift=None,power=.8,live=False):
+    def cast(s,slot,film,lift=None,power=.8,live=False,ms=6500,every=150):
+        """Chooses the spell, aims, and is filmed from just before letting go."""
         s.send(op='click',id=f'btn.hud.spell.{slot}'); at=s.aim(s.lift if lift is None else lift)
         if not at: return tell(s.name,'nobody to aim at')
         a,b,angle,far=at; W,H=s.game()['view']['size']
         if s.touch:
-            pull=16+104*power; x,y=W*.5,H*.42; s.send(op='drag',**{'from':[x,y],'to':[x-math.cos(angle)*pull,y-math.sin(angle)*pull],'steps':6,'step_ms':40})
+            pull=16+104*power; x,y=W*.5,H*.42; do=dict(op='drag',**{'from':[x,y],'to':[x-math.cos(angle)*pull,y-math.sin(angle)*pull],'steps':6,'step_ms':40})
         else:
-            x=min(max(a[0]+math.cos(angle)*170,300),W-120); y=min(max(a[1]+math.sin(angle)*170,130),H-120); s.send(op='click_at',x=round(x),y=round(y),hold_ms=60 if live else round(1200*power))
-        tell(s.name,f'casts {slot}',distance=round(far),degrees=round(-math.degrees(angle)))
+            x=min(max(a[0]+math.cos(angle)*170,300),W-120); y=min(max(a[1]+math.sin(angle)*170,130),H-120); do=dict(op='click_at',x=round(x),y=round(y),hold_ms=60 if live else round(1200*power))
+        tell(s.name,f'casts {slot}',distance=round(far),degrees=round(-math.degrees(angle))); return s.film(film,ms,every,do)
     def my_turn(s,limit=70): return s.until(lambda h,u:'post_match' in h['modals'] or (h['turn_phase']=='action' and h['whose_turn']=='Your Turn'),limit)
+def own_book(p,spells):
+    """A book from spell links, one shortcut after another, as friends send them. Save & Back equips it."""
+    for i,spell in enumerate(spells):
+        p.send(op='open',path='/#spell=1.'+spell); hello(p,'Ilse')
+        if not p.until(lambda h,u:'btn.combo.use' in u,25): p.problem('link opens nothing: '+spell); continue
+        for _ in range(8):
+            if p.nodes()['btn.combo.use']['label'].endswith(f'Spell {i+1}'): break
+            p.click('btn.combo.next')
+        tell(p.name,'takes '+spell,into=p.nodes()['btn.combo.use']['label']); p.click('btn.combo.use'); p.click('btn.craft.save_back'); p.send(op='wait',ms=1200)
 def hello(p,name):
     """Answers the question for a name, if the page asks for one."""
     h,u,_=p.look()

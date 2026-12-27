@@ -25,6 +25,6 @@ for n in range(16):
         if p.touch: p.send(op='hold',id='hold.hud.touch.right',ms=500)
         else: p.send(op='key',key='KeyD',hold_ms=500)
         p.film(f'walked-{n}',2000,200)
-    slot=(plan[p.name] or [0]).pop(0); before=[a.get('hp') for a in p.people() if not a.get('you')]; p.cast(slot); p.film(f'cast-{n}-slot{slot}',6500,200); p.shot(f'after-{n}'); p.learn(before)
+    slot=(plan[p.name] or [0]).pop(0); before=[a.get('hp') for a in p.people() if not a.get('you')]; p.cast(slot,f'cast-{n}-slot{slot}'); p.shot(f'after-{n}'); p.learn(before)
 for q in (mara,nina): q.shot('end')
 done(mara,nina)
