@@ -8,7 +8,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Throw {
     pub speed: u16,
-    /// As fast as the rules let anybody fly. More Force only throws higher.
+    /// As fast as the rules let anybody fly sideways. More Force still adds height and helps slanted hits.
     pub limit: bool,
     /// It is a bolt, which throws a Wet player half again as fast (`Sim::arc`).
     pub bolt: bool,
