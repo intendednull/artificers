@@ -820,8 +820,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   minute they stand, the bots 2.3. What is left is the time after a knockout. Who doesn't pick a place is out of
   everyone's reach for about ten seconds, a quarter of the trial, and a bot for two. With six seats the bots also lose more lives to each
   other. Both are for the rules, not for the bots: a shorter wait for who doesn't pick, or points for knockouts.
-- **Bots in Live Trials never cast Brush spells** (2026-12-26). Four of the five starter books have one: Stone Screen, Ice Pen, Springboard and
-  Stone Brush. A wall while they wait for a spell, or a bridge over a pit, would be the natural uses.
+- **Live bot Brush screen, tried and dropped.** Four of five starter books carry Brush. In 900 three-Tactical matches, only 78 wall opportunities arose in 71 matches (one per 35 seats), all Stone. A 72-tick shot leaves less than a second after shared recovery, so most books rarely qualify. From each opportunity, replaying both choices with all bots reacting gave +0.15 HP taken over three seconds with the wall (approximate 95% interval −4.59 to +4.89, clustered by match). No clear benefit. See experiment `f26b46a9` and paired probe `64caf8e7` (run 52078779642). A later attempt to wait behind cover was stopped before evaluation. No bridge was tried.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
   (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of
