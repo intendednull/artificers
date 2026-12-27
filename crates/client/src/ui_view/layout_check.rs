@@ -1440,6 +1440,33 @@ fn a_status_and_a_warning_never_move_the_players_on_a_phone() {
 }
 
 #[test]
+fn shot_result_is_below_the_live_cavern_on_a_phone() {
+    for (w, h) in [(667., 375.), (844., 390.)] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        core::with(|core| *core = c);
+        let mut app = phone(Vec2::new(w, h), default());
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut labels = world.query::<(&Bind, &Text, &ComputedNode, &UiGlobalTransform)>();
+        let (_, text, node, xf) = labels
+            .iter(world)
+            .find(|(b, _, _, _)| matches!(b.part, view::Part::ShotResult))
+            .expect("a phone needs a result under the preview");
+        let caption = rect_of(node, xf);
+        let cavern = core::with(|c| c.bounds[&ids::CANVAS_CRAFT_TESTBOX.id()]);
+        assert!(
+            !text.is_empty() && caption.min.y >= (cavern.y + cavern.h) as f32 && caption.max.y <= h,
+            "{w}: {text:?} at {caption:?}, cavern {cavern:?}"
+        );
+    }
+}
+
+#[test]
 fn every_live_pair_hint_fits_on_one_line_with_cutouts() {
     let size = Vec2::new(667., 375.);
     let safe = SafeAreaInsets {
