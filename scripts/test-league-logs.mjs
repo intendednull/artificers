@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync,writeFileSync,rmSync,readdirSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {standings,summary,knockouts,jobsWorth} from './league-tables.mjs';
+import {standings,summary,knockouts,jobsWorth,damageTypes} from './league-tables.mjs';
 
 const node=(...args)=>spawnSync(process.execPath,args,{encoding:'utf8'});
 const temp=body=>{
@@ -138,3 +138,22 @@ test('a round of guided-3 scores its tables and keeps the duels beside them',()=
   assert.match(node('scripts/league-causes.mjs',join(season,'round-1.jsonl')).stderr,/league-tables\.mjs/);
   assert.match(node('scripts/league-tables.mjs',join(season,'round-1-duels.jsonl')).stderr,/holds duels/);
 }));
+
+test('damage by type is added up per book, and a mix takes a fifth of the ticked damage',()=>{
+  const game=(seats,score,dealt,ticked)=>({seats,score,dealt_by_type:dealt,dealt_by_type_ticked:ticked});
+  const report=damageTypes([
+    game(['A','B'],[3,1],[{Impact:50,Burn:40,Corrode:10},{Blast:90,Burn:1}],[{Burn:40,Corrode:10},{Burn:1}]),
+    game(['B','A'],[0,2],[{Blast:30},{Burn:20}],[{},{Burn:9,Corrode:1}]),
+  ]);
+  const [a,b]=report.books;
+  assert.deepEqual([a.name,a.score,a.matches,a.ticked_total],['A',5,2,60]);
+  assert.deepEqual(a.dealt,{Impact:50,Burn:60,Corrode:10});
+  // 11 of 60 is under a fifth.
+  assert.deepEqual([a.mix,a.mixes],[['Burn'],false]);
+  assert.deepEqual([b.mix,b.mixes],[['Burn'],false]);
+  assert.deepEqual(report.mixing,{books:0,points_a_match:null});
+  assert.deepEqual(report.one_type,{books:2,points_a_match:1.5});
+  const mixed=damageTypes([game(['A'],[3],[{Burn:4,Shock:1}],[{Burn:4,Shock:1}])]);
+  assert.deepEqual(mixed.books[0].mix,['Burn','Shock']);
+  assert.equal(mixed.mixing.points_a_match,3);
+});

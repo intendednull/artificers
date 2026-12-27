@@ -37,6 +37,33 @@ export function standings(games,entries,books) {
   return table.sort((a,b)=>b.score-a.score || b.places[0]-a.places[0] || a.name.localeCompare(b.name,'en'));
 }
 
+/** The five types of the damage tick. Impact always lands at once. */
+export const TICKED=['Blast','Burn','Corrode','Shock','Choke'];
+/** A type counts as part of a mix from this share of a book's ticked damage on. Fixed before round 4 was played. */
+export const MIXED=0.2;
+/** What each book took from its rivals by type, and whether books that mix types place better. */
+export function damageTypes(games) {
+  const books=new Map();
+  for(const game of games) game.seats.forEach((name,seat)=>{
+    const row=books.get(name)??{name,score:0,matches:0,dealt:{},ticked:{}};
+    books.set(name,row);
+    row.score+=game.score[seat];
+    row.matches++;
+    for(const [to,from] of [[row.dealt,game.dealt_by_type],[row.ticked,game.dealt_by_type_ticked]])
+      for(const [type,health] of Object.entries(from[seat])) to[type]=(to[type]??0)+health;
+  });
+  const rows=[...books.values()].map(row=>{
+    const all=sum(Object.values(row.ticked));
+    const types=TICKED.filter(t=>all>0 && (row.ticked[t]??0)>=MIXED*all);
+    return {...row,ticked_total:all,mix:types,mixes:types.length>1};
+  }).sort((a,b)=>b.score/b.matches-a.score/a.matches || a.name.localeCompare(b.name,'en'));
+  const side=mixes=>{
+    const of=rows.filter(r=>r.mixes===mixes), matches=sum(of.map(r=>r.matches));
+    return {books:of.length,points_a_match:matches?sum(of.map(r=>r.score))/matches:null};
+  };
+  return {books:rows,mixing:side(true),one_type:side(false)};
+}
+
 /** How often hiding won, how games ended, and what became of every turn spent on a job. */
 export function summary(games) {
   const won=games.filter(g=>g.winner!==null);
@@ -112,6 +139,7 @@ function main([file,without]) {
     if(idle.header.sim!==header.sim || idle.header.content!==header.content) throw Error('These two logs come from different game versions.');
     report.points_the_jobs_were_worth=jobsWorth(games,idle.games);
   }
+  if(games[0]?.dealt_by_type) report.damage_types=damageTypes(games);
   report.falls=knockouts(games);
   console.log(JSON.stringify(report,null,2));
 }

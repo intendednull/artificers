@@ -28,6 +28,9 @@ pub struct Harm {
     /// [`ARENA`], a seat plus one, or a trap. See [`Ledger::seat_of`] and [`Ledger::trap_of`].
     tag: u8,
     pub amount: u32,
+    pub kind: sim::DamageKind,
+    /// It came with the damage tick, twice a second, and not from a direct hit.
+    pub ticked: bool,
 }
 
 #[derive(Clone)]
@@ -256,6 +259,8 @@ impl Ledger {
                     cause,
                     by,
                     at,
+                    kind,
+                    ticked,
                     ..
                 } => {
                     let v = usize::from(artificer.0);
@@ -288,6 +293,8 @@ impl Ledger {
                             victim: v,
                             tag: who,
                             amount: took as u32,
+                            kind,
+                            ticked,
                         });
                     }
                 }

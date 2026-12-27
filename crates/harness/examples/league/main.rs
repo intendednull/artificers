@@ -331,6 +331,27 @@ fn cause_name(t: &Tables, cause: &sim::DamageCause) -> String {
             "Contact {}",
             t.mat(*mat).map_or("unknown", |m| m.name.as_str())
         ),
+        // A cloud counts as the status it gives.
+        sim::DamageCause::Status { stain } => {
+            use sim::tables::StatusKind as S;
+            let name = [
+                S::Wet,
+                S::Oiled,
+                S::Burning,
+                S::Corroding,
+                S::Slimed,
+                S::Choking,
+                S::Chilled,
+                S::Shocked,
+                S::Polymorphed,
+            ]
+            .into_iter()
+            .find(|k| *k as u8 == *stain);
+            format!(
+                "Status or cloud {}",
+                name.map_or("unknown".to_owned(), |k| format!("{k:?}"))
+            )
+        }
         other => format!("{other:?}"),
     }
 }

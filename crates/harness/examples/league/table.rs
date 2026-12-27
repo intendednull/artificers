@@ -196,6 +196,8 @@ fn play(
     let mut damage = [[0u32; SLOTS]; SEATS];
     let mut own = [[0u32; SLOTS]; SEATS];
     let mut arena = [0u32; SEATS];
+    // What each seat took from its rivals by type: all of it, and the part that came with the damage tick.
+    let mut dealt: [[BTreeMap<String, u32>; 2]; SEATS] = Default::default();
     let mut by_type: BTreeMap<String, u32> = BTreeMap::new();
     let mut last: [Option<usize>; SEATS] = [None; SEATS];
     // Who hurt each seat last, with which shortcut and what.
@@ -359,6 +361,12 @@ fn play(
                 (None, Some(seat)) => last[seat],
                 (None, None) => None,
             };
+            if let Some(seat) = by.filter(|s| *s != v) {
+                let kind = format!("{:?}", harm.kind);
+                for part in dealt[seat].iter_mut().take(1 + usize::from(harm.ticked)) {
+                    *part.entry(kind.clone()).or_default() += harm.amount;
+                }
+            }
             match (by, slot) {
                 (Some(seat), Some(slot)) if seat == v => own[seat][slot] += harm.amount,
                 (Some(seat), Some(slot)) => damage[seat][slot] += harm.amount,
@@ -410,6 +418,7 @@ fn play(
         "tide": sim.turn().sudden_death, "turn_log": log.rows, "falls": falls,
         "casts": casts, "damage": damage, "self_damage": own, "uncredited_damage": arena,
         "damage_by_type": by_type,
+        "dealt_by_type": dealt.each_ref().map(|d| &d[0]), "dealt_by_type_ticked": dealt.each_ref().map(|d| &d[1]),
         "denied": denied, "solid_loss_pct": 100 * ground.saturating_sub(solid(&sim)) / ground.max(1)});
     row["traps"] = traps
         .iter()
