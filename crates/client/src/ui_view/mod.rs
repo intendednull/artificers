@@ -593,7 +593,7 @@ fn sync(
                         .update(&c.shell.model, op, dt, &theme, &mut images);
                 testbox_override = Some((
                     ui::ids::CANVAS_CRAFT_TESTBOX.id(),
-                    "Practice".to_owned(),
+                    canvases.testbox.target(),
                     canvases.testbox.status().to_owned(),
                 ));
             }

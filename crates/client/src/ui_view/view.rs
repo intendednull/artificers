@@ -96,6 +96,8 @@ pub enum Part {
     Error,
     /// Touch editor caption with the tool and grid readings on separate lines.
     CanvasStatus,
+    /// The live preview result under a small cavern.
+    ShotResult,
     /// Power and extent from the current Workshop comparison.
     SpellDetails,
     /// Meter fill width, from a `"a / b"` value.
@@ -2375,13 +2377,16 @@ fn spawn_forge_top_compact(
     }
 }
 
+// A line of 11 px type plus the gap above it.
+const SHOT_ROW: f32 = 16.;
+
 /// Reserve four 44px book buttons plus gaps, and keep the 4:3 practice
 /// target above the bottom inset even with a material picker beneath it.
 fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
     if crowded {
         return 104.0;
     }
-    let room = available.y - 190.0 - if material { 48.0 } else { 0.0 };
+    let room = available.y - 190.0 - SHOT_ROW - if material { 48.0 } else { 0.0 };
     (available.x * 0.5 - 212.0)
         .min(room * 4.0 / 3.0)
         .clamp(104.0, 200.0)
@@ -3144,6 +3149,15 @@ fn spawn_forge_compact_book_tab(
     });
 }
 
+fn shot_result(status: Option<&str>, compact: bool) -> &str {
+    match status {
+        Some("Click to fire") if compact => "Tap to fire",
+        Some("Fix spell error to preview") if compact => "Fix spell first",
+        Some(text) => text,
+        None => "",
+    }
+}
+
 fn spawn_forge_compact_testbox(
     col: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -3174,6 +3188,22 @@ fn spawn_forge_compact_testbox(
             e.insert(Hit::Node(id.clone()));
         }
     }
+    col.spawn((
+        Node {
+            align_self: AlignSelf::Center,
+            flex_shrink: 0.,
+            ..default()
+        },
+        Text::new(shot_result(n.value.as_deref(), ctx.compact())),
+        TextLayout::no_wrap(),
+        t.body_font_px(if ctx.compact() { 11. } else { 14. }),
+        bevy::text::LineHeight::Px(if ctx.compact() { 13. } else { 17. }),
+        TextColor(t.brass_bright),
+        Bind {
+            id: id.clone(),
+            part: Part::ShotResult,
+        },
+    ));
 }
 
 /// Compact Spellcraft right pane (mobile spec §2.5 + SB-3):
@@ -8494,6 +8524,11 @@ pub fn refresh(
             }
             Part::Value => value_text(&b.id, n),
             Part::CanvasStatus => touch_canvas::status(n),
+            Part::ShotResult => shot_result(
+                over.and_then(|(_, _, s)| s).or(n.value.as_deref()),
+                snap.layout == LayoutMode::CompactTouch,
+            )
+            .to_owned(),
             Part::SpellDetails => craft::spell_details(n, snap.layout == LayoutMode::CompactTouch),
             Part::LabelValue => {
                 let (label, value) = match over {
