@@ -1,0 +1,37 @@
+name: Development shell
+description: Nix with the flake's shell, and for browsers Mesa, Xvfb and Chromium's sandbox
+
+inputs:
+  shell:
+    description: The flake's development shell that the next steps use
+    required: true
+  browser:
+    description: Whether a browser runs in this job
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    # Everything but the Rust toolchain comes ready-made from cache.nixos.org (0.6 to 1.5 GB), about as fast as from
+    # GitHub's cache, whose 10 GB for the whole repository the deployment needs.
+    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+    - name: Fetch the shell
+      shell: bash
+      env:
+        DEV_SHELL: ${{ inputs.shell }}
+      run: nix develop ".#$DEV_SHELL" --command true
+
+    - name: Software drawing, a display server and Chromium's sandbox
+      if: inputs.browser == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        built() { nix build --no-link --print-out-paths --inputs-from . "nixpkgs#$1" | head -1; }
+        mesa=$(built mesa) xserver=$(built xorg.xorgserver)
+        sudo ln -sfn "$mesa" /run/opengl-driver
+        sudo mkdir -p /tmp/.X11-unix
+        sudo chmod 1777 /tmp/.X11-unix
+        echo "XVFB=$xserver/bin/Xvfb" >> "$GITHUB_ENV"
+        # Ubuntu 24.04 forbids programs it has no profile for to make the namespaces that Chromium's sandbox needs.
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true

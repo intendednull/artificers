@@ -1,12 +1,12 @@
 // node --test scripts/test-full-suites.mjs
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {plan, verdict} from './full-suites.mjs';
+import {PARTS, plan, verdict} from './full-suites.mjs';
 
 const at = (d) => readdirSync(new URL(`../tests/ui/${d}`, import.meta.url)).filter((f) => /^suite_.*\.json$/.test(f)).map((f) => d + f.slice(0, -5));
 const found = [...at(''), ...at('real/'), ...at('mobile/')];
@@ -17,6 +17,11 @@ test('every suite runs once without a party, a new one too', () => {
   assert.deepEqual([...alone].sort(), [...found, 'suite_z_brand_new'].sort());
   assert(parts.rest.suites.includes('suite_z_brand_new'));
   assert.throws(() => plan(found.filter((s) => s !== 'suite_k_anvil')), /no suite suite_k_anvil/);
+});
+
+test('the release checks on GitHub run every part', () => {
+  const file = readFileSync(new URL('../.github/workflows/release-checks.yml', import.meta.url), 'utf8');
+  assert.deepEqual(file.match(/^ +part: \[(.*)\]$/m)[1].split(', ').sort(), Object.keys(PARTS).sort());
 });
 
 test('only a complete, clean report passes', () => {
