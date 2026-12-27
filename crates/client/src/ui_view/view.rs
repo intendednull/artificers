@@ -1643,12 +1643,19 @@ fn spawn_lobby_top_compact(
         .nodes
         .get(&snap.active_screen)
         .map_or("Lobby", |n| n.label.as_str());
+    // Use the height of the touch row for the heading and room code. The
+    // party count, Feedback and the host's Add Bot still need full tap targets.
+    let narrow = ctx.usable_viewport().x < 720.;
     rg.spawn((
-        Text::new(label),
-        t.header_font_px(24.0),
+        Text::new(if narrow {
+            label.replace(' ', "\n")
+        } else {
+            label.to_owned()
+        }),
+        t.header_font_px(if narrow { 18. } else { 24. }),
         TextColor(t.brass_bright),
         Node {
-            margin: UiRect::right(Val::Px(6.0)),
+            margin: UiRect::right(Val::Px(if narrow { 0. } else { 6. })),
             flex_shrink: 0.0,
             ..default()
         },
@@ -1698,9 +1705,15 @@ fn spawn_lobby_players_compact(
     let t = ctx.theme;
     let mut groups: BTreeMap<u16, Vec<(&QaId, &UiNode)>> = BTreeMap::new();
     let mut singles: Vec<(&QaId, &UiNode)> = Vec::new();
+    let mut notices = Vec::new();
     for (pl, id, n) in items {
         if let Some(k) = pl.row {
             groups.entry(k).or_default().push((id, n));
+        } else if matches!(
+            id.as_str(),
+            "badge.lobby.map_syncing" | "badge.lobby.peer_dropped"
+        ) {
+            notices.push((*id, *n));
         } else {
             singles.push((id, n));
         }
@@ -1712,6 +1725,7 @@ fn spawn_lobby_players_compact(
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
                 padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
+                column_gap: Val::Px(6.),
                 flex_shrink: 0.0,
                 ..default()
             });
@@ -1728,6 +1742,17 @@ fn spawn_lobby_players_compact(
                         part: Part::Value,
                     },
                 ));
+                // Transient notices must not shift the controls under a finger.
+                for &(id, notice) in &notices {
+                    let mut text = h.spawn((
+                        Text::new(notice.label.clone()),
+                        t.body_font_px(11.),
+                        TextColor(status_color(t, id, notice)),
+                    ));
+                    if let Some(layer) = live {
+                        text.insert((QaTag(id.clone()), layer));
+                    }
+                }
             });
         } else if id.as_str() != "readout.lobby.opening" {
             widget(rg, ctx, id, n, live);
@@ -7899,9 +7924,11 @@ fn readout<'a>(
         Color::NONE
     };
     let is_share_code = s == "readout.share.code";
+    let stack_room =
+        s == "badge.lobby.room_code" && ctx.compact() && ctx.usable_viewport().x < 720.;
     let mut e = p.spawn((
         Node {
-            flex_direction: if long {
+            flex_direction: if long || stack_room {
                 FlexDirection::Column
             } else {
                 FlexDirection::Row

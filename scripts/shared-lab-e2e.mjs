@@ -267,7 +267,7 @@ export async function runSharedLab({
     await frames(p);
   }
 
-  async function hit(p, id, skipIf) {
+  async function hit(p, id, skipIf, afterTap) {
     // Follow prompts may expire and automatic Ready can arrive while the cursor moves.
     const target = async () => {
       const s = await p.snap();
@@ -286,6 +286,7 @@ export async function runSharedLab({
     const x = b.x + b.w / 2, y = b.y + b.h / 2;
     if (p.touch) {
       await gesture(p, { x, y });
+      if (afterTap) await afterTap();
       inspect(p, await p.snap());
       return;
     }
