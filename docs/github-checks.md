@@ -149,8 +149,9 @@ the table below with a column for your branch. `summary.json` in the artifact ho
 
 A run takes five to six minutes. The first quarter of the duels is the round itself: 7 of its 90 end on turn 1 in v0.44.0, and 18 did in v0.43.0.
 
-- **"More than chance"** marks a share so far from the baseline that two samples of the same rules differ as much less than once in twenty times.
-  With this many rows one of them can be marked by accident. The knockouts of one match depend on each other, so take their marks as a hint.
+- **Change** compares the same fixed matches. Shares change in percentage points (pp), medians in turns. A dash means no denominator.
+  The same ten books meet repeatedly. Both orders of a duel and all four rotations of a table share a seed and map, and knockouts within a
+  match are linked. These differences describe this schedule only. The table makes no significance claims across the many measures.
 - **Knockouts are counted at the tables**, if a rival gets the credit. "By spell" is the kind of the spell that gets it, "by last hit" what took
   the last health. Nine of the ten books are built on Gunpowder, so its share says how the change treats these books, not how often others would pick it.
 - **What it can't show:** what entrants would build for *your* rules. It finds a problem that is there, but doesn't prove that one is gone.

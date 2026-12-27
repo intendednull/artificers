@@ -853,6 +853,20 @@ mod tests {
     }
 
     #[test]
+    fn job_trials_refuses_an_unknown_slot() {
+        let (sim, info) = range("ball", 100, None);
+        let script = third(serde_json::json!({})).unwrap();
+        for slot in [SLOTS as u8, u8::MAX] {
+            assert!(matches!(
+                script.job_trials(&sim, &info, SeatId(0), slot),
+                Err(JobMiss::NotReady)
+            ));
+        }
+        let trials = script.job_trials(&sim, &info, SeatId(0), 0).unwrap();
+        assert!(trials.is_empty());
+    }
+
+    #[test]
     fn a_shortcut_with_a_job_is_never_fired_as_a_shot() {
         let (mut sim, info) = range("ball explosive", 100, None);
         let plain = third(serde_json::json!({})).unwrap();

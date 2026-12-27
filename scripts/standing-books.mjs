@@ -70,14 +70,20 @@ export function measure(games, entries) {
   };
 }
 
-/** Would two samples of the same rules differ this much less than once in twenty times? */
-export function apart([a, n], [b, m]) {
-  if (!n || !m) return false;
-  const p = (a + b) / (n + m), spread = Math.sqrt(p * (1 - p) * (1 / n + 1 / m));
-  return spread > 0 && Math.abs(a / n - b / m) > 1.96 * spread;
+// This is a fixed, paired schedule. Totals alone cannot give a sampling error.
+function change(was, now) {
+  const share = Array.isArray(was);
+  if (share && (!was[1] || !now[1])) return '—';
+  const delta = share ? 100 * (now[0] / now[1] - was[0] / was[1]) : now - was;
+  const rounded = Number(delta.toFixed(1));
+  return (rounded > 0 ? '+' : '') + rounded + (share ? ' pp' : ' turns');
 }
 
-const show = (v) => v === undefined ? '' : Array.isArray(v) ? `${v[0]} of ${v[1]} (${(100 * v[0] / Math.max(v[1], 1)).toFixed(1)}%)` : String(v);
+function show(v) {
+  if (!Array.isArray(v)) return String(v);
+  const [count, total] = v;
+  return total ? `${count} of ${total} (${(100 * count / total).toFixed(1)}%)` : '—';
+}
 
 export function table(base, now) {
   const rows = [...new Set([...Object.keys(base.values), ...Object.keys(now.values)])].map((name) => {
@@ -85,11 +91,10 @@ export function table(base, now) {
     // A kind of last hit that only one side has is a zero on the other.
     if (!was && Array.isArray(is)) was = [0, base.values[`Knockouts by spell: ${KINDS[0]}`][1]];
     if (!is && Array.isArray(was)) is = [0, now.values[`Knockouts by spell: ${KINDS[0]}`][1]];
-    const sure = Array.isArray(was) && Array.isArray(is) && apart(was, is);
-    return `| ${name} | ${show(was)} | ${show(is)} | ${sure ? 'yes' : ''} |`;
+    return `| ${name} | ${show(was)} | ${show(is)} | ${change(was, is)} |`;
   });
-  return [`| | Baseline: ${base.version}, SIM ${base.sim}, \`${base.commit.slice(0, 8)}\` | This run: SIM ${now.sim}, \`${now.commit.slice(0, 8)}\` | More than chance |`,
-    '| :--- | ---: | ---: | :--- |', ...rows].join('\n');
+  return [`| | Baseline: ${base.version}, SIM ${base.sim}, \`${base.commit.slice(0, 8)}\` | This run: SIM ${now.sim}, \`${now.commit.slice(0, 8)}\` | Change |`,
+    '| :--- | ---: | ---: | ---: |', ...rows].join('\n');
 }
 
 /** Every match of a log, once, and the rules they were played with. */

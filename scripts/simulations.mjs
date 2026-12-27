@@ -55,7 +55,8 @@ export function shares({args, from, count, jobs}) {
 const said = (starts) => starts.map((args) => args.join(' ')).join('; ');
 
 async function play(pack, out) {
-  const all = runs(request(process.env));
+  const r = request(process.env);
+  const all = runs(r);
   const first = Number(process.env.RUNNER_NUMBER) * PROCESSES;
   const lib = resolve(pack, 'lib');
   const loader = join(lib, readdirSync(lib).find((f) => f.startsWith('ld-linux')));
@@ -82,9 +83,10 @@ async function play(pack, out) {
       if (code !== 0) break;
     }
     const seconds = Math.round((Date.now() - started) / 1000);
-    const args = said(starts);
+    // Preserve the original argv array for consumers of the per-process JSON.
+    const args = r.set ? starts : starts[0];
     writeFileSync(join(out, `${name}.json`), JSON.stringify({args, code, seconds}));
-    console.log(`process ${name} (${args}): exit ${code} after ${seconds} s`);
+    console.log(`process ${name} (${said(starts)}): exit ${code} after ${seconds} s`);
     await new Promise((done) => to.end(done));
     return code;
   }));
