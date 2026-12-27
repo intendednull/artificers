@@ -997,6 +997,7 @@ function checkLiveHud(snap) {
   if (snap.layout === 'compact_touch' &&
       /^(Knocked out|Choose respawn|Dropping you in)/.test(snap.nodes['hud.banner.turn']?.value ?? '') &&
       !snap.nodes['hud.dock.spells']) return; // Taps go to the arena during a pick.
+  // A spell of several stages names who hits ("Ball hits 14 · Water hits 5").
   // The inspect cards compare both clocks. A Live countdown and the
   // Swift tooltip must still report the actual wait in seconds.
   const ids = Array.from({ length: 7 }, (_, i) => 'btn.hud.spell.' + i);
@@ -1011,9 +1012,9 @@ function checkLiveHud(snap) {
       continue;
     }
     if (!/Every (?:\d+(?:st|nd|rd|th) )?turn · \d+(?:\.\d+)?s live\b/.test(labels) ||
-        !/\bPeak hit \d+\b/.test(labels) || !/\d+(?:\.\d+)?px\b/.test(labels) ||
+        !/\b(?:Peak hit|[A-Z][\w ]* hits) \d+\b/.test(labels) || !/\d+(?:\.\d+)?px\b/.test(labels) ||
         !/\b\d+ pts?\b/.test(labels) || /\b\d+[ -]turns?\b/.test(tip?.summary))
-      throw Error(id + ' lacks comparable waits, damage or effect size');
+      throw Error(id + ' lacks comparable waits, damage or effect size: ' + labels);
   }
 }
 

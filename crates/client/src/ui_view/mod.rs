@@ -593,7 +593,7 @@ fn sync(
                         .update(&c.shell.model, op, dt, &theme, &mut images);
                 testbox_override = Some((
                     ui::ids::CANVAS_CRAFT_TESTBOX.id(),
-                    "Practice".to_owned(),
+                    canvases.testbox.target(),
                     canvases.testbox.status().to_owned(),
                 ));
             }
@@ -1338,7 +1338,20 @@ fn measure(
                 && snap.nodes.get(&tag.0).is_some_and(|n| n.tooltip.is_some())
             {
                 let r = logical(rect_of(node, xf));
-                if !clipped_out(e, r) {
+                // The score table can be taller than the phone's scroll
+                // area. Its visible rows still explain indirect damage.
+                let r = if tag.0 == ui::ids::LIST_POST_STATS.id() {
+                    scroll_list
+                        .0
+                        .iter()
+                        .find(|s| s.key == "modal.body")
+                        .map_or(r, |s| r.intersect(s.rect))
+                } else if clipped_out(e, r) {
+                    continue;
+                } else {
+                    r
+                };
+                if !r.is_empty() {
                     tip_list.push((r, layer.map_or(1, |l| l.0), tag.0.clone()));
                 }
             }
