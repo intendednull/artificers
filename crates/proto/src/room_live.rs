@@ -2838,4 +2838,95 @@ mod portion_tests {
                 .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
         );
     }
+
+    #[test]
+    fn snapshot_portions_rejection_only_detaches_that_reader() {
+        let mut r = table();
+        let (tid, data) = upload(&mut r);
+        let mut bad = Vec::new();
+        read(&mut r, 3, 2007, &mut bad, 65536);
+        let replies = r.handle(
+            2008,
+            ConnId(3),
+            ClientMsg::SnapshotReject { transfer_id: tid },
+            [0; 16],
+        );
+        assert!(!replies.iter().any(|m| matches!(
+            m,
+            Out::Close(ConnId(4)) | Out::Send(ConnId(4), ServerMsg::SnapshotAbort { .. })
+        )));
+        let mut other = Vec::new();
+        for now in 2009..2014 {
+            read(&mut r, 4, now, &mut other, 448 << 10);
+        }
+        assert!(other == data);
+        let retry = r.tick(2100);
+        assert!(
+            retry
+                .iter()
+                .any(|m| matches!(m, Out::Send(ConnId(2), ServerMsg::SnapshotWanted { .. })))
+        );
+    }
+
+    #[test]
+    fn snapshot_portions_repeat_from_a_new_donor_after_rejections() {
+        let mut r = table();
+        let (tid, _) = upload(&mut r);
+        for id in [3, 4] {
+            let out = r.handle(
+                2007,
+                ConnId(id),
+                ClientMsg::SnapshotReject { transfer_id: tid },
+                [0; 16],
+            );
+            assert!(
+                !out.iter()
+                    .any(|o| matches!(o, Out::Send(ConnId(1), ServerMsg::SnapshotWanted { .. })))
+            );
+        }
+        let requests = ask(&mut r, 5, 2008);
+        assert!(requests.iter().all(|o|!matches!(o,Out::Send(_,ServerMsg::SnapshotBegin{transfer_id,..}) if *transfer_id==tid)));
+        let Phase::Live(l) = &r.phase else { panic!() };
+        assert_eq!(l.active_snapshot.as_ref().unwrap().donor, ConnId(2));
+    }
+
+    #[test]
+    fn snapshot_portions_restart_when_the_tail_changes() {
+        let mut r = table();
+        let (tid, _) = upload(&mut r);
+        r.cfg.live_log_ring_ticks = 2;
+        r.tick(2200);
+        let out = r.delivery_portion(2201, ConnId(3), 32, 65536, 65536);
+        assert!(out.contains(&Out::Send(
+            ConnId(3),
+            ServerMsg::SnapshotAbort { transfer_id: tid }
+        )));
+        assert_eq!(r.file_bytes(), 0);
+        assert!(r.tick(2202).iter().any(|o|matches!(o,Out::Send(_,ServerMsg::SnapshotWanted{transfer_id,..}) if *transfer_id!=tid)));
+    }
+
+    #[test]
+    fn snapshot_portions_end_on_epoch_or_match_change() {
+        let mut r = table();
+        upload(&mut r);
+        let mut epoch = r.clone();
+        epoch.restart_epoch(2010, 42, &mut Vec::new());
+        assert_eq!(epoch.file_bytes(), 0);
+        assert!(epoch.conns.iter().all(|c| !c.syncing_snapshot));
+        for i in [1, 2, 5] {
+            r.handle(
+                2010,
+                ConnId(i),
+                ClientMsg::LiveHash(crate::LiveHash {
+                    tick: 120,
+                    hash: 123,
+                    ended: true,
+                }),
+                [0; 16],
+            );
+        }
+        assert!(matches!(r.phase, Phase::Over));
+        assert_eq!(r.file_bytes(), 0);
+        assert!(r.conns.iter().all(|c| !c.syncing_snapshot));
+    }
 }
