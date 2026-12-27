@@ -872,12 +872,11 @@ mod usage_tests {
             "m-test".into(),
         )
         .unwrap();
+        // 4 full 8 MiB rooms filling the 32 MiB shared file pool.
         for i in 0..4 {
             let code = format!("R{i:05}");
             rooms.adopt(&code, filled(&code), 300).unwrap();
         }
-        let _histories = crate::rooms::history_tests::full_pool(&rooms.history);
-        assert_eq!(rooms.history.bytes(), proto::history::SERVER_BYTES);
         let mut sockets: Vec<_> = (0..1500).map(|_| channel(Arc::default())).collect();
         let large = vec![1; 64 << 10];
         for (transport, _) in sockets.iter_mut().take(64) {
@@ -899,11 +898,30 @@ mod usage_tests {
                 assert!(s.deliver(TransportEvent::Message(vec![1; 4096])).await);
             }
         });
-        let rss_rooms_sockets = resident_kib();
-        eprintln!("combined base (4 full rooms + 1500 room sockets) KiB {rss_rooms_sockets}");
+        let rss_base = resident_kib();
+        eprintln!("combined base (4 full rooms + 1500 room sockets) KiB {rss_base}");
 
-        // Fill the remaining 296 rooms up to their guaranteed map floor (300 rooms total).
-        for i in 4..300u32 {
+        // 48 live rooms with 32 KiB map floors that fill the 12 MiB shared history pool.
+        let live_template =
+            crate::rooms::history_tests::live_room_with_map("ABC123", 4, ROOM_MAP_FLOOR)
+                .export(185_000);
+        for i in 4..52u32 {
+            let code = format!("R{i:05}");
+            let room = proto::RoomCore::import(
+                rooms.room_config("ABC123".into()),
+                &live_template,
+                200_000,
+            )
+            .unwrap();
+            rooms.adopt(&code, room, 300).unwrap();
+        }
+        drop(live_template);
+        assert_eq!(rooms.history.bytes(), proto::history::SERVER_BYTES);
+        let rss_history = resident_kib();
+        eprintln!("plus 48 live rooms (32 KiB maps + 12 MiB history pool) KiB {rss_history}");
+
+        // Remaining 248 rooms at their 32 KiB map floor (300 rooms total).
+        for i in 52..300u32 {
             let code = format!("R{i:05}");
             let mut r = proto::RoomCore::new(proto::RoomConfig::new(
                 proto::RoomCode(code.clone()),
@@ -944,7 +962,7 @@ mod usage_tests {
             rooms.adopt(&code, room, 300).unwrap();
         }
         let rss_floors = resident_kib();
-        eprintln!("plus 296 rooms at 32 KiB floor KiB {rss_floors}");
+        eprintln!("plus 248 rooms at 32 KiB floor (300 rooms total) KiB {rss_floors}");
 
         // Dedicated late-joiner snapshot pool (8 MiB).
         let snapshots: Vec<Vec<u8>> = (0..8).map(|i| vec![i + 1; 1 << 20]).collect();
@@ -972,10 +990,11 @@ mod usage_tests {
         });
         assert_eq!(IN_POOL.available_permits(), 0);
         assert_eq!(OUT_POOL.available_permits(), 0);
+        assert_eq!(rooms.history.bytes(), proto::history::SERVER_BYTES);
         assert_eq!(rooms.count(), 300);
         let rss = resident_kib();
-        eprintln!("combined resident KiB (with floors, snapshots, 1000 party sockets) {rss}");
-        assert!(rss <= 156 * 1024, "combined resident KiB too high: {rss}");
-        drop((snapshots, party, sockets));
+        eprintln!("combined resident KiB (everything full once) {rss}");
+        assert!(rss <= 168 * 1024, "combined resident KiB too high: {rss}");
+        drop((snapshots, party, sockets, rooms));
     }
 }
