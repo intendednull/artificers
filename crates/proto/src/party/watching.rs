@@ -336,6 +336,38 @@ mod tests {
         }
     }
     #[test]
+    fn confirmation_counts_after_the_creator_leaves_or_is_kicked() {
+        for kicked in [false, true] {
+            let mut party = setup();
+            let creator = ConnId(1);
+            let friend = ConnId(2);
+            party.handle(0, creator, offer(7), [8; 16]);
+            let call = party.next_watch_offer(0).unwrap();
+            if kicked {
+                party.handle(1, creator, TransferLeader(MemberId(2)), [9; 16]);
+                party.handle(2, friend, Kick(MemberId(1)), [10; 16]);
+            } else {
+                party.handle(2, creator, Leave, [11; 16]);
+            }
+            assert_eq!(party.member_count(), 1);
+            assert!(!party.state().watchable);
+            assert!(party.sign(3, friend, code(), [0; 16]).is_err());
+            let out = party.watch_result(&call, 200);
+            assert!(party.state().watchable);
+            assert!(out.iter().any(|o| matches!(
+                o, PartyOut::Send(to, PartyServerMsg::State(s)) if *to == friend && s.watchable
+            )));
+            let nonce = [12; 16];
+            let signed = party.sign(4, friend, code(), nonce).unwrap();
+            assert!(matches!(
+                signed, PartyServerMsg::WatchProof { member, name, mac, .. }
+                if member == MemberId(2) && call.key.verify(&code(), nonce, member, &name, &mac)
+            ));
+            assert!(party.sign(5, creator, code(), nonce).is_err());
+        }
+    }
+
+    #[test]
     fn a_repeated_offer_after_a_lost_answer_is_ready() {
         let mut p = setup();
         p.handle(0, ConnId(1), offer(4), [1; 16]);
