@@ -23,7 +23,8 @@ use super::theme::Theme;
 pub const DESKTOP_HOVER_DELAY_MS: f32 = 55.0;
 /// Grace window where moving to another tooltipped widget keeps tooltips instant.
 pub const DESKTOP_WARM_MS: f32 = 180.0;
-/// Mobile long-press duration to open the inspect strip (`>= 500 ms`, as phones have it).
+/// Mobile long-press duration to open the inspect strip (`>= 500 ms`, as phones have it). The strip opens a
+/// frame later: on a slow page a release can arrive after the frame that follows it.
 pub const MOBILE_LONG_PRESS_MS: f32 = 500.0;
 /// Auto-dismiss timer for the mobile inspect strip (`4.0 s`).
 pub const MOBILE_DISMISS_MS: f32 = 4000.0;
@@ -302,9 +303,12 @@ pub fn update(
                         if pos.distance(hold.start) > MOBILE_MOVE_SLOP_PX {
                             state.touch_hold = None;
                         } else {
+                            // Judged by the time up to the last frame. This frame's may have
+                            // passed with the finger already up, and its release on the way.
+                            let held_ms = hold.elapsed_ms;
                             hold.elapsed_ms += step_dt_ms;
                             if !hold.triggered
-                                && hold.elapsed_ms >= MOBILE_LONG_PRESS_MS
+                                && held_ms >= MOBILE_LONG_PRESS_MS
                                 && let Some(tip) =
                                     snap.nodes.get(&hold.id).and_then(|n| n.tooltip.clone())
                             {
@@ -871,7 +875,8 @@ mod tests {
         let id = ui::ids::TAB_CRAFT_SPELL.at(2).unwrap();
         let rect = Rect::from_corners(Vec2::new(200.0, 260.0), Vec2::new(320.0, 320.0));
         // Frames of 50 ms after the one in which the finger lands.
-        for (frames, presses) in [(1, true), (7, true), (9, true), (10, false), (14, false)] {
+        // Explained by the first frame that finds it still down after 500 ms.
+        for (frames, presses) in [(1, true), (7, true), (10, true), (11, false), (14, false)] {
             core::with(|c| {
                 *c = core::Core::with_mode(crate::play::Mode::Stub);
                 c.shell.set_layout(LayoutMode::CompactTouch);
@@ -1008,7 +1013,7 @@ mod tests {
                 .is_touch_suppressed(1)
         );
 
-        for _ in 0..7 {
+        for _ in 0..8 {
             app.world_mut()
                 .resource_mut::<Time>()
                 .advance_by(Duration::from_millis(80));
