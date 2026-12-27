@@ -221,6 +221,8 @@ pub(crate) struct LiveHashBucket {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ActiveSnapshot {
+    buffer: Vec<u8>,
+    state_hash: Option<u64>,
     pub transfer_id: u32,
     pub donor: ConnId,
     pub tick: u32,
@@ -252,6 +254,7 @@ pub(crate) struct CompletedSnapshot {
 /// Live Trial and Open-Session Sandbox room state (`Phase::Live`).
 #[derive(Clone, Debug)]
 pub(crate) struct LivePlay {
+    pages: Option<Pages>,
     pub open_session: bool,
     pub epoch: u32,
     /// Wall-clock ms when `tick == 0` of the current epoch started.
@@ -327,6 +330,7 @@ impl LivePlay {
             next_transfer_id: 1,
             active_snapshot: None,
             last_completed_snapshot: None,
+            pages: None,
             waiting_snapshot: Vec::new(),
             last_snapshot_req_ms: None,
             last_epoch_restart_ms: None,
@@ -384,6 +388,7 @@ impl LivePlay {
             next_transfer_id: 1,
             active_snapshot: None,
             last_completed_snapshot: None,
+            pages: None,
             waiting_snapshot: Vec::new(),
             last_snapshot_req_ms: None,
             last_epoch_restart_ms: None,
@@ -502,7 +507,11 @@ impl RoomCore {
     /// Milliseconds until the next Live / Open-Session bundle closes or the next replay portion
     /// is due (`None` when idle outside live mode).
     pub fn next_wake_ms(&self, now: u64) -> Option<u64> {
-        let replaying = self.conns.iter().any(|c| c.replay_next_seq.is_some());
+        let replaying = matches!(&self.phase,Phase::Live(l) if l.pages.is_some())
+            || self
+                .conns
+                .iter()
+                .any(|c| !c.files.is_empty() || c.replay_next_seq.is_some());
         let Phase::Live(l) = &self.phase else {
             return replaying.then_some(LIVE_REPLAY_WAKE_MS);
         };
@@ -781,7 +790,11 @@ impl RoomCore {
             if let Some(level) = self.level
                 && let Some(bytes) = self.stored_blob(level)
             {
-                send_blob(out, from, level, bytes);
+                if self.paged {
+                    self.conns[pos].files.push_back(level);
+                } else {
+                    send_blob(out, from, level, bytes);
+                }
                 sent.push(level);
             }
             for hash in self
@@ -795,19 +808,29 @@ impl RoomCore {
                         .stored_blob(hash)
                         .filter(|b| b.len() <= crate::room::MAX_OPEN_SKIN_BYTES)
                 {
-                    send_blob(out, from, hash, bytes);
+                    if self.paged {
+                        self.conns[pos].files.push_back(hash);
+                    } else {
+                        send_blob(out, from, hash, bytes);
+                    }
                     sent.push(hash);
                 }
             }
         } else if resume_seq.is_none() || needs_snapshot {
             for (hash, bytes) in &self.blobs {
-                send_blob(out, from, *hash, bytes);
+                if self.paged {
+                    self.conns[pos].files.push_back(*hash);
+                } else {
+                    send_blob(out, from, *hash, bytes);
+                }
             }
         }
         let blob_frames = out.len().saturating_sub(before);
-        if needs_snapshot {
+        if needs_snapshot && self.paged {
+            self.conns[pos].snapshot_after_files = true;
+        } else if needs_snapshot {
             self.enqueue_snapshot_joiner(now, from, Vec::new(), false, out);
-        } else if want_from < next_seq {
+        } else if !self.paged && want_from < next_seq {
             // Page the initial catch-up burst so Hello never overflows the relay's 256-frame
             // per-socket queue. Remaining entries stream in `tick_live`.
             let init_budget = LIVE_REPLAY_PAGE_ENTRIES.saturating_sub(blob_frames).max(1);
@@ -819,7 +842,13 @@ impl RoomCore {
     /// Emits up to `budget` queued live-log replay entries for `conn` in strict `Seq` order.
     /// If the ring evicted `conn`'s cursor while it was catching up, transitions `conn` cleanly
     /// onto the Donor Snapshot Join path.
-    fn pump_replay_for_conn(&mut self, now: u64, conn: ConnId, budget: usize, out: &mut Vec<Out>) {
+    pub(crate) fn pump_replay_for_conn(
+        &mut self,
+        now: u64,
+        conn: ConnId,
+        budget: usize,
+        out: &mut Vec<Out>,
+    ) {
         if budget == 0 {
             return;
         }
@@ -975,7 +1004,7 @@ impl RoomCore {
         let replaying: Vec<ConnId> = self
             .conns
             .iter()
-            .filter(|c| c.replay_next_seq.is_some())
+            .filter(|c| !self.paged && c.files.is_empty() && c.replay_next_seq.is_some())
             .map(|c| c.id)
             .collect();
         for cid in replaying {
@@ -990,6 +1019,7 @@ impl RoomCore {
 
         // 5. Prune expired completed-snapshot record.
         if let Phase::Live(l) = &mut self.phase
+            && l.pages.is_none()
             && l.last_completed_snapshot
                 .as_ref()
                 .is_some_and(|c| now.saturating_sub(c.completed_at) >= COMPLETED_SNAPSHOT_KEEP_MS)
@@ -1059,8 +1089,10 @@ impl RoomCore {
             seq
         };
         let msg = ServerMsg::Log { seq, entry };
-        for c in &self.conns {
-            if !c.syncing_snapshot && c.replay_next_seq.is_none() {
+        for c in &mut self.conns {
+            if !c.syncing_snapshot && !c.files.is_empty() {
+                c.replay_next_seq.get_or_insert(seq);
+            } else if !c.syncing_snapshot && c.replay_next_seq.is_none() {
                 out.push(Out::Send(c.id, msg.clone()));
             }
         }
@@ -1253,6 +1285,7 @@ impl RoomCore {
                         l.pending_split_restart = true;
                     }
                 } else {
+                    self.disconnect_syncing(out);
                     self.phase = Phase::Desynced(tick);
                     self.broadcast(&ServerMsg::Desync { turn: tick }, out);
                     self.broadcast_lobby(out);
@@ -1333,6 +1366,7 @@ impl RoomCore {
             ));
         }
         if ended && !open_session {
+            self.disconnect_syncing(out);
             self.phase = Phase::Over;
             self.broadcast_lobby(out);
         }
@@ -1617,6 +1651,7 @@ impl RoomCore {
         // Every connected client enters the new epoch directly from tick 0 (fresh sim state).
         for c in &mut self.conns {
             c.syncing_snapshot = false;
+            c.snapshot_after_files = false;
             c.replay_next_seq = None;
             c.ejected = false;
             c.bad_donor = false;
@@ -1637,6 +1672,7 @@ impl RoomCore {
             l.hash_buckets.clear();
             l.canon_hashes.clear();
             l.last_completed_snapshot = None;
+            l.pages = None;
             l.waiting_snapshot.clear();
             l.last_epoch_restart_ms = Some(now);
             l.pending_split_restart = false;
@@ -1695,6 +1731,7 @@ impl RoomCore {
     fn cleanup_conn_snapshot_state(&mut self, now: u64, id: ConnId, out: &mut Vec<Out>) {
         let donor_dropped = if let Phase::Live(l) = &mut self.phase {
             l.waiting_snapshot.retain(|c| *c != id);
+            l.stop_download(id);
             if let Some(comp) = &mut l.last_completed_snapshot {
                 comp.recipients.retain(|c| *c != id);
             }
@@ -1759,7 +1796,124 @@ impl RoomCore {
         self.conns.iter().find(|c| eligible(c)).map(|c| c.id)
     }
 
-    fn enqueue_snapshot_joiner(
+    fn disconnect_syncing(&mut self, out: &mut Vec<Out>) {
+        if !self.paged {
+            return;
+        }
+        self.conns.retain(|c| {
+            if c.syncing_snapshot {
+                err(out, c.id, ErrorCode::RoomNotFound);
+                out.push(Out::Close(c.id));
+                false
+            } else {
+                true
+            }
+        });
+        for seat in &mut self.seats {
+            if seat
+                .s
+                .owner
+                .is_some_and(|id| !self.conns.iter().any(|c| c.id == id))
+            {
+                seat.s.owner = None;
+            }
+        }
+    }
+    pub(crate) fn snapshot_reservation(&self) -> usize {
+        if self.paged
+            && matches!(&self.phase,Phase::Live(l) if l.active_snapshot.is_some() || l.pages.is_some())
+        {
+            MAX_SNAPSHOT_COMPRESSED_BYTES
+        } else {
+            0
+        }
+    }
+    fn snapshot_space(&self) -> bool {
+        !self.paged
+            || self.snapshot_reservation() == 0
+                && self.file_bytes() + MAX_SNAPSHOT_COMPRESSED_BYTES <= self.file_limit
+    }
+    pub(crate) fn send_snapshot_portion(
+        &mut self,
+        now: u64,
+        i: usize,
+        mut frames: usize,
+        mut bytes: usize,
+        out: &mut Vec<Out>,
+    ) {
+        let Phase::Live(l) = &mut self.phase else {
+            return;
+        };
+        let Some(pages) = &mut l.pages else { return };
+        let Some(comp) = &mut l.last_completed_snapshot else {
+            return;
+        };
+        let id = self.conns[i].id;
+        let Some(offset) = pages.cursors.get_mut(&id) else {
+            return;
+        };
+        let transfer_id = comp.transfer_id;
+        if l.ring.front().is_none_or(|item| item.seq > pages.tail) {
+            for recipient in pages.cursors.keys() {
+                out.push(Out::Send(
+                    *recipient,
+                    ServerMsg::SnapshotAbort { transfer_id },
+                ));
+                if !l.waiting_snapshot.contains(recipient) {
+                    l.waiting_snapshot.push(*recipient);
+                }
+            }
+            l.pages = None;
+            l.last_completed_snapshot = None;
+            return;
+        }
+        if *offset == 0 {
+            if frames < 2 || bytes < 128 + SNAPSHOT_CHUNK_BYTES {
+                return;
+            }
+            out.push(Out::Send(
+                id,
+                ServerMsg::SnapshotBegin {
+                    transfer_id,
+                    epoch: l.epoch,
+                    tick: pages.tick,
+                    tail_from_seq: pages.tail,
+                    total_len: pages.bytes.len() as u32,
+                    hash: pages.hash,
+                    state_hash: pages.state_hash,
+                },
+            ));
+            frames -= 1;
+            bytes -= 96;
+        }
+        for _ in 0..frames {
+            let end = (*offset + SNAPSHOT_CHUNK_BYTES).min(pages.bytes.len());
+            let cost = end - *offset + 32;
+            if bytes < cost {
+                break;
+            }
+            bytes -= cost;
+            out.push(Out::Send(
+                id,
+                ServerMsg::SnapshotChunk {
+                    transfer_id,
+                    offset: *offset as u32,
+                    bytes: pages.bytes[*offset..end].to_vec(),
+                },
+            ));
+            *offset = end;
+            self.conns[i].file_progress = None;
+            if end == pages.bytes.len() {
+                comp.completed_at = now;
+                self.conns[i].syncing_snapshot = false;
+                self.conns[i].replay_next_seq = Some(pages.tail);
+                l.stop_download(id);
+                break;
+            }
+        }
+    }
+
+    pub(crate) fn enqueue_snapshot_joiner(
         &mut self,
         now: u64,
         conn: ConnId,
@@ -1774,11 +1928,32 @@ impl RoomCore {
                 }
             }
         }
+        if let Phase::Live(l) = &mut self.phase
+            && let Some(pages) = &mut l.pages
+            && let Some(comp) = &mut l.last_completed_snapshot
+            && !failed_donors.contains(&comp.donor)
+            && l.ring.front().is_some_and(|item| item.seq <= pages.tail)
+        {
+            if !comp.recipients.contains(&conn) {
+                comp.recipients.push(conn);
+            }
+            pages.cursors.entry(conn).or_insert(0);
+            out.push(Out::Send(
+                conn,
+                ServerMsg::SnapshotPending {
+                    epoch: l.epoch,
+                    target_tick: pages.tick,
+                },
+            ));
+            return;
+        }
         let (epoch, coalesce, waiting_tick) = match &mut self.phase {
             Phase::Live(l) => {
                 if let Some(act) = &mut l.active_snapshot {
-                    let can_coalesce = act.begun_at.is_none()
-                        && now.saturating_sub(act.requested_at) <= self.cfg.snapshot_coalesce_ms
+                    let can_coalesce = (self.paged
+                        || act.begun_at.is_none()
+                            && now.saturating_sub(act.requested_at)
+                                <= self.cfg.snapshot_coalesce_ms)
                         && !failed_donors.contains(&act.donor)
                         && (!from_reject || act.from_reject);
                     if can_coalesce {
@@ -1884,7 +2059,7 @@ impl RoomCore {
                 }
                 _ => return,
             };
-        if cooldown_blocked {
+        if cooldown_blocked || !self.snapshot_space() {
             if let Phase::Live(l) = &mut self.phase {
                 for r in &recipients {
                     if !l.waiting_snapshot.contains(r) {
@@ -1938,6 +2113,8 @@ impl RoomCore {
             l.last_snapshot_req_ms = Some(now);
             let target_reached_at = (l.next_bundle_tick >= target_tick).then_some(now);
             l.active_snapshot = Some(ActiveSnapshot {
+                buffer: Vec::new(),
+                state_hash: None,
                 transfer_id: tid,
                 donor,
                 tick: target_tick,
@@ -2064,6 +2241,9 @@ impl RoomCore {
             self.failover_active_snapshot(now, !waiting_for_votes, false, out);
             return;
         }
+        if !self.snapshot_space() {
+            return;
+        }
         let ready_waiting = match &mut self.phase {
             Phase::Live(l)
                 if l.active_snapshot.is_none()
@@ -2126,6 +2306,10 @@ impl RoomCore {
                 None
             } else if let Some(tail_seq) = tail_from_seq {
                 act.begun_at = Some(now);
+                if self.paged {
+                    act.buffer = Vec::with_capacity(total_len as usize);
+                    act.state_hash = canon;
+                }
                 act.total_len = total_len;
                 act.expected_hash = hash;
                 act.received_offset = 0;
@@ -2140,6 +2324,9 @@ impl RoomCore {
             self.failover_active_snapshot(now, true, false, out);
             return;
         };
+        if self.paged {
+            return;
+        }
         let msg = ServerMsg::SnapshotBegin {
             transfer_id,
             epoch,
@@ -2190,6 +2377,9 @@ impl RoomCore {
             if !valid {
                 None
             } else {
+                if self.paged {
+                    act.buffer.extend_from_slice(&bytes);
+                }
                 act.received_offset = offset + bytes.len() as u32;
                 let done = act.received_offset == act.total_len;
                 Some((act.recipients.clone(), done))
@@ -2200,15 +2390,16 @@ impl RoomCore {
             self.failover_active_snapshot(now, true, false, out);
             return;
         };
-        // Forward chunk directly without storing snapshot bytes in relay memory.
-        let chunk_msg = ServerMsg::SnapshotChunk {
-            transfer_id,
-            offset,
-            bytes,
-        };
-        for &r in &recipients {
-            if self.conn_index(r).is_some() {
-                out.push(Out::Send(r, chunk_msg.clone()));
+        if !self.paged {
+            let chunk_msg = ServerMsg::SnapshotChunk {
+                transfer_id,
+                offset,
+                bytes,
+            };
+            for &r in &recipients {
+                if self.conn_index(r).is_some() {
+                    out.push(Out::Send(r, chunk_msg.clone()));
+                }
             }
         }
         if done {
@@ -2220,6 +2411,16 @@ impl RoomCore {
                     return;
                 };
                 let tail_from = act.tail_from_seq;
+                if self.paged {
+                    l.pages = Some(Pages {
+                        tick: act.tick,
+                        tail: tail_from,
+                        hash: act.expected_hash,
+                        state_hash: act.state_hash,
+                        bytes: act.buffer,
+                        cursors: act.recipients.iter().map(|&id| (id, 0)).collect(),
+                    });
+                }
                 let comp = CompletedSnapshot {
                     transfer_id: act.transfer_id,
                     donor: act.donor,
@@ -2230,6 +2431,9 @@ impl RoomCore {
                 l.last_completed_snapshot = Some(comp.clone());
                 (comp, tail_from)
             };
+            if self.paged {
+                return;
+            }
             for r in completed.recipients {
                 if let Some(ci) = self.conn_index(r) {
                     self.conns[ci].syncing_snapshot = false;
@@ -2310,6 +2514,12 @@ impl RoomCore {
             let Phase::Live(l) = &mut self.phase else {
                 return;
             };
+            if l.last_completed_snapshot
+                .as_ref()
+                .is_some_and(|c| c.transfer_id == transfer_id)
+            {
+                l.stop_download(from);
+            }
             if let Some(comp) = &mut l.last_completed_snapshot
                 && comp.transfer_id == transfer_id
                 && comp.recipients.contains(&from)
@@ -2578,5 +2788,325 @@ mod book_limits {
             },
         };
         assert!(crate::encode(&msg).len() <= crate::MAX_MSG as usize);
+    }
+}
+
+#[cfg(test)]
+mod portion_tests {
+    use super::*;
+    use crate::{ClientMsg, LobbyOp, PROTO_VERSION, RoomCode, RoomConfig, RoomKind};
+    fn table() -> RoomCore {
+        let code = RoomCode("ABC123".into());
+        let mut r = RoomCore::new(RoomConfig::new(code.clone(), RoomKind::Relay));
+        for i in 1..=5 {
+            r.handle(
+                0,
+                ConnId(i),
+                ClientMsg::Hello {
+                    proto: PROTO_VERSION,
+                    sim_id: 1,
+                    room: code.clone(),
+                    name: "Ada".into(),
+                    role: Role::Player,
+                    token: None,
+                    resume_seq: None,
+                },
+                [i as u8; 16],
+            );
+        }
+        let mut cfg = sim::MatchConfig::duel();
+        cfg.mode = MatchMode::Live;
+        r.handle(
+            1,
+            ConnId(1),
+            ClientMsg::Lobby(LobbyOp::SetConfig(cfg)),
+            [0; 16],
+        );
+        r.handle(
+            2,
+            ConnId(1),
+            ClientMsg::Lobby(LobbyOp::SetLevel(BlobHash(1))),
+            [0; 16],
+        );
+        for i in 1..=5 {
+            for op in [LobbyOp::BlobOk(BlobHash(1)), LobbyOp::SetReady(true)] {
+                r.handle(3, ConnId(i), ClientMsg::Lobby(op), [0; 16]);
+            }
+        }
+        r.handle(4, ConnId(1), ClientMsg::Lobby(LobbyOp::Start), [0; 16]);
+        assert!(r.is_live());
+        r.pace_delivery(MAX_SNAPSHOT_COMPRESSED_BYTES);
+        r
+    }
+    fn ask(r: &mut RoomCore, id: u16, now: u64) -> Vec<Out> {
+        let i = r.conn_index(ConnId(id)).unwrap();
+        r.conns[i].syncing_snapshot = true;
+        let mut out = Vec::new();
+        r.enqueue_snapshot_joiner(now, ConnId(id), Vec::new(), false, &mut out);
+        out
+    }
+    fn upload(r: &mut RoomCore) -> (u32, Vec<u8>) {
+        let requests = ask(r, 3, 5);
+        let (transfer_id, tick) = requests
+            .iter()
+            .find_map(|o| match o {
+                Out::Send(ConnId(1), ServerMsg::SnapshotWanted { transfer_id, tick }) => {
+                    Some((*transfer_id, *tick))
+                }
+                _ => None,
+            })
+            .unwrap();
+        ask(r, 4, 6);
+        r.tick(2004);
+        let data = vec![4; MAX_SNAPSHOT_COMPRESSED_BYTES];
+        let out = r.handle(
+            2005,
+            ConnId(1),
+            ClientMsg::SnapshotBegin {
+                transfer_id,
+                tick,
+                total_len: data.len() as u32,
+                hash: BlobHash::of(&data),
+            },
+            [0; 16],
+        );
+        assert!(
+            !out.iter()
+                .any(|o| matches!(o, Out::Send(_, ServerMsg::Error { .. })))
+        );
+        for (i, b) in data.chunks(SNAPSHOT_CHUNK_BYTES).enumerate() {
+            let out = r.handle(
+                2006,
+                ConnId(1),
+                ClientMsg::SnapshotChunk {
+                    transfer_id,
+                    offset: (i * SNAPSHOT_CHUNK_BYTES) as u32,
+                    bytes: b.to_vec(),
+                },
+                [0; 16],
+            );
+            assert!(!out.iter().any(|o| matches!(
+                o,
+                Out::Send(_, ServerMsg::SnapshotChunk { .. } | ServerMsg::Error { .. })
+            )));
+        }
+        assert_eq!(r.file_bytes(), data.len());
+        (transfer_id, data)
+    }
+    fn read(r: &mut RoomCore, id: u16, now: u64, got: &mut Vec<u8>, budget: usize) {
+        let out = r.delivery_portion(now, ConnId(id), 32, budget, budget);
+        assert!(
+            out.iter()
+                .map(|o| match o {
+                    Out::Send(_, m) => crate::encode(m).len(),
+                    _ => 0,
+                })
+                .sum::<usize>()
+                <= budget
+        );
+        for o in out {
+            match o {
+                Out::Send(_, ServerMsg::SnapshotBegin { .. }) => assert!(got.is_empty()),
+                Out::Send(_, ServerMsg::SnapshotChunk { offset, bytes, .. }) => {
+                    assert_eq!(got.len(), offset as usize);
+                    got.extend(bytes);
+                }
+                Out::Send(_, ServerMsg::Log { .. }) => {
+                    assert_eq!(got.len(), MAX_SNAPSHOT_COMPRESSED_BYTES)
+                }
+                _ => panic!("unexpected transfer event"),
+            }
+        }
+    }
+    #[test]
+    fn snapshot_portions_have_independent_readers_and_a_shared_copy() {
+        let mut r = table();
+        let (_, data) = upload(&mut r);
+        let mut fast = Vec::new();
+        let mut slow = Vec::new();
+        let mut late = Vec::new();
+        read(&mut r, 4, 2007, &mut slow, 65536);
+        assert!(slow.len() < data.len());
+        let input = sim::TickInput {
+            aim: 2345,
+            ..Default::default()
+        };
+        r.handle(
+            2008,
+            ConnId(1),
+            ClientMsg::LiveInput {
+                seat: SeatId(0),
+                frames: Frames::encode(&[input; 2]),
+            },
+            [0; 16],
+        );
+        let out = r.tick(2040);
+        assert!(out.iter().any(|o|matches!(o,Out::Send(ConnId(2),ServerMsg::Log{entry:LogEntry::Bundle{inputs,..},..}) if inputs[0].decode().next()==Some(input))));
+        r.closed(2041, ConnId(1));
+        assert!(
+            !ask(&mut r, 5, 2042)
+                .iter()
+                .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
+        );
+        for now in 2043..2047 {
+            read(&mut r, 3, now, &mut fast, 448 << 10);
+            read(&mut r, 5, now, &mut late, 448 << 10);
+        }
+        assert!(fast == data && late == data);
+        assert_eq!(r.file_bytes(), data.len());
+        for now in 2047..2070 {
+            read(&mut r, 4, now, &mut slow, 65536);
+        }
+        assert!(slow == data);
+        assert_eq!(r.file_bytes(), 0);
+    }
+    #[test]
+    fn snapshot_portions_retry_elsewhere_and_release_on_disconnect() {
+        let mut r = table();
+        let (transfer_id, _) = upload(&mut r);
+        r.closed(2007, ConnId(4));
+        let mut bytes = Vec::new();
+        read(&mut r, 3, 2008, &mut bytes, 65536);
+        let out = r.handle(
+            2009,
+            ConnId(3),
+            ClientMsg::SnapshotReject { transfer_id },
+            [0; 16],
+        );
+        assert!(
+            out.iter()
+                .any(|o| matches!(o, Out::Send(ConnId(2), ServerMsg::SnapshotWanted { .. })))
+        );
+        r.closed(2010, ConnId(3));
+        assert_eq!(r.file_bytes(), 0);
+    }
+    #[test]
+    fn snapshot_portions_wait_for_storage() {
+        let mut r = table();
+        r.pace_delivery(0);
+        assert!(
+            !ask(&mut r, 3, 5)
+                .iter()
+                .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
+        );
+        r.pace_delivery(MAX_SNAPSHOT_COMPRESSED_BYTES);
+        assert!(
+            r.tick(6)
+                .iter()
+                .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
+        );
+    }
+
+    #[test]
+    fn snapshot_portions_rejection_only_detaches_that_reader() {
+        let mut r = table();
+        let (tid, data) = upload(&mut r);
+        let mut bad = Vec::new();
+        read(&mut r, 3, 2007, &mut bad, 65536);
+        let replies = r.handle(
+            2008,
+            ConnId(3),
+            ClientMsg::SnapshotReject { transfer_id: tid },
+            [0; 16],
+        );
+        assert!(!replies.iter().any(|m| matches!(
+            m,
+            Out::Close(ConnId(4)) | Out::Send(ConnId(4), ServerMsg::SnapshotAbort { .. })
+        )));
+        let mut other = Vec::new();
+        for now in 2009..2014 {
+            read(&mut r, 4, now, &mut other, 448 << 10);
+        }
+        assert!(other == data);
+        let retry = r.tick(2100);
+        assert!(
+            retry
+                .iter()
+                .any(|m| matches!(m, Out::Send(ConnId(2), ServerMsg::SnapshotWanted { .. })))
+        );
+    }
+
+    #[test]
+    fn snapshot_portions_repeat_from_a_new_donor_after_rejections() {
+        let mut r = table();
+        let (tid, _) = upload(&mut r);
+        for id in [3, 4] {
+            let out = r.handle(
+                2007,
+                ConnId(id),
+                ClientMsg::SnapshotReject { transfer_id: tid },
+                [0; 16],
+            );
+            assert!(
+                !out.iter()
+                    .any(|o| matches!(o, Out::Send(ConnId(1), ServerMsg::SnapshotWanted { .. })))
+            );
+        }
+        let requests = ask(&mut r, 5, 2008);
+        assert!(requests.iter().all(|o|!matches!(o,Out::Send(_,ServerMsg::SnapshotBegin{transfer_id,..}) if *transfer_id==tid)));
+        let Phase::Live(l) = &r.phase else { panic!() };
+        assert_eq!(l.active_snapshot.as_ref().unwrap().donor, ConnId(2));
+    }
+
+    #[test]
+    fn snapshot_portions_restart_when_the_tail_changes() {
+        let mut r = table();
+        let (tid, _) = upload(&mut r);
+        r.cfg.live_log_ring_ticks = 2;
+        r.tick(2200);
+        let out = r.delivery_portion(2201, ConnId(3), 32, 65536, 65536);
+        assert!(out.contains(&Out::Send(
+            ConnId(3),
+            ServerMsg::SnapshotAbort { transfer_id: tid }
+        )));
+        assert_eq!(r.file_bytes(), 0);
+        assert!(r.tick(2202).iter().any(|o|matches!(o,Out::Send(_,ServerMsg::SnapshotWanted{transfer_id,..}) if *transfer_id!=tid)));
+    }
+
+    #[test]
+    fn snapshot_portions_end_on_epoch_or_match_change() {
+        let mut r = table();
+        upload(&mut r);
+        let mut epoch = r.clone();
+        epoch.restart_epoch(2010, 42, &mut Vec::new());
+        assert_eq!(epoch.file_bytes(), 0);
+        assert!(epoch.conns.iter().all(|c| !c.syncing_snapshot));
+        for i in [1, 2, 5] {
+            r.handle(
+                2010,
+                ConnId(i),
+                ClientMsg::LiveHash(crate::LiveHash {
+                    tick: 120,
+                    hash: 123,
+                    ended: true,
+                }),
+                [0; 16],
+            );
+        }
+        assert!(matches!(r.phase, Phase::Over));
+        assert_eq!(r.file_bytes(), 0);
+        assert!(r.conns.iter().all(|c| !c.syncing_snapshot));
+    }
+}
+
+// A completed donation stays in the room until each recipient has its own
+// copy on the wire. Only the cursors vary by recipient. Handoffs start fresh.
+#[derive(Clone, Debug)]
+struct Pages {
+    tick: u32,
+    tail: Seq,
+    hash: BlobHash,
+    state_hash: Option<u64>,
+    bytes: Vec<u8>,
+    cursors: BTreeMap<ConnId, usize>,
+}
+impl LivePlay {
+    fn stop_download(&mut self, id: ConnId) {
+        if let Some(pages) = &mut self.pages {
+            pages.cursors.remove(&id);
+            if pages.cursors.is_empty() {
+                self.pages = None;
+            }
+        }
     }
 }

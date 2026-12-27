@@ -15,7 +15,7 @@ use net::{RoomHost, Transport};
 use proto::{RoomCode, RoomConfig, RoomCore, RoomKind, RoomPhase, Turn};
 use tokio::sync::{Notify, mpsc};
 
-use crate::chan::{ChanTransport, SocketEnds, channel};
+use crate::chan::{ChanTransport, SocketEnds};
 use crate::parties::Parties;
 use crate::siblings::{ADOPT_TIMEOUT, AdoptOutcome, Siblings};
 
@@ -138,7 +138,8 @@ pub enum AdoptRefuse {
 }
 
 struct Handle {
-    joins: mpsc::UnboundedSender<ChanTransport>,
+    _slot: Option<Arc<crate::parties::SlotGuard>>,
+    joins: mpsc::Sender<ChanTransport>,
     wake: Arc<Notify>,
     /// The room is mid-match (draining waits for these if handoff falls back).
     playing: Arc<AtomicBool>,
@@ -146,11 +147,13 @@ struct Handle {
     handoff_pending: Arc<AtomicBool>,
 }
 
+use crate::shares::{Accounts, Files};
 struct Spawn {
+    files: Files,
     code: String,
     /// `Some(room)` when adopted via `/internal/adopt`; `None` for a newly created room.
     adopted: Option<RoomCore>,
-    joins: mpsc::UnboundedReceiver<ChanTransport>,
+    joins: mpsc::Receiver<ChanTransport>,
     wake: Arc<Notify>,
     playing: Arc<AtomicBool>,
     handoff_pending: Arc<AtomicBool>,
@@ -158,6 +161,7 @@ struct Spawn {
 
 /// Every room on this Machine.
 pub struct Rooms {
+    accounts: Accounts,
     map: Mutex<BTreeMap<String, Handle>>,
     spawn: mpsc::UnboundedSender<Spawn>,
     draining: AtomicBool,
@@ -185,6 +189,7 @@ impl Rooms {
     ) -> std::io::Result<Arc<Rooms>> {
         let (tx, mut rx) = mpsc::unbounded_channel::<Spawn>();
         let rooms = Arc::new(Rooms {
+            accounts: Accounts::default(),
             map: Mutex::new(BTreeMap::new()),
             spawn: tx,
             draining: AtomicBool::new(false),
@@ -313,17 +318,27 @@ impl Rooms {
 
     /// Creates a room with `code` unless it exists here or this Machine is draining.
     pub fn create(&self, code: &str) -> bool {
+        self.create_with_slot(code, None, None, usize::MAX)
+    }
+    pub(crate) fn create_with_slot(
+        &self,
+        code: &str,
+        slot: Option<Arc<crate::parties::SlotGuard>>,
+        ip: Option<std::net::IpAddr>,
+        max_rooms: usize,
+    ) -> bool {
         let mut map = self.lock();
-        if self.draining() || map.contains_key(code) {
+        if self.draining() || map.len() >= max_rooms || map.contains_key(code) {
             return false;
         }
-        let (joins_tx, joins_rx) = mpsc::unbounded_channel();
+        let (joins_tx, joins_rx) = mpsc::channel(32);
         let wake = Arc::new(Notify::new());
         let playing = Arc::new(AtomicBool::new(false));
         let handoff_pending = Arc::new(AtomicBool::new(false));
         let spawn = Spawn {
             code: code.to_string(),
             adopted: None,
+            files: self.accounts.files(ip),
             joins: joins_rx,
             wake: Arc::clone(&wake),
             playing: Arc::clone(&playing),
@@ -335,6 +350,7 @@ impl Rooms {
         map.insert(
             code.to_string(),
             Handle {
+                _slot: slot,
                 joins: joins_tx,
                 wake,
                 playing,
@@ -357,17 +373,22 @@ impl Rooms {
         if map.contains_key(code) {
             return Err(AdoptRefuse::AlreadyOwned);
         }
+        let mut files = self.accounts.files(None);
+        if files.reserve(room.file_bytes()) < room.file_bytes() {
+            return Err(AdoptRefuse::AtCapacity);
+        }
         let is_playing = matches!(
             room.phase(),
             RoomPhase::Playing { .. } | RoomPhase::Live { .. }
         );
-        let (joins_tx, joins_rx) = mpsc::unbounded_channel();
+        let (joins_tx, joins_rx) = mpsc::channel(32);
         let wake = Arc::new(Notify::new());
         let playing = Arc::new(AtomicBool::new(is_playing));
         let handoff_pending = Arc::new(AtomicBool::new(false));
         let spawn = Spawn {
             code: code.to_string(),
             adopted: Some(room),
+            files,
             joins: joins_rx,
             wake: Arc::clone(&wake),
             playing: Arc::clone(&playing),
@@ -379,6 +400,7 @@ impl Rooms {
         map.insert(
             code.to_string(),
             Handle {
+                _slot: None,
                 joins: joins_tx,
                 wake,
                 playing,
@@ -390,10 +412,17 @@ impl Rooms {
 
     /// Hands a new socket to room `code`: the socket task's ends, or `None` if not here.
     pub fn join(&self, code: &str) -> Option<SocketEnds> {
+        self.join_for(code, None)
+    }
+    pub(crate) fn join_for(&self, code: &str, ip: Option<std::net::IpAddr>) -> Option<SocketEnds> {
         let map = self.lock();
         let h = map.get(code)?;
-        let (t, ends) = channel(Arc::clone(&h.wake));
-        h.joins.send(t).ok()?;
+        let (t, ends) = crate::chan::channel_for(Arc::clone(&h.wake), self.accounts.shares(ip));
+        // A busy handoff closes the new socket without a final refusal.
+        // The session then retries against the current owner.
+        if let Err(mpsc::error::TrySendError::Closed(_)) = h.joins.try_send(t) {
+            return None;
+        }
         h.wake.notify_one();
         Some(ends)
     }
@@ -408,7 +437,7 @@ impl Rooms {
     fn retire(
         &self,
         code: &str,
-        joins: &mut mpsc::UnboundedReceiver<ChanTransport>,
+        joins: &mut mpsc::Receiver<ChanTransport>,
     ) -> Option<ChanTransport> {
         let mut map = self.lock();
         if let Ok(t) = joins.try_recv() {
@@ -432,7 +461,7 @@ async fn try_handoff(
     rooms: &Rooms,
     code: &str,
     host: &mut RoomHost<ChanTransport>,
-    joins: &mut mpsc::UnboundedReceiver<ChanTransport>,
+    joins: &mut mpsc::Receiver<ChanTransport>,
     now: u64,
 ) -> bool {
     let bytes = host.room().export(now);
@@ -471,6 +500,7 @@ async fn try_handoff(
 
 async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
     let Spawn {
+        mut files,
         code,
         adopted,
         mut joins,
@@ -515,7 +545,19 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         if rooms.draining() {
             host.set_draining(now);
         }
-        host.pump(now);
+        // No await between taking the available allowance and returning the unused part.
+        host.pump_with_file_limit(
+            now,
+            files.reserve(
+                proto::room::MAX_ROOM_BLOB_BYTES
+                    + if host.room().is_live() {
+                        proto::MAX_SNAPSHOT_COMPRESSED_BYTES
+                    } else {
+                        0
+                    },
+            ),
+        );
+        files.release_to(host.room().file_bytes());
         let phase = host.room().phase();
         playing.store(
             matches!(phase, RoomPhase::Playing { .. } | RoomPhase::Live { .. }),
@@ -702,5 +744,218 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod file_tests {
+    use super::*;
+    use proto::{
+        BlobHash, ClientMsg, ConnId, Frames, LobbyOp, Out, PROTO_VERSION, Role, RoomPhase,
+        ServerMsg, TickInput, decode_server, encode,
+    };
+    fn hello(code: &str, role: Role) -> ClientMsg {
+        ClientMsg::Hello {
+            proto: PROTO_VERSION,
+            sim_id: 1,
+            room: RoomCode(code.into()),
+            role,
+            name: "Ada".into(),
+            token: None,
+            resume_seq: None,
+        }
+    }
+    pub(crate) fn filled(code: &str) -> RoomCore {
+        let mut r = RoomCore::new(RoomConfig::new(RoomCode(code.into()), RoomKind::Relay));
+        r.handle(0, ConnId(1), hello(code, Role::Player), [1; 16]);
+        for i in 0..8 {
+            let bytes = vec![i; 1 << 20];
+            let out = r.handle(
+                0,
+                ConnId(1),
+                ClientMsg::Blob {
+                    hash: BlobHash::of(&bytes),
+                    offset: 0,
+                    bytes,
+                },
+                [2; 16],
+            );
+            assert!(
+                !out.iter()
+                    .any(|o| matches!(o, Out::Send(_, ServerMsg::Error { .. })))
+            );
+        }
+        r
+    }
+    #[test]
+    fn room_capacity_shared_storage_across_handoffs() {
+        let rooms = Rooms::start(
+            Entropy::open().unwrap(),
+            Clock::new(),
+            Siblings::None,
+            "m-a".into(),
+        )
+        .unwrap();
+        for i in 0..5 {
+            let code = format!("A{i:05}");
+            rooms.adopt(&code, filled(&code), 32).unwrap();
+        }
+        assert!(matches!(
+            rooms.adopt("ABC123", filled("ABC123"), 32),
+            Err(AdoptRefuse::AtCapacity)
+        ));
+    }
+    #[test]
+    fn room_capacity_files_precede_history_in_portions() {
+        use net::{Loopback, TransportEvent};
+        let mut r = filled("ABC123");
+        r.handle(1, ConnId(2), hello("ABC123", Role::Player), [2; 16]);
+        let level = BlobHash::of(&vec![0; 1 << 20]);
+        r.handle(
+            2,
+            ConnId(1),
+            ClientMsg::Lobby(LobbyOp::SetLevel(level)),
+            [0; 16],
+        );
+        for c in [ConnId(1), ConnId(2)] {
+            for op in [LobbyOp::BlobOk(level), LobbyOp::SetReady(true)] {
+                r.handle(3, c, ClientMsg::Lobby(op), [0; 16]);
+            }
+        }
+        r.handle(4, ConnId(1), ClientMsg::Lobby(LobbyOp::Start), [0; 16]);
+        let RoomPhase::Playing { active, .. } = r.phase() else {
+            panic!()
+        };
+        for i in 0..320 {
+            r.handle(
+                5 + i * 20,
+                ConnId(u16::from(active.0) + 1),
+                ClientMsg::Input {
+                    seat: active,
+                    turn: 0,
+                    frames: Frames::encode(&[TickInput::default()]),
+                },
+                [0; 16],
+            );
+        }
+        assert_eq!(r.log().len(), 321);
+        let cfg = RoomConfig::new(RoomCode("ABC123".into()), RoomKind::Relay);
+        let mut h = RoomHost::from_room(
+            RoomCore::import(cfg.clone(), &r.export(6500), 0).unwrap(),
+            Box::new(|| [9; 16]),
+        );
+        let (mut player, link) = Loopback::pair();
+        h.accept(link).unwrap();
+        let mut msg = hello("ABC123", Role::Player);
+        if let ClientMsg::Hello {
+            token, resume_seq, ..
+        } = &mut msg
+        {
+            *token = Some(proto::SeatToken([active.0 + 1; 16]));
+            *resume_seq = Some(320);
+        }
+        player.send(&encode(&msg)).unwrap();
+        let (mut client, t) = Loopback::pair();
+        h.accept(t).unwrap();
+        let mut reload = hello("ABC123", Role::Player);
+        if let ClientMsg::Hello { token, .. } = &mut reload {
+            *token = Some(proto::SeatToken([2 - active.0; 16]));
+        }
+        client.send(&encode(&reload)).unwrap();
+        let mut received = 0;
+        let mut next = 0;
+        let mut file = Vec::new();
+        for now in 0..128 {
+            if now == 2 {
+                player
+                    .send(&encode(&ClientMsg::Input {
+                        seat: active,
+                        turn: 0,
+                        frames: Frames::encode(&[TickInput {
+                            aim: 4321,
+                            ..Default::default()
+                        }]),
+                    }))
+                    .unwrap();
+            }
+            h.pump(now);
+            if now == 3 {
+                let exported = h.room().export(now);
+                let imported = RoomCore::import(cfg.clone(), &exported, now).unwrap();
+                assert_eq!(imported.log().len(), 322);
+                h = RoomHost::from_room(imported, Box::new(|| [8; 16]));
+                let (back, t) = Loopback::pair();
+                client = back;
+                h.accept(t).unwrap();
+                client.send(&encode(&reload)).unwrap();
+                assert!(received > 0);
+                received = 0;
+                file.clear();
+                continue;
+            }
+            let mut bytes = 0;
+            while let Some(ev) = client.poll() {
+                let TransportEvent::Message(frame) = ev else {
+                    continue;
+                };
+                bytes += frame.len();
+                match decode_server(&frame).unwrap() {
+                    ServerMsg::Blob {
+                        hash,
+                        offset,
+                        bytes,
+                    } => {
+                        assert_eq!(offset as usize, file.len());
+                        file.extend(bytes);
+                        if file.len() == 1 << 20 {
+                            assert_eq!(BlobHash::of(&file), hash);
+                            received += 1;
+                            file.clear();
+                        }
+                    }
+                    ServerMsg::Log { seq, entry } => {
+                        assert_eq!(entry, h.room().log()[seq as usize]);
+                        assert_eq!(received, 8);
+                        assert_eq!(seq, next);
+                        next += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(bytes <= 512 * 1024);
+            if next == 322 {
+                break;
+            }
+        }
+        assert_eq!(next, 322);
+    }
+}
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::*;
+    #[test]
+    fn room_share_a_busy_join_is_retryable() {
+        let rooms = Rooms::start(
+            Entropy::open().unwrap(),
+            Clock::new(),
+            Siblings::None,
+            "m-test".into(),
+        )
+        .unwrap();
+        let (tx, _rx) = mpsc::channel(1);
+        rooms.lock().insert(
+            "ABC123".into(),
+            Handle {
+                _slot: None,
+                joins: tx,
+                wake: Arc::default(),
+                playing: Arc::default(),
+                handoff_pending: Arc::default(),
+            },
+        );
+        let _first = rooms.join("ABC123").unwrap();
+        assert!(rooms.join("ABC123").is_some());
+        assert!(rooms.join("ABC124").is_none());
     }
 }
