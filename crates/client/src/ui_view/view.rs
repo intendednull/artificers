@@ -3440,6 +3440,22 @@ fn spawn_forge_right_compact(
                 e.insert((QaTag(note_id), layer));
             }
         }
+        let pair = snap
+            .nodes
+            .get(&summary_id)
+            .and_then(ui::model::spell_pair_hint);
+        if let Some(hint) = pair {
+            bar.spawn((
+                Text::new(hint),
+                t.body_font_px(11.),
+                line,
+                TextColor(t.brass_bright),
+                Node {
+                    flex_shrink: 0.,
+                    ..default()
+                },
+            ));
+        }
         bar.spawn((
             Text::new(inspect_text),
             Bind {
@@ -3454,7 +3470,7 @@ fn spawn_forge_right_compact(
                 ..default()
             },
         ));
-        if note.is_none() {
+        if note.is_none() && pair.is_none() {
             bar.spawn((
                 Text::new(craft::MIXING),
                 t.body_font_px(11.0),
@@ -3682,7 +3698,22 @@ pub(super) fn spell_plate(compact: bool) -> Node {
 fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &UiNode) {
     let t = ctx.theme;
     let compact = ctx.compact();
-    let caption = spell_caption(spell, ctx.short_cast.as_deref(), caption_limit(ctx.layout));
+    let mut caption = spell_caption(spell, ctx.short_cast.as_deref(), caption_limit(ctx.layout));
+    if compact {
+        // The socket can show a shortened title. Keep the full one above
+        // it, with the chain when it fits beside Power and the plate rim.
+        let name = strip_key_prefix(&spell.label);
+        let room = ctx.usable_viewport().x - 124. - 98. - 86. - 3. - 10.;
+        if !caption.contains(name) || casting::name_width(&caption) > room {
+            let effect = ctx.short_cast.as_deref().unwrap_or(&caption);
+            let both = format!("{name} · {effect}");
+            caption = if !effect.contains(name) && casting::name_width(&both) <= room {
+                both
+            } else {
+                name.to_owned()
+            };
+        }
+    }
     rg.spawn((spell_plate(compact), t.metal.plate(Finish::Inset)))
         .with_children(|row| {
             if let Some(stats) = &ctx.cast_stats {

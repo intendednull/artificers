@@ -747,6 +747,54 @@ fn a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell() {
                             world.get::<UiGlobalTransform>(e).unwrap(),
                         )
                     };
+                    // A short tile and the full selected name must both
+                    // fit. Measure the actual laid-out text before clipping.
+                    let full = crate::play::real_catalog().display_spell_name(preset, spell);
+                    assert!(!full.is_empty(), "{at}");
+                    let check = |e: Entity| {
+                        let text = world.get::<Text>(e).unwrap();
+                        let info = world.get::<bevy::text::TextLayoutInfo>(e).unwrap();
+                        assert!(
+                            info.size.x <= rect(e).width() + 1.
+                                && info.size.y <= rect(e).height() + 1.,
+                            "{at}: {:?} needs {:?} inside {:?}",
+                            text.0,
+                            info.size,
+                            rect(e)
+                        );
+                        &text.0
+                    };
+                    let caption = world
+                        .get::<Children>(plate)
+                        .unwrap()
+                        .iter()
+                        .find(|e| world.get::<Text>(*e).is_some())
+                        .unwrap();
+                    assert!(
+                        check(caption).contains(full.as_str()),
+                        "{at}: {}",
+                        check(caption)
+                    );
+                    let socket = ids::BTN_HUD_SPELL.at(u16::from(spell)).unwrap();
+                    let text = texts
+                        .iter(world)
+                        .find_map(|(e, _)| {
+                            let parent = world.get::<ChildOf>(e)?.parent();
+                            (world.get::<view::QaTag>(parent)?.0 == socket).then_some(e)
+                        })
+                        .unwrap_or_else(|| panic!("{at}: missing tile"));
+                    let label = check(text);
+                    assert!((1..=2).contains(&label.lines().count()), "{at}: {label}");
+                    assert!(
+                        label.starts_with(full.chars().next().unwrap()),
+                        "{at}: {label}"
+                    );
+                    if full == "Eye of the Storm" || full == "Steam Engine" {
+                        assert!(
+                            label.contains(full.split_whitespace().last().unwrap()),
+                            "{at}: {label}"
+                        );
+                    }
                     let clip = rect(line);
                     let mut shown = 0;
                     for (i, child) in world.get::<Children>(line).unwrap().iter().enumerate() {

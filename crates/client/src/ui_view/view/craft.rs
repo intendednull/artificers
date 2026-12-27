@@ -802,7 +802,7 @@ pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
         .with_children(|row| {
             signs(row, t, n, 14.);
             row.spawn((
-                Text::new(MIXING),
+                Text::new(ui::model::spell_pair_hint(n).unwrap_or(MIXING)),
                 t.body_font_px(11.),
                 TextColor(t.brass_bright),
             ));
