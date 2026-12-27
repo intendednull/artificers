@@ -1,0 +1,110 @@
+name: Powder push comparison
+
+# Only for its own branch: a scripted duel on the new rules, filmed in the game's replay viewer.
+on:
+  push:
+    branches: [wip/astra-powder-film]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  duel:
+    name: The duel as a replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: headless
+      - shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p duel
+          nix develop .#headless --command rustc --version
+          nix develop .#headless --command cargo build --release -p harness --example keg_film
+          for m in Before After; do
+            nix develop .#headless --command target/release/examples/keg_film "$m" | tee "duel/$m.txt"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: duel
+          path: duel
+          retention-days: 1
+  web:
+    name: Page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - run: nix develop --command trunk build --release --cargo-profile web --dist dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page
+          path: dist
+          retention-days: 1
+  film:
+    name: Record the paired chain
+    needs: [duel, web]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: duel
+          path: in/duel
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: page
+          path: in/page
+      - name: Capture the game viewer with audio muted
+        shell: bash
+        env:
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '3'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':71'
+        run: |
+          set -euo pipefail
+          "$XVFB" :71 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 3; kill -0 $!
+          mkdir -p film shots
+          ff=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#ffmpeg.bin | head -1)/bin/ffmpeg
+          for m in Before After; do
+            nix develop .#browser --command node scripts/ui-walk.mjs --dist in/page --replay-strip "in/duel/$m.artreplay" --strip-every 2 --strip-to 246 --shots "shots/$m" | tee "film/$m.log"
+            dir=$(dirname "$(find "shots/$m" -name f-0000.png | head -1)")
+            "$ff" -v error -y -framerate 20 -i "$dir/f-%04d.png" -vf "crop=iw*0.64:ih*0.79:iw*0.18:ih*0.09,scale=864:600:flags=neighbor,setsar=1" -an -pix_fmt yuv420p -crf 16 "film/$m.mp4"
+          done
+          font=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#dejavu_fonts | head -1)
+          face=$(find "$font" -iname DejaVuSans-Bold.ttf | head -1)
+          "$ff" -v error -i film/Before.mp4 -i film/After.mp4 -filter_complex "[0:v][1:v]hstack,pad=iw:ih+74:0:74:color=0x161627,drawtext=fontfile=$face:text='Before    /    30    /    Every grain pushes':fontsize=25:fontcolor=0xffbd74:x=50:y=22,drawtext=fontfile=$face:text='After    /    20    /    One push per tick':fontsize=25:fontcolor=0x96efdc:x=914:y=22,drawbox=x=862:y=0:w=4:h=ih:color=0x161627:t=fill" -an -pix_fmt yuv420p -crf 17 -movflags +faststart film/powder.mp4
+          "$ff" -v error -i film/powder.mp4 -vf "select='not(mod(n,10))',scale=660:-2,tile=2x7" -frames:v 1 film/check.jpg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: '!cancelled()'
+        with:
+          name: powder-film
+          path: film
+          retention-days: 1
+          if-no-files-found: warn

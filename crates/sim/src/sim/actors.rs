@@ -1079,13 +1079,17 @@ impl Sim {
                 continue;
             }
             let c = w.centre();
+            let reduced = chain && self.state.books[0].name == "After";
+            if reduced && tick_slot(DamageKind::Blast).is_some_and(|slot| w.dealt[slot] > 0) {
+                continue;
+            }
             if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y, MAX_SPEED) {
                 if chain {
                     // However many grains go off, one tick feels one explosion, whole wherever it reaches.
                     status::tick(
                         &t,
                         &mut w,
-                        b.damage,
+                        if reduced { 20 } else { b.damage },
                         DamageKind::Blast,
                         DamageCause::Blast,
                         seat(by),
