@@ -771,12 +771,28 @@ pub(super) fn rune_menu(
     });
 }
 
-/// Edge of a damage sign beside a spell's figures.
-pub(super) const SIGN_PX: f32 = 14.;
+pub(super) const MIXING: &str = "Damage types add up. Mix them to hit harder.";
+
+/// The signs of the damage a spell leaves behind.
+pub(super) fn signs(row: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, size: f32) {
+    let Some(tip) = &n.tooltip else { return };
+    for sign in crate::damage::SIGNS {
+        if tip
+            .chips
+            .iter()
+            .skip(4)
+            .any(|chip| chip.starts_with(sign.name))
+        {
+            t.damage_icon(row, sign, size);
+        }
+    }
+}
 
 /// Keep the signs beside the advice, even when no stage leaves a hazard.
 pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
-    let Some(tip) = &n.tooltip else { return };
+    if n.tooltip.is_none() {
+        return;
+    }
     parent
         .spawn(Node {
             align_items: AlignItems::Center,
@@ -785,18 +801,9 @@ pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
             ..default()
         })
         .with_children(|row| {
-            for sign in crate::damage::SIGNS {
-                if tip
-                    .chips
-                    .iter()
-                    .skip(4)
-                    .any(|chip| chip.starts_with(sign.name))
-                {
-                    t.damage_icon(row, sign, SIGN_PX);
-                }
-            }
+            signs(row, t, n, 14.);
             row.spawn((
-                Text::new("Damage types add up. Mix them to hit harder."),
+                Text::new(MIXING),
                 t.body_font_px(11.),
                 TextColor(t.brass_bright),
             ));
