@@ -2401,6 +2401,24 @@ mod tests {
     }
 
     #[test]
+    fn review_keyboard_can_reach_a_book_name() {
+        let mut core = core::Core::with_mode(crate::play::Mode::Stub);
+        core.act(UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
+        let desk = core.shell.snapshot_arc();
+        let rename = ui::ids::INPUT_CRAFT_BOOK_NAME.id();
+        assert!(desk.nodes[&rename].enabled);
+        core.act(UiAction::Click(ui::ids::BTN_CRAFT_BOOKS.id()));
+        let modal = core.shell.snapshot_arc();
+        let name = ui::ids::INPUT_CODEX_NAME.id();
+        assert!(modal.nodes[&name].enabled);
+        assert!(
+            focusable_order(&desk, &BTreeMap::new()).contains(&rename)
+                || focusable_order(&modal, &BTreeMap::new()).contains(&name),
+            "Neither name field is in the keyboard focus order"
+        );
+    }
+
+    #[test]
     fn tab_and_shift_tab_cycle_focus_deterministically() {
         let mut core = core::Core::with_mode(crate::play::Mode::Stub);
         let snap = core.shell.snapshot_arc();
