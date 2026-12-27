@@ -378,6 +378,64 @@ fn a_phones_network_readout_never_covers_the_rest_of_a_live_trial_hud() {
     );
 }
 
+/// On phones the plate took two lines and covered the upper middle of the arena.
+#[test]
+fn a_phones_sudden_death_plate_is_one_line_above_the_middle() {
+    let mut core = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut core, 0);
+    core.manual_clock = true;
+    core.layout_override = Some(LayoutMode::CompactTouch);
+    let playing = core.shell.model.hud_facts().clone();
+    core::with(|c| *c = core);
+    let cutout = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    for size in [
+        Vec2::new(640., 360.),
+        Vec2::new(667., 375.),
+        Vec2::new(800., 360.),
+        Vec2::new(844., 390.),
+    ] {
+        for safe in [SafeAreaInsets::default(), cutout] {
+            core::with(|c| {
+                c.safe_area = safe;
+                c.synced = false;
+            });
+            let mut app = phone(size, safe);
+            for text in [
+                "SUDDEN DEATH — LAVA TIDE RISING!",
+                "SUDDEN DEATH!",
+                crate::play::FINAL_TIDE_ALERT,
+            ] {
+                let mut facts = playing.clone();
+                facts.phase = Some(sim::TurnPhase::Sandbox);
+                facts.live = Some(HudLive {
+                    lives: 3,
+                    sudden_death: true,
+                    ..Default::default()
+                });
+                facts.callout = Some(text.into());
+                core::with(|c| c.shell.model.update(UiAction::HudFacts(Box::new(facts))));
+                for _ in 0..3 {
+                    app.update();
+                }
+                let plate = core::with(|c| c.bounds[&ids::HUD_TOAST_CALLOUT.id()]);
+                let what = format!("{text} at {size}, safe {}: {plate:?}", safe.left);
+                assert!(plate.w > 60 && plate.h > 10, "{what}");
+                assert!(plate.h <= 40, "more than one line: {what}");
+                assert!((plate.y + plate.h) as f32 <= size.y * 0.3, "{what}");
+                let (left, right) = (safe.left + 160., size.x - safe.right - 160.);
+                assert!(
+                    plate.x as f32 >= left && (plate.x + plate.w) as f32 <= right,
+                    "{what}"
+                );
+            }
+        }
+    }
+}
+
 /// At 667 × 375 the arrow to the last runes of a long spell lay under the library.
 #[test]
 fn a_phone_shows_every_rune_of_every_ready_made_spell_beside_free_arrows() {

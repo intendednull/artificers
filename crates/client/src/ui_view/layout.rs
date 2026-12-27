@@ -805,6 +805,8 @@ pub fn place_modal(id: &QaId) -> Placement {
         ("body", 2) // under its toggle
     } else if s == "btn.party.leave" {
         ("footer", 2) // after Close, never beside the button that plays
+    } else if s == "btn.party.follow_cancel" {
+        ("footer", 0) // before Join room; the buttons after it keep their places
     } else if s.starts_with("btn.") && !s.starts_with("btn.profile.") && FOOTER.contains(&last) {
         ("footer", 1)
     } else {
@@ -1062,6 +1064,8 @@ mod tests {
         };
         assert_eq!(order("btn.party.play"), order("btn.party.close"));
         assert!(order("btn.party.close") < order("btn.party.leave"));
+        assert!(order("btn.party.follow_cancel") < order("btn.party.play"));
+        assert_eq!(order("btn.party.follow_cancel").0, "footer");
         assert_eq!(
             id_order("tab.craft.spell.10", "tab.craft.spell.9"),
             core::cmp::Ordering::Greater
