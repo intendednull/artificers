@@ -9,14 +9,37 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**For v0.43.0 in the browser** (protocol 9)
+**v0.43.0 (SIM 43, protocol 9)** is live since 2026-12-27: a new rule for damage, livelier bots in Live Trials, and watching a match. The rules are in [the design](creative-design.md), section 2.4.
 
-- **Watch your party’s turn-based match.** Friends who arrive late or sit out can watch from the Lab. Players see who’s watching.
-  Drag to look around or follow each turn, then join the next room. A player who forfeits can keep watching while the others play.
-  Live Trials will need a delay before friends can watch them.
-- **A reload waits for the whole history.** Neither you nor a bot you control can move during a gap between portions of a long match.
+- **Kinds of damage add up, and there is no limit on the total.** Twice a second (`sim::DAMAGE_TICK`), in every mode, the world can hit a player once with each
+  kind: Blast, Burn, Corrode, Shock, Choke. Of one kind the strongest hit counts, whatever the order. What a shot hits, its own blast, bolts and falls stay direct.
+  This replaces the limit of 100 on lingering damage and the cap of 20 for Fire and Ember.
+- **What a tick takes:** lava 6, acid 5, flame cloud 5, steam, acid mist and slime fog 4, fire 3, ember 2. Five seconds in lava and acid together take 110 of 120 health. The first try, lava 8 and acid 7,
+  took 150: with books full of such pools and exact aim, 136 of 360 duels had a knockout in the first turn. Now it is 24, and 6 with an aim error of 3 degrees and 3 points of power.
+- **An explosion is one hit.** A chain of gunpowder takes 30 a tick, flat. In 270 openings between Tactical Bots, most of whose books held Gunpowder, games with a knockout on the
+  first turn fell from 173 to 7.
+- **Mixing pays** ([report](playtest/damage-tuning.md)). At the same price and with the same delivery, acid and lava together beat the better of the two alone in all 96 shots on fresh seeds, by a quarter or
+  more in 84. Over whole matches a book of mixed pools wins 58.7% of the decided duels in turns with exact aim, 58.8% with an aim error, and 58.3% in Live Trials. Combinations that hit at once win
+  69.1%, 59.7% and 81.0%. With those, 85 of 360 duels have a knockout in the first turn with exact aim and 25 with the error.
+- **Going first did not clearly gain.** With ready-made books and the aim error the starting player wins 180 of 360 duels (188 on the old rules), without a knockout in the first turn. With exact aim it
+  was 243 (234), measured with flame clouds and steam one point higher.
+- **One cloud, one kind,** the one its colour tells. Until now almost all lightning damage in Live Trials (93%, 480 matches between bots) came from lightning that ran through
+  a cloud, 26 health a time and double when wet. Charged mist and its own pulse now take 2 a tick, a bolt cast through it 5, double when wet.
+- **The world has its own time in turns.** It runs for 300 ticks from each cast or pass, however long somebody thought. While they aim, powders and liquids settle; reactions, fire,
+  gas, lasting black holes and damage wait, and so does a fuse at rest. Mines keep watch, and a Gust Wave blows clouds away at once. A turn used to last 390 ticks of the world at least and up to 1,980. Whoever walks through a hazard while aiming is still hurt.
+  The full Lava Tide keeps its own clock, because it ends matches without a turn timer.
+- **Statuses hurt through their victim's own turn,** 1 health a tick, and fade at its end. Before, Burning took 10 at once as that turn began. Because it stays with the victim's own turn,
+  it doesn't grow with the number of players. Chilled, Wet and Oiled now last through that turn too, so Chilled slows its victim's walk.
+- **The Live Trial's budget counts woken cells.** On Sunken Orchard sand and fire ran at about a seventh of their speed. The woken cells are state now, hashed and in snapshots.
+- **On screen** each kind has its own colour and sign, and cards name what goes on hurting. `SimEvent::Damage::ticked` and `TickStats::damage_tick` tell the client what belongs together;
+  neither is stored or sent.
+- **Bots in Live Trials** move on foot, stay out of pits and find their way back to a fight ([how](handoff/live-trial.md)). They hold their fire for four seconds, and whoever hasn't cast for eight draws one of them,
+  five seconds later a second. Trials between bots in which nobody casts for eight seconds: 5 to 8%, a quarter of them before. A stand-in for a beginner wins 56% against two Easy Bots. Somebody who
+  never presses a key still wins too often; that needs a change to the rules (backlog).
+- **Watch your party play.** Friends who arrive late or sit out a turn-based match can watch from the Lab. Players see who’s watching. Drag to look around or follow each turn, then join the next room. If you forfeit while others play on, you can keep watching. When you reload, you and your bots wait until the whole match history has played before taking a turn.
+- **Checks:** the full release checks (run 52079442330). Replays and element map recorded again.
 
-**On top of v0.42.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
+**On top of v0.42.0 in the browser** (same `sim_id`, so no tag; desktop gets it with v0.43.0):
 
 - **You see your party in the Lab.** Every friend has their name overhead in their colour and a short status while they are busy, such as "Crafting". Friends in Practice or a
   match, with a hidden tab or offline are named ghosts by the portal; before, a hidden tab made a friend vanish after 30 seconds. The release checks walk three friends through
