@@ -9,8 +9,11 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**Next in the browser: the first half hour of a new player** (same `sim_id`; branch `feat/first-half-hour-2`):
+**On top of v0.44.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **Small figures can be told apart.** 2, 5 and 8 looked almost the same, so 120 health read as 180. Figures in small text are our own drawings now, on the letters' texture page; health and the turn timer are
+  bold. No box moved on 105 card screens and three lobbies, and a frame of a six-seat Live Trial makes 95 draw calls instead of 91.
+- **The Workshop's top row fits every phone.** Save, Back and all seven spell tabs stay whole and at least 44 px; where it gets tight, Combos, Export and Import stand behind "More".
 - **The explanation of a rune has an Add button** (`btn.craft.add_rune`), by tap, click and Enter. A first tap only explained the card, and what adds it stood in small print. Escape closes the explanation before it leaves the Workshop.
 - **A long wait says what it means in a match** and what shortens it: "Every 7th turn", then "About once a match · Cooldown −1: 4 pts". Measured in bot matches, a player has three to six turns whether two or six play
   (`cargo run --release -p harness --example own_turns -- 0 32`), so one sentence holds for all: "Once or twice a match" for every 4th or 5th turn, "About once a match" above, nothing below.
