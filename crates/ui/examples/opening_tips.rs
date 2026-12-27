@@ -142,8 +142,6 @@ fn step_in(sim: &Sim, ticks: u32) -> Sim {
 const SEEDS: [u64; 4] = [7, 42, 500, 501];
 /// How far beside the tip a shot must still hit, in degrees.
 const ROOM: i32 = 2;
-/// Arenas and books whose card names a shot. The others give advice or name something in the arena.
-const TIPS: usize = 45;
 
 /// Prints the best tip for each arena and book, or for the arenas named: the angle with the most room around
 /// it that keeps every promise of `ways`. Full power and standing still come first, the easiest to follow, and
@@ -382,5 +380,6 @@ fn every_tip_hits_from_both_ledges_and_spares_the_caster() {
         misses.len(),
         misses[..misses.len().min(200)].join("\n")
     );
-    assert_eq!(fired, TIPS, "arenas and books with a shot to follow");
+    // The other cards give advice or name something in the arena.
+    assert_eq!(fired, 45, "arenas and books with a shot to follow");
 }
