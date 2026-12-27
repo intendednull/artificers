@@ -1079,6 +1079,11 @@ impl Sim {
                 continue;
             }
             let c = w.centre();
+            // Experiment only. The first powder impulse reaching this player in the
+            // current damage interval owns the push. Body and spell pushes stay intact.
+            if chain && tick_slot(DamageKind::Blast).is_some_and(|slot| w.dealt[slot] > 0) {
+                continue;
+            }
             if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y, MAX_SPEED) {
                 if chain {
                     // However many grains go off, one tick feels one explosion, whole wherever it reaches.
