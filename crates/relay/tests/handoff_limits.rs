@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 
 use net::{Transport, TransportEvent, WsNative};
 use proto::{
-    BlobHash, ClientMsg, ConnId, PROTO_VERSION, Role, RoomCode, RoomConfig, RoomCore, RoomKind,
-    SeatToken, ServerMsg, decode_server, encode,
+    BlobHash, ClientMsg, ConnId, Frames, LobbyOp, MatchConfig, MatchMode, PROTO_VERSION, Role,
+    RoomCode, RoomConfig, RoomCore, RoomKind, SeatId, SeatToken, ServerMsg, TickInput,
+    decode_server, encode,
 };
 use relay::siblings::Siblings;
 use relay::{Config, Relay};
@@ -477,6 +478,142 @@ fn deferred_room_answers_without_pause_before_its_handoff_starts() {
     assert!(
         deferred_checked >= 1,
         "expected at least one room to be deferred to wave 2"
+    );
+}
+
+fn export_live_room_with_history_and_blobs(code: &str, seed: u8, blobs_mib: usize) -> Vec<u8> {
+    let mut cfg = RoomConfig::new(RoomCode(code.into()), RoomKind::Relay);
+    cfg.away_grace_ms = u64::MAX / 4;
+    let mut r = RoomCore::new(cfg);
+    for i in 1..=6u16 {
+        r.handle(
+            0,
+            ConnId(i),
+            ClientMsg::Hello {
+                proto: PROTO_VERSION,
+                sim_id: SIM_ID,
+                room: RoomCode(code.into()),
+                role: Role::Player,
+                name: "Ada".into(),
+                token: None,
+                resume_seq: None,
+            },
+            [seed.wrapping_add(i as u8); 16],
+        );
+    }
+    let mut level = BlobHash(9);
+    for idx in 0..blobs_mib {
+        let mut bytes = vec![seed.wrapping_mul(31).wrapping_add(idx as u8); 1 << 20];
+        bytes[0] = seed;
+        bytes[1] = idx as u8;
+        let hash = BlobHash::of(&bytes);
+        if idx == 0 {
+            level = hash;
+        }
+        let out = r.handle(
+            0,
+            ConnId(1),
+            ClientMsg::Blob {
+                hash,
+                offset: 0,
+                bytes,
+            },
+            [2; 16],
+        );
+        assert!(
+            !out.iter()
+                .any(|o| matches!(o, proto::Out::Send(_, ServerMsg::Error { .. })))
+        );
+    }
+    let mut config = MatchConfig::duel();
+    config.mode = MatchMode::Live;
+    for op in [LobbyOp::SetConfig(config), LobbyOp::SetLevel(level)] {
+        r.handle(0, ConnId(1), ClientMsg::Lobby(op), [0; 16]);
+    }
+    for i in 1..=6u16 {
+        for op in [LobbyOp::BlobOk(level), LobbyOp::SetReady(true)] {
+            r.handle(5_000, ConnId(i), ClientMsg::Lobby(op), [0; 16]);
+        }
+    }
+    r.handle(5_000, ConnId(1), ClientMsg::Lobby(LobbyOp::Start), [0; 16]);
+    assert!(r.is_live());
+    for t in (0..180_001u64).step_by(33).chain([180_001]) {
+        let now = 5_000 + t;
+        for i in 1..=6u16 {
+            if t % 990 == 0 {
+                r.handle(now, ConnId(i), ClientMsg::Ping, [0; 16]);
+            }
+            let f = |a: u64| TickInput {
+                aim: ((t + a) % 900) as _,
+                ..Default::default()
+            };
+            r.handle(
+                now,
+                ConnId(i),
+                ClientMsg::LiveInput {
+                    seat: SeatId(i as u8 - 1),
+                    frames: Frames::encode(&[f(0), f(1)]),
+                },
+                [0; 16],
+            );
+        }
+        r.tick(now);
+    }
+    assert!(
+        r.history_bytes() >= 400 << 10,
+        "expected substantial live history, got {} bytes",
+        r.history_bytes()
+    );
+    r.export(185_000)
+}
+
+#[test]
+fn sender_handoff_budget_includes_live_history_bytes() {
+    let rt = runtime(2);
+    let (sibling_addr, _in_flight, peak, completed) = spawn_delayed_adopt_sibling(
+        Duration::from_millis(600),
+        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nm-rx",
+    );
+
+    let relay = rt
+        .block_on(Relay::start(Config {
+            addr: "127.0.0.1:0".into(),
+            internal_addr: "127.0.0.1:0".into(),
+            static_dir: static_dir("history-weight"),
+            machine_id: "m-tx-hist".into(),
+            siblings: Siblings::Static(vec![sibling_addr.to_string()]),
+            max_rooms: 100,
+        }))
+        .unwrap();
+
+    // 4 live rooms x (7 MiB files + 768 KiB history = 7.75 MiB each) + 1 lobby room x 3 MiB files:
+    // files alone = 31 MiB (fits in 32 MiB), files + history = 34 MiB (exceeds 32 MiB budget).
+    for i in 0..4usize {
+        let code = format!("K{i:05}");
+        let body = export_live_room_with_history_and_blobs(&code, i as u8 + 1, 7);
+        assert_eq!(post_adopt_raw(relay.internal_addr, &code, &body), 200);
+    }
+    let extra = export_room_with_blobs("K00004", 9, 3);
+    assert_eq!(post_adopt_raw(relay.internal_addr, "K00004", &extra), 200);
+    assert_eq!(relay.rooms().0, 5);
+
+    relay.drain();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while completed.load(Ordering::SeqCst) < 5 || relay.rooms().0 > 0 {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for history-weighted handoffs (completed={}, remaining={})",
+            completed.load(Ordering::SeqCst),
+            relay.rooms().0
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let observed_peak = peak.load(Ordering::SeqCst);
+    assert!(
+        observed_peak <= 4,
+        "live history bytes should count toward the 32 MiB outgoing handoff budget: peak={observed_peak}"
     );
 }
 
