@@ -1353,6 +1353,7 @@ impl RoomCore {
                 token,
                 lobby: self.lobby(),
                 log_from,
+                log_end: log_len as Seq,
             },
         ));
         let before = out.len();
@@ -3157,6 +3158,67 @@ mod tests {
         }
         assert_eq!(room.log().len(), input_count as usize + 1);
         (room, host, guest, active, active_conn, now)
+    }
+
+    #[test]
+    fn welcome_names_the_end_of_the_history() {
+        fn cursors(out: &[Out]) -> (Seq, Seq) {
+            out.iter()
+                .find_map(|m| match m {
+                    Out::Send(
+                        _,
+                        ServerMsg::Welcome {
+                            log_from, log_end, ..
+                        },
+                    ) => Some((*log_from, *log_end)),
+                    _ => None,
+                })
+                .unwrap()
+        }
+        let mut lobby = relay_room();
+        assert_eq!(
+            cursors(&lobby.handle(0, ConnId(1), hello_player("Ada"), [1; 16])),
+            (0, 0)
+        );
+        let (mut room, _, _, _, _, now) = start_long_turn_room(300);
+        let fresh = join_watcher(&mut room, now, ConnId(8), "Mara");
+        assert_eq!(cursors(&fresh), (0, 301));
+        assert!(
+            fresh
+                .iter()
+                .any(|m| matches!(m, Out::Send(ConnId(8), ServerMsg::Blob { .. })))
+        );
+        let resume = |seq| {
+            let mut msg = hello_player("Ada");
+            if let ClientMsg::Hello {
+                token, resume_seq, ..
+            } = &mut msg
+            {
+                *token = Some(SeatToken([1; 16]));
+                *resume_seq = Some(seq);
+            }
+            msg
+        };
+        assert_eq!(
+            cursors(&room.handle(now, ConnId(4), resume(120), [4; 16])),
+            (121, 301)
+        );
+        assert_eq!(
+            cursors(&room.handle(now, ConnId(5), resume(300), [5; 16])),
+            (301, 301)
+        );
+        let (mut live, host, _) = capacity_room(MatchMode::Live, 0, 6);
+        live.handle(100, host, ClientMsg::Lobby(LobbyOp::Start), [7; 16]);
+        live.tick(200);
+        let Phase::Live(l) = &live.phase else {
+            panic!()
+        };
+        let end = l.next_seq;
+        assert!(end > 1);
+        assert_eq!(
+            cursors(&live.handle(200, ConnId(4), resume(0), [4; 16])),
+            (1, end)
+        );
     }
 
     fn join_watcher(room: &mut RoomCore, now: u64, id: ConnId, name: &str) -> Vec<Out> {

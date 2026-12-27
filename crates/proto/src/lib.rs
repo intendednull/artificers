@@ -390,6 +390,8 @@ pub enum ServerMsg {
         token: Option<SeatToken>,
         lobby: LobbyState,
         log_from: Seq,
+        /// First sequence number beyond the history at admission.
+        log_end: Seq,
     },
     LobbyState(LobbyState),
     Blob {

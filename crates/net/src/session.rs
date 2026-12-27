@@ -365,6 +365,7 @@ impl BlobStore {
 pub struct NotConnected;
 
 pub struct Session<T, S, F> {
+    log_end: Seq,
     cfg: SessionConfig,
     connect: Box<dyn FnMut() -> T>,
     factory: F,
@@ -438,6 +439,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     pub fn new(cfg: SessionConfig, connect: Box<dyn FnMut() -> T>, factory: F) -> Self {
         let token = cfg.token.clone();
         Session {
+            log_end: 0,
             cfg,
             connect,
             factory,
@@ -1388,7 +1390,12 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 token,
                 lobby,
                 log_from,
+                log_end,
             } => {
+                self.log_end = log_end;
+                if let Some(ls) = &mut self.ls {
+                    ls.set_log_end(log_end);
+                }
                 let reconnected = self.conn.is_some();
                 // Beyond the replay ring, Welcome advertises a new log cursor before
                 // the blobs and SnapshotPending arrive. A separate poll in that gap
@@ -1744,7 +1751,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                         Role::Spectator => Vec::new(),
                     };
                     let was_started = self.epoch > 0;
-                    self.ls = Some(Lockstep::new(sim, seq, local));
+                    let mut ls = Lockstep::new(sim, seq, local);
+                    ls.set_log_end(self.log_end);
+                    self.ls = Some(ls);
                     self.epoch = epoch;
                     self.awaiting_snapshot = false;
                     self.incoming_snapshot = None;
@@ -1783,7 +1792,9 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                             Role::Player => self.owned_seats(),
                             Role::Spectator => Vec::new(),
                         };
-                        self.ls = Some(Lockstep::new(sim, seq, local));
+                        let mut ls = Lockstep::new(sim, seq, local);
+                        ls.set_log_end(self.log_end);
+                        self.ls = Some(ls);
                         self.state = SessionState::Playing;
                         self.events.push(SessionEvent::Started);
                     }

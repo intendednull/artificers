@@ -780,6 +780,7 @@ impl RoomCore {
                 token: out_token,
                 lobby: self.lobby(),
                 log_from,
+                log_end: next_seq,
             },
         ));
         let before = out.len();
@@ -2658,6 +2659,7 @@ mod book_limits {
                     token: Some(SeatToken([0; 16])),
                     lobby: lobby.clone(),
                     log_from: u32::MAX,
+                    log_end: u32::MAX,
                 },
             ),
             ("LobbyState", ServerMsg::LobbyState(lobby)),

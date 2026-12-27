@@ -325,7 +325,7 @@ fn start_slow_read_proxy(
 /// The reload must catch up cleanly with zero mid-history drops/reconnects and converge with the
 /// rest of the room.
 #[test]
-fn turn_based_long_match_player_reload_catches_up_without_drop() {
+fn turn_based_long_match_player_reload_on_their_turn_catches_up_without_drop() {
     let rt = runtime(1);
     let relay = start_relay(&rt, "reload");
     let addr = relay.addr;
@@ -335,16 +335,30 @@ fn turn_based_long_match_player_reload_catches_up_without_drop() {
     t.start_three_player_match(addr, &code);
     t.play_until_log_len(800);
 
-    let bo_token = t.clients[1].s.token().cloned().expect("Bo seat token");
+    t.until_idle(5, "active seat with all echoes", |t| {
+        t.clients
+            .iter()
+            .all(|c| c.s.lockstep().unwrap().caught_up())
+            && t.clients
+                .iter()
+                .any(|c| c.s.lockstep().unwrap().local_turn().is_some())
+    });
+    let owner = t
+        .clients
+        .iter()
+        .position(|c| c.s.lockstep().unwrap().local_turn().is_some())
+        .unwrap();
+    let token = t.clients[owner].s.token().cloned().unwrap();
     let target_seq = t.clients[0].s.lockstep().unwrap().next_seq();
     assert!(
         target_seq >= 800,
         "expected >= 800 log entries, got {target_seq}"
     );
 
-    // Drop Bo's old session (browser reload) and open a fresh session with only the saved token.
-    t.clients.remove(1);
-    let reloaded = t.join(addr, &code, "Bo", Role::Player, Some(bo_token));
+    t.clients.remove(owner);
+    let proxy = start_slow_read_proxy(&rt, addr, 1024, Duration::from_millis(5));
+    let reloaded = t.join(proxy, &code, "Returning", Role::Player, Some(token));
+    let saw_gap = std::cell::Cell::new(false);
 
     t.until_idle(20, "reloaded player catches up", |t| {
         let c = &t.clients[reloaded];
@@ -355,8 +369,18 @@ fn turn_based_long_match_player_reload_catches_up_without_drop() {
             c.events
         );
         c.s.state() == &SessionState::Playing
-            && c.s.lockstep().is_some_and(|l| l.next_seq() >= target_seq)
+            && c.s.lockstep().is_some_and(|l| {
+                if l.next_seq() < target_seq {
+                    saw_gap.set(true);
+                    assert_eq!(l.local_turn(), None);
+                    assert!(!l.caught_up());
+                    false
+                } else {
+                    l.caught_up() && l.local_turn().is_some()
+                }
+            })
     });
+    assert!(saw_gap.get());
 
     let reconnects = t.clients[reloaded]
         .events

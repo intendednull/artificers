@@ -884,6 +884,7 @@ impl SnapshotEndpoint {
             seat: donor.then_some(SeatId(0)),
             token: None,
             lobby,
+            log_end: u32::MAX,
             log_from: self.session.lockstep().map_or(0, |ls| ls.next_seq()),
         });
         self.send(ServerMsg::Blob {
@@ -1236,6 +1237,7 @@ fn open_reconnect_beyond_ring_gates_the_old_world_as_soon_as_welcome_arrives() {
         seat: None,
         token: None,
         lobby,
+        log_end: u32::MAX,
         log_from: next + proto::LIVE_LOG_RING_BUNDLES as u32 + 1,
     });
     // A Welcome by itself is a legal WebSocket poll. No map or SnapshotPending yet.
@@ -1285,6 +1287,7 @@ fn open_map_interrupted_before_start_reassembles_from_offset_zero_after_reconnec
         token: None,
         lobby: lobby.clone(),
         log_from: 0,
+        log_end: u32::MAX,
     };
     let prefix = ServerMsg::Blob {
         hash,
