@@ -6363,7 +6363,7 @@ pub(crate) mod tests {
         let play = |room: &mut RoomHost<Loopback>, a: &mut Net, b: &mut Net| {
             let mut humans = [HumanFrame::default(), HumanFrame::default()];
             let mut seen = [const { std::collections::BTreeMap::new() }; 2];
-            for n in 0..900 {
+            for n in 0..1_400 {
                 room.pump(wall_ms());
                 for (k, net) in [&mut *a, &mut *b].into_iter().enumerate() {
                     humans[k].buttons = if n % 90 < 45 { sim::buttons::RIGHT } else { 0 };
