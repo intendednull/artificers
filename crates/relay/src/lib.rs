@@ -62,6 +62,10 @@ pub const DEFAULT_MAX_ROOMS: usize = 300;
 const CODE_DRAWS: usize = 8;
 /// Largest accepted `/internal/adopt` payload (covers `MAX_ROOM_BLOB_BYTES` 8 MiB + log + overhead).
 const MAX_ADOPT_BODY: usize = 12 * 1024 * 1024;
+/// Time limit for reading an incoming `/internal/adopt` body.
+const ADOPT_BODY_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Time limit for waiting on incoming handoff byte budget.
+const ADOPT_BUDGET_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -186,7 +190,7 @@ impl Relay {
         let app = Arc::new(App {
             room_limiter,
             rooms: Arc::clone(&rooms),
-            handoff_in: Arc::new(Semaphore::new(rooms::MAX_CONCURRENT_HANDOFFS)),
+            handoff_in: Arc::new(Semaphore::new(rooms::HANDOFF_BUDGET_BYTES)),
             owners: Owners::new(cfg.siblings.clone()),
             parties: Arc::clone(&parties),
             party_owners,
@@ -1176,32 +1180,36 @@ async fn owns(State(app): State<Arc<App>>, req: Request) -> Response {
 /// `POST /internal/adopt?room=<code>` or `POST /internal/adopt?party=<code>` (private listener
 /// ONLY): adopts an exported room or party from a draining sibling (tech §4.5, hub-spec §4.1).
 /// Registers before answering `200`. Never logs `body` (contains seat/member tokens & secrets).
-async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Body) -> Response {
+async fn adopt(State(app): State<Arc<App>>, uri: Uri, headers: HeaderMap, body: Body) -> Response {
     if query_param(uri.query(), "room").is_none() && query_param(uri.query(), "party").is_some() {
-        let Ok(bytes) = axum::body::to_bytes(body, MAX_PARTY_ADOPT_BODY).await else {
-            return (StatusCode::PAYLOAD_TOO_LARGE, "party handoff too large").into_response();
+        let bytes = match tokio::time::timeout(
+            ADOPT_BODY_READ_TIMEOUT,
+            axum::body::to_bytes(body, MAX_PARTY_ADOPT_BODY),
+        )
+        .await
+        {
+            Ok(Ok(b)) => b,
+            Ok(Err(_)) => {
+                return (StatusCode::PAYLOAD_TOO_LARGE, "party handoff too large").into_response();
+            }
+            Err(_) => {
+                return (StatusCode::REQUEST_TIMEOUT, "handoff body timed out").into_response();
+            }
         };
         return adopt_party(app, uri, bytes);
     }
     let Some(code) = query_param(uri.query(), "room").and_then(normalize_code) else {
         return (StatusCode::BAD_REQUEST, "bad room code").into_response();
     };
-    if app.rooms.draining() {
-        println!(
-            "relay: handoff machine={} outcome=refused(draining)",
-            app.machine_id
-        );
-        return (StatusCode::SERVICE_UNAVAILABLE, "draining").into_response();
-    }
-    if app.rooms.count() >= app.max_rooms {
-        println!(
-            "relay: handoff machine={} outcome=refused(capacity)",
-            app.machine_id
-        );
-        return (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response();
-    }
-    let Ok(_permit) = app.handoff_in.acquire().await else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "stopped").into_response();
+    let declared_len: usize = match headers.get(header::CONTENT_LENGTH) {
+        Some(v) => match v.to_str().ok().and_then(|s| s.trim().parse::<usize>().ok()) {
+            Some(n) if n <= MAX_ADOPT_BODY => n,
+            Some(_) => {
+                return (StatusCode::PAYLOAD_TOO_LARGE, "handoff too large").into_response();
+            }
+            None => return (StatusCode::BAD_REQUEST, "bad content-length").into_response(),
+        },
+        None => MAX_ADOPT_BODY,
     };
     if app.rooms.draining() {
         println!(
@@ -1217,8 +1225,42 @@ async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Body) -> Response {
         );
         return (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response();
     }
-    let Ok(body) = axum::body::to_bytes(body, MAX_ADOPT_BODY).await else {
-        return (StatusCode::PAYLOAD_TOO_LARGE, "handoff too large").into_response();
+    let weight = declared_len.clamp(rooms::MIN_HANDOFF_BYTES, rooms::HANDOFF_BUDGET_BYTES) as u32;
+    let Ok(Ok(_permit)) = tokio::time::timeout(
+        ADOPT_BUDGET_WAIT_TIMEOUT,
+        app.handoff_in.acquire_many(weight),
+    )
+    .await
+    else {
+        return (StatusCode::SERVICE_UNAVAILABLE, "handoff busy").into_response();
+    };
+    if app.rooms.draining() {
+        println!(
+            "relay: handoff machine={} outcome=refused(draining)",
+            app.machine_id
+        );
+        return (StatusCode::SERVICE_UNAVAILABLE, "draining").into_response();
+    }
+    if app.rooms.count() >= app.max_rooms {
+        println!(
+            "relay: handoff machine={} outcome=refused(capacity)",
+            app.machine_id
+        );
+        return (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response();
+    }
+    let body = match tokio::time::timeout(
+        ADOPT_BODY_READ_TIMEOUT,
+        axum::body::to_bytes(body, declared_len.min(MAX_ADOPT_BODY)),
+    )
+    .await
+    {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(_)) => {
+            return (StatusCode::PAYLOAD_TOO_LARGE, "handoff too large").into_response();
+        }
+        Err(_) => {
+            return (StatusCode::REQUEST_TIMEOUT, "handoff body timed out").into_response();
+        }
     };
     let cfg = app.rooms.room_config(code.clone());
     let now = app.rooms.clock.now();

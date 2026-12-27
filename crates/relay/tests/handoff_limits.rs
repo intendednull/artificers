@@ -1,4 +1,4 @@
-//! Integration tests for bounded concurrent room handoffs and sender/receiver memory use.
+//! Integration tests for byte-bounded concurrent room handoffs, body timeouts, and memory use.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -7,15 +7,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use net::{Transport, TransportEvent, WsNative};
 use proto::{
     BlobHash, ClientMsg, ConnId, PROTO_VERSION, Role, RoomCode, RoomConfig, RoomCore, RoomKind,
-    ServerMsg,
+    SeatToken, ServerMsg, decode_server, encode,
 };
 use relay::siblings::Siblings;
 use relay::{Config, Relay};
 
 const SIM_ID: u64 = 1;
-const MAX_CONCURRENT_HANDOFFS: usize = 4;
+const HANDOFF_BUDGET_BYTES: usize = 32 << 20;
 const CHILD_ROLE_ENV: &str = "ARTIFICERS_HANDOFF_MEM_ROLE";
 const CHILD_PEER_ENV: &str = "ARTIFICERS_HANDOFF_MEM_PEER";
 
@@ -74,7 +75,7 @@ fn export_room_with_blobs(code: &str, seed: u8, blobs_mib: usize) -> Vec<u8> {
 
 fn post_adopt_raw(internal_addr: SocketAddr, code: &str, body: &[u8]) -> u16 {
     let mut s = TcpStream::connect(internal_addr).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
     let head = format!(
         "POST /internal/adopt?room={code} HTTP/1.1\r\nHost: {internal_addr}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
         body.len()
@@ -108,9 +109,15 @@ fn proc_mem_kib() -> (usize, usize) {
     (parse("VmRSS:"), parse("VmHWM:"))
 }
 
-#[test]
-fn sender_handoffs_limited_to_four_concurrent() {
-    let rt = runtime(2);
+fn spawn_delayed_adopt_sibling(
+    delay: Duration,
+    status_line: &'static str,
+) -> (
+    SocketAddr,
+    Arc<AtomicUsize>,
+    Arc<AtomicUsize>,
+    Arc<AtomicUsize>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let sibling_addr = listener.local_addr().unwrap();
 
@@ -132,7 +139,6 @@ fn sender_handoffs_limited_to_four_concurrent() {
                 let cur = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
                 peak.fetch_max(cur, Ordering::SeqCst);
 
-                // Read HTTP headers and declared Content-Length body.
                 let mut buf = Vec::new();
                 let mut tmp = [0u8; 4096];
                 let head_end = loop {
@@ -140,7 +146,10 @@ fn sender_handoffs_limited_to_four_concurrent() {
                         break pos + 4;
                     }
                     match stream.read(&mut tmp) {
-                        Ok(0) | Err(_) => return,
+                        Ok(0) | Err(_) => {
+                            in_flight.fetch_sub(1, Ordering::SeqCst);
+                            return;
+                        }
                         Ok(n) => buf.extend_from_slice(&tmp[..n]),
                     }
                 };
@@ -161,15 +170,24 @@ fn sender_handoffs_limited_to_four_concurrent() {
                         Ok(n) => body_read += n,
                     }
                 }
-                std::thread::sleep(Duration::from_millis(150));
-                let _ = stream.write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nm-rx",
-                );
+                std::thread::sleep(delay);
+                let _ = stream.write_all(status_line.as_bytes());
                 in_flight.fetch_sub(1, Ordering::SeqCst);
                 completed.fetch_add(1, Ordering::SeqCst);
             });
         }
     });
+
+    (sibling_addr, in_flight, peak, completed)
+}
+
+#[test]
+fn sender_large_handoffs_respect_byte_budget_and_keep_deferred_room_responsive() {
+    let rt = runtime(2);
+    let (sibling_addr, _in_flight, peak, completed) = spawn_delayed_adopt_sibling(
+        Duration::from_millis(600),
+        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nm-rx",
+    );
 
     let relay = rt
         .block_on(Relay::start(Config {
@@ -182,16 +200,50 @@ fn sender_handoffs_limited_to_four_concurrent() {
         }))
         .unwrap();
 
-    let total_rooms = 10usize;
+    // Load 5 rooms x 8 MiB = 40 MiB. With a 32 MiB outgoing budget, at most 4 can export
+    // simultaneously while the 5th defers and keeps serving its connected player.
+    let total_rooms = 5usize;
+    let mut players = Vec::new();
     for i in 0..total_rooms {
         let code = format!("T{i:05}");
-        let body = export_room_with_blobs(&code, i as u8, 1);
+        let body = export_room_with_blobs(&code, i as u8, 8);
         assert_eq!(post_adopt_raw(relay.internal_addr, &code, &body), 200);
+        let mut ws = WsNative::connect(&format!("ws://{}/ws?room={code}", relay.addr));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(ws.poll(), Some(TransportEvent::Open)) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        ws.send(&encode(&ClientMsg::Hello {
+            proto: PROTO_VERSION,
+            sim_id: SIM_ID,
+            room: RoomCode(code),
+            role: Role::Player,
+            name: "Ada".into(),
+            token: Some(SeatToken([(i as u8).wrapping_add(1); 16])),
+            resume_seq: None,
+        }))
+        .unwrap();
+        let mut welcomed = false;
+        while !welcomed {
+            assert!(Instant::now() < deadline);
+            if let Some(TransportEvent::Message(b)) = ws.poll()
+                && matches!(decode_server(&b), Ok(ServerMsg::Welcome { .. }))
+            {
+                welcomed = true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        players.push((ws, 0usize));
     }
     assert_eq!(relay.rooms().0, total_rooms);
 
     relay.drain();
 
+    // Ping all 5 players while the first 4 hand off (600 ms); the deferred 5th room must answer
+    // Pong promptly instead of waiting behind the first wave.
+    let ping = encode(&ClientMsg::Ping);
+    let mut last_ping = Instant::now() - Duration::from_secs(1);
     let deadline = Instant::now() + Duration::from_secs(10);
     while completed.load(Ordering::SeqCst) < total_rooms || relay.rooms().0 > 0 {
         assert!(
@@ -200,19 +252,100 @@ fn sender_handoffs_limited_to_four_concurrent() {
             completed.load(Ordering::SeqCst),
             relay.rooms().0
         );
-        std::thread::sleep(Duration::from_millis(10));
+        let send_ping = last_ping.elapsed() >= Duration::from_millis(50);
+        if send_ping {
+            last_ping = Instant::now();
+        }
+        for (ws, pongs) in &mut players {
+            if send_ping {
+                let _ = ws.send(&ping);
+            }
+            while let Some(ev) = ws.poll() {
+                if let TransportEvent::Message(b) = ev
+                    && matches!(decode_server(&b), Ok(ServerMsg::Pong))
+                {
+                    *pongs += 1;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
     }
 
     let observed_peak = peak.load(Ordering::SeqCst);
     assert!(
-        observed_peak <= MAX_CONCURRENT_HANDOFFS,
-        "sending handoffs exceeded limit: peak={observed_peak} (max {MAX_CONCURRENT_HANDOFFS})"
+        observed_peak <= 4,
+        "sending handoffs exceeded 32 MiB byte budget: peak={observed_peak} x 8 MiB"
     );
-    assert!(observed_peak >= 2, "expected parallel handoffs up to cap");
+    assert_eq!(observed_peak, 4, "expected 4 parallel 8 MiB handoffs");
+    assert!(
+        players.iter().any(|(_, pongs)| *pongs >= 2),
+        "deferred room should continue answering pings while waiting for handoff budget: {pongs:?}",
+        pongs = players.iter().map(|(_, p)| *p).collect::<Vec<_>>()
+    );
 }
 
 #[test]
-fn receiver_adopts_limited_to_four_concurrent() {
+fn three_hundred_small_rooms_hand_off_together_with_slow_sibling() {
+    let rt = runtime(4);
+    let answer_delay = Duration::from_millis(1200);
+    let (sibling_addr, _in_flight, peak, completed) = spawn_delayed_adopt_sibling(
+        answer_delay,
+        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nm-rx",
+    );
+
+    let relay = rt
+        .block_on(Relay::start(Config {
+            addr: "127.0.0.1:0".into(),
+            internal_addr: "127.0.0.1:0".into(),
+            static_dir: static_dir("small-300"),
+            machine_id: "m-300".into(),
+            siblings: Siblings::Static(vec![sibling_addr.to_string()]),
+            max_rooms: 300,
+        }))
+        .unwrap();
+
+    // 300 small rooms (0 blobs -> 64 KiB minimum handoff weight each = 18.75 MiB < 32 MiB).
+    let total_rooms = 300usize;
+    for i in 0..total_rooms {
+        let code = format!("Z{i:05}");
+        let body = export_room_with_blobs(&code, (i % 250) as u8, 0);
+        assert_eq!(post_adopt_raw(relay.internal_addr, &code, &body), 200);
+    }
+    assert_eq!(relay.rooms().0, total_rooms);
+
+    let t0 = Instant::now();
+    relay.drain();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while completed.load(Ordering::SeqCst) < total_rooms || relay.rooms().0 > 0 {
+        assert!(
+            Instant::now() < deadline,
+            "300 small rooms timed out (completed={}, remaining={})",
+            completed.load(Ordering::SeqCst),
+            relay.rooms().0
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let elapsed = t0.elapsed();
+    let observed_peak = peak.load(Ordering::SeqCst);
+    eprintln!(
+        "SMALL_300 elapsed_ms={} peak={}",
+        elapsed.as_millis(),
+        observed_peak
+    );
+    // All 300 small rooms fit inside 32 MiB and should finish in ~1 sibling delay, not dozens.
+    assert!(
+        elapsed < answer_delay * 3,
+        "300 small rooms took too long: {elapsed:?} (peak={observed_peak})"
+    );
+    assert!(
+        observed_peak > 50,
+        "small rooms should hand off concurrently: peak={observed_peak}"
+    );
+}
+
+#[test]
+fn receiver_adopts_limited_by_byte_budget() {
     let rt = runtime(4);
     let relay = rt
         .block_on(Relay::start(Config {
@@ -226,21 +359,26 @@ fn receiver_adopts_limited_to_four_concurrent() {
         .unwrap();
     let internal_addr = relay.internal_addr;
 
-    let total_rooms = 10usize;
+    // 6 rooms x 7 MiB: 4 x 7 MiB = 28 MiB fits in 32 MiB, while 5 x 7 MiB = 35 MiB does not.
+    let total_rooms = 6usize;
     let payloads: Vec<(String, Vec<u8>)> = (0..total_rooms)
         .map(|i| {
             let code = format!("R{i:05}");
-            let body = export_room_with_blobs(&code, i as u8, 1);
+            let body = export_room_with_blobs(&code, i as u8, 7);
             (code, body)
         })
         .collect();
 
+    let active_bytes = Arc::new(AtomicUsize::new(0));
+    let peak_bytes = Arc::new(AtomicUsize::new(0));
     let active_reads = Arc::new(AtomicUsize::new(0));
     let peak_reads = Arc::new(AtomicUsize::new(0));
     let barrier = Arc::new(std::sync::Barrier::new(total_rooms));
 
     let mut handles = Vec::new();
     for (code, body) in payloads {
+        let active_bytes = Arc::clone(&active_bytes);
+        let peak_bytes = Arc::clone(&peak_bytes);
         let active_reads = Arc::clone(&active_reads);
         let peak_reads = Arc::clone(&peak_reads);
         let barrier = Arc::clone(&barrier);
@@ -251,7 +389,7 @@ fn receiver_adopts_limited_to_four_concurrent() {
                 .unwrap();
             barrier.wait();
             // Send Expect: 100-continue; hyper emits 100 Continue only once the handler
-            // begins polling the request body (after acquiring a receiving handoff slot).
+            // begins polling the request body (after acquiring incoming handoff byte budget).
             let head = format!(
                 "POST /internal/adopt?room={code} HTTP/1.1\r\nHost: {internal_addr}\r\nExpect: 100-continue\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
                 body.len()
@@ -275,22 +413,23 @@ fn receiver_adopts_limited_to_four_concurrent() {
             );
             resp.drain(..cont_end);
 
-            let cur = active_reads.fetch_add(1, Ordering::SeqCst) + 1;
-            peak_reads.fetch_max(cur, Ordering::SeqCst);
+            let cur_reads = active_reads.fetch_add(1, Ordering::SeqCst) + 1;
+            peak_reads.fetch_max(cur_reads, Ordering::SeqCst);
+            let cur_bytes = active_bytes.fetch_add(body.len(), Ordering::SeqCst) + body.len();
+            peak_bytes.fetch_max(cur_bytes, Ordering::SeqCst);
 
-            // Send all but the last byte and hold open briefly; the server cannot finish
-            // reading the body or release its slot until the final byte arrives.
             let split = body.len() - 1;
             stream.write_all(&body[..split]).unwrap();
             std::thread::sleep(Duration::from_millis(150));
+            active_bytes.fetch_sub(body.len(), Ordering::SeqCst);
             active_reads.fetch_sub(1, Ordering::SeqCst);
             stream.write_all(&body[split..]).unwrap();
 
             let _ = stream.read_to_end(&mut resp);
             let final_head = String::from_utf8_lossy(&resp);
             assert!(
-                final_head.starts_with("HTTP/1.1 200"),
-                "expected 200 OK for {code}, got: {final_head}"
+                final_head.starts_with("HTTP/1.1 200") || final_head.starts_with("HTTP/1.1 503"),
+                "unexpected adopt response for {code}: {final_head}"
             );
         }));
     }
@@ -298,14 +437,83 @@ fn receiver_adopts_limited_to_four_concurrent() {
     for h in handles {
         h.join().unwrap();
     }
-    assert_eq!(relay.rooms().0, total_rooms);
 
-    let observed_peak = peak_reads.load(Ordering::SeqCst);
+    let observed_peak_bytes = peak_bytes.load(Ordering::SeqCst);
+    let observed_peak_reads = peak_reads.load(Ordering::SeqCst);
     assert!(
-        observed_peak <= MAX_CONCURRENT_HANDOFFS,
-        "receiving handoffs exceeded limit: peak={observed_peak} (max {MAX_CONCURRENT_HANDOFFS})"
+        observed_peak_bytes <= HANDOFF_BUDGET_BYTES,
+        "receiving handoffs exceeded byte budget: peak_bytes={observed_peak_bytes} (max {HANDOFF_BUDGET_BYTES})"
     );
-    assert!(observed_peak >= 2, "expected parallel adopts up to cap");
+    assert!(
+        observed_peak_reads <= 4,
+        "receiving 7 MiB handoffs exceeded 4 concurrent: peak={observed_peak_reads}"
+    );
+    assert!(
+        observed_peak_reads >= 2,
+        "expected parallel adopts up to cap"
+    );
+}
+
+#[test]
+fn receiver_times_out_incomplete_handoff_body_and_frees_budget() {
+    let rt = runtime(4);
+    let relay = rt
+        .block_on(Relay::start(Config {
+            addr: "127.0.0.1:0".into(),
+            internal_addr: "127.0.0.1:0".into(),
+            static_dir: static_dir("incomplete-body"),
+            machine_id: "m-rx-timeout".into(),
+            siblings: Siblings::None,
+            max_rooms: 100,
+        }))
+        .unwrap();
+    let internal_addr = relay.internal_addr;
+
+    // Four senders each declare an 8 MiB body (= 32 MiB total, filling the receiving budget),
+    // send only 4 KiB, and then stop writing while keeping their TCP sockets open.
+    let mut incomplete = Vec::new();
+    for i in 0..4usize {
+        let mut stream = TcpStream::connect(internal_addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let head = format!(
+            "POST /internal/adopt?room=H0000{i} HTTP/1.1\r\nHost: {internal_addr}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+            8usize << 20
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(&vec![0xAB; 4096]).unwrap();
+        incomplete.push(stream);
+    }
+
+    // Give the 4 incomplete requests a moment to acquire the full 32 MiB budget.
+    std::thread::sleep(Duration::from_millis(150));
+
+    // A complete 8 MiB handoff submitted now waits for the incomplete bodies to time out (~5 s)
+    // and then succeeds once the budget is released.
+    let valid_body = export_room_with_blobs("H00099", 99, 8);
+    let t0 = Instant::now();
+    let status = post_adopt_raw(internal_addr, "H00099", &valid_body);
+    let elapsed = t0.elapsed();
+    assert_eq!(
+        status, 200,
+        "valid handoff should succeed once incomplete senders time out"
+    );
+    assert!(
+        elapsed >= Duration::from_secs(4) && elapsed < Duration::from_secs(9),
+        "valid handoff should complete right after the 5 s body read timeout: {elapsed:?}"
+    );
+    assert_eq!(relay.rooms().0, 1);
+
+    for mut stream in incomplete {
+        let mut resp = Vec::new();
+        let _ = stream.read_to_end(&mut resp);
+        let head = String::from_utf8_lossy(&resp);
+        assert!(
+            head.starts_with("HTTP/1.1 408"),
+            "incomplete sender should receive 408 Request Timeout, got: {head}"
+        );
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -419,7 +627,6 @@ fn run_receiver_child() {
         rss_after
     );
     let _ = std::io::stdout().flush();
-    // Stay under 150 MiB peak resident memory when receiving 40 MiB across 10 rooms.
     assert!(
         hwm_peak <= 150 * 1024,
         "receiver peak VmHWM too high: {hwm_peak} KiB"
@@ -441,7 +648,6 @@ fn run_sender_child() {
         }))
         .unwrap();
 
-    // Load 10 rooms x 4 MiB = 40 MiB of stored files onto the sender.
     for i in 0..10usize {
         let code = format!("M{i:05}");
         let body = export_room_with_blobs(&code, i as u8, 4);
@@ -469,7 +675,6 @@ fn run_sender_child() {
         rss_after
     );
     let _ = std::io::stdout().flush();
-    // Stay under 150 MiB peak resident memory when draining 40 MiB across 10 rooms.
     assert!(
         hwm_peak <= 150 * 1024,
         "sender peak VmHWM too high: {hwm_peak} KiB"

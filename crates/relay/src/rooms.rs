@@ -29,8 +29,10 @@ pub const OPEN_SESSION_EMPTY_TTL_MS: u64 = 5_000;
 /// Maximum wait after SIGTERM before a room in play is handed off without waiting for the next
 /// turn-hash quorum (tech §4.5).
 pub const HANDOFF_DEADLINE_MS: u64 = 20_000;
-/// Maximum number of room handoffs exported or adopted concurrently per Machine.
-pub(crate) const MAX_CONCURRENT_HANDOFFS: usize = 4;
+/// Total byte budget for concurrent room handoffs exported or adopted per Machine.
+pub(crate) const HANDOFF_BUDGET_BYTES: usize = 32 << 20;
+/// Minimum byte weight reserved for one room handoff.
+pub(crate) const MIN_HANDOFF_BYTES: usize = 64 << 10;
 /// Room tasks pump at least this often (deadlines, silence) even without traffic.
 const TICK: Duration = Duration::from_millis(100);
 
@@ -201,7 +203,7 @@ impl Rooms {
         let (tx, mut rx) = mpsc::unbounded_channel::<Spawn>();
         let rooms = Arc::new(Rooms {
             accounts: Accounts::default(),
-            handoff_out: Arc::new(Semaphore::new(MAX_CONCURRENT_HANDOFFS)),
+            handoff_out: Arc::new(Semaphore::new(HANDOFF_BUDGET_BYTES)),
             map: Mutex::new(BTreeMap::new()),
             spawn: tx,
             draining: AtomicBool::new(false),
@@ -501,25 +503,32 @@ struct DrainState {
     fallback: bool,
 }
 
+enum HandoffResult {
+    /// Handed off (or ambiguous); room task exits.
+    Done,
+    /// No sibling accepted; room keeps running locally until `kill_timeout`.
+    Fallback,
+    /// Outgoing handoff byte budget is full; room keeps running and retries next pump.
+    Deferred,
+}
+
 /// Exports the room, posts it to a sibling, and on `Adopted` or `Ambiguous` deletes the room and
-/// closes every socket (returning `true` so `room_task` exits). On `Refused`, returns `false` so
-/// the room keeps running locally until `kill_timeout`.
+/// closes every socket (returning [`HandoffResult::Done`] so `room_task` exits). When the outgoing
+/// handoff byte budget is full, returns [`HandoffResult::Deferred`] without blocking the room task.
 async fn try_handoff(
     rooms: &Rooms,
     code: &str,
     host: &mut RoomHost<ChanTransport>,
     joins: &mut mpsc::Receiver<ChanTransport>,
     now: u64,
-) -> bool {
-    let Ok(_permit) = rooms.handoff_out.acquire().await else {
-        return false;
+) -> HandoffResult {
+    let weight = host
+        .room()
+        .file_bytes()
+        .clamp(MIN_HANDOFF_BYTES, HANDOFF_BUDGET_BYTES) as u32;
+    let Ok(_permit) = rooms.handoff_out.try_acquire_many(weight) else {
+        return HandoffResult::Deferred;
     };
-    let now = now.max(
-        rooms
-            .clock
-            .now()
-            .saturating_add(rooms.clock_offset_ms.load(Ordering::Relaxed)),
-    );
     let bytes = host.room().export(now);
     let timeout = Duration::from_millis(rooms.adopt_timeout_ms.load(Ordering::Relaxed));
     let outcome = rooms
@@ -543,14 +552,14 @@ async fn try_handoff(
             while let Ok(mut t) = joins.try_recv() {
                 t.close();
             }
-            true
+            HandoffResult::Done
         }
         AdoptOutcome::Refused => {
             println!(
                 "relay: handoff machine={} outcome=refused(fallback)",
                 rooms.machine_id
             );
-            false
+            HandoffResult::Fallback
         }
     }
 }
@@ -648,22 +657,28 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                         handoff_pending.store(false, Ordering::SeqCst);
                     }
                     RoomPhase::Lobby => {
-                        if try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
-                            return;
+                        match try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
+                            HandoffResult::Done => return,
+                            HandoffResult::Fallback => {
+                                ds.fallback = true;
+                                handoff_pending.store(false, Ordering::SeqCst);
+                            }
+                            HandoffResult::Deferred => {}
                         }
-                        ds.fallback = true;
-                        handoff_pending.store(false, Ordering::SeqCst);
                     }
                     RoomPhase::Playing { turn, .. } => {
                         let quorum_reached = ds.start_turn.is_some_and(|t0| turn != t0);
                         let deadline_hit = now.saturating_sub(ds.since)
                             >= rooms.handoff_deadline_ms.load(Ordering::Relaxed);
                         if quorum_reached || deadline_hit || host.room().player_connections() == 0 {
-                            if try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
-                                return;
+                            match try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
+                                HandoffResult::Done => return,
+                                HandoffResult::Fallback => {
+                                    ds.fallback = true;
+                                    handoff_pending.store(false, Ordering::SeqCst);
+                                }
+                                HandoffResult::Deferred => {}
                             }
-                            ds.fallback = true;
-                            handoff_pending.store(false, Ordering::SeqCst);
                         }
                     }
                     RoomPhase::Live { tick, .. } => {
@@ -676,11 +691,14 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                             || deadline_hit
                             || host.room().player_connections() == 0
                         {
-                            if try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
-                                return;
+                            match try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
+                                HandoffResult::Done => return,
+                                HandoffResult::Fallback => {
+                                    ds.fallback = true;
+                                    handoff_pending.store(false, Ordering::SeqCst);
+                                }
+                                HandoffResult::Deferred => {}
                             }
-                            ds.fallback = true;
-                            handoff_pending.store(false, Ordering::SeqCst);
                         }
                     }
                 }
