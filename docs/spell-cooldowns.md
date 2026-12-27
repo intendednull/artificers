@@ -41,9 +41,9 @@ These are the current results for [the five starter books](../content/workshop.j
 | Ignis | Burning Veil | 16 | 16 | 0 | 30s | 6 |
 | Ignis | Crater Fan | 22 | 22 | 0 | 33s | 7 |
 | Ignis | Caldera | 21 | 21 | 0 | 32.5s | 7 |
-| Volta | Ice Pen | 4 | 4 | 0 | 1.2s | 0 |
+| Volta | Ice Pen | 8 | 8 | 0 | 10s | 2 |
 | Volta | Flood | 8 | 8 | 0 | 10s | 2 |
-| Volta | Arc | 15 | 7 | 2 | 1.2s | 0 |
+| Volta | Arc | 11 | 7 | 1 | 2.5s | 1 |
 | Volta | Wire Cutter | 10 | 10 | 0 | 15s | 3 |
 | Volta | Shock Flask | 14 | 14 | 0 | 25s | 5 |
 | Volta | Chain Fork | 27 | 27 | 0 | 35.5s | 7 |
