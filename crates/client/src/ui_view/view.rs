@@ -2383,6 +2383,25 @@ fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
 const TOUCH_SLOT: f32 = 44.;
 const TOUCH_SLOT_GAP: f32 = 2.;
 
+/// Least width of a spell's tab on a phone. It is 44 px high, and 44 wide where there is room.
+const TOUCH_TAB_MIN: f32 = 40.;
+
+/// Width of each of the seven spell tabs: all in one row, or four and three below each other between
+/// very wide cutouts.
+fn spell_tab_width(row: f32) -> f32 {
+    let fit = |n: f32| ((row - (n - 1.) * TOUCH_SLOT_GAP) / n).floor();
+    if fit(7.) >= TOUCH_TAB_MIN {
+        fit(7.)
+    } else {
+        fit(4.)
+    }
+}
+
+/// Width inside the left half of a phone's Workshop, without the panel's border and padding.
+fn forge_row(usable_width: f32) -> f32 {
+    usable_width * 0.5 - 2. * 5.
+}
+
 /// How many tools of the Workshop's top row go behind one button, so that Back and Save always
 /// stay on the screen. The whole row needs 650 px, which a phone with cutouts may not have.
 pub(super) fn tools_without_room(usable_width: f32) -> usize {
@@ -2396,9 +2415,7 @@ pub(super) fn tools_without_room(usable_width: f32) -> usize {
 
 /// How many runes fit beside both arrows in the left half of a phone's Workshop.
 pub(super) fn rail_room(usable_width: f32) -> usize {
-    // Half the width without the panel's border and padding.
-    let row = usable_width * 0.5 - 2. * 5.;
-    let cells = (row + TOUCH_SLOT_GAP) / (TOUCH_SLOT + TOUCH_SLOT_GAP);
+    let cells = (forge_row(usable_width) + TOUCH_SLOT_GAP) / (TOUCH_SLOT + TOUCH_SLOT_GAP);
     (cells.floor() as usize).saturating_sub(2)
 }
 
@@ -2415,16 +2432,19 @@ fn spawn_forge_left_compact(
         .filter(|(_, id, _)| id.as_str().starts_with("tab.craft.spell."))
         .collect();
     if !spell_tabs.is_empty() {
+        let width = spell_tab_width(forge_row(ctx.usable_viewport().x));
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(2.0),
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(TOUCH_SLOT_GAP),
+            row_gap: Val::Px(TOUCH_SLOT_GAP),
             flex_shrink: 0.0,
             ..default()
         })
         .with_children(|row| {
             for (_, id, n) in spell_tabs {
-                spawn_forge_compact_tab(row, ctx, id, n, live);
+                spawn_forge_compact_tab(row, ctx, id, n, width, live);
             }
         });
     }
@@ -2842,6 +2862,7 @@ fn spawn_forge_compact_tab(
     ctx: &BuildCtx,
     id: &QaId,
     n: &UiNode,
+    width: f32,
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
@@ -2879,9 +2900,8 @@ fn spawn_forge_compact_tab(
     };
     let mut e = row.spawn((
         Node {
-            flex_grow: 1.0,
-            flex_basis: Val::Px(0.0),
-            min_width: Val::Px(44.0),
+            width: Val::Px(width),
+            flex_shrink: 0.0,
             height: Val::Px(44.0),
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::Center,
