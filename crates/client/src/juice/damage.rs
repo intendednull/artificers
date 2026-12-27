@@ -258,7 +258,7 @@ pub(super) fn draw(
         let mut fixture=SimClock::default();
         let mut events=Vec::new();
         for (i,a) in actors.artificers.iter().enumerate() {
-            for (s,amount) in SIGNS.iter().zip([30,8,4,10,4]).take(if i==0{5}else{1}){
+            for (s,amount) in SIGNS.iter().zip([30,8,7,10,4]).take(if i==0{5}else{1}){
                 events.push(SimEvent::Damage{artificer:a.id,at:a.pos,amount,kind:s.kind,cause:sim::DamageCause::Blast,by:None,ticked:true});
             }
             if i==1 {events.push(SimEvent::Knockout{artificer:a.id,at:a.pos});}

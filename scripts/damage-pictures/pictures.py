@@ -13,6 +13,8 @@ for name in sys.argv[2:]:
         seat.shot(tag)
     click('station.hub.crafting','tab.craft.spell.4')
     shot('workshop')
+    click("tab.craft.preset.4","tab.craft.spell.0")
+    shot("charged-mist")
     click('btn.craft.cancel','station.hub.simulator','btn.title.quick_duel','btn.lobby.toggle_ready','btn.lobby.start_match')
     seat.send(op='wait',until={'node':'btn.hud.pause'},timeout_ms=30000)
     shot('damage')
