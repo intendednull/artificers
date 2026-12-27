@@ -1419,13 +1419,15 @@ fn a_status_hurts_in_its_victim_s_own_turn_only() {
         think_and_pass(&mut sim, 0);
         assert_eq!(
             wiz(&sim, me).hp,
-            100,
-            "caught fire in this turn, hurts from the next"
+            90,
+            "caught fire as their turn's clock began"
         );
-        for _ in 0..players {
+        for _ in 1..players {
             think_and_pass(&mut sim, 0);
         }
-        assert_eq!(wiz(&sim, me).hp, 90, "{players} players");
+        assert_eq!(wiz(&sim, me).hp, 90, "not in the others' turns");
+        think_and_pass(&mut sim, 0);
+        assert_eq!(wiz(&sim, me).hp, 80, "{players} players");
     }
     let (mut sim, me) = start(2, 10);
     for _ in 0..3 {

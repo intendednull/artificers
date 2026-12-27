@@ -2862,6 +2862,7 @@ mod tests {
                 .field
                 .form(element)
                 .map_or(Infusion::default(), Infusion::from_form);
+            let mut harms = vec![];
             for _ in 0..30 {
                 sim.emit_cloud(
                     Vapor::Reactive(GasSpecies::Brine),
@@ -2871,11 +2872,15 @@ mod tests {
                     GAS_DENS_MAX,
                     (0, infusion),
                 );
+                harms = sim
+                    .cloud_harm(&sim.state.artificers[0])
+                    .into_iter()
+                    .flatten()
+                    .collect();
                 sim.step_gas(&mut Vec::new());
                 sim.state.tick += 1;
             }
             let w = &sim.state.artificers[0];
-            let harms: Vec<_> = sim.cloud_harm(w).into_iter().flatten().collect();
             assert!(
                 !harms.is_empty() && harms.iter().all(|h| (h.kind, h.hit) == (kind, 4)),
                 "{element:?}: {harms:?}"
