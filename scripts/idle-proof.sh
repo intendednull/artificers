@@ -60,8 +60,10 @@ until all_are stopped; do
   sleep 15
 done
 say "all stopped $(($(date +%s) - left)) s after everyone left"
+# Fly leaves out an exit code of 0 and a requested stop of false.
 exits=$(machines | jq -c --argjson from "$((began * 1000))" '.[] | {id, exit: ([.events[]? | select(.type == "exit" and .timestamp >= $from)][0]
-  | {at: (.timestamp / 1000 | todate), code: .request.exit_event.exit_code, told_to: .request.exit_event.requested_stop})}')
+  | select(.request.exit_event) | {at: (.timestamp / 1000 | todate), code: (.request.exit_event.exit_code // 0),
+     told_to: (.request.exit_event.requested_stop // false)})}')
 echo "$exits"
 jq -es 'length >= 2 and all(.[]; .exit.code == 0 and .exit.told_to == false)' <<<"$exits" >/dev/null || {
   echo "idle-proof: FAIL: a Machine did not stop by itself with exit code 0" >&2; exit 1; }
