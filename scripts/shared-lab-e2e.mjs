@@ -10,6 +10,7 @@ import { installAudit, coverCodes } from './party-e2e.mjs';
 import { matchKeepsRunning } from './feedback-e2e.mjs';
 import { assertLabHome } from './hub-e2e.mjs';
 import { describeTrace, installTrace } from './page-trace.mjs';
+import { tapTouch } from './walk-input.mjs';
 
 const HOME = 'screen.title';
 const HUD = 'screen.match_hud';
@@ -61,7 +62,7 @@ function recordConnections() {
 }
 
 export async function runSharedLab({
-  send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long, mobile, safeArea, inspectLayout,
+  send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long, meet = false, mobile, safeArea, inspectLayout,
 }) {
   const contexts = [];
   const pages = [];
@@ -227,8 +228,9 @@ export async function runSharedLab({
     buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1,
   });
 
-  // Keep one finger from touchdown through release, including the held
-  // frame before a slingshot drag. Never fall back to a mouse click.
+  // A tap goes down and up at once: waiting for frames in between turned it into a long press on a slow page.
+  // A drag keeps one finger from touchdown through release, including the held frame before a slingshot
+  // drag. Never fall back to a mouse click.
   async function gesture(p, from, to) {
     const id = p.nextFinger++;
     const touch = (type, point) => p.send('Input.dispatchTouchEvent', {
@@ -238,15 +240,14 @@ export async function runSharedLab({
         force: type === 'touchEnd' ? 0 : 1,
       }],
     });
+    if (!to) return tapTouch(from, (type, [point]) => touch(type, point), () => frames(p));
     await touch('touchStart', from);
     try {
       await frames(p);
-      if (to) {
-        await touch('touchMove', to);
-        await frames(p);
-      }
+      await touch('touchMove', to);
+      await frames(p);
     } finally {
-      await touch('touchEnd', to ?? from);
+      await touch('touchEnd', to);
     }
     await frames(p);
   }
@@ -284,21 +285,21 @@ export async function runSharedLab({
     await frames(p);
   }
 
-  async function renameBook(p, value) {
-    const id = 'input.craft.book_name';
+  async function type(p, id, value) {
     await hit(p, id);
-    requireState(await p.eval('window.__artificers_ui.view().focus') === id, 'Book field did not take focus');
+    requireState(await p.eval('window.__artificers_ui.view().focus') === id, 'Text field did not take focus');
     const key = async (code, key, vk, text) => {
       const event = { code, key, windowsVirtualKeyCode: vk };
       await p.send('Input.dispatchKeyEvent', { ...event, type: 'keyDown', text });
       await p.send('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
     };
-    for (const _ of (await p.snap()).nodes[id].value) await key('Backspace', 'Backspace', 8);
-    for (const ch of value) await key('Key' + ch.toUpperCase(), ch, ch.toUpperCase().charCodeAt(0), ch);
+    for (const _ of (await p.snap()).nodes[id].value ?? '') await key('Backspace', 'Backspace', 8);
+    for (const ch of value) await key((/\d/.test(ch) ? 'Digit' : 'Key') + ch.toUpperCase(), ch, ch.toUpperCase().charCodeAt(0), ch);
     await key('Tab', 'Tab', 9);
     await frames(p);
-    requireState((await p.snap()).nodes[id]?.value === value, 'Typing the book name failed');
+    requireState((await p.snap()).nodes[id]?.value === value, 'Typing into a field failed');
   }
+  const renameBook = (p, value) => type(p, 'input.craft.book_name', value);
 
   async function seated(group, kind, previous) {
     return until(`${group.length} seats in ${kind}`, async () => {
@@ -600,7 +601,137 @@ export async function runSharedLab({
     for (const s of homes) assertLabHome(s, true);
   }
 
+  // Everyone in view must have everyone's body in the same room within a few seconds.
+  const MEET_MS = Number(process.env.MEET_MS ?? 10000);
+  const meetings = [];
+  async function meeting(group, why, since = Date.now()) {
+    const states = await seated(group, 'lab');
+    const ms = Date.now() - since;
+    meetings.push([why, ms]);
+    log(`${why}: ${group.length} see each other after ${(ms / 1000).toFixed(1)}s`);
+    await checkpoint(group, 'lab', states);
+    for (const p of group) await labels(p, group.length - 1, []);
+  }
+  // Builds from before the labels have no report of them; the live game may be one.
+  const hasLabels = p => p.eval('Array.isArray(window.__artificers_ui.view().hub_friends)');
+  // `bodies` friends with a name over the head, and one ghost for each status in `ghosts`.
+  async function labels(p, bodies, ghosts, busy = []) {
+    if (!await hasLabels(p)) return;
+    const list = await until(`${p.name} labels: ${bodies} friends here, ghosts [${ghosts}], busy [${busy}]`, async () => {
+      const all = await p.eval('window.__artificers_ui.view().hub_friends');
+      const notes = ghost => all.filter(f => f.ghost === ghost && f.note).map(f => f.note).sort().join();
+      return all.filter(f => !f.ghost).length === bodies && all.filter(f => f.ghost).length === ghosts.length
+        && notes(true) === [...ghosts].sort().join() && notes(false) === [...busy].sort().join() && all;
+    }, 50000);
+    for (const [i, a] of list.entries()) {
+      requireState(a.w > 8 && a.h > 8 && a.x >= 0 && a.x + a.w <= p.width && a.y >= 0 && a.y + a.h <= p.height,
+        p.name + ' has a label outside the screen');
+      requireState(!list.slice(i + 1).some(b => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h),
+        p.name + ' has labels over each other');
+    }
+  }
+  // Another tab in the same window hides the page, as when somebody switches tabs.
+  async function whileHidden(p, run) {
+    const { targetInfo } = await send('Target.getTargetInfo', {}, p.sid);
+    const { browserContextId, targetId } = targetInfo;
+    const cover = await send('Target.createTarget', { url: 'about:blank', browserContextId }, '');
+    await send('Target.activateTarget', { targetId: cover.targetId }, '');
+    await until(p.name + ' hidden', () => p.eval('document.visibilityState === "hidden"'));
+    try {
+      await run();
+    } finally {
+      await send('Target.closeTarget', { targetId: cover.targetId }, '');
+      await send('Target.activateTarget', { targetId }, '');
+    }
+    await until(p.name + ' in view again', () => p.eval('document.visibilityState === "visible"'));
+  }
+  async function reload(group) {
+    await Promise.all(group.map(p => p.eval('window.__oldPage = true')));
+    await Promise.all(group.map(p => p.send('Page.reload', {})));
+    await Promise.all(group.map(p => until(p.name + ' after its reload', () => p.eval(`
+      !window.__oldPage && !!window.__artificers_ui?.view()?.synced && !document.getElementById('artificers-loading')
+        && !!document.querySelector('canvas')
+    `).catch(() => false), 180000)));
+    const at = Date.now();
+    for (const p of group) requireState(!(await p.snap()).open_modals.includes('modal.welcome'),
+      p.name + ' was asked for a name again after a reload');
+    return at;
+  }
+  async function meetFriends() {
+    phase('create a party');
+    const host = await open('host');
+    await openParty(host);
+    await hit(host, 'btn.party.create');
+    const invite = await until('party creation', async () => (await host.snap()).nodes['readout.party.code']?.value);
+    requireState(/^[0-9A-Z]{13}$/.test(invite), 'Invalid party invitation');
+    await hit(host, 'btn.party.close');
+
+    phase('a friend joins by link');
+    const linked = await open('linked', invite, { touch: mobile });
+    await meeting([host, linked], 'by link');
+
+    phase('a friend joins by code');
+    const coded = await open('coded');
+    await openParty(coded);
+    await type(coded, 'input.party.code', invite);
+    await hit(coded, 'btn.party.join');
+    const typed = Date.now();
+    const all = [host, linked, coded];
+    if ((await coded.snap()).open_modals.includes('modal.party')) await hit(coded, 'btn.party.close', s => !s.open_modals.length);
+    await meeting(all, 'by code', typed);
+    await shot(host, 'meet-code');
+
+    if (await hasLabels(host)) {
+      phase('a friend at the Anvil has a status');
+      await hit(linked, 'station.hub.crafting');
+      await labels(host, 2, [], ['Crafting']);
+      await shot(host, 'meet-crafting');
+      await hit(linked, 'btn.craft.cancel');
+      await labels(host, 2, []);
+
+      phase('a friend in Practice is a named ghost');
+      await enterPractice(linked);
+      await labels(host, 1, ['Practice']);
+      await shot(host, 'meet-practice');
+      await leavePractice(linked);
+      await meeting(all, 'back from Practice');
+
+      phase('a friend with a hidden tab stays as a ghost');
+      await whileHidden(linked, async () => {
+        const since = Date.now();
+        await labels(host, 1, ['Away']);
+        await labels(coded, 1, ['Away']);
+        await shot(host, 'meet-hidden');
+        // The room takes a hidden player's place after 30 s. Stay away for longer than that.
+        await wait(Math.max(0, 35000 - (Date.now() - since)));
+        await labels(host, 1, ['Away']);
+        log(`hidden for ${((Date.now() - since) / 1000).toFixed(0)}s, still a named ghost to both friends`);
+      });
+      await meeting(all, 'back from a hidden tab');
+    }
+
+    if (!mobile) {
+      phase('back from a finished match');
+      await playMatch(all);
+      await meeting(all, 'after a match');
+    }
+
+    for (const [why, group] of [['a guest reloads', [linked]], ['the host reloads', [host]],
+      ['two reload at once', [linked, coded]], ['all reload at once', all]]) {
+      phase(why);
+      await meeting(all, why, await reload(group));
+    }
+    await shot(coded, 'meet-reload');
+    if (mobile) await shot(linked, 'meet-phone');
+    const slow = meetings.filter(([, ms]) => ms > MEET_MS);
+    requireState(!slow.length, 'Friends took too long to appear: ' + slow.map(([why, ms]) => `${why} ${ms} ms`).join(', '));
+    requireState(!consoleErrors.length, 'Browser console errors: ' + consoleErrors.length);
+    log('pass');
+    return 0;
+  }
+
   try {
+    if (meet) return await meetFriends();
     phase('create party on the local relay');
     const host = await open('host');
     requireState(await host.shared() === null, 'Fresh solo guest already has a shared session');

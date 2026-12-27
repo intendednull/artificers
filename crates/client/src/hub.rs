@@ -1,6 +1,7 @@
 //! A local, walkable workshop on the regular Sandbox simulation. Interactions
 //! live in the UI, so a shortcut still works if a device loses the world pass.
 mod art;
+mod names;
 #[cfg(target_arch = "wasm32")]
 mod picture;
 mod presence;
@@ -365,8 +366,12 @@ impl Plugin for LabPlugin {
             visible: false,
             ui_only: cfg.lab_ui_only,
         })
-        .add_systems(Startup, (decorate, presence::spawn))
-        .add_systems(Update, presence::animate.after(present))
+        .init_resource::<names::Tags>()
+        .add_systems(Startup, (decorate, presence::spawn, names::spawn))
+        .add_systems(
+            Update,
+            (presence::animate, names::draw).chain().after(present),
+        )
         .add_systems(
             Update,
             present.after(GameSet::Actors).before(GameSet::Sprites),

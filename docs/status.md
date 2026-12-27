@@ -9,7 +9,18 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**v0.42.0 (SIM 42, protocol 8)** is the next version. It holds these and everything the browser got since v0.41.0, listed below.
+**On top of v0.42.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
+
+- **You see your party in the Lab.** Every friend has their name overhead in their colour and a short status while they are busy, such as "Crafting". Friends in Practice or a
+  match, with a hidden tab or offline are named ghosts by the portal; before, a hidden tab made a friend vanish after 30 seconds. The release checks walk three friends through
+  it on desktop and phone.
+- **Reloading in a long turn-based match works.** The room sent its whole history at once, and in a match of more than about 250 inputs the relay then closed the connection as too slow, on
+  every try. It now sends portions, as Live already does (`crates/relay/tests/turn_late_join.rs`).
+- **The relay sends everything large in portions,** files and the state of a running world included, and what a room, a socket and an address may hold has a limit. A late joiner on
+  a slow line gets a busy world complete, and nobody waits for a slow reader (`crates/relay/tests/room_addresses.rs`, `crates/proto/tests/room_capacity.rs`).
+- **A press just under half a second no longer opens the explanation instead** on a phone that draws about ten frames a second. 1 of 320 presses did in the walk with three friends.
+
+**v0.42.0 (SIM 42, protocol 8)** is live since 2026-12-26. It holds these and everything the browser got since v0.41.0, listed below.
 
 - **What a caster throws flies through embers in the air** ([rule](emitter-spellcraft.md)). The first ray of an exploding Fan used to throw up embers that set off
   the other rays. Payloads still go off in the embers of their carrier, and embers that rest on something stop every shot. It is the only change to the rules.
