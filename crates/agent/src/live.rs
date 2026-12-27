@@ -148,6 +148,7 @@ impl LiveBot {
         }
     }
 
+    pub fn digging(&self)->bool{self.scout.dig.is_some()}
     pub fn seat(&self) -> SeatId {
         self.seat
     }
