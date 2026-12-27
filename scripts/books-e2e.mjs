@@ -123,8 +123,16 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
   await runStep({do: 'type', id: 'input.codex.find', text: '(1'});
   await checkpoint('60-found');
   await runStep({do: 'type', id: 'input.codex.find', text: 'nothing like it'});
+  nodes = (await state()).nodes;
   await checkpoint('60-found-none');
-  nodes = await tap('btn.codex.find_clear');
+  need(!nodes['btn.codex.remove'].enabled, 'Remove acts on a book that the search does not show');
+  if (mobile) nodes = await tap('btn.codex.find_clear');
+  else {
+    // By keyboard: Tab goes on from the field to Clear.
+    await tap('input.codex.find');
+    await key('Tab');
+    nodes = await key('Space');
+  }
   need(JSON.stringify(list(nodes)) === JSON.stringify(before), 'Books are missing after the search');
   inView(nodes, ROW, 'after the search');
   // Sorting is one step, and Undo takes it back. The open book stays open and in view.

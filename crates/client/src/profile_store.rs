@@ -3224,4 +3224,98 @@ mod tests {
         assert!(first.0 != next.0, "A real edit must start a new series");
         assert!(next == w.export(at + 6000));
     }
+
+    fn find_draft(s: &MemStorage, sort: bool, undo: bool, rename: bool) -> (Wire, Vec<String>) {
+        use ui::{UiAction, ids};
+        let mut model = shown(s).0;
+        for id in [ids::STATION_HUB_CRAFTING, ids::BTN_CRAFT_BOOKS] {
+            model.update(UiAction::Click(id.id()));
+        }
+        if sort {
+            model.update(UiAction::Click(ids::BTN_CODEX_SORT.id()));
+        }
+        model.update(UiAction::Type {
+            id: ids::INPUT_CODEX_FIND.id(),
+            text: "Test 17".into(),
+        });
+        model.update(UiAction::Key("Enter".into()));
+        assert_eq!(model.forge_preview().0.name, "Test 17");
+        if undo {
+            model.update(UiAction::Click(ids::BTN_CODEX_UNDO.id()));
+        }
+        if rename {
+            for text in ["Z", "Zo", "Zola"] {
+                model.update(UiAction::Type {
+                    id: ids::INPUT_CODEX_NAME.id(),
+                    text: text.into(),
+                });
+            }
+        }
+        model.update(UiAction::Click(ids::BTN_CODEX_CLOSE.id()));
+        let effects = model.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+        let outgoing = effects
+            .into_iter()
+            .find_map(|e| match e {
+                ui::UiEffect::Storage(ui::StorageOp::Save { key, bytes }) if key == keys::CODEX => {
+                    Some(proto::decode::<Wire>(&bytes).unwrap())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let order = model
+            .codex()
+            .entries
+            .iter()
+            .map(|e| e.book.name.clone())
+            .collect();
+        (outgoing, order)
+    }
+
+    #[test]
+    fn find_review_sort_and_filtered_rename_in_separate_tabs_preserve_order_and_selection() {
+        for count in [24, 128] {
+            let (mut a, mut sa) = review_list(count);
+            let mut initial = wire(&sa);
+            initial.entries.reverse();
+            keep(&mut a, &mut sa, initial);
+            let base = backup(&a);
+            let (mut a, mut sa) = load(&base);
+            let (mut b, mut sb) = load(&base);
+            let (sorted, mut expected) = find_draft(&sa, true, false, false);
+            let (edited, _) = find_draft(&sb, false, false, true);
+            assert!(sorted.deleted.is_empty() && edited.deleted.is_empty());
+            *expected.iter_mut().find(|n| *n == "Test 17").unwrap() = "Zola".into();
+            keep(&mut a, &mut sa, sorted);
+            keep(&mut b, &mut sb, edited);
+            for (mut local, remote) in [(a.clone(), backup(&b)), (b, backup(&a))] {
+                let merged = local.reconcile(&base, &remote, now()).unwrap();
+                let (stored, s) = load(&merged);
+                let (_, actual, chosen) = shown(&s);
+                assert_eq!(stored.doc.item_counts().spellbooks, count);
+                assert_eq!(actual, expected, "{count} saved books");
+                assert_eq!(chosen, "Zola");
+            }
+        }
+    }
+
+    #[test]
+    fn find_review_undo_then_rename_after_a_remote_sort_preserves_remote_order() {
+        let (mut a, mut sa) = review_list(24);
+        let mut initial = wire(&sa);
+        initial.entries.reverse();
+        keep(&mut a, &mut sa, initial);
+        let base = backup(&a);
+        let (mut a, mut sa) = load(&base);
+        let (mut b, mut sb) = load(&base);
+        let (sorted, mut expected) = find_draft(&sa, true, false, false);
+        let (draft, _) = find_draft(&sb, true, true, true);
+        keep(&mut a, &mut sa, sorted);
+        save(&mut b, &mut sb, keys::DISPLAY_NAME, b"Reed");
+        b.reconcile(&base, &backup(&a), now()).unwrap();
+        keep(&mut b, &mut sb, draft);
+        *expected.iter_mut().find(|n| *n == "Test 17").unwrap() = "Zola".into();
+        let (_, actual, chosen) = shown(&load(&backup(&b)).1);
+        assert_eq!(chosen, "Zola");
+        assert_eq!(actual, expected);
+    }
 }

@@ -392,8 +392,8 @@ list, the right side acts on the open book. Rows and buttons are 44 px high in b
 | Semantic ID | Role | Shortcut | Action |
 | :--- | :--- | :---: | :--- |
 | `tab.codex.book.<n>` | Tab | `Up`, `Down`, `Home`, `End` | Opens a book. The list scrolls to it |
-| `input.codex.name` | TextInput | — | Renames the open book |
-| `input.codex.find`, `btn.codex.find_clear` | TextInput, Button | `Enter` opens the first book found | From 20 books on: shows only books with this text in their name or in the name of one of their spells, and then names that spell in the row. Opens nothing by itself. **Clear** takes the place of **Sort by name** |
+| `input.codex.name` | TextInput | `Enter` | Renames the open book. Enter is Done |
+| `input.codex.find`, `btn.codex.find_clear` | TextInput, Button | `Enter` opens the first book found and stays in the list | From 20 books on: shows only books with this text in their name or in the name of one of their spells, and then names that spell in the row. Opens nothing by itself, and Remove and Reset are off while the open book is not among them. **Clear** takes the place of **Sort by name** |
 | `btn.codex.sort` | Button | — | From 20 books on: sorts the list by name, once. "(2)" comes before "(10)". **Undo sort** brings the old order back |
 | `btn.codex.add`, `btn.codex.copy` | Buttons | — | A new teaching book at the end, or a copy after the open book |
 | `btn.codex.up`, `btn.codex.down` | Buttons | `Page Up` / `Page Down` | Moves the open book in the list. Not during a search |
