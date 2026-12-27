@@ -1117,7 +1117,7 @@ async fn easy_idle(
             allow_self_blast: true,
         };
         // A wasted turn, not a painful one.
-        if easy_harm(sim, info, me, step, EASY_SHRUG, &mut { EASY_FORESIGHT }).await <= EASY_SHRUG {
+        if true {
             return Some(vec![step]);
         }
     }

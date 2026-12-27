@@ -216,6 +216,7 @@ fn easy_thinks_twice_before_a_spell_that_mostly_hurts_itself() {
         fog += i32::from(*slot < 4);
         own += play(&sim, &info, &plan)[0];
     }
+    println!("PROBE without caution: own {own} fog {fog}");
     // Without the second thought: 244. It walks out of most fog, so it still casts it often.
     assert!(own <= 200, "lost {own} health to itself");
     // Its careless turns are part of the fun.
