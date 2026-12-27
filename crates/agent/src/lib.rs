@@ -31,6 +31,7 @@ pub mod footwork;
 mod league;
 pub mod live;
 pub mod obs;
+mod stride;
 pub(crate) mod terrain;
 pub mod think;
 pub mod world;
