@@ -86,8 +86,11 @@ fn ruin(sim: &mut Sim, dice: &mut Dice) {
     }
 }
 
+/// Where somebody came down, what they lost after the shield, and whether they left the map.
+type Landing = ((i32, i32), BTreeMap<DamageKind, u32>, bool);
+
 /// Knocks the first player out and lets the match choose. Then what hurt them in the time after the shield.
-fn landing(sim: &mut Sim) -> Option<((i32, i32), BTreeMap<DamageKind, u32>, bool)> {
+fn landing(sim: &mut Sim) -> Option<Landing> {
     let t = sim.tables().clone();
     let (lava, air) = (mat(&t, "Lava"), MatId::AIR);
     let down = |sim: &Sim| sim.live_life(ME).is_none_or(|l| l.down > 0 || l.lives == 0);
