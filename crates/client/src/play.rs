@@ -1935,8 +1935,8 @@ impl Net {
                         self.callout_ms = 0;
                     }
                     self.own_input.restart();
-                    // A pick may have been lost with the connection: no answer will come.
-                    self.pick_answers = live::PickAnswers::default();
+                    // Keep an unanswered human choice through the reconnect.
+                    // The hands-off drop has its own retry timer.
                     self.idle_drop.pick_lost();
                     if let Some(m) = self.m.as_mut() {
                         m.live_controls.fill(live::SentControls::default());
@@ -2332,6 +2332,7 @@ impl Net {
         });
         self.records.clear();
         self.held = Default::default();
+        self.pick_answers = live::PickAnswers::default();
         self.replaying_history = self.session.welcome_log_end() > 1;
         self.recent_casts.clear();
         self.cast_seq = 0;
@@ -5013,6 +5014,7 @@ pub const GAME_BRIDGE: &str = "__artificers_game";
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod pick_delivery;
     use super::*;
     use crate::ui_view::core::Core;
     use ui::QaId;
@@ -10283,6 +10285,8 @@ pub(crate) mod tests {
         tcp: [TcpDir; 2],
         /// [`Recovery::Tcp`]: lose the first transmission of the next `LiveInput`.
         drop_next_input: bool,
+        upstream_until: u64,
+        omit_input: bool,
         /// Every bundle the room sent on this link: (sent at, each seat's inputs).
         bundles_sent: Vec<(u64, Vec<proto::Frames>)>,
         /// `LiveInput` messages the client sent on this link.
@@ -10442,6 +10446,9 @@ pub(crate) mod tests {
                     Ok(proto::ClientMsg::LiveInput { .. })
                 );
                 p.inputs_sent += u64::from(input);
+                if input && std::mem::take(&mut p.omit_input) {
+                    return Ok(());
+                }
                 input
             } else if let Ok(proto::ServerMsg::Log {
                 entry: proto::LogEntry::Bundle { inputs, .. },
@@ -10543,6 +10550,9 @@ pub(crate) mod tests {
                 return first.then_some(net::TransportEvent::Closed(net::CloseReason::Remote));
             }
             let dir = 1 - self.end;
+            if dir == 0 && now < p.upstream_until {
+                return None;
+            }
             if self.link.recovery == Recovery::Tcp {
                 p.tcp_recover(&self.link);
                 // In order: nothing is read past a segment still missing.
