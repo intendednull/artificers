@@ -57,6 +57,104 @@ fn overlap(a: ui::Rect, b: ui::Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
+#[test]
+fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
+    let mut core = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut core, 0);
+    core.manual_clock = true;
+    core.layout_override = Some(LayoutMode::CompactTouch);
+    let mut lobby = core.shell.model.room().unwrap().lobby.clone();
+    lobby.started = false;
+    lobby.room = proto::RoomCode("ABC234".into());
+    lobby.seats[1].kind = proto::SeatKind::Human;
+    lobby.seats[1].owner = Some(proto::ConnId(2));
+    let state = proto::PartyState {
+        code: proto::PartyCode("23456789ABCDE".into()),
+        leader: proto::MemberId(1),
+        members: (1..=3)
+            .map(|i| proto::PartyMember {
+                id: proto::MemberId(i),
+                name: format!("Friend {i}"),
+                online: true,
+                presence: proto::Presence::InLab,
+            })
+            .collect(),
+        open: true,
+        members_can_launch: true,
+        lab: None,
+        practice: None,
+        game: Some(lobby.room.clone()),
+        watchable: false,
+    };
+    core::with(|c| *c = core);
+    let safe = SafeAreaInsets {
+        top: 0.,
+        right: 44.,
+        bottom: 16.,
+        left: 44.,
+    };
+    for size in [Vec2::new(667., 375.), Vec2::new(844., 390.)] {
+        for (seat, syncing) in [(1, true), (1, false), (0, true), (0, false)] {
+            let seat = sim::SeatId(seat);
+            lobby.seats[1].level_ack = if syncing {
+                proto::LevelAck::Pending
+            } else {
+                proto::LevelAck::Ok
+            };
+            core::with(|c| {
+                let m = &mut c.shell.model;
+                m.update(UiAction::RoomJoined {
+                    lobby: Box::new(lobby.clone()),
+                    seat: Some(seat),
+                });
+                m.update(UiAction::Party(ui::PartyUiEvent::Welcome {
+                    member_id: proto::MemberId(if seat == lobby.admin { 1 } else { 2 }),
+                    state: Box::new(state.clone()),
+                }));
+                m.update(UiAction::Transport(TransportState::Relay { rtt_ms: 268 }));
+            });
+            let mut app = phone(size, safe);
+            for _ in 0..3 {
+                app.update();
+            }
+            let bounds = core::with(|c| c.bounds.clone());
+            let sync_id = ids::BADGE_LOBBY_MAP_SYNCING.id();
+            assert_eq!(bounds.contains_key(&sync_id), syncing);
+            if syncing {
+                let notice = bounds[&sync_id];
+                assert!(notice.y >= 56 && notice.x + notice.w <= size.x as i32 - 44);
+            }
+            let mut row = vec![
+                ids::BADGE_LOBBY_ROOM_CODE,
+                ids::BTN_LOBBY_COPY_LINK,
+                ids::BADGE_LOBBY_TRANSPORT,
+                ids::BTN_PARTY_OPEN,
+                ids::BTN_FEEDBACK_OPEN,
+            ];
+            if seat == lobby.admin {
+                row.push(ids::BTN_LOBBY_ADD_BOT);
+            }
+            for (i, id) in row.iter().enumerate() {
+                let b = bounds[&id.id()];
+                assert!(
+                    b.x >= 44 && b.x + b.w <= size.x as i32 - 44,
+                    "{size} {id:?} {b:?}"
+                );
+                assert!(b.y >= 0 && b.y + b.h <= 56, "{size} {id:?} {b:?}");
+                if id.0.starts_with("btn.") {
+                    assert!(b.w >= 44 && b.h >= 44, "{size} {id:?} {b:?}");
+                }
+                for prev in &row[..i] {
+                    assert!(
+                        !overlap(b, bounds[&prev.id()]),
+                        "{size} {id:?} over {prev:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn watching_phones(check: impl Fn(&App, &BTreeMap<QaId, ui::Rect>)) {
     let mut core = core::Core::with_mode(Mode::Real);
     crate::play::tests::quick_duel(&mut core, 0);
