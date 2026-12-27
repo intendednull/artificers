@@ -70,7 +70,7 @@ def turn_of():
 def match(v):
     """Own spell whenever it's ready, otherwise another. Who sees what their spell did?"""
     t=time.time(); own={k:[0,0,0] for k in WORK}   # turns, casts of the own spell, damage right after
-    while time.time()-t<600:
+    while time.time()-t<480:
         p,u=turn_of()
         if p=='over': break
         if p is None: time.sleep(.5); continue
@@ -83,9 +83,11 @@ def match(v):
     tell('story',f'match {v} over',seconds=round(time.time()-t),own=own)
     if turn_of()[0]!='over':
         for p in ALL[1:]:
-            if 'post_match' not in p.look()[0]['modals']: p.click('btn.hud.pause','btn.pause.forfeit','btn.forfeit.confirm'); p.send(op='wait',ms=1200)
+            if 'post_match' not in p.look()[0]['modals'] and 'btn.hud.pause' in p.nodes(): p.click('btn.hud.pause','btn.pause.forfeit','btn.forfeit.confirm'); p.send(op='wait',ms=1200)
     mara.until(lambda h,u:'post_match' in h['modals'],30)
     for p in ALL: h,u,_=p.look(); tell(p.name,f'match {v}: what the summary says',nodes={k:(d['label']+' | '+d['value'])[:900] for k,d in u.items() if 'post' in k and not k.startswith('btn')}); p.shot(f'm{v}-summary')
+    for p in (nina,ada):   # is the list of casts further down?
+        p.send(op='scroll',at='list.post.stats',dy=160); p.send(op='wait',ms=500); p.shot(f'm{v}-summary-swiped')
 def join(code):
     for p in ALL[1:]: p.send(op='open',path='/#p='+code); hello(p,WORK[p.name][1]); p.shot('in-the-party')
 def together_in_a_room(v):
