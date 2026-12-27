@@ -478,7 +478,7 @@ pub fn run(
         return Ok(());
     }
     // Fixed output order regardless of wall clock and worker count.
-    for batch in super::slice(&jobs, part).chunks(4) {
+    for batch in super::slice(&jobs, part).chunks(1) {
         std::thread::scope(|scope| {
             let one = &one;
             let matches: Vec<_> = batch
