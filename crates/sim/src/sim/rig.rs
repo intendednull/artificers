@@ -1,7 +1,7 @@
 //! Small authored pieces. A moving bit marks a cell in the real grid.
 //! There is no second inventory to pour back into the level on landing.
 use super::{Sim, status};
-use crate::pieces::{MAX_PIECES, MAX_SUPPORT_CELLS, Mask, Piece, Support};
+use crate::pieces::{MAX_PIECES, MAX_MOVING_CELLS, MAX_SUPPORT_CELLS, Mask, Piece, Support};
 use crate::{ARTIFICER_H, ARTIFICER_W, BlobHash, DamageCause, DamageKind, InitError, Level, MatId, Phase, Px, SimEvent, Tables};
 use serde::{Deserialize, Serialize};
 
@@ -50,43 +50,103 @@ impl Rig {
     }
 }
 
+/// Returns true for a surviving member of the original mask. Empty cells
+/// and liquid cargo can never reconnect the two ends of a cut beam.
+fn intact(sim:&Sim, mask:&Mask, i:usize) -> bool {
+    let (x,y)=mask.position(i);
+    let mat=mask.cells[i];
+    mat!=MatId::AIR && sim.state.cells[sim.idx(x,y)].mat==mat
+}
+
+// Each index reaches the stack at most once. All lengths are checked
+// while the shipped map and its sidecar are compiled together.
+fn connected(m:&Mask, seen:&mut [bool], starts:impl IntoIterator<Item=usize>, allowed:impl Fn(usize)->bool) {
+    let mut stack=Vec::new();
+    for i in starts {
+        if !seen[i] && allowed(i) {seen[i]=true; stack.push(i);}
+    }
+    while let Some(i)=stack.pop() {
+        for (x,y) in m.neighbours(i) {
+            if let Some(j)=m.at(x,y) && !seen[j] && allowed(j) {
+                seen[j]=true;
+                stack.push(j);
+            }
+        }
+    }
+}
+
 impl Support {
-    fn holds(&self, sim: &Sim, body: &Mask) -> bool {
+    /// Mark every joint that still has an edge-connected path to this anchor.
+    fn roots(&self, sim:&Sim, body:&Mask, roots:&mut [bool])->bool {
         let m=&self.strip;
-        let intact=|mask:&Mask, i: usize| {
-            let (x,y) = mask.position(i);
-            let mat = mask.cells[i];
-            mat != MatId::AIR && sim.state.cells[sim.idx(x,y)].mat == mat
-        };
-        let touches = |(i,j): &(u16,u16)| intact(body,usize::from(*j)) && intact(m,usize::from(*i));
-        if !self.joints.iter().any(touches) {return false;}
-        // A complete strip was proved connected at load time.
-        if m.cells.iter().enumerate().all(|(i,&v)|v==MatId::AIR || intact(m,i)) {return true;}
-        // Walk the surviving four-connected strip, once per cell. In
-        // particular two diagonal splinters don't hold a bridge.
+        let whole=m.cells.iter().enumerate().all(|(i,&v)|v==MatId::AIR || intact(sim,m,i));
         let mut seen=[false;MAX_SUPPORT_CELLS];
-        let mut stack=[0_u16;MAX_SUPPORT_CELLS];
-        let mut n=0;
+        if !whole {
+            let ends=(0..m.cells.len()).filter(|&i|m.on_edge(i,self.anchor));
+            connected(m,&mut seen,ends,|i|intact(sim,m,i));
+        }
+        let mut holds=false;
         for &(i,j) in &self.joints {
-            if !seen[usize::from(i)] && touches(&(i,j)) {
-                stack[n]=i;
-                n+=1;
-                seen[usize::from(i)]=true;
+            if (whole||seen[usize::from(i)]) && intact(sim,body,usize::from(j)) {
+                roots[usize::from(j)]=true;
+                holds=true;
             }
         }
-        while n>0 {
-            n-=1;
-            let i=usize::from(stack[n]);
-            if m.on_edge(i,self.anchor) {return true;}
-            for (x,y) in m.neighbours(i) {
-                if let Some(j)=m.at(x,y) && !seen[j] && intact(m,j) {
-                    seen[j]=true;
-                    stack[n]=j as u16;
-                    n+=1;
+        holds
+    }
+}
+
+impl Sim {
+    /// Keep everything still connected to a support. A piece gets one
+    /// heavy fall. Tiny splinters shed as rubble without spending it.
+    fn release(&mut self,p:&Piece,previous:u8,out:&mut Vec<SimEvent>)->Part {
+        let m=&p.body;
+        let mut roots=[false;MAX_MOVING_CELLS];
+        let mut held=None;
+        for (i,a) in p.supports.iter().enumerate() {
+            if a.roots(self,m,&mut roots) {held=Some(i as u8);}
+        }
+        let mut fixed=[false;MAX_MOVING_CELLS];
+        let structural=|i:usize|m.cells[i]!=MatId::AIR && self.info(m.cells[i]).phase==Phase::Solid;
+        if let Some(support)=held {
+            // The whole frame was proved connected on load.
+            if (0..m.cells.len()).all(|i| !structural(i)||intact(self,m,i)) {return Part::Held(support);}
+            let joints=(0..m.cells.len()).filter(|&i|roots[i]);
+            connected(m,&mut fixed,joints,|i|structural(i)&&intact(self,m,i));
+            let mut detached=(0..m.cells.len()).filter(|&i|!fixed[i]&&structural(i)&&intact(self,m,i));
+            if detached.clone().next().is_none(){return Part::Held(support);}
+            if detached.clone().take(8).count()<8 {
+                let fragments=detached.by_ref().collect::<Vec<_>>();
+                for i in fragments {
+                    let (x,y)=m.position(i);
+                    if let Some(rubble)=self.info(m.cells[i]).rubble {self.paint_cell(x,y,rubble);}
                 }
+                return Part::Held(support);
+            }
+            // Retain cargo inside a vessel that stayed attached. Contents
+            // don't supply a path back to a severed part of the frame.
+            let near_fixed=(0..m.cells.len()).filter(|&i| !structural(i) && m.neighbours(i).any(|(x,y)|m.at(x,y).is_some_and(|j|fixed[j]))).collect::<Vec<_>>();
+            connected(m,&mut fixed,near_fixed,|i|!structural(i)&&intact(self,m,i));
+        }
+        let mut rows=vec![0;usize::from(m.h)];
+        let mut first=None;
+        for (i,&mat) in m.cells.iter().enumerate(){
+            if !fixed[i] && intact(self,m,i) {
+                let (x,y)=m.position(i);
+                if structural(i){first.get_or_insert((x,y,mat));}
+                rows[usize::from(y-m.y)] |= 1 << (x-m.x);
             }
         }
-        false
+        let Some(mut cue)=first else {return Part::Spent};
+        if held.is_none() {
+            let a=&p.supports[usize::from(previous)];
+            let i=usize::from(a.joints[0].0);
+            let (x,y)=a.strip.position(i);
+            cue=(x,y,a.strip.cells[i]);
+        }
+        let (x,y,mat)=cue;
+        out.push(SimEvent::SupportLost {at:Px{x:x.into(),y:y.into()},mat});
+        Part::Falling(Fall{drop:0,speed:0,fraction:0,rows})
     }
 }
 
@@ -139,23 +199,7 @@ impl Sim {
         for (i,(p,part)) in set.pieces.iter().zip(&mut rig.parts).enumerate() {
             let m=&p.body;
             if let Part::Held(previous)=*part {
-                if let Some(i)=p.supports.iter().position(|a|a.holds(self,m)) {
-                    *part=Part::Held(i as u8);
-                    continue;
-                }
-                let mut rows=vec![0;usize::from(m.h)];
-                for (k,&mat) in m.cells.iter().enumerate() {
-                    let (x,y)=m.position(k);
-                    if mat!=MatId::AIR && self.state.cells[self.idx(x,y)].mat==mat {
-                        rows[usize::from(y-m.y)] |= 1 << (x-m.x);
-                    }
-                }
-                if rows.iter().all(|&r|r==0) {*part=Part::Spent;continue;}
-                let support=&p.supports[usize::from(previous)];
-                let (i,_) = support.joints[0];
-                let (x,y)=support.strip.position(usize::from(i));
-                out.push(SimEvent::SupportLost {at:Px{x:x.into(),y:y.into()}, mat:support.strip.cells[usize::from(i)]});
-                *part=Part::Falling(Fall{drop:0,speed:0,fraction:0,rows});
+                *part=self.release(p,previous,out);
             }
             if let Part::Falling(f)=part {
                 order[count]=(std::cmp::Reverse(m.y+f.drop+m.h),i);
@@ -185,6 +229,7 @@ impl Sim {
         let floor=self.state.h-self.state.turn.tide;
         let mut blocked=top+m.h>=floor;
         let mut mass=0u32;
+        let mut frame=false;
         let mut hit=[false; super::turn::SANDBOX_MAX_ARTIFICERS];
         let mut riding=[false; super::turn::SANDBOX_MAX_ARTIFICERS];
         // A shot, the tide, combustion or a leak can remove cells. Never
@@ -200,8 +245,9 @@ impl Sim {
                 f.rows[row]&=!bit;
                 continue;
             }
-            let Some(props)=self.tables.mat(mat) else {continue};
-            mass+=if props.name=="Crystal" {2} else {1};
+            let props=self.info(mat);
+            frame |= props.phase==Phase::Solid;
+            mass+=u32::from(props.piece_weight);
             if props.phase==Phase::Solid && (row==0 || f.rows[row-1]&bit==0) {
                 for (a,rider) in self.state.artificers.iter().zip(&mut riding) {
                     let (px,py)=a.px();
@@ -213,7 +259,18 @@ impl Sim {
             if f.rows.get(row+1).is_some_and(|r|r&bit!=0) {continue;}
             if y+1<self.state.h {
                 let below=self.state.cells[self.idx(x,y+1)].mat;
-                blocked |= self.tables.mat(below).is_some_and(|v|matches!(v.phase,Phase::Solid|Phase::Powder));
+                // Loose ash, flying embers and shards pass through like any
+                // other loose grains. A settled pile can take the weight.
+                blocked |= match self.info(below).phase {
+                    Phase::Solid=>true,
+                    Phase::Powder=>{
+                        // A shard lodged inside this shape rests on the piece
+                        // itself. It cannot be the ground for that piece.
+                        !f.rows[row+1..].iter().any(|bits|bits&bit!=0)
+                            && self.artificer_blocks(i32::from(x),i32::from(y+1))
+                    }
+                    _=>false,
+                };
             }
             if props.phase==Phase::Solid {
                 for (a,touch) in self.state.artificers.iter().zip(&mut hit) {
@@ -221,7 +278,7 @@ impl Sim {
                 }
             }
         }
-        if mass==0 {return false;}
+        if !frame {return false;}
         let crush=hit.contains(&true);
         if crush {
             // 4096 cells at two units each and 3 px/tick give at most 3072.
@@ -286,6 +343,16 @@ mod tests {
         let mut s=Sim::new(Arc::new(t),&init).unwrap();
         s.paint_cell(243,63,MatId::AIR);
         s
+    }
+
+    #[test]
+    fn a_loose_ember_cannot_stop_the_fall_or_duplicate_the_plank(){
+        let mut s=stage();
+        s.paint_cell(244,65,MatId(8));
+        for _ in 0..10 {s.step_pieces(&mut vec![]);}
+        assert_eq!(s.piece_counts(),[0,1,0]);
+        assert_eq!(s.cells().iter().filter(|c|c.mat==WOOD).count(),8);
+        assert_eq!(s.cells().iter().filter(|c|c.mat==MatId(8)).count(),1);
     }
 
     #[test]
