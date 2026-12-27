@@ -5,6 +5,7 @@ on:
 permissions:
   contents: read
 
+concurrency: {group: status-words, cancel-in-progress: true}
 env:
   CARGO_TERM_COLOR: always
   # No debug information: half the disk, and nobody opens a debugger here.
@@ -58,7 +59,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {when: before, commit: 6bbcc6cfe84b28788a49b6157557d3a410356625}
+          - {when: before, commit: ae9ecf00e51f77b54077e90497fc413a5027d6ae}
           - {when: after, commit: ''}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
