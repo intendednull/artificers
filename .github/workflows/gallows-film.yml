@@ -1,0 +1,141 @@
+name: Gallows collapse prototype film
+
+# Only for its own branch: a scripted duel on the new rules, filmed in the game's replay viewer.
+on:
+  push:
+    branches: [wip/astra-gallows-film]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  duel:
+    name: The duel as a replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: headless
+      - shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p duel
+          nix develop .#headless --command rustc --version
+          nix develop .#headless --command cargo build --release -p harness --example falling_rig
+          for m in 0 4; do
+            nix develop .#headless --command target/release/examples/falling_rig "$m" 4 "duel/$m.artreplay" | tee "duel/$m.txt"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: duel
+          path: duel
+          retention-days: 1
+  web:
+    name: Page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - run: nix develop --command trunk build --release --cargo-profile web --dist dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page
+          path: dist
+          retention-days: 1
+  film:
+    name: Record the two cuts
+    needs: [duel, web]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: duel
+          path: in/duel
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: page
+          path: in/page
+      - name: Capture the game viewer with audio muted
+        shell: bash
+        env:
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '3'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':71'
+        run: |
+          set -euo pipefail
+          "$XVFB" :71 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 3; kill -0 $!
+          mkdir -p film shots
+          ff=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#ffmpeg.bin | head -1)/bin/ffmpeg
+          for m in 0 4; do
+            nix develop .#browser --command node scripts/ui-walk.mjs --dist in/page --replay-strip "in/duel/$m.artreplay" --strip-every 2 --strip-to 310 --shots "shots/$m" | tee "film/$m.log"
+            dir=$(dirname "$(find "shots/$m" -name f-0000.png | head -1)")
+            ox="iw/4"
+            if [ "$m" = 4 ]; then ox=0; fi
+            "$ff" -v error -y -framerate 24 -i "$dir/f-%04d.png" -filter_complex "[0:v]split=2[a][b];[a]scale=1280:720,setsar=1[whole];[b]trim=start_frame=49:end_frame=107,setpts=2.5*(PTS-STARTPTS),crop=iw/2:ih/2:$ox:ih/10,scale=1280:720:flags=neighbor,setsar=1[close];[whole][close]concat=n=2:v=1:a=0,fps=24[v]" -map "[v]" -an -pix_fmt yuv420p -crf 18 "film/$m.mp4"
+            "$ff" -v error -framerate 24 -i "$dir/f-%04d.png" -vf "select='not(mod(n,10))',scale=360:-2,tile=4x4" -frames:v 1 "film/$m.jpg"
+            cp "$dir/f-0064.png" "film/moving-$m.png"
+          done
+          printf "file '4.mp4'\nfile '0.mp4'\n" > film/order
+          "$ff" -v error -f concat -i film/order -c copy -movflags +faststart film/gallows.mp4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: '!cancelled()'
+        with:
+          name: gallows-film
+          path: film
+          retention-days: 1
+          if-no-files-found: warn
+  timing:
+    name: Live timing for the film
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - name: Time the same five drops in Chromium
+        shell: bash
+        env:
+          DISPLAY: ':82'
+        run: |
+          set -euo pipefail
+          mkdir timing
+          nix develop .#headless --command rustc --version
+          nix develop .#headless --command cargo build --release --target wasm32-wasip1 -p harness --example rig_cost
+          "$XVFB" :82 -screen 0 1024x768x24 -nolisten tcp &
+          sleep 2
+          nix develop .#browser --command node scripts/gallows-v8.mjs target/wasm32-wasip1/release/examples/rig_cost.wasm | tee timing/trials.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gallows-timing
+          path: timing
+          retention-days: 1
