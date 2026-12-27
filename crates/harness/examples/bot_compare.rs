@@ -4,7 +4,7 @@ use agent::{BotKind, LiveBot, MatchInfo, reference::LiveBot as Old};
 use sim::{Act, MatchConfig, MatchMode, Needs, SeatId, Sim, TeamId, TickInput, buttons};
 use std::time::Instant;
 
-fn start(seed: u64, puppet: bool) -> (Sim, MatchInfo) {
+fn start(seed: u64, puppet: bool, equal: bool) -> (Sim, MatchInfo) {
     let (t, books) = harness::play::content().unwrap();
     let levels = content::builtin::levels().unwrap();
     let n = seed as usize % levels.len();
@@ -29,17 +29,30 @@ fn start(seed: u64, puppet: bool) -> (Sim, MatchInfo) {
         seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 20
     };
     let (start, blobs) = content::local_start(seed, config, level, &seats).unwrap();
-    let init = content::resolve(&start, &blobs, &t).unwrap();
+    let mut init = content::resolve(&start, &blobs, &t).unwrap();
+    if equal {
+        for seat in &mut init.seats {
+            for (i, e) in ["Water", "Fire", "Acid", "Ice", "Snow", "Oil", "Electricity"]
+                .iter()
+                .enumerate()
+            {
+                *seat.spellbook.slot_mut(i as u8).unwrap().0 =
+                    content::starter::recipe(&t, i, &format!("ball element:{e}")).unwrap();
+            }
+            assert_eq!(sim::book_points(&t, &seat.spellbook), 28);
+        }
+    }
     (Sim::new(t, &init).unwrap(), MatchInfo::from_init(&init))
 }
 
-fn duel(seed: u64, kind: BotKind) {
-    let (base, info) = start(seed, false);
+fn duel(seed: u64, kind: BotKind, equal: bool) {
+    let (base, info) = start(seed, false, equal);
     for new in [0, 1] {
         let mut sim = base.clone();
         let mut old = Old::new(kind, SeatId(1 - new));
         let mut changed = LiveBot::new(kind, SeatId(new));
         let mut out = vec![];
+        let mut shock = [[0u32; 4]; 2];
         let mut casts = [0u32; 2];
         let mut seen = [0u8; 2];
         let mut now = [0u8; 2];
@@ -62,6 +75,32 @@ fn duel(seed: u64, kind: BotKind) {
             out.clear();
             sim.tick_multi(&inputs, &mut out);
             for e in &out {
+                if let sim::SimEvent::Damage {
+                    by: Some(by),
+                    amount,
+                    artificer,
+                    cause,
+                    kind,
+                    ticked,
+                    ..
+                } = *e
+                {
+                    let i = usize::from(by.0 == new);
+                    if by.0 == artificer.0 {
+                        shock[i][0] += u32::from(amount);
+                    }
+                    if by.0 != artificer.0
+                        && cause == sim::DamageCause::Arc
+                        && kind == sim::DamageKind::Shock
+                        && ticked
+                    {
+                        shock[i][1] += 1;
+                        shock[i][2] += u32::from(amount);
+                        if matches!(inputs[usize::from(by.0)].act, Some(Act::Cast { .. })) {
+                            shock[i][3] += u32::from(amount);
+                        }
+                    }
+                }
                 if let sim::SimEvent::Cast {
                     artificer, slot, ..
                 } = *e
@@ -84,8 +123,10 @@ fn duel(seed: u64, kind: BotKind) {
                 now = [0; 2];
             }
         };
+        let tag = if equal { "equal" } else { "duel" };
+        println!("arc\t{tag}\t{kind:?}\t{shock:?}");
         println!(
-            "duel\t{kind:?}\t{seed}\t{new}\t{won}\t{}\t{full}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{tag}\t{kind:?}\t{seed}\t{new}\t{won}\t{}\t{full}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             sim.tick_count(),
             casts[0],
             casts[1],
@@ -120,9 +161,10 @@ fn time(f: &mut impl FnMut()) -> u128 {
 
 fn cost() {
     let mut states = 0u64;
+    let mut gas_ns = [vec![], vec![], vec![], vec![]];
     let mut ns = [vec![], vec![], vec![], vec![]];
     for n in 0..15 {
-        let (mut sim, info) = start(n, true);
+        let (mut sim, info) = start(n, true, false);
         let mut luck = 40 + n;
         let kinds = [BotKind::Easy, BotKind::Tactical];
         let mut old = kinds.map(|k| Old::new(k, SeatId(0)));
@@ -147,6 +189,11 @@ fn cost() {
                     ns[i * 2].push(time(&mut first));
                 }
             }
+            if sim.gas_snapshot().is_some() {
+                for i in 0..4 {
+                    gas_ns[i].push(*ns[i].last().unwrap());
+                }
+            }
             let mut inputs = [0, 1].map(|_| TickInput {
                 buttons: [buttons::LEFT, buttons::RIGHT, 0][(dice(&mut luck) % 3) as usize],
                 aim: agent::angle_from_decideg((dice(&mut luck) % 1800) as i32),
@@ -163,7 +210,7 @@ fn cost() {
         }
         states = states.rotate_left(7) ^ sim.state_hash();
     }
-    for (i, mut v) in ns.into_iter().enumerate() {
+    for (i, mut v) in ns.into_iter().chain(gas_ns).enumerate() {
         v.sort_unstable();
         let n = v.len();
         println!(
@@ -190,7 +237,8 @@ fn main() {
     }
     for seed in from..from + count {
         for kind in [BotKind::Easy, BotKind::Tactical] {
-            duel(seed, kind);
+            duel(seed, kind, false);
+            duel(seed, kind, true);
         }
     }
 }
