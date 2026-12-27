@@ -239,4 +239,162 @@ mod tests {
             }
         }
     }
+
+    const TRAPS: &[&str] = &[
+        "ball when_near explosive",
+        "ball when_near explosive gas element:Acid",
+        "ball when_near line volcano",
+        "ball range_up when_near explosive",
+        "ball range_up range_up range_up when_near explosive",
+        "ball when_near range_up range_up explosive",
+        "ball size_up size_up when_near explosive",
+        "ball split when_near explosive",
+        "ball split split when_near explosive",
+        "ball bounce when_near explosive",
+        "ball lob bounce bounce when_near line volcano",
+        "ball bounce pulse ball shatter when_near line shatter",
+        "ball lob when_near explosive",
+        "ball homing_drift when_near explosive",
+        "ball power_up power_up when_near explosive",
+        "ball weightless when_near explosive",
+        "ball element:Lava when_near explosive",
+        "ball element:Fire when_near gas element:Fire",
+        "ball trail element:Fire when_near ball",
+        "ball on_impact ball when_near explosive",
+        "ball timed_fuse ball when_near explosive",
+        "gas element:Acid when_near ball explosive",
+        "gas element:Water when_near ball",
+        "liquid:Lava when_near ball",
+        "liquid:Water when_near ball explosive",
+        "brush:Stone when_near ball",
+        "brush:Water when_near ball",
+        "ball black_hole when_near explosive",
+        "line volcano when_near ball",
+    ];
+
+    fn who(sim: &Sim, at: sim::Px) -> String {
+        let d = |i: usize| {
+            let p = sim.artificers()[i].pos;
+            (p.x - at.x).abs().max((p.y - 8 - at.y).abs())
+        };
+        format!("caster {} px, dummy {} px", d(0), d(1))
+    }
+
+    #[test]
+    fn zz_review_traps() {
+        let t = &crate::play::real_catalog().tables;
+        for recipe in TRAPS {
+            let mut book = t.default_spellbook.clone();
+            match content::starter::recipe(t, 0, recipe) {
+                Ok(s) => book.spells[0] = s,
+                Err(e) => {
+                    println!("ZZ {recipe}: BAD {e}");
+                    continue;
+                }
+            }
+            let mut tb = LiveTestbox::default();
+            tb.reset(t, &book, 0);
+            if !tb.spell_valid {
+                println!("ZZ {recipe}: invalid");
+                continue;
+            }
+            for (name, aim, power) in [
+                ("default", tb.last_aim, tb.last_power),
+                ("old", crate::input::angle_of(Vec2::new(1.0, 0.28)), 79),
+            ] {
+                if name == "old" && (aim, power) == (tb.last_aim, tb.last_power) {
+                    continue;
+                }
+                tb.reset(t, &book, 0);
+                tb.cast_now(aim, power);
+                println!("ZZ {recipe} [{name} {aim} {power}]");
+                let (mut walk, mut seen): (Vec<u32>, BTreeMap<u32, sim::Px>) = default();
+                let mut hp = [0, 1].map(|i| world(&tb).artificers()[i].hp);
+                for tick in 1..=SETTLE_TICKS {
+                    tb.step_one_tick();
+                    let s = world(&tb);
+                    if s.turn().active_artificer == Some(DUMMY) {
+                        walk.push(tick);
+                    }
+                    let now: BTreeMap<u32, sim::Px> = s
+                        .body_adornments()
+                        .filter(|b| b.mine && b.planted && b.sensor_armed)
+                        .map(|b| (b.id, b.at))
+                        .chain(
+                            s.pending_triggers()
+                                .filter(|t| !t.on_expire)
+                                .map(|t| (t.id, t.at)),
+                        )
+                        .collect();
+                    for (id, at) in &now {
+                        if !seen.contains_key(id) {
+                            println!("ZZ    {tick}: armed {id} at {at:?}; {}", who(s, *at));
+                        }
+                    }
+                    for (id, at) in &seen {
+                        if !now.contains_key(id) {
+                            println!("ZZ    {tick}: gone {id} at {at:?}; {}", who(s, *at));
+                        }
+                    }
+                    seen = now;
+                    let h = [0, 1].map(|i| world(&tb).artificers()[i].hp);
+                    if h != hp {
+                        println!("ZZ    {tick}: hp {hp:?} -> {h:?}");
+                        hp = h;
+                    }
+                    for e in &tb.events {
+                        if matches!(e, SimEvent::InputRejected { .. }) {
+                            println!("ZZ    {tick}: REJECTED {e:?}");
+                        }
+                    }
+                }
+                println!(
+                    "ZZ    walk {:?}..{:?} ({} ticks), dummy x {}, active {:?}",
+                    walk.first(),
+                    walk.last(),
+                    walk.len(),
+                    world(&tb).artificers()[1].pos.x,
+                    world(&tb).turn().active_artificer
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn zz_review_interrupt_at_every_tick() {
+        for recipe in [
+            MINE,
+            "ball when_near line volcano",
+            "gas element:Acid when_near ball explosive",
+        ] {
+            let (mut during, mut dead) = (0, 0);
+            for wait in 0..300 {
+                let mut tb = preview(recipe);
+                tb.cast_now(tb.last_aim, tb.last_power);
+                for _ in 0..wait {
+                    tb.step_one_tick();
+                }
+                let walking = world(&tb).turn().active_artificer == Some(DUMMY);
+                during += u32::from(walking);
+                if !world(&tb).artificers().iter().all(|a| a.alive) {
+                    dead += 1;
+                    continue;
+                }
+                tb.cast_now(9000, 60);
+                let who: Vec<_> = tb
+                    .events
+                    .iter()
+                    .filter_map(|e| match e {
+                        SimEvent::Cast { artificer, .. } => Some(artificer.0),
+                        SimEvent::InputRejected { .. } => Some(99),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(who, [0], "{recipe} after {wait}, walking {walking}");
+                tb.step_one_tick();
+                assert_eq!(world(&tb).turn().active_artificer, Some(CASTER));
+            }
+            println!("ZZ interrupt {recipe}: {during} during a walk, {dead} after a death");
+        }
+    }
 }
