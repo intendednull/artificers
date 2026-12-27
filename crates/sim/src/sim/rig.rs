@@ -268,3 +268,44 @@ impl Sim {
         !land
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MatchInit, Tables};
+    use std::sync::Arc;
+    #[test]
+    fn moving_bits_are_hashed_and_out_of_bounds_motion_is_refused() {
+        let t = Arc::new(Tables::phase1_stub());
+        let init = MatchInit::duel(4, &t);
+        let mut sim = Sim::new(t.clone(), &init).unwrap();
+        let empty = sim.snapshot().len();
+        let base = sim.state_hash();
+        let mut rig: Rig = Box::new(std::array::from_fn(|_| Part::Held));
+        let mut rows = [0; ROWS];
+        rows[1] = 15;
+        let piece = |top, speed, rows| Part::Falling {
+            top,
+            speed,
+            fraction: 128,
+            rows,
+        };
+        rig[0] = piece(80, 40, rows);
+        sim.state.rig = Some(rig.clone());
+        assert_ne!(base, sim.state_hash());
+        let bytes = sim.snapshot();
+        let mut copy = Sim::restore(t.clone(), &bytes).unwrap();
+        assert_eq!(copy.state_hash(), sim.state_hash());
+        assert!(bytes.len() <= empty + 105);
+        for bad in [
+            piece(75, 40, rows),
+            piece(288, 40, rows),
+            piece(80, MAX_SPEED + 1, rows),
+            piece(80, 40, [u64::MAX; ROWS]),
+        ] {
+            rig[0] = bad;
+            sim.state.rig = Some(rig.clone());
+            assert!(Sim::restore(t.clone(), &sim.snapshot()).is_err());
+        }
+    }
+}
