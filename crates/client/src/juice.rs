@@ -23,6 +23,7 @@
 //!   hold still for 25/45 ms while the sim keeps ticking on schedule.
 
 mod damage;
+mod footing;
 mod hover;
 
 use bevy::asset::RenderAssetUsages;
@@ -4106,6 +4107,7 @@ fn aim_arc(
     mut juice: ResMut<Juice>,
     mut batches: ResMut<FxBatches>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut footing: Local<footing::Footing>,
     // Reads the lockstep sim in `crate::play`'s thread-local.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
@@ -4300,6 +4302,9 @@ fn aim_arc(
     source.for_each_fuse(|at, left, total, waits| {
         labels.draw(at, left, total, waits, actors.size, &mut marker);
     });
+    if cfg.fx.juice {
+        footing.draw(&actors, &source, &data.tables, gas, rig.ppc, &mut marker);
+    }
     if let Some(landing) = landing {
         crate::spell_fx::travel::guide(
             landing,
