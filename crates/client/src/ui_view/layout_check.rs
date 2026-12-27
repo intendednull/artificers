@@ -420,3 +420,113 @@ fn a_phones_network_readout_never_covers_the_rest_of_a_live_trial_hud() {
         "every state of the readout: {shown:?}"
     );
 }
+
+/// The reference samples for comparing small figures. Read the actual
+/// UI atlas after shaping and rasterisation, at one physical px per CSS px.
+#[test]
+fn reference_cast_figures() {
+    use bevy::text::TextLayoutInfo;
+    let mut core = core::Core::with_mode(Mode::Real);
+    core.layout_override = Some(LayoutMode::CompactTouch);
+    core.manual_clock = true;
+    core::with(|c| *c = core);
+    let mut app = phone(Vec2::new(844., 390.), SafeAreaInsets::default());
+    let theme = app.world().resource::<Theme>().clone();
+    let mut samples = Vec::new();
+    for px in [11, 12, 14, 20] {
+        let mut labels =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,:!?%/+-·() "
+                .chars()
+                .map(|c| c.to_string())
+                .collect::<Vec<_>>();
+        labels.extend(
+            [
+                "120",
+                "180",
+                "15",
+                "18",
+                "58",
+                "85",
+                "7.8s",
+                "S5",
+                "Hit 12",
+                "35%",
+                "1/7",
+                "0123456789",
+                "58/85",
+                "120/180",
+                "1.8s",
+                "7.8",
+                "5/8",
+                "S5 · 35%",
+                "15/18",
+                "1/2",
+                "7/8",
+                "12",
+                "27",
+                "147",
+                "8/15",
+                "2/5",
+                "1.8",
+                "18s",
+            ]
+            .map(str::to_owned),
+        );
+        for label in labels {
+            let id = app
+                .world_mut()
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        ..default()
+                    },
+                    Text::new(label.clone()),
+                    theme.body_font_px(px as f32),
+                    TextLayout::no_wrap(),
+                ))
+                .id();
+            samples.push((px, label, id));
+        }
+    }
+    for _ in 0..4 {
+        app.update();
+    }
+    let world = app.world();
+    let images = world.resource::<Assets<Image>>();
+    for (px, label, id) in samples {
+        let layout = world.get::<TextLayoutInfo>(id).unwrap();
+        let advance = layout
+            .run_geometry
+            .first()
+            .map_or(layout.size.x, |r| r.bounds.width());
+        let mut points = Vec::new();
+        for glyph in &layout.glyphs {
+            let a = &glyph.atlas_info;
+            let image = images.get(a.texture).unwrap();
+            let size = a.rect.size();
+            let pos = (glyph.position - size * 0.5).round().as_ivec2();
+            let origin = a.rect.min.as_uvec2();
+            for y in 0..size.y as u32 {
+                let mut row = 0u32;
+                for x in 0..size.x as u32 {
+                    let pixel = image
+                        .pixel_bytes(UVec3::new(origin.x + x, origin.y + y, 0))
+                        .unwrap();
+                    if pixel[3] > 0 {
+                        row |= 1 << x;
+                    }
+                }
+                if row > 0 {
+                    points.push((pos.x, pos.y + y as i32, row));
+                }
+            }
+        }
+        if label == "120" {
+            assert!(!points.is_empty());
+        }
+        println!(
+            "FIGURES {}",
+            serde_json::to_string(&(px, label, advance, layout.size.y, points)).unwrap()
+        );
+    }
+}
