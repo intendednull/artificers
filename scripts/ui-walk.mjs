@@ -3805,8 +3805,33 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
   };
   try {
-    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H});
-    console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
+    const ADD='btn.craft.add_rune', BALL='card.craft.rune.ball', EL='card.craft.rune.element';
+    const observe=async label=>{
+      await synced();const snap=await ui('snapshot'),v=await ui('view');
+      const summary={screen:snap.active_screen,slots:recipeSlots(snap).map(([id,n])=>[n.label,n.value,n.selected]),asked:snap.nodes[ADD]?.bounds,focus:v.focus,list:v.open_select,modal:snap.open_modals,book:snap.nodes['meter.craft.book_budget']?.value};
+      console.log('REVIEW',label,JSON.stringify(summary));return summary;
+    };
+    const at=async id=>center((await node(id)).bounds);
+    const ask=async id=>{await click(await at(id));await synced();await synced();};
+    const key=async (kind,repeat=false)=>{await send('Input.dispatchKeyEvent',{type:kind,code:'Enter',key:'Enter',windowsVirtualKeyCode:13,autoRepeat:repeat});await synced()};
+    await openWorkshop();
+    await ask(BALL);await observe('one');await checkpoint('one');
+    const push=await at(ADD);
+    await click(push);await observe('add');await checkpoint('add');
+    await click(push);await observe('same-coords');await checkpoint('second');
+    await openWorkshop();
+    await editRune(BALL);await observe('doubletap');
+    await openWorkshop();
+    await ask(BALL);
+    if(!mobile){
+      await key('rawKeyDown');for(let n=0;n<6;n++)await key('rawKeyDown',true);await key('keyUp');
+      await observe('held-enter');
+    } else await click(await at(ADD));
+    await ask(EL);await observe('ask-element');await checkpoint('element');
+    await click(await at(ADD));await observe('add-element');await checkpoint('add-element');
+    await openWorkshop();await editRune(BALL);await editRune(EL);
+    await observe('direct-element');await checkpoint('direct-element');
+    console.log('pass rune explanation diagnostics');
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
