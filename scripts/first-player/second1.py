@@ -6,6 +6,22 @@ def workshop(p,name,size,idea): first_visit(p,name,'/',size); b=B[p.name]=Builde
 def choose(b,option):
     """The choice under the rail, for somebody who has noticed it."""
     a=b.p.send(op='select',id='select.craft.mat_param',option=option); b.taps+=2; b.state('chooses '+option+('' if a.get('ok') else ' FAILS'))
+def over(b): return 'err.craft.budget' in b.p.nodes()
+def cut(b):
+    """Over budget: where are the points? One tab after another, and take back what can be taken back."""
+    if not over(b): return
+    p=b.p; n=b.taps; mine=SLOT[p.name]; b.state('OVER BUDGET')
+    for tab in (6,5,4,2,1,0):
+        if tab==mine or not over(b): continue
+        b.tap(f'tab.craft.spell.{tab}'); h,u=b.state(f'looks for points in spell {tab+1}')
+        for slot in range(9,-1,-1):
+            k=f'slot.craft.rune.{slot}'
+            if (u.get(k) or {}).get('label') not in ('Size','Power','Range','Duration','Force'): continue
+            b.tap(k); p.send(op='wait',ms=500)
+            while over(b) and 'disabled' not in (p.nodes().get('btn.craft.tune_down') or {'flags':'disabled'})['flags'] and k in p.nodes() and p.nodes()[k]['label']==u[k]['label']: b.tap('btn.craft.tune_down'); p.send(op='wait',ms=500)
+            b.state(f'takes {u[k]["label"]} back in spell {tab+1}')
+            if not over(b): break
+    b.say('IS WITHIN THE BUDGET' if not over(b) else 'STILL OVER BUDGET',steps=b.taps-n); b.tap(f'tab.craft.spell.{mine}')
 def practice(b,tag,casts=3):
     """From the Workshop to Practice, some casts at the dummy, and back to the Workshop."""
     p=b.p; b.tap('btn.craft.save_back'); p.send(op='wait',ms=1500); b.tap('station.hub.simulator','btn.title.sandbox'); p.until(lambda h,u:'match_hud' in h['screen'],40); p.send(op='wait',ms=2500); b.say(tag+' is in Practice')
@@ -43,7 +59,7 @@ def build(v):
     def one(k):
         p,name,size,idea,f=WORK[k]; b=workshop(p,name,size,idea) if v==1 else B[k]
         if v>1: b.tap('station.hub.crafting'); p.send(op='wait',ms=900); k==('host') and b.tap('tab.craft.spell.3'); b.state('comes back to change it')
-        t,n=time.time(),b.taps; f(b,v); b.say(f'VERSION {v} IS BUILT',steps=b.taps-n,took=round(time.time()-t)); practice(b,f'v{v}'); v>1 and compare(b); b.tap('btn.craft.save_back'); p.send(op='wait',ms=1500); home(p)
+        t,n=time.time(),b.taps; f(b,v); cut(b); b.say(f'VERSION {v} IS BUILT',steps=b.taps-n,took=round(time.time()-t)); practice(b,f'v{v}'); v>1 and compare(b); b.tap('btn.craft.save_back'); p.send(op='wait',ms=1500); home(p)
     return one
 def turn_of():
     for p in ALL:
