@@ -43,7 +43,8 @@ impl Shot{
 
 fn play(t:&Arc<Tables>, init:&MatchInit, ids:[usize;2], map:&str, mode:&str){
     let live=matches!(mode,"live"|"stock");
-    let noisy=matches!(mode,"turns"|"live");
+    let noisy=matches!(mode,"turns"|"live"|"probe");
+    let mut checked=[[0u8;7];2];
     let info=MatchInfo::from_init(init);
     let mut sim=Sim::new(t.clone(),init).unwrap();
     let mut bots=[SeatId(0),SeatId(1)].map(|i| LiveBot::new(BotKind::Tactical,i));
@@ -111,6 +112,16 @@ fn play(t:&Arc<Tables>, init:&MatchInit, ids:[usize;2], map:&str, mode:&str){
                     if ready & ![2,1,1,1,0][ids[i]]==0 {dry[i]+=1;}
                 }
                 if casting {
+                    if mode=="probe" && matches!(ids[i],1|4) && let Some(Act::Cast{slot:actual,..})=actions[i].act {
+                        for slot in 0..7u8 {
+                            if cloud(ids[i],slot).is_none()||ready&(1<<slot)==0 {continue;}
+                            let seen=&mut checked[i][usize::from(slot)];
+                            let flag=if actual==slot {1} else if dist(a.pos,b.pos)<=155 {2} else {4};
+                            if *seen&flag!=0 {continue;}
+                            *seen|=flag;
+                            probe(&sim,ids[i],i,slot,actions[i],init.seed,map);
+                        }
+                    }
                     let in_gas=sim.trace_cloud(i as u8,b.pos);
                     before[i]=Some((ready,damp,mist,mine,in_gas));
                     if noisy {
@@ -220,6 +231,69 @@ fn play(t:&Arc<Tables>, init:&MatchInit, ids:[usize;2], map:&str, mode:&str){
         "winner":winner,"first":first,"steps":steps,"ready":available,"dry":dry,"wet":wet,"fog":fog,
         "available_bolt":bolt_ready,"discharge":marks,"paid":paid,"damage":all,"falls":fallen,"reject":rejections,"shots":rows}));
 }
+// Only existing starter slots are tried. No trial input reaches the actual match.
+fn trial(sim:&Sim,seat:usize,act:TickInput)->[i32;4]{
+    let mut s=sim.clone();
+    let from=s.artificers();
+    let turn=s.turn().turn;
+    let mut ev=vec![];
+    let mut cloud=0;
+    let mut accepted=false;
+    for frame in 0..300 {
+        if s.turn().turn!=turn || matches!(s.needs(),Needs::Finished(_)){break;}
+        ev.clear();
+        s.tick(if frame==0{act}else{TickInput::default()},&mut ev);
+        for e in &ev {
+            match *e {
+                SimEvent::Cast{..}=>accepted=true,
+                SimEvent::Damage{artificer,by:Some(owner),amount,cause,ticked:true,..}
+                  if usize::from(owner.0)==seat && owner.0!=artificer.0
+                  && matches!(cause,DamageCause::Status{..}|DamageCause::Arc)=>cloud+=i32::from(amount),
+                _=>{}
+            }
+        }
+    }
+    let to=s.artificers();
+    let lost=|i:usize|i32::from(from[i].hp)-i32::from(to[i].hp);
+    [lost(1-seat),lost(seat),cloud,i32::from(accepted)]
+}
+
+fn probe(sim:&Sim,book:usize,seat:usize,slot:u8,chosen:TickInput,seed:u64,arena:&str){
+    let Act::Cast{slot:actual,..}=chosen.act.unwrap() else{return;};
+    let actors=sim.artificers();
+    let (me,foe)=(actors[seat],actors[1-seat]);
+    let turn=sim.turn().turn;
+    let error=shake::Shake::parse("3,3").unwrap();
+    let human=|act|error.apply(seed,turn.into(),act);
+    let Some(preview)=sim.lead_previewer(me.id,slot,300) else {return;};
+    let mut candidates=vec![];
+    let mut pv=sim::ShotPreview::default();
+    for a in (0..3600).step_by(40){
+        let aim=agent::angle_from_decideg(a);
+        for power in [100,80,65,50,35] {
+            preview(aim,power,&mut pv);
+            if let Some(at)=pv.impact.map(|p|p.at).or_else(||pv.path.last().copied()){
+                candidates.push((dist(at,foe.pos),a,power));
+            }
+            if pv.instant{break;}
+        }
+    }
+    candidates.sort_unstable();
+    let mut choices:Vec<(i32,u8)>=vec![];
+    let mut tests=vec![];
+    for (_,a,power) in candidates{
+        if choices.iter().any(|(z,p)|*p==power&&(a-z).abs()<80){continue;}
+        choices.push((a,power));
+        let act=TickInput{act:Some(Act::Cast{slot,power}),aim:agent::angle_from_decideg(a),..chosen};
+        tests.push(trial(sim,seat,human(act)));
+        if tests.len()>=4 {break;}
+    }
+    let out=json!({"aimtest":true,"arena":arena,"seed":seed,"book":book,"slot":slot,"seat":seat,"turn":turn,
+        "gap":dist(me.pos,foe.pos),"actual":actual,"held":trial(sim,seat,human(chosen)),
+        "exact":trial(sim,seat,chosen),"tests":tests});
+    println!("{out}");
+}
+
 fn main(){
     let args:Vec<_>=std::env::args().collect();
     let part:usize=args[1].parse().unwrap();
@@ -244,6 +318,7 @@ fn main(){
         let (map,level)=&levels[n%15];
         for a in 0..5 {
             for b in a+1..5 {
+                if mode=="probe" && !matches!(a,1|4) && !matches!(b,1|4) {continue;}
                 if k%parts==part{
                     let mut init=MatchInit::duel(seed+n as u64,&t);
                     init.config.gravity=level.meta.gravity().unwrap();
