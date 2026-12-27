@@ -205,7 +205,7 @@ fn bringing_back_the_last_spell_is_less_likely_than_switching() {
 // location of the longer ray, the search must find it within one rotation.
 #[test]
 fn tactical_reaches_the_only_viable_slot() {
-    for seed in 0..14 {
+    for seed in 0..56 {
         let mut recipes = ["ball split split split"; 7];
         let index = seed as usize % 7;
         recipes[index] = "ball straight range_up";

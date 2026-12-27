@@ -91,8 +91,10 @@ pub struct LiveBot {
     aim: u16,
     preview: ShotPreview,
     deck: Option<Arc<Deck>>,
-    /// Last requested slot and tick, for a small repeat penalty.
-    last: Option<(u8, u32)>,
+    /// Only the repeat penalty resets on knockout. Keeping the previous
+    /// cast tick avoids starting every life with the same search order.
+    last_slot: Option<u8>,
+    last_tick: u32,
     feet: Footwork,
     stride: Stride,
     /// Up was pressed last tick.
@@ -128,7 +130,8 @@ impl LiveBot {
             aim: 0,
             preview: ShotPreview::default(),
             deck: None,
-            last: None,
+            last_slot: None,
+            last_tick: 0,
             feet: Footwork::default(),
             stride: Stride::default(),
             up: false,
@@ -166,7 +169,7 @@ impl LiveBot {
             .iter()
             .find(|a| a.seat == Some(self.seat) && a.alive && a.hp > 0)
         else {
-            self.last = None;
+            self.last_slot = None;
             self.held = None;
             self.stride = Stride::default();
             self.wish = None;
@@ -246,7 +249,7 @@ impl LiveBot {
                 .is_none_or(|d| !d.matches(sim.tables(), book))
         {
             self.deck = Some(Arc::new(Deck::new(sim.tables(), book)));
-            self.last = None;
+            self.last_slot = None;
         }
         let mut cast = foe
             .filter(|_| !early)
@@ -278,7 +281,8 @@ impl LiveBot {
             }
         }
         if let Some((slot, _, _)) = cast {
-            self.last = Some((slot, tick));
+            self.last_slot = Some(slot);
+            self.last_tick = tick;
         }
         if self.kind == BotKind::Tactical
             && let Some((slot, aim, _)) = cast
@@ -516,7 +520,7 @@ impl LiveBot {
         // Keep Tactical's order stable across failed searches. Its rotation
         // must reach even the last candidate. Easy doesn't rotate.
         let roll = match self.kind {
-            BotKind::Tactical => self.last.map_or(0, |(_, at)| at),
+            BotKind::Tactical => self.last_tick,
             BotKind::Easy => tick,
         };
         let mut ready: Vec<_> = shots
@@ -527,9 +531,8 @@ impl LiveBot {
                 let slot = s.profile.slot;
                 let die =
                     sim::rng::rng(info.seed, roll, u16::from(self.seat.0), u16::from(slot), 22);
-                let recent = self
-                    .last
-                    .is_some_and(|(last, at)| last == slot && tick.saturating_sub(at) < 600);
+                let recent = self.last_slot == Some(slot)
+                    && tick.saturating_sub(self.last_tick) < 10 * sim::TICKS_PER_SECOND;
                 (deck::priority(s, die, recent, conducting), die, s)
             })
             .collect();
