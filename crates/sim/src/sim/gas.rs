@@ -2261,6 +2261,13 @@ impl Sim {
             .collect();
         let t = self.tables.clone();
         for wi in shock_targets {
+            #[allow(clippy::print_stdout)]
+            {
+                println!(
+                    "FOG\t{}\t{}\t{}",
+                    self.state.tick, caster.0, self.state.artificers[wi].id
+                );
+            }
             status::hurt(
                 &t,
                 &mut self.state.artificers[wi],

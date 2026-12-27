@@ -4985,6 +4985,21 @@ impl Sim {
             let mut w = self.state.artificers[wi];
             struck.push(w.id);
             let wet = status::active(&t, &w, StatusKind::Wet);
+            #[allow(clippy::print_stdout)]
+            {
+                println!(
+                    "ARC\t{}\t{}\t{}\t{}\t{stage}\t{:?}\t{:?}\t{}\t{}\t{}",
+                    self.state.tick,
+                    o.owner,
+                    o.slot,
+                    o.journey,
+                    node.kind,
+                    node.trigger,
+                    w.id,
+                    struck.len(),
+                    node.damage * if wet { 2 } else { 1 }
+                );
+            }
             status::hurt(
                 &t,
                 &mut w,
