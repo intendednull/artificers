@@ -18,6 +18,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **Whoever gave up reads "You gave up · the match goes on"** while the others play, instead of "No Contest". A match in turns offers to watch the rest; a Live Trial does not.
 - **A first Live Trial opens with "Everyone plays at once"** for three seconds, until this device has finished one. Its clock says "Lava in 1:27" and then "Lava rising". The camera's name is gone from the screen.
 - **A friend who reads the summary counts as "In Match"** for up to two minutes, not as "Away". Known limit: somebody already back in the Lab who hides the page within that time shows "In Match" for the rest of it.
+- **The words under friends' names in the Lab are current again.** Whatever changed while a match or a lobby covered the Lab was lost, and the label kept its old word or none. Bevy lays a `Text2d` out only while its camera saw a sprite
+  in the frame before, and forgets an earlier change; a label that comes back asks again (`what_changed_while_the_lab_was_out_of_sight_is_drawn`).
 - **A status and the red "!" stand on the health's line on a phone,** so the list of two players keeps its height. On the narrowest phones the lives of a Live Trial stand under the health bar.
 
 **v0.44.0 (SIM 44, protocol 9)** is live since 2026-12-27: clouds that keep their kind, drop-ins that land on solid ground, and what came to the browser since v0.43.0. The rules are in [the design](creative-design.md), section 2.4.

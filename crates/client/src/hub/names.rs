@@ -236,7 +236,14 @@ pub(super) struct Label {
     note: Entity,
     /// Height above its own head, so that labels glide past each other.
     lift: Option<f32>,
+    /// Frames since it came into view, up to [`FRESH`].
+    age: u8,
 }
+
+/// Bevy lays a `Text2d` out only while its camera saw a sprite in the frame before, and forgets a change that
+/// comes earlier. What changed while the Lab was out of sight would never show, so a label that comes back
+/// asks for its layout again until its own plate has been seen.
+const FRESH: u8 = 3;
 
 pub(super) fn spawn(mut commands: Commands) {
     let layer = RenderLayers::layer(SCREEN_LAYER);
@@ -260,6 +267,7 @@ pub(super) fn spawn(mut commands: Commands) {
                     name,
                     note,
                     lift: None,
+                    age: 0,
                 },
                 Sprite::from_color(Color::NONE, Vec2::ONE),
                 Transform::default(),
@@ -340,6 +348,8 @@ pub(super) fn draw(
             let measured = line.0 == text;
             if !measured {
                 line.0 = text.clone();
+            } else if label.age < FRESH {
+                line.set_changed();
             }
             let want = theme.body_font_px(px);
             if *font != want {
@@ -369,6 +379,7 @@ pub(super) fn draw(
         let found = wanted.iter().position(|w| w.0 == label.slot);
         let (Some(i), Some(tag)) = (found, tags.0.get(label.slot)) else {
             label.lift = None;
+            label.age = 0;
             shown.set_if_neq(Visibility::Hidden);
             continue;
         };
@@ -378,6 +389,7 @@ pub(super) fn draw(
             .lift
             .map_or(goal, |y| y + (goal - y) * (time.delta_secs() * 14.).min(1.));
         label.lift = Some(lift);
+        label.age = (label.age + 1).min(FRESH);
         let size = rect.size();
         let mid = vec2(rect.center().x, foot.y + lift + size.y / 2.).round();
         at.translation = mid.extend(49. - label.slot as f32 * 0.2);
@@ -466,6 +478,88 @@ mod tests {
         assert_eq!(b, [(1, "Mira", Some("Crafting")), (2, "Tom", None)]);
         let g: Vec<_> = ghosts.iter().map(|g| (&*g.name, g.note)).collect();
         assert_eq!(g, [("Ana", "In Match"), ("Ben", "Away"), ("Hid", "Away")]);
+    }
+
+    /// Friends were "In Lobby" when the match began. Back in the Lab the names were right, but the lines under
+    /// them still said that, or nothing.
+    #[test]
+    fn what_changed_while_the_lab_was_out_of_sight_is_drawn() {
+        use crate::camera::SCREEN_LAYER;
+        use bevy::camera::{RenderTargetInfo, visibility::RenderLayers};
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            bevy::window::WindowPlugin::default(),
+            bevy::image::ImagePlugin::default(),
+            bevy::mesh::MeshPlugin,
+            bevy::camera::visibility::VisibilityPlugin,
+            bevy::text::TextPlugin,
+            bevy::sprite::SpritePlugin,
+        ))
+        .init_asset::<TextureAtlasLayout>()
+        .init_resource::<Tags>()
+        .insert_resource(CameraRig::from_view(Vec2::ZERO, 1., vec2(800., 360.)))
+        .init_resource::<Actors>()
+        .add_systems(Startup, spawn)
+        .add_systems(Update, draw);
+        let fonts = crate::fonts::Fonts::add(&mut app.world_mut().resource_mut::<Assets<Font>>());
+        let theme = Theme::load(&fonts, &mut app.world_mut().resource_mut::<Assets<Image>>());
+        app.insert_resource(theme);
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera2d,
+                RenderLayers::layer(SCREEN_LAYER),
+                // Without a window nothing else tells the camera how far it sees.
+                Projection::Orthographic(OrthographicProjection {
+                    area: Rect::from_center_size(Vec2::ZERO, vec2(800., 360.)),
+                    ..OrthographicProjection::default_2d()
+                }),
+            ))
+            .id();
+        app.update();
+        app.world_mut()
+            .get_mut::<Camera>(camera)
+            .unwrap()
+            .computed
+            .target_info = Some(RenderTargetInfo {
+            physical_size: UVec2::new(800, 360),
+            scale_factor: 1.,
+        });
+        let widths = |app: &mut App, note: Option<&'static str>| {
+            app.world_mut().resource_mut::<Tags>().0 = note
+                .map(|note| Tag {
+                    foot: ghost_foot(ghost_place(0)),
+                    name: "Mira".into(),
+                    note: Some(note),
+                    color: Color::WHITE,
+                    ghost: true,
+                })
+                .into_iter()
+                .collect();
+            for _ in 0..8 {
+                app.update();
+            }
+            let mut labels = app.world_mut().query::<&Label>();
+            let line = labels.iter(app.world()).find(|l| l.slot == 0).unwrap().note;
+            app.world().get::<TextLayoutInfo>(line).unwrap().size.x
+        };
+        // The words as they are when nothing hides them in between.
+        let lobby = widths(&mut app, Some("In Lobby"));
+        let waiting = widths(&mut app, Some("Waiting"));
+        let short = widths(&mut app, Some("Away"));
+        assert!(
+            short > 0. && short < lobby && waiting != short,
+            "{lobby} {waiting} {short}"
+        );
+        // The match covers the Lab, and somebody goes away meanwhile.
+        widths(&mut app, Some("In Lobby"));
+        widths(&mut app, None);
+        assert_eq!(widths(&mut app, Some("Away")), short);
+        widths(&mut app, None);
+        assert_eq!(widths(&mut app, Some("In Lobby")), lobby);
     }
 
     #[test]
