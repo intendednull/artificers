@@ -5417,6 +5417,48 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn review_second_local_player_sees_the_spellbook_the_sim_uses() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.crafting");
+        click(&mut c, "tab.craft.book.1");
+        click(&mut c, "btn.craft.duel");
+        c.tick(16);
+        click(&mut c, "btn.lobby.kick.1");
+        click(&mut c, "btn.lobby.add_bot");
+        let room = c.shell.model.room().unwrap();
+        assert_eq!(room.lobby.seats[1].kind, SeatKind::Human);
+        assert_eq!(room.lobby.seats[0].owner, room.lobby.seats[1].owner);
+        assert_eq!(c.shell.model.lab_book().name, "Volta");
+        let second = val(&c, "select.lobby.spellbook.1");
+        click(&mut c, "btn.lobby.toggle_ready");
+        click(&mut c, "btn.lobby.start_match");
+        c.tick(16);
+        let actual = with_net(|n| n.books()).unwrap();
+        assert_eq!(actual.len(), 2);
+        let mut seen = [false; 2];
+        for _ in 0..4000 {
+            c.tick(16);
+            let s = state();
+            if s["phase"] == "Action" {
+                let i = s["active_seat"].as_u64().unwrap() as usize;
+                assert_eq!(c.shell.model.hud_seat(), Some(SeatId(i as u8)));
+                assert_eq!(
+                    c.shell.model.hud_book_ref().name,
+                    actual[i].name,
+                    "seat {i}, second lobby label {second:?}"
+                );
+                assert_eq!(c.shell.model.hud_book_ref(), &actual[i]);
+                seen[i] = true;
+                if seen == [true, true] {
+                    return;
+                }
+                set_human(|h| h.end_turn = true);
+            }
+        }
+        panic!("no handoff {seen:?}");
+    }
+
+    #[test]
     fn hot_seat_passes_control_between_local_humans() {
         let mut c = Core::with_mode(Mode::Real);
         click(&mut c, "station.hub.simulator");
