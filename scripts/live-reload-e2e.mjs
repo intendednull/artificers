@@ -1,3 +1,80 @@
+// LIVE_RELOAD_LATE=1 with --watching --live runs the long case instead.
+// Leave Sudden Death off so the same match is still running after 180 seconds.
+export async function lateReturn({guest, host, phase, reload, shot, until, requireState, frames}) {
+  phase('wait for Start to leave the history');
+  await until('three minutes of live play', async () => {
+    const g = await guest.game();
+    if (g.live && g.tick > 10920) return true;
+    await new Promise(resolve => setTimeout(resolve, 900));
+  }, 260000);
+  await shot(guest, 'before-late-reload');
+  phase('fresh page after three minutes');
+  await reload([guest]);
+  const notice = 'toast.lobby.late_return';
+  const state = await until('late return notice in the Lab', async () => {
+    const s = await guest.snap();
+    return s.active_screen === 'screen.title' && s.nodes[notice]?.bounds && s;
+  }, 10000);
+  requireState(state.nodes[notice].label === "It's too late to rejoin this match."
+    && !state.open_modals.length, 'Wrong explanation for the missed match');
+  requireState(await guest.eval("!localStorage.getItem('artificers.seat.v1')"), 'Refused seat was retained');
+  await shot(guest, 'live-refusal');
+  await until('notice clears', async () => !(await guest.snap()).nodes[notice], 8000);
+  await frames(guest, 5);
+  requireState(!(await guest.snap()).nodes[notice], 'Repeated the refusal');
+  requireState((await host.game()).live && !(await guest.game()).live, 'Expected only the host in the match');
+  await shot(guest, 'live-refusal-settled');
+}
+
+// A fresh document uses its own performance clock. Keep only times, never
+// socket URLs or the contents of a room message.
+function timeReturn() {
+  const t = window.__returnMs = {};
+  const now = () => Math.round(performance.now());
+  window.WebSocket = new Proxy(window.WebSocket, {
+    construct(target, args) {
+      const socket = Reflect.construct(target, args);
+      if (new URL(args[0], location.href).pathname === '/ws' && t.connect == null) {
+        t.connect = now();
+        socket.addEventListener('open', () => { t.open = now(); });
+        socket.addEventListener('message', () => { t.answer = now(); }, {once: true});
+      }
+      return socket;
+    },
+  });
+  const frame = () => {
+    const ui = window.__artificers_ui;
+    if (ui?.view()?.synced) {
+      if (t.firstFrame == null) {
+        t.firstFrame = now();
+        const wasm = performance.getEntriesByType('resource').find(r => r.name.split('?')[0].endsWith('.wasm'));
+        if (wasm) t.wasm = Math.round(wasm.responseEnd);
+      }
+      const s = ui.snapshot();
+      if (s.active_screen === 'screen.match_hud') {
+        t.hud ??= now();
+        if (s.nodes['hud.toast.callout']) t.callout = true;
+        const banner = s.nodes['hud.banner.turn']?.value;
+        if (banner === 'Catching up...') {
+          t.catching ??= now();
+          if (s.nodes['hud.net.transport']?.value?.startsWith('Syncing')) t.duplicate = true;
+        } else if (t.catching != null) {
+          t.ready = now();
+          return;
+        }
+      }
+    }
+    if (now() < 90000) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+export function replayWasQuiet(before, after) {
+  const cast = before.recent_casts.at(-1);
+  return !!cast && after.recent_casts.some(c => c.tick === cast.tick && c.artificer === cast.artificer
+    && c.kind === cast.kind && c.shown === false) && after.recent_casts.every(c => !c.shown);
+}
+
 // Both friends walks reuse the trial in which the third friend watches.
 // Only inspect game state. The seat must be recovered by an ordinary page reload.
 export async function reloadPlayer({host, guest, mobile, phase, until, requireState, reload,
@@ -43,7 +120,9 @@ export async function reloadPlayer({host, guest, mobile, phase, until, requireSt
     }
   }
 
+  await guest.send('Page.addScriptToEvaluateOnNewDocument', {source: '(' + timeReturn + ')()'});
   const start = Date.now();
+  let picture = 0;
   let lastTick = h.tick, advanced = start, gap = 0, loading = true;
   // Sample throughout navigation too. An equal final hash alone cannot detect
   // a pause followed by fast-forward on the player who stayed.
@@ -72,7 +151,9 @@ export async function reloadPlayer({host, guest, mobile, phase, until, requireSt
         requireState(b.your_seats?.length === 1 && b.your_seats[0] === seat
           && b.level_hash === g.level_hash, 'Reload changed seat or map');
         if (b.catching_up && !captured) {
+          const since = Date.now();
           await shot(guest, 'live-reload-loading');
+          picture = Date.now() - since;
           captured = true;
         }
         return !b.catching_up && b.respawn?.alive && b.predict?.room && Math.abs(a.tick - b.tick) <= 45;
@@ -85,7 +166,13 @@ export async function reloadPlayer({host, guest, mobile, phase, until, requireSt
   requireState(lastTick > h.tick, 'The other page made no progress during reload');
   phase(`seat ${seat} back after ${Date.now() - start} ms, peer advanced ${lastTick - h.tick} ticks, longest sampled gap ${gap} ms`);
   await frames(guest);
-  inspect(guest, await guest.snap());
+  const back = await guest.snap();
+  inspect(guest, back);
+  const times = await guest.eval('window.__returnMs');
+  phase('reload ms from navigation ' + JSON.stringify(times) + ', screenshot cost ' + picture + ' ms during replay');
+  requireState(times.catching != null && times.ready > times.catching, 'Missing return progress banner');
+  requireState(!times.duplicate && !times.callout && !back.nodes['hud.toast.callout'], 'Old or duplicate return banner');
+  requireState(replayWasQuiet(g, await guest.game()), 'A past cast was missing or replayed its effects');
   await shot(guest, 'live-reload-back');
 
   async function agree(after) {
@@ -105,7 +192,7 @@ export async function reloadPlayer({host, guest, mobile, phase, until, requireSt
   const cast = await until('both players saw the returning player cast', async () => {
     const pair = await both();
     return pair.every(s => s.cast_seq > before.cast_seq && s.recent_casts.some(c =>
-      c.tick > before.tick && c.kind === 'cast' && c.artificer === seat)) && pair;
+      c.tick > before.tick && c.kind === 'cast' && c.artificer === seat && c.shown)) && pair;
   }, 15000);
   await shot(guest, 'live-reload-cast');
   await agree(Math.max(...cast.map(s => s.tick)));
