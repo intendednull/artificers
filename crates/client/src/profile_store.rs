@@ -165,7 +165,8 @@ fn number_books(doc: &mut Profile, attention: &BTreeSet<Id>, order: &[Id]) -> bo
     let mut changed = false;
     let mut next = 0u8;
     let mut slots = BTreeMap::new();
-    for id in order.iter().filter(|id| !attention.contains(*id)) {
+    let here: BTreeSet<Id> = doc.items.iter().map(|i| i.id).collect();
+    for id in (order.iter()).filter(|id| here.contains(*id) && !attention.contains(*id)) {
         slots.insert(*id, next);
         next = next.saturating_add(1);
     }
@@ -209,10 +210,13 @@ fn book_order(doc: &Profile, attention: &BTreeSet<Id>) -> Vec<Id> {
     out
 }
 
-fn write_layout(doc: &mut Profile, layout: &file::CodexLayout, at: u64) {
-    if let Some(bytes) = layout.to_bytes() {
-        set_field(doc, file::FIELD_CODEX, bytes, at);
-    }
+/// Saves the list. `true` if that changed anything. If it is too long for its field, places of books
+/// that this profile has never had go first.
+fn write_layout(doc: &mut Profile, layout: &file::CodexLayout, at: u64) -> bool {
+    let bytes = layout
+        .to_bytes()
+        .or_else(|| shelf::without_missing(layout, doc).to_bytes());
+    bytes.is_some_and(|b| set_field(doc, file::FIELD_CODEX, b, at))
 }
 
 /// A backup of everything, in as many files as it takes. It is the player's way out, so it must
@@ -221,13 +225,20 @@ fn backup_files(doc: &Profile, at: u64) -> (Vec<Vec<u8>>, usize) {
     if let Ok(bytes) = file::encode(doc, at) {
         return (vec![bytes], 0);
     }
-    let empty = || Profile {
+    let fits = |p: &Profile| file::encode(p, at).is_ok();
+    let bare = Profile {
         profile_id: doc.profile_id,
         stamp: doc.stamp,
         written_ms: doc.written_ms,
         ..Profile::default()
     };
-    let fits = |p: &Profile| file::encode(p, at).is_ok();
+    // Every part has the list of books, so that it doesn't matter which one is restored first.
+    let listed = Profile {
+        fields: doc.field(file::FIELD_CODEX).cloned().into_iter().collect(),
+        ..bare.clone()
+    };
+    let start = if fits(&listed) { listed } else { bare };
+    let empty = || start.clone();
     let mut parts = vec![empty()];
     let mut lost = 0;
     // `put` adds one entry to a part. It goes into the last part, or else into a new one.
@@ -248,7 +259,7 @@ fn backup_files(doc: &Profile, at: u64) -> (Vec<Vec<u8>>, usize) {
         }
         parts.push(alone);
     };
-    for f in &doc.fields {
+    for f in doc.fields.iter().filter(|f| start.field(f.key).is_none()) {
         add(&|p| p.fields.push(f.clone()));
     }
     for s in &doc.stats {
@@ -344,6 +355,8 @@ pub struct Workshop {
     /// Changes that could not be stored, tried again with every save of the list. One that only
     /// found no room is a whole book, which an export includes.
     unsaved: BTreeMap<Handle, Option<Item>>,
+    /// The equipped book of the last save, unless it is an untouched ready-made one.
+    equipped: Option<Handle>,
     import: Option<(Profile, BTreeSet<Id>)>,
     browsing: Option<Id>,
     state: &'static str,
@@ -447,6 +460,7 @@ impl Workshop {
             books: BTreeMap::new(),
             shown: None,
             unsaved: BTreeMap::new(),
+            equipped: None,
             attention: BTreeSet::new(),
             import: None,
             browsing: None,
@@ -573,6 +587,7 @@ impl Workshop {
     fn show_books(&mut self, store: &mut MemStorage) {
         self.books.clear();
         self.unsaved.clear();
+        self.equipped = None;
         let layout = self.doc.codex_layout();
         self.shown.clone_from(&layout);
         let order = book_order(&self.doc, &self.attention);
@@ -650,6 +665,7 @@ impl Workshop {
     /// Writes the changed books of the list and its order.
     fn keep_books(&mut self, bytes: &[u8], at: u64) -> Result<bool, ()> {
         let list: Wire = proto::decode(bytes).map_err(|_| ())?;
+        self.equipped = list.chosen.0;
         let mut changed = false;
         let mut failed = false;
         for handle in &list.deleted {
@@ -700,10 +716,8 @@ impl Workshop {
         // written by a newer version or has no room.
         let order: Vec<Id> = layout.places.iter().filter_map(|p| p.item).collect();
         changed |= number_books(&mut self.doc, &self.attention, &order);
-        if !shelf::unreadable(&self.doc)
-            && let Some(bytes) = layout.to_bytes()
-        {
-            changed |= set_field(&mut self.doc, file::FIELD_CODEX, bytes, at);
+        if !shelf::unreadable(&self.doc) {
+            changed |= write_layout(&mut self.doc, &layout, at);
         }
         if failed { Err(()) } else { Ok(changed) }
     }
@@ -934,6 +948,21 @@ impl Workshop {
     /// Everything the player has here: the profile, and changes that wait for room in it.
     fn export(&self, at: u64) -> (Vec<Vec<u8>>, usize) {
         let mut doc = self.doc.clone();
+        let waiting: Vec<_> = self
+            .unsaved
+            .iter()
+            .filter_map(|(handle, item)| {
+                let item = item.as_ref()?;
+                let from = self.books.get(handle).map(|b| b.id);
+                Some((item.id, from, self.equipped == Some(*handle)))
+            })
+            .collect();
+        if !waiting.is_empty()
+            && let Some(layout) = doc.codex_layout()
+        {
+            let layout = shelf::with_waiting(layout, &waiting);
+            write_layout(&mut doc, &layout, at);
+        }
         doc.items.extend(self.unsaved.values().flatten().cloned());
         backup_files(&doc, at)
     }
@@ -2641,8 +2670,12 @@ mod tests {
                 .collect();
             let books: usize = read.iter().map(|d| d.item_counts().spellbooks).sum();
             assert_eq!(books, live);
-            let fields: usize = read.iter().map(|d| d.fields.len()).sum();
-            assert_eq!(fields, w.doc.fields.len());
+            let keys = |d: &Profile| d.fields.iter().map(|f| f.key).collect::<BTreeSet<_>>();
+            let fields: BTreeSet<_> = read.iter().flat_map(keys).collect();
+            assert_eq!(fields, keys(&w.doc));
+            for part in &read {
+                assert_eq!(part.codex_layout(), w.doc.codex_layout());
+            }
         }
         // One entry that no file can hold does not block the others.
         let mut broken = whole;
@@ -3026,5 +3059,55 @@ mod tests {
             assert_eq!(equipped, selected, "first part {}", first + 1);
             assert_eq!(actual, expected, "first part {}", first + 1);
         }
+    }
+
+    #[test]
+    fn a_waiting_equipped_change_comes_back_in_its_place_whichever_part_is_first() {
+        let (b, _) = review_waiting_case();
+        let (files, _) = b.export(now());
+        for first in [0, 1] {
+            let (mut w, _) = load(&[]);
+            w.preview(&files[first], now()).unwrap();
+            w.apply(true, now()).unwrap();
+            w.preview(&files[1 - first], now()).unwrap();
+            w.apply(false, now()).unwrap();
+            let (mut w, mut s) = load(&backup(&w));
+            let mut list = wire(&s);
+            let at = list.entries.iter().position(|e| name_of(e) == "Test 9");
+            list.deleted = vec![list.entries.remove(at.unwrap()).handle.unwrap()];
+            keep(&mut w, &mut s, list);
+            w.preview(&files[1 - first], now()).unwrap();
+            w.apply(false, now()).unwrap();
+            let (_, s) = load(&backup(&w));
+            let names = names(&s);
+            assert_eq!(names.len(), 128, "first part {}", first + 1);
+            assert_eq!(names[..4], ["Test 0", "Other tab", "Waiting", "Test 2"]);
+            assert_eq!(names[127], "Test 127");
+            if first == 1 {
+                // The other way round it did not fit at first, and another book was equipped.
+                assert_eq!(shown(&s).2, "Waiting");
+            }
+        }
+    }
+
+    #[test]
+    fn places_of_missing_books_never_push_the_list_out_of_its_field() {
+        let (mut w, _) = review_list(128);
+        let mut layout = w.doc.codex_layout().unwrap();
+        layout.places.extend((0..70).map(|_| file::CodexPlace {
+            item: Some(mint()),
+            origin: None,
+        }));
+        set_field(&mut w.doc, file::FIELD_CODEX, layout.to_bytes().unwrap(), 1);
+        let (mut w, mut s) = load(&backup(&w));
+        let mut list = wire(&s);
+        list.entries.reverse();
+        let want: Vec<_> = list.entries.iter().map(name_of).collect();
+        list.removed = (0..60)
+            .map(|n| format!("A long name of a book {n}"))
+            .collect();
+        keep(&mut w, &mut s, list);
+        assert_eq!(names(&load(&backup(&w)).1), want);
+        assert_eq!(w.doc.codex_layout().unwrap().places.len(), 128);
     }
 }
