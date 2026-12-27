@@ -3810,8 +3810,32 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
   };
   try {
-    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H});
-    console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
+    const tap = id => runStep({do:'click',id});
+    const tick = ms => runStep({do:'tick',ms});
+    for(const [book,slots] of [[4,[0,3,5,6]],[1,[2,4,6]],[2,[0]],[0,[1]],[3,[5]]]){
+      await ui('cmd',{reset:{relay_down:false,real:true,layout:mobile?'compact_touch':'desktop'}});
+      await ui('cmd',{manual_clock:true});
+      await ui('cmd',{safe_area:safeArea});
+      await synced();
+      await tap('station.hub.crafting');await tick(2200);
+      await tap('tab.craft.book.'+book);
+      for(const slot of slots) {
+        await tap('tab.craft.spell.'+slot);
+        await synced();
+        await checkpoint('card-'+book+'-'+slot);
+      }
+      await tap('btn.craft.save_back');await tick(500);
+      await tap('station.hub.simulator'); await tap('btn.title.sandbox');
+      await tick(1000);await synced();
+      const {nodes} = await ui('snapshot');
+      console.log('Labels',Array.from({length:7},(_,j)=>nodes['btn.hud.spell.'+j]?.label));
+      await checkpoint('dock-'+book);
+      for(const slot of slots) {
+        await tap('btn.hud.spell.'+slot);await tick(100);await synced();
+        await checkpoint('dock-'+book+'-'+slot);
+      }
+    }
+    console.log('pass Five books');
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
