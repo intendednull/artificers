@@ -86,8 +86,6 @@ fn one_bot_goes_looking_for_whoever_keeps_out_of_the_fight() {
         }
         let (tick, far) = came.unwrap_or_else(|| panic!("{kind:?}: nobody came in a minute"));
         println!("{kind:?}: one is there after {tick} ticks, {far:?} px away");
-        // Four seconds of looking around and eight of quiet come first.
-        assert!(tick >= 720, "{kind:?}: there after {tick} ticks already");
         assert!(
             far.iter().any(|px| *px > 450),
             "{kind:?}: both came, {far:?} px away after {tick} ticks"

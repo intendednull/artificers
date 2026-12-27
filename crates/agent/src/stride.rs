@@ -268,6 +268,12 @@ impl Stride {
         }
     }
 
+    /// Floats at this height, going `dir`.
+    pub(crate) fn stay_up(&mut self, top: i32, dir: i32) {
+        self.gait = Gait::Fly { top };
+        self.dir = dir;
+    }
+
     /// The keys for this tick.
     pub(crate) fn keys(&self, sim: &Sim, me: &ArtificerView) -> u8 {
         match self.gait {

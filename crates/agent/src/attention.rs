@@ -128,3 +128,62 @@ impl Attention {
         self.after = None;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use sim::{Act, Level, MatId, MatchInit, MatchMode, Tables, TeamId, TickInput};
+
+    use super::*;
+
+    /// Two players cast up into the air every second, the third never does a thing. The nearer of the
+    /// two goes looking for the third, and the other one only if that takes too long.
+    #[test]
+    fn one_bot_after_another_is_drawn_to_whoever_keeps_out_of_the_fight() {
+        let files = content::builtin::files();
+        let t: Arc<Tables> = Arc::new(content::compile(&content::load(&files).unwrap()).unwrap());
+        let stone = MatId(t.materials.iter().position(|m| m.name == "Stone").unwrap() as u8);
+        let mut init = MatchInit::duel(3, &t);
+        init.config.mode = MatchMode::Live;
+        init.config.sudden_death.calamity = None;
+        init.level = Level::flat(1024, 288);
+        init.level.spawns = vec![(100, 192), (400, 192), (900, 192)];
+        for (i, cell) in init.level.cells.iter_mut().enumerate() {
+            *cell = if i / 1024 >= 200 { stone } else { MatId::AIR };
+        }
+        init.seats.push(init.seats[0].clone());
+        for (i, s) in init.seats.iter_mut().enumerate() {
+            s.team = TeamId(i as u8);
+            *s.spellbook.slot_mut(0).unwrap().0 =
+                content::starter::recipe(&t, 0, "ball element:Water").unwrap();
+        }
+        let mut sim = Sim::new(t, &init).unwrap();
+        let mut minds = [Attention::default(), Attention::default()];
+        let mut since = [None, None];
+        for tick in 0..1_400u32 {
+            let actors = sim.artificers();
+            for (i, mind) in minds.iter_mut().enumerate() {
+                mind.watch(&sim, &actors);
+                let target = mind.target(&sim, &actors[i], &actors);
+                assert!(target.is_none_or(|id| id == actors[2].id), "{target:?}");
+                if target.is_some() && since[i].is_none() {
+                    since[i] = Some(tick);
+                }
+            }
+            let up = TickInput {
+                aim: crate::angle_from_decideg(900),
+                act: (tick % 60 == 0).then_some(Act::Cast { slot: 0, power: 40 }),
+                ..TickInput::default()
+            };
+            sim.tick_multi(&[up, up, TickInput::default()], &mut vec![]);
+        }
+        let [far, near] = since;
+        let quiet = OPENING_TICKS + QUIET_TICKS;
+        assert!(
+            near.is_some_and(|t| (quiet - 2..quiet + 2).contains(&t)),
+            "{near:?}"
+        );
+        assert!(far.is_some_and(|t| t >= quiet + MORE_TICKS - 2), "{far:?}");
+    }
+}

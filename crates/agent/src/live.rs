@@ -98,6 +98,8 @@ pub struct LiveBot {
     /// The keys it would like to hold, or else the way it would like to go: tried out on the next
     /// tick.
     wish: Option<(Option<u8>, i32)>,
+    /// The height at which it stays above a cloud that lies on the ground.
+    aloft: Option<i32>,
     /// Where it was a second ago, and until when it goes the other way because that got it nowhere.
     mark: (u32, Px),
     detour: u32,
@@ -125,6 +127,7 @@ impl LiveBot {
             up: false,
             look: 0,
             wish: None,
+            aloft: None,
             mark: (0, Px { x: 0, y: 0 }),
             detour: 0,
             scout: Scout::default(),
@@ -222,9 +225,10 @@ impl LiveBot {
         }
         let turn = usize::from(self.stalled / 2) % foes.len().max(1);
         let foe = foes.get(turn).map(|f| f.2);
-        // Waiting for a spell is not the same as finding no shot: no reason to close in, least of all
-        // through a cloud of its own.
-        let ready = self.has_a_spell(sim, info, me);
+        // Getting its breath back is not the same as finding nothing.
+        let ready = sim
+            .live_cooldowns(me.id)
+            .is_some_and(|(_, _, recovery)| recovery == 0);
         let early = attention::opening(sim);
         let mut cast = foe
             .filter(|_| !early)
@@ -316,6 +320,12 @@ impl LiveBot {
             None if self.kind == BotKind::Tactical && self.feet.trouble_ahead(dir) => 0,
             None => dir,
         };
+        self.aloft = match self.kind {
+            BotKind::Tactical if keys.is_none() => {
+                above_the_gas(sim, me, dir, self.aloft.is_some())
+            }
+            _ => None,
+        };
         self.wish = Some((keys, dir));
     }
 
@@ -334,7 +344,10 @@ impl LiveBot {
         }
         self.held = keys.filter(|&k| self.stride.holds(sim, me, k));
         if self.held.is_none() && !self.scout.busy() {
-            self.stride.choose(sim, me, dir, self.up);
+            match self.aloft {
+                Some(top) => self.stride.stay_up(top, dir),
+                None => self.stride.choose(sim, me, dir, self.up),
+            }
         }
     }
 
@@ -463,20 +476,6 @@ impl LiveBot {
                 let aim = crate::obs::bearing(at.x - me.pos.x, me.pos.y - at.y);
                 (slot, aim, 100)
             })
-    }
-
-    /// Some spell it can aim is ready, and it has got its breath back.
-    fn has_a_spell(&self, sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> bool {
-        let (Some((slot_cd, _, recovery)), Some(book)) =
-            (sim.live_cooldowns(me.id), info.book(self.seat))
-        else {
-            return false;
-        };
-        recovery == 0
-            && (0..SLOTS as u8)
-                .filter(|&s| slot_cd[usize::from(s)] == 0)
-                .filter_map(|s| ShotParams::of_spell(sim.tables(), &book.slot(s)?.0.0))
-                .any(|p| p.kind != DeliveryKind::Paint)
     }
 
     /// The best ready spell and aim against `foe`, within [`MAX_PREVIEWS`] previews.
@@ -610,6 +609,34 @@ fn rivals<'a>(
 
 fn nearest<'a>(me: &ArtificerView, actors: &'a [ArtificerView]) -> Option<&'a ArtificerView> {
     rivals(me, actors).min_by_key(|a| (world::dist(a.pos.x - me.pos.x, a.pos.y - me.pos.y), a.id))
+}
+
+/// How far above the ground it floats over a cloud that lies there, px.
+const ALOFT_PX: i32 = 30;
+/// Fuel to take off with, and to come down with, of 100.
+const ALOFT_FROM: u8 = 45;
+const ALOFT_TO: u8 = 14;
+
+/// The height to float at when harmful gas lies on the ground below and there is fuel for it.
+fn above_the_gas(sim: &Sim, me: &ArtificerView, dir: i32, up: bool) -> Option<i32> {
+    if me.hover < (if up { ALOFT_TO } else { ALOFT_FROM }) {
+        return None;
+    }
+    // Something to come down on, here and where it is going.
+    let ground = world::stand_below(sim, me.pos.x, me.pos.y)?;
+    world::stand_below(sim, me.pos.x + dir * 2 * ALOFT_PX, me.pos.y)?;
+    if ground - me.pos.y > 2 * ALOFT_PX {
+        return None;
+    }
+    let there = ArtificerView {
+        pos: Px {
+            x: me.pos.x,
+            y: ground,
+        },
+        ..*me
+    };
+    let gas = gas_at_artificer(&sim.gas_snapshot()?, sim.size(), &there);
+    (gas.brine.max(gas.flame) >= GAS_BRINE_CONDUCT).then_some(ground - ALOFT_PX)
 }
 
 fn side(keys: u8) -> i32 {
