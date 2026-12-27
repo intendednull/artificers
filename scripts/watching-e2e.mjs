@@ -67,7 +67,7 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   await shot(host, 'watch-player');
   await shot(spectator, 'watch-hud');
   if (mobile) {
-    for (const [width, height] of [[844,390], [667,375]]) {
+    for (const [width, height] of [[spectator.width, spectator.height]]) {
       await spectator.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
       Object.assign(spectator, { width, height });
       await spectator.send('Emulation.setSafeAreaInsetsOverride', { insets: safeArea });
@@ -96,6 +96,7 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
       await pinch(50, 100);
       await frames(spectator, 6);
       await pan();
+      await shot(spectator, 'watch-pan');
       await hit(spectator, 'btn.hud.follow');
       await until('following again', async () => !(await spectator.snap()).nodes['btn.hud.follow']);
       await pinch(100, 50);
@@ -108,11 +109,19 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   phase('observe a cast and compare all three hashes');
   const caster = await until('a player can cast', async () => {
     const states = await games(players);
-    return players[states.findIndex(g => g.driver === 'human' && g.phase === 'Action' && g.player_alive)];
+    return players[states.findIndex(g => g.driver === 'human' && g.phase === 'Action' && g.player_alive
+      && (g.ticks_left == null || g.ticks_left >= 300))];
   });
   const before = await caster.game();
   await chargedShot(caster);
   await until('cast', async () => (await caster.game()).cast_seq > before.cast_seq);
+  await until('watcher names the retreat', async () => {
+    const s = await spectator.snap();
+    return s.nodes['hud.phase']?.value === 'retreat' &&
+      /^(Mara|Sol)’s retreat$/.test(s.nodes['hud.banner.turn']?.value);
+  }, 6000);
+  await frames(spectator);
+  await shot(spectator, 'watch-retreat');
   await until('matching turn hashes', async () => {
     const states = await games(all);
     if (!states.every(g => g.hashes > before.hashes && g.hashes === states[0].hashes)) return false;
