@@ -327,7 +327,9 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
         return Err(RestoreError::Malformed);
     }
 
-    if let Some(rig) = &s.rig && !rig.valid(tables, (s.w,s.h)) {
+    if let Some(rig) = &s.rig
+        && !rig.valid(tables, (s.w, s.h))
+    {
         return Err(RestoreError::Malformed);
     }
 

@@ -273,16 +273,22 @@ impl Bot {
 
         // A falling shelf still moves during aim. Rehearse the escape
         // first and plan the cast from the new position.
-        if let Some((dir,px)) = world::fall_exit(sim, me) {
-            let walk = Step::Walk {dir:if dir < 0 {Dir::Left} else {Dir::Right},px};
-            if let Some(r) = crate::control::rehearse_slowly(sim,info,self.seat,&[walk]).await
-                && r.reports.len()==1 && r.reports[0].ok
-                && let Some(after)=active_view(&r.sim)
-                && after.alive && after.hp>=me.hp && after.grounded
+        if let Some((dir, px)) = world::fall_exit(sim, me) {
+            let walk = Step::Walk {
+                dir: if dir < 0 { Dir::Left } else { Dir::Right },
+                px,
+            };
+            if let Some(r) = crate::control::rehearse_slowly(sim, info, self.seat, &[walk]).await
+                && r.reports.len() == 1
+                && r.reports[0].ok
+                && let Some(after) = active_view(&r.sim)
+                && after.alive
+                && after.hp >= me.hp
+                && after.grounded
             {
                 prefix.push(walk);
-                cur_sim=r.sim;
-                cur_me=after;
+                cur_sim = r.sim;
+                cur_me = after;
             }
         }
 

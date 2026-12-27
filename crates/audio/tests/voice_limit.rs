@@ -873,12 +873,15 @@ fn a_cloud_discharge_sounds_once_across_a_fork_and_respects_pause() {
 }
 
 #[test]
-fn supports_lost_together_give_one_immediate_creak(){
-    let (_,mut d)=shipped();
-    let mut b=NullBackend::default();
-    let cue=SimEvent::SupportLost{at:Px{x:200,y:120},mat:MatId(4)};
+fn supports_lost_together_give_one_immediate_creak() {
+    let (_, mut d) = shipped();
+    let mut b = NullBackend::default();
+    let cue = SimEvent::SupportLost {
+        at: Px { x: 200, y: 120 },
+        mat: MatId(4),
+    };
     d.frame(VIEW);
-    d.sim_tick(&TickStats::default(),&[cue.clone(),cue]);
+    d.sim_tick(&TickStats::default(), &[cue.clone(), cue]);
     d.drain(&mut b);
-    assert_eq!(plays_of(&b.log,"support_creak").len(),1);
+    assert_eq!(plays_of(&b.log, "support_creak").len(), 1);
 }

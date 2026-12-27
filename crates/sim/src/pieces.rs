@@ -42,11 +42,19 @@ pub struct Support {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Edge { Top, Bottom, Left, Right }
+pub enum Edge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
 
 impl Mask {
     pub fn position(&self, index: usize) -> (u16, u16) {
-        (self.x + index as u16 % self.w, self.y + index as u16 / self.w)
+        (
+            self.x + index as u16 % self.w,
+            self.y + index as u16 / self.w,
+        )
     }
 
     pub fn at(&self, x: u16, y: u16) -> Option<usize> {
@@ -66,8 +74,14 @@ impl Mask {
     }
 
     /// Edge neighbours only. A diagonal remnant can't support a load.
-    pub fn neighbours(&self, i: usize) -> impl Iterator<Item=(u16,u16)> {
+    pub fn neighbours(&self, i: usize) -> impl Iterator<Item = (u16, u16)> {
         let (x, y) = self.position(i);
-        [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)].into_iter()
+        [
+            (x.wrapping_sub(1), y),
+            (x + 1, y),
+            (x, y.wrapping_sub(1)),
+            (x, y + 1),
+        ]
+        .into_iter()
     }
 }

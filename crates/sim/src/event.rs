@@ -222,7 +222,10 @@ pub enum SimEvent {
         fallback: bool,
     },
     /// The last support of an authored structure gave way.
-    SupportLost { at: Px, mat: MatId },
+    SupportLost {
+        at: Px,
+        mat: MatId,
+    },
 }
 
 /// A continuous-activity audio class. Indexes [`TickStats::classes`]; the names live in
