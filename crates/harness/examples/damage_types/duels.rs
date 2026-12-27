@@ -268,3 +268,46 @@ pub(super) fn audit(t: &Arc<Tables>, part: usize, parts: usize, seed: u64) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_frame_overlap_and_an_interrupted_window_count_once() {
+        let mut e = Exposure {
+            ticks: 10,
+            ..Default::default()
+        };
+        e.mask |= 1;
+        e.mask |= 2;
+        e.next_tick();
+        e.mask |= 1;
+        e.stop();
+        e.stop();
+        assert_eq!((e.hits, e.histogram[1]), (1, 1));
+        e.ticks = 10;
+        for _ in 0..10 {
+            e.mask |= 3;
+            e.next_tick();
+        }
+        e.stop();
+        assert_eq!((e.hits, e.histogram[10]), (2, 1));
+        assert_eq!(e.histogram.iter().sum::<u32>(), 2);
+    }
+
+    #[test]
+    fn all_seven_spells_have_a_same_price_control() {
+        let (t, _) = harness::play::content().unwrap();
+        let mut a = t.default_spellbook.clone();
+        let mut b = a.clone();
+        Trial::Full.equip(&t, &mut a, true);
+        Trial::Full.equip(&t, &mut b, false);
+        for slot in 0..sim::SLOTS as u8 {
+            let mixed = &a.slot(slot).unwrap().0.0;
+            let single = &b.slot(slot).unwrap().0.0;
+            assert_ne!(mixed, single);
+            assert_eq!(sim::spell_points(&t, mixed), sim::spell_points(&t, single));
+        }
+    }
+}
