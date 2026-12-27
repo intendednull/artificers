@@ -423,6 +423,10 @@ The relay rounds closure times up to 50 ms buckets and holds their sequences for
 seconds. It serves player traffic first. A stalled viewer who loses the cursor leaves
 without a donor request. A handoff ages imported history anew. The last bundles survive
 the transition to Over until the delayed stream finishes or its viewers leave.
+Only after the result and every bundle have aged, and the viewer's own cursor reaches
+the end, a final LobbyState repeats the public setup from Welcome. No other LobbyState
+goes to that viewer. A split match sends Desync instead. The viewer can finish a complete
+trial locally, playing the final three seconds at normal speed.
 See [sizes and replay timing](perf/2026-12-27-live-watch.md).
 
 ### 4.4 Wire protocol

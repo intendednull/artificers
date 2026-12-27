@@ -32,7 +32,7 @@ on a web build. Add `--mobile --size 844x390` to include a phone, also resized t
 | Takes every place by leaving and rejoining | `four_new_members_get_in_at_once`, `one_guest_takes_at_most_six_places` | A fifth distinct immediate membership. Sixteen valid signatures occupy only four places |
 | Displaces a player or a friend in the queue | `a_returning_player_gets_in_whatever_else_connects`, `a_friend_gets_in_whatever_else_connects` | Delayed Hello and proof while other addresses open sockets. No isolated negative control for the transport schedule |
 | Replays without Start | `a_fresh_view_requires_start_even_if_the_delayed_tail_would_fit` | Fresh proof before and after ring eviction. No isolated mutation test |
-| Sees Live Trial without delay | `a_live_watcher_is_five_seconds_behind`, `every_live_frame_waits_across_reconnect_renewal_and_forfeit` | Stalled relay and byte-for-byte comparison with the player's stream, including the control log. No isolated mutation test |
+| Sees Live Trial without delay | `a_live_watcher_is_five_seconds_behind`, `every_live_frame_waits_across_reconnect_renewal_and_forfeit`, `three_hundred_journeys_keep_the_delay` | Independent review detected a shorter delay, missing re-aging after handoff, owners in Welcome, late admission and immediate game clearing, one change at a time |
 
 ## Review boundaries
 

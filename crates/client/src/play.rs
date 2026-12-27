@@ -2372,10 +2372,12 @@ impl Net {
         }
         if self.is_live_match() {
             // A jitter buffer always holds a few ticks. Only a long backlog counts (§2.1).
-            return self
-                .session
-                .lockstep()
-                .is_some_and(|ls| ls.live_buffered_ticks() > live::CATCHING_UP_TICKS);
+            return self.session.lockstep().is_some_and(|ls| {
+                let n = ls.live_buffered_ticks();
+                self.session
+                    .closing_trial(n, 0)
+                    .map_or(n > live::CATCHING_UP_TICKS, |(_, fast)| fast)
+            });
         }
         self.session
             .lockstep()

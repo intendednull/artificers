@@ -1166,6 +1166,7 @@ impl RoomCore {
         }
         if self.conns[i].delayed
             && self.conns[i].files.is_empty()
+            && !self.final_setup_due(i, now)
             && self.conns[i]
                 .replay_next_seq
                 .is_none_or(|seq| seq >= self.delay.cutoff(now))
@@ -1487,14 +1488,12 @@ impl RoomCore {
         let seat = self.owned(from).next();
         let token = self.conns[pos].token.clone();
         let delayed = self.conns[pos].delayed;
-        let mut lobby = self.lobby();
+        let lobby = if delayed {
+            self.viewer_setup()
+        } else {
+            self.lobby()
+        };
         let log_end = if delayed {
-            // Show the initial setup without giving away a later disconnect or migration.
-            lobby.admin = SeatId(0);
-            for s in &mut lobby.seats {
-                s.owner = None;
-                s.ready = true;
-            }
             self.delay.cutoff(now)
         } else {
             self.log.len() as Seq

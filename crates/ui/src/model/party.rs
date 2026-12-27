@@ -1073,7 +1073,8 @@ impl UiModel {
         }
         if self.party.watching.is_some() {
             let notice = ids::TOAST_PARTY_NOTICE.id();
-            self.toasts.retain(|(id, text, _)| *id != notice || text != "Joining…");
+            self.toasts
+                .retain(|(id, text, _)| *id != notice || text != "Joining…");
             return Vec::new();
         }
         self.party.shared_room = self.party.game().filter(|g| *g == code);

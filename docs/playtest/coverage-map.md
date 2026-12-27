@@ -197,6 +197,7 @@ Vial, Volta, Zephyr).
   and a guest with 44 px side insets at both sizes, during map sync and after it.
   The walk checks the guest's next lobby once the map is ready.
 - `scripts/ui-walk.mjs --watching --live` checks delayed casting and results after a reload.
+  The friends and friends-phone release walks also run it in fresh profiles.
   Relay tests cover cross-machine timing and six players with eight viewers. See
   [Live replay cost](../perf/2026-12-27-live-watch.md). Physical phones remain uncovered.
 

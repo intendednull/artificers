@@ -416,6 +416,11 @@ if (partyWalk) {
   try {
     code = await run({ send, evaluate, pageUrl: sharedLab ? baseUrl : pageUrl, shotDir, consoleErrors,
       W, H, long: !!opt.long, meet: !!opt.meet, watching: !!opt.watching, live: !!opt.live, mobile, safeArea, inspectLayout });
+    // Both release friends walks also watch a Live Trial in three fresh profiles.
+    if (!code && opt.meet && opt.watching && !opt.live) {
+      code = await run({ send, evaluate, pageUrl: baseUrl, shotDir: shotDir && join(shotDir, 'live'), consoleErrors,
+        W, H, watching: true, live: true, mobile, safeArea, inspectLayout });
+    }
   } finally {
     ws.close();
     proc.kill();

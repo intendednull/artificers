@@ -793,3 +793,67 @@ fn a_fresh_view_requires_start_even_if_the_delayed_tail_would_fit() {
         denied(W, ErrorCode::CannotWatch)
     );
 }
+
+#[test]
+fn a_late_viewer_on_a_slow_line_has_a_gapless_log_or_a_clear_refusal() {
+    for joined in [45_000, 100_000] {
+        for slow in [false, true] {
+            let mut r = live();
+            r.pace_delivery(0);
+            let mut next = 0;
+            let mut caught = false;
+            let mut refused = false;
+            for now in (100..=181_000).step_by(100) {
+                if now % 2000 == 0 {
+                    for id in [A, B, W] {
+                        if id == W && now <= joined {
+                            continue;
+                        }
+                        let out = r.handle(now, id, ClientMsg::Ping, [19; 16]);
+                        if out
+                            .iter()
+                            .any(|m| matches!(m, Out::Send(W, ServerMsg::WatchChallenge { .. })))
+                        {
+                            r.handle(now, W, proof(19, 1), [0; 16]);
+                        }
+                    }
+                }
+                let out = r.tick(now);
+                assert!(!closed(&out, W));
+                if now == joined {
+                    r.handle(now, W, watch(), [7; 16]);
+                    let admitted = r.handle(now, W, proof(7, 1), [0; 16]);
+                    assert!(listed(&admitted, A));
+                }
+                if now < joined {
+                    continue;
+                }
+                let bytes = if slow && now <= 180_000 {
+                    0
+                } else {
+                    10 * MAX_ROSTER_MSG as usize
+                };
+                let out = r.delivery_portion(now, W, 10, 512 << 10, bytes);
+                if closed(&out, W) {
+                    assert!(out.contains(&Out::Send(
+                        W,
+                        ServerMsg::Error {
+                            code: ErrorCode::CannotWatch
+                        }
+                    )));
+                    refused = true;
+                    break;
+                }
+                for seq in logs(&out, W) {
+                    assert_eq!(seq, next);
+                    next += 1;
+                }
+                if next == 1 + (now - 5000) as u32 * 30 / 1000 {
+                    caught = true;
+                    break;
+                }
+            }
+            assert_eq!((caught, refused), (!slow, slow));
+        }
+    }
+}

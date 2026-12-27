@@ -636,8 +636,11 @@ impl Net {
         if buffered == 0 {
             return;
         }
-        let catchup = buffered > CATCHUP_BACKLOG;
-        let budget = if catchup {
+        let finishing = self.session.closing_trial(buffered, elapsed);
+        let catchup = finishing.map_or(buffered > CATCHUP_BACKLOG, |(_, fast)| fast);
+        let budget = if let Some((ticks, _)) = finishing {
+            ticks.min(MAX_CATCHUP_TICKS)
+        } else if catchup {
             buffered.min(MAX_CATCHUP_TICKS)
         } else {
             (ls.recommended_live_step(TARGET_BUFFER).max(elapsed) + drain).min(buffered)

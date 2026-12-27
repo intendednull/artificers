@@ -63,6 +63,25 @@ impl Delay {
 }
 
 impl RoomCore {
+    pub(super) fn viewer_setup(&self) -> LobbyState {
+        let mut lobby = self.lobby();
+        // Exclude owner changes, including who disconnected or took over bots.
+        lobby.admin = SeatId(0);
+        for seat in &mut lobby.seats {
+            seat.owner = None;
+            seat.ready = true;
+        }
+        lobby
+    }
+
+    pub(super) fn final_setup_due(&self, i: usize, now: u64) -> bool {
+        matches!(self.phase, Phase::Over)
+            && self.finished_at.is_some_and(|at| now >= at)
+            && self.conns[i]
+                .replay_next_seq
+                .is_some_and(|next| self.delay.tail.back().is_some_and(|last| next > last.seq))
+    }
+
     pub fn delayed_viewer(&self, id: ConnId) -> bool {
         self.conn_index(id).is_some_and(|i| self.conns[i].delayed)
     }
@@ -130,6 +149,13 @@ impl RoomCore {
         let Some(seq) = self.conns[i].replay_next_seq else {
             return;
         };
+        // Only the final lobby broadcast reaches a Live viewer. It follows
+        // this socket's last bundle and costs one normal roster frame.
+        if budget > 0 && self.final_setup_due(i, now) {
+            self.conns[i].replay_next_seq = None;
+            out.push(Out::Send(id, ServerMsg::LobbyState(self.viewer_setup())));
+            return;
+        }
         let end = self.delay.cutoff(now);
         let ring = match &self.phase {
             Phase::Live(l) => &l.ring,

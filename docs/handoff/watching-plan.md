@@ -212,10 +212,13 @@ Versions must match exactly, as today: an old page is asked to reload, an old de
 5. **Live Trial.** The room releases bundles from its existing ring at least five seconds after closure.
    A new viewer starts from Start. A viewer never requests, supplies or receives a checkpoint.
    The private key confirmation gives the party the age of the match. Stop offering Watch after
-   20 seconds on phones or 35 seconds on desktop. Keep accepting renewals. A new page without
+   45 seconds on phones or 100 seconds on desktop. Keep accepting renewals. A new page without
    Start or a stalled viewer whose next entry is gone must leave. Hold automatic clearing of the
    party game and transitions away from In Match for five seconds. An explicit replacement can
-   proceed immediately. Reading the summary carries no match data.
+   proceed immediately. Reading the summary carries no match data. After the result has aged
+   five seconds and the last bundle has gone to this viewer, send the same public setup as in
+   Welcome in a single LobbyState. The viewer can finish locally, playing the last three seconds
+   at normal speed. A disconnect before this message still needs a reconnect.
 
 **Where the review should push:** forged, replayed and borrowed proofs; the ticket, before and after it is used, and with a creator who has been kicked; the private route; `SignWatch` as a signing service; crowding out players or watchers with half-open connections; the two handoffs; names;
 what a watcher learns in a Live Trial despite the delay; `log_end` with a page that reconnects at any moment.

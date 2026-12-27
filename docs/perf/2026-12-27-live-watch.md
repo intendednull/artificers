@@ -1,9 +1,9 @@
 # Watching a Live Trial from Start
 
 Room protocol 9 keeps its 180-second log. A fresh viewer never asks a player for state.
-The party offers Watch during the first 20 seconds on touch layouts and 35 seconds on
+The party offers Watch during the first 45 seconds on touch layouts and 100 seconds on
 desktop. The first five seconds of play are still behind the delay. This leaves up to
-15 or 30 seconds respectively to replay on entry, plus time spent joining.
+40 or 95 seconds respectively to replay on entry, plus time spent joining.
 
 ## How long the game lasts
 
@@ -40,9 +40,11 @@ not a physical phone benchmark or a promise of catch-up on every device.
 | 120 s | 4 | 2.75–9.74 | 2.77–10.65 | 10.28–31.11 | 10.51–55.78 |
 | 180 s | 2 | 6.52–16.28 | 6.61–18.63 | 24.47–57.56 | 26.81 or too late |
 
-All 24 replays matched their native final hash. On a 61 s match, a 20 s entry plus
-10 s of catching up leaves about 36 s to see before the delayed result. Later starts
-on the slowest device could spend more than a third of that viewing time waiting.
+All 24 replays matched their native final hash. On the seven short-prefix runs, catching
+a moving 40-second backlog at quarter speed took up to 28.6 seconds. The longer offer
+keeps a chance to see the end of a close match, even where more than a third of the
+viewing time goes to replay. A viewer who has received the whole log can finish offline.
+The page leaves the last three seconds for normal playback.
 
 ## Ring memory
 
