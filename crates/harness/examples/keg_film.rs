@@ -4,13 +4,17 @@ use sim::{Act, MatId, Needs, Sim, SimEvent, TickInput, TurnPhase};
 mod film;
 fn main() {
     let part:usize=std::env::args().nth(1).unwrap().parse().unwrap();
-    for label in ["100","125","150","175","200","225","250","300"] {
-        println!("mode {part} {label}");
-        run(part,label.to_string());
+    for style in ["keg","trail"] {
+        for offset in 0..4 {
+            for gap in part*3..part*3+3 {
+                println!("trial {style} {offset} {gap}");
+                run(gap,style,offset);
+            }
+        }
     }
 }
-fn run(part: usize, file: String) {
-
+fn run(part: usize, style:&str, offset:u32) {
+    let file = "250".to_owned();
     let (t, _) = harness::play::content().unwrap();
     let mut level = content::builtin::levels().unwrap().into_iter()
         .find(|(m,_)| *m == "gallows_bridges").unwrap().1;
@@ -21,7 +25,8 @@ fn run(part: usize, file: String) {
     let mut config = sim::MatchConfig::duel();
     config.hp = 300;
     let mat = |s: &str| MatId(t.materials.iter().position(|m| m.name == s).unwrap() as u8);
-    level.meta.spawns = vec![[189, 155], [295+part as u16*3, 155]];
+    level.meta.spawns = vec![[140, 155], [295+part as u16*3, 155]];
+    if style=="keg" {level.meta.spawns[0][0]=189;}
     let mut rect = |a:usize,b:usize,c:usize,d:usize,m:MatId| {
         for y in b..=d {
             for x in a..=c { level.cells[y*512usize+x] = m; }
@@ -33,6 +38,11 @@ fn run(part: usize, file: String) {
     for x in [230,244,258,272] {
         rect(x,142,x+13,155,mat("Wood"));
         rect(x+1,143,x+12,154,mat("Gunpowder"));
+    }
+    if style=="trail" {
+        rect(160,142,285,155,MatId::AIR);
+        rect(160,152,285,155,mat("Gunpowder"));
+        rect(160,143,165,155,mat("Gunpowder"));
     }
     assert!(level.validate(&t).ok(), "{:?}", level.validate(&t));
     let seats = [0,1].map(|i|content::LocalSeat{team:sim::TeamId(i),spellbook:book.clone(),skin:None});
@@ -46,7 +56,7 @@ fn run(part: usize, file: String) {
         let tick = sim.tick_count();
         if sim.turn().turn>0 && matches!(sim.needs(),Needs::Input(_)) || matches!(sim.needs(),Needs::Finished(_)) {break;}
         let mut input=TickInput::default();
-        if tick>=90 && !cast && sim.turn().phase==TurnPhase::Action {
+        if tick>=90 + offset * 6 && !cast && sim.turn().phase==TurnPhase::Action {
             input.aim=if sim.turn().active_seat==Some(sim::SeatId(0)) {0} else {32768};
             input.act=Some(Act::Cast{slot:0,power:100});
             cast=true;
@@ -54,10 +64,11 @@ fn run(part: usize, file: String) {
         if let Needs::Input(seat)=sim.needs(){inputs.push((seat,sim.turn().turn,input));}
         out.clear();
         sim.tick(input,&mut out);
+        if sim.stats().damage_tick {println!("reset {tick}");}
         for e in &out {
             if matches!(e,SimEvent::Damage{..}|SimEvent::Cast{..}|SimEvent::InputRejected{..}) {println!("{tick} {e:?}");}
         }
-        if tick%3==0 && tick>=90 && tick<=280 {
+        if tick%3==0 && tick>=90 + offset * 6 && tick<=280 {
             let p=sim.artificers()[1];
             println!("at {tick} {} {} {}",p.pos.x,p.pos.y,p.hp);
         }

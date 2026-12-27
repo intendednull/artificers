@@ -1084,6 +1084,12 @@ impl Sim {
             let c = w.centre();
             // Compare impulses only during the first physics step in reach.
             // The Blast slot locks out later steps until the next damage tick.
+            if chain && i==1 {
+                let (mut xx,mut yy)=(0,0);
+                if push(&mut xx,&mut yy,c.x-x,c.y-y,MAX_SPEED).is_some(){
+                    println!("grain {} {xx} {yy}",self.state.tick);
+                }
+            }
             if chain && w.dealt[BLAST_SLOT] > 0 && launches[i].is_none() {
                 continue;
             }
