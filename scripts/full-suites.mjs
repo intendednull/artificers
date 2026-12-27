@@ -79,7 +79,7 @@ async function main() {
     else opt[key] = a;
   }
   const found = [];
-  for (const d of ['', 'real/', 'mobile/'])
+  for (const d of ['', 'real/', 'mobile/', 'mobile/real/'])
     for (const f of (await readdir(join(repo, 'tests/ui', d))).sort())
       if (/^suite_.*\.json$/.test(f)) found.push(d + basename(f, '.json'));
   const parts = plan(found);

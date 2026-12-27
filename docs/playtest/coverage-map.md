@@ -383,7 +383,7 @@ Run these against a browser build in the full flake. The first two commands exer
 
 ```sh
 node scripts/ui-walk.mjs --suites-only tests/ui/suite_l_live_trial.json tests/ui/real/suite_f_live_trial.json tests/ui/real/suite_l_live_clock_off.json --shots tests/out/live-desktop
-node scripts/ui-walk.mjs --suites-only --mobile tests/ui/mobile/suite_l_phone_live.json tests/ui/real/suite_g_live_trial_phone.json tests/ui/real/suite_l_live_clock_off.json --size 800x360 --safe-area 0,44,16,44 --shots tests/out/live-phone
+node scripts/ui-walk.mjs --suites-only --mobile tests/ui/mobile/suite_l_phone_live.json tests/ui/mobile/real/suite_g_live_trial_phone.json tests/ui/real/suite_l_live_clock_off.json --size 800x360 --safe-area 0,44,16,44 --shots tests/out/live-phone
 node scripts/ui-walk.mjs --feedback --mobile --size 800x360 --safe-area 0,44,16,44
 node scripts/ui-walk.mjs --mobile --size 800x360 --safe-area 0,44,16,44
 ```

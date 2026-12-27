@@ -39,7 +39,7 @@ test('the party banner and panel draw every offered control', () => {
 });
 
 const at = (d) => readdirSync(new URL(`../tests/ui/${d}`, import.meta.url)).filter((f) => /^suite_.*\.json$/.test(f)).map((f) => d + f.slice(0, -5));
-const found = [...at(''), ...at('real/'), ...at('mobile/')];
+const found = [...at(''), ...at('real/'), ...at('mobile/'), ...at('mobile/real/')];
 
 test('every suite runs once without a party, a new one too', () => {
   const parts = plan([...found, 'suite_z_brand_new']);
@@ -47,6 +47,19 @@ test('every suite runs once without a party, a new one too', () => {
   assert.deepEqual([...alone].sort(), [...found, 'suite_z_brand_new'].sort());
   assert(parts.rest.suites.includes('suite_z_brand_new'));
   assert.throws(() => plan(found.filter((s) => s !== 'suite_k_anvil')), /no suite suite_k_anvil/);
+});
+
+/** Why a suite is for a phone: it asks for that layout, or its name or title says so. */
+const forPhones = (name, suite) => suite.setup?.layout === 'compact_touch' || /phone|touch|mobile/i.test(`${name.split('/').pop()} ${suite.name}`);
+
+test('a suite for phones runs in phone parts only, and every other one in desktop parts', () => {
+  const misplaced = (names, read) => Object.entries(plan(names)).flatMap(([part, p]) => p.suites
+    .filter((s) => forPhones(s, read(s)) !== !!p.mobile).map((s) => `${part}: ${s}`));
+  const read = (s) => JSON.parse(readFileSync(new URL(`../tests/ui/${s}.json`, import.meta.url), 'utf8'));
+  assert.deepEqual(misplaced(found, read), []);
+  // A phone's screen in a desktop window went unnoticed until a suite expected "tap" and read "move".
+  const stray = (s) => s === 'real/suite_new' ? {name: 'New', setup: {layout: 'compact_touch'}} : s === 'real/suite_new_phone' ? {name: 'New'} : read(s);
+  assert.deepEqual(misplaced([...found, 'real/suite_new', 'real/suite_new_phone'], stray), ['rest: real/suite_new', 'rest: real/suite_new_phone']);
 });
 
 test('the release checks on GitHub run every part', () => {

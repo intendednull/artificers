@@ -158,8 +158,9 @@ if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
   if (files.length || relay || p2p || localChecks.length !== 1) throw new Error('Choose one standalone local check');
 } else if (files.length === 0 && mobile && !sharedLab) {
-  for (const f of (await readdir(join(repo, 'tests/ui/mobile'))).sort())
-    if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/mobile', f));
+  for (const d of ['tests/ui/mobile', 'tests/ui/mobile/real'])
+    for (const f of (await readdir(join(repo, d))).sort())
+      if (/^suite_.*\.json$/.test(f)) files.push(join(repo, d, f));
 } else if (files.length === 0 && relay && !sharedLab) {
   for (const f of (await readdir(join(repo, 'tests/ui/relay'))).sort())
     if (/^suite_.*\.json$/.test(f)) files.push(join(repo, 'tests/ui/relay', f));
@@ -1268,7 +1269,7 @@ if (!mobile) {
 }
 for (const f of files) {
   const suite = JSON.parse(await readFile(f, 'utf8'));
-  // Suites under tests/ui/real/ run on the real local services; the others on D1's stubs.
+  // Suites under tests/ui/real/ and tests/ui/mobile/real/ run on the real local services; the others on D1's stubs.
   const real = f.split(/[\\/]/).some((d) => d === 'real' || d === 'relay');
   const layout = suite.setup?.layout ?? (mobile ? 'compact_touch' : 'desktop');
   await releaseAllTouches();

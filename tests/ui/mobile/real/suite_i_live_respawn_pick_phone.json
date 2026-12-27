@@ -1,6 +1,7 @@
 {
  "name": "Suite I (real) — Live Trial knockout, pick window and fallback on a phone",
  "description": "lives-spec.md §2 and §6, SIM 32 / PROTO 7, run with --mobile. In CompactTouch the idle player is knocked out; a tap during the 2 s knockout beat is not taken; the banner counts the 8 s pick window; unpicked, the fallback places the player with the spawn shield. The far-side tap pick is `ui-walk --live-pick --mobile`.",
+ "setup": {"layout": "compact_touch"},
  "steps": [
   {
    "do": "click",
