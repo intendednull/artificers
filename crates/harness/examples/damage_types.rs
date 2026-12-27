@@ -403,6 +403,102 @@ const LAYERS: &[(&str, &str)] = &[
     ("Acid", "Lava"),
 ];
 
+// Pair the two seat assignments on the same map, wind and spawn order.
+// Only one slot, with identical prices, cooldown and Swift on both sides.
+fn match_pair(t: &Arc<Tables>, map: &str, seed: u64, points: u16, turns: bool) {
+    let bot = SeatKind::Bot(BotKind::Tactical);
+    let mut spec = MatchSpec::duel(map, seed, bot, bot);
+    if !turns {
+        spec.config.mode = MatchMode::Live;
+    }
+    let (_, mut init, _) = harness::play::start(&spec).unwrap();
+    for mixed in 0..2 {
+        for (i, seat) in init.seats.iter_mut().enumerate() {
+            let a = if i == mixed { "Acid" } else { "Lava" };
+            let recipe = layers(points, true, a, "Lava");
+            let book = &mut seat.spellbook;
+            for s in book.spells.iter_mut().chain(&mut book.ultimates) {
+                s.0.clear();
+            }
+            book.spells[0] = content::starter::recipe(t, 0, &recipe).unwrap();
+            assert_eq!(sim::book_points(t, book), points);
+            sim::validate_spellbook(t, book).unwrap();
+        }
+        let info = MatchInfo::from_init(&init);
+        let mut sim = Sim::new(t.clone(), &init).unwrap();
+        let seats = [SeatId(0), SeatId(1)];
+        let mut live = seats.map(|s| agent::LiveBot::new(BotKind::Tactical, s));
+        let mut controllers = seats.map(Controller::new);
+        let mut events = vec![];
+        let mut taken = [[0u32; 6]; 2];
+        let mut casts = [0u32; 2];
+        let result = loop {
+            if let Needs::Finished(outcome) = sim.needs() {
+                break match outcome {
+                    sim::Outcome::Win(team) if team == init.seats[mixed].team => "mixed",
+                    sim::Outcome::Win(_) => "single",
+                    sim::Outcome::Draw => "draw",
+                };
+            }
+            if sim.tick_count() >= spec.max_ticks {
+                break "timeout";
+            }
+            events.clear();
+            if turns {
+                if let Needs::Input(s) = sim.needs() {
+                    let ctl = &mut controllers[usize::from(s.0)];
+                    if ctl.wants_plan(&sim) {
+                        ctl.set_plan(&sim, &Bot::new(BotKind::Tactical, s).plan(&sim, &info));
+                    }
+                    let input = ctl.input(&sim, &info);
+                    sim.tick(input, &mut events);
+                    ctl.observe(&events);
+                } else {
+                    sim.tick(TickInput::default(), &mut events);
+                }
+            } else {
+                let inputs = live.each_mut().map(|b| b.input(&sim, &info));
+                sim.tick_multi(&inputs, &mut events);
+            }
+            for e in &events {
+                match *e {
+                    SimEvent::Damage {
+                        artificer,
+                        kind,
+                        amount,
+                        ..
+                    } => taken[usize::from(artificer.0)][kind as usize] += u32::from(amount),
+                    SimEvent::Cast { artificer, .. } => casts[usize::from(artificer.0)] += 1,
+                    _ => {}
+                }
+            }
+        };
+        let mode = if turns { "turns" } else { "live" };
+        println!(
+            "match\t{seed}\t{map}\t{mode}\t{points}\t{mixed}\t{result}\t{}\t{}\t{}\t{:?}\t{:?}",
+            sim.tick_count(),
+            casts[mixed],
+            casts[1 - mixed],
+            taken[mixed],
+            taken[1 - mixed]
+        );
+    }
+}
+
+fn matches(t: &Arc<Tables>, part: usize, parts: usize, seed: u64) {
+    let mut index = 0;
+    for (i, (map, _)) in content::builtin::LEVELS.iter().enumerate() {
+        for &(points, _) in SETS {
+            for turns in [false, true] {
+                if index % parts == part {
+                    match_pair(t, map, seed + i as u64, points, turns);
+                }
+                index += 1;
+            }
+        }
+    }
+}
+
 fn main() {
     let (t, _) = harness::play::content().unwrap();
     let args: Vec<_> = std::env::args().collect();
@@ -410,6 +506,9 @@ fn main() {
     let parts: usize = args[3].parse().unwrap();
     let seed: u64 = args.get(4).map_or(11, |a| a.parse().unwrap());
     let suite = args[1].as_str();
+    if suite == "matches" {
+        return matches(&t, part, parts, seed);
+    }
     if suite == "search" {
         return search(&t, part, parts, seed);
     }
