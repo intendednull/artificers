@@ -17,7 +17,8 @@ pub(super) struct Rig {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum Part {
-    Held,
+    /// Index of a surviving support, for the cue when the last one goes.
+    Held(u8),
     Falling(Fall),
     Spent,
 }
@@ -35,6 +36,7 @@ impl Rig {
         let Some(set) = t.piece_sets.iter().find(|s| s.level == self.level) else {return false};
         if set.size != size || self.parts.len()!=set.pieces.len() || self.parts.len()>MAX_PIECES {return false;}
         self.parts.iter().zip(&set.pieces).all(|(part,p)| {
+            if let Part::Held(i)=part {return usize::from(*i)<p.supports.len();}
             let Part::Falling(f)=part else { return true };
             let m=&p.body;
             f.speed<=TERMINAL && f.speed>0 && f.speed.is_multiple_of(ACCEL)
@@ -93,7 +95,7 @@ impl Sim {
         if let Some(key)=level.piece_set {
             let set=self.tables.piece_sets.iter().find(|s|s.level==key).ok_or(InitError::BadPieces)?;
             if set.size!=self.size() || set.pieces.len()>MAX_PIECES {return Err(InitError::BadPieces);}
-            self.state.rig=Some(Rig{level:key,parts:vec![Part::Held;set.pieces.len()]});
+            self.state.rig=Some(Rig{level:key,parts:vec![Part::Held(0);set.pieces.len()]});
         }
         Ok(())
     }
@@ -108,7 +110,7 @@ impl Sim {
         let mut counts=[0;3];
         if let Some(rig)=&self.state.rig {
             for p in &rig.parts {
-                counts[match p {Part::Held=>0,Part::Falling(_)=>1,Part::Spent=>2}]+=1;
+                counts[match p {Part::Held(_)=>0,Part::Falling(_)=>1,Part::Spent=>2}]+=1;
             }
         }
         counts
@@ -136,7 +138,11 @@ impl Sim {
         let mut count=0;
         for (i,(p,part)) in set.pieces.iter().zip(&mut rig.parts).enumerate() {
             let m=&p.body;
-            if *part==Part::Held && !p.supports.iter().any(|a|a.holds(self,m)) {
+            if let Part::Held(previous)=*part {
+                if let Some(i)=p.supports.iter().position(|a|a.holds(self,m)) {
+                    *part=Part::Held(i as u8);
+                    continue;
+                }
                 let mut rows=vec![0;usize::from(m.h)];
                 for (k,&mat) in m.cells.iter().enumerate() {
                     let (x,y)=m.position(k);
@@ -145,11 +151,10 @@ impl Sim {
                     }
                 }
                 if rows.iter().all(|&r|r==0) {*part=Part::Spent;continue;}
-                for support in &p.supports {
-                    let (i,_) = support.joints[0];
-                    let (x,y)=support.strip.position(usize::from(i));
-                    out.push(SimEvent::SupportLost {at:Px{x:x.into(),y:y.into()}, mat:support.strip.cells[usize::from(i)]});
-                }
+                let support=&p.supports[usize::from(previous)];
+                let (i,_) = support.joints[0];
+                let (x,y)=support.strip.position(usize::from(i));
+                out.push(SimEvent::SupportLost {at:Px{x:x.into(),y:y.into()}, mat:support.strip.cells[usize::from(i)]});
                 *part=Part::Falling(Fall{drop:0,speed:0,fraction:0,rows});
             }
             if let Part::Falling(f)=part {
@@ -219,10 +224,11 @@ impl Sim {
         if mass==0 {return false;}
         let crush=hit.contains(&true);
         if crush {
-            let damage=(mass*u32::from(f.speed)).div_ceil(8*256).min(120) as u16;
+            // 4096 cells at two units each and 3 px/tick give at most 3072.
+            let damage=(mass*u32::from(f.speed)).div_ceil(8*256) as u16;
             for (a,touch) in self.state.artificers.iter_mut().zip(hit) {
                 if touch {
-                    status::hurt(&self.tables,a,damage,DamageKind::Impact,DamageCause::Slam,None,out);
+                    status::hurt(&self.tables,a,damage,DamageKind::Impact,DamageCause::Crush,None,out);
                 }
             }
         }
@@ -250,5 +256,84 @@ impl Sim {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ArtificerId, MatchInit, MatchMode, TickInput, pieces::{Edge,Set}};
+    use std::sync::Arc;
+    const WOOD:MatId=MatId(4);
+    const KEY:BlobHash=BlobHash(1);
+
+    // An eight-cell plank with a thin string, clear of other terrain.
+    fn stage()->Sim{
+        let mut t=Tables::phase1_stub();
+        t.materials[4].rubble=Some(MatId(8));
+        let mut init=MatchInit::duel(4,&t);
+        init.config.mode=MatchMode::Live;
+        init.level.cells[64*512+240..64*512+248].fill(WOOD);
+        init.level.cells[63*512+243]=WOOD;
+        let body=Mask{x:240,y:64,w:8,h:1,cells:vec![WOOD;8]};
+        let support=Support{
+            strip:Mask{x:243,y:63,w:1,h:1,cells:vec![WOOD]},
+            anchor:Edge::Top,
+            joints:vec![(0,3)],
+        };
+        t.piece_sets.push(Set{level:KEY,size:(512,288),pieces:vec![Piece{body,fragile:false,supports:vec![support]}]});
+        init.level.piece_set=Some(KEY);
+        let mut s=Sim::new(Arc::new(t),&init).unwrap();
+        s.paint_cell(243,63,MatId::AIR);
+        s
+    }
+
+    #[test]
+    fn the_tide_breaks_a_piece_even_on_a_short_drop(){
+        let mut s=stage();
+        s.state.turn.tide=288-68;
+        for _ in 0..20 {s.step_pieces(&mut vec![]);}
+        assert_eq!(s.piece_counts(),[0,0,1]);
+        assert!(s.cells()[67*512+240..67*512+248].iter().all(|c|c.mat==MatId(8)));
+        assert_eq!(s.cells()[68*512+243].mat,MatId::AIR);
+    }
+
+    #[test]
+    fn a_short_landing_blocks_a_previously_clear_respawn(){
+        let mut s=stage();
+        // Stage a platform nine pixels above its landing.
+        // First sample the pick with only the supporting rock in place.
+        let mut empty=s.clone();
+        for x in 240..248 {empty.paint_cell(x,64,MatId::AIR);}
+        for sim in [&mut empty,&mut s] {sim.paint_cell(243,74,MatId(2));}
+        assert!(empty.respawn_ok(ArtificerId(0),244,71));
+        for _ in 0..30 {s.step_pieces(&mut vec![]);}
+        assert_eq!(s.piece_counts(),[0,0,1]);
+        assert_eq!(s.cells()[73*512+243].mat,WOOD);
+        assert!(!s.respawn_ok(ArtificerId(0),244,71));
+        let (x,y)=s.respawn_snap(ArtificerId(0),244,71).unwrap();
+        assert!(s.respawn_ok(ArtificerId(0),x,y));
+    }
+
+    #[test]
+    fn falling_state_is_hashed_and_wrong_shapes_or_motion_are_refused(){
+        let mut s=stage();
+        s.tick(TickInput::default(), &mut vec![]);
+        let mut copy=Sim::restore(s.tables.clone(),&s.snapshot()).unwrap();
+        assert_eq!(copy.state_hash(),s.state_hash());
+        copy.state.rig.as_mut().unwrap().parts[0]=Part::Spent;
+        assert_ne!(copy.state_hash(),s.state_hash());
+        let invalid:[fn(&mut Fall);4]=[
+            |f|f.drop=u16::MAX,
+            |f|f.speed=TERMINAL+1,
+            |f|f.rows[0] |= 1<<10,
+            |f|f.rows.clear(),
+        ];
+        for mutate in invalid {
+            let mut other=s.clone();
+            let Part::Falling(f)=&mut other.state.rig.as_mut().unwrap().parts[0] else {panic!()};
+            mutate(f);
+            assert!(Sim::restore(s.tables.clone(),&other.snapshot()).is_err());
+        }
     }
 }

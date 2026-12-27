@@ -130,8 +130,26 @@ fn a_crowd_takes_one_direct_impact_each(){
     let mut hits=vec![];
     for _ in 0..50 {
         for e in tick(&mut s) {
-            if let SimEvent::Damage{artificer,kind:sim::DamageKind::Impact,ticked:false,by:None,..}=e {hits.push(artificer.0);}
+            if let SimEvent::Damage{artificer,kind:sim::DamageKind::Impact,cause:sim::DamageCause::Crush,ticked:false,by:None,..}=e {hits.push(artificer.0);}
         }
     }
     assert_eq!(hits,[1,2]);
+}
+
+#[test]
+fn a_heavy_brazier_is_not_capped_at_one_health_bar(){
+    let mut s=world(FIRE);
+    for x in 70..94 {s.paint_cell(x,173,MatId(2));}
+    s.tick(TickInput{act:Some(Act::Sandbox(SandboxOp::SpawnDummy{x:82,y:172})),..Default::default()},&mut vec![]);
+    cut(&mut s,68,88,2,1);
+    cut(&mut s,92,86,2,1);
+    for _ in 0..60 {
+        for e in tick(&mut s) {
+            if let SimEvent::Damage{cause:sim::DamageCause::Crush,amount,..}=e {
+                assert!(amount>120,"{amount}");
+                return;
+            }
+        }
+    }
+    panic!("the brazier missed the staged target");
 }

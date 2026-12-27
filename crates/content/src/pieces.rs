@@ -78,7 +78,8 @@ fn parse(t: &Tables, level: &LevelData, key: BlobHash, text: &str) -> Result<Set
                 if c == b'.' {m.cells.push(MatId::AIR); continue;}
                 let (px,py) = m.position(i);
                 if !occupied.insert((px,py)) { return Err(bad("overlapping masks")); }
-                if level.meta.spawns.iter().any(|&[sx,sy]| px.abs_diff(sx)<=4 && py<=sy.saturating_add(1) && py.saturating_add(14)>=sy) {
+                if level.meta.spawns.iter().any(|&[sx,sy]| (sx.saturating_sub(8)..sx.saturating_add(8)).contains(&px)
+                    && py<=sy.saturating_add(1) && py.saturating_add(21)>=sy) {
                     return Err(bad("mask touches a spawn"));
                 }
                 let mat = level.cells[usize::from(py)*usize::from(level.w)+usize::from(px)];
