@@ -48,6 +48,8 @@ pub struct ForgeState {
     pub spell: u8,
     undo_clear: Option<ClearSnapshot>,
     trial: Option<combos::Trial>,
+    /// What Try combos can compare the open spell with, worked out when it opens.
+    mine: Option<combos::Mine>,
     util_open: bool,
     filter: u8,
     slot: Option<u8>,
@@ -179,6 +181,29 @@ pub(super) fn spell_hazards(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<super::c
     let coat = ctx.coating();
     (0..rail.len())
         .filter_map(|i| ctx.hazard(i, coat))
+        .collect()
+}
+
+/// The direct hit of every emitter that fires, all of its rays together, under the name the player knows it by.
+pub(super) fn spell_hits(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<(String, u16)> {
+    let ctx = context::Context {
+        t,
+        rail,
+        targets: &sim::rune_targets(t, rail),
+        active: sim::rune_activity(t, rail),
+    };
+    let counts = sim::spell_shot_counts(t, rail);
+    (0..rail.len().min(counts.len()))
+        .filter(|&i| counts[i] > 0)
+        .filter_map(|i| {
+            let (direct, _) = sim::power_shares(t, rail, i)?;
+            let key = rail::id(t, &rail[i]);
+            let who = match ctx.base_material(i).filter(|_| key == "liquid") {
+                Some(mat) => crate::keywords::material_display(mat).to_owned(),
+                None => rail::label(key),
+            };
+            Some((who, direct.total))
+        })
         .collect()
 }
 
@@ -1796,7 +1821,8 @@ impl UiModel {
         let idle = f
             .slot
             .is_some_and(|raw| ctx.idle_reason(usize::from(raw)).is_some());
-        let mut chips = super::comparison::Comparison::read(t, rail).chips();
+        let numbers = super::comparison::Comparison::read(t, rail);
+        let mut chips = numbers.chips();
         if !idle && let Some(Some(pair)) = pairs.get(usize::from(f.spell)) {
             chips.push((*pair).into());
         }
@@ -1804,7 +1830,10 @@ impl UiModel {
             ids::READOUT_CRAFT_SPELL_STATS,
             UiNode::new(Role::Readout, brief).val(wait_label(t, rail)).tip_full(
                 self.cat.display_spell_name(&book, f.spell),
-                "Peak hit and blast each include all rays. Blasts weaken at the edge. Follow-ups must trigger. Twice a second, only the strongest hit of each damage type counts.",
+                format!(
+                    "Hits and blasts each include all rays. Blasts weaken at the edge. Follow-ups must trigger. Twice a second, only the strongest hit of each damage type counts.{}",
+                    numbers.throw_note().map_or(String::new(), |note| format!(" {note}"))
+                ),
                 chips,
                 std::iter::empty::<&str>(),
             ),
@@ -2692,10 +2721,19 @@ mod tests {
                 for s in [
                     cost.clone(),
                     clock,
-                    if blast > 0 {
-                        format!("{all}Peak hit {hit} · Blast {blast}")
-                    } else {
-                        format!("{all}Peak hit {hit}")
+                    // Several emitters say who hits: `several_emitters_say_who_hits`.
+                    match spec
+                        .split(' ')
+                        .filter(|r| ["ball", "line"].contains(r))
+                        .count()
+                    {
+                        0 | 1 if blast > 0 => format!("{all}Peak hit {hit} · Blast {blast}"),
+                        0 | 1 => format!("{all}Peak hit {hit}"),
+                        _ => chips
+                            .iter()
+                            .find(|c| c.contains(&format!(" hits {hit}")))
+                            .unwrap()
+                            .clone(),
                     },
                     reach.into(),
                 ] {
