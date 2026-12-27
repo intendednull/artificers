@@ -50,7 +50,13 @@ function recordConnections() {
       const close = ws.close.bind(ws);
       ws.close = (...a) => { if (!ours) note(kind + ' socket closed by the page'); ours = true; return close(...a); };
       ws.addEventListener('open', () => note(kind + ' socket open'));
-      ws.addEventListener('message', () => { last = performance.now(); });
+      ws.addEventListener('message', event => {
+        last = performance.now();
+        if (kind === 'room' && event.data.byteLength === 2) {
+          const b = new Uint8Array(event.data);
+          if (b[0] === 7 && b[1] === 3) window.__inProgress = true;
+        }
+      });
       ws.addEventListener('close', e => note(`${kind} socket ended, code ${e.code}, ${ours ? 'by the page' : 'by the other side'}, ${Math.round(performance.now() - last)} ms after its last message`));
       return ws;
     },

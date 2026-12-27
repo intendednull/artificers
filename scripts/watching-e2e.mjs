@@ -57,9 +57,45 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
     await mouse(host, 'mouseReleased', x, y);
     await until('Live Trial selected', async () => (await views(players)).every(s =>
       s.nodes['select.lobby.play_style']?.value === 'Live Trial'));
+    if (process.env.AFTER_RING) {
+      await hit(host, 'btn.lobby.toggle_rules');
+      await hit(host, 'select.lobby.sudden_death');
+      const off = await until('Off', () => host.eval(
+        "window.__artificers_ui.options('select.lobby.sudden_death').find(o=>o.label==='Off')?.rect"));
+      const x = off.x + off.w / 2, y = off.y + off.h / 2;
+      await mouse(host, 'mouseMoved', x, y);
+      await frames(host);
+      await mouse(host, 'mousePressed', x, y);
+      await mouse(host, 'mouseReleased', x, y);
+      await until('Off selected', async () => (await host.snap()).nodes['select.lobby.sudden_death']?.value === 'Off');
+      await hit(host, 'btn.lobby.toggle_rules');
+    }
   }
   await Promise.all(players.map(p => hit(p, 'btn.lobby.toggle_ready', s => s.nodes['btn.lobby.toggle_ready']?.selected)));
   await hit(host, 'btn.lobby.start_match');
+  if (process.env.AFTER_RING) {
+    phase('wait for Start to leave the history');
+    await until('three minutes of live play', async () => {
+      const g = await guest.game();
+      if (g.live && g.tick > 10920) return true;
+      await new Promise(resolve => setTimeout(resolve, 900));
+    }, 260000);
+    await shot(guest, 'before-late-reload');
+    phase('fresh page after three minutes');
+    await reload([guest]);
+    await until('InProgress from room', () => guest.eval('!!window.__inProgress'));
+    await until('seat cleared', () => guest.eval("!localStorage.getItem('artificers.seat.v1')"));
+    await frames(guest, 3);
+    await shot(guest, 'live-refusal');
+    await new Promise(resolve => setTimeout(resolve, 3500));
+    await frames(guest, 3);
+    await shot(guest, 'live-refusal-settled');
+    const s = await guest.snap();
+    const captions = Object.keys(s.nodes).filter(id => /err\.|toast|notif/.test(id));
+    phase('refused, Lab=' + (s.active_screen === 'screen.title') + ', modals=' + s.open_modals.length + ', notices=' + captions.length);
+    requireState((await host.game()).live && !(await guest.game()).live, 'Expected only the host in the match');
+    return;
+  }
   phase('watch from the Lab');
   await until('watchable match', async () => (await spectator.snap()).nodes['btn.party.watch']);
   await frames(spectator);

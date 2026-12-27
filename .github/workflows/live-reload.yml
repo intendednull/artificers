@@ -1,0 +1,58 @@
+name: Live Trial reload pictures
+on:
+  push:
+    branches: [wip/live-reload]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  reload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      matrix:
+        layout: [desktop, phone]
+        when: [minute, late]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: 52177312433
+          github-token: ${{ github.token }}
+      - name: Play through a reload
+        shell: bash
+        env:
+          DISPLAY: ':88'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '4'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ARTIFICERS_NO_AUDIO: '1'
+          SIZE: ${{ matrix.layout }}
+          STAGE: ${{ matrix.when }}
+        run: |
+          chmod +x out/relay
+          export RELAY_BIN=$PWD/out/relay
+          "$XVFB" :88 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & display=$!
+          trap 'kill "$display" 2>/dev/null || true' EXIT
+          mkdir -p pictures
+          args=()
+          if [[ $SIZE == phone ]]; then args+=(--mobile --size 800x360 --safe-area 0,44,16,44); fi
+          if [[ $STAGE == late ]]; then export AFTER_RING=1; fi
+          nix develop .#browser --command node --test scripts/test-full-suites.mjs
+          nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --watching --live --shots pictures "${args[@]}" | tee pictures/walk.log
+      - name: Keep masked views
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reload-${{ matrix.layout }}-${{ matrix.when }}
+          path: pictures
+          retention-days: 1
