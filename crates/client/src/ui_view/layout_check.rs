@@ -416,7 +416,7 @@ fn rail_review_two_groups_beside_arrows() {
 
 #[test]
 fn rail_review_minimum_width() {
-    check_rail(&[(Vec2::new(320., 240.), default(), 2)]);
+    check_rail(&[(Vec2::new(320., 240.), default(), 1)]);
 }
 
 fn check_rail(cases: &[(Vec2, SafeAreaInsets, usize)]) {
