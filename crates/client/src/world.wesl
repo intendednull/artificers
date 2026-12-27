@@ -87,12 +87,12 @@ fn waiting_flame(own: vec4<u32>, p: vec2<i32>, size: vec2<i32>, t: f32) -> vec4<
     let beat = i32(floor(t * 10.0 + 4.0 * hash2(p.x >> 1u, p.y >> 1u)));
     let side = i32(floor(3.0 * hash2(p.x + 31 * beat, p.y))) - 1;
     let below = i32(floor(2.0 * hash2(p.x, p.y + 17 * beat)));
-    let from = textureLoad(cells, clamp(p + vec2(side, below), vec2(0), size - vec2(1)), 0);
-    if from.r != 0u && bits(lut_row(from.r, 4).a) == ANIM_FLICKER {
+    let lit = textureLoad(cells, clamp(p + vec2(side, below), vec2(0), size - vec2(1)), 0);
+    if lit.r != 0u && bits(lut_row(lit.r, 4).a) == ANIM_FLICKER {
         // Another of its three colours as well.
-        return vec4(from.r, from.g, from.b, u32(floor(4.0 * hash2(p.x + beat, p.y - beat))));
+        return vec4(lit.r, lit.g, lit.b, u32(floor(4.0 * hash2(p.x + beat, p.y - beat))));
     }
-    if flame && from.r == 0u { return vec4(0u); }
+    if flame && lit.r == 0u { return vec4(0u); }
     return own;
 }
 

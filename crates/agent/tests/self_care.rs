@@ -530,9 +530,19 @@ fn easy_does_not_blow_its_fan_up_at_its_own_feet() {
     assert!(wasted * 100 <= 25 * turns, "{wasted} Fans hurt nobody");
 }
 
-/// An electric cloud hurts whoever stands in it, its caster too. Tactical steps back and up in a Live Trial.
+/// An electric cloud hurts whoever stands in it, its caster too. Tactical steps back and up in a Live Trial, which
+/// spares it most of what the same casts take from a bot that stays where it is.
 #[test]
 fn tactical_gets_clear_of_its_own_electric_cloud_in_a_live_trial() {
+    let (casts, own, dealt) = clouds_in_a_live_trial(false);
+    let (_, rooted, _) = clouds_in_a_live_trial(true);
+    println!("{casts} clouds dealt {dealt} and took {own}, from a rooted caster {rooted}");
+    assert!(casts >= 4 && dealt >= 60, "{casts} casts dealt {dealt}");
+    assert!(own * 3 <= rooted * 2, "{own} of {rooted}");
+}
+
+/// Casts, health the caster lost and its rival lost.
+fn clouds_in_a_live_trial(rooted: bool) -> (u32, u16, u16) {
     let t = tables();
     let (mut casts, mut own, mut dealt) = (0, 0, 0);
     for (seed, gap) in [(1, 70u16), (2, 80), (3, 90), (4, 100)] {
@@ -565,7 +575,10 @@ fn tactical_gets_clear_of_its_own_electric_cloud_in_a_live_trial() {
         let mut bot = LiveBot::new(BotKind::Tactical, SeatId(0));
         let mut ev = vec![];
         for _ in 0..600 {
-            let input = bot.input(&sim, &info);
+            let mut input = bot.input(&sim, &info);
+            if rooted {
+                input.buttons = 0;
+            }
             sim.tick_multi(&[input, TickInput::default()], &mut ev);
             for e in ev.drain(..) {
                 match e {
@@ -582,10 +595,5 @@ fn tactical_gets_clear_of_its_own_electric_cloud_in_a_live_trial() {
             }
         }
     }
-    println!("{casts} clouds dealt {dealt} and took {own}");
-    assert!(casts >= 4 && dealt >= 60, "{casts} casts dealt {dealt}");
-    assert!(
-        own * 2 <= dealt,
-        "hurt itself for {own}, its rival for {dealt}"
-    );
+    (casts, own, dealt)
 }
