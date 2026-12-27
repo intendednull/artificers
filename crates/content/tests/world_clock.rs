@@ -513,11 +513,18 @@ fn a_lasting_black_hole_waits_too() {
         -30,
     );
     assert!(sim.active_phenomena().next().is_some(), "it is there");
-    wait(&mut sim, 120); // come to rest
+    // It has drawn them in. They walk off unhindered and come to rest.
+    let drawn = sim.artificers()[0].pos.x;
+    walk(&mut sim, sim::buttons::LEFT, 45);
+    wait(&mut sim, 60);
     let at = sim.artificers()[0].pos;
+    assert!(at.x < drawn - 15, "{drawn} to {}", at.x);
     wait(&mut sim, 600);
     assert_eq!(sim.artificers()[0].pos, at);
     pass(&mut sim);
     wait(&mut sim, 200);
-    assert_ne!(sim.artificers()[0].pos, at, "after the pass it pulls again");
+    assert!(
+        sim.artificers()[0].pos.x > at.x + 5,
+        "after the pass it pulls again"
+    );
 }
