@@ -6,13 +6,13 @@
 #
 # Machine m-a: public 18081, internal 18091.  Machine m-b: public 18082, internal 18092.
 # Proxy: 18080, round-robin over both, following fly-replay like Fly Proxy.
-# Serve the requested local Trunk build. Default to dist/.
+# Serve the requested local Trunk build. Default to dist/. RELAY_BIN is a finished relay to run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ -z ${IN_NIX_SHELL:-} ]]; then exec nix develop .#headless --command "$0" "$@"; fi
 
-cargo build -q -j "${CI_JOBS:-4}" -p relay
-bin=${CARGO_TARGET_DIR:-target}/debug/relay
+if [[ -z ${RELAY_BIN:-} ]]; then cargo build -q -j "${CI_JOBS:-4}" -p relay; fi
+bin=${RELAY_BIN:-${CARGO_TARGET_DIR:-target}/debug/relay}
 static_dir=${RELAY_STATIC_DIR:-dist}
 pids=()
 cleanup() { kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; }

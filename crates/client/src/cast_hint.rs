@@ -105,16 +105,17 @@ fn place(
     clear_of(over.clamp(-limit, limit), limit, &blocked)
 }
 
-/// No aim dot is under a line of half size `half` at `at`.
-fn clear_of_aim(at: Vec2, half: Vec2, rig: &CameraRig, aim: &[Rect]) -> bool {
+/// Neither an aim dot nor a part of the display is under a line of half size `half` at `at`.
+fn still_free(at: Vec2, half: Vec2, rig: &CameraRig, aim: &[Rect], hud: &[Rect]) -> bool {
     let line = Rect::from_center_half_size(at, half);
-    aim.iter().all(|r| {
-        let dots = Rect {
-            min: (r.min - rig.center) * rig.ppc,
-            max: (r.max - rig.center) * rig.ppc,
-        };
-        line.intersect(dots).is_empty()
-    })
+    let dots = aim.iter().map(|r| Rect {
+        min: (r.min - rig.center) * rig.ppc,
+        max: (r.max - rig.center) * rig.ppc,
+    });
+    on_screen(hud, rig.view, Vec2::ZERO)
+        .into_iter()
+        .chain(dots)
+        .all(|r| line.intersect(r).is_empty())
 }
 
 thread_local! {
@@ -304,11 +305,12 @@ fn say(
             hud.extend(crate::ui_view::roster::frames(frames.iter(), scale));
             let mut at = place(me, &actors, &rig, half, &hud, &aim, pulling);
             // The dots move with every step of the finger. The line stays where it is until
-            // they reach it.
+            // they reach it, or a part of the display does: on the first frame of a match there
+            // is none yet.
             let own = actors.artificers[me].pos;
             if let Some((from, before)) = &hint.stood
                 && *from == (own, rig.center, rig.ppc, text.clone())
-                && clear_of_aim(*before, half, &rig, &aim)
+                && still_free(*before, half, &rig, &aim, &hud)
             {
                 at = *before;
             }
@@ -423,7 +425,7 @@ mod tests {
                             .collect();
                         let at = place(0, &actors, &rig, half, hud, &aim, true);
                         assert!(
-                            clear_of_aim(at, half - 0.5, &rig, &aim),
+                            still_free(at, half - 0.5, &rig, &aim, hud),
                             "{x},{y} over the aim"
                         );
                         let said = Rect::from_center_half_size(
@@ -446,5 +448,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_place_taken_before_the_display_was_there_is_given_up() {
+        // Volcanic Forge at 1280 x 720: over the head of the left player is the list of players.
+        let rig = CameraRig::for_test(Vec2::ZERO, 2., Vec2::new(1280., 720.));
+        let half = half_size("Aim, hold\nand let go", 24.);
+        let before = Vec2::new(-440., 270.);
+        let list = [Rect::new(18., 6., 272., 128.)];
+        assert!(still_free(before, half, &rig, &[], &[]));
+        assert!(!still_free(before, half, &rig, &[], &list));
     }
 }
