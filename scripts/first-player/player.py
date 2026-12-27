@@ -10,7 +10,7 @@ class Player(Seat):
     def nodes(s): return s.look()[1]
     def click(s,*ids,wait=20000):
         for i in ids:
-            s.send(op='wait',until={'visible':i},timeout_ms=wait); a=s.send(op='click',id=i); s.taps+=1
+            s.send(op='wait',until={'node':i},timeout_ms=wait); a=s.send(op='click',id=i); s.taps+=1
             if not a.get('ok'): s.problem(f"cannot press {i}: {a.get('error','')[:120]}")
     def type(s,i,t): s.send(op='type',id=i,text=t)
     def problem(s,m): s.problems.append(m); tell(s.name,'PROBLEM '+m)
@@ -20,7 +20,7 @@ class Player(Seat):
             h,u,_=s.look()
             if f(h,u): return h,u
             s.send(op='wait',ms=400)
-    def shot(s,tag): super().shot(tag); tell(s.name,'picture '+tag)
+    def shot(s,tag): s.send(op='look'); super().shot(tag); tell(s.name,'picture '+tag)
     def game(s):
         s.send(op='game')
         try: return json.load(open(s.d+'/game.json')) or {}

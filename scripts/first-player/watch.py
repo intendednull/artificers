@@ -8,7 +8,7 @@ def said(p):
 mara.look(); mara.click('station.hub.simulator','btn.party.open'); mara.type('input.party.name','Mara'); mara.click('btn.party.create')
 code=mara.until(lambda h,u:'readout.party.code' in u)[1]['readout.party.code']['value']
 for p,name,turned in ((nina,'Nina',(800,360)),(theo,'Theo',None),(ada,'Ada',(844,390))): first_visit(p,name,'/#p='+code,turned)
-time.sleep(2); mara.shot('party'); 
+mara.until(lambda h,u:'4/8' in u.get('badge.party.status',{'value':''})['value'],30) or mara.problem('the party never shows four'); mara.shot('party')
 # The two who watch say no at the same moment, before the party takes them along.
 no=[Thread(target=p.click,args=('btn.party.follow_cancel',),kwargs=dict(wait=60000)) for p in (theo,ada)]
 for t in no: t.start()
