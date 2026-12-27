@@ -424,3 +424,7 @@ fn choose(sim: &Sim, me: &ArtificerView, care: Care) -> Footwork {
         beside,
     }
 }
+
+pub fn brine_at(g: &sim::GasSnapshot, size: (u16, u16), me: &ArtificerView) -> u16 {
+    gas_at_artificer(g, size, me).brine
+}

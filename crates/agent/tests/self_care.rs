@@ -580,6 +580,15 @@ fn clouds_in_a_live_trial(rooted: bool) -> (u32, u16, u16) {
             if rooted {
                 input.buttons = 0;
             }
+            let me = sim.artificers()[0];
+            let brine = sim.gas_snapshot().map_or(0, |g| {
+                let (gw, _) = sim.size();
+                let _ = gw;
+                agent::footwork::brine_at(&g, sim.size(), &me)
+            });
+            if !rooted && (sim.tick_count() % 8 == 0 || input.act.is_some()) {
+                println!("T{seed} {} x{} y{} v{},{} f{} {} keys{:03b} hp{} brine{brine} act{}", sim.tick_count(), me.pos.x, me.pos.y, me.vx, me.vy, me.hover, if me.grounded { 'G' } else { '-' }, input.buttons, me.hp, input.act.is_some());
+            }
             sim.tick_multi(&[input, TickInput::default()], &mut ev);
             for e in ev.drain(..) {
                 match e {
