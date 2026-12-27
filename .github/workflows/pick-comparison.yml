@@ -1,0 +1,65 @@
+name: Compare Live Trial pick delivery
+on:
+  push:
+    branches: [wip/pick-comparison]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  ARTIFICERS_NO_AUDIO: '1'
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: release-client
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - name: Build both revisions with the same test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir reports
+          nix develop --command rustc --version | tee reports/compiler.txt
+          git diff 8fd98bebb9f853b34c0074261f74af6ca3f12920 HEAD -- crates/client > "$RUNNER_TEMP/measure.patch"
+          export CARGO_TARGET_DIR="$PWD/target"
+          for rev in 14b3c6f3 8fd98beb; do
+            tree="$RUNNER_TEMP/$rev"
+            git worktree add --detach "$tree" "$rev"
+            git -C "$tree" apply "$RUNNER_TEMP/measure.patch"
+            git -C "$tree" add crates/client
+            nix develop --command cargo test --manifest-path "$tree/Cargo.toml" --locked -p client --no-run --message-format=json \
+              | jq -r 'select(.reason=="compiler-artifact" and .target.name=="client" and .executable and .profile.test) | .executable' > "$tree/bin"
+            cp "$(cat "$tree/bin")" "$tree/test-client"
+          done
+      - name: Alternate on the same CPU in simulated time
+        shell: bash
+        run: |
+          set -euo pipefail
+          for part in 0 1 2 3; do
+            for rev in 14b3c6f3 8fd98beb; do
+              report="reports/$rev-$part.txt"
+              PICK_PART="$part" nix develop --command "$RUNNER_TEMP/$rev/test-client" --ignored --exact play::tests::pick_delivery::measure_pick_delivery --nocapture 2>&1 | tee "$report"
+              grep -q '1 passed' "$report"
+            done
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: pick-comparison
+          path: reports
+          retention-days: 1

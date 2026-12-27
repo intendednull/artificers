@@ -4968,6 +4968,7 @@ pub const GAME_BRIDGE: &str = "__artificers_game";
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod pick_delivery;
     use super::*;
     use crate::ui_view::core::Core;
     use ui::QaId;
@@ -10201,6 +10202,8 @@ pub(crate) mod tests {
         tcp: [TcpDir; 2],
         /// [`Recovery::Tcp`]: lose the first transmission of the next `LiveInput`.
         drop_next_input: bool,
+        upstream_until: u64,
+        omit_input: bool,
         /// Every bundle the room sent on this link: (sent at, each seat's inputs).
         bundles_sent: Vec<(u64, Vec<proto::Frames>)>,
         /// `LiveInput` messages the client sent on this link.
@@ -10360,6 +10363,9 @@ pub(crate) mod tests {
                     Ok(proto::ClientMsg::LiveInput { .. })
                 );
                 p.inputs_sent += u64::from(input);
+                if input && std::mem::take(&mut p.omit_input) {
+                    return Ok(());
+                }
                 input
             } else if let Ok(proto::ServerMsg::Log {
                 entry: proto::LogEntry::Bundle { inputs, .. },
@@ -10461,6 +10467,9 @@ pub(crate) mod tests {
                 return first.then_some(net::TransportEvent::Closed(net::CloseReason::Remote));
             }
             let dir = 1 - self.end;
+            if dir == 0 && now < p.upstream_until {
+                return None;
+            }
             if self.link.recovery == Recovery::Tcp {
                 p.tcp_recover(&self.link);
                 // In order: nothing is read past a segment still missing.
