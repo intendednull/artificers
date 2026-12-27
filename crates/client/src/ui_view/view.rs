@@ -2376,6 +2376,18 @@ fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
         .floor()
 }
 
+/// Width of a rune on a phone and of the arrows beside them, and the gap between them.
+const TOUCH_SLOT: f32 = 44.;
+const TOUCH_SLOT_GAP: f32 = 2.;
+
+/// How many runes fit beside both arrows in the left half of a phone's Workshop.
+pub(super) fn rail_room(usable_width: f32) -> usize {
+    // Half the width without the panel's border and padding.
+    let row = usable_width * 0.5 - 2. * 5.;
+    let cells = (row + TOUCH_SLOT_GAP) / (TOUCH_SLOT + TOUCH_SLOT_GAP);
+    (cells.floor() as usize).saturating_sub(2)
+}
+
 /// Seven shortcuts, a moving rail and the practice cavern.
 fn spawn_forge_left_compact(
     rg: &mut ChildSpawnerCommands,
@@ -2403,7 +2415,7 @@ fn spawn_forge_left_compact(
         });
     }
 
-    // Keep the five-rune window and both paging arrows touchable.
+    // `rail_room` keeps every rune and both paging arrows wide enough for a finger.
     let slots: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("slot.craft.rune."))
@@ -2412,7 +2424,7 @@ fn spawn_forge_left_compact(
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(3.0),
+            column_gap: Val::Px(TOUCH_SLOT_GAP),
             flex_shrink: 0.0,
             ..default()
         })
@@ -2422,7 +2434,9 @@ fn spawn_forge_left_compact(
             for (_, id, n) in slots {
                 spawn_forge_compact_slot(row, ctx, id, n, live);
             }
-            if count < 3 {
+            // A page of a long spell on a very narrow phone has as few, and no room for the hint.
+            let paged = (items.iter()).any(|(_, id, _)| **id == ui::ids::BTN_CRAFT_RAIL_NEXT.id());
+            if count < 3 && !paged {
                 craft::rail_hint(row, ctx, items, live, count);
             }
             craft::page_button(row, ctx, items, live, true);
@@ -2961,7 +2975,7 @@ fn spawn_forge_compact_slot(
         Node {
             flex_grow: 1.0,
             flex_basis: Val::Px(0.0),
-            min_width: Val::Px(44.0),
+            min_width: Val::Px(TOUCH_SLOT),
             max_width: Val::Px(95.),
             height: Val::Px(44.0),
             flex_direction: FlexDirection::Column,
