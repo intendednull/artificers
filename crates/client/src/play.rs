@@ -7672,9 +7672,11 @@ pub(crate) mod tests {
             !slot_node.enabled,
             "spell buttons must remain disabled on opponent's turn"
         );
+        let count = opener_real_cd[usize::from(cd_slot)];
+        let unit = if count == 1 { "turn" } else { "turns" };
         assert_eq!(
             slot_node.value.as_deref(),
-            Some(format!("CD: {}", opener_real_cd[usize::from(cd_slot)]).as_str()),
+            Some(format!("{count} {unit}").as_str()),
             "local dock must display local seat's real cooldown"
         );
     }

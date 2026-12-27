@@ -47,7 +47,7 @@ pub use forge::{
     Combo, ForgeState, Ingredient, RuneMenu, RuneOption, spell_pair_hint, variant_name,
     workshop_card, workshop_card_id, workshop_warnings,
 };
-pub use hud::{CastSelection, HudState};
+pub use hud::{CastSelection, DockCooldowns, HudState};
 pub use lobby::RoomState;
 pub use lobby::{OpeningMove, READY_MADE_TAG};
 pub use party::{FollowPrompt, PartyUiState};

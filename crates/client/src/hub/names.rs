@@ -186,31 +186,56 @@ pub(super) fn legible(color: Color, plate: Color) -> Color {
         .unwrap_or(Color::WHITE)
 }
 
-/// Finds a place for each label, given as the middle of its foot and its size, y up: at its own
-/// head, or above whatever is in the way. Nothing leaves `view` at the sides.
-fn arrange(labels: &[(Vec2, Vec2)], taken: &[Rect], view: Vec2) -> Vec<Rect> {
+/// The prompt is measured from the top left in logical pixels. Nameplates
+/// use the same pixels, with the origin at the centre and y pointing up.
+fn simulator_sign(prompt: Option<(&str, ui::Rect)>, view: Vec2) -> Option<Rect> {
+    let ("simulator", r) = prompt? else {
+        return None;
+    };
+    let corner = vec2(r.x as f32 - view.x / 2., view.y / 2. - r.y as f32);
+    Some(Rect::from_corners(
+        corner,
+        corner + vec2(r.w as f32, -(r.h as f32)),
+    ))
+}
+
+/// Stack above earlier names and the own mark. If the edge of the
+/// Simulator prompt covers a name, slide it just beside the sign.
+fn arrange(labels: &[(Vec2, Vec2)], taken: &[Rect], view: Vec2, sign: Option<Rect>) -> Vec<Rect> {
     const GAP: f32 = 2.;
     let mut taken = taken.to_vec();
     let mut out = Vec::with_capacity(labels.len());
     for &(foot, size) in labels {
         let room = ((view.x - size.x) / 2. - 4.).max(0.);
         let x = foot.x.clamp(-room, room);
-        let mut y = foot.y;
-        let at = |y: f32| {
-            Rect::from_corners(vec2(x - size.x / 2., y), vec2(x + size.x / 2., y + size.y))
+        let stack = |x: f32, mut y: f32| {
+            let at =
+                |y| Rect::from_corners(vec2(x - size.x / 2., y), vec2(x + size.x / 2., y + size.y));
+            // Each step clears one more rectangle, so this ends.
+            while let Some(hit) = taken
+                .iter()
+                .find(|r| !at(y).intersect(r.inflate(GAP)).is_empty())
+            {
+                y = hit.max.y + GAP;
+            }
+            at(y)
         };
-        // Each step clears one more rectangle, so this ends.
-        while let Some(hit) = taken.iter().find(|r| {
-            let me = at(y);
-            me.min.x < r.max.x + GAP
-                && me.max.x + GAP > r.min.x
-                && me.min.y < r.max.y + GAP
-                && me.max.y > r.min.y
-        }) {
-            y = hit.max.y + GAP;
+        let mut plate = stack(x, foot.y);
+        if let Some(sign) = sign.filter(|s| !plate.intersect(s.inflate(GAP)).is_empty()) {
+            let beside = if x < sign.center().x {
+                sign.min.x - size.x / 2. - GAP
+            } else {
+                sign.max.x + size.x / 2. + GAP
+            };
+            // Avoid sending a name across the room or off the edge.
+            plate = if beside.abs() <= room && (x - beside).abs() <= size.x {
+                stack(beside, plate.min.y)
+            } else {
+                stack(x, sign.max.y + GAP)
+            };
         }
-        taken.push(at(y));
-        out.push(at(y));
+        taken.push(plate);
+        out.push(plate);
     }
     out
 }
@@ -359,7 +384,8 @@ pub(super) fn draw(
     }
     wanted.sort_by_key(|w| w.0);
     let boxes: Vec<_> = wanted.iter().map(|w| (w.1, w.2)).collect();
-    let placed = arrange(&boxes, &taken, rig.view);
+    let sign = core::with(|c| simulator_sign(c.station_prompt, rig.view));
+    let placed = arrange(&boxes, &taken, rig.view, sign);
 
     for (mut label, mut plate, mut at, mut shown) in &mut labels {
         let found = wanted.iter().position(|w| w.0 == label.slot);
@@ -663,12 +689,43 @@ mod tests {
     }
 
     #[test]
+    fn the_third_friend_clears_the_simulator_prompt() {
+        // Returning alone to the Lab while three friends are still in the match.
+        let view = vec2(667., 375.);
+        let prompt = ui::Rect {
+            x: 253,
+            y: 157,
+            w: 162,
+            h: 29,
+        };
+        let sign = simulator_sign(Some(("simulator", prompt)), view).unwrap();
+        let guests = [0, 1, 2].map(|i| {
+            let foot =
+                cell_to_world(ghost_foot(ghost_place(i)), (512, 288)) * super::super::fit(view);
+            (foot, vec2(52., 27.))
+        });
+        let plain = arrange(&guests, &[], view, None);
+        assert!(
+            !plain[2].intersect(sign).is_empty(),
+            "fixture misses the prompt"
+        );
+        let shown = arrange(&guests, &[], view, Some(sign));
+        assert_eq!(shown[..2], plain[..2]);
+        assert_eq!(shown[2].min.y, plain[2].min.y);
+        for (i, plate) in shown.iter().enumerate() {
+            assert!(plate.intersect(sign.inflate(1.)).is_empty(), "{plate:?}");
+            assert!(shown[..i].iter().all(|r| plate.intersect(*r).is_empty()));
+        }
+        assert!(simulator_sign(Some(("crafting", prompt)), view).is_none());
+    }
+
+    #[test]
     fn labels_never_cover_each_other_or_leave_the_sides() {
         let view = vec2(800., 360.);
         // Six friends on one spot, at the left edge, over the own mark.
         let one = (vec2(-398., 0.), vec2(90., 28.));
         let own = Rect::from_corners(vec2(-410., 0.), vec2(-380., 30.));
-        let mut all = arrange(&[one; 7], &[own], view);
+        let mut all = arrange(&[one; 7], &[own], view, None);
         assert!(all.iter().all(|r| r.min.x >= -400. && r.max.x <= 400.));
         all.push(own);
         for (i, a) in all.iter().enumerate() {
@@ -684,6 +741,7 @@ mod tests {
             ],
             &[],
             view,
+            None,
         );
         assert!(two.iter().all(|r| r.min.y == 5.));
     }

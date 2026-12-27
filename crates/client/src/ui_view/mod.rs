@@ -860,6 +860,7 @@ fn sync(
             anvil_textures: &anvil_textures,
             options: &options,
             hud,
+            waits: model.dock_cooldowns(),
             max_hp,
             retreat_ticks,
             my_turn,

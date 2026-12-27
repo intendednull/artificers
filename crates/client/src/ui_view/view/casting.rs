@@ -106,6 +106,31 @@ fn dial_name<'a>(
 mod names;
 pub(super) use names::name_width;
 
+pub(super) fn short_wait(count: u8, live: bool) -> String {
+    if live {
+        format!("{count}s")
+    } else {
+        count.to_string()
+    }
+}
+
+/// The same hourglass marks a wait on both clocks, including Swift.
+pub(super) fn countdown(
+    row: &mut ChildSpawnerCommands,
+    t: &Theme,
+    text: &str,
+    px: f32,
+    alpha: f32,
+) {
+    small_image(row, &t.small_clock, 7., 9., t.amber.with_alpha(alpha));
+    row.spawn((
+        Text::new(text),
+        TextLayout::no_wrap(),
+        t.body_font_px(px),
+        TextColor(t.brass_bright.with_alpha(alpha)),
+    ));
+}
+
 pub(super) fn dock(
     parent: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -191,10 +216,11 @@ pub(super) fn dock(
                 let ready = button.enabled && !dim;
                 let apex = !utility && ultimate(button);
                 let selected = button.selected && !dim;
-                let value = button.value.as_deref().unwrap_or_default();
-                let turns = value.strip_prefix("CD: ");
-                let spent = value == "USED";
-                let cooling = turns.is_some() || spent;
+                let wait = index
+                    .and_then(|i| ctx.waits.spells.get(i).copied())
+                    .unwrap_or(ctx.waits.swift);
+                let spent = utility && ctx.waits.swift_used;
+                let cooling = wait > 0 || spent;
                 let ink = slot_ink(t, selected, apex, dim);
                 let element = index
                     .and_then(|i| ctx.spell_colors.get(i).copied())
@@ -284,14 +310,20 @@ pub(super) fn dock(
                         )
                     };
                     let two_lines = compact && name.contains('\n');
-                    let icon_size = if two_lines {
+                    // On a phone with cutouts even "60s" fits beside the socket.
+                    let tight = compact && cooling && slot_w < 54.;
+                    let icon_size = if tight {
+                        11.
+                    } else if two_lines {
                         15.
                     } else if compact {
                         if cooling { 15. } else { 18. }
                     } else {
                         22.
                     };
-                    let socket_size = if two_lines {
+                    let socket_size = if tight {
+                        13.
+                    } else if two_lines {
                         20.
                     } else if compact {
                         if cooling { 22. } else { 24. }
@@ -301,7 +333,7 @@ pub(super) fn dock(
                     face.spawn(Node {
                         flex_direction: FlexDirection::Row,
                         align_items: AlignItems::Center,
-                        column_gap: Val::Px(2.),
+                        column_gap: Val::Px(if tight { 1. } else { 2. }),
                         ..default()
                     })
                     .with_children(|row| {
@@ -342,12 +374,8 @@ pub(super) fn dock(
                             }
                         });
                         if compact && cooling {
-                            small_image(row, &t.small_clock, 7., 9., t.amber.with_alpha(alpha));
-                            row.spawn((
-                                Text::new(turns.unwrap_or("–")),
-                                t.body_font_px(13.),
-                                TextColor(t.brass_bright.with_alpha(alpha)),
-                            ));
+                            let text = short_wait(wait, ctx.waits.live);
+                            countdown(row, t, &text, if tight { 11. } else { 13. }, alpha);
                         }
                     });
                     if !compact {
@@ -360,19 +388,14 @@ pub(super) fn dock(
                             ..default()
                         })
                         .with_children(|state| {
-                            if cooling {
-                                small_image(
-                                    state,
-                                    &t.small_clock,
-                                    9.,
-                                    12.,
-                                    t.amber.with_alpha(alpha),
-                                );
+                            if spent {
                                 state.spawn((
-                                    Text::new(turns.unwrap_or("–")),
-                                    t.body_font_px(15.),
-                                    TextColor(t.brass_bright.with_alpha(alpha)),
+                                    Text::new("USED"),
+                                    t.body_font_px(11.),
+                                    TextColor(t.amber.with_alpha(alpha)),
                                 ));
+                            } else if cooling {
+                                countdown(state, t, &short_wait(wait, ctx.waits.live), 15., alpha);
                             } else if apex {
                                 small_image(
                                     state,
@@ -410,6 +433,9 @@ pub(super) fn dock(
                         }),
                         Node {
                             max_width: Val::Percent(96.),
+                            // Centred stack: four pixels below lift both rows
+                            // and their socket by two, clear of the corner trim.
+                            margin: UiRect::bottom(Val::Px(if two_lines { 4. } else { 0. })),
                             overflow: Overflow::clip(),
                             ..default()
                         },
