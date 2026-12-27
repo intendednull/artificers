@@ -16,6 +16,10 @@ the owning track rather than requiring a player to reproduce it.
 camera stayed still. The phone walk checks both fit and zoom. Keep watcher controls clear
 of the right edge and name the player in retreat (`a_watcher_sees_whose_retreat_it_is`).
 
+**Watch expired under a finger.** Opening the party link after 30 seconds left too little
+time for a name and a tap. Watch now lasts 90 seconds on phones and 100 on desktop.
+Keep the one-second grace and the press tied to that game only.
+
 **Live Trial results.** The party could clear its current game as soon as a player reached
 the summary. This gave away the ending before the viewers saw it. Check
 `a_live_clear_and_an_immediate_return_to_the_lab_wait_together` and the final delayed bundle

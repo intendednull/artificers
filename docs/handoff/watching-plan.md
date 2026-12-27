@@ -212,7 +212,7 @@ Versions must match exactly, as today: an old page is asked to reload, an old de
 5. **Live Trial.** The room releases bundles from its existing ring at least five seconds after closure.
    A new viewer starts from Start. A viewer never requests, supplies or receives a checkpoint.
    The private key confirmation gives the party the age of the match. Stop offering Watch after
-   45 seconds on phones or 100 seconds on desktop. Keep accepting renewals. A new page without
+   90 seconds on phones or 100 seconds on desktop. An existing button stays up for another second and a press can finish in the same room. Keep accepting renewals. A new page without
    Start or a stalled viewer whose next entry is gone must leave. Hold automatic clearing of the
    party game and transitions away from In Match for five seconds. An explicit replacement can
    proceed immediately. Reading the summary carries no match data. After the result has aged

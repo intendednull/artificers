@@ -796,7 +796,7 @@ fn a_fresh_view_requires_start_even_if_the_delayed_tail_would_fit() {
 
 #[test]
 fn a_late_viewer_on_a_slow_line_has_a_gapless_log_or_a_clear_refusal() {
-    for joined in [45_000, 100_000] {
+    for joined in [45_000, 90_000, 100_000] {
         for slow in [false, true] {
             let mut r = live();
             r.pace_delivery(0);

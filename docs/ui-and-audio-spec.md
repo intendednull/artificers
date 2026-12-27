@@ -586,8 +586,9 @@ Join Room takes the viewer to the next party match.
 
 Live Trials show “Live Trial · 5 s behind” and the delayed clock, lives and knockouts.
 During catch-up the heading reports seconds of history left. A viewer never sees a respawn
-picker or an opponent's spell controls. When a new viewer would have too much to replay
-the party shows “Almost over · you join the next one”. The summary presence reads
+picker or an opponent's spell controls. After Watch expires the party names the friend
+in the match and offers the next one. Only near the end of the history ring does it
+say “Almost over · you join the next one”. The summary presence reads
 “Reading the summary”.
 
 #### C. `modal.post_match` (Match Summary & Cast Log)

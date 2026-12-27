@@ -156,6 +156,7 @@ fn apply_scroll_delta(
 #[derive(Default)]
 pub struct Press {
     hit: Option<Hit>,
+    watch_room: Option<proto::RoomCode>,
     rect: Rect,
     start: Vec2,
     /// Canvas stroke so far, in canvas pixels.
@@ -985,6 +986,7 @@ pub fn pointer_and_keys(
                     .is_some_and(|s| s.key == "dropdown");
                 let mut tp = Press {
                     first_tap,
+                    watch_room: watch_press(c, hit_under.as_ref().map(|(_, h)| h)),
                     dragged: false,
                     hit: hit_under.as_ref().map(|u| u.1.clone()),
                     rect: hit_under.as_ref().map_or(Rect::default(), |u| u.0),
@@ -1505,6 +1507,7 @@ pub fn pointer_and_keys(
                         c.act(UiAction::Inspect(None));
                     }
                     *press = Press {
+                        watch_room: watch_press(c, under.as_ref().map(|(_, h)| h)),
                         first_tap: rune_taps.begin(under.as_ref().map(|(_, h)| h), false),
                         dragged: false,
                         hit: under.as_ref().map(|u| u.1.clone()),
@@ -2226,6 +2229,11 @@ pub fn pointer_and_keys(
             || pointer.touch_active()
             || sandbox_paint_active;
         gate.pointer_captured = gate.world_blocked || (under.is_some() && !world);
+        let holding_watch = pointer.mouse.left_pressed && press.watch_room.is_some()
+            || touch_presses.values().any(|p| p.watch_room.is_some());
+        if !holding_watch {
+            c.shell.model.end_watch_press();
+        }
         gate.keys_captured = gate.feedback_captured
             || (!in_match && !lab)
             || modal
@@ -2233,6 +2241,15 @@ pub fn pointer_and_keys(
             || kb_bar_open
             || c.shell.model.capturing().is_some();
     });
+}
+
+/// Bind a Watch press to the offer under the pointer.
+fn watch_press(c: &mut core::Core, hit: Option<&Hit>) -> Option<proto::RoomCode> {
+    if matches!(hit,Some(Hit::Node(id)) if *id==ui::ids::BTN_PARTY_WATCH.id()) {
+        c.shell.model.begin_watch_press()
+    } else {
+        None
+    }
 }
 
 /// The action a completed press means.
@@ -2272,6 +2289,14 @@ fn release_action(
         Hit::Segment { slider, option } => Some(UiAction::Select { id: slider, option }),
         Hit::Scrim | Hit::Blocker => None,
         Hit::Node(id) => {
+            if id == ui::ids::BTN_PARTY_WATCH.id()
+                && !press
+                    .watch_room
+                    .as_ref()
+                    .is_some_and(|r| c.shell.model.watch_press_current(r))
+            {
+                return None;
+            }
             // A dragged rune's own slot may have scrolled out of view by now.
             let role = role_of(&id).or_else(|| {
                 (press.dragged && rail_drag::carries(snap, &id)).then_some(Role::Slot)

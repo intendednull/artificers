@@ -114,8 +114,8 @@ pub enum LiveWatch {
 impl LiveWatch {
     fn at(age: u64) -> Self {
         match age {
-            0..45_000 => Self::All,
-            45_000..100_000 => Self::Desktop,
+            0..90_000 => Self::All,
+            90_000..100_000 => Self::Desktop,
             _ => Self::Closed,
         }
     }
@@ -372,26 +372,26 @@ mod tests {
         let a = ConnId(1);
         p.handle(1, a, offer(7), [8; 16]);
         let call = p.next_watch_offer(1).unwrap();
-        p.watch_confirmation(1, &call, 200, Some(44_998));
+        p.watch_confirmation(1, &call, 200, Some(89_998));
         assert_eq!(p.state().live_watch, Some(LiveWatch::All));
         p.tick(2);
         assert_eq!(p.state().live_watch, Some(LiveWatch::All));
         p.tick(3);
         assert_eq!(p.state().live_watch, Some(LiveWatch::Desktop));
         assert!(p.sign(3, a, code(), [1; 16]).is_ok());
-        for now in [8000, 16000, 24000, 32000, 40000, 48000, 55002, 55003] {
+        for now in [8000, 10002, 10003] {
             p.handle(now, a, Ping, [0; 16]);
             p.tick(now);
             assert_eq!(
                 p.state().live_watch,
-                Some(if now < 55003 {
+                Some(if now < 10003 {
                     LiveWatch::Desktop
                 } else {
                     LiveWatch::Closed
                 })
             );
         }
-        assert!(p.sign(55004, a, code(), [2; 16]).is_ok());
+        assert!(p.sign(10004, a, code(), [2; 16]).is_ok());
     }
 
     #[test]

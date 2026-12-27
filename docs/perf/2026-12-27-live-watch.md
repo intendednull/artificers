@@ -1,9 +1,9 @@
 # Watching a Live Trial from Start
 
 Room protocol 9 keeps its 180-second log. A fresh viewer never asks a player for state.
-The party offers Watch during the first 45 seconds on touch layouts and 100 seconds on
+The party offers Watch during the first 90 seconds on touch layouts and 100 seconds on
 desktop. The first five seconds of play are still behind the delay. This leaves up to
-40 or 95 seconds respectively to replay on entry, plus time spent joining.
+85 or 95 seconds respectively to replay on entry, plus time spent joining.
 
 ## How long the game lasts
 
