@@ -685,11 +685,7 @@ fn drive_camera(
             Vec2::ZERO
         };
         if watching {
-            // A swipe can hit the same edge as the subject, or have nowhere
-            // to go at all. Only offer Follow again for a different picture.
-            if same_view(rig.center, target, extent, ppc) {
-                rig.follow = true;
-            }
+            rig.update_watcher_follow(free, target, extent);
             if free == rig.follow {
                 crate::ui_view::core::with(|c| c.act(ui::UiAction::CameraFree(!rig.follow)));
             }
@@ -706,6 +702,17 @@ fn drive_camera(
     rig.center = rig.center.clamp(-extent, extent);
     if cfg.int_scale {
         rig.center = (rig.center * ppc).round() / ppc;
+    }
+}
+
+impl CameraRig {
+    fn update_watcher_follow(&mut self, was_free: bool, target: Vec2, extent: Vec2) {
+        // A swipe that cannot move the picture leaves follow on. Once the
+        // watcher has moved away, a player arriving there cannot take it back.
+        let unmoved = !was_free && same_view(self.center, target, extent, self.ppc);
+        if extent == Vec2::ZERO || unmoved {
+            self.follow = true;
+        }
     }
 }
 
@@ -908,6 +915,22 @@ mod tests {
             2.
         ));
         assert!(!same_view(actor + Vec2::Y, actor, Vec2::splat(250.), 2.));
+    }
+
+    #[test]
+    fn a_turn_at_the_same_corner_does_not_take_back_a_free_camera() {
+        let extent = Vec2::new(91., 94.);
+        let mut camera = rig(-extent, 1., Vec2::new(844., 390.));
+        camera.follow = false;
+        camera.update_watcher_follow(false, Vec2::splat(240.), extent);
+        assert!(!camera.follow);
+        for target in [Vec2::splat(-240.), Vec2::splat(240.)] {
+            camera.update_watcher_follow(true, target, extent);
+            assert!(!camera.follow);
+            assert_eq!(camera.center, -extent);
+        }
+        camera.update_watcher_follow(true, Vec2::splat(240.), Vec2::ZERO);
+        assert!(camera.follow);
     }
 
     #[test]
