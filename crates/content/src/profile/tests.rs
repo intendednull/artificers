@@ -2631,16 +2631,27 @@ fn format3_with_absent_or_default_looks_normalises_to_format2_and_deduplicates()
     assert!(report.cleared_looks.is_empty());
     assert!(got.items.iter().all(|i| i.bytes == f2));
 
-    // §4 duplicate collapse now matches them: the smallest id survives.
+    // §4 duplicate collapse now matches them across two devices: the smallest id survives.
     let mut next = 100u128;
     let mut new_id = || {
         next += 1;
         make_id(next)
     };
-    let (merged, _) = merge(&got, &got, None, now, &mut new_id);
-    let live: Vec<_> = merged.items.iter().filter(|i| !i.deleted).collect();
-    assert_eq!(live.len(), 1);
-    assert_eq!(live[0].id, make_id(1));
+    let holding = |n: usize| Profile {
+        items: vec![got.items[n].clone()],
+        ..got.clone()
+    };
+    for other in [1, 2] {
+        let (merged, report) = merge(&holding(0), &holding(other), None, now, &mut new_id);
+        let live: Vec<_> = merged.items.iter().filter(|i| !i.deleted).collect();
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].id, make_id(1));
+        assert_eq!(report.collapsed, [(got.items[other].id, make_id(1))]);
+    }
+    // One device that holds all three made them on purpose.
+    let (merged, report) = merge(&got, &got, None, now, &mut new_id);
+    assert_eq!(merged.item_counts().spellbooks, 3);
+    assert!(report.collapsed.is_empty());
 
     // A shared Format 3 default-looks copy is a duplicate of the local Format 2 book.
     let local = Profile {

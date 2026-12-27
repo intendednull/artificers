@@ -1,6 +1,7 @@
 //! Local saves and portable backups. The document never goes through the
 //! relay. Only the versioned profile codec may cross the file boundary.
 use content::profile::{self as file, ContentStamp, FieldEntry, Item, ItemKind, Profile};
+mod shelf;
 use std::collections::{BTreeMap, BTreeSet};
 use ui::codex::{Wire, WireEntry};
 use ui::docs::{LevelDoc, Settings, SkinDoc};
@@ -54,6 +55,32 @@ fn describe(doc: &Profile) -> String {
     )
 }
 
+/// Creations that are kept but that the player will not find: maps and outfits that fail the current
+/// rules, and books that fail them or that today's editor cannot convert.
+fn left_out(doc: &Profile, attention: &BTreeSet<Id>) -> String {
+    let live = || doc.items.iter().filter(|i| !i.deleted);
+    let books = live()
+        .filter(|i| i.kind == ItemKind::Spellbook)
+        .filter(|i| {
+            attention.contains(&i.id)
+                || !file::decode_stored_book(&i.bytes, &tables()).is_ok_and(|d| {
+                    content::upgrade_workshop_book(&tables(), &mut d.book.clone()).is_ok()
+                })
+        })
+        .count();
+    let others = live()
+        .filter(|i| i.kind != ItemKind::Spellbook && attention.contains(&i.id))
+        .count();
+    let mut out = String::new();
+    if others > 0 {
+        out.push_str(&format!(" · {others} inactive"));
+    }
+    if let Some(note) = ui::codex::kept_note(books) {
+        out.push_str(&format!("\n{note}"));
+    }
+    out
+}
+
 fn set_field(doc: &mut Profile, key: u16, bytes: Vec<u8>, at: u64) -> bool {
     if let Some(field) = doc.fields.iter_mut().find(|v| v.key == key) {
         if field.bytes == bytes {
@@ -61,6 +88,9 @@ fn set_field(doc: &mut Profile, key: u16, bytes: Vec<u8>, at: u64) -> bool {
         }
         field.bytes = bytes;
         field.updated = at;
+    } else if doc.fields.len() >= file::MAX_FIELDS {
+        // One more would make the whole profile impossible to save.
+        return false;
     } else {
         doc.fields.push(FieldEntry {
             key,
@@ -127,12 +157,26 @@ fn assign(doc: &mut Profile, attention: &BTreeSet<Id>) {
 
 fn place_books(doc: &mut Profile, attention: &BTreeSet<Id>) {
     let order = book_order(doc, attention);
+    number_books(doc, attention, &order);
+}
+
+/// Numbers the books by their place in the list. `true` if that changed anything.
+fn number_books(doc: &mut Profile, attention: &BTreeSet<Id>, order: &[Id]) -> bool {
+    let mut changed = false;
+    let mut next = 0u8;
+    let mut slots = BTreeMap::new();
+    for id in order.iter().filter(|id| !attention.contains(*id)) {
+        slots.insert(*id, next);
+        next = next.saturating_add(1);
+    }
     for item in &mut doc.items {
         if item.kind == ItemKind::Spellbook && !item.deleted {
-            let place = order.iter().position(|id| *id == item.id);
-            item.slot = place.and_then(|n| u8::try_from(n).ok());
+            let slot = slots.get(&item.id).copied();
+            changed |= item.slot != slot;
+            item.slot = slot;
         }
     }
+    changed
 }
 
 /// Stored books in the player's order. Those that the saved order doesn't
@@ -163,6 +207,62 @@ fn book_order(doc: &Profile, attention: &BTreeSet<Id>) -> Vec<Id> {
     }
     out.extend(rest.iter().map(|i| i.id));
     out
+}
+
+fn write_layout(doc: &mut Profile, layout: &file::CodexLayout, at: u64) {
+    if let Some(bytes) = layout.to_bytes() {
+        set_field(doc, file::FIELD_CODEX, bytes, at);
+    }
+}
+
+/// A backup of everything, in as many files as it takes. It is the player's way out, so it must
+/// work whatever state the profile is in. The number counts entries that no file can hold.
+fn backup_files(doc: &Profile, at: u64) -> (Vec<Vec<u8>>, usize) {
+    if let Ok(bytes) = file::encode(doc, at) {
+        return (vec![bytes], 0);
+    }
+    let empty = || Profile {
+        profile_id: doc.profile_id,
+        stamp: doc.stamp,
+        written_ms: doc.written_ms,
+        ..Profile::default()
+    };
+    let fits = |p: &Profile| file::encode(p, at).is_ok();
+    let mut parts = vec![empty()];
+    let mut lost = 0;
+    // `put` adds one entry to a part. It goes into the last part, or else into a new one.
+    let mut add = |put: &dyn Fn(&mut Profile)| {
+        let mut alone = empty();
+        put(&mut alone);
+        if !fits(&alone) {
+            lost += 1;
+            return;
+        }
+        if let Some(last) = parts.last_mut() {
+            let mut more = last.clone();
+            put(&mut more);
+            if fits(&more) {
+                *last = more;
+                return;
+            }
+        }
+        parts.push(alone);
+    };
+    for f in &doc.fields {
+        add(&|p| p.fields.push(f.clone()));
+    }
+    for s in &doc.stats {
+        add(&|p| p.stats.push(*s));
+    }
+    for t in &doc.feats {
+        add(&|p| p.feats.push(*t));
+    }
+    // Deleted entries hold nothing of the player's.
+    for i in doc.items.iter().filter(|i| !i.deleted) {
+        add(&|p| p.items.push(i.clone()));
+    }
+    let files = parts.iter().filter_map(|p| file::encode(p, at).ok());
+    (files.collect(), lost)
 }
 
 /// Deleted entries only help to merge with an older copy of the profile. The
@@ -239,6 +339,11 @@ pub struct Workshop {
     attention: BTreeSet<Id>,
     bindings: BTreeMap<Slot, Binding>,
     books: BTreeMap<Handle, Binding>,
+    /// The list as the editor last got or saved it. `None` before the first saved list.
+    shown: Option<file::CodexLayout>,
+    /// Changes that could not be stored, tried again with every save of the list. One that only
+    /// found no room is a whole book, which an export includes.
+    unsaved: BTreeMap<Handle, Option<Item>>,
     import: Option<(Profile, BTreeSet<Id>)>,
     browsing: Option<Id>,
     state: &'static str,
@@ -328,6 +433,7 @@ const MEMORY: &str = if cfg!(target_arch = "wasm32") {
 const BLOCKED: &str = "Stored copy unreadable · session only";
 const SAVED: &str = "Saved in this browser";
 const MISSING: &str = "Storage full · save a backup";
+const NO_ROOM: &str = "128 books are saved, but not this change. Remove a book, then save again.";
 
 impl Workshop {
     fn fresh() -> Self {
@@ -339,6 +445,8 @@ impl Workshop {
             },
             bindings: BTreeMap::new(),
             books: BTreeMap::new(),
+            shown: None,
+            unsaved: BTreeMap::new(),
             attention: BTreeSet::new(),
             import: None,
             browsing: None,
@@ -464,7 +572,9 @@ impl Workshop {
     /// Hands the whole list of books to the model.
     fn show_books(&mut self, store: &mut MemStorage) {
         self.books.clear();
+        self.unsaved.clear();
         let layout = self.doc.codex_layout();
+        self.shown.clone_from(&layout);
         let order = book_order(&self.doc, &self.attention);
         let mut list = Wire {
             removed: layout.as_ref().map_or_else(Vec::new, |l| l.removed.clone()),
@@ -543,6 +653,7 @@ impl Workshop {
         let mut changed = false;
         let mut failed = false;
         for handle in &list.deleted {
+            self.unsaved.remove(handle);
             if let Some(binding) = self.books.remove(handle)
                 && let Some(item) = self.doc.items.iter_mut().find(|i| i.id == binding.id)
                 // Another tab has changed this book since. Its version stays.
@@ -559,18 +670,11 @@ impl Workshop {
         }
         drop_old_tombstones(&mut self.doc);
         let mut places = Vec::with_capacity(list.entries.len());
-        let mut beside = BTreeMap::new();
         for entry in &list.entries {
             if let Some(handle) = entry.handle {
-                let before = self.books.get(&handle).map(|b| b.id);
                 match self.keep_book(handle, entry, at) {
                     Some(wrote) => changed |= wrote,
                     None => failed = true,
-                }
-                if let (Some(old), Some(now)) = (before, self.books.get(&handle))
-                    && old != now.id
-                {
-                    beside.insert(old, now.id);
                 }
             }
             let item = entry.handle.and_then(|h| self.books.get(&h)).map(|b| b.id);
@@ -581,26 +685,7 @@ impl Workshop {
                 });
             }
         }
-        // Books that were not on show keep their place: some fail the current rules, and some
-        // came from another tab.
-        for (i, place) in self
-            .doc
-            .codex_layout()
-            .into_iter()
-            .flat_map(|l| l.places)
-            .enumerate()
-        {
-            let live = |id| self.doc.items.iter().any(|i| i.id == id && !i.deleted);
-            if place.item.is_some_and(live) && !places.iter().any(|p| p.item == place.item) {
-                // Another tab's version of a book follows this tab's.
-                let mine = place.item.and_then(|id| beside.get(&id));
-                let at = mine
-                    .and_then(|id| places.iter().position(|p| p.item == Some(*id)))
-                    .map_or(i, |n| n + 1);
-                places.insert(at.min(places.len()), place);
-            }
-        }
-        let layout = file::CodexLayout {
+        let mine = file::CodexLayout {
             places,
             removed: list.removed,
             chosen: file::CodexPlace {
@@ -608,19 +693,30 @@ impl Workshop {
                 origin: list.chosen.1,
             },
         };
-        if let Some(bytes) = layout.to_bytes() {
+        // Also places the books that the editor does not know: some fail the current rules, and
+        // some came from another tab.
+        let layout = shelf::resaved(mine.clone(), self.shown.replace(mine), &self.doc, at);
+        // The slots carry the order for an older client, and for a profile whose order field was
+        // written by a newer version or has no room.
+        let order: Vec<Id> = layout.places.iter().filter_map(|p| p.item).collect();
+        changed |= number_books(&mut self.doc, &self.attention, &order);
+        if !shelf::unreadable(&self.doc)
+            && let Some(bytes) = layout.to_bytes()
+        {
             changed |= set_field(&mut self.doc, file::FIELD_CODEX, bytes, at);
         }
-        place_books(&mut self.doc, &self.attention);
         if failed { Err(()) } else { Ok(changed) }
     }
 
     /// `None` when the book cannot be stored. Nothing about it changes then.
     fn keep_book(&mut self, handle: Handle, entry: &WireEntry, at: u64) -> Option<bool> {
         let binding = self.books.get(&handle);
-        if binding.is_some() && !entry.changed && !entry.painted {
+        let changed = entry.changed || self.unsaved.contains_key(&handle);
+        if binding.is_some() && !changed && !entry.painted {
             return Some(false);
         }
+        // Until it is stored, the change is tried again with every save of the list.
+        self.unsaved.insert(handle, None);
         let old = binding.and_then(|b| {
             self.doc
                 .items
@@ -630,7 +726,7 @@ impl Workshop {
         });
         let book = match old {
             // New icons on a book with older recipes leave those as they are.
-            Some((item, true)) if !entry.changed => {
+            Some((item, true)) if !changed => {
                 file::decode_stored_book(&item.bytes, &tables()).ok()?.book
             }
             _ => {
@@ -653,12 +749,13 @@ impl Workshop {
         if let Some((item, true)) = old
             && item.bytes == bytes
         {
+            self.unsaved.remove(&handle);
             return Some(false);
         }
         // A version from another tab stays beside this one.
-        let id = match old {
-            Some((item, true)) => item.id,
-            _ => mint(),
+        let (id, new) = match old {
+            Some((item, true)) => (item.id, false),
+            _ => (mint(), true),
         };
         let item = Item {
             id,
@@ -671,7 +768,13 @@ impl Workshop {
             provenance: binding.and_then(|b| b.credit.clone()),
             bytes,
         };
+        // One book too many and nothing could be saved any more.
+        if new && self.doc.item_counts().spellbooks >= file::MAX_SPELLBOOKS {
+            self.unsaved.insert(handle, Some(item));
+            return None;
+        }
         self.books.insert(handle, Binding::read(&item));
+        self.unsaved.remove(&handle);
         self.doc.items.retain(|i| i.id != id);
         self.doc.items.push(item);
         Some(true)
@@ -744,13 +847,15 @@ impl Workshop {
             match self.keep_books(bytes, at) {
                 Ok(changed) => changed,
                 Err(()) => {
-                    self.state = "Creation could not be saved";
+                    self.state = self.trouble();
                     #[cfg(target_arch = "wasm32")]
                     {
                         self.notice = Some(self.state);
                     }
                     // The other books of the list are fine and still get saved.
+                    let problem = self.state;
                     self.queue(at, true);
+                    self.state = problem;
                     return;
                 }
             }
@@ -817,6 +922,22 @@ impl Workshop {
         let _ = (bytes, creation);
     }
 
+    /// Why the changes in `unsaved` are not stored.
+    fn trouble(&self) -> &'static str {
+        if self.unsaved.values().any(Option::is_some) {
+            NO_ROOM
+        } else {
+            "Creation could not be saved"
+        }
+    }
+
+    /// Everything the player has here: the profile, and changes that wait for room in it.
+    fn export(&self, at: u64) -> (Vec<Vec<u8>>, usize) {
+        let mut doc = self.doc.clone();
+        doc.items.extend(self.unsaved.values().flatten().cloned());
+        backup_files(&doc, at)
+    }
+
     fn extras(&self) -> impl Iterator<Item = &Item> {
         self.doc
             .items
@@ -830,9 +951,7 @@ impl Workshop {
         if shown.any(|b| !b.future.is_empty()) {
             counts.push_str(" · newer art preserved");
         }
-        if !self.attention.is_empty() {
-            counts.push_str(&format!(" · {} inactive", self.attention.len()));
-        }
+        counts.push_str(&left_out(&self.doc, &self.attention));
         Event::Status {
             state: self.state.into(),
             counts,
@@ -905,9 +1024,6 @@ impl Workshop {
             _ => e.to_string(),
         })?;
         let mut summary = format!("{} · {} skipped", describe(&doc), report.skipped.len());
-        if !report.needs_attention.is_empty() {
-            summary.push_str(&format!(" · {} inactive", report.needs_attention.len()));
-        }
         if !report.cleared_looks.is_empty() {
             summary.push_str(&format!(" · {} art reset", report.cleared_looks.len()));
         }
@@ -917,7 +1033,9 @@ impl Workshop {
                 report.cleared_provenance.len()
             ));
         }
-        self.import = Some((doc, report.needs_attention.into_iter().collect()));
+        let attention = report.needs_attention.into_iter().collect();
+        summary.push_str(&left_out(&doc, &attention));
+        self.import = Some((doc, attention));
         Ok(Event::Preview(summary))
     }
 
@@ -926,7 +1044,7 @@ impl Workshop {
         let (mut result, skipped) = if replace {
             (incoming.clone(), 0)
         } else {
-            let (merged, report) = file::merge_with_mode(
+            let (mut merged, report) = file::merge_with_mode(
                 &self.doc,
                 incoming,
                 None,
@@ -934,8 +1052,12 @@ impl Workshop {
                 at,
                 &mut mint,
             );
+            if let Some(layout) = shelf::imported(&self.doc, incoming, &merged, &report) {
+                write_layout(&mut merged, &layout, at);
+            }
             (merged, report.skipped_over_cap.len())
         };
+        drop_old_tombstones(&mut result);
         // The explicit import is authored here. Keep per-item stamps so a
         // creation from another build still gets its own validation.
         result.stamp = ContentStamp::current(&tables());
@@ -1003,17 +1125,29 @@ impl Workshop {
             }
             Op::Browse(delta) => vec![self.browse(delta)],
             Op::Export => {
+                let (files, lost) = self.export(at);
                 #[cfg(target_arch = "wasm32")]
-                {
-                    let bytes = file::encode(&self.doc, at)
-                        .map_err(|_| "Profile exceeds the 4 MiB backup limit.")?;
-                    web::export_profile(
-                        &bytes,
-                        self.doc.display_name().unwrap_or("Guest"),
-                        file::PROFILE_FILE_EXT,
-                    );
+                for (n, bytes) in files.iter().enumerate() {
+                    let name = self.doc.display_name().unwrap_or("Guest");
+                    let name = match n {
+                        0 => name.to_owned(),
+                        // In front, because a long name is cut.
+                        _ => format!("{}-{name}", n + 1),
+                    };
+                    web::export_profile(bytes, &name, file::PROFILE_FILE_EXT);
                 }
-                vec![]
+                let mut text = String::new();
+                if files.len() > 1 {
+                    text = format!("The backup has {} files. Keep all of them.", files.len());
+                }
+                if lost > 0 {
+                    text.push_str(&format!(" {lost} damaged entries could not be saved."));
+                }
+                if text.is_empty() {
+                    vec![]
+                } else {
+                    vec![Event::Message(text.trim().into())]
+                }
             }
             Op::Pick => {
                 self.import = None;
@@ -1021,6 +1155,7 @@ impl Workshop {
                 web::pick_profile(file::PROFILE_MAX_BYTES as u32);
                 vec![]
             }
+            Op::Merge if !self.unsaved.is_empty() => return Err(NO_ROOM.into()),
             Op::Merge | Op::Replace | Op::Restore => {
                 let text = if op == Op::Restore {
                     self.restore(at)?;
@@ -1048,13 +1183,17 @@ impl Workshop {
             strict(base, at)?.0
         };
         let (other, _) = strict(remote, at)?;
-        let (mut merged, _) = file::merge(
+        let (mut merged, report) = file::merge(
             &self.doc,
             &other,
             Some(&file::Base::from_profile(&base)),
             at,
             &mut mint,
         );
+        if let Some(layout) = shelf::synced(&self.doc, &other, Some(&base), &merged, &report) {
+            write_layout(&mut merged, &layout, at);
+        }
+        drop_old_tombstones(&mut merged);
         // Initial saves from two brand-new tabs must converge on one id.
         merged.profile_id = other.profile_id;
         merged.stamp = ContentStamp::current(&tables());
@@ -1064,6 +1203,22 @@ impl Workshop {
         assign(&mut merged, &invalid);
         let bytes = file::encode(&merged, at).map_err(|_| MISSING)?;
         self.attention = invalid;
+        // The editor still shows this tab's books. One of them may have a new id now.
+        let moved = shelf::follow(&self.doc, &merged, &report);
+        let there = |id: &Id| moved.get(id).copied().unwrap_or(*id);
+        for binding in self.books.values_mut() {
+            let id = there(&binding.id);
+            if id != binding.id
+                && let Some(item) = merged.items.iter().find(|i| i.id == id)
+            {
+                (binding.id, binding.hash) = (id, file::item_content_hash(item));
+            }
+        }
+        if let Some(shown) = &mut self.shown {
+            for p in shown.places.iter_mut().chain([&mut shown.chosen]) {
+                p.item = p.item.as_ref().map(there);
+            }
+        }
         self.doc = merged;
         #[cfg(target_arch = "wasm32")]
         {
@@ -1077,7 +1232,10 @@ impl Workshop {
     #[cfg(any(target_arch = "wasm32", test))]
     fn acknowledge_write(&mut self, merged: bool) {
         if self.writable && self.state != MISSING {
-            self.state = if merged {
+            // The rest is saved, but a change is still waiting.
+            self.state = if !self.unsaved.is_empty() {
+                self.trouble()
+            } else if merged {
                 "Tabs merged · reload to refresh"
             } else {
                 SAVED
@@ -1935,6 +2093,60 @@ mod tests {
     }
 
     #[test]
+    fn a_player_is_told_about_books_that_cannot_be_opened() {
+        const NOTE: &str = "3 books from another version are kept, but can't be opened.";
+        let bytes = old_profile!("before-emitters");
+        // Before restoring a backup, ...
+        let (mut w, _) = load(&[]);
+        let Event::Preview(summary) = w.preview(bytes, now()).unwrap() else {
+            panic!()
+        };
+        assert!(summary.starts_with("3 books"), "{summary}");
+        assert!(summary.contains(NOTE), "{summary}");
+        // ... on the profile page of somebody who already has them, ...
+        let (mut w, mut s) = load(bytes);
+        for item in &w.doc.items {
+            let mut doc = file::decode_stored_book(&item.bytes, &tables()).unwrap();
+            assert!(content::upgrade_workshop_book(&tables(), &mut doc.book).is_err());
+        }
+        let told = |w: &Workshop| match w.status() {
+            Event::Status { counts, .. } => counts.contains(NOTE),
+            _ => false,
+        };
+        assert!(told(&w));
+        // ... and in the list, on desktop and phone, also after a save of another book.
+        for _ in 0..2 {
+            for layout in [ui::LayoutMode::Desktop, ui::LayoutMode::CompactTouch] {
+                use ui::{UiAction, ids};
+                let (mut m, list, _) = shown(&s);
+                assert_eq!(list, after_ready(&[]));
+                m.set_layout(layout);
+                let note = |m: &ui::UiModel| {
+                    let nodes = m.view().nodes;
+                    let kept = nodes.get(&ids::READOUT_CODEX_KEPT.id())?;
+                    kept.value.clone()
+                };
+                m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+                let beside = layout == ui::LayoutMode::Desktop;
+                assert_eq!(note(&m).as_deref(), beside.then_some(NOTE));
+                m.update(UiAction::Click(ids::BTN_CRAFT_BOOKS.id()));
+                assert_eq!(note(&m).as_deref(), Some(NOTE));
+            }
+            let (mut m, _, _) = shown(&s);
+            for id in [ui::ids::STATION_HUB_CRAFTING, ui::ids::BTN_CRAFT_SAVE_BACK] {
+                m.update(ui::UiAction::Click(id.id()));
+            }
+            let bytes = m.codex().wire(m.codex(), 0);
+            keep(&mut w, &mut s, proto::decode(&bytes).unwrap());
+            (w, s) = load(&backup(&w));
+            assert!(told(&w));
+        }
+        let (w, s) = load(old_profile!("three-slots"));
+        assert_eq!(shown(&s).0.codex().kept(), 0);
+        assert!(!told(&w));
+    }
+
+    #[test]
     fn order_edits_removals_and_the_equipped_book_survive_a_reload() {
         let (mut w, mut s) = load(old_profile!("three-slots"));
         let mut list = wire(&s);
@@ -1975,7 +2187,7 @@ mod tests {
         list.entries.remove(1);
         keep(&mut w, &mut s, list);
         let (_, s) = load(&backup(&w));
-        assert_eq!(names(&s), ["Nightbird", "Rustgate", "Kelpsong"]);
+        assert_eq!(names(&s), ["Nightbird", "Kelpsong", "Rustgate"]);
     }
 
     #[test]
@@ -2301,5 +2513,190 @@ mod tests {
             w.doc.fields.len(),
             w.state
         );
+    }
+
+    #[test]
+    fn a_save_after_a_merge_does_not_undo_what_the_other_tab_did() {
+        let (mut a, sa) = review_list(4);
+        let base = backup(&a);
+        let (mut b, sb) = load(&base);
+        let mut ma = wire(&sa);
+        ma.entries.swap(2, 3);
+        ma.deleted = vec![ma.entries.remove(0).handle.unwrap()];
+        ma.chosen = (ma.entries[1].handle, None);
+        let at = now();
+        a.keep_books(&proto::encode(&ma), at).unwrap();
+        // This tab only changes a player name, so that its list is as it was.
+        let mut mem = MemStorage::default();
+        save(&mut b, &mut mem, keys::DISPLAY_NAME, b"Reed");
+        b.reconcile(&base, &backup(&a), at + 1).unwrap();
+        // Its editor still shows the old list, and now saves a change to one book.
+        let mut mb = wire(&sb);
+        mb.entries[1].book = book("Mine");
+        mb.entries[1].changed = true;
+        b.keep_books(&proto::encode(&mb), at + 2).unwrap();
+        let (_, s) = load(&backup(&b));
+        assert_eq!(names(&s), ["Mine", "Test 3", "Test 2"]);
+        assert_eq!(shown(&s).2, "Test 3");
+    }
+
+    #[test]
+    fn after_a_conflict_each_tab_goes_on_with_its_own_version() {
+        let (mut a, mut sa) = review_list(2);
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        save(&mut a, &mut sa, "book.0", &book("From a"));
+        save(&mut b, &mut sb, "book.0", &book("From b"));
+        b.reconcile(&base, &backup(&a), now()).unwrap();
+        save(&mut b, &mut sb, "book.0", &book("From b again"));
+        let mut list = names(&load(&backup(&b)).1);
+        list.sort();
+        assert_eq!(list, ["From a", "From b again", "Test 1"]);
+    }
+
+    #[test]
+    fn a_change_without_room_is_saved_as_soon_as_there_is_some() {
+        let (mut a, mut sa) = review_list(128);
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        save(&mut a, &mut sa, "book.1", &book("Other tab"));
+        save(&mut b, &mut sb, keys::DISPLAY_NAME, b"Reed");
+        b.reconcile(&base, &backup(&a), now()).unwrap();
+        save(&mut b, &mut sb, "book.1", &book("Stale tab"));
+        // Saving the rest does not hide that, and a backup has both versions.
+        b.acknowledge_write(false);
+        assert_eq!(b.state, NO_ROOM);
+        let (files, lost) = b.export(now());
+        assert_eq!((files.len(), lost), (2, 0));
+        let exported: Vec<String> = files.iter().flat_map(|f| names(&load(f).1)).collect();
+        assert_eq!(exported.len(), 129);
+        for name in ["Stale tab", "Other tab"] {
+            assert!(exported.iter().any(|n| n == name), "{name}");
+        }
+        assert!(!names(&load(&backup(&b)).1).contains(&"Stale tab".into()));
+        // Nothing may throw the waiting change away.
+        assert!(b.handle(Op::Merge).unwrap_err().contains("Remove a book"));
+        let mut list = wire(&sb);
+        list.deleted = vec![list.entries.remove(5).handle.unwrap()];
+        keep(&mut b, &mut sb, list);
+        let list = names(&load(&backup(&b)).1);
+        assert_eq!(list.len(), 128);
+        assert!(list.contains(&"Stale tab".into()) && list.contains(&"Other tab".into()));
+        assert!(!list.contains(&"Test 5".into()));
+        assert!(b.unsaved.is_empty());
+        b.acknowledge_write(false);
+        assert_eq!(b.state, SAVED);
+        assert_eq!(b.export(now()).0.len(), 1);
+    }
+
+    #[test]
+    fn export_works_from_every_broken_state_and_loses_nothing() {
+        let (whole, _) = review_list(128);
+        let extra = |w: &mut Workshop, n: usize| {
+            for i in 0..n {
+                let mut item = w.doc.items[0].clone();
+                item.id = mint();
+                item.bytes = content::spellbook_bytes(
+                    &proto::decode::<sim::Spellbook>(&book(&format!("Extra {i}"))).unwrap(),
+                );
+                w.doc.items.push(item);
+            }
+        };
+        let field = |key: u16| FieldEntry {
+            key,
+            updated: 1,
+            bytes: vec![7; 4000],
+        };
+        let mut cases = vec![(whole.clone(), 1)];
+        let mut many = whole.clone();
+        extra(&mut many, 150);
+        cases.push((many, 3));
+        let mut fields = whole.clone();
+        fields.doc.fields.extend((100..140).map(field));
+        cases.push((fields, 2));
+        let mut gone = whole.clone();
+        for _ in 0..600 {
+            let mut item = gone.doc.items[0].clone();
+            (item.id, item.deleted, item.slot) = (mint(), true, None);
+            item.bytes.clear();
+            item.updated = now();
+            gone.doc.items.push(item);
+        }
+        cases.push((gone, 1));
+        for (w, parts) in cases {
+            let live = w.doc.item_counts().spellbooks;
+            let (files, lost) = backup_files(&w.doc, now());
+            assert_eq!((files.len(), lost), (parts, 0));
+            let read: Vec<_> = files
+                .iter()
+                .map(|b| read_backup(b, now()).unwrap().0)
+                .collect();
+            let books: usize = read.iter().map(|d| d.item_counts().spellbooks).sum();
+            assert_eq!(books, live);
+            let fields: usize = read.iter().map(|d| d.fields.len()).sum();
+            assert_eq!(fields, w.doc.fields.len());
+        }
+        // One entry that no file can hold does not block the others.
+        let mut broken = whole;
+        broken.doc.items[3].bytes = vec![2; file::MAX_SPELLBOOK_BYTES + 1];
+        let (files, lost) = backup_files(&broken.doc, now());
+        assert_eq!((files.len(), lost), (1, 1));
+        assert_eq!(
+            read_backup(&files[0], now())
+                .unwrap()
+                .0
+                .item_counts()
+                .spellbooks,
+            127
+        );
+    }
+
+    #[test]
+    fn a_stale_tab_cannot_remove_an_equal_book_that_it_never_showed() {
+        let (mut a, mut sa) = review_list(2);
+        let base = backup(&a);
+        let (mut b, mut sb) = load(&base);
+        // The other tab changes a book and adds another one like the original.
+        save(&mut a, &mut sa, "book.0", &book("Changed"));
+        save(&mut a, &mut sa, "book.2", &book("Test 0"));
+        save(&mut b, &mut sb, keys::DISPLAY_NAME, b"Reed");
+        b.reconcile(&base, &backup(&a), now()).unwrap();
+        let mut list = wire(&sb);
+        list.deleted = vec![list.entries.remove(0).handle.unwrap()];
+        keep(&mut b, &mut sb, list);
+        let mut list = names(&load(&backup(&b)).1);
+        list.sort();
+        assert_eq!(list, ["Changed", "Test 0", "Test 1"]);
+    }
+
+    #[test]
+    fn a_backup_never_replaces_a_list_of_only_ready_made_books() {
+        let (mut mine, mut s) = load(&[]);
+        let made = |n: &str| WireEntry {
+            origin: Some(n.into()),
+            ..WireEntry::default()
+        };
+        let list = Wire {
+            entries: ["Volta", "Ignis", "Vial", "Geoclast"].map(made).into(),
+            removed: vec!["Zephyr".into()],
+            chosen: (None, Some("Vial".into())),
+            ..Wire::default()
+        };
+        keep(&mut mine, &mut s, list);
+        let (other, _) = load(old_profile!("back-from-old"));
+        mine.preview(&backup(&other), now()).unwrap();
+        mine.apply(false, now()).unwrap();
+        let (_, list, equipped) = shown(&load(&backup(&mine)).1);
+        assert_eq!(list[..4], ["Volta", "Ignis", "Vial", "Geoclast"]);
+        assert_eq!(list.len(), 4 + 60);
+        assert!(!list.contains(&"Zephyr".into()));
+        assert_eq!(equipped, "Vial");
+        // A profile that never had a list or a book takes the backup's.
+        let (mut fresh, _) = load(&[]);
+        fresh.preview(&backup(&other), now()).unwrap();
+        fresh.apply(false, now()).unwrap();
+        let (_, list, equipped) = shown(&load(&backup(&fresh)).1);
+        assert_eq!(list[..2], ["Edited by old", "Zephyr"]);
+        assert_eq!(equipped, "Zephyr");
     }
 }

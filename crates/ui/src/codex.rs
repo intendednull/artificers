@@ -15,9 +15,20 @@ use sim::{SLOTS, Spellbook};
 
 use crate::Catalog;
 
-/// How many books the list takes. The profile format holds this many, and an older client refuses a
-/// profile with more of them. Untouched ready-made books count too, so that each can be edited.
+/// How many saved books the list takes. The profile format holds this many, and an older client
+/// refuses a profile with more of them. Untouched ready-made books are not saved and don't count.
 pub const CODEX_MAX: usize = MAX_SPELLBOOKS;
+
+/// What the player reads about stored books that this version cannot open, wherever books are counted.
+pub fn kept_note(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some("1 book from another version is kept, but can't be opened.".into()),
+        _ => Some(format!(
+            "{n} books from another version are kept, but can't be opened."
+        )),
+    }
+}
 
 /// One book in the list.
 #[derive(Clone, Debug)]
@@ -133,11 +144,17 @@ impl Codex {
                 .max()
                 .map_or(0, |h| h.saturating_add(1)),
         };
-        for e in wire.entries {
+        for mut e in wire.entries {
+            // One place for each ready-made book, whatever a damaged or edited profile says.
+            let seen = e.origin.as_deref().is_some_and(|n| list.has_origin(n));
             if e.handle.is_none() {
                 let made = e.origin.as_deref().and_then(|n| cat.ready_made(n));
-                list.entries.extend(made.map(Entry::ready_made));
+                list.entries
+                    .extend(made.filter(|_| !seen).map(Entry::ready_made));
                 continue;
+            }
+            if seen {
+                e.origin = None;
             }
             // An older recipe is converted for the editor only. The stored book keeps its own
             // until the player saves a change to it. One that cannot be converted stays stored.
@@ -232,6 +249,11 @@ impl Codex {
             .any(|e| e.origin.as_deref() == Some(name))
     }
 
+    /// Stored books that are not in the list, because this version cannot open them.
+    pub fn kept(&self) -> usize {
+        self.hidden
+    }
+
     pub fn same(&self, other: &Codex) -> bool {
         self.removed == other.removed
             && self.entries.len() == other.entries.len()
@@ -243,7 +265,7 @@ impl Codex {
     }
 
     pub fn is_full(&self) -> bool {
-        self.entries.len() + self.hidden >= CODEX_MAX
+        self.stored() >= CODEX_MAX
     }
 
     /// Books that a save would store.
@@ -337,7 +359,7 @@ impl Codex {
 
     /// Brings back a ready-made book that the player removed.
     pub(crate) fn restore(&mut self, cat: &Catalog, name: &str) -> Option<usize> {
-        if self.is_full() || !self.removed.iter().any(|n| n == name) {
+        if !self.removed.iter().any(|n| n == name) {
             return None;
         }
         self.removed.retain(|n| n != name);
@@ -345,11 +367,13 @@ impl Codex {
         Some(self.entries.len() - 1)
     }
 
-    /// A ready-made book that is back at its own recipes is a reference again.
+    /// A ready-made book that the player has just brought back to its own recipes is a reference
+    /// again. A saved one that only happens to equal a newer version's recipes stays the player's.
     pub(crate) fn settle(&mut self, cat: &Catalog) {
         for e in &mut self.entries {
             let made = e.origin.as_deref().and_then(|n| cat.ready_made(n));
             if e.handle.is_some()
+                && (e.changed || e.painted)
                 && e.newer_art == 0
                 && e.looks.is_default()
                 && let Some(made) = made

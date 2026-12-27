@@ -2019,6 +2019,11 @@ impl Net {
                         held.push(k);
                         &presets[k]
                     }
+                    // Another player on this device starts with the book that is equipped here.
+                    (None, SeatKind::Human) => (l.seats.iter())
+                        .filter(|o| o.kind == SeatKind::Human && o.owner == s.owner)
+                        .find_map(|o| o.spellbook.as_ref())
+                        .unwrap_or(&presets[i % presets.len()]),
                     _ => &presets[i % presets.len()],
                 }
                 .clone();

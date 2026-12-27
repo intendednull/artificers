@@ -324,7 +324,10 @@ fn turn_based_long_match_player_reload_catches_up_without_drop() {
 
     let bo_token = t.clients[1].s.token().cloned().expect("Bo seat token");
     let target_seq = t.clients[0].s.lockstep().unwrap().next_seq();
-    assert!(target_seq >= 800, "expected >= 800 log entries, got {target_seq}");
+    assert!(
+        target_seq >= 800,
+        "expected >= 800 log entries, got {target_seq}"
+    );
 
     // Drop Bo's old session (browser reload) and open a fresh session with only the saved token.
     t.clients.remove(1);
@@ -390,7 +393,10 @@ fn turn_based_long_match_slow_client_catches_up_without_drop() {
     t.play_until_log_len(800);
 
     let target_seq = t.clients[0].s.lockstep().unwrap().next_seq();
-    assert!(target_seq >= 800, "expected >= 800 log entries, got {target_seq}");
+    assert!(
+        target_seq >= 800,
+        "expected >= 800 log entries, got {target_seq}"
+    );
 
     let proxy_addr = start_slow_read_proxy(&rt, addr, 2048, Duration::from_millis(10));
     let mut ws = WsNative::connect(&format!("ws://{proxy_addr}/ws?room={code}"));
@@ -470,7 +476,10 @@ fn turn_based_long_match_slow_client_catches_up_without_drop() {
 
     assert!(welcomed, "never received Welcome");
     let expected: Vec<Seq> = (0..target_seq).collect();
-    assert_eq!(seqs, expected, "slow client log sequence must be complete and gapless");
+    assert_eq!(
+        seqs, expected,
+        "slow client log sequence must be complete and gapless"
+    );
 }
 
 fn open_spectator(addr: SocketAddr, code: &str, name: &str) -> WsNative {
@@ -634,7 +643,10 @@ fn turn_based_move_during_history_replay_arrives_once_and_in_place() {
     }
     assert_eq!(entries.len(), final_seq as usize);
     for (i, (seq, entry)) in entries.iter().enumerate() {
-        assert_eq!(*seq, i as Seq, "out-of-order, duplicate, or gap at index {i}");
+        assert_eq!(
+            *seq, i as Seq,
+            "out-of-order, duplicate, or gap at index {i}"
+        );
         if *seq >= before_seq {
             match entry {
                 LogEntry::Input { frames, .. } => {
@@ -738,7 +750,10 @@ fn turn_based_two_joiners_at_once_both_catch_up_gapless() {
         t.clients[reloaded].events
     );
     let expected: Vec<Seq> = (0..target_seq).collect();
-    assert_eq!(spec_seqs, expected, "spectator sequence must be complete and gapless");
+    assert_eq!(
+        spec_seqs, expected,
+        "spectator sequence must be complete and gapless"
+    );
 }
 
 /// A joiner who leaves halfway through receiving history must not disturb the running match or
