@@ -38,7 +38,8 @@ Update `web/index.html`:
   - Full-viewport `#0A0C12F2` backdrop (`z-index: 9999; pointer-events: auto`), centered occult-noir card (`#0D0E14` fill, `2 px solid #C9A45C`, `max-width: 320px`, `padding: 24px`):
     - Minimal inline CSS/SVG phone-rotate glyph in `#C9A45C`
     - Heading: **`Rotate to Landscape`** (`#E6E2D8`)
-    - Subcopy: **`Turn your device sideways to aim and cast in Artificers.`** (`#9CA3B8`)
+    - Subcopy: **`Turn your device sideways to aim and cast in Artificers.`** (`#9CA3B8`). After a party, room or spell link it says what waits instead, such as `A friend invited you to their party. Turn your phone sideways to join.`
+    - Below it: `Nothing happens? Turn off your phone's rotation lock.`
   - Does **not** tear down WASM, WebGL, or live Relay/P2P sockets — rotating back to landscape hides the overlay instantaneously.
 
 ### 1.2 iOS Safari Audio Unlock (`crates/client/src/audio.js`)

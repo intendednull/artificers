@@ -571,7 +571,7 @@ fn cadence(t: &sim::Tables, spell: &SpellRef) -> String {
     let targets = sim::rune_targets(t, &spell.0);
     let counts = sim::spell_shot_counts(t, &spell.0);
     let active = sim::rune_activity(t, &spell.0);
-    let mut stages = vec![("now".to_string(), 0_u16)];
+    let mut stages = vec![("on cast".to_string(), 0_u16)];
     let mut split = None;
     let mut idle = 0;
     for (i, r) in spell.0.iter().enumerate().take(SPELL_MAX_MODULES) {
@@ -1136,10 +1136,10 @@ mod tests {
             assert!(variations(t, &SpellRef(vec![full.0[1]; count])).is_empty());
         }
         assert!(!can_compare(t, &SpellRef(vec![full.0[0], full.0[0]])));
-        assert_eq!(cadence(t, &original), "3 now");
+        assert_eq!(cadence(t, &original), "3 on cast");
         let others = variations(t, &original);
         assert_eq!(others.len(), 5);
-        assert_eq!(cadence(t, &others[0]), "4 now");
+        assert_eq!(cadence(t, &others[0]), "4 on cast");
         assert!(cadence(t, others.last().unwrap()).contains("idle"));
     }
 
@@ -1158,7 +1158,7 @@ mod tests {
             m.update(UiAction::Click(id.id()));
         }
         assert!(m.combo().unwrap().personal);
-        assert_eq!(m.view().nodes[&ids::BTN_COMBO_B.id()].label, "4 now");
+        assert_eq!(m.view().nodes[&ids::BTN_COMBO_B.id()].label, "4 on cast");
         let b = m.active_book();
         m.update(UiAction::Click(ids::BTN_COMBO_PREV.id()));
         let last = m.combo().unwrap();

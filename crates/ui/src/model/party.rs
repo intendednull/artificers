@@ -2030,4 +2030,30 @@ mod tests {
         f.wait(4);
         assert_eq!(f.inside(0), [0, 1]);
     }
+
+    #[test]
+    fn a_party_of_three_is_offered_the_party_mode_until_someone_picks_another() {
+        for (names, want) in [
+            (&["Mara", "Theo"][..], "Quick Duel (1v1)"),
+            (&["Mara", "Theo", "Nina"], "Arcane Party (FFA)"),
+        ] {
+            let mut f = Friends::new(names);
+            let mode = |f: &Friends| {
+                let v = f.ui[0].view();
+                v.nodes[&ids::SELECT_CREATE_MODE.id()].value.clone()
+            };
+            f.click(0, ids::STATION_HUB_SIMULATOR);
+            f.click(0, ids::BTN_TITLE_CREATE_ROOM);
+            assert_eq!(mode(&f).as_deref(), Some(want));
+            let pick = UiAction::Select {
+                id: ids::SELECT_CREATE_MODE.id(),
+                option: "Squad Skirmish (2v2)".into(),
+            };
+            f.act(0, pick);
+            f.click(0, ids::BTN_CREATE_CANCEL);
+            f.click(0, ids::STATION_HUB_SIMULATOR);
+            f.click(0, ids::BTN_TITLE_CREATE_ROOM);
+            assert_eq!(mode(&f).as_deref(), Some("Squad Skirmish (2v2)"));
+        }
+    }
 }

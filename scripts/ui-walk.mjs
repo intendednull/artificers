@@ -3170,6 +3170,8 @@ if (mobile && !opt.runes && !opt.replay && !opt.profile && !testingLinks) {
       const r = c ? c.getBoundingClientRect() : null;
       return { display: g ? getComputedStyle(g).display : '', cw: r ? r.width : 0, ch: r ? r.height : 0 };
     })()`);
+    const gateSays = await evaluate(`document.getElementById('artificers-portrait-gate').innerText`);
+    if (!/rotation lock/.test(gateSays)) throw new Error(`the portrait gate does not mention the rotation lock: ${gateSays}`);
     if (gateShow.display !== 'flex') throw new Error(`portrait gate did not display in 390x844 (display=${gateShow.display})`);
     if (gateShow.cw <= 0 || gateShow.ch <= 0) throw new Error(`canvas collapsed under portrait gate (${gateShow.cw}x${gateShow.ch})`);
     if (shotDir) {

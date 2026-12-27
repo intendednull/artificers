@@ -197,6 +197,9 @@ fn add_seat_op(local: bool, live: bool, cycle: u8) -> LobbyOp {
 pub(super) struct LobbyForms {
     pub(super) create_name: String,
     create_mode: u8,
+    /// The player picked `create_mode`; until then a party of three or more starts with
+    /// Arcane Party.
+    mode_chosen: bool,
     /// What the pending `CreateRoom` asked for.
     pub(super) creating: Option<RoomTransport>,
     pub(super) join_code: String,
@@ -426,6 +429,7 @@ impl UiModel {
         let pos = |opts: &[&str]| opts.iter().position(|o| *o == option).unwrap_or(0);
         if id.as_str() == "select.create.mode" {
             self.lobby.create_mode = pos(MODES) as u8;
+            self.lobby.mode_chosen = true;
             return Vec::new();
         }
         if id.as_str() == "select.create.visibility" {
@@ -1528,6 +1532,16 @@ impl UiModel {
         v.put(ids::BTN_LOBBY_LEAVE, UiNode::new(Role::Button, "Leave"));
     }
 
+    /// The mode `Create Room` offers first.
+    pub(super) fn suggest_create_mode(&mut self) {
+        if !self.lobby.mode_chosen {
+            let online = self
+                .party()
+                .map_or(0, |p| p.members.iter().filter(|m| m.online).count());
+            self.lobby.create_mode = if online >= 3 { 2 } else { 0 };
+        }
+    }
+
     pub(super) fn view_lobby_modal(&self, v: &mut View, m: Modal) {
         let f = &self.lobby;
         match m {
@@ -1538,11 +1552,9 @@ impl UiModel {
                 );
                 v.put(
                     ids::SELECT_CREATE_VISIBILITY,
-                    UiNode::new(
-                        Role::Select,
-                        "Visibility (Public Room: No public directory in v1)",
-                    )
-                    .val(VISIBILITY[0]),
+                    UiNode::new(Role::Select, "Visibility")
+                        .val(VISIBILITY[0])
+                        .tip("Friends join with the room's link or code"),
                 );
                 v.put(
                     ids::SELECT_CREATE_MODE,

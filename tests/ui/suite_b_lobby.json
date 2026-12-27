@@ -50,7 +50,7 @@
     {"expect": {"node": "modal.lobby_create", "value_contains": "save replays"}},
     {"expect": {"modals": ["modal.lobby_create"], "node": "input.create.player_name", "value_contains": "Artificer-"}},
     {"expect": {"option": {"id": "select.create.visibility", "label": "Public Room", "enabled": false}}},
-    {"expect": {"node": "select.create.visibility", "label_contains": "No public directory in v1"}},
+    {"expect": {"node": "select.create.visibility", "label_contains": "Visibility"}},
     {"do": "select", "id": "select.create.visibility", "option": "Private (Code Only)"},
     {"do": "type", "id": "input.create.player_name", "text": "   "},
     {"do": "click", "id": "btn.create.confirm"},
