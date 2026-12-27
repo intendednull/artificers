@@ -1,15 +1,21 @@
 """Four friends: two play a turn match, one watches on a desktop and one on a phone. What do the players notice, what does somebody
 who watches understand?"""
 from player import *
+from threading import Thread
 mara,nina=Player('host'),Player('nina',touch=True); theo,ada=Player('theo'),Player('ada',touch=True); ALL=(mara,nina,theo,ada)
 def said(p):
     h,u,_=p.look(); tell(p.name,'sees',screen=h['screen'],turn=h['whose_turn'],nodes={k:(v['label']+' | '+v['value'])[:90] for k,v in u.items() if any(w in k for w in ('watch','follow','leave','banner','party.play','highlight','rematch'))})
 mara.look(); mara.click('station.hub.simulator','btn.party.open'); mara.type('input.party.name','Mara'); mara.click('btn.party.create')
 code=mara.until(lambda h,u:'readout.party.code' in u)[1]['readout.party.code']['value']
 for p,name,turned in ((nina,'Nina',(800,360)),(theo,'Theo',None),(ada,'Ada',(844,390))): first_visit(p,name,'/#p='+code,turned)
-time.sleep(2); mara.shot('party'); mara.click('btn.party.play')
-for p in (theo,ada): p.click('btn.party.follow_cancel')
+time.sleep(2); mara.shot('party'); 
+# The two who watch say no at the same moment, before the party takes them along.
+no=[Thread(target=p.click,args=('btn.party.follow_cancel',),kwargs=dict(wait=60000)) for p in (theo,ada)]
+for t in no: t.start()
+time.sleep(1); mara.click('btn.party.play')
+for t in no: t.join()
 nina.until(lambda h,u:'lobby_room' in h['screen']); start(mara,nina); time.sleep(3)
+if 'match_hud' not in mara.look()[0]['screen']: mara.problem('the match never started'); done(*ALL)
 for p in (theo,ada): said(p); p.shot('lab-while-they-play')
 theo.click('btn.party.watch',wait=40000); theo.film('watching-begins',4000,250); said(theo); mara.film('somebody-watches',3000,300); said(mara); nina.shot('somebody-watches')
 ada.click('btn.party.watch',wait=40000); ada.film('watching-begins',4000,250); said(ada); mara.shot('two-watch'); nina.shot('two-watch')
