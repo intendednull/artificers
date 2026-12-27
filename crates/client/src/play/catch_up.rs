@@ -4,7 +4,7 @@
 //!
 //! The ticks are held until the page is level again and then shown together, once:
 //! the last [`RECENT_TICKS`] in full, and from up to [`FREEZE_TICKS`] back only the casts, the
-//! knockouts and one damage total per Artificer. After a longer gap (a rejoined match) nothing
+//! knockouts, world damage ticks and one direct total per Artificer. After a longer gap (a rejoined match) nothing
 //! older than [`RECENT_TICKS`] is shown.
 //!
 //! What lands in that one frame is bounded by the limits every frame has: `juice.rs` caps its
@@ -58,7 +58,10 @@ impl Held {
                     kept.push(e);
                 }
                 SimEvent::Damage {
-                    artificer, amount, ..
+                    artificer,
+                    amount,
+                    ticked: false,
+                    ..
                 } => {
                     // Later hits are added to the first one.
                     let total = (self.older.iter_mut().flat_map(|t| &mut t.events))
@@ -67,6 +70,7 @@ impl Held {
                             SimEvent::Damage {
                                 artificer: a,
                                 amount: sum,
+                                ticked: false,
                                 ..
                             } if *a == artificer => Some(sum),
                             _ => None,
@@ -76,13 +80,16 @@ impl Held {
                         None => kept.push(e),
                     }
                 }
+                SimEvent::Damage { ticked: true, .. } => kept.push(e),
                 _ => {}
             }
         }
-        if !kept.is_empty() {
+        if !kept.is_empty() || old.stats.damage_tick {
+            let mut stats = TickStats::default();
+            stats.damage_tick = old.stats.damage_tick;
             self.older.push(Shown {
                 tick: old.tick,
-                stats: TickStats::default(),
+                stats,
                 events: kept,
                 callout: None,
             });

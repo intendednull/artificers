@@ -38,6 +38,7 @@ pub struct Theme {
     pub(super) workbench: Handle<Image>,
     pub(super) swift: Handle<Image>,
     pub(super) small_clock: Handle<Image>,
+    damage_icons: [Handle<Image>; 5],
     pub void: Color,
     pub slate_bg: Color,
     pub slate_panel: Color,
@@ -445,6 +446,29 @@ pub fn hex(s: &str) -> Option<Color> {
 }
 
 impl Theme {
+    pub(super) fn damage_icon(
+        &self,
+        parent: &mut ChildSpawnerCommands,
+        sign: crate::damage::Sign,
+        size: f32,
+    ) {
+        let Some(index) = crate::damage::SIGNS
+            .iter()
+            .position(|s| s.kind == sign.kind)
+        else {
+            return;
+        };
+        parent.spawn((
+            Node {
+                width: Val::Px(size),
+                height: Val::Px(size),
+                flex_shrink: 0.,
+                ..default()
+            },
+            ImageNode::new(self.damage_icons[index].clone()).with_color(sign.color()),
+        ));
+    }
+
     pub fn rune_icon(&self, id: &str, material: Option<&str>) -> Handle<Image> {
         let id = if id.starts_with("Carry · ") {
             "carry"
@@ -608,6 +632,12 @@ impl Theme {
             workbench: images.add(bench),
             swift: images.add(swift_icon()),
             small_clock: images.add(small_clock_icon()),
+            damage_icons: crate::damage::SIGNS.map(|s| {
+                images
+                    .add(pixel_icon(s.rows.map(|bits| {
+                        std::array::from_fn::<_, 7, _>(|x| bits & (64 >> x))
+                    })))
+            }),
             void: tok("noir.void", "#090A0F"),
             slate_bg: tok("noir.slate_bg", "#14181F"),
             slate_panel: tok("noir.slate_panel", "#1C232C"),

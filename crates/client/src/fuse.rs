@@ -4,7 +4,7 @@
 const LENGTH: i32 = 19;
 const WIDTH: i32 = LENGTH + 2;
 const HEIGHT: i32 = 10;
-const DIGITS: [[u8; 5]; 10] = [
+pub(crate) const DIGITS: [[u8; 5]; 10] = [
     [7, 5, 5, 5, 7],
     [2, 6, 2, 2, 7],
     [7, 1, 7, 4, 7],

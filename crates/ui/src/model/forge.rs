@@ -1510,6 +1510,18 @@ impl UiModel {
                         }
                     }
                 }
+                if ctx.active[s]
+                    && let Some(owner) = target.map(usize::from)
+                    && let Some(mat) = r.and_then(|r| r.material)
+                    && let Some(h) = super::comparison::hazard(
+                        t,
+                        mat,
+                        m.id == "element" && rail::id(t, &rail[owner]) == "gas",
+                    )
+                    && (owner != s || ctx.base_material(s) == t.mat(mat).map(|m| m.name.as_str()))
+                {
+                    tip.chips.push(h.chip());
+                }
                 n.tooltip = Some(tip);
             }
             v.fam(ids::SLOT_CRAFT_RUNE, ordinal, n);
@@ -1726,7 +1738,7 @@ impl UiModel {
             ids::READOUT_CRAFT_SPELL_STATS,
             UiNode::new(Role::Readout, brief).val(wait_label(t, rail)).tip_full(
                 self.cat.display_spell_name(&book, f.spell),
-                "Peak hit and blast are separate, each for all rays together. A follow-up must trigger first. Blasts weaken toward the wave edge.",
+                "Peak hit and blast count all rays separately. Follow-ups must trigger. Twice a second, the strongest hit of each damage type counts. Damage types add up. Mix them to hit harder.",
                 super::comparison::Comparison::read(t, rail).chips(),
                 std::iter::empty::<&str>(),
             ),

@@ -696,8 +696,9 @@ impl LiveTestbox {
             });
 
         // 2b. Reactive gas/fluid overlay clipped against solid CA cells (mirrors `gas.wesl`).
+        let mut cloud_kinds = Vec::new();
         if let Some(gas) = sim.gas_snapshot() {
-            draw_gas_overlay(&mut px, sim.cells(), tables, &gas);
+            cloud_kinds = draw_gas_overlay(&mut px, sim.cells(), tables, &gas);
             crate::phenomena::boundary::cloud(
                 &gas,
                 (W, H),
@@ -903,6 +904,16 @@ impl LiveTestbox {
                 fill_rect(&mut px, x, y, w, h, [r, g, b, 255]);
             });
         }
+        // A single key in the corner leaves the changing plume and dummy visible.
+        for (i, sign) in crate::damage::SIGNS
+            .iter()
+            .filter(|s| cloud_kinds.contains(&s.kind))
+            .enumerate()
+        {
+            let left = 2 + i as i32 * 10;
+            fill_rect(&mut px, left, 2, 9, 9, [10, 12, 16, 255]);
+            sign.pixels(|x, y, c| plot(&mut px, left + 1 + x as i32, 3 + y as i32, c));
+        }
         px
     }
 }
@@ -1020,7 +1031,12 @@ impl GasTap {
     }
 }
 
-fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &sim::GasSnapshot) {
+fn draw_gas_overlay(
+    px: &mut [u8],
+    cells: &[sim::Cell],
+    tables: &Tables,
+    gas: &sim::GasSnapshot,
+) -> Vec<sim::DamageKind> {
     let w = usize::from(W);
     let h = usize::from(H);
     let gw = i32::from(gas.w);
@@ -1332,6 +1348,28 @@ fn draw_gas_overlay(px: &mut [u8], cells: &[sim::Cell], tables: &Tables, gas: &s
             px[o + 3] = 255;
         }
     }
+    // Mirror the contact thresholds used for the cloud silhouette above.
+    use sim::DamageKind::*;
+    let mut kinds = Vec::new();
+    for (i, look) in looks.iter().enumerate() {
+        if !gas.cloud_contact(i).1 {
+            continue;
+        }
+        if (gas.flame[i] >= 900 || gas.steam[i] >= 1100) && !kinds.contains(&Burn) {
+            kinds.push(Burn);
+        }
+        if gas.brine[i] >= 900 {
+            let kind = match look[1] {
+                Flavor::Acid => Corrode,
+                Flavor::Electricity => Shock,
+                _ => Choke,
+            };
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+    }
+    kinds
 }
 
 fn rgba(c: Color, alpha: f32) -> [u8; 4] {

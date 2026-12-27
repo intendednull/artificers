@@ -184,6 +184,13 @@ impl UiModel {
                         }
                         effect
                     };
+                    let effect = if active
+                        && let Some(h) = super::super::comparison::hazard(t, id, emitter == "gas")
+                    {
+                        format!("{effect}\n{}", h.caption())
+                    } else {
+                        effect
+                    };
                     Some(RuneOption {
                         key: key.clone(),
                         label: crate::keywords::material_display(key).to_owned(),

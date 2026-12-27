@@ -693,11 +693,33 @@ pub(super) fn rune_menu(
                                         TextColor(t.amber),
                                     ));
                                 }
+                                let (effect, damage) = option
+                                    .effect
+                                    .split_once('\n')
+                                    .unwrap_or((&option.effect, ""));
                                 cell.spawn((
-                                    Text::new(option.effect.clone()),
+                                    Text::new(effect.to_owned()),
                                     t.body_font_px(if compact { 10.5 } else { 13. }),
                                     TextColor(t.ash),
                                 ));
+                                if let Some(sign) = crate::damage::SIGNS
+                                    .into_iter()
+                                    .find(|s| damage.starts_with(s.name))
+                                {
+                                    cell.spawn(Node {
+                                        align_items: AlignItems::Center,
+                                        column_gap: Val::Px(3.),
+                                        ..default()
+                                    })
+                                    .with_children(|line| {
+                                        t.damage_icon(line, sign, if compact { 10. } else { 14. });
+                                        line.spawn((
+                                            Text::new(damage.to_owned()),
+                                            t.body_font_px(if compact { 10.5 } else { 13. }),
+                                            TextColor(sign.color()),
+                                        ));
+                                    });
+                                }
                                 if !menu.material && !option.price.is_empty() {
                                     cell.spawn((
                                         Text::new(option.price.clone()),
@@ -749,6 +771,35 @@ pub(super) fn rune_menu(
     });
 }
 
+/// Keep the signs beside the advice, even when no stage leaves a hazard.
+pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, compact: bool) {
+    let Some(tip) = &n.tooltip else { return };
+    parent
+        .spawn(Node {
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(4.),
+            flex_shrink: 0.,
+            ..default()
+        })
+        .with_children(|row| {
+            for sign in crate::damage::SIGNS {
+                if tip
+                    .chips
+                    .iter()
+                    .skip(4)
+                    .any(|chip| chip.starts_with(sign.name))
+                {
+                    t.damage_icon(row, sign, 14.);
+                }
+            }
+            row.spawn((
+                Text::new("Damage types add up. Mix them to hit harder."),
+                t.body_font_px(if compact { 11. } else { 12. }),
+                TextColor(t.brass_bright),
+            ));
+        });
+}
+
 /// Comparison chips are shared with the dock. Price and wait already
 /// have separate controls, so repeat just the per-ray power and extent.
 pub(super) fn spell_details(n: &UiNode) -> String {
@@ -758,10 +809,15 @@ pub(super) fn spell_details(n: &UiNode) -> String {
     let Some([power, extent]) = chips.get(2..4) else {
         return String::new();
     };
-    match chips.get(4) {
-        Some(then) => format!("{power} · {then} · {extent}"),
-        None => format!("{power} · {extent}"),
+    let mut line = power.clone();
+    for chip in &chips[4..] {
+        line.push_str(" · ");
+        line.push_str(
+            chip.split_once(" · ")
+                .map_or(chip.as_str(), |(_, text)| text),
+        );
     }
+    format!("{line} · {extent}")
 }
 
 fn stage(n: &UiNode) -> Option<usize> {
