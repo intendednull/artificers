@@ -36,21 +36,21 @@ card gives general advice without a number. Zephyr teaches gas placement with it
 
 | Arena | Ignis | Volta | Vial | Geoclast |
 | --- | --- | --- | --- | --- |
-| The Drowned Apothecary | Aim straight at them (shortcut 1) | advice | advice | advice |
-| Gallows Bridges | 59° / 100% | 44° / 100% (shortcut 5) | Step in / 44° full | 50° / 76% (shortcut 7) |
-| The Powder Mill | Step in / 45° full | 29° / 90% | 27° / 100% | 43° / 84% |
+| Acid Catacombs | 44° / 100% (shortcut 1) | 10° / 100% | 25° / 100% | 21° / 100% |
+| Alchemist's Cistern | 32° / 100% | 17° / 100% | 21° / 100% | 17° / 100% |
+| Belltower Foundry | Aim straight at them (shortcut 1) | advice | Step in / 18° full (shortcut 7) | advice |
+| Cinder Rail | Ignite a wagon | 15° / 100% | 20° / 100% (shortcut 2) | 15° / 100% |
 | Crystal Conduit | Aim straight at them (shortcut 1) | advice | advice | advice |
-| Alchemist's Cistern | 35° / 100% | 18° / 100% | 20° / 100% | 18° / 100% |
+| Drowned Apothecary | Aim straight at them (shortcut 1) | advice | advice | advice |
+| Frozen Reliquary | 26° / 100% | 13° / 100% | 15° / 100% | 18° / 100% |
+| Gallows Bridges | 57° / 100% | 41° / 100% (shortcut 5) | 41° / 100% (shortcut 7) | 70° / 92% (shortcut 7) |
+| Helix Laboratory | Break a vessel | 17° / 100% | 32° / 100% (shortcut 2) | 33° / 100% |
+| Mossfall Vale | 28° / 100% | 17° / 100% | 17° / 100% (shortcut 2) | Drain the pond |
+| Obsidian Spire | 24° / 100% | 17° / 90% | 13° / 100% (shortcut 2) | 13° / 100% (shortcut 7) |
+| Powder Mill | Step in / 39° full | 36° / 100% (shortcut 5) | 27° / 100% | 27° / 92% (shortcut 6) |
+| Skyforge Aqueducts | 24° / 100% (shortcut 5) | 23° / 100% | 23° / 100% (shortcut 2) | 24° / 100% |
+| Sunken Orchard | Burn a branch | 25° / 100% (shortcut 5) | 25° / 100% (shortcut 2) | 25° / 100% (shortcut 7) |
 | Volcanic Forge | Aim straight at them (shortcut 1) | advice | advice | advice |
-| Frozen Reliquary | 23° / 100% | 13° / 100% | 14° / 100% | 16° / 100% |
-| The Acid Catacombs | Step in / 45° full | 10° / 100% | 23° / 100% | 21° / 100% |
-| Skyforge Aqueducts | 24° / 100% (shortcut 5) | 24° / 100% | Step in / 24° full | 24° / 100% |
-| Obsidian Spire | 24° / 100% | 17° / 90% | Step in / 13° full | 13° / 100% (shortcut 7) |
-| The Belltower Foundry | advice | advice | advice | advice |
-| Mossfall Vale | 29° / 100% | 17° / 100% | Step in / 16° full | Drain the pond |
-| Helix Laboratory | Break a vessel | 18° / 100% | Step in / 19° full | 37° / 100% |
-| Cinder Rail | Ignite a wagon | 15° / 100% | 17° / 100% (shortcut 2) | 16° / 100% |
-| Sunken Orchard | Burn a branch | 25° / 100% (shortcut 5) | 29° / 100% (shortcut 2) | 26° / 70% |
 
 Every number is measured from the starting places of today, on SIM 44, with rustc 1.97.1. It hits a rival who
 stands still from both ledges and never hurts the caster, on seeds 7, 42, 500 and 501. The same holds up to 2° beside it, with
@@ -65,7 +65,7 @@ off on a shelf's rope right in front of the player. CI fires them all now:
 ```sh
 cargo nextest run -p ui --example opening_tips    # in scripts/ci.sh: every tip, from both ledges
 cargo run -p ui --example opening_tips            # the same, prints every shot
-cargo run -p ui --example opening_tips -- --search    # new tips, about ten minutes on four cores
+cargo run -p ui --example opening_tips -- --search    # new tips, about six minutes on four cores; name an arena for just that one
 ```
 
 After moving a starting place, or a change of recipes or rules that turns the test red, take new numbers from

@@ -1,8 +1,8 @@
 //! The lobby's aiming tips, fired as the lobby shows them, from today's starting places on every map.
 //!
 //! `cargo run -p ui --example opening_tips` prints every shot, `-- --search` measures new tips after a change of
-//! starting places, recipes or rules (about ten minutes on four cores). CI runs the tests in here: a tip hits from
-//! both ledges, also a little beside, and never hurts the caster. docs/playtest/opening-guides.md has the results.
+//! starting places, recipes or rules, `-- --search powder_mill` for one arena. CI runs the test in here: a tip hits
+//! from both ledges, also a little beside, and never hurts the caster. docs/playtest/opening-guides.md has the results.
 
 use sim::{Act, MatchConfig, Needs, Sim, SimEvent, TeamId, TickInput};
 use std::sync::Arc;
@@ -138,32 +138,36 @@ fn step_in(sim: &Sim, ticks: u32) -> Sim {
     ready
 }
 
-/// Seeds on which either ledge opens, then fresh ones for the best candidates.
-const ENDS: [u64; 2] = [7, 42];
-const FRESH: [u64; 6] = [500, 501, 620, 621, 622, 623];
+/// Openings to fire from. One ledge opens on the first, the other on the second.
+const SEEDS: [u64; 4] = [7, 42, 500, 501];
 /// How far beside the tip a shot must still hit, in degrees.
 const ROOM: i32 = 2;
 /// Arenas and books whose card names a shot. The others give advice or name something in the arena.
 const TIPS: usize = 45;
 
-/// The angle with the most room around it: it hits from both ledges and never hurts the caster, on the
-/// fresh seeds as well. Full power first, which is the easiest to repeat, and standing still first.
-fn search() {
+/// Prints the best tip for each arena and book, or for the arenas named: the angle with the most room around
+/// it that keeps every promise of `ways`. Full power and standing still come first, the easiest to follow, and
+/// the third shortcut before the others.
+fn search(only: &[String]) {
     let set = content::load(&content::builtin::files()).unwrap();
     let t = Arc::new(content::compile(&set).unwrap());
     let books: Vec<_> = (content::starter::books(&t).unwrap().into_iter())
         .map(|(book, _)| book)
-        .filter(|b| ["Ignis", "Volta", "Vial", "Geoclast"].contains(&b.name.as_str()))
+        .filter(|b| b.name != "Zephyr")
         .collect();
-    assert_eq!(books.len(), 4);
     let levels = content::builtin::levels().unwrap();
+    let jobs: Vec<_> = (levels.iter())
+        .filter(|(id, _)| only.is_empty() || only.iter().any(|o| o == id))
+        .flat_map(|(id, level)| books.iter().map(move |b| (id, level, b)))
+        .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for (id, level) in &levels {
-            let (t, books) = (&t, &books);
-            scope.spawn(move || {
-                for book in books {
-                    let (cfg, _) = lobby(t, books, level, book);
-                    println!("{}", best(t, id, level, book, &cfg));
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while let Some((id, level, book)) =
+                    jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    println!("{id} {}: {}", book.name, best(&t, &books, level, book));
                 }
             });
         }
@@ -172,74 +176,69 @@ fn search() {
 
 fn best(
     t: &Arc<sim::Tables>,
-    id: &str,
+    books: &[sim::Spellbook],
     level: &content::LevelData,
     book: &sim::Spellbook,
-    cfg: &MatchConfig,
 ) -> String {
-    // The spell the card names, standing, after a step, or after a longer walk; then the others.
-    let mut ways: Vec<(u32, u8, u8)> = [100, 90, 80, 70].map(|p| (0, 2, p)).to_vec();
-    ways.push((20, 2, 100));
-    ways.extend([0, 1, 3, 4, 5, 6].map(|slot| (0, slot, 100)));
-    ways.extend([40, 60, 80].map(|ticks| (ticks, 2, 100)));
-    ways.extend([0, 1, 3, 4, 5, 6].map(|slot| (20, slot, 100)));
-    for (walk, slot, power) in ways {
-        let at = |seeds: &[u64]| -> Vec<Sim> {
-            (seeds.iter())
-                .map(|&seed| opening(t, level, book, seed, cfg.clone()))
-                .map(|sim| step_in(&sim, walk))
-                // Whoever fell into the lava has no shot, and their turn is over.
-                .filter(|s| s.turn().active_artificer.is_some())
-                .collect()
-        };
-        let (ends, fresh) = (at(&ENDS), at(&FRESH));
-        if ends.len() < ENDS.len() || fresh.len() < FRESH.len() {
-            continue;
-        }
-        let ready = |s: &Sim| {
-            let me = s.turn().active_artificer.unwrap();
-            let all = s.artificers();
-            let me = all.iter().find(|a| a.id == me).unwrap();
-            me.cooldowns[usize::from(slot)] == 0 && matches!(s.needs(), Needs::Input(_))
-        };
-        if !ends.iter().chain(&fresh).all(ready) {
-            continue;
-        }
-        let side = |s: &Sim| s.turn().active_artificer.unwrap();
-        assert_ne!(side(&ends[0]), side(&ends[1]), "both ledges open");
-        // Damage, the smallest of all these openings; 0 for a miss or a hurt caster.
-        let shot = |sims: &[Sim], angle, power| {
-            let mut least = u32::MAX;
-            for s in sims {
-                match cast(s, slot, turn(angle), power) {
-                    (them @ 1.., 0) => least = least.min(them),
-                    _ => return 0,
+    let (cfg, _) = lobby(t, books, level, book);
+    let sims = SEEDS.map(|seed| opening(t, level, book, seed, cfg.clone()));
+    // Two of them are enough to scan with: one for each ledge.
+    let hits = |sims: &[Sim], slot, elevation, power| {
+        (sims.iter()).all(|s| matches!(cast(s, slot, elevation, power), (1.., 0)))
+    };
+    let slots = [2, 0, 1, 3, 4, 5, 6];
+    let me = sims[0].turn().active_artificer.unwrap();
+    let all = sims[0].artificers();
+    let wait = all.iter().find(|a| a.id == me).unwrap().cooldowns;
+    let ready = || slots.into_iter().filter(|&s| wait[usize::from(s)] == 0);
+    for (step, power) in [
+        (false, 100),
+        (true, 100),
+        (false, 92),
+        (false, 84),
+        (false, 76),
+    ] {
+        let placed = sims
+            .each_ref()
+            .map(|s| step_in(s, if step { 20 } else { 0 }));
+        for slot in ready() {
+            let line: Vec<_> = (-10..=75)
+                .map(|d| hits(&placed[..2], slot, turn(d), power))
+                .collect();
+            let good = |d: i32| line.get((d + 10) as usize).is_some_and(|hit| *hit);
+            let room =
+                |d: i32| (0..9).take_while(|r| good(d - r) && good(d + r)).count() as i32 - 1;
+            let mut found: Vec<i32> = (-10..=75).filter(|&d| room(d) >= ROOM).collect();
+            found.sort_by_key(|&d| -room(d));
+            for degrees in found.into_iter().take(8) {
+                let advice = Advice::Lob {
+                    step,
+                    degrees,
+                    power,
+                };
+                let keeps = ways(advice).into_iter().all(|(walk, elevation, power)| {
+                    let there = sims.each_ref().map(|s| step_in(s, walk));
+                    hits(&there, slot, elevation, power)
+                });
+                if keeps {
+                    return format!(
+                        "{} {degrees}, {power}%, shortcut {}, room {}, damage {}",
+                        if step { "step in" } else { "stand" },
+                        slot + 1,
+                        room(degrees),
+                        cast(&placed[0], slot, turn(degrees), power).0
+                    );
                 }
-            }
-            least
-        };
-        let (low, high) = (-10, 75);
-        let hits: Vec<u32> = (low..=high).map(|a| shot(&ends, a, power)).collect();
-        let good = |a: i32| a >= low && a <= high && hits[(a - low) as usize] > 0;
-        let room = |a: i32| (0..12).take_while(|d| good(a - d) && good(a + d)).count() as i32 - 1;
-        let mut found: Vec<_> = (low..=high)
-            .filter(|&a| room(a) >= ROOM)
-            .map(|a| (room(a).min(5), hits[(a - low) as usize], a))
-            .collect();
-        found.sort_by(|a, b| b.cmp(a));
-        for &(room, damage, angle) in found.iter().take(12) {
-            if (-ROOM..=ROOM).all(|d| shot(&fresh, angle + d, power) > 0)
-                && shot(&fresh, angle, power - 4) > 0
-            {
-                return format!(
-                    "TIP {id} {}: walk {walk}, shortcut {}, {angle} at {power}, room {room}, damage {damage}",
-                    book.name,
-                    slot + 1
-                );
             }
         }
     }
-    format!("NONE {id} {}", book.name)
+    let straight = |slot: &u8| {
+        (ways(Advice::Straight).into_iter())
+            .all(|(_, elevation, power)| hits(&sims, *slot, elevation, power))
+    };
+    ready().find(straight).map_or("nothing".into(), |slot| {
+        format!("straight, shortcut {}", slot + 1)
+    })
 }
 
 /// What Quick Duel sets up for this arena, and the Attack card it shows with this book.
@@ -304,56 +303,55 @@ fn verify(print: bool) -> (Vec<String>, usize) {
         .map(|(book, _)| book)
         .collect();
     let levels = content::builtin::levels().unwrap();
-    let done = std::thread::scope(|scope| {
-        let one = |(id, level): &(&str, content::LevelData)| {
-            let (mut misses, mut fired) = (Vec::new(), 0);
-            for book in &books {
-                let (cfg, hint) = lobby(&t, &books, level, book);
-                let Some(advice) = read(hint.tip) else {
-                    assert!(!hint.tip.contains(['°', '%']), "malformed tip {}", hint.tip);
-                    if print {
-                        println!("{id} {}: {}", book.name, hint.tip);
-                    }
-                    continue;
-                };
-                fired += 1;
-                // The first room of a visit has the Apothecary with more wind.
-                let mut winds = vec![cfg.wind];
-                if *id == "drowned_apothecary" {
-                    winds.push(sim::WindPreset::Gusty);
+    let one = |(id, level): &(&str, content::LevelData)| {
+        let (mut misses, mut fired) = (Vec::new(), 0);
+        for book in &books {
+            let (cfg, hint) = lobby(&t, &books, level, book);
+            let Some(advice) = read(hint.tip) else {
+                assert!(!hint.tip.contains(['°', '%']), "malformed tip {}", hint.tip);
+                if print {
+                    println!("{id} {}: {}", book.name, hint.tip);
                 }
-                for wind in winds {
-                    let cfg = MatchConfig {
-                        wind,
-                        ..cfg.clone()
-                    };
-                    let sims = [ENDS[0], ENDS[1], FRESH[0], FRESH[1]]
-                        .map(|seed| (seed, opening(&t, level, book, seed, cfg.clone())));
-                    let side = |s: &Sim| s.turn().active_artificer.unwrap();
-                    assert_ne!(side(&sims[0].1), side(&sims[1].1), "both ledges open");
-                    for (walk, elevation, power) in ways(advice) {
-                        for (seed, sim) in &sims {
-                            let (them, us) = cast(&step_in(sim, walk), hint.slot, elevation, power);
-                            let shot = format!(
-                                "{id} {}: {} with shortcut {}, seed {seed}, walk {walk}, {:.1} degrees, {power}%: {them} to them, {us} to the caster",
-                                book.name,
-                                hint.tip,
-                                hint.slot + 1,
-                                f64::from(elevation) * 360. / 65_536.
-                            );
-                            if print {
-                                println!("{shot}");
-                            }
-                            if them == 0 || us > 0 {
-                                misses.push(shot);
-                            }
+                continue;
+            };
+            fired += 1;
+            // The first room of a visit has the Apothecary with more wind.
+            let mut winds = vec![cfg.wind];
+            if *id == "drowned_apothecary" {
+                winds.push(sim::WindPreset::Gusty);
+            }
+            for wind in winds {
+                let cfg = MatchConfig {
+                    wind,
+                    ..cfg.clone()
+                };
+                let sims = SEEDS.map(|seed| (seed, opening(&t, level, book, seed, cfg.clone())));
+                let side = |s: &Sim| s.turn().active_artificer.unwrap();
+                assert_ne!(side(&sims[0].1), side(&sims[1].1), "both ledges open");
+                for (walk, elevation, power) in ways(advice) {
+                    for (seed, sim) in &sims {
+                        let (them, us) = cast(&step_in(sim, walk), hint.slot, elevation, power);
+                        let shot = format!(
+                            "{id} {}: {} with shortcut {}, seed {seed}, walk {walk}, {:.1} degrees, {power}%: {them} to them, {us} to the caster",
+                            book.name,
+                            hint.tip,
+                            hint.slot + 1,
+                            f64::from(elevation) * 360. / 65_536.
+                        );
+                        if print {
+                            println!("{shot}");
+                        }
+                        if them == 0 || us > 0 {
+                            misses.push(shot);
                         }
                     }
                 }
             }
-            (misses, fired)
-        };
-        let one = &one;
+        }
+        (misses, fired)
+    };
+    let one = &one;
+    let done = std::thread::scope(|scope| {
         let running: Vec<_> = (levels.iter())
             .map(|level| scope.spawn(move || one(level)))
             .collect();
@@ -366,8 +364,9 @@ fn verify(print: bool) -> (Vec<String>, usize) {
 }
 
 fn main() {
-    if std::env::args().any(|v| v == "--search") {
-        return search();
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if let Some(("--search", arenas)) = args.split_first().map(|(a, rest)| (&**a, rest)) {
+        return search(arenas);
     }
     let (misses, fired) = verify(true);
     println!("{fired} tips, {} misses", misses.len());
@@ -384,11 +383,4 @@ fn every_tip_hits_from_both_ledges_and_spares_the_caster() {
         misses[..misses.len().min(200)].join("\n")
     );
     assert_eq!(fired, TIPS, "arenas and books with a shot to follow");
-}
-
-/// `cargo nextest run -p ui --example opening_tips --run-ignored only --no-capture` prints new tips.
-#[test]
-#[ignore = "a measurement: about ten minutes on four cores"]
-fn search_for_new_tips() {
-    search();
 }

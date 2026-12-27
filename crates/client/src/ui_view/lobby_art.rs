@@ -396,14 +396,14 @@ mod tests {
         sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         for (map, book, expected) in [
             ("The Drowned Apothecary", "Ignis", "Aim straight at them"),
-            ("Gallows Bridges", "Ignis", "Try 59° · 100%"),
-            ("Skyforge Aqueducts", "Vial", "Step in · 24° full"),
+            ("Gallows Bridges", "Ignis", "Try 57° · 100%"),
+            ("Skyforge Aqueducts", "Vial", "Try 23° · 100%"),
             ("Skyforge Aqueducts", "Geoclast", "Try 24° · 100%"),
             ("Mossfall Vale", "Geoclast", "Drain the pond"),
             ("Helix Laboratory", "Ignis", "Break a vessel"),
             ("Cinder Rail", "Ignis", "Ignite a wagon"),
             ("Sunken Orchard", "Ignis", "Burn a branch"),
-            ("Frozen Reliquary", "Geoclast", "Try 16° · 100%"),
+            ("Frozen Reliquary", "Geoclast", "Try 18° · 100%"),
         ] {
             sh.act(UiAction::Select {
                 id: ids::SELECT_LOBBY_MAP.id(),
@@ -427,10 +427,10 @@ mod tests {
             option: "Gallows Bridges".into(),
         });
         let tip = sh.model.lobby_openers().unwrap()[0];
-        assert_eq!((tip.slot, tip.tip), (6, "Try 50° · 76%"));
+        assert_eq!((tip.slot, tip.tip), (6, "Try 70° · 92%"));
         let mut changed = sh.model.room().unwrap().lobby.clone();
         let mut book = sh.model.lobby_book().unwrap().clone();
-        book.spells.swap(5, 6);
+        book.ultimates.swap(0, 1);
         changed.seats[0].spellbook = Some(book);
         sh.act(UiAction::LobbyChanged(Box::new(changed)));
         let tip = sh.model.lobby_openers().unwrap()[0];
@@ -489,7 +489,7 @@ mod tests {
         sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
         for (name, expected) in [
-            ("Ignis", ["Firebomb", "Stone Screen", "Fire Drill"]),
+            ("Ignis", ["Ember Dart", "Stone Screen", "Fire Drill"]),
             ("Volta", ["Arc", "Ice Pen", "Wire Cutter"]),
             ("Vial", ["Acid Trail", "Springboard", "Solvent"]),
             ("Geoclast", ["Drill Bit", "Stone Brush", "Breach"]),
