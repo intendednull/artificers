@@ -14,6 +14,7 @@ pub mod anvil;
 mod bench_art;
 pub mod canvas;
 pub mod core;
+mod digits;
 mod glyph;
 pub mod input;
 pub mod joystick;
@@ -92,6 +93,7 @@ impl Plugin for UiViewPlugin {
                     .chain()
                     .after(UiSystems::PostLayout),
             )
+            .add_systems(Last, digits::draw)
             .add_systems(Update, wardrobe_preview::animate.after(sync));
     }
 }

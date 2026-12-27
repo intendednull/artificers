@@ -38,7 +38,8 @@ fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
     .init_resource::<crate::pointer::Pointer>()
     .add_systems(Startup, (setup, joystick::setup).chain())
     .add_systems(Update, (scale_to_window, sync, joystick::update).chain())
-    .add_systems(PostUpdate, measure.after(UiSystems::PostLayout));
+    .add_systems(PostUpdate, measure.after(UiSystems::PostLayout))
+    .add_systems(Last, digits::draw);
     let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
     let fonts = crate::fonts::Fonts::add(&mut fonts);
     app.insert_resource(fonts);
@@ -820,4 +821,55 @@ fn a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell() {
     }
     assert_eq!(seen, 35 * 3 * 2);
     println!("LEFT OUT {left_out:#?}");
+}
+
+/// Inspect real shaped glyphs before and after replacement. The names,
+/// line geometry, text values and the bounds of every control must agree.
+#[test]
+fn small_figures_keep_their_original_layout_and_neighbouring_letters() {
+    use bevy::{ecs::system::RunSystemOnce, text::TextLayoutInfo};
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.manual_clock = true;
+    core::with(|core| *core = c);
+    let mut app = phone(Vec2::new(667., 375.), SafeAreaInsets::default());
+    let sample = "S5 Sand 15 18 58 85 7.8s 120/180 35%";
+    let theme = app.world().resource::<Theme>().clone();
+    let mut labels = vec![];
+    for px in [10.5, 11., 12., 14., 20., 24.] {
+        let id = app
+            .world_mut()
+            .spawn((
+                Text::new(sample),
+                theme.body_font_px(px),
+                TextLayout::no_wrap(),
+            ))
+            .id();
+        labels.push((id, px));
+    }
+    for _ in 0..3 {
+        app.update();
+    }
+    for &(id, px) in &labels {
+        let info = app.world().get::<TextLayoutInfo>(id).unwrap();
+        assert_eq!(info.glyphs.len(), sample.len());
+        for (k, (ch, g)) in sample.bytes().zip(&info.glyphs).enumerate() {
+            let changed = px <= 20. && (ch.is_ascii_digit() || matches!(ch, b'/' | b'%') || k == 0);
+            assert_eq!(
+                g.atlas_info.texture == theme.figures.id(),
+                changed,
+                "at {px} {k} {}",
+                ch as char
+            );
+        }
+    }
+    let id = labels[1].0;
+    let before = app.world().get::<TextLayoutInfo>(id).unwrap().clone();
+    app.world_mut().run_system_once(digits::draw).unwrap();
+    let after = app.world().get::<TextLayoutInfo>(id).unwrap();
+    assert_eq!(before.size, after.size);
+    for (a, b) in before.glyphs.iter().zip(&after.glyphs) {
+        assert_eq!(a.position, b.position);
+        assert_eq!(a.atlas_info.rect, b.atlas_info.rect);
+    }
 }
