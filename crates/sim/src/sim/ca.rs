@@ -2425,6 +2425,34 @@ mod woken_tests {
     use super::*;
 
     #[test]
+    fn reaction_shove_leaves_embers_beside_the_player() {
+        let mut t = Tables::phase1_stub();
+        let ember = MatId(t.materials.iter().position(|m| m.name == "Ember").unwrap() as u8);
+        let blast = t.flags.chain_blast.unwrap();
+        let powder = &mut t.blasts[usize::from(blast)];
+        powder.radius = 10;
+        // Every eligible cell fills, including the strip against the floor.
+        powder.halo_spawn = Some((ember, 1));
+        let mut init = crate::MatchInit::duel(4, &t);
+        init.config.mode = crate::MatchMode::Live;
+        let mut sim = Sim::new(std::sync::Arc::new(t), &init).unwrap();
+        let c = sim.state.artificers[0].centre();
+        let (x, y) = (c.x - 13, c.y);
+        sim.enqueue_chain_explode(x as u16, y as u16, blast, 1);
+        let mut out = Vec::new();
+        sim.run_effects(&mut out);
+        assert_eq!(sim.cell_mat(x, y - 12), Some(ember));
+        let (left, top) = sim.state.artificers[0].px();
+        for yy in top..top + i32::from(crate::ARTIFICER_H) {
+            for xx in left..left + i32::from(crate::ARTIFICER_W) {
+                assert_eq!(sim.cell_mat(xx, yy), Some(MatId::AIR));
+            }
+        }
+        sim.tick_multi(&[crate::TickInput::default(); 2], &mut out);
+        assert!(sim.state.artificers[0].centre().x > c.x);
+    }
+
+    #[test]
     fn a_gas_without_a_timer_makes_the_scan_visit_whole_rectangles() {
         let mut m = *mat_infos(&Tables::minimal());
         assert!(!restless(&m), "air doesn't count");
