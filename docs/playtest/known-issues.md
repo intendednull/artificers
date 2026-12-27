@@ -12,6 +12,12 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**Cooldowns and two-line names.** Steam Engine used to stay bright after a Live cast. Check its
+hourglass, the seconds left, and the gap between the second line and the corner trim in both modes.
+
+**Runic Simulator.** Returning while three friends were still in a match put the highest name under
+the sign on small phones. Check the left pair at 667×375 and 844×390 with three ghosts.
+
 **Zephyr on a phone.** The last two shortcuts used to say “Engine” and “the”. Check that both
 parts of Steam Engine and the words Eye and Storm are legible, with the full title above the
 selected button. Check that Shock Fog and Storm Dart point out their Live combination in

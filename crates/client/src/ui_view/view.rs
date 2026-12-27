@@ -146,6 +146,7 @@ pub struct BuildCtx<'a> {
     pub anvil_textures: &'a crate::anvil::AnvilTextures,
     pub options: &'a dyn Fn(&QaId) -> Vec<(String, bool)>,
     pub hud: &'a ui::HudFacts,
+    pub waits: ui::model::DockCooldowns,
     pub max_hp: u16,
     pub retreat_ticks: u32,
     pub my_turn: bool,
@@ -593,12 +594,10 @@ fn compact_timer(raw: &str) -> String {
     }
 }
 
-/// Ready spell cards show no suffix; cooldowns show `"· CD 2"`, used swift shows `"· USED"`.
+/// Only non-ready values need a suffix in the text-only version.
 fn compact_spell_value(raw: &str) -> String {
     if raw.is_empty() || raw == "ready" {
         String::new()
-    } else if let Some(n) = raw.strip_prefix("CD: ") {
-        format!("· CD {n}")
     } else {
         format!("· {raw}")
     }
@@ -3822,7 +3821,7 @@ fn spawn_hud_actions_compact(
     }
 
     if let Some((id, n)) = find("btn.hud.utility") {
-        let ready = n.enabled && n.value.as_deref() == Some("ready");
+        let ready = n.enabled;
         let selected = ready && n.selected;
         let alpha = if ready { 0.92 } else { 0.45 };
         let border = if selected {
@@ -3886,16 +3885,22 @@ fn spawn_hud_actions_compact(
                     t.ash.with_alpha(0.6)
                 }),
             ));
-            let sub = match n.value.as_deref() {
-                Some("ready") | None => String::new(),
-                Some(v) => v.replace("CD: ", "CD "),
-            };
-            if !sub.is_empty() {
+            if ctx.waits.swift_used {
                 b.spawn((
-                    Text::new(sub),
-                    t.body_font_px(11.0),
+                    Text::new("USED"),
+                    t.body_font_px(11.),
                     TextColor(t.amber.with_alpha(alpha)),
                 ));
+            } else if ctx.waits.swift > 0 {
+                b.spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(2.),
+                    ..default()
+                })
+                .with_children(|row| {
+                    let text = casting::short_wait(ctx.waits.swift, ctx.waits.live);
+                    casting::countdown(row, t, &text, 11., alpha);
+                });
             }
         });
     }
@@ -9002,7 +9007,8 @@ mod tests {
         }
 
         assert_eq!(compact_spell_value("ready"), "");
-        assert_eq!(compact_spell_value("CD: 2"), "· CD 2");
+        assert_eq!(compact_spell_value("2 turns"), "· 2 turns");
+        assert_eq!(compact_spell_value("1 second"), "· 1 second");
         assert_eq!(compact_spell_value("USED"), "· USED");
     }
 
