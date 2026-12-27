@@ -9,20 +9,25 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**Next in the browser** (same `sim_id`):
+**v0.44.0 (SIM 44, protocol 9)** is live since 2026-12-27: clouds that keep their kind, drop-ins that land on solid ground, and what came to the browser since v0.43.0. The rules are in [the design](creative-design.md), section 2.4.
 
-- **A bolt runs through the whole cloud again,** drawn from a render-only record of the sim (`Sim::recent_discharges`). Each player has one damage strip that updates, and a sign under the feet
-  shows a hazard that waits while its player aims. Cards and the A/B page add up kinds that can hit together, Wet and Oiled included; a test compares 48 pairs of hazards with the sim.
-- **Books can be found by name or by a spell's name** from 20 books on, and sorted once with Undo. The number of books is the same everywhere.
-- **The lobby's aiming tips hit again.** They had missed on four maps since the starting places moved, the first map of every new player among them. All are measured anew, forgive 2° and never hurt the caster; where no
-  such shot exists, the card gives advice without a number. CI fires them all, so moving a start without new tips turns red ([tips](playtest/opening-guides.md)).
-- **Sudden Death in a Live Trial is announced once.** The lava rises every three seconds, and the plate came back for three seconds each time: it stayed until the end, on phones over the upper middle of the
-  arena. Later steps only shake the picture, and on phones the plate is one line at the top (`live_trial_sudden_death_is_announced_once`, `a_phones_sudden_death_plate_is_one_line_above_the_middle`).
-- **Whoever joins a party by typing its code is taken along too.** The party window closes once the code is accepted. Opened again, it shows the countdown to a friend's room and offers Sit Out; before,
-  nothing counted down behind it and the friends left without that player (`whoever_joins_by_code_is_taken_along_like_everybody_else`).
-- **Watching, polished:** the retreat names its player, Follow again shows only when it does something, and on a phone the watcher's buttons share one row.
+- **A mist keeps its element** when steam or flame mixes in. A gas cell remembered only its main cloud, so the mist in it hurt as a nameless one: Choke on top, and Wet even from acid. Now each cell also holds the
+  element that most of its mist came from. Equal parts are settled without regard to order or side. It takes one byte per gas cell, only once there is such a mist, in the hash and in snapshots. In a test of 55 pairs of hazards nothing hurts any more that
+  the card doesn't name; before, 13 pairs did. `GasSnapshot::mist` gives it to the client.
+- **Acid and electric clouds lost that extra Choke.** A bot that stayed in its own electric fog lost 17 health and now loses 8. Measured, their numbers stay.
+- **A reaction blast takes 20 health (gunpowder took 30) and shoves a player once in a damage tick.** Before, every grain of a chain shoved, and the falls cost more health. It goes for Gunpowder, gas flashes and Slime with Flux or Electricity. The strongest
+  shove in the first 1/60 s that reaches a player counts, and Gunpowder throws players 2.5 times as hard, because one shove now does the work of a keg. Nothing new is stored. In 90 duels between the books of league round 4, nearly all with Gunpowder, knockouts on
+  the first turn fell from 18 to 7. At tables of four to six, eliminations on turn one fell from 10 to 1 in 180 matches. Powder still makes 82.5% of the knockouts between these books (86.4% before), and the one book without it wins 20 of 72 tables (16 before).
+  With the ready-made books nothing moved: the opener wins 203 of 352 decided duels (206 before), and none of 360 had a knockout on the first turn.
+- **A drop-in lands on ground that holds.** The room took any single cell for ground, and dropped a player through the shell of a broken jar into acid. Ground is now as wide as the body, three cells thick and without
+  anything harmful within 16 px. On all 15 maps with random damage, 0 of 360 landings hurt within three seconds after the shield (33 before), and 1 of 225 with much heavier damage (21 before). There are fewer places to choose from: 9.9 on average instead of 15.9 in ruined worlds.
+- **A bolt runs through the whole cloud again,** drawn from a render-only record of the sim (`Sim::recent_discharges`). Each player has one damage strip that updates, and a sign under the feet shows a hazard that waits
+  while its player aims. Cards and the A/B page add up kinds that can hit together, Wet and Oiled included; two mists show their rates without a sum.
+- **Books, watching, fairer duel starts, bots that vary their shots and the drop-in after five seconds** come to the desktop with this version. They are described below, as they reached the browser.
+- **The lobby's aiming tips are measured.** All 45 are fired from both starts on four seeds, up to 2° beside and with 4 points of power more or less, in the regular checks (`opening_tips`). Where no safe shot exists the card gives general advice.
+- **Checks:** the full release checks passed on `0a35d4bd` (run 52109000121): all eleven browser suites, the client and headless tests, lints and the web build. Replays and element map recorded again with the final rules.
 
-**On top of v0.43.0 in the browser** from 2026-12-27 (same `sim_id`, so no tag; desktop gets it with the next version):
+**On top of v0.43.0 in the browser** from 2026-12-27 (same `sim_id`, so no tag; desktop gets it with v0.44.0):
 
 - **One list of books, with room for 128** (2026-12-26). The Workshop opens with the five ready-made books, and every book can be changed, renamed, copied, moved and removed. An untouched
   ready-made book follows changes to its recipes; an edited one is the player's own, and Reset or Add again brings the original back. The limit of 128 counts saved books, not untouched ready-made ones, and
