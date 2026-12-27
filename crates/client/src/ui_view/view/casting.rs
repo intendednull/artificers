@@ -103,6 +103,9 @@ fn dial_name<'a>(
     truncate_chars(label, max_chars)
 }
 
+mod names;
+pub(super) use names::name_width;
+
 pub(super) fn dock(
     parent: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -119,6 +122,22 @@ pub(super) fn dock(
     } else {
         (width - 77.) / 8.
     };
+    let phone = compact.then(|| {
+        let mut labels = [""; sim::SLOTS];
+        for (_, id, button) in items {
+            if let Some(i) = id
+                .as_str()
+                .strip_prefix("btn.hud.spell.")
+                .and_then(|s| s.parse::<usize>().ok())
+                && let Some(label) = labels.get_mut(i)
+            {
+                *label = strip_key_prefix(&button.label);
+            }
+        }
+        // The title has 96% of the width between the two 1 px borders.
+        let room = ((slot_w.max(ui::MIN_TOUCH_TARGET as f32).floor() - 2.) * 0.96).floor();
+        names::shortcuts(labels, ctx.custom_titles, room)
+    });
     let alpha = if dim { 0.68 } else { 1. };
     let metal = &t.metal;
     parent
@@ -250,12 +269,31 @@ pub(super) fn dock(
                             ));
                         });
                     }
-                    let icon_size = if compact {
+                    let label = strip_key_prefix(&button.label);
+                    let others = items
+                        .iter()
+                        .filter(|(_, key, _)| key != id)
+                        .map(|(_, _, node)| strip_key_prefix(&node.label));
+                    let name = if let Some(name) = index.and_then(|i| phone.as_ref()?.get(i)) {
+                        name.clone()
+                    } else {
+                        dial_name(
+                            label,
+                            ((slot_w - 13.) / 7.35).clamp(10., 21.) as usize,
+                            others,
+                        )
+                    };
+                    let two_lines = compact && name.contains('\n');
+                    let icon_size = if two_lines {
+                        15.
+                    } else if compact {
                         if cooling { 15. } else { 18. }
                     } else {
                         22.
                     };
-                    let socket_size = if compact {
+                    let socket_size = if two_lines {
+                        20.
+                    } else if compact {
                         if cooling { 22. } else { 24. }
                     } else {
                         30.
@@ -361,22 +399,10 @@ pub(super) fn dock(
                             ImageNode::new(t.down_arrow.clone()).with_color(edge),
                         ));
                     }
-                    let max_chars = if compact {
-                        ((slot_w - 10.) / 6.3).clamp(6., 11.) as usize
-                    } else {
-                        ((slot_w - 13.) / 7.35).clamp(10., 21.) as usize
-                    };
-                    face.spawn((
-                        Text::new(dial_name(
-                            strip_key_prefix(&button.label),
-                            max_chars,
-                            items
-                                .iter()
-                                .filter(|(_, key, _)| key != id)
-                                .map(|(_, _, node)| strip_key_prefix(&node.label)),
-                        )),
-                        TextLayout::no_wrap(),
-                        t.body_font_px(if compact { 11.5 } else { 13. }),
+                    let mut title = face.spawn((
+                        Text::new(name),
+                        TextLayout::no_wrap().with_justify(Justify::Center),
+                        t.body_font_px(if compact { 11. } else { 13. }),
                         TextColor(if cooling && !dim {
                             t.ash.mix(&ink, 0.5)
                         } else {
@@ -388,10 +414,13 @@ pub(super) fn dock(
                             ..default()
                         },
                     ));
+                    if two_lines {
+                        title.insert(bevy::text::LineHeight::Px(11.));
+                    }
                     face.spawn((
                         Node {
                             position_type: PositionType::Absolute,
-                            bottom: Val::Px(3.),
+                            bottom: Val::Px(if two_lines { 0. } else { 3. }),
                             width: Val::Percent(if selected { 58. } else { 24. }),
                             height: Val::Px(2.),
                             ..default()
