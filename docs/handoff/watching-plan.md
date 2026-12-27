@@ -138,7 +138,7 @@ come back with `Watch` and a new proof.
 | watching | 10 s after `Over` or `Desynced` | closed |
 
 - **Asked connections live in their own short list**, not in `conns`: at most 16.
-- **Who makes room** (`RoomHost::accept`; *to be confirmed*). Unproven connections are sockets before their first message and asked connections, both together. When all 32 sockets of a room are taken, or 16 connections are being asked, a new one
+- **Who makes room** (`RoomHost::accept`). Unproven connections are sockets before their first message and asked connections, both together. When all 32 sockets of a room are taken, or 16 connections are being asked, a new one
   gets in, and the oldest unproven connection of the address that has the most of them in this room goes; on a tie the oldest of all. An asked one is closed with `RateLimited`. Players and watchers never make room. So a flood pushes out only itself.
   `RoomHost` gets an opaque origin with each connection for this (IPv6 by its /56), the same function as for the other socket limits; it is never sent or logged.
 - **A watcher is a `Conn` with a new internal role `Watcher`.** At most `MAX_SPECTATORS` (8), counted apart from players. One per member: a new valid proof closes the older connection.
@@ -242,7 +242,7 @@ Names are suggestions. "Untouched" means: the same log, lobby, admin, deadline a
 Also, for the ticket: `a_repeated_offer_after_a_lost_answer_is_ready`; `the_same_room_is_watchable_again`, announced by another member too, and after another room was announced and answered in between; `a_wrong_ticket_does_not_block_the_right_one`; `one_room_always_gets_one_key`; `a_silent_room_server_does_not_delay_the_party`; `watchers_leave_when_the_party_is_gone`; and over
 sockets with two and three relays: the room moves while the party waits, the party moves while waiting with and without the first call having worked, and both at once. For the limits: `a_friend_gets_a_place_in_the_end`,
 `four_friends_who_start_at_once_are_still_there_after_five_minutes` (all four new, watching within 2 s of joining, asked again every 60 s, room and party on two machines with the clock moved by the test),
-`a_returning_player_gets_in_whatever_else_connects` (all 32 sockets taken, 8 watchers, new sockets and new `Watch` all the time from one address, the player's `Hello` 300 ms after connecting from another),
+`a_returning_player_gets_in_whatever_else_connects` (all 32 sockets taken, 8 watchers, new sockets and new `Watch` from one address as fast as the test can open and close them, the player's `Hello` 300 ms after connecting from another),
 `a_friend_gets_in_whatever_else_connects` (the same with 7 watchers and a friend's proof after 300 ms), both again with the flood spread over several addresses, fewer than there are places; `the_fullest_address_makes_room`, with a tie,
 `one_guest_takes_at_most_six_places`, `one_guest_gets_four_signatures_at_once`, `an_open_socket_at_the_end_of_the_empty_time`, and silent sockets one after the other, with the room closed by 160 s.
 
