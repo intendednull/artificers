@@ -260,7 +260,7 @@ Material(
   aux: Budget(4),                                // None | Lifetime(min, max, on_expire) | Decay(p, on_expire) | Budget(n)
   surface: None,                                 // solids: Some((friction: 20, bounce: 0))
   stain: Some((kind: Corroding, rate: 12)),      // gauge points per contact tick
-  contact_damage: Some((per_tick: 3, kind: Corrode)),        // health in each damage tick, see below
+  contact_damage: Some((per_tick: 7, kind: Corrode)),        // health in each damage tick, see below
   rubble: None, collapses: false,
   render: (palette: ["#7CFC00", "#66E000", "#93FF2B", "#58C800"], emissive: 40, edge: Soft, anim: Bubble),
   obs: (priority: 8, hazard: Corrode),           // drives downsampling and hazard summaries (§5.2)
