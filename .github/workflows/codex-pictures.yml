@@ -1,0 +1,53 @@
+name: Codex pictures
+
+# Takes the page that a release check built and walks the list of books with 3, 12 and 60 of them, for pictures. Only for its own branch.
+on:
+  push:
+    branches: [wip/codex-pictures-2]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  pictures:
+    name: Pictures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: '52055300305'
+          github-token: ${{ github.token }}
+      - name: Walk
+        shell: bash
+        env:
+          ARTIFICERS_NO_AUDIO: '1'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '3'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':71'
+        run: |
+          "$XVFB" :71 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 3; kill -0 $!
+          mkdir -p shots; code=0
+          for walk in "--books" "--books --mobile --size 844x390" "--books --mobile --size 800x360" "--spell-links" "--spell-links --mobile"; do
+            echo "== $walk"
+            timeout 420 nix develop .#browser --command node scripts/ui-walk.mjs $walk --dist out/dist --shots shots || code=1
+          done 2>&1 | tee shots/walks.log
+          ! grep -qE '^FAIL|^  FAIL' shots/walks.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: '!cancelled()'
+        with:
+          name: pictures
+          path: shots
+          retention-days: 1
