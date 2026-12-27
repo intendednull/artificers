@@ -1440,6 +1440,35 @@ fn a_status_and_a_warning_never_move_the_players_on_a_phone() {
 }
 
 #[test]
+fn the_combination_result_has_a_solid_backing_over_the_flask() {
+    for (size, layout) in [
+        (Vec2::new(667., 375.), LayoutMode::CompactTouch),
+        (Vec2::new(1280., 720.), LayoutMode::Desktop),
+    ] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        c.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+        core::with(|core| *core = c);
+        let mut app = phone(size, default());
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut captions = world.query::<(&Bind, &Text, &ChildOf, &ComputedNode)>();
+        let (_, text, parent, ink) = captions
+            .iter(world)
+            .find(|(b, ..)| matches!(b.part, view::Part::ShotResult { .. }))
+            .expect("Try combos needs a result");
+        let strip = world.get::<ComputedNode>(parent.parent()).unwrap();
+        let bg = world.get::<BackgroundColor>(parent.parent()).unwrap();
+        assert_eq!(bg.0, world.resource::<Theme>().void);
+        assert!(!text.is_empty() && strip.size.x >= ink.size.x + 12. && strip.size.y >= ink.size.y);
+    }
+}
+
+#[test]
 fn shot_result_is_below_the_live_cavern_on_a_phone() {
     for (w, h) in [(667., 375.), (844., 390.)] {
         let mut c = core::Core::with_mode(Mode::Real);
