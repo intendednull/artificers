@@ -1,0 +1,64 @@
+name: Watching pictures
+on:
+  push:
+    branches: [wip/watching-pictures]
+permissions:
+  contents: read
+concurrency:
+  group: watching-pictures
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  ARTIFICERS_NO_AUDIO: '1'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+jobs:
+  pictures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+          browser: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-web
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - name: Build page and relay
+        shell: bash
+        run: |
+          nix develop --command trunk build --release --cargo-profile web --dist out/dist
+          nix develop --command cargo build -p relay
+      - name: Take pictures
+        shell: bash
+        env:
+          DISPLAY: ':88'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '3'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          export RELAY_BIN=$PWD/target/debug/relay
+          "$XVFB" :88 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & display=$!
+          trap 'kill "$display" 2>/dev/null || true' EXIT
+          sleep 2
+          failed=0
+          for layout in desktop phone; do
+            args=(--size 1280x720)
+            if [[ $layout == phone ]]; then args=(--mobile --size 844x390); fi
+            nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --watching --shots "pictures/$layout" "${args[@]}" || failed=1
+          done
+          exit "$failed"
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: watching-pictures
+          path: pictures
+          retention-days: 1
