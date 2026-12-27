@@ -91,7 +91,7 @@ still shown to all players.
 | Party moves after the 200 | S and the room that answered go with it |
 | Both at once | both of the above, in either order |
 | Handoff refused, versions differ | both stay where they are until `kill_timeout` (section 8) |
-| Party's server is gone without a handoff | nobody can sign, so watchers are out within 2 minutes. Watching returns with the next match |
+| Party's server is gone without a handoff | S is gone, so nobody can sign and watchers are out within 2 minutes. A revived party has a new S and gets 409 for this room; watching returns with the next match |
 | Room's server is gone | the match is gone. The party stops trying after 2 minutes |
 
 ## 4. Messages (append only; the order is the wire tag)
@@ -138,9 +138,8 @@ come back with `Watch` and a new proof.
 | watching | 10 s after `Over` or `Desynced` | closed |
 
 - **Asked connections live in their own short list**, not in `conns`: at most 16. When it is full, the oldest is closed with `RateLimited` and the new one is let in.
-- **When all 32 sockets of a room are taken** (`RoomHost::accept`), a new one always gets in, and somebody makes room: if fewer than 8 sockets are waiting for their first message, the oldest asked connection (closed with
-  `RateLimited`), otherwise the oldest of those waiting. If one kind has none, the other. So a returning player always has at least 8 places before the `Hello`, and silent sockets alone can't push out a friend who is being asked.
-  Players and watchers never make room.
+- **When all 32 sockets of a room are taken** (`RoomHost::accept`), a new one always gets in and the oldest makes room: asked connections and sockets before their first message together, by the time they connected. An asked
+  connection is closed with `RateLimited`. Players and watchers never make room. With 6 players and 8 watchers 18 places remain, so a returning player or a friend loses theirs only if 18 newer sockets come before their answer.
 - **A watcher is a `Conn` with a new internal role `Watcher`.** At most `MAX_SPECTATORS` (8), counted apart from players. One per member: a new valid proof closes the older connection.
 - **An allowlist at the top of `handle`:** for a `Watcher` only `Ping`, `WatchProof` and, in a live room, `SnapshotReject`. Everything else closes it. Do not rely on checks in the single handlers.
 - **Watching needs a running match:** `Playing`, or `Live` without an open session. The room checks that after the proof and answers `InProgress` for a lobby or an open session, where the
@@ -241,7 +240,8 @@ Names are suggestions. "Untouched" means: the same log, lobby, admin, deadline a
 Also, for the ticket: `a_repeated_offer_after_a_lost_answer_is_ready`; `the_same_room_is_watchable_again`, announced by another member too, and after another room was announced and answered in between; `a_wrong_ticket_does_not_block_the_right_one`; `one_room_always_gets_one_key`; `a_silent_room_server_does_not_delay_the_party`; `watchers_leave_when_the_party_is_gone`; and over
 sockets with two and three relays: the room moves while the party waits, the party moves while waiting with and without the first call having worked, and both at once. For the limits: `a_friend_gets_a_place_in_the_end`,
 `four_friends_who_start_at_once_are_still_there_after_five_minutes` (all four new, watching within 2 s of joining, asked again every 60 s, room and party on two machines with the clock moved by the test),
-`a_returning_player_gets_in_whatever_else_connects` (all 32 sockets taken, 8 watchers, new sockets and new `Watch` all the time, the player's `Hello` 300 ms after connecting), `silent_sockets_do_not_push_out_a_friend_being_asked`,
+`a_returning_player_gets_in_whatever_else_connects` (all 32 sockets taken, 8 watchers, new sockets and new `Watch` all the time, the player's `Hello` 300 ms after connecting),
+`a_friend_gets_in_whatever_else_connects` (the same with 7 watchers and a friend's proof 300 ms after connecting), `the_oldest_unproven_socket_makes_room`,
 `one_guest_takes_at_most_six_places`, `one_guest_gets_four_signatures_at_once`, `an_open_socket_at_the_end_of_the_empty_time`, and silent sockets one after the other, with the room closed by 160 s.
 
 Also: a handoff in mid-match with a watcher who comes back; old handoff versions refused; the new frames in the existing fuzz tests; limits on both sides of each number in section 11.
@@ -257,7 +257,7 @@ Also: a handoff in mid-match with a watcher who comes back; old handoff versions
 | `SignWatch` per member | burst 4, 1 per 5 s | Empty room, watchers or not | 150 s, 10 s more for an opening socket |
 | First signatures for a room, of all who joined less than 2 minutes ago together | 4, then 1 per 60 s | Setting the key | 1.5 s a call, 2 minutes in all |
 | `OfferWatch` per member | 1 per 5 s | Calls to set a key, per party | 1 at a time, 1 a second |
-| Sockets per room | 32 | Kept for sockets before their first message | 8 |
+| Sockets per room | 32, the oldest unproven one makes room | | |
 | Name | 16 characters, 64 bytes | Delay in a Live Trial | 5 s |
 
 **Signatures.** Every signature uses the member's own allowance. A member's FIRST signature for a room also uses the shared one, if that member joined less than 2 minutes ago. Renewals and reconnects never touch the shared allowance,
