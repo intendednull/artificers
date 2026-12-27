@@ -42,6 +42,8 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
 
   // Boots from the browser's own store. A test reset of the page would only keep things in memory.
   const reload = async () => {
+    // The store writes half a second after the last change.
+    await sleep(1500);
     await evaluate('window.__previousBooksPage = true');
     await send('Page.reload', {ignoreCache: true});
     const until = Date.now() + 60000;
@@ -104,7 +106,6 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
   const saved = list(nodes);
   await tap('btn.codex.close');
   await tap('btn.craft.save_back');
-  await sleep(1500);
   await reload();
   await tap('station.hub.crafting');
   nodes = await tap('btn.craft.books');

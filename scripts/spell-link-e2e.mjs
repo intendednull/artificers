@@ -80,6 +80,8 @@ export async function spellLinks({send, evaluate, ui, synced, runStep, checkLayo
   let snap = await pasted(recipe);
   assert(!snap.nodes['btn.combo.use'] && await book() === before,'A link interrupted editing');
   await tap('btn.craft.save_back');
+  // The added book is stored half a second later. Then the page may go.
+  await sleep(1500);
   snap = await fresh(recipe);
   assert(snap.nodes['btn.combo.a']?.selected && snap.nodes['btn.combo.mine']?.label === 'Next book','Boot comparison');
   assert(await evaluate('!location.hash && new URL(location.href).searchParams.has("sample")'),'Query not preserved');
