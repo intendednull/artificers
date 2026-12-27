@@ -1042,7 +1042,7 @@ impl Workshop {
     fn apply(&mut self, replace: bool, at: u64) -> Result<String, String> {
         let (incoming, attention) = self.import.as_ref().ok_or("Choose a backup again.")?;
         let (mut result, skipped) = if replace {
-            (incoming.clone(), 0)
+            (incoming.clone(), Vec::new())
         } else {
             let (mut merged, report) = file::merge_with_mode(
                 &self.doc,
@@ -1055,7 +1055,8 @@ impl Workshop {
             if let Some(layout) = shelf::imported(&self.doc, incoming, &merged, &report) {
                 write_layout(&mut merged, &layout, at);
             }
-            (merged, report.skipped_over_cap.len())
+            let names = report.skipped_over_cap.into_iter().map(|e| e.name);
+            (merged, names.collect::<Vec<_>>())
         };
         drop_old_tombstones(&mut result);
         // The explicit import is authored here. Keep per-item stamps so a
@@ -1070,8 +1071,15 @@ impl Workshop {
         assign(&mut result, &self.attention);
         self.doc = result;
         self.import = None;
-        Ok(if skipped > 0 {
-            format!("Merged · {skipped} over the library limit.")
+        Ok(if !skipped.is_empty() {
+            let mut names = skipped[..skipped.len().min(3)].join(", ");
+            if skipped.len() > 3 {
+                names.push_str(&format!(" and {} more", skipped.len() - 3));
+            }
+            let n = skipped.len();
+            format!(
+                "Merged · {n} over the library limit: {names}. Make room, then merge this file again."
+            )
         } else if replace {
             "Backup restored.".into()
         } else {
@@ -1126,27 +1134,27 @@ impl Workshop {
             Op::Browse(delta) => vec![self.browse(delta)],
             Op::Export => {
                 let (files, lost) = self.export(at);
+                let note = match lost {
+                    0 => String::new(),
+                    1 => "1 damaged entry could not be saved.".into(),
+                    n => format!("{n} damaged entries could not be saved."),
+                };
+                // One file for each press. The browser reports each result, with this note.
                 #[cfg(target_arch = "wasm32")]
-                for (n, bytes) in files.iter().enumerate() {
+                {
+                    let parts: js_sys::Array = files
+                        .iter()
+                        .map(|f| js_sys::Uint8Array::from(f.as_slice()))
+                        .collect();
                     let name = self.doc.display_name().unwrap_or("Guest");
-                    let name = match n {
-                        0 => name.to_owned(),
-                        // In front, because a long name is cut.
-                        _ => format!("{}-{name}", n + 1),
-                    };
-                    web::export_profile(bytes, &name, file::PROFILE_FILE_EXT);
+                    web::export_profile(&parts, name, file::PROFILE_FILE_EXT, &note);
+                    vec![]
                 }
-                let mut text = String::new();
-                if files.len() > 1 {
-                    text = format!("The backup has {} files. Keep all of them.", files.len());
-                }
-                if lost > 0 {
-                    text.push_str(&format!(" {lost} damaged entries could not be saved."));
-                }
-                if text.is_empty() {
+                #[cfg(not(target_arch = "wasm32"))]
+                if files.len() < 2 && note.is_empty() {
                     vec![]
                 } else {
-                    vec![Event::Message(text.trim().into())]
+                    vec![Event::Message(format!("{} files. {note}", files.len()))]
                 }
             }
             Op::Pick => {
@@ -1307,7 +1315,7 @@ mod web {
         pub fn random_label(dst: &mut [u8]);
         pub fn take_boot() -> JsValue;
         pub fn save_profile(data: &[u8], creation: bool);
-        pub fn export_profile(data: &[u8], name: &str, ext: &str);
+        pub fn export_profile(parts: &js_sys::Array, name: &str, ext: &str, note: &str);
         pub fn pick_profile(limit: u32);
         pub fn cancel_profile_picker();
         pub fn profile_signal() -> u8;
@@ -2943,5 +2951,27 @@ mod tests {
         let (_, s) = load(&backup(&c));
         assert_eq!(names(&s), ["Followup", "Test 1", "Test 3", "Updated"]);
         assert_eq!(shown(&s).2, "Updated");
+    }
+
+    #[test]
+    fn a_merge_without_room_names_what_did_not_fit() {
+        let (mut w, _) = review_list(127);
+        let (mut other, mut s) = load(&[]);
+        for n in 0..5 {
+            save(
+                &mut other,
+                &mut s,
+                &format!("book.{n}"),
+                &book(&format!("Late {n}")),
+            );
+        }
+        w.preview(&backup(&other), now()).unwrap();
+        let note = w.apply(false, now()).unwrap();
+        assert!(note.contains("4 over the library limit: Late "), "{note}");
+        assert!(
+            note.contains(" and 1 more. Make room, then merge"),
+            "{note}"
+        );
+        assert_eq!(names(&load(&backup(&w)).1).len(), 128);
     }
 }
