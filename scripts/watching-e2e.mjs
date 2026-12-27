@@ -107,6 +107,8 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   await hit(spectator, 'btn.post.rematch');
   await until('watcher joined as a player', async () => (await views([host, spectator])).every(s =>
     lobby(s) && s.nodes['list.lobby.players']?.value?.startsWith('2/')));
+  await frames(spectator);
+  await shot(spectator, 'next-lobby');
   await hit(spectator, 'btn.lobby.leave');
   for (const p of all) requireState((await p.eval('window.__partyAudit()')).clean, 'Party privacy check failed');
 }
