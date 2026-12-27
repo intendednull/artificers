@@ -837,7 +837,7 @@ impl ScriptedSim {
                 *d += 12;
             }
         }
-        // Scripted: 2 turns, ticking down at the caster's own intro (so `CD: 1` next turn).
+        // Scripted: 2 turns, ticking down at the caster's own intro (so `1 turn` next turn).
         if let Some(cds) = self.cooldowns.get_mut(usize::from(seat))
             && let Some(c) = cds.get_mut(usize::from(wand))
         {

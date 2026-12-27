@@ -792,8 +792,11 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   scripts only cast at opponents, so 18 of 41 runes were in no book. First let a script spend a turn on a move, a wall or a trap when it has no good
   shot, as its entrant asks. Then play four at a table: longer matches and more than one threat give a wall or a trap time to pay off.
   Live Trials come later, because real-time play tests reactions more than book building.
-- **League checker, from the round 4 entrants** (2026-12-27): say why a job doesn't fire, as `no_cast_because` does for shots. Look at why move jobs hardly fire at 220 px on the range
-  although `stand` allows it, and whether the trap job's test is too strict: nobody laid one. Start the next dry run with [round 4's books](../playtests/league/organizer/sonnet-s1-after-round-4.md).
+- **League traps** (2026-12-27, SIM 44). The checker now gives a reason when a job doesn't fire, and counts a rival's whole turn beside a trap: the world stands while they walk and does its
+  harm afterwards. Without that a lava pool read 24 health instead of 84, and 0 instead of 60 for whoever stands still, and nobody bought a trap in round 4. The pilot's own test for a
+  trap is not too strict: on open ground a dozen mines and pools passed it in most of their tries. It does aim as near to the rival as it can, which is not where a mine does most: the best of its twelve aims cost a rival
+  50 to 67 health, the one it takes 14 to 43. Choosing the aim that bites most needs a new pilot name and a measurement. Round 4's books are the
+  [standing dry run](github-checks.md#a-rules-change-against-books-made-for-the-rules) now.
 - **League checker, from the round 3 entrants:** say why no shot was found (none in reach, or too risky); add a target behind a wall and one 30
   to 50 px away; keep measuring the other files when one is over budget; say that `damage_if_every_ray_lands` leaves out slams, falls and Gunpowder;
   and let the warning for a rune after a trigger say that the stage has no emitter.

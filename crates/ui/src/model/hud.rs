@@ -32,6 +32,29 @@ pub(super) fn live_seconds(ticks: u16) -> String {
 /// How long the 2-tap `Pass?` confirmation stays armed in `CompactTouch` (mobile spec §3.6, §7.1).
 pub const PASS_CONFIRM_MS: u32 = 1800;
 
+/// Effective per-shortcut waits after applying the Practice settings.
+/// A turn change or the brief global recovery can disable a ready button
+/// without putting that spell on cooldown.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DockCooldowns {
+    pub spells: [u8; sim::SLOTS],
+    pub swift: u8,
+    pub swift_used: bool,
+    pub live: bool,
+}
+
+impl DockCooldowns {
+    /// Full units in the accessible value, including at one.
+    pub fn label(&self, count: u8) -> String {
+        if count == 0 {
+            return "ready".into();
+        }
+        let unit = if self.live { "second" } else { "turn" };
+        let plural = if count == 1 { "" } else { "s" };
+        format!("{count} {unit}{plural}")
+    }
+}
+
 /// Exactly one action owns a new world gesture. A rejected selection has no fallback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CastSelection {
@@ -594,12 +617,21 @@ impl UiModel {
         self.layout == crate::LayoutMode::CompactTouch && !self.watching() && self.live_sidelined()
     }
 
-    /// A Live Trial cooldown in whole seconds, rounded up (`ready` at 0).
-    fn cooldown_label(&self, cd: u8) -> String {
-        if self.hud.facts.live.is_some() {
-            format!("{cd}s")
-        } else {
-            format!("CD: {cd}")
+    pub fn dock_cooldowns(&self) -> DockCooldowns {
+        let h = &self.hud;
+        DockCooldowns {
+            spells: if h.no_cooldowns {
+                [0; sim::SLOTS]
+            } else {
+                h.facts.spell_cooldowns
+            },
+            swift: if h.no_cooldowns {
+                0
+            } else {
+                h.facts.swift_cooldown
+            },
+            swift_used: h.facts.swift_used && !h.sandbox,
+            live: h.facts.live.is_some(),
         }
     }
 
@@ -1194,12 +1226,9 @@ impl UiModel {
             v.put(ids::HUD_DOCK_SPELLS, UiNode::new(Role::Panel, "Spells"));
             let hover = self.active_hover();
             let book = self.hud_book_ref();
+            let waits = self.dock_cooldowns();
             for w in 0..sim::SLOTS as u8 {
-                let cd = if h.no_cooldowns {
-                    0
-                } else {
-                    f.spell_cooldowns[usize::from(w)]
-                };
+                let cd = waits.spells[usize::from(w)];
                 let Some((spell, _)) = book.slot(w) else {
                     continue;
                 };
@@ -1214,16 +1243,12 @@ impl UiModel {
                 let mut spell_node = UiNode::new(Role::Button, label)
                     .on(act && cd == 0 && !recovering)
                     .sel(h.armed == CastSelection::Spell(w))
-                    .val(if cd > 0 {
-                        self.cooldown_label(cd)
-                    } else {
-                        "ready".to_owned()
-                    });
+                    .val(waits.label(cd));
                 spell_node.tooltip = Some(self.spell_tooltip(spell, &name, cd));
                 v.fam(ids::BTN_HUD_SPELL, usize::from(w), spell_node);
             }
-            let swift_cd = if h.no_cooldowns { 0 } else { f.swift_cooldown };
-            let swift_used = f.swift_used && !h.sandbox;
+            let swift_cd = waits.swift;
+            let swift_used = waits.swift_used;
             let swift_hint = self.keybinds.hint(KeyAction::Swift);
             let mut swift_node = UiNode::new(
                 Role::Button,
@@ -1236,10 +1261,8 @@ impl UiModel {
             .sel(h.armed == CastSelection::Swift)
             .val(if swift_used {
                 "USED".to_owned()
-            } else if swift_cd > 0 {
-                self.cooldown_label(swift_cd)
             } else {
-                "ready".to_owned()
+                waits.label(swift_cd)
             });
             swift_node.tooltip = Some(self.swift_tooltip(swift_cd, swift_used));
             v.put(ids::BTN_HUD_UTILITY, swift_node);
@@ -2653,6 +2676,39 @@ mod tests {
         assert!(!s.nodes.contains_key(&ids::CANVAS_WARDROBE_GRID.id()));
         m.update(UiAction::Click(ids::BTN_WARDROBE_SAVE_BACK.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
+    }
+
+    #[test]
+    fn the_dock_names_the_actual_unit_and_honours_practice_settings() {
+        let mut m = local_action_model();
+        let display = |m: &UiModel| {
+            let snap = m.view();
+            [
+                ids::BTN_HUD_SPELL.at(0).unwrap(),
+                ids::BTN_HUD_SPELL.at(1).unwrap(),
+                ids::BTN_HUD_SPELL.at(2).unwrap(),
+                ids::BTN_HUD_UTILITY.id(),
+            ]
+            .map(|id| snap.nodes[&id].value.clone().unwrap())
+        };
+        let mut f = m.hud_facts().clone();
+        f.spell_cooldowns[0] = 1;
+        f.spell_cooldowns[1] = 3;
+        f.swift_cooldown = 2;
+        m.update(UiAction::HudFacts(Box::new(f.clone())));
+        assert_eq!(display(&m), ["1 turn", "3 turns", "ready", "2 turns"]);
+        f.phase = Some(TurnPhase::Sandbox);
+        f.live = Some(crate::HudLive {
+            lives: 3,
+            recovery_ticks: 12,
+            ..Default::default()
+        });
+        m.update(UiAction::HudFacts(Box::new(f)));
+        assert_eq!(display(&m), ["1 second", "3 seconds", "ready", "2 seconds"]);
+        assert!(!m.view().nodes[&ids::BTN_HUD_SPELL.at(2).unwrap()].enabled);
+        m.hud.no_cooldowns = true;
+        m.bump_view();
+        assert_eq!(display(&m), ["ready"; 4]);
     }
 
     #[test]

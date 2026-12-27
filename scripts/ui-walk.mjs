@@ -1001,7 +1001,9 @@ function checkLiveHud(snap) {
   // Swift tooltip must still report the actual wait in seconds.
   const ids = Array.from({ length: 7 }, (_, i) => 'btn.hud.spell.' + i);
   for (const id of [...ids, 'btn.hud.utility']) {
-    const tip = snap.nodes[id]?.tooltip;
+    const {value, tooltip: tip} = snap.nodes[id] ?? {};
+    if (value !== 'ready' && !/^(?:1 second|(?:[2-9]|[1-9]\d+) seconds)$/.test(value))
+      throw Error(id + ' lacks a Live countdown in seconds: ' + value);
     const labels = [tip?.summary, ...(tip?.chips ?? [])].join(' ');
     if (id === 'btn.hud.utility') {
       if (!/\bCooldown \d+(?:\.\d+)?s\b/.test(labels) || /\b\d+[ -]turns?\b/.test(labels))

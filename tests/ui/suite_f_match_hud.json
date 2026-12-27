@@ -77,7 +77,7 @@
     {"wait": {"until": {"node": "hud.phase", "value": "action"}, "timeout_ms": 2000}},
     {"wait": {"until": {"node": "hud.banner.turn", "value": "Your Turn"}, "timeout_ms": 15000}},
     {"wait": {"until": {"node": "hud.phase", "value": "action"}}},
-    {"expect": {"node": "btn.hud.spell.0", "enabled": false, "selected": false, "value_contains": "CD: 1"}},
+    {"expect": {"node": "btn.hud.spell.0", "enabled": false, "selected": false, "value": "1 turn"}},
     {"expect": {"node": "btn.hud.spell.1", "enabled": true, "selected": true}},
     {"expect": {"node": "hud.artificer.0.hp", "value": "108"}},
     {"do": "key", "key": "Digit1"},

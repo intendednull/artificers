@@ -647,6 +647,111 @@ fn check_rail(cases: &[(Vec2, SafeAreaInsets, usize)]) {
     }
 }
 
+#[test]
+fn a_live_wait_and_a_turn_wait_share_the_cooling_frame_and_clock() {
+    let mut c = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut c, 0);
+    c.manual_clock = true;
+    let base = c.shell.model.hud_facts().clone();
+    core::with(|core| *core = c);
+    for (width, height, side, layout) in [
+        (667., 375., 0., LayoutMode::CompactTouch),
+        (667., 375., 44., LayoutMode::CompactTouch),
+        (844., 390., 0., LayoutMode::CompactTouch),
+        (1280., 720., 0., LayoutMode::Desktop),
+    ] {
+        let safe = SafeAreaInsets {
+            left: side,
+            right: side,
+            ..default()
+        };
+        core::with(|c| {
+            c.layout_override = Some(layout);
+            c.safe_area = safe;
+            c.synced = false;
+        });
+        let mut app = phone(Vec2::new(width, height), safe);
+        for live in [true, false] {
+            let mut f = base.clone();
+            f.phase = Some(if live {
+                sim::TurnPhase::Sandbox
+            } else {
+                sim::TurnPhase::Action
+            });
+            f.live = live.then_some(HudLive {
+                lives: 3,
+                ..default()
+            });
+            f.spell_cooldowns = [1, 3, 0, 0, 0, if live { 60 } else { 5 }, 0];
+            f.swift_cooldown = 2;
+            f.swift_used = false;
+            core::with(|c| c.shell.model.update(UiAction::HudFacts(Box::new(f))));
+            for _ in 0..3 {
+                app.update();
+            }
+            let world = app.world_mut();
+            let mut tags = world.query::<(Entity, &view::QaTag)>();
+            let t = world.resource::<Theme>();
+            let cooling = t.metal.plate(metalwork::Finish::Cooling).image;
+            let rect = |e| {
+                rect_of(
+                    world.get::<ComputedNode>(e).unwrap(),
+                    world.get::<UiGlobalTransform>(e).unwrap(),
+                )
+            };
+            for (slot, turns, seconds) in [
+                (0, "1 turn", "1s"),
+                (1, "3 turns", "3s"),
+                (5, "5 turns", "60s"),
+            ] {
+                let id = ids::BTN_HUD_SPELL.at(slot).unwrap();
+                let (tile, _) = tags.iter(world).find(|(_, tag)| tag.0 == id).unwrap();
+                let what = format!("{width} cut {side} {id} live={live}");
+                assert_eq!(
+                    world.get::<ImageNode>(tile).unwrap().image,
+                    cooling,
+                    "{what}"
+                );
+                let expected = if live {
+                    seconds
+                } else if layout == LayoutMode::Desktop {
+                    turns
+                } else {
+                    &turns[..1]
+                };
+                let mut todo = vec![tile];
+                let (mut clock, mut label) = (None, None);
+                while let Some(e) = todo.pop() {
+                    if let Some(children) = world.get::<Children>(e) {
+                        todo.extend(children.iter());
+                    }
+                    if world
+                        .get::<ImageNode>(e)
+                        .is_some_and(|img| img.image == t.small_clock)
+                    {
+                        clock = Some(rect(e));
+                    }
+                    if world.get::<Text>(e).is_some_and(|text| text.0 == expected) {
+                        label = Some(rect(e));
+                    }
+                }
+                let (clock, label) = (clock.expect(&what), label.expect(&what));
+                assert!(
+                    clock.intersect(label).is_empty(),
+                    "{what}: clock over {label:?}"
+                );
+                for r in [clock, label] {
+                    assert!(
+                        rect(tile).contains(r.min) && rect(tile).contains(r.max),
+                        "{what}: {r:?} outside {:?}",
+                        rect(tile)
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Every ready-made spell on the real match screen. What a narrow phone leaves out is only what
 /// comes last: never the price or the damage.
 #[test]
@@ -785,6 +890,17 @@ fn a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell() {
                         .unwrap_or_else(|| panic!("{at}: missing tile"));
                     let label = check(text);
                     assert!((1..=2).contains(&label.lines().count()), "{at}: {label}");
+                    let tile = rect(world.get::<ChildOf>(text).unwrap().parent());
+                    let gap = tile.max.y - rect(text).max.y;
+                    if label.contains('\n') {
+                        assert!(gap >= 5., "{at}: {label:?} only {gap}px above the trim");
+                    } else {
+                        // The one-line name remains centred with its 24 px socket and 1 px gap.
+                        assert!(
+                            (rect(text).center().y - tile.center().y - 12.5).abs() <= 1.,
+                            "{at}: moved {label}"
+                        );
+                    }
                     assert!(
                         label.starts_with(full.chars().next().unwrap()),
                         "{at}: {label}"

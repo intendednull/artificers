@@ -223,7 +223,7 @@
     {"wait": {"until": {"node": "hud.banner.turn", "value_contains": "Easy Bot"}, "timeout_ms": 15000}},
     {"wait": {"until": {"node": "hud.banner.turn", "value": "Your Turn"}, "timeout_ms": 15000}},
     {"wait": {"until": {"node": "hud.phase", "value": "action"}}},
-    {"expect": {"node": "btn.hud.spell.0", "enabled": false, "selected": false, "value_contains": "CD: 1"}},
+    {"expect": {"node": "btn.hud.spell.0", "enabled": false, "selected": false, "value": "1 turn"}},
     {"expect": {"node": "btn.hud.spell.1", "enabled": true, "selected": true}},
 
     {"note": "Pause releases holds, opens cheatsheet/settings, forfeits cleanly to Post-Match & Rematch."},
