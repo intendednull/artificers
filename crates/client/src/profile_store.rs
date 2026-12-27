@@ -2254,4 +2254,52 @@ mod tests {
             b.state
         );
     }
+
+    #[test]
+    fn review_legacy_128_books_all_survive_a_rename_and_reload() {
+        let (mut w, _) = review_list(128);
+        w.doc.fields.retain(|f| f.key != file::FIELD_CODEX);
+        let (mut w, mut s) = load(&backup(&w));
+        let mut before = names(&s);
+        assert_eq!(before.len(), 128);
+        save(&mut w, &mut s, "book.127", &book("Still here"));
+        before[127] = "Still here".into();
+        let (_, after) = load(&backup(&w));
+        assert_eq!(names(&after), before);
+        assert_eq!(shown(&after).2, "Test 0");
+    }
+
+    #[test]
+    fn review_independent_removals_in_two_tabs_stay_removed() {
+        let (mut a, _) = load(&[]);
+        let (mut b, _) = load(&[]);
+        let defaults = ui::codex::Codex::fresh(&crate::play::real_catalog());
+        let mut ma: Wire = proto::decode(&defaults.wire(&defaults, 0)).unwrap();
+        let mut mb = ma.clone();
+        ma.removed.push(ma.entries.remove(2).origin.unwrap());
+        mb.removed.push(mb.entries.remove(4).origin.unwrap());
+        let at = now();
+        a.keep_books(&proto::encode(&ma), at).unwrap();
+        b.keep_books(&proto::encode(&mb), at + 1).unwrap();
+        let result = b.reconcile(&[], &backup(&a), at + 2).unwrap();
+        let (_, list, _) = shown(&load(&result).1);
+        assert_eq!(list, ["Ignis", "Volta", "Geoclast"]);
+    }
+
+    #[test]
+    fn review_file_full_without_field_space_can_still_export_the_session() {
+        let (mut w, _) = review_list(2);
+        w.doc.fields.clear();
+        for key in 100..100 + file::MAX_FIELDS as u16 {
+            set_field(&mut w.doc, key, vec![1], now());
+        }
+        let (mut w, mut s) = load(&backup(&w));
+        save(&mut w, &mut s, "book.1", &book("Changed"));
+        assert!(
+            file::encode(&w.doc, now()).is_ok(),
+            "{} fields, {}",
+            w.doc.fields.len(),
+            w.state
+        );
+    }
 }
