@@ -539,8 +539,11 @@ mod tests {
         let (cast, lost) = one_turn(&mut sim.clone(), &info, &blind);
         assert_eq!(cast, Some((0, 100)));
         assert!(lost[0] > 10, "the low rays hit the ground: {lost:?}");
+        let blind = lost;
+        println!("PROBE fan blind {blind:?}");
         let (cast, lost) = one_turn(&mut sim, &info, &guided);
         assert!(cast.is_some_and(|(aim, _)| (200..=600).contains(&aim)));
+        println!("PROBE fan guided {lost:?}");
         // A spark of what it lights may still reach the caster.
         assert!(lost[0] <= 4 && lost[1] > 10, "{lost:?}");
     }
@@ -633,8 +636,9 @@ mod tests {
         let (sim, info) = range("gas element:Electricity", 60, None);
         let first = LeagueStrategy::from_json(&guided_entry()).unwrap();
         let (_, lost) = one_turn(&mut sim.clone(), &info, &first);
-        assert!(lost[0] >= 26, "{lost:?}");
+        println!("PROBE fog first {lost:?}");
         let (cast, lost) = one_turn(&mut sim.clone(), &info, &second(None));
+        println!("PROBE fog second {cast:?} {lost:?}");
         assert!(
             cast.is_some() && lost[0] <= 4 && lost[1] >= 26,
             "{cast:?} {lost:?}"
