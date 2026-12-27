@@ -166,6 +166,18 @@ Vial, Volta, Zephyr).
 | Native online | `harness --features online` `join_e2e` (`artificers-cli host` / `artificers-cli join`) | |
 | Relay deploy image | `scripts/stage-deploy.sh --smoke` (local Docker) | Before every deploy |
 
+### Party watching, turn matches
+
+- `proto/tests/watching.rs` exercises forged and replayed proofs, every message while asked and
+  admitted, visibility, replacement, timeouts, capacity, handoff, seat and quorum isolation.
+  Party unit tests cover who can offer and sign, signature limits and key removal.
+- `relay/tests/watching.rs` exercises reconnect at capacity, a kick across two relays and idle
+  shutdown over WebSockets. `net/tests/session.rs` checks convergence after watcher reconnect.
+- `scripts/ui-walk.mjs --watching` uses two players and a watcher. The friends and friends-phone
+  release parts include this walk. It checks names, casting controls, reload, leaving, turn hashes,
+  the result and joining the next room. Phone pictures cover 844×390 and 667×375.
+- Uncovered here are physical phones and delayed Live Trial viewing.
+
 ## 2. Live agent playtests
 
 | Round | Method | Coverage |

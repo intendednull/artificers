@@ -11,6 +11,13 @@ an issue. Recheck with another scripted seat or agent. File a missing reproducti
 the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
+
+**Watching regression watch.** A spectator Hello previously admitted an invisible viewer with a
+room code. Removing the last owned lobby seat could also leave a hidden connection. Keep
+`a_spectator_hello_is_refused_outside_local_rooms` and
+`a_player_who_gives_up_the_seat_does_not_stay` in the protocol sweep. A watcher with no seat
+must never inherit a rival's casting HUD. Check `a_watcher_has_no_spell_row_no_aim_and_no_cooldowns`
+and the friends walks.
 - **Stranded without fuel (#33ef8500).** An empty tank left no way up. Check a jump from the ground, off a ledge, on landing and in water, on every input. A tap must not burn fuel and a held press must still fly.
 - **Falls that did nothing.** Two landings in five passed without a sound, dust or damage: the fall ended exactly on the ground, or the ground formed under the body between ticks. Every fall over 70 px now hurts. `a_fall_that_ends_exactly_on_the_ground_is_a_landing_too`, `ground_that_forms_under_a_falling_body_is_a_landing`.
 - **Hit by your own Ball (#988c09aa).** A fast caster could run into the back of their own shot. Cast forwards while running, flying and being thrown, at low power too. Shots that come back must still hurt.
