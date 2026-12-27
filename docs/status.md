@@ -9,8 +9,11 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**After v0.42.0** (same rules and protocol):
+**On top of v0.42.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **You see your party in the Lab.** Every friend has their name overhead in their colour and a short status while they are busy, such as "Crafting". Friends in Practice or a
+  match, with a hidden tab or offline are named ghosts by the portal; before, a hidden tab made a friend vanish after 30 seconds. The release checks walk three friends through
+  it on desktop and phone.
 - **One list of books, with room for 128** (2026-12-26). The Workshop opens with the five ready-made books, and every book can be changed, renamed, copied, moved and removed. An untouched
   ready-made book follows changes to its recipes; an edited one is the player's own, and Reset or Add again brings the original back. The limit of 128 counts every book in the list, and
   comes from the profile format: an older client refuses a profile with more. An import is always a new book, and so is a shared spell or example that a ready-made book has no points left for. The equipped book is saved now, and the

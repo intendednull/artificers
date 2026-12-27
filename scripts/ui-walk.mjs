@@ -40,6 +40,7 @@
 //   scripts/ui-walk.mjs --spell-links [--mobile]         incoming and copied single-spell links
 //   scripts/ui-walk.mjs --relay                          tests/ui/relay/ suites against the real relay
 //   scripts/ui-walk.mjs --shared-lab [--long]             three local guests, shared Practice, match and return
+//   scripts/ui-walk.mjs --shared-lab --meet               how soon friends see each other: link, code, match, reload
 //   scripts/ui-walk.mjs --shared-lab --mobile --size 800x360 --safe-area 0,44,16,44  touch guest and two desktops
 //   scripts/ui-walk.mjs --e2e [--shots DIR] [--full] [--live]  two browser contexts play a relay match
 //   scripts/ui-walk.mjs --p2p [--live] [--shots DIR]     two browser contexts play a serverless P2P match
@@ -78,7 +79,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['in-party', 'hub', 'welcome', 'shared-lab', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team', 'books'].includes(k);
+    const flag = ['in-party', 'hub', 'welcome', 'shared-lab', 'meet', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team', 'books'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -138,7 +139,9 @@ if (sharedLab) {
     throw Error('Use --shared-lab as a standalone walk');
   }
   const local = URL.parse(RELAY);
-  if (!local || local.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(local.hostname)
+  // --meet starts nothing but its own party, so it may also check the live game.
+  if (opt.meet && external && local?.protocol === 'https:' && local.origin === RELAY) { /* fine */ }
+  else if (!local || local.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(local.hostname)
       || local.origin !== RELAY) throw Error('--shared-lab requires an HTTP loopback relay origin');
 }
 
@@ -409,7 +412,7 @@ if (partyWalk) {
   let code = 1;
   try {
     code = await run({ send, evaluate, pageUrl: sharedLab ? baseUrl : pageUrl, shotDir, consoleErrors,
-      W, H, long: !!opt.long, mobile, safeArea, inspectLayout });
+      W, H, long: !!opt.long, meet: !!opt.meet, mobile, safeArea, inspectLayout });
   } finally {
     ws.close();
     proc.kill();

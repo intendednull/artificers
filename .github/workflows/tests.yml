@@ -1,0 +1,69 @@
+name: Tests
+
+# A selection of one branch's tests, for the hours before the release checks: `cargo nextest run ARGS` on one of GitHub's
+# free standard runners. No secrets, no deployment. docs/github-checks.md says how to start it.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch or commit to test
+        required: true
+      args:
+        description: "Arguments of cargo nextest run, such as: -p sim -p content restore"
+        default: '-p sim -p content'
+      shell:
+        description: Development shell; default has what the client needs
+        type: choice
+        options: [headless, default]
+        default: headless
+
+run-name: ${{ inputs.args }} (${{ inputs.branch }})
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: ${{ inputs.shell || 'headless' }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # The caches of the release checks, which only main saves.
+          prefix-key: ${{ inputs.shell == 'default' && 'v0-rust-release-client-client' || 'v0-rust-release-headless-headless' }}
+          add-job-id-key: false
+          cmd-format: nix develop .#${{ inputs.shell || 'headless' }} --command {0}
+          save-if: false
+      - name: Test
+        env:
+          ARGS: ${{ inputs.args }}
+          DEV_SHELL: ${{ inputs.shell || 'headless' }}
+        run: |
+          set -f
+          # Words, not shell code.
+          read -ra args <<< "$ARGS"
+          nix develop ".#$DEV_SHELL" --command cargo nextest run --no-fail-fast "${args[@]}" 2>&1 | tee out.txt
+          code=${PIPESTATUS[0]}
+          { echo '```'; grep -aE '^ +(FAIL|TIMEOUT|SIG[A-Z]+) |Summary|^.{0,9}error' out.txt | sed 's/\x1b\[[0-9;]*m//g' | sort -u | head -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
