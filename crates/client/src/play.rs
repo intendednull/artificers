@@ -306,7 +306,7 @@ fn build_catalog() -> Result<Catalog, String> {
 /// Give real damage and self-owns priority. Even a miss can light the
 /// arena, so use the rollback-corrected cast log before declaring a quiet round.
 fn highlight(rows: &[PostMatchRow], casts: &[ui::CastLogEntry]) -> String {
-    let landed = |r: &PostMatchRow| r.damage_dealt + r.env_damage;
+    let landed = PostMatchRow::total_damage;
     if let Some(r) = rows
         .iter()
         .max_by_key(|r| landed(r))
@@ -5120,6 +5120,7 @@ pub(crate) mod tests {
             spell_name: name.to_owned(),
             rune_chain: "".into(),
             damage: 0,
+            self_damage: 0,
             chain,
             knockouts: 0,
             is_ultimate: false,
