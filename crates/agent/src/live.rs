@@ -19,6 +19,7 @@ use crate::aim::ShotParams;
 use crate::footwork::{Brake, Care, Footwork, brakes, room_beside};
 use crate::stride::Stride;
 use crate::terrain::{GAS_BRINE_CONDUCT, MaterialRoles, SpellProfile, gas_at_artificer};
+use crate::way::Scout;
 use crate::{BotKind, MatchInfo, world};
 
 /// Shot previews a single decision may run (bounded work per decision).
@@ -58,6 +59,12 @@ const DETOUR_TICKS: u32 = 80;
 /// the air it is up to twice that, at one who stands still nothing.
 const EASY_WOBBLE: i32 = 200;
 
+/// How many px closer a rival seems for each life they have left.
+const LIFE_PX: i32 = 80;
+
+/// A rival in sight and this near is somebody to fight here.
+const SIGHT_PX: i32 = 300;
+
 /// Ticks between two looks at where the feet are going.
 const STEP_TICKS: u32 = 10;
 /// And from aiming to the next look.
@@ -93,6 +100,7 @@ pub struct LiveBot {
     /// Where it was a second ago, and until when it goes the other way because that got it nowhere.
     mark: (u32, Px),
     detour: u32,
+    scout: Scout,
     /// Getting out of its own cloud: until this tick, and which way.
     clear: (u32, i32),
 }
@@ -115,6 +123,7 @@ impl LiveBot {
             wish: None,
             mark: (0, Px { x: 0, y: 0 }),
             detour: 0,
+            scout: Scout::default(),
             clear: (0, 0),
         }
     }
@@ -143,6 +152,7 @@ impl LiveBot {
             self.held = None;
             self.stride = Stride::default();
             self.wish = None;
+            self.scout.start_again(tick);
             return TickInput {
                 act: self.pick_respawn(sim),
                 ..TickInput::default()
@@ -154,6 +164,15 @@ impl LiveBot {
                 self.steer(sim, me, &actors);
             } else if let Some((keys, dir)) = self.wish.take() {
                 self.set_out(sim, info, me, keys, dir);
+            } else {
+                let foes: Vec<ArtificerView> = rivals(me, &actors).copied().collect();
+                let patience = match self.kind {
+                    BotKind::Easy => 60,
+                    BotKind::Tactical => 20,
+                };
+                let pull = info.config.gravity.pct();
+                let above = self.tide_line(sim).filter(|&line| me.pos.y > line);
+                self.scout.think(sim, me, &foes, pull, patience, above);
             }
             return TickInput {
                 buttons: self.press(sim, me),
@@ -163,7 +182,26 @@ impl LiveBot {
         }
         self.next = tick + self.period() + u32::from(self.seat.0) % 3;
         self.look = tick + STEER_AFTER;
-        let foe = nearest(me, &actors);
+        // Whoever is in sight first, then the nearest and the liveliest. Without a shot for a while, the others in turn.
+        let mut foes: Vec<(bool, i32, &ArtificerView)> = rivals(me, &actors)
+            .map(|a| {
+                let far = world::dist(a.pos.x - me.pos.x, a.pos.y - me.pos.y);
+                let hidden = far > SIGHT_PX || world::line_of_sight(sim, me.pos, a.pos).is_some();
+                // Whoever has most lives left is worth going a little further for.
+                let lives = sim.live_life(a.id).map_or(0, |l| i32::from(l.lives));
+                (hidden, far - lives * LIFE_PX, a)
+            })
+            .collect();
+        foes.sort_by_key(|(hidden, far, a)| (*hidden, *far, a.id));
+        if foes.first().is_none_or(|(hidden, ..)| !hidden) {
+            self.scout.sees(tick);
+        }
+        let turn = usize::from(self.stalled / 2) % foes.len().max(1);
+        let foe = foes.get(turn).map(|f| f.2);
+        // Getting its breath back is not the same as finding nothing.
+        let ready = sim
+            .live_cooldowns(me.id)
+            .is_some_and(|(_, _, recovery)| recovery == 0);
         let mut cast = foe.and_then(|foe| self.pick_cast(sim, info, me, foe));
         if self.kind == BotKind::Easy
             && let (Some((_, aim, _)), Some(foe)) = (&mut cast, foe)
@@ -180,7 +218,16 @@ impl LiveBot {
                 self.aim = aim;
                 self.stalled = 0;
             }
+            None if !ready => {}
             None => self.stalled = self.stalled.saturating_add(1),
+        }
+        if cast.is_none()
+            && let Some(at) = self.scout.dig
+        {
+            cast = self.pick_dig(sim, info, me, at);
+            if let Some((_, aim, _)) = cast {
+                self.aim = aim;
+            }
         }
         if self.kind == BotKind::Tactical
             && let Some((slot, aim, _)) = cast
@@ -194,6 +241,16 @@ impl LiveBot {
             aim: self.aim,
             act: cast.map(|(slot, _, power)| Act::Cast { slot, power }),
         }
+    }
+
+    /// The height to stay above once the Lava Tide rises: Easy lets it come closer.
+    fn tide_line(&self, sim: &Sim) -> Option<i32> {
+        let room = match self.kind {
+            BotKind::Easy => 34,
+            BotKind::Tactical => 56,
+        };
+        let line = i32::from(sim.size().1) - i32::from(sim.lava_tide_px()) - room;
+        sim.turn().sudden_death.then_some(line)
     }
 
     /// Decides where to put its feet until it looks again.
@@ -245,15 +302,22 @@ impl LiveBot {
         dir: i32,
     ) {
         self.stride.set_pull(info.config.gravity.pct());
+        if keys.is_some() {
+            self.scout.drop_way();
+        }
         self.held = keys.filter(|&k| self.stride.holds(sim, me, k));
-        if self.held.is_none() {
+        if self.held.is_none() && !self.scout.busy() {
             self.stride.choose(sim, me, dir, self.up);
         }
     }
 
     /// The buttons for this tick.
     fn press(&mut self, sim: &Sim, me: &ArtificerView) -> u8 {
-        let keys = self.held.unwrap_or_else(|| self.stride.keys(sim, me));
+        let along = match self.held {
+            None => self.scout.keys(sim, me),
+            held => held,
+        };
+        let keys = along.unwrap_or_else(|| self.stride.keys(sim, me));
         let keys = self.lift.press(me, keys | self.brake(me));
         self.up = keys & buttons::HOVER != 0;
         keys
@@ -278,6 +342,12 @@ impl LiveBot {
             .find(|a| a.seat == Some(self.seat) && sim.live_pick_open(a.id))?;
         let mut spots = Vec::new();
         sim.respawn_spots(down.id, &mut spots);
+        // Nobody drops into the tide, as long as there is anything above it.
+        if let Some(line) = self.tide_line(sim)
+            && spots.iter().any(|s| i32::from(s.y) <= line)
+        {
+            spots.retain(|s| i32::from(s.y) <= line);
+        }
         let spot = match self.kind {
             BotKind::Easy if !spots.is_empty() => {
                 let h = sim
@@ -334,6 +404,38 @@ impl LiveBot {
                 _ => 0,
             });
         SELF_SAFE_PX.max((area + 12).min(SELF_SAFE_MAX_PX))
+    }
+
+    /// A spell that opens the rock at `at`: what digs before what blows up.
+    fn pick_dig(
+        &self,
+        sim: &Sim,
+        info: &MatchInfo,
+        me: &ArtificerView,
+        at: Px,
+    ) -> Option<(u8, u16, u8)> {
+        let (slot_cd, _, recovery) = sim.live_cooldowns(me.id)?;
+        if recovery > 0 {
+            return None;
+        }
+        let roles = MaterialRoles::from_tables(sim.tables());
+        let book = info.book(self.seat)?;
+        let far = world::dist(at.x - me.pos.x, at.y - me.pos.y);
+        (0..SLOTS as u8)
+            .filter(|&s| slot_cd[usize::from(s)] == 0)
+            .filter_map(|s| SpellProfile::of_spell(sim.tables(), &roles, s, &book.slot(s)?.0.0))
+            .filter(|p| !p.is_paint)
+            .filter_map(|p| {
+                let digs = p.carves_soft || p.drill_power > 0;
+                let blast = i32::from(p.max_blast_radius);
+                (digs || p.corrosive || (blast > 0 && far > blast + 8))
+                    .then_some((!digs, blast, p.slot))
+            })
+            .min()
+            .map(|(_, _, slot)| {
+                let aim = crate::obs::bearing(at.x - me.pos.x, me.pos.y - at.y);
+                (slot, aim, 100)
+            })
     }
 
     /// The best ready spell and aim against `foe`, within [`MAX_PREVIEWS`] previews.
@@ -455,11 +557,18 @@ impl LiveBot {
     }
 }
 
-fn nearest<'a>(me: &ArtificerView, actors: &'a [ArtificerView]) -> Option<&'a ArtificerView> {
+fn rivals<'a>(
+    me: &ArtificerView,
+    actors: &'a [ArtificerView],
+) -> impl Iterator<Item = &'a ArtificerView> {
+    let team = me.team;
     actors
         .iter()
-        .filter(|a| a.team != me.team && a.alive && a.hp > 0)
-        .min_by_key(|a| (world::dist(a.pos.x - me.pos.x, a.pos.y - me.pos.y), a.id))
+        .filter(move |a| a.team != team && a.alive && a.hp > 0)
+}
+
+fn nearest<'a>(me: &ArtificerView, actors: &'a [ArtificerView]) -> Option<&'a ArtificerView> {
+    rivals(me, actors).min_by_key(|a| (world::dist(a.pos.x - me.pos.x, a.pos.y - me.pos.y), a.id))
 }
 
 fn side(keys: u8) -> i32 {
