@@ -1502,6 +1502,13 @@ impl PartyCore {
         if accepted {
             if changed && kind == ActivityKind::Game {
                 self.watch.clear_at = None;
+                // A new room is already public. Its guests need the current
+                // lobby presence even if the previous result was still held.
+                for m in &mut self.members {
+                    if let Some((_, presence)) = m.pending_presence.take() {
+                        m.presence = presence;
+                    }
+                }
                 self.clear_offers();
             }
             self.broadcast_state(out);

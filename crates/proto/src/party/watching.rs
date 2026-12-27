@@ -451,11 +451,43 @@ mod tests {
             p.tick(6000);
             assert_eq!(p.state().game, replace.then_some(next));
             assert_eq!(p.state().members[0].presence, Presence::InLab);
-            assert_eq!(p.state().members[1].presence, Presence::InMatch);
+            let expected = if replace {
+                Presence::ReadingSummary
+            } else {
+                Presence::InMatch
+            };
+            assert_eq!(p.state().members[1].presence, expected);
             p.tick(6500);
             assert_eq!(p.state().members[1].presence, Presence::ReadingSummary);
         }
     }
+    #[test]
+    fn opening_the_next_lobby_releases_both_players_in_either_order() {
+        for announce_first in [false, true] {
+            let mut p = setup();
+            let a = ConnId(1);
+            p.handle(1, a, offer(7), [8; 16]);
+            let call = p.next_watch_offer(1).unwrap();
+            p.watch_confirmation(1, &call, 200, Some(0));
+            for id in [a, ConnId(2)] {
+                p.handle(100, id, SetPresence(Presence::InMatch), [0; 16]);
+                p.handle(1000, id, SetPresence(Presence::ReadingSummary), [0; 16]);
+            }
+            let next = RoomCode("ABC235".into());
+            let at = Presence::AtStation(Presence::STATION_SIMULATOR);
+            if announce_first {
+                announce(&mut p, 1999, next.clone());
+            }
+            p.handle(2000, a, SetPresence(at), [0; 16]);
+            if !announce_first {
+                announce(&mut p, 2001, next.clone());
+            }
+            assert_eq!(p.state().game, Some(next));
+            assert_eq!(p.state().members[0].presence, at);
+            assert_eq!(p.state().members[1].presence, Presence::ReadingSummary);
+        }
+    }
+
     #[test]
     fn older_party_pages_get_a_version_error_before_any_state() {
         let mut p = setup();
