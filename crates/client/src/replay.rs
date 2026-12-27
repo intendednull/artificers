@@ -380,7 +380,9 @@ struct PendingCast {
     turn: u32,
     seat: SeatId,
     slot: u8,
+    caster: ArtificerId,
     damage: u32,
+    self_damage: u32,
     chain: u16,
     knockouts: u8,
 }
@@ -445,7 +447,9 @@ impl CastLogRecorder {
                             turn: self.current_turn,
                             seat,
                             slot,
+                            caster: artificer,
                             damage: 0,
+                            self_damage: 0,
                             chain: 0,
                             knockouts: 0,
                         });
@@ -476,6 +480,9 @@ impl CastLogRecorder {
                         && by == Some(p.seat)
                     {
                         p.damage = p.damage.saturating_add(u32::from(amount));
+                        if artificer == p.caster {
+                            p.self_damage = p.self_damage.saturating_add(u32::from(amount));
+                        }
                     }
                 }
                 SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
@@ -568,6 +575,7 @@ impl CastLogRecorder {
             spell_name,
             rune_chain,
             damage: p.damage,
+            self_damage: p.self_damage,
             chain: p.chain,
             knockouts: p.knockouts,
             is_ultimate: earned_gold(tables, book, p.slot),
@@ -690,7 +698,7 @@ pub fn build_replay_file(
             damage: c.damage,
             chain: c.chain,
             knockouts: c.knockouts,
-            detail: sanitize_text(&c.format_line(), 128),
+            detail: sanitize_text(&c.archive_line(), 128),
         })
         .collect();
 
@@ -858,6 +866,8 @@ impl ActiveReplay {
                         spell_name: h.detail.clone(),
                         rune_chain: String::new(),
                         damage: h.damage,
+                        // Archived summaries have no victim ids.
+                        self_damage: 0,
                         chain: h.chain,
                         knockouts: h.knockouts,
                         is_ultimate: gold,
@@ -2043,7 +2053,9 @@ mod tests {
             turn: 0,
             seat: SeatId(0),
             slot: 0,
+            caster: ArtificerId(0),
             damage: 0,
+            self_damage: 0,
             chain: 0,
             knockouts: 0,
         });
@@ -2066,7 +2078,9 @@ mod tests {
             ],
         );
         let row = &recorder.snapshot(&t)[0];
-        assert_eq!(row.damage, 50);
+        assert_eq!((row.damage, row.self_damage), (50, 50));
+        assert!(row.format_line().contains("hit self: 50"));
+        assert!(!row.format_line().contains("dmg"));
         assert_eq!(row.spell_name, "Kindling");
         assert!(!row.is_ultimate && !row.is_local);
     }
@@ -2089,6 +2103,55 @@ mod tests {
     }
 
     #[test]
+    fn a_cast_separates_hits_on_the_caster_from_hits_on_others() {
+        let t = crate::play::real_catalog().tables.clone();
+        let init = sim::MatchInit::duel(42, &t);
+        let sim = Sim::new(t.clone(), &init).unwrap();
+        let mut log = CastLogRecorder::new(vec![], vec![], vec![SeatId(0)]);
+        let cast = || SimEvent::Cast {
+            artificer: ArtificerId(0),
+            slot: 0,
+            aim: 0,
+            power: 100,
+        };
+        let hit = |victim, amount, by| SimEvent::Damage {
+            artificer: ArtificerId(victim),
+            by,
+            amount,
+            at: sim::Px { x: 1, y: 2 },
+            kind: sim::DamageKind::Blast,
+            cause: sim::DamageCause::Blast,
+            ticked: false,
+        };
+        let me = Some(SeatId(0));
+        log.observe(
+            &t,
+            &sim,
+            &[
+                cast(),
+                hit(0, 10, me),
+                hit(0, 7, None),
+                hit(0, 8, Some(SeatId(1))),
+            ],
+        );
+        let own = log.snapshot(&t)[0].format_line();
+        assert!(
+            own.contains("hit yourself: 10") && !own.contains(" dmg"),
+            "{own}"
+        );
+        log.observe(
+            &t,
+            &sim,
+            &[hit(1, 14, me), hit(0, 3, me), cast(), hit(1, 5, me)],
+        );
+        let rows = log.snapshot(&t);
+        assert_eq!((rows[0].damage, rows[0].self_damage), (27, 13));
+        assert!(rows[0].format_line().contains("14 dmg · hit yourself: 13"));
+        assert!(rows[0].archive_line().contains("hit self: 13"));
+        assert!(rows[1].format_line().ends_with("5 dmg"));
+    }
+
+    #[test]
     fn cast_log_knockouts_count_only_opponents() {
         let t = crate::play::real_catalog().tables.clone();
         let mut init = sim::MatchInit::duel(42, &t);
@@ -2105,7 +2168,9 @@ mod tests {
             turn: 0,
             seat: SeatId(0),
             slot: 0,
+            caster: ArtificerId(0),
             damage: 0,
+            self_damage: 0,
             chain: 0,
             knockouts: 0,
         };

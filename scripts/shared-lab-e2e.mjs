@@ -410,6 +410,17 @@ export async function runSharedLab({
     });
   }
 
+  async function joinPracticeFromParty(p) {
+    await until('friend already in Practice', async () =>
+      (await p.snap()).nodes['list.party.members']?.value?.includes('[Practice]'));
+    await openParty(p);
+    await hit(p, 'btn.party.join_practice');
+    await until('joined Practice with the party window closed', async () => {
+      const s = await p.snap();
+      return s.active_screen === HUD && !s.open_modals.length && s.nodes['btn.sandbox.craft']?.enabled;
+    });
+  }
+
   async function leavePractice(p) {
     await hit(p, 'btn.hud.pause');
     await hit(p, 'btn.pause.forfeit');
@@ -835,7 +846,7 @@ export async function runSharedLab({
     await enterPractice(host);
     await seated([first, second], 'lab', lab);
     const [soloPractice] = await seated([host], 'practice');
-    await enterPractice(second);
+    await joinPracticeFromParty(second);
     const [staying] = await seated([first], 'lab', lab);
     const practice = await agree([host, second], 'practice', soloPractice);
     await labWitness(first, staying);

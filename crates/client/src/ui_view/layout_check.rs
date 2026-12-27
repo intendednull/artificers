@@ -262,6 +262,7 @@ fn a_long_name_gives_way_to_the_word_in_the_party_window() {
         (Vec2::new(667., 375.), LayoutMode::CompactTouch),
         (Vec2::new(844., 390.), LayoutMode::CompactTouch),
         (Vec2::new(1280., 720.), LayoutMode::Desktop),
+        (Vec2::new(1024., 600.), LayoutMode::Desktop),
     ] {
         let phone_size = layout == LayoutMode::CompactTouch;
         let mut c = core::Core::with_mode(Mode::Stub);
@@ -310,6 +311,31 @@ fn a_long_name_gives_way_to_the_word_in_the_party_window() {
         let list = bounds[&ids::LIST_PARTY_MEMBERS.id()];
         let join = bounds[&ids::BTN_PARTY_JOIN_PRACTICE.id()];
         assert!(!phone_size || join.h >= 44, "{size} {join:?}");
+        // The visible part of the list still says the full sentences.
+        let targets = &app.world().resource::<tooltip::TooltipTargets>().0;
+        let list_id = ids::LIST_PARTY_MEMBERS.id();
+        let read_out = |t: &&(Rect, u8, QaId)| t.2 == list_id && t.1 == view::LAYER_MODAL.0;
+        let shown = targets
+            .iter()
+            .find(read_out)
+            .expect("the list explains itself")
+            .0;
+        assert!(
+            shown.height() >= 44. && shown.max.y <= size.y,
+            "{size} {shown:?}"
+        );
+        // Eight friends once pushed these through the bottom of the window.
+        let window = bounds[&ids::MODAL_PARTY.id()];
+        assert!(window.y >= 0 && window.y + window.h <= size.y as i32);
+        for id in [ids::BTN_PARTY_CLOSE, ids::BTN_PARTY_LEAVE] {
+            let b = bounds[&id.id()];
+            let below = window.y + window.h - (b.y + b.h);
+            assert!(below >= 6, "{size} {id:?} ends {below} px above the frame");
+            if size.y == 720. {
+                let last = bounds[&ids::TOGGLE_PARTY_OPEN.id()];
+                assert!(last.y + last.h <= b.y, "{size} {last:?} {id:?} {b:?}");
+            }
+        }
         let mut texts = app
             .world_mut()
             .query::<(&Text, &ComputedNode, &UiGlobalTransform, &TextLayoutInfo)>();
@@ -1630,6 +1656,164 @@ fn a_status_and_a_warning_never_move_the_players_on_a_phone() {
     }
 }
 
+/// The longest damage lines in the Workshop and in Try combos: two rows at most, inside their box.
+#[test]
+fn a_phone_shows_who_hits_what_lasts_and_how_fast_it_throws() {
+    for side in [0., 44.] {
+        let size = Vec2::new(667., 375.);
+        let safe = SafeAreaInsets {
+            left: side,
+            right: side,
+            ..default()
+        };
+        for (spell, kept) in [
+            (
+                "ball.airburst.split.liquid-Water",
+                &["Ball hits 14", "Water hits 5"][..],
+            ),
+            (
+                "ball.airburst.split.liquid-Acid",
+                &["Ball hits 14", "Corrode 10"],
+            ),
+            (
+                "ball.explosive.force_up.force_up.force_up",
+                &["Blast 18", "Throws up to 720 px/s (limit)"],
+            ),
+            (
+                "ball.element-Acid.explosive.on_impact.gas.element-Electricity",
+                &["Ball hits 14", "Blast 18", "Corrode 10", "Shock"],
+            ),
+        ] {
+            let mut core = core::Core::with_mode(Mode::Real);
+            core.manual_clock = true;
+            core.layout_override = Some(LayoutMode::CompactTouch);
+            core.safe_area = safe;
+            core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+            core.act(UiAction::Click(ids::BTN_CRAFT_CANCEL.id()));
+            core.act(UiAction::TrySpell(format!("#spell=1.{spell}")));
+            core::with(|c| *c = core);
+            let mut app = phone(size, safe);
+            for workshop in [false, true] {
+                if workshop {
+                    core::with(|c| c.act(UiAction::Click(ids::BTN_COMBO_USE.id())));
+                }
+                for _ in 0..4 {
+                    app.update();
+                }
+                let world = app.world_mut();
+                let mut labels = world.query::<(Entity, &Text)>();
+                let at = format!("{spell} cut {side} workshop {workshop}");
+                let found = labels
+                    .iter(world)
+                    .find(|(_, s)| kept.iter().all(|k| s.0.contains(k)))
+                    .map(|(e, _)| e);
+                let text = found.unwrap_or_else(|| {
+                    let all: Vec<_> = labels.iter(world).map(|(_, s)| s.0.clone()).collect();
+                    panic!("{at}: no line with {kept:?} in {all:?}")
+                });
+                let rect = |e| {
+                    rect_of(
+                        world.get::<ComputedNode>(e).unwrap(),
+                        world.get::<UiGlobalTransform>(e).unwrap(),
+                    )
+                };
+                let line = rect(text);
+                // The row with the signs, the body of the card or the summary, and the card.
+                let mut parent = text;
+                for _ in 0..3 {
+                    parent = world.get::<ChildOf>(parent).unwrap().parent();
+                    let around = rect(parent).inflate(1.);
+                    assert!(
+                        around.contains(line.min) && around.contains(line.max),
+                        "{at}: {line:?} outside {around:?}"
+                    );
+                }
+                // A mix has always had a line of its own for the rates.
+                let rows = if spell.contains("Electricity") {
+                    4.
+                } else {
+                    2.
+                };
+                assert!(line.height() <= rows * 13.5, "{at}: {line:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_combination_result_has_a_solid_backing_over_the_flask() {
+    for (size, layout) in [
+        (Vec2::new(667., 375.), LayoutMode::CompactTouch),
+        (Vec2::new(1280., 720.), LayoutMode::Desktop),
+    ] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        c.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+        core::with(|core| *core = c);
+        let mut app = phone(size, default());
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut captions = world.query::<(&Bind, &Text, &ChildOf, &ComputedNode)>();
+        let (_, text, parent, ink) = captions
+            .iter(world)
+            .find(|(b, ..)| matches!(b.part, view::Part::ShotResult { .. }))
+            .expect("Try combos needs a result");
+        let strip = world.get::<ComputedNode>(parent.parent()).unwrap();
+        let bg = world.get::<BackgroundColor>(parent.parent()).unwrap();
+        assert_eq!(bg.0, world.resource::<Theme>().void);
+        assert!(!text.is_empty() && strip.size.x >= ink.size.x + 12. && strip.size.y >= ink.size.y);
+    }
+}
+
+#[test]
+fn shot_result_is_below_the_live_cavern_on_a_phone() {
+    for (w, h) in [(667., 375.), (844., 390.)] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        core::with(|core| *core = c);
+        let mut app = phone(Vec2::new(w, h), default());
+        for over_budget in [false, true] {
+            if over_budget {
+                core::with(|c| {
+                    c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(3).unwrap()));
+                    c.act(UiAction::Click(
+                        ids::CARD_CRAFT_RUNE.named("explosive").unwrap(),
+                    ));
+                    assert!(
+                        c.shell
+                            .snapshot_arc()
+                            .nodes
+                            .contains_key(&ids::ERR_CRAFT_BUDGET.id())
+                    );
+                });
+            }
+            for _ in 0..3 {
+                app.update();
+            }
+            let world = app.world_mut();
+            let mut labels = world.query::<(&Bind, &Text, &ComputedNode, &UiGlobalTransform)>();
+            let (_, text, node, xf) = labels
+                .iter(world)
+                .find(|(b, _, _, _)| matches!(b.part, view::Part::ShotResult { .. }))
+                .expect("a phone needs a result under the preview");
+            let caption = rect_of(node, xf);
+            let cavern = core::with(|c| c.bounds[&ids::CANVAS_CRAFT_TESTBOX.id()]);
+            assert!(
+                !text.is_empty()
+                    && caption.min.y >= (cavern.y + cavern.h) as f32
+                    && caption.max.y <= h - 9.,
+                "{w}: {text:?} at {caption:?}, cavern {cavern:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn every_live_pair_hint_fits_on_one_line_with_cutouts() {
     let size = Vec2::new(667., 375.);
@@ -2145,4 +2329,240 @@ fn the_points_keep_the_idle_dot_off_the_number_and_fit_a_long_price() {
         }
     }
     assert!(faults.is_empty(), "{faults:?}");
+}
+
+/// On the narrowest phones "Save + Duel" touched its frame, the filters ran into each other, and "+ Add" and "All 6"
+/// began half below the edge. Whatever stands on these buttons keeps clear of their frames.
+#[test]
+fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
+    // The trim of a button is 2 px wide, and 4 px on the lit one.
+    const FRAME: f32 = 2.;
+    let mut faults = vec![];
+    let mut dearest = 0;
+    for cutout in [0., 34., 44., 59.] {
+        let safe = SafeAreaInsets {
+            left: cutout,
+            right: cutout,
+            ..default()
+        };
+        for size in [
+            [640., 360.],
+            [667., 375.],
+            [740., 360.],
+            [800., 360.],
+            [844., 390.],
+        ] {
+            let size = Vec2::from(size);
+            // With the ready-made books, with one's own, and with wide names and dear emitters.
+            for stage in 0usize..5 {
+                let what = format!("{size} with {cutout}, stage {stage}");
+                let mut core = core::Core::with_mode(Mode::Real);
+                core.manual_clock = true;
+                core.layout_override = Some(LayoutMode::CompactTouch);
+                core.safe_area = safe;
+                core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+                if stage > 0 {
+                    core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+                }
+                if let Some(name) =
+                    ["WWWWWW", "mmmmmmm", "Wwwwwww mmmmmmmm (3)"].get(stage.wrapping_sub(2))
+                {
+                    core.act(UiAction::Type {
+                        id: ids::INPUT_CRAFT_BOOK_NAME.id(),
+                        text: (*name).into(),
+                    });
+                    let card = |name| UiAction::Click(ids::CARD_CRAFT_RUNE.named(name).unwrap());
+                    for _ in 0..2 {
+                        core.act(card("pulse"));
+                        core.act(card("split"));
+                        for _ in 0..[1, 3, 9][stage - 2] {
+                            core.act(UiAction::Click(ids::BTN_CRAFT_TUNE_UP.id()));
+                        }
+                        core.act(card("ball"));
+                    }
+                    core.act(card("pulse"));
+                    core.act(card("split"));
+                    let price = core.shell.snapshot_arc();
+                    let gas = &price.nodes[&ids::CARD_CRAFT_RUNE.named("gas").unwrap()];
+                    dearest = dearest.max(gas.value.as_deref().unwrap().parse::<u32>().unwrap());
+                }
+                core::with(|c| *c = core);
+                let mut app = phone(size, safe);
+                for _ in 0..3 {
+                    app.update();
+                }
+                let world = app.world_mut();
+                let mut tags = world.query::<(Entity, &view::QaTag)>();
+                let rect = |e| {
+                    rect_of(
+                        world.get::<ComputedNode>(e).unwrap(),
+                        world.get::<UiGlobalTransform>(e).unwrap(),
+                    )
+                };
+                let mut seen = [0; 4];
+                for (e, tag) in tags.iter(world) {
+                    let id = tag.0.as_str();
+                    let place = if id == "btn.craft.duel" || id == "btn.craft.save_back" {
+                        0
+                    } else if id.starts_with("filter.craft.category.") {
+                        1
+                    } else if id.starts_with("tab.craft.book.")
+                        || id == "btn.craft.add_book"
+                        || id == "btn.craft.books"
+                    {
+                        2
+                    } else if id.starts_with("card.craft.rune.") {
+                        3
+                    } else {
+                        continue;
+                    };
+                    seen[place] += 1;
+                    let button = rect(e);
+                    if button.width() < 44. || button.height() < 44. {
+                        faults.push(format!("{what}: {id} is {:?}", button.size()));
+                    }
+                    let lit = if id == "btn.craft.duel" { 2. } else { 0. };
+                    let room = button.inflate(-FRAME - lit);
+                    let mut todo = vec![e];
+                    while let Some(part) = todo.pop() {
+                        if let Some(children) = world.get::<Children>(part) {
+                            todo.extend(children.iter());
+                        }
+                        let text = world.get::<Text>(part).map(|t| t.0.clone());
+                        if part == e || text.is_none() && world.get::<ImageNode>(part).is_none() {
+                            continue;
+                        }
+                        // The glyphs can be wider than the box that was left for them.
+                        let mut r = rect(part);
+                        if let Some(info) = world.get::<bevy::text::TextLayoutInfo>(part) {
+                            r = Rect::from_center_size(r.center(), r.size().max(info.size));
+                        }
+                        if !(room.contains(r.min) && room.contains(r.max)) {
+                            let by = (room.min - r.min).max(r.max - room.max).max(Vec2::ZERO);
+                            faults.push(format!("{what}: {id} {text:?} is {by} over"));
+                        }
+                    }
+                    // Whole at first sight, without scrolling. Only below 575 px one swipes for the last books, on a
+                    // page that can be swiped.
+                    let edge = size.y - 4.;
+                    let swipes = size.x - 2. * cutout < 575.;
+                    // The tuning row takes the room of the second row of books.
+                    if place == 2 && button.max.y > edge && !swipes && stage < 2 {
+                        faults.push(format!("{what}: {id} ends {} below", button.max.y - edge));
+                    }
+                }
+                if seen[0] == 0 || seen[1] != 5 || seen[2] < 7 || seen[3] < 30 {
+                    faults.push(format!("{what}: only saw {seen:?}"));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{} faults {faults:#?}", faults.len());
+    assert!(
+        dearest > 100,
+        "no emitter with a price of three digits: {dearest}"
+    );
+}
+
+#[test]
+fn workshop_review_custom_names_and_split_prices() {
+    // The trim of a button is 2 px wide, and 4 px on the lit one.
+    const FRAME: f32 = 2.;
+    let mut faults = vec![];
+    for cutout in [0., 44.] {
+        let safe = SafeAreaInsets {
+            left: cutout,
+            right: cutout,
+            ..default()
+        };
+        for usable in [
+            522., 575., 576., 579., 606., 621., 622., 627., 640., 667., 720., 740., 741., 742.,
+            844.,
+        ] {
+            let size = Vec2::new(usable + 2. * cutout, 360.);
+            for name in ["WWWWWW", "mmmmmmm", "New book (128)"] {
+                let what = format!("{size} with {cutout}, {name}");
+                let mut core = core::Core::with_mode(Mode::Real);
+                core.manual_clock = true;
+                core.layout_override = Some(LayoutMode::CompactTouch);
+                core.safe_area = safe;
+                core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+                core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+                core.act(UiAction::Type {
+                    id: ids::INPUT_CRAFT_BOOK_NAME.id(),
+                    text: name.to_owned(),
+                });
+                for rune in [
+                    "split", "split", "split", "split", "pulse", "ball", "split", "split", "split",
+                    "split", "pulse", "ball",
+                ] {
+                    core.act(UiAction::Click(ids::CARD_CRAFT_RUNE.named(rune).unwrap()));
+                }
+                core.open_select = None;
+                core::with(|c| *c = core);
+                let mut app = phone(size, safe);
+                for _ in 0..3 {
+                    app.update();
+                }
+                let world = app.world_mut();
+                let mut tags = world.query::<(Entity, &view::QaTag)>();
+                let rect = |e| {
+                    rect_of(
+                        world.get::<ComputedNode>(e).unwrap(),
+                        world.get::<UiGlobalTransform>(e).unwrap(),
+                    )
+                };
+                let mut seen = [0; 4];
+                for (e, tag) in tags.iter(world) {
+                    let id = tag.0.as_str();
+                    let place = if id == "btn.craft.duel" || id == "btn.craft.save_back" {
+                        0
+                    } else if id.starts_with("filter.craft.category.") {
+                        1
+                    } else if id.starts_with("tab.craft.book.")
+                        || id == "btn.craft.add_book"
+                        || id == "btn.craft.books"
+                    {
+                        2
+                    } else if id.starts_with("card.craft.rune.") {
+                        3
+                    } else {
+                        continue;
+                    };
+                    seen[place] += 1;
+                    let button = rect(e);
+                    if button.width() < 44. || button.height() < 44. {
+                        faults.push(format!("{what}: {id} is {:?}", button.size()));
+                    }
+                    let lit = if id == "btn.craft.duel" { 2. } else { 0. };
+                    let room = button.inflate(-FRAME - lit);
+                    let mut todo = vec![e];
+                    while let Some(part) = todo.pop() {
+                        if let Some(children) = world.get::<Children>(part) {
+                            todo.extend(children.iter());
+                        }
+                        let text = world.get::<Text>(part).map(|t| t.0.clone());
+                        if part == e || text.is_none() && world.get::<ImageNode>(part).is_none() {
+                            continue;
+                        }
+                        // The glyphs can be wider than the box that was left for them.
+                        let mut r = rect(part);
+                        if let Some(info) = world.get::<bevy::text::TextLayoutInfo>(part) {
+                            r = Rect::from_center_size(r.center(), r.size().max(info.size));
+                        }
+                        if !(room.contains(r.min) && room.contains(r.max)) {
+                            let by = (room.min - r.min).max(r.max - room.max).max(Vec2::ZERO);
+                            faults.push(format!("{what}: {id} {text:?} is {by} over"));
+                        }
+                    }
+                }
+                if seen[0] == 0 || seen[1] != 5 || seen[2] < 7 || seen[3] < 30 {
+                    faults.push(format!("{what}: only saw {seen:?}"));
+                }
+            }
+        }
+    }
+    faults.sort();
+    faults.dedup();
+    assert!(faults.is_empty(), "{} faults {faults:#?}", faults.len());
 }

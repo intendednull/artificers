@@ -202,7 +202,7 @@ impl UiModel {
             ids::PANEL_POST_CAST_LOG,
             UiNode::new(Role::Panel, format!("Cast Log ({count})"))
                 .val(log_text)
-                .tip("Recent casts, direct damage and explosions seen on that turn."),
+                .tip("Casts, damage attributed to the caster and blasts that followed. The match total can also include indirect damage."),
         );
         v.put(
             ids::BTN_POST_WATCH_REPLAY,
@@ -545,11 +545,22 @@ mod tests {
             },
             rune_chain: "Lob Bomb → Fire Trail".into(),
             damage: if kos > 0 { 95 } else { 24 },
+            self_damage: 0,
             chain,
             knockouts: kos,
             is_ultimate: ult,
             is_local: seat == 0,
         }
+    }
+
+    #[test]
+    fn a_log_without_victim_data_does_not_guess_a_self_hit() {
+        let entry = sample_entry(60, 0, false, 0, 1);
+        let mut old = serde_json::to_value(&entry).unwrap();
+        old.as_object_mut().unwrap().remove("self_damage");
+        let read: CastLogEntry = serde_json::from_value(old).unwrap();
+        assert_eq!(read, entry);
+        assert!(read.format_line().contains("24 dmg"));
     }
 
     #[test]
