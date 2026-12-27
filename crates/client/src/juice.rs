@@ -8,7 +8,7 @@
 //!   the seat colour. Cell-sized sprites in the world target, so they are pixels too.
 //! - **Lights** for the post pass: explosion flashes (`explosion_frames` decay), projectiles,
 //!   the active spell tip, artificer eyes, glowing sparks. `reduced_flash` caps flash strength.
-//! - **Damage numbers:** Pixelify Sans with a 1 px ink outline over the artificer, coloured by
+//! - **Damage numbers:** world hits share a signed strip per tick (damage.rs). Direct hits use Pixelify Sans, coloured by
 //!   kind (`Self` for the caster's own damage), rising and popping; hits within
 //!   `number_batch_ms` on one artificer sum into one number.
 //! - **Callouts** (`SELF-OWN!`, `CONDUCTED!`, `FLOOR GONE!`, `ALCHEMICAL MASTERPIECE!`,
@@ -1981,7 +1981,20 @@ fn events(
                     frame_hit |= 1u64 << (artificer.0 % 64);
                 }
                 let self_hit = !heat && j.turn.caster == Some(artificer);
-                let is_ko = ko_victims.contains(&artificer);
+                let is_ko = ko_victims.contains(&artificer)
+                    && clock
+                        .frame_events
+                        .iter()
+                        .rev()
+                        .find_map(|e| match e {
+                            SimEvent::Damage {
+                                artificer: a,
+                                ticked,
+                                ..
+                            } if *a == artificer => Some(!*ticked),
+                            _ => None,
+                        })
+                        .unwrap_or(false);
                 let anchor = body_at(artificer, at);
                 if !heat && amount >= 20 {
                     let dmg_hs = if amount >= 35 { 48 } else { 34 };

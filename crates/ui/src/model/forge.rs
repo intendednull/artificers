@@ -178,6 +178,16 @@ pub(super) fn release_cue(
     }
 }
 
+pub(super) fn spell_hazards(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<super::comparison::Hazard> {
+    let ctx = context::Context {
+        t,
+        rail,
+        targets: &sim::rune_targets(t, rail),
+        active: sim::rune_activity(t, rail),
+    };
+    (0..rail.len()).filter_map(|i| ctx.hazard(i)).collect()
+}
+
 /// Count one activation at a time. A timer may never fire, a bounce can
 /// fire several times, and a split carrier can release several payloads.
 pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Option<u8>]) -> String {
@@ -1510,16 +1520,7 @@ impl UiModel {
                         }
                     }
                 }
-                if ctx.active[s]
-                    && let Some(owner) = target.map(usize::from)
-                    && let Some(mat) = r.and_then(|r| r.material)
-                    && let Some(h) = super::comparison::hazard(
-                        t,
-                        mat,
-                        m.id == "element" && rail::id(t, &rail[owner]) == "gas",
-                    )
-                    && (owner != s || ctx.base_material(s) == t.mat(mat).map(|m| m.name.as_str()))
-                {
+                if let Some(h) = ctx.hazard(s) {
                     tip.chips.push(h.chip());
                 }
                 n.tooltip = Some(tip);
@@ -1738,7 +1739,7 @@ impl UiModel {
             ids::READOUT_CRAFT_SPELL_STATS,
             UiNode::new(Role::Readout, brief).val(wait_label(t, rail)).tip_full(
                 self.cat.display_spell_name(&book, f.spell),
-                "Peak hit and blast count all rays separately. Follow-ups must trigger. Twice a second, the strongest hit of each damage type counts. Damage types add up. Mix them to hit harder.",
+                "Peak hit and blast each include all rays. Blasts weaken at the edge. Follow-ups must trigger. Twice a second, only the strongest hit of each damage type counts.",
                 super::comparison::Comparison::read(t, rail).chips(),
                 std::iter::empty::<&str>(),
             ),

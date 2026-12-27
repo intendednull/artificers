@@ -123,7 +123,7 @@ fn pixel_icon<const W: usize, const H: usize>(rows: [[u8; W]; H]) -> Image {
 
 /// Pictures of the statuses, `#` for a lit pixel.
 #[rustfmt::skip]
-const STAINS: [(&str, [&str; 9]); 10] = [
+const STAINS: [(&str, [&str; 9]); 6] = [
     ("Wet", [
         "....#....",
         "....#....",
@@ -146,28 +146,6 @@ const STAINS: [(&str, [&str; 9]); 10] = [
         "..#####..",
         ".........",
     ]),
-    ("Burning", [
-        "....#....",
-        "...##....",
-        "...###.#.",
-        ".#.######",
-        ".########",
-        ".###.####",
-        ".##...##.",
-        "..#...#..",
-        "...###...",
-    ]),
-    ("Corroding", [
-        "..#......",
-        ".###.....",
-        ".###..#..",
-        "..#..###.",
-        ".....###.",
-        "#.#...#..",
-        "###.#.#.#",
-        "#########",
-        "#########",
-    ]),
     ("Slimed", [
         "#########",
         "#########",
@@ -177,17 +155,6 @@ const STAINS: [(&str, [&str; 9]); 10] = [
         "..#...#..",
         "..#......",
         ".....#...",
-        ".........",
-    ]),
-    ("Choking", [
-        "..###....",
-        ".#####.#.",
-        "#########",
-        "#########",
-        ".#######.",
-        ".........",
-        "..##.##..",
-        ".##.##...",
         ".........",
     ]),
     ("Chilled", [
@@ -200,17 +167,6 @@ const STAINS: [(&str, [&str; 9]); 10] = [
         "..#.#.#..",
         ".#..#..#.",
         "....#....",
-    ]),
-    ("Shocked", [
-        "....###..",
-        "...###...",
-        "..###....",
-        ".#######.",
-        "...###...",
-        "..###....",
-        ".###.....",
-        ".##......",
-        ".........",
     ]),
     ("Polymorphed", [
         ".##...##.",
@@ -688,7 +644,21 @@ impl Theme {
             .unwrap_or(self.cyan)
     }
 
+    fn damage_stain(stain: &str) -> Option<usize> {
+        let kind = match stain {
+            "Burning" => sim::DamageKind::Burn,
+            "Corroding" => sim::DamageKind::Corrode,
+            "Choking" => sim::DamageKind::Choke,
+            "Shocked" => sim::DamageKind::Shock,
+            _ => return None,
+        };
+        crate::damage::SIGNS.iter().position(|s| s.kind == kind)
+    }
+
     pub fn stain_icon(&self, stain: &str) -> Handle<Image> {
+        if let Some(i) = Self::damage_stain(stain) {
+            return self.damage_icons[i].clone();
+        }
         let known = self.stain_icons.iter().find(|(n, _)| *n == stain);
         known
             .or(self.stain_icons.last())
@@ -696,15 +666,14 @@ impl Theme {
     }
 
     pub fn stain_color(&self, stain: &str) -> Color {
+        if let Some(i) = Self::damage_stain(stain) {
+            return crate::damage::SIGNS[i].color();
+        }
         let code = match stain {
             "Wet" => "#5BA4CF",
             "Oiled" => "#A66BFF",
-            "Burning" => "#FF8C24",
-            "Corroding" => "#80FF33",
             "Slimed" => "#4AE3C6",
-            "Choking" => "#5EDB4F",
             "Chilled" => "#CFEFFA",
-            "Shocked" => "#7DF2FF",
             "Polymorphed" => "#F542B3",
             _ => return self.amber,
         };

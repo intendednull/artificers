@@ -2588,6 +2588,24 @@ mod tests {
         gas
     }
 
+    #[test]
+    fn preview_damage_signs_follow_the_heavy_cloud_and_heat() {
+        let catalog = crate::play::real_catalog();
+        let t = &catalog.tables;
+        let cells = vec![sim::Cell::default(); usize::from(W) * usize::from(H)];
+        let mut px = vec![0; cells.len() * 4];
+        use sim::DamageKind::*;
+        for (element, kind) in [("Slime", Choke), ("Acid", Corrode), ("Electricity", Shock)] {
+            let gas = two_gases(t, (element, 2500), ("Fire", 1600));
+            let signs = draw_gas_overlay(&mut px, &cells, t, &gas);
+            assert!(
+                signs.contains(&Burn) && signs.contains(&kind),
+                "{element} {signs:?}"
+            );
+            assert_eq!(signs.len(), 2);
+        }
+    }
+
     /// The pixels where both gases of `two_gases` are present.
     fn shared(px: &[u8]) -> impl Iterator<Item = &[u8]> {
         px.chunks(4)

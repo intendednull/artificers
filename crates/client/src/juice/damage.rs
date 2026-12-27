@@ -24,6 +24,7 @@ struct Row {
 
 impl Labels {
     pub fn clear(&mut self, mut remove: impl FnMut(Entity)) {
+        self.elapsed = 0;
         for row in self.rows.drain(..) {
             if let Some(e) = row.sprite {
                 remove(e);
@@ -41,6 +42,11 @@ impl Labels {
             self.elapsed += 1;
             for event in events {
                 match *event {
+                    // Action begins on the next step, with its own walking clock.
+                    SimEvent::PhaseChanged {
+                        phase: TurnPhase::Action,
+                        ..
+                    } => self.elapsed = sim::DAMAGE_TICK,
                     SimEvent::Damage {
                         artificer,
                         amount,
@@ -226,6 +232,24 @@ pub(super) fn draw(
             )
         })
         .collect();
+    // Reserve the direct hits' moving faces, especially their larger KO text.
+    for f in &j.floaters {
+        if let (Some(at), Some(_)) = (f.anchor, f.number) {
+            let k = (f.age / f.max).min(1.);
+            let ppc = rig.ppc.max(1.);
+            let center = screen(at)
+                + Vec2::new(
+                    f.vel_x * (1. - (1. - k).powi(2)),
+                    f32::from(j.tune.number_rise_px) * ppc * 1.65 * damage_rise_curve(k),
+                );
+            let height =
+                f32::from(j.tune.number_px) * ppc * 1.28 * damage_pop_scale(f.pop, f.base_scale);
+            occupied.push(Rect::from_center_size(
+                center,
+                Vec2::new(if f.ko { 5. } else { 2.5 }, 1.) * height,
+            ));
+        }
+    }
     let tick = j.damage.tick;
     j.damage.rows.retain_mut(|row| {
         row.age += time.delta_secs().min(0.05);
@@ -240,6 +264,12 @@ pub(super) fn draw(
         let (w, h) = row.dimensions();
         let size = Vec2::new(w as f32, h as f32) * scale;
         let start = screen(row.at);
+        if (start.abs() - rig.view * 0.5).max_element() > 0. {
+            if let Some(e) = row.sprite.take() {
+                commands.entity(e).despawn();
+            }
+            return true;
+        }
         let lift = 42. * rig.ppc + row.age * 32.;
         let edge = (rig.view.x - size.x) * 0.5;
         let x = start.x.clamp(-edge.max(0.), edge.max(0.));
@@ -340,5 +370,26 @@ mod tests {
         assert_eq!(labels.rows[0].kinds, kind_bit(Burn) | kind_bit(Shock));
         assert_eq!(labels.rows[0].image().height(), 17);
         assert_eq!(labels.rows[2].total, 1);
+        clock.frame_ticks = vec![(default(), vec![]); sim::DAMAGE_TICK as usize - 1];
+        clock.frame_ticks.push((
+            default(),
+            vec![
+                hit(0, Blast, 30, true),
+                hit(0, Burn, 8, true),
+                hit(0, Corrode, 4, true),
+                hit(0, Shock, 10, true),
+                hit(0, Choke, 4, true),
+                SimEvent::Knockout {
+                    artificer: ArtificerId(0),
+                    at: Px { x: 0, y: 0 },
+                },
+            ],
+        ));
+        labels.collect(&clock, true);
+        let five = &labels.rows[3];
+        assert!(five.ko);
+        assert_eq!(five.total, 56);
+        assert_eq!(five.kinds.count_ones(), 5);
+        assert_eq!(five.image().width(), 43);
     }
 }

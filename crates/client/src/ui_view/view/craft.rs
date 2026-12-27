@@ -857,6 +857,23 @@ pub(super) fn stage_band(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNod
         },
         BackgroundColor(tint),
     ));
+    if let Some(tip) = &n.tooltip
+        && let Some(sign) = crate::damage::SIGNS.into_iter().find(|sign| {
+            tip.chips.iter().any(|c| {
+                c.starts_with(sign.name)
+                    && (c.ends_with("per second") || c.ends_with("on ignition"))
+            })
+        })
+    {
+        parent
+            .spawn(Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(if compact { 2. } else { 6. }),
+                top: Val::Px(if compact { 3. } else { 20. }),
+                ..default()
+            })
+            .with_children(|badge| t.damage_icon(badge, sign, if compact { 10. } else { 14. }));
+    }
     if !compact && let Some(i) = stage(n) {
         parent.spawn((
             Node {
@@ -1140,18 +1157,18 @@ mod tests {
         };
         let plain = ["5 pts", "Every turn", "Peak hit 5", "Reach 110px"];
         assert_eq!(line(&plain), "Peak hit 5 · Reach 110px");
-        let lava = [&plain[..], &["Lava 15/s"]].concat();
-        assert_eq!(line(&lava), "Peak hit 5 · Lava 15/s · Reach 110px");
+        let lava = [&plain[..], &["Burn · Lava 16 per second"]].concat();
+        assert_eq!(line(&lava), "Peak hit 5 · Lava 16 per second · Reach 110px");
         let blast = [
             "9 pts",
             "Every turn",
             "Peak hit 5 · Blast 18",
             "Wave radius 29px",
-            "Fire 12/s",
+            "Burn · Fire 12 per second",
         ];
         assert_eq!(
             line(&blast),
-            "Peak hit 5 · Blast 18 · Fire 12/s · Wave radius 29px"
+            "Peak hit 5 · Blast 18 · Fire 12 per second · Wave radius 29px"
         );
         assert_eq!(line(&["5 pts"]), "");
     }
