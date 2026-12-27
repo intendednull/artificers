@@ -95,13 +95,13 @@ fn world(t: &Arc<Tables>, recipe: &str, gap: u16, turns: bool, seed: u64) -> Opt
         s.0.clear();
     }
     book.spells[0] = content::starter::recipe(t, 0, recipe).ok()?;
+    sim::validate_spellbook(t, book).ok()?;
     let mut sim = Sim::new(t.clone(), &init).ok()?;
     // On to the caster's own turn.
     while turns && sim.needs() != Needs::Input(SeatId(0)) && sim.tick_count() < 10_000 {
         let input = pass(&sim);
         sim.tick(input, &mut vec![]);
     }
-    sim::validate_spellbook(t, book).ok()?;
     Some(sim)
 }
 
