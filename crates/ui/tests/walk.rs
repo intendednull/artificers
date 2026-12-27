@@ -154,12 +154,69 @@ fn emitter_workshop(layout: LayoutMode) -> Coverage {
     cov
 }
 
+/// Every place in the longest list of books, beside the editor and in the full list.
+fn long_codex(layout: LayoutMode) -> Coverage {
+    use ui::ids::*;
+    use ui::shell::HeadlessShell;
+    let mut shell = HeadlessShell::stub();
+    shell.set_layout(layout);
+    let mut book = shell.model.catalog().presets[0].clone();
+    let places = TAB_CODEX_BOOK.all().len();
+    let entries = (0..places - shell.model.catalog().presets.len())
+        .map(|i| {
+            book.name = format!("Book {i}");
+            ui::codex::WireEntry {
+                handle: Some(i as u32),
+                book: proto::encode(&book),
+                ..Default::default()
+            }
+        })
+        .collect();
+    let wire = ui::codex::Wire {
+        entries,
+        ..Default::default()
+    };
+    shell.act(ui::UiAction::Loaded {
+        key: ui::model::keys::CODEX.into(),
+        bytes: Some(proto::encode(&wire)),
+    });
+    let mut cov = Coverage::default();
+    let mut click = |shell: &mut HeadlessShell, id: QaId| {
+        cov.observe(&shell.snapshot());
+        assert!(shell.snapshot_arc().nodes[&id].enabled, "{id}");
+        shell.act(ui::UiAction::Click(id.clone()));
+        cov.activated.insert(id);
+        cov.observe(&shell.snapshot());
+    };
+    click(&mut shell, STATION_HUB_CRAFTING.id());
+    for i in 0..places as u16 {
+        click(&mut shell, BTN_CRAFT_BOOKS.id());
+        click(&mut shell, TAB_CODEX_BOOK.at(i).unwrap());
+        click(&mut shell, BTN_CODEX_CLOSE.id());
+        click(&mut shell, TAB_CRAFT_BOOK.at(i).unwrap());
+        assert_eq!(shell.model.open_book(), Some(usize::from(i)));
+    }
+    // Take every ready-made book out and add each one again.
+    click(&mut shell, BTN_CRAFT_BOOKS.id());
+    let again = BTN_CODEX_AGAIN.all();
+    for _ in &again {
+        click(&mut shell, TAB_CODEX_BOOK.at(0).unwrap());
+        click(&mut shell, BTN_CODEX_REMOVE.id());
+    }
+    // The list is over its limit here, so they are refused with a notice and nothing breaks.
+    for id in again {
+        click(&mut shell, id);
+    }
+    cov
+}
+
 #[test]
 fn suites_pass_headless() {
     let all = suites();
     assert!(all.len() >= 4, "expected suites A, C, D, E");
     let mut cov = first_visits(LayoutMode::Desktop);
     cov.merge(&emitter_workshop(LayoutMode::Desktop));
+    cov.merge(&long_codex(LayoutMode::Desktop));
     let mut failures = Vec::new();
     for (path, suite) in &all {
         let r = walk::run_suite(suite);
@@ -212,6 +269,7 @@ fn mobile_suites_pass_headless() {
     assert!(!all.is_empty(), "expected tests/ui/mobile/suite_*.json");
     let mut cov = first_visits(LayoutMode::CompactTouch);
     cov.merge(&emitter_workshop(LayoutMode::CompactTouch));
+    cov.merge(&long_codex(LayoutMode::CompactTouch));
     let mut failures = Vec::new();
     for (path, suite) in &all {
         assert_eq!(

@@ -499,7 +499,7 @@ pub const TAB_CODEX_BOOK: FamilyId = FamilyId {
 pub const BTN_CODEX_AGAIN: FamilyId = FamilyId {
     prefix: "btn.codex.again",
     suffix: "",
-    family: Family::Indexed(0, 16),
+    family: Family::Indexed(0, 6),
 };
 /// Seven spell tabs.
 pub const TAB_CRAFT_SPELL: FamilyId = FamilyId {
