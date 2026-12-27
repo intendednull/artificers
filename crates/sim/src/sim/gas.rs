@@ -2083,6 +2083,37 @@ fn isqrt(n: i32) -> i32 {
 // Sim integration helpers
 
 impl Sim {
+    /// Measurement branch only. Same hurt mask as the contact pass at a sample position.
+    /// Bit n means damaging gas of DamageKind n attributed to the specified owner.
+    pub fn trace_cloud(&self, owner: u8, at: crate::Px) -> u8 {
+        let Some(mut a) = self.state.artificers.first().copied() else { return 0 };
+        a.alive=true;
+        a.hp=1;
+        a.x=(at.x-i32::from(crate::ARTIFICER_W)/2)<<8;
+        a.y=(at.y-i32::from(crate::ARTIFICER_H)/2)<<8;
+        let mut mask=0;
+        for h in self.cloud_harm(&a).into_iter().flatten() {
+            if h.by==Some(SeatId(owner)){mask|=1 << (h.kind as u8);}
+        }
+        mask
+    }
+
+    /// The three samples used to check whether a bolt is worth trying.
+    pub fn trace_mist(&self, at: crate::Px) -> bool {
+        let Some(g)=self.state.gas.as_ref() else {return false};
+        [-7,0,6].into_iter().any(|dy|g.sample_world(at.x,at.y+dy,self.state.w,self.state.h).3>=350)
+    }
+
+    /// Caster, slot and origin of each gas stream starting in this step.
+    pub fn trace_streams(&self, streams:&mut Vec<(u8,u8,crate::Px)>) {
+        streams.clear();
+        for b in &self.state.bodies {
+            if b.age==1 && b.node.gas_emit.is_some() && matches!(b.mode,super::spell::Mode::Brush{..}) {
+                streams.push((b.owner,b.slot,crate::Px{x:i32::from(b.ox),y:i32::from(b.oy)}));
+            }
+        }
+    }
+
     /// Returns a read-only snapshot of the active gas fluid field, or `None` when idle.
     pub fn gas_snapshot(&self) -> Option<GasSnapshot> {
         self.state.gas.as_ref().map(|g| g.snapshot(self.state.tick))
