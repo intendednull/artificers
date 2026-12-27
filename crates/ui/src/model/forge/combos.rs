@@ -1023,13 +1023,12 @@ impl UiModel {
         v.put(ids::BTN_SHARE_SPELL,button(if t.pick == 0 {"Copy A link"} else {"Copy B link"})
             .on(can_copy)
             .tip("Copy the selected spell and its custom name, if any. Paste the link in Spellcraft."));
-        let label = if let Some(dest) = t.incoming() {
+        if t.incoming().is_some() {
             v.put(
                 ids::BTN_COMBO_MINE,
                 button("Next book")
                     .tip("Switch the local book for comparison. Nothing is saved here."),
             );
-            format!("Use A in {}", self.place(dest.book, dest.slot))
         } else {
             let mine = self.forge.mine.as_ref();
             let available = mine.is_some();
@@ -1058,16 +1057,7 @@ impl UiModel {
                         "Add an emitter and a different rune to compare their order."
                     }),
             );
-            if t.beside_saved() && t.pick == 1 {
-                "Keep editing B".to_owned()
-            } else {
-                format!(
-                    "Use {} in {}",
-                    if t.pick == 0 { "A" } else { "B" },
-                    self.place(self.home_of(t), self.forge.spell)
-                )
-            }
-        };
+        }
         let can_step =
             !matches!(&t.source, Source::Personal { orders, .. } if orders.mine.pairs() < 2);
         v.put(
@@ -1082,10 +1072,12 @@ impl UiModel {
         v.put(ids::BTN_COMBO_NEXT, button("Next").on(can_step));
         v.put(
             ids::BTN_COMBO_USE,
-            button(&label).tip(if t.beside_saved() && t.pick == 1 {
-                "Go back to the editor. Your draft stays as it is."
+            button(&self.shown_use_label(t)).tip(if t.beside_saved() && t.pick == 1 {
+                "Go back to the editor. Your draft stays as it is.".to_owned()
             } else {
-                "Replace just this shortcut. Undo in Spellcraft, or save to keep it."
+                // A narrow phone has no room for the book on the button.
+                let place = self.full_use_place(t);
+                format!("Replace just {place}. Undo in Spellcraft, or save to keep it.")
             }),
         );
         v.put(

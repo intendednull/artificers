@@ -1710,6 +1710,166 @@ fn every_live_pair_hint_fits_on_one_line_with_cutouts() {
     }
 }
 
+/// The top row of Try combos: every button between the cutouts, apart from the others and large enough for a
+/// finger, its text inside its own frame. A and B and the shortcut's number are always there.
+#[test]
+fn the_top_row_of_try_combos_fits_every_phone() {
+    let mut faults = vec![];
+    let mut seen = std::collections::BTreeSet::new();
+    let friends = proto::PartyState {
+        code: proto::PartyCode("23456789ABCDE".into()),
+        leader: proto::MemberId(1),
+        members: (1..=4)
+            .map(|i| proto::PartyMember {
+                id: proto::MemberId(i),
+                name: format!("Friend {i}"),
+                online: true,
+                presence: proto::Presence::InLab,
+            })
+            .collect(),
+        open: true,
+        members_can_launch: true,
+        lab: None,
+        practice: None,
+        game: None,
+        watchable: false,
+        live_watch: None,
+    };
+    for cutout in [0., 34., 44., 59.] {
+        for size in [
+            [640., 360.],
+            [667., 375.],
+            [740., 360.],
+            [800., 360.],
+            [844., 390.],
+        ] {
+            let (size, safe) = (
+                Vec2::from(size),
+                SafeAreaInsets {
+                    left: cutout,
+                    right: cutout,
+                    ..default()
+                },
+            );
+            // An example, the player's own spell, a shared one, and each of them for a book with a long, wide name.
+            for (stage, long) in [
+                (0, false),
+                (0, true),
+                (1, false),
+                (1, true),
+                (2, false),
+                (2, true),
+            ] {
+                let mut core = core::Core::with_mode(Mode::Real);
+                core.manual_clock = true;
+                core.layout_override = Some(LayoutMode::CompactTouch);
+                core.safe_area = safe;
+                core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+                if long {
+                    // With friends, whose number needs room as well.
+                    core.act(UiAction::Party(ui::PartyUiEvent::Welcome {
+                        member_id: proto::MemberId(1),
+                        state: Box::new(friends.clone()),
+                    }));
+                    core.act(UiAction::Type {
+                        id: ids::INPUT_CRAFT_BOOK_NAME.id(),
+                        text: "MWMWMWMWMWMWMWMW".into(),
+                    });
+                }
+                if stage == 2 {
+                    core.act(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+                    core.act(UiAction::TrySpell("#spell=1.ball.on_impact.gas".into()));
+                } else {
+                    core.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(6).unwrap()));
+                    core.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+                }
+                if stage == 1 {
+                    core.act(UiAction::Click(ids::BTN_COMBO_MINE.id()));
+                    core.act(UiAction::Click(ids::BTN_COMBO_NEXT.id()));
+                }
+                core::with(|c| *c = core);
+                let mut app = phone(size, safe);
+                for _ in 0..3 {
+                    app.update();
+                }
+                let row = [
+                    ids::BTN_COMBO_BACK,
+                    ids::BTN_FEEDBACK_OPEN,
+                    ids::BTN_COMBO_MINE,
+                    ids::BTN_SHARE_SPELL,
+                    ids::BTN_PARTY_OPEN,
+                    ids::BTN_COMBO_USE,
+                ];
+                let boxes: Vec<_> = core::with(|c| {
+                    let there = row
+                        .iter()
+                        .filter_map(|id| Some((id.id(), *c.bounds.get(&id.id())?)));
+                    there.collect()
+                });
+                let what = format!("{size} with {cutout}, stage {stage}, long {long}");
+                let mut wrong = |s: String| faults.push(format!("{what}: {s}"));
+                if boxes.len() < 5 {
+                    wrong(format!("only {boxes:?}"));
+                }
+                let world = app.world_mut();
+                let mut texts = world.query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
+                for (k, (id, b)) in boxes.iter().enumerate() {
+                    if b.w < 44
+                        || b.h < 44
+                        || (b.x as f32) < safe.left
+                        || (b.x + b.w) as f32 > size.x - safe.right
+                    {
+                        wrong(format!("{id} at {b:?}"));
+                    }
+                    if let Some((other, _)) = boxes[..k].iter().find(|(_, o)| overlap(*o, *b)) {
+                        wrong(format!("{id} covers {other}"));
+                    }
+                    let mut words = vec![];
+                    for (text, node, at) in texts.iter(world) {
+                        let r = rect_of(node, at);
+                        let c = r.center();
+                        let near = (b.x as f32..(b.x + b.w) as f32).contains(&c.x)
+                            && (b.y as f32..(b.y + b.h) as f32).contains(&c.y);
+                        if !near || text.is_empty() {
+                            continue;
+                        }
+                        words.push(text.0.clone());
+                        let frame = Rect::new(
+                            b.x as f32,
+                            b.y as f32,
+                            (b.x + b.w) as f32,
+                            (b.y + b.h) as f32,
+                        )
+                        .inflate(0.5);
+                        if !frame.contains(r.min) || !frame.contains(r.max) {
+                            wrong(format!("{:?} at {r:?} leaves {id} at {b:?}", text.0));
+                        }
+                    }
+                    if words.is_empty() {
+                        wrong(format!("{id} without words"));
+                    }
+                    if *id == ids::BTN_COMBO_USE.id() {
+                        seen.insert(words.join("|"));
+                    }
+                }
+            }
+        }
+    }
+    let named = |s: &str| seen.iter().any(|w| w.contains(s));
+    assert!(named("New book · Spell 1") && named("Ignis · Spell 7") && named("… · Spell 7"));
+    assert!(named("in Spell 7") && named("in Spell 1"), "{seen:?}");
+    assert!(
+        (seen.iter()).all(|w| w.starts_with("Use ") && w.contains("Spell ")),
+        "{seen:?}"
+    );
+    assert!(
+        faults.is_empty(),
+        "{} faults:\n{}",
+        faults.len(),
+        faults.join("\n")
+    );
+}
+
 /// Over budget every spell tab says what its spell costs. The tabs stay whole and large enough for a finger, and
 /// the sentence that points at them can be read to its end.
 #[test]
