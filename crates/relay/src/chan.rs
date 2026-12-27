@@ -328,28 +328,6 @@ pub async fn close_gracefully(mut ws: WebSocket) {
     .await;
 }
 
-/// Tests using the entire process allowance need their own relay process.
-/// Nextest already provides one. Keep the same coverage under cargo test.
-#[cfg(test)]
-fn run_in_own_process(name: &str) -> bool {
-    const CHILD: &str = "ARTIFICERS_QUEUE_TEST";
-    if std::env::var_os("NEXTEST").is_some() || std::env::var(CHILD).as_deref() == Ok(name) {
-        return false;
-    }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--color", "never"])
-        .env(CHILD, name)
-        .output()
-        .unwrap();
-    let report = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && report.contains("1 passed"),
-        "{name}: {report}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,9 +342,6 @@ mod tests {
     }
     #[test]
     fn room_capacity_many_independent_queues() {
-        if run_in_own_process("chan::tests::room_capacity_many_independent_queues") {
-            return;
-        }
         let mut sockets: Vec<_> = (0..96).map(|_| channel(Arc::new(Notify::new()))).collect();
         let bytes = vec![1; 64 * 1024];
         for (t, _) in &mut sockets {
@@ -620,9 +595,6 @@ mod share_tests {
     }
     #[test]
     fn room_share_small_frames_still_flow() {
-        if run_in_own_process("chan::share_tests::room_share_small_frames_still_flow") {
-            return;
-        }
         let (mut t, _s) = channel(Arc::default());
         let _full = OUT_POOL
             .clone()
@@ -725,9 +697,6 @@ mod usage_tests {
     use crate::siblings::Siblings;
     #[test]
     fn room_share_combined_resident_size() {
-        if run_in_own_process("chan::usage_tests::room_share_combined_resident_size") {
-            return;
-        }
         let rooms = Rooms::start(
             Entropy::open().unwrap(),
             Clock::new(),
