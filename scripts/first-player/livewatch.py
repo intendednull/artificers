@@ -68,8 +68,8 @@ def trial(tag,code,after):
 mara.look(); mara.click('station.hub.simulator','btn.party.open'); mara.type('input.party.name','Mara'); mara.click('btn.party.create')
 code=mara.until(lambda h,u:'readout.party.code' in u)[1]['readout.party.code']['value']; first_visit(nina,'Nina','/#p='+code,(800,360))
 mara.until(lambda h,u:'btn.party.play' in u); mara.click('btn.party.play'); nina.until(lambda h,u:'lobby_room' in h['screen'],40); mara.send(op='select',id='select.lobby.play_style',option='Live Trial')
-trial('new',code,30)
+trial('early',code,5)
 # The next room takes everybody along. The two friends close their page before it starts.
 for p in (theo,ada): p.send(op='away')
 mara.click('btn.post.rematch'); mara.until(lambda h,u:'lobby_room' in h['screen'],30); nina.look(); 'btn.post.rematch' in nina.nodes() and nina.click('btn.post.rematch'); nina.until(lambda h,u:'lobby_room' in h['screen'],30); sees(mara,'second room')
-trial('known',code,30); done(*ALL)
+trial('twenty',code,20); done(*ALL)
