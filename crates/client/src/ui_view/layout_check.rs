@@ -274,7 +274,9 @@ fn a_long_name_gives_way_to_the_word_in_the_party_window() {
                 member_id: proto::MemberId(1),
                 state: Box::new(state.clone()),
             }));
-        c.shell.model.open_party_modal();
+        for id in [ids::STATION_HUB_SIMULATOR, ids::BTN_PARTY_OPEN] {
+            c.shell.model.update(UiAction::Click(id.id()));
+        }
         core::with(|core| *core = c);
         let safe = if phone_size {
             SafeAreaInsets {
@@ -290,7 +292,21 @@ fn a_long_name_gives_way_to_the_word_in_the_party_window() {
         for _ in 0..4 {
             app.update();
         }
-        let bounds = core::with(|c| c.bounds.clone());
+        // `bounds` leaves out what the window's scrolling cuts, such as a list of eight.
+        let rect = |node: &ComputedNode, at: &UiGlobalTransform| {
+            let corner = at.translation - node.size() / 2.;
+            ui::Rect {
+                x: corner.x as i32,
+                y: corner.y as i32,
+                w: node.size().x as i32,
+                h: node.size().y as i32,
+            }
+        };
+        let mut tagged = (app.world_mut()).query::<(&QaTag, &ComputedNode, &UiGlobalTransform)>();
+        let bounds: BTreeMap<_, _> = tagged
+            .iter(app.world())
+            .map(|(tag, node, at)| (tag.0.clone(), rect(node, at)))
+            .collect();
         let list = bounds[&ids::LIST_PARTY_MEMBERS.id()];
         let join = bounds[&ids::BTN_PARTY_JOIN_PRACTICE.id()];
         assert!(!phone_size || join.h >= 44, "{size} {join:?}");
@@ -303,14 +319,7 @@ fn a_long_name_gives_way_to_the_word_in_the_party_window() {
             .map(|(text, node, at, info)| {
                 let whole = info.size.x <= node.size().x + 1.;
                 assert!(whole, "{size} {:?} is cut", text.0);
-                let corner = at.translation - node.size() / 2.;
-                let rect = ui::Rect {
-                    x: corner.x as i32,
-                    y: corner.y as i32,
-                    w: node.size().x as i32,
-                    h: node.size().y as i32,
-                };
-                (text.0.clone(), rect)
+                (text.0.clone(), rect(node, at))
             })
             .filter(|(_, r)| overlap(*r, list))
             .collect();

@@ -445,9 +445,8 @@ pub(super) fn draw(
                 sprite.image = theme.status_icon(status).clone();
                 sprite.color = theme.parchment;
                 sprite.custom_size = Some(Vec2::splat(sign_px));
-                // The edges on whole pixels, though the size is odd.
-                let corner = vec2(-(word + sign_room) / 2., note_y - sign_px / 2.).round();
-                line.translation = (corner + sign_px / 2.).extend(0.1);
+                let corner = vec2(-(word + sign_room) / 2., note_y - sign_px / 2.);
+                line.translation = (on_pixels(corner, rig.view) + sign_px / 2.).extend(0.1);
             }
             shown.set_if_neq(if tag.note.is_some() {
                 Visibility::Inherited
@@ -462,6 +461,13 @@ pub(super) fn draw(
         }));
     }
     core::with(|c| c.hub_friends = report);
+}
+
+/// The nearest corner on whole pixels of the screen. They are counted from its middle, which lies
+/// between two pixels where a side is even and on half a pixel where it is odd.
+fn on_pixels(corner: Vec2, view: Vec2) -> Vec2 {
+    let half = (view / 2.).fract();
+    (corner - half).round() + half
 }
 
 /// The places of the ghosts beside the portal, in cells: left and right in turn.
@@ -688,6 +694,17 @@ mod tests {
         assert_eq!(step(0.1), ["Ana"]);
         assert_eq!(step(PATIENCE - 0.2), ["Ana"]);
         assert_eq!(step(0.2), ["New", "Ana"]);
+    }
+
+    #[test]
+    fn a_sign_keeps_all_its_pixels_on_a_screen_of_odd_size() {
+        for view in [vec2(667., 375.), vec2(844., 390.), vec2(1280., 720.)] {
+            for corner in [vec2(-31.3, -7.), vec2(12.5, 4.49)] {
+                let at = on_pixels(corner, view);
+                assert_eq!((at + view / 2.).fract(), Vec2::ZERO, "{view}");
+                assert!((at - corner).abs().max_element() <= 0.5);
+            }
+        }
     }
 
     #[test]
