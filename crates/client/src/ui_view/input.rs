@@ -2017,7 +2017,8 @@ pub fn pointer_and_keys(
                         }
                         c.open_select_idx = None;
                         let order = focusable_order(&cur_snap, &c.bounds);
-                        c.focus = step_focus(&order, c.focus.as_ref(), shift);
+                        let next = step_focus(&order, c.focus.as_ref(), shift);
+                        c.move_focus(next);
                         if c.focus.is_some() {
                             c.cue(core::CUE_HOVER);
                         }

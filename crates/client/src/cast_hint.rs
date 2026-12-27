@@ -61,35 +61,89 @@ fn tip_words(spell: &str, tip: &str) -> Option<String> {
     }
 }
 
+/// The tip of one seat for one shortcut.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Tip {
+    seat: sim::SeatId,
+    slot: u8,
+    text: String,
+    /// Measured after a step towards the rival.
+    step: bool,
+}
+
 /// Whether the tip holds: it is measured from the starting place, for the first cast.
 #[derive(Default)]
 struct FirstShot {
-    /// The match, where the player's own Artificer stood when it began, and the tip.
-    of: Option<(u64, sim::Px, String)>,
+    /// The match.
+    of: u64,
+    /// Where everybody stood when it began.
+    starts: Vec<(sim::SeatId, sim::Px)>,
+    /// Who has cast since, whether a tip was on screen or not.
+    cast: Vec<sim::SeatId>,
+    /// Asked for once in a match.
+    tip: Option<Option<Tip>>,
 }
 
 impl FirstShot {
+    /// Settling on the ground is not a step.
+    const SETTLE: i32 = 2;
+    /// The longest step in that the tips are checked with (`opening_tips`: 26 ticks at one pixel each), and
+    /// what the ground may rise or fall on the way.
+    const STEP: i32 = 26 + Self::SETTLE;
+    const SLOPE: i32 = 8;
+
+    /// Every frame of a match, so that the first one gives the starting places.
+    fn see(&mut self, generation: u64, seats: impl Iterator<Item = (sim::SeatId, sim::Px)>) {
+        if self.of != generation {
+            let starts: Vec<_> = seats.collect();
+            if !starts.is_empty() {
+                *self = Self {
+                    of: generation,
+                    starts,
+                    ..default()
+                };
+            }
+        }
+    }
+
+    fn cast(&mut self, seat: sim::SeatId) {
+        if !self.cast.contains(&seat) {
+            self.cast.push(seat);
+        }
+    }
+
+    /// The tip for `seat`, with shortcut `armed` in hand, standing `at`.
     fn tip(
         &mut self,
         generation: u64,
-        own: sim::Px,
-        fresh: impl FnOnce() -> Option<String>,
+        seat: sim::SeatId,
+        armed: Option<u8>,
+        at: sim::Px,
+        fresh: impl FnOnce() -> Option<Tip>,
     ) -> Option<&str> {
-        if self.of.as_ref().is_none_or(|(of, ..)| *of != generation) {
-            self.of = Some((generation, own, fresh().unwrap_or_default()));
+        if self.of != generation || self.cast.contains(&seat) {
+            return None;
         }
-        let (_, start, tip) = self.of.as_mut()?;
-        // A Step in is measured with the step.
-        if !tip.starts_with("Step") && *start != own {
-            tip.clear();
+        let tip = self.tip.get_or_insert_with(fresh).as_ref()?;
+        if tip.seat != seat || armed != Some(tip.slot) {
+            return None;
         }
-        (!tip.is_empty()).then_some(&**tip)
-    }
-
-    fn spent(&mut self) {
-        if let Some((_, _, tip)) = &mut self.of {
-            tip.clear();
+        let start = self.starts.iter().find(|(s, _)| *s == seat)?.1;
+        let rival = self.starts.iter().find(|(s, _)| *s != seat)?.1;
+        let forward = (at.x - start.x) * (rival.x - start.x).signum();
+        let (furthest, slope) = if tip.step {
+            (Self::STEP, Self::SLOPE)
+        } else {
+            (Self::SETTLE, Self::SETTLE)
+        };
+        let holds =
+            (-Self::SETTLE..=furthest).contains(&forward) && (at.y - start.y).abs() <= slope;
+        if !holds {
+            // Coming back does not bring back the exact place.
+            self.tip = Some(None);
+            return None;
         }
+        self.tip.as_ref()?.as_ref().map(|t| t.text.as_str())
     }
 }
 
@@ -255,15 +309,25 @@ pub(crate) fn device_learns(key: &'static str) {
     LEARNED.with_borrow_mut(|l| l.push(key));
 }
 
-/// The tip on the Attack card of the lobby this match came from.
-fn lobby_tip() -> Option<String> {
+/// The tip on the Attack card of the lobby this match came from. The card speaks for this device's own seat;
+/// in the match that seat must hold exactly the spell the tip was measured with.
+fn lobby_tip(books: &[sim::Spellbook]) -> Option<Tip> {
     crate::ui_view::core::with(|c| {
         let model = &c.shell.model;
         let attack = model.lobby_openers()?[0];
-        let spell = model
-            .catalog()
-            .display_spell_name(model.lobby_book()?, attack.slot);
-        tip_words(&spell, attack.tip)
+        let seat = model.room()?.seat?;
+        let book = model.lobby_book()?;
+        let spell = |b: &sim::Spellbook| b.slot(attack.slot).map(|(s, _)| s.0.clone());
+        if spell(books.get(usize::from(seat.0))?) != spell(book) {
+            return None;
+        }
+        let name = model.catalog().display_spell_name(book, attack.slot);
+        Some(Tip {
+            seat,
+            slot: attack.slot,
+            text: tip_words(&name, attack.tip)?,
+            step: attack.tip.starts_with("Step in"),
+        })
     })
 }
 
@@ -334,6 +398,24 @@ fn say(
         hint.has_hit = true;
         device_learns(HIT_KEY);
     }
+    if in_match && !hint.has_hit {
+        let seats = |w: &sim::view::ArtificerView| Some((w.seat?, w.pos));
+        hint.first.see(
+            actors.match_generation,
+            actors.artificers.iter().filter_map(seats),
+        );
+        for e in &clock.frame_events {
+            if let sim::SimEvent::Cast { artificer, .. } = *e
+                && let Some(seat) = actors
+                    .artificers
+                    .iter()
+                    .find(|w| w.id == artificer)
+                    .and_then(|w| w.seat)
+            {
+                hint.first.cast(seat);
+            }
+        }
+    }
     let line = (!hint.known || !hint.has_hit)
         .then(|| -> Option<(String, Vec2)> {
             let hand = hand(&pointer)?;
@@ -353,13 +435,12 @@ fn say(
                 } = *e
                     && playing
                     && own(artificer)
+                    && !hint.known
+                    && learned(&hand, power)
                 {
-                    hint.first.spent();
-                    if !hint.known && learned(&hand, power) {
-                        hint.known = true;
-                        device_learns(STORAGE_KEY);
-                        return None;
-                    }
+                    hint.known = true;
+                    device_learns(STORAGE_KEY);
+                    return None;
                 }
             }
             let busy = gate.feedback_captured
@@ -386,10 +467,14 @@ fn say(
                     .position(|w| w.alive && w.seat == actors.local_seat)
             })?;
             let pulling = input.charge().is_some();
-            let tip = (in_match && !hint.has_hit)
+            // Later the ground is no longer the one it was measured on.
+            let first_round = actors.turn.is_none_or(|t| t.round <= 1);
+            let tip = (in_match && first_round && !hint.has_hit)
                 .then(|| {
-                    let at = actors.artificers[me].pos;
-                    let tip = hint.first.tip(actors.match_generation, at, lobby_tip);
+                    let w = &actors.artificers[me];
+                    let fresh = || lobby_tip(&actors.books);
+                    let (of, armed) = (actors.match_generation, input.armed_slot());
+                    let tip = hint.first.tip(of, w.seat?, armed, w.pos, fresh);
                     tip.map(str::to_owned)
                 })
                 .flatten();
@@ -465,7 +550,15 @@ mod tests {
         crate::play::tests::quick_duel(&mut core, 0);
         crate::ui_view::core::with(|c| *c = core);
         // The first duel of every new player.
-        assert_eq!(lobby_tip().as_deref(), Some("Ember Dart: straight at them"));
+        let books = crate::play::with_net(|n| n.books().to_vec()).unwrap();
+        let tip = lobby_tip(&books).unwrap();
+        assert_eq!((tip.seat, tip.slot), (sim::SeatId(0), 0));
+        assert_eq!(tip.text, "Ember Dart: straight at them");
+        // The match has another spell there, or another player's book.
+        let mut other = books.clone();
+        other.swap(0, 1);
+        assert_eq!(lobby_tip(&other), None);
+        assert_eq!(lobby_tip(&[]), None);
         for (tip, said) in [
             ("Try 57° · 100%", Some("Firebomb: 57° · 100%")),
             ("Step in · 39° full", Some("Step in, Firebomb: 39° full")),
@@ -474,23 +567,154 @@ mod tests {
         ] {
             assert_eq!(tip_words("Firebomb", tip).as_deref(), said);
         }
+    }
 
-        let (start, away) = (sim::Px { x: 40, y: 163 }, sim::Px { x: 60, y: 163 });
+    const START: sim::Px = sim::Px { x: 40, y: 163 };
+    const AWAY: sim::Px = sim::Px { x: 60, y: 163 };
+    const ME: sim::SeatId = sim::SeatId(0);
+    const FRIEND: sim::SeatId = sim::SeatId(1);
+
+    fn tip(text: &str) -> Option<Tip> {
+        Some(Tip {
+            seat: ME,
+            slot: 2,
+            text: text.into(),
+            step: false,
+        })
+    }
+
+    fn begun(generation: u64) -> FirstShot {
         let mut first = FirstShot::default();
-        let tip = || Some("Firebomb: 57° · 100%".to_owned());
-        assert!(first.tip(1, start, tip).is_some());
-        assert!(first.tip(1, start, || panic!("asked once")).is_some());
-        first.spent();
+        first.see(generation, [(ME, START), (FRIEND, AWAY)].into_iter());
+        first
+    }
+
+    #[test]
+    fn the_tip_stands_for_its_own_spell_and_seat_only() {
+        let fresh = || tip("Firebomb: 57° · 100%");
+        let mut first = begun(1);
+        assert!(first.tip(1, ME, Some(2), START, fresh).is_some());
+        for armed in [Some(0), Some(1), Some(3), None] {
+            assert!(first.tip(1, ME, armed, START, fresh).is_none(), "{armed:?}");
+        }
         assert!(
-            first.tip(1, start, tip).is_none(),
-            "for the first cast only"
+            first.tip(1, FRIEND, Some(2), AWAY, fresh).is_none(),
+            "a second player on this device has a book of their own"
         );
-        assert!(first.tip(2, start, tip).is_some(), "the next match");
-        assert!(first.tip(2, away, tip).is_none());
-        assert!(first.tip(2, start, tip).is_none(), "gone is gone");
-        let step = || Some("Step in, Firebomb: 39° full".to_owned());
-        assert!(first.tip(3, start, step).is_some());
-        assert!(first.tip(3, away, step).is_some(), "stepping in is the tip");
+        assert!(
+            first
+                .tip(1, ME, Some(2), START, || panic!("asked once"))
+                .is_some(),
+            "back at the spell"
+        );
+        assert!(
+            first.tip(2, ME, Some(2), START, fresh).is_none(),
+            "not seen yet"
+        );
+    }
+
+    #[test]
+    fn a_first_cast_uses_the_tip_up_even_before_it_was_drawn() {
+        let fresh = || tip("Firebomb: 57° · 100%");
+        let mut first = begun(1);
+        first.cast(ME);
+        first.see(1, [(ME, START), (FRIEND, AWAY)].into_iter());
+        assert!(first.tip(1, ME, Some(2), START, fresh).is_none());
+        // The next match brings it back, and a rival's cast doesn't use it up.
+        first.see(2, [(ME, START), (FRIEND, AWAY)].into_iter());
+        first.cast(FRIEND);
+        assert!(first.tip(2, ME, Some(2), START, fresh).is_some());
+        first.cast(ME);
+        assert!(first.tip(2, ME, Some(2), START, fresh).is_none());
+    }
+
+    #[test]
+    fn the_tip_holds_at_the_starting_place_only() {
+        let fresh = || tip("Firebomb: 57° · 100%");
+        let mut first = begun(1);
+        let settled = sim::Px { x: 40, y: 165 };
+        assert!(first.tip(1, ME, Some(2), settled, fresh).is_some());
+        assert!(first.tip(1, ME, Some(2), AWAY, fresh).is_none());
+        assert!(
+            first.tip(1, ME, Some(2), START, fresh).is_none(),
+            "gone is gone"
+        );
+        // Somebody pushed away before the tip could be drawn.
+        assert!(begun(1).tip(1, ME, Some(2), AWAY, fresh).is_none());
+        // A spell of the player's own that is called Step.
+        let named = || tip("Step: 57° · 100%");
+        assert!(begun(1).tip(1, ME, Some(2), AWAY, named).is_none());
+    }
+
+    #[test]
+    fn a_step_in_ends_where_the_measured_step_ends() {
+        let step = || tip("Step in, Firebomb: 39° full").map(|t| Tip { step: true, ..t });
+        let stands = |x: i32, y: i32, left: bool| {
+            let mut first = FirstShot::default();
+            let rival = sim::Px {
+                x: if left { 400 } else { 10 },
+                y: 163,
+            };
+            let start = sim::Px { x: 200, y: 163 };
+            first.see(1, [(ME, start), (FRIEND, rival)].into_iter());
+            let at = sim::Px { x, y };
+            first.tip(1, ME, Some(2), at, step).is_some()
+        };
+        for (x, y) in [(200, 163), (220, 160), (226, 163)] {
+            assert!(stands(x, y, true), "{x} {y}");
+            assert!(stands(400 - x, y, false), "{x} {y} from the right");
+        }
+        // Away from the rival, too far, and down from the ledge.
+        for (x, y) in [(190, 163), (240, 163), (215, 190)] {
+            assert!(!stands(x, y, true), "{x} {y}");
+            assert!(!stands(400 - x, y, false), "{x} {y} from the right");
+        }
+    }
+
+    #[test]
+    fn a_second_player_on_this_device_never_gets_the_first_ones_tip() {
+        let mut core = crate::ui_view::core::Core::with_mode(crate::play::Mode::Real);
+        crate::play::tests::quick_duel(&mut core, 0);
+        let model = &mut core.shell.model;
+        let ignis = model.lobby_book().unwrap().clone();
+        let presets = &model.catalog().presets;
+        let volta = presets.iter().find(|b| b.name == "Volta").unwrap().clone();
+        let mut lobby = model.room().unwrap().lobby.clone();
+        lobby.seats[0].owner = Some(proto::ConnId(2));
+        lobby.seats[1].owner = lobby.seats[0].owner;
+        lobby.seats[1].kind = proto::SeatKind::Human;
+        lobby.seats[1].spellbook = Some(volta.clone());
+        model.update(ui::UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(ME),
+        });
+        crate::ui_view::core::with(|c| *c = core);
+        let fresh = || lobby_tip(&[ignis.clone(), volta.clone()]);
+        let mut first = begun(1);
+        assert_eq!(first.tip(1, FRIEND, Some(0), AWAY, fresh), None);
+        let mine = first.tip(1, ME, Some(0), START, fresh);
+        assert_eq!(mine, Some("Ember Dart: straight at them"));
+    }
+
+    #[test]
+    fn no_tip_for_guests_or_for_a_changed_spell() {
+        for watching in [false, true] {
+            let mut core = crate::ui_view::core::Core::with_mode(crate::play::Mode::Real);
+            crate::play::tests::quick_duel(&mut core, 0);
+            let model = &mut core.shell.model;
+            let mut lobby = model.room().unwrap().lobby.clone();
+            let mut book = model.lobby_book().unwrap().clone();
+            if !watching {
+                book.spells[0].0.clear();
+                lobby.seats[0].spellbook = Some(book.clone());
+            }
+            model.update(ui::UiAction::RoomJoined {
+                lobby: Box::new(lobby),
+                seat: (!watching).then_some(ME),
+            });
+            crate::ui_view::core::with(|c| *c = core);
+            assert_eq!(lobby_tip(&[book.clone(), book]), None);
+        }
     }
 
     #[test]

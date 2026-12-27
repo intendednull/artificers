@@ -116,7 +116,8 @@ impl PartyUiState {
             .iter()
             .filter(|m| m.online && m.presence == Presence::InLab)
         {
-            if was(m.id) == Some(Presence::InMatch) {
+            // Knocked out, or a guest: they watched it to the end.
+            if matches!(was(m.id), Some(Presence::InMatch | Presence::Watching)) {
                 now.push((m.id, SUMMARY_MS));
             } else if let Some(old) = self.summaries.iter().find(|(id, _)| *id == m.id) {
                 now.push(*old);
@@ -140,13 +141,18 @@ impl PartyUiState {
 
     /// The party's match has begun: somebody plays and nobody waits in a room any more.
     fn game_running(&self) -> bool {
-        let Some(p) = &self.state else { return false };
-        let any = |want| {
+        let watched =
+            self.state.as_ref().is_some_and(|p| p.watchable) && self.any_friend(Presence::Watching);
+        (self.any_friend(Presence::InMatch) || watched)
+            && !self.any_friend(Presence::AtStation(Presence::STATION_SIMULATOR))
+    }
+
+    fn any_friend(&self, want: Presence) -> bool {
+        self.state.as_ref().is_some_and(|p| {
             p.members
                 .iter()
                 .any(|m| Some(m.id) != self.me && m.online && m.presence == want)
-        };
-        any(Presence::InMatch) && !any(Presence::AtStation(Presence::STATION_SIMULATOR))
+        })
     }
 
     /// Who to name for the party's room: a member waiting in it, else the leader.
@@ -544,6 +550,11 @@ impl UiModel {
         self.party.summaries.iter().any(|(m, _)| *m == id)
     }
 
+    /// This friend stands in the Lab again. Should their page be hidden after that, they are away.
+    pub fn party_is_back(&mut self, id: MemberId) {
+        self.party.summaries.retain(|(m, _)| *m != id);
+    }
+
     pub(super) fn party_tick(&mut self, dt_ms: u32) -> Vec<UiEffect> {
         self.party.summaries.retain_mut(|(_, left)| {
             *left = left.saturating_sub(dt_ms);
@@ -647,6 +658,8 @@ impl UiModel {
         self.party.conn == PartyConnStatus::Connected
             && self.party.state.as_ref().is_some_and(|p| p.watchable)
             && self.party.game().is_some()
+            // Messages cross at the start and the end of a match. Then the room is there to join.
+            && self.party.game_running()
             && self.party.watching.is_none()
             && self.pending().is_none()
             && matches!(self.screen, Screen::Title | Screen::Match { sandbox: true })
@@ -863,6 +876,8 @@ impl UiModel {
                 {
                     self.party.shared_room = None;
                     self.party.regroup = false;
+                    // The same member number is somebody else there.
+                    self.party.summaries.clear();
                 }
                 self.party.conn = PartyConnStatus::Connected;
                 self.party.me = Some(member_id);
@@ -1654,6 +1669,83 @@ mod tests {
         assert!(sh.model.modals.is_empty());
     }
 
+    fn mira(sh: &mut HeadlessShell, presence: Presence, game: bool, watchable: bool) {
+        let mut state = sh.model.party().unwrap().clone();
+        state.members.retain(|m| m.id != MemberId(9));
+        state.members.push(PartyMember {
+            id: MemberId(9),
+            name: "Mira".into(),
+            presence,
+            online: true,
+        });
+        state.game = game.then(|| RoomCode("234567".into()));
+        state.watchable = watchable;
+        sh.act(UiAction::Party(PartyUiEvent::State(Box::new(state))));
+    }
+
+    #[test]
+    fn summary_does_not_block_play_or_offer_a_finished_game() {
+        let mut sh = leader();
+        sh.model.open_party_modal();
+        mira(&mut sh, Presence::InMatch, true, true);
+        assert!(sh.model.can_watch());
+        assert!(sh.model.party_play().is_none());
+        mira(&mut sh, Presence::InLab, false, false);
+        assert!(sh.model.party_reads_summary(MemberId(9)));
+        assert!(!sh.model.can_watch());
+        assert!(matches!(sh.model.party_play(), Some(PartyPlay::Open)));
+        mira(
+            &mut sh,
+            Presence::AtStation(Presence::STATION_SIMULATOR),
+            true,
+            false,
+        );
+        assert!(!sh.model.party_reads_summary(MemberId(9)));
+        assert!(matches!(sh.model.party_play(), Some(PartyPlay::Join(_))));
+        mira(&mut sh, Presence::InMatch, true, true);
+        assert!(sh.model.can_watch());
+        assert!(sh.model.party_play().is_none());
+    }
+
+    #[test]
+    fn watch_and_join_never_stand_side_by_side() {
+        for (presence, watch) in [
+            (Presence::InMatch, true),
+            (Presence::Watching, true),
+            (Presence::InLab, false),
+            (Presence::AtStation(Presence::STATION_SIMULATOR), false),
+        ] {
+            let mut sh = leader();
+            mira(&mut sh, presence, true, true);
+            assert_eq!(sh.model.can_watch(), watch, "{presence:?}");
+            let join = matches!(sh.model.party_play(), Some(PartyPlay::Join(_)));
+            assert_eq!(join, !watch, "{presence:?}");
+        }
+    }
+
+    #[test]
+    fn joining_a_different_party_forgets_the_old_summary() {
+        let mut sh = leader();
+        mira(&mut sh, Presence::InMatch, true, true);
+        mira(&mut sh, Presence::InLab, false, false);
+        assert!(sh.model.party_reads_summary(MemberId(9)));
+        let mut state = sh.model.party().unwrap().clone();
+        let me = sh.model.party_member_id().unwrap();
+        state.code = derive_party_code(&PartySecret([0x37; 16]));
+        assert_ne!(state.code, sh.model.party().unwrap().code);
+        state
+            .members
+            .iter_mut()
+            .find(|m| m.id == MemberId(9))
+            .unwrap()
+            .name = "Another friend".into();
+        sh.act(UiAction::Party(PartyUiEvent::Welcome {
+            member_id: me,
+            state: Box::new(state),
+        }));
+        assert!(!sh.model.party_reads_summary(MemberId(9)));
+    }
+
     #[test]
     fn a_friend_who_reads_the_summary_is_not_away() {
         let mut sh = leader();
@@ -1676,6 +1768,12 @@ mod tests {
             show(&mut sh, Presence::InLab, true),
             "another state says nothing new"
         );
+        // Back in the Lab, and then the page is hidden.
+        sh.model.party_is_back(MemberId(9));
+        assert!(!show(&mut sh, Presence::InLab, true));
+        // Whoever watched to the end reads the summary too.
+        show(&mut sh, Presence::Watching, true);
+        assert!(show(&mut sh, Presence::InLab, true));
         // Somebody whose page is hidden for longer really is away.
         sh.tick(SUMMARY_MS + 1);
         assert!(!sh.model.party_reads_summary(MemberId(9)));
