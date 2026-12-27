@@ -3333,6 +3333,8 @@ fn spawn_forge_right_compact(
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("card.craft.rune."))
         .collect();
+    // Where three don't fit, two take the whole row instead of leaving a third of it empty.
+    let across = touch_rune_percent(ctx.usable_viewport().x);
     let mut grid_e = rg.spawn((
         Node {
             width: Val::Percent(100.0),
@@ -3372,7 +3374,7 @@ fn spawn_forge_right_compact(
             };
             let mut e = grid.spawn((
                 Node {
-                    width: Val::Percent(TOUCH_RUNE_PERCENT),
+                    width: Val::Percent(across),
                     min_width: Val::Px(48.0),
                     height: Val::Px(card_height),
                     flex_direction: FlexDirection::Column,
@@ -4529,6 +4531,16 @@ fn spawn_hud_pause(
 const TOUCH_LIBRARY_PERCENT: f32 = 47.5;
 const TOUCH_LIBRARY_PAD: f32 = 4.;
 const TOUCH_RUNE_PERCENT: f32 = 32.35;
+/// Three cards in a row with 4 px between them, or two on the narrowest phones.
+fn touch_rune_percent(usable_width: f32) -> f32 {
+    let grid =
+        (usable_width * TOUCH_LIBRARY_PERCENT / 100.).floor() - 2. * (TOUCH_LIBRARY_PAD + 1.);
+    if grid * (100. - 3. * TOUCH_RUNE_PERCENT) / 100. >= 2. * 4. {
+        TOUCH_RUNE_PERCENT
+    } else {
+        49.
+    }
+}
 // A short landscape window must fit four rows above the cast description,
 // including when the latter needs a second line.
 const TOUCH_RUNE_MIN_HEIGHT: f32 = 46.;

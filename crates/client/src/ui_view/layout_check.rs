@@ -2005,7 +2005,7 @@ fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
                         world.get::<UiGlobalTransform>(e).unwrap(),
                     )
                 };
-                let mut seen = [0; 3];
+                let mut seen = [0; 4];
                 for (e, tag) in tags.iter(world) {
                     let id = tag.0.as_str();
                     let place = if id == "btn.craft.duel" || id == "btn.craft.save_back" {
@@ -2017,6 +2017,8 @@ fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
                         || id == "btn.craft.books"
                     {
                         2
+                    } else if id.starts_with("card.craft.rune.") {
+                        3
                     } else {
                         continue;
                     };
@@ -2054,7 +2056,7 @@ fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
                         faults.push(format!("{what}: {id} ends {} below", button.max.y - edge));
                     }
                 }
-                if seen[0] == 0 || seen[1] != 5 || seen[2] < 7 {
+                if seen[0] == 0 || seen[1] != 5 || seen[2] < 7 || seen[3] < 30 {
                     faults.push(format!("{what}: only saw {seen:?}"));
                 }
             }
