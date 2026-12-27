@@ -1965,7 +1965,7 @@ fn the_points_keep_the_idle_dot_off_the_number_and_fit_a_long_price() {
 /// began half below the edge. Whatever stands on these buttons keeps clear of their frames.
 #[test]
 fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
-    // The trim of a button is 2 px wide.
+    // The trim of a button is 2 px wide, and 4 px on the lit one.
     const FRAME: f32 = 2.;
     let mut faults = vec![];
     for cutout in [0., 34., 44., 59.] {
@@ -2025,7 +2025,8 @@ fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
                     if button.width() < 44. || button.height() < 44. {
                         faults.push(format!("{what}: {id} is {:?}", button.size()));
                     }
-                    let room = button.inflate(-FRAME);
+                    let lit = if id == "btn.craft.duel" { 2. } else { 0. };
+                    let room = button.inflate(-FRAME - lit);
                     let mut todo = vec![e];
                     while let Some(part) = todo.pop() {
                         if let Some(children) = world.get::<Children>(part) {
