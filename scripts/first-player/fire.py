@@ -8,7 +8,7 @@ def walk(p,right,ms):
     if p.touch: return dict(op='hold',id='hold.hud.touch.'+('right' if right else 'left'),ms=ms) if 'hold.hud.touch.right' in p.nodes() else dict(op='drag',**{'from':[85,300],'to':[85+(55 if right else -55),300],'steps':4,'step_ms':30,'hold_end_ms':ms})
     return dict(op='key',key='KeyD' if right else 'KeyA',hold_ms=ms)
 def passing(p,name):
-    t=time.time(); p.send(op='click',id='btn.hud.pass'); p.film(name,9000,300,do=dict(op='click',id='btn.hud.pass'))
+    b='btn.hud.touch.pass' if p.touch else 'btn.hud.pass'; t=time.time(); p.send(op='click',id=b); p.film(name,9000,300,do=dict(op='click',id=b))
     got=p.my_turn(60); tell(p.name,'from pass to the next own turn',seconds=round(time.time()-t,1),health=me(p)); return got
 def play(p,turned):
     first_visit(p,'Ilse','/',turned) if turned else hello(p,'Ilse')
