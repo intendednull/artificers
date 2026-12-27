@@ -99,7 +99,7 @@ impl Support {
 impl Sim {
     /// Keep everything still connected to a support. A piece gets one
     /// heavy fall. Tiny splinters shed as rubble without spending it.
-    fn release(&mut self,p:&Piece,previous:u8,out:&mut Vec<SimEvent>)->Part {
+    fn release_piece(&mut self,p:&Piece,previous:u8,out:&mut Vec<SimEvent>)->Part {
         let m=&p.body;
         let mut roots=[false;MAX_MOVING_CELLS];
         let mut held=None;
@@ -199,7 +199,7 @@ impl Sim {
         for (i,(p,part)) in set.pieces.iter().zip(&mut rig.parts).enumerate() {
             let m=&p.body;
             if let Part::Held(previous)=*part {
-                *part=self.release(p,previous,out);
+                *part=self.release_piece(p,previous,out);
             }
             if let Part::Falling(f)=part {
                 order[count]=(std::cmp::Reverse(m.y+f.drop+m.h),i);
