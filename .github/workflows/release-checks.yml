@@ -1,0 +1,215 @@
+name: Release checks
+
+# Everything a browser update has to pass, on one commit: the same scripts as on our own machines, on GitHub's free
+# standard runners. It deploys nothing and has no secrets. Started by a push to one of the branches below, or by hand.
+# docs/github-checks.md says how to start it and how to read it.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - candidate
+      - 'ci/**'
+      - 'check/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # No debug information: half the disk, and nobody opens a debugger here.
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  headless:
+    name: Headless CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: headless
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-headless
+          cmd-format: nix develop .#headless --command {0}
+          cache-on-failure: true
+      - name: Lints, tests, native against WASI, golden replays, league scripts, licences
+        shell: bash
+        run: CI_HEADLESS=1 nix develop .#headless --command scripts/ci.sh
+
+  client:
+    name: Client, examples and page scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-client
+          cmd-format: nix develop --command {0}
+          cache-on-failure: true
+      - name: Page scripts
+        shell: bash
+        run: nix develop --command scripts/test-pages.sh
+      - name: Client tests
+        if: '!cancelled()'
+        shell: bash
+        run: nix develop --command cargo nextest run -p client --no-fail-fast
+      - name: Harness examples
+        if: '!cancelled()'
+        shell: bash
+        run: nix develop --command cargo nextest run -p harness --examples --no-fail-fast
+      - name: Clippy for the whole workspace
+        if: '!cancelled()'
+        shell: bash
+        run: nix develop --command cargo clippy --workspace --all-targets -- -D warnings
+
+  web:
+    name: Web build and size
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-web
+          cmd-format: nix develop --command {0}
+          cache-on-failure: true
+      - name: Build the page as it ships
+        shell: bash
+        run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
+      - name: Size of the game file
+        shell: bash
+        run: nix develop --command bash scripts/check-wasm-size.sh out/dist/client-*.wasm | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the relay for the party suites
+        shell: bash
+        run: |
+          nix develop --command cargo build -p relay
+          cp target/debug/relay out/
+      - name: Hand both to the suites
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web
+          path: out
+          retention-days: 1
+          if-no-files-found: error
+
+  suites:
+    name: Suite ${{ matrix.part }}
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # `scripts/test-full-suites.mjs` checks that this names every part.
+        part: [party, phone, craft, rest, editors, match, party-phone]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+      - name: Walk through the game
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          chmod +x out/relay
+          RELAY_BIN=$PWD/out/relay nix develop .#browser --command \
+            node scripts/full-suites.mjs --out out/suites --dist out/dist --jobs 1 --part "$PART" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs and pictures of a failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: suite-${{ matrix.part }}
+          path: out/suites
+          retention-days: 3
+
+  friends:
+    name: Friends in the Lab (${{ matrix.on }})
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {on: desktop, args: ''}
+          - {on: phone, args: '--mobile --size 800x360 --safe-area 0,44,16,44'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+      - name: Three friends join, reload and hide a tab
+        shell: bash
+        env:
+          ARGS: ${{ matrix.args }}
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '2'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':90'
+        run: |
+          chmod +x out/relay
+          RELAY_BIN=$PWD/out/relay nix develop .#browser --command bash -c '
+            Xvfb :90 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & sleep 2
+            node scripts/ui-walk.mjs --shared-lab --meet --dist out/dist --shots out/friends $ARGS' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: friends-${{ matrix.on }}
+          path: out/friends
+          retention-days: 3
+
+  passed:
+    name: All release checks
+    needs: [headless, client, web, suites, friends]
+    if: always()
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    steps:
+      - name: Every job passed on this commit
+        shell: bash
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$GITHUB_SHA: $RESULTS" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$RESULTS" == "success success success success success" ]]
