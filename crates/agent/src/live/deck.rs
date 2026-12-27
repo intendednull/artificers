@@ -54,7 +54,7 @@ impl Deck {
 }
 
 impl Shot {
-    pub fn cloud(self) -> Option<bool> {
+    pub fn cloud(&self) -> Option<bool> {
         let p = self.profile;
         (p.places_gas && (p.electric || p.fire_igniter || p.places_oil || p.corrosive))
             .then_some(p.electric)
@@ -108,9 +108,9 @@ fn elements(t: &Tables, rail: &[ModuleRef]) -> (bool, bool) {
 }
 
 /// One point of spell weight is eight units. A roll can swap near peers,
-/// never a whole book's cheapest and most expensive spells.
+/// moving a shot by less than five points before situational bonuses.
 pub(super) fn priority(shot: &Shot, die: u32, recent: bool, conducting: bool) -> i32 {
-    8 * i32::from(shot.weight) + (die % 40) as i32 - 18 * i32::from(recent)
+    8 * i32::from(shot.weight) + (die % 40) as i32 - 26 * i32::from(recent)
         + 18 * i32::from(shot.mixed)
         + 40 * i32::from(shot.bolt && conducting)
 }

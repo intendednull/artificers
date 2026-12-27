@@ -6,8 +6,8 @@
 //! whose preview lands near the nearest standing enemy and clear of itself. It runs on the
 //! owner's client and returns a [`TickInput`] like a player's sample.
 //!
-//! Decisions are pure functions of the sim, the seat and the tick, so a bot seat replays the same
-//! way on every run of the same match.
+//! The match seed, seat and sequence of game states determine every choice,
+//! including memory of the last cast. No wall clock or external random state.
 
 mod deck;
 use deck::Deck;
@@ -508,8 +508,17 @@ impl LiveBot {
             gas.as_ref()
                 .is_some_and(|g| gas_at_artificer(g, sim.size(), w).brine >= GAS_BRINE_CONDUCT)
         };
-        let conducting = fog(foe);
+        // The first conducting pool on a bolt's path discharges. If the
+        // caster is in mist too, a useful discharge is no longer a safe bet.
+        let in_mist = fog(me);
+        let conducting = !in_mist && fog(foe);
         let tick = sim.tick_count();
+        // Keep Tactical's order stable across failed searches. Its rotation
+        // must reach even the last candidate. Easy doesn't rotate.
+        let roll = match self.kind {
+            BotKind::Tactical => self.last.map_or(0, |(_, at)| at),
+            BotKind::Easy => tick,
+        };
         let mut ready: Vec<_> = shots
             .iter()
             .flatten()
@@ -517,7 +526,7 @@ impl LiveBot {
             .map(|s| {
                 let slot = s.profile.slot;
                 let die =
-                    sim::rng::rng(info.seed, tick, u16::from(self.seat.0), u16::from(slot), 22);
+                    sim::rng::rng(info.seed, roll, u16::from(self.seat.0), u16::from(slot), 22);
                 let recent = self
                     .last
                     .is_some_and(|(last, at)| last == slot && tick.saturating_sub(at) < 600);
@@ -537,7 +546,7 @@ impl LiveBot {
         ready.rotate_left(first);
         let between = if again % 2 == 1 { 50 } else { 0 };
         // In an electric cloud, letting out another one strikes the whole of it.
-        if self.kind == BotKind::Tactical && fog(me) {
+        if self.kind == BotKind::Tactical && in_mist {
             ready.retain(|&(_, _, s)| s.cloud() != Some(true));
         }
         let dx = foe.pos.x - me.pos.x;
