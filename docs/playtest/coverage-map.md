@@ -181,6 +181,8 @@ Vial, Volta, Zephyr).
   the result and joining the next room. At 844×390 and 667×375 the watcher drags from the
   player's thumbstick position and taps Follow again. The client layout tests
   `watching_on_a_phone_*` check the actual joystick overlay and control bounds at both sizes.
+- `a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone` measures the header for a host
+  and a guest with 44 px side insets at both sizes. The walk checks the guest's next lobby.
 - Uncovered here are physical phones and delayed Live Trial viewing.
 
 ## 2. Live agent playtests
