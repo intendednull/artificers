@@ -78,6 +78,9 @@ post-match screen.
   - `crates/agent/src/stride.rs` moves its feet: on foot where there is ground, a hop, and hover only for a gap or a wall it has the
     fuel for. Each way is tried out with `Sim::predict_walk` or a small flight model first, so no bot sets out over a pit it cannot
     cross. It looks where it goes three ticks after it aims, so the two never add up in one tick.
+  - `crates/agent/src/attention.rs`: nobody shoots in the first four seconds. Whoever hasn't cast for eight seconds draws the nearest bot,
+    whoever else is nearer to it, and five seconds later a second one. No third one sets out. Hits they take don't count: strays and burning
+    ground find everyone. A Tactical Bot drops in within sight of such a player if nobody is with them.
   - Out of everyone's sight for a second or so, `crates/agent/src/way.rs` looks for a way to a place with a shot: nearest first, over
     8 px cells, at most 120 a tick. It counts the fuel between two footings and digs where rock is in the way. A bot that gets
     stuck remembers where.
