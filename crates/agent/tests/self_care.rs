@@ -535,7 +535,7 @@ fn easy_does_not_blow_its_fan_up_at_its_own_feet() {
 #[test]
 fn tactical_gets_clear_of_its_own_electric_cloud_in_a_live_trial() {
     let t = tables();
-    let (mut casts, mut own, mut dealt) = (0, 0, 0);
+    let (mut casts, mut own, mut dealt, mut all) = (0, 0, 0, 0);
     for (seed, gap) in [(1, 70u16), (2, 80), (3, 90), (4, 100)] {
         let mut init = MatchInit::duel(seed, &t);
         init.config.mode = sim::MatchMode::Live;
@@ -569,6 +569,7 @@ fn tactical_gets_clear_of_its_own_electric_cloud_in_a_live_trial() {
             let input = bot.input(&sim, &info);
             sim.tick_multi(&[input, TickInput::default()], &mut ev);
             for e in ev.drain(..) {
+                if let SimEvent::Damage { artificer, amount, .. } = &e && artificer.0 == 0 { all += amount; }
                 match e {
                     SimEvent::Cast { slot: 0, .. } => casts += 1,
                     SimEvent::Damage {
@@ -585,6 +586,7 @@ fn tactical_gets_clear_of_its_own_electric_cloud_in_a_live_trial() {
             }
         }
     }
+    println!("PROBE 0.42: {casts} clouds dealt {dealt}, discharge took {own}, all of it {all}");
     // Without stepping clear it takes 104 and deals the same 198.
     assert!(casts >= 4 && dealt >= 100, "{casts} casts dealt {dealt}");
     assert!(own <= 26, "struck itself for {own}");
