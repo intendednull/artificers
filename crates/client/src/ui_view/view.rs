@@ -8725,7 +8725,7 @@ mod tests {
         assert_eq!(inside % PHONE_SUMMARY_LINE_PX, 0., "no line is cut in half");
         // With 58 the library ended eight pixels above the end of its fourth row on a phone of 844 by 390,
         // and a rune that is not whole cannot be touched.
-        assert!(PHONE_SUMMARY_PX <= 50.);
+        const { assert!(PHONE_SUMMARY_PX <= 50.) };
     }
 
     #[test]
