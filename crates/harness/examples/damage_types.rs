@@ -433,12 +433,12 @@ fn main() {
     assert!(part < parts);
     assert!(matches!(
         suite,
-        "panel" | "duels" | "final" | "search" | "layers" | "pairs" | "holdout" | "rates"
+        "panel" | "duels" | "final" | "search" | "layers" | "pairs" | "holdout" | "rates" | "blast"
     ));
     if suite == "search" {
         return search(&t, part, parts, seed);
     }
-    if matches!(suite, "panel" | "duels" | "final" | "rates") {
+    if matches!(suite, "panel" | "duels" | "final" | "rates" | "blast") {
         let books = books(&t);
         for i in (part..270).step_by(parts) {
             duel(&t, &books, i);
@@ -484,6 +484,41 @@ fn main() {
             }
         }
     };
+    if suite == "blast" {
+        for recipe in [
+            POWDER,
+            "ball create_terrain:Gunpowder volcano",
+            "ball create_terrain:Slime element:ArcaneFlux",
+            "brush:Gunpowder trail",
+        ] {
+            run(recipe, "simple", true);
+        }
+        for &(points, set) in SETS {
+            // One large ignition and one cloud chain. Compare each with
+            // the same investments in other substances.
+            for element in ["Gunpowder", "Lava", "Acid", "Electricity"] {
+                let mut recipe = format!("ball element:{element} on_impact ball explosive");
+                let rail = content::starter::recipe(&t, 0, &recipe).unwrap().0;
+                let mut left = points - sim::spell_points(&t, &rail);
+                if left % 2 == 1 {
+                    recipe.push_str(" range_up");
+                    left -= 1;
+                }
+                recipe.push_str(&" size_up".repeat(usize::from(left / 2)));
+                assert_eq!(
+                    sim::spell_points(&t, &content::starter::recipe(&t, 0, &recipe).unwrap().0),
+                    points
+                );
+                run(&recipe, &format!("ignition-{element}"), false);
+                run(
+                    &fill(set, &[element; 3]),
+                    &format!("serial-{element}"),
+                    false,
+                );
+            }
+        }
+        return;
+    }
     for recipe in [
         "ball element:Lava on_impact gas element:Acid",
         "ball element:Acid on_impact gas element:Electricity",
