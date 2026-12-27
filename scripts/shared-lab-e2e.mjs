@@ -21,6 +21,18 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Only explicitly authored messages and allowlisted diagnostics reach the log.
 // In particular, neither CDP exception descriptions nor UI text are safe here.
 class WalkFailure extends Error {}
+export function walkFailureReason(error) {
+  if (error instanceof WalkFailure) return error.message;
+  const name = /^(?:Type|Reference|Syntax|Range|URI)?Error$/.test(error?.name) ? error.name : 'Error';
+  const line = String(error?.message ?? '').split(/[\r\n]/, 1)[0];
+  const at = error?.stack?.match(/\/(\w[\w-]*\.mjs:\d+:\d+)\)?$/m)?.[1];
+  // Page exceptions and arbitrary CDP text can contain the invite. Report the
+  // operation or exception type, and the call site in the walk, in those cases.
+  const safe = line.match(/^(?:Cannot access '[a-zA-Z_$][\w$]*' before initialization|[\w$.]+ is (?:not defined|not a function)|Cannot read properties of (?:undefined|null)(?: \(reading '\w+'\))?|CDP \w+\.\w+ timed out)$/)
+    ?? line.match(/^(?:page: \w*Error|\w+\.\w+: (?:Target closed|Session closed|Invalid parameters|Execution context was destroyed|Cannot find context with specified id))/);
+  return name + (safe ? ': ' + safe[0] : '') + (at ? ' at ' + at : '');
+}
+
 function requireState(ok, why) {
   if (!ok) throw new WalkFailure(why);
 }
@@ -83,7 +95,9 @@ export async function runSharedLab({
     inspectLayout(s, p.width, p.height, safeArea, issues);
     const error = Object.keys(s.nodes).find(id => id.startsWith('err.'));
     const problem = error ?? issues.keys().next().value;
-    requireState(!problem, p.name + ' ' + s.active_screen + ' layout or UI error: ' + problem);
+    const rect = problem?.startsWith('out:') && s.nodes[problem.slice(4)]?.bounds;
+    requireState(!problem, p.name + ' ' + s.active_screen + ' layout or UI error: ' + problem
+      + (rect ? ' ' + JSON.stringify(rect) + ' at ' + p.width + 'x' + p.height : ''));
     layouts++;
   }
 
@@ -914,7 +928,7 @@ export async function runSharedLab({
     log('pass');
     return 0;
   } catch (e) {
-    log('FAIL during ' + stage + ': ' + (e instanceof WalkFailure ? e.message : 'browser or transport error'));
+    log('FAIL during ' + stage + ': ' + walkFailureReason(e));
     for (const p of pages) {
       const info = await diagnostics(p).catch(() => ({ unavailable: true }));
       log(p.name + ' ' + JSON.stringify(info));

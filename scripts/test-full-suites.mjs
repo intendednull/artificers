@@ -8,6 +8,17 @@ import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {PARTS, plan, verdict} from './full-suites.mjs';
 import {missingPartyControls} from './watching-e2e.mjs';
+import {walkFailureReason} from './shared-lab-e2e.mjs';
+
+test('a standalone walk reports script faults without passing page values to the log', () => {
+  const message = "Cannot access 'lastStep' before initialization";
+  const reason = walkFailureReason(new ReferenceError(message + '\nprivate details'));
+  assert.ok(reason.startsWith('ReferenceError: ' + message));
+  assert.ok(!reason.includes('private'));
+  const page = walkFailureReason(new Error('page: TypeError: private details'));
+  assert.ok(page.startsWith('Error: page: TypeError'));
+  assert.ok(!page.includes('private'));
+});
 
 test('the party banner and panel draw every offered control', () => {
   const drawn = {role: 'Button', bounds: {x: 5, y: 9, w: 90, h: 44}};
