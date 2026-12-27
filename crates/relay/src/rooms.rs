@@ -161,6 +161,7 @@ struct Spawn {
     code: String,
     /// `Some(room)` when adopted via `/internal/adopt`; `None` for a newly created room.
     adopted: Option<RoomCore>,
+    origin: Option<proto::history::Origin>,
     joins: mpsc::Receiver<ChanTransport>,
     wake: Arc<Notify>,
     playing: Arc<AtomicBool>,
@@ -169,6 +170,7 @@ struct Spawn {
 
 /// Every room on this Machine.
 pub struct Rooms {
+    pub(crate) history: proto::history::Pool,
     accounts: Accounts,
     map: Mutex<BTreeMap<String, Handle>>,
     spawn: mpsc::UnboundedSender<Spawn>,
@@ -197,6 +199,7 @@ impl Rooms {
     ) -> std::io::Result<Arc<Rooms>> {
         let (tx, mut rx) = mpsc::unbounded_channel::<Spawn>();
         let rooms = Arc::new(Rooms {
+            history: proto::history::Pool::default(),
             accounts: Accounts::default(),
             map: Mutex::new(BTreeMap::new()),
             spawn: tx,
@@ -347,6 +350,7 @@ impl Rooms {
         let spawn = Spawn {
             code: code.to_string(),
             adopted: None,
+            origin: ip.map(history_origin),
             files: self.accounts.files(ip),
             joins: joins_rx,
             registration,
@@ -373,7 +377,12 @@ impl Rooms {
 
     /// Registers an adopted room (from `POST /internal/adopt`) atomically before the HTTP handler
     /// answers `200`, refusing when draining, at capacity, or already owned.
-    pub fn adopt(&self, code: &str, room: RoomCore, max_rooms: usize) -> Result<(), AdoptRefuse> {
+    pub fn adopt(
+        &self,
+        code: &str,
+        mut room: RoomCore,
+        max_rooms: usize,
+    ) -> Result<(), AdoptRefuse> {
         let mut map = self.lock();
         if self.draining() {
             return Err(AdoptRefuse::Draining);
@@ -388,6 +397,7 @@ impl Rooms {
         if files.reserve(room.file_bytes()) < room.file_bytes() {
             return Err(AdoptRefuse::AtCapacity);
         }
+        room.account_history(self.history.clone(), None);
         let is_playing = matches!(
             room.phase(),
             RoomPhase::Playing { .. } | RoomPhase::Live { .. }
@@ -400,6 +410,7 @@ impl Rooms {
         let spawn = Spawn {
             code: code.to_string(),
             adopted: Some(room),
+            origin: None,
             files,
             joins: joins_rx,
             registration,
@@ -535,12 +546,30 @@ async fn try_handoff(
     }
 }
 
+fn history_origin(ip: std::net::IpAddr) -> proto::history::Origin {
+    use crate::parties::{IpKey, ip_key};
+    match ip_key(ip) {
+        IpKey::V4(octets) => proto::history::Origin {
+            address: u32::from_be_bytes(octets).into(),
+            prefix: None,
+        },
+        IpKey::V6Prefix(octets) => {
+            let address = u64::from_be_bytes(octets);
+            proto::history::Origin {
+                address,
+                prefix: Some(address >> 8),
+            }
+        }
+    }
+}
+
 async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
     let Spawn {
         mut files,
         mut registration,
         code,
         adopted,
+        origin,
         mut joins,
         wake,
         playing,
@@ -550,7 +579,11 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
     let entropy = Box::new(move || entropy_rooms.entropy.bytes16());
     let mut host: RoomHost<ChanTransport> = match adopted {
         Some(room) => RoomHost::from_room(room, entropy),
-        None => RoomHost::new(rooms.room_config(code.clone()), entropy),
+        None => {
+            let mut room = RoomCore::new(rooms.room_config(code.clone()));
+            room.account_history(rooms.history.clone(), origin);
+            RoomHost::from_room(room, entropy)
+        }
     };
     let mut empty_since = rooms.clock.now();
     let mut drain_state: Option<DrainState> = None;
@@ -808,6 +841,9 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) mod history_tests;
 
 #[cfg(test)]
 pub(crate) mod file_tests {

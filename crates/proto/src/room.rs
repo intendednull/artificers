@@ -147,7 +147,7 @@ pub struct RoomConfig {
     pub live_rate: RateLimit,
     /// Bounded Live / Open-Session input log ring length in ticks (default 10,800 = 3 min).
     pub live_log_ring_ticks: u32,
-    /// Below this tick count, late joiners replay the log instead of requesting a donor snapshot
+    /// Below this tick count, late Lab joiners replay the log instead of requesting a donor snapshot
     /// (default 1,800 = 30 s, `hub-spec.md` §5.2).
     pub fast_forward_max_ticks: u32,
     /// Time a snapshot donor has after `target_tick` to send `SnapshotBegin` (default 3 s).
@@ -355,6 +355,7 @@ pub struct RoomCore {
     ticket: Option<crate::WatchTicket>,
     watch_key: Option<WatchKey>,
     finished_at: Option<u64>,
+    pub(crate) history_account: Option<(crate::history::Pool, Option<crate::history::Origin>)>,
     pub(crate) delay: Delay,
     pub(crate) paged: bool,
     pub(crate) file_limit: usize,
@@ -388,6 +389,7 @@ impl RoomCore {
             ticket: None,
             watch_key: None,
             finished_at: None,
+            history_account: None,
             delay: Delay::default(),
             cfg,
             conns: Vec::new(),
@@ -696,6 +698,7 @@ impl RoomCore {
             watch_key: body.watch_key,
             delay: Delay::imported(&phase, now),
             finished_at: None,
+            history_account: None,
             cfg,
             conns: Vec::new(),
             paged: false,

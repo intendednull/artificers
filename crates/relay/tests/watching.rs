@@ -212,6 +212,79 @@ fn live_viewers_keep_their_delay_across_two_servers() {
 }
 
 #[test]
+fn six_seats_keep_playing_through_two_fresh_page_reloads() {
+    let rt = runtime();
+    let r = start(&rt, "trial");
+    let (code, mut peers, token, _) = live_trial(&r);
+    // The first seat already read Start and the ticket.
+    let mut next = [Some(0); 6];
+    next[0] = None;
+    fn receive(peer: &mut WsNative, next: &mut Option<Seq>, goal: Seq, aim: Option<u16>) -> Seq {
+        wait(peer, |b| match decode_server(b).unwrap() {
+            ServerMsg::Log { seq, entry } => {
+                if let Some(want) = *next {
+                    assert_eq!(seq, want);
+                }
+                *next = Some(seq + 1);
+                let arrived = aim.is_none_or(|a| {
+                    matches!(entry, LogEntry::Bundle { inputs, .. }
+                        if inputs[0].decode().any(|t| t.aim == a))
+                });
+                (seq >= goal && arrived).then_some(seq)
+            }
+            ServerMsg::SnapshotPending { .. }
+            | ServerMsg::SnapshotWanted { .. }
+            | ServerMsg::Error { .. } => panic!("expected trial log"),
+            _ => None,
+        })
+    }
+    for second in 1..=170 {
+        r.advance_rooms_for_test(1000);
+        for p in &mut peers {
+            p.send(&encode(&ClientMsg::Ping)).unwrap();
+        }
+        let through = second * 30;
+        for (i, p) in peers.iter_mut().enumerate() {
+            receive(p, &mut next[i], through, None);
+        }
+        if !matches!(second, 60 | 170) {
+            continue;
+        }
+        let start = Instant::now();
+        let (back, returned) = player(&r, &code, Some(token.clone()));
+        assert_eq!(returned, token);
+        peers[5] = back;
+        next[5] = Some(0);
+        // Put a new input in the stream while the relay is sending the first portions.
+        peers[0]
+            .send(&encode(&ClientMsg::LiveInput {
+                seat: SeatId(0),
+                frames: Frames::encode(&[TickInput {
+                    aim: second as u16,
+                    ..Default::default()
+                }]),
+            }))
+            .unwrap();
+        let mut marker = None;
+        for (i, peer) in peers.iter_mut().enumerate() {
+            let seq = receive(peer, &mut next[i], through, Some(second as u16));
+            assert_eq!(*marker.get_or_insert(seq), seq);
+            if i == 4 {
+                eprintln!(
+                    "at {second}s all five peers saw new input after {:?}",
+                    start.elapsed()
+                );
+            }
+        }
+        eprintln!(
+            "at {second}s fresh page through {} after {:?}",
+            marker.unwrap(),
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
 fn six_players_can_return_while_eight_watch_a_live_trial() {
     let rt = runtime();
     let r = start(&rt, "trial");
