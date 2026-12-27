@@ -17,7 +17,7 @@ fn main() {
     config.hp = 400;
     let mut book = content::starter::books(&t).unwrap()[0].0.clone();
     // What each turn casts: a lasting cloud, fire, a bomb that rests, sand.
-    let spells = ["gas element:Slime duration_up", "ball element:Fire size_up", "ball sticky timed_fuse duration_up explosive", "gas element:Electricity duration_up", "ball element:Gunpowder size_up"];
+    let spells = ["ball element:Fire size_up size_up", "ball straight sticky duration_up duration_up duration_up timed_fuse line", "ball element:Fire size_up", "ball straight sticky duration_up duration_up timed_fuse line", "ball"];
     for (i, s) in spells.iter().enumerate() {
         *book.slot_mut(i as u8).unwrap().0 = content::starter::recipe(&t, i, s).unwrap();
     }
@@ -28,7 +28,7 @@ fn main() {
     let mut inputs: film::Inputs = vec![];
     let mut aimed = 0;
     // Up to the next player's move, as far as the replay plays by itself.
-    while (sim.turn().turn < 5 || !matches!(sim.needs(), sim::Needs::Input(_)))
+    while (sim.turn().turn < 4 || !matches!(sim.needs(), sim::Needs::Input(_)))
         && !matches!(sim.needs(), sim::Needs::Finished(_))
     {
         let turn = sim.turn();
@@ -37,7 +37,7 @@ fn main() {
             if turn.phase == TurnPhase::Action {
                 let w = sim.artificers();
                 let right = w[usize::from(1 - s)].pos.x > w[usize::from(s)].pos.x;
-                let up = 3_000 + 900 * (turn.turn as u16 % 3);
+                let up = if turn.turn % 2 == 0 { 1_500 } else { 0 };
                 input.aim = if right { up } else { 32_768 - up };
                 aimed += 1;
                 if aimed > think {

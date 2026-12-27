@@ -34,7 +34,7 @@ jobs:
           mkdir -p duel
           nix develop .#headless --command cargo build --release -p harness --example aim_film
           for m in gallows_bridges mossfall_vale; do
-            nix develop .#headless --command target/release/examples/aim_film "$m" 4 360 "duel/$m.artreplay" | tee "duel/$m.txt"
+            nix develop .#headless --command target/release/examples/aim_film "$m" 4 300 "duel/$m.artreplay" | tee "duel/$m.txt"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
