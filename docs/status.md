@@ -649,6 +649,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Turn-based hash wait limit scope** (2026-12-26): the post-forfeit wait limit for `TurnHash` reports applies to forfeited turns, so matches
+  without a turn timer are not covered unless a turn is forfeited by disconnect or leave. After the wait limit closes unreported voters, one
+  remaining player's result decides the turn.
 - **Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). The chain of powder blasts has no limit in SIM 42; a larger version
   of the rules takes it up. In 90 duels between scripts, 33 were over on
   turn 1 and 46 by turn 2. All 33 first-turn knockouts opened with a Gunpowder spell, and in 33 of the 89 duels with a winner the loser never

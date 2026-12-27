@@ -678,6 +678,7 @@ impl RoomCore {
             syncing_snapshot: false,
             replay_next_seq: None,
             replay_stalled_since: None,
+            ready_at: now,
             hidden_since: None,
             snapshot_rejects: 0,
             ejected: false,
