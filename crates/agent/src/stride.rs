@@ -26,7 +26,7 @@ const SPARE: i32 = 6;
 /// And to set out from the ground at all.
 const SPARE_START: i32 = 22;
 /// Nobody lands or flies this close to the bottom of the map on purpose.
-const BOTTOM: i32 = 24;
+const BOTTOM: i32 = 10;
 /// The sim's walking pace and jump, Fx a tick, and a fall it brakes.
 const WALK: i32 = 256;
 const JUMP: i32 = 960;
@@ -176,7 +176,7 @@ fn flight(sim: &Sim, pull: i32, body: Body, dir: i32, top: i32) -> Option<i32> {
 /// The height to fly at to come down on the side of `dir`, and what is left in the tank then.
 fn reach(sim: &Sim, pull: i32, body: Body, dir: i32) -> Option<(i32, i32)> {
     HEIGHTS.iter().find_map(|up| {
-        let top = (body.at.y - up).clamp(H, i32::from(sim.size().1) - 2 * BOTTOM);
+        let top = (body.at.y - up).clamp(H, i32::from(sim.size().1) - 5 * BOTTOM);
         flight(sim, pull, body, dir, top).map(|left| (left, top))
     })
 }

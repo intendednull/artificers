@@ -1,9 +1,12 @@
 //! Whom a Live Trial bot has its mind on: nobody gets shot in the first seconds, and nobody who
-//! keeps out of every fight is forgotten.
+//! keeps out of the fight is forgotten.
+//!
+//! What counts is what a player does. Somebody who hides still gets hurt now and then, by a stray shot or
+//! the ground, and is no more in the fight for it.
 //!
 //! Every bot in a trial watches the same match and comes to the same answer about who has been
-//! quiet, so they need not talk: the one nearest to a quiet player goes looking for them, and the next one only if
-//! that takes too long.
+//! quiet, so they need not talk: the one nearest to a quiet player goes looking for them, a second one only if
+//! that takes too long, and never everybody.
 //!
 //! Integer-only and bounded: a handful of comparisons a tick for each player.
 
@@ -15,12 +18,14 @@ use crate::world;
 const OPENING_TICKS: u32 = 240;
 /// Out of every fight for this long, a player draws somebody's attention.
 const QUIET_TICKS: u32 = 480;
-/// And for each of these on top, one more bot's.
+/// And after so many more, a second bot's.
 const MORE_TICKS: u32 = 300;
+/// Never more than this many.
+const HUNTERS: u32 = 2;
+/// Somebody this near to a quiet player is company enough.
+const COMPANY_PX: i32 = 220;
 /// A bot that has found its player stays with them this long after it last saw them.
 const STAY_TICKS: u32 = 360;
-/// Health lost at once that counts as a hit. Less is a burn or a fall that anyone can have alone.
-const HIT: u16 = 4;
 /// Players it can watch.
 const MOST: usize = 8;
 
@@ -29,7 +34,7 @@ struct Seen {
     hp: u16,
     /// Was getting its breath back from a cast.
     casting: bool,
-    /// The last tick it was in a fight, or came into the world.
+    /// The last tick it cast, or came into the world.
     busy: u32,
 }
 
@@ -46,7 +51,7 @@ pub(crate) fn opening(sim: &Sim) -> bool {
 }
 
 impl Attention {
-    /// Looks at everyone once. Taking a hit or casting is being in a fight.
+    /// Looks at everyone once.
     pub(crate) fn watch(&mut self, sim: &Sim, actors: &[ArtificerView]) {
         let now = sim.tick_count();
         for a in actors {
@@ -57,12 +62,8 @@ impl Attention {
                 .live_cooldowns(a.id)
                 .is_some_and(|(_, _, recovery)| recovery > 0);
             let up = a.alive && a.hp > 0;
-            if !up
-                || opening(sim)
-                || (casting && !seen.casting)
-                || a.hp + HIT <= seen.hp
-                || a.hp > seen.hp
-            {
+            // More health than before: a new life.
+            if !up || opening(sim) || (casting && !seen.casting) || a.hp > seen.hp {
                 seen.busy = now;
             }
             seen.hp = a.hp;
@@ -75,8 +76,8 @@ impl Attention {
         seen.map_or(0, |s| now.saturating_sub(s.busy))
     }
 
-    /// The player `me` goes looking for, whoever else is nearer: the one who has been out of every
-    /// fight for longest, if it is this bot's turn.
+    /// The player `me` goes looking for, whoever else is nearer: the one who has been out of the fight
+    /// for longest, if it is this bot's turn. It keeps after them until they are knocked out or cast.
     pub(crate) fn target(
         &mut self,
         sim: &Sim,
@@ -108,12 +109,34 @@ impl Attention {
                     .filter(|o| self.quiet(o.id, now) < QUIET_TICKS)
                     .filter(|o| (far(o, a), o.id) < (far(me, a), me.id))
                     .count() as u32; // at most a handful
-                self.quiet(a.id, now) >= QUIET_TICKS + nearer * MORE_TICKS
+                nearer < HUNTERS && self.quiet(a.id, now) >= QUIET_TICKS + nearer * MORE_TICKS
             })
             .max_by_key(|a| (self.quiet(a.id, now), a.id))
             .map(|a| a.id)?;
         self.after = Some((id, now + STAY_TICKS));
         Some(id)
+    }
+
+    /// The player who has been out of the fight for longest, if nobody is with them yet.
+    pub(crate) fn lonely<'a>(
+        &self,
+        sim: &Sim,
+        actors: &'a [ArtificerView],
+        me: &ArtificerView,
+    ) -> Option<&'a ArtificerView> {
+        let now = sim.tick_count();
+        let up = |a: &&ArtificerView| a.alive && a.hp > 0;
+        actors
+            .iter()
+            .filter(up)
+            .filter(|a| a.team != me.team && self.quiet(a.id, now) >= QUIET_TICKS)
+            .filter(|a| {
+                !actors.iter().filter(up).any(|o| {
+                    o.team != a.team
+                        && world::dist(o.pos.x - a.pos.x, o.pos.y - a.pos.y) <= COMPANY_PX
+                })
+            })
+            .max_by_key(|a| (self.quiet(a.id, now), a.id))
     }
 
     /// It has them in sight: it stays with them a while.
@@ -175,7 +198,7 @@ mod tests {
             }
             let up = TickInput {
                 aim: crate::angle_from_decideg(900),
-                act: (tick % 60 == 0).then_some(Act::Cast { slot: 0, power: 40 }),
+                act: (tick % 120 == 0).then_some(Act::Cast { slot: 0, power: 40 }),
                 ..TickInput::default()
             };
             sim.tick_multi(&[up, up, TickInput::default()], &mut ev);
@@ -187,7 +210,7 @@ mod tests {
         }
         let [far, near] = since;
         assert!(
-            casts.iter().all(|n| *n >= 20),
+            casts.iter().all(|n| *n >= 10),
             "both stay in the fight: {casts:?}"
         );
         let quiet = OPENING_TICKS + QUIET_TICKS;

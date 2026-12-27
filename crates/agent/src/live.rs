@@ -311,7 +311,7 @@ impl LiveBot {
                 if tick < self.clear.0 {
                     Some(self.step_clear(sim, me))
                 } else {
-                    self.feet.in_trouble().then_some(keys)
+                    (self.feet.in_trouble() && !self.scout.dares()).then_some(keys)
                 }
             }
         };
@@ -340,7 +340,7 @@ impl LiveBot {
     ) {
         self.stride.set_pull(info.config.gravity.pct());
         if keys.is_some() {
-            self.scout.drop_way();
+            self.scout.turns_back();
         }
         self.held = keys.filter(|&k| self.stride.holds(sim, me, k));
         if self.held.is_none() && !self.scout.busy() {
@@ -397,13 +397,24 @@ impl LiveBot {
                 spots.get((h >> 16) as usize % spots.len()).copied()
             }
             BotKind::Easy => None,
-            BotKind::Tactical => spots.iter().copied().min_by_key(|s| {
-                (
-                    !s.sightline,
-                    (i32::from(s.enemy_dist) - RESPAWN_RANGE_PX).unsigned_abs(),
-                    s.x,
-                )
-            }),
+            // In sight of somebody at mid range, and of whoever has been left alone before anyone else.
+            BotKind::Tactical => {
+                let alone = self.attention.lonely(sim, &actors, down).map(|a| a.pos);
+                spots.iter().copied().min_by_key(|s| {
+                    let at = Px {
+                        x: i32::from(s.x),
+                        y: i32::from(s.y),
+                    };
+                    let (hidden, far) = match alone {
+                        Some(p) => (
+                            world::line_of_sight(sim, at, p).is_some(),
+                            world::dist(p.x - at.x, p.y - at.y),
+                        ),
+                        None => (!s.sightline, i32::from(s.enemy_dist)),
+                    };
+                    (hidden, (far - RESPAWN_RANGE_PX).unsigned_abs(), s.x)
+                })
+            }
         }?;
         Some(Act::Respawn {
             x: spot.x,
@@ -504,6 +515,15 @@ impl LiveBot {
             })
             .collect();
         ready.sort_by_key(|&(w, s, _)| (core::cmp::Reverse(w), s));
+        // The previews only reach the first few. After nothing came of those, Tactical tries the
+        // others, and in between the angles.
+        let again = match self.kind {
+            BotKind::Easy => 0,
+            BotKind::Tactical => usize::from(self.stalled),
+        };
+        let first = again % ready.len().max(1);
+        ready.rotate_left(first);
+        let between = if again % 2 == 1 { 50 } else { 0 };
         // In an electric cloud, letting out another one strikes the whole of it.
         if self.kind == BotKind::Tactical
             && sim
@@ -537,7 +557,7 @@ impl LiveBot {
                         return best.or(near).map(|(_, s, a, p)| (s, a, p));
                     }
                     budget -= 1;
-                    let aim = crate::angle_from_decideg(base + side * lift);
+                    let aim = crate::angle_from_decideg(base + side * (lift + between));
                     if sim
                         .preview_shot(me.id, *slot, aim, power, PREVIEW_TICKS, &mut self.preview)
                         .is_err()

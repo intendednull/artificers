@@ -21,12 +21,14 @@ use crate::world::{self, EDGE_MARGIN, H, W, dist, free, line_of_sight, support};
 const CELL: i32 = 8;
 /// Cells looked at in one tick.
 const POPS: usize = 120;
-/// Nobody goes this close to the bottom of the map on purpose.
+/// Nobody goes this close to the bottom of the map on purpose where there is no floor.
 const BOTTOM: i32 = 24;
 /// Ticks a cell takes on foot or in the air, and falling. Rock takes a spell and some waiting.
 const STEP: u32 = 8;
 const FALL: u32 = 4;
 const ROCK: u32 = 90;
+/// What burns or bites is gone through only if the way around is much longer.
+const HOT: u32 = 50;
 /// Metal and bedrock, which nothing in a spellbook cuts.
 const TOO_HARD: u8 = 160;
 /// Fuel of 100 a flight may take between two footings, and what a jump saves.
@@ -73,6 +75,8 @@ enum Room {
 #[derive(Clone, Copy, Debug)]
 struct Node {
     room: Room,
+    /// Something there burns or bites.
+    hot: bool,
     price: u32,
     fuel: i32,
     from: u32,
@@ -92,6 +96,8 @@ struct Search {
     bad: Vec<Px>,
     /// Up out of the tide, wherever that is: no lower than this.
     above: Option<i32>,
+    /// It may count on digging.
+    digs: bool,
     /// The footing nearest to a rival so far, and how near.
     near: Option<(i32, usize)>,
 }
@@ -118,6 +124,7 @@ impl Search {
         let (cols, rows) = (i32::from(gw) / CELL, i32::from(gh) / CELL);
         let empty = Node {
             room: Room::Unknown,
+            hot: false,
             price: u32::MAX,
             fuel: 0,
             from: NONE,
@@ -132,6 +139,7 @@ impl Search {
             heap: BinaryHeap::new(),
             bad: bad.to_vec(),
             above,
+            digs: true,
             near: None,
         };
         let i = search.cell(me.pos);
@@ -155,13 +163,12 @@ impl Search {
 
     fn room(&mut self, sim: &Sim, i: usize) -> Room {
         if self.nodes[i].room == Room::Unknown {
-            self.nodes[i].room = look(
-                sim,
-                Px {
-                    x: i as i32 % self.cols * CELL + CELL / 2,
-                    y: i as i32 / self.cols * CELL + CELL / 2,
-                },
-            );
+            let at = Px {
+                x: i as i32 % self.cols * CELL + CELL / 2,
+                y: i as i32 / self.cols * CELL + CELL / 2,
+            };
+            self.nodes[i].room = look(sim, at);
+            self.nodes[i].hot = hot(sim, at);
         }
         self.nodes[i].room
     }
@@ -190,6 +197,7 @@ impl Search {
             self.nodes[i].done = true;
             let here = self.nodes[i];
             if let Room::Hold(p) = here.room
+                && !here.hot
                 && dist(p.x - self.start.x, p.y - self.start.y) >= CELL * 2
                 && !self.bad.iter().any(|b| dist(b.x - p.x, b.y - p.y) < BAD_PX)
             {
@@ -238,7 +246,7 @@ impl Search {
                 let (fuel, extra) = match self.room(sim, j) {
                     Room::Unknown | Room::Never => continue,
                     // Rock is dug from where one stands, straight ahead.
-                    Room::Rock if dx != 0 && dy != 0 => continue,
+                    Room::Rock if !self.digs || (dx != 0 && dy != 0) => continue,
                     Room::Rock => (0, ROCK),
                     // The tank fills up again there.
                     Room::Hold(_) => (0, if stands { 0 } else { used.max(0) as u32 }),
@@ -247,7 +255,8 @@ impl Search {
                 if used > TANK {
                     continue;
                 }
-                let next = price + if dy > 0 { FALL } else { STEP } + extra;
+                let burn = if self.nodes[j].hot { HOT } else { 0 };
+                let next = price + if dy > 0 { FALL } else { STEP } + extra + burn;
                 let node = &mut self.nodes[j];
                 if next < node.price {
                     node.price = next;
@@ -283,6 +292,10 @@ impl Search {
             }
             points.push(Point {
                 at,
+                cell: Px {
+                    x: i as i32 % self.cols * CELL + CELL / 2,
+                    y: i as i32 / self.cols * CELL + CELL / 2,
+                },
                 kind,
                 need: need.max(0),
             });
@@ -305,23 +318,34 @@ impl Search {
     }
 }
 
-/// What the cell around `c` is.
-fn look(sim: &Sim, c: Px) -> Room {
+/// Something in the cell around `c` burns or bites, or it is close to where the map ends.
+fn hot(sim: &Sim, c: Px) -> bool {
     let (gw, gh) = sim.size();
     if c.x - W / 2 < EDGE_MARGIN
         || c.x + W / 2 > i32::from(gw) - EDGE_MARGIN
+        || (c.y + BOTTOM > i32::from(gh) && world::stand_below(sim, c.x, c.y).is_none())
+    {
+        return true;
+    }
+    [0, H / 2, -H / 2]
+        .iter()
+        .any(|dy| world::mat_at(sim, c.x, c.y + dy).is_some_and(|m| world::dangerous(sim, m)))
+}
+
+/// What the cell around `c` is.
+fn look(sim: &Sim, c: Px) -> Room {
+    let (gw, gh) = sim.size();
+    if c.x - W / 2 < 2
+        || c.x + W / 2 > i32::from(gw) - 2
         || c.y < H
-        || c.y + BOTTOM > i32::from(gh)
+        || c.y + H / 2 + 2 > i32::from(gh)
     {
         return Room::Never;
     }
-    let hot = |x: i32, y: i32| world::mat_at(sim, x, y).is_some_and(|m| world::dangerous(sim, m));
-    if hot(c.x, c.y) || hot(c.x, c.y + H / 2) || hot(c.x, c.y - H / 2) {
-        return Room::Never;
-    }
-    let spot = [(0, 0), (0, -3), (0, 3), (-3, 0), (3, 0)]
+    // A body fits in gaps hardly wider than itself: every pixel counts sideways.
+    let spot = [0, -1, 1, -2, 2, -3, 3]
         .iter()
-        .map(|(dx, dy)| (c.x + dx, c.y + dy))
+        .flat_map(|dx| [0, -3, 3].map(|dy| (c.x + dx, c.y + dy)))
         .find(|(x, y)| free(sim, x - W / 2, y - H / 2));
     let Some((x, y)) = spot else {
         let hard = [(0, 0), (0, -6), (0, 6), (-3, 0), (3, 0)]
@@ -336,11 +360,7 @@ fn look(sim: &Sim, c: Px) -> Room {
     let (px, py) = (x - W / 2, y - H / 2);
     for k in 0..=CELL {
         if support(sim, px, py + k).is_some() {
-            return if hot(x, py + k + H) {
-                Room::Never
-            } else {
-                Room::Hold(Px { x, y: y + k })
-            };
+            return Room::Hold(Px { x, y: y + k });
         }
     }
     Room::Air(Px { x, y })
@@ -356,6 +376,8 @@ enum Kind {
 #[derive(Clone, Copy, Debug)]
 struct Point {
     at: Px,
+    /// The middle of the search cell it belongs to.
+    cell: Px,
     kind: Kind,
     /// Fuel from here to the next footing.
     need: i32,
@@ -382,7 +404,7 @@ enum Go {
     /// Off the way, or stuck.
     Lost,
     /// The rock won't open.
-    Shut,
+    Shut(Px),
 }
 
 impl Way {
@@ -416,7 +438,7 @@ impl Way {
             && me.grounded
         {
             return if now - self.since > DIG_PATIENCE {
-                Go::Shut
+                Go::Shut(rock.cell)
             } else {
                 Go::Dig(rock.at)
             };
@@ -474,6 +496,19 @@ const RETRY_TICKS: u32 = 60;
 /// So many times off the way to a place, and it tries another.
 const LOST_OFTEN: u8 = 3;
 
+/// So many holes that never opened, and it does without.
+const DIGS_IN_VAIN: u8 = 2;
+/// So many times scared off, and then it dares.
+const DARES_AFTER: u8 = 3;
+
+/// Adds to a short memory, whose oldest entry goes.
+fn keep(memory: &mut Vec<Px>, p: Px, most: usize) {
+    if memory.len() >= most {
+        memory.remove(0);
+    }
+    memory.push(p);
+}
+
 /// Finds a bot its way back to a fight: when it has had nobody in sight for a while, it looks for a
 /// way to a place with a shot, and goes along it.
 #[derive(Clone, Debug, Default)]
@@ -488,6 +523,10 @@ pub(crate) struct Scout {
     lost: u8,
     /// Where it got stuck.
     shut: Vec<Px>,
+    /// How often something scared it off its way.
+    turned: u8,
+    /// Holes that never opened.
+    in_vain: u8,
     /// It is getting away from the tide.
     up: bool,
     /// There was no way up: it tries again from this tick.
@@ -516,11 +555,29 @@ impl Scout {
     pub(crate) fn sees(&mut self, now: u32) {
         self.seen = now;
         self.lost = 0;
+        self.turned = 0;
+        self.in_vain = 0;
     }
 
-    pub(crate) fn drop_way(&mut self) {
+    fn drop_way(&mut self) {
         self.way = None;
         self.dig = None;
+    }
+
+    /// Something on the way scared it off: another way then, if there is one.
+    pub(crate) fn turns_back(&mut self) {
+        if let Some(way) = self.way.take() {
+            self.turned += 1;
+            for p in way.points.iter().skip(way.next).take(2) {
+                keep(&mut self.shut, p.cell, SHUT_KEPT);
+            }
+        }
+        self.dig = None;
+    }
+
+    /// Turned back so often that it goes through with it now, whatever it costs.
+    pub(crate) fn dares(&self) -> bool {
+        self.turned >= DARES_AFTER && self.way.is_some()
     }
 
     /// On its way, or thinking about it.
@@ -552,9 +609,11 @@ impl Scout {
         }
         let here = |s: &Search| dist(s.start.x - me.pos.x, s.start.y - me.pos.y) <= 2 * CELL;
         if !self.search.as_deref().is_some_and(here) {
-            self.search = me
-                .grounded
-                .then(|| Box::new(Search::new(sim, me, pull, &self.bad, &self.shut, above)));
+            let digs = self.in_vain < DIGS_IN_VAIN;
+            self.search = me.grounded.then(|| {
+                let search = Search::new(sim, me, pull, &self.bad, &self.shut, above);
+                Box::new(Search { digs, ..search })
+            });
             return;
         }
         match self.search.as_mut().map(|s| s.go_on(sim, me, foes)) {
@@ -592,18 +651,20 @@ impl Scout {
         };
         // Nobody in sight from there after all, or no getting there: not again soon.
         self.lost += 1;
-        if let (Go::Lost, Some(p)) = (&end, way.points.get(way.next)) {
-            if self.shut.len() >= SHUT_KEPT {
-                self.shut.remove(0);
+        let stuck = match end {
+            Go::Lost => way.points.get(way.next).map(|p| p.cell),
+            Go::Shut(rock) => {
+                self.in_vain += 1;
+                Some(rock)
             }
-            self.shut.push(p.at);
+            _ => None,
+        };
+        if let Some(at) = stuck {
+            keep(&mut self.shut, at, SHUT_KEPT);
         }
         let useless = !matches!(end, Go::Lost) && !self.up;
         if useless || self.lost >= LOST_OFTEN {
-            if self.bad.len() >= BAD_KEPT {
-                self.bad.remove(0);
-            }
-            self.bad.push(way.goal);
+            keep(&mut self.bad, way.goal, BAD_KEPT);
             self.lost = 0;
         }
         self.way = None;
