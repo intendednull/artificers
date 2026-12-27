@@ -31,6 +31,8 @@ extra ray. In round 3 every ray had full power, so many of its books are weaker 
 **A Ball acts on the liquid it flies through (SIM 41)**, as its Element does on touch. Fire hisses in water and lights oil, Lava boils water, Ice and
 Snow freeze a thin track, and Electricity charges the pool. The Ball itself flies on unchanged.
 
+**Thrown Balls fly through embers in the air (SIM 42).** Embers resting on terrain still stop shots.
+
 **Nobody stays buried at the top edge of the map (SIM 40).**
 
 **Four maps start duels elsewhere.** Crystal Conduit, Drowned Apothecary, Volcanic Forge and Belltower Foundry. At a table all four starting places are taken.
@@ -39,8 +41,8 @@ Snow freeze a thin track, and Electricity charges the pool. The Ball itself flie
 **One damage clock, twice a second (SIM 43).** Every 30 world ticks (half a second), the world takes a damage tick. After a cast or pass
 in turns, the world runs for 300 world ticks (5 seconds, 10 damage ticks). If a shot is still in flight when that time runs out, the world
 keeps running until 60 world ticks (1 second) after it lands. While the active player is aiming or walking before casting, the world stands
-still: powders and liquids still fall, nothing reacts, burns, drifts or decays, and only the active player can take contact damage by
-moving into a hazard.
+still: powders and liquids still fall, resting timer fuses wait, nothing reacts, burns, drifts or decays, proximity triggers still watch,
+and only the active player can take contact damage by moving into a hazard.
 
 **Five ticked damage types: `Blast`, `Burn`, `Corrode`, `Shock` and `Choke`.** Within one damage tick, each type counts only its strongest
 hit on a player (if a stronger hit of the same type arrives later in the same tick, only the difference is added). Different types add up
@@ -51,9 +53,9 @@ in full. Direct projectile hits (`Impact`), a shot's own `Blast`, slams and fall
 
 **Damage rates per damage tick (twice a second; multiply by 10 for a full 300-tick turn if a target stays in it):**
 
-- **Contact:** `Lava` 8 `Burn` (16/s, 80/turn), `Acid` 7 `Corrode` (14/s, 70/turn), `Electricity` 5 `Shock` (10/s, 50/turn), `Fire` 3 `Burn`
+- **Contact:** `Lava` 6 `Burn` (12/s, 60/turn), `Acid` 5 `Corrode` (10/s, 50/turn), `Electricity` 5 `Shock` (10/s, 50/turn), `Fire` 3 `Burn`
   (6/s, 30/turn), `Ember` 2 `Burn` (4/s, 20/turn), `ToxicGas` 2 `Choke` (4/s, 20/turn).
-- **Clouds:** flame cloud 6 `Burn` (12/s, 60/turn), `Steam` 5 `Burn` (10/s, 50/turn), corrosive mist 4 `Corrode` (8/s, 40/turn), other
+- **Clouds:** flame cloud 5 `Burn` (10/s, 50/turn), `Steam` 4 `Burn` (8/s, 40/turn), corrosive mist 4 `Corrode` (8/s, 40/turn), other
   heavy clouds (`Slime`, `HexOoze`) 4 `Choke` (8/s, 40/turn), charged mist 2 `Shock` before `Wet` — 4 `Shock` (8/s, 40/turn) once `Wet`,
   plus 5 `Shock` before `Wet` (10 once `Wet`) when lightning is cast through it.
 - **Statuses:** `Burning` 1 `Burn`, `Corroding` 1 `Corrode`, `Choking` 1 `Choke` per tick while active during the victim's own turns.

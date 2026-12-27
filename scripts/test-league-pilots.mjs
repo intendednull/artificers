@@ -134,8 +134,8 @@ test('unscored checks explain the active price and both cooldown units',()=>{
     assert.deepEqual(report.liveSeconds,[1.2,20,20,1.2,1.2,42.25,1.2]);
     assert.deepEqual(report.goes_on_hurting,[
       {Burn:{from:'Fire',per_tick:3,per_second:6,per_turn:30}},
-      {Corrode:{from:'Acid',per_tick:7,per_second:14,per_turn:70}},
-      {Corrode:{from:'Acid',per_tick:7,per_second:14,per_turn:70}},
+      {Corrode:{from:'Acid',per_tick:5,per_second:10,per_turn:50}},
+      {Corrode:{from:'Acid',per_tick:5,per_second:10,per_turn:50}},
       {},{},{},{}
     ]);
     const moves=['ball carry','line carry','gas carry','liquid:Water carry','brush:Water carry',

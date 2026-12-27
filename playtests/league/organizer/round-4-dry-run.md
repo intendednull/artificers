@@ -3,6 +3,7 @@
 **Round 4 has not been played.** On SIM 40 Gunpowder decides the early game, and the jobs don't clearly help. Entrants would mostly confirm both.
 [A second run](#the-same-again-on-sim-41) with a limit on Gunpowder settles the first point, not the second.
 [A third](#on-the-live-rules) on the rules that are live has no limit, and the early game is back to where it was.
+[A fourth](#on-sim-43) on SIM 43 uses the single damage clock instead, and first-turn knockouts vanish on their own.
 Don't show this to entrants.
 
 SIM 40, `guided-3` scripts, aim error 3 degrees and 3 points of power, runner at `bc28327a`, 2026-12-24. No entrants. The
@@ -119,3 +120,60 @@ or the arena. At 45 of the 180 tables someone was out on turn 1.
 
 The books without jobs moved by up to 17 points. 13 of 84 traps hurt a rival and 8 their owner. 32 of 63 walls stopped a shot, 80 in all.
 Only moves gained in all three runs.
+
+## On SIM 43
+
+SIM 43 (`content` `88d2438eb3400ce5`, with `feat/sim-43` at `c47bd37d`, 2026-12-26). One damage clock twice a second, strongest hit per type per tick,
+different types add up, 300 world ticks after a cast, and proximity mines watching while someone aims. Same ten books, rounds (duels round 4; tables
+rounds 4, 5 and 6), seeds and aim error (`3,3`).
+
+| | SIM 40 | With the limit | Live rules (SIM 41) | SIM 43 |
+| :--- | ---: | ---: | ---: | ---: |
+| Duels over on turn 1, of 90 | 33 | 5 | 29 | 0 |
+| Duels over by turn 2 | 46 | 9 | 46 | 7 |
+| Median turns of a duel | 2 | 4 | 2 | 5 |
+| Opener wins in duels (of decided) | — | — | — | 58 of 89 (65.2%) |
+| Loser never cast in duels (of decided) | 33 of 89 (37.1%) | — | 29 of 89 (32.6%) | 10 of 89 (11.2%) |
+| Tables with someone out on turn 1, of 180 | — | — | 45 | 1 |
+| Tables with someone out by turn 4, of 180 | 117 | 33 | 124 | 34 |
+| Seats that never acted, of 720 | 83 (11.5%) | 14 (1.9%) | 87 (12.1%) | 4 (0.6%) |
+| Median turns at a table | 21 | 23 | 19.5 | 24 |
+| Opener (`order[0]`) wins at a table (of decided) | — | — | — | 49 of 175 (28.0%) |
+| Winners who dealt less than 30 health | 17 of 174 (9.8%) | 16 of 176 (9.1%) | 17 of 174 (9.8%) | 12 of 175 (6.9%) |
+| Turns spent on a job, by the five books with jobs | 12.1% | 12.9% | 13.8% | 11.6% |
+
+**First-turn knockouts vanish without a special Gunpowder cap.** `ball element:Gunpowder on_impact ball explosive` now takes 90 health on turn 1 at
+100 px and 100 at 220 px (down from 133 and 174 on SIM 40), because a powder chain pays its 30-HP reaction blast once per damage tick instead of once
+per grain. Turn-1 duel knockouts are gone (0 of 90); of the 7 duels over by turn 2, 4 were the second player knocking themselves out with their own spell.
+At the tables, the lone turn-1 fall out of 180 matches was a self-inflicted fall on `alchemists_cistern`, and only 4 of 720 seats never got a turn.
+Every one of the 10 duels where the loser never cast had the loser get a turn and pass (`nothing` or `burning`). Yet the opener still wins 65.2% of
+duels (58 of 89), while tables sit near parity (28.0%, 49 of 175).
+
+**Damage by type** across all matches (all ten books come from the round-3 Gunpowder/Explosive/Split pool, with no Electricity, Slime or Acid spells):
+
+| Type | Duels (90 matches) | Share | Tables (180 matches) | Share |
+| :--- | ---: | ---: | ---: | ---: |
+| Impact | 6,327 | 37.2% | 29,284 | 32.4% |
+| Blast | 5,816 | 34.2% | 31,127 | 34.4% |
+| Burn | 4,823 | 28.4% | 29,159 | 32.2% |
+| Corrode | 35 | 0.2% | 846 | 0.9% |
+| Shock | 0 | 0.0% | 0 | 0.0% |
+| Choke | 0 | 0.0% | 0 | 0.0% |
+| **Total** | **17,001** | **100.0%** | **90,416** | **100.0%** |
+
+Even with no Fire or Lava books in the field, `Burn` accounts for 28.4% of duel damage and 32.2% of table damage (and 59 of 91 duel falls finished on
+embers, fire or `Burning` status, versus 0 finishing on `Blast`), because explosions scatter embers that tick across the 300-tick turn and `LavaTide`
+rose in 112 of 180 tables.
+
+**The jobs still come to 7.5 points less than with the jobs off**, over 360 seats (identical to both SIM 41 runs):
+
+| Book | Points with jobs | Without | Difference over 72 matches |
+| :--- | ---: | ---: | ---: |
+| Dry Runaway (moves) | 123 | 109.5 | +13.5 |
+| Dry Poacher (traps) | 121 | 118.5 | +2.5 |
+| Dry Bunker (a wall first) | 103.5 | 107 | -3.5 |
+| Dry Caretaker (one of each) | 115 | 124 | -9 |
+| Dry Mason (walls) | 86.5 | 97.5 | -11 |
+
+The books without jobs moved by up to +14 / -12 points (`One Polite Spark` +14, `Knock Before Boom` -12). 15 of 76 traps hurt a rival and 9 their
+owner. 42 of 66 walls stopped a shot, 81 in all. Moves and traps both gained in all four dry runs.
