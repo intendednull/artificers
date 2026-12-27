@@ -222,10 +222,9 @@ impl LiveBot {
         }
         let turn = usize::from(self.stalled / 2) % foes.len().max(1);
         let foe = foes.get(turn).map(|f| f.2);
-        // Getting its breath back is not the same as finding nothing.
-        let ready = sim
-            .live_cooldowns(me.id)
-            .is_some_and(|(_, _, recovery)| recovery == 0);
+        // Waiting for a spell is not the same as finding no shot: no reason to close in, least of all
+        // through a cloud of its own.
+        let ready = self.has_a_spell(sim, info, me);
         let early = attention::opening(sim);
         let mut cast = foe
             .filter(|_| !early)
@@ -464,6 +463,20 @@ impl LiveBot {
                 let aim = crate::obs::bearing(at.x - me.pos.x, me.pos.y - at.y);
                 (slot, aim, 100)
             })
+    }
+
+    /// Some spell it can aim is ready, and it has got its breath back.
+    fn has_a_spell(&self, sim: &Sim, info: &MatchInfo, me: &ArtificerView) -> bool {
+        let (Some((slot_cd, _, recovery)), Some(book)) =
+            (sim.live_cooldowns(me.id), info.book(self.seat))
+        else {
+            return false;
+        };
+        recovery == 0
+            && (0..SLOTS as u8)
+                .filter(|&s| slot_cd[usize::from(s)] == 0)
+                .filter_map(|s| ShotParams::of_spell(sim.tables(), &book.slot(s)?.0.0))
+                .any(|p| p.kind != DeliveryKind::Paint)
     }
 
     /// The best ready spell and aim against `foe`, within [`MAX_PREVIEWS`] previews.

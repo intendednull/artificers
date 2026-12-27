@@ -15,7 +15,7 @@ fn tables() -> Arc<Tables> {
 }
 
 /// Open ground 1,024 px wide with a player at each of these places. Nobody can be knocked out, and all bring
-/// the same starter book.
+/// the same spell, which hits and pushes nobody about.
 fn arena(t: &Arc<Tables>, seed: u64, places: &[u16]) -> (Sim, MatchInfo) {
     let stone = MatId(t.materials.iter().position(|m| m.name == "Stone").unwrap() as u8);
     let mut init = MatchInit::duel(seed, t);
@@ -28,14 +28,15 @@ fn arena(t: &Arc<Tables>, seed: u64, places: &[u16]) -> (Sim, MatchInfo) {
     for (i, cell) in init.level.cells.iter_mut().enumerate() {
         *cell = if i / 1024 >= 200 { stone } else { MatId::AIR };
     }
-    let books = content::starter::books(t).unwrap();
-    let book = books.into_iter().find(|b| b.0.name == "Volta").unwrap().0;
     while init.seats.len() < places.len() {
         init.seats.push(init.seats[0].clone());
     }
     for (i, s) in init.seats.iter_mut().enumerate() {
         s.team = TeamId(i as u8);
-        s.spellbook = book.clone();
+        for slot in 0..7 {
+            *s.spellbook.slot_mut(slot).unwrap().0 =
+                content::starter::recipe(t, usize::from(slot), "ball element:Acid").unwrap();
+        }
     }
     let info = MatchInfo::from_init(&init);
     (Sim::new(t.clone(), &init).unwrap(), info)
@@ -85,6 +86,8 @@ fn one_bot_goes_looking_for_whoever_keeps_out_of_the_fight() {
         }
         let (tick, far) = came.unwrap_or_else(|| panic!("{kind:?}: nobody came in a minute"));
         println!("{kind:?}: one is there after {tick} ticks, {far:?} px away");
+        // Four seconds of looking around and eight of quiet come first.
+        assert!(tick >= 720, "{kind:?}: there after {tick} ticks already");
         assert!(
             far.iter().any(|px| *px > 450),
             "{kind:?}: both came, {far:?} px away after {tick} ticks"
