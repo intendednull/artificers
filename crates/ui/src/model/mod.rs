@@ -1138,10 +1138,6 @@ impl UiModel {
                 self.profile_click(&ids::TAB_SETTINGS_PROFILE.id())
             }
             "btn.title.sandbox" => self.start_sandbox(),
-            "btn.party.join_practice" if self.practice_friend().is_some() => {
-                self.modals.clear();
-                self.start_sandbox()
-            }
             "btn.title.settings" => {
                 self.open(Modal::Settings);
                 Vec::new()
