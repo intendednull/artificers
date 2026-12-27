@@ -772,7 +772,7 @@ pub(super) fn rune_menu(
 }
 
 /// Keep the signs beside the advice, even when no stage leaves a hazard.
-pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, compact: bool) {
+pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
     let Some(tip) = &n.tooltip else { return };
     parent
         .spawn(Node {
@@ -794,7 +794,7 @@ pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, c
             }
             row.spawn((
                 Text::new("Damage types add up. Mix them to hit harder."),
-                t.body_font_px(if compact { 11. } else { 12. }),
+                t.body_font_px(11.),
                 TextColor(t.brass_bright),
             ));
         });
@@ -811,11 +811,21 @@ pub(super) fn spell_details(n: &UiNode) -> String {
     };
     let mut line = power.clone();
     for chip in &chips[4..] {
+        if chip.starts_with("Makes Wet") {
+            continue;
+        }
         line.push_str(" · ");
-        line.push_str(
-            chip.split_once(" · ")
-                .map_or(chip.as_str(), |(_, text)| text),
-        );
+        if let Some(hit) = chip.strip_prefix("Lightning cast through it · ") {
+            line.push_str("Lightning ");
+            line.push_str(hit);
+        } else if chip.starts_with("Shock · ") {
+            line.push_str(chip);
+        } else {
+            line.push_str(
+                chip.split_once(" · ")
+                    .map_or(chip.as_str(), |(_, text)| text),
+            );
+        }
     }
     format!("{line} · {extent}")
 }
@@ -857,6 +867,23 @@ pub(super) fn stage_band(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNod
         },
         BackgroundColor(tint),
     ));
+    if let Some(tip) = &n.tooltip
+        && let Some(sign) = crate::damage::SIGNS.into_iter().find(|sign| {
+            tip.chips.iter().any(|c| {
+                c.starts_with(sign.name)
+                    && (c.ends_with("per second") || c.ends_with("on ignition"))
+            })
+        })
+    {
+        parent
+            .spawn(Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(if compact { 2. } else { 6. }),
+                top: Val::Px(if compact { 3. } else { 20. }),
+                ..default()
+            })
+            .with_children(|badge| t.damage_icon(badge, sign, if compact { 10. } else { 14. }));
+    }
     if !compact && let Some(i) = stage(n) {
         parent.spawn((
             Node {
@@ -1140,18 +1167,18 @@ mod tests {
         };
         let plain = ["5 pts", "Every turn", "Peak hit 5", "Reach 110px"];
         assert_eq!(line(&plain), "Peak hit 5 · Reach 110px");
-        let lava = [&plain[..], &["Lava 15/s"]].concat();
-        assert_eq!(line(&lava), "Peak hit 5 · Lava 15/s · Reach 110px");
+        let lava = [&plain[..], &["Burn · Lava 16 per second"]].concat();
+        assert_eq!(line(&lava), "Peak hit 5 · Lava 16 per second · Reach 110px");
         let blast = [
             "9 pts",
             "Every turn",
             "Peak hit 5 · Blast 18",
             "Wave radius 29px",
-            "Fire 12/s",
+            "Burn · Fire 12 per second",
         ];
         assert_eq!(
             line(&blast),
-            "Peak hit 5 · Blast 18 · Fire 12/s · Wave radius 29px"
+            "Peak hit 5 · Blast 18 · Fire 12 per second · Wave radius 29px"
         );
         assert_eq!(line(&["5 pts"]), "");
     }

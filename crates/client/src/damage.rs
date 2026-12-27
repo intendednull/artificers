@@ -83,14 +83,67 @@ mod tests {
                     .iter()
                     .all(|o| o.rows != s.rows && o.rgb != s.rgb && o.kind != s.kind)
             );
-            let luminance = |c: Color| {
-                c.to_linear()
-                    .to_vec3()
-                    .dot(Vec3::new(0.2126, 0.7152, 0.0722))
+        }
+    }
+
+    /// Machado, Oliveira & Fernandes (2009), severity 1.0, linear RGB.
+    /// Report projected sRGB inks and contrast against both painted surfaces.
+    #[test]
+    fn damage_contrast() {
+        for (mode, matrix) in [
+            ("original", [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]),
+            (
+                "protan",
+                [
+                    [0.152286, 1.052583, -0.204868],
+                    [0.114503, 0.786281, 0.099216],
+                    [-0.003882, -0.048116, 1.051998],
+                ],
+            ),
+            (
+                "deutan",
+                [
+                    [0.367322, 0.860646, -0.227968],
+                    [0.280085, 0.672501, 0.047413],
+                    [-0.011820, 0.042940, 0.968881],
+                ],
+            ),
+            (
+                "tritan",
+                [
+                    [1.255528, -0.076749, -0.178779],
+                    [-0.078411, 0.930809, 0.147602],
+                    [0.004733, 0.691367, 0.303900],
+                ],
+            ),
+        ] {
+            let project = |c: Color| {
+                matrix.map(|row| {
+                    Vec3::from_array(row)
+                        .dot(c.to_linear().to_vec3())
+                        .clamp(0., 1.)
+                })
             };
-            let contrast =
-                (luminance(s.color()) + 0.05) / (luminance(Color::srgb_u8(28, 35, 44)) + 0.05);
-            assert!(contrast >= 4.5, "{} {contrast}", s.name);
+            let luma =
+                |c| Vec3::from_array(project(c)).dot(Vec3::new(0.2126, 0.7152, 0.0722)) + 0.05;
+            for sign in SIGNS {
+                let [r, g, b] = project(sign.color()).map(|x| {
+                    let y = if x <= 0.0031308 {
+                        12.92 * x
+                    } else {
+                        1.055 * x.powf(1. / 2.4) - 0.055
+                    };
+                    (y * 255.).round() as u8
+                });
+                let fg = luma(sign.color());
+                let slate = fg / luma(Color::srgb_u8(28, 35, 44));
+                let ink = fg / luma(Color::srgb_u8(10, 12, 16));
+                println!(
+                    "damage ink {mode} {} #{r:02X}{g:02X}{b:02X} slate {slate:.2} ink {ink:.2}",
+                    sign.name
+                );
+                assert!(slate >= 4.5 && ink >= 4.5);
+            }
         }
     }
 }
