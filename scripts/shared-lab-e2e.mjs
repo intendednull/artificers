@@ -700,7 +700,7 @@ export async function runSharedLab({
     await hit(coded, 'btn.party.join');
     const typed = Date.now();
     const all = [host, linked, coded];
-    if ((await coded.snap()).open_modals.includes('modal.party')) await hit(coded, 'btn.party.close', s => !s.open_modals.length);
+    // The party window closes by itself once the code is accepted.
     await meeting(all, 'by code', typed);
     await shot(host, 'meet-code');
 

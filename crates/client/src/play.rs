@@ -1013,6 +1013,9 @@ pub struct Match {
     /// Local seat that initiated a continuing-match `concede_and_leave` (Q5-1).
     leaving_concede: Option<SeatId>,
     offered_watch: bool,
+    /// Sudden Death was announced. The lava of a Live Trial rises every three seconds, and each step
+    /// is an event of its own.
+    sudden_death_told: bool,
     /// Reactive bots for the bot seats this client drives in a Live Trial (`live.rs`).
     live_bots: Vec<Option<agent::LiveBot>>,
     /// Sub-tick remainder of the Live Trial input clock, in tick-milliseconds.
@@ -1538,6 +1541,7 @@ impl Net {
             over_sent: false,
             leaving_concede: None,
             offered_watch: false,
+            sudden_death_told: false,
             live_bots: vec![None],
             live_units: 0,
             live_buffer: live::LiveBuffer::default(),
@@ -2294,6 +2298,7 @@ impl Net {
             over_sent: false,
             leaving_concede: None,
             offered_watch: false,
+            sudden_death_told: false,
             live_bots,
             live_units: 0,
             live_buffer: live::LiveBuffer::default(),
@@ -2448,6 +2453,14 @@ impl Net {
     /// Shows a C3 highlight callout in `hud.toast.callout` for `ms`.
     pub fn show_callout(&mut self, text: &str, ms: u32) {
         if self.callout_ms > 0 && self.callout.as_deref() == Some(FINAL_TIDE_ALERT) {
+            return;
+        }
+        // Once a match: shown again at every step, it lay over the arena until the end. The later
+        // steps still shake the picture (`juice.rs`).
+        if text.to_ascii_lowercase().contains("sudden death")
+            && let Some(m) = &mut self.m
+            && std::mem::replace(&mut m.sudden_death_told, true)
+        {
             return;
         }
         // Never let a routine turn banner clobber an active Sudden Death alert.
@@ -9516,6 +9529,41 @@ pub(crate) mod tests {
             n.callout.clone()
         });
         assert_eq!(shown.flatten().as_deref(), Some(FINAL_TIDE_ALERT));
+    }
+
+    /// The lava of a Live Trial rises every three seconds and says so each time. The plate stayed for
+    /// three seconds each time, thus until the end, over the upper half of a phone's arena.
+    #[test]
+    fn live_trial_sudden_death_is_announced_once() {
+        let (mut room, mut host, mut guest) = live_trial_room_with("TIDEONCE", None, &[], None);
+        let mut now = wall_ms();
+        let (mut shown_ms, mut steps, mut since) = (0, 0, None);
+        for _ in 0..1_300 {
+            now += 100;
+            room.pump(now);
+            for net in [&mut host, &mut guest] {
+                net.step(100, &mut HumanFrame::default());
+            }
+            guest.records.clear();
+            for (_, events) in std::mem::take(&mut host.records) {
+                let step = |e: &&SimEvent| matches!(e, SimEvent::SuddenDeath { .. });
+                steps += events.iter().filter(step).count();
+            }
+            let plate = |c: &String| c.contains("SUDDEN DEATH");
+            if host.callout.as_ref().is_some_and(plate) {
+                shown_ms += 100;
+                since.get_or_insert(now);
+            }
+            if steps >= 5 {
+                break;
+            }
+        }
+        assert!(steps >= 5, "only {steps} steps of the lava");
+        assert!(since.is_some() && now - since.unwrap() > 10_000);
+        assert!(
+            (2_000..=3_200).contains(&shown_ms),
+            "the plate was shown for {shown_ms} ms"
+        );
     }
 
     #[test]
