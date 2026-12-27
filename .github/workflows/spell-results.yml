@@ -90,6 +90,11 @@ jobs:
           flags=(--size "$SIZE" --dist out/dist --shots pictures)
           if [[ $SIZE != 1280x720 ]]; then flags+=(--mobile); fi
           nix develop .#browser --command node scripts/ui-walk.mjs --books "${flags[@]}"
+          if [[ $SIZE == 1280x720 ]]; then
+            nix develop .#browser --command node scripts/ui-walk.mjs --suites-only --dist out/dist tests/ui/suite_f_match_hud.json
+          elif [[ $SIZE == 844x390 ]]; then
+            nix develop .#browser --command node scripts/ui-walk.mjs --suites-only --mobile --dist out/dist tests/ui/mobile/suite_g_phone_play.json
+          fi
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
