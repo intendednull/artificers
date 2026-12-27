@@ -1518,6 +1518,7 @@ fn points_on_the_spell_tabs_fit_every_workshop() {
         }
     }
     let mut faults = vec![];
+    let mut narrowest = i32::MAX;
     for (size, safe, layout) in cases {
         let what = format!("{size} with {}", safe.left);
         let mut core = core::Core::with_mode(Mode::Real);
@@ -1539,8 +1540,22 @@ fn points_on_the_spell_tabs_fit_every_workshop() {
         let before = tabs(&mut app);
         let card = |name| UiAction::Click(ids::CARD_CRAFT_RUNE.named(name).unwrap());
         // First a rune too many. Then another shortcut is empty as well, and an empty one has no picture.
-        for empty in [false, true] {
-            if empty {
+        // Last the dearest spell that fits a shortcut, with an idle rune: the price has four digits, and a dot
+        // stands in the corner of the tab.
+        // It takes a while to build, so only on a desktop, on the narrowest phone and with the narrowest tabs.
+        let dear = [(1280., 0.), (640., 59.), (740., 34.)].contains(&(size.x, safe.left));
+        for stage in 0..if dear { 3 } else { 2 } {
+            if stage == 2 {
+                core::with(|c| {
+                    c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(0).unwrap()));
+                    c.act(card("on_impact"));
+                    for _ in 0..180 {
+                        c.act(card("gas"));
+                    }
+                    c.act(card("on_expire"));
+                    c.act(card("on_impact"));
+                });
+            } else if stage == 1 {
                 core::with(|c| {
                     c.act(card("gas"));
                     c.act(card("gas"));
@@ -1550,7 +1565,7 @@ fn points_on_the_spell_tabs_fit_every_workshop() {
             } else {
                 core::with(|c| c.act(card("explosive")));
             }
-            let what = format!("{what}, empty shortcut {empty}");
+            let what = format!("{what}, stage {stage}");
             let after = tabs(&mut app);
             if before != after {
                 faults.push(format!("{what}: the tabs moved, {before:?} to {after:?}"));
@@ -1576,6 +1591,31 @@ fn points_on_the_spell_tabs_fit_every_workshop() {
             let world = app.world_mut();
             let mut texts = world.query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
             let (mut points, mut sentence, mut numbers) = (0, 0, vec![]);
+            // The dot in the corner of a tab with an idle or a wrong rune: 10 px, 2 px from the edges.
+            let dots: Vec<_> = core::with(|c| {
+                let snap = c.shell.snapshot_arc();
+                let tabs = ids::TAB_CRAFT_SPELL.all();
+                (tabs.iter().zip(&after))
+                    .filter(|(id, _)| {
+                        let n = &snap.nodes[*id];
+                        let idle = |t: &ui::Tooltip| t.chips.iter().any(|chip| chip == "Idle");
+                        n.error_text.is_some() || n.tooltip.as_ref().is_some_and(idle)
+                    })
+                    .map(|(_, a)| {
+                        let corner = Vec2::new((a.x + a.w) as f32, a.y as f32);
+                        Rect::from_corners(
+                            corner + Vec2::new(-13., 3.),
+                            corner + Vec2::new(-3., 13.),
+                        )
+                    })
+                    .collect()
+            });
+            if stage == 2 {
+                narrowest = narrowest.min(after[0].w);
+            }
+            if stage == 2 && dots.is_empty() {
+                faults.push(format!("{what}: no dot to look at"));
+            }
             for (text, node, at) in texts.iter(world) {
                 let r = rect_of(node, at);
                 let inside = |b: &ui::Rect| {
@@ -1590,8 +1630,16 @@ fn points_on_the_spell_tabs_fit_every_workshop() {
                         && (b.y as f32..(b.y + b.h) as f32).contains(&c.y)
                 };
                 if let Some(tab) = after.iter().find(near) {
-                    numbers.extend(text.parse::<usize>());
-                    points += usize::from(text.ends_with(" pts") || text.ends_with(" pt"));
+                    match text.parse::<usize>() {
+                        Ok(n) if n > 999 => points += 1,
+                        Ok(n) => numbers.push(n),
+                        Err(_) => {
+                            points += usize::from(text.ends_with(" pts") || text.ends_with(" pt"));
+                        }
+                    }
+                    if dots.iter().any(|dot| !dot.intersect(r).is_empty()) {
+                        faults.push(format!("{what}: a dot covers {:?}", text.0));
+                    }
                     if !inside(tab) {
                         faults.push(format!("{what}: {:?} at {r:?} leaves {tab:?}", text.0));
                     }
@@ -1642,6 +1690,7 @@ fn points_on_the_spell_tabs_fit_every_workshop() {
             faults.push(format!("{what}: {left_over} prices stay"));
         }
     }
+    assert_eq!(narrowest, 44, "no four digits on the narrowest tab");
     assert!(faults.is_empty(), "{faults:#?}");
 }
 

@@ -609,6 +609,13 @@ fn compact_spell_value(raw: &str) -> String {
 
 /// Display text of a readout's value part.
 pub fn value_text(id: &QaId, n: &UiNode) -> String {
+    // The narrowest spell tab has room for "130 pts", and for "1005" alone.
+    if id.as_str().starts_with("tab.craft.spell.")
+        && let Some(points) = n.value.as_deref().and_then(|v| v.strip_suffix(" pts"))
+        && points.len() > 3
+    {
+        return points.to_owned();
+    }
     if n.role == Role::Toast {
         return display_case(n.value.as_deref().unwrap_or(&n.label));
     }
@@ -2957,18 +2964,19 @@ fn spawn_forge_compact_tab(
                 ..default()
             })
             .with_children(|row| {
-                if let Some(icon) = icon {
-                    item_image(row, icon, 18., 1.);
-                }
-                if is_ult {
-                    item_image(row, &t.rune_apex, 9., 1.);
-                }
+                // In front of the picture: behind it the dot of `tab_status` would cover it.
                 if let (Some(i), Some(_)) = (spell_idx, &n.value) {
                     row.spawn((
                         Text::new((i + 1).to_string()),
                         t.body_font_px(13.),
                         TextColor(t.parchment),
                     ));
+                }
+                if let Some(icon) = icon {
+                    item_image(row, icon, 18., 1.);
+                }
+                if is_ult {
+                    item_image(row, &t.rune_apex, 9., 1.);
                 }
             });
         } else if is_ult {
@@ -2984,7 +2992,11 @@ fn spawn_forge_compact_tab(
         }
         // Over budget the points stand in place of "Spell 3". The number is then beside the picture.
         let mut line = b.spawn((
-            Text::new(n.value.clone().unwrap_or_else(|| n.label.clone())),
+            Text::new(if n.value.is_some() {
+                value_text(id, n)
+            } else {
+                n.label.clone()
+            }),
             TextLayout::no_wrap(),
             t.body_font_px(11.0),
             TextColor(if n.value.is_some() {
