@@ -782,7 +782,7 @@ fn tactical_cast_stroke_paints_gunpowder_fuse_and_hazard_dam() {
         custom_book.clone(),
         custom_book,
         config.clone(),
-        79,
+        80, // W1 begins: the embers would be ash after another's turn
     );
     let bot = Bot::new(BotKind::Tactical, SeatId(0));
     let plan_a = bot.plan(&sim_a, &info_a);
