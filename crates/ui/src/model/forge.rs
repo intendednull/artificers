@@ -1727,21 +1727,16 @@ impl UiModel {
             .slot
             .is_some_and(|raw| ctx.idle_reason(usize::from(raw)).is_some());
         if let Some(often) = casts_a_match(sim::spell_cooldown_turns(t, rail)).filter(|_| !idle) {
-            let shorter = self.shorter_wait(rail).map(|pts| {
-                let pts = crate::fmt_pts(pts);
-                if self.layout == crate::LayoutMode::CompactTouch {
-                    format!(" · Cooldown −1: {pts}")
-                } else {
-                    format!(" · Cooldown −1 shortens it for {pts}")
-                }
-            });
+            let shorter = self
+                .shorter_wait(rail)
+                .map(|pts| format!(" · Cooldown −1: {}", crate::fmt_pts(pts)));
             v.put(
                 ids::READOUT_CRAFT_WAIT_NOTE,
                 UiNode::new(
                     Role::Readout,
                     format!("{often}{}", shorter.unwrap_or_default()),
                 )
-                .tip("Most players get three to six turns in a match played in turns."),
+                .tip("Most players get three to six turns in a match played in turns. Each Cooldown −1 shortens the wait."),
             );
         }
         self.forge_errors(v);

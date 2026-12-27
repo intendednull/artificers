@@ -428,10 +428,7 @@ mod tests {
             if let (Some(note), Some(often)) = (note, often) {
                 assert!(rest(&m) < now);
                 let costs = crate::fmt_pts(pts(&m) - before);
-                assert_eq!(
-                    note,
-                    format!("{often} · Cooldown −1 shortens it for {costs}")
-                );
+                assert_eq!(note, format!("{often} · Cooldown −1: {costs}"));
             }
         }
         assert_eq!(seen.len(), 3, "every kind of wait: {seen:?}");

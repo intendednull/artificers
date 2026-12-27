@@ -5098,7 +5098,7 @@ fn spawn_artificer_row(
                 // Beside the lives of a Live Trial, on a narrow phone or for the longest word only the
                 // picture has room, as in a longer list.
                 let narrow = ctx.usable_viewport().x < 640.;
-                let picture = compact && (lives_item.is_some() || narrow || stain.len() > 9);
+                let picture = compact && (lives_item.is_some() || narrow || stain.len() > 8);
                 let mut e = stats.spawn((
                     Node {
                         padding: UiRect::axes(
@@ -8120,7 +8120,7 @@ fn readout<'a>(
         e.with_children(|c| {
             c.spawn((
                 Text::new(n.label.clone()),
-                t.body_font_px(12.0),
+                t.body_font_px(11.0),
                 TextColor(t.brass_bright),
                 Bind {
                     id: id.clone(),

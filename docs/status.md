@@ -12,7 +12,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 **Next in the browser: the first half hour of a new player** (same `sim_id`; branch `feat/first-half-hour-2`):
 
 - **The explanation of a rune has an Add button** (`btn.craft.add_rune`), by tap, click and Enter. A first tap only explained the card, and what adds it stood in small print. Escape closes the explanation before it leaves the Workshop.
-- **A long wait says what it means in a match** and what shortens it: "Every 7th turn", then "About once a match · Cooldown −1 shortens it for 4 pts". Measured in bot matches, a player has three to six turns whether two or six play
+- **A long wait says what it means in a match** and what shortens it: "Every 7th turn", then "About once a match · Cooldown −1: 4 pts". Measured in bot matches, a player has three to six turns whether two or six play
   (`cargo run --release -p harness --example own_turns -- 0 32`), so one sentence holds for all: "Once or twice a match" for every 4th or 5th turn, "About once a match" above, nothing below.
 - **The lobby's measured tip stands in the match too,** for the first turn of a player who has never hit anybody on this device. It goes when they changed that spell.
 - **Whoever gave up reads "You gave up · the match goes on"** while the others play, instead of "No Contest". A match in turns offers to watch the rest; a Live Trial does not.
