@@ -1,7 +1,7 @@
 //! The reactive Live Trial bot (`live-and-wego-spec.md` §2.4).
 //!
 //! It decides a few times a second and holds that decision between decisions. Each decision
-//! previews a handful of shots with [`Sim::preview_shot`] on the world as it is (no sim clone):
+//! previews a handful of shots with [`Sim::lead_previewer`] on the world as it is (no sim clone):
 //! approach or back off, hover over walls and away from hot ground, and fire the best ready spell
 //! whose preview lands near the nearest standing enemy and clear of itself. It runs on the
 //! owner's client and returns a [`TickInput`] like a player's sample.
@@ -9,11 +9,13 @@
 //! Decisions are pure functions of the sim, the seat and the tick, so a bot seat replays the same
 //! way on every run of the same match.
 
-use sim::tables::DeliveryKind;
+mod deck;
+use deck::Deck;
 use sim::{
     Act, ArtificerId, ArtificerView, CastExtent, PreviewHit, Px, SLOTS, SeatId, ShotPreview, Sim,
     TickInput, buttons,
 };
+use std::sync::Arc;
 
 use crate::aim::ShotParams;
 use crate::attention::{self, Attention};
@@ -88,6 +90,9 @@ pub struct LiveBot {
     stalled: u16,
     aim: u16,
     preview: ShotPreview,
+    deck: Option<Arc<Deck>>,
+    /// Last requested slot and tick, for a small repeat penalty.
+    last: Option<(u8, u32)>,
     feet: Footwork,
     stride: Stride,
     /// Up was pressed last tick.
@@ -122,6 +127,8 @@ impl LiveBot {
             stalled: 0,
             aim: 0,
             preview: ShotPreview::default(),
+            deck: None,
+            last: None,
             feet: Footwork::default(),
             stride: Stride::default(),
             up: false,
@@ -159,6 +166,7 @@ impl LiveBot {
             .iter()
             .find(|a| a.seat == Some(self.seat) && a.alive && a.hp > 0)
         else {
+            self.last = None;
             self.held = None;
             self.stride = Stride::default();
             self.wish = None;
@@ -230,6 +238,16 @@ impl LiveBot {
             .live_cooldowns(me.id)
             .is_some_and(|(_, _, recovery)| recovery == 0);
         let early = attention::opening(sim);
+        if ready
+            && let Some(book) = info.book(self.seat)
+            && self
+                .deck
+                .as_ref()
+                .is_none_or(|d| !d.matches(sim.tables(), book))
+        {
+            self.deck = Some(Arc::new(Deck::new(sim.tables(), book)));
+            self.last = None;
+        }
         let mut cast = foe
             .filter(|_| !early)
             .and_then(|foe| self.pick_cast(sim, info, me, foe));
@@ -254,14 +272,22 @@ impl LiveBot {
         if cast.is_none()
             && let Some(at) = self.scout.dig
         {
-            cast = self.pick_dig(sim, info, me, at);
+            cast = self.pick_dig(sim, me, at);
             if let Some((_, aim, _)) = cast {
                 self.aim = aim;
             }
         }
+        if let Some((slot, _, _)) = cast {
+            self.last = Some((slot, tick));
+        }
         if self.kind == BotKind::Tactical
             && let Some((slot, aim, _)) = cast
-            && self.cloud(sim, info, slot).is_some()
+            && self
+                .deck
+                .as_ref()
+                .and_then(|d| d.shots[usize::from(slot)])
+                .and_then(|s| s.cloud())
+                .is_some()
         {
             let left = (900..2700).contains(&crate::decideg_from_angle(aim));
             self.clear = (tick + CLEAR_TICKS, if left { 1 } else { -1 });
@@ -435,47 +461,17 @@ impl LiveBot {
         buttons::HOVER | back
     }
 
-    /// Whether the spell in `slot` lets out a cloud that hurts whoever is in it, and whether that
-    /// is an electric one.
-    fn cloud(&self, sim: &Sim, info: &MatchInfo, slot: u8) -> Option<bool> {
-        let roles = MaterialRoles::from_tables(sim.tables());
-        let (spell, _) = info.book(self.seat)?.slot(slot)?;
-        let p = SpellProfile::of_spell(sim.tables(), &roles, slot, &spell.0)?;
-        (p.places_gas && (p.electric || p.fire_igniter || p.places_oil || p.corrosive))
-            .then_some(p.electric)
-    }
-
-    /// How close to itself Tactical lets a spell land: outside its blast or cloud.
-    fn reach(&self, sim: &Sim, info: &MatchInfo, slot: u8) -> i32 {
-        let area = info
-            .book(self.seat)
-            .and_then(|book| sim::cast_stats(sim.tables(), &book.slot(slot)?.0.0))
-            .map_or(0, |stats| match stats.extent {
-                CastExtent::Blast(n) | CastExtent::Field(n) | CastExtent::Sensor(n) => i32::from(n),
-                _ => 0,
-            });
-        SELF_SAFE_PX.max((area + 12).min(SELF_SAFE_MAX_PX))
-    }
-
     /// A spell that opens the rock at `at`: what digs before what blows up.
-    fn pick_dig(
-        &self,
-        sim: &Sim,
-        info: &MatchInfo,
-        me: &ArtificerView,
-        at: Px,
-    ) -> Option<(u8, u16, u8)> {
+    fn pick_dig(&self, sim: &Sim, me: &ArtificerView, at: Px) -> Option<(u8, u16, u8)> {
         let (slot_cd, _, recovery) = sim.live_cooldowns(me.id)?;
         if recovery > 0 {
             return None;
         }
-        let roles = MaterialRoles::from_tables(sim.tables());
-        let book = info.book(self.seat)?;
+        let deck = self.deck.as_ref()?;
         let far = world::dist(at.x - me.pos.x, at.y - me.pos.y);
         (0..SLOTS as u8)
             .filter(|&s| slot_cd[usize::from(s)] == 0)
-            .filter_map(|s| SpellProfile::of_spell(sim.tables(), &roles, s, &book.slot(s)?.0.0))
-            .filter(|p| !p.is_paint)
+            .filter_map(|s| deck.shots[usize::from(s)].map(|shot| shot.profile))
             .filter_map(|p| {
                 let digs = p.carves_soft || p.drill_power > 0;
                 let blast = i32::from(p.max_blast_radius);
@@ -501,20 +497,36 @@ impl LiveBot {
         if recovery > 0 {
             return None;
         }
-        let book = info.book(self.seat)?;
-        let t = sim.tables();
-        // Heaviest ready spell first: the party game wants the big ones in the air.
-        let mut ready: Vec<(u16, u8, ShotParams)> = (0..SLOTS as u8)
-            .filter(|&s| slot_cd[usize::from(s)] == 0)
-            .filter_map(|s| {
-                let (spell, _) = book.slot(s)?;
-                let params = ShotParams::of_spell(t, &spell.0)?;
-                // Freehand strokes need a drawn path; this bot does not paint.
-                (params.kind != DeliveryKind::Paint)
-                    .then(|| (sim::spell_weight(t, &spell.0), s, params))
+        let shots = &self.deck.as_ref()?.shots;
+        let gas = shots
+            .iter()
+            .flatten()
+            .any(|s| s.bolt || (self.kind == BotKind::Tactical && s.cloud() == Some(true)))
+            .then(|| sim.gas_snapshot())
+            .flatten();
+        let fog = |w: &ArtificerView| {
+            gas.as_ref()
+                .is_some_and(|g| gas_at_artificer(g, sim.size(), w).brine >= GAS_BRINE_CONDUCT)
+        };
+        let conducting = fog(foe);
+        let tick = sim.tick_count();
+        let mut ready: Vec<_> = shots
+            .iter()
+            .flatten()
+            .filter(|s| slot_cd[usize::from(s.profile.slot)] == 0)
+            .map(|s| {
+                let slot = s.profile.slot;
+                let die =
+                    sim::rng::rng(info.seed, tick, u16::from(self.seat.0), u16::from(slot), 22);
+                let recent = self
+                    .last
+                    .is_some_and(|(last, at)| last == slot && tick.saturating_sub(at) < 600);
+                (deck::priority(s, die, recent, conducting), die, s)
             })
             .collect();
-        ready.sort_by_key(|&(w, s, _)| (core::cmp::Reverse(w), s));
+        ready.sort_unstable_by_key(|&(score, die, s)| {
+            (core::cmp::Reverse(score), die, s.profile.slot)
+        });
         // The previews only reach the first few. After nothing came of those, Tactical tries the
         // others, and in between the angles.
         let again = match self.kind {
@@ -525,12 +537,8 @@ impl LiveBot {
         ready.rotate_left(first);
         let between = if again % 2 == 1 { 50 } else { 0 };
         // In an electric cloud, letting out another one strikes the whole of it.
-        if self.kind == BotKind::Tactical
-            && sim
-                .gas_snapshot()
-                .is_some_and(|g| gas_at_artificer(&g, sim.size(), me).brine >= GAS_BRINE_CONDUCT)
-        {
-            ready.retain(|&(_, s, _)| self.cloud(sim, info, s) != Some(true));
+        if self.kind == BotKind::Tactical && fog(me) {
+            ready.retain(|&(_, _, s)| s.cloud() != Some(true));
         }
         let dx = foe.pos.x - me.pos.x;
         let up = me.pos.y - foe.pos.y;
@@ -545,11 +553,16 @@ impl LiveBot {
         let mut best: Option<(i32, u8, u16, u8)> = None;
         // Closest landing of any ready spell, scored against its own tolerance.
         let mut near: Option<(i32, u8, u16, u8)> = None;
-        for (_, slot, params) in &ready {
+        for (_, _, s) in ready {
+            let slot = s.profile.slot;
+            let Some(preview) = sim.lead_previewer(me.id, slot, PREVIEW_TICKS) else {
+                continue;
+            };
+            let params = &s.profile.shot;
             let tol = tolerance(params);
             let clear = match self.kind {
                 BotKind::Easy => SELF_SAFE_PX,
-                BotKind::Tactical => self.reach(sim, info, *slot),
+                BotKind::Tactical => s.clearance,
             };
             for lift in LIFTS {
                 for power in POWERS {
@@ -558,12 +571,7 @@ impl LiveBot {
                     }
                     budget -= 1;
                     let aim = crate::angle_from_decideg(base + side * (lift + between));
-                    if sim
-                        .preview_shot(me.id, *slot, aim, power, PREVIEW_TICKS, &mut self.preview)
-                        .is_err()
-                    {
-                        break;
-                    }
+                    preview(aim, power, &mut self.preview);
                     let instant = self.preview.instant;
                     // A ray that reaches its full length ends at its last point.
                     let landing = match self.preview.impact {
@@ -592,11 +600,11 @@ impl LiveBot {
                         continue;
                     }
                     if miss <= tol && best.is_none_or(|(m, ..)| miss < m) {
-                        best = Some((miss, *slot, aim, power));
+                        best = Some((miss, slot, aim, power));
                     }
                     let ratio = miss * 16 / tol.max(1);
                     if miss <= tol * NEAR_MISS && near.is_none_or(|(r, ..)| ratio < r) {
-                        near = Some((ratio, *slot, aim, power));
+                        near = Some((ratio, slot, aim, power));
                     }
                     if instant {
                         // Power does not change an instant ray.
