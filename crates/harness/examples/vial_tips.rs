@@ -368,18 +368,16 @@ fn main() {
     let set=content::load(&content::builtin::files()).unwrap();
     let t=Arc::new(content::compile(&set).unwrap());
     let mut roster:Vec<_>=content::starter::books(&t).unwrap().into_iter().map(|p|p.0).collect();
-    let vial=&mut roster[2];
-    for (slot,recipe) in [(1,"ball element:Acid range_up"),(2,"ball element:Acid trail power_up range_up"),(4,"ball airburst liquid:Acid explosive size_up size_up")]{
-        *vial.slot_mut(slot).unwrap().0=content::starter::recipe(&t,slot.into(),recipe).unwrap();
-    }
-    sim::validate_spellbook(&t,vial).unwrap();
+    let data:serde_json::Value=serde_json::from_str(include_str!("../../../content/five-candidates.json")).unwrap();
     let levels=content::builtin::levels().unwrap();
-    for (i,(id,level)) in levels.iter().enumerate() {
-        if i%parts!=part {continue;}
-        let book=&roster[2];
-        let (_,hint)=lobby(&t,&roster,level,book);
-        if read(hint.tip).is_some() {
-            println!("{id} {}",best(&t,&roster,level,book));
+    for (j,tag) in [(9,"D"),(10,"E")]{
+        for (slot,row) in data[j].get("spells").unwrap().as_array().unwrap().iter().enumerate(){
+            *roster[2].slot_mut(slot as u8).unwrap().0=content::starter::recipe(&t,slot,row[1].as_str().unwrap()).unwrap();
+        }
+        for (i,(id,level)) in levels.iter().enumerate(){
+            if (i+j)%parts!=part || !matches!(*id,"powder_mill"|"gallows_bridges"|"belltower_foundry"){continue;}
+            let book=&roster[2];
+            println!("{tag} {id} {}",best(&t,&roster,level,book));
         }
     }
 }
