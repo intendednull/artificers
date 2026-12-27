@@ -3516,43 +3516,86 @@ pub(super) fn caption_limit(layout: LayoutMode) -> usize {
     }
 }
 
+/// Fit whole facts in the space left by Power. Let the layout engine
+/// measure the actual font. A fact and its separator wrap as one unit,
+/// and only the first row is visible.
+pub(super) fn phone_cast_line(row: &mut ChildSpawnerCommands, t: &Theme, stats: &str) {
+    row.spawn(Node {
+        align_self: AlignSelf::Stretch,
+        height: Val::Px(14.),
+        flex_shrink: 0.,
+        flex_wrap: FlexWrap::Wrap,
+        align_content: AlignContent::FlexStart,
+        justify_content: JustifyContent::Center,
+        column_gap: Val::Px(3.),
+        row_gap: Val::Px(2.),
+        overflow: Overflow::clip(),
+        ..default()
+    })
+    .with_children(|line| {
+        for (i, fact) in stats.split(" · ").enumerate() {
+            line.spawn((
+                Text::new(if i == 0 {
+                    fact.to_owned()
+                } else {
+                    format!("· {fact}")
+                }),
+                TextLayout::no_wrap(),
+                t.body_font_px(10.5),
+                TextColor(t.cyan),
+                Node {
+                    flex_shrink: 0.,
+                    height: Val::Px(14.),
+                    ..default()
+                },
+            ));
+        }
+    });
+}
+
+pub(super) fn spell_plate(compact: bool) -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        min_height: Val::Px(if compact { 21. } else { 27. }),
+        // Hover moved above the player, so only Power shares this row.
+        max_width: Val::Percent(if compact { 100. } else { 64. }),
+        padding: UiRect::axes(Val::Px(if compact { 5. } else { 8. }), Val::Px(3.)),
+        overflow: Overflow::clip(),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
+
 fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &UiNode) {
     let t = ctx.theme;
     let compact = ctx.compact();
     let caption = spell_caption(spell, ctx.short_cast.as_deref(), caption_limit(ctx.layout));
-    rg.spawn((
-        Node {
-            flex_direction: FlexDirection::Column,
-            min_height: Val::Px(if compact { 21. } else { 27. }),
-            max_width: Val::Percent(if compact { 59. } else { 64. }),
-            padding: UiRect::axes(Val::Px(if compact { 5. } else { 8. }), Val::Px(3.)),
-            overflow: Overflow::clip(),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            ..default()
-        },
-        t.metal.plate(Finish::Inset),
-    ))
-    .with_children(|row| {
-        if let Some(stats) = &ctx.cast_stats {
+    rg.spawn((spell_plate(compact), t.metal.plate(Finish::Inset)))
+        .with_children(|row| {
+            if let Some(stats) = &ctx.cast_stats {
+                if compact {
+                    phone_cast_line(row, t, stats);
+                } else {
+                    row.spawn((
+                        Text::new(stats.clone()),
+                        TextLayout::no_wrap(),
+                        t.body_font_px(12.),
+                        TextColor(t.cyan),
+                    ));
+                }
+            }
             row.spawn((
-                Text::new(stats.clone()),
+                Text::new(caption),
                 TextLayout::no_wrap(),
-                t.body_font_px(if compact { 10.5 } else { 12.0 }),
-                TextColor(t.cyan),
+                t.body_font_px(if compact { 11.0 } else { 13.0 }),
+                TextColor(if ultimate(spell) {
+                    t.brass_bright
+                } else {
+                    t.parchment
+                }),
             ));
-        }
-        row.spawn((
-            Text::new(caption),
-            TextLayout::no_wrap(),
-            t.body_font_px(if compact { 11.0 } else { 13.0 }),
-            TextColor(if ultimate(spell) {
-                t.brass_bright
-            } else {
-                t.parchment
-            }),
-        ));
-    });
+        });
 }
 
 /// CompactTouch bottom-right `Pass` (`84×44`, 2-tap confirm) + `Swift` (`84×50`) cluster (§3.6).
