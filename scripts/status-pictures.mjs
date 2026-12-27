@@ -20,34 +20,35 @@ export async function statusPictures({ me, others, hit, until, openParty, enterP
   const list = (await me.snap()).nodes['list.party.members'].value.split(' · ').map(s =>
     s.match(/^(?:\[Leader\] )?(.+?)( \(You\))? \[[^\]]+\]$/));
   const mine = list.findIndex(m => m[2]) + 1;
-  const stage = async count => {
-    const doing = ['InLab', { AtStation: 1 }, 'InPractice', 'InMatch', 'Watching', { AtStation: 2 }, 'ReadingSummary', 'Away'];
-    const extra = ['WindwardWayfarer', 'MoonlitWanderers', 'Mara', 'WWWWWWWWWWWWWWWW', 'Sol'];
-    let k = 1;
+  const extra = ['WindwardWayfarer', 'MoonlitWanderers', 'Mara', 'WWWWWWWWWWWWWWWW', 'Sol', 'Ada', 'Skyglass'];
+  const stage = async (count, doing, real = false) => {
+    let k = 0, e = 0;
     const members = Array.from({ length: count }, (_, i) => {
-      const presence = i + 1 === mine ? 'InLab' : doing[k++];
-      return { id: i + 1, name: list[i]?.[1] ?? extra[i - 3], presence, online: presence !== 'Away' };
+      if (i + 1 === mine) return { id: mine, name: list[i][1], presence: 'InLab', online: true };
+      const presence = doing[k++];
+      return { id: i + 1, name: real && list[i] ? list[i][1] : extra[e++], presence, online: presence !== 'Away' };
     });
     const state = { code: FAKE, leader: mine, members, open: true, members_can_launch: true, lab: null, practice: null,
       game: null, watchable: false, live_watch: null };
     await me.eval(`window.__artificers_ui.act(${JSON.stringify(JSON.stringify({ Party: { State: state } }))})`);
   };
-  await stage(8);
-  await picture('staged-lab');
+  const all = [{ AtStation: 1 }, 'InPractice', 'InMatch', 'Watching', { AtStation: 2 }, 'ReadingSummary', 'Away'];
   await openParty(me);
-  await stage(5);
-  await picture('staged-party-5');
-  await stage(8);
+  await picture('real-party');
+  await stage(4, ['InPractice', 'Watching', 'ReadingSummary']);
+  await picture('staged-party-long-names');
+  await stage(8, all);
   await picture('staged-party-8');
   await hit(me, 'btn.party.close');
-  await stage(8);
   if (!(await me.snap()).open_modals.length) await hit(me, 'station.hub.simulator');
-  await stage(8);
+  await stage(8, all);
   await picture('staged-simulator');
   await hit(me, 'btn.hub.back');
+  await stage(8, all, true);
+  await picture('staged-lab');
   if (!mobile) {
     await hit(me, 'station.hub.crafting');
-    await stage(8);
+    await stage(8, all);
     await picture('staged-anvil');
   }
 }
