@@ -2797,6 +2797,70 @@ mod book_limits {
 mod portion_tests {
     use super::*;
     use crate::{ClientMsg, LobbyOp, PROTO_VERSION, RoomCode, RoomConfig, RoomKind};
+
+    #[test]
+    #[ignore = "RSS for a six-seat history, one sample per fresh process"]
+    fn replay_ring_rss() {
+        let rss = || {
+            std::fs::read_to_string("/proc/self/status")
+                .unwrap()
+                .lines()
+                .find(|s| s.starts_with("VmRSS:"))
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        };
+        let duration: u32 = std::env::var("SECONDS_IN_RING").unwrap().parse().unwrap();
+        let changing = std::env::var("RUNS").unwrap() == "2";
+        let mut rooms: Vec<_> = (0..6).map(|_| table()).collect();
+        let before = rss();
+        for r in &mut rooms {
+            r.cfg.live_log_ring_ticks = duration * 60;
+            let inputs: Vec<_> = (0..6)
+                .map(|_| {
+                    Frames::encode(&[
+                        TickInput::default(),
+                        TickInput {
+                            buttons: u8::from(changing),
+                            ..TickInput::default()
+                        },
+                    ])
+                })
+                .collect();
+            for seq in 0..duration * 30 {
+                let first_tick = seq * 2;
+                let Phase::Live(l) = &mut r.phase else {
+                    panic!()
+                };
+                l.next_bundle_tick = first_tick + 2;
+                r.append_live(
+                    first_tick,
+                    LogEntry::Bundle {
+                        first_tick,
+                        ctl: vec![],
+                        inputs: inputs.clone(),
+                    },
+                    &mut Vec::new(),
+                );
+            }
+            assert_eq!(r.live_ring_len(), duration as usize * 30 + 1);
+        }
+        let after = rss();
+        let Phase::Live(l) = &rooms[0].phase else {
+            panic!()
+        };
+        println!(
+            "RSS duration={duration} changing={changing} ring_cap={} item={} run={} before_kib={before} after_kib={after} per_ring_kib={}",
+            l.ring.capacity(),
+            size_of::<LiveLogItem>(),
+            size_of::<(TickInput, u16)>(),
+            (after - before) / rooms.len()
+        );
+        std::hint::black_box(rooms);
+    }
     fn table() -> RoomCore {
         let code = RoomCode("ABC123".into());
         let mut r = RoomCore::new(RoomConfig::new(code.clone(), RoomKind::Relay));
