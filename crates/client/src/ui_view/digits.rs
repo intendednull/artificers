@@ -233,7 +233,7 @@ pub(super) fn draw(
                     let Some(mut i) = index(text, range.start) else {
                         continue;
                     };
-                    let Some(g) = layout.glyphs.get_mut(k) else {
+                    let Some(g) = layout.glyphs.get(k) else {
                         continue;
                     };
                     if g.atlas_info.texture == theme.figures.id() {
@@ -270,13 +270,27 @@ pub(super) fn draw(
                         pen = x + w as f32 + 1.;
                         x
                     } else {
-                        // Put the spare column before the figure. Otherwise
-                        // a decimal point can join the foot of 1 in 0.13.
-                        origin.x + ((cluster.advance() - w as f32) * 0.5).floor().max(1.)
+                        // Put the spare column before the figure. At half-pixel
+                        // sizes the first digit after a decimal sometimes has
+                        // two spare columns after snapping (0.13). Use both
+                        // when the point is only one column from its origin.
+                        let mut pad = ((cluster.advance() - w as f32) * 0.5).floor().max(1.);
+                        if k > 0
+                            && range.start > 0
+                            && text[range.start - 1] == b'.'
+                            && text.get(range.end).is_some_and(u8::is_ascii_digit)
+                            && origin.x - baseline(&layout.glyphs[k - 1]).x == 1.
+                            && let Some(after) = layout.glyphs.get(k + 1)
+                            && baseline(after).x - origin.x >= w as f32 + 2.
+                        {
+                            pad = 2.;
+                        }
+                        origin.x + pad
                     };
                     let size = Vec2::new(w as f32, h as f32);
                     let start = Vec2::new(x as f32, y as f32);
                     let corner = Vec2::new(left, origin.y - size.y);
+                    let g = &mut layout.glyphs[k];
                     g.position = corner + size * 0.5;
                     g.atlas_info = GlyphAtlasInfo {
                         texture: theme.figures.id(),
