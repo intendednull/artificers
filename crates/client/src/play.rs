@@ -3000,6 +3000,7 @@ impl Net {
         let has_replay = self.recorded_start.borrow().is_some();
         let highlight = Some(highlight(&rows, &cast_log));
         Some(PostMatchFacts {
+            gave_up: false,
             outcome,
             rows,
             highlight,
@@ -4764,7 +4765,7 @@ impl SimService for ClientSim {
                         m.offered_watch = true;
                     }
                     p.has_replay = false;
-                    p.highlight = Some("Forfeited · the match continues".into());
+                    p.gave_up = true;
                     out.push(UiAction::ContinuingMatch(Box::new(p)));
                 }
             } else if not_sent && n.should_leave_after_concede() {
@@ -4776,7 +4777,7 @@ impl SimService for ClientSim {
                 n.record_completed_replay();
                 if let Some(mut p) = n.post_match() {
                     if p.outcome.is_none() {
-                        p.highlight = Some("Forfeited — match continues without you".into());
+                        p.gave_up = true;
                     }
                     out.push(UiAction::MatchOver(Box::new(p)));
                 }
@@ -7381,15 +7382,9 @@ pub(crate) mod tests {
             with_net(|n| n.session.state().clone()),
             Some(SessionState::Playing)
         );
-        let hl = c
-            .shell
-            .snapshot()
-            .nodes
-            .get(&QaId::parse("badge.post.highlight").unwrap())
-            .map(|n| n.label.clone());
-        assert!(
-            hl.as_deref().is_some_and(|s| s.contains("Forfeited")),
-            "unexpected post-match highlight: {hl:?}"
+        assert_eq!(
+            val(&c, "readout.post.winner").as_deref(),
+            Some("You gave up · the match goes on")
         );
         let snap = c.shell.snapshot();
         let button = &snap.nodes[&QaId::parse("btn.post.rematch").unwrap()];

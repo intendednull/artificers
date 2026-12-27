@@ -1526,6 +1526,7 @@ impl UiModel {
             }
             Modal::PostMatch => {
                 let post = h.post.as_ref();
+                let gave_up = post.is_some_and(|p| p.gave_up && p.outcome.is_none());
                 let winner = match post.and_then(|p| p.outcome) {
                     Some(sim::Outcome::Win(team)) => {
                         let names: Vec<String> = post
@@ -1544,11 +1545,14 @@ impl UiModel {
                         }
                     }
                     Some(sim::Outcome::Draw) => "Mutual Annihilation — Draw".to_owned(),
+                    // Nobody has won yet, and the others are still at it.
+                    None if gave_up => "You gave up · the match goes on".to_owned(),
                     None => "No Contest".to_owned(),
                 };
+                let label = if gave_up { "" } else { "Winner" };
                 v.put(
                     ids::READOUT_POST_WINNER,
-                    UiNode::new(Role::Readout, "Winner").val(winner),
+                    UiNode::new(Role::Readout, label).val(winner),
                 );
                 let rows = post.map_or(0, |p| p.rows.len());
                 let table = post
@@ -1987,6 +1991,7 @@ mod tests {
             seat: Some(SeatId(0)),
         });
         m.update(UiAction::ContinuingMatch(Box::new(crate::PostMatchFacts {
+            gave_up: false,
             outcome: None,
             rows: vec![],
             highlight: None,
@@ -2778,6 +2783,7 @@ mod tests {
 
         let post = |outcome: Option<Outcome>, highlight: Option<&str>| PostMatchFacts {
             cast_log: Vec::new(),
+            gave_up: false,
             has_replay: false,
             outcome,
             rows: Vec::new(),
@@ -2842,11 +2848,16 @@ mod tests {
             lobby: Box::new(two_player_lobby()),
             seat: Some(SeatId(0)),
         });
-        m.update(UiAction::MatchOver(Box::new(post(
-            None,
-            Some("Forfeited — match continues without you"),
-        ))));
+        m.update(UiAction::MatchOver(Box::new(PostMatchFacts {
+            gave_up: true,
+            ..post(None, None)
+        })));
         let snap = m.view();
+        let winner = &snap.nodes[&ids::READOUT_POST_WINNER.id()];
+        assert_eq!(
+            (winner.label.as_str(), winner.value.as_deref()),
+            ("", Some("You gave up · the match goes on"))
+        );
         assert!(!snap.nodes[&ids::BTN_POST_REMATCH.id()].enabled);
         assert_eq!(
             snap.nodes[&ids::BTN_POST_MAIN_MENU.id()].label,
@@ -3124,6 +3135,7 @@ mod tests {
         let facts = || {
             Box::new(crate::PostMatchFacts {
                 cast_log: Vec::new(),
+                gave_up: false,
                 has_replay: false,
                 outcome: Some(sim::Outcome::Win(TeamId(0))),
                 rows: vec![crate::PostMatchRow {
@@ -3271,6 +3283,7 @@ mod tests {
         })));
         let _ = m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
             cast_log: Vec::new(),
+            gave_up: false,
             has_replay: false,
             outcome: Some(sim::Outcome::Win(TeamId(0))),
             rows: Vec::new(),

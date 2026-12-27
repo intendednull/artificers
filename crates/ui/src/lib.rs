@@ -797,8 +797,11 @@ pub struct PaintedCell {
 /// Match summary for `modal.post_match` (UA §3.9 C).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PostMatchFacts {
-    /// `None` = no contest (desync).
+    /// `None` = no contest (desync), or the player gave up and the others play on.
     pub outcome: Option<sim::Outcome>,
+    /// The player gave up while the match goes on without them.
+    #[serde(default)]
+    pub gave_up: bool,
     /// One row per artificer.
     pub rows: Vec<PostMatchRow>,
     /// Award card text, if any (`badge.post.highlight`).

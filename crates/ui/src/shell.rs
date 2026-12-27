@@ -1033,6 +1033,7 @@ impl SimService for ScriptedSim {
             cast_log: cast_log.clone(),
         });
         vec![UiAction::MatchOver(Box::new(PostMatchFacts {
+            gave_up: false,
             outcome: Some(winner.map_or(Outcome::Draw, Outcome::Win)),
             rows,
             highlight: Some("Graceful Exit: conceded with dignity".into()),
