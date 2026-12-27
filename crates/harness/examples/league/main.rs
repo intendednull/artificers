@@ -10,6 +10,7 @@ mod explain;
 mod film;
 mod live;
 mod measure;
+mod powder45;
 mod reach;
 mod shake;
 mod table;
@@ -661,6 +662,19 @@ fn main() -> Result<(), String> {
     let input = args
         .get(1)
         .ok_or("use --catalog, --check FILE, --range RECIPES or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--guided-3] [--tables] [--effect] [--part=FROM,COUNT] [--idle-jobs] [--times] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+    if input == "--powder45" {
+        return powder45::run(&t, &args[2..]);
+    }
+    if input == "--range-walk" {
+        let file = args.get(2).ok_or("expected a file of recipes")?;
+        let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        for recipe in text.lines().filter(|s| !s.is_empty()) {
+            for gap in [40, 100, 220] {
+                measure::walk::run(&t, recipe, gap, 1)?;
+            }
+        }
+        return Ok(());
+    }
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));

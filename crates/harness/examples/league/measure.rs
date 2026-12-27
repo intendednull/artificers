@@ -10,6 +10,7 @@ use sim::{
 use std::sync::Arc;
 
 mod jobs;
+pub(super) mod walk;
 
 const GRAVITIES: [(&str, GravityPreset); 3] = [
     ("normal", GravityPreset::Normal),
@@ -35,14 +36,14 @@ fn field(t: &Arc<Tables>, spell: &SpellRef, gravity: GravityPreset, w: u16, gap:
 }
 
 /// The same with a book for each, and maybe a wall of stone this high halfway between them.
-fn stage(
+fn layout(
     t: &Arc<Tables>,
     books: [Spellbook; 2],
     gravity: GravityPreset,
     w: u16,
     gap: u16,
     wall: Option<u16>,
-) -> Sim {
+) -> MatchInit {
     let (h, floor) = (320u16, 256u16);
     // The seed decides who acts first. With this one it is the caster.
     let mut init = MatchInit::duel(2, t);
@@ -69,6 +70,18 @@ fn stage(
     for (seat, book) in init.seats.iter_mut().zip(books) {
         seat.spellbook = book;
     }
+    init
+}
+
+fn stage(
+    t: &Arc<Tables>,
+    books: [Spellbook; 2],
+    gravity: GravityPreset,
+    w: u16,
+    gap: u16,
+    wall: Option<u16>,
+) -> Sim {
+    let init = layout(t, books, gravity, w, gap, wall);
     let mut sim = Sim::new(t.clone(), &init).expect("valid range");
     while sim.turn().phase == TurnPhase::TurnIntro {
         sim.tick(TickInput::default(), &mut Vec::new());
