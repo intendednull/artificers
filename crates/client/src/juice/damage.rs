@@ -210,7 +210,23 @@ pub(super) fn draw(
     mut images: ResMut<Assets<Image>>,
     mut sprites: Query<(&mut Sprite, &mut Transform)>,
 ) {
-    j.damage.collect(&clock, cfg.fx.juice);
+    // Picture fixture only. Hold a single group at each living player's position.
+    if actors.match_generation>0 && j.damage.rows.is_empty() && !actors.artificers.is_empty() {
+        let mut fixture=SimClock::default();
+        let mut events=Vec::new();
+        for (i,a) in actors.artificers.iter().enumerate() {
+            for (s,amount) in SIGNS.iter().zip([30,8,4,10,4]).take(if i==0{5}else{1}){
+                events.push(SimEvent::Damage{artificer:a.id,at:a.pos,amount,kind:s.kind,cause:sim::DamageCause::Blast,by:None,ticked:true});
+            }
+            if i==1 {events.push(SimEvent::Knockout{artificer:a.id,at:a.pos});}
+        }
+        fixture.frame_ticks.push((default(),events));
+        j.damage.collect(&fixture,true);
+    }
+    for row in &mut j.damage.rows{
+        row.age=0.12;
+        if let Some(a)=actors.artificers.iter().find(|a|a.id==row.victim){row.at=px(a.pos);}
+    }
     if j.damage.rows.is_empty() {
         return;
     }

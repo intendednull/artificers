@@ -1,0 +1,20 @@
+import sys
+from seatlib import Seat
+
+for name in ('host','wide','small'):
+    seat = Seat(sys.argv[1]+'/'+name, name)
+    def click(*ids):
+        for key in ids:
+            if seat.send(op='wait',until={'visible':key},timeout_ms=25000)['ok']:
+                seat.send(op='click',id=key)
+    def shot(tag):
+        seat.send(op='wait',ms=1500)
+        seat.send(op='look')
+        seat.shot(tag)
+    click('station.hub.crafting','tab.craft.spell.4')
+    shot('workshop')
+    click('btn.craft.cancel','station.hub.simulator','btn.title.quick_duel','btn.lobby.toggle_ready','btn.lobby.start_match')
+    seat.send(op='wait',until={'visible':'btn.hud.pause'},timeout_ms=30000)
+    shot('damage')
+    shot('settled')
+    print(name, seat.ui()[0]['screen'])
