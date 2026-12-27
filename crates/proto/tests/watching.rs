@@ -1,0 +1,333 @@
+use proto::*;
+
+const A: ConnId = ConnId(1);
+const B: ConnId = ConnId(2);
+const W: ConnId = ConnId(3);
+const KEY: WatchKey = WatchKey([73; 16]);
+fn code() -> RoomCode {
+    RoomCode("ABC123".into())
+}
+fn hello(token: Option<SeatToken>, role: Role) -> ClientMsg {
+    ClientMsg::Hello {
+        proto: PROTO_VERSION,
+        sim_id: 1,
+        room: code(),
+        token,
+        name: "Ada".into(),
+        role,
+        resume_seq: None,
+    }
+}
+fn watch() -> ClientMsg {
+    ClientMsg::Watch {
+        proto: PROTO_VERSION,
+        sim_id: 1,
+        room: code(),
+        resume_seq: None,
+    }
+}
+fn proof(n: u8, m: u16) -> ClientMsg {
+    let member = MemberId(m);
+    ClientMsg::WatchProof {
+        member,
+        name: "Mara".into(),
+        mac: KEY.sign(&code(), [n; 16], member, "Mara").unwrap(),
+    }
+}
+fn ask(r: &mut RoomCore, id: ConnId, n: u8) {
+    assert_eq!(
+        r.handle(0, id, watch(), [n; 16]),
+        [Out::Send(id, ServerMsg::WatchChallenge { nonce: [n; 16] })]
+    );
+}
+fn join(r: &mut RoomCore, id: ConnId, m: u16) -> Vec<Out> {
+    ask(r, id, id.0 as u8);
+    r.handle(0, id, proof(id.0 as u8, m), [0; 16])
+}
+fn lobby() -> RoomCore {
+    let mut r = RoomCore::new(RoomConfig::new(code(), RoomKind::Relay));
+    for c in [A, B] {
+        r.handle(0, c, hello(None, Role::Player), [c.0 as u8; 16]);
+    }
+    assert_eq!(
+        r.handle(0, A, ClientMsg::WantWatchKey, KEY.0),
+        [Out::Send(A, ServerMsg::WatchKey(KEY))]
+    );
+    r
+}
+fn playing() -> RoomCore {
+    let mut r = lobby();
+    let level = BlobHash(17);
+    r.handle(0, A, ClientMsg::Lobby(LobbyOp::SetLevel(level)), [0; 16]);
+    for c in [A, B] {
+        for op in [LobbyOp::BlobOk(level), LobbyOp::SetReady(true)] {
+            r.handle(0, c, ClientMsg::Lobby(op), [0; 16]);
+        }
+    }
+    r.handle(0, A, ClientMsg::Lobby(LobbyOp::Start), [0; 16]);
+    assert!(matches!(r.phase(), RoomPhase::Playing { .. }));
+    r
+}
+fn denied(id: ConnId, code: ErrorCode) -> [Out; 2] {
+    [Out::Send(id, ServerMsg::Error { code }), Out::Close(id)]
+}
+#[test]
+fn a_wrong_proof_is_refused_with_one_answer() {
+    let mut room = playing();
+    ask(&mut room, W, 1);
+    ask(&mut room, ConnId(4), 2);
+    for (key, room_code, n, m, name) in [
+        (WatchKey([0; 16]), code(), 1, 1, "Mara"),
+        (KEY, RoomCode("XYZ123".into()), 1, 1, "Mara"),
+        (KEY, code(), 2, 1, "Mara"),
+        (KEY, code(), 1, 2, "Mara"),
+        (KEY, code(), 1, 1, "Marz"),
+    ] {
+        let mac = key.sign(&room_code, [n; 16], MemberId(m), name).unwrap();
+        let msg = ClientMsg::WatchProof {
+            member: MemberId(1),
+            name: "Mara".into(),
+            mac,
+        };
+        assert_eq!(
+            room.clone().handle(0, W, msg, [0; 16]),
+            denied(W, ErrorCode::CannotWatch)
+        );
+    }
+    room.handle(0, W, proof(1, 1), [0; 16]);
+    assert!(
+        room.handle(0, W, proof(1, 1), [0; 16])
+            .contains(&Out::Close(W))
+    );
+    assert_eq!(
+        room.handle(0, ConnId(4), proof(1, 1), [0; 16]),
+        denied(ConnId(4), ErrorCode::CannotWatch)
+    );
+    assert_eq!(join(&mut lobby(), W, 1), denied(W, ErrorCode::InProgress));
+}
+#[test]
+fn a_spectator_hello_is_refused_outside_local_rooms() {
+    for kind in [RoomKind::Relay, RoomKind::P2pHost, RoomKind::Local] {
+        let mut r = RoomCore::new(RoomConfig::new(code(), kind));
+        assert_eq!(
+            r.handle(0, W, hello(None, Role::Spectator), [0; 16])
+                .contains(&Out::Close(W)),
+            kind != RoomKind::Local
+        );
+    }
+}
+fn vote() -> ClientMsg {
+    ClientMsg::TurnHash(TurnHash {
+        turn: 0,
+        tick: 1,
+        hash: 1,
+        next_seat: None,
+    })
+}
+#[test]
+fn every_message_of_a_watcher_leaves_the_match_untouched() {
+    let twin = playing();
+    let LogEntry::Start(start) = &twin.log()[0] else {
+        panic!()
+    };
+    let seat = SeatId(0);
+    let hash = BlobHash(0);
+    let frames = Frames(vec![(TickInput::default(), 1)]);
+    use ClientMsg::*;
+    macro_rules! cases{($($pattern:pat => $example:expr),+ $(,)?)=>{{
+ let samples=vec![$($example),+];
+ for msg in &samples{match msg{$($pattern=>()),+}}
+ samples
+ }}}
+    for msg in cases!(
+    Hello{..}=>hello(None,Role::Player),Lobby(_)=>Lobby(LobbyOp::Start),
+    Blob{..}=>Blob{hash,offset:0,bytes:vec![1]},Input{..}=>Input{seat,turn:0,frames:frames.clone()},
+    TurnHash(_)=>vote(),Concede(_)=>Concede(seat),Ephemeral(_)=>Ephemeral(vec![1]),Ping=>Ping,
+    LiveInput{..}=>LiveInput{seat,frames},LiveHash(_)=>LiveHash(proto::LiveHash{tick:0,hash:1,ended:true}),
+    EnterSeat{..}=>EnterSeat{start:Box::new(start.seats[0].clone()),at:None},LeaveSeat(_)=>LeaveSeat(seat),
+    SnapshotBegin{..}=>SnapshotBegin{transfer_id:1,tick:1,total_len:1,hash},SnapshotChunk{..}=>SnapshotChunk{transfer_id:1,offset:0,bytes:vec![1]},
+    SnapshotReject{..}=>SnapshotReject{transfer_id:1},ResetEpoch=>ResetEpoch,TabHidden(_)=>TabHidden(true),
+    WantWatchKey=>WantWatchKey,Watch{..}=>watch(),WatchProof{..}=>proof(0,1)
+    ) {
+        for admitted in [false, true] {
+            let mut r = twin.clone();
+            if admitted {
+                join(&mut r, W, 1);
+            } else {
+                ask(&mut r, W, 3);
+            }
+            let out = r.handle_bytes(0, W, &encode(&msg), [0; 16]);
+            assert_eq!(out.contains(&Out::Close(W)), msg != Ping, "{msg:?}");
+            assert!(out.iter().all(|o| matches!(
+                o,
+                Out::Close(_)
+                    | Out::Send(
+                        _,
+                        ServerMsg::Error { .. } | ServerMsg::Pong | ServerMsg::Watchers(_)
+                    )
+            )));
+            assert_eq!(r.export(0), twin.export(0));
+            assert_eq!(r.lobby(), twin.lobby());
+            assert_eq!(r.deadline(), twin.deadline());
+        }
+    }
+}
+#[test]
+fn a_watcher_is_welcomed_without_seat_or_token() {
+    let mut r = playing();
+    for id in [W, ConnId(4)] {
+        let out = join(&mut r, id, 1);
+        assert!(matches!(
+            out.first(),
+            Some(Out::Send(
+                _,
+                ServerMsg::Welcome {
+                    seat: None,
+                    token: None,
+                    ..
+                }
+            ))
+        ));
+        assert!(
+            !out.iter()
+                .any(|o| matches!(o, Out::Send(_, ServerMsg::ClaimToken { .. })))
+        );
+        assert!(
+            !r.handle(0, A, ClientMsg::Ephemeral(vec![1]), [0; 16])
+                .iter()
+                .any(|o| matches!(o,Out::Send(to,_) if *to==id))
+        );
+        let bytes = r.export(0);
+        r = RoomCore::import(RoomConfig::new(code(), RoomKind::Relay), &bytes, 0).unwrap();
+        assert!(r.is_empty());
+    }
+}
+#[test]
+fn the_last_player_leaving_makes_no_watcher_admin() {
+    let mut r = playing();
+    join(&mut r, W, 1);
+    r.closed(0, A);
+    r.closed(0, B);
+    assert_eq!(r.player_connections(), 0);
+    assert!(r.lobby().seats.iter().all(|s| s.owner.is_none()));
+}
+#[test]
+fn watchers_never_complete_a_quorum() {
+    let mut r = playing();
+    join(&mut r, W, 1);
+    r.handle(0, A, vote(), [0; 16]);
+    assert!(r.handle(0, W, vote(), [0; 16]).contains(&Out::Close(W)));
+    assert!(matches!(r.phase(), RoomPhase::Playing { .. }));
+    r.handle(0, B, vote(), [0; 16]);
+    assert_eq!(r.phase(), RoomPhase::Over);
+}
+#[test]
+fn players_hear_of_every_watcher_that_comes_and_goes() {
+    let mut r = playing();
+    let added = join(&mut r, W, 1);
+    let removed = r.closed(0, W);
+    for id in [A, B] {
+        assert!(added.contains(&Out::Send(id, ServerMsg::Watchers(vec!["Mara".into()]))));
+        assert!(removed.contains(&Out::Send(id, ServerMsg::Watchers(vec![]))));
+    }
+}
+#[test]
+fn a_player_who_gives_up_the_seat_does_not_stay() {
+    let mut r = lobby();
+    assert!(
+        r.handle(0, B, ClientMsg::Lobby(LobbyOp::Kick(SeatId(1))), [0; 16])
+            .contains(&Out::Close(B))
+    );
+    assert_eq!(r.player_connections(), 1);
+}
+#[test]
+fn a_player_returns_with_eight_watchers_and_four_asked() {
+    let mut r = playing();
+    r.closed(0, B);
+    for i in 3..11 {
+        assert!(!join(&mut r, ConnId(i), i).contains(&Out::Close(ConnId(i))));
+    }
+    assert_eq!(
+        join(&mut r, ConnId(11), 11),
+        denied(ConnId(11), ErrorCode::RoomFull)
+    );
+    for i in 12..16 {
+        ask(&mut r, ConnId(i), i as u8);
+    }
+    assert_eq!(
+        r.handle(0, ConnId(16), watch(), [0; 16]),
+        denied(ConnId(16), ErrorCode::RateLimited)
+    );
+    let out = r.handle(
+        0,
+        ConnId(17),
+        hello(Some(SeatToken([2; 16])), Role::Player),
+        [0; 16],
+    );
+    assert!(matches!(
+        out.first(),
+        Some(Out::Send(
+            _,
+            ServerMsg::Welcome {
+                seat: Some(SeatId(1)),
+                ..
+            }
+        ))
+    ));
+    assert!(out.contains(&Out::Send(
+        ConnId(17),
+        ServerMsg::Watchers(vec!["Mara".into(); 8])
+    )));
+}
+#[test]
+fn a_second_connection_of_a_member_replaces_the_first() {
+    let mut r = playing();
+    join(&mut r, W, 1);
+    let out = join(&mut r, ConnId(4), 1);
+    assert!(out.contains(&Out::Close(W)));
+    assert!(!out.contains(&Out::Close(ConnId(4))));
+}
+#[test]
+fn the_key_is_nowhere_but_with_the_creator_and_the_party() {
+    let mut r = playing();
+    let out = r.handle(0, A, ClientMsg::WantWatchKey, [0; 16]);
+    assert_eq!(out, [Out::Send(A, ServerMsg::WatchKey(KEY))]);
+    assert!(!format!("{out:?} {r:?}").contains("73, 73, 73"));
+    assert!(!encode(&r.lobby()).windows(16).any(|w| w == KEY.0));
+    assert_eq!(
+        r.handle(0, B, ClientMsg::WantWatchKey, [0; 16]),
+        [Out::Send(
+            B,
+            ServerMsg::Error {
+                code: ErrorCode::CannotWatch
+            }
+        )]
+    );
+}
+#[test]
+fn watch_expiry_boundaries() {
+    let mut r = playing();
+    ask(&mut r, W, 1);
+    assert!(!r.tick(9999).contains(&Out::Close(W)));
+    assert!(r.tick(10000).contains(&Out::Close(W)));
+    let mut r = playing();
+    join(&mut r, W, 1);
+    assert!(!r.clone().tick(9999).contains(&Out::Close(W)));
+    assert!(r.clone().tick(10000).contains(&Out::Close(W)));
+    let mut over = r.clone();
+    for c in [A, B] {
+        over.handle(0, c, vote(), [0; 16]);
+    }
+    over.handle(9000, W, ClientMsg::Ping, [0; 16]);
+    assert!(!over.tick(9999).contains(&Out::Close(W)));
+    assert!(over.tick(10000).contains(&Out::Close(W)));
+    for t in (5000..120000).step_by(5000) {
+        let out = r.handle(t, W, ClientMsg::Ping, [7; 16]);
+        assert_eq!(
+            out.contains(&Out::Send(W, ServerMsg::WatchChallenge { nonce: [7; 16] })),
+            t == 60000
+        );
+    }
+    assert!(!r.tick(119999).contains(&Out::Close(W)));
+    assert!(r.tick(120000).contains(&Out::Close(W)));
+}

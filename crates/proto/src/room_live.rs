@@ -651,6 +651,7 @@ impl RoomCore {
         };
 
         let mut conn = Conn {
+            watcher: None,
             id: from,
             role,
             name: name.clone(),
@@ -1749,7 +1750,8 @@ impl RoomCore {
 
     fn pick_donor(&self, exclude: &[ConnId], failed: &[ConnId]) -> Option<ConnId> {
         let eligible = |c: &Conn| {
-            !c.syncing_snapshot
+            c.role == Role::Player
+                && !c.syncing_snapshot
                 && c.replay_next_seq.is_none()
                 && c.hidden_since.is_none()
                 && !c.ejected

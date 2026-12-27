@@ -19,6 +19,11 @@ fn room_code() -> RoomCode {
     RoomCode("ABC123".into())
 }
 
+fn local(seed: u64) -> Net {
+    let mut net = Net::new(seed);
+    net.room = RoomCore::new(RoomConfig::new(room_code(), RoomKind::Local));
+    net
+}
 fn new_room() -> RoomCore {
     RoomCore::new(RoomConfig::new(room_code(), RoomKind::Relay))
 }
@@ -424,7 +429,7 @@ fn assert_converged_except(net: &Net, except: &[usize]) {
 #[test]
 fn clients_converge_under_random_interleavings() {
     for seed in 0..60 {
-        let mut net = Net::new(seed);
+        let mut net = local(seed);
         net.join("Ada", Role::Player);
         net.join("Bo", Role::Player);
         let c = net.join("Cy", Role::Player);
@@ -449,7 +454,7 @@ fn clients_converge_under_random_interleavings() {
 
 #[test]
 fn non_owner_and_out_of_turn_input_is_not_logged() {
-    let mut net = Net::new(1);
+    let mut net = local(1);
     net.join("Ada", Role::Player);
     net.join("Bo", Role::Player);
     let spec = net.join("Eve", Role::Spectator);
@@ -634,7 +639,7 @@ fn dissenting_minority_is_ejected_and_the_match_continues() {
 /// A spectator's hash is checked but never counted; a dissenting spectator is dropped.
 #[test]
 fn dissenting_spectator_is_dropped() {
-    let mut net = Net::new(17);
+    let mut net = local(17);
     net.join("Ada", Role::Player);
     net.join("Bo", Role::Player);
     let w = net.join("Watch", Role::Spectator);
@@ -1020,9 +1025,8 @@ fn start_needs_ready_seats_and_level_acks() {
     let late = net.join("Late", Role::Player);
     assert_eq!(last_error(&net, late), Some(ErrorCode::InProgress));
     assert!(!net.clients[late].connected);
-    // Spectators may join late and get the whole log.
     let s = net.join("Watch", Role::Spectator);
-    assert!(net.clients[s].ls.is_some());
+    assert_eq!(last_error(&net, s), Some(ErrorCode::CannotWatch));
 }
 
 #[test]
@@ -1166,7 +1170,7 @@ fn blobs_are_checked_and_forwarded() {
     }
     assert_eq!(got, bytes);
     // A late joiner gets it after Welcome.
-    let c = net.join("Cy", Role::Spectator);
+    let c = net.join("Cy", Role::Player);
     let _ = c;
     // A chunk at the wrong offset is refused.
     net.send(
@@ -1193,7 +1197,19 @@ fn fresh(g: &mut Gen) -> [u8; 16] {
 
 fn random_msg(g: &mut Gen) -> ClientMsg {
     let seat = SeatId(g.below(8) as u8);
-    match g.below(12) {
+    match g.below(15) {
+        12 => ClientMsg::WantWatchKey,
+        13 => ClientMsg::Watch {
+            room: room_code(),
+            proto: PROTO_VERSION,
+            sim_id: SIM_ID,
+            resume_seq: None,
+        },
+        14 => ClientMsg::WatchProof {
+            member: proto::MemberId(1),
+            name: "Mara".into(),
+            mac: proto::WatchMac([0; 32]),
+        },
         0 => hello(
             ["Ada", "", "Bo", "a-very-long-name-indeed"][g.below(4) as usize],
             if g.chance(500) {
@@ -1710,7 +1726,6 @@ fn handoff_playing_restarts_deadlines_and_finishes_match() {
     let mut net = Net::new(88);
     net.join("Ada", Role::Player);
     net.join("Bo", Role::Player);
-    net.join("Eve", Role::Spectator);
     net.start();
 
     // Advance into turn 2 so canon, log and turn state are non-trivial.
@@ -1772,7 +1787,7 @@ fn handoff_playing_restarts_deadlines_and_finishes_match() {
         .count();
     assert_eq!(left_count, 2);
 
-    // Swap in the imported room and reconnect all three clients via the ordinary resume path.
+    // Swap in the imported room and reconnect both players via the ordinary resume path.
     net.room = imported;
     net.now = import_now + 200;
     for i in 0..net.clients.len() {
@@ -1817,8 +1832,8 @@ fn handoff_playing_restarts_deadlines_and_finishes_match() {
 #[test]
 fn handoff_import_refuses_version_mismatch_and_malformed_bytes() {
     // Protocol 8 carries display labels and level capacity in the room handoff.
-    assert_eq!(PROTO_VERSION, 8);
-    assert_eq!(HANDOFF_VERSION, 1);
+    assert_eq!(PROTO_VERSION, 9);
+    assert_eq!(HANDOFF_VERSION, 2);
 
     let mut net = Net::new(19);
     net.join("Ada", Role::Player);
@@ -1995,7 +2010,7 @@ fn a_peer_without_named_books_and_level_capacity_is_refused_at_hello() {
 fn a_peer_from_before_act_respawn_is_refused_at_hello() {
     // PROTO 7 appended `Act::Respawn` (Live Trial pick-anywhere respawn). A PROTO 6 peer cannot
     // decode it, so the room refuses that peer before it joins.
-    assert_eq!(PROTO_VERSION, 8);
+    assert_eq!(PROTO_VERSION, 9);
     let mut room = new_room();
     let mut old = hello("Old", Role::Player, None, None);
     if let ClientMsg::Hello { proto, .. } = &mut old {
@@ -2226,7 +2241,7 @@ fn nobody_can_free_another_players_seat_and_a_match_keeps_every_seat() {
         assert_eq!(names(&net), ["Ada", "Bo", "Cy", "Easy Bot"]);
     }
     let watcher = net.join("Eve", Role::Spectator);
-    net.send(watcher, ClientMsg::LeaveSeat(SeatId(1)));
+    assert!(!net.clients[watcher].connected);
     net.settle();
     assert_eq!(net.room.lobby().seats.len(), 4);
     net.lobby_op(0, LobbyOp::Start);

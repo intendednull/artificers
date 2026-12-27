@@ -18,8 +18,12 @@ use crate::{
     SeatStart, SeatToken, Seq, ServerMsg, Turn, TurnHash, decode, decode_client, encode,
 };
 
+mod watching;
+use crate::WatchKey;
+use watching::{Asked, Watcher};
+
 /// Handoff wire format version carried in [`RoomCore::export`] alongside [`PROTO_VERSION`].
-pub const HANDOFF_VERSION: u16 = 1;
+pub const HANDOFF_VERSION: u16 = 2;
 /// Fixed magic prefix of [`RoomCore::export`] payloads.
 const HANDOFF_MAGIC: [u8; 4] = *b"ARHO";
 /// Header length: magic (4) + handoff version (2) + proto version (2).
@@ -211,6 +215,7 @@ pub enum RoomPhase {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Conn {
+    watcher: Option<Watcher>,
     pub(crate) id: ConnId,
     pub(crate) role: Role,
     pub(crate) name: String,
@@ -307,6 +312,10 @@ const MAX_PARKED: usize = MAX_SEATS as usize;
 /// The pure sequencer of one room (tech §4.3).
 #[derive(Clone, Debug)]
 pub struct RoomCore {
+    asked: Vec<Asked>,
+    creator: Option<SeatToken>,
+    watch_key: Option<WatchKey>,
+    finished_at: Option<u64>,
     pub(crate) cfg: RoomConfig,
     /// Helloed connections, ascending by id.
     pub(crate) conns: Vec<Conn>,
@@ -332,6 +341,10 @@ pub struct RoomCore {
 impl RoomCore {
     pub fn new(cfg: RoomConfig) -> RoomCore {
         RoomCore {
+            asked: Vec::new(),
+            creator: None,
+            watch_key: None,
+            finished_at: None,
             cfg,
             conns: Vec::new(),
             seats: Vec::new(),
@@ -451,6 +464,8 @@ impl RoomCore {
             Phase::Desynced(t) => HandoffPhase::Desynced(*t),
         };
         let body = HandoffBody {
+            creator: self.creator.clone(),
+            watch_key: self.watch_key.clone(),
             room: self.cfg.room.clone(),
             sim_id: self.cfg.sim_id,
             seats,
@@ -614,6 +629,10 @@ impl RoomCore {
         let llm_think_s = body.llm_think_s.clamp(crate::MIN_LLM_THINK_S, max_think);
 
         Ok(RoomCore {
+            asked: Vec::new(),
+            creator: body.creator,
+            watch_key: body.watch_key,
+            finished_at: None,
             cfg,
             conns: Vec::new(),
             seats,
@@ -646,6 +665,11 @@ impl RoomCore {
         match decode_client(bytes) {
             Ok(msg) => self.handle(now, from, msg, fresh),
             Err(code) => {
+                let code = if self.is_watching(from) {
+                    ErrorCode::CannotWatch
+                } else {
+                    code
+                };
                 let mut out = vec![Out::Send(from, ServerMsg::Error { code }), Out::Close(from)];
                 self.drop_conn(now, now, from, &mut out);
                 out
@@ -660,7 +684,16 @@ impl RoomCore {
     pub fn handle(&mut self, now: u64, from: ConnId, msg: ClientMsg, fresh: [u8; 16]) -> Vec<Out> {
         let mut out = Vec::new();
         let Some(ci) = self.conn_index(from) else {
-            if let ClientMsg::Hello { .. } = msg {
+            if self.is_watching(from)
+                || matches!(
+                    msg,
+                    ClientMsg::Watch { .. }
+                        | ClientMsg::WatchProof { .. }
+                        | ClientMsg::WantWatchKey
+                )
+            {
+                self.before_welcome(now, from, msg, fresh, &mut out);
+            } else if let ClientMsg::Hello { .. } = msg {
                 self.hello(now, from, msg, fresh, &mut out);
             } else {
                 err(&mut out, from, ErrorCode::Malformed);
@@ -668,6 +701,10 @@ impl RoomCore {
             }
             return out;
         };
+        if self.conns[ci].watcher.is_some() {
+            self.from_watcher(now, ci, msg, fresh, &mut out);
+            return out;
+        }
         self.conns[ci].last_heard = now;
         let allowed = match &msg {
             ClientMsg::LiveInput { seat, frames }
@@ -686,6 +723,17 @@ impl RoomCore {
         }
         self.conns[ci].limited = false;
         match msg {
+            ClientMsg::WantWatchKey
+                if self.cfg.kind == RoomKind::Relay
+                    && self.creator.is_some()
+                    && self.conns[ci].token == self.creator =>
+            {
+                let key = self.watch_key.get_or_insert(WatchKey(fresh));
+                out.push(Out::Send(from, ServerMsg::WatchKey(key.clone())));
+            }
+            ClientMsg::WantWatchKey | ClientMsg::Watch { .. } | ClientMsg::WatchProof { .. } => {
+                err(&mut out, from, ErrorCode::CannotWatch)
+            }
             ClientMsg::Hello { .. } => err(&mut out, from, ErrorCode::Malformed),
             ClientMsg::Lobby(op) => self.lobby_op(now, from, op, fresh, &mut out),
             ClientMsg::Blob {
@@ -700,7 +748,7 @@ impl RoomCore {
             ClientMsg::Concede(seat) => self.concede(now, from, seat, &mut out),
             ClientMsg::Ephemeral(bytes) => {
                 for c in &self.conns {
-                    if c.id != from {
+                    if c.id != from && c.watcher.is_none() {
                         out.push(Out::Send(
                             c.id,
                             ServerMsg::Ephemeral {
@@ -739,8 +787,11 @@ impl RoomCore {
     /// The transport of `conn` closed.
     pub fn closed(&mut self, now: u64, conn: ConnId) -> Vec<Out> {
         let mut out = Vec::new();
+        let player = self
+            .conn_index(conn)
+            .is_some_and(|i| self.conns[i].watcher.is_none());
         self.drop_conn(now, now, conn, &mut out);
-        if matches!(self.phase, Phase::Playing(_)) {
+        if player && matches!(self.phase, Phase::Playing(_)) {
             self.check_quorum(now, &mut out);
         }
         out
@@ -760,11 +811,14 @@ impl RoomCore {
         mut replay_budget: impl FnMut(ConnId) -> usize,
     ) -> Vec<Out> {
         let mut out = Vec::new();
+        self.expire_watchers(now, &mut out);
         // Silent connections are closed and treated as dropped.
         let silent: Vec<(ConnId, u64)> = self
             .conns
             .iter()
-            .filter(|c| now.saturating_sub(c.last_heard) >= self.cfg.leave_grace_ms)
+            .filter(|c| {
+                c.watcher.is_none() && now.saturating_sub(c.last_heard) >= self.cfg.leave_grace_ms
+            })
             .map(|c| (c.id, c.last_heard))
             .collect();
         for (id, last_heard) in silent {
@@ -866,6 +920,29 @@ impl RoomCore {
         take_from(bucket, refilled, now, rate.per_sec, rate.burst)
     }
 
+    fn new_conn(&self, now: u64, from: ConnId, role: Role, name: String) -> Conn {
+        Conn {
+            watcher: None,
+            id: from,
+            role,
+            name,
+            token: None,
+            last_heard: now,
+            bucket: u64::from(self.cfg.rate.burst) * 1000,
+            refilled: now,
+            live_buckets: [(u64::from(self.cfg.live_rate.burst) * 1000, now); MAX_SEATS as usize],
+            limited: false,
+            syncing_snapshot: false,
+            replay_next_seq: None,
+            hidden_since: None,
+            snapshot_rejects: 0,
+            ejected: false,
+            bad_donor: false,
+            rejected_donors: Vec::new(),
+            uploads: Vec::new(),
+            staged_skin: None,
+        }
+    }
     fn hello(
         &mut self,
         now: u64,
@@ -896,6 +973,9 @@ impl RoomCore {
         if room != self.cfg.room {
             return refuse(out, ErrorCode::RoomNotFound);
         }
+        if role == Role::Spectator && self.cfg.kind != RoomKind::Local {
+            return refuse(out, ErrorCode::CannotWatch);
+        }
         if !valid_name(&name) {
             return refuse(out, ErrorCode::Malformed);
         }
@@ -917,26 +997,7 @@ impl RoomCore {
             );
             return;
         }
-        let mut conn = Conn {
-            id: from,
-            role,
-            name: name.clone(),
-            token: None,
-            last_heard: now,
-            bucket: u64::from(self.cfg.rate.burst) * 1000,
-            refilled: now,
-            live_buckets: [(u64::from(self.cfg.live_rate.burst) * 1000, now); MAX_SEATS as usize],
-            limited: false,
-            syncing_snapshot: false,
-            replay_next_seq: None,
-            hidden_since: None,
-            snapshot_rejects: 0,
-            ejected: false,
-            bad_donor: false,
-            rejected_donors: Vec::new(),
-            uploads: Vec::new(),
-            staged_skin: None,
-        };
+        let mut conn = self.new_conn(now, from, role, name.clone());
         match role {
             Role::Spectator => {
                 let spectators = self
@@ -1018,6 +1079,7 @@ impl RoomCore {
                     } else {
                         return refuse(out, ErrorCode::RoomFull);
                     }
+                    self.creator.get_or_insert_with(|| token.clone());
                     conn.token = Some(token);
                 }
             }
@@ -1027,6 +1089,9 @@ impl RoomCore {
         self.conns.insert(pos, conn);
         self.fix_admin();
 
+        self.welcome(from, pos, resume_seq, out);
+    }
+    fn welcome(&self, from: ConnId, pos: usize, resume_seq: Option<Seq>, out: &mut Vec<Out>) {
         let seat = self.owned(from).next();
         let token = self.conns[pos].token.clone();
         let log_len = self.log.len() as u64;
@@ -1041,6 +1106,11 @@ impl RoomCore {
                 log_from,
             },
         ));
+        if self.conns[pos].watcher.is_some() {
+            self.broadcast(&self.watchers(), out);
+        } else if self.cfg.kind == RoomKind::Relay {
+            out.push(Out::Send(from, self.watchers()));
+        }
         if resume_seq.is_none() {
             for (hash, bytes) in &self.blobs {
                 send_blob(out, from, *hash, bytes);
@@ -1054,6 +1124,9 @@ impl RoomCore {
                     entry: entry.clone(),
                 },
             ));
+        }
+        if self.conns[pos].watcher.is_some() {
+            return;
         }
         if self.is_admin(from) {
             self.send_claims(from, out);
@@ -1096,8 +1169,12 @@ impl RoomCore {
 
     /// Forgets a connection: its seats lose their owner (and later leave the match).
     pub(crate) fn drop_conn(&mut self, gone_at: u64, now: u64, id: ConnId, out: &mut Vec<Out>) {
+        self.asked.retain(|a| a.id != id);
         let Some(i) = self.conn_index(id) else { return };
-        self.conns.remove(i);
+        if self.conns.remove(i).watcher.is_some() {
+            self.broadcast(&self.watchers(), out);
+            return;
+        }
         if matches!(self.phase, Phase::Live(_)) {
             self.on_drop_conn_live(now, id, out);
         }
@@ -1455,6 +1532,9 @@ impl RoomCore {
                 }
             }
             LobbyOp::SetName(name) => {
+                if role == Role::Spectator && self.cfg.kind != RoomKind::Local {
+                    return refuse(out, ErrorCode::CannotWatch);
+                }
                 if !valid_name(&name) {
                     return err(out, from, ErrorCode::Malformed);
                 }
@@ -1595,16 +1675,11 @@ impl RoomCore {
                 }
                 let removed = self.remove_lobby_seat(i, now, Some(from));
                 if let Some(owner) = removed.s.owner
-                    && owner != from
                     && self.owned(owner).next().is_none()
                     && let Some(ci) = self.conn_index(owner)
                 {
                     self.conns.remove(ci);
                     out.push(Out::Close(owner));
-                } else if let Some(ci) = self.conn_index(from)
-                    && self.owned(from).next().is_none()
-                {
-                    self.conns[ci].role = Role::Spectator;
                 }
                 self.fix_admin();
                 // Seat ids after `i` shifted (and the admin may have changed): re-announce.
@@ -2083,6 +2158,7 @@ impl RoomCore {
                         }
                     }
                 }
+                self.finished_at = Some(now);
                 self.phase = Phase::Desynced(turn);
                 self.broadcast(&ServerMsg::Desync { turn }, out);
                 self.broadcast_lobby(out);
@@ -2106,6 +2182,7 @@ impl RoomCore {
             self.eject(conn, turn, out);
         }
         let Some(next) = best.next_seat else {
+            self.finished_at = Some(now);
             self.phase = Phase::Over;
             self.broadcast_lobby(out);
             return;
@@ -2220,6 +2297,8 @@ enum HandoffPhase {
 
 #[derive(Serialize, Deserialize)]
 struct HandoffBody {
+    creator: Option<SeatToken>,
+    watch_key: Option<WatchKey>,
     room: RoomCode,
     sim_id: Option<u64>,
     seats: Vec<HandoffSeat>,

@@ -57,10 +57,13 @@ const ROOM: &str = "ABC123";
 
 impl World {
     fn new() -> World {
+        Self::with_kind(RoomKind::Relay)
+    }
+    fn with_kind(kind: RoomKind) -> World {
         let mut n = 0u8;
         World {
             host: RoomHost::new(
-                RoomConfig::new(RoomCode(ROOM.into()), RoomKind::Relay),
+                RoomConfig::new(RoomCode(ROOM.into()), kind),
                 Box::new(move || {
                     n = n.wrapping_add(1);
                     [n; 16]
@@ -179,7 +182,7 @@ impl World {
 
 #[test]
 fn lobby_start_play_reconnect_and_converge() {
-    let mut w = World::new();
+    let mut w = World::with_kind(RoomKind::Local);
     let a = w.join("Ada", Role::Player);
     let b = w.join("Bo", Role::Player);
     let c = w.join("Cy", Role::Player);
@@ -1340,7 +1343,7 @@ fn open_in_ring_resume_updates_art_and_re_equipping_a_pruned_skin_restores_it() 
         .unwrap();
     w.s(owner).start_open_session().unwrap();
     w.steps(8);
-    let watcher = w.join("Observer", Role::Spectator);
+    let watcher = w.join("Observer", Role::Player);
     w.steps(60);
     assert!(w.s(watcher).blobs().get(old).is_some());
 

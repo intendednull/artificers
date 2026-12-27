@@ -533,7 +533,8 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                         handoff_pending.store(false, Ordering::SeqCst);
                     }
                     RoomPhase::Lobby
-                        if host.connections() == 0 && host.room().lobby().seats.is_empty() =>
+                        if host.room().player_connections() == 0
+                            && host.room().lobby().seats.is_empty() =>
                     {
                         handoff_pending.store(false, Ordering::SeqCst);
                     }
@@ -548,7 +549,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                         let quorum_reached = ds.start_turn.is_some_and(|t0| turn != t0);
                         let deadline_hit = now.saturating_sub(ds.since)
                             >= rooms.handoff_deadline_ms.load(Ordering::Relaxed);
-                        if quorum_reached || deadline_hit || host.connections() == 0 {
+                        if quorum_reached || deadline_hit || host.room().player_connections() == 0 {
                             if try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
                                 return;
                             }
@@ -562,7 +563,10 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                             .is_some_and(|t0| tick / proto::LIVE_HASH_INTERVAL_TICKS != t0);
                         let deadline_hit = now.saturating_sub(ds.since)
                             >= rooms.handoff_deadline_ms.load(Ordering::Relaxed);
-                        if checkpoint_reached || deadline_hit || host.connections() == 0 {
+                        if checkpoint_reached
+                            || deadline_hit
+                            || host.room().player_connections() == 0
+                        {
                             if try_handoff(&rooms, &code, &mut host, &mut joins, now).await {
                                 return;
                             }
@@ -574,7 +578,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
             }
         }
 
-        if host.connections() > 0 {
+        if host.room().player_connections() > 0 {
             empty_since = now;
             continue;
         }

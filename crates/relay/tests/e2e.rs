@@ -287,7 +287,7 @@ impl Table {
 // Tests
 
 #[test]
-fn three_players_and_a_spectator_play_reconnect_and_converge() {
+fn three_players_play_reconnect_and_converge() {
     let rt = runtime();
     let relay = start(&rt, "m-solo", Siblings::None);
     let code = create_room(relay.addr);
@@ -295,7 +295,6 @@ fn three_players_and_a_spectator_play_reconnect_and_converge() {
     t.join(relay.addr, &code, "Ada", Role::Player);
     t.join(relay.addr, &code, "Bo", Role::Player);
     t.join(relay.addr, &code, "Cy", Role::Player);
-    t.join(relay.addr, &code, "Eve", Role::Spectator);
     t.lobby_and_start();
     // A few turns in, Bo's socket drops; the session reconnects with its token and resumes.
     t.until(20, "turn 2", |t| {

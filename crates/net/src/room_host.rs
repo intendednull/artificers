@@ -90,12 +90,20 @@ impl<T: Transport> RoomHost<T> {
         let mut outs = Vec::new();
         let mut closed = Vec::new();
         for (id, t) in &mut self.conns {
+            if outs.iter().any(|o| matches!(o, Out::Close(c) if c==id)) {
+                continue;
+            }
             for _ in 0..READS_PER_PUMP {
                 match t.poll() {
                     None => break,
                     Some(TransportEvent::Open) => {}
                     Some(TransportEvent::Message(bytes)) => {
-                        outs.extend(self.room.handle_bytes(now, *id, &bytes, (self.entropy)()));
+                        let replies = self.room.handle_bytes(now, *id, &bytes, (self.entropy)());
+                        let close = replies.iter().any(|o| matches!(o,Out::Close(c) if c==id));
+                        outs.extend(replies);
+                        if close {
+                            break;
+                        }
                     }
                     Some(TransportEvent::Closed(_)) => {
                         closed.push(*id);
