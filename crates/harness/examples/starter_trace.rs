@@ -1,6 +1,7 @@
 //! Measurement only: mirrored starter duels, real accepted casts and cloud contact.
 //! Simulations: starter_trace {part} {parts} turns|live|exact|stock START REPEATS.
 use std::sync::Arc;
+const ROLES:[usize;14]=[0,1,3,2,4,2,4,2,4,1,4,4,2,2];
 use agent::{Bot,BotKind,Controller,MatchInfo,LiveBot};
 use sim::{Sim,SimEvent,Tables,SeatId,TickInput,Act,Needs,MatchMode,MatchInit,DamageKind,DamageCause,Px,ArtificerView};
 use serde_json::json;
@@ -43,7 +44,7 @@ impl Shot{
 
 fn play(t:&Arc<Tables>, init:&MatchInit, ids:[usize;2], map:&str, mode:&str){
     let labels=ids;
-    let ids=ids.map(|k|[0,1,3,2,4,2,4,2,4][k]);
+    let ids=ids.map(|k|ROLES[k]);
     let live=matches!(mode,"live"|"stock");
     let noisy=matches!(mode,"turns"|"live"|"probe");
     let mut checked=[[0u8;7];2];
@@ -342,9 +343,9 @@ fn main(){
     let mut k=0;
     for n in 0..repeats*15 {
         let (map,level)=&levels[n%15];
-        for a in 0..9 {
-            for b in a+1..9 {
-                if b<3 || (a>=3 && a%2==b%2){continue;}
+        for a in 0..ROLES.len() {
+            for b in a+1..ROLES.len() {
+                if b<9 || matches!(a,3|4|6) || ROLES[a]==ROLES[b]{continue;}
                 if k%parts==part{
                     let mut init=MatchInit::duel(seed+n as u64,&t);
                     init.config.gravity=level.meta.gravity().unwrap();
