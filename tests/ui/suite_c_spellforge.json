@@ -40,7 +40,7 @@
     {"do": "click", "id": "btn.craft.clear_spell"},
     {"do": "click", "id": "tab.craft.book.0"},
     {"expect": {"node": "tab.craft.book.0", "selected": true}},
-    {"expect": {"node": "input.craft.book_name", "enabled": false, "value": "Ignis"}},
+    {"expect": {"node": "input.craft.book_name", "enabled": true, "value": "Ignis"}},
     {"do": "click", "id": "tab.craft.book.1"},
     {"expect": {"node": "tab.craft.book.1", "selected": true}},
     {"do": "click", "id": "tab.craft.book.2"},
