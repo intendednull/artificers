@@ -814,7 +814,8 @@ impl UiModel {
                                 (name, r.lobby.config.mode)
                             })
                             .unwrap_or_else(|| (self.profile_name.clone(), MatchMode::Duel));
-                        self.room = None;
+                        self.lobby.next_setup =
+                            self.room.take().map(|r| (r.lobby.config, r.lobby.level));
                         self.modals.clear();
                         self.errs.clear();
                         self.hud = HudState::default();

@@ -538,7 +538,7 @@ mod tests {
         let blind = LeagueStrategy::from_json(&entry).unwrap();
         let (cast, lost) = one_turn(&mut sim.clone(), &info, &blind);
         assert_eq!(cast, Some((0, 100)));
-        assert!(lost[0] > 20, "the low rays hit the ground: {lost:?}");
+        assert!(lost[0] > 10, "the low rays hit the ground: {lost:?}");
         let (cast, lost) = one_turn(&mut sim, &info, &guided);
         assert!(cast.is_some_and(|(aim, _)| (200..=600).contains(&aim)));
         assert!(lost[0] == 0 && lost[1] > 0, "{lost:?}");

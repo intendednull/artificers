@@ -136,6 +136,13 @@
     {"expect": {"node": "panel.party.follow", "value_contains": "Room 234567"}},
     {"do": "click", "id": "btn.party.follow_cancel"},
     {"expect": {"absent": ["panel.party.follow"]}},
+    {"do": "click", "id": "station.hub.simulator"},
+    {"do": "click", "id": "btn.party.open"},
+    {"expect": {"modals": ["modal.party"], "node": "btn.party.play", "label_contains": "Join room"}},
+    {"do": "click", "id": "btn.party.play"},
+    {"wait": {"settled": true}},
+    {"expect": {"screen": "screen.lobby_room", "node": "badge.lobby.room_code", "value": "234567"}},
+    {"do": "click", "id": "btn.lobby.leave"},
 
     {"note": "Rejoin 2-member party, Promote Hecate, close panel, and click Join Now to enter room 234567 together."},
     {"do": "click", "id": "station.hub.simulator"},
