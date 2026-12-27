@@ -1,6 +1,6 @@
 // The player's list of books with 3, 12 and 60 of them, on a disposable local browser profile.
 // Everything is a real tap, scroll, key press or page reload. Pictures of every size with --shots.
-export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, H}) {
+export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H}) {
   if (new URL(pageUrl).hostname !== '127.0.0.1') throw Error('Requires an isolated local test profile');
   const need = (ok, message) => { if (!ok) throw Error(message); };
   const state = async () => {
@@ -88,6 +88,15 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
       nodes = await key('ArrowDown');
       inView(nodes, ROW, count + ' by keyboard');
       nodes = await key('End');
+      // Holding Delete removes one book, and Undo brings it back.
+      const press = (type, autoRepeat) => send('Input.dispatchKeyEvent', {type, autoRepeat, key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46});
+      await press('rawKeyDown', false);
+      for (let i = 0; i < 4; i++) { await sleep(40); await press('rawKeyDown', true); }
+      await press('keyUp', false);
+      nodes = (await state()).nodes;
+      need(list(nodes).length === count - 1, `Holding Delete left ${list(nodes).length} of ${count} books`);
+      nodes = await tap('btn.codex.undo');
+      need(list(nodes).length === count, 'Undo did not bring the book back');
     }
     need(nodes[open].selected, 'Lost the open book');
     const top = nodes[open].bounds.y;
@@ -105,6 +114,8 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
   nodes = (await state()).nodes;
   const saved = list(nodes);
   await tap('btn.codex.close');
+  const save = (await state()).nodes['btn.craft.save_back'].bounds;
+  need(save && save.x + save.w <= W, 'Save is outside the screen: ' + JSON.stringify(save));
   await tap('btn.craft.save_back');
   await reload();
   await tap('station.hub.crafting');

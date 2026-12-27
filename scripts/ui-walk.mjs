@@ -3788,7 +3788,7 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
   };
   try {
-    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, H});
+    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H});
     console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
     results.push({suite: 'books', pass: true});
   } catch (e) {

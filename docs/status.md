@@ -15,7 +15,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   match, with a hidden tab or offline are named ghosts by the portal; before, a hidden tab made a friend vanish after 30 seconds. The release checks walk three friends through
   it on desktop and phone.
 - **One list of books, with room for 128** (2026-12-26). The Workshop opens with the five ready-made books, and every book can be changed, renamed, copied, moved and removed. An untouched
-  ready-made book follows changes to its recipes; an edited one is the player's own, and Reset or Add again brings the original back. The limit of 128 counts every book in the list, and
+  ready-made book follows changes to its recipes; an edited one is the player's own, and Reset or Add again brings the original back. The limit of 128 counts saved books, not untouched ready-made ones, and
   comes from the profile format: an older client refuses a profile with more. An import is always a new book, and so is a shared spell or example that a ready-made book has no points left for. The equipped book is saved now, and the
   Lab, the lobby and the Workshop agree on it. Order and equipped book are in profile field 6 ([format](handoff/profiles-spec.md)). Tested with profiles that the client before this one
   wrote, and with that client opening and saving a list of 62 books: nothing was lost or reordered. Pictures and a reload with 3, 12 and 60 books: `ui-walk.mjs --books [--mobile]`.
@@ -652,6 +652,16 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Open books from before emitters as a draft over budget** (2026-12-26). The game keeps them and says that they can't be opened. Converted spell by spell, most of them survive, but whole books
+  cost too much, and the game should not choose which spells go. The Workshop could open such a book as a draft over 100 points, which the player trims before saving.
+
+  | Book | Spells that convert | Points together |
+  | :--- | ---: | ---: |
+  | Ignis | 7 of 7 | 126 |
+  | Vial | 7 of 7 | 117 |
+  | Volta | 7 of 7 | 130 |
+  | Zephyr | 7 of 7 | 126 |
+  | Geoclast | 5 of 7 (not the two with metal) | 63 |
 - **Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). The chain of powder blasts has no limit in SIM 42; a larger version
   of the rules takes it up. In 90 duels between scripts, 33 were over on
   turn 1 and 46 by turn 2. All 33 first-turn knockouts opened with a Gunpowder spell, and in 33 of the 89 duels with a winner the loser never

@@ -153,6 +153,8 @@ pub const BTN_CODEX_REMOVE: FixedId = FixedId("btn.codex.remove");
 pub const BTN_CODEX_UNDO: FixedId = FixedId("btn.codex.undo");
 pub const BTN_CODEX_CLOSE: FixedId = FixedId("btn.codex.close");
 pub const READOUT_CODEX_COUNT: FixedId = FixedId("readout.codex.count");
+/// Stored books that this version cannot open, beside the desktop editor and in `modal.codex`.
+pub const READOUT_CODEX_KEPT: FixedId = FixedId("readout.codex.kept");
 pub const BTN_STAMP_CANCEL: FixedId = FixedId("btn.stamp.cancel");
 pub const SELECT_CRAFT_MAT_PARAM: FixedId = FixedId("select.craft.mat_param");
 pub const METER_CRAFT_SPELL_BUDGET: FixedId = FixedId("meter.craft.spell_budget");
@@ -821,6 +823,7 @@ pub const FIXED: &[FixedId] = &[
     BTN_CODEX_UNDO,
     BTN_CODEX_CLOSE,
     READOUT_CODEX_COUNT,
+    READOUT_CODEX_KEPT,
     BTN_STAMP_CANCEL,
     SELECT_CRAFT_MAT_PARAM,
     METER_CRAFT_SPELL_BUDGET,

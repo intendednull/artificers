@@ -399,6 +399,7 @@ list, the right side acts on the open book. Rows and buttons are 44 px high in b
 | `btn.codex.remove`, `btn.codex.undo` | Buttons | `Delete` | Takes the open book out. **Undo remove** stays until the next change. The last book cannot be removed |
 | `btn.codex.again.<n>` | Buttons | — | **Add again**, beside the list, brings a removed ready-made book back |
 | `readout.codex.count` | Readout | — | Number of books, or a plain sentence at the limit of 128 |
+| `readout.codex.kept` | Readout | — | Only if there are any: "3 books from another version are kept, but can't be opened." Also below the desktop column, in a backup's preview and on the profile page |
 | `btn.codex.close` | Button | `Esc`, `Enter` | Back to the editor |
 
 ---
