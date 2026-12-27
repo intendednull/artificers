@@ -1677,6 +1677,14 @@ fn digits_review_decimal_points_and_signs_stay_clear_of_figures() {
             labels.push((id, face, px));
         }
     }
+    let wind = app
+        .world_mut()
+        .spawn((
+            Text::new("0.13 S5"),
+            theme.body_font_px(10.5),
+            TextLayout::no_wrap(),
+        ))
+        .id();
     for _ in 0..3 {
         app.update();
     }
@@ -1704,6 +1712,16 @@ fn digits_review_decimal_points_and_signs_stay_clear_of_figures() {
         a.iter()
             .any(|p| b.iter().any(|q| (*p - *q).abs().max_element() <= 1))
     };
+    // Shaping the whole string rounds differently from the isolated pair.
+    let wind = &world.get::<TextLayoutInfo>(wind).unwrap().glyphs;
+    for k in 0..3 {
+        let a = ink(&wind[k]);
+        let b = ink(&wind[k + 1]);
+        assert!(
+            !a.is_empty() && !b.is_empty() && !joined(&a, &b),
+            "0.13 at {k}: {a:?} and {b:?}"
+        );
+    }
     // A full clear column between numbers is tested separately at
     // multiple densities. Here we guard numeric punctuation in running
     // text. Record diagonal corner contacts with letters for inspection.
