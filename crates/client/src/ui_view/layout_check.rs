@@ -1766,11 +1766,6 @@ fn the_top_row_of_try_combos_fits_every_phone() {
                 core.safe_area = safe;
                 core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
                 if long {
-                    // With friends, whose number needs room as well.
-                    core.act(UiAction::Party(ui::PartyUiEvent::Welcome {
-                        member_id: proto::MemberId(1),
-                        state: Box::new(friends.clone()),
-                    }));
                     core.act(UiAction::Type {
                         id: ids::INPUT_CRAFT_BOOK_NAME.id(),
                         text: "MWMWMWMWMWMWMWMW".into(),
@@ -1786,6 +1781,13 @@ fn the_top_row_of_try_combos_fits_every_phone() {
                 if stage == 1 {
                     core.act(UiAction::Click(ids::BTN_COMBO_MINE.id()));
                     core.act(UiAction::Click(ids::BTN_COMBO_NEXT.id()));
+                }
+                if long {
+                    // With friends, whose number needs room as well.
+                    core.act(UiAction::Party(ui::PartyUiEvent::Welcome {
+                        member_id: proto::MemberId(1),
+                        state: Box::new(friends.clone()),
+                    }));
                 }
                 core::with(|c| *c = core);
                 let mut app = phone(size, safe);
