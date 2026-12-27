@@ -154,6 +154,7 @@ pub struct BuildCtx<'a> {
     pub spell_colors: [Color; sim::SLOTS],
     /// Lead shot artwork for each spell, including its bound material.
     pub spell_icons: [Option<Handle<Image>>; sim::SLOTS],
+    pub custom_titles: [bool; sim::SLOTS],
     /// Fallback when the selected recipe's description would hide the payload.
     pub short_cast: Option<String>,
     /// The same compiled per-ray values shown by the Workshop and dock.
@@ -3370,36 +3371,46 @@ fn spawn_forge_right_compact(
     });
 
     // The current spell and any idle rune stay readable without a long press.
-    let line = bevy::text::LineHeight::Px(PHONE_SUMMARY_LINE_PX);
     let summary_id = ui::ids::READOUT_CRAFT_SPELL_STATS.id();
-    let inspect_text = snap.nodes.get(&summary_id).map_or("", |n| n.label.as_str());
+    let summary = snap.nodes.get(&summary_id);
+    let inspect_text = summary.map_or("", |n| n.label.as_str());
+    let pair = summary.and_then(ui::model::spell_pair_hint);
+    let note_id = ui::ids::READOUT_CRAFT_WAIT_NOTE.id();
+    let note = snap.nodes.get(&note_id);
+    // With both pieces of advice, spend the padding and rule on a
+    // fourth whole line. Neither the font nor the library shrinks.
+    let (pitch, pad, rule) = if pair.is_some() && note.is_some() {
+        (PHONE_SUMMARY_PX / 4., 0., 0.)
+    } else {
+        (PHONE_SUMMARY_LINE_PX, PHONE_SUMMARY_PAD_PX, 1.)
+    };
+    let line = bevy::text::LineHeight::Px(pitch);
     rg.spawn((
         Node {
             width: Val::Percent(100.0),
             min_height: Val::Px(26.0),
-            // Three whole lines. More would push the last row of runes out of a phone's library, so a long
-            // summary loses its last lines instead: first the general advice, then the description.
+            // Clip the general advice and description before the damage and specific hints.
             max_height: Val::Px(PHONE_SUMMARY_PX),
             overflow: Overflow::clip(),
             flex_shrink: 0.0,
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::FlexStart,
-            padding: UiRect::axes(Val::Px(6.0), Val::Px(PHONE_SUMMARY_PAD_PX)),
-            border: UiRect::top(Val::Px(1.0)),
+            padding: UiRect::axes(Val::Px(6.0), Val::Px(pad)),
+            border: UiRect::top(Val::Px(rule)),
             ..default()
         },
         BackgroundColor(t.void.with_alpha(0.75)),
         BorderColor::all(t.ink_border),
     ))
     .with_children(|bar| {
-        if let Some(node) = snap.nodes.get(&summary_id) {
+        if let Some(node) = summary {
             bar.spawn(Node {
                 column_gap: Val::Px(4.),
                 flex_shrink: 0.,
                 ..default()
             })
             .with_children(|row| {
-                craft::signs(row, t, node, PHONE_SUMMARY_LINE_PX);
+                craft::signs(row, t, node, pitch);
                 row.spawn((
                     Node {
                         flex_grow: 1.,
@@ -3418,8 +3429,6 @@ fn spawn_forge_right_compact(
                 ));
             });
         }
-        let note_id = ui::ids::READOUT_CRAFT_WAIT_NOTE.id();
-        let note = snap.nodes.get(&note_id);
         if let Some(note) = note {
             let mut e = bar.spawn((
                 Text::new(note.label.clone()),
@@ -3440,10 +3449,6 @@ fn spawn_forge_right_compact(
                 e.insert((QaTag(note_id), layer));
             }
         }
-        let pair = snap
-            .nodes
-            .get(&summary_id)
-            .and_then(ui::model::spell_pair_hint);
         if let Some(hint) = pair {
             bar.spawn((
                 Text::new(hint),

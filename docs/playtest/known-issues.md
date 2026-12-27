@@ -12,6 +12,11 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**Zephyr on a phone.** The last two shortcuts used to say “Engine” and “the”. Check that both
+parts of Steam Engine and the words Eye and Storm are legible, with the full title above the
+selected button. Check that Shock Fog and Storm Dart point out their Live combination in
+the Workshop, and that clearing either shortcut removes the hint on the other.
+
 **Following a turn.** Swiping a map that already fit could offer Follow again while the
 camera stayed still. The phone walk checks both fit and zoom. Keep watcher controls clear
 of the right edge and name the player in retreat (`a_watcher_sees_whose_retreat_it_is`).
