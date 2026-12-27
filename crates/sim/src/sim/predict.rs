@@ -99,6 +99,7 @@ mod tests {
             line_flashes,
             ball_traces,
             warps,
+            stands,
             emissions_left,
             #[cfg(feature = "profile")]
                 prof_clock: _,
@@ -119,6 +120,7 @@ mod tests {
         assert_eq!(*chunk_dirty, after.chunk_dirty);
         assert_eq!(*render_dirty, after.render_dirty);
         assert_eq!(*emissions_left, after.emissions_left);
+        assert_eq!(*stands, after.stands);
         assert_eq!(*awake, after.awake);
         assert_eq!(*cur_woken, after.cur_woken);
         assert_eq!(*cur_slot, after.cur_slot);

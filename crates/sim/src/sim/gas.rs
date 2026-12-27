@@ -2760,7 +2760,7 @@ mod tests {
         sim.state.tick = 8;
         sim.step_gas(&mut Vec::new());
         let harm = sim.cloud_harm(&sim.state.artificers[0])[0].expect("in the flames");
-        assert_eq!((harm.hps, harm.by), (12, Some(SeatId(0))));
+        assert_eq!((harm.hit, harm.by), (6, Some(SeatId(0))));
         let actor = &sim.state.artificers[0];
         assert_eq!(
             actor.hp, hp,
