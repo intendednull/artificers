@@ -284,7 +284,7 @@ impl Sim {
 
     /// Experiment `exp/live-knockouts`. Bits: 1 a knockout gives a life back, up to the starting number; 2 it heals
     /// in full; 4 lava falls on whoever has the fewest knockouts at each step of the tide; 8 it takes a life from a
-    /// victim who had more lives than the scorer.
+    /// victim who had more lives than the scorer; 16 the same for as many or more; 32 only from who had the most of all.
     pub fn set_live_rule(&mut self, rule: u8) {
         if let Some(live) = &mut self.state.live {
             live.rule = rule;
@@ -325,6 +325,13 @@ impl Sim {
     /// Live Trials seat one Artificer each, so a seat's number is its Artificer's.
     fn reward_knockouts(&mut self, fresh: &[u8]) {
         let tick = self.state.tick;
+        // The most lives anybody had before this tick's knockouts.
+        let most = self.state.live.as_ref().map_or(0, |l| {
+            let had = |(i, a): (usize, &super::live::LiveActor)| {
+                a.lives + u8::from(fresh.contains(&(i as u8)))
+            };
+            l.actors.iter().enumerate().map(had).max().unwrap_or(0)
+        });
         for &id in fresh {
             let Some(live) = &mut self.state.live else {
                 return;
@@ -341,7 +348,12 @@ impl Sim {
                 continue;
             }
             // The victim has already lost the life.
-            if rule & 1 != 0 || rule & 8 != 0 && v.lives + 1 > a.lives {
+            let had = v.lives + 1;
+            if rule & 1 != 0
+                || rule & 8 != 0 && had > a.lives
+                || rule & 16 != 0 && had >= a.lives
+                || rule & 32 != 0 && had == most && had > a.lives
+            {
                 a.lives = (a.lives + 1).min(LIVE_TRIAL_LIVES);
             }
             if rule & 2 != 0
