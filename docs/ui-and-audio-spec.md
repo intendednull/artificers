@@ -496,6 +496,7 @@ On phones the compact lobby identifies each seat by number. With five or six pla
 
 #### C. Diegetic Per-Artificer World & Roster Badges
 - `hud.artificer.<idx>.hp` keeps the micro HP bar clear. Direct hits keep their rising numbers. Each player has one bronze-edged strip for world damage. Refresh it in place with the new tick’s loss and fade it after the last hit. One type shows its sign and loss in the same ink. Multiple types share a pale total with one sign for each contribution. A stronger hit of the same type increases the number without repeating its sign.
+- While the world waits during turn-based aiming, the local active player sees each contact hazard’s sign beneath the boots. Two pale strokes over a broken bronze line match a paused fuse. Taking a step replaces them with a short wake in the hazard’s colour. Only an actual hit shows a number.
 - Use the same [seven-pixel signs](../crates/client/src/damage.rs) on the rail, spell cards, status badges and damaging clouds in the preview. Blast is a gold burst, Burn an orange flame, Corrode green drops eating through a ledge, Shock a cyan bolt and Choke a violet cloud. Shape carries the distinction when hues converge.
 - `hud.artificer.<idx>.lives`: Diamond pips in seat color (hidden when `lives == 1`; compacted to `◆×N` on `CompactTouch` or `6` lives).
 - `hud.artificer.<idx>.stain`: Single dominant stain icon (`Wet`, `Oiled`, `Burning`, `Corroding`, `Slimed`, `Choking`, `Chilled`, `Shocked`, `Cursed Toad`).

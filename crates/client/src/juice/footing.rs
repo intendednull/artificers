@@ -67,7 +67,7 @@ fn contact(t: &Tables, cells: &[Cell], size: (u16, u16), gas: Option<&GasSnapsho
     kinds
 }
 
-fn aiming(actors: &Actors) -> Option<(&ArtificerView, sim::TurnView)> {
+pub(super) fn aiming(actors: &Actors) -> Option<(&ArtificerView, sim::TurnView)> {
     let t = actors.turn?;
     let a = actors.active()?;
     (t.phase == TurnPhase::Action
@@ -78,6 +78,15 @@ fn aiming(actors: &Actors) -> Option<(&ArtificerView, sim::TurnView)> {
         && a.seat == actors.local_seat
         && Some(a.id) == t.active_artificer)
         .then_some((a, t))
+}
+
+fn scale(ppc: f32) -> i32 {
+    (2. / ppc.max(1.)).round().max(1.) as i32
+}
+
+/// Bottom of the marker in screen pixels from the actor centre.
+pub(super) fn clearance(ppc: f32) -> f32 {
+    (f32::from(ARTIFICER_H) * 0.5 + 1. + 10. * scale(ppc) as f32) * ppc
 }
 
 impl Footing {
@@ -125,7 +134,7 @@ impl Footing {
         if mask == 0 {
             return;
         }
-        let scale = (2. / ppc.max(1.)).round().max(1.) as i32;
+        let scale = scale(ppc);
         let width = mask.count_ones() as i32 * 8 + if dir == 0 { 9 } else { 1 };
         let left = a.pos.x - width * scale / 2;
         let top = a.pos.y + i32::from(ARTIFICER_H) / 2 + 1;
