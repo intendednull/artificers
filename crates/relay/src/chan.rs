@@ -1,117 +1,255 @@
-//! [`ChanTransport`]: the room side of one WebSocket. The socket task (async, any thread) and
-//! the room task (sync `RoomHost::pump`) talk through two bounded channels; the socket task
-//! wakes the room on every inbound event.
-
-use std::sync::Arc;
-use std::time::Duration;
-
+//! Room and socket tasks share bounded, ordered mailboxes.
+use crate::shares::Shares;
 use axum::extract::ws::{Message, WebSocket};
 use net::{CloseReason, SendError, Transport, TransportEvent};
-use tokio::sync::{Notify, mpsc};
+use std::collections::VecDeque;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 
-/// Frames buffered per direction. Inbound backpressure pauses reading the socket.
 const QUEUE: usize = 256;
-/// A connection that sends nothing (not even `Hello`) for this long is closed. After `Hello`
-/// the room's own silence rule applies.
+const SOCKET_BYTES: usize = 512 * 1024;
+const IN_BYTES: usize = 256 * 1024;
+const CONTROL_RESERVE: usize = 2 << 20;
+static OUT_POOL: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(32 << 20)));
+static IN_POOL: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(8 << 20)));
 pub const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(10);
-/// Upper bound on sending a single frame over a stalled socket so a peer that stops reading is
-/// dropped instead of wedging the socket task indefinitely.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const FINISH: Duration = Duration::from_secs(5);
 
+struct Frame<T> {
+    value: T,
+    _local: OwnedSemaphorePermit,
+    _control: Option<OwnedSemaphorePermit>,
+    _pool: OwnedSemaphorePermit,
+    _address: Vec<OwnedSemaphorePermit>,
+}
+
+#[derive(Default)]
+struct Queue {
+    frames: VecDeque<Frame<Vec<u8>>>,
+    closed: bool,
+}
+struct Output {
+    control: Arc<Semaphore>,
+    shares: Shares,
+    state: Mutex<Queue>,
+    ready: Notify,
+    finish: Notify,
+    bytes: Arc<Semaphore>,
+}
+impl Output {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn close(&self) {
+        let mut q = self.lock();
+        if q.closed {
+            return;
+        }
+        q.closed = true;
+        // Keep only the terminal notice, including on a busy connection.
+        let last = q.frames.pop_back().filter(|f| {
+            f.value.len() <= 16
+                && matches!(
+                    proto::decode_server(&f.value),
+                    Ok(proto::ServerMsg::Error { .. }
+                        | proto::ServerMsg::Desync { .. }
+                        | proto::ServerMsg::Draining)
+                )
+        });
+        q.frames.clear();
+        q.frames.extend(last);
+        self.ready.notify_one();
+        self.finish.notify_one();
+    }
+    async fn recv(&self) -> Option<Frame<Vec<u8>>> {
+        loop {
+            {
+                let mut q = self.lock();
+                if let Some(frame) = q.frames.pop_front() {
+                    return Some(frame);
+                }
+                if q.closed {
+                    return None;
+                }
+            }
+            self.ready.notified().await;
+        }
+    }
+}
 pub struct ChanTransport {
-    inbound: mpsc::Receiver<TransportEvent>,
-    outbound: Option<mpsc::Sender<Vec<u8>>>,
-    /// `Closed` was yielded; nothing follows.
+    inbound: mpsc::Receiver<Frame<TransportEvent>>,
+    out: Arc<Output>,
     done: bool,
-    /// `close` was called; `Closed(Local)` is yielded next.
     closing: bool,
 }
-
-/// The socket task's ends of a [`ChanTransport`].
 pub struct SocketEnds {
-    inbound: mpsc::Sender<TransportEvent>,
-    outbound: mpsc::Receiver<Vec<u8>>,
+    inbound: mpsc::Sender<Frame<TransportEvent>>,
+    in_bytes: Arc<Semaphore>,
+    in_control: Arc<Semaphore>,
+    out: Arc<Output>,
     wake: Arc<Notify>,
 }
-
 pub fn channel(wake: Arc<Notify>) -> (ChanTransport, SocketEnds) {
-    let (in_tx, in_rx) = mpsc::channel(QUEUE);
-    let (out_tx, out_rx) = mpsc::channel(QUEUE);
+    channel_for(wake, Shares::default())
+}
+pub(crate) fn channel_for(wake: Arc<Notify>, shares: Shares) -> (ChanTransport, SocketEnds) {
+    let (tx, rx) = mpsc::channel(QUEUE);
+    let out = Arc::new(Output {
+        control: Arc::new(Semaphore::new(16 << 10)),
+        shares,
+        state: Mutex::default(),
+        ready: Notify::new(),
+        finish: Notify::new(),
+        bytes: Arc::new(Semaphore::new(SOCKET_BYTES)),
+    });
     (
         ChanTransport {
-            inbound: in_rx,
-            outbound: Some(out_tx),
+            inbound: rx,
+            out: out.clone(),
             done: false,
             closing: false,
         },
         SocketEnds {
-            inbound: in_tx,
-            outbound: out_rx,
+            inbound: tx,
+            in_bytes: Arc::new(Semaphore::new(IN_BYTES)),
+            in_control: Arc::new(Semaphore::new(4096)),
+            out,
             wake,
         },
     )
 }
-
+impl Drop for ChanTransport {
+    fn drop(&mut self) {
+        self.out.close();
+    }
+}
 impl Transport for ChanTransport {
     fn send(&mut self, bytes: &[u8]) -> Result<(), SendError> {
-        match &self.outbound {
-            Some(tx) if !self.done => tx.try_send(bytes.to_vec()).map_err(|_| SendError),
-            _ => Err(SendError),
+        let mut q = self.out.lock();
+        if self.done || q.closed || q.frames.len() >= QUEUE {
+            return Err(SendError);
         }
+        let len = u32::try_from(bytes.len()).map_err(|_| SendError)?;
+        let local = self
+            .out
+            .bytes
+            .clone()
+            .try_acquire_many_owned(len)
+            .map_err(|_| SendError)?;
+        // Small frames can use the socket's reserved allowance. They
+        // still count against the socket until the write completes.
+        let control = self.out.control.clone().try_acquire_many_owned(len).ok();
+        let len = if control.is_some() { 0 } else { len };
+        let pool = OUT_POOL
+            .clone()
+            .try_acquire_many_owned(len)
+            .map_err(|_| SendError)?;
+        q.frames.push_back(Frame {
+            _control: control,
+            _address: self.out.shares.outgoing(len).ok_or(SendError)?,
+            value: bytes.to_vec(),
+            _local: local,
+            _pool: pool,
+        });
+        self.out.ready.notify_one();
+        Ok(())
     }
-
     fn poll(&mut self) -> Option<TransportEvent> {
         if self.done {
             return None;
         }
-        if self.closing {
-            self.done = true;
-            return Some(TransportEvent::Closed(CloseReason::Local));
-        }
-        match self.inbound.try_recv() {
-            Ok(ev) => {
-                if let TransportEvent::Closed(_) = ev {
-                    self.done = true;
+        let ev = if self.closing {
+            TransportEvent::Closed(CloseReason::Local)
+        } else {
+            match self.inbound.try_recv() {
+                Ok(f) => f.value,
+                Err(mpsc::error::TryRecvError::Empty) => return None,
+                Err(mpsc::error::TryRecvError::Disconnected) => {
+                    TransportEvent::Closed(CloseReason::Remote)
                 }
-                Some(ev)
             }
-            Err(mpsc::error::TryRecvError::Empty) => None,
-            Err(mpsc::error::TryRecvError::Disconnected) => {
-                self.done = true;
-                Some(TransportEvent::Closed(CloseReason::Remote))
-            }
-        }
+        };
+        self.done = matches!(ev, TransportEvent::Closed(_));
+        Some(ev)
     }
-
     fn close(&mut self) {
-        // Dropping the sender ends the socket task's writer, which sends a close frame after
-        // flushing everything queued before it.
-        self.outbound = None;
-        if !self.done {
-            self.closing = true;
-        }
+        self.closing = true;
+        self.inbound.close();
+        self.out.close();
     }
-
     fn send_spare_capacity(&self) -> usize {
-        self.outbound.as_ref().map_or(0, mpsc::Sender::capacity)
+        QUEUE - self.out.lock().frames.len()
+    }
+    fn origin(&self) -> Option<usize> {
+        self.out.shares.origin()
+    }
+    fn send_spare_bytes(&self) -> usize {
+        self.out.bytes.available_permits()
+    }
+    fn shared_spare_bytes(&self) -> usize {
+        OUT_POOL
+            .available_permits()
+            .saturating_sub(CONTROL_RESERVE)
+            .min(self.out.shares.spare())
     }
 }
-
 impl SocketEnds {
     async fn deliver(&self, ev: TransportEvent) -> bool {
-        let ok = self.inbound.send(ev).await.is_ok();
+        let len = match &ev {
+            TransportEvent::Message(bytes) => bytes.len(),
+            _ => 0,
+        };
+        if len > IN_BYTES {
+            return false;
+        }
+        let Ok(local) = self.in_bytes.clone().acquire_many_owned(len as u32).await else {
+            return false;
+        };
+        let control = self
+            .in_control
+            .clone()
+            .try_acquire_many_owned(len as u32)
+            .ok();
+        let len = if control.is_some() { 0 } else { len as u32 };
+        let Ok(pool) = IN_POOL.clone().try_acquire_many_owned(len) else {
+            return false;
+        };
+        let Some(address) = self.out.shares.incoming(len) else {
+            return false;
+        };
+        let ok = self
+            .inbound
+            .send(Frame {
+                _control: control,
+                _address: address,
+                value: ev,
+                _local: local,
+                _pool: pool,
+            })
+            .await
+            .is_ok();
         self.wake.notify_one();
         ok
     }
-
-    /// Pumps one upgraded WebSocket until either side closes.
     pub async fn run(self, ws: WebSocket) {
         self.run_with_hook(ws, |_| {}).await;
     }
-
-    /// Pumps one upgraded WebSocket, calling `on_first_outcome` once when the room sends its first
-    /// `Welcome` or `Error` response (for join logging, with no tokens or player names exposed).
     pub async fn run_with_hook(
+        self,
+        ws: WebSocket,
+        on_first_outcome: impl FnMut(&proto::ServerMsg),
+    ) {
+        let out = self.out.clone();
+        let driver = self.drive(ws, on_first_outcome);
+        tokio::pin!(driver);
+        tokio::select! {
+            ()=&mut driver=>{},
+            ()=out.finish.notified()=>{let _=tokio::time::timeout(FINISH,driver).await;}
+        }
+    }
+    async fn drive(
         mut self,
         mut ws: WebSocket,
         mut on_first_outcome: impl FnMut(&proto::ServerMsg),
@@ -121,71 +259,31 @@ impl SocketEnds {
         }
         let mut heard = false;
         let mut logged = false;
-        let mut burst_draining = false;
         let hello_deadline = tokio::time::Instant::now() + FIRST_MESSAGE_TIMEOUT;
         loop {
             tokio::select! {
-                () = tokio::time::sleep_until(hello_deadline), if !heard => {
-                    close_gracefully(ws).await;
-                    self.deliver(TransportEvent::Closed(CloseReason::Error("no hello".into())))
-                        .await;
-                    return;
+                ()=tokio::time::sleep_until(hello_deadline),if !heard=>return close_gracefully(ws).await,
+                m=ws.recv(), if !self.inbound.is_closed()=>{
+                    if matches!(m,Some(Ok(Message::Binary(_)|Message::Text(_)))){heard=true;}
+                    if !self.on_recv(m).await{return;}
                 }
-                m = ws.recv() => {
-                    if matches!(m, Some(Ok(Message::Binary(_) | Message::Text(_)))) {
-                        heard = true;
+                frame=self.out.recv()=>match frame{
+                    Some(Frame{value,_local,_pool,_address,_control})=>{
+                        if !logged && let Ok(msg)=proto::decode_server(&value)
+                         && matches!(msg,proto::ServerMsg::Welcome{..}|proto::ServerMsg::Error{..}){
+                             logged=true;on_first_outcome(&msg);
+                        }
+                        let large=value.len()>=4096;
+                        let result=tokio::time::timeout(WRITE_TIMEOUT,ws.send(Message::Binary(value.into()))).await;
+                        drop((_local,_pool,_address,_control));
+                        if !matches!(result,Ok(Ok(()))){return;}
+                        if large || self.out.lock().frames.len()==QUEUE/8{self.wake.notify_one();}
                     }
-                    if !self.on_recv(m).await {
-                        return;
-                    }
+                    None=>return close_gracefully(ws).await,
                 }
-                out = self.outbound.recv() => match out {
-                    Some(bytes) => {
-                        if self.outbound.len() >= QUEUE / 8 {
-                            burst_draining = true;
-                        }
-                        if !logged
-                            && let Ok(msg) = proto::decode_server(&bytes)
-                            && matches!(msg, proto::ServerMsg::Welcome { .. } | proto::ServerMsg::Error { .. })
-                        {
-                            logged = true;
-                            on_first_outcome(&msg);
-                        }
-                        match tokio::time::timeout(
-                            WRITE_TIMEOUT,
-                            ws.send(Message::Binary(bytes.into())),
-                        )
-                        .await
-                        {
-                            Ok(Ok(())) => {}
-                            Ok(Err(e)) => {
-                                self.deliver(TransportEvent::Closed(CloseReason::Error(
-                                    e.to_string(),
-                                )))
-                                .await;
-                                return;
-                            }
-                            Err(_) => {
-                                self.deliver(TransportEvent::Closed(CloseReason::Error(
-                                    "write timeout".into(),
-                                )))
-                                .await;
-                                return;
-                            }
-                        }
-                        // Wake the room task once a queued replay burst drains below the low
-                        // watermark so the next page streams without waiting for the timer.
-                        if burst_draining && self.outbound.len() < QUEUE / 8 {
-                            burst_draining = false;
-                            self.wake.notify_one();
-                        }
-                    }
-                    None => return close_gracefully(ws).await,
-                },
             }
         }
     }
-
     /// `false` when the socket is done.
     async fn on_recv(&mut self, m: Option<Result<Message, axum::Error>>) -> bool {
         match m {
@@ -228,4 +326,423 @@ pub async fn close_gracefully(mut ws: WebSocket) {
         while let Some(Ok(_)) = ws.recv().await {}
     })
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn room_capacity_accounts_for_pending_frames() {
+        let (mut t, _s) = channel(Arc::new(Notify::new()));
+        let bytes = vec![1; 64 * 1024];
+        for _ in 0..8 {
+            assert!(t.send(&bytes).is_ok());
+        }
+        assert!(t.send(&[1]).is_err());
+    }
+    #[test]
+    fn room_capacity_many_independent_queues() {
+        let mut sockets: Vec<_> = (0..96).map(|_| channel(Arc::new(Notify::new()))).collect();
+        let bytes = vec![1; 64 * 1024];
+        for (t, _) in &mut sockets {
+            for _ in 0..12 {
+                if t.send(&bytes).is_err() {
+                    break;
+                }
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let rss: usize = status
+                .lines()
+                .find(|l| l.starts_with("VmRSS:"))
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
+            eprintln!("resident KiB {rss}");
+            assert!(rss < 64 * 1024);
+        }
+        // A different room continues to answer while these queues are held.
+        let mut room = net::RoomHost::new(
+            proto::RoomConfig::new(proto::RoomCode("ABC123".into()), proto::RoomKind::Relay),
+            Box::new(|| [1; 16]),
+        );
+        let (mut player, link) = net::Loopback::pair();
+        room.accept(link).unwrap();
+        player
+            .send(&proto::encode(&proto::ClientMsg::Hello {
+                proto: proto::PROTO_VERSION,
+                sim_id: 1,
+                room: proto::RoomCode("ABC123".into()),
+                role: proto::Role::Player,
+                name: "Ada".into(),
+                token: None,
+                resume_seq: None,
+            }))
+            .unwrap();
+        for now in 1..=10 {
+            player
+                .send(&proto::encode(&proto::ClientMsg::Ping))
+                .unwrap();
+            room.pump(now);
+            assert!(std::iter::from_fn(||player.poll()).any(|ev|matches!(ev,TransportEvent::Message(b) if proto::decode_server(&b)==Ok(proto::ServerMsg::Pong))));
+        }
+        for (t, _) in &mut sockets {
+            t.close();
+            assert_eq!(t.out.bytes.available_permits(), SOCKET_BYTES);
+        }
+        let (mut other, _peer) = channel(Arc::new(Notify::new()));
+        assert!(other.send(&bytes).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod socket_tests {
+    use super::*;
+    use crate::parties::{PartyLimiter, PartyRateLimits};
+    use axum::{Router, extract::ws::WebSocketUpgrade, routing::get};
+    use std::time::Instant;
+    #[test]
+    fn room_capacity_writer_finishes_with_a_paused_or_occasional_reader() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        for occasional in [false, true] {
+            let (mut t, ends) = channel(Arc::new(Notify::new()));
+            let limiter = Arc::new(PartyLimiter::new(PartyRateLimits::default()));
+            let ip = "192.0.2.1".parse().unwrap();
+            let pair = Arc::new(Mutex::new(Some((
+                ends,
+                limiter.acquire_socket_slot(ip).unwrap(),
+            ))));
+            let app = Router::new().route(
+                "/",
+                get(move |upgrade: WebSocketUpgrade| {
+                    let (ends, guard) = pair.lock().unwrap().take().unwrap();
+                    async move {
+                        upgrade.on_upgrade(move |ws| async move {
+                            ends.run(ws).await;
+                            drop(guard);
+                        })
+                    }
+                }),
+            );
+            let listener = runtime
+                .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+                .unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = runtime.spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            let mut peer = net::WsNative::connect(&format!("ws://{addr}/"));
+            let end = Instant::now() + Duration::from_secs(5);
+            while !matches!(peer.poll(), Some(TransportEvent::Open)) {
+                assert!(Instant::now() < end);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let frame = vec![1; 60 * 1024];
+            let mut last = Instant::now();
+            for _ in 0..2000 {
+                if t.send(&frame).is_ok() {
+                    last = Instant::now();
+                } else if last.elapsed() > Duration::from_millis(200) {
+                    break;
+                } else {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            assert!(t.send_spare_bytes() < frame.len());
+            t.close();
+            assert!(t.out.lock().frames.is_empty());
+            let closed = Instant::now();
+            if occasional {
+                std::thread::sleep(Duration::from_secs(4));
+                let _ = peer.poll();
+            }
+            while limiter.active_sockets_for(ip) > 0 {
+                assert!(closed.elapsed() < FINISH + Duration::from_secs(2));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(t.out.bytes.available_permits(), SOCKET_BYTES);
+            server.abort();
+        }
+    }
+
+    #[test]
+    fn room_capacity_inbound_backpressure_ends_when_polled() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (mut room, s) = channel(Arc::new(Notify::new()));
+                for _ in 0..4 {
+                    assert!(
+                        s.deliver(TransportEvent::Message(vec![1; IN_BYTES / 4]))
+                            .await
+                    );
+                }
+                assert_eq!(s.in_bytes.available_permits(), 0);
+                assert!(
+                    tokio::time::timeout(
+                        Duration::from_millis(20),
+                        s.deliver(TransportEvent::Message(vec![1]))
+                    )
+                    .await
+                    .is_err()
+                );
+                room.poll();
+                assert!(s.deliver(TransportEvent::Message(vec![1])).await);
+                drop(room);
+                assert_eq!(s.in_bytes.available_permits(), IN_BYTES);
+            });
+    }
+}
+
+#[cfg(test)]
+mod share_tests {
+    use super::*;
+    use crate::shares::Accounts;
+    use net::RoomHost;
+    use proto::{
+        BlobHash, ClientMsg, ConnId, LobbyOp, Role, RoomCode, RoomConfig, RoomCore, RoomKind,
+        ServerMsg, decode_server, encode,
+    };
+    use std::net::IpAddr;
+
+    fn address(i: u8) -> IpAddr {
+        IpAddr::from([192, 0, 2, i])
+    }
+    fn hello() -> ClientMsg {
+        ClientMsg::Hello {
+            proto: proto::PROTO_VERSION,
+            sim_id: 1,
+            room: RoomCode("ABC123".into()),
+            name: "Ada".into(),
+            role: Role::Player,
+            token: None,
+            resume_seq: None,
+        }
+    }
+    fn match_room(files: bool) -> RoomHost<ChanTransport> {
+        let cfg = RoomConfig::new(RoomCode("ABC123".into()), RoomKind::Relay);
+        let mut r = RoomCore::new(cfg.clone());
+        for i in 1..=2 {
+            r.handle(0, ConnId(i), hello(), [i as u8; 16]);
+        }
+        let bytes = vec![1; 8192];
+        let hash = BlobHash::of(&bytes);
+        if files {
+            r.handle(
+                0,
+                ConnId(1),
+                ClientMsg::Blob {
+                    hash,
+                    offset: 0,
+                    bytes,
+                },
+                [0; 16],
+            );
+        }
+        r.handle(
+            0,
+            ConnId(1),
+            ClientMsg::Lobby(LobbyOp::SetLevel(hash)),
+            [0; 16],
+        );
+        for i in 1..=2 {
+            for op in [LobbyOp::BlobOk(hash), LobbyOp::SetReady(true)] {
+                r.handle(0, ConnId(i), ClientMsg::Lobby(op), [0; 16]);
+            }
+        }
+        r.handle(0, ConnId(1), ClientMsg::Lobby(LobbyOp::Start), [0; 16]);
+        assert!(r.lobby().started);
+        RoomHost::from_room(
+            RoomCore::import(cfg, &r.export(0), 0).unwrap(),
+            Box::new(|| [9; 16]),
+        )
+    }
+    fn connect(h: &mut RoomHost<ChanTransport>, accounts: &Accounts, ip: IpAddr) -> SocketEnds {
+        let (t, s) = channel_for(Arc::default(), accounts.shares(Some(ip)));
+        h.accept(t).unwrap();
+        s
+    }
+    fn send(s: &SocketEnds, msg: ClientMsg) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        assert!(rt.block_on(s.deliver(TransportEvent::Message(encode(&msg)))));
+    }
+    fn has(s: &SocketEnds, test: impl Fn(ServerMsg) -> bool) -> bool {
+        s.out
+            .lock()
+            .frames
+            .iter()
+            .any(|f| test(decode_server(&f.value).unwrap()))
+    }
+    fn join(s: &SocketEnds) {
+        let mut msg = hello();
+        if let ClientMsg::Hello { role, .. } = &mut msg {
+            *role = Role::Spectator;
+        }
+        send(s, msg);
+    }
+    #[test]
+    fn room_share_small_frames_still_flow() {
+        let (mut t, _s) = channel(Arc::default());
+        let _full = OUT_POOL
+            .clone()
+            .try_acquire_many_owned(OUT_POOL.available_permits() as u32)
+            .unwrap();
+        assert!(t.send(&encode(&ServerMsg::Pong)).is_ok());
+    }
+    #[test]
+    fn room_share_prefixes_leave_capacity_for_friends() {
+        let a = Accounts::default();
+        for ip in [address(1), "2001:db8::1".parse().unwrap()] {
+            let shares = a.shares(Some(ip));
+            assert!(shares.outgoing((8 << 20) + 1).is_none());
+        }
+    }
+    #[test]
+    fn room_share_waiting_for_files_preserves_a_healthy_connection() {
+        for files in [false, true] {
+            let a = Accounts::default();
+            let mut h = match_room(files);
+            let w = connect(&mut h, &a, address(1));
+            join(&w);
+            let shares = a.shares(Some(address(1)));
+            let held = shares.outgoing(shares.spare() as u32).unwrap();
+            for t in [0, 5000, 10000, 15000] {
+                send(&w, ClientMsg::Ping);
+                h.pump(t);
+                assert_eq!(h.connections(), 1);
+            }
+            drop(held);
+            h.pump(15001);
+            h.pump(15002);
+            assert!(has(&w, |m| matches!(m, ServerMsg::Log { .. })));
+        }
+    }
+    #[test]
+    fn room_share_a_waiting_peer_does_not_delay_the_next() {
+        let mut h = match_room(false);
+        let a = Accounts::default();
+        let s = connect(&mut h, &a, address(1));
+        join(&s);
+        let b = connect(&mut h, &a, address(2));
+        join(&b);
+        let shares = a.shares(Some(address(1)));
+        let _held = shares.outgoing(shares.spare() as u32).unwrap();
+        h.pump(0);
+        assert!(!has(&s, |m| matches!(m, ServerMsg::Log { .. })));
+        assert!(has(&b, |m| matches!(m, ServerMsg::Log { .. })));
+    }
+    #[test]
+    fn room_share_each_origin_gets_time_to_introduce_itself() {
+        let a = Accounts::default();
+        let mut h = match_room(false);
+        let mut waiting = Vec::new();
+        for _ in 0..32 {
+            waiting.push(connect(&mut h, &a, address(1)));
+        }
+        let p = connect(&mut h, &a, address(2));
+        for now in (0..300).step_by(3) {
+            waiting.push(connect(&mut h, &a, address(1)));
+            h.pump(now);
+        }
+        let mut msg = hello();
+        if let ClientMsg::Hello { token, .. } = &mut msg {
+            *token = Some(proto::SeatToken([1; 16]));
+        }
+        send(&p, msg);
+        h.pump(300);
+        assert!(has(&p, |m| matches!(
+            m,
+            ServerMsg::Welcome { seat: Some(_), .. }
+        )));
+    }
+}
+
+#[cfg(test)]
+mod portion_tests {
+    use super::*;
+    #[test]
+    fn room_share_snapshot_with_a_room_update() {
+        let (mut t, _peer) = channel(Arc::default());
+        let bytes = vec![1; 400 << 10];
+        for (i, chunk) in bytes.chunks(proto::SNAPSHOT_CHUNK_BYTES).enumerate() {
+            let frame = proto::encode(&proto::ServerMsg::SnapshotChunk {
+                transfer_id: 1,
+                offset: (i * proto::SNAPSHOT_CHUNK_BYTES) as u32,
+                bytes: chunk.to_vec(),
+            });
+            t.send(&frame).unwrap();
+        }
+        t.send(&proto::encode(&proto::ServerMsg::Pong)).unwrap();
+        assert!(t.send_spare_bytes() > 64 << 10);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod usage_tests {
+    use super::*;
+    use crate::rooms::{Clock, Entropy, Rooms, file_tests::filled};
+    use crate::siblings::Siblings;
+    #[test]
+    fn room_share_combined_resident_size() {
+        let rooms = Rooms::start(
+            Entropy::open().unwrap(),
+            Clock::new(),
+            Siblings::None,
+            "m-test".into(),
+        )
+        .unwrap();
+        for i in 0..5 {
+            let code = format!("R{i:05}");
+            rooms.adopt(&code, filled(&code), 32).unwrap();
+        }
+        let mut sockets: Vec<_> = (0..1500).map(|_| channel(Arc::default())).collect();
+        let large = vec![1; 64 << 10];
+        for (transport, _) in sockets.iter_mut().take(64) {
+            for _ in 0..8 {
+                transport.send(&large).unwrap();
+            }
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            for (_, s) in sockets.iter().take(32) {
+                for _ in 0..4 {
+                    assert!(s.deliver(TransportEvent::Message(large.clone())).await);
+                }
+            }
+            for (transport, s) in sockets.iter_mut().skip(64) {
+                transport.send(&[1; 16 << 10]).unwrap();
+                assert!(s.deliver(TransportEvent::Message(vec![1; 4096])).await);
+            }
+        });
+        assert_eq!(IN_POOL.available_permits(), 0);
+        assert_eq!(OUT_POOL.available_permits(), 0);
+        assert_eq!(rooms.count(), 5);
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let rss: usize = status
+            .lines()
+            .find(|l| l.starts_with("VmRSS:"))
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        eprintln!("combined resident KiB {rss}");
+        assert!(rss <= 150 * 1024);
+    }
 }

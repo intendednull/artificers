@@ -238,7 +238,15 @@ impl RealPeer {
             return;
         };
         let mut ev = Vec::new();
-        ls.advance(256, &mut ev);
+        let advanced = ls.advance(256, &mut ev);
+        if advanced > 0
+            && self.conn == ConnId(1)
+            && ls.sim().is_open_sandbox()
+            && ls.sim().tick_count().is_multiple_of(120)
+        {
+            let n = snapshot::encode_open(ls.sim(), self.level).unwrap().len();
+            eprintln!("open sample tick={} bytes={n}", ls.sim().tick_count());
+        }
         let mut msgs = Vec::new();
         ls.drain_outgoing(&mut msgs);
         out.extend(msgs.into_iter().map(|m| (self.conn, m)));
@@ -263,6 +271,7 @@ impl RealPeer {
                 z
             } else {
                 let z = snapshot::encode_open(&sim_clone, self.level).expect("encode donor");
+                eprintln!("donation bytes={}", z.len());
                 assert!(
                     z.len() <= MAX_SNAPSHOT_COMPRESSED_BYTES,
                     "compressed S-map snapshot {} B must fit <= 1 MiB",

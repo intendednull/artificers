@@ -129,16 +129,16 @@ pub fn extract_client_ip(
 
 /// Rate-limit / concurrent-cap key: IPv4 `/32` or IPv6 `/64` prefix (H2, R2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum IpKey {
+pub(crate) enum IpKey {
     V4([u8; 4]),
     V6Prefix([u8; 8]),
 }
 
 /// Aggregate IPv6 `/56` prefix key (stops a residential `/56` from multiplying limits by 256x, R2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct V6Prefix56([u8; 7]);
+pub(crate) struct V6Prefix56([u8; 7]);
 
-fn ip_key(ip: IpAddr) -> IpKey {
+pub(crate) fn ip_key(ip: IpAddr) -> IpKey {
     match canonical_ip(ip) {
         IpAddr::V4(v4) => IpKey::V4(v4.octets()),
         IpAddr::V6(v6) => {
@@ -150,7 +150,7 @@ fn ip_key(ip: IpAddr) -> IpKey {
     }
 }
 
-fn ip_v6_56_key(ip: IpAddr) -> Option<V6Prefix56> {
+pub(crate) fn ip_v6_56_key(ip: IpAddr) -> Option<V6Prefix56> {
     match canonical_ip(ip) {
         IpAddr::V4(_) => None,
         IpAddr::V6(v6) => {
