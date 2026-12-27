@@ -38,7 +38,7 @@ gh run rerun RUN --failed             # only the failed jobs again
 | Headless CI | `scripts/ci.sh`: lints, tests, native against WASI, golden replays, licences | 24 |
 | Client, examples and page scripts | Client and harness example tests, clippy for the whole workspace | 20 |
 | Web build and size | The page as it ships, its size against the limit, a relay for the suites | 16 |
-| Suite, nine jobs | `scripts/full-suites.mjs`, one part each, after the web build | 5 to 17 |
+| Suite, eleven jobs | `scripts/full-suites.mjs`, one part each, after the web build | 5 to 17 |
 
 The whole run took 34 minutes, all jobs at once on four cores each. The longest way is the web build, then the party
 suite.

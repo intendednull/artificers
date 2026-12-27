@@ -126,7 +126,7 @@ jobs:
       fail-fast: false
       matrix:
         # `scripts/test-full-suites.mjs` checks that this names every part.
-        part: [party, phone, craft, rest, editors, match, party-phone, friends, friends-phone]
+        part: [party, phone, craft, rest, editors, match, party-phone, friends, friends-phone, shared-lab, shared-lab-phone]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,7 +148,7 @@ jobs:
           RELAY_BIN=$PWD/out/relay nix develop .#browser --command \
             node scripts/full-suites.mjs --out out/suites --dist out/dist --jobs 1 --part "$PART" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep the logs and pictures of a failure, and of friends in the Lab
-        if: failure() || startsWith(matrix.part, 'friends')
+        if: failure() || startsWith(matrix.part, 'friends') || startsWith(matrix.part, 'shared-lab')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: suite-${{ matrix.part }}
