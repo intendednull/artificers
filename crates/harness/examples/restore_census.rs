@@ -1,7 +1,7 @@
 //! Tries to restore whole bot matches from their own snapshots, on every shipped map.
 //!
 //! ```sh
-//! cargo run --release -p harness --example restore_census [matches per map and kind] [every N ticks]
+//! cargo run --release -p harness --example restore_census [matches per map and kind] [every N ticks] [first match]
 //! ```
 //! Live Trials with up to six bots and turn-based duels, a different book in each seat. Lists every match
 //! with a moment at which `Sim::restore` refused it or went on differently (`harness::restores`), and fails
@@ -14,13 +14,14 @@ fn main() -> std::process::ExitCode {
             .nth(i)
             .map_or(or, |n| n.parse().expect("a number"))
     };
-    let (matches, every) = (number(1, 4), number(2, 15) as u32);
+    let (matches, every, first) = (number(1, 4), number(2, 15) as u32, number(3, 0));
     let levels = content::builtin::levels().unwrap();
     let jobs: Vec<_> = levels
         .iter()
         .flat_map(|(map, l)| {
             let seats = l.meta.spawns.len().min(6);
-            (0..matches).flat_map(move |n| [true, false].map(|live| (*map, seats, n, live)))
+            (first..first + matches)
+                .flat_map(move |n| [true, false].map(|live| (*map, seats, n, live)))
         })
         .collect();
     let threads = std::env::var("CI_JOBS").ok();
