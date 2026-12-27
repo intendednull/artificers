@@ -301,3 +301,123 @@ pub(super) fn compare(part: usize, parts: usize, from: u64, rounds: usize, sites
         }
     }
 }
+
+// Use the actual team allocation and respawn rules. Count a win for the
+// left side, independently of who takes the first turn. Each pairing
+// repeats with the two teams' books exchanged.
+pub(super) fn rosters(part: usize, parts: usize, from: u64) {
+    let (t, books) = harness::play::content().unwrap();
+    let bot = SeatKind::Bot(BotKind::Tactical);
+    let mut k = 0;
+    for &(map, _) in SITES {
+        for (mode, n) in [(sim::MatchMode::Live, 2), (sim::MatchMode::Squad, 6)] {
+            let live = mode == sim::MatchMode::Live;
+            let mut spec = MatchSpec::duel(map, from, bot, bot);
+            spec.seats = vec![bot; n];
+            spec.config.mode = mode;
+            spec.teams = Some(2);
+            let (_, mut init, _) = harness::play::start(&spec).unwrap();
+            for i in 0..10 {
+                k += 1;
+                if k % parts != part {
+                    continue;
+                }
+                let seed = from + i as u64;
+                init.seed = seed;
+                for swap in 0..2 {
+                    for (j, s) in init.seats.iter_mut().enumerate() {
+                        let side = (j + swap) % 2;
+                        let b = (i + j / 2 + side * (1 + i / 5)) % 5;
+                        s.spellbook = books[b].clone();
+                    }
+                    let left = if live {
+                        let info = MatchInfo::from_init(&init);
+                        let mut sim = Sim::new(t.clone(), &init).unwrap();
+                        let mut bots = [SeatId(0), SeatId(1)]
+                            .map(|seat| agent::LiveBot::new(BotKind::Tactical, seat));
+                        let mut events = vec![];
+                        loop {
+                            if let Needs::Finished(outcome) = sim.needs() {
+                                break match outcome {
+                                    Outcome::Draw => "draw",
+                                    Outcome::Win(sim::TeamId(0)) => "left",
+                                    Outcome::Win(_) => "right",
+                                };
+                            }
+                            assert!(sim.tick_count() < spec.max_ticks);
+                            events.clear();
+                            let inputs = bots.each_mut().map(|b| b.input(&sim, &info));
+                            sim.tick_multi(&inputs, &mut events);
+                            sim.check_actors().unwrap();
+                        }
+                    } else {
+                        let (result, _, _) = play(&t, &init, shake::Shake::parse("3,3").unwrap());
+                        let first_left = sim::first_seat(seed, 6).0 % 2 == 0;
+                        if result == "draw" {
+                            "draw"
+                        } else if (result == "first") == first_left {
+                            "left"
+                        } else {
+                            "right"
+                        }
+                    };
+                    println!("side\t{map}\t{mode:?}\t{seed}\t{swap}\t{left}");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duel_lanes_and_safe_mirrored_teams() {
+        let (t, _) = harness::play::content().unwrap();
+        let levels = content::builtin::levels().unwrap();
+        let bot = SeatKind::Bot(BotKind::Tactical);
+        for &(map, _) in SITES {
+            let level = &levels.iter().find(|l| l.0 == map).unwrap().1;
+            assert!(safe(&t, level), "{map}");
+            let mut spec = MatchSpec::duel(map, 6, bot, bot);
+            let (_, init, _) = harness::play::start(&spec).unwrap();
+            for seed in [6, 7] {
+                assert!(reaches(&t, &init, seed), "{map} seed {seed}");
+            }
+            spec.seats = vec![bot; 6];
+            spec.teams = Some(2);
+            for mode in [sim::MatchMode::Squad, sim::MatchMode::Live] {
+                spec.config.mode = mode;
+                let (_, _, mut sim) = harness::play::start(&spec).unwrap();
+                let mut events = vec![];
+                for _ in 0..60 {
+                    events.clear();
+                    if mode == sim::MatchMode::Live {
+                        sim.tick_multi(&[TickInput::default(); 6], &mut events);
+                    } else {
+                        sim.tick(TickInput::default(), &mut events);
+                    }
+                    assert!(
+                        !events.iter().any(|e| matches!(
+                            e,
+                            SimEvent::Damage { .. } | SimEvent::RingOut { .. }
+                        )),
+                        "{map} {mode:?}"
+                    );
+                }
+                let actors = sim.artificers();
+                assert_eq!(actors.len(), 6);
+                for pair in actors.chunks_exact(2) {
+                    assert!(pair.iter().all(|a| a.grounded && a.hp == a.max_hp), "{map}");
+                    assert_ne!(pair[0].team, pair[1].team);
+                    assert!(
+                        (pair[0].pos.x + pair[1].pos.x - i32::from(level.w)).abs() <= 1,
+                        "{map}"
+                    );
+                    assert_eq!(pair[0].pos.y, pair[1].pos.y, "{map}");
+                }
+            }
+        }
+    }
+}
