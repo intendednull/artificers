@@ -1,30 +1,9 @@
 //! Matched Tactical play and cast-level observations.
 use super::*;
 
-// The Lava control changes only the material. Three Ball variants, one
-// carried double jet, three short-range double jets. All seven cost 100 in total.
-const FULL: [&str; 7] = [
-    "ball element:Acid on_impact liquid:Lava",
-    "ball element:Acid range_up on_impact liquid:Lava",
-    "ball element:Lava on_impact liquid:Acid size_up",
-    "ball on_impact liquid:Acid liquid:Lava",
-    "liquid:Acid liquid:Lava",
-    "liquid:Acid range_up liquid:Lava",
-    "liquid:Lava liquid:Acid range_up",
-];
-
-// The comparison keeps every detonation and projectile. Only
-// substances change, so the common direct blast is still available.
-const BURST: [&str; 7] = [
-    "ball element:Gunpowder on_impact ball explosive liquid:Acid",
-    "ball element:Gunpowder on_impact ball explosive gas element:Electricity",
-    "ball element:Acid on_impact liquid:Lava",
-    "ball element:Gunpowder on_impact liquid:Lava",
-    "line element:Acid explosive",
-    "ball element:Gunpowder explosive",
-    "ball element:Acid explosive",
-];
-
+#[path = "books.rs"]
+mod books;
+use books::{BURST, FULL};
 #[derive(Clone, Copy)]
 enum Trial {
     Single(u16),
@@ -42,9 +21,7 @@ impl Trial {
             let recipe = if acid {
                 text.to_owned()
             } else {
-                text.replace("Acid", "Lava")
-                    .replace("Gunpowder", "Lava")
-                    .replace("Electricity", "Lava")
+                books::lava_only(text)
             };
             let spell = content::starter::recipe(t, usize::from(slot), &recipe).unwrap();
             assert!(
