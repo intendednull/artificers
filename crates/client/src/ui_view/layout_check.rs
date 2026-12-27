@@ -1985,3 +1985,162 @@ fn figures_share_the_letter_texture_without_changing_ink_or_order() {
     app.world_mut().run_system_once(digits::draw).unwrap();
     check(&app);
 }
+
+/// Review: the same in both faces, on sharp screens and in the world. A mixed reading should cost one texture run just as it did before
+/// the figures changed. Compare actual glyph pixels with the fallback,
+/// including the short slot for health and the special 1 after a point.
+#[test]
+fn digits_review_shared_pages_in_every_face_density_and_world() {
+    use bevy::{ecs::system::RunSystemOnce, text::TextLayoutInfo};
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.manual_clock = true;
+    core::with(|core| *core = c);
+    for sharp in [1f32, 1.5, 2., 3.] {
+        for heading in [false, true] {
+            for world_text in [false, true] {
+                let mut app = phone(Vec2::new(667., 375.), SafeAreaInsets::default());
+                let mut cameras = app.world_mut().query::<&mut Camera>();
+                for mut camera in cameras.iter_mut(app.world_mut()) {
+                    let info = camera.computed.target_info.as_mut().unwrap();
+                    info.scale_factor = sharp;
+                    info.physical_size = (Vec2::new(667., 375.) * sharp).as_uvec2();
+                }
+                app.add_systems(
+                    PostUpdate,
+                    (
+                        |mut eyes: Query<(
+                            Entity,
+                            &mut bevy::camera::visibility::VisibleEntities,
+                        )>| {
+                            for (e, mut seen) in &mut eyes {
+                                let kind = std::any::TypeId::of::<Sprite>();
+                                if seen.get(kind).is_empty() {
+                                    seen.push(e, kind);
+                                }
+                            }
+                        },
+                        bevy::sprite::update_text2d_layout,
+                    )
+                        .chain()
+                        .after(UiSystems::PostLayout),
+                );
+                let theme = app.world().resource::<Theme>().clone();
+                let labels = |app: &mut App| {
+                    let mut ids = vec![];
+                    for px in [10., 10.5, 11., 12., 14., 16., 20.] {
+                        for (s, id) in [
+                            ("Hit 14 · S5 0.13 0123456789 65% 5/8", ""),
+                            ("120", "hud.artificer.0.hp"),
+                            ("31s", "hud.timer.turn"),
+                        ] {
+                            let parent = app
+                                .world_mut()
+                                .spawn(Node {
+                                    width: Val::Px(320.),
+                                    ..default()
+                                })
+                                .id();
+                            let font = if heading {
+                                theme.header_font_px(px)
+                            } else {
+                                theme.body_font_px(px)
+                            };
+                            let mut e = app.world_mut().spawn((font, TextLayout::no_wrap()));
+                            if world_text {
+                                e.insert((
+                                    Text2d::new(s),
+                                    bevy::camera::visibility::RenderLayers::layer(UI_ONLY_LAYER),
+                                ));
+                            } else {
+                                e.insert((ChildOf(parent), Text::new(s)));
+                            }
+                            if !id.is_empty() {
+                                e.insert(Bind {
+                                    id: QaId::parse(id).unwrap(),
+                                    part: view::Part::Value,
+                                });
+                            }
+                            ids.push(e.id());
+                        }
+                    }
+                    for _ in 0..3 {
+                        app.update();
+                    }
+                    ids
+                };
+                let reference = labels(&mut app);
+                digits::share_pages(&mut app);
+                let shared = labels(&mut app);
+                let (replaced, runs) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+                let check = |app: &App| {
+                    let world = app.world();
+                    let images = world.resource::<Assets<Image>>();
+                    for (&ref_id, &test_id) in reference.iter().zip(&shared) {
+                        let before = world.get::<TextLayoutInfo>(ref_id).unwrap();
+                        let after = world.get::<TextLayoutInfo>(test_id).unwrap();
+                        replaced.set(
+                            replaced.get()
+                                + before
+                                    .glyphs
+                                    .iter()
+                                    .filter(|g| g.atlas_info.texture == theme.figures.id())
+                                    .count(),
+                        );
+                        assert_eq!(before.glyphs.len(), after.glyphs.len());
+                        runs.set(
+                            runs.get()
+                                + after
+                                    .glyphs
+                                    .windows(2)
+                                    .filter(|w| w[0].atlas_info.texture != w[1].atlas_info.texture)
+                                    .count(),
+                        );
+                        for (old, glyph) in before.glyphs.iter().zip(&after.glyphs) {
+                            assert_ne!(glyph.atlas_info.texture, theme.figures.id());
+                            assert_eq!(old.position, glyph.position);
+                            let a = &old.atlas_info;
+                            let b = &glyph.atlas_info;
+                            assert_eq!(a.rect.size(), b.rect.size());
+                            if a.texture != theme.figures.id() {
+                                assert_eq!(a.texture, b.texture);
+                                assert_eq!(a.rect, b.rect);
+                                continue;
+                            }
+                            let mut va = a.rect.min.as_uvec2();
+                            let mut vb = b.rect.min.as_uvec2();
+                            for _ in 0..a.rect.height() as u32 {
+                                for dx in 0..a.rect.width() as u32 {
+                                    assert_eq!(
+                                        images
+                                            .get(a.texture)
+                                            .unwrap()
+                                            .pixel_bytes(UVec3::new(va.x + dx, va.y, 0))
+                                            .unwrap(),
+                                        images
+                                            .get(b.texture)
+                                            .unwrap()
+                                            .pixel_bytes(UVec3::new(vb.x + dx, vb.y, 0))
+                                            .unwrap()
+                                    );
+                                }
+                                va.y += 1;
+                                vb.y += 1;
+                            }
+                        }
+                    }
+                };
+                check(&app);
+                app.world_mut().run_system_once(digits::draw).unwrap();
+                check(&app);
+                println!(
+                    "MIXED x{sharp} heading {heading} world {world_text}: {} figures, {} switches of texture",
+                    replaced.get() / 2,
+                    runs.get() / 2
+                );
+                assert!(replaced.get() > 0);
+                assert_eq!(runs.get(), 0);
+            }
+        }
+    }
+}
