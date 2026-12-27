@@ -95,6 +95,8 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
     await until('delayed live cast', async () => (await spectator.game()).cast_seq > before);
     requireState(Date.now() - fired >= 5000, 'Live cast appeared early');
     await shot(spectator, 'watch-live-cast');
+    const {reloadPlayer} = await import('./live-reload-e2e.mjs');
+    await reloadPlayer({host, guest, mobile, phase, until, requireState, reload, chargedShot, frames, inspect, shot});
     phase('the last five seconds and the result');
     for (const id of ['btn.hud.pause', 'btn.pause.forfeit']) await hit(guest, id);
     const done = Date.now();
