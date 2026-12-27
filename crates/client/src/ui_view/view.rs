@@ -340,11 +340,8 @@ pub fn structure_key(
             );
         }
     }
-    let catching_up = snap
-        .nodes
-        .get(&ui::ids::HUD_BANNER_TURN.id())
-        .and_then(|n| n.value.as_deref())
-        == Some("Catching up...");
+    let progress = hud.live.is_some_and(|l| l.catch_up_percent.is_some());
+    let catching_up = hud.catching_up || progress;
     for (id, n) in &snap.nodes {
         let _ = write!(
             k,
@@ -364,6 +361,11 @@ pub fn structure_key(
         ) && let Some(tip) = &n.tooltip
         {
             let _ = write!(k, "{:?}", tip.chips);
+        }
+        // Update the bound number in place instead of rebuilding the HUD every percent.
+        if progress && id.as_str() == "hud.banner.turn" {
+            k.push_str("=progress");
+            continue;
         }
         // Values that change the shape or styling of a widget, not just its text.
         // Skip `hud.phase` structural churn while catching up on historical ticks.

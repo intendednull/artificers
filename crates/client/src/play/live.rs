@@ -234,12 +234,22 @@ const SYNC_CALM_MS: u32 = 500;
 /// Reconnect catch-up state for the HUD's "Syncing…" cue.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LiveSync {
+    /// First tick of this replay. A reconnect may already be minutes into play.
+    replay_from: Option<u32>,
     reconnects_seen: u32,
     syncing: bool,
     calm_ms: u32,
 }
 
 impl LiveSync {
+    fn percent(&self, played: u32, left: u32) -> Option<u8> {
+        if left == 0 {
+            return None;
+        }
+        let done = u64::from(played.saturating_sub(self.replay_from.unwrap_or(played)));
+        Some((done * 100 / (done + u64::from(left))) as u8)
+    }
+
     pub(crate) fn syncing(&self) -> bool {
         self.syncing
     }
@@ -407,7 +417,7 @@ pub(super) fn hud_live(
         me.and_then(|id| sim.live_cooldowns(id)).unwrap_or_default();
     let life = me.and_then(|id| sim.live_life(id));
     Some(HudLive {
-        watch_remaining: None,
+        catch_up_percent: None,
         slot_ticks,
         swift_ticks,
         recovery_ticks,
@@ -652,11 +662,33 @@ impl Net {
         Some(seat)
     }
 
+    /// Live logs start with Start at sequence zero and have two ticks per
+    /// bundle thereafter. Welcome includes portions still in flight. Both
+    /// cursors on a viewer's page stop at the relay's delayed boundary.
+    pub(super) fn live_progress(&self, catching_up: bool) -> Option<u8> {
+        if !catching_up && self.session.watch_backlog().is_none() {
+            return None;
+        }
+        let ls = self.session.lockstep()?;
+        let played = ls.sim().tick_count();
+        let end = self.session.welcome_log_end().max(ls.next_seq());
+        let left = end
+            .saturating_sub(1)
+            .saturating_mul(proto::BUNDLE_TICKS)
+            .saturating_sub(played);
+        // Don't count the viewer's final seconds played at normal speed.
+        let left = self.session.closing_trial(left, 0).map_or(left, |(n, _)| n);
+        self.live_sync.percent(played, left)
+    }
+
     /// Updates the reconnect "Syncing…" state and reads what has arrived.
     fn watch_live(&mut self, dt_ms: u32) {
         let Some(ls) = self.session.lockstep() else {
             return;
         };
+        if !self.replaying_history && self.session.watch_backlog().is_none() {
+            self.live_sync.replay_from = None;
+        }
         self.live_sync
             .frame(self.reconnects, ls.live_buffered_ticks(), dt_ms);
         self.read_log();
@@ -698,6 +730,10 @@ impl Net {
             return;
         };
         let more = ls.next_seq() < self.session.welcome_log_end();
+        if self.replaying_history || buffered > CATCHUP_BACKLOG {
+            let played = ls.sim().tick_count();
+            self.live_sync.replay_from.get_or_insert(played);
+        }
         if buffered == 0 {
             self.replaying_history &= more;
             return;
@@ -1185,6 +1221,19 @@ mod buffer_tests {
         hold.aim = 5;
         assert!(!bot.update(super::AIM_REFRESH_MS - 1, &hold, true));
         assert!(bot.update(super::AIM_REFRESH_MS, &hold, true));
+    }
+
+    #[test]
+    fn progress_counts_only_ticks_replayed_since_this_return() {
+        let sync = LiveSync {
+            replay_from: Some(6000),
+            ..Default::default()
+        };
+        assert_eq!(sync.percent(6000, 3000), Some(0));
+        assert_eq!(sync.percent(7200, 1800), Some(40));
+        assert_eq!(sync.percent(7800, 1800), Some(50));
+        assert_eq!(sync.percent(9599, 1), Some(99));
+        assert_eq!(sync.percent(9600, 0), None);
     }
 
     #[test]

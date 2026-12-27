@@ -55,8 +55,11 @@ function timeReturn() {
         t.hud ??= now();
         if (s.nodes['hud.toast.callout']) t.callout = true;
         const banner = s.nodes['hud.banner.turn']?.value;
-        if (banner === 'Catching up...') {
+        const replay = /^Catching up ([0-9]{1,2})%$/.exec(banner);
+        if (replay) {
           t.catching ??= now();
+          t.firstPercent ??= Number(replay[1]);
+          t.lastPercent = Number(replay[1]);
           if (s.nodes['hud.net.transport']?.value?.startsWith('Syncing')) t.duplicate = true;
         } else if (t.catching != null) {
           t.ready = now();
@@ -171,6 +174,7 @@ export async function reloadPlayer({host, guest, mobile, phase, until, requireSt
   const times = await guest.eval('window.__returnMs');
   phase('reload ms from navigation ' + JSON.stringify(times) + ', screenshot cost ' + picture + ' ms during replay');
   requireState(times.catching != null && times.ready > times.catching, 'Missing return progress banner');
+  requireState(times.lastPercent > times.firstPercent, 'Return progress never advanced');
   requireState(!times.duplicate && !times.callout && !back.nodes['hud.toast.callout'], 'Old or duplicate return banner');
   requireState(replayWasQuiet(g, await guest.game()), 'A past cast was missing or replayed its effects');
   await shot(guest, 'live-reload-back');
