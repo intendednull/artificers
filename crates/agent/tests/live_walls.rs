@@ -7,6 +7,9 @@ use std::sync::Arc;
 #[derive(Default)]
 struct Setup {
     rock: bool,
+    gap: Option<u16>,
+    no_floor: bool,
+    quiet: bool,
     ally: bool,
     cliff: bool,
     no_shots: bool,
@@ -28,7 +31,7 @@ fn at(brush: &str, tick: u32, opt: Setup) -> (Sim, MatchInfo) {
     init.config.wind = WindPreset::Calm;
     init.config.hp = 5000;
     init.level = Level::flat(512, 256);
-    init.level.spawns = vec![(100, 199), (260, 199)];
+    init.level.spawns = vec![(100, 199), (100 + opt.gap.unwrap_or(160), 199)];
     let stone = MatId(t.materials.iter().position(|m| m.name == "Stone").unwrap() as u8);
     init.level.cells[512 * 200..].fill(stone);
     if opt.rock {
@@ -39,6 +42,11 @@ fn at(brush: &str, tick: u32, opt: Setup) -> (Sim, MatchInfo) {
     if opt.cliff {
         for row in init.level.cells.chunks_mut(512) {
             row[..96].fill(MatId::AIR);
+        }
+    }
+    if opt.no_floor {
+        for row in init.level.cells.chunks_mut(512) {
+            row[116..129].fill(MatId::AIR);
         }
     }
     if opt.ally {
@@ -55,6 +63,7 @@ fn at(brush: &str, tick: u32, opt: Setup) -> (Sim, MatchInfo) {
         *book.slot_mut(s).unwrap().0 =
             content::starter::recipe(&t, usize::from(s), recipe).unwrap();
     }
+    init.seats[1].spellbook = init.seats[0].spellbook.clone();
     let info = MatchInfo::from_init(&init);
     let mut sim = Sim::new(Arc::new(t), &init).unwrap();
     let mut ev = vec![];
@@ -64,6 +73,13 @@ fn at(brush: &str, tick: u32, opt: Setup) -> (Sim, MatchInfo) {
             inputs[0].aim = 16384;
             inputs[0].act = Some(Act::Cast {
                 slot: (1 + frame / 42) as u8,
+                power: 100,
+            });
+        }
+        if !opt.quiet && frame == 210 {
+            inputs[1].aim = 16384;
+            inputs[1].act = Some(Act::Cast {
+                slot: 1,
                 power: 100,
             });
         }
@@ -85,7 +101,8 @@ fn each_solid_starter_brush_blocks_sight_and_leaves_an_exit() {
         "brush:BouncyShroom range_up size_up",
     ] {
         let (mut sim, info) = at(brush, 260, Setup::default());
-        let input = decision(&sim, &info);
+        let mut bot = LiveBot::new(BotKind::Tactical, SeatId(0));
+        let input = bot.input(&sim, &info);
         assert!(
             matches!(input.act, Some(Act::CastStroke { slot: 0, .. })),
             "{brush}: {input:?}"
@@ -99,14 +116,16 @@ fn each_solid_starter_brush_blocks_sight_and_leaves_an_exit() {
         let expected = info.book(SeatId(0)).unwrap().spells[0].0[0]
             .material
             .unwrap();
-        for frame in 0..12 {
-            let act = if frame == 0 {
-                input
-            } else {
-                TickInput {
-                    buttons: sim::buttons::LEFT,
-                    ..Default::default()
-                }
+        sim.tick_multi(&[input, TickInput::default()], &mut vec![]);
+        for _ in 1..60 {
+            let follow = bot.input(&sim, &info);
+            sim.tick_multi(&[follow, TickInput::default()], &mut vec![]);
+            assert!(sim.artificers()[0].pos.x < 110);
+        }
+        for _ in 0..12 {
+            let act = TickInput {
+                buttons: sim::buttons::LEFT,
+                ..Default::default()
             };
             sim.tick_multi(&[act, TickInput::default()], &mut vec![]);
         }
@@ -121,6 +140,38 @@ fn each_solid_starter_brush_blocks_sight_and_leaves_an_exit() {
 #[test]
 fn walls_wait_for_a_real_window_and_a_clear_site() {
     for (brush, tick, opt) in [
+        (
+            "brush:Stone",
+            260,
+            Setup {
+                gap: Some(60),
+                ..Default::default()
+            },
+        ),
+        (
+            "brush:Stone",
+            260,
+            Setup {
+                gap: Some(245),
+                ..Default::default()
+            },
+        ),
+        (
+            "brush:Stone",
+            260,
+            Setup {
+                quiet: true,
+                ..Default::default()
+            },
+        ),
+        (
+            "brush:Stone",
+            260,
+            Setup {
+                no_floor: true,
+                ..Default::default()
+            },
+        ),
         (
             "brush:Stone",
             260,
