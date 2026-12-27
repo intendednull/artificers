@@ -157,6 +157,7 @@ use crate::shares::{Accounts, Files};
 struct Spawn {
     registration: mpsc::Receiver<Registration>,
     files: Files,
+    snapshots: Files,
     code: String,
     /// `Some(room)` when adopted via `/internal/adopt`; `None` for a newly created room.
     adopted: Option<RoomCore>,
@@ -347,6 +348,7 @@ impl Rooms {
             code: code.to_string(),
             adopted: None,
             files: self.accounts.files(ip),
+            snapshots: self.accounts.snapshots(ip),
             joins: joins_rx,
             registration,
             wake: Arc::clone(&wake),
@@ -400,6 +402,7 @@ impl Rooms {
             code: code.to_string(),
             adopted: Some(room),
             files,
+            snapshots: self.accounts.snapshots(None),
             joins: joins_rx,
             registration,
             wake: Arc::clone(&wake),
@@ -537,6 +540,7 @@ async fn try_handoff(
 async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
     let Spawn {
         mut files,
+        mut snapshots,
         mut registration,
         code,
         adopted,
@@ -587,18 +591,17 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
             host.set_draining(now);
         }
         // No await between taking the available allowance and returning the unused part.
-        host.pump_with_file_limit(
+        host.pump_with_limits(
             now,
-            files.reserve(
-                proto::room::MAX_ROOM_BLOB_BYTES
-                    + if host.room().is_live() {
-                        proto::MAX_SNAPSHOT_COMPRESSED_BYTES
-                    } else {
-                        0
-                    },
-            ),
+            files.reserve(proto::room::MAX_ROOM_BLOB_BYTES),
+            if host.room().is_live() {
+                snapshots.reserve(proto::MAX_SNAPSHOT_COMPRESSED_BYTES)
+            } else {
+                0
+            },
         );
         files.release_to(host.room().file_bytes());
+        snapshots.release_to(host.room().snapshot_bytes());
         let phase = host.room().phase();
         playing.store(
             matches!(phase, RoomPhase::Playing { .. } | RoomPhase::Live { .. }),

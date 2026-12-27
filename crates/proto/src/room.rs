@@ -354,6 +354,7 @@ pub struct RoomCore {
     finished_at: Option<u64>,
     pub(crate) paged: bool,
     pub(crate) file_limit: usize,
+    pub(crate) snapshot_limit: usize,
     pub(crate) cfg: RoomConfig,
     /// Helloed connections, ascending by id.
     pub(crate) conns: Vec<Conn>,
@@ -388,6 +389,7 @@ impl RoomCore {
             conns: Vec::new(),
             paged: false,
             file_limit: MAX_ROOM_BLOB_BYTES,
+            snapshot_limit: crate::MAX_SNAPSHOT_COMPRESSED_BYTES,
             seats: Vec::new(),
             parked: Vec::new(),
             moved: Vec::new(),
@@ -694,6 +696,7 @@ impl RoomCore {
             conns: Vec::new(),
             paged: false,
             file_limit: MAX_ROOM_BLOB_BYTES,
+            snapshot_limit: crate::MAX_SNAPSHOT_COMPRESSED_BYTES,
             seats,
             parked: Vec::new(),
             moved: Vec::new(),
@@ -1126,7 +1129,6 @@ impl RoomCore {
 
     pub fn file_bytes(&self) -> usize {
         self.blob_bytes
-            + self.snapshot_reservation()
             + self
                 .conns
                 .iter()
@@ -1135,10 +1137,20 @@ impl RoomCore {
                 .sum::<usize>()
     }
 
+    /// Bytes reserved for an in-flight or active late-joiner snapshot.
+    pub fn snapshot_bytes(&self) -> usize {
+        self.snapshot_reservation()
+    }
+
     /// Host-owned pacing. File contents stay in the room between pumps.
     pub fn pace_delivery(&mut self, limit: usize) {
         self.paged = true;
-        self.file_limit = limit.min(MAX_ROOM_BLOB_BYTES + crate::MAX_SNAPSHOT_COMPRESSED_BYTES);
+        self.file_limit = limit.min(MAX_ROOM_BLOB_BYTES);
+    }
+
+    /// Host-owned snapshot budget, separate from stored room files.
+    pub fn set_snapshot_limit(&mut self, limit: usize) {
+        self.snapshot_limit = limit.min(crate::MAX_SNAPSHOT_COMPRESSED_BYTES);
     }
 
     pub fn delivery_portion(
@@ -2322,10 +2334,7 @@ impl RoomCore {
         let full = !open
             && self.blobs.len() + self.conns.iter().map(|c| c.uploads.len()).sum::<usize>()
                 >= MAX_MATCH_BLOBS;
-        let available = self
-            .file_limit
-            .saturating_sub(self.snapshot_reservation())
-            .min(MAX_ROOM_BLOB_BYTES);
+        let available = self.file_limit.min(MAX_ROOM_BLOB_BYTES);
         let uploads = &mut self.conns[ci].uploads;
         let i = match uploads.iter().position(|(h, _)| *h == hash) {
             Some(i) => i,

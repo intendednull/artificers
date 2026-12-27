@@ -156,14 +156,20 @@ impl<T: Transport> RoomHost<T> {
     }
 
     pub fn pump(&mut self, now: u64) {
-        self.pump_with_file_limit(
+        self.pump_with_limits(
             now,
-            proto::room::MAX_ROOM_BLOB_BYTES + proto::MAX_SNAPSHOT_COMPRESSED_BYTES,
+            proto::room::MAX_ROOM_BLOB_BYTES,
+            proto::MAX_SNAPSHOT_COMPRESSED_BYTES,
         );
     }
 
     pub fn pump_with_file_limit(&mut self, now: u64, file_limit: usize) {
+        self.pump_with_limits(now, file_limit, proto::MAX_SNAPSHOT_COMPRESSED_BYTES);
+    }
+
+    pub fn pump_with_limits(&mut self, now: u64, file_limit: usize, snapshot_limit: usize) {
         self.room.pace_delivery(file_limit);
+        self.room.set_snapshot_limit(snapshot_limit);
         // Finish each delivery before polling the next frame. A close can remove
         // either endpoint, including a superseded transport later in this pump.
         let ids: Vec<_> = self.conns.iter().map(|(id, _)| *id).collect();
