@@ -55,11 +55,15 @@ fn main() {
         Arc::new(content::compile(&content::load(&content::builtin::files()).unwrap()).unwrap());
     let books: Vec<_> = content::starter::books(&t).unwrap();
     let levels = content::builtin::levels().unwrap();
-    // `bot_cost 6 easy`: only that bot.
+    // `bot_cost 6 easy`: only that bot. `bot_cost 6 both live`: only Live Trials, which is quick.
     let only = std::env::args().nth(2);
-    let wanted = |name: &str| only.as_deref().is_none_or(|o| o == name);
+    let wanted = |name: &str| only.as_deref().is_none_or(|o| o == name || o == "both");
+    let live_only = std::env::args().nth(3).is_some_and(|a| a == "live");
     let mut states = 0u64;
     for mode in [MatchMode::Duel, MatchMode::Live] {
+        if live_only && mode != MatchMode::Live {
+            continue;
+        }
         let mut us = [vec![], vec![]];
         for (n, (_, level)) in levels.iter().enumerate() {
             let mut config = MatchConfig::duel();
