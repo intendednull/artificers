@@ -160,6 +160,8 @@ pub const READOUT_CODEX_COUNT: FixedId = FixedId("readout.codex.count");
 /// Stored books that this version cannot open, beside the desktop editor and in `modal.codex`.
 pub const READOUT_CODEX_KEPT: FixedId = FixedId("readout.codex.kept");
 pub const BTN_STAMP_CANCEL: FixedId = FixedId("btn.stamp.cancel");
+/// On a narrow phone, the tools of the top row that have no room beside Back and Save.
+pub const SELECT_CRAFT_MORE: FixedId = FixedId("select.craft.more");
 pub const SELECT_CRAFT_MAT_PARAM: FixedId = FixedId("select.craft.mat_param");
 pub const METER_CRAFT_SPELL_BUDGET: FixedId = FixedId("meter.craft.spell_budget");
 pub const METER_CRAFT_BOOK_BUDGET: FixedId = FixedId("meter.craft.book_budget");
@@ -837,6 +839,7 @@ pub const FIXED: &[FixedId] = &[
     READOUT_CODEX_COUNT,
     READOUT_CODEX_KEPT,
     BTN_STAMP_CANCEL,
+    SELECT_CRAFT_MORE,
     SELECT_CRAFT_MAT_PARAM,
     METER_CRAFT_SPELL_BUDGET,
     METER_CRAFT_BOOK_BUDGET,
@@ -1179,6 +1182,7 @@ pub fn scope(id: &str) -> crate::Scope {
             | "tab.anvil.inks"
             | "tab.anvil.shapes"
             | "btn.settings.touch_controls"
+            | "select.craft.more"
     ) {
         return crate::Scope::CompactTouch;
     }

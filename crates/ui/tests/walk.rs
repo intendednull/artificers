@@ -103,6 +103,11 @@ fn emitter_workshop(layout: LayoutMode) -> Coverage {
         cov.activated.insert(id);
     };
     act(&mut shell, &mut cov, STATION_HUB_CRAFTING.id());
+    if layout == LayoutMode::CompactTouch {
+        shell.model.fold_tools(4);
+        act(&mut shell, &mut cov, SELECT_CRAFT_MORE.id());
+        shell.model.fold_tools(0);
+    }
     act(&mut shell, &mut cov, BTN_CRAFT_ADD_BOOK.id());
     let cards = shell.snapshot_arc();
     for (id, n) in &cards.nodes {

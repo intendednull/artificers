@@ -561,6 +561,7 @@ const FORGE_COMPACT: ScreenLayout = ScreenLayout {
         p("btn.craft.combos", "top"),
         p("btn.craft.export", "top"),
         p("btn.craft.import", "top"),
+        p("select.craft.more", "top"),
         p("btn.party.open", "top"),
         p("btn.craft.duel", "top"),
         p("btn.craft.save_back", "top"),

@@ -548,6 +548,14 @@ fn sync(
     core::with(|c| {
         let usable = viewport.x - c.safe_area.left - c.safe_area.right;
         (c.shell.model).set_rail_room(view::rail_room(usable.max(320.)));
+        if c.shell.model.fold_tools(view::tools_without_room(usable))
+            && c.open_select.as_ref().is_some_and(input::is_menu)
+        {
+            // Its button moves and its entries change.
+            c.open_select = None;
+            c.open_select_idx = None;
+            c.scroll_offsets.remove("dropdown");
+        }
         let snap = c.shell.snapshot_arc();
         if let Some(index) = c.reveal_book.take() {
             view::books::reveal(
@@ -604,11 +612,12 @@ fn sync(
         // The open map selector browses local documents. A level is sent
         // to the room only when the player commits a specific map.
         let map_id = ui::ids::SELECT_LOBBY_MAP.id();
-        if c.open_select.as_ref() == Some(&map_id)
-            && !snap.nodes.get(&map_id).is_some_and(|n| n.enabled)
+        // A list goes with its button, as when a turned phone has room for the tools behind More.
+        if (c.open_select.as_ref()).is_some_and(|id| !snap.nodes.get(id).is_some_and(|n| n.enabled))
         {
             c.open_select = None;
             c.open_select_idx = None;
+            c.scroll_offsets.remove("dropdown");
         }
         let choosing = c.open_select.as_ref() == Some(&map_id);
         let changed = canvases
@@ -841,6 +850,7 @@ fn sync(
                     > 6,
             focus: c.focus.as_ref(),
             open_select: c.open_select.as_ref(),
+            menu_cursor: c.open_select_idx,
             arena_grid: c.arena_grid,
             ui_rects: &ui_rects,
             canvases: &canvases,

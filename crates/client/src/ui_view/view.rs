@@ -137,6 +137,8 @@ pub struct BuildCtx<'a> {
     pub small_rail: bool,
     pub focus: Option<&'a QaId>,
     pub open_select: Option<&'a QaId>,
+    /// The entry that the arrow keys have reached in a list of actions.
+    pub menu_cursor: Option<usize>,
     pub(super) arena_grid: Option<arena_picker::Grid>,
     /// Rects of the last layout, in UI logical px (for anchoring the dropdown).
     pub ui_rects: &'a BTreeMap<QaId, Rect>,
@@ -2307,6 +2309,7 @@ fn spawn_forge_top_compact(
             "btn.craft.combos" => Some("Combos".to_owned()),
             "btn.craft.export" => Some("Export".to_owned()),
             "btn.craft.import" => Some("Import".to_owned()),
+            "select.craft.more" => Some("More".to_owned()),
             "btn.party.open" => Some("Party".to_owned()),
             "btn.craft.duel" => Some("Save + Duel".to_owned()),
             "btn.craft.save_back" => Some("Save".to_owned()),
@@ -2389,11 +2392,36 @@ fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
 const TOUCH_SLOT: f32 = 44.;
 const TOUCH_SLOT_GAP: f32 = 2.;
 
+/// Width of each of the seven spell tabs: all in one row, or four and three below each other where
+/// seven would be too narrow for a finger.
+fn spell_tab_width(row: f32) -> f32 {
+    let fit = |n: f32| ((row - (n - 1.) * TOUCH_SLOT_GAP) / n).floor();
+    if fit(7.) >= TOUCH_SLOT {
+        fit(7.)
+    } else {
+        fit(4.)
+    }
+}
+
+/// Width inside the left half of a phone's Workshop, without the panel's border and padding.
+fn forge_row(usable_width: f32) -> f32 {
+    usable_width * 0.5 - 2. * 5.
+}
+
+/// How many tools of the Workshop's top row go behind one button, so that Back and Save always
+/// stay on the screen. The whole row needs 650 px, which a phone with cutouts may not have.
+pub(super) fn tools_without_room(usable_width: f32) -> usize {
+    match usable_width {
+        w if w >= 650. => 0,
+        // One button in place of three saves 99 px, and one in place of four 145.
+        w if w >= 551. => 3,
+        _ => 4,
+    }
+}
+
 /// How many runes fit beside both arrows in the left half of a phone's Workshop.
 pub(super) fn rail_room(usable_width: f32) -> usize {
-    // Half the width without the panel's border and padding.
-    let row = usable_width * 0.5 - 2. * 5.;
-    let cells = (row + TOUCH_SLOT_GAP) / (TOUCH_SLOT + TOUCH_SLOT_GAP);
+    let cells = (forge_row(usable_width) + TOUCH_SLOT_GAP) / (TOUCH_SLOT + TOUCH_SLOT_GAP);
     (cells.floor() as usize).saturating_sub(2)
 }
 
@@ -2410,16 +2438,19 @@ fn spawn_forge_left_compact(
         .filter(|(_, id, _)| id.as_str().starts_with("tab.craft.spell."))
         .collect();
     if !spell_tabs.is_empty() {
+        let width = spell_tab_width(forge_row(ctx.usable_viewport().x));
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(2.0),
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: Val::Px(TOUCH_SLOT_GAP),
+            row_gap: Val::Px(TOUCH_SLOT_GAP),
             flex_shrink: 0.0,
             ..default()
         })
         .with_children(|row| {
             for (_, id, n) in spell_tabs {
-                spawn_forge_compact_tab(row, ctx, id, n, live);
+                spawn_forge_compact_tab(row, ctx, id, n, width, live);
             }
         });
     }
@@ -2837,6 +2868,7 @@ fn spawn_forge_compact_tab(
     ctx: &BuildCtx,
     id: &QaId,
     n: &UiNode,
+    width: f32,
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
@@ -2874,9 +2906,8 @@ fn spawn_forge_compact_tab(
     };
     let mut e = row.spawn((
         Node {
-            flex_grow: 1.0,
-            flex_basis: Val::Px(0.0),
-            min_width: Val::Px(44.0),
+            width: Val::Px(width),
+            flex_shrink: 0.0,
             height: Val::Px(44.0),
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::Center,
@@ -6213,8 +6244,13 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                 2 => 48.5,
                 _ => 100.0,
             };
-            for (label, enabled) in opts {
-                let on = label == current;
+            let menu = super::input::is_menu(sel);
+            for (i, (label, enabled)) in opts.into_iter().enumerate() {
+                let on = if menu {
+                    ctx.menu_cursor == Some(i)
+                } else {
+                    label == current
+                };
                 let coming_soon =
                     sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
                 let tag = book_label(&label).1.map(str::to_owned);

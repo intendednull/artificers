@@ -1224,6 +1224,7 @@ impl UiModel {
                 return self.lobby_select(id, option);
             }
             "select.combo.lesson" => self.choose_lesson(option),
+            "select.craft.more" => return self.pick_tool(option),
             s if s.starts_with("select.craft.") => return self.forge_select(option),
             s if s.starts_with("select.anvil.") => return self.anvil_select(id, option),
             s if s.starts_with("select.canvas.") || s.starts_with("slider.canvas.") => {
@@ -1303,7 +1304,8 @@ impl UiModel {
             return self.click(&id);
         }
         match self.key_target(key) {
-            Some(id) if self.actionable(&id) => self.click(&id),
+            // A tool behind More has no button to click, but its shortcut goes on working.
+            Some(id) if self.actionable(&id) || self.folded_tool_works(&id) => self.click(&id),
             Some(id) => {
                 self.disabled_cast_selection(&id);
                 Vec::new()
