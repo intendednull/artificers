@@ -1,0 +1,48 @@
+name: Measure long six-seat histories
+on:
+  push:
+    branches: [wip/history-300]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_BUILD_JOBS: '4'
+  ARTIFICERS_NO_AUDIO: '1'
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+          browser: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: release-headless
+          cmd-format: nix develop --command {0}
+          save-if: false
+      - name: Record controlled long matches and count the actual pages
+        run: |
+          mkdir -p results/files
+          nix develop --command rustc --version | tee results/rust.txt
+          nix develop --command cargo build --release -p harness --example watch_replay
+          for seed in 5201 5208 5212; do
+            JSON=results/files nix develop --command target/release/examples/watch_replay "$seed" 1 | tee -a results/all.txt
+          done
+      - name: Replay the bundles with Chromium and check the final hashes
+        run: |
+          nix develop --command cargo build --profile web -p harness --example watch_replay --target wasm32-unknown-unknown
+          nix develop --command node scripts/watch-replay.mjs results starters-5201 starters-5208 starters-5212 | tee results/browser.txt
+      - name: Keep the measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: longer
+          path: results
+          retention-days: 1
