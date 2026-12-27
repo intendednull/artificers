@@ -4,7 +4,8 @@
 //! Run with `cargo run --locked -p ui --example opening_tips`.
 //! `--nearby` checks small manual aiming errors using separate seeds.
 //! `--smoke` checks the full roster with one seed per numeric setting.
-//! `--verify` requires each advertised shot to hit from either ledge.
+//! `--verify` requires each advertised shot to hit from either ledge, up to two degrees beside it too.
+//! `--search` measures new ones, after a change of starting places, recipes or rules.
 //! Landmark and technique tips go to stderr. They have no numeric aim.
 
 use sim::{Act, MatchConfig, Needs, Sim, SimEvent, TeamId, TickInput};
@@ -90,7 +91,138 @@ fn cast(sim: &Sim, degrees: i32, power: u8) -> (u32, u32, u32) {
     (them, us, blasts)
 }
 
+/// Walks 20 ticks towards the rival and rests for six, as a card with Step says.
+fn step_in(sim: &Sim) -> Sim {
+    let mut ready = sim.clone();
+    let me = ready.turn().active_artificer.unwrap();
+    let x = |mine: bool| {
+        let all = ready.artificers();
+        all.iter().find(|a| (a.id == me) == mine).unwrap().pos.x
+    };
+    let toward = if x(true) < x(false) {
+        sim::buttons::RIGHT
+    } else {
+        sim::buttons::LEFT
+    };
+    let mut events = Vec::new();
+    for tick in 0..26 {
+        events.clear();
+        ready.tick(
+            TickInput {
+                buttons: if tick < 20 { toward } else { 0 },
+                ..TickInput::default()
+            },
+            &mut events,
+        );
+    }
+    ready
+}
+
+/// Seeds on which either ledge opens, then fresh ones for the best candidates.
+const ENDS: [u64; 2] = [7, 42];
+const FRESH: [u64; 6] = [500, 501, 620, 621, 622, 623];
+/// How far beside the tip a shot must still hit, in degrees.
+const ROOM: i32 = 2;
+
+/// The angle with the most room around it: it hits from both ledges and never hurts the caster, on the
+/// fresh seeds as well. Full power first, which is the easiest to repeat, and standing still first.
+fn search() {
+    let set = content::load(&content::builtin::files()).unwrap();
+    let t = Arc::new(content::compile(&set).unwrap());
+    let books: Vec<_> = (content::starter::books(&t).unwrap().into_iter())
+        .map(|(book, _)| book)
+        .filter(|b| ["Ignis", "Volta", "Vial", "Geoclast"].contains(&b.name.as_str()))
+        .collect();
+    assert_eq!(books.len(), 4);
+    let levels = content::builtin::levels().unwrap();
+    std::thread::scope(|scope| {
+        for (id, level) in &levels {
+            let (t, books) = (&t, &books);
+            scope.spawn(move || {
+                let cfg = duel_config(t, level);
+                for book in books {
+                    println!("{}", best(t, id, level, book, &cfg));
+                }
+            });
+        }
+    });
+}
+
+fn best(
+    t: &Arc<sim::Tables>,
+    id: &str,
+    level: &content::LevelData,
+    book: &sim::Spellbook,
+    cfg: &MatchConfig,
+) -> String {
+    let at = |seeds: &[u64], step: bool| -> Vec<Sim> {
+        (seeds.iter())
+            .map(|&seed| opening(t, level, book, seed, cfg.clone()))
+            .map(|sim| if step { step_in(&sim) } else { sim })
+            .collect()
+    };
+    for (step, powers) in [(false, &[100u8, 90, 80, 70][..]), (true, &[100])] {
+        let (ends, fresh) = (at(&ENDS, step), at(&FRESH, step));
+        let side = |s: &Sim| s.turn().active_artificer.unwrap();
+        assert_ne!(side(&ends[0]), side(&ends[1]), "both ledges open");
+        for &power in powers {
+            let (low, high) = (-10, 75);
+            // Damage at each angle, the smaller of both ledges; 0 for a miss or a hurt caster.
+            let shot = |sims: &[Sim], angle| {
+                let one = |s| match cast(s, angle, power) {
+                    (them, 0, _) => them,
+                    _ => 0,
+                };
+                sims.iter().map(one).min().unwrap()
+            };
+            let hits: Vec<u32> = (low..=high).map(|a| shot(&ends, a)).collect();
+            let good = |a: i32| a >= low && a <= high && hits[(a - low) as usize] > 0;
+            let room =
+                |a: i32| (0..12).take_while(|d| good(a - d) && good(a + d)).count() as i32 - 1;
+            let mut found: Vec<_> = (low..=high)
+                .filter(|&a| room(a) >= ROOM)
+                .map(|a| (room(a).min(5), hits[(a - low) as usize], a))
+                .collect();
+            found.sort_by(|a, b| b.cmp(a));
+            for &(room, damage, angle) in found.iter().take(12) {
+                let sure = (-ROOM..=ROOM).all(|d| shot(&fresh, angle + d) > 0)
+                    && (power < 100
+                        || (fresh.iter()).all(|s| matches!(cast(s, angle, 96), (1.., 0, _))));
+                if sure {
+                    let step = if step { "step in, " } else { "" };
+                    return format!(
+                        "TIP {id} {}: {step}{angle} at {power}, room {room}, damage {damage}",
+                        book.name
+                    );
+                }
+            }
+        }
+    }
+    format!("NONE {id} {}", book.name)
+}
+
+/// What Quick Duel sets up for this arena.
+fn duel_config(t: &Arc<sim::Tables>, level: &content::LevelData) -> MatchConfig {
+    let mut catalog = Catalog::stub();
+    catalog.tables = t.clone();
+    catalog.arenas = vec![(level.meta.title.clone(), LevelDoc::from_level_data(level))];
+    let mut sh = HeadlessShell::with_catalog(Arc::new(catalog));
+    sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+    sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+    sh.act(UiAction::Select {
+        id: ids::SELECT_LOBBY_MAP.id(),
+        option: level.meta.title.clone(),
+    });
+    let cfg = sh.model.room().unwrap().lobby.config.clone();
+    assert_eq!(cfg.gravity, level.meta.gravity().unwrap());
+    assert_eq!(cfg.wind, level.meta.wind());
+    cfg
+}
+
 fn main() {
+    if std::env::args().any(|v| v == "--search") {
+        return search();
+    }
     measure(
         std::env::args().any(|v| v == "--nearby"),
         std::env::args().any(|v| v == "--smoke"),
@@ -221,4 +353,11 @@ fn measure(nearby: bool, smoke: bool, verify: bool) {
 #[test]
 fn numeric_tips_reach_a_stationary_target_from_both_ends() {
     measure(false, false, true);
+}
+
+/// `cargo nextest run -p ui --example opening_tips --run-ignored only --no-capture` prints new tips.
+#[test]
+#[ignore = "a measurement: about two minutes on four cores"]
+fn search_for_new_tips() {
+    search();
 }
