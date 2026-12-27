@@ -1140,3 +1140,273 @@ fn digits_review_short_health_and_time_stay_bold() {
     }
     assert!(lost.is_empty(), "{lost:?}");
 }
+
+/// Review: the figure drawn at a place is the one the font put there, whatever stands around it,
+/// in the interface and in the world.
+#[test]
+fn digits_review_mixed_names_keep_every_figure_in_its_place() {
+    use bevy::text::TextLayoutInfo;
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.manual_clock = true;
+    core::with(|core| *core = c);
+    let mut app = phone(Vec2::new(667., 375.), SafeAreaInsets::default());
+    #[derive(Component, Clone)]
+    struct Was(TextLayoutInfo);
+    #[derive(Component)]
+    struct Sample;
+    app.add_systems(
+        PostUpdate,
+        (
+            // World text is laid out only for a camera that sees a sprite.
+            |mut eyes: Query<(Entity, &mut bevy::camera::visibility::VisibleEntities)>| {
+                for (e, mut seen) in &mut eyes {
+                    let kind = std::any::TypeId::of::<Sprite>();
+                    if seen.get(kind).is_empty() {
+                        seen.push(e, kind);
+                    }
+                }
+            },
+            bevy::sprite::update_text2d_layout,
+            |mut cmd: Commands,
+             texts: Query<(Entity, &TextLayoutInfo), (With<Sample>, Changed<TextLayoutInfo>)>| {
+                for (e, info) in &texts {
+                    cmd.entity(e).insert(Was(info.clone()));
+                }
+            },
+        )
+            .chain()
+            .after(UiSystems::PostLayout),
+    );
+    let theme = app.world().resource::<Theme>().clone();
+    let samples = [
+        "Zoë 15 · 58",
+        "Je\u{301}ro\u{302}me85 27%",
+        "fi15 ffl8/2 ->3 =>5",
+        "محمد 158 S5 27",
+        "דנה 85/120 a5",
+        "15 שלום 82",
+        "漢字5漢8 27",
+        "🧙‍♀️7 🇫🇷25 8",
+        "a\u{200d}5\u{fe0f}\u{20e3} 8",
+        "S5 S58 SS 5S",
+        "Ada 12\nBo 58\n\n7 85",
+        "٣٤ 34 ５８ 58",
+    ];
+    let mut labels = vec![];
+    for px in [11., 12., 16., 20.] {
+        for heading in [false, true] {
+            let font = if heading {
+                theme.header_font_px(px)
+            } else {
+                theme.body_font_px(px)
+            };
+            for world in [false, true] {
+                let mut put = |text: &str, narrow: bool| {
+                    let mut e = app.world_mut().spawn((font.clone(), Sample));
+                    if world {
+                        // The only camera here looks at the interface's layer.
+                        e.insert((
+                            Text2d::new(text),
+                            bevy::camera::visibility::RenderLayers::layer(UI_ONLY_LAYER),
+                        ));
+                        if narrow {
+                            e.insert(bevy::text::TextBounds::new_horizontal(px * 4.));
+                        }
+                    } else {
+                        e.insert((
+                            Text::new(text),
+                            Node {
+                                max_width: if narrow { Val::Px(px * 4.) } else { Val::Auto },
+                                ..default()
+                            },
+                        ));
+                    }
+                    e.id()
+                };
+                let single: Vec<_> = "0123456789%/"
+                    .chars()
+                    .map(|c| (c, put(&c.to_string(), false)))
+                    .collect();
+                for text in samples {
+                    for narrow in [false, true] {
+                        labels.push((
+                            put(text, narrow),
+                            text,
+                            px,
+                            heading,
+                            world,
+                            narrow,
+                            single.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    for _ in 0..4 {
+        app.update();
+    }
+    let sheet = theme.figures.id();
+    let world_ = app.world();
+    let read = |e: Entity| {
+        (
+            &world_.get::<Was>(e).unwrap().0,
+            world_.get::<TextLayoutInfo>(e).unwrap(),
+        )
+    };
+    let (mut wrong, mut swapped, mut kept, mut in_world) = (vec![], 0, 0, 0);
+    for (e, text, px, heading, world, narrow, single) in labels {
+        let at = format!("{text:?} {px} heading {heading} world {world} narrow {narrow}");
+        let (was, now) = read(e);
+        assert_eq!(
+            (was.glyphs.len(), was.size),
+            (now.glyphs.len(), now.size),
+            "{at}"
+        );
+        let figure = |g: &bevy::text::PositionedGlyph| {
+            single.iter().find_map(|(c, s)| {
+                let (was, now) = read(*s);
+                let old = &was.glyphs[0].atlas_info;
+                (old.rect == g.atlas_info.rect && old.texture == g.atlas_info.texture).then(|| {
+                    (
+                        *c,
+                        now.glyphs[0].atlas_info.rect,
+                        now.glyphs[0].atlas_info.texture,
+                    )
+                })
+            })
+        };
+        let mut count = 0;
+        for (k, (old, new)) in was.glyphs.iter().zip(&now.glyphs).enumerate() {
+            if new.atlas_info.texture == sheet {
+                count += 1;
+                match figure(old) {
+                    Some((c, rect, _)) if rect.min == new.atlas_info.rect.min => {
+                        let off = (old.position - new.position).abs();
+                        if off.x > px * 0.5 || off.y > px * 0.5 {
+                            wrong.push(format!("{at}: {c} at {k} moved by {off}"));
+                        }
+                    }
+                    // The S before a figure is redrawn too.
+                    None if text.contains("S5") => {}
+                    other => wrong.push(format!(
+                        "{at}: glyph {k} drawn as {:?}, was {other:?}",
+                        new.atlas_info.rect
+                    )),
+                }
+            } else {
+                kept += 1;
+                assert_eq!(
+                    (old.position, old.atlas_info.rect),
+                    (new.position, new.atlas_info.rect),
+                    "{at}"
+                );
+                if let Some((c, _, texture)) = figure(old)
+                    && texture == sheet
+                {
+                    wrong.push(format!("{at}: {c} at {k} kept its old shape"));
+                }
+            }
+        }
+        swapped += count;
+        in_world += if world { count } else { 0 };
+    }
+    println!(
+        "MIXED {swapped} figures redrawn, {in_world} of them in the world, {kept} glyphs kept, {} wrong",
+        wrong.len()
+    );
+    for w in wrong.iter().take(25) {
+        println!("MIXED {w}");
+    }
+    assert!(swapped > 500 && in_world > 200);
+    assert!(wrong.is_empty());
+}
+
+/// Review: health and the turn timer from 1 to 120. A number is all bold or all thin.
+#[test]
+fn digits_review_no_number_mixes_bold_and_thin() {
+    use bevy::text::TextLayoutInfo;
+    let mut core = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut core, 0);
+    for _ in 0..4000 {
+        if core.shell.model.my_turn() {
+            break;
+        }
+        core.tick(16);
+    }
+    core.manual_clock = true;
+    let playing = core.shell.model.hud_facts().clone();
+    core::with(|c| *c = core);
+    let mut lost = vec![];
+    for (layout, size) in [
+        (LayoutMode::CompactTouch, Vec2::new(667., 375.)),
+        (LayoutMode::Desktop, Vec2::new(1280., 720.)),
+    ] {
+        core::with(|c| {
+            c.layout_override = Some(layout);
+            c.shell.set_layout(layout);
+            c.synced = false;
+        });
+        let mut app = phone(size, SafeAreaInsets::default());
+        for (hp, secs) in (1..=120).map(|n| (n, n as u32)) {
+            let mut facts = playing.clone();
+            facts.phase = Some(sim::TurnPhase::Action);
+            facts.ticks_left = Some(secs * 60);
+            for a in &mut facts.artificers {
+                a.hp = hp;
+            }
+            core::with(|c| {
+                c.shell.model.update(UiAction::HudFacts(Box::new(facts)));
+            });
+            for _ in 0..4 {
+                app.update();
+            }
+            let world = app.world_mut();
+            let sheet = world.resource::<Theme>().figures.id();
+            let mut q = world.query::<(&Bind, &Text, &TextLayoutInfo, &ChildOf)>();
+            let found: Vec<_> = q
+                .iter(world)
+                .filter(|(b, x, _, _)| {
+                    let id = b.id.as_str();
+                    (id == "hud.timer.turn" || id.ends_with(".hp"))
+                        && x.0.contains(|c: char| c.is_ascii_digit())
+                })
+                .map(|(b, x, info, p)| {
+                    let faces: String =
+                        x.0.bytes()
+                            .zip(&info.glyphs)
+                            .filter(|(c, _)| c.is_ascii_digit())
+                            .map(|(_, g)| {
+                                if g.atlas_info.texture != sheet {
+                                    '?'
+                                } else if digits::bold_ink(g.atlas_info.rect) {
+                                    'B'
+                                } else {
+                                    'n'
+                                }
+                            })
+                            .collect();
+                    let _ = p;
+                    (b.id.to_string(), x.0.clone(), faces)
+                })
+                .collect();
+            assert!(!found.is_empty());
+            for (id, text, faces) in found {
+                if faces.contains(['n', '?']) {
+                    lost.push(format!(
+                        "{layout:?} {} {text}={faces}",
+                        if id.ends_with("hp") { "hp" } else { "timer" }
+                    ));
+                }
+            }
+        }
+    }
+    lost.dedup();
+    println!(
+        "MIXED {} numbers not all bold: {:?}",
+        lost.len(),
+        &lost[..lost.len().min(60)]
+    );
+    assert!(lost.is_empty());
+}
