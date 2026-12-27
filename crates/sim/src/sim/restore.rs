@@ -395,6 +395,8 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
             > t.world
                 .max(crate::WORLD_TICKS_PER_TURN - crate::WORLD_AFTER_LANDING)
                 + crate::WORLD_AFTER_LANDING
+        || t.gust > super::gas::GUST_TICKS
+        || (t.gust > 0 && t.phase != TurnPhase::Action)
         || (t.world_end > 0
             && matches!(
                 t.phase,
@@ -1104,6 +1106,16 @@ mod tests {
             !ok(&sim, &clock(TurnPhase::Action, 0, turn)),
             "nothing runs while somebody aims"
         );
+        let gust = |phase, n| {
+            move |s: &mut Snapshot| {
+                s.state.turn.phase = phase;
+                s.state.turn.gust = n;
+            }
+        };
+        let full = super::super::gas::GUST_TICKS;
+        assert!(ok(&sim, &gust(TurnPhase::Action, full)));
+        assert!(!ok(&sim, &gust(TurnPhase::Action, full + 1)));
+        assert!(!ok(&sim, &gust(TurnPhase::Chaos, 1)));
     }
 
     fn valid_body(sim: &Sim) -> Body {

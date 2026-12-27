@@ -30,6 +30,9 @@ fn scene_at(x: [u16; 2], seed: u64, spell: &str, blocks: &[(&str, [u16; 4])]) ->
     let mut init = MatchInit::duel(seed, &t);
     for seat in &mut init.seats {
         *seat.spellbook.slot_mut(0).unwrap().0 = content::starter::recipe(&t, 0, spell).unwrap();
+        let gust = |u: &sim::tables::UtilityProps| u.kind == sim::tables::UtilityKind::Gust;
+        let i = t.utilities.iter().position(gust).unwrap();
+        seat.spellbook.swift = sim::UtilityId(i as u8);
     }
     init.config.hp = 1_000;
     init.config.wind = WindPreset::Calm;
@@ -67,6 +70,15 @@ fn wait(sim: &mut Sim, ticks: u32) -> Vec<SimEvent> {
         sim.tick(TickInput::default(), &mut out);
     }
     out
+}
+
+fn pass_with(sim: &mut Sim, act: Act, aim: u16) {
+    let input = TickInput {
+        aim,
+        act: Some(act),
+        ..TickInput::default()
+    };
+    sim.tick(input, &mut vec![]);
 }
 
 fn pass(sim: &mut Sim) {
@@ -443,4 +455,64 @@ fn a_resting_charge_falls_when_its_floor_goes() {
         "{:?} from {at:?}",
         sim.bodies()[0].pos
     );
+}
+
+/// A Gust Wave blows a cloud away while its caster still aims, and only that: nobody is hurt or pushed by the gas.
+#[test]
+fn a_gust_moves_a_waiting_cloud_at_once() {
+    let mut sim = scene_with(3, "gas element:Slime duration_up", &[]);
+    let me = sim.turn().active_seat.unwrap().0;
+    pass_with(
+        &mut sim,
+        Act::Cast {
+            slot: 0,
+            power: 100,
+        },
+        if me == 0 { 0 } else { 32_768 },
+    );
+    while sim.turn().phase != TurnPhase::Action {
+        wait(&mut sim, 1);
+    }
+    let cloud = |sim: &Sim| sim.gas_snapshot().map(|g| g.brine.clone());
+    let before = cloud(&sim).expect("a cloud");
+    wait(&mut sim, 200);
+    assert_eq!(cloud(&sim).as_ref(), Some(&before), "it stands");
+    let hp: Vec<_> = sim.artificers().iter().map(|w| w.hp).collect();
+    let other = sim.artificers()[usize::from(me)].pos;
+    pass_with(
+        &mut sim,
+        Act::Swift { power: 100 },
+        if me == 0 { 32_768 } else { 0 },
+    );
+    assert_eq!(sim.turn().phase, TurnPhase::Action);
+    wait(&mut sim, 60);
+    let after = cloud(&sim);
+    assert_ne!(after.as_ref(), Some(&before), "blown away");
+    wait(&mut sim, 200);
+    assert_eq!(cloud(&sim), after, "and it stands again");
+    assert_eq!(
+        sim.artificers().iter().map(|w| w.hp).collect::<Vec<_>>(),
+        hp
+    );
+    assert!(
+        (sim.artificers()[usize::from(me)].pos.x - other.x).abs() < 40,
+        "the gust itself may push"
+    );
+}
+
+/// A black hole that lasts over turns doesn't pull on a player who only thinks.
+#[test]
+fn a_lasting_black_hole_waits_too() {
+    let mut sim = after_a_throw(
+        "line black_hole force_up force_up duration_up duration_up",
+        -30,
+    );
+    assert!(sim.active_phenomena().next().is_some(), "it is there");
+    wait(&mut sim, 120); // come to rest
+    let at = sim.artificers()[0].pos;
+    wait(&mut sim, 600);
+    assert_eq!(sim.artificers()[0].pos, at);
+    pass(&mut sim);
+    wait(&mut sim, 200);
+    assert_ne!(sim.artificers()[0].pos, at, "after the pass it pulls again");
 }

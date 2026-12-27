@@ -3056,18 +3056,18 @@ impl Sim {
                     strength: signed_strength(b.node.vortex_strength, b.node.repulsion),
                 }
             })
-            .chain(
-                self.anchored_vortexes()
-                    .map(|(at, radius, strength, repulsion)| VortexSrc {
-                        id: u32::MAX,
-                        owner: NO_SEAT,
-                        affects_owner: true,
-                        x: at.x,
-                        y: at.y,
-                        radius: i64::from(radius),
-                        strength: signed_strength(strength, repulsion),
-                    }),
-            )
+            // A field that lasts over turns is part of the world and doesn't pull while somebody thinks.
+            .chain(self.anchored_vortexes().filter(|_| !self.stands).map(
+                |(at, radius, strength, repulsion)| VortexSrc {
+                    id: u32::MAX,
+                    owner: NO_SEAT,
+                    affects_owner: true,
+                    x: at.x,
+                    y: at.y,
+                    radius: i64::from(radius),
+                    strength: signed_strength(strength, repulsion),
+                },
+            ))
             .collect();
         if sources.is_empty() {
             return;
