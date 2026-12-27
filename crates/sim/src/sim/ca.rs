@@ -2168,6 +2168,25 @@ impl Sim {
         };
         let outer = if has_halo { rad + halo_pad } else { rad };
         let halo_r2 = outer * outer;
+        // Embers can settle against the ground inside a player and stop the
+        // very shove that made them. Only new halo cells skip occupied pixels.
+        let mut occupied = [0usize; super::turn::SANDBOX_MAX_ARTIFICERS];
+        let mut count = 0;
+        if b.halo_spawn.is_some() {
+            let (cx, cy) = (i32::from(x), i32::from(y));
+            for (i, player) in self.state.artificers.iter().enumerate() {
+                let (px, py) = player.px();
+                if player.standing()
+                    && px <= cx + outer
+                    && py <= cy + outer
+                    && px + i32::from(crate::ARTIFICER_W) > cx - outer
+                    && py + i32::from(crate::ARTIFICER_H) > cy - outer
+                {
+                    occupied[count] = i;
+                    count += 1;
+                }
+            }
+        }
         let flash_blast = |m: MatId| -> Option<u8> {
             if m == MatId::AIR || t.flags.burning_as == MatId::AIR {
                 return None;
@@ -2260,7 +2279,11 @@ impl Sim {
                         && one_in >= 1
                     {
                         let rr = cell_rng(key, xx, yy);
-                        if ((rr >> 48) & 0xFFFF).is_multiple_of(u64::from(one_in)) {
+                        if ((rr >> 48) & 0xFFFF).is_multiple_of(u64::from(one_in))
+                            && !occupied[..count].iter().any(|&i| {
+                                self.state.artificers[i].contains(i32::from(xx), i32::from(yy))
+                            })
+                        {
                             let fresh = self.new_cell(mat, rr);
                             self.put(xx, yy, fresh);
                         }
