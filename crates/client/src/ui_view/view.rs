@@ -490,6 +490,9 @@ pub fn redundant(label: &str, value: Option<&str>) -> bool {
     })
 }
 
+const FOLLOW_WIDTH: f32 = 104.;
+const WATCH_GAP: f32 = 8.;
+
 /// Display-only shortening for `badge.lobby.transport` (snapshot keeps full strings for suites).
 pub fn compact_transport(raw: &str) -> String {
     if let Some(rest) = raw.strip_prefix("Fly Relay (WebSocket)") {
@@ -1001,6 +1004,12 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     rnode.bottom = Val::Px(4.);
                     rnode.left = Val::Px(0.);
                     rnode.width = Val::Percent(100.);
+                    // Keep Leave still across a second tap on Follow again.
+                    rnode.column_gap = Val::Px(WATCH_GAP);
+                    rnode.padding.left = Val::Px(FOLLOW_WIDTH + WATCH_GAP);
+                    if !snap.nodes.contains_key(&ui::ids::BTN_HUD_FOLLOW.id()) {
+                        rnode.padding.right = Val::Px(FOLLOW_WIDTH + WATCH_GAP);
+                    }
                     rnode.flex_direction = FlexDirection::Row;
                     rnode.align_items = AlignItems::Center;
                     rnode.justify_content = JustifyContent::Center;
@@ -3906,14 +3915,18 @@ fn spawn_hud_top_pill(
                     "hud.phase"
                 };
                 if let Some((phase_id, phase_node)) = find(heading) {
+                    let text = value_text(phase_id, phase_node);
+                    let long = text.chars().count() > 20;
                     let mut e = row.spawn(Node::default());
                     if let Some(layer) = live {
                         e.insert((QaTag(phase_id.clone()), layer));
                     }
                     e.with_children(|c| {
                         c.spawn((
-                            Text::new(value_text(phase_id, phase_node)),
-                            if watching {
+                            Text::new(text),
+                            if watching && compact && long {
+                                small_font.clone()
+                            } else if watching {
                                 body_font.clone()
                             } else {
                                 hdr_font.clone()
@@ -6687,6 +6700,9 @@ fn button_like<'a>(
         flex_shrink: 0.0,
         ..default()
     };
+    if compact && s == "btn.hud.follow" {
+        node.width = Val::Px(FOLLOW_WIDTH);
+    }
     if compact && (s.starts_with("toggle.sandbox.") || s.starts_with("btn.sandbox.")) {
         node.width = Val::Percent(100.0);
     }
