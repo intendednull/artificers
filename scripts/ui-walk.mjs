@@ -3883,6 +3883,13 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     const v=await ui('snapshot');
     console.log('Crowded preview',v.nodes['canvas.craft.testbox']?.bounds,v.nodes['meter.craft.spell_budget']?.value);
     await shoot('crowded',118,84);
+    await reset();
+    await tap('station.hub.crafting');await tick(2200);
+    await tap('tab.craft.spell.3');
+    await act({Click:'card.craft.rune.explosive'});
+    await tick(300);
+    if(!(await ui('snapshot')).nodes['err.craft.budget']) throw Error('Over-budget case not reached');
+    await shoot('over-budget');
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
