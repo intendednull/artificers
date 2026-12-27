@@ -638,6 +638,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Things that hang stay in the air when their beam burns away** (2026-12-26, seen on film on Gallows Bridges: two lanterns). Not new in SIM 43: they are cells of the
+  level, and no material uses `collapses`, so nothing solid falls when what holds it is gone.
 - **Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). The chain of powder blasts has no limit in SIM 42; a larger version
   of the rules takes it up. In 90 duels between scripts, 33 were over on
   turn 1 and 46 by turn 2. All 33 first-turn knockouts opened with a Gunpowder spell, and in 33 of the 89 duels with a winner the loser never

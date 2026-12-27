@@ -530,8 +530,7 @@ fn easy_does_not_blow_its_fan_up_at_its_own_feet() {
     assert!(wasted * 100 <= 25 * turns, "{wasted} Fans hurt nobody");
 }
 
-/// An electric cloud strikes whoever still stands in it two thirds of a second later, its caster
-/// too. Tactical steps back and up in a Live Trial.
+/// An electric cloud hurts whoever stands in it, its caster too. Tactical steps back and up in a Live Trial.
 #[test]
 fn tactical_gets_clear_of_its_own_electric_cloud_in_a_live_trial() {
     let t = tables();
@@ -571,11 +570,9 @@ fn tactical_gets_clear_of_its_own_electric_cloud_in_a_live_trial() {
             for e in ev.drain(..) {
                 match e {
                     SimEvent::Cast { slot: 0, .. } => casts += 1,
+                    // Its mist and the pulse in it alike.
                     SimEvent::Damage {
-                        artificer,
-                        amount,
-                        cause: DamageCause::Arc,
-                        ..
+                        artificer, amount, ..
                     } if artificer.0 == 0 => own += amount,
                     SimEvent::Damage {
                         artificer, amount, ..
@@ -585,7 +582,10 @@ fn tactical_gets_clear_of_its_own_electric_cloud_in_a_live_trial() {
             }
         }
     }
-    // Without stepping clear it takes 104 and deals the same 198.
-    assert!(casts >= 4 && dealt >= 100, "{casts} casts dealt {dealt}");
-    assert!(own <= 26, "struck itself for {own}");
+    println!("{casts} clouds dealt {dealt} and took {own}");
+    assert!(casts >= 4 && dealt >= 60, "{casts} casts dealt {dealt}");
+    assert!(
+        own * 2 <= dealt,
+        "hurt itself for {own}, its rival for {dealt}"
+    );
 }

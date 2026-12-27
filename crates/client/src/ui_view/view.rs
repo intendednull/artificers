@@ -334,6 +334,11 @@ pub fn structure_key(
             u8::from(n.selected),
             u8::from(n.error_text.is_some())
         );
+        if id.as_str() == "readout.craft.spell_stats"
+            && let Some(tip) = &n.tooltip
+        {
+            let _ = write!(k, "{:?}", tip.chips);
+        }
         // Values that change the shape or styling of a widget, not just its text.
         // Skip `hud.phase` structural churn while catching up on historical ticks.
         if matches!(
@@ -3252,6 +3257,7 @@ fn spawn_forge_right_compact(
     ))
     .with_children(|bar| {
         if let Some(node) = snap.nodes.get(&summary_id) {
+            craft::mixing(bar, t, node);
             bar.spawn((
                 Text::new(craft::spell_details(node)),
                 t.body_font_px(11.0),
@@ -8024,6 +8030,7 @@ fn readout<'a>(
             },
         ));
         if s == "readout.craft.spell_stats" {
+            craft::mixing(c, t, n);
             c.spawn((
                 Text::new(craft::spell_details(n)),
                 t.body_font(0.75),
