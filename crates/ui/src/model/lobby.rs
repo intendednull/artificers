@@ -29,6 +29,7 @@ fn attack(book: &str, arena: Option<&str>) -> (u8, &'static str) {
     const FIRST: u8 = 0;
     const SECOND: u8 = 1;
     const THIRD: u8 = 2;
+    const FOURTH: u8 = 3;
     const FIFTH: u8 = 4;
     const SIXTH: u8 = 5;
     const SEVENTH: u8 = 6;
@@ -36,12 +37,16 @@ fn attack(book: &str, arena: Option<&str>) -> (u8, &'static str) {
         "Volta" => "Bank off a wall",
         "Vial" => "Lob past cover",
         "Geoclast" => "Bury a route",
-        "Zephyr" => "Charge a pool",
+        "Zephyr" => "Aim above the rival",
         _ => "Aim at a ledge",
     };
     let arena = arena.unwrap_or_default();
     match (arena.strip_prefix("The ").unwrap_or(arena), book) {
         // What the arena itself offers (`a_starter_can_trigger_each_landmark_from_either_side`).
+        (
+            "Mossfall Vale" | "Crystal Conduit" | "Drowned Apothecary" | "Volcanic Forge",
+            "Zephyr",
+        ) => (FOURTH, "Charge a pool"),
         ("Mossfall Vale", "Geoclast") => (THIRD, "Drain the pond"),
         ("Helix Laboratory", "Ignis") => (THIRD, "Break a vessel"),
         ("Cinder Rail", "Ignis") => (THIRD, "Ignite a wagon"),
@@ -92,7 +97,7 @@ fn attack(book: &str, arena: Option<&str>) -> (u8, &'static str) {
         ("Sunken Orchard", "Volta") => (FIFTH, "Try 25° · 100%"),
         ("Sunken Orchard", "Vial") => (SECOND, "Try 23° · 100%"),
         ("Sunken Orchard", "Geoclast") => (SEVENTH, "Try 25° · 100%"),
-        _ => (THIRD, general),
+        _ => (if book == "Zephyr" { FOURTH } else { THIRD }, general),
     }
 }
 
@@ -138,9 +143,13 @@ fn first_moves(name: &str, arena: Option<&str>, mode: sim::MatchMode) -> Option<
                 tip: "Lift with Arcane Flux",
             },
             OpeningMove {
-                slot: 3,
+                slot,
                 role: "Bolt",
-                tip: if mode == sim::MatchMode::Live { "Fire into Shock Fog" } else { "Charge a pool" },
+                tip: if mode == sim::MatchMode::Live {
+                    "Fire into Shock Fog"
+                } else {
+                    tip
+                },
             },
         ],
         _ => return None,

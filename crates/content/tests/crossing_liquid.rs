@@ -266,7 +266,10 @@ fn zephyr_charges_a_pool_with_storm_dart_on_turn_one() {
     for tick in 0..40 {
         let input = TickInput {
             aim: (65_536 * 352 / 360) as u16,
-            act: (tick == 0).then_some(Act::Cast { slot: 3, power: 100 }),
+            act: (tick == 0).then_some(Act::Cast {
+                slot: 3,
+                power: 100,
+            }),
             ..TickInput::default()
         };
         events.clear();

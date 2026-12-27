@@ -495,6 +495,12 @@ mod tests {
             ("Geoclast", ["Drill Bit", "Stone Brush", "Breach"]),
             ("Zephyr", ["Shock Fog", "Updraft", "Storm Dart"]),
         ] {
+            if name == "Zephyr" {
+                sh.act(UiAction::Select {
+                    id: ids::SELECT_LOBBY_MAP.id(),
+                    option: "Crystal Conduit".into(),
+                });
+            }
             sh.act(UiAction::Select {
                 id: ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap(),
                 option: format!("{name} · ready-made"),
@@ -516,10 +522,21 @@ mod tests {
                 assert!(!sim::legacy_ultimate(&cat.tables, &spell.0));
             }
             if name == "Zephyr" {
+                sh.act(UiAction::Select {
+                    id: ids::SELECT_LOBBY_MAP.id(),
+                    option: "Cinder Rail".into(),
+                });
+                assert_eq!(
+                    sh.model.lobby_openers().unwrap()[2].tip,
+                    "Aim above the rival"
+                );
                 let mut live = sh.model.room().unwrap().lobby.clone();
                 live.config.mode = sim::MatchMode::Live;
                 sh.act(UiAction::LobbyChanged(Box::new(live)));
-                assert_eq!(sh.model.lobby_openers().unwrap()[2].tip, "Fire into Shock Fog");
+                assert_eq!(
+                    sh.model.lobby_openers().unwrap()[2].tip,
+                    "Fire into Shock Fog"
+                );
             }
         }
     }

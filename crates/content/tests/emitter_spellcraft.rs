@@ -1247,7 +1247,10 @@ fn zephyr_can_discharge_its_own_shock_fog_with_storm_dart() {
         .into_iter()
         .find(|(b, _)| b.name == "Zephyr")
         .unwrap();
-    assert_eq!((names[0].as_str(), names[3].as_str()), ("Shock Fog", "Storm Dart"));
+    assert_eq!(
+        (names[0].as_str(), names[3].as_str()),
+        ("Shock Fog", "Storm Dart")
+    );
     let mut init = MatchInit::duel(42, &t);
     init.config.mode = MatchMode::Live;
     init.level = Level::flat(512, 288);
@@ -1260,11 +1263,19 @@ fn zephyr_can_discharge_its_own_shock_fog_with_storm_dart() {
     for tick in 0..170 {
         let mut input = TickInput::default();
         match tick {
-            42 => input.act = Some(Act::Cast { slot: 0, power: 100 }),
+            42 => {
+                input.act = Some(Act::Cast {
+                    slot: 0,
+                    power: 100,
+                })
+            }
             43..=64 => input.buttons = sim::buttons::LEFT,
             127 => {
                 input.aim = 1820; // 10 degrees up
-                input.act = Some(Act::Cast { slot: 3, power: 100 });
+                input.act = Some(Act::Cast {
+                    slot: 3,
+                    power: 100,
+                });
             }
             _ => {}
         }

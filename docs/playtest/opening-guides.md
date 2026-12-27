@@ -32,8 +32,9 @@ The lobby leaves the shot up to the player.
 Stand still, face the opponent, aim above the horizontal and use the listed power, with shortcut 3 unless the table
 names another. On **Step in**, walk a third of a second towards the middle and stop before casting. "Aim straight at
 them" means the pointer on the rival. "advice" means that no shot was found that keeps the promise below, so the
-card gives general advice without a number. Zephyr teaches Shock Fog, Updraft and Storm Dart. In a duel aim Storm Dart at water to
-charge it in one shot. In Live, cast Shock Fog and fire Storm Dart into the cloud before it drifts away.
+card gives general advice without a number. Zephyr teaches Shock Fog, Updraft and Storm Dart. A duel suggests charging water only on Crystal Conduit,
+the Drowned Apothecary, Mossfall Vale and Volcanic Forge, where a single Storm Dart can reach it from both ledges.
+Elsewhere aim above the rival. In Live, cast Shock Fog and fire Storm Dart into the cloud before it drifts away.
 
 | Arena | Ignis | Volta | Vial | Geoclast |
 | --- | --- | --- | --- | --- |
