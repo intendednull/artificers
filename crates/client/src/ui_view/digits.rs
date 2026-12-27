@@ -9,7 +9,10 @@ use bevy::{
     image::ImageSampler,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-    text::{ComputedTextBlock, GlyphAtlasInfo, PositionedGlyph, TextLayoutInfo},
+    text::{
+        ComputedTextBlock, FontAtlasSet, FontSmoothing, GlyphAtlasInfo, PositionedGlyph,
+        TextLayoutInfo,
+    },
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,16 +75,37 @@ fn cell(h: usize, face: Face, index: usize) -> (usize, usize, usize) {
     (left, top(h), width(h, face, index))
 }
 
+// One compact tile per font size. Put each weight on its own row so
+// even the largest fits in a 512 px atlas. Leave a clear pixel at edges.
+fn tile_cell(h: usize, face: Face, column: usize) -> (usize, usize) {
+    (column * (width(h, Bold, 0) + 1), face as usize * (h + 1))
+}
+
 pub(super) fn atlas() -> Image {
+    raster(None)
+}
+
+fn raster(tile: Option<usize>) -> Image {
     use masks::*;
-    let w = COLUMNS * (2 * width(MAX, Bold, 0) + width(MAX, Condensed, 0));
-    let height = top(MAX + 1);
+    let (w, height, sizes) = match tile {
+        Some(h) => (COLUMNS * (width(h, Bold, 0) + 1), 3 * (h + 1), h..=h),
+        None => (
+            COLUMNS * (2 * width(MAX, Bold, 0) + width(MAX, Condensed, 0)),
+            top(MAX + 1),
+            MIN..=MAX,
+        ),
+    };
     let mut bytes = vec![0; w * height * 4];
-    for h in MIN..=MAX {
+    for h in sizes {
         for face in [Narrow, Bold, Condensed] {
             for column in 0..COLUMNS {
                 let i = mask(column);
                 let (left, y0, ink) = cell(h, face, column);
+                let (left, y0) = if tile.is_some() {
+                    tile_cell(h, face, column)
+                } else {
+                    (left, y0)
+                };
                 let (mut source, rows): (usize, &[u8]) = match (face, h) {
                     (Condensed, _) | (_, 5..=6) => (3, &MINI[i]),
                     (Narrow, 7..=8 | 13..=15) => (5, &A7[i]),
@@ -134,6 +158,54 @@ pub(super) fn atlas() -> Image {
     sheet
 }
 
+/// A texture switch splits a text draw, even with the same colour.
+/// Reserve a tile with Bevy's allocator, without assigning fake glyph
+/// IDs or changing where existing glyphs live. A full atlas gets one
+/// failed attempt, then keeps using the separate nearest-sampled sheet.
+#[derive(Resource, Default)]
+pub(super) struct Pages(Vec<(AssetId<Image>, Option<Vec2>)>);
+
+pub(super) fn share_pages(app: &mut App) {
+    app.init_resource::<Pages>().add_systems(
+        PostUpdate,
+        pack.after(bevy::ui::widget::text_system)
+            .after(bevy::sprite::update_text2d_layout)
+            .before(bevy::asset::AssetEventSystems),
+    );
+}
+
+fn pack(
+    mut fonts: ResMut<FontAtlasSet>,
+    mut images: ResMut<Assets<Image>>,
+    mut pages: ResMut<Pages>,
+) {
+    if !fonts.is_changed() {
+        return;
+    }
+    pages.0.retain(|(id, _)| images.contains(*id));
+    for (key, atlases) in fonts.iter_mut() {
+        let h = cap(f32::from_bits(key.font_size_bits));
+        if key.font_smoothing != FontSmoothing::None || !(MIN..=MAX).contains(&h) {
+            continue;
+        }
+        for atlas in atlases {
+            let id = atlas.texture.id();
+            if pages.0.iter().any(|&(known, _)| known == id) {
+                continue;
+            }
+            let Some(image) = images.get_mut(id) else {
+                continue;
+            };
+            let rect = atlas
+                .dynamic_texture_atlas_builder
+                .add_texture(&mut atlas.texture_atlas, &raster(Some(h)), image)
+                .ok()
+                .map(|n| atlas.texture_atlas.textures[n].min.as_vec2());
+            pages.0.push((id, rect));
+        }
+    }
+}
+
 /// A fixed slot needs 20 px for three bold figures. In an auto-sized
 /// slot a shorter number shrinks its own box (99 HP or 9s). Keep its
 /// weight if the ink fits, without widening the box.
@@ -183,6 +255,7 @@ fn bold_fits(text: &[u8], layout: &TextLayoutInfo, h: usize) -> bool {
 #[allow(clippy::type_complexity)]
 pub(super) fn draw(
     theme: Res<Theme>,
+    pages: Option<Res<Pages>>,
     boxes: Query<(&ComputedNode, &Node)>,
     mut labels: Query<
         (
@@ -272,7 +345,7 @@ pub(super) fn draw(
                             continue;
                         }
                     };
-                    let (mut x, y, w) = cell(h, face, i);
+                    let w = width(h, face, i);
                     let left = if fixed {
                         let inset = slot.map_or(0., |(b, _)| b.padding.min_inset.x);
                         let extra = room + 1. - (step * text.len()) as f32;
@@ -296,18 +369,30 @@ pub(super) fn draw(
                             let point = &layout.glyphs[k - 1];
                             let end = point.position.x + point.atlas_info.rect.width() * 0.5;
                             if left - end < 1. {
-                                x = cell(h, face, ONE_AFTER_POINT).0;
+                                i = ONE_AFTER_POINT;
                             }
                         }
                         left
                     };
                     let size = Vec2::new(w as f32, h as f32);
-                    let start = Vec2::new(x as f32, y as f32);
+                    let original = g.atlas_info.texture;
+                    let page = pages.as_ref().and_then(|p| {
+                        p.0.iter()
+                            .find(|(id, _)| *id == original)
+                            .and_then(|(_, v)| *v)
+                    });
+                    let (texture, start) = if let Some(at) = page {
+                        let (x, y) = tile_cell(h, face, i);
+                        (original, at + Vec2::new(x as f32, y as f32))
+                    } else {
+                        let (x, y, _) = cell(h, face, i);
+                        (theme.figures.id(), Vec2::new(x as f32, y as f32))
+                    };
                     let corner = Vec2::new(left, origin.y - size.y);
                     let g = &mut layout.glyphs[k];
                     g.position = corner + size * 0.5;
                     g.atlas_info = GlyphAtlasInfo {
-                        texture: theme.figures.id(),
+                        texture,
                         rect: Rect::from_corners(start, start + size),
                         offset: corner - origin,
                         is_alpha_mask: true,

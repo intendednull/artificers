@@ -1881,3 +1881,107 @@ fn digits_review_whole_numbers_keep_their_points() {
     }
     assert!(joined_numbers.is_empty(), "{joined_numbers:?}");
 }
+
+/// A mixed reading should cost one texture run just as it did before
+/// the figures changed. Compare actual glyph pixels with the fallback,
+/// including the short slot for health and the special 1 after a point.
+#[test]
+fn figures_share_the_letter_texture_without_changing_ink_or_order() {
+    use bevy::{ecs::system::RunSystemOnce, text::TextLayoutInfo};
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.manual_clock = true;
+    core::with(|core| *core = c);
+    let mut app = phone(Vec2::new(667., 375.), SafeAreaInsets::default());
+    let theme = app.world().resource::<Theme>().clone();
+    let labels = |app: &mut App| {
+        let mut ids = vec![];
+        for px in [10., 10.5, 11., 12., 14., 16., 20.] {
+            for (s, id) in [
+                ("Hit 14 · S5 0.13 0123456789 65% 5/8", ""),
+                ("120", "hud.artificer.0.hp"),
+                ("31s", "hud.timer.turn"),
+            ] {
+                let parent = app
+                    .world_mut()
+                    .spawn(Node {
+                        width: Val::Px(320.),
+                        ..default()
+                    })
+                    .id();
+                let mut e = app.world_mut().spawn((
+                    ChildOf(parent),
+                    Text::new(s),
+                    theme.body_font_px(px),
+                    TextLayout::no_wrap(),
+                ));
+                if !id.is_empty() {
+                    e.insert(Bind {
+                        id: QaId::parse(id).unwrap(),
+                        part: Part::Value,
+                    });
+                }
+                ids.push(e.id());
+            }
+        }
+        for _ in 0..3 {
+            app.update();
+        }
+        ids
+    };
+    let reference = labels(&mut app);
+    digits::share_pages(&mut app);
+    let shared = labels(&mut app);
+    let check = |app: &App| {
+        let world = app.world();
+        let images = world.resource::<Assets<Image>>();
+        for (&ref_id, &test_id) in reference.iter().zip(&shared) {
+            let before = world.get::<TextLayoutInfo>(ref_id).unwrap();
+            let after = world.get::<TextLayoutInfo>(test_id).unwrap();
+            assert!(
+                before
+                    .glyphs
+                    .iter()
+                    .any(|g| g.atlas_info.texture == theme.figures.id())
+            );
+            assert_eq!(before.glyphs.len(), after.glyphs.len());
+            let page = after.glyphs[0].atlas_info.texture;
+            assert_ne!(page, theme.figures.id());
+            for (old, glyph) in before.glyphs.iter().zip(&after.glyphs) {
+                assert_eq!(glyph.atlas_info.texture, page);
+                assert_eq!(old.position, glyph.position);
+                let a = &old.atlas_info;
+                let b = &glyph.atlas_info;
+                assert_eq!(a.rect.size(), b.rect.size());
+                if a.texture != theme.figures.id() {
+                    assert_eq!(a.texture, b.texture);
+                    assert_eq!(a.rect, b.rect);
+                    continue;
+                }
+                let mut va = a.rect.min.as_uvec2();
+                let mut vb = b.rect.min.as_uvec2();
+                for _ in 0..a.rect.height() as u32 {
+                    for dx in 0..a.rect.width() as u32 {
+                        assert_eq!(
+                            images
+                                .get(a.texture)
+                                .unwrap()
+                                .pixel_bytes(UVec3::new(va.x + dx, va.y, 0))
+                                .unwrap(),
+                            images
+                                .get(b.texture)
+                                .unwrap()
+                                .pixel_bytes(UVec3::new(vb.x + dx, vb.y, 0))
+                                .unwrap()
+                        );
+                    }
+                    va.y += 1;
+                    vb.y += 1;
+                }
+            }
+        }
+    };
+    check(&app);
+    app.world_mut().run_system_once(digits::draw).unwrap();
+    check(&app);
+}
