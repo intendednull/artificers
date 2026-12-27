@@ -1604,13 +1604,13 @@ impl UiModel {
                             .iter()
                             .map(|r| {
                                 format!(
-                                    "{}: survived {}s, dealt {}, env {}, self {}, KOs {}",
+                                    "{}: {} damage, {} indirect · {} self-damage · KOs {} · survived {}s",
                                     r.name,
-                                    r.survived_ticks / sim::TICKS_PER_SECOND,
-                                    r.damage_dealt,
+                                    r.total_damage(),
                                     r.env_damage,
                                     r.self_damage,
-                                    r.kos
+                                    r.kos,
+                                    r.survived_ticks / sim::TICKS_PER_SECOND
                                 )
                             })
                             .collect::<Vec<_>>()
@@ -1619,7 +1619,11 @@ impl UiModel {
                     .unwrap_or_default();
                 v.put(
                     ids::LIST_POST_STATS,
-                    UiNode::new(Role::List, format!("{rows} artificers")).val(table),
+                    UiNode::new(Role::List, format!("{rows} artificers")).val(table).tip_full(
+                        "Indirect damage",
+                        "Pools, fire, falls and even the rising tide can count toward your total. A hazard nobody made can count for the last attacker or the player taking a turn.",
+                        std::iter::empty::<&str>(), std::iter::empty::<&str>(),
+                    ),
                 );
                 let next = self
                     .party_next_room()
@@ -2929,6 +2933,35 @@ mod tests {
             err.contains("tap Paste or long-press to paste"),
             "expected mobile paste hint, got: {err}"
         );
+    }
+
+    #[test]
+    fn the_summary_counts_indirect_damage_once_and_explains_it() {
+        let mut m = local_action_model();
+        m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
+            outcome: Some(sim::Outcome::Win(TeamId(0))),
+            gave_up: false,
+            rows: vec![crate::PostMatchRow {
+                name: "Ash".into(),
+                team: TeamId(0),
+                survived_ticks: 120,
+                damage_dealt: 26,
+                env_damage: 53,
+                self_damage: 10,
+                kos: 1,
+            }],
+            highlight: None,
+            cast_log: Vec::new(),
+            has_replay: false,
+        })));
+        let snap = m.view();
+        let stats = &snap.nodes[&ids::LIST_POST_STATS.id()];
+        assert_eq!(
+            stats.value.as_deref(),
+            Some("Ash: 79 damage, 53 indirect · 10 self-damage · KOs 1 · survived 2s")
+        );
+        let tip = stats.tooltip.as_ref().unwrap();
+        assert!(tip.summary.contains("rising tide") && tip.summary.contains("last attacker"));
     }
 
     #[test]

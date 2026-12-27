@@ -12,6 +12,10 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**What did my spell do?** A blast followed by a pool used to show only the last small tick in the
+Workshop. Check the whole loss on a phone, then fire again into the same cavern. In the summary,
+check the indirect share against Heaviest Hand and look for a self-hit in the cast log.
+
 **Cooldowns and two-line names.** Steam Engine used to stay bright after a Live cast. Check its
 hourglass, the seconds left, and the gap between the second line and the corner trim in both modes.
 

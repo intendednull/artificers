@@ -1589,6 +1589,80 @@ fn a_phone_shows_who_hits_what_lasts_and_how_fast_it_throws() {
 }
 
 #[test]
+fn the_combination_result_has_a_solid_backing_over_the_flask() {
+    for (size, layout) in [
+        (Vec2::new(667., 375.), LayoutMode::CompactTouch),
+        (Vec2::new(1280., 720.), LayoutMode::Desktop),
+    ] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        c.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+        core::with(|core| *core = c);
+        let mut app = phone(size, default());
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut captions = world.query::<(&Bind, &Text, &ChildOf, &ComputedNode)>();
+        let (_, text, parent, ink) = captions
+            .iter(world)
+            .find(|(b, ..)| matches!(b.part, view::Part::ShotResult { .. }))
+            .expect("Try combos needs a result");
+        let strip = world.get::<ComputedNode>(parent.parent()).unwrap();
+        let bg = world.get::<BackgroundColor>(parent.parent()).unwrap();
+        assert_eq!(bg.0, world.resource::<Theme>().void);
+        assert!(!text.is_empty() && strip.size.x >= ink.size.x + 12. && strip.size.y >= ink.size.y);
+    }
+}
+
+#[test]
+fn shot_result_is_below_the_live_cavern_on_a_phone() {
+    for (w, h) in [(667., 375.), (844., 390.)] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        core::with(|core| *core = c);
+        let mut app = phone(Vec2::new(w, h), default());
+        for over_budget in [false, true] {
+            if over_budget {
+                core::with(|c| {
+                    c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(3).unwrap()));
+                    c.act(UiAction::Click(
+                        ids::CARD_CRAFT_RUNE.named("explosive").unwrap(),
+                    ));
+                    assert!(
+                        c.shell
+                            .snapshot_arc()
+                            .nodes
+                            .contains_key(&ids::ERR_CRAFT_BUDGET.id())
+                    );
+                });
+            }
+            for _ in 0..3 {
+                app.update();
+            }
+            let world = app.world_mut();
+            let mut labels = world.query::<(&Bind, &Text, &ComputedNode, &UiGlobalTransform)>();
+            let (_, text, node, xf) = labels
+                .iter(world)
+                .find(|(b, _, _, _)| matches!(b.part, view::Part::ShotResult { .. }))
+                .expect("a phone needs a result under the preview");
+            let caption = rect_of(node, xf);
+            let cavern = core::with(|c| c.bounds[&ids::CANVAS_CRAFT_TESTBOX.id()]);
+            assert!(
+                !text.is_empty()
+                    && caption.min.y >= (cavern.y + cavern.h) as f32
+                    && caption.max.y <= h - 9.,
+                "{w}: {text:?} at {caption:?}, cavern {cavern:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn every_live_pair_hint_fits_on_one_line_with_cutouts() {
     let size = Vec2::new(667., 375.);
     let safe = SafeAreaInsets {

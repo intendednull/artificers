@@ -388,6 +388,12 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `btn.craft.cancel` | Button | `Esc` | Back returns to the previous screen without equipping a book | Unsaved changes prompt for confirmation |
 | `btn.craft.save_back` | Button | — | Saves the list, equips the open book (firing `anvil_strike`) and returns to Lobby or Title. The Lab, the lobby and the Workshop always agree on the equipped book, also after a reload | Invalid unsaved state → `modal.confirm_discard` |
 
+**Workshop preview.** Under the cavern, show how much health the dummy has lost since the last
+accepted cast. Count later burns and pools, including pools left by earlier shots. Repeated shots
+keep their terrain. Editing the spell, pressing Reset or switching comparisons gives a fresh
+cavern. Give an untriggered trap a waiting message. If the preview settles with no damage,
+say so. Keep the result visible beside a phone’s budget notice.
+
 #### The list of books (`modal.codex`, titled "My books")
 
 Every change belongs to the draft: Save keeps it, Back offers to discard it. The left side is the
@@ -592,7 +598,12 @@ say “Almost over · you join the next one”. The summary presence reads
 “Reading the summary”.
 
 #### C. `modal.post_match` (Match Summary & Cast Log)
-- `readout.post.winner` (`"<Name> Prevails!"` or `"Mutual Annihilation — Draw"`, plus local earned Runic Feat title/notification), `list.post.stats` (per-Artificer survival, total damage, chain-reaction damage, self-damage, KOs), `badge.post.highlight`, `panel.post.cast_log` (`All | Highlights | Me`), `btn.post.rematch`, `btn.post.main_menu` (`Exit Simulator` / `Main Menu`).
+- `readout.post.winner` (`"<Name> Prevails!"` or `"Mutual Annihilation — Draw"`, plus local earned Runic Feat title/notification), `list.post.stats` (damage to others including the indirect share, self-damage, KOs and survival), `badge.post.highlight`, `panel.post.cast_log` (`All | Highlights | Me`), `btn.post.rematch`, `btn.post.main_menu` (`Exit Simulator` / `Main Menu`).
+
+The total matches Heaviest Hand. Hover over the scores or hold a row on a phone to learn what
+counts as indirect. That share can include hazards, falls, ring-outs and the rising tide in turns.
+The score can assign ownerless damage to the active seat or a previous attacker. A cast that hits
+its caster labels that amount separately in the log.
 
 #### D. Shared Editor Modals (`modal.share_code`, `modal.import_code`, `modal.confirm_discard`)
 - `readout.share.code`, `btn.share.copy` (`toast.share.copied`), `btn.share.close`; `input.import.code`, `btn.import.paste`, `btn.import.confirm`, `btn.import.cancel`; `btn.discard.confirm`, `btn.discard.cancel`. Legacy `bs*` share codes produce `err.import.old_spellbook` (or kind equivalent).

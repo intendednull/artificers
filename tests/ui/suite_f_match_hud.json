@@ -111,7 +111,7 @@
     {"wait": {"settled": true}},
     {"expect": {"modals": ["modal.post_match"]}},
     {"expect": {"node": "readout.post.winner", "value_contains": "Easy Bot"}},
-    {"expect": {"node": "list.post.stats", "value_contains": "dealt 12"}},
+    {"expect": {"node": "list.post.stats", "value_contains": "12 damage, 0 indirect"}},
     {"expect": {"node": "badge.post.highlight"}},
     {"expect": {"nodes": ["panel.post.cast_log", "btn.post.watch_replay", "btn.post.export_replay"]}},
     {"do": "click", "id": "btn.post.export_replay"},

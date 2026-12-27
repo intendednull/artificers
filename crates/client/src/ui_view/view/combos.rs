@@ -154,7 +154,14 @@ pub(super) fn render(
                         })
                         .with_children(|right| {
                             let id = CANVAS_CRAFT_TESTBOX.id();
-                            spawn_forge_compact_testbox(right, ctx, &id, &snap.nodes[&id], layer);
+                            spawn_forge_compact_testbox(
+                                right,
+                                ctx,
+                                &id,
+                                &snap.nodes[&id],
+                                layer,
+                                cavern,
+                            );
                             right
                                 .spawn((
                                     Node {

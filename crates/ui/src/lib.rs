@@ -830,7 +830,11 @@ pub struct CastLogEntry {
     pub slot: u8,
     pub spell_name: String,
     pub rune_chain: String,
+    /// All damage events attributed to the caster during this entry.
     pub damage: u32,
+    /// The part of `damage` that hit the casting Artificer.
+    #[serde(default)]
+    pub self_damage: u32,
     pub chain: u16,
     pub knockouts: u8,
     pub is_ultimate: bool,
@@ -845,12 +849,26 @@ impl CastLogEntry {
 
     /// Formats a crisp single-line summary for Post-Match and Replay Viewer panels.
     pub fn format_line(&self) -> String {
+        self.line(self.is_local)
+    }
+
+    /// A saved highlight can be read by somebody other than the caster.
+    pub fn archive_line(&self) -> String {
+        self.line(false)
+    }
+
+    fn line(&self, local: bool) -> String {
         let mut tags = Vec::new();
         if self.is_ultimate {
             tags.push("ULT".to_owned());
         }
-        if self.damage > 0 {
-            tags.push(format!("{} dmg", self.damage));
+        let other = self.damage.saturating_sub(self.self_damage);
+        if other > 0 {
+            tags.push(format!("{other} dmg"));
+        }
+        if self.self_damage > 0 {
+            let who = if local { "yourself" } else { "self" };
+            tags.push(format!("hit {who}: {}", self.self_damage));
         }
         if self.chain >= 3 {
             tags.push(format!("{} blasts", self.chain));
@@ -1037,10 +1055,17 @@ pub struct PostMatchRow {
     pub team: sim::TeamId,
     pub survived_ticks: u32,
     pub damage_dealt: u32,
-    /// Environmental and chain-reaction damage dealt.
+    /// Indirect credit can include ownerless hazards, falls and ring-outs.
     pub env_damage: u32,
     pub self_damage: u32,
     pub kos: u8,
+}
+
+impl PostMatchRow {
+    /// The scorecard counts damage to others. Self-damage has its own column.
+    pub fn total_damage(&self) -> u32 {
+        self.damage_dealt.saturating_add(self.env_damage)
+    }
 }
 
 /// Persistence: `localStorage`/IndexedDB on the web, a directory natively, a map in tests.
