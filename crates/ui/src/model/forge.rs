@@ -544,6 +544,14 @@ impl UiModel {
         folded.map(|(id, name)| (*id, *name, on(id))).collect()
     }
 
+    pub(super) fn folded_tool_works(&self, id: &QaId) -> bool {
+        self.screen == Screen::Spellcraft
+            && self.modals.is_empty()
+            && self.combo().is_none()
+            && self.layout == crate::LayoutMode::CompactTouch
+            && (self.folded_tools().iter()).any(|(tool, _, on)| tool.id() == *id && *on)
+    }
+
     pub(super) fn pick_tool(&mut self, option: &str) -> Vec<UiEffect> {
         let tools = self.folded_tools();
         match tools.iter().find(|(_, name, on)| *name == option && *on) {
@@ -1981,6 +1989,8 @@ mod tests {
             !pick(&mut m, "Reset").is_empty(),
             "the practice target starts over"
         );
+        let key = m.update(UiAction::Key("KeyR".into()));
+        assert!(!key.is_empty(), "so does its key");
         pick(&mut m, "Combos");
         assert!(m.combo().is_some());
     }

@@ -801,7 +801,9 @@ impl UiModel {
     }
 
     fn actionable(&self, id: &QaId) -> bool {
-        self.visible_node(id).is_some_and(|n| n.enabled)
+        // A tool behind More has no button of its own, but its shortcut goes on working.
+        self.visible_node(id)
+            .map_or_else(|| self.folded_tool_works(id), |n| n.enabled)
     }
 
     fn tick(&mut self, dt: u32) -> Vec<UiEffect> {

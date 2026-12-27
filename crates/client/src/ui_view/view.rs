@@ -135,6 +135,8 @@ pub struct BuildCtx<'a> {
     pub small_rail: bool,
     pub focus: Option<&'a QaId>,
     pub open_select: Option<&'a QaId>,
+    /// The entry that the arrow keys have reached in a list of actions.
+    pub menu_cursor: Option<usize>,
     pub(super) arena_grid: Option<arena_picker::Grid>,
     /// Rects of the last layout, in UI logical px (for anchoring the dropdown).
     pub ui_rects: &'a BTreeMap<QaId, Rect>,
@@ -6216,8 +6218,13 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                 2 => 48.5,
                 _ => 100.0,
             };
-            for (label, enabled) in opts {
-                let on = label == current;
+            let menu = super::input::is_menu(sel);
+            for (i, (label, enabled)) in opts.into_iter().enumerate() {
+                let on = if menu {
+                    ctx.menu_cursor == Some(i)
+                } else {
+                    label == current
+                };
                 let coming_soon =
                     sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
                 let tag = book_label(&label).1.map(str::to_owned);
