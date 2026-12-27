@@ -1,6 +1,6 @@
 # Checks and simulations on GitHub
 
-Two workflows run on GitHub's standard runners, which cost nothing for a public repository. Neither has secrets or
+Three workflows run on GitHub's standard runners, which cost nothing for a public repository. None has secrets or
 deploys anything. Everything you push, and every log and result, is public.
 
 Performance numbers don't come from here: the runners differ from one to the next.
@@ -46,6 +46,21 @@ party suite.
 The job **All release checks** is green only if every other job is. That is the one to quote, with its commit.
 
 A suite that fails once and passes on a repeat is still a finding: write down which one and what it said.
+
+## Live walk
+
+`.github/workflows/live-walk.yml` checks the live site after a deployment. Two browsers play a Live Trial against each
+other and, in a second job, a short turn match. Each time one of them loses its connection and comes back. It is green
+only if both pages end with the same result and the same state. Start it by hand as soon as `main` is pushed:
+
+```sh
+gh workflow run live-walk.yml                      # the newest commit on main
+gh workflow run live-walk.yml -f commit=f6327c50   # or the one whose deployment you mean
+```
+
+It waits for the deployment of that commit (about 13 minutes), then takes about 10 minutes, most of it fetching the shell. If the first job is red, the
+deployment failed, never came, or a later one has replaced it; the message says which. If a match is red, its log and
+pictures are in `live-walk-live` or `live-walk-turns` for 3 days. The matches use rooms of their own on the public server.
 
 ## Simulations
 
