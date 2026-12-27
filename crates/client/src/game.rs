@@ -354,7 +354,7 @@ fn resize_world(
             *fire = data.as_ref().is_some_and(|d| {
                 let lit = |m: sim::MatId| {
                     let m = d.tables.mat(m);
-                    m.is_some_and(|m| m.tags.contains(sim::MatTags::IGNITER))
+                    m.is_some_and(|m| m.tags.contains(sim::tables::MatTags::IGNITER))
                 };
                 source.cells().iter().any(|c| lit(c.mat))
             });
