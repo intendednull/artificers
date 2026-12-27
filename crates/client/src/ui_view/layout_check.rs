@@ -156,6 +156,83 @@ fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
     }
 }
 
+/// The old centered label lost both the price and half the range at 667.
+#[test]
+fn phone_cast_line_keeps_whole_facts_beside_power() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut core = core::Core::with_mode(Mode::Real);
+    core.layout_override = Some(LayoutMode::CompactTouch);
+    core.manual_clock = true;
+    core::with(|c| *c = core);
+    let mut app = phone(Vec2::new(844., 390.), SafeAreaInsets::default());
+    let stats = "7 pts · Hit 12 · Lightning 10/s · Every 3rd turn/1.8s · Reach 147px";
+    // The bars sit between the touch controls (124 and 98 px).
+    for width in [667. - 88., 667., 844.] {
+        let plate = app
+            .world_mut()
+            .run_system_once(move |mut commands: Commands, theme: Res<Theme>| {
+                let mut plate = Entity::PLACEHOLDER;
+                commands
+                    .spawn(Node {
+                        width: Val::Px(width - 124. - 98.),
+                        column_gap: Val::Px(3.),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    })
+                    .with_children(|bars| {
+                        bars.spawn(Node {
+                            width: Val::Px(86.),
+                            flex_shrink: 0.,
+                            ..default()
+                        });
+                        plate = bars
+                            .spawn(view::spell_plate(true))
+                            .with_children(|row| {
+                                view::phone_cast_line(row, &theme, stats);
+                                row.spawn((Text::new("Lightning Line"), theme.body_font_px(11.)));
+                            })
+                            .id();
+                    });
+                plate
+            })
+            .unwrap();
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world();
+        let bounds = |id| {
+            rect_of(
+                world.get::<ComputedNode>(id).unwrap(),
+                world.get::<UiGlobalTransform>(id).unwrap(),
+            )
+        };
+        let row = world.get::<Children>(plate).unwrap()[0];
+        let clip = bounds(row);
+        let mut visible = Vec::new();
+        for child in world.get::<Children>(row).unwrap().iter() {
+            let fact = bounds(child);
+            if fact.min.y >= clip.max.y {
+                continue;
+            }
+            let label = world.get::<Text>(child).unwrap().as_str();
+            assert!(
+                clip.contains(fact.min) && clip.contains(fact.max),
+                "{width} {label} {fact:?} outside {clip:?}"
+            );
+            visible.push(label);
+        }
+        assert!(
+            visible.starts_with(&["7 pts", "· Hit 12", "· Lightning 10/s"]),
+            "{width}: {visible:?}"
+        );
+        assert_eq!(
+            visible.contains(&"· Reach 147px"),
+            width >= 667.,
+            "{width}: {visible:?}"
+        );
+    }
+}
+
 fn watching_phones(check: impl Fn(&App, &BTreeMap<QaId, ui::Rect>)) {
     let mut core = core::Core::with_mode(Mode::Real);
     crate::play::tests::quick_duel(&mut core, 0);

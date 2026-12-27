@@ -97,7 +97,7 @@ impl Comparison {
             }
         }
         Some(if compact {
-            format!("{price} · {turns}/{live} · Hit {hit} · {size}")
+            format!("{price} · Hit {hit} · {turns}/{live} · {size}")
         } else {
             format!(
                 "{price} · {} · {}Hit {hit} · {size}",
