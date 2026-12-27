@@ -5049,8 +5049,10 @@ fn spawn_artificer_row(
             if let Some((stain_id, stain_node)) = stain_item {
                 let stain = stain_node.value.clone().unwrap_or_default();
                 let sc = t.stain_color(&stain);
-                // Beside the lives of a Live Trial only the picture has room, as in a longer list.
-                let picture = compact && lives_item.is_some();
+                // Beside the lives of a Live Trial, on a narrow phone or for the longest word only the
+                // picture has room, as in a longer list.
+                let narrow = ctx.usable_viewport().x < 640.;
+                let picture = compact && (lives_item.is_some() || narrow || stain.len() > 9);
                 let mut e = stats.spawn((
                     Node {
                         padding: UiRect::axes(

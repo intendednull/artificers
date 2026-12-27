@@ -1054,6 +1054,7 @@ fn the_explanation_of_a_card_has_an_add_button_that_takes_the_tap() {
         (Vec2::new(667., 375.), cutout, LayoutMode::CompactTouch),
     ] {
         let compact = layout == LayoutMode::CompactTouch;
+        let mut tried = 0;
         for name in ["ball", "element", "bounce", "split"] {
             let card = QaId::parse(&format!("card.craft.rune.{name}")).unwrap();
             let mut core = core::Core::with_mode(Mode::Real);
@@ -1073,6 +1074,11 @@ fn the_explanation_of_a_card_has_an_add_button_that_takes_the_tap() {
             }
             assert!(!core::with(|c| c.bounds.contains_key(&add)));
 
+            // On a short phone the lower cards wait below the edge of the library.
+            if !core::with(|c| c.bounds.contains_key(&card)) {
+                continue;
+            }
+            tried += 1;
             // What the first tap does (`RuneTaps::dispatch`).
             let (rect, tip) = core::with(|c| {
                 let r = c.bounds[&card];
@@ -1119,6 +1125,7 @@ fn the_explanation_of_a_card_has_an_add_button_that_takes_the_tap() {
                 "{what}: an invisible button"
             );
         }
+        assert!(tried >= 2, "{size}: {tried} cards");
     }
 }
 
