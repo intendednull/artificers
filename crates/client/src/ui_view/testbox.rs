@@ -363,7 +363,11 @@ impl LiveTestbox {
         if let Some(input) = self.sim.as_ref().and_then(trap::return_control) {
             self.step_sim_only(input);
         }
-        self.walk = self.sim.as_ref().map(trap::Walk::before_cast).unwrap_or_default();
+        self.walk = self
+            .sim
+            .as_ref()
+            .map(trap::Walk::before_cast)
+            .unwrap_or_default();
         self.last_aim = aim;
         self.last_power = power;
         self.ticks_since_fire = 0;

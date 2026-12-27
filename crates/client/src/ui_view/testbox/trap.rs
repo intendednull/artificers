@@ -23,9 +23,8 @@ pub(super) fn starts_with_mine(tables: &Tables, spell: &SpellRef) -> bool {
         let module = tables.modules.get(usize::from(rune.module))?;
         matches!(module.kind, ModuleKind::Delivery(_)).then_some(index)
     });
-    first.is_some_and(|index| {
-        sim::emitter_kind(tables, &spell.0, index) == Some(DeliveryKind::Mine)
-    })
+    first
+        .is_some_and(|index| sim::emitter_kind(tables, &spell.0, index) == Some(DeliveryKind::Mine))
 }
 
 fn control(id: ArtificerId) -> Act {
@@ -33,7 +32,9 @@ fn control(id: ArtificerId) -> Act {
 }
 
 pub(super) fn return_control(sim: &Sim) -> Option<TickInput> {
-    (sim.turn().active_artificer == Some(DUMMY) && sim.artificers().first().is_some_and(|a| a.alive)).then(|| TickInput {
+    (sim.turn().active_artificer == Some(DUMMY)
+        && sim.artificers().first().is_some_and(|a| a.alive))
+    .then(|| TickInput {
         act: Some(control(CASTER)),
         ..default()
     })
@@ -42,10 +43,20 @@ pub(super) fn return_control(sim: &Sim) -> Option<TickInput> {
 impl Walk {
     pub(super) fn before_cast(sim: &Sim) -> Self {
         // Manual shots can share a cavern. Include mines still in flight.
-        let previous = sim.body_adornments().filter(|b| b.mine).map(|b| Trap::Mine(b.id))
-            .chain(sim.pending_triggers().filter(|t| !t.on_expire).map(|t| Trap::Sensor(t.id)))
+        let previous = sim
+            .body_adornments()
+            .filter(|b| b.mine)
+            .map(|b| Trap::Mine(b.id))
+            .chain(
+                sim.pending_triggers()
+                    .filter(|t| !t.on_expire)
+                    .map(|t| Trap::Sensor(t.id)),
+            )
             .collect();
-        Self { previous, approach: None }
+        Self {
+            previous,
+            approach: None,
+        }
     }
 
     pub(super) fn input(&mut self, sim: &Sim, elapsed: u32, aim: u16) -> TickInput {
@@ -66,16 +77,23 @@ impl Walk {
     }
 
     fn approach(&mut self, sim: &Sim) -> Option<u8> {
-        let mut waiting = sim.body_adornments()
+        let mut waiting = sim
+            .body_adornments()
             .filter(|b| b.mine && b.planted && b.sensor_armed)
             .map(|b| (Trap::Mine(b.id), b.at.x))
-            .chain(sim.pending_triggers().filter(|t| !t.on_expire).map(|t| (Trap::Sensor(t.id), t.at.x)));
+            .chain(
+                sim.pending_triggers()
+                    .filter(|t| !t.on_expire)
+                    .map(|t| (Trap::Sensor(t.id), t.at.x)),
+            );
         let (trap, x) = waiting.find(|(id, _)| match self.approach {
             Some((target, _)) => *id == target,
             None => !self.previous.contains(id),
         })?;
         let actors = sim.artificers();
-        let [caster, dummy] = actors.as_slice() else { return None };
+        let [caster, dummy] = actors.as_slice() else {
+            return None;
+        };
         if !caster.alive || !dummy.alive {
             return None;
         }
@@ -119,10 +137,17 @@ mod tests {
             tb.step_one_tick();
             assert_eq!(world(&tb).artificers()[1].pos.x, start);
         }
-        let mine = world(&tb).body_adornments().find(|b| b.mine && b.planted).unwrap();
+        let mine = world(&tb)
+            .body_adornments()
+            .find(|b| b.mine && b.planted)
+            .unwrap();
         for _ in 0..120 {
             tb.step_one_tick();
-            if tb.events.iter().any(|e| matches!(e, SimEvent::Impact { body, .. } if body.0 == mine.id)) {
+            if tb
+                .events
+                .iter()
+                .any(|e| matches!(e, SimEvent::Impact { body, .. } if body.0 == mine.id))
+            {
                 assert!(world(&tb).artificers()[1].pos.x < start);
                 assert!(tb.dummy_hp < DUMMY_HP);
                 tb.step_one_tick();
@@ -130,7 +155,11 @@ mod tests {
                 return;
             }
         }
-        panic!("mine at {:?}, dummy at {:?}", mine.at, world(&tb).artificers()[1].pos);
+        panic!(
+            "mine at {:?}, dummy at {:?}",
+            mine.at,
+            world(&tb).artificers()[1].pos
+        );
     }
 
     #[test]
@@ -145,19 +174,63 @@ mod tests {
         }
         assert_eq!(world(&tb).turn().active_artificer, Some(DUMMY));
         tb.cast_now(16384, 80);
-        assert!(tb.events.iter().any(|e| matches!(e, SimEvent::Cast { artificer: CASTER, .. })));
+        assert!(tb.events.iter().any(|e| matches!(
+            e,
+            SimEvent::Cast {
+                artificer: CASTER,
+                ..
+            }
+        )));
         assert_eq!(world(&tb).turn().active_artificer, Some(CASTER));
         // The old floor mine is still there. Only the new ceiling mine is eligible.
         let old = world(&tb).body_adornments().find(|b| b.planted).unwrap().id;
         assert!(tb.walk.previous.contains(&Trap::Mine(old)));
-        for _ in 0..SETTLE_TICKS { tb.step_one_tick(); }
+        for _ in 0..SETTLE_TICKS {
+            tb.step_one_tick();
+        }
         assert_eq!(world(&tb).turn().active_artificer, Some(CASTER));
-        assert!(world(&tb).body_adornments().any(|b| b.mine && b.sensor_armed));
+        assert!(
+            world(&tb)
+                .body_adornments()
+                .any(|b| b.mine && b.sensor_armed)
+        );
+    }
+
+    #[test]
+    fn a_waiting_wire_releases_its_payload_on_contact() {
+        let mut tb = preview("brush:Water when_near ball");
+        let stroke = sim::Stroke::from_slice(&[(70, 89), (72, 89)]).unwrap();
+        tb.ticks_since_fire = 0;
+        tb.step_sim_only(TickInput {
+            act: Some(Act::CastStroke { slot: 0, stroke }),
+            ..default()
+        });
+        for _ in 0..55 {
+            tb.step_one_tick();
+        }
+        assert!(world(&tb).pending_triggers().any(|t| !t.on_expire));
+        for _ in 0..90 {
+            tb.step_one_tick();
+            if tb
+                .events
+                .iter()
+                .any(|e| matches!(e, SimEvent::BodySpawned { .. }))
+            {
+                assert!(world(&tb).pending_triggers().next().is_none());
+                assert_eq!(world(&tb).turn().active_artificer, Some(DUMMY));
+                return;
+            }
+        }
+        panic!("the wire never fired");
     }
 
     #[test]
     fn no_walk_for_an_ordinary_shot_or_expiry() {
-        for recipe in ["ball", "line repulsion on_expire ball", "ball timed_fuse gas"] {
+        for recipe in [
+            "ball",
+            "line repulsion on_expire ball",
+            "ball timed_fuse gas",
+        ] {
             let mut tb = preview(recipe);
             tb.cast_now(0, 55);
             for _ in 0..SETTLE_TICKS {
