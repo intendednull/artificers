@@ -1410,3 +1410,207 @@ fn digits_review_no_number_mixes_bold_and_thin() {
     );
     assert!(lost.is_empty());
 }
+
+/// Review: figures beside each other, at every size that is redrawn. No two may touch or cover.
+#[test]
+fn digits_review_neighbours_never_touch_on_a_sharp_screen() {
+    use bevy::text::TextLayoutInfo;
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.manual_clock = true;
+    core::with(|core| *core = c);
+    let mut app = phone(Vec2::new(667., 375.), SafeAreaInsets::default());
+    let sharp = 2f32;
+    let mut cameras = app.world_mut().query::<&mut Camera>();
+    for mut camera in cameras.iter_mut(app.world_mut()) {
+        let info = camera.computed.target_info.as_mut().unwrap();
+        info.scale_factor = sharp;
+        info.physical_size = (Vec2::new(667., 375.) * sharp).as_uvec2();
+    }
+    let theme = app.world().resource::<Theme>().clone();
+    let sheet = digits::atlas();
+    let lit = |r: Rect| -> Option<(f32, f32)> {
+        let on = |x: u32| {
+            (r.min.y as u32..r.max.y as u32)
+                .any(|y| sheet.pixel_bytes(UVec3::new(x, y, 0)).unwrap()[3] > 0)
+        };
+        let xs: Vec<u32> = (r.min.x as u32..r.max.x as u32)
+            .filter(|x| on(*x))
+            .collect();
+        Some((
+            *xs.first()? as f32 - r.min.x,
+            *xs.last()? as f32 + 1. - r.min.x,
+        ))
+    };
+    let marks = "0123456789/%";
+    let pairs: String = marks
+        .chars()
+        .flat_map(|a| marks.chars().map(move |b| format!("{a}{b} ")))
+        .collect();
+    let mut labels = vec![];
+    for (face, heads) in [("body", false), ("header", true)] {
+        for half in 16..=40 {
+            let px = half as f32 / 2.;
+            let font = if heads {
+                theme.header_font_px(px)
+            } else {
+                theme.body_font_px(px)
+            };
+            let id = app
+                .world_mut()
+                .spawn((Text::new(pairs.clone()), font, TextLayout::no_wrap()))
+                .id();
+            labels.push((id, face, px));
+        }
+    }
+    for _ in 0..3 {
+        app.update();
+    }
+    let text = pairs.as_bytes();
+    let mut faults = 0;
+    for (id, face, px) in labels {
+        let info = app.world().get::<TextLayoutInfo>(id).unwrap();
+        let (mut covers, mut touches, mut examples, mut swapped) = (0, 0, vec![], 0);
+        for k in (0..info.glyphs.len() - 1).step_by(3) {
+            let span = |g: &bevy::text::PositionedGlyph| {
+                (g.atlas_info.texture == theme.figures.id()).then(|| {
+                    let left = g.position.x - g.atlas_info.rect.width() / 2.;
+                    let (a, b) = lit(g.atlas_info.rect).unwrap();
+                    (left + a, left + b)
+                })
+            };
+            let (Some(a), Some(b)) = (span(&info.glyphs[k]), span(&info.glyphs[k + 1])) else {
+                continue;
+            };
+            swapped += 1;
+            let gap = b.0 - a.1;
+            if gap < 0. {
+                covers += 1;
+            } else if gap < 1. {
+                touches += 1;
+            }
+            if gap < 1. && examples.len() < 8 {
+                examples.push(format!("{}{}:{gap}", text[k] as char, text[k + 1] as char));
+            }
+        }
+        faults += covers + touches;
+        println!(
+            "GAP x{sharp} {face} {px}: {swapped} pairs, {covers} cover, {touches} touch {examples:?}"
+        );
+    }
+    assert_eq!(faults, 0);
+}
+
+/// Review: health and the turn timer from 1 to 120. A number is all bold or all thin.
+#[test]
+fn digits_review_slim_roster_keeps_health_bold_in_its_slot() {
+    use bevy::text::TextLayoutInfo;
+    let mut core = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut core, 0);
+    for _ in 0..4000 {
+        if core.shell.model.my_turn() {
+            break;
+        }
+        core.tick(16);
+    }
+    core.manual_clock = true;
+    let playing = core.shell.model.hud_facts().clone();
+    core::with(|c| *c = core);
+    let mut lost = vec![];
+    for (layout, size) in [
+        (LayoutMode::CompactTouch, Vec2::new(667., 375.)),
+        (LayoutMode::Desktop, Vec2::new(1280., 720.)),
+    ] {
+        core::with(|c| {
+            c.layout_override = Some(layout);
+            c.shell.set_layout(layout);
+            c.synced = false;
+        });
+        let mut app = phone(size, SafeAreaInsets::default());
+        for (hp, secs) in (1..=120).map(|n| (n, n as u32)) {
+            let mut facts = playing.clone();
+            facts.phase = Some(sim::TurnPhase::Action);
+            facts.ticks_left = Some(secs * 60);
+            let one = facts.artificers[1].clone();
+            for id in 2..6 {
+                facts.artificers.push(ui::HudArtificer {
+                    id: sim::ArtificerId(id),
+                    team: sim::TeamId(id),
+                    seat: Some(sim::SeatId(id)),
+                    ..one.clone()
+                });
+            }
+            for a in &mut facts.artificers {
+                a.hp = hp;
+            }
+            core::with(|c| {
+                c.shell.model.update(UiAction::HudFacts(Box::new(facts)));
+            });
+            for _ in 0..4 {
+                app.update();
+            }
+            let world = app.world_mut();
+            let sheet = world.resource::<Theme>().figures.id();
+            let mut q = world.query::<(&Bind, &Text, &TextLayoutInfo, &ChildOf)>();
+            let found: Vec<_> = q
+                .iter(world)
+                .filter(|(b, x, _, _)| {
+                    let id = b.id.as_str();
+                    (id == "hud.timer.turn" || id.ends_with(".hp"))
+                        && x.0.contains(|c: char| c.is_ascii_digit())
+                })
+                .map(|(b, x, info, p)| {
+                    let faces: String =
+                        x.0.bytes()
+                            .zip(&info.glyphs)
+                            .filter(|(c, _)| c.is_ascii_digit())
+                            .map(|(_, g)| {
+                                if g.atlas_info.texture != sheet {
+                                    '?'
+                                } else if digits::bold_ink(g.atlas_info.rect) {
+                                    'B'
+                                } else {
+                                    'n'
+                                }
+                            })
+                            .collect();
+                    let room = world.get::<ComputedNode>(p.parent()).unwrap().size.x;
+                    let (lo, hi) = info.glyphs.iter().fold((f32::MAX, 0f32), |(lo, hi), g| {
+                        (
+                            lo.min(g.position.x - g.atlas_info.rect.width() / 2.),
+                            hi.max(g.position.x + g.atlas_info.rect.width() / 2.),
+                        )
+                    });
+                    if hp == 120 || hp == 88 || hp == 7 {
+                        println!(
+                            "MIXED {layout:?} {} {:?} {faces} room {room} ink {lo}..{hi}",
+                            b.id, x.0
+                        );
+                    }
+                    assert!(
+                        !b.id.as_str().ends_with(".hp") || hi - lo <= room,
+                        "{:?} {room} {lo} {hi}",
+                        x.0
+                    );
+                    (b.id.to_string(), x.0.clone(), faces)
+                })
+                .collect();
+            assert!(!found.is_empty());
+            for (id, text, faces) in found {
+                if faces.contains(['n', '?']) {
+                    lost.push(format!(
+                        "{layout:?} {} {text}={faces}",
+                        if id.ends_with("hp") { "hp" } else { "timer" }
+                    ));
+                }
+            }
+        }
+    }
+    lost.dedup();
+    println!(
+        "MIXED {} numbers not all bold: {:?}",
+        lost.len(),
+        &lost[..lost.len().min(60)]
+    );
+    assert!(lost.is_empty());
+}
