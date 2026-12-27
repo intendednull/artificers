@@ -72,9 +72,9 @@ export async function walkTopRow({send, ui, synced, runStep, sleep, shot, W, H, 
   try {
     for (const [width, side, count] of [[740, 59, 3], [640, 59, 4], [740, 34, 0]]) {
       await send('Emulation.setDeviceMetricsOverride', {width, height: 360, deviceScaleFactor: 1, mobile: true});
-      await send('Emulation.setSafeAreaInsetsOverride', {insets: {top: 0, right: side, bottom: 0, left: side}});
       await sleep(400);
       await ui('cmd', {reset: {relay_down: false, real: true, layout: 'compact_touch'}});
+      await ui('cmd', {safe_area: {top: 0, right: side, bottom: 0, left: side}});
       await runStep({do: 'click', id: 'station.hub.crafting'});
       const at = `${width} px with ${side} px cutouts`;
       let {nodes} = await state();
@@ -83,6 +83,7 @@ export async function walkTopRow({send, ui, synced, runStep, sleep, shot, W, H, 
         need(b && b.x >= side && b.x + b.w <= width - side, `${at}: ${id} at ${JSON.stringify(b)}`);
       }
       need(!!nodes[MORE] === count > 0, `${at}: More is ${nodes[MORE] ? '' : 'not '}there`);
+      await shot(`top-${width}-${side}`);
       if (count) {
         await runStep({do: 'click', id: MORE});
         await synced();
@@ -99,7 +100,7 @@ export async function walkTopRow({send, ui, synced, runStep, sleep, shot, W, H, 
       console.log(`top row at ${at}: Back and Save free, ${count} tools behind More`);
     }
   } finally {
-    await send('Emulation.setSafeAreaInsetsOverride', {insets: safeArea ?? {top: 0, right: 0, bottom: 0, left: 0}});
+    await ui('cmd', {safe_area: safeArea ?? {top: 0, right: 0, bottom: 0, left: 0}});
     await send('Emulation.setDeviceMetricsOverride', {width: W, height: H, deviceScaleFactor: 1, mobile: true});
   }
 }
