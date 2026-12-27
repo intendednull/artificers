@@ -19,6 +19,7 @@ room code. Removing the last owned lobby seat could also leave a hidden connecti
 must never inherit a rival's casting HUD. Check `a_watcher_has_no_spell_row_no_aim_and_no_cooldowns`
 and the friends walks.
 
+- **Stacks in a crowded Live Trial.** Standing in a hazard left several half-second totals over one player. `type_deltas_stack_by_victim_and_sim_tick_only` checks the same sprite survives repeated ticks while the signs and total reset. Recheck a moving player through a mixed cloud.
 - **First cast on a phone.** The five-type strip overlapped the casting hint at 844×390 and 667×375. Keep both rectangles clear of each other and of adjacent players. Covered by `damage_keeps_the_first_cast_hint_and_adjacent_players_clear`.
 - **Charged mist on spell cards.** The card multiplied the discharge by the tick rate and showed that as continuous exposure. Check passive contact against `CHARGED_MIST` with the Wet modifier and the separate discharge against `FOG_LIGHTNING`. Covered by `a_card_names_what_goes_on_hurting`.
 - **Stranded without fuel (#33ef8500).** An empty tank left no way up. Check a jump from the ground, off a ledge, on landing and in water, on every input. A tap must not burn fuel and a held press must still fly.
