@@ -11,6 +11,11 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **v0.42.0 (SIM 42, protocol 8)** is live since 2026-12-26. It holds these and everything the browser got since v0.41.0, listed below.
 
+- **One list of books, with room for 128** (2026-12-26). The Workshop opens with the five ready-made books, and every book can be changed, renamed, copied, moved and removed. An untouched
+  ready-made book follows changes to its recipes; an edited one is the player's own, and Reset or Add again brings the original back. The limit of 128 counts every book in the list, and
+  comes from the profile format: an older client refuses a profile with more. An import or a shared spell that doesn't fit never replaces a book. The equipped book is saved now, and the
+  Lab, the lobby and the Workshop agree on it. Order and equipped book are in profile field 6 ([format](handoff/profiles-spec.md)). Tested with profiles that the client before this one
+  wrote, and with that client opening and saving a list of 62 books: nothing was lost or reordered. Pictures and a reload with 3, 12 and 60 books: `ui-walk.mjs --books [--mobile]`.
 - **What a caster throws flies through embers in the air** ([rule](emitter-spellcraft.md)). The first ray of an exploding Fan used to throw up embers that set off
   the other rays. Payloads still go off in the embers of their carrier, and embers that rest on something stop every shot. It is the only change to the rules.
 - **The game says how to cast** (from a play-through with a friend's link). Until a device has cast once, a line stands over the player's own Artificer: "Pull back anywhere, let go to
