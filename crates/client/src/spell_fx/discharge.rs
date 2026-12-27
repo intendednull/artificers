@@ -454,4 +454,232 @@ mod tests {
         }
         assert!(bolts > 0, "{casts:?}");
     }
+
+    // ---- review probe, throwaway
+    use sim::{Act, Level, MatchInit, MatchMode, Sim, TickInput, WindPreset};
+    fn arena(specs: &[&str], pit: Option<&str>) -> (std::sync::Arc<sim::Tables>, Sim) {
+        let data = crate::scene::GameData::load().unwrap();
+        let t = data.tables.clone();
+        let mut init = MatchInit::duel(33, &t);
+        init.config.mode = MatchMode::Sandbox;
+        init.config.wind = WindPreset::Calm;
+        init.level = Level::flat(512, 288);
+        init.level.cells[181 * 512..].fill(sim::MatId(1));
+        init.level.spawns = vec![(32, 180)];
+        if let Some(m) = pit {
+            for y in 181..184 {
+                for x in 10..60 {
+                    init.level.cells[y * 512 + x] = data.mat(m);
+                }
+            }
+        }
+        init.seats.truncate(1);
+        let book = &mut init.seats[0].spellbook;
+        for slot in book.spells.iter_mut().chain(&mut book.ultimates) {
+            slot.0.clear();
+        }
+        for (i, spec) in specs.iter().enumerate() {
+            book.spells[i] = content::starter::recipe(&t, i, spec).unwrap();
+        }
+        let sim = Sim::new(t.clone(), &init).unwrap();
+        (t, sim)
+    }
+    fn go(sim: &mut Sim, act: Option<Act>) -> Vec<SimEvent> {
+        let mut ev = vec![];
+        sim.tick(
+            TickInput {
+                act,
+                ..Default::default()
+            },
+            &mut ev,
+        );
+        ev
+    }
+    fn cast(slot: u8) -> Option<Act> {
+        Some(Act::Cast { slot, power: 100 })
+    }
+
+    #[test]
+    fn review_probe_discharge() {
+        use std::fmt::Write;
+        let mut out = String::new();
+        let delays = [0usize, 1, 2, 3, 5, 7, 10, 13, 15, 16, 17, 20, 30, 43];
+        for gas in [
+            "gas element:Electricity duration_up",
+            "gas element:Electricity",
+            "gas element:Acid duration_up",
+        ] {
+            for blow in [false, true] {
+                let (t, mut sim) = arena(&[gas, "line element:Electricity range_up"], None);
+                go(
+                    &mut sim,
+                    Some(Act::Sandbox(sim::SandboxOp::NoCooldowns(true))),
+                );
+                for _ in 0..35 {
+                    go(&mut sim, None);
+                }
+                go(&mut sim, cast(0));
+                let _ = writeln!(out, "== {gas} blow={blow} delays {delays:?}");
+                let mut seen = vec![(0, 0); delays.len()];
+                let mut false_pos = vec![0; delays.len()];
+                let mut never = 0;
+                for k in 1..700 {
+                    if blow && k % 60 == 50 {
+                        go(&mut sim, Some(Act::Swift { power: 100 }));
+                    } else {
+                        go(&mut sim, None);
+                    }
+                    if k % 7 != 0 {
+                        continue;
+                    }
+                    let mut s = Sim::restore(t.clone(), &sim.snapshot()).unwrap();
+                    let before = s.gas_snapshot();
+                    let ev = go(&mut s, cast(1));
+                    let Some(line) = s.recent_lines().find(|l| l.lightning) else {
+                        never += 1;
+                        continue;
+                    };
+                    let _ = line;
+                    let (truth, brine) = match (before, s.gas_snapshot()) {
+                        (Some(a), Some(b)) => (
+                            (0..a.gust.len())
+                                .filter(|&i| b.gust[i].saturating_sub(a.gust[i]) >= 1200)
+                                .count(),
+                            a.brine.iter().copied().max().unwrap(),
+                        ),
+                        _ => (0, 0),
+                    };
+                    let mut row = String::new();
+                    for d in 0..=43usize {
+                        if d > 0 {
+                            go(&mut s, None);
+                        }
+                        let Some(j) = delays.iter().position(|&x| x == d) else {
+                            continue;
+                        };
+                        let mut fx = Discharges::default();
+                        let mut rays = vec![];
+                        fx.rays(
+                            &ev,
+                            |id| s.recent_lines().any(|l| l.body == id && l.lightning),
+                            &mut rays,
+                        );
+                        if let Some(g) = s.gas_snapshot() {
+                            fx.strike(&g, (512, 288), &rays);
+                        }
+                        let n = fx.waves.first().map_or(0, |w| w.cells.len());
+                        if truth > 0 {
+                            seen[j].1 += 1;
+                            seen[j].0 += usize::from(n > 0);
+                        } else {
+                            false_pos[j] += usize::from(n > 0);
+                        }
+                        let _ = write!(row, " {n}");
+                    }
+                    if k % 49 == 0 {
+                        let _ = writeln!(out, "k{k} brine{brine} truth{truth}:{row}");
+                    }
+                }
+                let _ = writeln!(
+                    out,
+                    "FOUND of real, by delay {seen:?}\nINVENTED {false_pos:?} no-line {never}"
+                );
+            }
+        }
+        // Quads of the largest waves.
+        for size in [(512u16, 288u16), (1024, 576)] {
+            let mut g = GasSnapshot {
+                w: 64,
+                h: 36,
+                tick: 0,
+                vx: vec![],
+                vy: vec![],
+                neutral: vec![],
+                ether: vec![],
+                flame: vec![],
+                steam: vec![],
+                miasma: vec![],
+                flavor: vec![],
+                gust: vec![2000; 2304],
+                brine: vec![700; 2304],
+            };
+            for y in [8usize, 17, 26] {
+                for x in 0..64 {
+                    g.brine[y * 64 + x] = 0;
+                }
+            }
+            let mut fx = Discharges::default();
+            let cy = f32::from(size.1) / 36.;
+            let rays: Vec<_> = [4., 13., 22., 31.]
+                .iter()
+                .map(|r| {
+                    let p = Vec2::new(f32::from(size.0) / 2., r * cy);
+                    (p, p)
+                })
+                .collect();
+            fx.strike(&g, size, &rays);
+            let mut most = 0;
+            let mut quiet = 0;
+            for _ in 0..28 {
+                let mut n = 0;
+                fx.draw(false, &mut |_, _, _, _, _| n += 1);
+                most = most.max(n);
+                let mut n = 0;
+                fx.draw(true, &mut |_, _, _, _, _| n += 1);
+                quiet = quiet.max(n);
+                fx.advance(1. / 60., false);
+            }
+            let cells: Vec<_> = fx.waves.iter().map(|w| w.cells.len()).collect();
+            let _ = writeln!(
+                out,
+                "QUADS {size:?} cells {cells:?} most {most} quiet {quiet}"
+            );
+        }
+        panic!("{out}");
+    }
+
+    #[test]
+    fn review_probe_together() {
+        use std::fmt::Write;
+        let mut out = String::new();
+        for (pit, spec) in [
+            (None, "gas element:Electricity duration_up"),
+            (Some("Lava"), "gas element:Electricity duration_up"),
+            (Some("Acid"), "gas element:Electricity duration_up"),
+            (Some("Lava"), "gas element:Water duration_up"),
+            (Some("Lava"), "gas element:Slime duration_up"),
+        ] {
+            let (_, mut sim) = arena(&[spec], pit);
+            go(
+                &mut sim,
+                Some(Act::Sandbox(sim::SandboxOp::NoCooldowns(true))),
+            );
+            let _ = writeln!(out, "== pit {pit:?} {spec}");
+            for tick in 0..300 {
+                // Recast often, so the cloud stays round the caster.
+                let act = (tick >= 75 && tick % 40 == 0).then(|| Act::Cast {
+                    slot: 0,
+                    power: 100,
+                });
+                let ev = go(&mut sim, act);
+                let hits: Vec<_> = ev
+                    .iter()
+                    .filter_map(|e| match *e {
+                        SimEvent::Damage {
+                            amount,
+                            kind,
+                            ticked,
+                            ..
+                        } => Some((kind, amount, ticked)),
+                        _ => None,
+                    })
+                    .collect();
+                if !hits.is_empty() {
+                    let st: Vec<_> = sim.artificers().iter().map(|a| (a.hp, a.pos)).collect();
+                    let _ = writeln!(out, "t{tick} {hits:?} {st:?}");
+                }
+            }
+        }
+        panic!("{out}");
+    }
 }
