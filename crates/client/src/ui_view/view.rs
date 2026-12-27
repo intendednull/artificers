@@ -203,6 +203,15 @@ impl BuildCtx<'_> {
         self.layout == LayoutMode::CompactTouch
     }
 
+    /// Where the player scrolled to, or `start` until then.
+    pub(super) fn scroll_or(&self, key: &'static str, start: f32) -> ScrollPosition {
+        if self.scroll_offsets.contains_key(key) {
+            self.scroll_pos(key)
+        } else {
+            ScrollPosition(Vec2::new(0.0, start.max(0.0)))
+        }
+    }
+
     pub(super) fn scroll_pos(&self, key: &'static str) -> ScrollPosition {
         ScrollPosition(Vec2::new(
             0.0,
@@ -2944,7 +2953,7 @@ fn spawn_forge_compact_book_tab(
     } else if *id == ui::ids::BTN_CRAFT_BOOKS.id() {
         format!("All {}", n.value.as_deref().unwrap_or(""))
     } else {
-        truncate_chars(&n.label, 8)
+        books::short_name(&n.label)
     };
     let border = if n.selected {
         t.brass_bright
@@ -5972,6 +5981,8 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             (anchor.min.y - est_h - 2.0).clamp(4.0, (usable.y - est_h - 4.0).max(4.0))
         };
         let max_h = (usable.y - top - 4.0).max(48.0);
+        let row = opts.iter().position(|(o, _)| *o == current).unwrap_or(0) / cols;
+        let scroll = ctx.scroll_or("dropdown", row as f32 * 46.0 - max_h / 2.0);
         root.spawn((
             Node {
                 position_type: PositionType::Absolute,
@@ -5994,7 +6005,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             ZIndex(100),
             LAYER_DROPDOWN,
             ScrollClip("dropdown"),
-            ctx.scroll_pos("dropdown"),
+            scroll,
         ))
         .with_children(|list| {
             let pct = match cols {

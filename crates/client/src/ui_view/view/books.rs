@@ -85,6 +85,21 @@ pub(super) fn small_tag(p: &mut ChildSpawnerCommands, t: &Theme, tag: &str) {
     ));
 }
 
+/// A name for the phone's 44 px tabs: up to three short lines, with the number of a copy.
+pub(super) fn short_name(name: &str) -> String {
+    let words: Vec<_> = name
+        .split_whitespace()
+        .map(|w| truncate_chars(w, 7))
+        .collect();
+    let mut lines: Vec<_> = words.iter().take(3).cloned().collect();
+    if words.len() > 3
+        && let Some(last) = words.last().filter(|w| w.starts_with('('))
+    {
+        lines[2].clone_from(last);
+    }
+    lines.join("\n")
+}
+
 /// One book: its picture, name and small tag.
 fn row(
     p: &mut ChildSpawnerCommands,
@@ -326,6 +341,14 @@ pub(super) fn manager(scrim: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &U
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_names_keep_the_number_of_a_copy() {
+        assert_eq!(short_name("Ignis"), "Ignis");
+        assert_eq!(short_name("New book (57)"), "New\nbook\n(57)");
+        assert_eq!(short_name("A long old name (3)"), "A\nlong\n(3)");
+        assert_eq!(short_name("Nightbird").chars().count(), 7);
+    }
 
     #[test]
     fn the_open_book_is_always_in_view() {
