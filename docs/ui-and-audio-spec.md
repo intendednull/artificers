@@ -40,7 +40,7 @@ Picture *Noita*'s volatile elemental sandbox meeting *Hyper Light Drifter* / *Tu
 | `noir.amber_warn` | `#F5AD3B` | Molten amber (P2 accent, P2P fallback badge, Retreat urgency & warnings) |
 
 - **Typography (`content/theme.ron`):** `PixelifySans-Variable.ttf` for crisp UI body/captions; `Jacquard12-Regular.ttf` for display headers until a visually verified carved geometric pixel display font pass runs.
-- **Small figures.** In text through 20 logical px, draw the narrow numbers, percent and slash from `ui_view/digits`. Use the matching S before a digit in labels like S5. Health readings and the turn timer use bold figures where their slot has at least 20 logical px. Content-sized slots keep that weight when the number gets shorter and still fits. Leave the separate three-by-five damage and fuse sprites alone. Preserve all text advances, line breaks and touch bounds.
+- **Small figures.** In text through 20 logical px, draw the narrow numbers, percent and slash from `ui_view/digits`. Use the matching S before a digit in labels like S5. Health readings and the turn timer use bold figures where their slot has at least 20 logical px. Content-sized slots keep that weight when the number gets shorter and still fits. The heading face keeps its own figures from 16 physical px. Leave the separate three-by-five damage and fuse sprites alone. Preserve all text advances, line breaks and touch bounds.
 
 #### B. Physical Material Pixel Ramps (28 IDs — Base + Dither Grain + Emissive)
 Each material hashes `(x, y)` (or carries a 2-bit visual variant) across a 3-tone ramp so solid masses have tactile pixel grain:
@@ -328,7 +328,7 @@ Carries amber privacy subtitle (`"Share P2P codes only with people you trust —
 | `badge.lobby.guidance` | Info Banner | Non-blocking guidance for player count vs map suggestion (`S 2–4 / M 4–8 / L 7–14`), Turn-Based `≥ 7` seats, P2P `> 6` seats, `CompactTouch ≥ 10` seats, or P2P Simultaneous host-trust caveat (`seats-and-keys-spec.md` §1.4) | Never blocks `Start Match` |
 | `list.lobby.players` | Scrollable List | Uncapped seats (up to 32-seat relay ceiling; local player pinned): Artificer miniature, Name, Team Color (`btn.lobby.team.<idx>`), Spellbook (`select.lobby.spellbook.<idx>`), Ready (`badge.lobby.ready.<idx>`), Kick (`btn.lobby.kick.<idx>`), LLM claim token (`readout.lobby.llm_token.<idx>`, `btn.lobby.copy_llm_token.<idx>`) | Disconnected peer shows `badge.lobby.peer_dropped` / Away during `120 s` grace |
 | `btn.lobby.add_bot` | Button (Host) | Adds `Easy Bot` / `Tactical Bot` / `LLM Harness Slot` (LLM slots refused in Live Trial) | Disabled at relay ceiling |
-| `readout.lobby.opening` | Readout | The local starter’s attack, construction and breach, or all seven custom shortcuts. For a known duel arena with its expected gravity and wind, the attack suggests an elevation and power. “Step in” means a short move toward the centre first. | Folds away as the roster grows. Custom terrain, changed physics and other modes show general advice. |
+| `readout.lobby.opening` | Readout | The local starter’s attack, construction and breach, or Gas, Mist and Bolt for Zephyr. Custom books show all seven shortcuts. For a known duel arena with its expected gravity and wind, the attack suggests an elevation and power. “Step in” means a short move toward the centre first. | Folds away as the roster grows. Custom terrain, changed physics and other modes show general advice. |
 | `panel.lobby.arena` | Panel | Selected terrain, spawn points, map tier, dimensions and suggested players. A heavier map gives phone guidance. | Collapses for Match Rules. Guests see custom terrain only after the selected map is received and validated. The guidance never disables Start. |
 | `select.lobby.map` | Select (Host) | Starter arenas or saved `World Canvas` maps (displays size `S/M/L` & suggested players) | Broadcasts custom map blob (`badge.lobby.map_syncing`) |
 | `select.lobby.play_style` | Select (Host) | `Turn-Based` / `Live Trial` / `Simultaneous` (`live-and-wego-spec.md` §0) | — |
@@ -378,7 +378,7 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `select.craft.mat_param` | Sub-Picker | — | Selects bound material for parameterized Runes (`flask`, `material_brush`, `material_trail`, `brimstone_wake`, `alchemical_deluge`, `transmute`) | — |
 | `meter.craft.spell_budget` | Meter | — | **Weight** shows effective weight as a number. Inspect for rune contributions and the Apex minimum | No weight limit |
 | `meter.craft.book_budget` | Meter | — | **Slots** shows occupied spaces on this rail as `n / 5` | Idle runes still occupy space |
-| `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Every turn**, **Every 2nd turn**, **Every 7th turn**, then the Live Trial clock. Below it stand the hit, a blast if there is one, and the strongest source per damage type across all active stages. Name the damage kinds and give a combined rate for two or more kinds that can hurt one player continuously at once. Heavy mists share one channel, so separate their rates with a dot and omit the sum. Ignition and lightning cast through a cloud are separate hits. Pair the open spell’s signs with “Damage types add up. Mix them to hit harder.” | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
+| `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Every turn**, **Every 2nd turn**, **Every 7th turn**, then the Live Trial clock. Below it stand the hit, a blast if there is one, and the strongest source per damage type across all active stages. Name the damage kinds and give a combined rate for two or more kinds that can hurt one player continuously at once. Heavy mists share one channel, so separate their rates with a dot and omit the sum. Ignition and lightning cast through a cloud are separate hits. Pair the open spell’s signs with “Damage types add up. Mix them to hit harder.” When two different shortcuts in the draft make and discharge charged mist, replace that advice on both cards with a short Live tip. Keep the tip on both tabs. An idle rune’s explanation takes priority on the open card. | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
 | `canvas.craft.testbox` | Interactive Sim | Click to fire | Live `160 × 120` micro-sandbox (plus `128 × 96` Artificer Anvil & Magic Hammer reaction scene) | Disabled when active spell has validation errors |
 | `btn.craft.testbox_reset` | Button | — | Resets the testbox arena cleanly | — |
 | `btn.craft.export` | Button | — | Opens `modal.share_code` with `arb2.<hex>` (or `arb3.<hex>` once painted items land) | Blocked if Spellbook invalid |
@@ -506,7 +506,7 @@ On phones the compact lobby identifies each seat by number. With five or six pla
 | `hud.round.counter` | Top Center-Left | `Round N` + Sudden Death countdown (`Lava Tide in 3!` → pulsing `LAVA TIDE ACTIVE!`) |
 | `hud.net.transport` | Top Right; under Feedback and Pause on a phone | `Relay 24ms` (cyan) / `P2P 38ms` (amber) / `Local` (slate) / `Catching up...` |
 | `btn.hud.pause` | Top Right (`Esc`) | Opens `modal.pause` |
-| `hud.dock.spells` | Bottom Center | **7 Spell Cards (`btn.hud.spell.<0..6>`)**: **5 Standard (`0..=4`, keys `1–5`)** + **2 Ultimate (`5..=6`, keys `6/E` & `7/R`, solar-gold / vermilion crown frame)**. Shows item/rune icon, pure Cooldown overlay (`CD: 2`), active border, and chain preview (`hud.selected_spell`). Off-turn dims cleanly. |
+| `hud.dock.spells` | Bottom Center | **7 Spell Cards (`btn.hud.spell.<0..6>`)**: **5 Standard (`0..=4`, keys `1–5`)** + **2 Ultimate (`5..=6`, keys `6/E` & `7/R`, solar-gold / vermilion crown frame)**. Shows item/rune icon, pure Cooldown overlay (`CD: 2`), active border, and chain preview (`hud.selected_spell`). Off-turn dims cleanly. On a phone use up to two lines for a shortcut. Preserve a fitting title. For a long phrase keep words that distinguish the spell from its neighbours. Show the full selected name above the dock. |
 | `btn.hud.utility` | Bottom Left of Dock (`Q`) | **Swift Utility** card showing icon, Cooldown overlay, and `USED` dim state after casting this turn |
 | `hud.bar.hover` | Over your own Artificer | Hover fuel (`0..100`), drawn in the world by `juice/hover.rs` (#65030dcb). It shows while hover is in use or not full and fades once full: cyan, gold when low, a red outline round an empty bar. It moves under the feet near the top HUD and when you aim steeply up. The node stays in the UI tree with its value, but has no box in the dock |
 | `hud.toast.callout` | Upper Center | Highlight callout (`SELF-OWN!`, `CONDUCTED!`, `FLOOR GONE!`, `TOAD DUNK!`, `ALCHEMICAL MASTERPIECE!`) |
@@ -574,7 +574,7 @@ Designed for phone landscape (`844×390` iOS, `800×360` Android) without touchi
 - The deferred profile additions include `select.profile.title`, `list.profile.feats`, `btn.profile.open_data_folder` for native builds and `panel.profile.sync_card` for optional sync.
 - `btn.settings.close` (`Esc`).
 
-#### Watching a turn match
+#### Watching a party match
 
 The Lab follow banner and party panel offer `btn.party.watch` when the party game is watchable.
 The watching HUD keeps the roster, current turn and clock. It omits the dock, Swift, touch controls,
@@ -583,6 +583,13 @@ aim guides and cooldowns. Drag or use the arrow keys to release the camera, then
 `btn.hud.watchers` with a count and plain-text names on inspection or tap.
 After forfeiting a continuing relay match, Keep watching retains the player socket. At the result,
 Join Room takes the viewer to the next party match.
+
+Live Trials show “Live Trial · 5 s behind” and the delayed clock, lives and knockouts.
+During catch-up the heading reports seconds of history left. A viewer never sees a respawn
+picker or an opponent's spell controls. After Watch expires the party names the friend
+in the match and offers the next one. Only near the end of the history ring does it
+say “Almost over · you join the next one”. The summary presence reads
+“Reading the summary”.
 
 #### C. `modal.post_match` (Match Summary & Cast Log)
 - `readout.post.winner` (`"<Name> Prevails!"` or `"Mutual Annihilation — Draw"`, plus local earned Runic Feat title/notification), `list.post.stats` (per-Artificer survival, total damage, chain-reaction damage, self-damage, KOs), `badge.post.highlight`, `panel.post.cast_log` (`All | Highlights | Me`), `btn.post.rematch`, `btn.post.main_menu` (`Exit Simulator` / `Main Menu`).

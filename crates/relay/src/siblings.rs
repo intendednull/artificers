@@ -252,16 +252,19 @@ impl Owners {
     }
 
     /// Confirm ownership before sending the ticket and room key.
-    pub(crate) async fn register_watch(&self, offer: &proto::WatchOffer) -> u16 {
+    pub(crate) async fn register_watch(
+        &self,
+        offer: &proto::WatchOffer,
+    ) -> crate::rooms::WatchReply {
         let code = &offer.room.0;
         let Some(owner) = self.find(code).await else {
-            return 404;
+            return (404, None);
         };
         let Some((_, addr)) = self.cached(code).filter(|(id, _)| *id == owner) else {
-            return 503;
+            return (503, None);
         };
         let Ok(mut stream) = TcpStream::connect(addr).await else {
-            return 503;
+            return (503, None);
         };
         let head = format!(
             "POST /internal/watch-key?room={code} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: 32\r\n\r\n"
@@ -270,14 +273,14 @@ impl Owners {
             || stream.write_all(&offer.ticket.0).await.is_err()
             || stream.write_all(&offer.key.0).await.is_err()
         {
-            return 503;
+            return (503, None);
         }
-        read_http_status(
+        read_watch_reply(
             &mut stream,
             tokio::time::Instant::now() + Duration::from_millis(1500),
         )
         .await
-        .unwrap_or(503)
+        .unwrap_or((503, None))
     }
 
     /// Single-pass lookup (fast path for room-code collision checks during `POST /api/rooms`).
@@ -393,6 +396,41 @@ async fn post_adopt(addr: SocketAddr, path: &str, body: &[u8], timeout: Duration
         (Ok(Ok(())), Some(200)) => AdoptOutcome::Adopted,
         (_, Some(code)) if code != 200 => AdoptOutcome::Refused,
         _ => AdoptOutcome::Ambiguous,
+    }
+}
+
+async fn read_watch_reply(
+    s: &mut TcpStream,
+    deadline: tokio::time::Instant,
+) -> Option<crate::rooms::WatchReply> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 512];
+    loop {
+        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let line = std::str::from_utf8(&buf[..end]).ok()?;
+            let status = line.split_whitespace().nth(1)?.parse().ok()?;
+            if status != 202 {
+                return Some((status, None));
+            }
+            let age = line.lines().find_map(|h| {
+                let (k, v) = h.split_once(':')?;
+                k.eq_ignore_ascii_case("x-trial-age-ms")
+                    .then(|| v.trim().parse().ok())
+                    .flatten()
+            })?;
+            return Some((200, Some(age)));
+        }
+        if buf.len() > MAX_RESPONSE {
+            return None;
+        }
+        let n = tokio::time::timeout_at(deadline, s.read(&mut chunk))
+            .await
+            .ok()?
+            .ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
     }
 }
 

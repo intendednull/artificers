@@ -871,6 +871,7 @@ fn sync(
             } else {
                 None
             },
+            custom_titles: std::array::from_fn(|i| !visible_book.spell_names[i].is_empty()),
             spell_icons: std::array::from_fn(|i| {
                 theme.spell_icon(&model.catalog().tables, visible_book, i as u8)
             }),

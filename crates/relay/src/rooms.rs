@@ -141,10 +141,11 @@ pub enum AdoptRefuse {
     Stopped,
 }
 
+pub(crate) type WatchReply = (u16, Option<u64>);
 type Registration = (
     proto::WatchTicket,
     proto::WatchKey,
-    tokio::sync::oneshot::Sender<u16>,
+    tokio::sync::oneshot::Sender<WatchReply>,
 );
 struct Handle {
     registration: mpsc::Sender<Registration>,
@@ -441,22 +442,22 @@ impl Rooms {
         code: &str,
         ticket: proto::WatchTicket,
         key: proto::WatchKey,
-    ) -> u16 {
+    ) -> WatchReply {
         if self.draining() {
-            return 503;
+            return (503, None);
         }
         let Some(sender) = self.lock().get(code).map(|r| r.registration.clone()) else {
-            return 404;
+            return (404, None);
         };
         let (tx, rx) = tokio::sync::oneshot::channel();
         if sender.try_send((ticket, key, tx)).is_err() {
-            return 503;
+            return (503, None);
         }
         tokio::time::timeout(Duration::from_millis(1500), rx)
             .await
             .ok()
             .and_then(Result::ok)
-            .unwrap_or(503)
+            .unwrap_or((503, None))
     }
 
     /// Hands a new socket to room `code`: the socket task's ends, or `None` if not here.
@@ -597,7 +598,16 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
             }
             Some((ticket,key,reply))=registration.recv()=>{
                 let result=if rooms.draining(){503}else{host.set_watch_key(&ticket,key)};
-                let _=reply.send(result);
+                let now=rooms.clock.now().saturating_add(rooms.clock_offset_ms.load(Ordering::Relaxed));
+                let reply_value=if result!=200 { (result,None) } else {
+                    match host.room().phase() {
+                        RoomPhase::Live{open_session:false,..} => (200,host.room().live_watch_age(now)),
+                        RoomPhase::Playing{..} => (200,None),
+                        RoomPhase::Lobby => (425,None),
+                        _ => (409,None),
+                    }
+                };
+                let _=reply.send(reply_value);
             }
             _ = wake.notified() => {}
             _ = tokio::time::sleep(sleep_dur) => {}

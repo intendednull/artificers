@@ -12,9 +12,25 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**Zephyr on a phone.** The last two shortcuts used to say “Engine” and “the”. Check that both
+parts of Steam Engine and the words Eye and Storm are legible, with the full title above the
+selected button. Check that Shock Fog and Storm Dart point out their Live combination in
+the Workshop, and that clearing either shortcut removes the hint on the other.
+
 **Following a turn.** Swiping a map that already fit could offer Follow again while the
 camera stayed still. The phone walk checks both fit and zoom. Keep watcher controls clear
 of the right edge and name the player in retreat (`a_watcher_sees_whose_retreat_it_is`).
+
+**Watch expired under a finger.** Opening the party link after 30 seconds left too little
+time for a name and a tap. Watch now lasts 90 seconds on phones and 100 on desktop.
+Keep the one-second grace and the press tied to that game only.
+
+**Live Trial results.** The party could clear its current game as soon as a player reached
+the summary. This gave away the ending before the viewers saw it. Check
+`a_live_clear_and_an_immediate_return_to_the_lab_wait_together` and the final delayed bundle
+after reconnect. The five-second delay also applies across relay moves.
+On admission, remove the Joining notice before it covers Leave and suppress round zero
+and the placeholder clock. See `a_live_viewer_sees_progress_and_lives_without_a_playable_seat`.
 
 **Watching regression watch.** A spectator Hello previously admitted an invisible viewer with a
 room code. Removing the last owned lobby seat could also leave a hidden connection. Keep
@@ -59,6 +75,7 @@ network readout covered the watcher count. Keep the `watching_on_a_phone_*` layo
 - **Desktop saves.** The early desktop preview has no disk store or backup picker. Verify the session warning appears on the first visit and before an edit. Use the browser for saved work. Confirm the browser still offers backups when its storage fails.
 - **Draw calls for figures.** Switching from a letter texture to a separate number sheet and back added roughly 50 calls per frame. Check `digits_review_shared_pages_in_every_face_density_and_world` and compare `frames[][3]` in `match-1.json` from `scripts/perf-match.mjs --style live --size 800x360 --slow 4 --profile 0 --max 150` with six seats.
 - **Confusable figures.** At 11 px the old 2 and 8 differed by two pixels. Keep the diagonal on 2, the open shoulder on 5, the two counters on 8 and distinct strokes in S5. Check `figures_keep_their_identity_at_every_raster_size` and the 35-spell phone layout test.
+- **Numbers in a phone's heading.** The narrowest figures stretched over 20 px of the heading face made "Live Trial · 5 s behind" unreadable. Check `a_number_in_a_phones_heading_keeps_the_shape_of_the_heading`.
 - **Phone cast figures.** A long Line at 667×375 lost the price and part of Reach above the shortcuts. Check that the plate shares the row with Power and drops only whole trailing facts in `phone_cast_line_keeps_whole_facts_beside_power`.
 - **Phone respawn.** Check that the spell dock, aim row and movement ring clear the way while down. A tap through a player card or the Feedback pill must reach the arena without opening a menu or casting.
 - **Resuming while down.** The first relay walk treated the next observed pick as a successful rejoin even if the original timer had elapsed. Check the simulation’s placement event against the deadline at the drop. A fast HUD change alone cannot tell a click from a fallback. Try a five-second outage on Sunken Orchard both with and without a browser network-return signal. If the guest is behind, its displayed time can exceed the remaining time on the host. An input that arrives late must not replace the automatic landing.

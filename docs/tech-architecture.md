@@ -415,8 +415,19 @@ Implementations: `WsNative` (tokio-tungstenite, for bots and tests), `WsWeb` (`w
 - **Admin role:** the room creator administers the lobby (map, timers, kick, start). In relay rooms the role passes to the lowest seat if the admin leaves; nothing else depends on it.
 - **`Ctl::Concede(seat)`** is requested by a client with `ClientMsg::Concede(seat)` (the pause-menu forfeit) and is applied exactly like `SeatLeft`.
 - **Tokens and entropy:** a connection gets one reconnect token covering every seat it owns; bot seats move to the new admin when the admin role migrates. `RoomCore` stays pure by taking fresh random bytes from its host as an argument (the relay's OS generator, the browser's `crypto.getRandomValues`). Tokens and match seeds are those bytes, not values derived from a room secret through a non-cryptographic hash.
-- A room holds six seats. A running turn match also admits eight party watchers, independently of sixteen pending challenges. Watchers have no seat, token, admin rights or vote. They receive no ephemeral traffic and never keep a room alive. Only local rooms accept spectator Hello. Protocol 9 keeps client messages and input bundles within 4 KiB. The server can send up to 8 KiB for Welcome, LobbyState, Start and OpenStart. Blob and snapshot chunks retain their 64 KiB limit. Validate the direction and message kind before granting extra space. Apply per-connection rate limits and close on unknown tags.
+- A room holds six seats. A running turn match or Live Trial also admits eight party watchers, independently of sixteen pending challenges. Watchers have no seat, token, admin rights or vote. They receive no ephemeral traffic and never keep a room alive. Only local rooms accept spectator Hello. Protocol 9 keeps client messages and input bundles within 4 KiB. The server can send up to 8 KiB for Welcome, LobbyState, Start and OpenStart. Blob and snapshot chunks retain their 64 KiB limit. Validate the direction and message kind before granting extra space. Apply per-connection rate limits and close on unknown tags.
 - A book carries up to 148 entries across seven shortcuts, including the extra rows for terrain stamps. The UI and game use the shared point budget. Per-slot titles stay in room state and are excluded from physics. Restore them from the seat roster after a snapshot join. See the [maximum roster test and migration notes](playtest/known-issues.md#workshop-review-sim-34).
+
+Live Trials share the existing ring with up to eight verified viewers, one cursor each.
+The relay rounds closure times up to 50 ms buckets and holds their sequences for five
+seconds. It serves player traffic first. A stalled viewer who loses the cursor leaves
+without a donor request. A handoff ages imported history anew. The last bundles survive
+the transition to Over until the delayed stream finishes or its viewers leave.
+Only after the result and every bundle have aged, and the viewer's own cursor reaches
+the end, a final LobbyState repeats the public setup from Welcome. No other LobbyState
+goes to that viewer. A split match sends Desync instead. The viewer can finish a complete
+trial locally, playing the final three seconds at normal speed.
+See [sizes and replay timing](perf/2026-12-27-live-watch.md).
 
 ### 4.4 Wire protocol
 
@@ -539,7 +550,8 @@ Phase 2, not needed for launch: **room resurrection.** Because clients hold the 
 The contract is `docs/handoff/hub-spec.md` §4; this is the architectural summary.
 
 - **A second layer beside rooms.** `PartyCore` is a pure state machine in `proto`, like `RoomCore`, hosted by the relay under a party code. A client in a party holds a **second WebSocket** (`GET /ws/party?party=<code>`) that stays open across the hub, crafting, practice and matches. The party announces room codes and signs room challenges for connected members of its current game.
-  At the start of a turn match, the creator forwards a ticket with `OfferWatch`. The party server
+  Party protocol 3 reports summary presence and a Live Trial watch window. At the start
+  of a match, the creator forwards a ticket with `OfferWatch`. The party server
   derives a room key from its private seed and installs it over the private listener. Only confirmation
   by the room enables signing. The ticket binds the room to one key. Repeating that key is safe.
   `SignWatch` allows four signatures per member, then one more per five seconds. New members

@@ -89,6 +89,7 @@ fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
         practice: None,
         game: Some(lobby.room.clone()),
         watchable: false,
+        live_watch: None,
     };
     core::with(|c| *c = core);
     let safe = SafeAreaInsets {
@@ -746,6 +747,54 @@ fn a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell() {
                             world.get::<UiGlobalTransform>(e).unwrap(),
                         )
                     };
+                    // A short tile and the full selected name must both
+                    // fit. Measure the actual laid-out text before clipping.
+                    let full = crate::play::real_catalog().display_spell_name(preset, spell);
+                    assert!(!full.is_empty(), "{at}");
+                    let check = |e: Entity| {
+                        let text = world.get::<Text>(e).unwrap();
+                        let info = world.get::<bevy::text::TextLayoutInfo>(e).unwrap();
+                        assert!(
+                            info.size.x <= rect(e).width() + 1.
+                                && info.size.y <= rect(e).height() + 1.,
+                            "{at}: {:?} needs {:?} inside {:?}",
+                            text.0,
+                            info.size,
+                            rect(e)
+                        );
+                        &text.0
+                    };
+                    let caption = world
+                        .get::<Children>(plate)
+                        .unwrap()
+                        .iter()
+                        .find(|e| world.get::<Text>(*e).is_some())
+                        .unwrap();
+                    assert!(
+                        check(caption).contains(full.as_str()),
+                        "{at}: {}",
+                        check(caption)
+                    );
+                    let socket = ids::BTN_HUD_SPELL.at(u16::from(spell)).unwrap();
+                    let text = texts
+                        .iter(world)
+                        .find_map(|(e, _)| {
+                            let parent = world.get::<ChildOf>(e)?.parent();
+                            (world.get::<view::QaTag>(parent)?.0 == socket).then_some(e)
+                        })
+                        .unwrap_or_else(|| panic!("{at}: missing tile"));
+                    let label = check(text);
+                    assert!((1..=2).contains(&label.lines().count()), "{at}: {label}");
+                    assert!(
+                        label.starts_with(full.chars().next().unwrap()),
+                        "{at}: {label}"
+                    );
+                    if full == "Eye of the Storm" || full == "Steam Engine" {
+                        assert!(
+                            label.contains(full.split_whitespace().next_back().unwrap()),
+                            "{at}: {label}"
+                        );
+                    }
                     let clip = rect(line);
                     let mut shown = 0;
                     for (i, child) in world.get::<Children>(line).unwrap().iter().enumerate() {
@@ -1276,6 +1325,54 @@ fn a_status_and_a_warning_never_move_the_players_on_a_phone() {
                     assert_eq!(*usual.get_or_insert(rows), rows, "moved: {what}");
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn every_live_pair_hint_fits_on_one_line_with_cutouts() {
+    let size = Vec2::new(667., 375.);
+    let safe = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        bottom: 16.,
+        ..default()
+    };
+    let mut core = core::Core::with_mode(Mode::Real);
+    core.manual_clock = true;
+    core.layout_override = Some(LayoutMode::CompactTouch);
+    core.safe_area = safe;
+    core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+    core::with(|c| *c = core);
+    let mut app = phone(size, safe);
+    for (book, slots) in [(1, &[2, 3, 4, 5, 6][..]), (4, &[0, 3][..])] {
+        core::with(|c| c.act(UiAction::Click(ids::TAB_CRAFT_BOOK.at(book).unwrap())));
+        for &slot in slots {
+            let hint = core::with(|c| {
+                c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(slot).unwrap()));
+                let snap = c.shell.snapshot_arc();
+                ui::model::spell_pair_hint(&snap.nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()])
+                    .unwrap()
+                    .to_owned()
+            });
+            for _ in 0..3 {
+                app.update();
+            }
+            let world = app.world_mut();
+            let mut labels = world.query::<(Entity, &Text)>();
+            let (text, _) = labels.iter(world).find(|(_, s)| s.0 == hint).unwrap();
+            let rect = |e| {
+                rect_of(
+                    world.get::<ComputedNode>(e).unwrap(),
+                    world.get::<UiGlobalTransform>(e).unwrap(),
+                )
+            };
+            let panel = rect(world.get::<ChildOf>(text).unwrap().parent());
+            let line = rect(text);
+            assert!(
+                line.height() <= 13. && panel.contains(line.min) && panel.contains(line.max),
+                "{book} {slot}: {hint} at {line:?} outside {panel:?}"
+            );
         }
     }
 }

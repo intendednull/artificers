@@ -492,9 +492,9 @@ pub(crate) fn creator_room(room: &RoomCode, ask: bool) -> bool {
         if ask {
             let _ = n.session.want_watch_ticket();
         }
-        n.session.lobby().is_some_and(|l| {
-            l.started && !matches!(l.config.mode, MatchMode::Live | MatchMode::Sandbox)
-        })
+        n.session
+            .lobby()
+            .is_some_and(|l| l.started && l.config.mode != MatchMode::Sandbox)
     })
     .unwrap_or(false)
 }
@@ -2372,10 +2372,12 @@ impl Net {
         }
         if self.is_live_match() {
             // A jitter buffer always holds a few ticks. Only a long backlog counts (§2.1).
-            return self
-                .session
-                .lockstep()
-                .is_some_and(|ls| ls.live_buffered_ticks() > live::CATCHING_UP_TICKS);
+            return self.session.lockstep().is_some_and(|ls| {
+                let n = ls.live_buffered_ticks();
+                self.session
+                    .closing_trial(n, 0)
+                    .map_or(n > live::CATCHING_UP_TICKS, |(_, fast)| fast)
+            });
         }
         self.session
             .lockstep()
@@ -2906,7 +2908,8 @@ impl Net {
             .flatten()
             .map(|l| ui::HudLive {
                 dropping_in: self.dropping_in(),
-                syncing: self.live_sync.syncing(),
+                syncing: self.live_sync.syncing() || self.session.watch_backlog().is_some(),
+                watch_remaining: self.session.watch_backlog(),
                 input_delay_ms: self.input_echo.delay_ms(),
                 stutters_10s: self.input_echo.stutters_10s(),
                 ..l

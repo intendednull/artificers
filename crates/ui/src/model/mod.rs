@@ -44,8 +44,8 @@ pub use anvil::{
 pub use canvas::{CanvasState, CanvasTool, LevelLinePreview};
 pub use comparison::{Hazard, lasting as lasting_damage};
 pub use forge::{
-    Combo, ForgeState, Ingredient, RuneMenu, RuneOption, variant_name, workshop_card,
-    workshop_card_id, workshop_warnings,
+    Combo, ForgeState, Ingredient, RuneMenu, RuneOption, spell_pair_hint, variant_name,
+    workshop_card, workshop_card_id, workshop_warnings,
 };
 pub use hud::{CastSelection, HudState};
 pub use lobby::RoomState;

@@ -1131,26 +1131,31 @@ async fn register_watch(
     State(app): State<Arc<App>>,
     uri: Uri,
     body: Result<Bytes, axum::extract::rejection::BytesRejection>,
-) -> StatusCode {
+) -> Response {
     let Some(code) = query_param(uri.query(), "room").and_then(normalize_code) else {
-        return StatusCode::BAD_REQUEST;
+        return StatusCode::BAD_REQUEST.into_response();
     };
     let Ok(bytes) = body else {
-        return StatusCode::BAD_REQUEST;
+        return StatusCode::BAD_REQUEST.into_response();
     };
     if bytes.len() != 32 {
-        return StatusCode::BAD_REQUEST;
+        return StatusCode::BAD_REQUEST.into_response();
     }
     let mut ticket = [0; 16];
     let mut key = [0; 16];
     ticket.copy_from_slice(&bytes[..16]);
     key.copy_from_slice(&bytes[16..]);
-    StatusCode::from_u16(
-        app.rooms
-            .register(&code, proto::WatchTicket(ticket), proto::WatchKey(key))
-            .await,
-    )
-    .unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+    let (status, age) = app
+        .rooms
+        .register(&code, proto::WatchTicket(ticket), proto::WatchKey(key))
+        .await;
+    // Older party servers only accept 200, and cannot advertise Live safely.
+    if let Some(age) = age {
+        return (StatusCode::ACCEPTED, [("x-trial-age-ms", age.to_string())]).into_response();
+    }
+    StatusCode::from_u16(status)
+        .unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
+        .into_response()
 }
 /// Private room and party ownership lookup. Returns the owning machine id or 404.
 async fn owns(State(app): State<Arc<App>>, req: Request) -> Response {

@@ -154,6 +154,7 @@ pub struct BuildCtx<'a> {
     pub spell_colors: [Color; sim::SLOTS],
     /// Lead shot artwork for each spell, including its bound material.
     pub spell_icons: [Option<Handle<Image>>; sim::SLOTS],
+    pub custom_titles: [bool; sim::SLOTS],
     /// Fallback when the selected recipe's description would hide the payload.
     pub short_cast: Option<String>,
     /// The same compiled per-ray values shown by the Workshop and dock.
@@ -3370,36 +3371,46 @@ fn spawn_forge_right_compact(
     });
 
     // The current spell and any idle rune stay readable without a long press.
-    let line = bevy::text::LineHeight::Px(PHONE_SUMMARY_LINE_PX);
     let summary_id = ui::ids::READOUT_CRAFT_SPELL_STATS.id();
-    let inspect_text = snap.nodes.get(&summary_id).map_or("", |n| n.label.as_str());
+    let summary = snap.nodes.get(&summary_id);
+    let inspect_text = summary.map_or("", |n| n.label.as_str());
+    let pair = summary.and_then(ui::model::spell_pair_hint);
+    let note_id = ui::ids::READOUT_CRAFT_WAIT_NOTE.id();
+    let note = snap.nodes.get(&note_id);
+    // With both pieces of advice, spend the padding and rule on a
+    // fourth whole line. Neither the font nor the library shrinks.
+    let (pitch, pad, rule) = if pair.is_some() && note.is_some() {
+        (PHONE_SUMMARY_PX / 4., 0., 0.)
+    } else {
+        (PHONE_SUMMARY_LINE_PX, PHONE_SUMMARY_PAD_PX, 1.)
+    };
+    let line = bevy::text::LineHeight::Px(pitch);
     rg.spawn((
         Node {
             width: Val::Percent(100.0),
             min_height: Val::Px(26.0),
-            // Three whole lines. More would push the last row of runes out of a phone's library, so a long
-            // summary loses its last lines instead: first the general advice, then the description.
+            // Clip the general advice and description before the damage and specific hints.
             max_height: Val::Px(PHONE_SUMMARY_PX),
             overflow: Overflow::clip(),
             flex_shrink: 0.0,
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::FlexStart,
-            padding: UiRect::axes(Val::Px(6.0), Val::Px(PHONE_SUMMARY_PAD_PX)),
-            border: UiRect::top(Val::Px(1.0)),
+            padding: UiRect::axes(Val::Px(6.0), Val::Px(pad)),
+            border: UiRect::top(Val::Px(rule)),
             ..default()
         },
         BackgroundColor(t.void.with_alpha(0.75)),
         BorderColor::all(t.ink_border),
     ))
     .with_children(|bar| {
-        if let Some(node) = snap.nodes.get(&summary_id) {
+        if let Some(node) = summary {
             bar.spawn(Node {
                 column_gap: Val::Px(4.),
                 flex_shrink: 0.,
                 ..default()
             })
             .with_children(|row| {
-                craft::signs(row, t, node, PHONE_SUMMARY_LINE_PX);
+                craft::signs(row, t, node, pitch);
                 row.spawn((
                     Node {
                         flex_grow: 1.,
@@ -3418,8 +3429,6 @@ fn spawn_forge_right_compact(
                 ));
             });
         }
-        let note_id = ui::ids::READOUT_CRAFT_WAIT_NOTE.id();
-        let note = snap.nodes.get(&note_id);
         if let Some(note) = note {
             let mut e = bar.spawn((
                 Text::new(note.label.clone()),
@@ -3440,6 +3449,18 @@ fn spawn_forge_right_compact(
                 e.insert((QaTag(note_id), layer));
             }
         }
+        if let Some(hint) = pair {
+            bar.spawn((
+                Text::new(hint),
+                t.body_font_px(11.),
+                line,
+                TextColor(t.brass_bright),
+                Node {
+                    flex_shrink: 0.,
+                    ..default()
+                },
+            ));
+        }
         bar.spawn((
             Text::new(inspect_text),
             Bind {
@@ -3454,7 +3475,7 @@ fn spawn_forge_right_compact(
                 ..default()
             },
         ));
-        if note.is_none() {
+        if note.is_none() && pair.is_none() {
             bar.spawn((
                 Text::new(craft::MIXING),
                 t.body_font_px(11.0),
@@ -3682,7 +3703,22 @@ pub(super) fn spell_plate(compact: bool) -> Node {
 fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &UiNode) {
     let t = ctx.theme;
     let compact = ctx.compact();
-    let caption = spell_caption(spell, ctx.short_cast.as_deref(), caption_limit(ctx.layout));
+    let mut caption = spell_caption(spell, ctx.short_cast.as_deref(), caption_limit(ctx.layout));
+    if compact {
+        // The socket can show a shortened title. Keep the full one above
+        // it, with the chain when it fits beside Power and the plate rim.
+        let name = strip_key_prefix(&spell.label);
+        let room = ctx.usable_viewport().x - 124. - 98. - 86. - 3. - 10.;
+        if !caption.contains(name) || casting::name_width(&caption) > room {
+            let effect = ctx.short_cast.as_deref().unwrap_or(&caption);
+            let both = format!("{name} · {effect}");
+            caption = if !effect.contains(name) && casting::name_width(&both) <= room {
+                both
+            } else {
+                name.to_owned()
+            };
+        }
+    }
     rg.spawn((spell_plate(compact), t.metal.plate(Finish::Inset)))
         .with_children(|row| {
             if let Some(stats) = &ctx.cast_stats {
@@ -8611,11 +8647,12 @@ mod tests {
         shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         let fourth = ui::ids::TAB_CRAFT_SPELL.at(3).unwrap();
         shell.act(ui::UiAction::Click(fourth.clone()));
-        for i in 0..5 {
+        // Storm Dart discharges mist. Leave a real breach selected for the edit check.
+        for i in (0..5).rev() {
             shell.act(ui::UiAction::Click(ui::ids::TAB_CRAFT_BOOK.at(i).unwrap()));
             let snap = shell.snapshot();
             let tip = snap.nodes[&fourth].tooltip.as_ref().unwrap();
-            assert!(tip.chips.iter().any(|c| c == "Break terrain"));
+            assert_eq!(tip.chips.iter().any(|c| c == "Break terrain"), i != 4);
         }
         shell.act(ui::UiAction::Click(
             ui::ids::CARD_CRAFT_RUNE.named("bounce").unwrap(),

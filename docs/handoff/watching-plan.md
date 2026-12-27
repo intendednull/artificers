@@ -1,7 +1,7 @@
 # Watching a match: plan
 
-Status: approved, not built, 2026-12-26. Written for whoever builds it. Read from the code at `5b64a2b2`; what was only read and not tested says so.
-Turn-based first (steps 1 to 4), Live Trial after that (step 5).
+Steps 1–4 shipped in v0.43.0. Step 5 uses room protocol 9 and party protocol 3.
+See [replay timing and the reason for an early offer](../perf/2026-12-27-live-watch.md).
 
 **Goal.** A party member who arrives late or sits out can watch the party's match, and the players always see who is watching.
 
@@ -122,7 +122,7 @@ Input for an old turn is ignored, but input for the current one costs that turn 
 - **Tests:** `a_page_between_two_portions_does_not_play` (own current turn, own old turn, a bot's turn; no `Input` leaves until `log_end`, and play starts right after it); `a_reconnect_puts_back_input_already_sent`;
   `welcome_names_the_end_of_the_history` (fresh, resumed, level, lobby, Live); a reload over a real socket during the own turn, with over 256 entries.
 
-`PARTY_PROTO_VERSION` 2, `PARTY_HANDOFF_VERSION` 2: `OfferWatch { room, ticket }`, `SignWatch { room, nonce }`, `WatchProof { room, nonce, member, name, mac }`, `PartyState::watchable`,
+`PARTY_PROTO_VERSION` 3, `PARTY_HANDOFF_VERSION` 3 with `PartyState::live_watch` and `Presence::ReadingSummary`. From version 2: `OfferWatch { room, ticket }`, `SignWatch { room, nonce }`, `WatchProof { room, nonce, member, name, mac }`, `PartyState::watchable`,
 `Presence::Watching`, `PartyErrorCode::CannotWatch`. `SignWatch` has its own limit: burst 4, then one per 5 s.
 
 The room's handoff carries T, K and the creator's token; the party's carries S, the waiting offers, the last room that answered 200, and per member the allowance, the time since joining and the room last signed for. Both go over the private listener only, as tokens do today. Watchers themselves are not handed over; they
@@ -143,9 +143,9 @@ come back with `Watch` and a new proof.
   connections are counted and can go; at 16 asked ones only those being asked, because closing a silent socket frees no place there. The new connection itself is neither counted nor closed. An asked one is closed with `RateLimited`. Players and watchers never make room. So a flood pushes out only itself.
   `RoomHost` gets an opaque origin with each connection for this (IPv6 by its /56), the same function as for the other socket limits; it is never sent or logged.
 - **A watcher is a `Conn` with a new internal role `Watcher`.** At most `MAX_SPECTATORS` (8), counted apart from players. One per member: a new valid proof closes the older connection.
-- **An allowlist at the top of `handle`:** for a `Watcher` only `Ping`, `WatchProof` and, in a live room, `SnapshotReject`. Everything else closes it. Do not rely on checks in the single handlers.
+- **An allowlist at the top of `handle`:** for a `Watcher` only `Ping` and `WatchProof`. Everything else closes it. Do not rely on checks in the single handlers.
 - **Watching needs a running match:** `Playing`, or `Live` without an open session. The room checks that after the proof and answers `InProgress` for a lobby or an open session, where the
-  member joins as a player instead, and `CannotWatch` for a match that is over. **Until step 5 it answers `CannotWatch` for every Live Trial,** whatever a page offered: without the delay nobody may watch one.
+  member joins as a player instead, and `CannotWatch` for a match that is over. During the delayed ending, only those already watching can reconnect with fresh proof.
 - **`Hello` with `Role::Spectator` is refused** unless the room is `RoomKind::Local`. A player who removes the own last seat in a lobby is disconnected, not kept.
 - Send watchers no `Ephemeral` and no `ClaimToken`. Never count them in quorum, admin choice, `level_ack` or donor choice.
 - In a live room, `MAX_ROOM_CONNS` must not let watchers push out a returning player.
@@ -158,7 +158,7 @@ last player is gone. Sockets that haven't sent their first message yet delay the
 - **`net::Session`:** a watching session sends `Watch`, passes a challenge up as an event, sends the proof it is given, and afterwards only pings. It drops everything `Lockstep` queues, turn hashes included.
   It reconnects with `resume_seq`. `CannotWatch` is final.
 - **The creator's page** asks for the ticket once the room is announced as the party's `game`, and keeps it. It passes it on with `OfferWatch` when the
-  match has started, until step 5 only for a turn match: a lobby can still change its mode, and before the start a member joins instead of watching. While its room is the `game`, the match runs and `watchable` is false, it offers again every
+  match has started. A lobby can still change its mode, and before the start a member joins instead of watching. While its room is the `game`, the match runs and `watchable` is false, it offers again every
   10 s, also after a reconnect. If the creator leaves before the start, that match has no watching.
 - **Ways in:** `Watch` on the line "Mara is in a match · You join the next one" (`view_party_follow`), and in the party panel. Shown only when `watchable` is true.
 - **"Keep watching"** after a forfeit or last life stays on the player's own connection. No new message. List such players among the watchers in the page.
@@ -209,8 +209,16 @@ Versions must match exactly, as today: an old page is asked to reload, an old de
 3. **The page**, with a walk of two players and one watcher, desktop and phone: watch from the Lab, names on both sides, no spell row or aim, reload while watching, result, next room, leaving. Both players' hashes agree throughout.
    Add it to `PARTS` in `scripts/full-suites.mjs`.
 4. **Critical security review** by somebody who built none of it, with the code and sections 1 to 5, before shipping. Fix, then review the fixes.
-5. **Live Trial.** The room sends watchers bundles that are 5 s old, from its log ring. A watcher who needs a snapshot shares one with other watchers, waits behind returning players, and is never served by a page that is behind or
-   hidden. Same tests, and measure that players' delay does not change.
+5. **Live Trial.** The room releases bundles from its existing ring at least five seconds after closure.
+   A new viewer starts from Start. A viewer never requests, supplies or receives a checkpoint.
+   The private key confirmation gives the party the age of the match. Stop offering Watch after
+   90 seconds on phones or 100 seconds on desktop. An existing button stays up for another second and a press can finish in the same room. Keep accepting renewals. A new page without
+   Start or a stalled viewer whose next entry is gone must leave. Hold automatic clearing of the
+   party game and transitions away from In Match for five seconds. An explicit replacement can
+   proceed immediately. Reading the summary carries no match data. After the result has aged
+   five seconds and the last bundle has gone to this viewer, send the same public setup as in
+   Welcome in a single LobbyState. The viewer can finish locally, playing the last three seconds
+   at normal speed. A disconnect before this message still needs a reconnect.
 
 **Where the review should push:** forged, replayed and borrowed proofs; the ticket, before and after it is used, and with a creator who has been kicked; the private route; `SignWatch` as a signing service; crowding out players or watchers with half-open connections; the two handoffs; names;
 what a watcher learns in a Live Trial despite the delay; `log_end` with a page that reconnects at any moment.
@@ -240,7 +248,7 @@ Names are suggestions. "Untouched" means: the same log, lobby, admin, deadline a
 | is offered `Watch` too early | `a_party_waits_for_the_room`: no signature before the 200; 403 and 409 end it | `proto/src/party.rs` tests |
 | makes the party sign for something else | `the_party_signs_only_for_its_own_running_match`: other room, cleared slot, not a member, over the limit | `proto/src/party.rs` tests |
 | sees a rival's spell row or aim on our page | `a_watcher_has_no_spell_row_no_aim_and_no_cooldowns` over the whole `UiSnapshot` | `ui/src/model/hud.rs`, and the walk |
-| watches a Live Trial before step 5 | `a_live_trial_cannot_be_watched_yet`: key set in the lobby by a modified page, mode changed, started, valid proof refused | `proto/tests/watching.rs` |
+| starts without a complete Live Trial history | `a_fresh_view_requires_start_even_if_the_delayed_tail_would_fit` | `proto/tests/watching.rs` |
 | sees a Live Trial in time | `a_live_watcher_is_five_seconds_behind` (step 5) | `proto/tests/watching.rs` |
 
 Also, for the ticket: `a_repeated_offer_after_a_lost_answer_is_ready`; `the_same_room_is_watchable_again`, announced by another member too, and after another room was announced and answered in between; `a_wrong_ticket_does_not_block_the_right_one`; `one_room_always_gets_one_key`; `a_silent_room_server_does_not_delay_the_party`; `watchers_leave_when_the_party_is_gone`; and over

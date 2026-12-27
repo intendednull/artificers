@@ -10,6 +10,8 @@ Vial, Volta, Zephyr).
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Phone spell names | `phone_names_keep_the_telling_words`, `similar_custom_and_generated_names_stay_distinct`, `a_phones_cast_line_keeps_price_and_damage_of_every_ready_made_spell` | All 35 buttons and full selected captions in turns and Live at 667×375 with and without cutouts and at 844×390. Include similar names, long words, punctuation, non-ASCII text and generated upgrades. |
+| Workshop pairs | `mist_pairs_follow_the_draft_and_both_cards`, `mist_pairs_need_two_different_active_shortcuts`, `an_idle_rune_keeps_its_explanation_above_a_live_tip`, `every_live_pair_hint_fits_on_one_line_with_cutouts` | Check both sides of a Live pairing, later stages, overridden elements, idle runes and edits. Measure all seven paired cards in Volta and Zephyr at 667×375 with cutouts. |
 | Figure batching | `figures_share_the_letter_texture_without_changing_ink_or_order`, `digits_review_shared_pages_in_every_face_density_and_world` | Compare mixed text with the separate sheet in the world and UI at four densities. Keep the glyph positions and pixels identical and use one texture per label when the font page has room. |
 | Small figures | `figures_keep_their_identity_at_every_raster_size`, `only_health_and_turn_time_in_a_wide_enough_slot_are_bold`, `small_figures_keep_their_original_layout_and_neighbouring_letters` | Check 120 against 180 and 58 against 85 in the roster, timer and spell cards. Keep ordinary letters and line bounds stable. Repeat on desktop and at 667×375 with cutouts. |
 | Walking range target | `cargo nextest run -p harness --example league walking_range` | `league --range-walk FILE [SAMPLES]` compares a still target and one walking right after half a second, on its own turn or in Live. Live also checks an immediate response. One recipe per line, 40/100/220 px, default one start. |
@@ -21,6 +23,7 @@ Vial, Volta, Zephyr).
 | Jump | `crates/content/tests/jump.rs`; `live_trial_a_jump_starts_at_once_and_lands_once`, `a_hover_tap_shorter_than_a_tick_or_a_frame_still_reaches_one_tick` | Empty and full tank, tap, hold and second press, ledge grace and early press, falls, ropes, liquid, the top edge, a restored match, and a ledge check on all 15 maps. Over an emulated link no jump is lost or doubled, and the picture is measured frame by frame. |
 | Casting on the move | `crates/content/tests/momentum.rs`, `live_trial_aim_guide_starts_at_the_predicted_body` | A plain Ball at any power is never caught by its running, jumping or flying caster. Sideways and backwards speed adds nothing, a later release gains nothing, Carry and Warp never add up, and the guide is the real flight. |
 | Landings, launches and self-harm in bot matches | `cargo run --release -p harness --example match_census [matches per map]` | Every shipped map, turn-based and Live Trial, same seeds: unnoticed landings, falls' share of damage and knockouts, knockouts by oneself, own direct hits and the highest rise. Compare before and after a movement or launch change. |
+| Zephyr follow-up | `zephyr_can_discharge_its_own_shock_fog_with_storm_dart` | Fires shortcuts 1 and 4 in Live. Checks contact and a later bolt through the rival separately. |
 | Reaction blasts | `reaction_blasts_share_one_flat_hit`, `reaction_shove_once_across_kinds_and_restore`, `reaction_shove_uses_the_strongest_grain_in_either_order`, `reaction_shove_under_shield_and_damage_on_release`, `a_barrel_of_gunpowder_is_one_explosion_a_tick` | Mixed reactions share damage and push, including after a snapshot. Direct shots, shield expiry and casting are checked separately. |
 | World damage per tick and mixed spells | `cargo nextest run -p harness --example damage_types`, [paired measurements](damage-tuning.md) | Wet contact and cast discharge, two liquids in both modes, paired prices, fallback use, first seat and overlap windows. The short-spell search uses default material stamps and two aims. |
 | Sand that leaves out unwoken cells | `crates/content/tests/unwoken_cells.rs`; `cargo run --release -p harness --example match_trails` | Every shipped map, Live Trial and turns, scripted casts: each visit left out would have done nothing, and a sim restored every 4 s goes on the same. The example prints a hash per bot match, to compare two builds or native and wasm. |
@@ -196,7 +199,12 @@ Vial, Volta, Zephyr).
 - `a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone` measures the header for a host
   and a guest with 44 px side insets at both sizes, during map sync and after it.
   The walk checks the guest's next lobby once the map is ready.
-- Uncovered here are physical phones and delayed Live Trial viewing.
+- `scripts/ui-walk.mjs --watching --live` checks delayed casting and results after a reload.
+  `a_watch_press_survives_only_the_timeout_of_its_own_room` covers the last second,
+  a held press, stale offers and the switch to Almost over.
+  The friends and friends-phone release walks also run it in fresh profiles.
+  Relay tests cover cross-machine timing and six players with eight viewers. See
+  [Live replay cost](../perf/2026-12-27-live-watch.md). Physical phones remain uncovered.
 
 ## 2. Live agent playtests
 

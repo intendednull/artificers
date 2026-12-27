@@ -34,12 +34,12 @@ use subtle::ConstantTimeEq;
 use crate::{ConnId, ImportError, MAX_MSG, RateLimit, RoomCode, decode, encode};
 
 mod watching;
-pub use watching::WatchOffer;
+pub use watching::{LiveWatch, WatchOffer};
 use watching::{MemberWatch, Watching};
 /// Party wire protocol version, checked on join and handoff.
-pub const PARTY_PROTO_VERSION: u16 = 2;
+pub const PARTY_PROTO_VERSION: u16 = 3;
 /// Handoff format version carried in [`PartyCore::export`].
-pub const PARTY_HANDOFF_VERSION: u16 = 2;
+pub const PARTY_HANDOFF_VERSION: u16 = 3;
 /// Fixed magic prefix of [`PartyCore::export`] payloads.
 const PARTY_HANDOFF_MAGIC: [u8; 4] = *b"ARPH";
 /// Header length: magic (4) + handoff version (2) + party proto version (2).
@@ -268,6 +268,7 @@ pub enum Presence {
     /// Disconnected / hidden-tab idle. Strictly connection-derived; clients cannot set this.
     Away,
     Watching,
+    ReadingSummary,
 }
 
 impl Presence {
@@ -280,7 +281,11 @@ impl Presence {
     /// `true` if a client is allowed to report this presence value.
     pub fn is_client_settable(self) -> bool {
         match self {
-            Presence::InLab | Presence::InPractice | Presence::InMatch | Presence::Watching => true,
+            Presence::InLab
+            | Presence::InPractice
+            | Presence::InMatch
+            | Presence::Watching
+            | Presence::ReadingSummary => true,
             Presence::AtStation(id) => id <= Self::MAX_STATION_ID,
             Presence::Away => false,
         }
@@ -322,6 +327,8 @@ pub struct PartyState {
     /// Active match room code (Match Setup or playing), if any.
     pub game: Option<RoomCode>,
     pub watchable: bool,
+    /// Whether a fresh Live Trial replay is still worth starting. Existing viewers renew throughout.
+    pub live_watch: Option<LiveWatch>,
 }
 
 /// Client → party host (hub-spec §4). **Variant order is the wire tag.**
@@ -574,6 +581,7 @@ struct MemberSlot {
     name: String,
     token: MemberToken,
     presence: Presence,
+    pending_presence: Option<(u64, Presence)>,
     conn: Option<ConnId>,
     gone_since: Option<u64>,
 }
@@ -698,6 +706,7 @@ impl PartyCore {
             practice: self.practice.clone(),
             game: self.game.clone(),
             watchable: self.watchable(),
+            live_watch: self.live_watch(),
         }
     }
 
@@ -849,6 +858,7 @@ impl PartyCore {
                 name: m.name,
                 token: m.token,
                 presence: Presence::Away,
+                pending_presence: None,
                 conn: None,
                 gone_since: Some(now.saturating_sub(m.gone_elapsed_ms)),
             })
@@ -953,11 +963,27 @@ impl PartyCore {
                         self.conns[ci].presence_bucket.limited = true;
                         send_err(&mut out, from, PartyErrorCode::RateLimited);
                     }
-                } else if let Some(m) = self.member_mut(member_id)
-                    && m.presence != presence
-                {
-                    m.presence = presence;
-                    self.broadcast_state(&mut out);
+                } else {
+                    let live = self.live_watch().is_some();
+                    if let Some(m) = self.member_mut(member_id) {
+                        // Returning to the Lab straight from the summary must
+                        // neither announce the end nor restart the wait.
+                        if presence != Presence::InMatch
+                            && m.presence == Presence::InMatch
+                            && (live || m.pending_presence.is_some())
+                        {
+                            let pending = m
+                                .pending_presence
+                                .get_or_insert((now.saturating_add(5000), presence));
+                            pending.1 = presence;
+                        } else {
+                            m.pending_presence = None;
+                            if m.presence != presence {
+                                m.presence = presence;
+                                self.broadcast_state(&mut out);
+                            }
+                        }
+                    }
                 }
             }
             PartyClientMsg::AnnounceActivity {
@@ -968,7 +994,7 @@ impl PartyCore {
                 self.announce_activity(from, member_id, kind, room, replacing, &mut out);
             }
             PartyClientMsg::ClearActivity { kind, room } => {
-                self.clear_activity(from, member_id, kind, room, &mut out);
+                self.clear_activity(now, from, member_id, kind, room, &mut out);
             }
             PartyClientMsg::Kick(target) => {
                 self.kick(from, member_id, target, fresh, &mut out);
@@ -1042,7 +1068,27 @@ impl PartyCore {
             out.push(PartyOut::Close(id));
             self.drop_conn(last_heard, id, &mut out);
         }
-        if self.maybe_migrate_leader(now) {
+        let mut changed = self.advance_live_watch(now);
+        if self
+            .watch
+            .clear_at
+            .is_some_and(|at| self.watch.time(now) >= at)
+        {
+            self.watch.clear_at = None;
+            self.game = None;
+            self.clear_offers();
+            changed = true;
+        }
+        for member in &mut self.members {
+            if let Some((at, presence)) = member.pending_presence
+                && now >= at
+            {
+                member.pending_presence = None;
+                member.presence = presence;
+                changed = true;
+            }
+        }
+        if self.maybe_migrate_leader(now) || changed {
             self.broadcast_state(&mut out);
         }
         out
@@ -1205,6 +1251,7 @@ impl PartyCore {
         self.members[idx].conn = Some(from);
         self.members[idx].gone_since = None;
         self.members[idx].presence = Presence::InLab;
+        self.members[idx].pending_presence = None;
         self.members[idx].name = name;
         if let Some(old) = old_conn
             && old != from
@@ -1250,6 +1297,7 @@ impl PartyCore {
             name,
             token: MemberToken(fresh),
             presence: Presence::InLab,
+            pending_presence: None,
             conn: Some(conn),
             gone_since: None,
         });
@@ -1296,6 +1344,7 @@ impl PartyCore {
         {
             m.conn = None;
             m.presence = Presence::Away;
+            m.pending_presence = None;
             m.gone_since = Some(gone_at);
             self.broadcast_state(out);
         }
@@ -1452,6 +1501,14 @@ impl PartyCore {
         ));
         if accepted {
             if changed && kind == ActivityKind::Game {
+                self.watch.clear_at = None;
+                // A new room is already public. Its guests need the current
+                // lobby presence even if the previous result was still held.
+                for m in &mut self.members {
+                    if let Some((_, presence)) = m.pending_presence.take() {
+                        m.presence = presence;
+                    }
+                }
                 self.clear_offers();
             }
             self.broadcast_state(out);
@@ -1460,6 +1517,7 @@ impl PartyCore {
 
     fn clear_activity(
         &mut self,
+        now: u64,
         from: ConnId,
         member_id: MemberId,
         kind: ActivityKind,
@@ -1472,6 +1530,14 @@ impl PartyCore {
         let Some(room) = normalize_activity_room_code(&room.0) else {
             return send_err(out, from, PartyErrorCode::Malformed);
         };
+        if kind == ActivityKind::Game
+            && self.live_watch().is_some()
+            && self.game.as_ref() == Some(&room)
+        {
+            let at = self.watch.time(now).saturating_add(5000);
+            self.watch.clear_at.get_or_insert(at);
+            return;
+        }
         let slot = match kind {
             ActivityKind::Lab => &mut self.lab,
             ActivityKind::Practice => &mut self.practice,

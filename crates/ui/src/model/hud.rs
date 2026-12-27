@@ -422,7 +422,7 @@ impl UiModel {
         self.hud.free
     }
     pub fn watching(&self) -> bool {
-        if self.hud.sandbox || self.hud.facts.live.is_some() {
+        if self.hud.sandbox {
             return false;
         }
         self.room.as_ref().is_some_and(|r| {
@@ -430,7 +430,8 @@ impl UiModel {
                 && r.kind == super::lobby::RoomKind::Relay
                 && (r.seat.is_none()
                     || self.hud.continuing
-                    || self.hud.facts.artificers.iter().any(|w| w.is_local)
+                    || self.hud.facts.live.is_none()
+                        && self.hud.facts.artificers.iter().any(|w| w.is_local)
                         && !self
                             .hud
                             .facts
@@ -443,7 +444,6 @@ impl UiModel {
         let mut names = self.hud.watchers.clone();
         if let Some(r) = &self.room
             && r.kind == super::lobby::RoomKind::Relay
-            && self.hud.facts.live.is_none()
         {
             for (i, s) in r.lobby.seats.iter().enumerate() {
                 let seat = Some(sim::SeatId(i as u8));
@@ -457,7 +457,7 @@ impl UiModel {
                 if s.kind == proto::SeatKind::Human
                     && s.owner.is_some()
                     && bodies.peek().is_some()
-                    && bodies.all(|w| w.hp == 0)
+                    && bodies.all(|w| w.hp == 0 && w.lives.is_none_or(|n| n == 0))
                 {
                     names.push(s.name.clone());
                 }
@@ -591,7 +591,7 @@ impl UiModel {
     /// the player cards and the Feedback pill takes taps for the respawn pick
     /// (`lives-spec.md` §6).
     pub fn touch_pick_through(&self) -> bool {
-        self.layout == crate::LayoutMode::CompactTouch && self.live_sidelined()
+        self.layout == crate::LayoutMode::CompactTouch && !self.watching() && self.live_sidelined()
     }
 
     /// A Live Trial cooldown in whole seconds, rounded up (`ready` at 0).
@@ -1017,7 +1017,21 @@ impl UiModel {
         let mine = self.my_turn();
         // Resolve the incoming seat once for both the persistent banner and the intro flash.
         let watching = self.watching();
-        let banner = if watching {
+        let live_viewer = watching
+            && self
+                .room
+                .as_ref()
+                .is_some_and(|r| r.seat.is_none() && r.lobby.config.mode == sim::MatchMode::Live);
+        let banner = if live_viewer {
+            match f.live {
+                None => "Waiting for the 5 s delay…".into(),
+                Some(l) if l.watch_remaining.is_some() => format!(
+                    "Catching up · {} s left",
+                    l.watch_remaining.unwrap_or_default()
+                ),
+                Some(_) => "Live Trial · 5 s behind".into(),
+            }
+        } else if watching {
             let name = f
                 .active_seat
                 .and_then(|s| self.room.as_ref()?.lobby.seats.get(usize::from(s.0)))
@@ -1089,34 +1103,38 @@ impl UiModel {
                 .map(|t| t.div_ceil(sim::TICKS_PER_SECOND))
                 .map_or("∞".to_owned(), |s| s.to_string())
         };
-        v.put(
-            ids::HUD_TIMER_TURN,
-            UiNode::new(Role::Hud, "Timer").val(timer_val),
-        );
-        let wind = i32::from(f.wind_pct);
-        v.put(
-            ids::HUD_WIND_VANE,
-            UiNode::new(Role::Hud, "Wind").val(format!(
-                "{}{}.{:02}",
-                if wind < 0 { "-" } else { "+" },
-                wind.abs() / 100,
-                wind.abs() % 100
-            )),
-        );
-        v.put(
-            ids::HUD_ROUND_COUNTER,
-            match f.live {
-                Some(l) => UiNode::new(Role::Hud, "Lives").val(format!(
-                    "{} {}",
-                    l.lives,
-                    if l.lives == 1 { "life" } else { "lives" }
+        if !live_viewer || f.live.is_some() {
+            v.put(
+                ids::HUD_TIMER_TURN,
+                UiNode::new(Role::Hud, "Timer").val(timer_val),
+            );
+            let wind = i32::from(f.wind_pct);
+            v.put(
+                ids::HUD_WIND_VANE,
+                UiNode::new(Role::Hud, "Wind").val(format!(
+                    "{}{}.{:02}",
+                    if wind < 0 { "-" } else { "+" },
+                    wind.abs() / 100,
+                    wind.abs() % 100
                 )),
-                None => UiNode::new(Role::Hud, "Round").val(format!("Round {}", f.round)),
-            },
-        );
+            );
+        }
+        if !live_viewer {
+            v.put(
+                ids::HUD_ROUND_COUNTER,
+                match f.live {
+                    Some(l) => UiNode::new(Role::Hud, "Lives").val(format!(
+                        "{} {}",
+                        l.lives,
+                        if l.lives == 1 { "life" } else { "lives" }
+                    )),
+                    None => UiNode::new(Role::Hud, "Round").val(format!("Round {}", f.round)),
+                },
+            );
+        }
         // Live Trial adds the local input delay, so playtesters can report what they had.
         // One line a playtester can read out: transport RTT, input delay, stutters.
-        let input = f.live.map_or(String::new(), |l| {
+        let input = f.live.filter(|_| !live_viewer).map_or(String::new(), |l| {
             let delay = l
                 .input_delay_ms
                 .map_or(String::new(), |ms| format!(" · input {ms}ms"));
@@ -2010,6 +2028,62 @@ mod tests {
         assert!(m.watching());
         assert_eq!(m.room().unwrap().seat, Some(SeatId(0)));
         assert!(m.view().nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
+    }
+
+    #[test]
+    fn a_live_viewer_sees_progress_and_lives_without_a_playable_seat() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        let mut lobby = two_player_lobby();
+        lobby.config.mode = sim::MatchMode::Live;
+        m.party.watching = Some(lobby.room.clone());
+        m.toast(ids::TOAST_PARTY_NOTICE, "Joining…");
+        m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: None,
+        });
+        let waiting = m.view();
+        for id in [
+            ids::HUD_ROUND_COUNTER,
+            ids::HUD_WIND_VANE,
+            ids::HUD_TIMER_TURN,
+            ids::TOAST_PARTY_NOTICE,
+        ] {
+            assert!(!waiting.nodes.contains_key(&id.id()));
+        }
+        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
+            m.set_layout(layout);
+            for remaining in [Some(14), Some(1), None] {
+                m.update(UiAction::HudFacts(Box::new(HudFacts {
+                    phase: Some(TurnPhase::Sandbox),
+                    active_seat: Some(SeatId(0)),
+                    live: Some(crate::HudLive {
+                        watch_remaining: remaining,
+                        down_ticks: Some(60),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })));
+                let s = m.view();
+                let heading = s.nodes[&ids::HUD_BANNER_TURN.id()]
+                    .value
+                    .as_deref()
+                    .unwrap();
+                assert_eq!(
+                    heading,
+                    remaining.map_or_else(
+                        || "Live Trial · 5 s behind".into(),
+                        |n| format!("Catching up · {n} s left")
+                    )
+                );
+                assert!(s.nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
+                assert!(!m.can_move() && !m.touch_pick_through());
+                assert!(s.nodes.keys().all(|id| {
+                    !["aim", "spell", "touch.", "utility", "cooldown", "respawn"]
+                        .iter()
+                        .any(|word| id.as_str().contains(word))
+                }));
+            }
+        }
     }
 
     #[test]

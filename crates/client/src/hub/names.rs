@@ -134,20 +134,6 @@ pub(super) fn sort(
     (bodies, ghosts)
 }
 
-/// Friends reading the summary of their match have no figure here yet. They are not away.
-pub(super) fn still_at_the_summary(
-    party: &PartyState,
-    ghosts: &mut [Ghost],
-    reads: impl Fn(MemberId) -> bool,
-) {
-    for g in ghosts {
-        let here = |m: &&proto::PartyMember| m.online && m.presence == Presence::InLab;
-        if (party.members.get(g.member).filter(here)).is_some_and(|m| reads(m.id)) {
-            g.note = presence_label(Presence::InMatch, true);
-        }
-    }
-}
-
 /// Leaves out ghosts of members who should have a body and lost it only just now.
 #[derive(Default)]
 pub(super) struct Patience(Vec<(MemberId, f32)>);
@@ -440,6 +426,7 @@ mod tests {
     fn party(members: &[(&str, Presence, bool)]) -> PartyState {
         PartyState {
             watchable: false,
+            live_watch: None,
             code: PartyCode("0123456789ABC".into()),
             leader: MemberId(1),
             members: members
@@ -567,14 +554,20 @@ mod tests {
     fn a_friend_at_the_summary_has_the_word_of_the_match() {
         let p = party(&[
             ("Me", Presence::InLab, true),
-            ("Mira", Presence::InLab, true),
+            ("Mira", Presence::ReadingSummary, true),
             ("Hid", Presence::InLab, true),
             ("Off", Presence::InLab, false),
         ]);
-        let mut ghosts = sort(&p, ME, &[]).1;
-        still_at_the_summary(&p, &mut ghosts, |id| id != MemberId(3));
+        let ghosts = sort(&p, ME, &[]).1;
         let g: Vec<_> = ghosts.iter().map(|g| (&*g.name, g.note)).collect();
-        assert_eq!(g, [("Mira", "In Match"), ("Hid", "Away"), ("Off", "Away")]);
+        assert_eq!(
+            g,
+            [
+                ("Mira", "Reading the summary"),
+                ("Hid", "Away"),
+                ("Off", "Away")
+            ]
+        );
     }
 
     #[test]

@@ -30,6 +30,9 @@ const ONE_AFTER_POINT: usize = 14;
 const COLUMNS: usize = 15;
 const MIN: usize = 5;
 const MAX: usize = 26;
+/// Physical pixels from which the figures of the heading face read better than a drawing in their narrow
+/// place: at 20 px a 5 three columns wide looked like two dots.
+const HEADING_READS: f32 = 16.;
 
 /// Size in physical pixels. The last row covers a 20 px label at 2x.
 fn cap(px: f32) -> usize {
@@ -261,6 +264,7 @@ pub(super) fn draw(
         (
             &ComputedTextBlock,
             &mut TextLayoutInfo,
+            &TextFont,
             Option<&Text>,
             Option<&Text2d>,
             Option<&Bind>,
@@ -269,7 +273,7 @@ pub(super) fn draw(
         Changed<TextLayoutInfo>,
     >,
 ) {
-    for (block, mut layout, ui, world, bind, parent) in &mut labels {
+    for (block, mut layout, font, ui, world, bind, parent) in &mut labels {
         let Some(text) = ui
             .map(|s| s.0.as_bytes())
             .or_else(|| world.map(|s| s.0.as_bytes()))
@@ -288,13 +292,16 @@ pub(super) fn draw(
         let room = slot.map_or(0., |(b, _)| b.size.x);
         let intrinsic = slot.is_some_and(|(_, node)| node.width == Val::Auto);
         let heavy = bold(id, room / scale, intrinsic);
+        let heading = matches!(&font.font, FontSource::Handle(f) if f.id() == theme.header.id());
         let mut next = 0;
         for line in block.buffer().lines() {
             for run in line.runs() {
                 let h = cap(run.font_size());
-                // Include compact room codes and captions in the heading
-                // face. Preserve the original glyphs for large display type.
-                let replace = run.font_size() <= 20. * scale && (MIN..=MAX).contains(&h);
+                // Include compact room codes. Preserve the original glyphs for
+                // large display type and wherever the heading face can be read.
+                let replace = run.font_size() <= 20. * scale
+                    && (MIN..=MAX).contains(&h)
+                    && !(heading && run.font_size() >= HEADING_READS);
                 let step = width(h, Bold, 0) + 1;
                 // Only health has its own numeric slot. The full row has
                 // padding and the slim row reserves exactly 20 px.

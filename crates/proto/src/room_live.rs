@@ -576,6 +576,7 @@ impl RoomCore {
             seats,
         };
         self.phase = Phase::Live(Box::new(LivePlay::new(false, 1, now, 0, seed)));
+        self.delay.record(now, 1);
         self.append_live(0, LogEntry::Start(start), out);
         self.broadcast_lobby(out);
     }
@@ -837,6 +838,9 @@ impl RoomCore {
             let init_budget = LIVE_REPLAY_PAGE_ENTRIES.saturating_sub(blob_frames).max(1);
             self.pump_replay_for_conn(now, from, init_budget, out);
         }
+        if !open_session && self.conns.iter().any(|c| c.delayed) {
+            out.push(Out::Send(from, self.watchers()));
+        }
         self.broadcast_lobby_except(from, out);
     }
 
@@ -1005,7 +1009,9 @@ impl RoomCore {
         let replaying: Vec<ConnId> = self
             .conns
             .iter()
-            .filter(|c| !self.paged && c.files.is_empty() && c.replay_next_seq.is_some())
+            .filter(|c| {
+                !self.paged && !c.delayed && c.files.is_empty() && c.replay_next_seq.is_some()
+            })
             .map(|c| c.id)
             .collect();
         for cid in replaying {
@@ -1058,6 +1064,11 @@ impl RoomCore {
             ctl,
             inputs,
         };
+        if let Phase::Live(l) = &self.phase
+            && !l.open_session
+        {
+            self.delay.record(now, l.next_seq.saturating_add(1));
+        }
         self.append_live(first_tick, entry, out);
     }
 
@@ -1091,6 +1102,9 @@ impl RoomCore {
         };
         let msg = ServerMsg::Log { seq, entry };
         for c in &mut self.conns {
+            if c.delayed {
+                continue;
+            }
             if !c.syncing_snapshot && !c.files.is_empty() {
                 c.replay_next_seq.get_or_insert(seq);
             } else if !c.syncing_snapshot && c.replay_next_seq.is_none() {
@@ -1287,6 +1301,7 @@ impl RoomCore {
                     }
                 } else {
                     self.disconnect_syncing(out);
+                    self.freeze_delayed(now);
                     self.phase = Phase::Desynced(tick);
                     self.broadcast(&ServerMsg::Desync { turn: tick }, out);
                     self.broadcast_lobby(out);
@@ -1368,6 +1383,7 @@ impl RoomCore {
         }
         if ended && !open_session {
             self.disconnect_syncing(out);
+            self.freeze_delayed(now);
             self.phase = Phase::Over;
             self.broadcast_lobby(out);
         }

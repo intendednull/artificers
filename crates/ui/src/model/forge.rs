@@ -182,6 +182,73 @@ pub(super) fn spell_hazards(t: &sim::Tables, rail: &[ModuleRef]) -> Vec<super::c
         .collect()
 }
 
+const MIST: &str = "In Live: lightning lights it";
+const BOLT: &str = "In Live: lights your charged mist";
+const BOTH: &str = "In Live: makes and lights charged mist";
+
+/// Advice on the open card and the matching shortcut's tooltip.
+pub fn spell_pair_hint(card: &UiNode) -> Option<&str> {
+    card.tooltip
+        .as_ref()?
+        .chips
+        .iter()
+        .map(String::as_str)
+        .find(|s| matches!(*s, MIST | BOLT | BOTH))
+}
+
+/// Check the current draft, including triggered stages and the last two
+/// shortcuts. Only a different spell can supply the other half of a pair.
+fn pair_hints(t: &sim::Tables, book: &Spellbook) -> [Option<&'static str>; SLOTS] {
+    #[derive(Default)]
+    struct Role {
+        mist: bool,
+        bolt: bool,
+    }
+    let roles: [Role; SLOTS] = std::array::from_fn(|i| {
+        let mut role = Role::default();
+        let Some((spell, _)) = book.slot(i as u8) else {
+            return role;
+        };
+        let rail = &spell.0;
+        if !rail.iter().any(|r| r.material == Some(t.flags.charged_as)) {
+            return role;
+        }
+        let targets = sim::rune_targets(t, rail);
+        let counts = sim::spell_shot_counts(t, rail);
+        for ((r, on), owner) in rail.iter().zip(sim::rune_activity(t, rail)).zip(targets) {
+            let Some(j) = owner.map(usize::from) else {
+                continue;
+            };
+            if !on
+                || counts[j] == 0
+                || rail::id(t, r) != "element"
+                || r.material != Some(t.flags.charged_as)
+            {
+                continue;
+            }
+            // A Gas jet only has its own final pulse. Line arcs through
+            // mist, and all four non-gas emitters discharge at detonation.
+            match rail::id(t, &rail[j]) {
+                "gas" => role.mist = true,
+                "ball" | "line" | "brush" | "liquid" => role.bolt = true,
+                _ => {}
+            }
+        }
+        role
+    });
+    std::array::from_fn(|i| {
+        let mut others = roles.iter().enumerate().filter(|(j, _)| *j != i);
+        let mist = roles[i].mist && others.clone().any(|(_, r)| r.bolt);
+        let bolt = roles[i].bolt && others.any(|(_, r)| r.mist);
+        match (mist, bolt) {
+            (true, true) => Some(BOTH),
+            (true, false) => Some(MIST),
+            (false, true) => Some(BOLT),
+            _ => None,
+        }
+    })
+}
+
 /// Count one activation at a time. A timer may never fire, a bounce can
 /// fire several times, and a split carrier can release several payloads.
 pub(super) fn cast_summary(t: &sim::Tables, rail: &[ModuleRef], targets: &[Option<u8>]) -> String {
@@ -1181,6 +1248,7 @@ impl UiModel {
             UiNode::new(Role::TextInput, "Spellbook Name").val(book.name.clone()),
         );
         v.put(ids::INPUT_CRAFT_SPELL_NAME, self.spell_title_editor(&book));
+        let pairs = pair_hints(&self.cat.tables, &book);
         for w in 0..SLOTS as u8 {
             let Some((spell, _)) = book.slot(w) else {
                 continue;
@@ -1189,6 +1257,9 @@ impl UiModel {
             let name = self.cat.display_spell_name(&book, w);
             let hint = self.cat.breach_hint(spell, &name);
             let mut chips = super::comparison::Comparison::read(&self.cat.tables, &spell.0).chips();
+            if let Some(pair) = pairs[usize::from(w)] {
+                chips.push(pair.into());
+            }
             if hint.is_some() {
                 chips.push("Break terrain".to_owned());
             }
@@ -1713,19 +1784,23 @@ impl UiModel {
         } else {
             summary
         };
+        // Beside an idle rune the reason for that matters more.
+        let idle = f
+            .slot
+            .is_some_and(|raw| ctx.idle_reason(usize::from(raw)).is_some());
+        let mut chips = super::comparison::Comparison::read(t, rail).chips();
+        if !idle && let Some(Some(pair)) = pairs.get(usize::from(f.spell)) {
+            chips.push((*pair).into());
+        }
         v.put(
             ids::READOUT_CRAFT_SPELL_STATS,
             UiNode::new(Role::Readout, brief).val(wait_label(t, rail)).tip_full(
                 self.cat.display_spell_name(&book, f.spell),
                 "Peak hit and blast each include all rays. Blasts weaken at the edge. Follow-ups must trigger. Twice a second, only the strongest hit of each damage type counts.",
-                super::comparison::Comparison::read(t, rail).chips(),
+                chips,
                 std::iter::empty::<&str>(),
             ),
         );
-        // Beside an idle rune the reason for that matters more.
-        let idle = f
-            .slot
-            .is_some_and(|raw| ctx.idle_reason(usize::from(raw)).is_some());
         if let Some(often) = casts_a_match(sim::spell_cooldown_turns(t, rail)).filter(|_| !idle) {
             let shorter = self
                 .shorter_wait(rail)
@@ -1888,6 +1963,98 @@ mod tests {
         assert_eq!(sim::book_points(&m.cat.tables, m.forge_preview().0), 36);
         m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
         m
+    }
+
+    #[test]
+    fn mist_pairs_follow_the_draft_and_both_cards() {
+        use super::{BOLT, MIST, spell_pair_hint};
+        let mut m = workshop();
+        let tab = |slot: usize| ids::TAB_CRAFT_SPELL.at(slot as u16).unwrap();
+        let stats = ids::READOUT_CRAFT_SPELL_STATS.id();
+        for (book, pairs) in [
+            ("Zephyr", &[(0, MIST), (3, BOLT)][..]),
+            (
+                "Volta",
+                &[(2, BOLT), (3, BOLT), (4, MIST), (5, BOLT), (6, BOLT)][..],
+            ),
+        ] {
+            let index = m.cat.presets.iter().position(|b| b.name == book).unwrap();
+            m.update(UiAction::Click(
+                ids::TAB_CRAFT_BOOK.at(index as u16).unwrap(),
+            ));
+            assert_eq!(m.forge_preview().0.name, book);
+            for slot in 0..sim::SLOTS {
+                m.update(UiAction::Click(tab(slot)));
+                let view = m.view();
+                let want = pairs.iter().find(|(i, _)| *i == slot).map(|(_, s)| *s);
+                for id in [tab(slot), stats.clone()] {
+                    assert_eq!(spell_pair_hint(&view.nodes[&id]), want, "{book} {slot}");
+                }
+            }
+        }
+        // Clearing Volta's only source of mist retires all four tips.
+        m.update(UiAction::Click(tab(4)));
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        let view = m.view();
+        assert!((0..sim::SLOTS).all(|slot| spell_pair_hint(&view.nodes[&tab(slot)]).is_none()));
+    }
+
+    #[test]
+    fn an_idle_rune_keeps_its_explanation_above_a_live_tip() {
+        use super::{BOLT, spell_pair_hint};
+        let mut m = workshop();
+        let t = m.cat.tables.clone();
+        m.edit_book().spells[0] =
+            content::starter::recipe(&t, 0, "line element:Electricity bounce").unwrap();
+        m.edit_book().spells[1] =
+            content::starter::recipe(&t, 1, "gas element:Electricity").unwrap();
+        m.forge.slot = Some(2);
+        m.bump_view();
+        let view = m.view();
+        let card = &view.nodes[&ids::READOUT_CRAFT_SPELL_STATS.id()];
+        assert!(card.label.contains("idle"), "{}", card.label);
+        assert!(spell_pair_hint(card).is_none());
+        assert_eq!(
+            spell_pair_hint(&view.nodes[&ids::TAB_CRAFT_SPELL.at(0).unwrap()]),
+            Some(BOLT)
+        );
+    }
+
+    #[test]
+    fn mist_pairs_need_two_different_active_shortcuts() {
+        use super::{BOLT, BOTH, MIST, pair_hints};
+        let m = workshop();
+        let t = &m.cat.tables;
+        let recipe = |s: &str| content::starter::recipe(t, 0, s).unwrap();
+        let mut book = m.forge_preview().0.clone();
+        let mist = "gas element:Electricity";
+        let both = "ball element:Electricity on_impact gas element:Electricity";
+        book.spells[0] = recipe(both);
+        assert_eq!(pair_hints(t, &book), [None; sim::SLOTS]);
+        *book.slot_mut(6).unwrap().0 = recipe(both);
+        let hints = pair_hints(t, &book);
+        assert_eq!([hints[0], hints[6]], [Some(BOTH); 2]);
+        book.spells[0] = recipe(mist);
+        for other in [
+            mist,
+            "line",
+            "ball element:Electricity element:Ice",
+            "line bounce on_expire ball element:Electricity",
+        ] {
+            *book.slot_mut(6).unwrap().0 = recipe(other);
+            assert_eq!(pair_hints(t, &book), [None; sim::SLOTS], "{other}");
+        }
+        for emitter in [
+            "line",
+            "ball",
+            "brush:Stone",
+            "liquid:Water",
+            "ball on_impact line",
+        ] {
+            *book.slot_mut(6).unwrap().0 = recipe(&format!("{emitter} element:Electricity"));
+            let hints = pair_hints(t, &book);
+            assert_eq!([hints[0], hints[6]], [Some(MIST), Some(BOLT)], "{emitter}");
+        }
     }
 
     #[test]

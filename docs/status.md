@@ -11,6 +11,13 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.44.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **The phone's dock names spells so that one knows them.** A name that fits stays whole, a long one takes two lines, and two different names never get the same label. "Eye of the Storm" was "the".
+- **The Workshop says when two of a book's spells belong together:** "In Live: lights your charged mist" on the lightning, "Lightning lights it" on the mist, and only where the rules really do that.
+- **Numbers in a phone's headings can be read,** such as "Live Trial · 5 s behind": figures of 16 real pixels and more keep the heading font's own shape.
+- **A Live Trial can be watched too,** five seconds behind ([measurements](perf/2026-12-27-live-watch.md)). A viewer replays it from the start out of the room's own log, so no player's page does anything for them, and
+  input reaches the players as fast with eight viewers as with none. Watch is offered in the first 100 s of a trial on desktop and 90 s on a phone. Parties speak protocol 3, so every open page reloads once.
+- **The ready-made books are closer together** ([report](playtest/five-books.md)). Zephyr has Storm Dart, a bolt that lights its own Shock Fog. Vial and Volta wait longer for their quick attacks. Between Tactical Bots each
+  book wins 44 to 58% in Live Trials (36 to 74% before) and 41 to 67% in turns (35 to 75%). Copies that players saved stay as they are.
 - **Small figures can be told apart.** 2, 5 and 8 looked almost the same, so 120 health read as 180. Figures in small text are our own drawings now, on the letters' texture page; health and the turn timer are
   bold. No box moved on 105 card screens and three lobbies, and a frame of a six-seat Live Trial makes 95 draw calls instead of 91.
 - **The Workshop's top row fits every phone.** Save, Back and all seven spell tabs stay whole and at least 44 px; where it gets tight, Combos, Export and Import stand behind "More".
