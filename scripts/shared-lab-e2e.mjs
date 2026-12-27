@@ -296,7 +296,19 @@ export async function runSharedLab({
     const x = b.x + b.w / 2, y = b.y + b.h / 2;
     if (p.touch) {
       await gesture(p, { x, y });
-      inspect(p, await p.snap());
+      let after = await p.snap();
+      if (id === 'btn.post.rematch') {
+        after = await until('the next lobby map to finish syncing', async () => {
+          const s = await p.snap();
+          if (s.active_screen !== 'screen.lobby_room') return false;
+          if (s.nodes['badge.lobby.map_syncing']) {
+            log('Map syncing, Feedback at ' + JSON.stringify(s.nodes['btn.feedback.open']?.bounds));
+            return false;
+          }
+          return s.nodes['btn.feedback.open']?.bounds && s;
+        });
+      }
+      inspect(p, after);
       return;
     }
     await mouse(p, 'mouseMoved', x, y);

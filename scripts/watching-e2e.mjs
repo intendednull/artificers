@@ -86,7 +86,8 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   phase('observe a cast and compare all three hashes');
   const caster = await until('a player can cast', async () => {
     const states = await games(players);
-    return players[states.findIndex(g => g.driver === 'human' && g.phase === 'Action' && g.player_alive)];
+    return players[states.findIndex(g => g.driver === 'human' && g.phase === 'Action' && g.player_alive
+      && (g.ticks_left == null || g.ticks_left >= 300))];
   });
   const before = await caster.game();
   await chargedShot(caster);
