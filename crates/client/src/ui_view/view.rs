@@ -3257,7 +3257,7 @@ fn spawn_forge_right_compact(
     ))
     .with_children(|bar| {
         if let Some(node) = snap.nodes.get(&summary_id) {
-            craft::mixing(bar, t, node, true);
+            craft::mixing(bar, t, node);
             bar.spawn((
                 Text::new(craft::spell_details(node)),
                 t.body_font_px(11.0),
@@ -8030,7 +8030,7 @@ fn readout<'a>(
             },
         ));
         if s == "readout.craft.spell_stats" {
-            craft::mixing(c, t, n, false);
+            craft::mixing(c, t, n);
             c.spawn((
                 Text::new(craft::spell_details(n)),
                 t.body_font(0.75),

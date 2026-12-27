@@ -204,6 +204,36 @@ impl Row {
     }
 }
 
+/// Prefer the space above the YOU marker, then above the first-cast hint.
+/// Use the space below the feet near the ceiling or under a busy HUD.
+fn place(
+    start: Vec2,
+    size: Vec2,
+    view: Vec2,
+    ppc: f32,
+    age: f32,
+    occupied: &[Rect],
+) -> Option<(Vec2, Rect)> {
+    let edge = ((view.x - size.x) * 0.5).max(0.);
+    let x = start.x.clamp(-edge, edge);
+    let above = start.y + 42. * ppc + age * 32. + size.y * 0.5;
+    let below = start.y - 18. * ppc - size.y * 0.5;
+    for (base, dir) in [(above, 1.), (below, -1.)] {
+        for step in 0..5 {
+            let dy = step as f32 * (size.y + 4.);
+            let center = Vec2::new(x, base + dir * dy).round();
+            let rect = Rect::from_center_size(center, size + Vec2::splat(3.));
+            if rect.max.y < view.y * 0.5 - 42.
+                && rect.min.y > -view.y * 0.5 + 54.
+                && occupied.iter().all(|r| r.intersect(rect).is_empty())
+            {
+                return Some((center, rect));
+            }
+        }
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     mut commands: Commands,
@@ -215,6 +245,13 @@ pub(super) fn draw(
     time: Res<Time<Real>>,
     mut images: ResMut<Assets<Image>>,
     mut sprites: Query<(&mut Sprite, &mut Transform)>,
+    frames: Query<
+        (&bevy::ui::ComputedNode, &bevy::ui::UiGlobalTransform),
+        With<crate::ui_view::roster::Frame>,
+    >,
+    window: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    // The cast hint rectangle lives on the main thread.
+    _main: bevy::ecs::system::NonSendMarker,
 ) {
     j.damage.collect(&clock, cfg.fx.juice);
     if j.damage.rows.is_empty() {
@@ -232,6 +269,16 @@ pub(super) fn draw(
             )
         })
         .collect();
+    let scale = window.single().map_or(1., Window::scale_factor);
+    let mut panels = crate::ui_view::roster::frames(frames.iter(), scale);
+    if let Some((_, hint)) = crate::cast_hint::said() {
+        panels.push(hint);
+    }
+    occupied.extend(crate::respawn_pick::on_screen(
+        &panels,
+        rig.view,
+        Vec2::ZERO,
+    ));
     // Reserve the direct hits' moving faces, especially their larger KO text.
     for f in &j.floaters {
         if let (Some(at), Some(_)) = (f.anchor, f.number) {
@@ -270,29 +317,7 @@ pub(super) fn draw(
             }
             return true;
         }
-        let lift = 42. * rig.ppc + row.age * 32.;
-        let edge = (rig.view.x - size.x) * 0.5;
-        let x = start.x.clamp(-edge.max(0.), edge.max(0.));
-        let mut chosen = None;
-        for step in 0..5 {
-            for y in [
-                start.y + lift + size.y * 0.5 + step as f32 * (size.y + 3.),
-                start.y - 18. * rig.ppc - size.y * 0.5 - step as f32 * (size.y + 3.),
-            ] {
-                let center = Vec2::new(x, y).round();
-                let rect = Rect::from_center_size(center, size + Vec2::splat(3.));
-                if rect.max.y < rig.view.y * 0.5 - 42.
-                    && rect.min.y > -rig.view.y * 0.5 + 54.
-                    && !occupied.iter().any(|r| !r.intersect(rect).is_empty())
-                {
-                    chosen = Some((center, rect));
-                    break;
-                }
-            }
-            if chosen.is_some() {
-                break;
-            }
-        }
+        let chosen = place(start, size, rig.view, rig.ppc, row.age, &occupied);
         let Some((center, rect)) = chosen else {
             if let Some(e) = row.sprite.take() {
                 commands.entity(e).despawn();
@@ -329,6 +354,31 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn damage_keeps_the_first_cast_hint_and_adjacent_players_clear() {
+        for (width, height, x, y) in [(844., 390., 206., 211.), (667., 375., 118., 206.)] {
+            let view = Vec2::new(width, height);
+            let start = Vec2::new(x - width / 2., height / 2. - y);
+            let size = Vec2::new(86., 34.);
+            let hint = Rect::from_center_size(start + Vec2::Y * 66., Vec2::new(172., 48.));
+            let body = Rect::from_center_size(start + Vec2::Y * 10., Vec2::new(64., 48.));
+            let (_, one) = place(start, size, view, 1., 0.12, &[body, hint]).unwrap();
+            let (_, two) = place(
+                start + Vec2::X * 16.,
+                size,
+                view,
+                1.,
+                0.12,
+                &[body, hint, one],
+            )
+            .unwrap();
+            assert!(one.intersect(two).is_empty());
+            for r in [one, two] {
+                assert!(r.intersect(hint).is_empty() && r.intersect(body).is_empty());
+            }
+        }
+    }
+
     #[test]
     fn type_deltas_stack_by_victim_and_sim_tick_only() {
         let mut labels = Labels::default();

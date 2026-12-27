@@ -772,7 +772,7 @@ pub(super) fn rune_menu(
 }
 
 /// Keep the signs beside the advice, even when no stage leaves a hazard.
-pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, compact: bool) {
+pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
     let Some(tip) = &n.tooltip else { return };
     parent
         .spawn(Node {
@@ -794,7 +794,7 @@ pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode, c
             }
             row.spawn((
                 Text::new("Damage types add up. Mix them to hit harder."),
-                t.body_font_px(if compact { 11. } else { 12. }),
+                t.body_font_px(11.),
                 TextColor(t.brass_bright),
             ));
         });
