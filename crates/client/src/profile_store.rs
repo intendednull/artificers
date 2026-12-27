@@ -559,11 +559,18 @@ impl Workshop {
         }
         drop_old_tombstones(&mut self.doc);
         let mut places = Vec::with_capacity(list.entries.len());
+        let mut beside = BTreeMap::new();
         for entry in &list.entries {
             if let Some(handle) = entry.handle {
+                let before = self.books.get(&handle).map(|b| b.id);
                 match self.keep_book(handle, entry, at) {
                     Some(wrote) => changed |= wrote,
                     None => failed = true,
+                }
+                if let (Some(old), Some(now)) = (before, self.books.get(&handle))
+                    && old != now.id
+                {
+                    beside.insert(old, now.id);
                 }
             }
             let item = entry.handle.and_then(|h| self.books.get(&h)).map(|b| b.id);
@@ -585,7 +592,12 @@ impl Workshop {
         {
             let live = |id| self.doc.items.iter().any(|i| i.id == id && !i.deleted);
             if place.item.is_some_and(live) && !places.iter().any(|p| p.item == place.item) {
-                places.insert(i.min(places.len()), place);
+                // Another tab's version of a book follows this tab's.
+                let mine = place.item.and_then(|id| beside.get(&id));
+                let at = mine
+                    .and_then(|id| places.iter().position(|p| p.item == Some(*id)))
+                    .map_or(i, |n| n + 1);
+                places.insert(at.min(places.len()), place);
             }
         }
         let layout = file::CodexLayout {
@@ -1893,13 +1905,11 @@ mod tests {
     fn further_copies_of_an_old_profile_follow_its_slots() {
         let (_, s) = load(old_profile!("three-slots-and-extras"));
         let list = shown(&s).1;
-        assert_eq!(
-            list[..8],
-            after_ready(&["Nightbird", "Kelpsong", "Rustgate"])
-        );
+        // Merging that backup had put its two books into the first slots.
+        assert_eq!(list[..8], after_ready(&["Lantern", "Gravel", "Rustgate"]));
         let mut extras = list[8..].to_vec();
         extras.sort();
-        assert_eq!(extras, ["Gravel", "Lantern"]);
+        assert_eq!(extras, ["Kelpsong", "Nightbird"]);
     }
 
     #[test]
@@ -2021,6 +2031,32 @@ mod tests {
         let (_, s) = load(&backup(&w));
         assert_eq!(names(&s).len(), file::MAX_SPELLBOOKS);
         assert_eq!(names(&s)[126], "Book 126");
+    }
+
+    /// This file was a list of 62 books from the new client. The old client then opened it, renamed
+    /// the first book and saved.
+    #[test]
+    fn a_list_that_went_through_the_old_client_keeps_every_book_and_the_order() {
+        let (w, s) = load(old_profile!("back-from-old"));
+        let mut want: Vec<String> = [
+            "Edited by old",
+            "Zephyr",
+            "Volta",
+            "Nightbird",
+            "Rustgate",
+            "Gravel",
+            "Lantern",
+            "Ignis",
+        ]
+        .map(str::to_owned)
+        .into();
+        want.extend((100..154).map(|n| format!("Book {n}")));
+        let (_, list, equipped) = shown(&s);
+        assert_eq!(list, want);
+        assert_eq!(equipped, "Zephyr");
+        assert_eq!(wire(&s).entries[2].origin.as_deref(), Some("Volta"));
+        assert_eq!(wire(&s).removed, ["Vial", "Geoclast"]);
+        assert_eq!(w.doc.item_counts().spellbooks, 60);
     }
 
     #[test]
