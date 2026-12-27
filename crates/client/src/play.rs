@@ -6814,9 +6814,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn multiplayer_forfeit_leaves_promptly_while_duel_forfeit_finishes_normally() {
+    fn multiplayer_forfeit_offers_watching_promptly_while_duel_forfeit_finishes_normally() {
         // Part A: 4-player Relay FFA (Host + Guest + Easy Bot + Tactical Bot).
-        // Host forfeits via the real UI flow and leaves promptly (< 500 ms, never hanging 10 s).
+        // Host forfeits via the real UI flow and sees the result promptly (< 500 ms, never hanging 10 s).
         let mut c = Core::with_mode(Mode::Real);
         let mut room_host = RoomHost::new(
             RoomConfig::new(RoomCode("Q5FORF".into()), RoomKind::Relay),
@@ -6912,7 +6912,7 @@ pub(crate) mod tests {
         assert_eq!(c.shell.model.pending(), None);
         assert_eq!(
             with_net(|n| n.session.state().clone()),
-            Some(SessionState::Ended)
+            Some(SessionState::Playing)
         );
         let hl = c
             .shell
@@ -6924,24 +6924,25 @@ pub(crate) mod tests {
             hl.as_deref().is_some_and(|s| s.contains("Forfeited")),
             "unexpected post-match highlight: {hl:?}"
         );
-        // QM-8: "Forfeited — match continues without you" disables Rematch and labels Main Menu
-        // "Return to Lab", so clicking Rematch never drops Host into a dead zombie lobby.
-        {
-            let snap = c.shell.snapshot();
-            let rematch_btn = &snap.nodes[&QaId::parse("btn.post.rematch").unwrap()];
-            assert!(
-                !rematch_btn.enabled,
-                "Rematch must be disabled after continuing-match forfeit: {rematch_btn:?}"
-            );
-            let menu_btn = &snap.nodes[&QaId::parse("btn.post.main_menu").unwrap()];
-            assert_eq!(menu_btn.label, "Return to Lab");
-        }
+        let snap = c.shell.snapshot();
+        let button = &snap.nodes[&QaId::parse("btn.post.rematch").unwrap()];
+        assert!(button.enabled);
+        assert_eq!(button.label, "Keep watching");
+        assert_eq!(
+            snap.nodes[&QaId::parse("btn.post.main_menu").unwrap()].label,
+            "Return to Lab"
+        );
+        let conn = with_net(|n| n.session.conn());
         click(&mut c, "btn.post.rematch");
         c.tick(16);
-        assert_eq!(
-            modals(&c),
-            vec!["modal.post_match"],
-            "disabled Rematch must not leave modal.post_match"
+        assert!(modals(&c).is_empty());
+        assert!(c.shell.model.watching());
+        assert_eq!(with_net(|n| n.session.conn()), conn);
+        assert!(
+            !c.shell
+                .snapshot()
+                .nodes
+                .contains_key(&ui::ids::HUD_DOCK_SPELLS.id())
         );
 
         // Guest immediately inherited admin + both bots.
@@ -6950,7 +6951,7 @@ pub(crate) mod tests {
         assert!(guest_net.m.as_ref().unwrap().bots[3].is_some());
 
         // Returning to main menu leaves zero UI leaks.
-        click(&mut c, "btn.post.main_menu");
+        click(&mut c, "btn.hud.leave");
         c.tick(16);
         assert_eq!(screen(&c), "screen.title");
         assert!(

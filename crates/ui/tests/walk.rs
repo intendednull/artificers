@@ -155,11 +155,89 @@ fn emitter_workshop(layout: LayoutMode) -> Coverage {
 }
 
 #[test]
+fn watching_controls_work_in_both_layouts() {
+    for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
+        watching(layout);
+    }
+}
+
+fn watching(layout: LayoutMode) -> Coverage {
+    use ui::ids::*;
+    use ui::shell::RoomService;
+    use ui::{UiAction, UiEffect};
+    let mut shell = ui::shell::HeadlessShell::stub();
+    shell.set_layout(layout);
+    let mut cov = Coverage::default();
+    let state = proto::PartyState {
+        code: proto::derive_party_code(&proto::PartySecret([7; 16])),
+        leader: proto::MemberId(1),
+        members: vec![
+            proto::PartyMember {
+                id: proto::MemberId(1),
+                name: "Ada".into(),
+                presence: proto::Presence::InMatch,
+                online: true,
+            },
+            proto::PartyMember {
+                id: proto::MemberId(2),
+                name: "Mara".into(),
+                presence: proto::Presence::InLab,
+                online: true,
+            },
+        ],
+        open: true,
+        members_can_launch: true,
+        game: Some(proto::RoomCode("234567".into())),
+        lab: None,
+        practice: None,
+        watchable: true,
+    };
+    let m = &mut shell.model;
+    m.update(UiAction::Party(ui::PartyUiEvent::Welcome {
+        member_id: proto::MemberId(2),
+        state: Box::new(state),
+    }));
+    let mut click = |m: &mut ui::UiModel, id: FixedId| {
+        let s = m.view();
+        cov.observe(&s);
+        assert!(s.nodes[&id.id()].enabled);
+        cov.activated.insert(id.id());
+        m.update(UiAction::Click(id.id()))
+    };
+    let effects = click(m, BTN_PARTY_WATCH);
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, UiEffect::WatchRoom { .. }))
+    );
+    let mut rooms = ui::shell::LoopbackRooms::new(proto::BlobHash(1));
+    let mut lobby = rooms
+        .join(&proto::RoomCode("234567".into()), "Bo")
+        .into_iter()
+        .find_map(|a| match a {
+            UiAction::RoomJoined { lobby, .. } => Some(lobby),
+            _ => None,
+        })
+        .unwrap();
+    lobby.started = true;
+    m.update(UiAction::RoomJoined { lobby, seat: None });
+    m.update(UiAction::Watchers(vec!["Mara".into()]));
+    click(m, BTN_HUD_WATCHERS);
+    m.update(UiAction::CameraFree(true));
+    click(m, BTN_HUD_FOLLOW);
+    assert!(!m.camera_free());
+    assert!(click(m, BTN_HUD_LEAVE).contains(&UiEffect::LeaveRoom));
+    assert!(m.watching_room().is_none());
+    cov
+}
+
+#[test]
 fn suites_pass_headless() {
     let all = suites();
     assert!(all.len() >= 4, "expected suites A, C, D, E");
     let mut cov = first_visits(LayoutMode::Desktop);
     cov.merge(&emitter_workshop(LayoutMode::Desktop));
+    cov.merge(&watching(LayoutMode::Desktop));
     let mut failures = Vec::new();
     for (path, suite) in &all {
         let r = walk::run_suite(suite);
@@ -212,6 +290,7 @@ fn mobile_suites_pass_headless() {
     assert!(!all.is_empty(), "expected tests/ui/mobile/suite_*.json");
     let mut cov = first_visits(LayoutMode::CompactTouch);
     cov.merge(&emitter_workshop(LayoutMode::CompactTouch));
+    cov.merge(&watching(LayoutMode::CompactTouch));
     let mut failures = Vec::new();
     for (path, suite) in &all {
         assert_eq!(
