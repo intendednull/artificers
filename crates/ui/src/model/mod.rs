@@ -1293,7 +1293,8 @@ impl UiModel {
             return self.click(&id);
         }
         match self.key_target(key) {
-            Some(id) if self.actionable(&id) => self.click(&id),
+            // A tool behind More has no button to click, but its shortcut goes on working.
+            Some(id) if self.actionable(&id) || self.folded_tool_works(&id) => self.click(&id),
             Some(id) => {
                 self.disabled_cast_selection(&id);
                 Vec::new()

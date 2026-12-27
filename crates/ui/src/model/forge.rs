@@ -526,13 +526,15 @@ impl UiModel {
         &mut self.edit_entry().book
     }
 
-    /// How many tools of the top row this phone has no room for.
-    pub fn fold_tools(&mut self, count: usize) {
+    /// How many tools of the top row this phone has no room for. `true` if that has changed.
+    pub fn fold_tools(&mut self, count: usize) -> bool {
         let count = count.min(FOLDING.len());
-        if self.forge.folded != count {
+        let changed = self.forge.folded != count;
+        if changed {
             self.forge.folded = count;
             self.bump_view();
         }
+        changed
     }
 
     /// The tools behind the one button, each with whether it works now.
@@ -542,6 +544,14 @@ impl UiModel {
         let on = |id: &ids::FixedId| v.nodes.get(&id.id()).is_some_and(|n| n.enabled);
         let folded = FOLDING.iter().take(self.forge.folded);
         folded.map(|(id, name)| (*id, *name, on(id))).collect()
+    }
+
+    pub(super) fn folded_tool_works(&self, id: &QaId) -> bool {
+        self.screen == Screen::Spellcraft
+            && self.modals.is_empty()
+            && self.combo().is_none()
+            && self.layout == crate::LayoutMode::CompactTouch
+            && (self.folded_tools().iter()).any(|(tool, _, on)| tool.id() == *id && *on)
     }
 
     pub(super) fn pick_tool(&mut self, option: &str) -> Vec<UiEffect> {
@@ -1937,6 +1947,74 @@ mod tests {
     }
 
     #[test]
+    fn toolbar_review_desktop_ignores_saved_phone_folds() {
+        let mut m = workshop();
+        let more = ids::SELECT_CRAFT_MORE.id();
+        let before = m.view().nodes;
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        m.fold_tools(4);
+        assert!(m.view().nodes.contains_key(&more));
+        m.set_layout(crate::LayoutMode::Desktop);
+        let now = m.view().nodes;
+        assert!(!now.contains_key(&more));
+        assert_eq!(
+            before.keys().collect::<Vec<_>>(),
+            now.keys().collect::<Vec<_>>()
+        );
+        for (id, _) in super::FOLDING {
+            let id = id.id();
+            assert_eq!(before[&id].enabled, now[&id].enabled);
+            assert_eq!(before[&id].label, now[&id].label);
+        }
+    }
+
+    #[test]
+    fn toolbar_review_reset_key_still_works_when_reset_is_folded() {
+        let mut m = workshop();
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        for count in [0, 3, 4] {
+            m.fold_tools(count);
+            let effects = m.update(UiAction::Key("KeyR".into()));
+            assert!(
+                matches!(
+                    effects.as_slice(),
+                    [UiEffect::Testbox(crate::TestboxOp::Reset)]
+                ),
+                "folded {count}"
+            );
+        }
+    }
+
+    #[test]
+    fn toolbar_review_export_is_rechecked_and_invisible_selects_do_nothing() {
+        let mut m = workshop();
+        let more = ids::SELECT_CRAFT_MORE.id();
+        let pick = |m: &mut UiModel, name: &str| {
+            m.update(UiAction::Select {
+                id: more.clone(),
+                option: name.into(),
+            })
+        };
+        m.fold_tools(4);
+        assert!(pick(&mut m, "Import").is_empty());
+        assert!(m.modals().is_empty());
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        assert!(m.options(&more).contains(&("Export".into(), true)));
+        m.fold_tools(3);
+        assert!(pick(&mut m, "Reset").is_empty());
+        m.fold_tools(0);
+        assert!(pick(&mut m, "Import").is_empty());
+        assert!(m.modals().is_empty());
+        m.fold_tools(4);
+        while sim::validate_spellbook(&m.cat.tables, &m.active_book()).is_ok() {
+            add_runes(&mut m, &["ball"]);
+        }
+        assert!(m.options(&more).contains(&("Export".into(), false)));
+        assert!(pick(&mut m, "Export").is_empty());
+        assert!(m.modals().is_empty());
+    }
+
+    #[test]
     fn a_narrow_phones_tools_behind_one_button_all_work() {
         let more = ids::SELECT_CRAFT_MORE.id();
         let mut m = workshop();
@@ -1981,6 +2059,15 @@ mod tests {
             !pick(&mut m, "Reset").is_empty(),
             "the practice target starts over"
         );
+        let key = m.update(UiAction::Key("KeyR".into()));
+        assert!(!key.is_empty(), "so does its key");
+        for (id, name) in super::FOLDING {
+            assert!(m.update(UiAction::Click(id.id())).is_empty(), "{name}");
+            assert!(
+                m.modals().is_empty() && m.combo().is_none(),
+                "{name} is not on the screen"
+            );
+        }
         pick(&mut m, "Combos");
         assert!(m.combo().is_some());
     }
