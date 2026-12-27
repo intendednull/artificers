@@ -1753,6 +1753,41 @@ mod tests {
         assert_eq!(player.sim_mut().state_hash(), expected);
     }
 
+    /// A recording without its own map bytes must load the old pedestals.
+    /// Replay the recorded inputs too, so a substitution shows up in the trail.
+    #[test]
+    fn every_former_spawn_order_replays_with_or_without_map_bytes() {
+        for (id, level) in content::builtin::former_levels().unwrap() {
+            let (tables, mut file, expected, _) = record_on(&level);
+            let hash = file.replay.start.level;
+            assert_eq!(
+                builtin_level(hash).map(|(_, bytes)| bytes),
+                Some(level.to_blob().unwrap().as_slice()),
+                "{id}"
+            );
+            for embedded in [true, false] {
+                if !embedded {
+                    file.replay.blobs.clear();
+                }
+                let bytes = encode_replay_file(&file).unwrap();
+                let decoded = decode_replay_bytes(&bytes, &tables).unwrap();
+                let opened = open_replay(
+                    decoded,
+                    tables.content_hash,
+                    KeyframeBudget::Desktop,
+                    |data| build_sim_for_replay(data, &tables),
+                )
+                .unwrap();
+                let OpenedReplay::Playable(mut player) = opened else {
+                    panic!("{id} replay refused");
+                };
+                assert_eq!(player.index_all().hash_mismatch, None, "{id}");
+                player.seek(file.summary.total_ticks).unwrap();
+                assert_eq!(player.sim_mut().state_hash(), expected, "{id}");
+            }
+        }
+    }
+
     /// A replay whose map is neither inside it nor known must be refused, not played on another one.
     #[test]
     fn a_replay_on_an_unknown_version_of_a_map_is_refused() {
