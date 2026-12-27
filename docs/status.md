@@ -11,6 +11,10 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.44.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **While a book is over budget, every spell tab shows its points,** and the message points at them. They go once the book fits. On phones the points stand in place of "Spell 3", so no tab grows
+  (`points_on_the_spell_tabs_fit_every_workshop`). It comes from [the second evening](playtest/second-evening.md): what gets in the way of a spell of one's own.
+- **Liquid opens its choice of material when it is added,** as Element does. It starts as Water, which harms nobody.
+- **No more boxes in explanations.** The top of "a Ball□s arc" has its apostrophe, and a test reads every explanation and names any sign that the font there can't draw.
 - **Every waiting spell shows the same hourglass and a number,** "26s" in a Live Trial and "5" in turns, Swift too. In Live a waiting spell looked almost like a ready one. The tooltip and the screen reader's text name the unit.
 - **Three friends' names in the Lab stay readable on a phone;** the third one stood under the Runic Simulator's sign.
 - **The phone's dock names spells so that one knows them.** A name that fits stays whole, a long one takes two lines, and two different names never get the same label. "Eye of the Storm" was "the".

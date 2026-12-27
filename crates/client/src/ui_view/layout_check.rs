@@ -1309,6 +1309,11 @@ fn add_opens_the_choice_that_a_second_tap_on_the_card_opens() {
         }
         core.open_select
     };
+    // Liquid is Water at first, which harms nobody. The choice of something else opens by itself.
+    assert_eq!(
+        choice("liquid", false),
+        Some(ids::SELECT_CRAFT_MAT_PARAM.id())
+    );
     let mut opened = 0;
     for name in [
         "ball",
@@ -1485,6 +1490,265 @@ fn every_live_pair_hint_fits_on_one_line_with_cutouts() {
             );
         }
     }
+}
+
+/// Over budget every spell tab says what its spell costs. The tabs stay whole and large enough for a finger, and
+/// the sentence that points at them can be read to its end.
+#[test]
+fn points_on_the_spell_tabs_fit_every_workshop() {
+    let side = |x| SafeAreaInsets {
+        left: x,
+        right: x,
+        ..default()
+    };
+    use LayoutMode::{CompactTouch, Desktop};
+    let mut cases = vec![
+        (Vec2::new(1280., 720.), side(0.), Desktop),
+        (Vec2::new(1024., 700.), side(0.), Desktop),
+    ];
+    for cutout in [0., 34., 44., 59.] {
+        for size in [
+            [640., 360.],
+            [667., 375.],
+            [740., 360.],
+            [800., 360.],
+            [844., 390.],
+        ] {
+            cases.push((Vec2::from(size), side(cutout), CompactTouch));
+        }
+    }
+    let mut faults = vec![];
+    for (size, safe, layout) in cases {
+        let what = format!("{size} with {}", safe.left);
+        let mut core = core::Core::with_mode(Mode::Real);
+        core.manual_clock = true;
+        core.layout_override = Some(layout);
+        core.safe_area = safe;
+        core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        core::with(|c| *c = core);
+        let mut app = phone(size, safe);
+        let tabs = |app: &mut App| {
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(|c| {
+                let tabs = ids::TAB_CRAFT_SPELL.all();
+                tabs.iter().map(|id| c.bounds[id]).collect::<Vec<_>>()
+            })
+        };
+        let before = tabs(&mut app);
+        let card = ids::CARD_CRAFT_RUNE.named("explosive").unwrap();
+        core::with(|c| c.act(UiAction::Click(card)));
+        let after = tabs(&mut app);
+        if before != after {
+            faults.push(format!("{what}: the tabs moved, {before:?} to {after:?}"));
+        }
+        for (k, a) in after.iter().enumerate() {
+            let least = if layout == CompactTouch { 44 } else { 30 };
+            let (left, right) = (safe.left as i32, (size.x - safe.right) as i32);
+            if a.w < least || a.h < least || a.x < left || a.x + a.w > right {
+                faults.push(format!("{what}: tab {} at {a:?}", k + 1));
+            }
+            if after[..k].iter().any(|b| overlap(*a, *b)) {
+                faults.push(format!("{what}: tab {} covers another", k + 1));
+            }
+        }
+        let error = core::with(|c| {
+            let id = ids::ERR_CRAFT_BUDGET.id();
+            (
+                c.bounds[&id],
+                c.shell.snapshot_arc().nodes[&id].error_text.clone(),
+            )
+        });
+        // Whole numbers inside their tabs, and the whole sentence inside its box.
+        let world = app.world_mut();
+        let mut texts = world.query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
+        let (mut points, mut sentence) = (0, 0);
+        for (text, node, at) in texts.iter(world) {
+            let r = rect_of(node, at);
+            let inside = |b: &ui::Rect| {
+                r.min.x >= b.x as f32 - 0.5
+                    && r.min.y >= b.y as f32 - 0.5
+                    && r.max.x <= (b.x + b.w) as f32 + 0.5
+                    && r.max.y <= (b.y + b.h) as f32 + 0.5
+            };
+            let near = |b: &&ui::Rect| {
+                let c = r.center();
+                (b.x as f32..(b.x + b.w) as f32).contains(&c.x)
+                    && (b.y as f32..(b.y + b.h) as f32).contains(&c.y)
+            };
+            if let Some(tab) = after.iter().find(near) {
+                points += usize::from(text.ends_with(" pts") || text.ends_with(" pt"));
+                if !inside(tab) {
+                    faults.push(format!("{what}: {:?} at {r:?} leaves {tab:?}", text.0));
+                }
+            }
+            if Some(&text.0) == error.1.as_ref() {
+                sentence += 1;
+                if !inside(&error.0) {
+                    faults.push(format!("{what}: the sentence {r:?} leaves {:?}", error.0));
+                }
+            }
+        }
+        if (points, sentence) != (7, 1) {
+            faults.push(format!("{what}: {points} prices, {sentence} sentences"));
+        }
+        let e = error.0;
+        if e.x < 0 || e.y < 0 || e.x + e.w > size.x as i32 || e.y + e.h > size.y as i32 {
+            faults.push(format!("{what}: the sentence is cut off, {e:?}"));
+        }
+        // Gone again once the book fits.
+        core::with(|c| c.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id())));
+        tabs(&mut app);
+        let world = app.world_mut();
+        let mut texts = world.query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
+        let left_over = texts
+            .iter(world)
+            .filter(|(text, node, at)| {
+                let c = rect_of(node, at).center();
+                text.ends_with(" pts")
+                    && after.iter().any(|b| {
+                        Rect::new(
+                            b.x as f32,
+                            b.y as f32,
+                            (b.x + b.w) as f32,
+                            (b.y + b.h) as f32,
+                        )
+                        .contains(c)
+                    })
+            })
+            .count();
+        if left_over > 0 {
+            faults.push(format!("{what}: {left_over} prices stay"));
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// Everything an explanation can say, as it is drawn there. Bevy's small font has few signs beyond ASCII, and
+/// draws a box for the others: "the top of a Ball□s arc". Whoever writes one gets its name here.
+#[test]
+fn the_font_of_the_explanations_has_every_sign_they_use() {
+    use bevy::text::TextLayoutInfo;
+    let mut said = std::collections::BTreeMap::<char, String>::new();
+    let mut read = |text: &str| {
+        for c in super::tooltip::mono_ascii(text).chars() {
+            if !c.is_ascii() {
+                said.entry(c).or_insert_with(|| text.to_owned());
+            }
+        }
+    };
+    let set = content::load(&content::builtin::files()).unwrap();
+    let tables = content::compile(&set).unwrap();
+    for m in &tables.modules {
+        read(ui::keywords::module_summary(&m.id).0);
+    }
+    for u in &tables.utilities {
+        read(ui::keywords::utility_summary(&u.id).0);
+    }
+    for k in ui::keywords::GLOSSARY {
+        read(k.key);
+        read(k.summary);
+    }
+    // And whatever the screens put together from numbers and names.
+    let mut tips = 0;
+    let mut look = |c: &core::Core, read: &mut dyn FnMut(&str)| {
+        for n in c.shell.snapshot_arc().nodes.values() {
+            if let Some(tip) = &n.tooltip {
+                tips += 1;
+                read(&tip.summary);
+                tip.chips.iter().for_each(|chip| read(chip));
+            }
+        }
+    };
+    for layout in [LayoutMode::Desktop, LayoutMode::CompactTouch] {
+        let fresh = || {
+            let mut c = core::Core::with_mode(Mode::Real);
+            c.layout_override = Some(layout);
+            c
+        };
+        let mut c = fresh();
+        look(&c, &mut read);
+        c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        for book in 0..5 {
+            c.act(UiAction::Click(ids::TAB_CRAFT_BOOK.at(book).unwrap()));
+            for tab in ids::TAB_CRAFT_SPELL.all() {
+                c.act(UiAction::Click(tab));
+                look(&c, &mut read);
+                for slot in 0..8 {
+                    c.act(UiAction::Click(ids::SLOT_CRAFT_RUNE.at(slot).unwrap()));
+                    look(&c, &mut read);
+                }
+            }
+        }
+        // Every rune behind every emitter, with its choice open.
+        let cards = ids::CARD_CRAFT_RUNE;
+        for emitter in ["ball", "line", "gas", "liquid", "brush"] {
+            for m in &tables.modules {
+                let Some(card) = cards.named(&m.id) else {
+                    continue;
+                };
+                c.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+                c.act(UiAction::Click(cards.named(emitter).unwrap()));
+                c.act(UiAction::Click(card));
+                look(&c, &mut read);
+                if let Some(menu) = c.shell.model.rune_menu() {
+                    menu.options.iter().for_each(|o| read(&o.effect));
+                }
+            }
+        }
+        for open in [
+            ids::STATION_HUB_CUSTOMIZE,
+            ids::STATION_HUB_WORLDS,
+            ids::STATION_HUB_SIMULATOR,
+        ] {
+            let mut c = fresh();
+            c.act(UiAction::Click(open.id()));
+            look(&c, &mut read);
+        }
+        let mut c = fresh();
+        crate::play::tests::quick_duel(&mut c, 0);
+        look(&c, &mut read);
+    }
+    assert!(tips > 5_000, "{tips}");
+
+    let size = Vec2::new(1280., 720.);
+    let mut app = phone(size, default());
+    let font = app.world().resource::<Theme>().mono_font(12.);
+    let mut put = |c: char| {
+        let label = (
+            Text::new(c.to_string()),
+            font.clone(),
+            TextLayout::no_wrap(),
+        );
+        app.world_mut().spawn(label).id()
+    };
+    // A letter it has, and one that nobody has.
+    let (letter, nobodys) = (put('A'), put('\u{e000}'));
+    let known_missing = put('’');
+    let signs: Vec<_> = said.iter().map(|(c, text)| (*c, text, put(*c))).collect();
+    for _ in 0..3 {
+        app.update();
+    }
+    let drawn = |e: Entity| {
+        let info = app.world().get::<TextLayoutInfo>(e).unwrap();
+        info.glyphs
+            .first()
+            .map(|g| (g.atlas_info.texture, g.atlas_info.rect))
+    };
+    let (page, _) = drawn(letter).unwrap();
+    // The page in a browser has no other font to help out, so a sign from another one counts as missing.
+    let missing = |e| drawn(e).is_none_or(|at| at.0 != page || Some(at) == drawn(nobodys));
+    assert!(
+        !missing(letter) && missing(known_missing),
+        "this test sees nothing"
+    );
+    let boxes: Vec<_> = signs
+        .iter()
+        .filter(|(_, _, e)| missing(*e))
+        .map(|(c, text, _)| format!("{c:?} (U+{:04X}) in {text:?}", *c as u32))
+        .collect();
+    assert!(boxes.is_empty(), "drawn as a box: {boxes:#?}");
 }
 
 /// What a long wait means in a match stands beside the wait: whole, on one line and inside the window.

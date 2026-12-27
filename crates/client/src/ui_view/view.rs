@@ -350,6 +350,10 @@ pub fn structure_key(
             u8::from(n.selected),
             u8::from(n.error_text.is_some())
         );
+        // The points on the spell tabs come and go with the budget.
+        if n.role == Role::Tab && n.value.is_some() {
+            k.push('v');
+        }
         if matches!(
             id.as_str(),
             "readout.craft.spell_stats" | "btn.combo.a" | "btn.combo.b"
@@ -2955,6 +2959,13 @@ fn spawn_forge_compact_tab(
                 if is_ult {
                     item_image(row, &t.rune_apex, 9., 1.);
                 }
+                if let (Some(i), Some(_)) = (spell_idx, &n.value) {
+                    row.spawn((
+                        Text::new((i + 1).to_string()),
+                        t.body_font_px(13.),
+                        TextColor(t.parchment),
+                    ));
+                }
             });
         } else if is_ult {
             b.spawn((
@@ -2967,15 +2978,25 @@ fn spawn_forge_compact_tab(
                 ImageNode::new(t.rune_apex.clone()).with_color(t.brass_bright),
             ));
         }
-        b.spawn((
-            Text::new(n.label.clone()),
+        // Over budget the points stand in place of "Spell 3". The number is then beside the picture.
+        let mut line = b.spawn((
+            Text::new(n.value.clone().unwrap_or_else(|| n.label.clone())),
+            TextLayout::no_wrap(),
             t.body_font_px(11.0),
-            TextColor(if n.selected || is_ult {
+            TextColor(if n.value.is_some() {
+                t.amber
+            } else if n.selected || is_ult {
                 t.brass_bright
             } else {
                 t.parchment
             }),
         ));
+        if n.value.is_some() {
+            line.insert(Bind {
+                id: id.clone(),
+                part: Part::Value,
+            });
+        }
     });
 }
 
@@ -7172,11 +7193,32 @@ fn button_like<'a>(
             if star {
                 item_image(b, &t.rune_apex, 9., 1.);
             }
-            b.spawn((
-                Text::new((index + 1).to_string()),
-                t.body_font_px(15.),
-                TextColor(label_color),
-            ));
+            b.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|b| {
+                let points = n.value.is_some();
+                b.spawn((
+                    Text::new((index + 1).to_string()),
+                    t.body_font_px(if points { 13. } else { 15. }),
+                    TextColor(label_color),
+                ));
+                // Over budget: what this spell costs.
+                if points {
+                    b.spawn((
+                        Text::new(value_text(id, n)),
+                        TextLayout::no_wrap(),
+                        t.body_font_px(11.),
+                        TextColor(t.amber),
+                        Bind {
+                            id: id.clone(),
+                            part: Part::Value,
+                        },
+                    ));
+                }
+            });
         } else {
             if s == "btn.craft.paint_item"
                 && let Some(art) = ctx.anvil_textures.selected_item()
@@ -7211,7 +7253,7 @@ fn button_like<'a>(
                 },
             ));
         }
-        if n.value.is_some() {
+        if n.value.is_some() && !s.starts_with("tab.craft.spell.") {
             let shown_val = value_text(id, n);
             if !shown_val.is_empty() {
                 let mut val_color = if ready_lobby {

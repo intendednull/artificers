@@ -40,12 +40,17 @@ const ANCHOR_GAP: f32 = 8.0;
 
 /// Keeps text rendered in Bevy's built-in `FiraMono-subset.ttf` strictly inside ASCII glyphs
 /// so typographic separators never draw missing-glyph tofu boxes.
-fn mono_ascii(s: &str) -> String {
+pub(super) fn mono_ascii(s: &str) -> String {
     s.replace('·', "|")
         .replace(['—', '–'], "-")
         .replace('…', "...")
         .replace('→', "->")
         .replace('×', "x")
+        .replace(['‘', '’'], "'")
+        .replace(['“', '”'], "\"")
+        .replace('−', "-")
+        .replace('›', ">")
+        .replace('≥', ">=")
 }
 
 /// Visible `QaTag` nodes carrying a `Tooltip`, in paint order (topmost last), window logical px.
