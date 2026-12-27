@@ -324,9 +324,10 @@ mod tests {
     fn a_copy_of_an_old_ready_made_book_keeps_its_recipes_and_its_titles() {
         let m = super::super::tests::workshop();
         let mut cat = (*m.cat).clone();
-        for (b, names) in content::starter::books(&cat.tables).unwrap() {
+        let current = content::starter::books(&cat.tables).unwrap();
+        for (b, names) in &current {
             cat.spell_names
-                .extend(b.spells.iter().chain(&b.ultimates).cloned().zip(names));
+                .extend(b.spells.iter().chain(&b.ultimates).cloned().zip(names.iter().cloned()));
         }
         let without = cat.clone();
         let cat = cat.with_former_names().unwrap();
@@ -358,8 +359,9 @@ mod tests {
                 assert_eq!(titles(&cat, &loaded)[0], titles(&without, &loaded)[0]);
                 assert_eq!(titles(&cat, &loaded)[1..], names[1..]);
             }
-            // The books on offer are the new ones, and are still called what they were.
-            assert_eq!(titles(&cat, now), names.as_slice());
+            // Replacing a spell may change its title only in the new book.
+            let (_, fresh) = current.iter().find(|(b, _)| b.name == now.name).unwrap();
+            assert_eq!(titles(&cat, now), fresh.as_slice());
         }
     }
 

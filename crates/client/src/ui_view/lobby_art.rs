@@ -493,7 +493,7 @@ mod tests {
             ("Volta", ["Arc", "Ice Pen", "Wire Cutter"]),
             ("Vial", ["Acid Trail", "Springboard", "Solvent"]),
             ("Geoclast", ["Drill Bit", "Stone Brush", "Breach"]),
-            ("Zephyr", ["Shock Fog", "Updraft", "Scouring Mist"]),
+            ("Zephyr", ["Shock Fog", "Updraft", "Storm Dart"]),
         ] {
             sh.act(UiAction::Select {
                 id: ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap(),
@@ -502,6 +502,10 @@ mod tests {
             let book = sh.model.lobby_book().unwrap();
             assert_eq!(book.name, name);
             let tips = sh.model.lobby_openers().unwrap();
+            if name == "Zephyr" {
+                assert_eq!(tips[2].role, "Bolt");
+                assert_eq!(tips[2].tip, "Fire into Shock Fog");
+            }
             for (hint, expected) in tips.iter().zip(expected) {
                 let (spell, _) = book.slot(hint.slot).unwrap();
                 assert_eq!(cat.spell_name_at(book, hint.slot), Some(expected));
