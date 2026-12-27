@@ -7089,7 +7089,9 @@ fn button_like<'a>(
             node.padding = UiRect::axes(Val::Px(8.), Val::Px(5.));
         } else if s.starts_with("tab.craft.spell.") || s == "tab.craft.utility" {
             node.min_height = Val::Px(36.);
-            node.padding = UiRect::axes(Val::Px(6.), Val::Px(3.));
+            // The points below the number fit into the same height.
+            let points = n.value.is_some() && s != "tab.craft.utility";
+            node.padding = UiRect::axes(Val::Px(6.), Val::Px(if points { 1. } else { 3. }));
         } else if wide {
             node.height = Val::Px(34.);
             node.padding = UiRect::axes(Val::Px(9.), Val::Px(4.));
