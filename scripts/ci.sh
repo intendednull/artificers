@@ -72,6 +72,8 @@ step "tests (headless crates)"
 cargo nextest run "${HEADLESS[@]}"
 # The league runner and the other harness examples have tests of their own.
 cargo nextest run -p harness --examples
+# The lobby's aiming tips, fired from the maps' starting places: whoever moves one needs new tips.
+cargo nextest run -p ui --example opening_tips
 cargo test --doc "${HEADLESS[@]}"
 # WsNative wss:// (rustls) only builds with the feature; the relay never enables it.
 cargo nextest run -p net --features wss
