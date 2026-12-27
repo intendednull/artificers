@@ -135,6 +135,17 @@ fn wait_label(t: &sim::Tables, rail: &[ModuleRef]) -> String {
     super::comparison::wait(sim::spell_cooldown_ticks(t, rail))
 }
 
+/// How often a player gets to cast a spell that rests `rest` turns. In bot matches a player has three to six
+/// turns of their own whether two or six play (`crates/harness/examples/own_turns.rs`), so one sentence is true
+/// for all of them. A short wait needs none.
+fn casts_a_match(rest: u8) -> Option<&'static str> {
+    match rest {
+        0..=2 => None,
+        3..=4 => Some("Once or twice a match"),
+        _ => Some("About once a match"),
+    }
+}
+
 fn is_fork(m: &sim::tables::ModuleProps) -> bool {
     split::is_level(&m.id)
         || m.mods
@@ -1097,6 +1108,18 @@ impl UiModel {
         Some((w, id, msg))
     }
 
+    /// The price of one more Cooldown level at the end of the spell, if that shortens its wait by a turn.
+    fn shorter_wait(&self, rail: &[ModuleRef]) -> Option<u16> {
+        let t = &self.cat.tables;
+        let mut shorter = rail.to_vec();
+        shorter.push(ModuleRef {
+            module: self.cat.module("cooldown_up")?,
+            material: None,
+        });
+        (sim::spell_cooldown_turns(t, &shorter) < sim::spell_cooldown_turns(t, rail))
+            .then(|| sim::spell_points(t, &shorter).saturating_sub(sim::spell_points(t, rail)))
+    }
+
     /// `err.craft.*` nodes for the active book and spell.
     pub(super) fn forge_errors(&self, v: &mut View) {
         let book = self.active_book();
@@ -1699,6 +1722,28 @@ impl UiModel {
                 std::iter::empty::<&str>(),
             ),
         );
+        // Beside an idle rune the reason for that matters more.
+        let idle = f
+            .slot
+            .is_some_and(|raw| ctx.idle_reason(usize::from(raw)).is_some());
+        if let Some(often) = casts_a_match(sim::spell_cooldown_turns(t, rail)).filter(|_| !idle) {
+            let shorter = self.shorter_wait(rail).map(|pts| {
+                let pts = crate::fmt_pts(pts);
+                if self.layout == crate::LayoutMode::CompactTouch {
+                    format!(" · Cooldown −1: {pts}")
+                } else {
+                    format!(" · Cooldown −1 shortens it for {pts}")
+                }
+            });
+            v.put(
+                ids::READOUT_CRAFT_WAIT_NOTE,
+                UiNode::new(
+                    Role::Readout,
+                    format!("{often}{}", shorter.unwrap_or_default()),
+                )
+                .tip("Most players get three to six turns in a match played in turns."),
+            );
+        }
         self.forge_errors(v);
         let mut tb = UiNode::new(Role::Canvas, "Testbox 160×120").on(!spell_bad(f.spell));
         if let Some(r) = &f.testbox_readout {

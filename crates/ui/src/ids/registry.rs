@@ -166,6 +166,8 @@ pub const SELECT_CRAFT_MAT_PARAM: FixedId = FixedId("select.craft.mat_param");
 pub const METER_CRAFT_SPELL_BUDGET: FixedId = FixedId("meter.craft.spell_budget");
 pub const METER_CRAFT_BOOK_BUDGET: FixedId = FixedId("meter.craft.book_budget");
 pub const READOUT_CRAFT_SPELL_STATS: FixedId = FixedId("readout.craft.spell_stats");
+/// What a long wait means in a match, and what shortens it.
+pub const READOUT_CRAFT_WAIT_NOTE: FixedId = FixedId("readout.craft.wait_note");
 pub const ERR_CRAFT_MISSING_DELIVERY: FixedId = FixedId("err.craft.missing_delivery");
 /// In the explanation of a rune, for whoever tapped it once.
 pub const BTN_CRAFT_ADD_RUNE: FixedId = FixedId("btn.craft.add_rune");
@@ -844,6 +846,7 @@ pub const FIXED: &[FixedId] = &[
     METER_CRAFT_SPELL_BUDGET,
     METER_CRAFT_BOOK_BUDGET,
     READOUT_CRAFT_SPELL_STATS,
+    READOUT_CRAFT_WAIT_NOTE,
     ERR_CRAFT_MISSING_DELIVERY,
     BTN_CRAFT_ADD_RUNE,
     BTN_CRAFT_COMBOS,

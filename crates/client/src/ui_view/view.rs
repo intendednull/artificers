@@ -2595,7 +2595,10 @@ fn spawn_forge_left_compact(
     let metrics: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| {
-            id.as_str().starts_with("meter.craft.") || id.as_str().starts_with("readout.craft.")
+            // The note stands in the summary of the spell.
+            **id != ui::ids::READOUT_CRAFT_WAIT_NOTE.id()
+                && (id.as_str().starts_with("meter.craft.")
+                    || id.as_str().starts_with("readout.craft."))
         })
         .collect();
     if !metrics.is_empty() {
@@ -3415,6 +3418,28 @@ fn spawn_forge_right_compact(
                 ));
             });
         }
+        let note_id = ui::ids::READOUT_CRAFT_WAIT_NOTE.id();
+        let note = snap.nodes.get(&note_id);
+        if let Some(note) = note {
+            let mut e = bar.spawn((
+                Text::new(note.label.clone()),
+                t.body_font_px(11.0),
+                line,
+                TextColor(t.brass_bright),
+                Bind {
+                    id: note_id.clone(),
+                    part: Part::Label,
+                },
+                Node {
+                    flex_shrink: 0.,
+                    align_self: AlignSelf::FlexStart,
+                    ..default()
+                },
+            ));
+            if let Some(layer) = live {
+                e.insert((QaTag(note_id), layer));
+            }
+        }
         bar.spawn((
             Text::new(inspect_text),
             Bind {
@@ -3429,16 +3454,18 @@ fn spawn_forge_right_compact(
                 ..default()
             },
         ));
-        bar.spawn((
-            Text::new(craft::MIXING),
-            t.body_font_px(11.0),
-            line,
-            TextColor(t.brass_bright),
-            Node {
-                flex_shrink: 0.,
-                ..default()
-            },
-        ));
+        if note.is_none() {
+            bar.spawn((
+                Text::new(craft::MIXING),
+                t.body_font_px(11.0),
+                line,
+                TextColor(t.brass_bright),
+                Node {
+                    flex_shrink: 0.,
+                    ..default()
+                },
+            ));
+        }
     });
 }
 
@@ -4959,37 +4986,80 @@ fn spawn_artificer_row(
         })
         .insert(BackgroundColor(t.void.with_alpha(0.6)))
         .with_children(|stats| {
-            let bar_color = if low_hp { t.crimson } else { pc };
-            stats
-                .spawn((
-                    Node {
-                        width: Val::Px(if compact { 26.0 } else { 48.0 }),
-                        height: Val::Px(4.0),
-                        flex_shrink: 0.0,
+            // Live Trial lives: one square pip per life in the seat colour, spent ones dimmed.
+            let lives_of = |stats: &mut ChildSpawnerCommands| {
+                if let Some((lives_id, _)) = lives_item {
+                    let left = wz.and_then(|w| w.lives).unwrap_or(0);
+                    let pip = if compact { 4.0 } else { 5.0 };
+                    let mut e = stats.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(2.0),
                         ..default()
-                    },
-                    BackgroundColor(t.void.with_alpha(0.9)),
-                ))
-                .with_children(|bar| {
-                    let mut fill = bar.spawn((
+                    });
+                    if let Some(layer) = live {
+                        e.insert((QaTag((*lives_id).clone()), layer));
+                    }
+                    e.with_children(|pips| {
+                        for k in 0..sim::LIVE_TRIAL_LIVES {
+                            pips.spawn((
+                                Node {
+                                    width: Val::Px(pip),
+                                    height: Val::Px(pip),
+                                    flex_shrink: 0.0,
+                                    ..default()
+                                },
+                                BackgroundColor(if k < left { pc } else { pc.with_alpha(0.18) }),
+                            ));
+                        }
+                    });
+                }
+            };
+
+            let bar_color = if low_hp { t.crimson } else { pc };
+            // A narrow phone has no room for the lives beside the health.
+            let lives_below = compact && lives_item.is_some() && ctx.usable_viewport().x < 640.0;
+            let mut health = stats.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(2.0),
+                flex_shrink: 0.0,
+                ..default()
+            });
+            health.with_children(|health| {
+                health
+                    .spawn((
                         Node {
-                            width: Val::Percent(frac * 100.0),
-                            height: Val::Percent(100.0),
+                            width: Val::Px(if compact { 26.0 } else { 48.0 }),
+                            height: Val::Px(4.0),
+                            flex_shrink: 0.0,
                             ..default()
                         },
-                        BackgroundColor(if dead {
-                            bar_color.with_alpha(0.35)
-                        } else {
-                            bar_color
-                        }),
-                    ));
-                    if let Some((hp_id, _)) = hp_item {
-                        fill.insert(Bind {
-                            id: (*hp_id).clone(),
-                            part: Part::ArtificerHpFill,
-                        });
-                    }
-                });
+                        BackgroundColor(t.void.with_alpha(0.9)),
+                    ))
+                    .with_children(|bar| {
+                        let mut fill = bar.spawn((
+                            Node {
+                                width: Val::Percent(frac * 100.0),
+                                height: Val::Percent(100.0),
+                                ..default()
+                            },
+                            BackgroundColor(if dead {
+                                bar_color.with_alpha(0.35)
+                            } else {
+                                bar_color
+                            }),
+                        ));
+                        if let Some((hp_id, _)) = hp_item {
+                            fill.insert(Bind {
+                                id: (*hp_id).clone(),
+                                part: Part::ArtificerHpFill,
+                            });
+                        }
+                    });
+                if lives_below {
+                    lives_of(health);
+                }
+            });
 
             if let Some((hp_id, hp_node)) = hp_item {
                 let mut e = stats.spawn(Node {
@@ -5018,32 +5088,8 @@ fn spawn_artificer_row(
                 });
             }
 
-            // Live Trial lives: one square pip per life in the seat colour, spent ones dimmed.
-            if let Some((lives_id, _)) = lives_item {
-                let left = wz.and_then(|w| w.lives).unwrap_or(0);
-                let pip = if compact { 4.0 } else { 5.0 };
-                let mut e = stats.spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(2.0),
-                    ..default()
-                });
-                if let Some(layer) = live {
-                    e.insert((QaTag((*lives_id).clone()), layer));
-                }
-                e.with_children(|pips| {
-                    for k in 0..sim::LIVE_TRIAL_LIVES {
-                        pips.spawn((
-                            Node {
-                                width: Val::Px(pip),
-                                height: Val::Px(pip),
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            BackgroundColor(if k < left { pc } else { pc.with_alpha(0.18) }),
-                        ));
-                    }
-                });
+            if !lives_below {
+                lives_of(stats);
             }
 
             if let Some((stain_id, stain_node)) = stain_item {
@@ -8061,6 +8107,24 @@ fn readout<'a>(
                 Bind {
                     id: id.clone(),
                     part: Part::Value,
+                },
+            ));
+        });
+        return e;
+    }
+    if s == "readout.craft.wait_note" {
+        let mut e = p.spawn(Node {
+            flex_shrink: 0.0,
+            ..default()
+        });
+        e.with_children(|c| {
+            c.spawn((
+                Text::new(n.label.clone()),
+                t.body_font_px(12.0),
+                TextColor(t.brass_bright),
+                Bind {
+                    id: id.clone(),
+                    part: Part::Label,
                 },
             ));
         });

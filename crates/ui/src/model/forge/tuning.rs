@@ -389,6 +389,54 @@ mod tests {
         assert!(tip.summary.contains("1.2s"));
     }
 
+    /// "Every 7th turn" told a new player nothing: they didn't know how many turns a match has.
+    #[test]
+    fn a_long_wait_says_what_it_means_in_a_match_and_what_shortens_it() {
+        let mut m = super::super::tests::workshop();
+        let id = ids::READOUT_CRAFT_WAIT_NOTE.id();
+        let price = ids::METER_CRAFT_SPELL_BUDGET.id();
+        let pts = |m: &UiModel| -> u16 {
+            let v = m.view().nodes[&price].value.clone().unwrap();
+            v.split(' ').next().unwrap().parse().unwrap()
+        };
+        let rest = |m: &UiModel| {
+            let (spell, _) = m.forge_preview().0.slot(0).unwrap();
+            sim::spell_cooldown_turns(&m.cat.tables, &spell.0)
+        };
+        for key in [
+            "ball",
+            "on_impact",
+            "ball",
+            "on_impact",
+            "liquid",
+            "power_up",
+        ] {
+            tap(&mut m, key);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..12 {
+            let (now, before) = (rest(&m), pts(&m));
+            let note = m.view().nodes.get(&id).map(|n| n.label.clone());
+            let often = match now + 1 {
+                1..=3 => None,
+                4..=5 => Some("Once or twice a match"),
+                _ => Some("About once a match"),
+            };
+            seen.insert(often);
+            assert_eq!(note.is_some(), often.is_some(), "rests {now}: {note:?}");
+            tap(&mut m, "cooldown_up");
+            if let (Some(note), Some(often)) = (note, often) {
+                assert!(rest(&m) < now);
+                let costs = crate::fmt_pts(pts(&m) - before);
+                assert_eq!(
+                    note,
+                    format!("{often} · Cooldown −1 shortens it for {costs}")
+                );
+            }
+        }
+        assert_eq!(seen.len(), 3, "every kind of wait: {seen:?}");
+    }
+
     #[test]
     fn range_explains_when_its_price_includes_an_idle_cooldown_level() {
         let mut m = super::super::tests::workshop();

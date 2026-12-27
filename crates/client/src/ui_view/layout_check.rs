@@ -1210,3 +1210,63 @@ fn a_status_and_a_warning_never_move_the_players_on_a_phone() {
         }
     }
 }
+
+/// What a long wait means in a match stands beside the wait: whole, on one line and inside the window.
+#[test]
+fn a_long_wait_is_explained_on_one_line_in_every_workshop() {
+    let note = ids::READOUT_CRAFT_WAIT_NOTE.id();
+    let cutout = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    for (size, safe, layout) in [
+        (Vec2::new(1280., 720.), default(), LayoutMode::Desktop),
+        (Vec2::new(800., 360.), cutout, LayoutMode::CompactTouch),
+        (Vec2::new(844., 390.), default(), LayoutMode::CompactTouch),
+        (Vec2::new(667., 375.), cutout, LayoutMode::CompactTouch),
+    ] {
+        let mut core = core::Core::with_mode(Mode::Real);
+        core.manual_clock = true;
+        core.layout_override = Some(layout);
+        core.safe_area = safe;
+        core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+        core::with(|c| *c = core);
+        let mut app = phone(size, safe);
+        let mut said = std::collections::BTreeSet::new();
+        for name in [
+            "ball",
+            "on_impact",
+            "liquid",
+            "on_impact",
+            "ball",
+            "power_up",
+        ] {
+            let card = QaId::parse(&format!("card.craft.rune.{name}")).unwrap();
+            core::with(|c| c.act(UiAction::Click(card)));
+            for _ in 0..3 {
+                app.update();
+            }
+            let (text, place) = core::with(|c| {
+                let node = c.shell.snapshot_arc().nodes.get(&note).cloned();
+                (node.map(|n| n.label), c.bounds.get(&note).copied())
+            });
+            let what = format!("{size}, after {name}: {text:?} at {place:?}");
+            assert_eq!(text.is_some(), place.is_some(), "{what}");
+            let (Some(text), Some(r)) = (text, place) else {
+                continue;
+            };
+            said.insert(text);
+            assert!(r.h <= 17, "more than one line, {what}");
+            assert!(
+                r.x as f32 >= safe.left
+                    && (r.x + r.w) as f32 <= size.x - safe.right
+                    && r.y >= 0
+                    && (r.y + r.h) as f32 <= size.y,
+                "{what}"
+            );
+        }
+        assert!(!said.is_empty(), "{size}");
+    }
+}
