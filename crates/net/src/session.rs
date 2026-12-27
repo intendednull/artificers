@@ -505,6 +505,10 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     pub fn welcome_log_end(&self) -> Seq {
         self.log_end
     }
+    /// Time of the last incoming frame on this connection, on the pump clock.
+    pub fn last_heard_ms(&self) -> u64 {
+        self.last_heard
+    }
     pub fn conn(&self) -> Option<ConnId> {
         self.conn
     }

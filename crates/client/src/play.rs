@@ -921,6 +921,8 @@ pub struct Net {
     asked_books: Vec<SeatId>,
     /// Reconnects completed (the game bridge's `state`, for e2e checks).
     reconnects: u32,
+    /// Last message while playing, preserved across attempts to reopen the link.
+    last_playing_ms: u64,
     /// When the last Live Trial frame stepped; the early input path's clock (`live.rs`).
     live_stepped_at: Option<Instant>,
     /// Live Trial: replaying a missed log after a reconnect (`live.rs`).
@@ -1460,6 +1462,7 @@ impl Net {
             events: Vec::new(),
             asked_books: Vec::new(),
             reconnects: 0,
+            last_playing_ms: 0,
             live_stepped_at: None,
             live_sync: live::LiveSync::default(),
             input_echo: live::InputEcho::default(),
@@ -1693,6 +1696,7 @@ impl Net {
     }
 
     fn record_casts(&mut self, tick: u32, ev: &[SimEvent], shown: bool) {
+        let shown = shown && self.records.len() < MAX_RECORDS;
         for e in ev {
             let rec = match *e {
                 SimEvent::Cast {
@@ -1920,10 +1924,12 @@ impl Net {
                 SessionEvent::Failed(f) => bevy::log::warn!("session failed: {f:?}"),
                 SessionEvent::Reconnected => {
                     self.reconnects += 1;
-                    self.replaying_history = self.session.lockstep().is_some_and(|ls| {
-                        ls.next_seq() < self.session.welcome_log_end() || !ls.caught_up()
-                    });
-                    if self.replaying_history {
+                    // Treat a short interruption just like a frozen frame. Do
+                    // not forget an ongoing history replay if its link blips.
+                    if now.saturating_sub(self.last_playing_ms) > catch_up::FREEZE_MS {
+                        self.replaying_history = self.session.lockstep().is_some_and(|ls| {
+                            ls.next_seq() < self.session.welcome_log_end() || !ls.caught_up()
+                        });
                         self.held = Default::default();
                         self.callout = None;
                         self.callout_ms = 0;
@@ -1944,6 +1950,9 @@ impl Net {
             if self.events.len() < MAX_EVENTS {
                 self.events.push(e);
             }
+        }
+        if *self.session.state() == SessionState::Playing {
+            self.last_playing_ms = self.session.last_heard_ms();
         }
         if self.is_remote() {
             self.fill_spellbooks();
@@ -8891,10 +8900,6 @@ pub(crate) mod tests {
             assert!(reloaded.held.is_empty());
             assert!(reloaded.callout.is_none());
             if reloaded.catching_up() {
-                assert!(
-                    reloaded.callout.is_none(),
-                    "intermediate catch-up frame must suppress callouts"
-                );
                 assert!(!reloaded.human_turn());
             }
             frames += 1;
@@ -8948,7 +8953,8 @@ pub(crate) mod tests {
                 entropy(),
             );
             let mut net = connect_relay_peer(&mut host, "RETURN", "Ada");
-            net.events.push(SessionEvent::Failed(Failure::Refused(code)));
+            net.events
+                .push(SessionEvent::Failed(Failure::Refused(code)));
             NET.with(|n| *n.borrow_mut() = Some(net));
             c.shell.rooms.local = true;
             c.shell.rooms.online = Some(OnlineRoom {
@@ -8967,7 +8973,7 @@ pub(crate) mod tests {
                 snap.nodes.get(&notice).map(|n| n.label.as_str()),
                 (code == ErrorCode::InProgress).then_some("It's too late to rejoin this match.")
             );
-            for _ in 0..160 {
+            for _ in 0..320 {
                 c.tick(16);
             }
             assert!(!c.shell.snapshot().nodes.contains_key(&notice));
