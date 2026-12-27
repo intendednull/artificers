@@ -108,6 +108,7 @@ struct StateTail {
     turn: TurnState,
     live: Option<LiveState>,
     gas: Option<GasField>,
+    rig: Option<super::rig::Rig>,
 }
 
 /// Pre-sizes `Vec<Cell>` to the exact validated grid size instead of letting `serde`'s 4096-capped
@@ -270,6 +271,7 @@ impl Sim {
             turn: tail.turn,
             live: tail.live,
             gas: tail.gas,
+            rig: tail.rig,
         };
 
         validate_state(&tables, &state)?;
@@ -310,6 +312,12 @@ fn validate_config(cfg: &MatchConfig) -> Result<(), RestoreError> {
 }
 
 fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
+    if s.rig
+        .as_ref()
+        .is_some_and(|r| !super::rig::valid(r, s.w, s.h))
+    {
+        return Err(RestoreError::Malformed);
+    }
     let caps = TableCaps::from_tables(tables);
 
     // 1. Grid & woken cells.

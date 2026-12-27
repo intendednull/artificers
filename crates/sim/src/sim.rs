@@ -48,6 +48,7 @@ mod lives;
 mod predict;
 mod respawn;
 mod restore;
+mod rig;
 mod spell;
 mod stamp;
 mod status;
@@ -220,6 +221,7 @@ struct State {
     live: Option<LiveState>,
     /// Optional coarse-grid integer gas/fluid simulation (`None` when idle -> 0 bytes / 0 us).
     gas: Option<GasField>,
+    rig: Option<rig::Rig>,
 }
 
 /// Snapshot envelope.
@@ -552,6 +554,7 @@ impl Sim {
             turn: TurnState::sandbox(),
             live: None,
             gas: None,
+            rig: None,
         };
         let mut sim = Sim::from_state(tables, state);
         let key = ca::tick_key(seed, u32::MAX, ca::SALT_INIT);
@@ -562,6 +565,7 @@ impl Sim {
                 sim.state.cells[i] = sim.new_cell(mats[i], r);
             }
         }
+        sim.install_rig();
         sim.wake_all();
         sim
     }
@@ -732,6 +736,7 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_mark(2);
         self.run_effects(out);
+        self.step_rig(out);
         #[cfg(feature = "profile")]
         self.prof_mark(3);
         self.ca_step();
@@ -825,6 +830,7 @@ impl Sim {
                 &s.bodies,
                 &s.strokes,
                 &s.watches,
+                &s.rig,
                 s.next_body,
                 &s.artificers,
                 &s.effects,
@@ -1396,6 +1402,7 @@ mod tests {
                 &s.bodies,
                 &s.strokes,
                 &s.watches,
+                &s.rig,
                 s.next_body,
                 &s.artificers,
                 &s.effects,
