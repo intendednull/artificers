@@ -34,6 +34,7 @@ pub mod obs;
 mod stride;
 pub(crate) mod terrain;
 pub mod think;
+mod way;
 pub mod world;
 
 pub use action::{ActionError, Retreat, Step, TurnPlan};

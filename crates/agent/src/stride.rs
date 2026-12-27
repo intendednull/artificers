@@ -91,7 +91,7 @@ fn footing(sim: &Sim, x: i32, y: i32) -> Option<i32> {
 
 /// Hover, on the way to somewhere at this height? Up to it, and never faster down than is good for
 /// the legs.
-fn lifts(y: i32, vy: i32, top: i32) -> bool {
+pub(crate) fn lifts(y: i32, vy: i32, top: i32) -> bool {
     y > top || vy > FAST
 }
 
