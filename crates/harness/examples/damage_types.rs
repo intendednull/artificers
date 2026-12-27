@@ -426,6 +426,8 @@ const LAYERS: &[(&str, &str)] = &[
     ("Acid", "Lava"),
 ];
 
+#[path = "damage_types/clouds.rs"]
+mod clouds;
 #[path = "damage_types/duels.rs"]
 mod duels;
 
@@ -575,6 +577,9 @@ fn main() {
     let parts: usize = args[3].parse().unwrap();
     let seed: u64 = args.get(4).map_or(11, |a| a.parse().unwrap());
     let suite = args[1].as_str();
+    if suite == "clouds" {
+        return clouds::run(&t, part, parts, seed, &args[5]);
+    }
     if matches!(suite, "verify" | "rates" | "shock") {
         for i in (part..8).step_by(parts) {
             let trial = seed + i as u64;
