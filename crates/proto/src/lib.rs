@@ -26,7 +26,7 @@ pub mod room;
 mod room_live;
 pub mod testkit;
 mod watch;
-pub use party::WatchOffer;
+pub use party::{LiveWatch, WatchOffer};
 pub use watch::{WatchKey, WatchMac, WatchTicket};
 
 pub use lockstep::{BATCH_TICKS, Lockstep, LockstepError, LockstepSim};

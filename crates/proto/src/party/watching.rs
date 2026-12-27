@@ -22,6 +22,7 @@ pub(super) struct MemberWatch {
 pub(super) struct Watching {
     seed: Option<crate::watch::WatchSeed>,
     ready: Option<RoomCode>,
+    live: Option<(u64, u64, LiveWatch)>,
     // Logical party time preserves elapsed times across unrelated machine clocks.
     origin: u64,
     carried: u64,
@@ -36,6 +37,7 @@ impl Default for Watching {
         Self {
             seed: None,
             ready: None,
+            live: None,
             origin: 0,
             carried: 0,
             next_call: 0,
@@ -84,6 +86,7 @@ pub struct WatchOffer {
     pub room: RoomCode,
     pub ticket: WatchTicket,
     pub key: WatchKey,
+
     member: MemberId,
 }
 
@@ -95,7 +98,44 @@ impl MemberWatch {
         }
     }
 }
+/// Offer limits follow the measured time to catch a moving stream, including
+/// the initial five seconds. A slow page gets the shorter window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LiveWatch {
+    All,
+    Desktop,
+    Closed,
+}
+
+impl LiveWatch {
+    fn at(age:u64) -> Self {
+        match age {
+            0..20_000 => Self::All,
+            20_000..35_000 => Self::Desktop,
+            _ => Self::Closed,
+        }
+    }
+}
+
 impl PartyCore {
+    pub(super) fn live_watch(&self) -> Option<LiveWatch> {
+        self.watch
+            .live
+            .filter(|_| self.watchable())
+            .map(|(_, _, window)| window)
+    }
+    pub(super) fn advance_live_watch(&mut self, now: u64) -> bool {
+        let t = self.watch.time(now);
+        let Some((at, age, window)) = &mut self.watch.live else {
+            return false;
+        };
+        let age = age.saturating_add(t.saturating_sub(*at));
+        let next = LiveWatch::at(age);
+        let changed = next != *window;
+        *window = next;
+        changed
+    }
+
     pub(super) fn watchable(&self) -> bool {
         self.game.is_some() && self.game == self.watch.ready && self.watch.seed.is_some()
     }
@@ -182,12 +222,22 @@ impl PartyCore {
                 ticket: o.ticket.clone(),
                 key: seed.for_room(room),
                 member: m.id,
+
             });
         }
         None
     }
 
     pub fn watch_result(&mut self, offer: &WatchOffer, status: u16) -> Vec<PartyOut> {
+        self.watch_confirmation(0, offer, status, None)
+    }
+
+    pub fn watch_confirmation(
+        &mut self, now:u64,
+        offer: &WatchOffer,
+        status: u16,
+        live_age_ms: Option<u64>,
+    ) -> Vec<PartyOut> {
         let mut out = Vec::new();
         if self.game.as_ref() != Some(&offer.room) || self.watchable() {
             return out;
@@ -200,6 +250,7 @@ impl PartyCore {
                 .is_some_and(|s| s.for_room(&offer.room) == offer.key)
         {
             self.watch.ready = Some(offer.room.clone());
+            self.watch.live = live_age_ms.map(|age| (self.watch.time(now),age,LiveWatch::at(age)));
             self.clear_offers();
             self.broadcast_state(&mut out);
         } else if matches!(status, 403 | 409)
@@ -310,6 +361,43 @@ mod tests {
             [0; 16],
         );
     }
+    #[test]
+    fn live_offers_expire_but_watchers_can_still_renew() {
+        let mut p=setup();
+        let a=ConnId(1);
+        p.handle(1,a,offer(7),[8;16]);
+        let call=p.next_watch_offer(1).unwrap();
+        p.watch_confirmation(1,&call,200,Some(19_998));
+        assert_eq!(p.state().live_watch,Some(LiveWatch::All));
+        p.tick(2);
+        assert_eq!(p.state().live_watch,Some(LiveWatch::All));
+        p.tick(3);
+        assert_eq!(p.state().live_watch,Some(LiveWatch::Desktop));
+        assert!(p.sign(3,a,code(),[1;16]).is_ok());
+        for now in [8000,15002,15003] {
+            p.handle(now,a,Ping,[0;16]);
+            p.tick(now);
+            assert_eq!(p.state().live_watch,Some(if now<15003 {LiveWatch::Desktop} else {LiveWatch::Closed}));
+        }
+        assert!(p.sign(15004,a,code(),[2;16]).is_ok());
+    }
+
+    #[test]
+    fn a_live_summary_cannot_give_away_the_end_early() {
+        let mut p=setup();
+        let a=ConnId(1);
+        p.handle(1,a,offer(7),[8;16]);
+        let call=p.next_watch_offer(1).unwrap();
+        p.watch_confirmation(1,&call,200,Some(0));
+        p.handle(10,a,SetPresence(Presence::InMatch),[0;16]);
+        p.handle(1000,a,SetPresence(Presence::ReadingSummary),[0;16]);
+        p.handle(3000,a,SetPresence(Presence::ReadingSummary),[0;16]);
+        p.tick(5999);
+        assert_eq!(p.state().members[0].presence,Presence::InMatch);
+        p.tick(6000);
+        assert_eq!(p.state().members[0].presence,Presence::ReadingSummary);
+    }
+
     #[test]
     fn a_party_waits_for_the_room() {
         for status in [403, 409] {

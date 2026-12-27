@@ -261,6 +261,7 @@ fn watching(layout: LayoutMode) -> Coverage {
         lab: None,
         practice: None,
         watchable: true,
+        live_watch: None,
     };
     let m = &mut shell.model;
     m.update(UiAction::Party(ui::PartyUiEvent::Welcome {

@@ -1455,7 +1455,7 @@ impl Parties {
     pub(crate) fn attach_rooms(&self, rooms: Arc<crate::rooms::Rooms>) {
         let _ = self.rooms.set(rooms);
     }
-    async fn register_watch(&self, offer: &proto::WatchOffer) -> u16 {
+    async fn register_watch(&self, offer: &proto::WatchOffer) -> crate::rooms::WatchReply {
         if let Some(rooms) = self.rooms.get()
             && rooms.owns(&offer.room.0)
         {
@@ -1948,7 +1948,9 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
     let entropy_parties = Arc::clone(&parties);
     let entropy = Box::new(move || entropy_parties.entropy.bytes16());
     let mut host = PartyHost::from_party(party, entropy);
-    let mut pending: Option<tokio::sync::oneshot::Receiver<(proto::WatchOffer, u16)>> = None;
+    let mut pending: Option<
+        tokio::sync::oneshot::Receiver<(proto::WatchOffer, crate::rooms::WatchReply)>,
+    > = None;
     host.set_unwelcomed_timeout_ms(parties.hello_timeout_ms.load(Ordering::Relaxed));
     let started_at = parties.clock.now();
     let mut empty_since = started_at;
@@ -1991,12 +1993,12 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
             .saturating_add(parties.clock_offset_ms.load(Ordering::Relaxed));
         if let Some(rx) = &mut pending {
             match rx.try_recv() {
-                Ok((offer, status)) => {
+                Ok((offer, (status, age))) => {
                     println!(
                         "relay: watch machine={} outcome={status}",
                         parties.machine_id
                     );
-                    host.watch_result(now, &offer, status);
+                    host.watch_result(now, &offer, status, age);
                     pending = None;
                 }
                 Err(tokio::sync::oneshot::error::TryRecvError::Closed) => pending = None,
@@ -2095,7 +2097,7 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
                     service.register_watch(&offer),
                 )
                 .await
-                .unwrap_or(503);
+                .unwrap_or((503, None));
                 let _ = tx.send((offer, status));
                 wake.notify_one();
             });

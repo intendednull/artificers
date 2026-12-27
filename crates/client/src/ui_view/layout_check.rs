@@ -89,6 +89,7 @@ fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
         practice: None,
         game: Some(lobby.room.clone()),
         watchable: false,
+        live_watch: None,
     };
     core::with(|c| *c = core);
     let safe = SafeAreaInsets {

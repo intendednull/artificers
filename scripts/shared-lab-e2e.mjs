@@ -75,7 +75,7 @@ function recordConnections() {
 }
 
 export async function runSharedLab({
-  send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long, meet = false, watching = false, mobile, safeArea, inspectLayout,
+  send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long, meet = false, watching = false, live = false, mobile, safeArea, inspectLayout,
 }) {
   const contexts = [];
   const pages = [];
@@ -758,7 +758,7 @@ export async function runSharedLab({
   async function watchMatch([host, spectator, guest]) {
     const { runWatching } = await import('./watching-e2e.mjs');
     await runWatching({ host, spectator, guest, until, hit, phase, shot, inspect, requireState,
-      chargedShot, reload, frames, openParty, mobile, safeArea, gesture });
+      chargedShot, reload, frames, openParty, mobile, safeArea, gesture, live, mouse });
     requireState(!consoleErrors.length, 'Errors while watching');
     log('pass');
     return 0;

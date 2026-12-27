@@ -34,6 +34,7 @@ pub fn presence_color(t: &Theme, presence: Presence, online: bool) -> Color {
         Presence::InLab | Presence::AtStation(0) => t.cyan,
         Presence::AtStation(_) | Presence::InPractice => t.amber,
         Presence::Watching | Presence::InMatch => t.acid,
+        Presence::ReadingSummary => t.brass_bright,
         Presence::Away => t.ash,
     }
 }

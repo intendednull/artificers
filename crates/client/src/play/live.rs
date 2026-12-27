@@ -375,6 +375,7 @@ pub(super) fn hud_live(
         me.and_then(|id| sim.live_cooldowns(id)).unwrap_or_default();
     let life = me.and_then(|id| sim.live_life(id));
     Some(HudLive {
+        watch_remaining: None,
         slot_ticks,
         swift_ticks,
         recovery_ticks,
@@ -453,7 +454,7 @@ impl Net {
         self.read_log();
         let picked = self.send_waiting_pick(human);
         self.advance_live(elapsed, dt_ms);
-        if elapsed > 0 && !self.catching_up() {
+        if elapsed > 0 && !self.session.watching() && !self.catching_up() {
             self.sample_live(human, picked);
         }
         if let Some(ls) = self.session.lockstep_mut() {

@@ -415,7 +415,7 @@ if (partyWalk) {
   let code = 1;
   try {
     code = await run({ send, evaluate, pageUrl: sharedLab ? baseUrl : pageUrl, shotDir, consoleErrors,
-      W, H, long: !!opt.long, meet: !!opt.meet, watching: !!opt.watching, mobile, safeArea, inspectLayout });
+      W, H, long: !!opt.long, meet: !!opt.meet, watching: !!opt.watching, live: !!opt.live, mobile, safeArea, inspectLayout });
   } finally {
     ws.close();
     proc.kill();

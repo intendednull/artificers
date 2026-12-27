@@ -492,9 +492,9 @@ pub(crate) fn creator_room(room: &RoomCode, ask: bool) -> bool {
         if ask {
             let _ = n.session.want_watch_ticket();
         }
-        n.session.lobby().is_some_and(|l| {
-            l.started && !matches!(l.config.mode, MatchMode::Live | MatchMode::Sandbox)
-        })
+        n.session
+            .lobby()
+            .is_some_and(|l| l.started && l.config.mode != MatchMode::Sandbox)
     })
     .unwrap_or(false)
 }
@@ -2906,7 +2906,8 @@ impl Net {
             .flatten()
             .map(|l| ui::HudLive {
                 dropping_in: self.dropping_in(),
-                syncing: self.live_sync.syncing(),
+                syncing: self.live_sync.syncing() || self.session.watch_backlog().is_some(),
+                watch_remaining: self.session.watch_backlog(),
                 input_delay_ms: self.input_echo.delay_ms(),
                 stutters_10s: self.input_echo.stutters_10s(),
                 ..l

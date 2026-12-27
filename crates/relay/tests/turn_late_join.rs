@@ -237,12 +237,6 @@ impl Table {
                 .iter()
                 .any(|e| matches!(e, SessionEvent::WatchTicket(_)))
         });
-        self.watch_key = self.clients[admin].events.iter().find_map(|e| match e {
-            SessionEvent::WatchTicket(ticket) => {
-                Some(registration::install(relay.internal_addr, code, ticket))
-            }
-            _ => None,
-        });
         self.clients[admin].s.set_level(vec![7; 100_000]).unwrap();
         self.until_idle(10, "level acks", |t| {
             t.clients[admin]
@@ -266,6 +260,12 @@ impl Table {
             t.clients
                 .iter()
                 .all(|c| c.s.state() == &SessionState::Playing)
+        });
+        self.watch_key = self.clients[admin].events.iter().find_map(|e| match e {
+            SessionEvent::WatchTicket(ticket) => {
+                Some(registration::install(relay.internal_addr, code, ticket))
+            }
+            _ => None,
         });
     }
 

@@ -90,8 +90,14 @@ impl<T: Transport> PartyHost<T> {
     pub fn next_watch_offer(&mut self, now: u64) -> Option<proto::WatchOffer> {
         self.party.next_watch_offer(now)
     }
-    pub fn watch_result(&mut self, now: u64, offer: &proto::WatchOffer, status: u16) {
-        let out = self.party.watch_result(offer, status);
+    pub fn watch_result(
+        &mut self,
+        now: u64,
+        offer: &proto::WatchOffer,
+        status: u16,
+        age: Option<u64>,
+    ) {
+        let out = self.party.watch_confirmation(now, offer, status, age);
         self.deliver(now, out, &mut Vec::new());
     }
     pub fn party(&self) -> &PartyCore {

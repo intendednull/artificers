@@ -1218,6 +1218,21 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     pub fn watch_room(&self) -> &RoomCode {
         &self.cfg.room
     }
+    /// Seconds of already public history still to simulate. Include portions
+    /// advertised by Welcome that have not arrived yet.
+    pub fn watch_backlog(&self) -> Option<u32> {
+        let ls = self.ls.as_ref()?;
+        if !self.watching || !ls.is_live() {
+            return None;
+        }
+        let remaining = self
+            .log_end
+            .max(ls.next_seq())
+            .saturating_sub(1)
+            .saturating_mul(proto::BUNDLE_TICKS)
+            .saturating_sub(ls.sim().tick_count());
+        (remaining > 12).then(|| remaining.div_ceil(60))
+    }
     pub fn watching(&self) -> bool {
         self.watching
     }
