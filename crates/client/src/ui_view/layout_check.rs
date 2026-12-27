@@ -1879,3 +1879,83 @@ fn a_long_wait_is_explained_on_one_line_in_every_workshop() {
         assert!(!said.is_empty(), "{size}");
     }
 }
+
+/// Seven shortcuts fit in a row here only just. A player can still add
+/// runes past the budget and select an idle modifier on another tab.
+#[test]
+fn the_points_keep_the_idle_dot_off_the_number_and_fit_a_long_price() {
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.manual_clock = true;
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+    let card = |name| UiAction::Click(ids::CARD_CRAFT_RUNE.named(name).unwrap());
+    c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(0).unwrap()));
+    for _ in 0..130 {
+        c.act(card("gas"));
+    }
+    c.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(3).unwrap()));
+    c.act(card("bounce")); // A Line cannot bounce.
+    let price_id = ids::TAB_CRAFT_SPELL.at(0).unwrap();
+    let idle_id = ids::TAB_CRAFT_SPELL.at(3).unwrap();
+    let snap = c.shell.snapshot_arc();
+    let value = snap.nodes[&price_id].value.clone().unwrap();
+    let amount = value.split_whitespace().next().unwrap();
+    assert!(amount.len() >= 4, "{value}");
+    let tip = snap.nodes[&idle_id].tooltip.as_ref().unwrap();
+    assert!(tip.chips.iter().any(|c| c == "Idle"), "{tip:?}");
+    core::with(|core| *core = c);
+    let mut app = phone(Vec2::new(667., 375.), default());
+    for _ in 0..3 {
+        app.update();
+    }
+    let world = app.world_mut();
+    let mut tags = world.query::<(Entity, &view::QaTag)>();
+    let mut faults = Vec::new();
+    for (id, expected) in [(&price_id, amount), (&idle_id, "4")] {
+        let (tile, _) = tags.iter(world).find(|(_, t)| &t.0 == id).unwrap();
+        let rect = |e| {
+            rect_of(
+                world.get::<ComputedNode>(e).unwrap(),
+                world.get::<UiGlobalTransform>(e).unwrap(),
+            )
+        };
+        let area = rect(tile);
+        let mut todo = vec![tile];
+        let mut ink = None;
+        let mut dot = None;
+        while let Some(e) = todo.pop() {
+            if let Some(children) = world.get::<Children>(e) {
+                todo.extend(children.iter());
+            }
+            if world
+                .get::<Text>(e)
+                .is_some_and(|label| label.split_whitespace().next() == Some(expected))
+            {
+                let r = rect(e);
+                let size = world.get::<bevy::text::TextLayoutInfo>(e).unwrap().size;
+                if r.min.x < area.min.x || r.max.x > area.max.x || size.x > area.width() {
+                    faults.push(format!(
+                        "{id} {expected} needs {size:?} at {r:?} in {area:?}"
+                    ));
+                }
+                ink = Some(r);
+            }
+            if e != tile
+                && world
+                    .get::<Node>(e)
+                    .is_some_and(|n| n.position_type == PositionType::Absolute)
+                && rect(e).size() == Vec2::splat(10.)
+            {
+                dot = Some(rect(e));
+            }
+        }
+        let ink = ink.unwrap_or_else(|| panic!("missing {id} {expected}"));
+        if id == &idle_id {
+            let dot = dot.expect("idle dot on the fourth tab");
+            if !dot.intersect(ink).is_empty() {
+                faults.push(format!("{id} {expected} at {ink:?} under {dot:?}"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:?}");
+}
