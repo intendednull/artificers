@@ -899,7 +899,7 @@ impl LiveTestbox {
         }
         let mut labels = crate::fuse::Labels::default();
         for (at, left, total) in sim.pending_fuses() {
-            labels.draw(at, left, total, (W, H), |x, y, w, h, [r, g, b]| {
+            labels.draw(at, left, total, false, (W, H), |x, y, w, h, [r, g, b]| {
                 fill_rect(&mut px, x, y, w, h, [r, g, b, 255]);
             });
         }

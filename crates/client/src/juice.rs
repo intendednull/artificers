@@ -4268,8 +4268,8 @@ fn aim_arc(
         trigger.draw(actors.size, cfg.fx.reduced_flash, &mut marker);
     });
     let mut labels = crate::fuse::Labels::default();
-    source.for_each_fuse(|at, left, total| {
-        labels.draw(at, left, total, actors.size, &mut marker);
+    source.for_each_fuse(|at, left, total, waits| {
+        labels.draw(at, left, total, waits, actors.size, &mut marker);
     });
     if let Some(landing) = landing {
         crate::spell_fx::travel::guide(
