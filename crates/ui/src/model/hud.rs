@@ -1242,6 +1242,29 @@ impl UiModel {
             );
             if let Some((kind, gauge)) = wz.stain {
                 let stain_name = format!("{kind:?}");
+                let mut chips = vec!["Status Stain".to_owned(), format!("Gauge: {gauge}%")];
+                use sim::tables::{StatusKind, StatusMod};
+                if let Some(row) = self.cat.tables.statuses.get(kind as usize) {
+                    for modifier in &row.modifiers {
+                        match *modifier {
+                            StatusMod::DamagePerTick(hit) => {
+                                let name = match kind {
+                                    StatusKind::Corroding => "Corrode",
+                                    StatusKind::Choking => "Choke",
+                                    StatusKind::Shocked => "Shock",
+                                    _ => "Burn",
+                                };
+                                let rate =
+                                    u32::from(hit) * (sim::TICKS_PER_SECOND / sim::DAMAGE_TICK);
+                                chips.push(format!("{name} {rate} per second"));
+                            }
+                            StatusMod::DamageTakenPct { kind, pct } => {
+                                chips.push(format!("{kind:?} {pct:+}%"))
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 let related: &[&str] = match stain_name.as_str() {
                     "Wet" => &["Burning", "Shocked"],
                     "Oiled" => &["Burning"],
@@ -1257,7 +1280,7 @@ impl UiModel {
                         .tip_full(
                             stain_name.clone(),
                             crate::keywords::stain_summary(&stain_name),
-                            ["Status Stain".to_owned(), format!("Gauge: {gauge}%")],
+                            chips,
                             related.iter().copied(),
                         ),
                 );

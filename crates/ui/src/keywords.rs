@@ -36,11 +36,11 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Shocked",
-        summary: "Conducted electrical surge; deals double damage to Wet targets.",
+        summary: "Wet targets take double Shock damage.",
     },
     KeywordEntry {
         key: "Corroding",
-        summary: "Acid deals 8 damage at turn start or every 2s in Live Trial.",
+        summary: "Acid deals Corrode damage during your turn or throughout a Live Trial.",
     },
     KeywordEntry {
         key: "Chilled",
@@ -52,7 +52,7 @@ pub const GLOSSARY: &[KeywordEntry] = &[
     },
     KeywordEntry {
         key: "Choking",
-        summary: "Toxic cloud that suffocates artificers and flash-ignites on sparks.",
+        summary: "Toxic gas deals Choke damage and flash-ignites on sparks.",
     },
     KeywordEntry {
         key: "Polymorphed",

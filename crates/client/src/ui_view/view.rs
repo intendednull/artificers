@@ -334,6 +334,11 @@ pub fn structure_key(
             u8::from(n.selected),
             u8::from(n.error_text.is_some())
         );
+        if id.as_str() == "readout.craft.spell_stats"
+            && let Some(tip) = &n.tooltip
+        {
+            let _ = write!(k, "{:?}", tip.chips);
+        }
         // Values that change the shape or styling of a widget, not just its text.
         // Skip `hud.phase` structural churn while catching up on historical ticks.
         if matches!(
@@ -3238,11 +3243,13 @@ fn spawn_forge_right_compact(
         Node {
             width: Val::Percent(100.0),
             min_height: Val::Px(26.0),
-            max_height: Val::Px(58.0),
+            // At 667×375, charged mist needs two stat lines and two
+            // description lines below the signs. Let the library scroll first.
+            max_height: Val::Px(86.0),
             overflow: Overflow::clip(),
             flex_shrink: 0.0,
             flex_direction: FlexDirection::Column,
-            justify_content: JustifyContent::Center,
+            justify_content: JustifyContent::FlexStart,
             padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
             border: UiRect::top(Val::Px(1.0)),
             ..default()
@@ -3252,6 +3259,7 @@ fn spawn_forge_right_compact(
     ))
     .with_children(|bar| {
         if let Some(node) = snap.nodes.get(&summary_id) {
+            craft::mixing(bar, t, node);
             bar.spawn((
                 Text::new(craft::spell_details(node)),
                 t.body_font_px(11.0),
@@ -8024,6 +8032,7 @@ fn readout<'a>(
             },
         ));
         if s == "readout.craft.spell_stats" {
+            craft::mixing(c, t, n);
             c.spawn((
                 Text::new(craft::spell_details(n)),
                 t.body_font(0.75),

@@ -103,6 +103,9 @@ fn world(t: &Arc<Tables>, recipe: &str, gap: u16, turns: bool, seed: u64) -> Opt
         s.0.clear();
     }
     book.spells[0] = content::starter::recipe(t, 0, recipe).ok()?;
+    if recipe == "gas element:Electricity" {
+        book.spells[1] = content::starter::recipe(t, 1, "line element:Electricity").ok()?;
+    }
     sim::validate_spellbook(t, book).ok()?;
     let mut sim = Sim::new(t.clone(), &init).ok()?;
     // On to the caster's own turn.
@@ -423,100 +426,146 @@ const LAYERS: &[(&str, &str)] = &[
     ("Acid", "Lava"),
 ];
 
-// Pair the two seat assignments on the same map, wind and spawn order.
-// Only one slot, with identical prices, cooldown and Swift on both sides.
-fn match_pair(t: &Arc<Tables>, map: &str, seed: u64, points: u16, turns: bool) {
-    let bot = SeatKind::Bot(BotKind::Tactical);
-    let mut spec = MatchSpec::duel(map, seed, bot, bot);
-    if !turns {
-        spec.config.mode = MatchMode::Live;
-    }
-    let (_, mut init, _) = harness::play::start(&spec).unwrap();
-    for mixed in 0..2 {
-        for (i, seat) in init.seats.iter_mut().enumerate() {
-            let a = if i == mixed { "Acid" } else { "Lava" };
-            let recipe = layers(points, true, a, "Lava");
-            let book = &mut seat.spellbook;
-            for s in book.spells.iter_mut().chain(&mut book.ultimates) {
-                s.0.clear();
-            }
-            book.spells[0] = content::starter::recipe(t, 0, &recipe).unwrap();
-            assert_eq!(sim::book_points(t, book), points);
-            sim::validate_spellbook(t, book).unwrap();
+#[path = "damage_types/duels.rs"]
+mod duels;
+
+// At the same aim as the stand-alone five-point cloud, wait just
+// over a second and fire a separate Line through it. Include misses
+// of the direct bolt, which can still discharge a conducting fog.
+fn discharge(t: &Arc<Tables>, seed: u64, line: Option<i32>) -> [u32; 4] {
+    let mut sim = world(t, "gas element:Electricity", 100, false, seed).unwrap();
+    let mut out = vec![];
+    let mut shock = 0;
+    let mut direct = 0;
+    let mut bucket = 0;
+    let mut peak = 0;
+    let mut arc = 0;
+    let mut fired = false;
+    for tick in 0..300 {
+        let mut input = TickInput::default();
+        if tick == 0 {
+            input.aim = (345 * 65536u32 / 360) as u16;
+            input.act = Some(Act::Cast { slot: 0, power: 50 });
+        } else if tick == 65
+            && let Some(deg) = line
+        {
+            input.aim = (deg.rem_euclid(360) * 65536 / 360) as u16;
+            input.act = Some(Act::Cast {
+                slot: 1,
+                power: 100,
+            });
         }
-        let info = MatchInfo::from_init(&init);
-        let mut sim = Sim::new(t.clone(), &init).unwrap();
-        let seats = [SeatId(0), SeatId(1)];
-        let mut live = seats.map(|s| agent::LiveBot::new(BotKind::Tactical, s));
-        let mut controllers = seats.map(Controller::new);
-        let mut events = vec![];
-        let mut taken = [[0u32; 6]; 2];
-        let mut casts = [0u32; 2];
-        let result = loop {
-            if let Needs::Finished(outcome) = sim.needs() {
-                break match outcome {
-                    sim::Outcome::Win(team) if team == init.seats[mixed].team => "mixed",
-                    sim::Outcome::Win(_) => "single",
-                    sim::Outcome::Draw => "draw",
-                };
-            }
-            if sim.tick_count() >= spec.max_ticks {
-                break "timeout";
-            }
-            events.clear();
-            if turns {
-                if let Needs::Input(s) = sim.needs() {
-                    let ctl = &mut controllers[usize::from(s.0)];
-                    if ctl.wants_plan(&sim) {
-                        ctl.set_plan(&sim, &Bot::new(BotKind::Tactical, s).plan(&sim, &info));
+        out.clear();
+        sim.tick_multi(&[input, TickInput::default()], &mut out);
+        if sim.stats().damage_tick {
+            bucket = 0;
+        }
+        for event in &out {
+            match *event {
+                SimEvent::Cast { slot: 1, .. } => fired = true,
+                SimEvent::Damage {
+                    artificer: ArtificerId(1),
+                    kind: DamageKind::Shock,
+                    amount,
+                    ticked,
+                    cause,
+                    ..
+                } => {
+                    let hit = u32::from(amount);
+                    if ticked {
+                        if tick == 65 && cause == DamageCause::Arc {
+                            arc += hit;
+                        }
+                        shock += hit;
+                        bucket += hit;
+                        peak = peak.max(bucket);
+                    } else {
+                        direct += hit;
                     }
-                    let input = ctl.input(&sim, &info);
-                    sim.tick(input, &mut events);
-                    ctl.observe(&events);
-                } else {
-                    sim.tick(TickInput::default(), &mut events);
                 }
-            } else {
-                let inputs = live.each_mut().map(|b| b.input(&sim, &info));
-                sim.tick_multi(&inputs, &mut events);
+                _ => {}
             }
-            for e in &events {
-                match *e {
-                    SimEvent::Damage {
-                        artificer,
-                        kind,
-                        amount,
-                        ..
-                    } => taken[usize::from(artificer.0)][kind as usize] += u32::from(amount),
-                    SimEvent::Cast { artificer, .. } => casts[usize::from(artificer.0)] += 1,
-                    _ => {}
-                }
-            }
-        };
-        let mode = if turns { "turns" } else { "live" };
-        println!(
-            "match\t{seed}\t{map}\t{mode}\t{points}\t{mixed}\t{result}\t{}\t{}\t{}\t{:?}\t{:?}",
-            sim.tick_count(),
-            casts[mixed],
-            casts[1 - mixed],
-            taken[mixed],
-            taken[1 - mixed]
-        );
+        }
     }
+    assert_eq!(fired, line.is_some());
+    [shock, peak, arc, direct]
 }
 
-fn matches(t: &Arc<Tables>, part: usize, parts: usize, seed: u64) {
-    let mut index = 0;
-    for (i, (map, _)) in content::builtin::LEVELS.iter().enumerate() {
-        for &(points, _) in SETS {
-            for turns in [false, true] {
-                if index % parts == part {
-                    match_pair(t, map, seed + i as u64, points, turns);
-                }
-                index += 1;
-            }
+// Short combinations first. Repeat the payload when the budget allows,
+// then spread the remaining Size levels across the copies.
+const MIXES: &[(&str, &str, &str)] = &[
+    ("storm", "ball", "liquid:Acid gas element:Electricity"),
+    ("fog", "ball", "liquid:Acid gas element:Slime"),
+    ("scald", "ball", "liquid:Lava gas element:Acid"),
+    ("charged", "ball", "liquid:Lava gas element:Electricity"),
+    ("fumes", "ball", "liquid:Lava gas element:Slime"),
+    ("steam", "ball", "liquid:Acid gas element:Water"),
+    (
+        "thunder",
+        "ball element:Gunpowder",
+        "ball explosive gas element:Electricity",
+    ),
+    (
+        "fire",
+        "ball element:Gunpowder",
+        "ball explosive gas element:Fire",
+    ),
+    (
+        "slag",
+        "ball element:Gunpowder",
+        "ball explosive liquid:Lava",
+    ),
+    (
+        "etch",
+        "ball element:Gunpowder",
+        "ball explosive liquid:Acid",
+    ),
+    (
+        "smoke",
+        "ball element:Gunpowder",
+        "ball explosive gas element:Slime",
+    ),
+    ("arc", "ball", "liquid:Acid line element:Electricity"),
+    ("flare", "ball", "liquid:Lava line element:Electricity"),
+    (
+        "flash",
+        "ball",
+        "liquid:Acid gas element:Slime line element:Electricity",
+    ),
+    (
+        "spark",
+        "ball element:Gunpowder",
+        "gas element:Electricity line element:Electricity",
+    ),
+    ("pool", "ball", "liquid:Acid liquid:Lava"),
+    (
+        "boil",
+        "ball",
+        "liquid:Lava liquid:Acid gas element:Electricity",
+    ),
+    (
+        "vent",
+        "ball create_terrain:Gunpowder",
+        "ball volcano gas element:Acid",
+    ),
+];
+
+fn mix(t: &Tables, points: u16, head: &str, payload: &str) -> String {
+    let price = |text: &str| sim::spell_points(t, &content::starter::recipe(t, 0, text).unwrap().0);
+    let make = |n: usize| format!("{head} on_impact{}", format!(" {payload}").repeat(n));
+    let n = (1..=3).rev().find(|&n| price(&make(n)) <= points).unwrap();
+    let left = points - price(&make(n));
+    let range = if left % 2 == 1 { " range_up" } else { "" };
+    let mut recipe = format!("{head}{range} on_impact");
+    for i in 0..n {
+        recipe.push(' ');
+        recipe.push_str(payload);
+        for _ in (i..usize::from(left / 2)).step_by(n) {
+            recipe.push_str(" size_up");
         }
     }
+    assert_eq!(price(&recipe), points, "{recipe}");
+    recipe
 }
 
 fn main() {
@@ -526,10 +575,49 @@ fn main() {
     let parts: usize = args[3].parse().unwrap();
     let seed: u64 = args.get(4).map_or(11, |a| a.parse().unwrap());
     let suite = args[1].as_str();
-    if suite == "matches" {
-        return matches(&t, part, parts, seed);
+    if matches!(suite, "verify" | "rates" | "shock") {
+        for i in (part..8).step_by(parts) {
+            let trial = seed + i as u64;
+            for line in [None, Some(-15), Some(0), Some(15)] {
+                let amounts = discharge(&t, trial, line);
+                println!("shock\t{trial}\t{line:?}\t{amounts:?}");
+            }
+        }
+        if suite == "shock" {
+            return;
+        }
+    }
+    let suite = if suite == "verify" {
+        search(&t, part, parts, seed);
+        "final"
+    } else {
+        suite
+    };
+    if suite == "mixes" {
+        let mut i = 0;
+        for &(points, _) in SETS {
+            for &(label, head, payload) in MIXES {
+                let recipe = mix(&t, points, head, payload);
+                for turns in [false, true] {
+                    if i % parts == part {
+                        shot(&t, &recipe, label, turns, seed, 100, false);
+                    }
+                    i += 1;
+                }
+            }
+        }
+        return;
     }
     assert!(part < parts);
+    if suite == "matches" {
+        return duels::matches(&t, part, parts, seed);
+    }
+    if suite == "impact" {
+        return duels::impact(&t, part, parts, seed);
+    }
+    if suite == "audit" {
+        return duels::audit(&t, part, parts, seed);
+    }
     assert!(matches!(
         suite,
         "panel"
@@ -783,6 +871,9 @@ mod tests {
                     "{s}"
                 );
             };
+            for &(_, head, payload) in MIXES {
+                check(mix(&t, points, head, payload));
+            }
             for (_, with) in FILLS {
                 check(fill(serial, with));
                 check(fill(&serial.replace("on_expire", "when_near"), with));
@@ -836,8 +927,19 @@ mod tests {
     #[test]
     fn even_wet_discharges_leave_time_to_escape() {
         let ticks = u32::from(sim::WORLD_TICKS_PER_TURN) / sim::DAMAGE_TICK;
-        assert!(ticks * 2 * u32::from(sim::FOG_LIGHTNING.max(sim::CLOUD_DAMAGE[2].1)) <= 100);
+        assert!(ticks * 2 * u32::from(sim::FOG_LIGHTNING.max(sim::CHARGED_MIST)) <= 100);
         let (t, _) = harness::play::content().unwrap();
+        let alone = discharge(&t, 11, None);
+        assert!(alone[0] > 0 && alone[1] <= 4, "{alone:?}");
+        let mut strongest = 0;
+        for angle in [-15, 0, 15] {
+            let follow = discharge(&t, 11, Some(angle));
+            assert!(follow[1] <= 10, "{follow:?}");
+            if follow[2] > 0 {
+                strongest = strongest.max(follow[1]);
+            }
+        }
+        assert_eq!(strongest, 10);
         for turns in [false, true] {
             let base = world(&t, "gas element:Electricity", 100, turns, 11).unwrap();
             let mut worst = 0;
