@@ -2636,7 +2636,7 @@ mod book_limits {
 #[cfg(test)]
 mod portion_tests {
     use super::*;
-    use crate::{PROTO_VERSION, RoomCode, RoomConfig, RoomKind};
+    use crate::{ClientMsg, LobbyOp, PROTO_VERSION, RoomCode, RoomConfig, RoomKind};
     fn table() -> RoomCore {
         let code = RoomCode("ABC123".into());
         let mut r = RoomCore::new(RoomConfig::new(code.clone(), RoomKind::Relay));
