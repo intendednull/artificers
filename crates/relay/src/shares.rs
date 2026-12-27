@@ -17,12 +17,12 @@ struct Share {
     files: Arc<Semaphore>,
 }
 impl Share {
-    fn new(scale: usize) -> Self {
-        let pool = |mib: usize| Arc::new(Semaphore::new((mib * scale) << 20));
+    fn new() -> Self {
+        let pool = |mib: usize| Arc::new(Semaphore::new(mib << 20));
         Self {
-            inbound: pool(4),
-            outbound: Arc::new(Semaphore::new(8 << 20)),
-            files: pool(16),
+            inbound: pool(2),
+            outbound: pool(8),
+            files: pool(12),
         }
     }
 }
@@ -34,7 +34,7 @@ pub(crate) struct Accounts {
 impl Default for Accounts {
     fn default() -> Self {
         Self {
-            files: Arc::new(Semaphore::new(64 << 20)),
+            files: Arc::new(Semaphore::new(40 << 20)),
             peers: Mutex::default(),
         }
     }
@@ -48,17 +48,17 @@ impl Accounts {
         };
         let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
         peers.retain(|_, v| v.strong_count() != 0);
-        let mut share = |key, scale| {
+        let mut share = |key| {
             let slot = peers.entry(key).or_default();
             slot.upgrade().unwrap_or_else(|| {
-                let new = Arc::new(Share::new(scale));
+                let new = Arc::new(Share::new());
                 *slot = Arc::downgrade(&new);
                 new
             })
         };
-        let mut scopes = vec![share(Key::Address(ip_key(ip)), 1)];
+        let mut scopes = vec![share(Key::Address(ip_key(ip)))];
         if let Some(prefix) = ip_v6_56_key(ip) {
-            scopes.push(share(Key::Prefix(prefix), 2));
+            scopes.push(share(Key::Prefix(prefix)));
         }
         Shares(scopes)
     }
@@ -151,7 +151,7 @@ mod tests {
         let ip = Some("192.0.2.1".parse().unwrap());
         let peer = Some("192.0.2.2".parse().unwrap());
         let mut files = a.files(ip);
-        assert_eq!(files.reserve(16 << 20), 16 << 20);
+        assert_eq!(files.reserve(12 << 20), 12 << 20);
         assert_eq!(a.files(ip).reserve(1), 0);
         assert_eq!(a.files(peer).reserve(1), 1);
         files.release_to(0);
@@ -160,7 +160,7 @@ mod tests {
         let _full = shares.outgoing(8 << 20).unwrap();
         assert!(a.shares(ip).outgoing(1).is_none());
         assert!(a.shares(peer).outgoing(1).is_some());
-        let _full = shares.incoming(4 << 20).unwrap();
+        let _full = shares.incoming(2 << 20).unwrap();
         assert!(a.shares(ip).incoming(1).is_none());
         assert!(a.shares(peer).incoming(1).is_some());
     }

@@ -524,7 +524,7 @@ async fn ws(
         return ws_party(State(app), ConnectInfo(peer), upgrade, req).await;
     }
     let ip = client_ip(&app, req.headers(), peer);
-    static ROOM_SOCKETS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2500);
+    static ROOM_SOCKETS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1500);
     let Ok(machine_slot) = ROOM_SOCKETS.try_acquire() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
@@ -555,7 +555,8 @@ async fn ws(
     }
     let max = net::ws_config();
     let upgrade = upgrade
-        .read_buffer_size(8192)
+        .read_buffer_size(4096)
+        .write_buffer_size(0)
         .max_message_size(max.max_message_size.unwrap_or(1 << 17))
         .max_frame_size(max.max_frame_size.unwrap_or(1 << 17));
     let rooms = Arc::clone(&app.rooms);

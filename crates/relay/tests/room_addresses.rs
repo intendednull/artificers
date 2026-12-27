@@ -280,3 +280,51 @@ fn a_returning_player_gets_in_whatever_else_connects() {
         assert!(opened.load(Ordering::Relaxed) > 200);
     });
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn room_share_idle_connections() {
+    fn resident() -> usize {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        status
+            .lines()
+            .find(|l| l.starts_with("VmRSS:"))
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let r = relay().await;
+        let mut codes = Vec::new();
+        for i in 1..=75 {
+            codes.push(new_room(r.addr, &format!("192.0.2.{i}")).await);
+        }
+        let before = resident();
+        let mut peers = Vec::new();
+        for (i, code) in codes.iter().enumerate() {
+            for _ in 0..20 {
+                peers.push(
+                    open(r.addr, &format!("192.0.2.{}", i + 1), code, false)
+                        .await
+                        .unwrap(),
+                );
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(r.sockets(), 1500);
+        let after = resident();
+        eprintln!(
+            "idle resident KiB before={before} after={after} additional={}",
+            after.saturating_sub(before)
+        );
+        drop(peers);
+    });
+}

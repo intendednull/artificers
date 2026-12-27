@@ -11,8 +11,8 @@ const QUEUE: usize = 256;
 const SOCKET_BYTES: usize = 512 * 1024;
 const IN_BYTES: usize = 256 * 1024;
 const CONTROL_RESERVE: usize = 2 << 20;
-static OUT_POOL: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(48 << 20)));
-static IN_POOL: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(16 << 20)));
+static OUT_POOL: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(32 << 20)));
+static IN_POOL: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(8 << 20)));
 pub const FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(10);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const FINISH: Duration = Duration::from_secs(5);
@@ -704,13 +704,13 @@ mod usage_tests {
             "m-test".into(),
         )
         .unwrap();
-        for i in 0..8 {
+        for i in 0..5 {
             let code = format!("R{i:05}");
             rooms.adopt(&code, filled(&code), 32).unwrap();
         }
-        let mut sockets: Vec<_> = (0..2500).map(|_| channel(Arc::default())).collect();
+        let mut sockets: Vec<_> = (0..1500).map(|_| channel(Arc::default())).collect();
         let large = vec![1; 64 << 10];
-        for (transport, _) in sockets.iter_mut().take(96) {
+        for (transport, _) in sockets.iter_mut().take(64) {
             for _ in 0..8 {
                 transport.send(&large).unwrap();
             }
@@ -719,19 +719,19 @@ mod usage_tests {
             .build()
             .unwrap();
         rt.block_on(async {
-            for (_, s) in sockets.iter().take(64) {
+            for (_, s) in sockets.iter().take(32) {
                 for _ in 0..4 {
                     assert!(s.deliver(TransportEvent::Message(large.clone())).await);
                 }
             }
-            for (transport, s) in sockets.iter_mut().skip(96) {
+            for (transport, s) in sockets.iter_mut().skip(64) {
                 transport.send(&[1; 16 << 10]).unwrap();
                 assert!(s.deliver(TransportEvent::Message(vec![1; 4096])).await);
             }
         });
         assert_eq!(IN_POOL.available_permits(), 0);
         assert_eq!(OUT_POOL.available_permits(), 0);
-        assert_eq!(rooms.count(), 8);
+        assert_eq!(rooms.count(), 5);
         let status = std::fs::read_to_string("/proc/self/status").unwrap();
         let rss: usize = status
             .lines()
@@ -743,6 +743,6 @@ mod usage_tests {
             .parse()
             .unwrap();
         eprintln!("combined resident KiB {rss}");
-        assert!(rss < 220 * 1024);
+        assert!(rss <= 150 * 1024);
     }
 }
