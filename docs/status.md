@@ -39,6 +39,9 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **Left out for a larger version of the rules:** a limit on what blasts of powder cells take, electric clouds counting towards the limit of 100, and
   the Live Trial's budget counting woken cells only.
 
+**Waiting for the batch after v0.43.0** (browser only, same `sim_id`): in a Live Trial, a knocked-out player who does nothing at all is dropped in by their page after 5 s
+instead of the room's 10 s ([details](handoff/live-trial.md#dropped-in-after-five-idle-seconds)).
+
 **On top of v0.41.0 in the browser** from 2026-12-26 (same `sim_id`, so no tag; desktop gets it with v0.42.0):
 
 - **A running match can be joined at any moment** (2026-12-26). In 136 of 300 six-player Live Trials between bots there was a moment, up to 6 seconds long, when the

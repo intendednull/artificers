@@ -515,6 +515,10 @@ impl UiModel {
             return match l.down_ticks {
                 // `lives-spec.md` §6: 2 s of knockout, then the pick window.
                 Some(t) if t > sim::RESPAWN_PICK_TICKS => "Knocked out".into(),
+                Some(_) if l.dropping_in => match self.layout {
+                    crate::LayoutMode::CompactTouch => "Dropping you in · tap to choose".into(),
+                    _ => "Dropping you in · move to choose".into(),
+                },
                 Some(t) => format!("Choose respawn · {}s", t.div_ceil(60)),
                 None if l.lives == 0 => "Eliminated · Watching".into(),
                 None if self.hud.facts.full_tide => "Final tide".into(),
@@ -2266,6 +2270,43 @@ mod tests {
             s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
             Some("Relay 52ms · input 85ms · stutters 0/10s")
         );
+    }
+
+    /// Whoever does nothing reads that they are about to be dropped in and how to stop it. Before the
+    /// window opens and while the clock settles, the prompt is as for everyone.
+    #[test]
+    fn the_prompt_says_when_the_page_is_about_to_drop_the_player_in() {
+        for (layout, says) in [
+            (
+                crate::LayoutMode::Desktop,
+                "Dropping you in · move to choose",
+            ),
+            (
+                crate::LayoutMode::CompactTouch,
+                "Dropping you in · tap to choose",
+            ),
+        ] {
+            let mut m = local_action_model();
+            m.set_layout(layout);
+            for (down, dropping_in, syncing, banner) in [
+                (sim::RESPAWN_PICK_TICKS + 1, true, false, "Knocked out"),
+                (sim::RESPAWN_PICK_TICKS, true, false, says),
+                (sim::RESPAWN_PICK_TICKS, true, true, "Choose respawn"),
+                (sim::RESPAWN_PICK_TICKS, false, false, "Choose respawn · 8s"),
+            ] {
+                m.hud.facts.live = Some(crate::HudLive {
+                    lives: 2,
+                    down_ticks: Some(down),
+                    dropping_in,
+                    syncing,
+                    ..Default::default()
+                });
+                assert_eq!(
+                    m.view().nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+                    Some(banner)
+                );
+            }
+        }
     }
 
     #[test]
