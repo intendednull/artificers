@@ -208,7 +208,19 @@ fn waiting_for_shared_space_is_not_standing_still() {
         assert!(!f.closed(), "map of {map}");
         f.share(MUCH);
         t.run(5_000, &[&f]);
-        assert_eq!(f.logs(), (0..401).collect::<Vec<_>>(), "map of {map}");
+        // The other seat is still away and may have forfeited its turn.
+        let log = t.host.room().log();
+        assert!(log.len() >= 401);
+        assert!(
+            log[401..]
+                .iter()
+                .all(|entry| matches!(entry, LogEntry::Ctl(Ctl::Forfeit(_))))
+        );
+        assert_eq!(
+            f.logs(),
+            (0..log.len() as u32).collect::<Vec<_>>(),
+            "map of {map}"
+        );
     }
 }
 

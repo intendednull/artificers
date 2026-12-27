@@ -2632,3 +2632,210 @@ mod book_limits {
         assert!(crate::encode(&msg).len() <= crate::MAX_MSG as usize);
     }
 }
+
+#[cfg(test)]
+mod portion_tests {
+    use super::*;
+    use crate::{PROTO_VERSION, RoomCode, RoomConfig, RoomKind};
+    fn table() -> RoomCore {
+        let code = RoomCode("ABC123".into());
+        let mut r = RoomCore::new(RoomConfig::new(code.clone(), RoomKind::Relay));
+        for i in 1..=5 {
+            r.handle(
+                0,
+                ConnId(i),
+                ClientMsg::Hello {
+                    proto: PROTO_VERSION,
+                    sim_id: 1,
+                    room: code.clone(),
+                    name: "Ada".into(),
+                    role: Role::Player,
+                    token: None,
+                    resume_seq: None,
+                },
+                [i as u8; 16],
+            );
+        }
+        let mut cfg = sim::MatchConfig::duel();
+        cfg.mode = MatchMode::Live;
+        r.handle(
+            1,
+            ConnId(1),
+            ClientMsg::Lobby(LobbyOp::SetConfig(cfg)),
+            [0; 16],
+        );
+        r.handle(
+            2,
+            ConnId(1),
+            ClientMsg::Lobby(LobbyOp::SetLevel(BlobHash(1))),
+            [0; 16],
+        );
+        for i in 1..=5 {
+            for op in [LobbyOp::BlobOk(BlobHash(1)), LobbyOp::SetReady(true)] {
+                r.handle(3, ConnId(i), ClientMsg::Lobby(op), [0; 16]);
+            }
+        }
+        r.handle(4, ConnId(1), ClientMsg::Lobby(LobbyOp::Start), [0; 16]);
+        assert!(r.is_live());
+        r.pace_delivery(MAX_SNAPSHOT_COMPRESSED_BYTES);
+        r
+    }
+    fn ask(r: &mut RoomCore, id: u16, now: u64) -> Vec<Out> {
+        let i = r.conn_index(ConnId(id)).unwrap();
+        r.conns[i].syncing_snapshot = true;
+        let mut out = Vec::new();
+        r.enqueue_snapshot_joiner(now, ConnId(id), Vec::new(), false, &mut out);
+        out
+    }
+    fn upload(r: &mut RoomCore) -> (u32, Vec<u8>) {
+        let requests = ask(r, 3, 5);
+        let (transfer_id, tick) = requests
+            .iter()
+            .find_map(|o| match o {
+                Out::Send(ConnId(1), ServerMsg::SnapshotWanted { transfer_id, tick }) => {
+                    Some((*transfer_id, *tick))
+                }
+                _ => None,
+            })
+            .unwrap();
+        ask(r, 4, 6);
+        r.tick(2004);
+        let data = vec![4; MAX_SNAPSHOT_COMPRESSED_BYTES];
+        let out = r.handle(
+            2005,
+            ConnId(1),
+            ClientMsg::SnapshotBegin {
+                transfer_id,
+                tick,
+                total_len: data.len() as u32,
+                hash: BlobHash::of(&data),
+            },
+            [0; 16],
+        );
+        assert!(
+            !out.iter()
+                .any(|o| matches!(o, Out::Send(_, ServerMsg::Error { .. })))
+        );
+        for (i, b) in data.chunks(SNAPSHOT_CHUNK_BYTES).enumerate() {
+            let out = r.handle(
+                2006,
+                ConnId(1),
+                ClientMsg::SnapshotChunk {
+                    transfer_id,
+                    offset: (i * SNAPSHOT_CHUNK_BYTES) as u32,
+                    bytes: b.to_vec(),
+                },
+                [0; 16],
+            );
+            assert!(!out.iter().any(|o| matches!(
+                o,
+                Out::Send(_, ServerMsg::SnapshotChunk { .. } | ServerMsg::Error { .. })
+            )));
+        }
+        assert_eq!(r.file_bytes(), data.len());
+        (transfer_id, data)
+    }
+    fn read(r: &mut RoomCore, id: u16, now: u64, got: &mut Vec<u8>, budget: usize) {
+        let out = r.delivery_portion(now, ConnId(id), 32, budget, budget);
+        assert!(
+            out.iter()
+                .map(|o| match o {
+                    Out::Send(_, m) => crate::encode(m).len(),
+                    _ => 0,
+                })
+                .sum::<usize>()
+                <= budget
+        );
+        for o in out {
+            match o {
+                Out::Send(_, ServerMsg::SnapshotBegin { .. }) => assert!(got.is_empty()),
+                Out::Send(_, ServerMsg::SnapshotChunk { offset, bytes, .. }) => {
+                    assert_eq!(got.len(), offset as usize);
+                    got.extend(bytes);
+                }
+                Out::Send(_, ServerMsg::Log { .. }) => {
+                    assert_eq!(got.len(), MAX_SNAPSHOT_COMPRESSED_BYTES)
+                }
+                _ => panic!("unexpected transfer event"),
+            }
+        }
+    }
+    #[test]
+    fn snapshot_portions_have_independent_readers_and_a_shared_copy() {
+        let mut r = table();
+        let (_, data) = upload(&mut r);
+        let mut fast = Vec::new();
+        let mut slow = Vec::new();
+        let mut late = Vec::new();
+        read(&mut r, 4, 2007, &mut slow, 65536);
+        assert!(slow.len() < data.len());
+        let input = sim::TickInput {
+            aim: 2345,
+            ..Default::default()
+        };
+        r.handle(
+            2008,
+            ConnId(1),
+            ClientMsg::LiveInput {
+                seat: SeatId(0),
+                frames: Frames::encode(&[input; 2]),
+            },
+            [0; 16],
+        );
+        let out = r.tick(2040);
+        assert!(out.iter().any(|o|matches!(o,Out::Send(ConnId(2),ServerMsg::Log{entry:LogEntry::Bundle{inputs,..},..}) if inputs[0].decode().next()==Some(input))));
+        r.closed(2041, ConnId(1));
+        assert!(
+            !ask(&mut r, 5, 2042)
+                .iter()
+                .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
+        );
+        for now in 2043..2047 {
+            read(&mut r, 3, now, &mut fast, 448 << 10);
+            read(&mut r, 5, now, &mut late, 448 << 10);
+        }
+        assert!(fast == data && late == data);
+        assert_eq!(r.file_bytes(), data.len());
+        for now in 2047..2070 {
+            read(&mut r, 4, now, &mut slow, 65536);
+        }
+        assert!(slow == data);
+        assert_eq!(r.file_bytes(), 0);
+    }
+    #[test]
+    fn snapshot_portions_retry_elsewhere_and_release_on_disconnect() {
+        let mut r = table();
+        let (transfer_id, _) = upload(&mut r);
+        r.closed(2007, ConnId(4));
+        let mut bytes = Vec::new();
+        read(&mut r, 3, 2008, &mut bytes, 65536);
+        let out = r.handle(
+            2009,
+            ConnId(3),
+            ClientMsg::SnapshotReject { transfer_id },
+            [0; 16],
+        );
+        assert!(
+            out.iter()
+                .any(|o| matches!(o, Out::Send(ConnId(2), ServerMsg::SnapshotWanted { .. })))
+        );
+        r.closed(2010, ConnId(3));
+        assert_eq!(r.file_bytes(), 0);
+    }
+    #[test]
+    fn snapshot_portions_wait_for_storage() {
+        let mut r = table();
+        r.pace_delivery(0);
+        assert!(
+            !ask(&mut r, 3, 5)
+                .iter()
+                .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
+        );
+        r.pace_delivery(MAX_SNAPSHOT_COMPRESSED_BYTES);
+        assert!(
+            r.tick(6)
+                .iter()
+                .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
+        );
+    }
+}
