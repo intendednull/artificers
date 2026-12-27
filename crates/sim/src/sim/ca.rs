@@ -2168,6 +2168,25 @@ impl Sim {
         };
         let outer = if has_halo { rad + halo_pad } else { rad };
         let halo_r2 = outer * outer;
+        // Embers can settle against the ground inside a player and stop the
+        // very shove that made them. Only new halo cells skip occupied pixels.
+        let mut occupied = [0usize; super::turn::SANDBOX_MAX_ARTIFICERS];
+        let mut count = 0;
+        if b.halo_spawn.is_some() {
+            let (cx, cy) = (i32::from(x), i32::from(y));
+            for (i, player) in self.state.artificers.iter().enumerate() {
+                let (px, py) = player.px();
+                if player.standing()
+                    && px <= cx + outer
+                    && py <= cy + outer
+                    && px + i32::from(crate::ARTIFICER_W) > cx - outer
+                    && py + i32::from(crate::ARTIFICER_H) > cy - outer
+                {
+                    occupied[count] = i;
+                    count += 1;
+                }
+            }
+        }
         let flash_blast = |m: MatId| -> Option<u8> {
             if m == MatId::AIR || t.flags.burning_as == MatId::AIR {
                 return None;
@@ -2260,7 +2279,11 @@ impl Sim {
                         && one_in >= 1
                     {
                         let rr = cell_rng(key, xx, yy);
-                        if ((rr >> 48) & 0xFFFF).is_multiple_of(u64::from(one_in)) {
+                        if ((rr >> 48) & 0xFFFF).is_multiple_of(u64::from(one_in))
+                            && !occupied[..count].iter().any(|&i| {
+                                self.state.artificers[i].contains(i32::from(xx), i32::from(yy))
+                            })
+                        {
                             let fresh = self.new_cell(mat, rr);
                             self.put(xx, yy, fresh);
                         }
@@ -2400,6 +2423,34 @@ impl Sim {
 #[cfg(test)]
 mod woken_tests {
     use super::*;
+
+    #[test]
+    fn reaction_shove_leaves_embers_beside_the_player() {
+        let mut t = Tables::phase1_stub();
+        let ember = MatId(t.materials.iter().position(|m| m.name == "Ember").unwrap() as u8);
+        let blast = t.flags.chain_blast.unwrap();
+        let powder = &mut t.blasts[usize::from(blast)];
+        powder.radius = 10;
+        // Every eligible cell fills, including the strip against the floor.
+        powder.halo_spawn = Some((ember, 1));
+        let mut init = crate::MatchInit::duel(4, &t);
+        init.config.mode = crate::MatchMode::Live;
+        let mut sim = Sim::new(std::sync::Arc::new(t), &init).unwrap();
+        let c = sim.state.artificers[0].centre();
+        let (x, y) = (c.x - 13, c.y);
+        sim.enqueue_chain_explode(x as u16, y as u16, blast, 1);
+        let mut out = Vec::new();
+        sim.run_effects(&mut out);
+        assert_eq!(sim.cell_mat(x, y - 12), Some(ember));
+        let (left, top) = sim.state.artificers[0].px();
+        for yy in top..top + i32::from(crate::ARTIFICER_H) {
+            for xx in left..left + i32::from(crate::ARTIFICER_W) {
+                assert_eq!(sim.cell_mat(xx, yy), Some(MatId::AIR));
+            }
+        }
+        sim.tick_multi(&[crate::TickInput::default(); 2], &mut out);
+        assert!(sim.state.artificers[0].centre().x > c.x);
+    }
 
     #[test]
     fn a_gas_without_a_timer_makes_the_scan_visit_whole_rectangles() {

@@ -87,9 +87,8 @@ const SEALED_CHECK_TICKS: u32 = 15;
 pub(super) const MAX_BODIES: usize = super::MAX_SEATS * crate::MAX_RAYS as usize;
 /// Explosions reach this far beyond their crater radius (Juice-2: 8 → 12 px shockwave envelope).
 const BLAST_REACH: i32 = 12;
-/// Player impulse only. Four linked kegs must still throw someone about
-/// 100 px along the bridge when just one grain supplies the impulse.
-const POWDER_SHOVE_PCT: i64 = 250;
+/// Experimental player impulse for the paired SIM 45 range.
+const POWDER_SHOVE_PCT: i64 = 125;
 /// Vine Grapple reel-in speed, Fx/tick (TUNE(neon)).
 const REEL_SPEED: Fx = 6 * 256;
 /// The reel ends this close to the anchor, in pixels.
@@ -1369,7 +1368,11 @@ mod tests {
             // At three pixels from the centre, reach 16, weight (3*13+16)/64.
             let raw = sim.tables.blasts[usize::from(blast)].impulse * 55 / 64;
             detonate(&mut sim, blast, true, &mut out);
-            let player = if blast == 0 { raw * 5 / 2 } else { raw };
+            let player = if blast == 0 {
+                (i64::from(raw) * POWDER_SHOVE_PCT / 100) as Fx
+            } else {
+                raw
+            };
             assert_eq!(sim.state.artificers[0].vx, player);
             assert_eq!(sim.state.bodies[0].vx, raw);
             detonate(&mut sim, blast, true, &mut out);
