@@ -771,6 +771,9 @@ pub(super) fn rune_menu(
     });
 }
 
+/// Edge of a damage sign beside a spell's figures.
+pub(super) const SIGN_PX: f32 = 14.;
+
 /// Keep the signs beside the advice, even when no stage leaves a hazard.
 pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
     let Some(tip) = &n.tooltip else { return };
@@ -789,7 +792,7 @@ pub(super) fn mixing(parent: &mut ChildSpawnerCommands, t: &Theme, n: &UiNode) {
                     .skip(4)
                     .any(|chip| chip.starts_with(sign.name))
                 {
-                    t.damage_icon(row, sign, 14.);
+                    t.damage_icon(row, sign, SIGN_PX);
                 }
             }
             row.spawn((
