@@ -917,6 +917,48 @@ mod tests {
         core::with(|c| *c = core::Core::new());
     }
 
+    /// Frames measured on a slow phone page: the finger lifted after 485 ms, during a long frame, and the
+    /// release arrived only with the frame after the next. A press shorter than 500 ms presses.
+    #[test]
+    fn a_release_that_arrives_late_on_a_slow_phone_still_presses_the_button() {
+        use std::time::Duration;
+
+        use bevy::input::touch::{TouchInput, TouchPhase};
+
+        let id = ui::ids::TAB_CRAFT_SPELL.at(2).unwrap();
+        let rect = Rect::from_corners(Vec2::new(200.0, 260.0), Vec2::new(320.0, 320.0));
+        let measured = [75, 88, 90, 89, 71, 71, 94].as_slice();
+        // Somebody who means it: over a second, at ten frames a second.
+        let long = [100; 12].as_slice();
+        for (frames, presses) in [(measured, true), (long, false)] {
+            core::with(|c| {
+                *c = core::Core::with_mode(crate::play::Mode::Stub);
+                c.shell.set_layout(LayoutMode::CompactTouch);
+                c.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
+            });
+            let (mut app, window) = touch_app(rect, &id);
+            let mut finger = |phase, frames: &[u64]| {
+                app.world_mut().write_message(TouchInput {
+                    phase,
+                    position: rect.center(),
+                    window,
+                    force: None,
+                    id: 1,
+                });
+                for &ms in frames {
+                    let step = Duration::from_millis(ms);
+                    app.world_mut().resource_mut::<Time>().advance_by(step);
+                    app.update();
+                }
+            };
+            finger(TouchPhase::Started, frames);
+            finger(TouchPhase::Ended, &[76]);
+            let pressed = core::with(|c| c.shell.snapshot_arc().nodes[&id].selected);
+            assert_eq!(pressed, presses, "{frames:?}");
+        }
+        core::with(|c| *c = core::Core::new());
+    }
+
     #[test]
     fn mobile_long_press_does_not_prime_a_pair_and_only_two_quick_taps_add_a_rune() {
         use std::time::Duration;
