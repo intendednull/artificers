@@ -40,6 +40,21 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
     return (await state()).nodes;
   };
 
+  // Boots from the browser's own store. A test reset of the page would only keep things in memory.
+  const reload = async () => {
+    await evaluate('window.__previousBooksPage = true');
+    await send('Page.reload', {ignoreCache: true});
+    const until = Date.now() + 60000;
+    while (!await evaluate('!!window.__artificers_ui && !document.getElementById("artificers-loading") && !window.__previousBooksPage').catch(() => false)) {
+      need(Date.now() < until, 'The page did not come back');
+      await sleep(100);
+    }
+    await ui('cmd', {manual_clock: true});
+    const snap = await state();
+    need(snap.active_screen === 'screen.title' && !snap.open_modals.length, 'The reload ended elsewhere: ' + [snap.active_screen, ...snap.open_modals]);
+  };
+
+  await reload();
   let nodes = await tap('station.hub.crafting');
   need(ids(nodes, TAB).length === 5 && ids(nodes, TAB).every(k => nodes[k].value === 'ready-made'), 'A new player should find five ready-made books');
   await checkpoint('new-player');
@@ -90,15 +105,7 @@ export async function walkBooks({pageUrl, send, evaluate, ui, synced, runStep, c
   await tap('btn.codex.close');
   await tap('btn.craft.save_back');
   await sleep(1500);
-  await evaluate('window.__previousBooksPage = true');
-  await send('Page.reload', {ignoreCache: true});
-  const until = Date.now() + 60000;
-  while (!await evaluate('!!window.__artificers_ui && !document.getElementById("artificers-loading") && !window.__previousBooksPage').catch(() => false)) {
-    need(Date.now() < until, 'The page did not come back');
-    await sleep(100);
-  }
-  await ui('cmd', {manual_clock: true});
-  await state();
+  await reload();
   await tap('station.hub.crafting');
   nodes = await tap('btn.craft.books');
   need(JSON.stringify(list(nodes)) === JSON.stringify(saved), 'The list changed on reload');

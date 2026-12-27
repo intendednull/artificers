@@ -394,6 +394,10 @@ mod tests {
         let fresh = Codex::fresh(&m.cat);
         assert!(fresh.entries.iter().all(|e| e.handle.is_none()));
         assert_eq!(fresh.entries.len(), 5);
+        assert!(
+            ids::BTN_CODEX_AGAIN.all().len() >= m.cat.presets.len(),
+            "each ready-made book needs a button to come back"
+        );
         for e in &fresh.entries {
             assert_eq!(
                 sim::book_points(&m.cat.tables, &e.book),

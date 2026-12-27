@@ -3776,7 +3776,7 @@ if (testingMaps) {
     await checkpoint('failed');
   }
 }
-if (opt.books) {
+if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'suite_g_phone_play.json'].includes(basename(f))))) {
   const { walkBooks } = await import('./books-e2e.mjs');
   const checkpoint = async label => {
     if (!shotDir) return;
