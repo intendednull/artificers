@@ -4,6 +4,7 @@
 
 mod guided;
 mod jobs;
+pub use jobs::{JobMiss, JobTrial};
 
 use crate::{Controller, MatchInfo};
 use sim::{Act, ArtificerView, SLOTS, SeatId, Sim, Spellbook, Tables, TickInput, TurnPhase};
@@ -262,6 +263,23 @@ impl LeagueStrategy {
             Some((Job::Wall, _)) => "wall",
             Some((Job::Trap, _)) => "trap",
         }
+    }
+
+    /// The casts this script would consider for the job of `slot` where `seat` stands now, each played
+    /// forward. An error if it can't even try. For the checker: a match never asks.
+    pub fn job_trials(
+        &self,
+        sim: &Sim,
+        info: &MatchInfo,
+        seat: SeatId,
+        slot: u8,
+    ) -> Result<Vec<JobTrial>, JobMiss> {
+        let all = sim.artificers();
+        let me = all.iter().find(|a| a.seat == Some(seat) && a.alive);
+        let (Some(me), Some(book)) = (me, info.book(seat)) else {
+            return Err(JobMiss::NotReady);
+        };
+        jobs::trials(sim, info, self, book, me, slot)
     }
 
     /// The same script, never turning to a job. The shortcuts that have one stay idle, so the shots are the

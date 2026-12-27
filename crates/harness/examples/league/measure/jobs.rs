@@ -1,11 +1,13 @@
 //! What a shortcut does at its job, on the same range: the answers to the entrant's own questions.
 //!
 //! The script takes one turn with only this shortcut and its job. A null `cast` means it found no place where
-//! the job would have worked.
+//! the job would have worked, and `no_cast_because` says what was wrong with the best one it tried.
 use super::{CLOSE, TARGETS, WALL, actor, info, only, rest, stage, take_turn};
+use agent::{JobMiss, JobTrial, LeagueStrategy, MatchInfo};
 use serde_json::{Value, json};
 use sim::{
-    Act, GravityPreset, Needs, Phase, Px, Sim, SpellRef, Spellbook, Tables, TickInput, buttons,
+    Act, GravityPreset, Needs, Phase, Px, SeatId, Sim, SpellRef, Spellbook, Tables, TickInput,
+    TurnPhase, buttons,
 };
 use std::sync::Arc;
 
@@ -13,7 +15,7 @@ use std::sync::Arc;
 const WATCH: u32 = 8;
 /// How long somebody walks about to see what a trap does.
 const STROLL: u32 = 120;
-/// Walking has to cost this much more than standing still.
+/// A turn near it has to cost this much, or it is no trap any more.
 const BITE: i32 = 10;
 
 pub fn measure(t: &Arc<Tables>, spell: &SpellRef, mut trial: Value, job: &str) -> Value {
@@ -25,9 +27,11 @@ pub fn measure(t: &Arc<Tables>, spell: &SpellRef, mut trial: Value, job: &str) -
         let books = [only(t, spell), rival(t)];
         let before = stage(t, books.clone(), GravityPreset::Normal, 640, gap, wall);
         let mut after = before.clone();
-        let cast = take_turn(&mut after, &info(t, books), &script, &mut Vec::new());
+        let info = info(t, books);
+        let cast = take_turn(&mut after, &info, &script, &mut Vec::new());
         ready(&mut after);
-        (before, after, cast)
+        let why = cast.is_null().then(|| why_not(&script, &before, &info));
+        (before, after, cast, why)
     };
     let places: Vec<(&str, u16, Option<u16>)> = match job {
         "move" => vec![
@@ -43,9 +47,10 @@ pub fn measure(t: &Arc<Tables>, spell: &SpellRef, mut trial: Value, job: &str) -
     let rows: Vec<Value> = places
         .into_iter()
         .map(|(place, gap, wall)| {
-            let (before, after, cast) = turn(gap, wall);
+            let (before, after, cast, why) = turn(gap, wall);
             let mut row = json!({"where": place, "gap_px": gap, "cast": cast});
-            if cast.is_null() {
+            if let Some(why) = why {
+                row["no_cast_because"] = json!(why);
                 return row;
             }
             row["own_health_lost"] = json!(health(&before, 0) - health(&after, 0));
@@ -61,6 +66,47 @@ pub fn measure(t: &Arc<Tables>, spell: &SpellRef, mut trial: Value, job: &str) -
         })
         .collect();
     json!({"job": job, "on_the_range": rows})
+}
+
+/// What was wrong with the cast that came closest to doing the job.
+fn why_not(script: &LeagueStrategy, sim: &Sim, info: &MatchInfo) -> String {
+    let trials = match script.job_trials(sim, info, SeatId(0), 0) {
+        Ok(trials) => trials,
+        Err(JobMiss::NotReady) => return "it cannot be cast".into(),
+        Err(_) => return "no aim ends where this job could be done. A trap has to lie at least 48 px from you, a move has to go at least 24 px".into(),
+    };
+    // Whatever you could afford says more than what was too dear.
+    let rank = |t: &JobTrial| match t.miss {
+        None => (0, 0),
+        Some(JobMiss::Harmless { walking, standing }) => (1, standing - walking),
+        Some(JobMiss::NoBetter | JobMiss::StillSeen) => (1, 0),
+        Some(JobMiss::IntoDanger) => (2, 0),
+        Some(JobMiss::StillHere(px)) => (3, -px),
+        Some(JobMiss::TooCostly { lost, .. }) => (4, lost),
+        Some(JobMiss::Fell | JobMiss::NotReady | JobMiss::NoPlace) => (5, 0),
+    };
+    let dear = |t: &&JobTrial| matches!(t.miss, Some(JobMiss::TooCostly { .. }));
+    let (all, costly) = (trials.len(), trials.iter().filter(dear).count());
+    let best = trials.iter().min_by_key(|t| rank(t)).and_then(|t| t.miss);
+    let why = match best {
+        None => "it would have worked, but another rule came first".into(),
+        Some(JobMiss::Harmless { walking, standing }) => format!(
+            "the best one cost a rival {walking} health within a second and a half of walking about, against {standing} standing still. It has to be {BITE} more"
+        ),
+        Some(JobMiss::NoBetter) => "it would move you, but not to a better place: rivals still see you there, and you are already as well placed for your \"stand\"".into(),
+        Some(JobMiss::StillSeen) => "nothing it built came between you and a rival who sees you".into(),
+        Some(JobMiss::IntoDanger) => "it would move you into something that hurts".into(),
+        Some(JobMiss::StillHere(px)) => format!("it moved you {px} px at most, and has to move you 24"),
+        Some(JobMiss::TooCostly { lost, dealt }) => format!(
+            "it would cost you {lost} health and your rival {dealt}, more than your risk allows"
+        ),
+        Some(_) => "you would not have survived it".into(),
+    };
+    if costly > 0 && !matches!(best, Some(JobMiss::TooCostly { .. })) {
+        format!("{why}. {costly} of the {all} casts it tried cost more than your risk allows")
+    } else {
+        why
+    }
 }
 
 /// Somebody who shoots back: a plain Ball and an exploding one, both straight.
@@ -163,7 +209,9 @@ fn shot_at(sim: &Sim, slot: u8) -> i32 {
     i32::from(me.hp) - health(&sim, 0)
 }
 
-/// What walking about costs `seat`, whose turn it is, and how far from `spot` they were when it first hurt.
+/// What a turn of walking about costs `seat`, whose turn it is, and how far from `spot` they were when it first hurt.
+/// They walk and then pass where they are: the world stands while they walk and runs on after that, which
+/// is when a pool or a cloud does most of its harm.
 fn stroll(sim: &Sim, seat: usize, keys: u8, spot: Option<Px>) -> (i32, Option<i32>) {
     let mut sim = sim.clone();
     let from = health(&sim, seat);
@@ -178,6 +226,15 @@ fn stroll(sim: &Sim, seat: usize, keys: u8, spot: Option<Px>) -> (i32, Option<i3
         if near.is_none() && health(&sim, seat) < from {
             near = spot.map(|spot| gap(at, spot));
         }
+    }
+    let turn = sim.turn().turn;
+    while sim.turn().turn == turn && !matches!(sim.needs(), Needs::Finished(_)) {
+        let act = (sim.turn().phase == TurnPhase::Action).then_some(Act::EndTurn);
+        let input = TickInput {
+            act,
+            ..TickInput::default()
+        };
+        sim.tick(input, &mut Vec::new());
     }
     (from - health(&sim, seat), near)
 }
@@ -215,7 +272,7 @@ fn bites(after: &Sim) -> Value {
         let (lost, still, _) = walks(&later, usize::from(seat.0), None);
         if seat.0 == 0 {
             own = own.max(lost);
-        } else if lost - still >= BITE {
+        } else if lost.max(still) >= BITE {
             lasts = Some(passed);
         }
         rest(&mut later, 1, &mut Vec::new());
