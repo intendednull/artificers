@@ -653,3 +653,54 @@ fn a_kicked_creator_cannot_admit_anyone() {
     }
     ping(&mut a);
 }
+
+#[test]
+fn a_silent_room_server_does_not_delay_the_party() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let rt = runtime();
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let peer = rt.spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") && head.len() < 2048 {
+                let Ok(b) = s.read_u8().await else {
+                    break;
+                };
+                head.push(b);
+            }
+            if head.starts_with(b"GET /internal/owns?room=") {
+                let _ = s
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 6\r\n\r\nremote",
+                    )
+                    .await;
+            } else if head.starts_with(b"POST /internal/watch-key?") {
+                let _ = tx.try_send(());
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                drop(s);
+            } else {
+                let _ = s
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+            }
+        }
+    });
+    let p = start_with(&rt, "party", Siblings::Static(vec![addr.to_string()]));
+    let party = new_party(&p);
+    let (mut host, _, _) = member(&p, &party, None, "Ada");
+    offer(&mut host, &RoomCode("ABC123".into()), WatchTicket([7; 16]));
+    rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let t = Instant::now();
+    host.send(&encode(&PartyClientMsg::Ping)).unwrap();
+    wait(&mut host, |b| {
+        matches!(decode_party_server(b).unwrap(), PartyServerMsg::Pong).then_some(())
+    });
+    assert!(t.elapsed() < Duration::from_secs(1));
+    peer.abort();
+}

@@ -104,7 +104,7 @@ impl World {
             assert!(!bytes.windows(16).any(|b| b == k.0), "a page got the key");
         }
     }
-    fn to_room(&mut self, id: ConnId, m: ClientMsg) -> Vec<Out> {
+    fn send_to_room(&mut self, id: ConnId, m: ClientMsg) -> Vec<Out> {
         let fresh = self.g.bytes();
         let out = self.room.handle(self.now + self.room_clock, id, m, fresh);
         for o in &out {
@@ -114,7 +114,7 @@ impl World {
         }
         out
     }
-    fn to_party(&mut self, i: usize, m: PartyClientMsg) -> Vec<PartyOut> {
+    fn send_to_party(&mut self, i: usize, m: PartyClientMsg) -> Vec<PartyOut> {
         let fresh = self.g.bytes();
         let id = self.conns[i];
         let out = self.party.handle(self.now + self.party_clock, id, m, fresh);
@@ -132,13 +132,14 @@ impl World {
         for i in 1..=2u8 {
             self.room_conn += 1;
             let id = ConnId(self.room_conn);
-            let out = self.to_room(id, hello(Some(i), false));
+            let out = self.send_to_room(id, hello(Some(i), false));
+            // A token takeover can first close the older socket.
             assert!(
-                matches!(out[0], Out::Send(_, ServerMsg::Welcome { .. })),
-                "{out:?}"
+                out.iter()
+                    .any(|o| matches!(o, Out::Send(c, ServerMsg::Welcome { .. }) if *c == id))
             );
             if i == 1 {
-                let out = self.to_room(id, ClientMsg::WantWatchTicket);
+                let out = self.send_to_room(id, ClientMsg::WantWatchTicket);
                 let Out::Send(_, ServerMsg::WatchTicket(t)) = &out[0] else {
                     panic!("{out:?}")
                 };
@@ -157,7 +158,7 @@ impl World {
             secret: None,
             name: NAMES[i].into(),
         };
-        let out = self.to_party(i, m);
+        let out = self.send_to_party(i, m);
         let welcome = out.iter().find_map(|o| match o {
             PartyOut::Send(
                 _,
@@ -167,13 +168,13 @@ impl World {
             ) => Some((token.clone(), *member_id)),
             _ => None,
         });
-        let (token, id) = welcome.unwrap_or_else(|| panic!("{out:?}"));
+        let (token, id) = welcome.expect("member did not receive Welcome");
         self.tokens[i] = Some(token);
         self.ids[i] = id;
     }
     fn announce(&mut self, i: usize, room: &str) {
         let replacing = self.party.state().game;
-        self.to_party(
+        self.send_to_party(
             i,
             PartyClientMsg::AnnounceActivity {
                 kind: ActivityKind::Game,
@@ -190,12 +191,12 @@ impl World {
         self.heard(&out);
         for i in 0..NAMES.len() {
             if self.tokens[i].is_some() {
-                self.to_party(i, PartyClientMsg::Ping);
+                self.send_to_party(i, PartyClientMsg::Ping);
             }
         }
         for k in [1, 0] {
             let id = ConnId(self.room_conn - k);
-            self.to_room(id, ClientMsg::Ping);
+            self.send_to_room(id, ClientMsg::Ping);
         }
     }
     fn room_moves(&mut self) {
@@ -267,7 +268,7 @@ impl World {
         {
             self.last_offer = self.now;
             let ticket = self.ticket.clone().unwrap();
-            self.to_party(
+            self.send_to_party(
                 0,
                 PartyClientMsg::OfferWatch {
                     room: code(GAME),
@@ -280,7 +281,7 @@ impl World {
     fn watch(&mut self, i: usize) -> bool {
         self.room_conn += 1;
         let id = ConnId(self.room_conn);
-        let out = self.to_room(
+        let out = self.send_to_room(
             id,
             ClientMsg::Watch {
                 proto: PROTO_VERSION,
@@ -292,7 +293,7 @@ impl World {
         let Out::Send(_, ServerMsg::WatchChallenge { nonce }) = out[0].clone() else {
             panic!("{out:?}")
         };
-        let signed = self.to_party(
+        let signed = self.send_to_party(
             i,
             PartyClientMsg::SignWatch {
                 room: code(GAME),
@@ -310,7 +311,7 @@ impl World {
         });
         let inside = match proof {
             Some(m) => {
-                let out = self.to_room(id, m);
+                let out = self.send_to_room(id, m);
                 out.iter()
                     .any(|o| matches!(o, Out::Send(c, ServerMsg::Welcome { .. }) if *c == id))
             }
@@ -352,14 +353,14 @@ fn journey(seed: u64) -> (u32, usize, bool) {
                 0..=8 => {
                     let room = w.party.state().game.unwrap_or(code(GAME));
                     let ticket = WatchTicket(w.g.bytes());
-                    w.to_party(i, PartyClientMsg::OfferWatch { room, ticket });
+                    w.send_to_party(i, PartyClientMsg::OfferWatch { room, ticket });
                 }
                 9 => w.announce(i, OTHER),
                 10..=11 => w.announce(i, GAME),
                 12 => {
                     let room = w.party.state().game.unwrap_or(code(GAME));
                     let kind = ActivityKind::Game;
-                    w.to_party(i, PartyClientMsg::ClearActivity { kind, room });
+                    w.send_to_party(i, PartyClientMsg::ClearActivity { kind, room });
                 }
                 _ => {}
             }
@@ -376,7 +377,7 @@ fn journey(seed: u64) -> (u32, usize, bool) {
         w.creator_page();
         for i in 2..NAMES.len() {
             let ticket = WatchTicket(w.g.bytes());
-            w.to_party(
+            w.send_to_party(
                 i,
                 PartyClientMsg::OfferWatch {
                     room: code(GAME),
@@ -396,10 +397,10 @@ fn journey(seed: u64) -> (u32, usize, bool) {
     let leader = w.party.state().leader;
     let l = w.ids.iter().position(|id| *id == leader).unwrap();
     if l == 0 {
-        w.to_party(0, PartyClientMsg::TransferLeader(w.ids[1]));
-        w.to_party(1, PartyClientMsg::Kick(gone));
+        w.send_to_party(0, PartyClientMsg::TransferLeader(w.ids[1]));
+        w.send_to_party(1, PartyClientMsg::Kick(gone));
     } else {
-        w.to_party(l, PartyClientMsg::Kick(gone));
+        w.send_to_party(l, PartyClientMsg::Kick(gone));
     }
     assert!(!w.watch(0));
     w.tokens[0] = None;

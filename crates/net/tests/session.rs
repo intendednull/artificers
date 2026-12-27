@@ -1585,3 +1585,51 @@ fn a_waiting_friend_does_not_connect_without_a_pause() {
     }
     assert!(tries.get() < 10, "{} connections in 14 s", tries.get());
 }
+
+#[test]
+fn a_busy_watch_queue_retries_at_two_four_and_eight_seconds() {
+    let attempts = Rc::new(Cell::new(0));
+    let calls = Rc::clone(&attempts);
+    let connector = Box::new(move || {
+        calls.set(calls.get() + 1);
+        Scripted(
+            [
+                TransportEvent::Open,
+                TransportEvent::Message(encode(&ServerMsg::Error {
+                    code: ErrorCode::RateLimited,
+                })),
+                TransportEvent::Closed(CloseReason::Remote),
+            ]
+            .into(),
+        )
+    });
+    let mut s: Session<Scripted, FakeSim, FakeFactory> = Session::new(
+        SessionConfig::new(
+            RoomCode(ROOM.into()),
+            "Mara",
+            Role::Spectator,
+            7,
+            TransportKind::Relay,
+        ),
+        connector,
+        FakeFactory::default(),
+    );
+    s.watch();
+    for (now, n) in [
+        (0, 1),
+        (1999, 1),
+        (2000, 2),
+        (5999, 2),
+        (6000, 3),
+        (13999, 3),
+        (14000, 4),
+        (18000, 4),
+    ] {
+        s.pump(now);
+        assert_eq!(attempts.get(), n);
+    }
+    assert_eq!(
+        s.state(),
+        &SessionState::Failed(Failure::Refused(ErrorCode::RateLimited))
+    );
+}
