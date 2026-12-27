@@ -430,6 +430,7 @@ impl Sim {
     /// ([`Self::is_thin_nonblocking_solid`]); powders block only when settled on a blocking solid
     /// or deep pile (never loose/falling embers, ash, or sand raining through the air, Q4-8 /
     /// Juice-2).
+    pub fn blocks_here(&self,x:i32,y:i32)->bool{self.artificer_blocks(x,y)}
     pub(super) fn artificer_blocks(&self, x: i32, y: i32) -> bool {
         let Some(m) = self.cell_mat(x, y) else {
             return false;
