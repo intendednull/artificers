@@ -169,6 +169,7 @@ pub(super) struct Artificer {
     pub stride: u16,
     /// What each kind of damage has taken in this [`crate::DAMAGE_TICK`], by [`tick_slot`].
     pub dealt: [u16; TICK_KINDS],
+    pub grains: u8,
     /// Consecutive ticks spent overlapping terrain (INV-6).
     pub stuck: u8,
     /// Vine Grapple: ticks of reel-in left (0 = not reeling) and the anchor in pixels.
@@ -204,6 +205,7 @@ impl Artificer {
             fall_top: py,
             stride: 0,
             dealt: [0; TICK_KINDS],
+            grains: 0,
             stuck: 0,
             reel: 0,
             reel_x: 0,
@@ -1081,11 +1083,17 @@ impl Sim {
             let c = w.centre();
             if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y, MAX_SPEED) {
                 if chain {
-                    // However many grains go off, one tick feels one explosion, whole wherever it reaches.
+                    // Comparison only: 15 for the first grain in reach, +2 up to 45.
+                    let hit = if b.name == "gunpowder_cell" {
+                        w.grains = w.grains.saturating_add(1).min(16);
+                        13 + 2 * u16::from(w.grains)
+                    } else {
+                        b.damage
+                    };
                     status::tick(
                         &t,
                         &mut w,
-                        b.damage,
+                        hit,
                         DamageKind::Blast,
                         DamageCause::Blast,
                         seat(by),
@@ -1129,6 +1137,7 @@ impl Sim {
             self.stats.damage_tick = !self.stands;
             for w in &mut self.state.artificers {
                 w.dealt = [0; TICK_KINDS];
+                w.grains = 0;
             }
         }
     }
