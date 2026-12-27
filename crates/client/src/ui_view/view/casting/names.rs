@@ -94,7 +94,8 @@ pub(super) fn shortcuts(
     tiles
 }
 
-fn clip(word: &str, room: f32) -> String {
+/// `word` at 11 px, cut to `room` with an ellipsis.
+pub(in super::super) fn clip(word: &str, room: f32) -> String {
     if name_width(word) <= room {
         return word.to_owned();
     }

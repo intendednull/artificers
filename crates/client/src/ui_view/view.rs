@@ -3142,22 +3142,19 @@ fn spawn_forge_compact_book_tab(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
-    let short = if *id == ui::ids::BTN_CRAFT_ADD_BOOK.id() {
-        "+ Add".to_owned()
+    let (short, label_px) = if *id == ui::ids::BTN_CRAFT_ADD_BOOK.id() {
+        ("+ Add".to_owned(), 12.)
     } else if *id == ui::ids::BTN_CRAFT_BOOKS.id() {
-        format!("All {}", n.value.as_deref().unwrap_or(""))
+        let all = format!("All {}", n.value.as_deref().unwrap_or(""));
+        let px = if all.len() > 6 { 11. } else { 12. };
+        (all, px)
     } else {
-        books::short_name(&n.label)
+        books::tab_name(&n.label)
     };
     let border = if n.selected {
         t.brass_bright
     } else {
         t.ink_border
-    };
-    let label_px = match short.chars().count() {
-        ..=5 => 12.0,
-        6 => 11.0,
-        _ => 10.0,
     };
     let mut e = grid.spawn((
         Node {
@@ -3335,6 +3332,7 @@ fn spawn_forge_right_compact(
         .collect();
     // Where three don't fit, two take the whole row instead of leaving a third of it empty.
     let across = touch_rune_percent(ctx.usable_viewport().x);
+    let price_room = touch_rune_grid(ctx.usable_viewport().x) * across / 100. - TOUCH_RUNE_PAD - 3.;
     let mut grid_e = rg.spawn((
         Node {
             width: Val::Percent(100.0),
@@ -3426,7 +3424,7 @@ fn spawn_forge_right_compact(
                     ));
                 });
                 b.spawn((
-                    Text::new(craft::details(n)),
+                    Text::new(touch_card_price(craft::details(n), price_room)),
                     TextLayout::no_wrap(),
                     t.body_font_px(TOUCH_RUNE_DETAIL),
                     TextColor(if n.enabled { craft::hue(t, n) } else { t.ash }),
@@ -4534,9 +4532,7 @@ const TOUCH_RUNE_PERCENT: f32 = 32.35;
 /// Three cards in a row, or two on the narrowest phones: "Emitter 3+5 pts" and "Boomerang" need 92 px with the
 /// frame, and three times that with the gaps is more than such a library has.
 fn touch_rune_percent(usable_width: f32) -> f32 {
-    let grid =
-        (usable_width * TOUCH_LIBRARY_PERCENT / 100.).floor() - 2. * (TOUCH_LIBRARY_PAD + 1.);
-    if grid * TOUCH_RUNE_PERCENT / 100. < 92. {
+    if touch_rune_grid(usable_width) * TOUCH_RUNE_PERCENT / 100. < 92. {
         49.
     } else {
         TOUCH_RUNE_PERCENT
@@ -4557,6 +4553,25 @@ const TOUCH_RUNE_GAP: f32 = 3.;
 const TOUCH_RUNE_GLYPH: f32 = 16.;
 const TOUCH_RUNE_TITLE: f32 = 12.;
 const TOUCH_RUNE_DETAIL: f32 = 10.;
+
+/// Width of the library's list on a phone, without its padding and outline.
+fn touch_rune_grid(usable_width: f32) -> f32 {
+    (usable_width * TOUCH_LIBRARY_PERCENT / 100.).floor() - 2. * (TOUCH_LIBRARY_PAD + 1.)
+}
+
+/// "Emitter · 3+5 pts". A further emitter behind a wide Split costs more than has room: then without "pts", and
+/// at last without the role, which the picture and the colour show as well.
+fn touch_card_price(full: String, room: f32) -> String {
+    let fits = |s: &str| casting::name_width(s) * TOUCH_RUNE_DETAIL / 11. <= room;
+    if fits(&full) {
+        return full;
+    }
+    let short = full.strip_suffix(" pts").unwrap_or(&full);
+    if fits(short) {
+        return short.to_owned();
+    }
+    full.rsplit(" · ").next().unwrap_or(&full).to_owned()
+}
 
 fn touch_card_name(id: &str) -> String {
     let name = pretty(id);

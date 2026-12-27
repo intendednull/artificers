@@ -1968,6 +1968,7 @@ fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
     // The trim of a button is 2 px wide, and 4 px on the lit one.
     const FRAME: f32 = 2.;
     let mut faults = vec![];
+    let mut dearest = 0;
     for cutout in [0., 34., 44., 59.] {
         let safe = SafeAreaInsets {
             left: cutout,
@@ -1982,15 +1983,33 @@ fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
             [844., 390.],
         ] {
             let size = Vec2::from(size);
-            for own_book in [false, true] {
-                let what = format!("{size} with {cutout}, own book {own_book}");
+            // With the ready-made books, with one's own, and with wide names and dear emitters.
+            for stage in 0..5 {
+                let what = format!("{size} with {cutout}, stage {stage}");
                 let mut core = core::Core::with_mode(Mode::Real);
                 core.manual_clock = true;
                 core.layout_override = Some(LayoutMode::CompactTouch);
                 core.safe_area = safe;
                 core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-                if own_book {
+                if stage > 0 {
                     core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
+                }
+                if let Some(name) =
+                    ["WWWWWW", "mmmmmmm", "Wwwwwww mmmmmmmm (3)"].get(stage.wrapping_sub(2))
+                {
+                    core.act(UiAction::Type {
+                        id: ids::INPUT_CRAFT_BOOK_NAME.id(),
+                        text: (*name).into(),
+                    });
+                    let card = |name| UiAction::Click(ids::CARD_CRAFT_RUNE.named(name).unwrap());
+                    core.act(card("pulse"));
+                    core.act(card("split"));
+                    for _ in 0..[4, 14, 60][stage - 2] {
+                        core.act(UiAction::Click(ids::BTN_CRAFT_TUNE_UP.id()));
+                    }
+                    let price = core.shell.snapshot_arc();
+                    let gas = &price.nodes[&ids::CARD_CRAFT_RUNE.named("gas").unwrap()];
+                    dearest = dearest.max(gas.value.as_deref().unwrap().parse::<u32>().unwrap());
                 }
                 core::with(|c| *c = core);
                 let mut app = phone(size, safe);
@@ -2052,7 +2071,8 @@ fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
                     // page that can be swiped.
                     let edge = size.y - 4.;
                     let swipes = size.x - 2. * cutout < 575.;
-                    if place == 2 && button.max.y > edge && !swipes {
+                    // The tuning row takes the room of the second row of books.
+                    if place == 2 && button.max.y > edge && !swipes && stage < 2 {
                         faults.push(format!("{what}: {id} ends {} below", button.max.y - edge));
                     }
                 }
@@ -2063,4 +2083,8 @@ fn the_workshops_buttons_hold_their_own_text_on_every_phone() {
         }
     }
     assert!(faults.is_empty(), "{} faults {faults:#?}", faults.len());
+    assert!(
+        dearest > 100,
+        "no emitter with a price of three digits: {dearest}"
+    );
 }
