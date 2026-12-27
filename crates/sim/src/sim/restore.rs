@@ -610,8 +610,7 @@ fn validate_body(
         || i32::from(b.ox) > gw + BODY_POS_MARGIN
         || i32::from(b.oy) < -BODY_POS_MARGIN
         || i32::from(b.oy) > gh + BODY_POS_MARGIN
-        || i32::from(b.dx).abs() > Q14
-        || i32::from(b.dy).abs() > Q14
+        || !super::spell::possible_dir((b.dx, b.dy))
         || b.head > 2048
         || b.placed > b.node.cells.saturating_add(16)
     {
