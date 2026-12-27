@@ -40,6 +40,7 @@ Picture *Noita*'s volatile elemental sandbox meeting *Hyper Light Drifter* / *Tu
 | `noir.amber_warn` | `#F5AD3B` | Molten amber (P2 accent, P2P fallback badge, Retreat urgency & warnings) |
 
 - **Typography (`content/theme.ron`):** `PixelifySans-Variable.ttf` for crisp UI body/captions; `Jacquard12-Regular.ttf` for display headers until a visually verified carved geometric pixel display font pass runs.
+- **Small figures.** In text through 20 logical px, draw the narrow numbers, percent and slash from `ui_view/digits`. Use the matching S before a digit in labels like S5. Health readings and the turn timer use bold figures where their slot has at least 20 logical px. Leave the separate three-by-five damage and fuse sprites alone. Preserve all text advances, line breaks and touch bounds.
 
 #### B. Physical Material Pixel Ramps (28 IDs — Base + Dither Grain + Emissive)
 Each material hashes `(x, y)` (or carries a 2-bit visual variant) across a 3-tone ramp so solid masses have tactile pixel grain:
