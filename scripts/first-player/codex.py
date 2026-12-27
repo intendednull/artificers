@@ -4,8 +4,7 @@ import glob
 desk,phone=Player('host'),Player('nina',touch=True); ROW='tab.codex.book.'
 def rows(s,u=None): u=u or s.nodes(); return [(u[k]['label'],u[k]['value']) for k in sorted((k for k in u if k.startswith(ROW)),key=lambda k:int(k[len(ROW):]))]
 def in_hub(s):
-    s.send(op='open',path='/'); h,u,_=s.look()
-    if 'modal.welcome' in h['modals']: s.type('input.welcome.name','Rune'); s.click('btn.welcome.enter')
+    s.send(op='open',path='/'); hello(s,'Rune')
 def bring(s,path):
     """Settings, Profile, Import, and take the file's creations."""
     s.click('station.hub.simulator','btn.hub.menu','badge.title.profile_preview'); a=s.send(op='file',id='btn.profile.import',path=path)
@@ -22,11 +21,13 @@ for s,turned in ((desk,None),(phone,(800,360))):
     else: in_hub(s)
     for f in sorted(glob.glob('played/tests/profiles/*.artificers'),key=lambda f:'back-from' in f):
         tag=os.path.basename(f)[:-11]; bring(s,f); before=my_books(s,tag); s.click('btn.codex.close','btn.craft.cancel'); s.send(op='wait',ms=1500)
-        s.send(op='reload'); after=my_books(s,tag+'-reloaded')
+        in_hub(s); after=my_books(s,tag+'-reloaded')
         if before!=after: s.problem(f'{tag}: the list differs after a reload')
         s.click('btn.codex.close','btn.craft.cancel')
     # The last profile has 62 books. Find one far down, work on it, take it into a match.
-    l=my_books(s,'sixty'); far=len(l)-6; start_taps=s.taps; t=time.time()
+    l=my_books(s,'sixty')
+    if len(l)<20: s.problem('sixty books are not there'); continue
+    far=len(l)-6; start_taps=s.taps; t=time.time()
     for n in range(40):
         u=s.nodes(); b=u.get(ROW+str(far),{}).get('bounds','none')
         if b!='none' and int(b.split(',')[1])<(330 if turned else 640): break

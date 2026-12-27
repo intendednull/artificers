@@ -36,7 +36,7 @@ class Player(Seat):
         v=g['view']; w,h=g['map']; return (v['size'][0]/2+(pos[0]-w/2-v['center'][0])*v['ppc'],v['size'][1]/2-(h/2-pos[1]-v['center'][1])*v['ppc'])
     def aim(s,lift=.25):
         """Towards the nearest rival, as somebody does who doesn't know the arc yet: a bit above the straight line."""
-        g=s.game(); p=s.people(g); me=next((a for a in p if a['you']),None); them=[a for a in p if not a['ally'] and not a['you'] and not a['knocked_out']]
+        g=s.game(); p=s.people(g); me=next((a for a in p if a.get('you')),None); them=[a for a in p if not (a.get('ally') or a.get('you') or a.get('knocked_out'))]
         if not me or not them or not g.get('view'): return None
         r=min(them,key=lambda a:math.dist(a['pos'],me['pos'])); a,b=s.on_screen(g,me['pos']),s.on_screen(g,r['pos']); dx,dy=b[0]-a[0],b[1]-a[1]
         return a,b,math.atan2(dy-lift*abs(dx),dx),math.dist(me['pos'],r['pos'])
@@ -50,11 +50,14 @@ class Player(Seat):
             x=min(max(a[0]+math.cos(angle)*170,300),W-120); y=min(max(a[1]+math.sin(angle)*170,130),H-120); s.send(op='click_at',x=round(x),y=round(y),hold_ms=60 if live else round(1200*power))
         tell(s.name,f'casts {slot}',distance=round(far),degrees=round(-math.degrees(angle)))
     def my_turn(s,limit=70): return s.until(lambda h,u:'post_match' in h['modals'] or (h['turn_phase']=='action' and h['whose_turn']=='Your Turn'),limit)
+def hello(p,name):
+    """Answers the question for a name, if the page asks for one."""
+    h,u,_=p.look()
+    if 'modal.welcome' in h['modals']: tell(p.name,'the page asks for a name'); p.type('input.welcome.name',name); p.click('btn.welcome.enter'); p.send(op='wait',ms=1500)
 def first_visit(p,name,path='/',turned=None):
     p.send(op='open',path=path)
     if turned: p.send(op='viewport',w=turned[0],h=turned[1])
-    h,u,_=p.look()
-    if 'modal.welcome' in h['modals']: p.type('input.welcome.name',name); p.click('btn.welcome.enter'); p.send(op='wait',ms=1500)
+    hello(p,name)
 def together(host,guest,name,friend,turned,mode=None,setup=lambda h:None):
     """Host and friend in one room, by a party link."""
     host.look(); host.click('station.hub.simulator','btn.party.open'); host.type('input.party.name',name); host.click('btn.party.create')
