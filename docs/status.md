@@ -11,6 +11,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.44.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **Every waiting spell shows the same hourglass and a number,** "26s" in a Live Trial and "5" in turns, Swift too. In Live a waiting spell looked almost like a ready one. The tooltip and the screen reader's text name the unit.
+- **Three friends' names in the Lab stay readable on a phone;** the third one stood under the Runic Simulator's sign.
 - **The phone's dock names spells so that one knows them.** A name that fits stays whole, a long one takes two lines, and two different names never get the same label. "Eye of the Storm" was "the".
 - **The Workshop says when two of a book's spells belong together:** "In Live: lights your charged mist" on the lightning, "Lightning lights it" on the mist, and only where the rules really do that.
 - **Numbers in a phone's headings can be read,** such as "Live Trial · 5 s behind": figures of 16 real pixels and more keep the heading font's own shape.
