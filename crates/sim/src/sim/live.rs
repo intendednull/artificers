@@ -993,6 +993,7 @@ impl Sim {
         match op {
             SandboxOp::Paint { .. }
             | SandboxOp::PaintStroke { .. }
+            | SandboxOp::WalkDummies(_)
             | SandboxOp::SpawnDummy { .. } => self.sandbox_op(op),
             SandboxOp::NoCooldowns(on) => {
                 let s_idx = usize::from(seat);

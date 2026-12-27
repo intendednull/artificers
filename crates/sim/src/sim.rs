@@ -1119,6 +1119,11 @@ impl Sim {
         self.preview::<true, true, true>(artificer, slot, aim, power, max_ticks, from, out)
     }
 
+    /// The shared Practice switch, including after a snapshot join.
+    pub fn walking_dummies(&self) -> bool {
+        self.state.turn.walk_dummies
+    }
+
     /// The turn machine's state.
     pub fn turn(&self) -> TurnView {
         let t = &self.state.turn;

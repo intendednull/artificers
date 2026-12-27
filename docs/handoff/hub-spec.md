@@ -334,7 +334,11 @@ lands, so there is one engine and no network.
     changed book or skin, the client sends `LeaveSeat` and `EnterSeat` together.
 - `at` is a request. The sim uses the lives-spec placement validator and its fallback; `Lab-1`
   brings that function if the lives track has not landed.
-- Sandbox tools work per seat. `Control` is refused in an open session. An epoch restart is
+- Cooldowns are per seat. In Practice any seated player can switch walking on or off for
+  all training dummies, including new ones. The setting starts off and resets with the
+  arena. The dummies use the usual left and right buttons and turn back at walls and
+  unsafe drops. They take no seats. A late joiner sees the same walkers and switch.
+  `Control` is refused in an open session. An epoch restart is
   limited to one per 10 s.
 
 ### 5.4 Sim (`Lab-1`)

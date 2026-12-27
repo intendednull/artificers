@@ -614,6 +614,65 @@ impl Sim {
 
     // -------------------------------------------------------------------- artificers (step 2)
 
+    /// The dummy's facing is its direction, already in the snapshot and hash.
+    /// Only choose a button. The ordinary step below handles water, traps and knocks.
+    fn dummy_buttons(&self, w: &Artificer) -> u8 {
+        use crate::buttons::{LEFT, RIGHT};
+        if !self.walking_dummies()
+            || w.seat != NO_SEAT
+            || !w.standing()
+            || !w.grounded
+            || w.vx.abs() > WALK
+            || w.vy != 0
+        {
+            return 0;
+        }
+        let (ahead, back) = if w.facing_left {
+            (LEFT, RIGHT)
+        } else {
+            (RIGHT, LEFT)
+        };
+        if self.can_patrol(w, ahead) {
+            ahead
+        } else if self.can_patrol(w, back) {
+            back
+        } else {
+            0
+        }
+    }
+
+    fn can_patrol(&self, w: &Artificer, button: u8) -> bool {
+        let (x, y) = w.px();
+        let next = x + if button == crate::buttons::LEFT {
+            -1
+        } else {
+            1
+        };
+        // Most steps are on level ground. A full wall blocks even the highest step.
+        if self.free(next, y) && self.support(next, y).is_some() {
+            return true;
+        }
+        if !(0..=STEP_UP).any(|k| self.free(next, y - k) && self.free(x, y - k)) {
+            return false;
+        }
+        // At a ledge, try the step and the resulting fall on just this actor.
+        // Let it drop to a lower path if it can land alive on today's terrain.
+        // No sim clone, no world steps, at most a second of falling.
+        let mut trial = *w;
+        let mut ignored = Vec::new();
+        self.step_artificer(&self.tables, &mut trial, button, false, &mut ignored);
+        for _ in 0..crate::TICKS_PER_SECOND {
+            if !trial.standing() || self.off_grid(trial.px().0, trial.px().1) {
+                return false;
+            }
+            if trial.grounded {
+                return true;
+            }
+            self.step_artificer(&self.tables, &mut trial, 0, false, &mut ignored);
+        }
+        false
+    }
+
     /// Moves every living artificer one tick. `intent` (buttons) applies to `active` only.
     pub(super) fn step_artificers(
         &mut self,
@@ -631,7 +690,7 @@ impl Sim {
             let my_intent = if active == Some(w.id) && w.hp > 0 {
                 intent
             } else {
-                0
+                self.dummy_buttons(&w)
             };
             let thrust = self.step_artificer(&t, &mut w, my_intent, panic, out);
             self.count_hover(thrust);
@@ -655,7 +714,7 @@ impl Sim {
             let my_intent = if w.hp > 0 && usize::from(w.seat) < super::MAX_SEATS {
                 intents[usize::from(w.seat)]
             } else {
-                0
+                self.dummy_buttons(&w)
             };
             let thrust = self.step_artificer(&t, &mut w, my_intent, false, out);
             self.count_hover(thrust);

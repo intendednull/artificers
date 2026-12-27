@@ -431,6 +431,10 @@ See [sizes and replay timing](perf/2026-12-27-live-watch.md).
 
 ### 4.4 Wire protocol
 
+Room protocol 10 appends `WalkDummies(bool)` to `SandboxOp`. It travels in the usual logged
+seat inputs. Both the Practice switch and each dummy's facing are in the state hash and
+snapshot. The separate party protocol stays at 3.
+
 Protocol 9 appends `WantWatchTicket`, `Watch` and `WatchProof` to the client messages, and
 `WatchTicket`, `WatchChallenge` and `Watchers` to server messages. Welcome adds `log_end`,
 the first sequence beyond the history at admission. For turns, each new Welcome holds both
