@@ -131,12 +131,14 @@ impl Memory {
 }
 
 /// The ghosts beside the portal and the labels of everybody, friends' bodies included.
+#[allow(clippy::too_many_arguments)]
 fn party_marks(
     party: &PartyState,
     me: Option<MemberId>,
     roster: &[String],
     actors: &Actors,
     patience: &mut names::Patience,
+    reads_summary: impl Fn(MemberId) -> bool,
     seat_color: impl Fn(usize) -> Color,
     dt: f32,
 ) -> ([Option<Projection>; PARTY], Vec<Tag>) {
@@ -160,6 +162,7 @@ fn party_marks(
         .collect();
     let (bodies, mut ghosts) = names::sort(party, me, &seats);
     patience.filter(party, &mut ghosts, dt);
+    names::still_at_the_summary(party, &mut ghosts, reads_summary);
     let mut tags: Vec<Tag> = bodies
         .into_iter()
         .zip(&standing)
@@ -228,6 +231,7 @@ pub(super) fn animate(
                     roster,
                     &actors,
                     &mut patience,
+                    |id| c.shell.model.party_reads_summary(id),
                     seat_color,
                     time.delta_secs(),
                 );

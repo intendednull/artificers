@@ -26,6 +26,9 @@ enum PartyPlay {
 /// Countdown length (ms) for the 3-2-1 party match-launch auto-follow banner.
 pub const FOLLOW_COUNTDOWN_MS: u32 = 3_000;
 
+/// How long somebody who has just finished a match is taken to be reading its summary (ms).
+const SUMMARY_MS: u32 = 120_000;
+
 /// How long the server may show an old presence before we send ours again (ms).
 const PRESENCE_RETRY_MS: u32 = 2_000;
 
@@ -84,6 +87,9 @@ pub struct PartyUiState {
     shared_room: Option<RoomCode>,
     /// `New Room` was pressed after a party match, and the new room is not settled yet.
     regroup: bool,
+    /// Who came out of a match, and for how much longer they may be reading its summary (ms). Their page
+    /// already says "in the Lab", since the match is over, but they have no figure there yet.
+    summaries: Vec<(MemberId, u32)>,
 }
 
 impl PartyUiState {
@@ -95,6 +101,28 @@ impl PartyUiState {
         self.follow_opted_out = false;
         self.shared_room = None;
         self.regroup = false;
+        self.summaries.clear();
+    }
+
+    /// Notices who comes out of a match, and who has gone somewhere else since.
+    fn note_summaries(&mut self, new: &PartyState) {
+        let was = |id| {
+            let old = self.state.as_ref()?.members.iter().find(|m| m.id == id)?;
+            Some(old.presence)
+        };
+        let mut now = Vec::new();
+        for m in new
+            .members
+            .iter()
+            .filter(|m| m.online && m.presence == Presence::InLab)
+        {
+            if was(m.id) == Some(Presence::InMatch) {
+                now.push((m.id, SUMMARY_MS));
+            } else if let Some(old) = self.summaries.iter().find(|(id, _)| *id == m.id) {
+                now.push(*old);
+            }
+        }
+        self.summaries = now;
     }
 
     /// The party's current game room, if its code is well formed.
@@ -511,7 +539,16 @@ impl UiModel {
         }
     }
 
+    /// Whether this friend has just finished a match and may still be reading its summary.
+    pub fn party_reads_summary(&self, id: MemberId) -> bool {
+        self.party.summaries.iter().any(|(m, _)| *m == id)
+    }
+
     pub(super) fn party_tick(&mut self, dt_ms: u32) -> Vec<UiEffect> {
+        self.party.summaries.retain_mut(|(_, left)| {
+            *left = left.saturating_sub(dt_ms);
+            *left > 0
+        });
         // Keep the invitation until the viewer returns. A hidden countdown
         // must never pull the player out of a recording.
         if self.screen == Screen::Replay || self.party.conn != PartyConnStatus::Connected {
@@ -837,6 +874,7 @@ impl UiModel {
                 self.party_on_screen_changed()
             }
             PartyUiEvent::State(state) => {
+                self.party.note_summaries(&state);
                 self.party.state = Some(*state);
                 self.sync_follow_from_state();
                 Vec::new()
@@ -1614,6 +1652,46 @@ mod tests {
         sh.tick(2_000);
         assert_eq!(sh.model.screen(), Screen::LobbyRoom);
         assert!(sh.model.modals.is_empty());
+    }
+
+    #[test]
+    fn a_friend_who_reads_the_summary_is_not_away() {
+        let mut sh = leader();
+        let base = sh.model.party().unwrap().clone();
+        let show = |sh: &mut HeadlessShell, presence, online| {
+            let mut state = base.clone();
+            state.members.push(PartyMember {
+                id: MemberId(9),
+                name: "Mira".into(),
+                presence,
+                online,
+            });
+            sh.act(UiAction::Party(PartyUiEvent::State(Box::new(state))));
+            sh.model.party_reads_summary(MemberId(9))
+        };
+        assert!(!show(&mut sh, Presence::InLab, true), "just arrived");
+        assert!(!show(&mut sh, Presence::InMatch, true));
+        assert!(show(&mut sh, Presence::InLab, true));
+        assert!(
+            show(&mut sh, Presence::InLab, true),
+            "another state says nothing new"
+        );
+        // Somebody whose page is hidden for longer really is away.
+        sh.tick(SUMMARY_MS + 1);
+        assert!(!sh.model.party_reads_summary(MemberId(9)));
+
+        for (presence, online) in [
+            (Presence::AtStation(Presence::STATION_CRAFTING), true),
+            (Presence::InLab, false),
+        ] {
+            show(&mut sh, Presence::InMatch, true);
+            assert!(show(&mut sh, Presence::InLab, true));
+            assert!(!show(&mut sh, presence, online));
+            assert!(
+                !show(&mut sh, Presence::InLab, true),
+                "that was another visit"
+            );
+        }
     }
 
     fn joins(effects: &[UiEffect]) -> bool {
