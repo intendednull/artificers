@@ -980,7 +980,7 @@ function checkLiveHud(snap) {
       throw Error('The network readout covers the top banner ' + JSON.stringify({net, box}));
   }
   if (snap.layout === 'compact_touch' &&
-      /^(Knocked out|Choose respawn)/.test(snap.nodes['hud.banner.turn']?.value ?? '') &&
+      /^(Knocked out|Choose respawn|Dropping you in)/.test(snap.nodes['hud.banner.turn']?.value ?? '') &&
       !snap.nodes['hud.dock.spells']) return; // Taps go to the arena during a pick.
   // The inspect cards compare both clocks. A Live countdown and the
   // Swift tooltip must still report the actual wait in seconds.

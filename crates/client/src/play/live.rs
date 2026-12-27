@@ -82,14 +82,15 @@ const REFUSED_MS: u32 = 1_500;
 /// Respawn picks the room has not answered, and the one it last refused.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PickAnswers {
-    /// Cells of the picks on their way, oldest first. The room answers them in order.
-    sent: std::collections::VecDeque<(u16, u16)>,
+    /// Cells of the picks on their way, oldest first. The room answers them in order. `None` is one
+    /// the page made by itself, of which the player hears nothing.
+    sent: std::collections::VecDeque<Option<(u16, u16)>>,
     refused: Option<(u16, u16)>,
     left_ms: u32,
 }
 
 impl PickAnswers {
-    fn sent(&mut self, cell: (u16, u16)) {
+    fn sent(&mut self, cell: Option<(u16, u16)>) {
         if self.sent.len() >= 8 {
             self.sent.pop_front();
         }
@@ -98,7 +99,7 @@ impl PickAnswers {
     }
 
     fn refuse(&mut self) {
-        if let Some(cell) = self.sent.pop_front() {
+        if let Some(Some(cell)) = self.sent.pop_front() {
             self.refused = Some(cell);
             self.left_ms = REFUSED_MS;
         }
@@ -109,6 +110,44 @@ impl PickAnswers {
         if self.left_ms == 0 || !open {
             self.refused = None;
         }
+    }
+}
+
+/// Whoever does nothing at all for this long after a knockout is dropped in by their page, at the
+/// place the room would choose for a late player. The room itself waits
+/// [`sim::DOWN_TOTAL_TICKS`], twice as long, in which nobody can reach them: standing still won
+/// Live Trials that way.
+const IDLE_DROP_TICKS: u16 = 5 * sim::TICKS_PER_SECOND as u16;
+/// Ticks before the page tries again. Somebody may just have walked there.
+const IDLE_RETRY_TICKS: u16 = 30;
+/// A page that was not drawn for this many ticks of a knockout was hidden or away. Coming back is
+/// doing something: nobody is dropped in the moment they look again.
+const IDLE_AWAY_TICKS: u16 = 60;
+
+/// Whether the local player has done anything since they were knocked out. It counts in the
+/// match's own ticks, and only while the page is drawn: a hidden page leaves it to the room.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct IdleDrop {
+    acted: bool,
+    /// Ticks the knockout had left on the last drawn frame.
+    seen: Option<u16>,
+    /// Ticks the knockout had left when the page last picked.
+    tried: Option<u16>,
+    /// The pick in `pending` is the page's own.
+    waiting: bool,
+}
+
+impl IdleDrop {
+    /// The connection came back, and a pick that was on its way may never arrive: try again at once.
+    pub(crate) fn pick_lost(&mut self) {
+        self.waiting = false;
+        self.tried = None;
+    }
+
+    fn due(&self, down: u16) -> bool {
+        !self.acted
+            && down <= sim::DOWN_TOTAL_TICKS - IDLE_DROP_TICKS
+            && self.tried.is_none_or(|at| down + IDLE_RETRY_TICKS <= at)
     }
 }
 
@@ -337,6 +376,7 @@ pub(super) fn hud_live(
         sudden_death_in: sim.live_sudden_death_in(),
         sudden_death: sim.turn().sudden_death,
         down_ticks: life.and_then(|l| (l.down > 0).then_some(l.down)),
+        dropping_in: false,
         shield_ticks: life.map_or(0, |l| l.shield),
         lives: life.map_or(0, |l| l.lives),
         syncing: false,
@@ -539,7 +579,8 @@ impl Net {
         self.own_input.sent(self.clock(), &input);
         self.input_echo.sent(self.now);
         if let Act::Respawn { x, y } = act {
-            self.pick_answers.sent((x, y));
+            let own = !std::mem::take(&mut self.idle_drop.waiting);
+            self.pick_answers.sent(own.then_some((x, y)));
         }
         self.session.flush();
         Some(seat)
@@ -735,6 +776,48 @@ impl Net {
         true
     }
 
+    /// Called on every drawn frame with whether the player did anything: a key down or held, the
+    /// pointer moved, a touch. Knocked out and still doing nothing, they are dropped in.
+    pub(crate) fn watch_idle(&mut self, acted: bool) {
+        let down = self
+            .local_human_seat()
+            .filter(|_| self.is_live_match())
+            .and_then(|seat| {
+                let sim = self.sim()?;
+                let me = sim
+                    .artificers()
+                    .into_iter()
+                    .find(|w| w.seat == Some(seat))?;
+                sim.live_life(me.id)
+            })
+            .map_or(0, |l| l.down);
+        if down == 0 {
+            self.idle_drop = IdleDrop::default();
+            return;
+        }
+        let last = self.idle_drop.seen.replace(down);
+        let away = last.unwrap_or(sim::DOWN_TOTAL_TICKS).saturating_sub(down) > IDLE_AWAY_TICKS;
+        self.idle_drop.acted |= acted || away;
+        let Some(me) = self.local_pick().filter(|_| self.idle_drop.due(down)) else {
+            return;
+        };
+        let Some((x, y)) = self.sim().map(|s| s.respawn_fallback(me)) else {
+            return;
+        };
+        if let Some(m) = self.m.as_mut()
+            && m.pending.is_none()
+        {
+            m.pending = Some(Act::Respawn { x, y });
+            self.idle_drop.waiting = true;
+            self.idle_drop.tried = Some(down);
+        }
+    }
+
+    /// The page will drop the local player in unless they do something.
+    pub(crate) fn dropping_in(&self) -> bool {
+        !self.idle_drop.acted && self.local_pick().is_some()
+    }
+
     /// The local player's down Artificer while its Live Trial respawn pick window is open.
     pub(crate) fn local_pick(&self) -> Option<sim::ArtificerId> {
         if !self.is_live_match() || self.catching_up() {
@@ -779,7 +862,7 @@ impl Net {
     /// As if the room had just refused a pick at `cell`.
     #[cfg(test)]
     pub(crate) fn refuse_pick_at(&mut self, cell: (u16, u16)) {
-        self.pick_answers.sent(cell);
+        self.pick_answers.sent(Some(cell));
         self.pick_answers.refuse();
     }
 
@@ -843,6 +926,7 @@ impl Net {
             && let Some(m) = self.m.as_mut()
         {
             m.pending = Some(Act::Respawn { x, y });
+            self.idle_drop.waiting = false;
         }
     }
 
