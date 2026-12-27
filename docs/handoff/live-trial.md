@@ -73,8 +73,19 @@ post-match screen.
     heaviest ready spell first, six elevations and four powers.
   - Easy decides 3 times a second and takes only clean shots. Tactical decides 6 times a second and also
     takes near misses within 3× tolerance.
-  - It holds mid range, hovers over walls and away from hot ground. Out of position, it closes in and
-    alternates direction to climb out of pockets.
+  - It holds mid range and backs away from hot ground. Out of position, it closes in, and turns round for a while only when that
+    gets it nowhere.
+  - `crates/agent/src/stride.rs` moves its feet: on foot where there is ground, a hop, and hover only for a gap or a wall it has the
+    fuel for. Each way is tried out with `Sim::predict_walk` or a small flight model first, so no bot sets out over a pit it cannot
+    cross. It looks where it goes three ticks after it aims, so the two never add up in one tick.
+  - `crates/agent/src/attention.rs`: nobody shoots in the first four seconds. Whoever hasn't cast for eight seconds draws the nearest bot,
+    whoever else is nearer to it, and five seconds later a second one. No third one sets out. Hits they take don't count: strays and burning
+    ground find everyone. A Tactical Bot drops in within sight of such a player if nobody is with them.
+  - Out of everyone's sight for a second or so, `crates/agent/src/way.rs` looks for a way to a place with a shot: nearest first, over
+    8 px cells, at most 120 a tick. It counts the fuel between two footings and digs where rock is in the way. A bot that gets
+    stuck remembers where.
+  - It climbs out of the Lava Tide's way, drops in above it, and prefers the rival with the most lives left.
+  - Easy aims at where its target is and shoots up to 20 degrees off at one who walks.
 - `crates/harness/src/live.rs` and `artificers-cli live`: headless Live Trials of reactive bots, with
   invariants checked every tick and a hash trail every 120 ticks.
 

@@ -574,7 +574,8 @@ fn clouds_in_a_live_trial(rooted: bool) -> (u32, u16, u16) {
         let mut sim = Sim::new(t.clone(), &init).unwrap();
         let mut bot = LiveBot::new(BotKind::Tactical, SeatId(0));
         let mut ev = vec![];
-        for _ in 0..600 {
+        // Nobody casts in the first four seconds.
+        for _ in 0..840 {
             let mut input = bot.input(&sim, &info);
             if rooted {
                 input.buttons = 0;

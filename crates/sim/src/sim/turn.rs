@@ -516,6 +516,12 @@ impl Sim {
             && self.state.turn.tide == self.state.h
     }
 
+    /// How high the Rising Lava Tide stands, in pixels from the bottom of the map. For bots and
+    /// displays: nothing in the sim reads it from here.
+    pub fn lava_tide_px(&self) -> u16 {
+        self.state.turn.tide
+    }
+
     /// Resolve the whole pulse before checking the surviving teams. The
     /// last lives can be lost together, which is the ordinary draw case.
     /// This is ambient heat in addition to physical contact with lava. It is what ends a match without a turn timer,

@@ -752,6 +752,17 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   and Geyser on 7 of 10. So its judging is not the reason. They need the rival close, or a second spell to set them off, which the bot doesn't plan for.
   All but Burning Veil have new recipes since 2026-12-25. It still hardly casts Sandfall: 6 times in 240 duels.
   Since 2026-12-26 it also drops it as cover where that closes a rival's line, which is rare: 7 times in 456 turns.
+- **How the new Live Trial bots measure up** (2026-12-27, SIM 43, `live_trials`, 240 trials for each line-up, uncertainty about 6 points). A beginner
+  stand-in wins 56% against two Easy Bots; the aim was at least 55%. Trials between bots in which nobody casts for eight seconds: 5 to 8%, a
+  quarter of them before the new bots. Nobody shoots in the first four seconds: somebody who stands still loses the first life after 10 to
+  13 s (median), 6 to 9 s without that pause.
+- **Standing still wins too often in a Live Trial** (2026-12-27, SIM 43). Somebody who never presses a key wins 57, 45 and 44% with three seats, where 33%
+  would be even, and 62 and 67% with six, where it is 17%. The bots do look for them now: with three seats they lose 2.1 to 2.3 lives for each
+  minute they stand, the bots 2.3. What is left is the time after a knockout. Who doesn't pick a place is out of
+  everyone's reach for about ten seconds, a quarter of the trial, and a bot for two. With six seats the bots also lose more lives to each
+  other. Both are for the rules, not for the bots: a shorter wait for who doesn't pick, or points for knockouts.
+- **Bots in Live Trials never cast Brush spells** (2026-12-26). Four of the five starter books have one: Stone Screen, Ice Pen, Springboard and
+  Stone Brush. A wall while they wait for a spell, or a bridge over a pit, would be the natural uses.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
   (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of
