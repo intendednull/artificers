@@ -19,6 +19,9 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   comes from the profile format: an older client refuses a profile with more. An import is always a new book, and so is a shared spell or example that a ready-made book has no points left for. The equipped book is saved now, and the
   Lab, the lobby and the Workshop agree on it. Order and equipped book are in profile field 6 ([format](handoff/profiles-spec.md)). Tested with profiles that the client before this one
   wrote, and with that client opening and saving a list of 62 books: nothing was lost or reordered. Pictures and a reload with 3, 12 and 60 books: `ui-walk.mjs --books [--mobile]`.
+- **Reloading in a long turn-based match works.** The room sent its whole history at once, and in a match of more than about 250 inputs the relay then closed the connection as too slow, on
+  every try. It now sends portions, as Live already does (`crates/relay/tests/turn_late_join.rs`).
+- **A press just under half a second no longer opens the explanation instead** on a phone that draws about ten frames a second. 1 of 320 presses did in the walk with three friends.
 
 **v0.42.0 (SIM 42, protocol 8)** is live since 2026-12-26. It holds these and everything the browser got since v0.41.0, listed below.
 
