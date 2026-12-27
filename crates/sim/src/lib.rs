@@ -89,12 +89,12 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 43;
+pub const SIM_VERSION: u32 = 43003;
 
 /// The one tick on which the world hurts, for every kind of damage and in every mode. Within a tick each
 /// [`DamageKind`] takes only its strongest hit; different kinds add up. Hits land at once: a stronger one
 /// later in the tick adds the difference. Direct hits, falls and a shot's own blast are not part of it.
-pub const DAMAGE_TICK: u32 = TICKS_PER_SECOND / 2;
+pub const DAMAGE_TICK: u32 = TICKS_PER_SECOND / 3;
 
 /// How long reactions, fire, gas and the damage of the world run after a cast or a pass, however long the
 /// player thought. While a shot is still in flight they go on, and for [`WORLD_AFTER_LANDING`] more.
