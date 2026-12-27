@@ -8,6 +8,8 @@ enum Path {
     Upstream(u64),
     Cut,
     Unanswered,
+    Reload,
+    ReloadBeforeDelivery,
 }
 
 #[derive(Debug)]
@@ -105,6 +107,65 @@ fn choose(path: Path, rtt: u64, frame_ms: u32, rejoin: bool, seed: u64) -> Resul
             assert!(!guest.borrow().tcp[0].segs.is_empty());
             cut(&mut room, &mut guest, 200);
         }
+        if first && matches!(path, Path::Reload | Path::ReloadBeforeDelivery) {
+            let token = peers[1].session.token().unwrap().clone();
+            assert_eq!(peers[1].bridge_respawn()["pick"]["attempts"], 1);
+            // The page closes before seeing any answer. In one case the
+            // room has logged the choice, in the other the socket lost it.
+            if path == Path::Reload {
+                let started = t;
+                while !logged_inputs(&pipes[0], seat)
+                    .iter()
+                    .any(|(_, i)| matches!(i.act, Some(Act::Respawn { .. })))
+                {
+                    assert!(t < started + 1000);
+                    t += 1;
+                    link.clock.set(t);
+                    room.pump(base + t);
+                }
+            }
+            assert!(peers[1].local_pick().is_some());
+            cut(&mut room, &mut guest, 300);
+            let dial = dials[1].clone();
+            let mut page = Net::new_with_token(
+                Link::Remote,
+                "NETEM1",
+                "Ada",
+                TransportKind::Relay,
+                Some(token),
+                Box::new(move || dial.borrow_mut().pop_front().unwrap()),
+            );
+            while page.session.lockstep().is_none() {
+                assert!(t < end);
+                t += 1;
+                link.clock.set(t);
+                room.pump(base + t);
+                page.pump();
+            }
+            page.begin_match();
+            assert_eq!(page.local_human_seat(), Some(seat));
+            assert!(page.replaying_history);
+            while page.catching_up() {
+                assert!(t < end);
+                t += 17;
+                link.clock.set(t);
+                room.pump(base + t);
+                page.step(17, &mut humans[1]);
+                assert!(page.records.is_empty());
+            }
+            assert!(page.bridge_respawn()["pick"].is_null());
+            assert!(page.refused_pick().is_none());
+            if path == Path::ReloadBeforeDelivery {
+                // The new page has only a seat token. The window is still
+                // open and a fresh click must work without a stale retry.
+                assert!(page.local_pick().is_some());
+                let (_, (x, y)) = sent.unwrap();
+                page.queue_respawn(x, y);
+            } else {
+                assert!(page.local_pick().is_none());
+            }
+            peers[1] = page;
+        }
         let Some((tick, cell)) = sent else { continue };
         let position =
             |p: &Net| p.session.lockstep().unwrap().sim().last_placement[usize::from(me.0)];
@@ -125,6 +186,15 @@ fn choose(path: Path, rtt: u64, frame_ms: u32, rejoin: bool, seed: u64) -> Resul
         if sim.live_pick_open(me) {
             assert_eq!(sim.respawn_snap(me, cell.0, cell.1), Some(cell));
         }
+    }
+}
+
+#[test]
+fn reload_while_a_choice_is_still_on_its_way() {
+    for path in [Path::Reload, Path::ReloadBeforeDelivery] {
+        let result = choose(path, 190, 17, false, 41);
+        assert!(!result.fallback, "{path:?}: {result:?}");
+        assert_eq!(result.logged, 1);
     }
 }
 
