@@ -47,6 +47,9 @@ fn fill(set: &str, with: &[&str; 3]) -> String {
 struct Dealt {
     by_type: BTreeMap<&'static str, u32>,
     direct: u32,
+    world: BTreeMap<&'static str, u32>,
+    tick: u8,
+    peak: u32,
 }
 
 impl Dealt {
@@ -59,7 +62,7 @@ impl Dealt {
         self.by_type.values().filter(|d| **d >= 8).count()
     }
 
-    fn add(&mut self, amount: u16, kind: DamageKind, cause: DamageCause) {
+    fn add(&mut self, amount: u16, kind: DamageKind, cause: DamageCause, ticked: bool) {
         let name = match (kind, cause) {
             // A spell's own hit, a fall and a wall are no ticks of the world.
             (_, DamageCause::Hit | DamageCause::Fall | DamageCause::Slam) => {
@@ -73,6 +76,11 @@ impl Dealt {
             (DamageKind::Shock, _) => "Shock",
             (DamageKind::Choke, _) => "Choke",
         };
+        if ticked {
+            *self.world.entry(name).or_default() += u32::from(amount);
+            self.tick |= 1 << kind as u8;
+            self.peak = self.peak.max(self.tick.count_ones());
+        }
         *self.by_type.entry(name).or_default() += u32::from(amount);
     }
 }
@@ -152,18 +160,23 @@ fn cast(base: &Sim, degrees: i32, power: u8, turns: bool, long: bool) -> (Dealt,
         } else {
             sim.tick_multi(&[input, TickInput::default()], &mut events);
         }
+        if sim.stats().damage_tick {
+            one.tick = 0;
+            three.tick = 0;
+        }
         for e in &events {
             if let SimEvent::Damage {
                 artificer: ArtificerId(1),
                 amount,
                 kind,
                 cause,
+                ticked,
                 ..
             } = e
             {
-                three.add(*amount, *kind, *cause);
+                three.add(*amount, *kind, *cause, *ticked);
                 if first {
-                    one.add(*amount, *kind, *cause);
+                    one.add(*amount, *kind, *cause, *ticked);
                 }
             }
         }
@@ -267,10 +280,13 @@ fn shot(
     }
     let (one, three) = cast(&base, best.1, best.2, turns, true);
     let mode = if turns { "turns" } else { "live" };
+    let world = ["Blast", "Burn", "Corrode", "Shock", "Choke"]
+        .map(|k| one.world.get(k).copied().unwrap_or(0));
+    let peak = one.peak;
     let kinds = ["Blast", "Burn", "Corrode", "Shock", "Choke"]
         .map(|k| one.by_type.get(k).copied().unwrap_or(0));
     println!(
-        "shot\t{label}\t{seed}\t{mode}\t{gap}\t{points}\t{}\t{}\t{}\t{}\t{:?}\t{}\t{}\t{recipe}",
+        "shot\t{label}\t{seed}\t{mode}\t{gap}\t{points}\t{}\t{}\t{}\t{}\t{:?}\t{}\t{}\t{recipe}\t{world:?}\t{peak}",
         one.all(),
         three.all(),
         one.types(),
@@ -349,14 +365,18 @@ fn search(t: &Arc<Tables>, part: usize, parts: usize, seed: u64) {
         let base = world(t, recipe, 100, false, seed).unwrap();
         let mut types = 0;
         let mut any = 0;
+        let mut peak = 0;
+        let mut world_types = 0;
         let mut damage = 0;
         for (angle, power) in [(0, 100), (15, 75)] {
             let (one, _) = cast(&base, angle, power, false, false);
             types = types.max(one.types());
+            peak = peak.max(one.peak);
+            world_types = world_types.max(one.world.values().filter(|a| **a >= 8).count());
             any = any.max(one.by_type.len());
             damage = damage.max(one.all());
         }
-        println!("short\t{points}\t{types}\t{any}\t{damage}\t{recipe}");
+        println!("short\t{points}\t{types}\t{any}\t{damage}\t{recipe}\t{peak}\t{world_types}");
     };
     for head in &heads {
         probe(head);
@@ -370,6 +390,39 @@ fn search(t: &Arc<Tables>, part: usize, parts: usize, seed: u64) {
     }
 }
 
+// The same payload can lay down a pool and a mist together. Unlike two
+// heavy mists, the two substances need not compete for one vapor channel.
+fn layers(points: u16, dual: bool, a: &str, b: &str) -> String {
+    let count = match points {
+        42 => 1,
+        64 => 2,
+        100 => 3,
+        _ => unreachable!(),
+    };
+    let cost = if dual { 16 } else { 18 };
+    let levels = (points - 4 - count * cost) / 2;
+    let mut s = String::from("ball on_impact");
+    for i in 0..count * 2 {
+        if i % 2 == 0 {
+            s.push_str(&format!(" liquid:{a}"));
+        } else if dual {
+            s.push_str(&format!(" liquid:{b}"));
+        } else {
+            s.push_str(&format!(" gas element:{b}"));
+        }
+        for _ in (i..levels).step_by(usize::from(count * 2)) {
+            s.push_str(" size_up");
+        }
+    }
+    s
+}
+const LAYERS: &[(&str, &str)] = &[
+    ("Lava", "Lava"),
+    ("Acid", "Acid"),
+    ("Lava", "Acid"),
+    ("Acid", "Lava"),
+];
+
 fn main() {
     let (t, _) = harness::play::content().unwrap();
     let args: Vec<_> = std::env::args().collect();
@@ -380,7 +433,7 @@ fn main() {
     if suite == "search" {
         return search(&t, part, parts, seed);
     }
-    if suite == "panel" || suite == "duels" {
+    if matches!(suite, "panel" | "duels" | "final") {
         let books = books(&t);
         for i in (part..270).step_by(parts) {
             duel(&t, &books, i);
@@ -403,6 +456,38 @@ fn main() {
             }
         }
     };
+    for recipe in [
+        "ball element:Lava on_impact gas element:Acid",
+        "ball element:Acid on_impact gas element:Electricity",
+        "ball element:Gunpowder on_impact gas element:Electricity",
+        "ball element:Gunpowder on_impact ball explosive gas element:Electricity",
+        "ball element:Fire explosive",
+        "ball element:Acid explosive",
+        "ball element:Acid when_near gas element:Electricity",
+        "ball on_impact liquid:Lava gas element:Acid",
+        "ball on_impact liquid:Acid gas element:Electricity",
+        "ball on_impact liquid:Lava liquid:Acid",
+        "ball on_impact liquid:Acid liquid:Acid",
+        "ball on_impact liquid:Lava liquid:Lava",
+    ] {
+        run(recipe, "simple", true);
+    }
+    if suite == "layers" || suite == "final" {
+        for &(points, _) in SETS {
+            for dual in [true, false] {
+                for &(a, b) in LAYERS {
+                    let recipe = layers(points, dual, a, b);
+                    let rail = content::starter::recipe(&t, 0, &recipe).unwrap().0;
+                    assert_eq!(sim::spell_points(&t, &rail), points, "{recipe}");
+                    let family = if dual { "pool" } else { "mist" };
+                    run(&recipe, &format!("{family}-{a}-{b}"), false);
+                }
+            }
+        }
+        if suite == "layers" {
+            return;
+        }
+    }
     if suite == "pairs" {
         for &(points, _) in SETS {
             let set = overlap(points);
