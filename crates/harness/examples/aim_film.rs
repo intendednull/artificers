@@ -27,7 +27,10 @@ fn main() {
     let mut sim = Sim::new(t.clone(), &init).unwrap();
     let mut inputs: film::Inputs = vec![];
     let mut aimed = 0;
-    while sim.turn().turn < 5 && !matches!(sim.needs(), sim::Needs::Finished(_)) {
+    // Up to the next player's move, as far as the replay plays by itself.
+    while (sim.turn().turn < 5 || !matches!(sim.needs(), sim::Needs::Input(_)))
+        && !matches!(sim.needs(), sim::Needs::Finished(_))
+    {
         let turn = sim.turn();
         let mut input = TickInput::default();
         if let sim::Needs::Input(SeatId(s)) = sim.needs() {
