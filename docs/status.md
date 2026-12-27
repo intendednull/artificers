@@ -14,6 +14,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **A bolt runs through the whole cloud again,** drawn from a render-only record of the sim (`Sim::recent_discharges`). Each player has one damage strip that updates, and a sign under the feet
   shows a hazard that waits while its player aims. Cards and the A/B page add up kinds that can hit together, Wet and Oiled included; a test compares 48 pairs of hazards with the sim.
 - **Books can be found by name or by a spell's name** from 20 books on, and sorted once with Undo. The number of books is the same everywhere.
+- **The lobby's aiming tips hit again.** They had missed on four maps since the starting places moved, the first map of every new player among them. All are measured anew, forgive 2° and never hurt the caster; where no
+  such shot exists, the card gives advice without a number. CI fires them all, so moving a start without new tips turns red ([tips](playtest/opening-guides.md)).
 - **Sudden Death in a Live Trial is announced once.** The lava rises every three seconds, and the plate came back for three seconds each time: it stayed until the end, on phones over the upper middle of the
   arena. Later steps only shake the picture, and on phones the plate is one line at the top (`live_trial_sudden_death_is_announced_once`, `a_phones_sudden_death_plate_is_one_line_above_the_middle`).
 - **Whoever joins a party by typing its code is taken along too.** The party window closes once the code is accepted. Opened again, it shows the countdown to a friend's room and offers Sit Out; before,
@@ -710,7 +712,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 - **A chain explosion can bury the player it throws** (2026-12-27, SIM 44). In 5 of 36 traced contacts with kegs and powder trails the victim hardly moves: the embers of the same explosion appear inside their body and block the one shove.
   Leaving those embers out was tried (branch `feat/powder-embers`, commit `34418cd2`). All five then fly, but out of what burns: beside a rival, at 40 px, powder fell from 74 to 49 health and powder with lava or acid from 116 and 124 to 49. It needs a way that keeps
-  the damage. In 15 of the 36 a stronger grain also comes one or two frames after the first and is ignored, 2.17 times as strong at worst; counting it would take a stored value.
+  the damage. The rounds stayed the same (7 of 90 duels over on turn one, 343 of 430 knockouts from powder). [All measurements](playtest/sim44-powder.md). In 15 of the 36 a stronger grain also comes one or two frames after the first and is ignored, 2.17 times as strong at worst; counting it would take a stored value.
 - **League pilots take the first good shot** (2026-12-27). `guided-2` fires as soon as a shot costs it no more than it deals, without comparing other places to stand. A `guided-4` could compare them when a shot costs more than 4 health. It needs its own name, so
   that older rounds replay as recorded, and a measurement.
 - **Things that hang stay in the air when their beam burns away** (2026-12-26, seen on film on Gallows Bridges: two lanterns). Not new in SIM 43: they are cells of the
