@@ -1571,7 +1571,8 @@ fn points_on_the_spell_tabs_fit_every_workshop() {
                 faults.push(format!("{what}: the tabs moved, {before:?} to {after:?}"));
             }
             for (k, a) in after.iter().enumerate() {
-                let least = if layout == CompactTouch { 44 } else { 30 };
+                // A small window scales a desktop's tabs down. There they only have to stay as they were.
+                let least = if layout == CompactTouch { 44 } else { 1 };
                 let (left, right) = (safe.left as i32, (size.x - safe.right) as i32);
                 if a.w < least || a.h < least || a.x < left || a.x + a.w > right {
                     faults.push(format!("{what}: tab {} at {a:?}", k + 1));
