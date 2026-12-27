@@ -15,7 +15,7 @@ fn main() {
     config.hp = 300;
     let mat = |s: &str| MatId(t.materials.iter().position(|m| m.name == s).unwrap() as u8);
     level.meta.spawns = vec![[189, 155], [295, 155]];
-    let mut rect = |a,b,c,d,m| {
+    let mut rect = |a:usize,b:usize,c:usize,d:usize,m:MatId| {
         for y in b..=d {
             for x in a..=c { level.cells[y*512usize+x] = m; }
         }
@@ -55,6 +55,6 @@ fn main() {
             println!("at {tick} {} {} {}",p.pos.x,p.pos.y,p.hp);
         }
     }
-    let bytes=film::save(&t,&level,&init,&inputs,&["Fuse","Catch"],sim.state_hash()).unwrap();
+    let bytes=film::save(&t,&level,&init,&inputs,["Fuse","Catch"],sim.state_hash()).unwrap();
     std::fs::write(format!("duel/{file}.artreplay"),bytes).unwrap();
 }
