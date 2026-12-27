@@ -264,15 +264,18 @@ export function pick_profile(limit) {
   catch { cancel_profile_picker(); result = 'This browser could not open the file picker.'; }
 }
 
-export async function export_profile(data, name, ext) {
+// Everything belongs to one export, in as many files as it takes: one share sheet or one series of
+// downloads, and one result at the end. `note` is what the player has to know about the files.
+export async function export_profile(parts, name, ext, note) {
   cancel_profile_picker();
   const id = generation;
-  const report = text => { if (id === generation) result = text; };
+  const report = text => { if (id === generation) result = note ? text + ' ' + note : text; };
   try {
     const safe = name.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16) || 'Guest';
-    const filename = 'Workshop-' + safe + '-' + new Date().toISOString().slice(0,10) + '.' + ext;
-    const file = new File([data.slice()], filename, {type: 'application/octet-stream'});
-    const files = [file];
+    const stem = 'Workshop-' + safe + '-' + new Date().toISOString().slice(0,10);
+    const files = parts.map((data, i) => new File([data.slice()],
+      stem + (parts.length > 1 ? `-${i + 1}-of-${parts.length}` : '') + '.' + ext,
+      {type: 'application/octet-stream'}));
     try {
       if (navigator.maxTouchPoints > 0 && navigator.canShare?.({files})) {
         await navigator.share({files});
@@ -280,9 +283,15 @@ export async function export_profile(data, name, ext) {
         return;
       }
     } catch (err) {
-      if (err.name === 'AbortError') { report('Save cancelled.'); return; }
+      if (err.name === 'AbortError') { result = id === generation ? 'Save cancelled.' : result; return; }
     }
-    download(file);
-    report('Backup download started.');
+    for (const [i, file] of files.entries()) {
+      // Browsers drop downloads that start in the same moment.
+      if (i) await new Promise(done => setTimeout(done, 400));
+      download(file);
+    }
+    report(files.length > 1
+      ? files.length + ' backup downloads started. Allow them all if the browser asks.'
+      : 'Backup download started.');
   } catch { report('Could not save the backup. Try another browser.'); }
 }

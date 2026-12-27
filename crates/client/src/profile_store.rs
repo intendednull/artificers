@@ -1126,27 +1126,30 @@ impl Workshop {
             Op::Browse(delta) => vec![self.browse(delta)],
             Op::Export => {
                 let (files, lost) = self.export(at);
-                #[cfg(target_arch = "wasm32")]
-                for (n, bytes) in files.iter().enumerate() {
-                    let name = self.doc.display_name().unwrap_or("Guest");
-                    let name = match n {
-                        0 => name.to_owned(),
-                        // In front, because a long name is cut.
-                        _ => format!("{}-{name}", n + 1),
-                    };
-                    web::export_profile(bytes, &name, file::PROFILE_FILE_EXT);
-                }
-                let mut text = String::new();
+                let mut note = String::new();
                 if files.len() > 1 {
-                    text = format!("The backup has {} files. Keep all of them.", files.len());
+                    note = format!("The backup has {} files. Keep all of them.", files.len());
                 }
                 if lost > 0 {
-                    text.push_str(&format!(" {lost} damaged entries could not be saved."));
+                    note.push_str(&format!(" {lost} damaged entries could not be saved."));
                 }
-                if text.is_empty() {
+                let note = note.trim();
+                // The browser reports the result of the whole export, with this note.
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let parts: js_sys::Array = files
+                        .iter()
+                        .map(|f| js_sys::Uint8Array::from(f.as_slice()))
+                        .collect();
+                    let name = self.doc.display_name().unwrap_or("Guest");
+                    web::export_profile(&parts, name, file::PROFILE_FILE_EXT, note);
+                    vec![]
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if note.is_empty() {
                     vec![]
                 } else {
-                    vec![Event::Message(text.trim().into())]
+                    vec![Event::Message(note.into())]
                 }
             }
             Op::Pick => {
@@ -1307,7 +1310,7 @@ mod web {
         pub fn random_label(dst: &mut [u8]);
         pub fn take_boot() -> JsValue;
         pub fn save_profile(data: &[u8], creation: bool);
-        pub fn export_profile(data: &[u8], name: &str, ext: &str);
+        pub fn export_profile(parts: &js_sys::Array, name: &str, ext: &str, note: &str);
         pub fn pick_profile(limit: u32);
         pub fn cancel_profile_picker();
         pub fn profile_signal() -> u8;
