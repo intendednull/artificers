@@ -124,6 +124,12 @@ fn watching_on_a_phone_keeps_the_readout_and_controls_apart() {
         for (i, id) in controls.iter().enumerate() {
             let a = bounds[&id.id()];
             assert!(a.w > 0 && a.h > 0);
+            if id.0.starts_with("btn.hud.") {
+                let world = bounds[&ids::CANVAS_HUD_WORLD.id()];
+                assert!(a.w >= 44 && a.h >= 44);
+                assert!(a.y >= world.y + world.h - 52);
+                assert!(a.x >= world.x + 100 && a.x + a.w <= world.x + world.w - 100);
+            }
             for other in &controls[..i] {
                 let b = bounds[&other.id()];
                 assert!(!overlap(a, b), "{id:?} {a:?} covers {other:?} {b:?}");

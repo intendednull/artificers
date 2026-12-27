@@ -30,7 +30,9 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
     requireState(!Object.keys(s.nodes).some(id => /spell|utility|aim|cooldown|touch\.pass/.test(id)),
       'A watcher has casting controls');
     requireState((await spectator.game()).your_seats?.length === 0, 'Watcher got a seat');
-    requireState(s.nodes['hud.banner.turn']?.value?.startsWith('Watching'), 'Missing watching banner');
+    const heading = s.nodes['hud.banner.turn']?.value;
+    requireState(s.nodes['hud.phase']?.value === 'retreat'
+      ? heading?.endsWith('’s retreat') : heading?.startsWith('Watching'), 'Missing watching banner');
     for (const id of ['btn.hud.leave', 'btn.hud.watchers']) {
       const b = s.nodes[id]?.bounds;
       requireState(b && (!mobile || (b.h >= 44 && b.w >= 44)), id + ' missing or too small');
@@ -72,11 +74,31 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
       await frames(spectator, 6);
       await check();
       await shot(spectator, 'watch-' + width);
-      // A drag from the player's resting thumbstick must free the camera.
+      // Swiping the whole arena at fit does nothing. Zoom in, then pan from
+      // the player's resting thumbstick and return to the active player.
       const x = safeArea.left + 64, y = height - safeArea.bottom - 62;
-      await gesture(spectator, { x, y }, { x: x + 60, y: y - 30 });
+      const pan = () => gesture(spectator, { x, y }, { x: x + 60, y: y - 30 });
+      await pan();
+      requireState(!(await spectator.snap()).nodes['btn.hud.follow'], 'Swipe moved a fitted map');
+      const pinch = async (start, end) => {
+        const ids = [spectator.nextFinger++, spectator.nextFinger++];
+        const touch = async (type, span) => {
+          const touchPoints = span ? ids.map((id, i) => ({
+            id, x: Math.floor(width / 2) + (i ? span : -span), y: Math.floor(height / 2),
+          })) : [];
+          await spectator.send('Input.dispatchTouchEvent', { type, touchPoints });
+          await frames(spectator);
+        };
+        await touch('touchStart', start);
+        await touch('touchMove', end);
+        await touch('touchEnd', 0);
+      };
+      await pinch(50, 100);
+      await frames(spectator, 6);
+      await pan();
       await hit(spectator, 'btn.hud.follow');
       await until('following again', async () => !(await spectator.snap()).nodes['btn.hud.follow']);
+      await pinch(100, 50);
     }
   }
   phase('reload while watching');

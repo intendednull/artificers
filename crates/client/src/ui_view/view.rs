@@ -992,6 +992,19 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             let mut scrollable = false;
             if compact {
                 scrollable = configure_compact_region(screen_str, r.name, &mut rnode);
+                if is_match
+                    && r.name == "watch"
+                    && snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id())
+                {
+                    // Keep the edges of the arena clear for both players.
+                    rnode.top = Val::Auto;
+                    rnode.bottom = Val::Px(4.);
+                    rnode.left = Val::Px(0.);
+                    rnode.width = Val::Percent(100.);
+                    rnode.flex_direction = FlexDirection::Row;
+                    rnode.align_items = AlignItems::Center;
+                    rnode.justify_content = JustifyContent::Center;
+                }
                 if is_forge && r.name == "top" && ctx.usable_viewport().x < 780. {
                     // Keep the 44px controls clear of landscape screen cutouts.
                     rnode.column_gap = Val::Px(2.);
@@ -3886,7 +3899,13 @@ fn spawn_hud_top_pill(
         })
         .with_children(|row| {
             if is_retreat {
-                if let Some((phase_id, phase_node)) = find("hud.phase") {
+                let watching = snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id());
+                let heading = if watching {
+                    "hud.banner.turn"
+                } else {
+                    "hud.phase"
+                };
+                if let Some((phase_id, phase_node)) = find(heading) {
                     let mut e = row.spawn(Node::default());
                     if let Some(layer) = live {
                         e.insert((QaTag(phase_id.clone()), layer));
@@ -3894,7 +3913,11 @@ fn spawn_hud_top_pill(
                     e.with_children(|c| {
                         c.spawn((
                             Text::new(value_text(phase_id, phase_node)),
-                            hdr_font.clone(),
+                            if watching {
+                                body_font.clone()
+                            } else {
+                                hdr_font.clone()
+                            },
                             TextColor(t.amber),
                             TextShadow {
                                 offset: Vec2::splat(2.0),
