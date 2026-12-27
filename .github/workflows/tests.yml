@@ -3,6 +3,8 @@ name: Tests
 # A selection of one branch's tests, for the hours before the release checks: `cargo nextest run ARGS` on one of GitHub's
 # free standard runners. No secrets, no deployment. docs/github-checks.md says how to start it.
 on:
+  push:
+    branches: [wip/tests]
   workflow_dispatch:
     inputs:
       branch:
@@ -46,7 +48,7 @@ jobs:
           shell: ${{ inputs.shell || 'headless' }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.branch }}
+          ref: ${{ inputs.branch || github.sha }}
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -57,7 +59,7 @@ jobs:
           save-if: false
       - name: Test
         env:
-          ARGS: ${{ inputs.args }}
+          ARGS: ${{ inputs.args || '-p proto' }}
           DEV_SHELL: ${{ inputs.shell || 'headless' }}
         run: |
           set -f
