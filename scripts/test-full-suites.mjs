@@ -1,7 +1,11 @@
 // node --test scripts/test-full-suites.mjs
 import assert from 'node:assert/strict';
-import {readdirSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {test} from 'node:test';
+import {fileURLToPath} from 'node:url';
 import {plan, verdict} from './full-suites.mjs';
 
 const at = (d) => readdirSync(new URL(`../tests/ui/${d}`, import.meta.url)).filter((f) => /^suite_.*\.json$/.test(f)).map((f) => d + f.slice(0, -5));
@@ -24,4 +28,17 @@ test('only a complete, clean report passes', () => {
   assert.match(verdict(part, {...ok, results: [ok.results[1], {suite: 'suite_x', pass: false, failure: {msg: 'no'}}]}, 1)[0], /suite_x failed: no/);
   assert.match(verdict(part, {...ok, layout: ['a outside']}, 1)[0], /layout: a outside/);
   assert.match(verdict(part, ok, 1)[0], /ended with 1/);
+});
+
+test('a part whose display does not start says so', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'full-suites-'));
+  try {
+    writeFileSync(join(dir, 'index.html'), '');
+    const script = fileURLToPath(new URL('./full-suites.mjs', import.meta.url));
+    const run = spawnSync(process.execPath, [script, '--dist', dir, '--out', dir, '--display', '7', '--part', 'match'],
+      {encoding: 'utf8', env: {...process.env, XVFB: 'false'}});
+    assert.equal(run.status, 1);
+    assert.match(run.stdout, /FAIL match: display :7 did not start\. No check in it ran\./);
+    assert.match(run.stdout, /FAILED \(match\)/);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
 });
