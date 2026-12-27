@@ -31,6 +31,7 @@ pub mod events;
 pub mod footwork;
 mod league;
 pub mod live;
+pub mod reference;
 pub mod obs;
 mod stride;
 pub(crate) mod terrain;
