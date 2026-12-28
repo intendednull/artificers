@@ -722,3 +722,38 @@ fn a_falling_bath_takes_along_who_stands_in_it() {
         "bath {drop}, player {moved}"
     );
 }
+
+/// The powder lamp hangs beside and above the bell. Its fall must not keep the bell up, however
+/// close together the two are cut.
+#[test]
+fn a_falling_lamp_does_not_hold_the_bell() {
+    let rings = |s: &mut Sim| {
+        let events = tick(s);
+        let bell = |e: &SimEvent| matches!(e, SimEvent::SupportLost { bell: true, .. });
+        events.iter().any(bell)
+    };
+    for trimmed in [false, true] {
+        for wait in [0, 1, 2, 12, 30, 45] {
+            let mut s = world("belltower_foundry");
+            if trimmed {
+                // Without this edge the lamp falls clear of the bell.
+                cut(&mut s, 431, 127, 6, 25);
+            }
+            cut(&mut s, 442, 115, 3, 1);
+            for _ in 0..wait {
+                assert!(!rings(&mut s));
+            }
+            assert_eq!(s.piece_counts()[0], if wait == 0 { 5 } else { 4 });
+            cut(&mut s, 377, 128, 15, 1);
+            assert!(rings(&mut s), "trimmed {trimmed}, {wait} ticks later");
+            assert_eq!(s.piece_counts()[0], 3);
+            // Mending the hanger behind it is too late.
+            s.paint_cell(384, 128, MatId(4));
+            for _ in 0..120 {
+                assert!(!rings(&mut s));
+                s.check_cells().unwrap();
+            }
+            assert_eq!(s.piece_counts(), [3, 0, 2]);
+        }
+    }
+}
