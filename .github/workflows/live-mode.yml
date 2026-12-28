@@ -20,7 +20,6 @@ env:
 jobs:
   client:
     name: Lints and page scripts
-    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -52,7 +51,6 @@ jobs:
 
   tests:
     name: Tests
-    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
