@@ -1728,9 +1728,13 @@ impl UiModel {
                         UiNode::new(Role::Button, "New Room").on(!forfeited_continuing)
                     }
                     Some(super::lobby::RoomKind::P2pHost | super::lobby::RoomKind::P2pGuest) => {
-                        UiNode::new(Role::Button, "Rematch")
-                            .on(false)
-                            .tip("Rematch isn't available for P2P yet — start a new P2P room")
+                        UiNode::new(Role::Button, "Rematch").on(false).tip(
+                            if self.offers_p2p_host {
+                                "Rematch isn't available for P2P yet — start a new P2P room"
+                            } else {
+                                "Rematch isn't available for P2P yet"
+                            },
+                        )
                     }
                     None => UiNode::new(Role::Button, "Rematch").on(false),
                 };
@@ -3607,6 +3611,15 @@ pub(super) mod tests {
             "P2P rematch tooltip should explain P2P limitation: {:?}",
             rematch.tooltip
         );
+        for offered in [false, true] {
+            host.offers_p2p_host = offered;
+            host.bump_view();
+            let tip = host.view().nodes[&ids::BTN_POST_REMATCH.id()]
+                .tooltip
+                .clone();
+            let recommends = tip.is_some_and(|t| t.summary.contains("start a new P2P room"));
+            assert_eq!(recommends, offered);
+        }
         assert!(hs.nodes[&ids::BTN_POST_MAIN_MENU.id()].enabled);
         host.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
         assert_eq!(host.view().open_modals, vec![ids::MODAL_POST_MATCH.id()]);

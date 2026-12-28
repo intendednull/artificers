@@ -313,6 +313,9 @@ pub struct UiModel {
     rooms_refused: bool,
     /// The host can load the page again (`UiEffect::ReloadPage`).
     pub can_reload: bool,
+    /// `Create Room` offers a room without a server. The messages that recommend one ask here too, so none of them
+    /// points to a button that isn't there.
+    offers_p2p_host: bool,
     pending: Option<(Pending, u32)>,
     /// Submit-time errors (`err.*` → message), cleared when their form changes or closes.
     errs: BTreeMap<QaId, String>,
@@ -405,6 +408,7 @@ impl UiModel {
             outdated: false,
             rooms_refused: false,
             can_reload: cfg!(target_arch = "wasm32"),
+            offers_p2p_host: true,
             pending: None,
             errs: BTreeMap::new(),
             last_rejection: None,
@@ -2320,7 +2324,7 @@ impl UiModel {
                     match screen {
                         Screen::WorldCanvas => {
                             self.update(UiAction::Click(ids::BTN_CANVAS_EDIT.id()));
-                            self.canvas.expanded = true;
+                            self.update(UiAction::Click(ids::BADGE_CANVAS_VALIDATOR.id()));
                         }
                         Screen::PixelWardrobe => {
                             self.update(UiAction::Click(ids::BTN_WARDROBE_EDIT.id()));
