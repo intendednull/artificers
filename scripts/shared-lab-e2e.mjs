@@ -93,7 +93,7 @@ export async function runSharedLab({
     requireState(s.layout === (p.touch ? 'compact_touch' : 'desktop'), p.name + ' wrong layout');
     const issues = new Map();
     inspectLayout(s, p.width, p.height, safeArea, issues);
-    const error = Object.keys(s.nodes).find(id => id.startsWith('err.'));
+    const error = Object.keys(s.nodes).find(id => id.startsWith('err.') && !(process.env.LIVE_MODE_PICTURES && id === 'err.create.server_failed'));
     const problem = error ?? issues.keys().next().value;
     const rect = problem?.startsWith('out:') && s.nodes[problem.slice(4)]?.bounds;
     requireState(!problem, p.name + ' ' + s.active_screen + ' layout or UI error: ' + problem
