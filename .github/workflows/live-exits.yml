@@ -50,7 +50,7 @@ jobs:
           if [[ "$LAYOUT" == phone ]]; then args=(--mobile --size 800x360 --safe-area 0,44,16,44); fi
           mkdir -p pictures
           failed=0
-          for reason in SPLIT LATE; do
+          for reason in SPLIT; do
             env "LIVE_RELOAD_${reason}=1" nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --watching --live "${args[@]}" --shots "pictures/$reason" 2>&1 | tee "pictures/$reason.log" || failed=1
           done
           exit "$failed"

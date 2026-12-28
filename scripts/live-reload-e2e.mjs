@@ -51,12 +51,14 @@ function missSplit() {
       let i = 1;
       while (vote[i++] & 128) {}
       vote[i] ^= 1;
-      this.addEventListener('message', event => {
+      const receive = this.onmessage;
+      this.onmessage = event => {
         if (new Uint8Array(event.data)[0] === 5) {
-          event.stopImmediatePropagation();
           window.__missedSplit = true;
+          return;
         }
-      }, {capture: true});
+        receive.call(this, event);
+      };
       return send.call(this, vote);
     }
     return send.call(this, data);
@@ -66,10 +68,14 @@ function missSplit() {
 export async function splitReturn({guest, host, phase, reload, shot, until, requireState, frames, post}) {
   phase('miss the ending of a split trial');
   await until('two players in the trial', async () => (await guest.game()).live && (await host.game()).live);
+  const stored = () => guest.eval("!!localStorage.getItem('artificers.seat.v1')");
+  requireState(await stored(), 'No seat before split');
   await guest.eval('(' + missSplit + ')()');
   await until('split reached both sockets', async () =>
     await guest.eval('!!window.__missedSplit') && post(await host.snap()), 15000);
   requireState(!(await host.game()).outcome, 'A split produced a result');
+  requireState(await stored() && !post(await guest.snap()), 'Guest already saw the split');
+  phase('return to the split trial with a stored seat');
   await reload([guest]);
   const id = 'toast.lobby.unconfirmed';
   const s = await until('unconfirmed trial notice in the Lab', async () => {
