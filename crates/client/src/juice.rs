@@ -5288,9 +5288,12 @@ mod tests {
                                     );
                                     if text.0 == leader::WORDS {
                                         for c in children.iter() {
-                                            let plate = sprites.get(world, c).ok();
-                                            if let Some(s) = plate.and_then(|p| p.0.custom_size) {
-                                                r = r.union(Rect::from_center_size(at, s));
+                                            let Ok((part, tf, _)) = sprites.get(world, c) else {
+                                                continue;
+                                            };
+                                            if let Some(size) = part.custom_size {
+                                                let at = at + tf.translation.truncate();
+                                                r = r.union(Rect::from_center_size(at, size));
                                             }
                                         }
                                         words.push((r, tf.translation.z));
