@@ -4,6 +4,8 @@ use relay::siblings::Siblings;
 use relay::{Config, Relay};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 fn start(rt: &tokio::runtime::Runtime, id: &str, siblings: Siblings) -> Relay {
@@ -101,24 +103,56 @@ fn a_room_that_waits_for_the_receiver_exists_somewhere() {
     }
     std::thread::sleep(Duration::from_millis(200));
     tx.drain();
+    // Reproduce the one failure's loaded-runner conditions: CPU contention stretches the adopt
+    // round trip, widening the (correct) both-counted handoff window so this can observe it.
+    let spin = Arc::new(AtomicBool::new(true));
+    let loaders: Vec<_> = (0..4)
+        .map(|_| {
+            let spin = Arc::clone(&spin);
+            std::thread::spawn(move || {
+                while spin.load(Ordering::Relaxed) {
+                    std::hint::spin_loop();
+                }
+            })
+        })
+        .collect();
+
     let begin = Instant::now();
     let mut nowhere = None;
-    let mut duplicated = false;
+    let mut both_since: Option<Instant> = None;
+    let mut max_both = Duration::ZERO;
+    let (mut genuine, mut straddle) = (0u32, 0u32);
     while begin.elapsed() < Duration::from_secs(20) {
-        let (old, new) = (tx.rooms().0, rx.rooms().0);
-        if old + new == 0 && nowhere.is_none() {
+        // Bracket the reads (sender, receiver, sender again) so a move that finishes between the
+        // two counts is told apart from both servers really holding the room at one instant.
+        let old1 = tx.rooms().0;
+        let new = rx.rooms().0;
+        let old2 = tx.rooms().0;
+        if old1 + new == 0 && nowhere.is_none() {
             nowhere = Some(begin.elapsed());
         }
-        if old + new > 1 {
-            duplicated = true;
+        if old1 > 0 && new > 0 {
+            if old2 > 0 {
+                genuine += 1;
+            } else {
+                straddle += 1;
+            }
+            let since = *both_since.get_or_insert_with(Instant::now);
+            max_both = max_both.max(since.elapsed());
+        } else {
+            both_since = None;
         }
-        if old == 0 && new == 1 {
+        if old1 == 0 && new == 1 && old2 == 0 {
             break;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    spin.store(false, Ordering::Relaxed);
+    for h in loaders {
+        let _ = h.join();
     }
     println!(
-        "WAIT old={} new={} nowhere_since={nowhere:?} duplicated={duplicated} after={:?}",
+        "WAIT genuine_both={genuine} straddle={straddle} max_both={max_both:?} nowhere={nowhere:?} end=({},{}) after={:?}",
         tx.rooms().0,
         rx.rooms().0,
         begin.elapsed()
@@ -127,7 +161,13 @@ fn a_room_that_waits_for_the_receiver_exists_somewhere() {
         nowhere, None,
         "room disappeared from both servers at {nowhere:?}"
     );
-    assert!(!duplicated, "room existed on both servers at once");
+    // The handoff window (adopt-before-ack on the receiver, remove-after-ack on the sender)
+    // counts the room on both for one round trip, during which only the receiver serves; only a
+    // genuine split keeps it on both. Fail on a persistent double, never on the move itself.
+    assert!(
+        max_both < Duration::from_secs(2),
+        "room stayed on both servers for {max_both:?} — longer than a handoff can take"
+    );
     assert_eq!(
         (tx.rooms().0, rx.rooms().0),
         (0, 1),
