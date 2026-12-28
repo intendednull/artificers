@@ -27,6 +27,10 @@ const NUB_HALF_PX: f32 = NUB_TEX_PX as f32 * 0.5;
 /// Exponential snap-back rate (1/s) when returning to the resting ring after release.
 const RETURN_SNAP_RATE: f32 = 18.0;
 
+/// The ring, for what is drawn in the arena and must stay readable beside it.
+#[derive(Component)]
+pub(crate) struct Ring;
+
 #[derive(Resource)]
 pub struct JoystickOverlay {
     pub(super) root: Entity,
@@ -278,6 +282,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 ..default()
             },
             Visibility::Inherited,
+            Ring,
             ChildOf(root),
         ))
         .id();
