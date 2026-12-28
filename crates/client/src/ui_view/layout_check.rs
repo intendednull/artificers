@@ -913,13 +913,6 @@ fn the_top_bar_of_a_live_trial_stays_on_one_line_while_a_place_is_chosen() {
                 let shown: Vec<_> = (parts.iter().map(|id| id.id()))
                     .filter_map(|id| bounds.get(&id).map(|b| (id, *b)))
                     .collect();
-                eprintln!(
-                    "{what}: {:?}",
-                    shown
-                        .iter()
-                        .map(|(_, b)| (b.x, b.w, b.h))
-                        .collect::<Vec<_>>()
-                );
                 assert_eq!(
                     shown.first().map(|(id, _)| id),
                     Some(&ids::HUD_BANNER_TURN.id()),
