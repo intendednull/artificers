@@ -9139,6 +9139,7 @@ pub(crate) mod tests {
                 hash,
                 ended: false,
                 outcome: None,
+                tally: None,
             };
             room.handle(
                 now,

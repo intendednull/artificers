@@ -59,6 +59,7 @@ fn vote(room: &mut RoomCore, c: u16, hash: u64, outcome: Option<Outcome>) -> Vec
         hash,
         ended: outcome.is_some(),
         outcome,
+        tally: None,
     };
     room.handle(2100, ConnId(c), ClientMsg::LiveHash(vote), [0; 16])
 }

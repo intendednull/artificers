@@ -195,6 +195,7 @@ fn live_trial_split_is_reported_to_each_returning_player_only() {
                 hash,
                 ended: false,
                 outcome: None,
+                tally: None,
             }),
             [0; 16],
         );

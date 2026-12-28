@@ -617,6 +617,7 @@ fn a_trial_split_keeps_a_loading_viewer_on_the_delayed_clock() {
             hash,
             ended: false,
             outcome: None,
+            tally: None,
         };
         let out = r.handle(2001, c, ClientMsg::LiveHash(vote), [0; 16]);
         assert!(
