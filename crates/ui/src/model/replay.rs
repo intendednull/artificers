@@ -215,6 +215,7 @@ impl UiModel {
 
     /// Opens `Modal::ShareCode` with an exported `arrp1.<base64url>` replay code.
     pub(super) fn replay_exported(&mut self, code: String) {
+        self.share_too_long = false;
         self.open_share(code);
     }
 
@@ -818,6 +819,42 @@ mod tests {
             sh.snapshot()
                 .nodes
                 .contains_key(&ids::ERR_IMPORT_INVALID_REPLAY.id())
+        );
+    }
+
+    #[test]
+    fn a_too_long_replay_opens_the_share_window_to_explain_only() {
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::ReplayTooLongToShare);
+        assert_eq!(sh.snapshot().open_modals, vec![ids::MODAL_SHARE_CODE.id()]);
+        let nodes = sh.snapshot().nodes;
+        assert!(
+            nodes.contains_key(&ids::READOUT_SHARE_CODE.id()),
+            "explanation shown"
+        );
+        assert!(
+            nodes.contains_key(&ids::BTN_SHARE_CLOSE.id()),
+            "Close shown"
+        );
+        assert!(
+            !nodes.contains_key(&ids::BTN_SHARE_COPY.id()),
+            "no Copy for a replay that can't be shared"
+        );
+        assert!(
+            !nodes.contains_key(&ids::BTN_SHARE_REPLAY_FILE.id()),
+            "no Save for a replay that can't be shared"
+        );
+        // A normal export then offers Copy and Save again.
+        sh.act(UiAction::Click(ids::BTN_SHARE_CLOSE.id()));
+        sh.act(UiAction::ReplayExported("arrp1.AAAA".into()));
+        let nodes = sh.snapshot().nodes;
+        assert!(
+            nodes.contains_key(&ids::BTN_SHARE_COPY.id()),
+            "Copy shown for a normal replay"
+        );
+        assert!(
+            nodes.contains_key(&ids::BTN_SHARE_REPLAY_FILE.id()),
+            "Save shown for a normal replay"
         );
     }
 }

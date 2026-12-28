@@ -26,7 +26,10 @@ use crate::replay_file::{
     CastLogHighlight, MAX_REPLAY_TICKS, MAX_SUMMARY_CAST_HIGHLIGHTS, MAX_SUMMARY_MOMENTS,
     MomentKind, ReplayFile, ReplayMoment, ReplaySummary, SeatSummary, compute_sim_id,
 };
-use crate::{BlobHash, Ctl, Frames, LockstepSim, LogEntry, Replay, SeatStart, Turn, TurnHash};
+use crate::{
+    BUNDLE_TICKS, BlobHash, Ctl, Frames, LockstepSim, LogEntry, MAX_SEATS, Replay, SeatStart, Turn,
+    TurnHash,
+};
 
 // ---------------------------------------------------------------------------------------------
 // RAM budget & playback speed constants (§7)
@@ -412,11 +415,22 @@ struct ReplayDriver<S> {
     sim: S,
     cursor: usize,
     frames: Option<FrameCursor>,
+    /// Expanded current Live / Open-Session bundle, stepped one tick at a time. Mirrors the
+    /// canonical reading of [`crate::Lockstep`], which this driver must match exactly.
+    live_bundle: Option<LiveBundleCursor>,
     forfeit: Option<(SeatId, Turn)>,
     removed: Vec<SeatId>,
     turn: Turn,
     round: u16,
     pending_hash: Option<(Turn, u32, u64)>,
+}
+
+/// The ticks of the `LogEntry::Bundle` currently being replayed, one tick per `tick_multi`.
+#[derive(Clone, Debug)]
+struct LiveBundleCursor {
+    ticks: Vec<[TickInput; MAX_SEATS as usize]>,
+    slots: usize,
+    offset: usize,
 }
 
 enum DriverStep {
@@ -431,6 +445,7 @@ impl<S: ReplaySim> ReplayDriver<S> {
             sim,
             cursor: 0,
             frames: None,
+            live_bundle: None,
             forfeit: None,
             removed: Vec::new(),
             turn: 0,
@@ -458,6 +473,44 @@ impl<S: ReplaySim> ReplayDriver<S> {
             self.pending_hash = Some((self.turn, tick, hash));
         }
         out.extend_from_slice(scratch);
+    }
+
+    /// One real-time multi-seat tick (`Live Trial` / open `Sandbox`), mirroring
+    /// [`crate::Lockstep`]'s canonical reading so playback is byte-identical.
+    fn tick_multi(
+        &mut self,
+        inputs: &[TickInput],
+        scratch: &mut Vec<SimEvent>,
+        out: &mut Vec<SimEvent>,
+    ) {
+        scratch.clear();
+        self.sim.tick_multi(inputs, scratch);
+        for ev in scratch.iter() {
+            if let SimEvent::PhaseChanged { turn, round, .. } = *ev {
+                self.turn = turn;
+                self.round = round;
+            }
+        }
+        out.extend_from_slice(scratch);
+    }
+
+    fn apply_live_ctl(&mut self, ctl: &Ctl, out: &mut Vec<SimEvent>) {
+        match ctl {
+            Ctl::Forfeit(_) => {}
+            Ctl::SeatLeft(seat) | Ctl::Concede(seat) => {
+                if self.sim.is_open_sandbox() {
+                    self.removed.retain(|s| s != seat);
+                    self.sim.remove_seat(*seat);
+                } else if !self.removed.contains(seat) {
+                    self.removed.push(*seat);
+                    self.sim.remove_seat(*seat);
+                }
+            }
+            Ctl::SeatJoined { seat, start, at } => {
+                self.removed.retain(|s| s != seat);
+                let _ = self.sim.add_seat(*seat, (**start).clone(), *at, out);
+            }
+        }
     }
 
     fn settle_hash(&mut self, needs: Needs) -> Option<TurnHash> {
@@ -494,7 +547,58 @@ impl<S: ReplaySim> ReplayDriver<S> {
                 DriverStep::Read
             }
             Needs::Finished(_) => DriverStep::Blocked,
-            Needs::All => DriverStep::Blocked,
+            Needs::All => {
+                if let Some(mut b) = self.live_bundle.take()
+                    && b.offset < b.ticks.len()
+                {
+                    let row = b.ticks[b.offset];
+                    let slots = b.slots;
+                    b.offset += 1;
+                    if b.offset < b.ticks.len() {
+                        self.live_bundle = Some(b);
+                    }
+                    self.tick_multi(&row[..slots], scratch, out);
+                    return DriverStep::Ticked;
+                }
+                match log.get(self.cursor) {
+                    Some(entry) => {
+                        self.cursor += 1;
+                        match entry {
+                            LogEntry::Bundle {
+                                first_tick: _,
+                                ctl,
+                                inputs,
+                            } => {
+                                for c in ctl {
+                                    self.apply_live_ctl(c, out);
+                                }
+                                let slots = inputs.len().clamp(1, usize::from(MAX_SEATS));
+                                let n_ticks = BUNDLE_TICKS as usize;
+                                let mut ticks =
+                                    vec![[TickInput::default(); MAX_SEATS as usize]; n_ticks];
+                                for (s, frames) in
+                                    inputs.iter().take(usize::from(MAX_SEATS)).enumerate()
+                                {
+                                    for (t, inp) in frames.decode().take(n_ticks).enumerate() {
+                                        ticks[t][s] = inp;
+                                    }
+                                }
+                                self.live_bundle = Some(LiveBundleCursor {
+                                    ticks,
+                                    slots,
+                                    offset: 0,
+                                });
+                            }
+                            LogEntry::Ctl(ctl) => self.apply_live_ctl(ctl, out),
+                            LogEntry::Start(_)
+                            | LogEntry::OpenStart { .. }
+                            | LogEntry::Input { .. } => {}
+                        }
+                        DriverStep::Read
+                    }
+                    None => DriverStep::Blocked,
+                }
+            }
             Needs::Nothing => {
                 self.frames = None;
                 self.tick(TickInput::default(), scratch, out);
@@ -1419,6 +1523,633 @@ mod tests {
             }
         }
         (tables, init, file, ref_hashes)
+    }
+
+    /// A real `sim::Sim` Live Trial driven by a hand-built canonical bundle log
+    /// (`BUNDLE_TICKS`-tick bundles, exactly the shape the sequencer writes), plus a reference
+    /// `Lockstep` that consumes the same log so replay playback can be checked tick-for-tick.
+    /// Returns `(tables, init, file, end_tick, end_hash)`; `file.replay.log` is the full log.
+    fn record_real_live_replay(bundles: u32) -> (Arc<Tables>, MatchInit, ReplayFile, u32, u64) {
+        let tables = explosive_tables();
+        let mut level = Level::flat(256, 160);
+        level.spawns = vec![(80, 158), (176, 158)];
+        let mut config = MatchConfig::duel();
+        config.mode = sim::MatchMode::Live;
+        let init = MatchInit {
+            seed: 9,
+            config: config.clone(),
+            level,
+            seats: vec![
+                SeatInit {
+                    team: TeamId(0),
+                    artificers: 1,
+                    spellbook: tables.default_spellbook.clone(),
+                    tombstone: TombstoneMask::SOLID,
+                },
+                SeatInit {
+                    team: TeamId(1),
+                    artificers: 1,
+                    spellbook: tables.default_spellbook.clone(),
+                    tombstone: TombstoneMask::SOLID,
+                },
+            ],
+        };
+
+        // Canonical live log: one `Bundle` per `BUNDLE_TICKS` ticks for two seats, exactly the
+        // shape `RoomCore::close_live_bundle` writes. A down Artificer is never involved, so
+        // neutral frames keep the match running without an early outcome.
+        let neutral = Frames::encode(&vec![TickInput::default(); BUNDLE_TICKS as usize]);
+        let log: Vec<LogEntry> = (0..bundles)
+            .map(|i| LogEntry::Bundle {
+                first_tick: i * BUNDLE_TICKS,
+                ctl: Vec::new(),
+                inputs: vec![neutral.clone(), neutral.clone()],
+            })
+            .collect();
+
+        // Reference: a fresh Lockstep consuming the same canonical log to exhaustion.
+        let ref_sim = Sim::new(tables.clone(), &init).expect("ref sim");
+        let mut ref_ls = Lockstep::new(ref_sim, 0, Vec::new());
+        for (i, entry) in log.iter().enumerate() {
+            ref_ls.on_log(i as u32 + 1, entry.clone()).expect("ref log");
+        }
+        let mut scratch = Vec::new();
+        while ref_ls.advance(10_000, &mut scratch) > 0 {}
+        let ref_end = ref_ls.sim().tick_count();
+        let ref_hash = ref_ls.sim().clone().state_hash();
+
+        let level_blob = b"synthetic-live-level".to_vec();
+        let level_hash = BlobHash::of(&level_blob);
+        let start = MatchStart {
+            seed: init.seed,
+            config,
+            level: level_hash,
+            seats: init
+                .seats
+                .iter()
+                .map(|s| SeatStart {
+                    team: s.team,
+                    artificers: s.artificers,
+                    spellbook: s.spellbook.clone(),
+                    tombstone: s.tombstone,
+                    skin: None,
+                })
+                .collect(),
+        };
+        let file = ReplayFile {
+            sim_version: SIM_VERSION,
+            content_hash: tables.content_hash,
+            summary: ReplaySummary {
+                map_title: "Live Arena".into(),
+                total_ticks: ref_end,
+                ..ReplaySummary::default()
+            },
+            replay: Replay {
+                sim_id: sim::sim_id(tables.content_hash),
+                start,
+                blobs: vec![(level_hash, level_blob)],
+                log,
+                turn_hashes: Vec::new(),
+            },
+        };
+        (tables, init, file, ref_end, ref_hash)
+    }
+
+    fn index_then_seek(player: &mut ReplayPlayer<Sim>, tick: u32) -> u32 {
+        let mut steps = 0;
+        while !player.is_indexed() {
+            player.step_index(600);
+            steps += 1;
+            assert!(steps < 5_000, "indexing must terminate");
+        }
+        player.seek(tick).expect("seek")
+    }
+
+    /// Round-trips a replay through the real file codec (encode, decode, validate) as a save and
+    /// reload would, so a test exercises the same path and limits the game does.
+    fn through_codec(file: ReplayFile) -> ReplayFile {
+        let bytes = encode_replay_file(&file).expect("encode replay file");
+        decode_replay_file(&bytes, &mut |_h, _b| Ok(())).expect("decode replay file")
+    }
+
+    // Regression: a saved Live Trial replay used to play back as zero ticks because the replay
+    // driver blocked on `Needs::All` instead of consuming its `Bundle` entries.
+    #[test]
+    fn live_replay_plays_every_tick_not_zero() {
+        let (tables, init, file, ref_end, ref_hash) = record_real_live_replay(5);
+        assert!(ref_end >= BUNDLE_TICKS, "the short live match actually ran");
+        let file = through_codec(file);
+        let opened = open_replay(file, tables.content_hash, KeyframeBudget::Desktop, |_r| {
+            Sim::new(tables.clone(), &init).map_err(|e| format!("{e:?}"))
+        })
+        .expect("opens");
+        let OpenedReplay::Playable(mut player) = opened else {
+            panic!("a live replay of the rules in force must play");
+        };
+        assert_eq!(
+            index_then_seek(&mut player, ref_end),
+            ref_end,
+            "live replay must play through every recorded tick, not stop at zero"
+        );
+        assert_eq!(player.current_tick(), ref_end);
+        assert_eq!(
+            player.sim_mut().state_hash(),
+            ref_hash,
+            "live replay playback must match the recorded match bit-for-bit"
+        );
+    }
+
+    // Regression: the client compacts its live log during a long match; the saved replay must
+    // still carry every entry (via `recording_log`), not just the resident tail.
+    #[test]
+    fn live_replay_survives_log_compaction() {
+        let (tables, init, file, _ref_end, _ref_hash) = record_real_live_replay(300);
+        let mut log = file.replay.log.clone();
+        // A seat leaving near the end, carried through the whole pipeline.
+        if let Some(LogEntry::Bundle { ctl, .. }) = log.last_mut() {
+            ctl.push(Ctl::Concede(SeatId(1)));
+        }
+
+        // A client-side Lockstep compacts its live log (`cursor >= 256`) as it plays.
+        let client_sim = Sim::new(tables.clone(), &init).expect("client sim");
+        let mut client = Lockstep::new(client_sim, 0, Vec::new());
+        for (i, entry) in log.iter().enumerate() {
+            client
+                .on_log(i as u32 + 1, entry.clone())
+                .expect("client log");
+        }
+        let mut scratch = Vec::new();
+        while client.advance(10_000, &mut scratch) > 0 {}
+        // The client, having consumed the whole log (incl. the Concede), is the reference.
+        let end = client.sim().tick_count();
+        let hash = client.sim().clone().state_hash();
+
+        // Saving from the resident log alone (the old bug) would drop the compacted prefix.
+        assert!(
+            client.log().len() < log.len(),
+            "the live log must compact so this exercises the bug"
+        );
+        assert!(
+            client.recording_complete(),
+            "a from-Start recording stays complete"
+        );
+        let recording = client.recording_log();
+        assert_eq!(
+            recording, log,
+            "the recording log must retain the whole canonical log, in order"
+        );
+
+        // Save it through the real file codec, then play it back: every tick to the real end,
+        // bit-for-bit, after a seat left.
+        let saved = through_codec(ReplayFile {
+            summary: ReplaySummary {
+                total_ticks: end,
+                ..file.summary.clone()
+            },
+            replay: Replay {
+                log: recording,
+                ..file.replay.clone()
+            },
+            ..file.clone()
+        });
+        let opened = open_replay(saved, tables.content_hash, KeyframeBudget::Desktop, |_r| {
+            Sim::new(tables.clone(), &init).map_err(|e| format!("{e:?}"))
+        })
+        .expect("opens");
+        let OpenedReplay::Playable(mut player) = opened else {
+            panic!("playable");
+        };
+        assert_eq!(index_then_seek(&mut player, end), end);
+        assert_eq!(player.sim_mut().state_hash(), hash);
+    }
+
+    fn two_seat_live() -> (Arc<Tables>, MatchInit) {
+        let tables = explosive_tables();
+        let mut level = Level::flat(256, 160);
+        level.spawns = vec![(80, 158), (176, 158)];
+        let mut config = MatchConfig::duel();
+        config.mode = sim::MatchMode::Live;
+        let seat = |team| SeatInit {
+            team: TeamId(team),
+            artificers: 1,
+            spellbook: tables.default_spellbook.clone(),
+            tombstone: TombstoneMask::SOLID,
+        };
+        let init = MatchInit {
+            seed: 9,
+            config,
+            level,
+            seats: vec![seat(0), seat(1)],
+        };
+        (tables, init)
+    }
+
+    fn live_file(
+        tables: &Arc<Tables>,
+        init: &MatchInit,
+        log: Vec<LogEntry>,
+        total_ticks: u32,
+    ) -> ReplayFile {
+        let level_blob = b"synthetic-live-level".to_vec();
+        let level_hash = BlobHash::of(&level_blob);
+        let start = MatchStart {
+            seed: init.seed,
+            config: init.config.clone(),
+            level: level_hash,
+            seats: init
+                .seats
+                .iter()
+                .map(|s| SeatStart {
+                    team: s.team,
+                    artificers: s.artificers,
+                    spellbook: s.spellbook.clone(),
+                    tombstone: s.tombstone,
+                    skin: None,
+                })
+                .collect(),
+        };
+        ReplayFile {
+            sim_version: SIM_VERSION,
+            content_hash: tables.content_hash,
+            summary: ReplaySummary {
+                map_title: "Live Arena".into(),
+                total_ticks,
+                ..ReplaySummary::default()
+            },
+            replay: Replay {
+                sim_id: sim::sim_id(tables.content_hash),
+                start,
+                blobs: vec![(level_hash, level_blob)],
+                log,
+                turn_hashes: Vec::new(),
+            },
+        }
+    }
+
+    // `Lockstep` and `ReplayDriver` now read the canonical log in two places. Hold them together:
+    // the same log, incl. a seat leaving and a respawn, must reach the same state through both.
+    #[test]
+    fn lockstep_and_replay_driver_read_the_same_log() {
+        let (tables, init) = two_seat_live();
+        let left = TickInput {
+            buttons: 1,
+            ..TickInput::default()
+        };
+        let respawn = TickInput {
+            act: Some(Act::Respawn { x: 40, y: 158 }),
+            ..TickInput::default()
+        };
+        let mut log = Vec::new();
+        for i in 0..8u32 {
+            let mut ctl = Vec::new();
+            if i == 3 {
+                ctl.push(Ctl::SeatLeft(SeatId(1)));
+            }
+            let s0 = if i == 2 {
+                Frames::encode(&[respawn, left])
+            } else {
+                Frames::encode(&[left, TickInput::default()])
+            };
+            let s1 = Frames::encode(&[TickInput::default(); BUNDLE_TICKS as usize]);
+            log.push(LogEntry::Bundle {
+                first_tick: i * BUNDLE_TICKS,
+                ctl,
+                inputs: vec![s0, s1],
+            });
+        }
+
+        // Reference: drive the log through a Lockstep to exhaustion.
+        let mut ls = Lockstep::new(Sim::new(tables.clone(), &init).unwrap(), 0, Vec::new());
+        for (i, e) in log.iter().enumerate() {
+            ls.on_log(i as u32 + 1, e.clone()).unwrap();
+        }
+        let mut ev = Vec::new();
+        while ls.advance(10_000, &mut ev) > 0 {}
+        let (end, hash) = (ls.sim().tick_count(), ls.sim().clone().state_hash());
+
+        // The same log through ReplayDriver (saved and reloaded via the real codec) must reach
+        // the identical state.
+        let file = through_codec(live_file(&tables, &init, log, end));
+        let opened = open_replay(file, tables.content_hash, KeyframeBudget::Desktop, |_r| {
+            Sim::new(tables.clone(), &init).map_err(|e| format!("{e:?}"))
+        })
+        .expect("opens");
+        let OpenedReplay::Playable(mut player) = opened else {
+            panic!("playable");
+        };
+        assert_eq!(index_then_seek(&mut player, end), end);
+        assert_eq!(
+            player.sim_mut().state_hash(),
+            hash,
+            "Lockstep and ReplayDriver must read the same log to the same state"
+        );
+    }
+
+    // Task 3: who holds a complete recording, decided by how the driver was built. A session
+    // built from the match Start (`Lockstep::new`) holds the whole log — this is a player, and
+    // also a delayed viewer, which replays from Start. A session restored mid-match from a donor
+    // snapshot (`from_snapshot` — an Open-Session reload, a donor-snapshot reconnect) never saw
+    // the prefix, so the client refuses to offer it as a whole replay. (A viewer that falls too
+    // far behind is cut off with a desync rather than a snapshot; that is gated separately by the
+    // real-outcome check, exercised in `a_viewer_is_offered_only_once_the_ending_arrives`.)
+    #[test]
+    fn a_from_start_recording_is_complete_a_snapshot_restore_is_not() {
+        let (tables, init) = two_seat_live();
+        // From the Start (no owned seats here — a delayed viewer that followed from the Start).
+        let from_start = Lockstep::new(Sim::new(tables.clone(), &init).unwrap(), 0, Vec::new());
+        assert!(
+            from_start.recording_complete(),
+            "a session built from the Start holds the whole log"
+        );
+        // Restored from a donor snapshot — even at a low seq, the constructor (not the seq)
+        // decides: the prefix was never seen.
+        for tail in [1u32, 500] {
+            let mid =
+                Lockstep::from_snapshot(Sim::new(tables.clone(), &init).unwrap(), tail, Vec::new());
+            assert!(
+                !mid.recording_complete(),
+                "a snapshot-restored session (tail={tail}) never saw the prefix"
+            );
+            assert!(mid.recording_log().is_empty());
+        }
+    }
+
+    // Task 3 condition: a viewer (offered a replay only like a player — iff complete) must get
+    // the offer only once the ending has reached them after the five-second delay, never earlier.
+    // The offer gate is `finished() && recording_complete()`; the delay is just when the ending
+    // bundle arrives in the viewer's delayed stream. Here a `Concede` ends the match: before it
+    // the recording is already complete but NOT finished (so not offered); only once it arrives
+    // does the viewer become offerable.
+    #[test]
+    fn a_viewer_is_offered_only_once_the_ending_arrives() {
+        let (tables, init) = two_seat_live();
+        let start = live_file(&tables, &init, Vec::new(), 0).replay.start;
+        let sim = crate::testkit::FakeSim::from_start(&start, crate::testkit::FakeRules::default());
+        // A viewer owns no seat; it followed from the Start, so the recording is complete.
+        let mut viewer = Lockstep::new(sim, 0, Vec::new());
+        let neutral = Frames::encode(&vec![TickInput::default(); BUNDLE_TICKS as usize]);
+        let mut scratch = Vec::new();
+        let mut seq = 1u32;
+        // The delayed stream so far: the match is running, the ending has not reached the viewer.
+        for i in 0..6u32 {
+            viewer
+                .on_log(
+                    seq,
+                    LogEntry::Bundle {
+                        first_tick: i * BUNDLE_TICKS,
+                        ctl: Vec::new(),
+                        inputs: vec![neutral.clone(), neutral.clone()],
+                    },
+                )
+                .unwrap();
+            seq += 1;
+        }
+        while viewer.advance(10_000, &mut scratch) > 0 {}
+        assert!(
+            viewer.recording_complete(),
+            "a from-Start viewer holds the whole log so far"
+        );
+        assert!(
+            viewer.outcome().is_none(),
+            "the ending has not reached the delayed viewer yet, so it is not offered"
+        );
+
+        // The ending reaches the viewer: a seat concedes, deciding the match.
+        viewer
+            .on_log(
+                seq,
+                LogEntry::Bundle {
+                    first_tick: 6 * BUNDLE_TICKS,
+                    ctl: vec![Ctl::Concede(SeatId(1))],
+                    inputs: vec![neutral.clone(), neutral.clone()],
+                },
+            )
+            .unwrap();
+        while viewer.advance(10_000, &mut scratch) > 0 {}
+        assert!(
+            viewer.outcome().is_some(),
+            "now the ending has arrived, so the viewer is finished"
+        );
+        assert!(
+            viewer.recording_complete(),
+            "and its recording is complete, so now — and only now — it may be offered"
+        );
+    }
+
+    // Task 2: at the replay file's entry cap there must be no gap — a recording that cannot be
+    // whole and within-limit is marked incomplete (chunks freed), never offered. Uses the cheap
+    // `FakeSim` so the ~400k ticks it takes to cross the cap stay fast.
+    #[test]
+    fn a_recording_past_the_file_cap_is_marked_incomplete() {
+        let (tables, init) = two_seat_live();
+        let start = live_file(&tables, &init, Vec::new(), 0).replay.start;
+        let sim = crate::testkit::FakeSim::from_start(&start, crate::testkit::FakeRules::default());
+        assert!(sim.is_live(), "a Live start yields a live FakeSim");
+        let mut ls = Lockstep::new(sim, 0, Vec::new());
+        let cap = crate::replay_file::MAX_LOG_ENTRIES as u32;
+        let neutral = Frames::encode(&vec![TickInput::default(); BUNDLE_TICKS as usize]);
+        for i in 0..(cap + 600) {
+            ls.on_log(
+                i + 1,
+                LogEntry::Bundle {
+                    first_tick: i * BUNDLE_TICKS,
+                    ctl: Vec::new(),
+                    inputs: vec![neutral.clone(), neutral.clone()],
+                },
+            )
+            .unwrap();
+        }
+        let mut scratch = Vec::new();
+        while ls.advance(50_000, &mut scratch) > 0 {}
+        assert!(
+            !ls.recording_complete(),
+            "past the file's entry cap the recording must be incomplete, not a silent partial"
+        );
+    }
+
+    // Task 2 measurement (documents why the recording buffer is stored encoded): the longest
+    // measured Live Trial (247 s), six seats, everybody moving so run-length coding never helps.
+    #[test]
+    fn live_recording_buffer_stays_small_when_encoded() {
+        use std::mem::size_of;
+        let seats = 6usize;
+        let bundles = (247 * sim::TICKS_PER_SECOND) / BUNDLE_TICKS;
+        let mut log: Vec<LogEntry> = Vec::with_capacity(bundles as usize);
+        for i in 0..bundles {
+            let first_tick = i * BUNDLE_TICKS;
+            let inputs: Vec<Frames> = (0..seats)
+                .map(|s| {
+                    let runs: Vec<TickInput> = (0..BUNDLE_TICKS)
+                        .map(|t| TickInput {
+                            // Distinct every tick, so each 2-tick bundle holds two runs.
+                            buttons: ((first_tick + t + s as u32) & 0xff) as u8,
+                            ..TickInput::default()
+                        })
+                        .collect();
+                    Frames::encode(&runs)
+                })
+                .collect();
+            log.push(LogEntry::Bundle {
+                first_tick,
+                ctl: Vec::new(),
+                inputs,
+            });
+        }
+
+        // Decoded in-memory footprint (what a `Vec<LogEntry>` buffer would cost on the page).
+        let mut decoded = log.capacity() * size_of::<LogEntry>();
+        for e in &log {
+            if let LogEntry::Bundle { ctl, inputs, .. } = e {
+                decoded += ctl.capacity() * size_of::<Ctl>();
+                decoded += inputs.capacity() * size_of::<Frames>();
+                for f in inputs {
+                    decoded += f.0.capacity() * size_of::<(TickInput, u16)>();
+                }
+            }
+        }
+        let encoded = crate::encode(&log).len();
+        let mib = |b: usize| b as f64 / (1024.0 * 1024.0);
+        println!(
+            "live recording (247s, 6 seats moving): entries={} size_of(LogEntry)={}B decoded={:.2}MiB encoded={:.2}MiB",
+            log.len(),
+            size_of::<LogEntry>(),
+            mib(decoded),
+            mib(encoded),
+        );
+        // The encoded buffer we actually keep is comfortably under the 3 MiB budget, and the
+        // decoded form would have exceeded it — which is why the buffer is stored encoded.
+        assert!(
+            encoded < 3 * 1024 * 1024,
+            "encoded buffer must stay small: {encoded}"
+        );
+        assert!(decoded > encoded, "encoding must shrink the footprint");
+    }
+
+    // A live recording's bundles are contiguous from tick 0; a gap or a first tick far ahead is
+    // refused on import. A seat leaving is a `ctl` inside a bundle, not a skipped tick, so honest
+    // recordings pass.
+    #[test]
+    fn live_bundles_contiguous_accepts_honest_rejects_gaps() {
+        use crate::replay_file::live_bundles_contiguous;
+        let n = Frames::encode(&vec![TickInput::default(); BUNDLE_TICKS as usize]);
+        let bundle = |ft, ctl: Vec<Ctl>| LogEntry::Bundle {
+            first_tick: ft,
+            ctl,
+            inputs: vec![n.clone(), n.clone()],
+        };
+        // Honest, including a seat leaving mid-match.
+        let honest = vec![
+            bundle(0, Vec::new()),
+            bundle(BUNDLE_TICKS, vec![Ctl::Concede(SeatId(1))]),
+            bundle(BUNDLE_TICKS * 2, Vec::new()),
+        ];
+        assert!(live_bundles_contiguous(&honest));
+        // A gap in the ticks.
+        assert!(!live_bundles_contiguous(&[
+            bundle(0, Vec::new()),
+            bundle(BUNDLE_TICKS * 3, Vec::new())
+        ]));
+        // A first tick far ahead.
+        assert!(!live_bundles_contiguous(&[bundle(100, Vec::new())]));
+        // Turn-Based (no bundles) is trivially contiguous.
+        assert!(live_bundles_contiguous(&[]));
+    }
+
+    // A hostile Live file whose bundle carries an input for a seat that isn't in the match (here a
+    // Respawn in a third slot of a two-seat trial) plays without panic — the sim rejects the bad
+    // pick, as it would live — and still reaches the real end.
+    #[test]
+    fn a_respawn_for_a_missing_seat_plays_without_panic() {
+        let (tables, init) = two_seat_live();
+        let neutral = Frames::encode(&vec![TickInput::default(); BUNDLE_TICKS as usize]);
+        let rogue = Frames::encode(&[
+            TickInput {
+                act: Some(Act::Respawn { x: 10, y: 150 }),
+                ..TickInput::default()
+            },
+            TickInput::default(),
+        ]);
+        let mut log = Vec::new();
+        for i in 0..6u32 {
+            // Slot 2 is not a seat in this two-seat match; the sim must ignore/reject it.
+            let inputs = if i == 2 {
+                vec![neutral.clone(), neutral.clone(), rogue.clone()]
+            } else {
+                vec![neutral.clone(), neutral.clone()]
+            };
+            log.push(LogEntry::Bundle {
+                first_tick: i * BUNDLE_TICKS,
+                ctl: Vec::new(),
+                inputs,
+            });
+        }
+        // Reference end from a Lockstep consuming the same log.
+        let mut ls = Lockstep::new(Sim::new(tables.clone(), &init).unwrap(), 0, Vec::new());
+        for (i, e) in log.iter().enumerate() {
+            ls.on_log(i as u32 + 1, e.clone()).unwrap();
+        }
+        let mut ev = Vec::new();
+        while ls.advance(10_000, &mut ev) > 0 {}
+        let (end, hash) = (ls.sim().tick_count(), ls.sim().clone().state_hash());
+
+        let file = through_codec(live_file(&tables, &init, log, end));
+        let opened = open_replay(file, tables.content_hash, KeyframeBudget::Desktop, |_r| {
+            Sim::new(tables.clone(), &init).map_err(|e| format!("{e:?}"))
+        })
+        .expect("opens");
+        let OpenedReplay::Playable(mut player) = opened else {
+            panic!("playable");
+        };
+        assert_eq!(index_then_seek(&mut player, end), end);
+        assert_eq!(player.sim_mut().state_hash(), hash);
+    }
+
+    // A Live replay from another build opens as an advisory summary, exactly like a Turn-Based
+    // one — it never tries to play on mismatched rules.
+    #[test]
+    fn an_incompatible_live_replay_opens_as_a_summary() {
+        let (tables, _init, file, _end, _hash) = record_real_live_replay(5);
+        let wrong_hash = tables.content_hash ^ 0x5151_5151_5151_5151;
+        let opened = open_replay(file, wrong_hash, KeyframeBudget::Desktop, |_r| {
+            Err::<Sim, _>("must not build an incompatible replay".to_owned())
+        })
+        .expect("opens as summary");
+        assert!(
+            matches!(opened, OpenedReplay::Incompatible(_)),
+            "a Live replay from another build shows a summary, like a Turn-Based one"
+        );
+    }
+
+    // Regression (Astra): a long legitimate Live match — ~25 minutes, six seats, everybody
+    // neutral — fits the 4 MiB file but not the 64 MiB decode budget, so it must be refused by
+    // the importer rather than saved as a file or code that can never re-open.
+    #[test]
+    fn a_very_long_live_recording_exceeds_the_decode_budget() {
+        let (tables, init) = two_seat_live();
+        let neutral = Frames::encode(&vec![TickInput::default(); BUNDLE_TICKS as usize]);
+        let bundles = 45_000u32; // ~25 min at BUNDLE_TICKS per bundle, 60 Hz
+        let log: Vec<LogEntry> = (0..bundles)
+            .map(|i| LogEntry::Bundle {
+                first_tick: i * BUNDLE_TICKS,
+                ctl: Vec::new(),
+                inputs: vec![neutral.clone(); 6],
+            })
+            .collect();
+        let file = live_file(&tables, &init, log, bundles * BUNDLE_TICKS);
+        let bytes = encode_replay_file(&file).expect("encodes within the 4 MiB file cap");
+        assert!(
+            bytes.len() <= crate::replay_file::MAX_REPLAY_FILE_BYTES,
+            "the encoded file fits: {} bytes",
+            bytes.len()
+        );
+        let decoded = decode_replay_file(&bytes, &mut |_h, _d| Ok(()));
+        assert!(
+            matches!(
+                decoded,
+                Err(crate::replay_file::ReplayFileError::DecodeBudgetExceeded { .. })
+            ),
+            "a long live recording must be refused by the decode budget: {decoded:?}"
+        );
     }
 
     #[test]

@@ -3161,7 +3161,18 @@ impl Net {
                 }
             })
             .collect();
-        let has_replay = self.recorded_start.borrow().is_some();
+        // The stricter whole-and-finished rule is new, and applies to Live Trials only — the one
+        // mode whose log is compacted and whose viewers/snapshots can hold a partial recording.
+        // Turn-Based is unchanged: a match that ended in a desync stays saveable as it is today.
+        // For Live: offer a replay only if the page holds the whole log (a player, or a viewer
+        // who followed from the Start — not a snapshot restore or a run past the file's cap) AND
+        // the match reached a real result (a desync — a slow viewer cut off at the delay
+        // deadline, or a mid-trial minority ejection — has no outcome and is not offered).
+        let has_replay = self.recorded_start.borrow().is_some()
+            && self.session.lockstep().is_some_and(|l| {
+                !l.is_live()
+                    || (l.outcome().is_some() && l.desync().is_none() && l.recording_complete())
+            });
         let highlight = Some(highlight(&rows, &cast_log));
         Some(PostMatchFacts {
             gave_up: false,
@@ -3182,6 +3193,14 @@ impl Net {
         // Zero budget cannot tick the world or consume another input. Lockstep
         // still withholds unconfirmed, speculative hashes.
         ls.advance(0, &mut Vec::new());
+        // Live Trials only: save a replay only for a match that reached a real result with the
+        // whole log from the Start — a desync (no trustworthy result) or a partial recording is
+        // not a whole replay. Turn-Based is unchanged (a desync match stays saveable as today).
+        if ls.is_live()
+            && !(ls.outcome().is_some() && ls.desync().is_none() && ls.recording_complete())
+        {
+            return;
+        }
         let Some(m) = self.m.as_ref() else {
             return;
         };
@@ -3194,10 +3213,13 @@ impl Net {
         let cast_log = ls.sim().cast_log(m);
         let map_title = crate::replay::builtin_level_title(recorded_start.start.level)
             .unwrap_or_else(|| "Custom Arena".into());
+        // A Live / Open-Session log is compacted during play; save the full recording log so
+        // the replay keeps every tick from the start, not just the resident tail.
+        let log = ls.recording_log();
         let file = crate::replay::build_replay_file(
             &self.tables,
             &recorded_start,
-            ls.log(),
+            &log,
             ls.hash_trail(),
             &map_title,
             &m.names,
@@ -6256,6 +6278,355 @@ pub(crate) mod tests {
         guest.begin_match();
         assert!(host.is_live_match() && guest.is_live_match());
         (room_host, host, guest)
+    }
+
+    /// A real two-page Live Trial, saved through the actual client recording path and played
+    /// back deterministically. Regression: a saved Live replay used to play back as zero ticks
+    /// because the replay driver blocked on `Needs::All` instead of consuming its bundles.
+    #[test]
+    fn live_trial_replay_saves_and_plays_back_every_tick() {
+        let (mut room_host, mut host, mut guest) =
+            live_trial_room_with("RPLYLIVE", Some(900), &[], None);
+        let mut now = wall_ms();
+        let (mut a, mut b) = (HumanFrame::default(), HumanFrame::default());
+        for _ in 0..300 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.session.lockstep().map_or(0, |l| l.sim().tick_count()) >= 80 {
+                break;
+            }
+        }
+        assert!(host.session.lockstep().map_or(0, |l| l.sim().tick_count()) >= 40);
+        // End the match for real: the guest concedes, so the host's team wins with an outcome.
+        guest.session.concede(SeatId(1)).unwrap();
+        for _ in 0..600 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.finished() {
+                break;
+            }
+        }
+        assert!(host.finished(), "the conceded match must finish");
+        let (end, hash) = {
+            let ls = host.session.lockstep_mut().unwrap();
+            assert!(
+                ls.outcome().is_some() && ls.desync().is_none(),
+                "a real result"
+            );
+            (ls.sim().tick_count(), ls.sim_mut().world.state_hash())
+        };
+        host.record_completed_replay();
+        let file = crate::replay::latest_for_test();
+        assert_eq!(file.summary.total_ticks, end);
+        assert!(
+            !file.replay.log.is_empty(),
+            "the saved replay must carry the live bundle log"
+        );
+        // The player's way: save to a file, then re-open it through the real import path.
+        let bytes = net::replay::encode_replay_file(&file).expect("encode replay file");
+        let file = crate::replay::decode_replay_bytes(&bytes, &host.tables)
+            .expect("re-open the downloaded replay file");
+        let sim = crate::replay::build_sim_for_replay(&file.replay, &host.tables).unwrap();
+        let mut viewer =
+            net::replay::ReplayPlayer::new(file, sim, net::replay::KeyframeBudget::Desktop);
+        assert!(viewer.index_all().done);
+        assert_eq!(
+            viewer.seek(end).unwrap(),
+            end,
+            "a saved Live replay must play every tick to the end, not stop at zero"
+        );
+        assert_eq!(
+            viewer.sim_mut().state_hash(),
+            hash,
+            "replayed Live state must match the recorded match bit-for-bit"
+        );
+
+        // A tampered Live file is refused on the real import path, not played: a tick gap, and a
+        // dynamic-roster (Open Session) join the viewer doesn't support.
+        let base = crate::replay::latest_for_test();
+        let mut gapped = base.clone();
+        if let Some(proto::LogEntry::Bundle { first_tick, .. }) = gapped.replay.log.get_mut(1) {
+            *first_tick = first_tick.saturating_add(100);
+        }
+        let gb = net::replay::encode_replay_file(&gapped).expect("encode gapped");
+        assert!(
+            crate::replay::decode_replay_bytes(&gb, &host.tables).is_err(),
+            "a Live file with a tick gap must be refused on import"
+        );
+        let mut joined = base.clone();
+        let seat_start = Box::new(joined.replay.start.seats[0].clone());
+        if let Some(proto::LogEntry::Bundle { ctl, .. }) = joined.replay.log.get_mut(0) {
+            ctl.push(proto::Ctl::SeatJoined {
+                seat: SeatId(2),
+                start: seat_start,
+                at: None,
+            });
+        }
+        let jb = net::replay::encode_replay_file(&joined).expect("encode joined");
+        assert!(
+            crate::replay::decode_replay_bytes(&jb, &host.tables).is_err(),
+            "a Live file with a dynamic-roster join must be refused on import"
+        );
+    }
+
+    /// A player who reloads mid Live Trial reconnects with its seat token and replays from the
+    /// Start (the room gives a trial player the whole log, never a snapshot), so its recording is
+    /// complete and saves a whole replay. Regression for Task 3 of the saved-replay fix.
+    #[test]
+    fn live_trial_reload_saves_a_complete_replay() {
+        let (mut room_host, mut host, mut guest) =
+            live_trial_room_with("RPLYRLD", Some(900), &[], None);
+        let guest_token = guest.session.token().cloned().expect("guest seat token");
+        let mut a = HumanFrame::default();
+        let mut b = HumanFrame::default();
+        let mut now = wall_ms();
+        for _ in 0..200 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.session.lockstep().map_or(0, |l| l.sim().tick_count()) >= 60 {
+                break;
+            }
+        }
+
+        // Reload the guest tab: a fresh page reconnecting with the stored seat token.
+        let (peer_end, host_end) = Loopback::pair();
+        assert!(room_host.accept(host_end).is_some());
+        let mut reloaded = Net::new_with_token(
+            Link::Remote,
+            "RPLYRLD",
+            "Hecate",
+            TransportKind::Relay,
+            Some(guest_token),
+            once_transport(AnyTransport(Box::new(peer_end))),
+        );
+        pump_relay(&mut room_host, &mut [&mut host, &mut reloaded], 8);
+        reloaded.begin_match();
+        // Built from the replayed Start, the recording is already whole.
+        assert!(
+            reloaded
+                .session
+                .lockstep()
+                .is_some_and(|l| l.recording_complete()),
+            "a reloaded Live Trial player replays from Start, so its recording is complete"
+        );
+
+        // Catch up, then keep playing a little so it is live.
+        for _ in 0..600 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            reloaded.step(16, &mut b);
+            host.records.clear();
+            reloaded.records.clear();
+            if !reloaded.catching_up()
+                && reloaded
+                    .session
+                    .lockstep()
+                    .map_or(0, |l| l.sim().tick_count())
+                    >= 120
+            {
+                break;
+            }
+        }
+
+        // End the match for real: the host concedes, so the reloaded player wins with an outcome
+        // and saves its complete replay (a reload alone, with no result, is not saved).
+        host.session.concede(SeatId(0)).unwrap();
+        for _ in 0..600 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            reloaded.step(16, &mut b);
+            host.records.clear();
+            reloaded.records.clear();
+            if reloaded.finished() {
+                break;
+            }
+        }
+        assert!(
+            reloaded.finished(),
+            "the conceded match must finish for the reloaded player"
+        );
+        let ls = reloaded.session.lockstep().expect("reloaded lockstep");
+        assert!(
+            ls.outcome().is_some() && ls.desync().is_none(),
+            "a real result"
+        );
+        assert!(
+            ls.recording_complete(),
+            "a reloaded Live Trial player replays from Start, so its recording is complete"
+        );
+        let end = ls.sim().tick_count();
+        reloaded.record_completed_replay();
+        assert!(
+            crate::replay::has_latest_replay(),
+            "a complete reload recording must be saved as a replay"
+        );
+        let file = crate::replay::latest_for_test();
+        let bytes = net::replay::encode_replay_file(&file).expect("encode replay file");
+        let file = crate::replay::decode_replay_bytes(&bytes, &reloaded.tables)
+            .expect("re-open the downloaded replay file");
+        let sim = crate::replay::build_sim_for_replay(&file.replay, &reloaded.tables).unwrap();
+        let mut viewer =
+            net::replay::ReplayPlayer::new(file, sim, net::replay::KeyframeBudget::Desktop);
+        assert!(viewer.index_all().done);
+        assert_eq!(
+            viewer.seek(end).unwrap(),
+            end,
+            "the reloaded player's saved replay plays every tick to the end"
+        );
+    }
+
+    /// A Live Trial that ends in a desync (no trustworthy result) is never offered or saved as a
+    /// replay, even though the page holds the whole log from the Start.
+    #[test]
+    fn a_live_desync_is_not_offered_or_saved() {
+        let (mut room_host, mut host, mut guest) =
+            live_trial_room_with("RPLYDSY", Some(900), &[], None);
+        let mut now = wall_ms();
+        let (mut a, mut b) = (HumanFrame::default(), HumanFrame::default());
+        for _ in 0..200 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.session.lockstep().map_or(0, |l| l.sim().tick_count()) >= 40 {
+                break;
+            }
+        }
+        // The trial falls apart: a desync, with no outcome.
+        host.session.lockstep_mut().unwrap().on_desync(0);
+        assert!(host.finished(), "a desync finishes the match");
+        assert!(
+            host.session.lockstep().unwrap().outcome().is_none(),
+            "a desync has no result"
+        );
+        assert!(
+            host.session.lockstep().unwrap().recording_complete(),
+            "the page still holds the whole log from the Start"
+        );
+        assert!(
+            !host.post_match().is_some_and(|p| p.has_replay),
+            "a Live desync must not be offered as a replay"
+        );
+        host.record_completed_replay();
+        assert!(
+            !crate::replay::has_latest_replay(),
+            "a Live desync must not be saved"
+        );
+    }
+
+    /// Turn-Based is untouched by the Live replay rules: a match that ended in a desync still
+    /// saves and offers a replay, exactly as it does today.
+    #[test]
+    fn a_turn_based_desync_still_saves_a_replay() {
+        let mut c = Core::new();
+        quick_duel(&mut c, 0);
+        for _ in 0..400 {
+            c.tick(40);
+            if with_net(|n| n.session.lockstep().map_or(0, |l| l.sim().tick_count())).unwrap_or(0)
+                >= 30
+            {
+                break;
+            }
+        }
+        with_net(|n| {
+            assert!(!n.is_live_match(), "quick_duel is a Turn-Based match");
+            n.session.lockstep_mut().unwrap().on_desync(0);
+            assert!(n.session.lockstep().unwrap().desync().is_some());
+            assert!(n.finished(), "a desync finishes the match");
+            assert!(
+                n.post_match().is_some_and(|p| p.has_replay),
+                "a Turn-Based desync still offers a replay, as today"
+            );
+            n.record_completed_replay();
+        })
+        .unwrap();
+        assert!(
+            crate::replay::has_latest_replay(),
+            "a Turn-Based desync replay is still saved, unchanged from today"
+        );
+    }
+
+    /// Regression (Astra): a match too long to re-open (fits the 4 MiB file but not the 64 MiB
+    /// decode budget — ~25 min, six seats) is not offered as a file or code; the share window
+    /// opens to explain, and local Watch Replay still works. The log is built directly, not
+    /// played, so the test stays fast.
+    #[test]
+    fn a_match_too_long_to_round_trip_is_not_offered_for_export() {
+        let (mut room_host, mut host, mut guest) =
+            live_trial_room_with("RPLYBIG", Some(900), &[], None);
+        let mut a = HumanFrame::default();
+        let mut b = HumanFrame::default();
+        let mut now = wall_ms();
+        for _ in 0..200 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.session.lockstep().map_or(0, |l| l.sim().tick_count()) >= 40 {
+                break;
+            }
+        }
+        guest.session.concede(SeatId(1)).unwrap();
+        for _ in 0..600 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.finished() {
+                break;
+            }
+        }
+        host.record_completed_replay();
+        // Pad the real recording directly to ~25 min of six-seat neutral bundles.
+        let mut file = crate::replay::latest_for_test();
+        let neutral = proto::Frames::encode(&[TickInput::default(); 2]);
+        file.replay.log = (0..45_000u32)
+            .map(|i| proto::LogEntry::Bundle {
+                first_tick: i * 2,
+                ctl: Vec::new(),
+                inputs: vec![neutral.clone(); 6],
+            })
+            .collect();
+        file.summary.total_ticks = 90_000;
+        crate::replay::store_latest_replay(file, vec![SeatId(0)]);
+
+        // Neither a code nor a file is offered; the share window opens to say why.
+        let export = crate::replay::handle_replay_op(&ui::ReplayOp::ExportLatest, false);
+        assert!(
+            matches!(export.as_slice(), [UiAction::ReplayTooLongToShare]),
+            "a match too long to re-open must not be exported: {export:?}"
+        );
+        let download = crate::replay::handle_replay_op(&ui::ReplayOp::DownloadFile, false);
+        assert!(
+            matches!(download.as_slice(), [UiAction::ReplayTooLongToShare]),
+            "a match too long to re-open must not download a file: {download:?}"
+        );
+        // Local Watch Replay still works — it never needs to re-decode.
+        let watch = crate::replay::handle_replay_op(&ui::ReplayOp::OpenLatest, false);
+        assert!(
+            matches!(watch.as_slice(), [UiAction::ReplayFacts(_)]),
+            "Watch Replay must still open a too-long match locally: {watch:?}"
+        );
     }
 
     /// A slow device (4 frames a second, found in a software-rendered P2P walk) keeps pace with
