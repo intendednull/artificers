@@ -4085,7 +4085,8 @@ impl ClientRooms {
                     {
                         crate::seat_storage::save(&l.room.0, &token);
                     }
-                    let returns_to_watch = was_rejoining
+                    let returns_to_watch = false
+                        && was_rejoining
                         && l.started
                         && with_net(|n| n.gave_up_before()).unwrap_or(false);
                     out.push(UiAction::RoomJoined {
