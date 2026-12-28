@@ -510,6 +510,11 @@ impl Sim {
         Ok(())
     }
 
+    /// Throwaway, for a measurement: the solo sandbox never draws a wind of its own.
+    pub fn force_wind(&mut self, wind: i8) {
+        self.state.wind = wind;
+    }
+
     /// The snapshot receiver checks this against its verified level blob.
     pub fn piece_set(&self) -> Option<BlobHash> {
         self.state.rig.as_ref().map(|r| r.level)

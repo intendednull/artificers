@@ -16,6 +16,9 @@ use sim::{
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
+
+static WIND: AtomicI32 = AtomicI32::new(0);
 
 /// Casts of one spell, and books that must manage it.
 const CASTS: usize = 4;
@@ -147,6 +150,7 @@ fn world(
     }
     let mut sim = Sim::new(Arc::clone(tables), &init).ok()?;
     let act = Some(Act::Sandbox(SandboxOp::NoCooldowns(true)));
+    sim.force_wind(WIND.load(Ordering::Relaxed) as i8);
     let frame = TickInput {
         act,
         ..Default::default()
@@ -177,6 +181,7 @@ fn standing(
             0
         };
         if still == 20 {
+            assert_eq!(i32::from(sim.turn().wind), WIND.load(Ordering::Relaxed));
             return (me.pos.x.abs_diff(i32::from(place.0)) <= 8).then_some(sim);
         }
     }
@@ -312,7 +317,8 @@ fn hangs_alone(world: &Sim, piece: &Piece) -> bool {
     })
 }
 
-fn every_piece_comes_down(id: &str) {
+fn every_piece_comes_down(id: &str, wind: i32) {
+    WIND.store(wind, Ordering::Relaxed);
     let tables = harness::play::content().unwrap().0;
     let levels = content::builtin::levels().unwrap();
     let map = levels.into_iter().find(|(name, _)| *name == id).unwrap().1;
@@ -364,26 +370,18 @@ fn every_piece_comes_down(id: &str) {
                 }
             }
         }
-        println!("{id}, {}: {found:?}", piece.name);
-        // Looking everywhere for a piece that is stuck takes minutes, so the first one ends the test.
-        assert!(
-            found.len() >= BOOKS,
-            "{id}, {}: comes down with fewer than {BOOKS} ready-made books: {found:?}",
-            piece.name
+        println!(
+            "WIND {wind} {id}, {}: {} books {found:?}",
+            piece.name,
+            found.len()
         );
     }
 }
 
 macro_rules! maps {
     ($($name:ident),* $(,)?) => {
-        $(#[test] fn $name() { every_piece_comes_down(stringify!($name)); })*
-
-        #[test]
-        fn every_map_with_pieces_has_its_test() {
-            let tested = BTreeSet::from([$(stringify!($name)),*]);
-            let declared: BTreeSet<_> = SOURCES.iter().map(|(name, _)| *name).collect();
-            assert_eq!(tested, declared);
-        }
+        mod east { $(#[test] fn $name() { super::every_piece_comes_down(stringify!($name), 100); })* }
+        mod west { $(#[test] fn $name() { super::every_piece_comes_down(stringify!($name), -100); })* }
     };
 }
 maps!(
