@@ -3,7 +3,7 @@
 use proto::{BotKind, LevelAck, LobbyOp, LobbyState, SeatKind};
 use sim::{Calamity, SeatId, TeamId};
 
-use super::live_mode::{LiveMode, WORDS, note};
+use super::live_mode::{LiveMode, WORDS, lives, note};
 use super::{Modal, NodeExt, Pending, Screen, UiModel, View, opt};
 use crate::ids::{self, QaId};
 use crate::{P2pError, P2pEvent, P2pOp, Role, RoomTransport, TransportState, UiEffect, UiNode};
@@ -275,8 +275,8 @@ fn rules_summary(c: &sim::MatchConfig) -> String {
             "Sudden Death Off"
         };
         return match LiveMode::of(c) {
-            Some(LiveMode::Crown) => format!("3 lives · take the leader's · {sd}"),
-            _ => format!("Real time · {} lives · {sd}", sim::LIVE_TRIAL_LIVES),
+            Some(LiveMode::Crown) => format!("{} lives · take the leader's · {sd}", lives(c)),
+            _ => format!("Real time · {} lives · {sd}", lives(c)),
         };
     }
     let turn = match c.phase_ticks.action {
@@ -696,11 +696,15 @@ impl UiModel {
         }]
     }
 
+    fn created_live_mode(&self) -> Option<LiveMode> {
+        LiveMode::by_name(MODES.get(usize::from(self.lobby.create_mode))?)
+    }
+
     fn create_match_mode(&self) -> sim::MatchMode {
         match self.lobby.create_mode {
+            _ if self.created_live_mode().is_some() => sim::MatchMode::Live,
             1 => sim::MatchMode::Squad,
             2 => sim::MatchMode::FreeForAll,
-            3 | 4 => sim::MatchMode::Live,
             _ => sim::MatchMode::Duel,
         }
     }
@@ -941,21 +945,34 @@ impl UiModel {
         } else if seat == Some(lobby.admin)
             && !lobby.started
             && matches!(kind, RoomKind::Local | RoomKind::Relay | RoomKind::P2pHost)
-            && let Some(slot) = self.preferred_map
-            && let Some(doc) = self.maps.get(slot).cloned()
         {
-            let hash = sim::BlobHash::of(&doc.to_bytes());
-            map_name = format!("Custom {}: {}", slot + 1, doc.name);
-            out.push(UiEffect::Lobby(LobbyOp::SetLevel(hash)));
             let mut cfg = lobby.config.clone();
-            if kind == RoomKind::Relay && pending == Some(Pending::Create) {
+            let created = pending == Some(Pending::Create) && kind != RoomKind::Local;
+            if created && kind == RoomKind::Relay {
                 cfg.mode = self.create_match_mode();
             }
-            let grav = doc.gravity_preset();
-            let wind = doc.wind_preset();
-            if cfg.gravity != grav || cfg.wind != wind {
-                cfg.gravity = grav;
-                cfg.wind = wind;
+            let mut changed = false;
+            // `CreateRoom` carries the mode alone. The room needs the rules of this one, too.
+            if created && let Some(mode) = self.created_live_mode() {
+                let before = cfg.live_rules;
+                mode.set(&mut cfg);
+                changed = cfg.live_rules != before;
+            }
+            if let Some(slot) = self.preferred_map
+                && let Some(doc) = self.maps.get(slot).cloned()
+            {
+                let hash = sim::BlobHash::of(&doc.to_bytes());
+                map_name = format!("Custom {}: {}", slot + 1, doc.name);
+                out.push(UiEffect::Lobby(LobbyOp::SetLevel(hash)));
+                let grav = doc.gravity_preset();
+                let wind = doc.wind_preset();
+                if cfg.gravity != grav || cfg.wind != wind {
+                    cfg.gravity = grav;
+                    cfg.wind = wind;
+                    changed = true;
+                }
+            }
+            if changed {
                 out.push(UiEffect::Lobby(LobbyOp::SetConfig(cfg)));
             }
         }
@@ -1791,11 +1808,15 @@ impl UiModel {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_room_code_input, normalise_room_code};
+    use super::{LiveMode, WORDS, extract_room_code_input, normalise_room_code, note};
+    use crate::model::hud::tests::two_player_lobby;
     use crate::shell::HeadlessShell;
-    use crate::{Catalog, TransportState, UiAction, UiModel, ids};
-    use proto::{BotKind, ConnId, LevelAck, LobbySeat, LobbyState, RoomCode, SeatId, SeatKind};
+    use crate::{Catalog, TransportState, UiAction, UiEffect, UiModel, ids};
+    use proto::{
+        BotKind, ConnId, LevelAck, LobbyOp, LobbySeat, LobbyState, RoomCode, SeatId, SeatKind,
+    };
     use sim::MatchConfig;
+    use std::sync::Arc;
 
     #[test]
     fn room_codes_normalise() {
@@ -2450,6 +2471,117 @@ mod tests {
             .expect("coming soon tooltip");
         assert!(tip.summary.contains("Coming Soon"));
         assert!(tip.chips.iter().any(|c| c.contains("Coming Soon")));
+    }
+
+    /// Creates a relay room in `mode` and returns the model with what the room is asked for.
+    fn created(mode: &str) -> (UiModel, Vec<UiEffect>) {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+        m.update(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
+        m.update(UiAction::Type {
+            id: ids::INPUT_CREATE_PLAYER_NAME.id(),
+            text: "Ada".into(),
+        });
+        m.update(UiAction::Select {
+            id: ids::SELECT_CREATE_MODE.id(),
+            option: mode.into(),
+        });
+        let line = m.view().nodes[&ids::READOUT_CREATE_MODE.id()].value.clone();
+        assert_eq!(line.as_deref(), note("select.create.mode", mode));
+        let mut out = m.update(UiAction::Click(ids::BTN_CREATE_CONFIRM.id()));
+        let mut lobby = two_player_lobby();
+        lobby.started = false;
+        out.extend(m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(SeatId(0)),
+        }));
+        (m, out)
+    }
+
+    fn asked_config(out: &[UiEffect]) -> Option<&sim::MatchConfig> {
+        out.iter().rev().find_map(|e| match e {
+            UiEffect::Lobby(LobbyOp::SetConfig(c)) => Some(c),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_new_room_gets_the_live_mode_chosen_for_it() {
+        for w in &WORDS {
+            let (_, out) = created(w.name);
+            assert!(out.iter().any(|e| matches!(
+                e,
+                UiEffect::CreateRoom {
+                    mode: sim::MatchMode::Live,
+                    ..
+                }
+            )));
+            // Today's Live Trial is what a room plays unless it is told otherwise.
+            let rules = asked_config(&out).map(LiveMode::of);
+            assert_eq!(
+                rules.unwrap_or(Some(LiveMode::Standing)),
+                Some(w.mode),
+                "{}",
+                w.name
+            );
+        }
+        assert!(asked_config(&created("Quick Duel (1v1)").1).is_none());
+    }
+
+    #[test]
+    fn everyone_in_the_lobby_reads_the_live_mode_and_only_the_host_changes_it() {
+        for w in &WORDS {
+            for seat in [Some(SeatId(0)), Some(SeatId(1)), None] {
+                let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+                let mut lobby = two_player_lobby();
+                lobby.started = false;
+                w.mode.set(&mut lobby.config);
+                m.update(UiAction::RoomJoined {
+                    lobby: Box::new(lobby),
+                    seat,
+                });
+                let v = m.view();
+                let style = &v.nodes[&ids::SELECT_LOBBY_PLAY_STYLE.id()];
+                assert_eq!(style.value.as_deref(), Some(w.name));
+                assert_eq!(style.enabled, seat == Some(SeatId(0)));
+                let rules = v.nodes[&ids::BTN_LOBBY_TOGGLE_RULES.id()].value.clone();
+                assert!(rules.unwrap().contains(match w.mode {
+                    LiveMode::Standing => "4 lives",
+                    LiveMode::Crown => "3 lives · take the leader's",
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_room_after_a_match_keeps_the_live_mode() {
+        for w in &WORDS {
+            let (mut m, _) = created("Quick Duel (1v1)");
+            let mut lobby = two_player_lobby();
+            w.mode.set(&mut lobby.config);
+            m.update(UiAction::LobbyChanged(Box::new(lobby)));
+            m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
+                outcome: Some(sim::Outcome::Draw),
+                rows: vec![],
+                highlight: None,
+                cast_log: vec![],
+                has_replay: false,
+                gave_up: false,
+            })));
+            let out = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+            assert!(
+                out.iter().any(|e| matches!(e, UiEffect::CreateRoom { .. })),
+                "{out:?}"
+            );
+            let mut fresh = two_player_lobby();
+            fresh.started = false;
+            let out = m.update(UiAction::RoomJoined {
+                lobby: Box::new(fresh),
+                seat: Some(SeatId(0)),
+            });
+            let config = asked_config(&out).expect("the rules go along");
+            assert_eq!(LiveMode::of(config), Some(w.mode), "{}", w.name);
+        }
     }
 
     #[test]

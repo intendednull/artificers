@@ -303,6 +303,114 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
     }
 }
 
+/// Both ways to play a Live Trial stand in the lists with a line about each, whole and within
+/// reach of a finger, and the chosen one is named in the room.
+#[test]
+fn the_live_modes_can_be_read_and_tapped() {
+    use bevy::text::TextLayoutInfo;
+    use bevy::ui::UiGlobalTransform;
+    use ui::model::live_mode::{WORDS, note};
+    let cutout = SafeAreaInsets {
+        top: 0.,
+        right: 44.,
+        bottom: 16.,
+        left: 44.,
+    };
+    for (size, layout, safe) in [
+        (Vec2::new(667., 375.), LayoutMode::CompactTouch, cutout),
+        (Vec2::new(844., 390.), LayoutMode::CompactTouch, cutout),
+        (Vec2::new(1280., 720.), LayoutMode::Desktop, default()),
+    ] {
+        for lobby in [false, true] {
+            let mut c = core::Core::with_mode(Mode::Real);
+            crate::play::tests::quick_duel(&mut c, 0);
+            let mut room = c.shell.model.room().unwrap().lobby.clone();
+            room.started = false;
+            WORDS[1].mode.set(&mut room.config);
+            let mut c = core::Core::with_mode(Mode::Stub);
+            ui::shell::Storage::save(&mut c.shell.storage, ui::model::keys::DISPLAY_NAME, b"Ada");
+            c.manual_clock = true;
+            c.layout_override = Some(layout);
+            let m = &mut c.shell.model;
+            let select = if lobby {
+                m.update(UiAction::RoomJoined {
+                    lobby: Box::new(room),
+                    seat: Some(sim::SeatId(0)),
+                });
+                ids::SELECT_LOBBY_PLAY_STYLE.id()
+            } else {
+                for id in [ids::STATION_HUB_SIMULATOR, ids::BTN_TITLE_CREATE_ROOM] {
+                    m.update(UiAction::Click(id.id()));
+                }
+                m.update(UiAction::Select {
+                    id: ids::SELECT_CREATE_MODE.id(),
+                    option: WORDS[1].name.into(),
+                });
+                ids::SELECT_CREATE_MODE.id()
+            };
+            core::with(|core| *core = c);
+            let mut app = phone(size, safe);
+            for _ in 0..3 {
+                app.update();
+            }
+            let what = format!("{size} {select}");
+            let whole = |app: &mut App, wanted: &str| {
+                let mut texts =
+                    app.world_mut()
+                        .query::<(&Text, &ComputedNode, &UiGlobalTransform, &TextLayoutInfo)>();
+                let found = texts.iter(app.world()).find(|(t, ..)| t.0 == wanted);
+                let (_, node, at, info) = found.unwrap_or_else(|| panic!("{what}: no {wanted:?}"));
+                let (min, max) = (
+                    at.translation - node.size() / 2.,
+                    at.translation + node.size() / 2.,
+                );
+                assert!(
+                    info.size.x <= node.size().x + 1.,
+                    "{what}: {wanted:?} is cut"
+                );
+                assert!(
+                    min.x >= safe.left
+                        && max.x <= size.x - safe.right
+                        && min.y >= 0.
+                        && max.y <= size.y,
+                    "{what}: {wanted:?} at {min} {max}"
+                );
+            };
+            whole(&mut app, WORDS[1].name);
+            if !lobby {
+                whole(&mut app, WORDS[1].line);
+                let bounds = core::with(|c| c.bounds.clone());
+                for id in [ids::BTN_CREATE_CONFIRM, ids::BTN_CREATE_CANCEL] {
+                    let b = bounds[&id.id()];
+                    assert!(b.y + b.h <= size.y as i32, "{what}: {id:?} {b:?}");
+                }
+            }
+            core::with(|c| {
+                c.open_select = Some(select.clone());
+                c.synced = false;
+            });
+            for _ in 0..4 {
+                app.update();
+            }
+            let options = core::with(|c| c.options.get(&select).cloned()).unwrap_or_default();
+            for w in &WORDS {
+                let o = options.iter().find(|o| o.label == w.name);
+                let r = o
+                    .and_then(|o| o.rect)
+                    .unwrap_or_else(|| panic!("{what}: {}", w.name));
+                assert!(r.y >= 0 && r.y + r.h <= size.y as i32, "{what} {r:?}");
+                assert!(layout == LayoutMode::Desktop || r.h >= 44, "{what} {r:?}");
+            }
+            for o in &options {
+                whole(
+                    &mut app,
+                    note(select.as_str(), &o.label).expect("every way has its line"),
+                );
+            }
+        }
+    }
+}
+
 /// The status of every friend stays whole beside the longest name and the leader's buttons.
 #[test]
 fn a_long_name_gives_way_to_the_word_in_the_party_window() {

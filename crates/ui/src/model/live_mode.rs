@@ -1,6 +1,6 @@
 //! The two ways to play a Live Trial: their names, what the player reads about them, and the only
 //! two places that read or write which one a room plays.
-use sim::{MatchConfig, MatchMode};
+use sim::{LiveRules, MatchConfig, MatchMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiveMode {
@@ -43,12 +43,18 @@ impl LiveMode {
 
     /// `None` for a room that plays in turns.
     pub fn of(config: &MatchConfig) -> Option<Self> {
-        // Waits for the rule's own field in the room's settings.
-        (config.mode == MatchMode::Live).then_some(Self::Standing)
+        (config.mode == MatchMode::Live).then(|| match config.live_rules {
+            LiveRules::Standard => Self::Standing,
+            LiveRules::Leader => Self::Crown,
+        })
     }
 
     pub fn set(self, config: &mut MatchConfig) {
         config.mode = MatchMode::Live;
+        config.live_rules = match self {
+            Self::Standing => LiveRules::Standard,
+            Self::Crown => LiveRules::Leader,
+        };
     }
 
     pub fn by_name(name: &str) -> Option<Self> {
@@ -57,9 +63,8 @@ impl LiveMode {
 }
 
 /// Lives at the start, and the most anyone can have.
-pub fn lives(_config: &MatchConfig) -> u8 {
-    // Waits for the rule's own field in the room's settings.
-    sim::LIVE_TRIAL_LIVES
+pub fn lives(config: &MatchConfig) -> u8 {
+    config.live_rules.lives()
 }
 
 /// The line under an option of the two lists that choose how a room plays.
@@ -90,6 +95,14 @@ mod tests {
             assert_eq!(LiveMode::by_name(w.name), Some(w.mode));
             assert!(w.name.chars().count() <= 12, "{}", w.name);
             assert!(w.line.chars().count() <= 64, "{}", w.line);
+            // What the line says about lives is what the rules give.
+            let mut config = MatchConfig::duel();
+            assert_eq!(LiveMode::of(&config), None);
+            w.mode.set(&mut config);
+            assert_eq!(LiveMode::of(&config), Some(w.mode));
+            let says = format!("{} lives", lives(&config));
+            assert!(w.line.contains(&says), "{}: {says}", w.line);
+            assert_eq!(w.line.contains("take one"), config.live_rules.steals());
         }
     }
 }

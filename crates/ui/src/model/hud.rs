@@ -1776,7 +1776,7 @@ fn short_cast(t: &sim::Tables, spell: &sim::SpellRef, limit: usize) -> Option<St
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
 
     use proto::{ConnId, LevelAck, LobbySeat, LobbyState, RoomCode, SeatKind};
@@ -1784,7 +1784,7 @@ mod tests {
 
     use crate::{Catalog, HudArtificer, HudFacts, UiAction, UiModel, ids};
 
-    fn two_player_lobby() -> LobbyState {
+    pub(in crate::model) fn two_player_lobby() -> LobbyState {
         LobbyState {
             room: RoomCode("ABC234".into()),
             admin: SeatId(0),
@@ -2066,6 +2066,39 @@ mod tests {
         assert!(m.watching());
         assert_eq!(m.room().unwrap().seat, Some(SeatId(0)));
         assert!(m.view().nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
+    }
+
+    /// Players, viewers and whoever came back mid-match have the room's settings, and so its name.
+    #[test]
+    fn the_hud_names_the_live_mode_for_players_and_viewers() {
+        for w in &crate::model::live_mode::WORDS {
+            for (seat, banner) in [
+                (Some(SeatId(0)), w.name.to_owned()),
+                (None, format!("{} · 5 s behind", w.name)),
+            ] {
+                let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+                let mut lobby = two_player_lobby();
+                w.mode.set(&mut lobby.config);
+                m.update(UiAction::RoomJoined {
+                    lobby: Box::new(lobby),
+                    seat,
+                });
+                m.update(UiAction::HudFacts(Box::new(HudFacts {
+                    phase: Some(TurnPhase::Sandbox),
+                    active_seat: Some(SeatId(0)),
+                    live: Some(crate::HudLive {
+                        lives: 3,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })));
+                let v = m.view();
+                assert_eq!(
+                    v.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+                    Some(&*banner)
+                );
+            }
+        }
     }
 
     #[test]
