@@ -823,7 +823,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 - **"Stole a life" can slip behind the display for a moment** (2026-12-28) when a card is rebuilt or somebody zooms out while it stands there. The next picture is fine.
 - **In Crown Hunt nothing says which cast stole a life or when the lead changed** (2026-12-28), neither the cast log nor the end of a trial. In a trial with six seats somebody who did nothing won.
-- **Nothing tells a new player that a rope can be cut** (2026-12-28). In the Foundry it is a few brown pixels between gold links.
+- **Wood put in place of a cut rope looks like rope to somebody who joins later** (2026-12-28). The page draws what holds a hanging piece as hemp, and it knows about a cut only if it saw it. A page that joins, reloads or jumps ahead in a replay sees wood where the map has rope and draws hemp, though cutting it may bring nothing down. The simulation knows which support cells are left after a fall (`ropes` in `sim/rig.rs`), but shows them to nobody.
 - **The knockouts and stolen lives in the anonymous counts come from one player's page and can be faked** (2026-12-28). They are fine for trends, not as proof.
 - **Gust Wave covers part of the seventh spell on the smallest phones with cutouts** (2026-12-28). At 640x360 with 59 px on both sides it lies over 18 of the button's 44 px.
 - **Whoever gave up in a Live Trial still reads "the match goes on"** minutes after the trial has ended (2026-12-28).

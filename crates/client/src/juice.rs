@@ -4253,7 +4253,10 @@ fn aim_arc(
     }
     if let Some(aimed) = &mut aimed_at {
         aimed.clear();
-        if in_match && !dots.is_empty() && !crate::replay::is_active() {
+        let turn = (actors.turn).map(|t| (source.match_generation(), t.turn, t.active_artificer));
+        let pulls = input.charge().is_some() || pointer.slingshot.is_some_and(|s| !s.in_deadzone);
+        let in_use = aimed.in_use(turn, pointer.mouse.pos, input.aim, pulls);
+        if in_match && in_use && !dots.is_empty() && !crate::replay::is_active() {
             aimed.stop = (j.preview.impact)
                 .filter(|i| matches!(i.hit, sim::PreviewHit::Terrain(_)))
                 .map(|i| i.at);
