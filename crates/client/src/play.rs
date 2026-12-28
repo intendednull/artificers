@@ -760,6 +760,7 @@ impl proto::LockstepSim for RoomSim {
         // A Live Trial takes the body away without a word, and turns do so only when the running one is over.
         if let Some(row) = self.score.stats.get_mut(usize::from(seat.0)) {
             row.out_at.get_or_insert(self.world.tick_count());
+            row.left = true;
         }
         self.world.remove_seat(seat);
     }
@@ -1380,6 +1381,8 @@ struct RowStats {
     env: u32,
     self_dmg: u32,
     kos: u8,
+    /// Gave up or left the room: out for good, whatever lives are left.
+    left: bool,
     /// Lives taken from a leader ([`SimEvent::LifeTaken`]).
     stolen: u8,
     out_at: Option<u32>,

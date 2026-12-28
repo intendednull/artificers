@@ -451,6 +451,7 @@ pub(super) fn settle_lives(score: &mut super::Scorecard, sim: &Sim, events: &[si
         if let (Some(seat), Some(life)) = (w.seat, sim.live_life(w.id))
             && life.lives > 0
             && let Some(row) = score.stats.get_mut(usize::from(seat.0))
+            && !row.left
         {
             row.out_at = None;
         }
