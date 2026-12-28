@@ -215,7 +215,7 @@
     {"do": "click", "id": "btn.sandbox.spawn_dummy"},
     {"expect": {"node": "toggle.sandbox.walk_dummies", "selected": false}},
     {"do": "click", "id": "toggle.sandbox.walk_dummies"},
-    {"note": "The switch shows what the game has done, one tick later.", "wait": {"until": {"node": "toggle.sandbox.walk_dummies", "selected": true}}},
+    {"note": "The scripted game only flips the switch. The shared Lab walks check that dummies move.", "wait": {"until": {"node": "toggle.sandbox.walk_dummies", "selected": true}}},
     {"do": "click", "id": "btn.sandbox.reset"},
     {"wait": {"until": {"node": "toggle.sandbox.walk_dummies", "selected": false}}},
     {"do": "canvas", "id": "canvas.hud.world", "op": "click_at", "x": 300, "y": 150},
