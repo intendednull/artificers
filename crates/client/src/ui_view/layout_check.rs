@@ -1732,7 +1732,15 @@ fn the_preview_and_its_line_stay_whole_on_low_phones() {
                         .map(|(_, node, at)| rect_of(node, at))
                         .unwrap();
                     let end = size.y - bottom - 4.;
-                    if preview.width() < 88. || line.min.y < preview.max.y || line.max.y > end {
+                    // Where seven tabs need two rows, a very low phone swipes for the line. The preview is as
+                    // small as it can be there.
+                    let two_rows = size.x - 2. * side < 660.;
+                    let whole = if two_rows && size.y - bottom < 370. {
+                        preview.width() <= 88.5 || line.max.y <= end
+                    } else {
+                        line.max.y <= end
+                    };
+                    if preview.width() < 87.5 || line.min.y < preview.max.y || !whole {
                         faults.push(format!(
                             "{size} with {side}, {rune:?} {row:?}: {preview:?}, {line:?}"
                         ));

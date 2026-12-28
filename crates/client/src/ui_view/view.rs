@@ -2402,26 +2402,38 @@ fn spawn_forge_top_compact(
 const SHOT_ROW: f32 = 16.;
 
 /// Reserve four 44px book buttons plus gaps, and keep the 4:3 practice
-/// target above the bottom inset even with a material picker beneath it, or
-/// with the arrows of the selected rune above it.
+/// target and its line above the bottom inset even with a material picker
+/// beneath it, or with the arrows of the selected rune above it.
 fn cavern_width(available: Vec2, material: bool, arrows: bool, crowded: bool) -> f32 {
+    const SMALLEST: f32 = 88.;
     // Beside 104 px a phone with cutouts had three books in a row, and began a third row below the edge. A target
     // below 88 px would show too little, so the narrowest phones still swipe for the last books.
     let beside_books = (forge_row(available.x) - 5. - (4. * 44. + 3. * 3.)).floor();
-    let least = if beside_books < 88. {
+    let least = if beside_books < SMALLEST {
         104.
     } else {
         beside_books.min(104.)
     };
-    if crowded {
-        return least;
+    let mut room = available.y - 190.0 - SHOT_ROW;
+    for (taken, height) in [
+        (material, 48.),
+        (arrows, 48.),
+        // Seven tabs in two rows.
+        (
+            spell_tab_width(forge_row(available.x)) * 7. > forge_row(available.x),
+            46.,
+        ),
+        // The price and the wait can take a second line there.
+        (available.x < 700., 14.),
+    ] {
+        room -= if taken { height } else { 0. };
     }
-    let rows = f32::from(u8::from(material) + u8::from(arrows));
-    let room = available.y - 190.0 - SHOT_ROW - rows * 48.0;
-    (available.x * 0.5 - 212.0)
-        .min(room * 4.0 / 3.0)
-        .clamp(least, 200.0)
-        .floor()
+    let wide = if crowded {
+        least
+    } else {
+        (available.x * 0.5 - 212.0).clamp(least, 200.0)
+    };
+    wide.min(room * 4.0 / 3.0).max(SMALLEST).floor()
 }
 
 /// Width of a rune on a phone and of the arrows beside them, and the gap between them.
