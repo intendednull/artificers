@@ -87,6 +87,7 @@ Each step has exactly one of `do`, `wait`, `expect`, or only a `note`. Any step 
 | :--- | :--- |
 | `{"do": "click", "id": …}` | The node must be visible and enabled. |
 | `{"do": "hover", "id": …}` | The node must be visible. |
+| `{"do": "ask", "id": "card.craft.rune.…"}` | One tap or click on a card of the library: explains it and offers Add. A `click` on a card is the pair that adds it. |
 | `{"do": "type", "id": …, "text": …}` | Replaces the input's text. |
 | `{"do": "select", "id": …, "option": …}` | Selects and sliders; the option must exist and be enabled. Slider options are numbers as text. |
 | `{"do": "key", "key": …}` | DOM `KeyboardEvent.code` (`Escape`, `Enter`, `KeyQ`, `Digit1`, `Space`, `Comma`, `BracketRight`); modifiers as `Ctrl+KeyZ`, `Shift+KeyR`. |

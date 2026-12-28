@@ -65,7 +65,7 @@ impl Dealt {
     fn add(&mut self, amount: u16, kind: DamageKind, cause: DamageCause, ticked: bool) {
         let name = match (kind, cause) {
             // A spell's own hit, a fall and a wall are no ticks of the world.
-            (_, DamageCause::Hit | DamageCause::Fall | DamageCause::Slam) => {
+            (_, DamageCause::Hit | DamageCause::Fall | DamageCause::Slam | DamageCause::Crush) => {
                 self.direct += u32::from(amount);
                 return;
             }

@@ -4,6 +4,59 @@
 use super::*;
 use ui::ids::*;
 
+/// The title takes two lines where it is tight: "Rune pairs" or "Shared spell".
+const TITLE_PX: f32 = 54.;
+const COMPACT_GAP: f32 = 5.;
+const COMPACT_PAD: f32 = 8.;
+
+/// What a phone's top row has room for beside the button that takes a spell over. The number of friends online
+/// goes first and then the title. "Use B in Spell 7" always fits.
+pub(in crate::ui_view) struct TopRow {
+    title: bool,
+    party_value: bool,
+    /// For that button.
+    room: f32,
+}
+
+impl TopRow {
+    pub(in crate::ui_view) fn plan(snap: &UiSnapshot, usable_width: f32) -> Self {
+        let others = [
+            BTN_COMBO_BACK,
+            BTN_COMBO_MINE,
+            BTN_SHARE_SPELL,
+            BTN_PARTY_OPEN,
+        ];
+        let others = others.iter().filter_map(|id| snap.nodes.get(&id.id()));
+        let mut taken: f32 = others.map(|n| button_width(&n.label) + COMPACT_GAP).sum();
+        if snap.nodes.contains_key(&BTN_FEEDBACK_OPEN.id()) {
+            taken += casting::name_width("Feedback") * 12. / 11. + 17. + COMPACT_GAP;
+        }
+        // The space that pushes the buttons to the right has a gap too.
+        let free = usable_width - 2. * COMPACT_PAD - taken - COMPACT_GAP;
+        let value = (snap.nodes.get(&BTN_PARTY_OPEN.id()))
+            .and_then(|n| n.value.as_deref())
+            .map_or(0., |v| casting::name_width(v) + 5.);
+        let title = TITLE_PX + 2. * COMPACT_GAP;
+        let least = button_width("Use B in Spell 7").max(button_width("Keep editing B"));
+        let (party_value, with_title) = (free - title - value >= least, free - title >= least);
+        let used = if party_value { value } else { 0. } + if with_title { title } else { 0. };
+        Self {
+            title: with_title,
+            party_value,
+            room: free - used,
+        }
+    }
+
+    pub(in crate::ui_view) fn fits(&self, label: &str) -> bool {
+        button_width(label) <= self.room
+    }
+}
+
+/// A button of a phone with 13 px text, its padding and the border of a selected one.
+fn button_width(label: &str) -> f32 {
+    (casting::name_width(label) * 13. / 11. + 20.).max(44.)
+}
+
 pub(super) fn render(
     root: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -14,8 +67,9 @@ pub(super) fn render(
     let t = ctx.theme;
     let size = ctx.usable_viewport();
     let compact = ctx.compact() || size.y < 580.0;
-    let gap = if compact { 5.0 } else { 14.0 };
-    let pad = if compact { 8.0 } else { 22.0 };
+    let gap = if compact { COMPACT_GAP } else { 14.0 };
+    let pad = if compact { COMPACT_PAD } else { 22.0 };
+    let top = ctx.compact().then(|| TopRow::plan(snap, size.x));
     let cap = (size.y - 2. * pad).min(770.);
     let width = (size.x - 2. * pad).min(1360.);
     let cavern =
@@ -51,19 +105,21 @@ pub(super) fn render(
                 })
                 .with_children(|header| {
                     draw(header, BTN_COMBO_BACK);
-                    header.spawn((
-                        Text::new(if pair.shared {
-                            "Shared spell"
-                        } else {
-                            "Rune pairs"
-                        }),
-                        t.header_font_px(if compact { 20. } else { 34. }),
-                        TextColor(t.brass_bright),
-                        Node {
-                            margin: UiRect::left(Val::Px(gap)),
-                            ..default()
-                        },
-                    ));
+                    if top.as_ref().is_none_or(|r| r.title) {
+                        header.spawn((
+                            Text::new(if pair.shared {
+                                "Shared spell"
+                            } else {
+                                "Rune pairs"
+                            }),
+                            t.header_font_px(if compact { 20. } else { 34. }),
+                            TextColor(t.brass_bright),
+                            Node {
+                                margin: UiRect::left(Val::Px(gap)),
+                                ..default()
+                            },
+                        ));
+                    }
                     header.spawn(Node {
                         flex_grow: 1.,
                         ..default()
@@ -73,7 +129,15 @@ pub(super) fn render(
                     hideout::inline_feedback_pill(header, ctx, snap, layer);
                     draw(header, BTN_COMBO_MINE);
                     draw(header, BTN_SHARE_SPELL);
-                    draw(header, BTN_PARTY_OPEN);
+                    let party = snap.nodes.get(&BTN_PARTY_OPEN.id());
+                    let crowded = top.as_ref().is_some_and(|r| !r.party_value);
+                    if let Some(n) = party.filter(|_| crowded) {
+                        let mut n = n.clone();
+                        n.value = None;
+                        widget(header, ctx, &BTN_PARTY_OPEN.id(), &n, layer);
+                    } else {
+                        draw(header, BTN_PARTY_OPEN);
+                    }
                     draw(header, BTN_COMBO_USE);
                 });
                 page.spawn(Node {
@@ -154,7 +218,14 @@ pub(super) fn render(
                         })
                         .with_children(|right| {
                             let id = CANVAS_CRAFT_TESTBOX.id();
-                            spawn_forge_compact_testbox(right, ctx, &id, &snap.nodes[&id], layer);
+                            spawn_forge_compact_testbox(
+                                right,
+                                ctx,
+                                &id,
+                                &snap.nodes[&id],
+                                layer,
+                                cavern,
+                            );
                             right
                                 .spawn((
                                     Node {

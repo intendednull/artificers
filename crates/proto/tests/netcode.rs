@@ -1832,7 +1832,7 @@ fn handoff_playing_restarts_deadlines_and_finishes_match() {
 #[test]
 fn handoff_import_refuses_version_mismatch_and_malformed_bytes() {
     // Protocol 8 carries display labels and level capacity in the room handoff.
-    assert_eq!(PROTO_VERSION, 9);
+    assert_eq!(PROTO_VERSION, 10);
     assert_eq!(HANDOFF_VERSION, 2);
 
     let mut net = Net::new(19);
@@ -2007,10 +2007,39 @@ fn a_peer_without_named_books_and_level_capacity_is_refused_at_hello() {
 }
 
 #[test]
+fn a_room_with_walking_dummies_requires_protocol_ten() {
+    let mut room = new_room();
+    let mut old = hello("Old", Role::Player, None, None);
+    if let ClientMsg::Hello { proto, .. } = &mut old {
+        *proto = 9;
+    }
+    let outs = room.handle(0, ConnId(1), old, [2; 16]);
+    assert!(outs.contains(&Out::Send(
+        ConnId(1),
+        ServerMsg::Error {
+            code: ErrorCode::VersionMismatch
+        }
+    )));
+    assert!(outs.contains(&Out::Close(ConnId(1))));
+    for on in [false, true] {
+        let op = sim::SandboxOp::WalkDummies(on);
+        assert_eq!(encode(&op), [5, u8::from(on)]);
+        let input = sim::TickInput {
+            act: Some(sim::Act::Sandbox(op)),
+            ..Default::default()
+        };
+        assert_eq!(
+            proto::decode::<sim::TickInput>(&encode(&input)).ok(),
+            Some(input)
+        );
+    }
+}
+
+#[test]
 fn a_peer_from_before_act_respawn_is_refused_at_hello() {
     // PROTO 7 appended `Act::Respawn` (Live Trial pick-anywhere respawn). A PROTO 6 peer cannot
     // decode it, so the room refuses that peer before it joins.
-    assert_eq!(PROTO_VERSION, 9);
+    assert_eq!(PROTO_VERSION, 10);
     let mut room = new_room();
     let mut old = hello("Old", Role::Player, None, None);
     if let ClientMsg::Hello { proto, .. } = &mut old {

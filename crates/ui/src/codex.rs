@@ -344,6 +344,15 @@ impl Codex {
         &mut self.entries[at]
     }
 
+    /// This list's version of an entry of a later draft: the same book, or the ready-made one it was made from.
+    pub(crate) fn before(&self, draft: &Entry) -> Option<&Entry> {
+        let same = |e: &&Entry| e.handle.is_some() && e.handle == draft.handle;
+        let made =
+            |e: &&Entry| e.handle.is_none() && e.origin.is_some() && e.origin == draft.origin;
+        let mut all = self.entries.iter();
+        all.clone().find(same).or_else(|| all.find(made))
+    }
+
     /// The entry, ready for new icons.
     pub(crate) fn paint(&mut self, at: usize) -> &mut Entry {
         let at = at.min(self.entries.len() - 1);

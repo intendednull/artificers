@@ -341,6 +341,7 @@ pub(super) struct MatInfo {
     pub valid: bool,
     pub phase: Phase,
     pub density: u8,
+    pub piece_weight: u8,
     pub flow: u8,
     pub wind: u8,
     pub hardness: u8,
@@ -373,6 +374,7 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo; 256]> {
         let Some(m) = t.materials.get(i) else {
             return MatInfo {
                 valid: false,
+                piece_weight: 0,
                 phase: Phase::Solid,
                 density: 255,
                 flow: 0,
@@ -400,6 +402,7 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo; 256]> {
         }
         MatInfo {
             valid: true,
+            piece_weight: if m.name == "Crystal" { 2 } else { 1 },
             phase: m.phase,
             density: m.density,
             flow: m.flow,
@@ -840,7 +843,7 @@ impl Sim {
     /// Exchanges two cells at most `flow` apart in a row, or neighbours; wakes the union of
     /// their neighbourhoods once.
     #[inline(always)]
-    fn swap(&mut self, x: u16, y: u16, nx: u16, ny: u16) {
+    pub(super) fn swap(&mut self, x: u16, y: u16, nx: u16, ny: u16) {
         let wu = usize::from(self.state.w);
         let i = usize::from(y) * wu + usize::from(x);
         let j = usize::from(ny) * wu + usize::from(nx);

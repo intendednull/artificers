@@ -376,6 +376,7 @@ fn live_hash_quorum_ejects_dissenter_and_ends_live_trial() {
             tick: LIVE_HASH_INTERVAL_TICKS,
             hash: 0x1234,
             ended: false,
+            outcome: None,
         }),
         [9; 16],
     );
@@ -386,6 +387,7 @@ fn live_hash_quorum_ejects_dissenter_and_ends_live_trial() {
             tick: LIVE_HASH_INTERVAL_TICKS,
             hash: 0x9999,
             ended: false,
+            outcome: None,
         }),
         [10; 16],
     );
@@ -396,6 +398,7 @@ fn live_hash_quorum_ejects_dissenter_and_ends_live_trial() {
             tick: LIVE_HASH_INTERVAL_TICKS,
             hash: 0x1234,
             ended: false,
+            outcome: None,
         }),
         [11; 16],
     );
@@ -414,6 +417,7 @@ fn live_hash_quorum_ejects_dissenter_and_ends_live_trial() {
             tick: 240,
             hash: 0x5678,
             ended: true,
+            outcome: Some(sim::Outcome::Draw),
         }),
         [12; 16],
     );
@@ -424,6 +428,7 @@ fn live_hash_quorum_ejects_dissenter_and_ends_live_trial() {
             tick: 240,
             hash: 0x5678,
             ended: true,
+            outcome: Some(sim::Outcome::Draw),
         }),
         [13; 16],
     );
@@ -794,6 +799,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
                         tick: 120 + k,
                         hash: 0,
                         ended: true,
+                        outcome: Some(sim::Outcome::Draw),
                     }),
                     [0; 16],
                 ));
@@ -809,6 +815,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
                         tick: 120 + k,
                         hash: 0,
                         ended: true,
+                        outcome: Some(sim::Outcome::Draw),
                     }),
                     [0; 16],
                 ));
@@ -822,6 +829,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
                     tick: 120,
                     hash: h,
                     ended: false,
+                    outcome: None,
                 }),
                 [0; 16],
             ));
@@ -849,6 +857,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
                 tick: 100 + k,
                 hash: 0xBAD,
                 ended: true,
+                outcome: Some(sim::Outcome::Draw),
             }),
             [0; 16],
         );
@@ -861,6 +870,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
             tick: 115,
             hash: 0x7777,
             ended: true,
+            outcome: Some(sim::Outcome::Draw),
         }),
         [0; 16],
     );
@@ -871,6 +881,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
             tick: 101,
             hash: 0xBAD,
             ended: true,
+            outcome: Some(sim::Outcome::Draw),
         }),
         [0; 16],
     );
@@ -882,6 +893,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
             tick: 120,
             hash: 0xCAFE,
             ended: false,
+            outcome: None,
         }),
         [0; 16],
     );
@@ -892,6 +904,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
             tick: 120,
             hash: 0xCAFE,
             ended: false,
+            outcome: None,
         }),
         [0; 16],
     );
@@ -1299,6 +1312,7 @@ fn open_session_hash_split_restarts_epoch_under_10s_cooldown() {
             tick: 120,
             hash: 0xAAA,
             ended: false,
+            outcome: None,
         }),
         [0; 16],
     );
@@ -1309,6 +1323,7 @@ fn open_session_hash_split_restarts_epoch_under_10s_cooldown() {
             tick: 120,
             hash: 0xBBB,
             ended: false,
+            outcome: None,
         }),
         [0; 16],
     );
@@ -1334,6 +1349,7 @@ fn open_session_hash_split_restarts_epoch_under_10s_cooldown() {
             tick: 120,
             hash: 0xCCC,
             ended: false,
+            outcome: None,
         }),
         [0; 16],
     );
@@ -1344,6 +1360,7 @@ fn open_session_hash_split_restarts_epoch_under_10s_cooldown() {
             tick: 120,
             hash: 0xDDD,
             ended: false,
+            outcome: None,
         }),
         [0; 16],
     );
@@ -1507,6 +1524,7 @@ fn ejected_desynced_conn_is_never_picked_as_snapshot_donor() {
             tick: 120,
             hash: 0xBAD,
             ended: false,
+            outcome: None,
         }),
         [0; 16],
     );
@@ -1517,6 +1535,7 @@ fn ejected_desynced_conn_is_never_picked_as_snapshot_donor() {
             tick: 120,
             hash: 0x600D,
             ended: false,
+            outcome: None,
         }),
         [0; 16],
     );
@@ -1527,6 +1546,7 @@ fn ejected_desynced_conn_is_never_picked_as_snapshot_donor() {
             tick: 120,
             hash: 0x600D,
             ended: false,
+            outcome: None,
         }),
         [0; 16],
     );
@@ -1583,6 +1603,7 @@ fn two_colluding_voters_cannot_evict_honest_checkpoint_votes() {
                     tick,
                     hash,
                     ended: false,
+                    outcome: None,
                 }),
                 [0; 16],
             ));
@@ -1827,6 +1848,7 @@ fn checkpoint(tick: u32, hash: u64) -> ClientMsg {
         tick,
         hash,
         ended: false,
+        outcome: None,
     })
 }
 
@@ -2389,5 +2411,57 @@ fn fresh_and_impossible_future_cursors_replay_the_current_open_epoch_from_its_re
     assert!(
         out.iter()
             .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
+    );
+}
+
+#[test]
+fn a_lab_with_shortened_history_still_offers_a_snapshot() {
+    let mut r = empty_open_room();
+    let pool = proto::history::Pool::default();
+    r.account_history(pool.clone(), None);
+    let donor = ConnId(1);
+    r.handle(0, donor, hello("Donor", Role::Player, None, None), [1; 16]);
+    enter_seat_req(&mut r, 0, donor, 0);
+    r.tick(34);
+    let shot = TickInput {
+        act: Some(Act::CastStroke {
+            slot: 1,
+            stroke: Stroke {
+                n: 16,
+                pts: [(65535, 65535); 16],
+            },
+        }),
+        ..Default::default()
+    };
+    let frames = Frames::encode(&[shot, TickInput { aim: 12, ..shot }]);
+    for seq in 2..=4800u64 {
+        let now = (seq * 1000).div_ceil(30);
+        r.handle(
+            now,
+            donor,
+            ClientMsg::LiveInput {
+                seat: SeatId(0),
+                frames: frames.clone(),
+            },
+            [0; 16],
+        );
+        r.tick(now);
+    }
+    assert!(r.live_ring_len() < 4800);
+    assert_eq!(pool.bytes(), proto::history::ROOM_BYTES);
+    let guest = ConnId(2);
+    let out = r.handle(
+        160_010,
+        guest,
+        hello("Late", Role::Player, None, Some(0)),
+        [2; 16],
+    );
+    assert!(
+        out.iter()
+            .any(|o| matches!(o, Out::Send(c, ServerMsg::SnapshotPending { .. }) if *c==guest))
+    );
+    assert!(
+        out.iter()
+            .any(|o| matches!(o, Out::Send(c, ServerMsg::SnapshotWanted { .. }) if *c==donor))
     );
 }

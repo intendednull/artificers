@@ -48,6 +48,7 @@ mod lives;
 mod predict;
 mod respawn;
 mod restore;
+mod rig;
 mod spell;
 mod stamp;
 mod status;
@@ -79,9 +80,10 @@ pub use predict::{MAX_PREDICT_TICKS, PredictedWalk};
 pub use respawn::RespawnSpot;
 pub(crate) use spell::enhancement_grows;
 pub use spell::{
-    CastExtent, CastStats, PowerShare, blast_share, brush_spec, cast_stats, emitter_kind,
-    emitter_stats, fuse_ticks, lasting_turns, near_radius, opening_shot, power_shares,
-    power_values, spell_blast_radius, spell_share, spell_shot_counts,
+    CastExtent, CastStats, PLAIN_THROW, PowerShare, Throw, WALK_SPEED, blast_share, brush_spec,
+    cast_stats, emitter_kind, emitter_stats, fuse_ticks, keep_different_casts, lasting_turns,
+    near_radius, opening_shot, power_shares, power_values, spell_blast_radius, spell_share,
+    spell_shot_counts, throw,
 };
 pub use stroke::{PlannedStroke, plan_stroke};
 
@@ -222,6 +224,7 @@ struct State {
     live: Option<LiveState>,
     /// Optional coarse-grid integer gas/fluid simulation (`None` when idle -> 0 bytes / 0 us).
     gas: Option<GasField>,
+    rig: Option<rig::Rig>,
 }
 
 /// Snapshot envelope.
@@ -380,6 +383,7 @@ impl Sim {
             seats as u8, // checked <= MAX_SEATS above
         );
         sim.state.config = init.config.clone();
+        sim.install_pieces(level)?;
         sim.state.books = init.seats.iter().map(|s| s.spellbook.for_sim()).collect();
         let mut id = 0u8;
         for (si, seat) in init.seats.iter().enumerate() {
@@ -502,6 +506,7 @@ impl Sim {
             mode: MatchMode::Sandbox,
             ..init.config.clone()
         };
+        sim.install_pieces(level)?;
         sim.state.books = init.seats.iter().map(|s| s.spellbook.for_sim()).collect();
         let mut id = 0u8;
         for (si, seat) in init.seats.iter().enumerate() {
@@ -554,6 +559,7 @@ impl Sim {
             turn: TurnState::sandbox(),
             live: None,
             gas: None,
+            rig: None,
         };
         let mut sim = Sim::from_state(tables, state);
         let key = ca::tick_key(seed, u32::MAX, ca::SALT_INIT);
@@ -735,6 +741,7 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_mark(2);
         self.run_effects(out);
+        self.step_pieces(out);
         #[cfg(feature = "profile")]
         self.prof_mark(3);
         self.ca_step();
@@ -839,6 +846,9 @@ impl Sim {
         );
         if let Some(live) = &s.live {
             let _ = postcard::serialize_with_flavor(live, Xxh3Flavor::new(&mut hasher));
+        }
+        if let Some(rig) = &s.rig {
+            let _ = postcard::serialize_with_flavor(rig, Xxh3Flavor::new(&mut hasher));
         }
         if let Some(gas) = &s.gas {
             gas.hash_into(&mut hasher);
@@ -1117,6 +1127,11 @@ impl Sim {
         out: &mut crate::ShotPreview,
     ) -> Result<Vec<crate::Px>, crate::RejectReason> {
         self.preview::<true, true, true>(artificer, slot, aim, power, max_ticks, from, out)
+    }
+
+    /// The shared Practice switch, including after a snapshot join.
+    pub fn walking_dummies(&self) -> bool {
+        self.state.turn.walk_dummies
     }
 
     /// The turn machine's state.
@@ -1474,6 +1489,7 @@ mod tests {
         let tables = Arc::new(Tables::minimal());
         let mut init = init(11);
         init.level = crate::Level {
+            piece_set: None,
             w: MAX_W,
             h: MAX_H,
             cells: vec![crate::MatId::AIR; usize::from(MAX_W) * usize::from(MAX_H)],

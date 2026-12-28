@@ -8,6 +8,7 @@ import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {PARTS, plan, verdict} from './full-suites.mjs';
 import {missingPartyControls} from './watching-e2e.mjs';
+import {replayWasQuiet} from './live-reload-e2e.mjs';
 import {walkFailureReason} from './shared-lab-e2e.mjs';
 
 test('a standalone walk reports script faults without passing page values to the log', () => {
@@ -18,6 +19,16 @@ test('a standalone walk reports script faults without passing page values to the
   const page = walkFailureReason(new Error('page: TypeError: private details'));
   assert.ok(page.startsWith('Error: page: TypeError'));
   assert.ok(!page.includes('private'));
+});
+
+test('a reloaded cast remains in the log without repeating the effects', () => {
+  const cast = {tick: 900, artificer: 1, kind: 'cast', shown: true};
+  const before = {recent_casts: [cast]};
+  const kept = {...cast, shown: false};
+  assert(replayWasQuiet(before, {recent_casts: [kept]}));
+  for (const log of [[], [cast], [cast, kept], [{...kept, tick: 880}]]) {
+    assert(!replayWasQuiet(before, {recent_casts: log}));
+  }
 });
 
 test('the party banner and panel draw every offered control', () => {

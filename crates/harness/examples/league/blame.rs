@@ -421,7 +421,7 @@ impl Ledger {
         events: &[SimEvent],
     ) -> u8 {
         match cause {
-            DamageCause::Tide => ARENA,
+            DamageCause::Tide | DamageCause::Crush => ARENA,
             DamageCause::Contact { mat } => {
                 let burning = sim.tables().flags.burning_as == mat;
                 let charged = sim.tables().flags.charged_as == mat;

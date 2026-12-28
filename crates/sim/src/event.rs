@@ -75,6 +75,8 @@ pub enum DamageCause {
     Fall,
     /// Hitting a wall at speed.
     Slam,
+    /// A descending structure caught the player below it.
+    Crush,
 }
 
 /// Why an input was ignored (tech §2.2 rule 7, §5.3). Every peer rejects identically.
@@ -218,6 +220,12 @@ pub enum SimEvent {
         artificer: ArtificerId,
         at: Px,
         fallback: bool,
+    },
+    /// The last support of an authored structure gave way.
+    SupportLost {
+        bell: bool,
+        at: Px,
+        mat: MatId,
     },
 }
 
@@ -387,6 +395,8 @@ pub enum InitError {
     BadArtificers { total: u16 },
     /// A spawn outside the grid, or fewer spawns than artificers.
     BadSpawns,
+    /// The selected piece set does not fit this map.
+    BadPieces,
     /// The seat's spellbook fails `validate_spellbook`. `content::resolve` substitutes the
     /// default book first, so this means a resolve bug or a hand-built `MatchInit`.
     BadSpellbook { seat: SeatId },

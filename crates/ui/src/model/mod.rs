@@ -21,6 +21,7 @@ mod lobby;
 pub mod party;
 mod profile;
 mod replay;
+pub mod status;
 mod wardrobe;
 mod welcome;
 pub use welcome::usable_name;
@@ -44,10 +45,10 @@ pub use anvil::{
 pub use canvas::{CanvasState, CanvasTool, LevelLinePreview};
 pub use comparison::{Hazard, lasting as lasting_damage};
 pub use forge::{
-    Combo, ForgeState, Ingredient, RuneMenu, RuneOption, variant_name, workshop_card,
-    workshop_card_id, workshop_warnings,
+    Combo, ForgeState, Ingredient, RuneMenu, RuneOption, spell_pair_hint, variant_name,
+    workshop_card, workshop_card_id, workshop_warnings,
 };
-pub use hud::{CastSelection, HudState};
+pub use hud::{CastSelection, DockCooldowns, HudState};
 pub use lobby::RoomState;
 pub use lobby::{OpeningMove, READY_MADE_TAG};
 pub use party::{FollowPrompt, PartyUiState};
@@ -594,6 +595,12 @@ impl UiModel {
                 }
                 Vec::new()
             }
+            UiAction::Inspect(id) => {
+                self.forge.asked = id.filter(|id| {
+                    id.as_str().starts_with("card.craft.rune.") && self.actionable(id)
+                });
+                Vec::new()
+            }
             UiAction::Type { id, text } => {
                 match self.visible_node(&id) {
                     Some(n) if n.enabled && n.role == Role::TextInput => self.type_text(&id, text),
@@ -614,6 +621,10 @@ impl UiModel {
                 } else {
                     Vec::new()
                 }
+            }
+            // Closes the explanation first, before it leaves the Workshop.
+            UiAction::Key(key) if key == "Escape" && self.forge.asked.take().is_some() => {
+                Vec::new()
             }
             UiAction::Key(key) => self.key(&key),
             UiAction::Drag { from, to } => {
@@ -672,6 +683,10 @@ impl UiModel {
                 );
                 out
             }
+            UiAction::LateReturn => {
+                self.late_return_notice();
+                Vec::new()
+            }
             UiAction::RoomReplacedInAnotherTab => {
                 self.pending = None;
                 let out = self.go_title();
@@ -715,6 +730,25 @@ impl UiModel {
             UiAction::ContinuingMatch(facts) => {
                 self.hud.continuing = true;
                 self.match_over(*facts)
+            }
+            UiAction::TrialEnded(outcome) => {
+                // The user may still be on the title screen when a saved
+                // seat returns. No players or scores can be inferred here.
+                let mut out = self.go_title();
+                self.screen = Screen::Match { sandbox: false };
+                self.hud.begin(false);
+                self.hud.result_only = true;
+                let facts = crate::PostMatchFacts {
+                    outcome: Some(outcome),
+                    gave_up: false,
+                    rows: Vec::new(),
+                    highlight: Some("The trial ended while you were reconnecting.".into()),
+                    cast_log: Vec::new(),
+                    has_replay: false,
+                };
+                self.replay_on_match_over(&facts);
+                out.extend(self.match_over(facts));
+                out
             }
             UiAction::MatchOver(facts) => {
                 self.hud.continuing = false;
@@ -885,9 +919,22 @@ impl UiModel {
         self.errs.retain(|k, _| !k.as_str().starts_with(prefix));
     }
 
+    fn late_return_notice(&mut self) {
+        self.toast(
+            ids::TOAST_LOBBY_LATE_RETURN,
+            "It's too late to rejoin this match.",
+        );
+    }
+
     fn toast(&mut self, id: FixedId, text: &str) {
         self.toasts.retain(|t| t.0 != id.id());
-        self.toasts.push((id.id(), text.to_owned(), TOAST_MS));
+        // Give someone landing back in the Lab time to read why.
+        let ms = if id == ids::TOAST_LOBBY_LATE_RETURN {
+            5000
+        } else {
+            TOAST_MS
+        };
+        self.toasts.push((id.id(), text.to_owned(), ms));
     }
 
     pub(super) fn copy_effect(
@@ -1214,6 +1261,7 @@ impl UiModel {
                 return self.lobby_select(id, option);
             }
             "select.combo.lesson" => self.choose_lesson(option),
+            "select.craft.more" => return self.pick_tool(option),
             s if s.starts_with("select.craft.") => return self.forge_select(option),
             s if s.starts_with("select.anvil.") => return self.anvil_select(id, option),
             s if s.starts_with("select.canvas.") || s.starts_with("slider.canvas.") => {
@@ -1293,7 +1341,8 @@ impl UiModel {
             return self.click(&id);
         }
         match self.key_target(key) {
-            Some(id) if self.actionable(&id) => self.click(&id),
+            // A tool behind More has no button to click, but its shortcut goes on working.
+            Some(id) if self.actionable(&id) || self.folded_tool_works(&id) => self.click(&id),
             Some(id) => {
                 self.disabled_cast_selection(&id);
                 Vec::new()

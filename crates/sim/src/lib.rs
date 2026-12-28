@@ -27,6 +27,7 @@ pub mod fixed;
 pub mod init;
 pub mod input;
 pub mod phase1;
+pub mod pieces;
 pub mod rng;
 mod sim;
 mod spellbook;
@@ -61,11 +62,12 @@ pub use input::{
 pub use sim::{
     CHARGED_MIST, CLOUD_DAMAGE, CastExtent, CastStats, CellViolation, DOWN_TICKS, DOWN_TOTAL_TICKS,
     DirtyRect, FOG_LIGHTNING, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot, LIVE_CELL_BUDGET,
-    LIVE_TRIAL_LIVES, LiveLife, MAX_PREDICT_TICKS, PlannedStroke, PowerShare, PredictedWalk,
-    RESPAWN_PICK_TICKS, RespawnSpot, SPAWN_SHIELD_TICKS, Sim, blast_share, brush_spec, cast_stats,
-    emitter_kind, emitter_stats, fixture, fuse_ticks, lasting_turns, live_spell_cd_ticks,
-    live_swift_cd_ticks, near_radius, opening_shot, plan_stroke, power_shares, power_values,
-    spell_blast_radius, spell_share, spell_shot_counts,
+    LIVE_TRIAL_LIVES, LiveLife, MAX_PREDICT_TICKS, PLAIN_THROW, PlannedStroke, PowerShare,
+    PredictedWalk, RESPAWN_PICK_TICKS, RespawnSpot, SPAWN_SHIELD_TICKS, Sim, Throw, WALK_SPEED,
+    blast_share, brush_spec, cast_stats, emitter_kind, emitter_stats, fixture, fuse_ticks,
+    keep_different_casts, lasting_turns, live_spell_cd_ticks, live_swift_cd_ticks, near_radius,
+    opening_shot, plan_stroke, power_shares, power_values, spell_blast_radius, spell_share,
+    spell_shot_counts, throw,
 };
 #[cfg(feature = "profile")]
 pub use sim::{PROFILE_PHASES, SpellProfile};
@@ -89,7 +91,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 44;
+pub const SIM_VERSION: u32 = 45;
 
 /// The one tick on which the world hurts, for every kind of damage and in every mode. Within a tick each
 /// [`DamageKind`] takes only its strongest hit; different kinds add up. Hits land at once: a stronger one

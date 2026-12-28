@@ -159,7 +159,7 @@ impl Net {
                 if let Some(m) = &mut self.m {
                     m.names = vec!["Artificer".into()];
                 }
-                self.reset_sandbox_sim(None);
+                self.reset_sandbox_sim(None, false);
             }
             if changed && state != State::Solo {
                 self.show_callout(state.label(), 1600);
@@ -189,7 +189,7 @@ impl Net {
         let mut tick = final_tick.saturating_sub(records.len() as u32);
         for (stats, events) in records {
             tick = tick.saturating_add(1);
-            self.record_casts(tick, &events);
+            self.record_casts(tick, &events, true);
             if self.records.len() < MAX_RECORDS {
                 self.records.push((stats, events));
             }

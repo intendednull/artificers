@@ -9,7 +9,7 @@ export function missingPartyControls({ nodes }) {
 }
 
 export async function runWatching({ host, spectator, guest, until, hit, phase, shot, inspect,
-  requireState, chargedShot, reload, frames, openParty, mobile, safeArea, gesture }) {
+  requireState, chargedShot, reload, frames, openParty, mobile, safeArea, gesture, live = false, mouse }) {
   const players = [host, guest], all = [...players, spectator];
   const lobby = s => s.active_screen === 'screen.lobby_room';
   const post = s => s.open_modals.includes('modal.post_match');
@@ -19,7 +19,8 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   const check = async () => {
     await until('watcher has played the opening history', async () => {
       const g = await spectator.game();
-      return g.running && !g.catching_up;
+      return g.running && !g.catching_up && (!live ||
+        (await spectator.snap()).nodes['hud.banner.turn']?.value === 'Live Trial · 5 s behind');
     });
     await frames(spectator);
     const states = await until('one named watcher on every page', async () => {
@@ -31,7 +32,7 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
       'A watcher has casting controls');
     requireState((await spectator.game()).your_seats?.length === 0, 'Watcher got a seat');
     const heading = s.nodes['hud.banner.turn']?.value;
-    requireState(s.nodes['hud.phase']?.value === 'retreat'
+    requireState(live ? heading === 'Live Trial · 5 s behind' : s.nodes['hud.phase']?.value === 'retreat'
       ? heading?.endsWith('’s retreat') : heading?.startsWith('Watching'), 'Missing watching banner');
     for (const id of ['btn.hud.leave', 'btn.hud.watchers']) {
       const b = s.nodes[id]?.bounds;
@@ -45,8 +46,38 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   await Promise.all([hit(spectator, 'btn.party.follow_cancel'), hit(guest, 'btn.party.follow_now', lobby)]);
   await until('two players', async () => (await views(players)).every(s =>
     lobby(s) && s.nodes['list.lobby.players']?.value?.startsWith('2/')));
+  const late = live && process.env.LIVE_RELOAD_LATE === '1';
+  if (live) {
+    await hit(host, 'select.lobby.play_style');
+    const b = await until('Live Trial option', () => host.eval(
+      "window.__artificers_ui.options('select.lobby.play_style').find(o=>o.label==='Live Trial')?.rect"));
+    const x = b.x + b.w / 2, y = b.y + b.h / 2;
+    await mouse(host, 'mouseMoved', x, y);
+    await frames(host);
+    await mouse(host, 'mousePressed', x, y);
+    await mouse(host, 'mouseReleased', x, y);
+    await until('Live Trial selected', async () => (await views(players)).every(s =>
+      s.nodes['select.lobby.play_style']?.value === 'Live Trial'));
+    if (late) {
+      await hit(host, 'btn.lobby.toggle_rules');
+      await hit(host, 'select.lobby.sudden_death');
+      const off = await until('Off', () => host.eval(
+        "window.__artificers_ui.options('select.lobby.sudden_death').find(o=>o.label==='Off')?.rect"));
+      const x = off.x + off.w / 2, y = off.y + off.h / 2;
+      await mouse(host, 'mouseMoved', x, y);
+      await frames(host);
+      await mouse(host, 'mousePressed', x, y);
+      await mouse(host, 'mouseReleased', x, y);
+      await until('Off selected', async () => (await host.snap()).nodes['select.lobby.sudden_death']?.value === 'Off');
+      await hit(host, 'btn.lobby.toggle_rules');
+    }
+  }
   await Promise.all(players.map(p => hit(p, 'btn.lobby.toggle_ready', s => s.nodes['btn.lobby.toggle_ready']?.selected)));
   await hit(host, 'btn.lobby.start_match');
+  if (late) {
+    const {lateReturn} = await import('./live-reload-e2e.mjs');
+    return lateReturn({guest, host, phase, reload, shot, until, requireState, frames});
+  }
   phase('watch from the Lab');
   await until('watchable match', async () => (await spectator.snap()).nodes['btn.party.watch']);
   await frames(spectator);
@@ -54,6 +85,10 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   if (!missing.length) {
     await shot(spectator, 'watch-lab');
     await hit(spectator, 'btn.party.watch');
+    if (live) {
+      await frames(spectator, 5);
+      await shot(spectator, 'watch-live-joining');
+    }
     await check();
     await hit(spectator, 'btn.hud.leave');
     await until('both players see the watcher leave', async () => (await views(players)).every(s => !names(s)));
@@ -66,6 +101,39 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   requireState(!missing.length, 'Party banner missing ' + missing.join(', '));
   await shot(host, 'watch-player');
   await shot(spectator, 'watch-hud');
+  const reloadViewer = async tag => {
+    const {replayWasQuiet} = await import('./live-reload-e2e.mjs');
+    const before = await spectator.game();
+    phase('reload the watcher after the cast');
+    await reload([spectator]);
+    await check();
+    requireState(replayWasQuiet(before, await spectator.game()), 'Watcher replayed or lost a past cast');
+    requireState(!(await spectator.snap()).nodes['hud.toast.callout'], 'Watcher showed an old banner');
+    await shot(spectator, tag);
+  };
+  if (live) {
+    const before = (await host.game()).cast_seq;
+    const fired = Date.now();
+    await chargedShot(host);
+    await until('live player cast', async () => (await host.game()).cast_seq > before);
+    await until('delayed live cast', async () => (await spectator.game()).cast_seq > before);
+    requireState(Date.now() - fired >= 5000, 'Live cast appeared early');
+    await shot(spectator, 'watch-live-cast');
+    await reloadViewer('watch-live-reload');
+    const {reloadPlayer} = await import('./live-reload-e2e.mjs');
+    await reloadPlayer({host, guest, mobile, phase, until, requireState, reload, chargedShot, frames, inspect, shot});
+    phase('the last five seconds and the result');
+    for (const id of ['btn.hud.pause', 'btn.pause.forfeit']) await hit(guest, id);
+    const done = Date.now();
+    await hit(guest, 'btn.forfeit.confirm');
+    await until('player result', async () => post(await host.snap()));
+    await until('delayed result', async () => post(await spectator.snap()));
+    requireState(Date.now() - done >= 5000, 'Live result appeared early');
+    const final = await games([host,spectator]);
+    requireState(final[0].live_hash && final[0].live_hash === final[1].live_hash, 'Live final hashes differ');
+    for (const p of all) requireState((await p.eval('window.__partyAudit()')).clean, 'Party privacy check failed');
+    return;
+  }
   if (mobile) {
     for (const [width, height] of [[844,390], [667,375]]) {
       await spectator.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
@@ -101,10 +169,6 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
       await pinch(100, 50);
     }
   }
-  phase('reload while watching');
-  await reload([spectator]);
-  await check();
-  await shot(spectator, 'watch-reload');
   phase('observe a cast and compare all three hashes');
   const caster = await until('a player can cast', async () => {
     const states = await games(players);
@@ -122,6 +186,7 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
     requireState(states[0].hash && states.every(g => g.hash === states[0].hash), 'Turn hashes differ');
     return true;
   });
+  await reloadViewer('watch-reload');
   phase('result and next party room');
   for (const id of ['btn.hud.pause', 'btn.pause.forfeit', 'btn.forfeit.confirm']) await hit(guest, id, post);
   await until('three results', async () => (await views(all)).every(post));

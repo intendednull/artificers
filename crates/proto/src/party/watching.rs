@@ -22,11 +22,13 @@ pub(super) struct MemberWatch {
 pub(super) struct Watching {
     seed: Option<crate::watch::WatchSeed>,
     ready: Option<RoomCode>,
+    live: Option<(u64, u64, LiveWatch)>,
     // Logical party time preserves elapsed times across unrelated machine clocks.
     origin: u64,
     carried: u64,
     next_call: u64,
     next_member: u16,
+    pub(super) clear_at: Option<u64>,
     credit: u64,
     refilled: u64,
 }
@@ -36,10 +38,12 @@ impl Default for Watching {
         Self {
             seed: None,
             ready: None,
+            live: None,
             origin: 0,
             carried: 0,
             next_call: 0,
             next_member: 0,
+            clear_at: None,
             credit: 240_000,
             refilled: 0,
         }
@@ -65,6 +69,8 @@ impl Watching {
     }
     pub(super) fn valid(&self, body: &PartyHandoff) -> bool {
         self.credit <= 240_000
+            && (self.clear_at.is_none()
+                || self.live.is_some() && body.game.is_some() && self.ready == body.game)
             && (self.seed.is_some() || self.ready.is_none())
             && self
                 .ready
@@ -84,6 +90,7 @@ pub struct WatchOffer {
     pub room: RoomCode,
     pub ticket: WatchTicket,
     pub key: WatchKey,
+
     member: MemberId,
 }
 
@@ -95,7 +102,44 @@ impl MemberWatch {
         }
     }
 }
+/// Offer limits follow the measured time to catch a moving stream, including
+/// the initial five seconds. A slow page gets the shorter window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LiveWatch {
+    All,
+    Desktop,
+    Closed,
+}
+
+impl LiveWatch {
+    fn at(age: u64) -> Self {
+        match age {
+            0..90_000 => Self::All,
+            90_000..100_000 => Self::Desktop,
+            _ => Self::Closed,
+        }
+    }
+}
+
 impl PartyCore {
+    pub(super) fn live_watch(&self) -> Option<LiveWatch> {
+        self.watch
+            .live
+            .filter(|_| self.watchable())
+            .map(|(_, _, window)| window)
+    }
+    pub(super) fn advance_live_watch(&mut self, now: u64) -> bool {
+        let t = self.watch.time(now);
+        let Some((at, age, window)) = &mut self.watch.live else {
+            return false;
+        };
+        let age = age.saturating_add(t.saturating_sub(*at));
+        let next = LiveWatch::at(age);
+        let changed = next != *window;
+        *window = next;
+        changed
+    }
+
     pub(super) fn watchable(&self) -> bool {
         self.game.is_some() && self.game == self.watch.ready && self.watch.seed.is_some()
     }
@@ -188,6 +232,16 @@ impl PartyCore {
     }
 
     pub fn watch_result(&mut self, offer: &WatchOffer, status: u16) -> Vec<PartyOut> {
+        self.watch_confirmation(0, offer, status, None)
+    }
+
+    pub fn watch_confirmation(
+        &mut self,
+        now: u64,
+        offer: &WatchOffer,
+        status: u16,
+        live_age_ms: Option<u64>,
+    ) -> Vec<PartyOut> {
         let mut out = Vec::new();
         if self.game.as_ref() != Some(&offer.room) || self.watchable() {
             return out;
@@ -200,6 +254,8 @@ impl PartyCore {
                 .is_some_and(|s| s.for_room(&offer.room) == offer.key)
         {
             self.watch.ready = Some(offer.room.clone());
+            self.watch.live =
+                live_age_ms.map(|age| (self.watch.time(now), age, LiveWatch::at(age)));
             self.clear_offers();
             self.broadcast_state(&mut out);
         } else if matches!(status, 403 | 409)
@@ -310,6 +366,158 @@ mod tests {
             [0; 16],
         );
     }
+    #[test]
+    fn live_offers_expire_but_watchers_can_still_renew() {
+        let mut p = setup();
+        let a = ConnId(1);
+        p.handle(1, a, offer(7), [8; 16]);
+        let call = p.next_watch_offer(1).unwrap();
+        p.watch_confirmation(1, &call, 200, Some(89_998));
+        assert_eq!(p.state().live_watch, Some(LiveWatch::All));
+        p.tick(2);
+        assert_eq!(p.state().live_watch, Some(LiveWatch::All));
+        p.tick(3);
+        assert_eq!(p.state().live_watch, Some(LiveWatch::Desktop));
+        assert!(p.sign(3, a, code(), [1; 16]).is_ok());
+        for now in [8000, 10002, 10003] {
+            p.handle(now, a, Ping, [0; 16]);
+            p.tick(now);
+            assert_eq!(
+                p.state().live_watch,
+                Some(if now < 10003 {
+                    LiveWatch::Desktop
+                } else {
+                    LiveWatch::Closed
+                })
+            );
+        }
+        assert!(p.sign(10004, a, code(), [2; 16]).is_ok());
+    }
+
+    #[test]
+    fn a_live_summary_cannot_give_away_the_end_early() {
+        let mut p = setup();
+        let a = ConnId(1);
+        p.handle(1, a, offer(7), [8; 16]);
+        let call = p.next_watch_offer(1).unwrap();
+        p.watch_confirmation(1, &call, 200, Some(0));
+        p.handle(10, a, SetPresence(Presence::InMatch), [0; 16]);
+        p.handle(1000, a, SetPresence(Presence::ReadingSummary), [0; 16]);
+        p.handle(3000, a, SetPresence(Presence::ReadingSummary), [0; 16]);
+        p.tick(5999);
+        assert_eq!(p.state().members[0].presence, Presence::InMatch);
+        p.tick(6000);
+        assert_eq!(p.state().members[0].presence, Presence::ReadingSummary);
+    }
+
+    #[test]
+    fn a_live_clear_and_an_immediate_return_to_the_lab_wait_together() {
+        for replace in [false, true] {
+            let mut p = setup();
+            let a = ConnId(1);
+            p.handle(1, a, offer(7), [8; 16]);
+            let call = p.next_watch_offer(1).unwrap();
+            p.watch_confirmation(1, &call, 200, Some(0));
+            for id in [a, ConnId(2)] {
+                p.handle(100, id, SetPresence(Presence::InMatch), [0; 16]);
+            }
+            p.handle(1000, a, SetPresence(Presence::ReadingSummary), [0; 16]);
+            let clear = ClearActivity {
+                kind: ActivityKind::Game,
+                room: code(),
+            };
+            assert!(p.handle(1000, a, clear.clone(), [0; 16]).is_empty());
+            p.handle(
+                1500,
+                ConnId(2),
+                SetPresence(Presence::ReadingSummary),
+                [0; 16],
+            );
+            p.handle(2000, a, SetPresence(Presence::InLab), [0; 16]);
+            p.handle(2001, a, clear, [0; 16]);
+            p.tick(5999);
+            assert!(
+                p.state()
+                    .members
+                    .iter()
+                    .all(|m| m.presence == Presence::InMatch)
+            );
+            assert!(p.sign(5999, a, code(), [9; 16]).is_ok());
+            let next = RoomCode("ABC235".into());
+            if replace {
+                announce(&mut p, 5999, next.clone());
+                assert_eq!(p.state().game.as_ref(), Some(&next));
+            }
+            p.tick(6000);
+            assert_eq!(p.state().game, replace.then_some(next));
+            assert_eq!(p.state().members[0].presence, Presence::InLab);
+            let expected = if replace {
+                Presence::ReadingSummary
+            } else {
+                Presence::InMatch
+            };
+            assert_eq!(p.state().members[1].presence, expected);
+            p.tick(6500);
+            assert_eq!(p.state().members[1].presence, Presence::ReadingSummary);
+        }
+    }
+    #[test]
+    fn opening_the_next_lobby_releases_both_players_in_either_order() {
+        for announce_first in [false, true] {
+            let mut p = setup();
+            let a = ConnId(1);
+            p.handle(1, a, offer(7), [8; 16]);
+            let call = p.next_watch_offer(1).unwrap();
+            p.watch_confirmation(1, &call, 200, Some(0));
+            for id in [a, ConnId(2)] {
+                p.handle(100, id, SetPresence(Presence::InMatch), [0; 16]);
+                p.handle(1000, id, SetPresence(Presence::ReadingSummary), [0; 16]);
+            }
+            let next = RoomCode("ABC235".into());
+            let at = Presence::AtStation(Presence::STATION_SIMULATOR);
+            if announce_first {
+                announce(&mut p, 1999, next.clone());
+            }
+            p.handle(2000, a, SetPresence(at), [0; 16]);
+            if !announce_first {
+                announce(&mut p, 2001, next.clone());
+            }
+            assert_eq!(p.state().game, Some(next));
+            assert_eq!(p.state().members[0].presence, at);
+            assert_eq!(p.state().members[1].presence, Presence::ReadingSummary);
+        }
+    }
+
+    #[test]
+    fn older_party_pages_get_a_version_error_before_any_state() {
+        let mut p = setup();
+        let id = ConnId(9);
+        let out = p.handle(
+            10,
+            id,
+            Hello {
+                proto: 2,
+                code: p.code().clone(),
+                token: None,
+                secret: None,
+                name: "Mira".into(),
+            },
+            [9; 16],
+        );
+        assert_eq!(
+            out,
+            [
+                PartyOut::Send(
+                    id,
+                    PartyServerMsg::Error {
+                        code: PartyErrorCode::VersionMismatch
+                    }
+                ),
+                PartyOut::Close(id)
+            ]
+        );
+    }
+
     #[test]
     fn a_party_waits_for_the_room() {
         for status in [403, 409] {

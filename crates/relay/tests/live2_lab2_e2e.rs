@@ -830,3 +830,158 @@ fn late_join_burst_two_workers_12s_catches_up_without_reconnects() {
 fn late_join_burst_one_worker_3s_catches_up_without_reconnects() {
     assert_late_join_burst(1, 3);
 }
+
+/// Hold back bulk delivery on a real WebSocket. Control messages, including
+/// Welcome and the result, still pass through the normal relay queues.
+struct WaitingForPages(relay::chan::ChanTransport);
+
+impl Transport for WaitingForPages {
+    fn send(&mut self, bytes: &[u8]) -> Result<(), net::SendError> {
+        self.0.send(bytes)
+    }
+    fn poll(&mut self) -> Option<TransportEvent> {
+        self.0.poll()
+    }
+    fn close(&mut self) {
+        self.0.close();
+    }
+    fn send_spare_capacity(&self) -> usize {
+        0
+    }
+}
+
+#[test]
+fn a_trial_ending_during_reload_reaches_the_socket_without_a_world() {
+    use axum::{Router, extract::ws::WebSocketUpgrade, routing::get};
+    use proto::{RoomConfig, RoomKind};
+
+    let rt = runtime();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = Router::new().route(
+        "/ws",
+        get(move |ws: WebSocketUpgrade| {
+            let tx = tx.clone();
+            async move {
+                ws.on_upgrade(move |socket| async move {
+                    let (transport, ends) = relay::chan::channel(Arc::default());
+                    if tx.send(transport).is_ok() {
+                        ends.run(socket).await;
+                    }
+                })
+            }
+        }),
+    );
+    rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let code = RoomCode("ABC123".into());
+    let mut serial = 0_u128;
+    let mut host = net::RoomHost::<Box<dyn Transport>>::new(
+        RoomConfig::new(code.clone(), RoomKind::Relay),
+        Box::new(move || {
+            serial += 1;
+            serial.to_le_bytes()
+        }),
+    );
+    let mut t = LiveTable::new();
+    for name in ["Ada", "Bo", "Cy"] {
+        t.join(addr, &code.0, name);
+    }
+    // The returning socket alone has no spare page budget. The other
+    // clients must really reach Finished and vote via their own locksteps.
+    let mut until = |table: &mut LiveTable, wait: bool, ready: &dyn Fn(&LiveTable) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(25);
+        while !ready(table) {
+            assert!(
+                Instant::now() < deadline,
+                "sessions: {:?}",
+                table
+                    .clients
+                    .iter()
+                    .map(|c| c.s.state())
+                    .collect::<Vec<_>>()
+            );
+            table.step();
+            for transport in rx.try_iter() {
+                if wait {
+                    host.accept(Box::new(WaitingForPages(transport))).unwrap();
+                } else {
+                    host.accept(Box::new(transport)).unwrap();
+                }
+            }
+            host.pump(table.t0.elapsed().as_millis() as u64);
+        }
+    };
+    until(&mut t, false, &|t| {
+        t.clients
+            .iter()
+            .all(|c| c.s.lobby().is_some_and(|l| l.seats.len() == 3))
+    });
+    let admin = t.clients.iter().position(|c| c.s.is_admin()).unwrap();
+    let cfg = MatchConfig {
+        mode: MatchMode::Live,
+        ..MatchConfig::duel()
+    };
+    t.clients[admin]
+        .s
+        .lobby_op(LobbyOp::SetConfig(cfg))
+        .unwrap();
+    t.clients[admin].s.set_level(vec![5; 1024]).unwrap();
+    until(&mut t, false, &|t| {
+        t.clients[admin]
+            .s
+            .lobby()
+            .unwrap()
+            .seats
+            .iter()
+            .all(|s| s.level_ack == proto::LevelAck::Ok)
+    });
+    for c in &mut t.clients {
+        c.s.lobby_op(LobbyOp::SetReady(true)).unwrap();
+    }
+    until(&mut t, false, &|t| {
+        t.clients[admin]
+            .s
+            .lobby()
+            .unwrap()
+            .seats
+            .iter()
+            .all(|s| s.ready)
+    });
+    t.clients[admin].s.lobby_op(LobbyOp::Start).unwrap();
+    until(&mut t, false, &|t| {
+        t.clients
+            .iter()
+            .all(|c| c.s.lockstep().is_some_and(|l| l.sim().tick_count() > 12))
+    });
+
+    let mut cfg = SessionConfig::new(code, "Cy", Role::Player, 77, TransportKind::Relay);
+    cfg.token = t.clients[2].s.token().cloned();
+    assert!(cfg.token.is_some());
+    t.clients[2].s.leave();
+    let url = format!("ws://{addr}/ws");
+    t.clients[2].s = Session::new(
+        cfg,
+        Box::new(move || WsNative::connect(&url)),
+        LiveTestFactory::with_mode(Arc::new(AtomicU8::new(MODE_HONEST))),
+    );
+    t.clients[2].events.clear();
+    until(&mut t, true, &|t| {
+        t.clients[2].s.state() == &SessionState::Playing
+    });
+    assert!(t.clients[2].s.lockstep().is_none());
+    until(&mut t, true, &|t| {
+        t.clients[2].s.state() == &SessionState::Ended
+    });
+    let outcome = t.clients[0].s.lockstep().unwrap().outcome().unwrap();
+    assert_eq!(t.clients[1].s.lockstep().unwrap().outcome(), Some(outcome));
+    assert!(t.clients[2].s.lockstep().is_none());
+    assert!(
+        t.clients[2]
+            .events
+            .contains(&SessionEvent::MatchEnded(outcome))
+    );
+}

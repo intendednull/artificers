@@ -1,5 +1,8 @@
 # Damage per tick in SIM 43
 
+> The numbers of SIM 43. Since SIM 44 a chain explosion takes **20** per tick instead of 30 and shoves a player once in a tick:
+> [Gunpowder in SIM 44](sim44-powder.md).
+
 ## Release decision
 
 Use two ticks a second. A player in both pools for five seconds now loses **110 of 120 HP** to the pools themselves. A direct hit, fall or another kind can finish them off.
