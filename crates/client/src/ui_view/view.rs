@@ -4232,6 +4232,9 @@ fn spawn_hud_top_pill(
     };
 
     let compact = ctx.compact();
+    // Mode, countdown, lives and wind of a Live Trial share one line between the player list and
+    // Feedback, also on the smallest phone.
+    let tight = compact && ctx.hud.live.is_some();
     let hdr_font = if compact {
         t.header_font_px(20.0)
     } else {
@@ -4262,9 +4265,13 @@ fn spawn_hud_top_pill(
         pill.spawn(Node {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            column_gap: Val::Px(if compact { 6.0 } else { 10.0 }),
+            column_gap: Val::Px(match (compact, tight) {
+                (true, true) => 4.0,
+                (true, _) => 6.0,
+                _ => 10.0,
+            }),
             padding: if compact {
-                UiRect::axes(Val::Px(10.0), Val::Px(3.0))
+                UiRect::axes(Val::Px(if tight { 6.0 } else { 10.0 }), Val::Px(3.0))
             } else {
                 UiRect::axes(Val::Px(14.0), Val::Px(5.0))
             },
@@ -4365,11 +4372,7 @@ fn spawn_hud_top_pill(
                                 // runs: "3%" looked like "y%".
                                 if counts {
                                     t.body_font_px(if compact { 14.0 } else { 18.0 })
-                                } else if compact
-                                    && (banner_node.value.as_deref())
-                                        .is_some_and(|v| v.chars().count() > 16)
-                                {
-                                    // A viewer's mode and delay stay on one line beside the clock.
+                                } else if tight {
                                     t.body_font_px(12.0)
                                 } else {
                                     hdr_font.clone()
@@ -7755,6 +7758,8 @@ fn select<'a>(
     }
     let lobby_row = id.as_str().starts_with("select.lobby.spellbook.");
     let split = id.as_str() == "select.craft.mat_param" && n.label == "Split";
+    // Half a column on the smallest phone, and the mode's name stays on one line.
+    let narrow = id.as_str() == "select.lobby.play_style";
     if compact || split {
         let short_label = match id.as_str() {
             "select.create.visibility" => "Visibility",
@@ -7779,7 +7784,14 @@ fn select<'a>(
                 },
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::Center,
-                padding: UiRect::axes(Val::Px(if lobby_row { 4.0 } else { 7.0 }), Val::Px(2.0)),
+                padding: UiRect::axes(
+                    Val::Px(match (lobby_row, narrow) {
+                        (true, _) => 4.0,
+                        (_, true) => 5.0,
+                        _ => 7.0,
+                    }),
+                    Val::Px(2.0),
+                ),
                 border: UiRect::all(Val::Px(1.0)),
                 flex_shrink: if lobby_row { 1.0 } else { 0.0 },
                 ..default()
@@ -7801,7 +7813,7 @@ fn select<'a>(
                 flex_direction: FlexDirection::Row,
                 justify_content: JustifyContent::SpaceBetween,
                 align_items: AlignItems::Center,
-                column_gap: Val::Px(6.0),
+                column_gap: Val::Px(if narrow { 2.0 } else { 6.0 }),
                 ..default()
             })
             .with_children(|b| {

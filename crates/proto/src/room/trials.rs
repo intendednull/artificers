@@ -103,6 +103,7 @@ impl Presence {
 impl RoomCore {
     fn trial(
         &self,
+        at: u32,
         end: impl Fn(&dyn Fn(TeamId) -> TrialWinner) -> TrialEnd,
     ) -> Option<TrialReport> {
         let Phase::Live(l) = &self.phase else {
@@ -133,7 +134,8 @@ impl RoomCore {
         let end = end(&winner);
         let ticks = match end {
             TrialEnd::Abandoned => l.presence.last,
-            _ => l.next_bundle_tick,
+            // The votes on a result arrive after the tick it is about.
+            _ => at,
         };
         Some(TrialReport {
             rules: self.config.live_rules,
@@ -147,9 +149,14 @@ impl RoomCore {
         })
     }
 
-    /// Call while the trial still runs, just before it ends. `None`: no agreement.
-    pub(crate) fn count_trial(&mut self, outcome: Option<Outcome>, tally: Option<LiveTally>) {
-        let report = self.trial(|winner| match outcome {
+    /// Call while the trial still runs, just before it ends with what was voted on for `tick`. `None`: no agreement.
+    pub(crate) fn count_trial(
+        &mut self,
+        tick: u32,
+        outcome: Option<Outcome>,
+        tally: Option<LiveTally>,
+    ) {
+        let report = self.trial(tick, |winner| match outcome {
             Some(Outcome::Win(team)) => TrialEnd::Won(winner(team)),
             Some(Outcome::Draw) => TrialEnd::Draw,
             None => TrialEnd::Split,
@@ -164,6 +171,6 @@ impl RoomCore {
 
     /// The Live Trial that this room takes with it if it goes now.
     pub fn abandoned_trial(&self) -> Option<TrialReport> {
-        self.trial(|_| TrialEnd::Abandoned)
+        self.trial(0, |_| TrialEnd::Abandoned)
     }
 }

@@ -52,7 +52,7 @@ fn arc(from: Vec2, to: Vec2, k: f32) -> Vec2 {
     along - Vec2::new(0.0, (k * std::f32::consts::PI).sin() * 24.0)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn track(
     mut commands: Commands,
     time: Res<Time<Real>>,
