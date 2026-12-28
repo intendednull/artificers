@@ -783,7 +783,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **Try combos at 568x320 (very low screens): the price line of both cards spills slightly over the bottom edge** (2026-12-27). Cosmetic, outside the phone sizes we usually check.
 - **In the Lab, the "Tap · Runic Anvil" prompt can cover part of a friend's name** standing right next to it (2026-12-27). Cosmetic.
 - **A viewer's "Live Trial · 5 s behind" can wrap onto two lines** beside the lava countdown at 667 px wide (2026-12-27). Cosmetic, doesn't hide anything.
-- **A turned-away player can linger on others' screens** (2026-12-27). About 10 s after Ada's too-late return was refused, Nina's screen still showed Ada with full health and lives. Not checked how long it lasts, or whether it is new.
+- **Dragging a rune along the rail keeps Swift's row open** (2026-12-27). Selecting or adding a rune now closes the Swift utility row on low phones, but dragging an already-placed rune doesn't, so the Swift row can stay open over it. Cosmetic, very narrow case.
+- **Saved Live replays can report zero ticks or lose their opening** (2026-12-27, pre-existing). Saved playback of a real, short Live match can run no ticks and claim to be over; separately, the saved log can drop its first 256 entries before it's written. Found by an independent reviewer while checking the new Live mode; unrelated to it, present on main already. Not urgent (doesn't affect a match in progress, only watching an old one back), but worth a dedicated fix.
 - **Restore a Live Trial after its start has gone** (deferred). Keep replay first. A returning player missing history would need a verified snapshot.
   The match factory needs Live versions of `encode_snapshot` and `restore_snapshot`, the original setup and files, and a contiguous tail from the agreed tick.
   Add donor capability and decline to a future room protocol. Choose one visible, caught-up seated player with time and upload capacity to spare.

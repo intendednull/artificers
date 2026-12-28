@@ -716,7 +716,7 @@ fn a_falling_bath_takes_along_who_stands_in_it() {
     }
     let (_, _, bottom) = s.falling_pieces().next().unwrap();
     let drop = i32::from(bottom) - (46 + 27);
-    let moved = i32::from(s.artificers()[1].pos.y) - i32::from(start);
+    let moved = s.artificers()[1].pos.y - start;
     assert!(
         drop > 20 && (drop - moved).abs() <= 2,
         "bath {drop}, player {moved}"

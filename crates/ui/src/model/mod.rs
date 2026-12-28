@@ -683,6 +683,15 @@ impl UiModel {
                 );
                 out
             }
+            UiAction::TrialUnconfirmed(room) => {
+                let out = self.go_title();
+                self.party.trial_ended(room);
+                self.toast(
+                    ids::TOAST_LOBBY_UNCONFIRMED,
+                    "This match couldn't be confirmed and ended without a result.",
+                );
+                out
+            }
             UiAction::LateReturn => {
                 self.late_return_notice();
                 Vec::new()
@@ -929,7 +938,7 @@ impl UiModel {
     fn toast(&mut self, id: FixedId, text: &str) {
         self.toasts.retain(|t| t.0 != id.id());
         // Give someone landing back in the Lab time to read why.
-        let ms = if id == ids::TOAST_LOBBY_LATE_RETURN {
+        let ms = if id == ids::TOAST_LOBBY_LATE_RETURN || id == ids::TOAST_LOBBY_UNCONFIRMED {
             5000
         } else {
             TOAST_MS
