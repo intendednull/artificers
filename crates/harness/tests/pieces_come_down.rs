@@ -232,7 +232,8 @@ fn every_piece_comes_down(id: &str) {
     for piece in pieces(source) {
         let places = places(&empty, &piece);
         assert!(!places.is_empty(), "{id}, {}: nowhere to stand", piece.name);
-        let mut found = vec![];
+        // Book, spell, casts, place.
+        let mut found: Vec<(usize, &String, usize, (u16, u16))> = vec![];
         'search: for spells in [&spells[..split], &spells[split..]] {
             for &place in &places {
                 for &(b, slot) in spells {
