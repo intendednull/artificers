@@ -1,6 +1,6 @@
 // A separate document keeps the note out of the game keyboard, URL, action
-// history and snapshots. Only fixed enums, whether the match is paused and a
-// public asset hash go in.
+// history and snapshots. Only fixed enums, the name of the play style, whether
+// the match is paused and a public asset hash go in.
 let opened = null;
 
 export function feedbackActive() {
@@ -17,7 +17,7 @@ function build() {
   return null;
 }
 
-export function openFeedback(area, touch, paused) {
+export function openFeedback(area, touch, paused, play, playName) {
   if (feedbackActive()) return true;
   const before = document.activeElement;
   const dialog = document.createElement('dialog');
@@ -49,7 +49,7 @@ export function openFeedback(area, touch, paused) {
     if (event.data === 'feedback-ready') {
       fallback.hidden = true;
       frame.contentWindow.postMessage({
-        type:'feedback-game', area, layout:touch ? 'touch' : 'desktop', build:build(), paused,
+        type:'feedback-game', area, layout:touch ? 'touch' : 'desktop', build:build(), paused, play, playName,
       }, location.origin);
       frame.focus();
     }

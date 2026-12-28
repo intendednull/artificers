@@ -76,6 +76,8 @@ pub struct SimClock {
 pub struct Actors {
     pub size: (u16, u16),
     pub artificers: Vec<ArtificerView>,
+    /// Who wears the crown of a Live Trial ([`sim::Sim::live_leads`]).
+    pub leaders: Vec<ArtificerId>,
     pub bodies: Vec<BodyView>,
     pub turn: Option<TurnView>,
     /// Resolved seat spellbooks (indexed by `SeatId`).
@@ -108,6 +110,7 @@ impl Default for Actors {
         Self {
             size: (0, 0),
             artificers: Vec::new(),
+            leaders: Vec::new(),
             bodies: Vec::new(),
             turn: None,
             books: Vec::new(),
@@ -644,6 +647,7 @@ fn refresh_actors(
     }
     actors.size = source.size();
     actors.artificers = source.artificers();
+    source.leaders(&mut actors.leaders);
     // Only the running match has a player to draw ahead of the room; a replay has its own ids.
     if matches!(*source, WorldSource::Match(_)) && !crate::replay::is_active() {
         actors.own_pose = crate::play::with_net(|n| {

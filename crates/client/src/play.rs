@@ -25,6 +25,7 @@
 //! the scripted suites A–F, and to `Mode::Real` for the real-match suite.
 
 mod catch_up;
+pub(crate) mod credit;
 pub(crate) mod live;
 pub(crate) mod practice;
 mod predict;
@@ -694,6 +695,8 @@ impl RoomSim {
             live: live::is_live_trial(&world),
             full_tide: world.full_lava_tide(),
             tide_fatal: 0,
+            credit: credit::LiveCredit::default(),
+            last_cast: credit::LastCast::default(),
         };
         let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
         Self {
@@ -792,9 +795,7 @@ impl proto::LockstepSim for RoomSim {
             }
         }
         // Only this tick's events enter the cast log and scorecard.
-        self.score.turn_seat = None;
         self.record_tick(&out[first..], None);
-        self.score.turn_seat = None;
         if first < out.len() {
             live::settle_lives(&mut self.score, &self.world, &out[first..]);
         }
@@ -1050,6 +1051,10 @@ struct Scorecard {
     // One bit per Artificer. In a turn match the KO can arrive many
     // ticks after the lethal pulse, in a different call to record_tick.
     tide_fatal: u16,
+    /// Who gets a knockout in a Live Trial. Turns go by `turn_seat` and `last_by` instead.
+    credit: credit::LiveCredit,
+    /// Turns: the seat that a falling piece counts for.
+    last_cast: credit::LastCast<usize>,
 }
 
 /// Result of applying one tick's `SimEvent`s to match stats and turn tracking.
@@ -1132,6 +1137,13 @@ fn apply_match_events(
             0
         }
     };
+    if m.live {
+        let teams = &m.teams;
+        m.credit.note(ev, tick, |by, victim| {
+            let by = usize::from(by.0);
+            by < n_seats && seat_of(victim).is_some_and(|v| credited_opponent(teams, by, v))
+        });
+    }
     for e in ev {
         match *e {
             SimEvent::TurnBegan { seat, .. } => {
@@ -1146,6 +1158,7 @@ fn apply_match_events(
                 if let Some(s) = seat_of(artificer) {
                     m.turn_seat = Some(s);
                     m.turn_cast = true;
+                    m.last_cast.cast(s);
                 }
             }
             SimEvent::SuddenDeath { .. } => {
@@ -1181,7 +1194,31 @@ fn apply_match_events(
                     // cast on the same tick does not make it that player's.
                     continue;
                 }
+                if m.live && by.is_none() {
+                    // What the simulation gives no owner goes to whoever a knockout would go to
+                    // now, else to nobody. A cast by a bystander says nothing about it.
+                    if let Some((b, _)) = m.credit.rival(artificer, tick) {
+                        m.stats[usize::from(b.0)].env += u32::from(credited);
+                    }
+                    continue;
+                }
                 let victim = seat_of(artificer);
+                if cause == sim::DamageCause::Crush && by.is_none() {
+                    if credited == remaining {
+                        m.last_cast.crushed(artificer);
+                    }
+                    if let Some(c) = m.last_cast.last() {
+                        if victim == Some(c) {
+                            m.stats[c].self_dmg += u32::from(credited);
+                        } else {
+                            m.stats[c].env += u32::from(credited);
+                            if let Some(v) = victim {
+                                m.stats[v].last_by = Some(c);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let explicit_by = by.map(|s| usize::from(s.0)).filter(|&b| b < m.stats.len());
                 let active = m
                     .turn_seat
@@ -1226,17 +1263,51 @@ fn apply_match_events(
                         if let Some(v) = victim {
                             m.stats[v].last_by = Some(b);
                         }
-                    } else if let Some(v) = victim
-                        && !m.live
-                    {
+                    } else if let Some(v) = victim {
                         m.stats[v].self_dmg += dmg;
                     }
                 }
             }
-            SimEvent::Knockout { artificer, .. } => {
-                let _ = take_hp(&mut m.artificer_hp, artificer);
+            SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. }
+                if m.live =>
+            {
+                let left = u32::from(take_hp(&mut m.artificer_hp, artificer));
+                // Only a fall out of the arena takes health nobody has counted yet.
+                let lost = if matches!(e, SimEvent::RingOut { .. }) {
+                    left
+                } else {
+                    0
+                };
+                m.tide_fatal &= !1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                let killer = m.credit.take(artificer, tick);
                 if let Some(v) = seat_of(artificer) {
                     m.stats[v].out_at.get_or_insert(tick);
+                    if let Some((by, _)) = killer {
+                        let by = &mut m.stats[usize::from(by.0)];
+                        by.env += lost;
+                        by.kos = by.kos.saturating_add(1);
+                    } else {
+                        m.stats[v].self_dmg += lost;
+                    }
+                }
+            }
+            SimEvent::LifeTaken { artificer, .. } => {
+                if let Some(s) = seat_of(artificer) {
+                    m.stats[s].stolen = m.stats[s].stolen.saturating_add(1);
+                }
+            }
+            SimEvent::Knockout { artificer, .. } => {
+                let _ = take_hp(&mut m.artificer_hp, artificer);
+                let crushed = m.last_cast.take(artificer);
+                if let Some(v) = seat_of(artificer) {
+                    m.stats[v].out_at.get_or_insert(tick);
+                    if let Some(caster) = crushed {
+                        // Dropping it on yourself is nobody's knockout, whoever hit you before.
+                        if let Some(c) = caster.filter(|&c| credited_opponent(&m.teams, c, v)) {
+                            m.stats[c].kos = m.stats[c].kos.saturating_add(1);
+                        }
+                        continue;
+                    }
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
                     if m.tide_fatal & bit != 0 {
                         m.tide_fatal &= !bit;
@@ -1258,8 +1329,16 @@ fn apply_match_events(
             }
             SimEvent::RingOut { artificer, .. } => {
                 let lost = take_hp(&mut m.artificer_hp, artificer);
+                let crushed = m.last_cast.take(artificer);
                 if let Some(v) = seat_of(artificer) {
                     m.stats[v].out_at.get_or_insert(tick);
+                    if let Some(caster) = crushed {
+                        // The piece had finished them before they fell out.
+                        if let Some(c) = caster.filter(|&c| credited_opponent(&m.teams, c, v)) {
+                            m.stats[c].kos = m.stats[c].kos.saturating_add(1);
+                        }
+                        continue;
+                    }
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
                     if m.tide_fatal & bit != 0 {
                         m.tide_fatal &= !bit;
@@ -1297,6 +1376,8 @@ struct RowStats {
     env: u32,
     self_dmg: u32,
     kos: u8,
+    /// Lives taken from a leader ([`SimEvent::LifeTaken`]).
+    stolen: u8,
     out_at: Option<u32>,
     /// The seat that last damaged this one (`SimEvent::Damage::by`), credited with its KO.
     last_by: Option<usize>,
@@ -1872,6 +1953,12 @@ impl Net {
     /// on modal open, and uses asynchronous lobby ops.
     pub fn is_remote(&self) -> bool {
         !matches!(self.link, Link::Local { .. } | Link::Sandbox)
+    }
+
+    /// How this room is set up, for the feedback form.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn room_config(&self) -> Option<sim::MatchConfig> {
+        self.session.lobby().map(|l| l.config.clone())
     }
 
     /// Only this tab runs the match, so it holds still behind a panel or the feedback form.
@@ -3017,6 +3104,8 @@ impl Net {
                         is_active: t.active_artificer == Some(w.id),
                         lives: life.map(|l| l.lives),
                         down: life.is_some_and(|l| l.down > 0),
+                        // A player who is out of the room wears no crown either.
+                        leads: life.is_some_and(|l| l.lives > 0) && sim.live_leads(w.id),
                     }
                 })
                 .collect(),
@@ -3068,6 +3157,7 @@ impl Net {
                     env_damage: s.env,
                     self_damage: s.self_dmg,
                     kos: s.kos,
+                    stolen: s.stolen,
                 }
             })
             .collect();
@@ -5204,6 +5294,7 @@ pub(crate) mod tests {
             env_damage: 0,
             self_damage,
             kos: 0,
+            stolen: 0,
         };
         let h = |rows: &[PostMatchRow]| highlight(rows, &[]);
         assert_eq!(
@@ -5230,6 +5321,7 @@ pub(crate) mod tests {
             env_damage: 0,
             self_damage: 0,
             kos: 0,
+            stolen: 0,
         }];
         let cast = |chain, name: &str| ui::CastLogEntry {
             tick: 487,
@@ -5248,6 +5340,7 @@ pub(crate) mod tests {
             is_archived: false,
             is_ultimate: false,
             is_local: true,
+            crushed_self: 0,
         };
         assert!(highlight(&rows, &[cast(2, "Spark Bolt")]).starts_with("Cold Feet"));
         let log = [
@@ -8390,6 +8483,65 @@ pub(crate) mod tests {
         assert!(build_failure_reason("resolve: BadBlob").contains("failed to load"));
     }
 
+    /// The running match, the room and the HUD all have to agree, on the second rematch as well.
+    #[test]
+    fn a_local_rematch_keeps_the_way_a_live_trial_is_played() {
+        use ui::model::live_mode::{LiveMode, WORDS, lives};
+        for w in &WORDS {
+            let mut c = Core::with_mode(Mode::Real);
+            click(&mut c, "station.hub.simulator");
+            click(&mut c, "btn.title.quick_duel");
+            c.tick(16);
+            c.act(UiAction::Select {
+                id: QaId::parse("select.lobby.play_style").unwrap(),
+                option: w.name.into(),
+            });
+            click(&mut c, "btn.lobby.toggle_ready");
+            click(&mut c, "btn.lobby.start_match");
+            c.tick(16);
+            let mut seeds = Vec::new();
+            for round in 0..3 {
+                let what = format!("{} match {round}", w.name);
+                assert_eq!(screen(&c), "screen.match_hud", "{what}");
+                let (config, seed) = with_net(|n| {
+                    let init = n.init.borrow();
+                    init.as_ref().map(|i| (i.config.clone(), i.seed))
+                })
+                .flatten()
+                .expect("a running match");
+                assert_eq!(LiveMode::of(&config), Some(w.mode), "{what}");
+                let room = &c.shell.model.room().expect("the room").lobby.config;
+                assert_eq!(LiveMode::of(room), Some(w.mode), "{what}");
+                let each: Vec<_> = with_net(|n| {
+                    let sim = n.sim().expect("a world");
+                    let all = sim.artificers();
+                    all.iter()
+                        .map(|a| sim.live_life(a.id).unwrap().lives)
+                        .collect()
+                })
+                .unwrap();
+                assert_eq!(each, vec![lives(&config); 2], "{what}");
+                let shown = val(&c, "hud.round.counter");
+                assert_eq!(shown, Some(format!("{} lives", lives(&config))), "{what}");
+                seeds.push(seed);
+
+                click(&mut c, "btn.hud.pause");
+                click(&mut c, "btn.pause.forfeit");
+                click(&mut c, "btn.forfeit.confirm");
+                for _ in 0..200 {
+                    c.tick(16);
+                    if modals(&c).iter().any(|m| m == "modal.post_match") {
+                        break;
+                    }
+                }
+                click(&mut c, "btn.post.rematch");
+                c.tick(16);
+            }
+            seeds.dedup();
+            assert_eq!(seeds.len(), 3, "every match is a new one");
+        }
+    }
+
     #[test]
     fn local_quick_duel_rematch_starts_fresh_match_in_one_click() {
         // MF-P1-3 regression: Quick Duel with custom rules (Unlimited timer) & non-default map
@@ -9443,6 +9595,7 @@ pub(crate) mod tests {
                 hash,
                 ended: false,
                 outcome: None,
+                tally: None,
             };
             room.handle(
                 now,
@@ -9707,6 +9860,8 @@ pub(crate) mod tests {
             live: false,
             full_tide: false,
             tide_fatal: 0,
+            credit: credit::LiveCredit::default(),
+            last_cast: credit::LastCast::default(),
         }
     }
 
@@ -9724,9 +9879,513 @@ pub(crate) mod tests {
                     env_damage: s.env,
                     self_damage: s.self_dmg,
                     kos: s.kos,
+                    stolen: s.stolen,
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn a_live_crush_credits_the_same_rival_as_the_stolen_life() {
+        let mut score = test_match(&["Leader", "Rival", "Bystander"], 15);
+        score.live = true;
+        score.turn_seat = None;
+        let owners = [Some(0), Some(1), Some(2)];
+        let at = sim::Px { x: 100, y: 100 };
+        let victim = ArtificerId(0);
+        apply_match_events(
+            &mut score,
+            &[SimEvent::Damage {
+                artificer: victim,
+                amount: 1,
+                kind: sim::DamageKind::Impact,
+                at,
+                cause: sim::DamageCause::Hit,
+                by: Some(SeatId(1)),
+                ticked: false,
+            }],
+            &owners,
+            None,
+            90,
+        );
+        score.turn_seat = None;
+        apply_match_events(
+            &mut score,
+            &[
+                SimEvent::Cast {
+                    artificer: ArtificerId(2),
+                    slot: 0,
+                    aim: 0,
+                    power: 80,
+                },
+                SimEvent::Damage {
+                    artificer: victim,
+                    amount: 20,
+                    kind: sim::DamageKind::Impact,
+                    at,
+                    cause: sim::DamageCause::Crush,
+                    by: None,
+                    ticked: false,
+                },
+                SimEvent::Knockout {
+                    artificer: victim,
+                    at,
+                },
+                SimEvent::LifeTaken {
+                    artificer: ArtificerId(1),
+                    from: victim,
+                    at,
+                },
+            ],
+            &owners,
+            None,
+            100,
+        );
+        assert_eq!((score.stats[1].kos, score.stats[2].kos), (1, 0));
+    }
+
+    /// Whole matches of bots in both Live modes: the summary, the cast log and the simulation must
+    /// name the same player for every knockout and every stolen life.
+    #[test]
+    fn summary_cast_log_and_rules_agree_on_every_live_knockout() {
+        let data = crate::scene::GameData::load().unwrap();
+        let (mut knockouts, mut stolen) = (0, 0);
+        for (rules, seed) in [
+            (sim::LiveRules::Leader, 1),
+            (sim::LiveRules::Leader, 2),
+            (sim::LiveRules::Leader, 3),
+            (sim::LiveRules::Standard, 4),
+            (sim::LiveRules::Standard, 5),
+        ] {
+            let mut init = MatchInit::duel(seed, &data.tables);
+            init.config.mode = MatchMode::Live;
+            init.config.live_rules = rules;
+            init.config.hp = 40;
+            init.seats[1].team = sim::TeamId(1);
+            let mut third = init.seats[0].clone();
+            third.team = sim::TeamId(2);
+            init.seats.push(third);
+            init.level.spawns.push((384, 200));
+            let info = agent::MatchInfo::from_init(&init);
+            let world = Sim::new(data.tables.clone(), &init).unwrap();
+            let mut room = RoomSim::new(world, &init);
+            let mut bots: Vec<_> = (0..3)
+                .map(|i| agent::LiveBot::new(agent::BotKind::Tactical, SeatId(i)))
+                .collect();
+            let mut rule = credit::LiveCredit::default();
+            let mut kos = [0u8; 3];
+            let mut lives = [0u8; 3];
+            let mut events = Vec::new();
+            while !matches!(room.world.needs(), Needs::Finished(_)) {
+                let inputs: Vec<_> = bots.iter_mut().map(|b| b.input(&room, &info)).collect();
+                events.clear();
+                proto::LockstepSim::tick_multi(&mut room, &inputs, &mut events);
+                let tick = room.world.tick_count();
+                // Everybody stands alone here, and an Artificer has its seat's number.
+                rule.note(&events, tick, |by, victim| by.0 != victim.0);
+                let mut credited = Vec::new();
+                for e in &events {
+                    match *e {
+                        SimEvent::Knockout { artificer, .. }
+                        | SimEvent::RingOut { artificer, .. } => {
+                            if let Some((by, _)) = rule.take(artificer, tick) {
+                                kos[usize::from(by.0)] += 1;
+                                credited.push((by.0, artificer));
+                            }
+                        }
+                        SimEvent::LifeTaken {
+                            artificer, from, ..
+                        } => {
+                            assert!(credited.contains(&(artificer.0, from)), "tick {tick}");
+                            lives[usize::from(artificer.0)] += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let stats = &room.score.stats;
+            assert_eq!([0, 1, 2].map(|i| stats[i].kos), kos, "{rules:?} {seed}");
+            assert_eq!([0, 1, 2].map(|i| stats[i].stolen), lives);
+            let log = room.casts.snapshot(&data.tables);
+            assert!(log.is_sorted_by_key(|e| e.tick));
+            for seat in 0..3u8 {
+                let mine = log.iter().filter(|e| e.seat == SeatId(seat));
+                let in_log: u32 = mine.map(|e| u32::from(e.knockouts)).sum();
+                assert_eq!(in_log, u32::from(kos[usize::from(seat)]), "log of {seat}");
+            }
+            knockouts += kos.iter().map(|&k| u32::from(k)).sum::<u32>();
+            stolen += lives.iter().map(|&k| u32::from(k)).sum::<u32>();
+        }
+        println!("{knockouts} knockouts, {stolen} lives stolen");
+        assert!(knockouts >= 8 && stolen >= 1, "{knockouts} {stolen}");
+    }
+
+    /// In turns a falling piece counts for the last cast, in the summary and in the cast log alike.
+    #[test]
+    fn a_crush_in_turns_counts_for_the_last_cast_in_both_views() {
+        let t = real_catalog().tables.clone();
+        let mut init = MatchInit::duel(42, &t);
+        init.config.hp = 120;
+        let mut third = init.seats[0].clone();
+        third.team = sim::TeamId(2);
+        init.seats.push(third);
+        init.level.spawns.push((384, 200));
+        let sim = Sim::new(t.clone(), &init).unwrap();
+        let at = sim::Px { x: 1, y: 1 };
+        let hurt = |who, by, amount, cause| SimEvent::Damage {
+            artificer: ArtificerId(who),
+            amount,
+            kind: sim::DamageKind::Impact,
+            at,
+            cause,
+            by,
+            ticked: false,
+        };
+        // More than anybody has: both views count what was left.
+        let crush = |who| {
+            vec![
+                hurt(who, None, 300, sim::DamageCause::Crush),
+                SimEvent::Knockout {
+                    artificer: ArtificerId(who),
+                    at,
+                },
+            ]
+        };
+        let begin = |who: u8| {
+            vec![
+                SimEvent::PhaseChanged {
+                    phase: TurnPhase::TurnIntro,
+                    turn: u32::from(who),
+                    round: 1,
+                },
+                SimEvent::TurnBegan {
+                    seat: SeatId(who),
+                    artificer: ArtificerId(who),
+                },
+            ]
+        };
+        let cast = |who| {
+            vec![SimEvent::Cast {
+                artificer: ArtificerId(who),
+                slot: 0,
+                aim: 0,
+                power: 80,
+            }]
+        };
+        let swift = |who| {
+            vec![SimEvent::SwiftCast {
+                artificer: ArtificerId(who),
+                utility: 0,
+            }]
+        };
+        let graze = |who| vec![hurt(who, Some(SeatId(0)), 5, sim::DamageCause::Hit)];
+        // Per player: indirect, self-damage, KOs. Per line: seat, indirect to others, the
+        // caster's own crush, KOs.
+        type Rows = [(u32, u32, u8); 3];
+        type Lines = &'static [(u8, u32, u32, u8)];
+        let none = (0, 0, 0);
+        let cases: [(&str, Vec<Vec<SimEvent>>, Rows, Lines); 9] = [
+            (
+                "cut loose onto a rival",
+                vec![begin(0), cast(0), crush(1)],
+                [(120, 0, 1), none, none],
+                &[(0, 120, 0, 1)],
+            ),
+            (
+                "onto the third player, as the next turn has begun",
+                vec![begin(0), cast(0), begin(1), crush(2)],
+                [(120, 0, 1), none, none],
+                &[(0, 120, 0, 1)],
+            ),
+            (
+                "onto the player whose turn has begun",
+                vec![begin(0), cast(0), begin(1), crush(1)],
+                [(120, 0, 1), none, none],
+                &[(0, 120, 0, 1)],
+            ),
+            (
+                "onto the same player, hurt a turn ago by somebody else than the caster",
+                vec![
+                    begin(0),
+                    cast(0),
+                    graze(1),
+                    begin(2),
+                    cast(2),
+                    begin(1),
+                    crush(1),
+                ],
+                [none, none, (115, 0, 1)],
+                &[(0, 0, 0, 0), (2, 115, 0, 1)],
+            ),
+            (
+                "onto the caster, whom a rival had hurt",
+                vec![begin(0), cast(0), graze(1), begin(1), cast(1), crush(1)],
+                [none, (0, 115, 0), none],
+                &[(0, 0, 0, 0), (1, 0, 115, 0)],
+            ),
+            (
+                "onto the caster of the turn before",
+                vec![begin(0), cast(0), begin(1), crush(0)],
+                [(0, 120, 0), none, none],
+                &[(0, 0, 120, 0)],
+            ),
+            (
+                "before anybody has cast",
+                vec![begin(0), crush(1)],
+                [none; 3],
+                &[],
+            ),
+            (
+                "by a Swift spell, which has no line of its own",
+                vec![begin(0), cast(0), begin(1), swift(1), crush(2)],
+                [none, (120, 0, 1), none],
+                &[(0, 0, 0, 0)],
+            ),
+            (
+                "by a Swift spell after the same player's cast",
+                vec![begin(0), cast(0), swift(0), crush(2)],
+                [(120, 0, 1), none, none],
+                &[(0, 120, 0, 1)],
+            ),
+        ];
+        for (what, ticks, rows, lines) in cases {
+            let mut m = test_match(&["A", "B", "C"], 120);
+            let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
+            let mut log = crate::replay::CastLogRecorder::new(vec![], books, vec![]);
+            // The room observes from its first tick on.
+            log.observe(&t, &sim, &[]);
+            let mut active = 0;
+            for (i, ev) in ticks.iter().enumerate() {
+                for e in ev {
+                    if let SimEvent::TurnBegan { seat, .. } = e {
+                        active = usize::from(seat.0);
+                    }
+                }
+                let owners = [Some(0), Some(1), Some(2)];
+                apply_match_events(&mut m, ev, &owners, Some(active), i as u32);
+                log.observe(&t, &sim, ev);
+            }
+            let got = [0, 1, 2].map(|i| (m.stats[i].env, m.stats[i].self_dmg, m.stats[i].kos));
+            assert_eq!(got, rows, "summary, {what}");
+            let log = log.snapshot(&t);
+            let got: Vec<_> = (log.iter())
+                .map(|e| {
+                    let others = e.indirect.unwrap().others;
+                    (e.seat.0, others, e.crushed_self, e.knockouts)
+                })
+                .collect();
+            // The test's world stands still, so to the log the graze has healed by the next tick.
+            let full = |l: &(u8, u32, u32, u8)| {
+                let up = |n: u32| if n == 115 { 120 } else { n };
+                (l.0, up(l.1), up(l.2), l.3)
+            };
+            assert_eq!(
+                got,
+                lines.iter().map(full).collect::<Vec<_>>(),
+                "log, {what}"
+            );
+        }
+    }
+
+    /// The same with nothing staged but the cuts: a turn match on a shipped map, where the brazier
+    /// falls on somebody the world has already hurt, and the knockout follows on a later tick.
+    #[test]
+    fn a_real_crush_after_earlier_damage_reads_the_same_in_both_views() {
+        let t = real_catalog().tables.clone();
+        let (_, map) = (built_in_maps().iter())
+            .find(|(id, _)| *id == "frozen_reliquary")
+            .unwrap();
+        let acid = real_catalog().mat("Acid").unwrap();
+        let seats = [0, 1].map(|i| content::LocalSeat {
+            team: sim::TeamId(i),
+            spellbook: t.default_spellbook.clone(),
+            skin: None,
+        });
+        let config = sim::MatchConfig::duel();
+        let (start, blobs) = content::local_start(4, config, map, &seats).unwrap();
+        // Whoever doesn't begin stands under the brazier.
+        let (mut room, caster, victim) = (0..2)
+            .find_map(|under| {
+                let mut init = content::resolve(&start, &blobs, &t).unwrap();
+                init.level.spawns[under] = (82, 172);
+                let mut world = Sim::new(t.clone(), &init).unwrap();
+                for x in 70..94 {
+                    world.paint_cell(x, 173, sim::MatId(2));
+                }
+                let mut room = RoomSim::new(world, &init);
+                for _ in 0..600 {
+                    if room.world.turn().phase == TurnPhase::Action {
+                        break;
+                    }
+                    let idle = TickInput::default();
+                    proto::LockstepSim::tick(&mut room, idle, &mut Vec::new());
+                }
+                let caster = room.world.turn().active_seat?;
+                let all = room.world.artificers();
+                let victim = all.iter().find(|a| a.seat != Some(caster))?;
+                ((victim.pos.x - 82).abs() < 8).then_some((room, caster, victim.id))
+            })
+            .expect("the waiting player stands under the brazier");
+        let me = |room: &RoomSim| {
+            let all = room.world.artificers();
+            *all.iter().find(|a| a.id == victim).unwrap()
+        };
+        let full = me(&room).hp;
+        let (mut cast, mut cut) = (false, false);
+        // Tick, health left and the piece's damage.
+        let mut crush = None;
+        let mut out = None;
+        for _ in 0..1_500 {
+            let before = me(&room);
+            if cast && !cut {
+                let hurt = before.hp < full;
+                for y in before.pos.y - 4..=before.pos.y + 4 {
+                    for x in before.pos.x - 2..=before.pos.x + 2 {
+                        let (x, y) = (x as u16, y as u16);
+                        let mat = room.world.cells()
+                            [usize::from(y) * usize::from(room.world.size().0) + usize::from(x)]
+                        .mat;
+                        if hurt && mat == acid {
+                            room.world.paint_cell(x, y, sim::MatId::AIR);
+                        } else if !hurt && mat == sim::MatId::AIR {
+                            room.world.paint_cell(x, y, acid);
+                        }
+                    }
+                }
+                if hurt {
+                    for (x, y) in [(68, 88), (69, 88), (92, 86), (93, 86)] {
+                        room.world.paint_cell(x, y, sim::MatId::AIR);
+                    }
+                    cut = true;
+                }
+            }
+            let input = TickInput {
+                act: (!cast).then_some(sim::Act::Cast { slot: 0, power: 80 }),
+                ..TickInput::default()
+            };
+            let mut events = Vec::new();
+            proto::LockstepSim::tick(&mut room, input, &mut events);
+            let tick = room.world.tick_count();
+            let mut left = before.hp;
+            for e in &events {
+                match *e {
+                    SimEvent::Cast { .. } => cast = true,
+                    SimEvent::Damage {
+                        artificer,
+                        amount,
+                        cause,
+                        ..
+                    } if artificer == victim => {
+                        if cause == sim::DamageCause::Crush && crush.is_none() {
+                            crush = Some((tick, left, amount));
+                        }
+                        left = left.saturating_sub(amount);
+                    }
+                    SimEvent::Knockout { artificer, .. } if artificer == victim => {
+                        out = Some(tick);
+                    }
+                    _ => {}
+                }
+            }
+            if out.is_some() {
+                break;
+            }
+        }
+        let (at, left, amount) = crush.expect("the brazier hits");
+        let out = out.expect("a knockout");
+        println!("{left} of {full} left, crushed for {amount} at {at}, out at {out}");
+        assert!(
+            (1..full).contains(&left) && amount > left,
+            "{left} {amount}"
+        );
+        assert!(out > at, "the knockout follows later: {at} {out}");
+        let stats = room.score.stats[usize::from(caster.0)];
+        assert_eq!((stats.kos, stats.env), (1, u32::from(full)));
+        let log = room.casts.snapshot(&t);
+        let [line] = log.as_slice() else {
+            panic!("one cast: {log:?}");
+        };
+        assert_eq!((line.seat, line.knockouts), (caster, 1));
+        // The acid has no line. The piece counts for what was left, not for its whole force.
+        assert_eq!(line.indirect.unwrap().others, u32::from(left));
+    }
+
+    #[test]
+    fn a_live_claim_lasts_five_seconds_and_one_life() {
+        let at = sim::Px { x: 1, y: 1 };
+        let victim = ArtificerId(0);
+        let hit = |by, amount| SimEvent::Damage {
+            artificer: victim,
+            amount,
+            kind: sim::DamageKind::Impact,
+            at,
+            cause: sim::DamageCause::Hit,
+            by: Some(SeatId(by)),
+            ticked: false,
+        };
+        let out = SimEvent::RingOut {
+            artificer: victim,
+            at,
+        };
+        let owners = [Some(0), Some(1), Some(2)];
+        let kos = |ticks: &[(u32, SimEvent)]| {
+            let mut m = test_match(&["Leader", "Rival", "Other"], 100);
+            m.live = true;
+            m.turn_seat = None;
+            for (tick, e) in ticks {
+                apply_match_events(&mut m, std::slice::from_ref(e), &owners, None, *tick);
+            }
+            [0, 1, 2].map(|i| m.stats[i].kos)
+        };
+        let last = sim::KNOCKOUT_CREDIT_TICKS;
+        assert_eq!(kos(&[(10, hit(1, 5)), (10 + last, out.clone())]), [0, 1, 0]);
+        assert_eq!(kos(&[(10, hit(1, 5)), (11 + last, out.clone())]), [0, 0, 0]);
+        // The last rival counts. A hit on oneself or one that did nothing changes nothing.
+        let hits = [
+            (10, hit(1, 5)),
+            (20, hit(2, 5)),
+            (30, hit(0, 5)),
+            (40, hit(1, 0)),
+        ];
+        assert_eq!(kos(&[&hits[..], &[(50, out.clone())]].concat()), [0, 0, 1]);
+        // A cast of the same tick is no claim, with or without an older hit by somebody else.
+        let cast = SimEvent::Cast {
+            artificer: ArtificerId(2),
+            slot: 0,
+            aim: 0,
+            power: 80,
+        };
+        assert_eq!(kos(&[(50, cast.clone()), (50, out.clone())]), [0, 0, 0]);
+        let late = [(10, hit(1, 5)), (50, cast), (50, out.clone())];
+        assert_eq!(kos(&late), [0, 1, 0]);
+        // Nor does what burns somebody during a cast become a claim for later.
+        let burn = SimEvent::Damage {
+            artificer: victim,
+            amount: 5,
+            kind: sim::DamageKind::Burn,
+            at,
+            cause: sim::DamageCause::Contact {
+                mat: sim::MatId(17),
+            },
+            by: None,
+            ticked: true,
+        };
+        let cast = SimEvent::SwiftCast {
+            artificer: ArtificerId(2),
+            utility: 0,
+        };
+        let during = [(50, cast), (50, burn)];
+        assert_eq!(
+            kos(&[&during[..], &[(80, out.clone())]].concat()),
+            [0, 0, 0]
+        );
+        let hurt = [&[(10, hit(1, 5))], &during[..], &[(80, out.clone())]].concat();
+        assert_eq!(kos(&hurt), [0, 1, 0]);
+        // The next life starts without a claim.
+        assert_eq!(
+            kos(&[(10, hit(1, 5)), (20, out.clone()), (30, out)]),
+            [0, 1, 0]
+        );
     }
 
     #[test]

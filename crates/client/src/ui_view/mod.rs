@@ -663,6 +663,9 @@ fn sync(
         let my_turn = model.my_turn();
         let local_seat = model.hud_seat();
         let max_hp = model.room().map_or(120, |r| r.lobby.config.hp).max(1);
+        let max_lives = (model.room()).map_or(sim::LIVE_TRIAL_LIVES, |r| {
+            ui::model::live_mode::lives(&r.lobby.config)
+        });
         let retreat_ticks = model
             .room()
             .map_or(180, |r| r.lobby.config.phase_ticks.retreat)
@@ -871,6 +874,7 @@ fn sync(
             waits: model.dock_cooldowns(),
             replay: model.replay_state(),
             max_hp,
+            max_lives,
             retreat_ticks,
             my_turn,
             local_seat,
@@ -1554,6 +1558,7 @@ mod tests {
             is_active: false,
             lives: None,
             down: false,
+            leads: false,
         };
         let facts = |mine: &[u16]| ui::HudFacts {
             artificers: mine

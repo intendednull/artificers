@@ -41,9 +41,10 @@ mod legacy;
 /// Fixed 4-byte magic prefix of `.artreplay` containers (§4).
 pub const REPLAY_MAGIC: [u8; 4] = *b"ARRP";
 /// Current `.artreplay` container format version (§4).
-pub const REPLAY_FILE_FORMAT: u16 = 2;
+pub const REPLAY_FILE_FORMAT: u16 = 3;
+const NAMED_FORMAT: u16 = 2;
 const UNNAMED_FORMAT: u16 = 1;
-/// Required flags word for both supported formats (§4–§5: non-zero flags are rejected).
+/// Required flags word for every supported format (§4–§5: non-zero flags are rejected).
 pub const REPLAY_FILE_FLAGS: u16 = 0;
 /// Header size in bytes: `magic(4) + format(2) + flags(2) + body_len(4)`.
 pub const REPLAY_HEADER_LEN: usize = 12;
@@ -411,7 +412,7 @@ where
         return Err(ReplayFileError::BadMagic(magic));
     }
     let format = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(format, UNNAMED_FORMAT | REPLAY_FILE_FORMAT) {
+    if !matches!(format, UNNAMED_FORMAT | NAMED_FORMAT | REPLAY_FILE_FORMAT) {
         return Err(ReplayFileError::UnsupportedFormat(format));
     }
     let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
@@ -499,6 +500,7 @@ fn decode_budgeted_body(
             meter.charge(file.upgrade_cost())?;
             Ok(file.upgrade())
         }),
+        NAMED_FORMAT => legacy::NamedFile::deserialize(reader).map(legacy::NamedFile::upgrade),
         REPLAY_FILE_FORMAT => ReplayFile::deserialize(reader),
         _ => return Err(ReplayFileError::UnsupportedFormat(format)),
     };
@@ -1185,10 +1187,10 @@ mod tests {
 
         // 4. Unsupported format version
         let mut bad_ver = bytes.clone();
-        bad_ver[4..6].copy_from_slice(&3u16.to_le_bytes());
+        bad_ver[4..6].copy_from_slice(&4u16.to_le_bytes());
         assert_eq!(
             decode_replay_file(&bad_ver, &mut ok_blob),
-            Err(ReplayFileError::UnsupportedFormat(3))
+            Err(ReplayFileError::UnsupportedFormat(4))
         );
 
         // 5. Non-zero flags

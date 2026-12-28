@@ -17,6 +17,7 @@ mod comparison;
 mod forge;
 mod hub;
 mod hud;
+pub mod live_mode;
 mod lobby;
 pub mod party;
 mod profile;
@@ -871,6 +872,12 @@ impl UiModel {
         }
         self.toasts.retain(|t| t.2 > 0);
         self.hud_tick(dt);
+        if let Some(room) = self.room.as_mut().filter(|r| r.map_due_ms > 0) {
+            room.map_due_ms = room.map_due_ms.saturating_sub(dt);
+            if room.map_due_ms == 0 {
+                self.bump_view();
+            }
+        }
         let mut out = self.party_tick(dt);
         if let Some((p, waited)) = self.pending {
             let waited = waited.saturating_add(dt);
@@ -3013,6 +3020,7 @@ mod tests {
                 is_active: true,
                 lives: None,
                 down: false,
+                leads: false,
             }],
             ..crate::HudFacts::default()
         })));

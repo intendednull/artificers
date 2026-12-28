@@ -56,11 +56,22 @@ enum Layout {
     Touch,
 }
 
+/// How the match beside the form was played. Live Trials by [`proto::LiveRules::key`].
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Play {
+    Turns,
+    LiveStandard,
+    LiveLeader,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Details {
     area: Area,
     layout: Layout,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    play: Option<Play>,
     #[serde(skip_serializing_if = "Option::is_none")]
     build: Option<String>,
 }

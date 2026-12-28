@@ -563,6 +563,27 @@ mod tests {
     use crate::UiAction;
     use crate::shell::HeadlessShell;
 
+    #[test]
+    fn a_piece_dropped_on_oneself_is_said_plainly() {
+        let mut e = sample_entry(60, 0, false, 0, 0);
+        (e.damage, e.self_damage, e.crushed_self) = (120, 120, 120);
+        e.indirect = Some(crate::CastIndirect {
+            others: 0,
+            caster: 120,
+        });
+        assert_eq!(e.result_suffix(), " — crushed themselves: 120");
+        // The rest of what a cast did stands apart from it.
+        (e.damage, e.self_damage) = (150, 134);
+        e.indirect = Some(crate::CastIndirect {
+            others: 6,
+            caster: 124,
+        });
+        assert_eq!(
+            e.result_suffix(),
+            " — 10 direct + 6 indirect · self-hit: 10 direct + 4 indirect · crushed themselves: 120"
+        );
+    }
+
     fn sample_entry(tick: u32, seat: u8, ult: bool, kos: u8, chain: u16) -> CastLogEntry {
         CastLogEntry {
             tick,
@@ -589,6 +610,7 @@ mod tests {
             is_archived: false,
             is_ultimate: ult,
             is_local: seat == 0,
+            crushed_self: 0,
         }
     }
 

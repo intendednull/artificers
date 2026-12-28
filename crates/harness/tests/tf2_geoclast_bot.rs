@@ -12,7 +12,7 @@ use sim::{
 
 #[test]
 fn agent_obs_v6_paint_metadata_and_json_cast_stroke_controller() {
-    assert_eq!(proto::PROTO_VERSION, 10);
+    assert_eq!(proto::PROTO_VERSION, 11);
     assert_eq!(agent::obs::OBS_VERSION, 6);
 
     let set = content::load(&content::builtin::files()).expect("content loads");

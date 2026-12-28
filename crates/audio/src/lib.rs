@@ -1087,7 +1087,8 @@ impl AudioDirector {
                 }
                 (EventKey::SupportLost, pos)
             }
-            SimEvent::Respawned { .. } => return,
+            // The knockout of the same tick is heard already.
+            SimEvent::Respawned { .. } | SimEvent::LifeTaken { .. } => return,
         };
         self.record_sustained_event(key, pos);
         self.fire_variant(key, pos, variant);

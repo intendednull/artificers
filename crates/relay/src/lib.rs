@@ -46,6 +46,7 @@ pub mod rooms;
 mod shares;
 pub mod siblings;
 pub mod statics;
+pub mod trials;
 
 use idle::Activity;
 use parties::{
@@ -464,13 +465,14 @@ async fn count_answer(State(app): State<Arc<App>>, req: Request, next: Next) -> 
 
 async fn healthz(State(app): State<Arc<App>>) -> String {
     format!(
-        "ok rooms={} playing={} parties={} sockets={} idle_s={} draining={}\n",
+        "ok rooms={} playing={} parties={} sockets={} idle_s={} draining={} {}\n",
         app.rooms.count(),
         app.rooms.playing(),
         app.parties.count(),
         app.activity.sockets.get(),
         app.activity.idle().as_secs(),
-        app.rooms.draining()
+        app.rooms.draining(),
+        app.rooms.trials
     )
 }
 

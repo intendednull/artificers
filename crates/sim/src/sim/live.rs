@@ -85,6 +85,8 @@ pub(super) struct LiveActor {
     pub lives: u8,
     /// Live Trial ticks until a down Artificer is placed again; 0 when not down.
     pub down: u16,
+    /// Live Trial: the last rival's seat that hurt this Artificer in its current life, and the tick.
+    pub hurt: Option<(u8, u32)>,
 }
 
 /// One tick of the live hover gauge: nothing while thrusting, then a delay, then a steady refill.
@@ -518,6 +520,7 @@ impl Sim {
             return;
         }
 
+        let before = out.len();
         self.stats = crate::TickStats::default();
         self.emissions_left = 256;
         #[cfg(feature = "profile")]
@@ -628,6 +631,7 @@ impl Sim {
                 self.burn_final_tide(out);
                 self.resolve_deaths(out);
                 self.clear_removed_seats();
+                self.note_live_rivals(&out[before..]);
                 self.step_live_lives(&picks, out);
                 self.step_live_sudden_death(out);
                 self.win_check(out);

@@ -70,12 +70,18 @@ pub(super) fn spawn_status(
         });
 }
 
-/// Crisp procedural 9×7 golden pixel crown built from 3 tiny Bevy UI rects (no font glyph needed).
-fn spawn_leader_crown(parent: &mut ChildSpawnerCommands, t: &Theme) {
+/// A golden pixel crown of small rectangles, no glyph or picture needed: 11×9 px, or 7×7 beside small names. The
+/// leader of a party wears it, and whoever leads a Live Trial.
+pub(super) fn spawn_leader_crown(parent: &mut ChildSpawnerCommands, t: &Theme, small: bool) {
+    let (width, height, band, points) = if small {
+        (7.0, 7.0, 3.0, [(1.0, 3.0), (1.0, 4.0), (1.0, 3.0)])
+    } else {
+        (11.0, 9.0, 3.0, [(2.0, 3.0), (3.0, 4.0), (2.0, 3.0)])
+    };
     parent
         .spawn(Node {
-            width: Val::Px(11.0),
-            height: Val::Px(9.0),
+            width: Val::Px(width),
+            height: Val::Px(height),
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::FlexEnd,
             align_items: AlignItems::Stretch,
@@ -83,7 +89,6 @@ fn spawn_leader_crown(parent: &mut ChildSpawnerCommands, t: &Theme) {
             ..default()
         })
         .with_children(|crown| {
-            // Three crown points.
             crown
                 .spawn(Node {
                     width: Val::Percent(100.0),
@@ -93,37 +98,22 @@ fn spawn_leader_crown(parent: &mut ChildSpawnerCommands, t: &Theme) {
                     align_items: AlignItems::FlexEnd,
                     ..default()
                 })
-                .with_children(|pts| {
-                    pts.spawn((
-                        Node {
-                            width: Val::Px(2.0),
-                            height: Val::Px(3.0),
-                            ..default()
-                        },
-                        BackgroundColor(t.brass_bright),
-                    ));
-                    pts.spawn((
-                        Node {
-                            width: Val::Px(3.0),
-                            height: Val::Px(4.0),
-                            ..default()
-                        },
-                        BackgroundColor(t.brass_bright),
-                    ));
-                    pts.spawn((
-                        Node {
-                            width: Val::Px(2.0),
-                            height: Val::Px(3.0),
-                            ..default()
-                        },
-                        BackgroundColor(t.brass_bright),
-                    ));
+                .with_children(|row| {
+                    for (w, h) in points {
+                        row.spawn((
+                            Node {
+                                width: Val::Px(w),
+                                height: Val::Px(h),
+                                ..default()
+                            },
+                            BackgroundColor(t.brass_bright),
+                        ));
+                    }
                 });
-            // Crown base band.
             crown.spawn((
                 Node {
                     width: Val::Percent(100.0),
-                    height: Val::Px(3.0),
+                    height: Val::Px(band),
                     ..default()
                 },
                 BackgroundColor(t.brass),
@@ -191,7 +181,7 @@ fn spawn_banner_member_chip(
         ))
         .with_children(|chip| {
             if is_leader {
-                spawn_leader_crown(chip, t);
+                spawn_leader_crown(chip, t, false);
             }
             chip.spawn((
                 Text::new(if is_me {
@@ -729,7 +719,7 @@ fn spawn_connected_party_body(
                         })
                         .with_children(|left| {
                             if is_leader {
-                                spawn_leader_crown(left, t);
+                                spawn_leader_crown(left, t, false);
                             }
                             left.spawn((
                                 Text::new(if is_me {
