@@ -89,11 +89,19 @@ export async function walkArenas({ui, send, evaluate, runStep, synced, touchDisp
       for (let n = 0; n < 8; n++) { await synced(); await shot(id + '-aim-' + n); }
       if (!mobile) {
         await send('Input.dispatchMouseEvent', {type: 'mousePressed', button: 'left', clickCount: 1, x: to.x, y: to.y});
-        for (let n = 0; n < 24; n++) { await advance(3); await synced(); }
-        await send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, x: to.x, y: to.y});
+        // The camera moves while the spell charges: stay on the rope.
+        let at = to;
+        for (let n = 0; n < 24; n++) {
+          await advance(3); await synced();
+          const g = await game();
+          at = cellToScreen(g.view, g.map, [rope.x, rope.y]);
+          await send('Input.dispatchMouseEvent', {type: 'mouseMoved', button: 'left', buttons: 1, x: at.x, y: at.y});
+        }
+        await synced();
+        await send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, x: at.x, y: at.y});
         await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: W / 2, y: 12});
       } else await touchDispatch('touchEnd', [finger]);
-      for (let n = 0; n < 16; n++) { await advance(n < 10 ? 3 : 20); await synced(); await shot(id + '-cut-' + String(n).padStart(2, '0')); }
+      for (let n = 0; n < 24; n++) { await advance(n < 12 ? 3 : 12); await synced(); await shot(id + '-cut-' + String(n).padStart(2, '0')); }
     }
     await hit('btn.hud.pause');
     await hit('btn.pause.forfeit');
