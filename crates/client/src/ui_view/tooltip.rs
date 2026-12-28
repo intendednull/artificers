@@ -27,8 +27,11 @@ pub const DESKTOP_WARM_MS: f32 = 180.0;
 /// Mobile long-press duration to open the inspect strip (`>= 500 ms`, as phones have it). The strip opens a
 /// frame later: on a slow page a release can arrive after the frame that follows it.
 pub const MOBILE_LONG_PRESS_MS: f32 = 500.0;
-/// Auto-dismiss timer for the mobile inspect strip (`4.0 s`).
+/// Shortest time the mobile inspect strip stays after the finger has left (`4.0 s`).
 pub const MOBILE_DISMISS_MS: f32 = 4000.0;
+/// Reading time for one character of a longer explanation, and the longest time a strip stays.
+const MOBILE_READ_MS: f32 = 50.0;
+const MOBILE_LONGEST_MS: f32 = 12_000.0;
 /// With the Add button in it there is something to read and then to press.
 const MOBILE_ADD_DISMISS_MS: f32 = 9000.0;
 /// Maximum finger movement before a mobile touch is treated as a drag instead of a long-press.
@@ -364,13 +367,13 @@ pub fn update(
                                 }
                                 state.mobile_active = Some(MobileInspect {
                                     id,
-                                    tooltip: tip,
                                     rect,
                                     remaining_ms: if card {
                                         MOBILE_ADD_DISMISS_MS
                                     } else {
-                                        MOBILE_DISMISS_MS
+                                        reading_ms(&tip)
                                     },
+                                    tooltip: tip,
                                 });
                             }
                         }
@@ -383,8 +386,12 @@ pub fn update(
                 if open_select {
                     state.mobile_active = None;
                 }
+                // It stays as long as the finger that asked for it rests.
+                let resting = state.touch_hold.as_ref().is_some_and(|h| h.triggered);
                 if let Some(active) = &mut state.mobile_active {
-                    active.remaining_ms = (active.remaining_ms - step_dt_ms).max(0.0);
+                    if !resting {
+                        active.remaining_ms = (active.remaining_ms - step_dt_ms).max(0.0);
+                    }
                     if active.remaining_ms <= 0.0 || !snap.nodes.contains_key(&active.id) {
                         state.mobile_active = None;
                     }
@@ -523,6 +530,12 @@ pub fn update(
 }
 
 /// Conservative size estimate used on the single frame before Bevy measures the new tooltip.
+/// How long a phone shows an explanation that a hold has opened.
+fn reading_ms(tip: &Tooltip) -> f32 {
+    (tip.summary.chars().count() as f32 * MOBILE_READ_MS)
+        .clamp(MOBILE_DISMISS_MS, MOBILE_LONGEST_MS)
+}
+
 fn estimate_card_size(tip: &Tooltip, compact: bool, viewport_w: f32) -> Vec2 {
     let max_w = if compact {
         (viewport_w - 24.0).clamp(240.0, 520.0)
@@ -1017,6 +1030,65 @@ mod tests {
         assert_eq!(tap(1), (false, true), "one tap explains");
         assert_eq!(tap(2), (true, false), "the second opens the list");
         core::with(|c| *c = core::Core::new());
+    }
+
+    /// The cast log's explanation went after four seconds, even under a resting finger.
+    #[test]
+    fn an_explanation_stays_under_the_finger_and_then_long_enough_to_read() {
+        use std::time::Duration;
+
+        use bevy::input::touch::{TouchInput, TouchPhase};
+
+        let id = ui::ids::PANEL_POST_CAST_LOG.id();
+        let rect = Rect::from_corners(Vec2::new(200.0, 230.0), Vec2::new(600.0, 310.0));
+        core::with(|c| {
+            *c = core::Core::with_mode(crate::play::Mode::Real);
+            crate::play::tests::quick_duel(c, 0);
+            c.shell.set_layout(LayoutMode::CompactTouch);
+            let facts = ui::PostMatchFacts {
+                outcome: Some(sim::Outcome::Draw),
+                rows: vec![],
+                highlight: None,
+                cast_log: vec![],
+                has_replay: false,
+                gave_up: false,
+            };
+            let over = ui::UiAction::MatchOver(Box::new(facts));
+            c.shell.model.update(over);
+        });
+        let (mut app, window) = touch_app(rect, &id);
+        // Seconds pass in frames of 50 ms. Is there still an explanation?
+        let mut after = |phase: Option<TouchPhase>, seconds: u32| {
+            if let Some(phase) = phase {
+                app.world_mut().write_message(TouchInput {
+                    phase,
+                    position: rect.center(),
+                    window,
+                    force: None,
+                    id: 1,
+                });
+            }
+            for _ in 0..seconds * 20 {
+                let step = Duration::from_millis(50);
+                app.world_mut().resource_mut::<Time>().advance_by(step);
+                app.update();
+            }
+            let state = app.world().resource::<TooltipState>();
+            state.mobile_active.is_some()
+        };
+        assert!(after(Some(TouchPhase::Started), 20), "the finger rests");
+        assert!(after(Some(TouchPhase::Ended), 9), "time to read");
+        assert!(!after(None, 4), "it goes by itself");
+        core::with(|c| *c = core::Core::new());
+
+        let tip = |chars| Tooltip {
+            title: String::new(),
+            summary: "x".repeat(chars),
+            chips: vec![],
+            keywords: vec![],
+        };
+        assert_eq!(reading_ms(&tip(20)), MOBILE_DISMISS_MS);
+        assert_eq!(reading_ms(&tip(900)), MOBILE_LONGEST_MS);
     }
 
     /// Slow thumbs count: only a press as long as a phone's own long press explains a button.

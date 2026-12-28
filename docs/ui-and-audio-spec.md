@@ -602,7 +602,8 @@ say “Almost over · you join the next one”. The summary presence reads
 
 Always show total damage and survival. Omit zero indirect damage, self-damage and KOs. The total
 matches Heaviest Hand. Hover over the scores or hold a row on a phone to learn what
-counts as indirect. That share can include hazards, falls, ring-outs and the rising tide in turns.
+counts as indirect. On a phone the cast log's title line says "Hold for details". The explanation stays while the
+finger rests, then 50 ms for each character, at least 4 s and at most 12 s. That share can include hazards, falls, ring-outs and the rising tide in turns.
 The score can assign ownerless damage to the active seat or a previous attacker. A cast that hits
 its caster labels that amount separately as a self-hit for every viewer.
 
