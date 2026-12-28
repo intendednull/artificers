@@ -1,17 +1,1 @@
-[
- {
-  "story": "a49end",
-  "run": 52379059407,
-  "commit": "652b50de4034af34ad408dece8111a361d8a06c6"
- },
- {
-  "story": "a49wide",
-  "run": 52379059407,
-  "commit": "652b50de4034af34ad408dece8111a361d8a06c6"
- },
- {
-  "story": "a49endlive",
-  "run": 52379059407,
-  "commit": "652b50de4034af34ad408dece8111a361d8a06c6"
- }
-]
+[{"story": "a49code", "run": 52379059407, "commit": "652b50de4034af34ad408dece8111a361d8a06c6"}]
