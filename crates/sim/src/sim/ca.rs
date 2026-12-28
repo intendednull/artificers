@@ -402,7 +402,7 @@ pub(super) fn mat_infos(t: &Tables) -> std::sync::Arc<[MatInfo; 256]> {
         }
         MatInfo {
             valid: true,
-            piece_weight: if m.name=="Crystal" {2} else {1},
+            piece_weight: if m.name == "Crystal" { 2 } else { 1 },
             phase: m.phase,
             density: m.density,
             flow: m.flow,

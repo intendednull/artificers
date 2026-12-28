@@ -113,7 +113,11 @@ pub fn restore_open(
     if u128::from_le_bytes(*level) != expected_level.0 {
         return Err(SnapshotError::WrongWorld);
     }
-    let expected = tables.piece_sets.iter().find(|s| s.level == expected_level).map(|s| s.level);
+    let expected = tables
+        .piece_sets
+        .iter()
+        .find(|s| s.level == expected_level)
+        .map(|s| s.level);
     let world = Sim::restore(tables, raw).map_err(SnapshotError::Restore)?;
     if world.piece_set() != expected {
         return Err(SnapshotError::WrongWorld);

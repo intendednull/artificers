@@ -383,9 +383,13 @@ impl LiveBot {
 
     /// The buttons for this tick.
     fn press(&mut self, sim: &Sim, me: &ArtificerView) -> u8 {
-        if let Some((dir,_)) = world::fall_exit(sim, me) {
+        if let Some((dir, _)) = world::fall_exit(sim, me) {
             self.up = false;
-            return if dir < 0 { buttons::LEFT } else { buttons::RIGHT };
+            return if dir < 0 {
+                buttons::LEFT
+            } else {
+                buttons::RIGHT
+            };
         }
         let along = match self.held {
             None => self.scout.keys(sim, me),

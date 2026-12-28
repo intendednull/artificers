@@ -4,9 +4,10 @@ use crate::{BlobHash, MatId};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_PIECES: usize = 8;
-pub const MAX_MOVING_CELLS: usize = 4096;
+pub const MAX_MOVING_CELLS: usize = 6144;
 pub const MAX_SUPPORT_CELLS: usize = 1024;
-pub const MAX_SIDE: u16 = 64;
+pub const MAX_SIDE: u16 = 128;
+pub const MAX_AREA: usize = MAX_SIDE as usize * MAX_SIDE as usize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Set {
@@ -20,6 +21,11 @@ pub struct Piece {
     pub body: Mask,
     pub supports: Vec<Support>,
     pub fragile: bool,
+    /// Each occupied cell index in row order, excluding holes.
+    pub occupied: Vec<u16>,
+    /// Only the connected outer shell bears weight. Sealed inlays are cargo.
+    pub frame: Vec<bool>,
+    pub bell: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,11 +48,19 @@ pub struct Support {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Edge { Top, Bottom, Left, Right }
+pub enum Edge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
 
 impl Mask {
     pub fn position(&self, index: usize) -> (u16, u16) {
-        (self.x + index as u16 % self.w, self.y + index as u16 / self.w)
+        (
+            self.x + index as u16 % self.w,
+            self.y + index as u16 / self.w,
+        )
     }
 
     pub fn at(&self, x: u16, y: u16) -> Option<usize> {
@@ -66,8 +80,14 @@ impl Mask {
     }
 
     /// Edge neighbours only. A diagonal remnant can't support a load.
-    pub fn neighbours(&self, i: usize) -> impl Iterator<Item=(u16,u16)> {
+    pub fn neighbours(&self, i: usize) -> impl Iterator<Item = (u16, u16)> {
         let (x, y) = self.position(i);
-        [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)].into_iter()
+        [
+            (x.wrapping_sub(1), y),
+            (x + 1, y),
+            (x, y.wrapping_sub(1)),
+            (x, y + 1),
+        ]
+        .into_iter()
     }
 }
