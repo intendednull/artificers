@@ -117,17 +117,44 @@ pub fn has_stored_seat() -> bool {
     load().is_some()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub fn save(_room: &str, _token: &SeatToken) {}
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 #[allow(dead_code)]
 pub fn load() -> Option<(String, SeatToken)> {
     None
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub fn clear() {}
+
+/// What a browser would remember, for the tests.
+#[cfg(all(not(target_arch = "wasm32"), test))]
+mod memory {
+    use std::cell::RefCell;
+
+    use proto::SeatToken;
+
+    thread_local! {
+        static SEAT: RefCell<Option<(String, SeatToken)>> = const { RefCell::new(None) };
+    }
+
+    pub fn save(room: &str, token: &SeatToken) {
+        SEAT.set(Some((room.to_owned(), token.clone())));
+    }
+
+    pub fn load() -> Option<(String, SeatToken)> {
+        SEAT.with_borrow(Clone::clone)
+    }
+
+    pub fn clear() {
+        SEAT.set(None);
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), test))]
+pub use memory::{clear, load, save};
 
 #[cfg(test)]
 mod tests {
