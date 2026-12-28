@@ -300,6 +300,22 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
             "{line:?} {:?} in {width}",
             info.size
         );
+        // The hint stands beside the title, in the title's own line.
+        let mut found = world.query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
+        let mut place = |start: &str| {
+            let all: Vec<_> = (found.iter(world))
+                .filter(|(text, ..)| text.starts_with(start))
+                .map(|(_, node, at)| rect_of(node, at))
+                .collect();
+            assert_eq!(all.len(), 1, "{start}");
+            all[0]
+        };
+        let (title, hint) = (place("Cast Log ("), place(replay::HOLD_HINT));
+        assert!(
+            title.max.x + 8. <= hint.min.x && (title.min.y - hint.min.y).abs() < 0.5,
+            "{title:?} {hint:?}"
+        );
+        assert!((title.height() - hint.height()).abs() < 0.5);
     }
 }
 
