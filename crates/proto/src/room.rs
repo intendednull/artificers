@@ -1521,7 +1521,7 @@ impl RoomCore {
         resume_seq: Option<Seq>,
         out: &mut Vec<Out>,
     ) {
-        let seat = self.own_seat(from);
+        let seat = self.welcome_seat(from);
         let token = self.conns[pos].token.clone();
         let delayed = self.conns[pos].delayed;
         let lobby = if delayed {
@@ -1915,7 +1915,7 @@ impl RoomCore {
     }
 
     /// The seat a connection is told is its own. A player can also drive bots, some in earlier seats.
-    pub(crate) fn own_seat(&self, conn: ConnId) -> Option<SeatId> {
+    pub(crate) fn welcome_seat(&self, conn: ConnId) -> Option<SeatId> {
         self.owned(conn)
             .find(|s| self.seats[usize::from(s.0)].s.kind == SeatKind::Human)
             .or_else(|| self.owned(conn).next())

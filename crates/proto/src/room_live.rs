@@ -790,7 +790,7 @@ impl RoomCore {
         self.conns.insert(pos, conn);
         self.fix_admin();
 
-        let seat = self.own_seat(from);
+        let seat = self.welcome_seat(from);
         let out_token = self.conns[pos].token.clone();
         let log_from = if needs_snapshot { next_seq } else { want_from };
         out.push(Out::Send(
