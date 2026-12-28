@@ -427,6 +427,8 @@ pub const READOUT_PARTY_CODE: FixedId = FixedId("readout.party.code");
 pub const LIST_PARTY_MEMBERS: FixedId = FixedId("list.party.members");
 pub const TOGGLE_PARTY_OPEN: FixedId = FixedId("toggle.party.open");
 pub const TOGGLE_PARTY_MEMBERS_LAUNCH: FixedId = FixedId("toggle.party.members_launch");
+/// On the entry of the first friend in the party's shared Practice.
+pub const BTN_PARTY_JOIN_PRACTICE: FixedId = FixedId("btn.party.join_practice");
 /// `Play together`, or `Join room` while a friend waits in one.
 pub const BTN_PARTY_PLAY: FixedId = FixedId("btn.party.play");
 pub const BTN_PARTY_LEAVE: FixedId = FixedId("btn.party.leave");
@@ -1087,6 +1089,7 @@ pub const FIXED: &[FixedId] = &[
     LIST_PARTY_MEMBERS,
     TOGGLE_PARTY_OPEN,
     TOGGLE_PARTY_MEMBERS_LAUNCH,
+    BTN_PARTY_JOIN_PRACTICE,
     BTN_PARTY_PLAY,
     BTN_PARTY_LEAVE,
     BTN_PARTY_CLOSE,

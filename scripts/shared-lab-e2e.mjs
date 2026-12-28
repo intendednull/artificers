@@ -410,6 +410,17 @@ export async function runSharedLab({
     });
   }
 
+  async function joinPracticeFromParty(p) {
+    await until('friend already in Practice', async () =>
+      (await p.snap()).nodes['list.party.members']?.value?.includes('[Practice]'));
+    await openParty(p);
+    await hit(p, 'btn.party.join_practice');
+    await until('joined Practice with the party window closed', async () => {
+      const s = await p.snap();
+      return s.active_screen === HUD && !s.open_modals.length && s.nodes['btn.sandbox.craft']?.enabled;
+    });
+  }
+
   async function leavePractice(p) {
     await hit(p, 'btn.hud.pause');
     await hit(p, 'btn.pause.forfeit');
@@ -464,7 +475,7 @@ export async function runSharedLab({
       const [s, lab] = await Promise.all([p.snap(), p.shared()]);
       const roster = s.nodes['list.party.members']?.value ?? '';
       return s.active_screen === HOME && !s.open_modals.length && s.nodes['badge.party.code']?.bounds
-        && roster.includes('(You) [In Hub]') && roster.match(/\[Practice\]/g)?.length === 2
+        && roster.includes('(You) [Lab]') && roster.match(/\[Practice\]/g)?.length === 2
         && lab?.kind === 'lab' && lab.status === 'seated' && lab.seat === before.seat
         && lab.epoch === before.epoch && lab.peers === 1 && lab.tick > before.tick && s;
     });
@@ -619,7 +630,7 @@ export async function runSharedLab({
     const homes = await until('party intact after the match', async () => {
       const snapshots = await Promise.all(members.map(p => p.snap()));
       return snapshots.every(s => s.active_screen === HOME && !s.open_modals.length
-        && s.nodes['list.party.members']?.value?.match(/\[In Hub\]/g)?.length === members.length)
+        && s.nodes['list.party.members']?.value?.match(/\[Lab\]/g)?.length === members.length)
         && snapshots;
     });
     for (const s of homes) assertLabHome(s, true);
@@ -717,7 +728,7 @@ export async function runSharedLab({
     if (await hasLabels(host)) {
       phase('a friend at the Anvil has a status');
       await hit(linked, 'station.hub.crafting');
-      await labels(host, 2, [], ['Crafting']);
+      await labels(host, 2, [], ['Anvil']);
       await shot(host, 'meet-crafting');
       await hit(linked, 'btn.craft.cancel');
       await labels(host, 2, []);
@@ -812,7 +823,7 @@ export async function runSharedLab({
     if (mobile) {
       await connected(all);
       const joined = await host.snap();
-      requireState(joined.nodes['list.party.members']?.value?.includes('Moonstone [In Hub]'),
+      requireState(joined.nodes['list.party.members']?.value?.includes('Moonstone [Lab]'),
         'Host did not see the phone guest in the Lab');
       inspect(host, joined);
     }
@@ -829,7 +840,7 @@ export async function runSharedLab({
     await enterPractice(host);
     await seated([first, second], 'lab', lab);
     const [soloPractice] = await seated([host], 'practice');
-    await enterPractice(second);
+    await joinPracticeFromParty(second);
     const [staying] = await seated([first], 'lab', lab);
     const practice = await agree([host, second], 'practice', soloPractice);
     await labWitness(first, staying);

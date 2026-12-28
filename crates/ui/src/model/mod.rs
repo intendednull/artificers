@@ -21,6 +21,7 @@ mod lobby;
 pub mod party;
 mod profile;
 mod replay;
+pub mod status;
 mod wardrobe;
 mod welcome;
 pub use welcome::usable_name;

@@ -675,6 +675,7 @@ fn sync(
             state: model.party(),
             me: model.party_member_id(),
             follow_remaining_ms: model.party_follow_remaining_ms(),
+            practice_friend: model.practice_friend(),
         };
         let behind_ptr = behind
             .as_ref()
@@ -1342,6 +1343,8 @@ fn measure(
                 // area. Its visible rows still explain indirect damage.
                 let r = if tag.0 == ui::ids::LIST_POST_STATS.id()
                     || tag.0 == ui::ids::PANEL_POST_CAST_LOG.id()
+                    || tag.0 == ui::ids::LIST_PARTY_MEMBERS.id()
+                        && layer == Some(&view::LAYER_MODAL)
                 {
                     scroll_list
                         .0

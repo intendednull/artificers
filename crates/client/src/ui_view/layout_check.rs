@@ -303,6 +303,152 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
     }
 }
 
+/// The status of every friend stays whole beside the longest name and the leader's buttons.
+#[test]
+fn a_long_name_gives_way_to_the_word_in_the_party_window() {
+    use bevy::text::TextLayoutInfo;
+    use bevy::ui::UiGlobalTransform;
+    use proto::Presence::*;
+    use ui::model::status::Status;
+    let doing = [
+        InLab,
+        InPractice,
+        InPractice,
+        Watching,
+        InMatch,
+        AtStation(1),
+        ReadingSummary,
+        Away,
+    ];
+    let members: Vec<_> = (1..)
+        .zip(doing)
+        .map(|(i, presence)| proto::PartyMember {
+            id: proto::MemberId(i),
+            name: "W".repeat(16),
+            online: presence != Away,
+            presence,
+        })
+        .collect();
+    let state = proto::PartyState {
+        code: proto::PartyCode("23456789ABCDE".into()),
+        leader: proto::MemberId(1),
+        members: members.clone(),
+        open: true,
+        members_can_launch: true,
+        lab: None,
+        practice: None,
+        game: None,
+        watchable: false,
+        live_watch: None,
+    };
+    for (size, layout) in [
+        (Vec2::new(667., 375.), LayoutMode::CompactTouch),
+        (Vec2::new(844., 390.), LayoutMode::CompactTouch),
+        (Vec2::new(1280., 720.), LayoutMode::Desktop),
+        (Vec2::new(1024., 600.), LayoutMode::Desktop),
+    ] {
+        let phone_size = layout == LayoutMode::CompactTouch;
+        let mut c = core::Core::with_mode(Mode::Stub);
+        ui::shell::Storage::save(&mut c.shell.storage, ui::model::keys::DISPLAY_NAME, b"Ada");
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.shell
+            .model
+            .update(UiAction::Party(ui::PartyUiEvent::Welcome {
+                member_id: proto::MemberId(1),
+                state: Box::new(state.clone()),
+            }));
+        for id in [ids::STATION_HUB_SIMULATOR, ids::BTN_PARTY_OPEN] {
+            c.shell.model.update(UiAction::Click(id.id()));
+        }
+        core::with(|core| *core = c);
+        let safe = if phone_size {
+            SafeAreaInsets {
+                top: 0.,
+                right: 44.,
+                bottom: 16.,
+                left: 44.,
+            }
+        } else {
+            SafeAreaInsets::default()
+        };
+        let mut app = phone(size, safe);
+        for _ in 0..4 {
+            app.update();
+        }
+        // `bounds` leaves out what the window's scrolling cuts, such as a list of eight.
+        let rect = |node: &ComputedNode, at: &UiGlobalTransform| {
+            let corner = at.translation - node.size() / 2.;
+            ui::Rect {
+                x: corner.x as i32,
+                y: corner.y as i32,
+                w: node.size().x as i32,
+                h: node.size().y as i32,
+            }
+        };
+        let mut tagged = (app.world_mut()).query::<(&QaTag, &ComputedNode, &UiGlobalTransform)>();
+        let bounds: BTreeMap<_, _> = tagged
+            .iter(app.world())
+            .map(|(tag, node, at)| (tag.0.clone(), rect(node, at)))
+            .collect();
+        let list = bounds[&ids::LIST_PARTY_MEMBERS.id()];
+        let join = bounds[&ids::BTN_PARTY_JOIN_PRACTICE.id()];
+        assert!(!phone_size || join.h >= 44, "{size} {join:?}");
+        // On a phone the visible part of the list still says the full sentences.
+        let targets = &app.world().resource::<tooltip::TooltipTargets>().0;
+        let list_id = ids::LIST_PARTY_MEMBERS.id();
+        let read_out = |t: &&(Rect, u8, QaId)| t.2 == list_id && t.1 == view::LAYER_MODAL.0;
+        let shown = targets.iter().find(read_out).map(|t| t.0);
+        assert_eq!(shown.is_some(), phone_size, "{size}");
+        assert!(shown.is_none_or(|r| r.height() >= 44. && r.max.y <= size.y));
+        // Eight friends once pushed these through the bottom of the window.
+        let window = bounds[&ids::MODAL_PARTY.id()];
+        assert!(window.y >= 0 && window.y + window.h <= size.y as i32);
+        for id in [ids::BTN_PARTY_CLOSE, ids::BTN_PARTY_LEAVE] {
+            let b = bounds[&id.id()];
+            let below = window.y + window.h - (b.y + b.h);
+            assert!(below >= 6, "{size} {id:?} ends {below} px above the frame");
+            if size.y == 720. {
+                let last = bounds[&ids::TOGGLE_PARTY_OPEN.id()];
+                assert!(last.y + last.h <= b.y, "{size} {last:?} {id:?} {b:?}");
+            }
+        }
+        let mut texts = app
+            .world_mut()
+            .query::<(&Text, &ComputedNode, &UiGlobalTransform, &TextLayoutInfo)>();
+        let mut found: Vec<(String, ui::Rect)> = texts
+            .iter(app.world())
+            .filter(|(_, node, ..)| node.size().x > 0.)
+            .map(|(text, node, at, info)| {
+                let whole = info.size.x <= node.size().x + 1.;
+                assert!(whole, "{size} {:?} is cut", text.0);
+                (text.0.clone(), rect(node, at))
+            })
+            .filter(|(_, r)| overlap(*r, list))
+            .collect();
+        found.sort_by_key(|(_, r)| r.y);
+        for (i, m) in members.iter().enumerate() {
+            let want = if i == 1 {
+                "Practice · join in"
+            } else {
+                Status::of(m).word()
+            };
+            let at = found.iter().position(|(text, _)| text == want);
+            let (_, word) = found.remove(at.unwrap_or_else(|| panic!("{size} no {want}")));
+            assert!(word.x + word.w <= list.x + list.w, "{size} {want} {word:?}");
+            for family in [ids::BTN_PARTY_PROMOTE, ids::BTN_PARTY_KICK] {
+                if let Some(b) = family.at(i as u16).and_then(|id| bounds.get(&id)) {
+                    assert!(!overlap(word, *b), "{size} {want} {word:?} {b:?}");
+                    assert!(b.x + b.w <= list.x + list.w, "{size} {b:?} {list:?}");
+                }
+            }
+            for (text, r) in &found {
+                assert!(!overlap(word, *r), "{size} {want} over {text}");
+            }
+        }
+    }
+}
+
 /// The old centered label lost both the price and half the range at 667.
 #[test]
 fn phone_cast_line_keeps_whole_facts_beside_power() {

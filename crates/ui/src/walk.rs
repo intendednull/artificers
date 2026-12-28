@@ -422,6 +422,10 @@ pub const EXEMPT: &[(&str, &str)] = &[
         "needs live slingshot charging in HudFacts (Mob-1)",
     ),
     (
+        "btn.party.join_practice",
+        "nobody practises in stub parties; a_friend_in_practice_can_be_joined_from_their_entry covers it",
+    ),
+    (
         "btn.party.kick.0",
         "slot 0 is the leader's own party slot in stub parties (CannotKickSelf)",
     ),
