@@ -1023,6 +1023,9 @@ impl UiModel {
         }) {
             room.seat = Some(SeatId(i as u8)); // < MAX_SEATS
         }
+        if lobby.level.is_some() {
+            room.map_due_ms = 0;
+        }
         // The level can change under us (a relay room picks it after we joined; the host
         // changes it). Always clear a stale title, even across admin migration.
         if lobby.level != room.lobby.level {
@@ -1636,8 +1639,10 @@ impl UiModel {
         }
         if admin {
             let reason = self.start_error(r);
-            let prepared =
-                seats.len() >= 2 && seats.iter().all(|s| s.ready && s.level_ack == LevelAck::Ok);
+            // A map on its way gives no reason, and a rejoined room can be all ready without it.
+            let prepared = r.lobby.level.is_some()
+                && seats.len() >= 2
+                && seats.iter().all(|s| s.ready && s.level_ack == LevelAck::Ok);
             v.put(
                 ids::BTN_LOBBY_START_MATCH,
                 UiNode::new(Role::Button, "Start Match")
@@ -1983,8 +1988,11 @@ mod tests {
         let _ = m.update(UiAction::Tick { dt_ms: 100 });
         assert_eq!(asks(&m), None);
         let _ = m.update(UiAction::LobbyChanged(Box::new(with_map)));
-        let _ = m.update(UiAction::Tick { dt_ms: MAP_DUE_MS });
+        let _ = m.update(UiAction::Tick { dt_ms: 100 });
         assert_eq!(asks(&m), None);
+        // Nothing is on its way any more, so a map that goes away is missed at once.
+        let _ = m.update(UiAction::LobbyChanged(Box::new(without.clone())));
+        assert_eq!(asks(&m).as_deref(), Some("Choose a map"));
 
         // It never arrives. The page must notice without anything else happening.
         let mut m = joined(without.admin);
@@ -1994,6 +2002,34 @@ mod tests {
         assert_eq!(asks(&m), None);
         let _ = m.update(UiAction::Tick { dt_ms: 1 });
         assert_eq!(asks(&m).as_deref(), Some("Choose a map"));
+    }
+
+    /// The host reloads the page in a room where everybody is ready, and loads its own map again.
+    #[test]
+    fn a_ready_room_starts_only_once_its_map_is_there() {
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+        sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+        let mut lobby = sh.model.room.as_ref().unwrap().lobby.clone();
+        assert!(lobby.seats.len() >= 2);
+        for s in &mut lobby.seats {
+            s.ready = true;
+            s.level_ack = LevelAck::Ok;
+        }
+        let with_map = lobby.clone();
+        assert!(with_map.level.is_some());
+        lobby.level = None;
+        let mut m = UiModel::new(std::sync::Arc::new(Catalog::stub()), 1);
+        let _ = m.update(UiAction::RoomJoined {
+            seat: Some(lobby.admin),
+            lobby: Box::new(lobby),
+        });
+        let can_start = |m: &UiModel| m.view_arc().nodes[&ids::BTN_LOBBY_START_MATCH.id()].enabled;
+        assert!(!can_start(&m));
+        let _ = m.update(UiAction::Tick { dt_ms: MAP_DUE_MS });
+        assert!(!can_start(&m));
+        let _ = m.update(UiAction::LobbyChanged(Box::new(with_map)));
+        assert!(can_start(&m));
     }
 
     #[test]
