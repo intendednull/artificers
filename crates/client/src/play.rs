@@ -229,6 +229,7 @@ pub(crate) fn next_generation() -> u64 {
 /// Recent cast or swift event observed on the real sim (for bridge inspection / CI assertions).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CastRecord {
+    pub shown: bool,
     pub tick: u32,
     pub artificer: ArtificerId,
     pub is_swift: bool,
@@ -306,7 +307,7 @@ fn build_catalog() -> Result<Catalog, String> {
 /// Give real damage and self-owns priority. Even a miss can light the
 /// arena, so use the rollback-corrected cast log before declaring a quiet round.
 fn highlight(rows: &[PostMatchRow], casts: &[ui::CastLogEntry]) -> String {
-    let landed = |r: &PostMatchRow| r.damage_dealt + r.env_damage;
+    let landed = PostMatchRow::total_damage;
     if let Some(r) = rows
         .iter()
         .max_by_key(|r| landed(r))
@@ -492,9 +493,9 @@ pub(crate) fn creator_room(room: &RoomCode, ask: bool) -> bool {
         if ask {
             let _ = n.session.want_watch_ticket();
         }
-        n.session.lobby().is_some_and(|l| {
-            l.started && !matches!(l.config.mode, MatchMode::Live | MatchMode::Sandbox)
-        })
+        n.session
+            .lobby()
+            .is_some_and(|l| l.started && l.config.mode != MatchMode::Sandbox)
     })
     .unwrap_or(false)
 }
@@ -920,6 +921,8 @@ pub struct Net {
     asked_books: Vec<SeatId>,
     /// Reconnects completed (the game bridge's `state`, for e2e checks).
     reconnects: u32,
+    /// Last message while playing, preserved across attempts to reopen the link.
+    last_playing_ms: u64,
     /// When the last Live Trial frame stepped; the early input path's clock (`live.rs`).
     live_stepped_at: Option<Instant>,
     /// Live Trial: replaying a missed log after a reconnect (`live.rs`).
@@ -943,6 +946,9 @@ pub struct Net {
     pub m: Option<Match>,
     /// Live real-time Trial Lab sandbox runtime (when `link == Link::Sandbox`).
     sandbox: Option<SandboxRuntime>,
+    /// Rebuilding a match on entry or reconnect. Brief frame stalls during play
+    /// still use Held so a player sees the hit that just landed.
+    replaying_history: bool,
     /// Ticks a turn-based match hurried through and has yet to show.
     held: catch_up::Held,
     /// Recent cast & swift events (for browser CI / game bridge inspection).
@@ -1054,6 +1060,8 @@ struct RecordedTickFlags {
     full_tide_began: bool,
 }
 
+/// The first seconds of a Live Trial, for whoever has never finished one.
+const LIVE_BEGINS: &str = "Everyone plays at once";
 pub(crate) const FINAL_TIDE_ALERT: &str = "Final tide — everyone burns!";
 
 /// The callout one tick raises, and how long it shows in milliseconds. A frame that runs a
@@ -1087,6 +1095,15 @@ fn credited_opponent(teams: &[sim::TeamId], by: usize, victim: usize) -> bool {
             (Some(a), Some(b)) => a != b,
             _ => true,
         }
+}
+
+/// Both score and cast log classify hits with a known owner by cause.
+/// A discharge is an Arc even when it uses the world's damage clock.
+pub(crate) fn direct_hit(cause: sim::DamageCause) -> bool {
+    matches!(
+        cause,
+        sim::DamageCause::Hit | sim::DamageCause::Blast | sim::DamageCause::Arc
+    )
 }
 
 /// Applies one tick's `SimEvent`s to `Match` combat stats (`dealt`, `env`, `self_dmg`, `kos`,
@@ -1173,10 +1190,6 @@ fn apply_match_events(
                 let last_attacker = victim
                     .and_then(|v| m.stats[v].last_by)
                     .filter(|&b| b < m.stats.len());
-                let is_env_cause = !matches!(
-                    cause,
-                    sim::DamageCause::Hit | sim::DamageCause::Blast | sim::DamageCause::Arc
-                );
                 let dmg = u32::from(credited);
                 if let Some(b) = explicit_by {
                     if victim == Some(b) {
@@ -1185,7 +1198,7 @@ fn apply_match_events(
                         if let Some(v) = victim {
                             m.stats[v].last_by = Some(b);
                         }
-                        if is_env_cause {
+                        if !direct_hit(cause) {
                             m.stats[b].env += dmg;
                         } else {
                             m.stats[b].dealt += dmg;
@@ -1454,6 +1467,7 @@ impl Net {
             events: Vec::new(),
             asked_books: Vec::new(),
             reconnects: 0,
+            last_playing_ms: 0,
             live_stepped_at: None,
             live_sync: live::LiveSync::default(),
             input_echo: live::InputEcho::default(),
@@ -1468,6 +1482,7 @@ impl Net {
             sub_ms: 0,
             m: None,
             sandbox: None,
+            replaying_history: false,
             held: Default::default(),
             recent_casts: VecDeque::new(),
             cast_seq: 0,
@@ -1511,7 +1526,7 @@ impl Net {
         }
         let init = content::resolve(&resolved_start, &map, &tables)
             .map_err(|e| format!("sandbox resolve: {e:?}"))?;
-        let sim = Self::build_sandbox_sim(&tables, &init, true)?;
+        let sim = Self::build_sandbox_sim(&tables, &init, true, false)?;
         let dummy_connect = Box::new(|| {
             let (mut a, _b) = Loopback::pair();
             net::Transport::close(&mut a);
@@ -1566,6 +1581,7 @@ impl Net {
         tables: &Arc<Tables>,
         init: &MatchInit,
         no_cooldowns: bool,
+        walk: bool,
     ) -> Result<Sim, String> {
         let mut sim = Sim::new(tables.clone(), init).map_err(|e| format!("Sim::new: {e:?}"))?;
         let mut ev = Vec::new();
@@ -1576,6 +1592,15 @@ impl Net {
             },
             &mut ev,
         );
+        if walk {
+            sim.tick(
+                TickInput {
+                    act: Some(Act::Sandbox(sim::SandboxOp::WalkDummies(true))),
+                    ..TickInput::default()
+                },
+                &mut ev,
+            );
+        }
         if let Some(&(dx, dy)) = init.level.spawns.get(1) {
             ev.clear();
             sim.tick(
@@ -1589,11 +1614,13 @@ impl Net {
         Ok(sim)
     }
 
-    fn reset_sandbox_sim(&mut self, callout: Option<&str>) {
+    fn reset_sandbox_sim(&mut self, callout: Option<&str>, respawn: bool) {
         let Some(sb) = &mut self.sandbox else {
             return;
         };
-        if let Ok(fresh) = Self::build_sandbox_sim(&self.tables, &sb.init, sb.no_cooldowns) {
+        // A knockout keeps the tools the player chose. Reset Terrain starts fresh.
+        let walk = respawn && sb.sim.walking_dummies();
+        if let Ok(fresh) = Self::build_sandbox_sim(&self.tables, &sb.init, sb.no_cooldowns, walk) {
             sb.sim = fresh;
             sb.queue.clear();
             sb.respawn_ms = None;
@@ -1624,6 +1651,12 @@ impl Net {
             UiSandboxOp::PaintMaterial(mat) => {
                 if let Some(sb) = &mut self.sandbox {
                     sb.paint_mat = mat;
+                }
+            }
+            UiSandboxOp::WalkDummies(on) => {
+                if let Some(sb) = &mut self.sandbox {
+                    sb.queue
+                        .push_back(Act::Sandbox(sim::SandboxOp::WalkDummies(on)));
                 }
             }
             UiSandboxOp::SpawnDummy => {
@@ -1661,7 +1694,7 @@ impl Net {
                         1000,
                     );
                 } else {
-                    self.reset_sandbox_sim(Some("Terrain Reset"));
+                    self.reset_sandbox_sim(Some("Terrain Reset"), false);
                 }
             }
         }
@@ -1685,7 +1718,8 @@ impl Net {
         }
     }
 
-    fn record_casts(&mut self, tick: u32, ev: &[SimEvent]) {
+    fn record_casts(&mut self, tick: u32, ev: &[SimEvent], shown: bool) {
+        let shown = shown && self.records.len() < MAX_RECORDS;
         for e in ev {
             let rec = match *e {
                 SimEvent::Cast {
@@ -1694,6 +1728,7 @@ impl Net {
                     aim,
                     power,
                 } => Some(CastRecord {
+                    shown,
                     tick,
                     artificer,
                     is_swift: false,
@@ -1702,6 +1737,7 @@ impl Net {
                     power,
                 }),
                 SimEvent::SwiftCast { artificer, utility } => Some(CastRecord {
+                    shown,
                     tick,
                     artificer,
                     is_swift: true,
@@ -1911,9 +1947,19 @@ impl Net {
                 SessionEvent::Failed(f) => bevy::log::warn!("session failed: {f:?}"),
                 SessionEvent::Reconnected => {
                     self.reconnects += 1;
+                    // Treat a short interruption just like a frozen frame. Do
+                    // not forget an ongoing history replay if its link blips.
+                    if now.saturating_sub(self.last_playing_ms) > catch_up::FREEZE_MS {
+                        self.replaying_history = self.session.lockstep().is_some_and(|ls| {
+                            ls.next_seq() < self.session.welcome_log_end() || !ls.caught_up()
+                        });
+                        self.held = Default::default();
+                        self.callout = None;
+                        self.callout_ms = 0;
+                    }
                     self.own_input.restart();
-                    // A pick may have been lost with the connection: no answer will come.
-                    self.pick_answers = live::PickAnswers::default();
+                    // Keep an unanswered human choice through the reconnect.
+                    // The hands-off drop has its own retry timer.
                     self.idle_drop.pick_lost();
                     if let Some(m) = self.m.as_mut() {
                         m.live_controls.fill(live::SentControls::default());
@@ -1927,6 +1973,9 @@ impl Net {
             if self.events.len() < MAX_EVENTS {
                 self.events.push(e);
             }
+        }
+        if *self.session.state() == SessionState::Playing {
+            self.last_playing_ms = self.session.last_heard_ms();
         }
         if self.is_remote() {
             self.fill_spellbooks();
@@ -2306,10 +2355,24 @@ impl Net {
         });
         self.records.clear();
         self.held = Default::default();
+        self.pick_answers = live::PickAnswers::default();
+        self.replaying_history = self.session.welcome_log_end() > 1;
         self.recent_casts.clear();
         self.cast_seq = 0;
         self.generation = next_generation();
         self.callout = None;
+        // Somebody who only knows turns waits for theirs. Said until this device has finished one.
+        let begins = self
+            .sim()
+            .is_some_and(|s| s.tick_count() < sim::TICKS_PER_SECOND);
+        if begins
+            && !self.replaying_history
+            && self.is_live_match()
+            && self.local_human_seat().is_some()
+            && !crate::cast_hint::device_knows(crate::cast_hint::LIVE_DONE_KEY)
+        {
+            self.show_callout(LIVE_BEGINS, 3_000);
+        }
         set_human(|h| {
             h.end_turn = false;
             h.power = None;
@@ -2358,11 +2421,16 @@ impl Net {
             return false;
         }
         if self.is_live_match() {
+            if self.replaying_history {
+                return true;
+            }
             // A jitter buffer always holds a few ticks. Only a long backlog counts (§2.1).
-            return self
-                .session
-                .lockstep()
-                .is_some_and(|ls| ls.live_buffered_ticks() > live::CATCHING_UP_TICKS);
+            return self.session.lockstep().is_some_and(|ls| {
+                let n = ls.live_buffered_ticks();
+                self.session
+                    .closing_trial(n, 0)
+                    .map_or(n > live::CATCHING_UP_TICKS, |(_, fast)| fast)
+            });
         }
         self.session
             .lockstep()
@@ -2371,6 +2439,10 @@ impl Net {
 
     /// The active seat is a local human's (aim arc, mouse casts). Always `false` while replaying
     /// historical catch-up ticks so local input and wand tracking stay suppressed until live.
+    /// In Practice, alone or with friends, and not in a match.
+    pub(crate) fn practising(&self) -> bool {
+        self.sandbox.is_some()
+    }
     pub(crate) fn watching(&self) -> bool {
         self.session.watching()
     }
@@ -2535,6 +2607,7 @@ impl Net {
             return;
         }
         let catchup = self.catching_up();
+        self.replaying_history &= catchup;
         if catchup {
             self.callout = None;
             self.callout_ms = 0;
@@ -2563,6 +2636,7 @@ impl Net {
                 self.max_tick_ns = self.max_tick_ns.max(tick_ns);
                 done += 1;
                 self.record(turn_before, ev, still_behind);
+                self.replaying_history &= still_behind;
                 if let Some(t0) = slice_start
                     && (!still_behind || t0.elapsed().as_millis() >= u128::from(CATCHUP_SLICE_MS))
                 {
@@ -2623,7 +2697,7 @@ impl Net {
                 false
             };
             if should_respawn {
-                self.reset_sandbox_sim(Some("Respawned!"));
+                self.reset_sandbox_sim(Some("Respawned!"), true);
                 return;
             }
         } else if let Some(sb) = &mut self.sandbox {
@@ -2703,7 +2777,7 @@ impl Net {
             };
             let tick_ns = tick_t0.elapsed().as_nanos() as u64;
             self.max_tick_ns = self.max_tick_ns.max(tick_ns);
-            self.record_casts(tick_num, &ev);
+            self.record_casts(tick_num, &ev, true);
             if let Some(m) = &mut self.m {
                 m.log.push(&self.tables, 0, &ev);
             }
@@ -2819,6 +2893,12 @@ impl Net {
                 }
             }
         }
+        // The simulation already updated the scorecard. Keep both logs, but
+        // send no old effects to the renderer, even on the last replay tick.
+        if self.replaying_history {
+            self.record_casts(sim.tick_count(), &ev, false);
+            return;
+        }
         let (tick, mut stats) = (sim.tick_count(), *sim.stats());
         catch_up::mark_walking_tick(&mut stats, t.phase, t.ticks_in_phase);
         let calamity = self.m.as_ref().and_then(|m| m.calamity);
@@ -2853,7 +2933,7 @@ impl Net {
         if let Some((text, ms)) = tick.callout {
             self.show_callout(text, ms);
         }
-        self.record_casts(tick.tick, &tick.events);
+        self.record_casts(tick.tick, &tick.events, true);
         if self.records.len() < MAX_RECORDS {
             self.records.push((tick.stats, tick.events));
         }
@@ -2889,12 +2969,16 @@ impl Net {
             .flatten()
             .map(|l| ui::HudLive {
                 dropping_in: self.dropping_in(),
-                syncing: self.live_sync.syncing(),
+                syncing: self.live_sync.syncing()
+                    || catching_up
+                    || self.session.watch_backlog().is_some(),
+                catch_up_percent: self.live_progress(catching_up),
                 input_delay_ms: self.input_echo.delay_ms(),
                 stutters_10s: self.input_echo.stutters_10s(),
                 ..l
             });
         let mut facts = HudFacts {
+            walking_dummies: sim.walking_dummies(),
             full_tide: sim.full_lava_tide() && !finished,
             phase: Some(t.phase),
             turn: t.turn,
@@ -2987,6 +3071,7 @@ impl Net {
         let has_replay = self.recorded_start.borrow().is_some();
         let highlight = Some(highlight(&rows, &cast_log));
         Some(PostMatchFacts {
+            gave_up: false,
             outcome,
             rows,
             highlight,
@@ -3179,6 +3264,7 @@ impl Net {
             .map(|c| {
                 json!({
                     "tick": c.tick,
+                    "shown": c.shown,
                     "artificer": c.artificer.0,
                     "kind": if c.is_swift { "swift" } else { "cast" },
                     "slot": c.slot,
@@ -3763,6 +3849,15 @@ impl ClientRooms {
                 }
             }
         }
+        // A reload can get the result before Welcome, or part way through the
+        // history. Neither case has a complete sim, score sheet or replay.
+        if let Some(outcome) = events.iter().find_map(|event| match event {
+            SessionEvent::MatchEnded(outcome) => Some(*outcome),
+            _ => None,
+        }) {
+            self.close_room();
+            return vec![UiAction::TrialEnded(outcome)];
+        }
         for e in events {
             match (r.phase, e) {
                 (
@@ -3833,6 +3928,13 @@ impl ClientRooms {
                 // `Session` retries inside `ROOM_IDLE_TTL_MS` / `away_grace_ms`.
                 (OnlinePhase::Rejoining, SessionEvent::Reconnecting) => {
                     r.shown = Some(TransportState::Reconnecting);
+                }
+                (
+                    OnlinePhase::Rejoining,
+                    SessionEvent::Failed(Failure::Refused(ErrorCode::InProgress)),
+                ) => {
+                    self.close_room();
+                    return vec![UiAction::LateReturn];
                 }
                 (OnlinePhase::Rejoining, SessionEvent::Failed(f)) => {
                     if should_clear_seat_on_rejoin_failure(&f) {
@@ -4730,6 +4832,9 @@ impl SimService for ClientSim {
                 {
                     out.push(UiAction::LobbyChanged(Box::new(rematch_lobby(l))));
                 }
+                if n.is_live_match() && n.local_human_seat().is_some() {
+                    crate::cast_hint::device_learns(crate::cast_hint::LIVE_DONE_KEY);
+                }
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
                 }
@@ -4748,7 +4853,7 @@ impl SimService for ClientSim {
                         m.offered_watch = true;
                     }
                     p.has_replay = false;
-                    p.highlight = Some("Forfeited · the match continues".into());
+                    p.gave_up = true;
                     out.push(UiAction::ContinuingMatch(Box::new(p)));
                 }
             } else if not_sent && n.should_leave_after_concede() {
@@ -4760,7 +4865,7 @@ impl SimService for ClientSim {
                 n.record_completed_replay();
                 if let Some(mut p) = n.post_match() {
                     if p.outcome.is_none() {
-                        p.highlight = Some("Forfeited — match continues without you".into());
+                        p.gave_up = true;
                     }
                     out.push(UiAction::MatchOver(Box::new(p)));
                 }
@@ -4944,6 +5049,7 @@ pub const GAME_BRIDGE: &str = "__artificers_game";
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod pick_delivery;
     use super::*;
     use crate::ui_view::core::Core;
     use ui::QaId;
@@ -5096,8 +5202,11 @@ pub(crate) mod tests {
             spell_name: name.to_owned(),
             rune_chain: "".into(),
             damage: 0,
+            self_damage: 0,
             chain,
             knockouts: 0,
+            indirect: Some(Default::default()),
+            is_archived: false,
             is_ultimate: false,
             is_local: true,
         };
@@ -7365,15 +7474,9 @@ pub(crate) mod tests {
             with_net(|n| n.session.state().clone()),
             Some(SessionState::Playing)
         );
-        let hl = c
-            .shell
-            .snapshot()
-            .nodes
-            .get(&QaId::parse("badge.post.highlight").unwrap())
-            .map(|n| n.label.clone());
-        assert!(
-            hl.as_deref().is_some_and(|s| s.contains("Forfeited")),
-            "unexpected post-match highlight: {hl:?}"
+        assert_eq!(
+            val(&c, "readout.post.winner").as_deref(),
+            Some("You gave up · the match goes on")
         );
         let snap = c.shell.snapshot();
         let button = &snap.nodes[&QaId::parse("btn.post.rematch").unwrap()];
@@ -7654,9 +7757,11 @@ pub(crate) mod tests {
             !slot_node.enabled,
             "spell buttons must remain disabled on opponent's turn"
         );
+        let count = opener_real_cd[usize::from(cd_slot)];
+        let unit = if count == 1 { "turn" } else { "turns" };
         assert_eq!(
             slot_node.value.as_deref(),
-            Some(format!("CD: {}", opener_real_cd[usize::from(cd_slot)]).as_str()),
+            Some(format!("{count} {unit}").as_str()),
             "local dock must display local seat's real cooldown"
         );
     }
@@ -8129,6 +8234,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn practice_switch_follows_the_real_dummy_and_arena_reset() {
+        let mut c = Core::with_mode(Mode::Real);
+        click(&mut c, "station.hub.simulator");
+        click(&mut c, "btn.title.sandbox");
+        c.tick(64);
+        let id = "toggle.sandbox.walk_dummies";
+        let selected = |c: &Core| c.shell.snapshot().nodes[&QaId::parse(id).unwrap()].selected;
+        let x = || with_net(|n| n.sim().unwrap().artificers()[1].pos.x).unwrap();
+        assert!(!selected(&c));
+        let start = x();
+        click(&mut c, id);
+        for _ in 0..20 {
+            c.tick(32);
+        }
+        assert!(selected(&c));
+        assert_ne!(x(), start, "the shipped Practice target needs room to walk");
+        click(&mut c, "btn.sandbox.reset");
+        c.tick(64);
+        assert!(!selected(&c));
+        assert_eq!(x(), start);
+    }
+
+    #[test]
     fn trial_lab_cooldown_preview_auto_refreshes_and_respawns_on_death() {
         let mut c = Core::with_mode(Mode::Real);
         click(&mut c, "station.hub.simulator");
@@ -8185,7 +8313,8 @@ pub(crate) mod tests {
 
         // Start the death check on an intact platform. The wide Split
         // above can remove the floor and let a pool drain before contact.
-        with_net(|n| n.reset_sandbox_sim(None));
+        with_net(|n| n.reset_sandbox_sim(None, false));
+        click(&mut c, "toggle.sandbox.walk_dummies");
         c.tick(32);
         let lava = real_catalog().mat("Lava").expect("Lava material");
         let (px, py) = with_net(|n| {
@@ -8224,6 +8353,7 @@ pub(crate) mod tests {
             "player dying in Trial Lab Lava must auto-respawn cleanly"
         );
         c.tick(32);
+        assert!(c.shell.model.hud_facts().walking_dummies);
         let hp = with_net(|n| {
             n.sim()
                 .unwrap()
@@ -8831,15 +8961,10 @@ pub(crate) mod tests {
             if after.saturating_sub(before) > MAX_TICKS_PER_CALL {
                 saw_burst = true;
             }
+            assert!(reloaded.records.is_empty(), "old effects on frame {frames}");
+            assert!(reloaded.held.is_empty());
+            assert!(reloaded.callout.is_none());
             if reloaded.catching_up() {
-                assert!(
-                    reloaded.records.is_empty(),
-                    "intermediate catch-up frame must skip audio/VFX records"
-                );
-                assert!(
-                    reloaded.callout.is_none(),
-                    "intermediate catch-up frame must suppress callouts"
-                );
                 assert!(!reloaded.human_turn());
             }
             frames += 1;
@@ -8877,6 +9002,47 @@ pub(crate) mod tests {
             .map(|w| w.hp)
             .collect();
         assert_eq!(reloaded_hps, host_hps);
+    }
+
+    #[test]
+    fn only_a_late_seat_refusal_gives_one_notice() {
+        for code in [
+            ErrorCode::InProgress,
+            ErrorCode::BadToken,
+            ErrorCode::RoomNotFound,
+            ErrorCode::RateLimited,
+        ] {
+            let mut c = Core::with_mode(Mode::Real);
+            let mut host = RoomHost::new(
+                RoomConfig::new(RoomCode("RETURN".into()), RoomKind::Relay),
+                entropy(),
+            );
+            let mut net = connect_relay_peer(&mut host, "RETURN", "Ada");
+            net.events
+                .push(SessionEvent::Failed(Failure::Refused(code)));
+            NET.with(|n| *n.borrow_mut() = Some(net));
+            c.shell.rooms.local = true;
+            c.shell.rooms.online = Some(OnlineRoom {
+                kind: OnlineKind::Relay,
+                phase: OnlinePhase::Rejoining,
+                shown: None,
+                waiting_since: None,
+                last_change: 0,
+                tokens: Vec::new(),
+                over: false,
+            });
+            c.tick(16);
+            let notice = ui::ids::TOAST_LOBBY_LATE_RETURN.id();
+            let snap = c.shell.snapshot();
+            assert_eq!(
+                snap.nodes.get(&notice).map(|n| n.label.as_str()),
+                (code == ErrorCode::InProgress).then_some("It's too late to rejoin this match.")
+            );
+            for _ in 0..320 {
+                c.tick(16);
+            }
+            assert!(!c.shell.snapshot().nodes.contains_key(&notice));
+        }
     }
 
     #[test]
@@ -9610,6 +9776,38 @@ pub(crate) mod tests {
         assert_eq!(shown.flatten().as_deref(), Some(FINAL_TIDE_ALERT));
     }
 
+    #[test]
+    fn a_first_live_trial_says_that_everybody_plays_at_once() {
+        let begins = |code| {
+            let (mut room, mut host, mut guest) = live_trial_room_with(code, None, &[], None);
+            let mut now = wall_ms();
+            let mut shown_ms = 0;
+            for _ in 0..50 {
+                now += 100;
+                room.pump(now);
+                shown_ms += 100 * u32::from(host.callout.as_deref() == Some(LIVE_BEGINS));
+                for net in [&mut host, &mut guest] {
+                    net.step(100, &mut HumanFrame::default());
+                    net.records.clear();
+                }
+            }
+            shown_ms
+        };
+        assert!((2_800..=3_100).contains(&begins("LIVEFIRST")));
+        // Until this device has finished one.
+        crate::cast_hint::device_learns(crate::cast_hint::LIVE_DONE_KEY);
+        assert_eq!(begins("LIVEAGAIN"), 0);
+    }
+
+    #[test]
+    fn a_match_in_turns_does_not_say_that_everybody_plays_at_once() {
+        let mut c = Core::with_mode(Mode::Real);
+        quick_duel(&mut c, 0);
+        c.tick(100);
+        let said = with_net(|n| n.callout.clone()).flatten();
+        assert_ne!(said.as_deref(), Some(LIVE_BEGINS));
+    }
+
     /// The lava of a Live Trial rises every three seconds and says so each time. The plate stayed for
     /// three seconds each time, thus until the end, over the upper half of a phone's arena.
     #[test]
@@ -10149,6 +10347,8 @@ pub(crate) mod tests {
         tcp: [TcpDir; 2],
         /// [`Recovery::Tcp`]: lose the first transmission of the next `LiveInput`.
         drop_next_input: bool,
+        upstream_until: u64,
+        omit_input: bool,
         /// Every bundle the room sent on this link: (sent at, each seat's inputs).
         bundles_sent: Vec<(u64, Vec<proto::Frames>)>,
         /// `LiveInput` messages the client sent on this link.
@@ -10308,6 +10508,9 @@ pub(crate) mod tests {
                     Ok(proto::ClientMsg::LiveInput { .. })
                 );
                 p.inputs_sent += u64::from(input);
+                if input && std::mem::take(&mut p.omit_input) {
+                    return Ok(());
+                }
                 input
             } else if let Ok(proto::ServerMsg::Log {
                 entry: proto::LogEntry::Bundle { inputs, .. },
@@ -10409,6 +10612,9 @@ pub(crate) mod tests {
                 return first.then_some(net::TransportEvent::Closed(net::CloseReason::Remote));
             }
             let dir = 1 - self.end;
+            if dir == 0 && now < p.upstream_until {
+                return None;
+            }
             if self.link.recovery == Recovery::Tcp {
                 p.tcp_recover(&self.link);
                 // In order: nothing is read past a segment still missing.
@@ -10479,7 +10685,163 @@ pub(crate) mod tests {
         )
     }
 
-    /// A Live Trial just started over emulated links, one human peer per seat.
+    #[test]
+    fn short_and_long_returns_in_turns_and_live_play() {
+        for mode in [MatchMode::Duel, MatchMode::Live] {
+            for gap in [1_000, 10_000] {
+                return_during_a_hit(mode, gap, false);
+            }
+        }
+    }
+
+    #[test]
+    fn a_fresh_live_page_stays_quiet_through_a_second_drop() {
+        return_during_a_hit(MatchMode::Live, 10_000, true);
+    }
+
+    fn return_during_a_hit(mode: MatchMode, gap: u64, fresh: bool) {
+        let NetemRoom {
+            link,
+            mut room,
+            mut peers,
+            pipes,
+            dials,
+            base,
+            mut t,
+        } = netem_match(mode, 2, 0, 0, 0, 0, Recovery::Tcp, None, 23, Some(5000));
+        let mut idle = HumanFrame::default();
+        for _ in 0..100 {
+            t += 16;
+            link.clock.set(t);
+            room.pump(base + t);
+            for p in &mut peers {
+                p.step(16, &mut idle);
+                p.records.clear();
+            }
+        }
+        let live = mode == MatchMode::Live;
+        let caster = if live || peers[0].human_turn() { 0 } else { 1 };
+        let away = 1 - caster;
+        let mut down = HumanFrame {
+            aim: 16_384,
+            ..Default::default()
+        };
+        let token = peers[away].session.token().cloned();
+        pipes[away].borrow_mut().cut = Some([false; 2]);
+        let mut truth = Show::default();
+        let mut elapsed = 0;
+        while elapsed < gap {
+            t += 16;
+            link.clock.set(t);
+            room.pump(base + t);
+            if elapsed == 128 {
+                peers[caster].m.as_mut().unwrap().pending = Some(Act::Cast { slot: 5, power: 30 });
+            }
+            peers[caster].step(16, &mut down);
+            for (_, ev) in peers[caster].records.drain(..) {
+                ev.iter().for_each(|e| truth.add(e));
+            }
+            elapsed += 16;
+        }
+        assert_eq!(truth.casts, 1, "{mode:?} gap={gap}");
+        assert!(truth.damage > 0, "{mode:?} gap={gap}");
+
+        // Stop the room clock here. Let the page finish the exact same log.
+        let (client, server, pipe) = NetemEnd::pair(link.clone(), 99);
+        room.accept(server).unwrap();
+        let dial = dials[away].clone();
+        dial.borrow_mut().push_back(AnyTransport(Box::new(client)));
+        if fresh {
+            peers[away] = Net::new_with_token(
+                Link::Remote,
+                "NETEM1",
+                "Ada",
+                TransportKind::Relay,
+                token,
+                Box::new(move || dial.borrow_mut().pop_front().unwrap()),
+            );
+        }
+        let read = |room: &mut RoomHost<NetemEnd>, p: &mut Net| {
+            for _ in 0..16 {
+                room.pump(base + link.clock.get());
+                p.pump();
+            }
+        };
+        let reference = fresh.then(|| {
+            let other = &mut peers[caster];
+            read(&mut room, other);
+            other.step(100, &mut idle);
+            (
+                other.session.lockstep().unwrap().sim().score.clone(),
+                other.m.as_ref().unwrap().log.clone(),
+            )
+        });
+        let p = &mut peers[away];
+        read(&mut room, p);
+        if fresh {
+            p.begin_match();
+            p.step(16, &mut idle);
+            assert!(p.replaying_history && p.records.is_empty());
+            let progress = p.live_progress(true).unwrap();
+            assert!(progress > 0 && progress < 100);
+            pipe.borrow_mut().cut = Some([false; 2]);
+            let (client, server, _) = NetemEnd::pair(link.clone(), 100);
+            room.accept(server).unwrap();
+            dials[away]
+                .borrow_mut()
+                .push_back(AnyTransport(Box::new(client)));
+            link.clock.set(t + 50);
+            read(&mut room, p);
+            assert!(p.replaying_history);
+            assert!(p.live_progress(true).unwrap().abs_diff(progress) <= 1);
+        }
+        assert_eq!(p.reconnects, 1);
+        let mut shown = Show::default();
+        for _ in 0..60 {
+            p.step(16, &mut idle);
+            for (_, ev) in p.records.drain(..) {
+                ev.iter().for_each(|e| shown.add(e));
+            }
+            if !p.catching_up() && p.held.is_empty() {
+                break;
+            }
+        }
+        assert!(!p.catching_up());
+        assert_eq!(p.live_progress(false), None);
+        let short = gap <= catch_up::FREEZE_MS;
+        assert_eq!(shown.casts, u32::from(short));
+        assert_eq!(shown.damage, if short { truth.damage } else { 0 });
+        assert_eq!(p.cast_seq, 1);
+        assert_eq!(p.recent_casts.back().unwrap().shown, short);
+        assert!(!p.m.as_ref().unwrap().log.is_empty());
+        if !short {
+            assert!(p.callout.is_none() && p.held.is_empty());
+        }
+        if let Some((score, log)) = reference {
+            assert_eq!(p.session.lockstep().unwrap().sim().score, score);
+            assert_eq!(p.m.as_ref().unwrap().log, log);
+            // A later live cast should be shown exactly once.
+            let before = p.cast_seq;
+            for f in 0..80 {
+                t += 16;
+                link.clock.set(t + 50);
+                room.pump(base + link.clock.get());
+                if f == 3 {
+                    p.m.as_mut().unwrap().pending = Some(Act::Cast { slot: 5, power: 30 });
+                }
+                p.step(16, &mut down);
+                for (_, ev) in p.records.drain(..) {
+                    ev.iter().for_each(|e| shown.add(e));
+                }
+            }
+            assert_eq!(p.cast_seq, before + 1);
+            assert_eq!(shown.casts, 1);
+            assert!(shown.damage > 0 && p.recent_casts.back().unwrap().shown);
+        }
+        EMULATED_CLOCK.set(None);
+    }
+
+    /// A match just started over emulated links, one human peer per seat.
     struct NetemRoom {
         link: Rc<NetemLink>,
         room: RoomHost<NetemEnd>,
@@ -10504,14 +10866,24 @@ pub(crate) mod tests {
         seed: u64,
         hp: Option<u16>,
     ) -> NetemRoom {
-        netem_room_with_bots(
-            seats, 0, rtt_ms, loss_ppm, jitter_ms, recovery, burst, seed, hp,
+        netem_match(
+            MatchMode::Live,
+            seats,
+            0,
+            rtt_ms,
+            loss_ppm,
+            jitter_ms,
+            recovery,
+            burst,
+            seed,
+            hp,
         )
     }
 
     /// [`netem_room`] with `bots` Tactical bots, driven by the first peer.
     #[allow(clippy::too_many_arguments)]
-    fn netem_room_with_bots(
+    fn netem_match(
+        mode: MatchMode,
         seats: usize,
         bots: usize,
         rtt_ms: u64,
@@ -10598,7 +10970,7 @@ pub(crate) mod tests {
         let (_, blob) = level_table()[index].clone();
         peers[0].session.set_level(blob).unwrap();
         let mut cfg = peers[0].session.lobby().unwrap().config.clone();
-        cfg.mode = MatchMode::Live;
+        cfg.mode = mode;
         if let Some(hp) = hp {
             cfg.hp = hp;
         }
@@ -10620,7 +10992,7 @@ pub(crate) mod tests {
         settle(&mut room, &mut peers, 2_000, &mut t);
         for (i, p) in peers.iter_mut().enumerate() {
             p.begin_match();
-            assert!(p.is_live_match(), "peer {i} of {seats}: live match started");
+            assert_eq!(p.is_live_match(), mode == MatchMode::Live, "peer {i}");
         }
         for pipe in &pipes {
             pipe.borrow_mut().bundle_arrivals.clear();
@@ -11829,7 +12201,8 @@ pub(crate) mod tests {
             base,
             mut t,
             ..
-        } = netem_room_with_bots(
+        } = netem_match(
+            MatchMode::Live,
             2,
             bots,
             rtt_ms,

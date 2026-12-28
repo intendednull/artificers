@@ -79,30 +79,65 @@ pub(crate) struct EarlyInput {
 /// How long "Not safe there" stays up. Picking again takes it away at once.
 const REFUSED_MS: u32 = 1_500;
 
-/// Respawn picks the room has not answered, and the one it last refused.
+/// A human choice belongs to one seat and one knockout. The deadline
+/// (sim tick plus ticks remaining) stays fixed while that choice is open.
+#[derive(Clone, Debug)]
+struct Choice {
+    seat: SeatId,
+    cell: (u16, u16),
+    deadline: u32,
+    first_sent: Option<u32>,
+    attempts: u16,
+    retry_at: u64,
+    bundled: Option<u32>,
+    refused_at: Option<u32>,
+    // Standing bodies at a refusal, after this tick's placements.
+    bodies: Vec<(u8, i32, i32)>,
+}
+
+impl Choice {
+    /// A canonical bundle is a receipt even when this page has not played
+    /// it yet. Check the actual cell: a previous click may still be in flight.
+    fn read(&mut self, log: &[LogEntry]) {
+        let Some(sent) = self.first_sent else { return };
+        if self.bundled.is_some() {
+            return;
+        }
+        for entry in log {
+            let LogEntry::Bundle {
+                first_tick, inputs, ..
+            } = entry
+            else {
+                continue;
+            };
+            let Some(frames) = inputs.get(usize::from(self.seat.0)) else {
+                continue;
+            };
+            for (i, input) in frames.decode().enumerate() {
+                let tick = first_tick.saturating_add(i as u32 + 1);
+                if tick > sent
+                    && tick <= self.deadline
+                    && matches!(input.act, Some(Act::Respawn { x, y }) if (x, y) == self.cell)
+                {
+                    self.bundled = Some(tick);
+                    return;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PickAnswers {
-    /// Cells of the picks on their way, oldest first. The room answers them in order. `None` is one
-    /// the page made by itself, of which the player hears nothing.
-    sent: std::collections::VecDeque<Option<(u16, u16)>>,
+    choice: Option<Choice>,
     refused: Option<(u16, u16)>,
     left_ms: u32,
 }
 
 impl PickAnswers {
-    fn sent(&mut self, cell: Option<(u16, u16)>) {
-        if self.sent.len() >= 8 {
-            self.sent.pop_front();
-        }
-        self.sent.push_back(cell);
-        self.refused = None;
-    }
-
-    fn refuse(&mut self) {
-        if let Some(Some(cell)) = self.sent.pop_front() {
-            self.refused = Some(cell);
-            self.left_ms = REFUSED_MS;
-        }
+    fn refuse(&mut self, cell: (u16, u16)) {
+        self.refused = Some(cell);
+        self.left_ms = REFUSED_MS;
     }
 
     fn frame(&mut self, dt_ms: u32, open: bool) {
@@ -136,8 +171,6 @@ pub(crate) struct IdleDrop {
     seen: Option<u16>,
     /// Ticks the knockout had left when the page last picked.
     tried: Option<u16>,
-    /// The pick in `pending` is the page's own.
-    waiting: bool,
     /// Where the page will put the player, and the ticks the knockout had left when it looked.
     place: Option<(u16, (u16, u16))>,
 }
@@ -145,7 +178,6 @@ pub(crate) struct IdleDrop {
 impl IdleDrop {
     /// The connection came back, and a pick that was on its way may never arrive: try again at once.
     pub(crate) fn pick_lost(&mut self) {
-        self.waiting = false;
         self.tried = None;
     }
 
@@ -202,12 +234,22 @@ const SYNC_CALM_MS: u32 = 500;
 /// Reconnect catch-up state for the HUD's "Syncing…" cue.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LiveSync {
+    /// First tick of this replay. A reconnect may already be minutes into play.
+    replay_from: Option<u32>,
     reconnects_seen: u32,
     syncing: bool,
     calm_ms: u32,
 }
 
 impl LiveSync {
+    fn percent(&self, played: u32, left: u32) -> Option<u8> {
+        if left == 0 {
+            return None;
+        }
+        let done = u64::from(played.saturating_sub(self.replay_from.unwrap_or(played)));
+        Some((done * 100 / (done + u64::from(left))) as u8)
+    }
+
     pub(crate) fn syncing(&self) -> bool {
         self.syncing
     }
@@ -375,6 +417,7 @@ pub(super) fn hud_live(
         me.and_then(|id| sim.live_cooldowns(id)).unwrap_or_default();
     let life = me.and_then(|id| sim.live_life(id));
     Some(HudLive {
+        catch_up_percent: None,
         slot_ticks,
         swift_ticks,
         recovery_ticks,
@@ -453,7 +496,7 @@ impl Net {
         self.read_log();
         let picked = self.send_waiting_pick(human);
         self.advance_live(elapsed, dt_ms);
-        if elapsed > 0 && !self.catching_up() {
+        if elapsed > 0 && !self.session.watching() && !self.catching_up() {
             self.sample_live(human, picked);
         }
         if let Some(ls) = self.session.lockstep_mut() {
@@ -560,16 +603,39 @@ impl Net {
     /// Send a valid click before the catch-up slice, even on a zero-tick frame.
     /// Recheck after the pump in case the player lost the seat or disconnected.
     fn send_waiting_pick(&mut self, human: &HumanFrame) -> Option<SeatId> {
-        let m = self.m.as_mut()?;
-        let act @ Act::Respawn { .. } = m.pending? else {
+        let pending = self.m.as_ref()?.pending;
+        let auto = matches!(pending, Some(Act::Respawn { .. }));
+        if !auto && self.pick_answers.choice.is_none() {
             return None;
-        };
-        m.pending = None;
+        }
+        if auto {
+            self.m.as_mut()?.pending = None;
+        }
         if *self.session.state() != net::SessionState::Playing {
             return None;
         }
-        self.local_pick()?;
         let seat = self.local_human_seat()?;
+        let now = self.clock();
+        let act = if auto {
+            pending?
+        } else {
+            let choice = self.pick_answers.choice.as_ref()?;
+            if choice.bundled.is_some() || now < choice.retry_at {
+                return None;
+            }
+            let deadline = self
+                .sim()?
+                .tick_count()
+                .saturating_add(u32::from(self.local_down()));
+            if choice.seat != seat || choice.deadline != deadline {
+                self.pick_answers.choice = None;
+                return None;
+            }
+            let (x, y) = choice.cell;
+            Act::Respawn { x, y }
+        };
+        self.local_pick()?;
+        let tick = self.sim()?.tick_count();
         let ls = self.session.lockstep_mut()?;
         let input = TickInput {
             buttons: human.buttons,
@@ -581,14 +647,38 @@ impl Net {
         }
         ls.flush_live_inputs();
         self.m.as_mut()?.live_controls[usize::from(seat.0)].update(self.now, &input, false);
-        self.own_input.sent(self.clock(), &input);
+        self.own_input.sent(now, &input);
         self.input_echo.sent(self.now);
-        if let Act::Respawn { x, y } = act {
-            let own = !std::mem::take(&mut self.idle_drop.waiting);
-            self.pick_answers.sent(own.then_some((x, y)));
+        if !auto && let Some(choice) = &mut self.pick_answers.choice {
+            // Allow for a slow round trip and a frame at either end. A retry
+            // never changes the original deadline or supersedes a newer click.
+            let rtt = self.session.rtt().unwrap_or(250);
+            let wait = rtt.saturating_mul(2).saturating_add(200).clamp(600, 1500);
+            choice.first_sent.get_or_insert(tick);
+            choice.attempts = choice.attempts.saturating_add(1);
+            choice.retry_at = now.saturating_add(wait);
         }
         self.session.flush();
         Some(seat)
+    }
+
+    /// Live logs start with Start at sequence zero and have two ticks per
+    /// bundle thereafter. Welcome includes portions still in flight. Both
+    /// cursors on a viewer's page stop at the relay's delayed boundary.
+    pub(super) fn live_progress(&self, catching_up: bool) -> Option<u8> {
+        if !catching_up && self.session.watch_backlog().is_none() {
+            return None;
+        }
+        let ls = self.session.lockstep()?;
+        let played = ls.sim().tick_count();
+        let end = self.session.welcome_log_end().max(ls.next_seq());
+        let left = end
+            .saturating_sub(1)
+            .saturating_mul(proto::BUNDLE_TICKS)
+            .saturating_sub(played);
+        // Don't count the viewer's final seconds played at normal speed.
+        let left = self.session.closing_trial(left, 0).map_or(left, |(n, _)| n);
+        self.live_sync.percent(played, left)
     }
 
     /// Updates the reconnect "Syncing…" state and reads what has arrived.
@@ -596,6 +686,9 @@ impl Net {
         let Some(ls) = self.session.lockstep() else {
             return;
         };
+        if !self.replaying_history && self.session.watch_backlog().is_none() {
+            self.live_sync.replay_from = None;
+        }
         self.live_sync
             .frame(self.reconnects, ls.live_buffered_ticks(), dt_ms);
         self.read_log();
@@ -612,6 +705,10 @@ impl Net {
         let base = ls
             .next_seq()
             .saturating_sub(u32::try_from(log.len()).unwrap_or(0));
+        if let Some(choice) = &mut self.pick_answers.choice {
+            let offset = self.input_echo.next_seq.saturating_sub(base) as usize;
+            choice.read(log.get(offset..).unwrap_or_default());
+        }
         self.input_echo.scan(log, base, seat, now);
         self.own_input.read(log, base, seat, room_now, rtt);
     }
@@ -632,11 +729,29 @@ impl Net {
         let Some(ls) = self.session.lockstep() else {
             return;
         };
+        let more = ls.next_seq() < self.session.welcome_log_end();
+        if self.replaying_history || buffered > CATCHUP_BACKLOG {
+            let played = ls.sim().tick_count();
+            self.live_sync.replay_from.get_or_insert(played);
+        }
         if buffered == 0 {
+            self.replaying_history &= more;
             return;
         }
-        let catchup = buffered > CATCHUP_BACKLOG;
-        let budget = if catchup {
+        let finishing = self.session.closing_trial(buffered, elapsed);
+        // A viewer plays the final seconds at normal speed, even if the
+        // match ended during entry. Those seconds have their own effects.
+        self.replaying_history |= buffered > CATCHING_UP_TICKS;
+        if let Some((_, fast)) = finishing {
+            self.replaying_history &= fast;
+        }
+        let catchup = finishing.map_or(
+            self.replaying_history || buffered > CATCHUP_BACKLOG,
+            |(_, fast)| fast,
+        );
+        let budget = if let Some((ticks, _)) = finishing {
+            ticks.min(MAX_CATCHUP_TICKS)
+        } else if catchup {
             buffered.min(MAX_CATCHUP_TICKS)
         } else {
             (ls.recommended_live_step(TARGET_BUFFER).max(elapsed) + drain).min(buffered)
@@ -665,6 +780,7 @@ impl Net {
                 break;
             }
         }
+        self.replaying_history &= more || ran < buffered;
     }
 
     /// One fresh sample per seat, even on a frame spanning several ticks.
@@ -802,7 +918,6 @@ impl Net {
             && m.pending.is_none()
         {
             m.pending = Some(Act::Respawn { x, y });
-            self.idle_drop.waiting = true;
             self.idle_drop.tried = Some(down);
             self.idle_drop.place = Some((down, (x, y)));
         }
@@ -865,27 +980,40 @@ impl Net {
             .map(|w| w.id)
     }
 
-    /// Reads the room's answer to the local player's picks from the tick just played. The sim
-    /// also refuses a pick that came too late or whose Artificer already stands. Those need no
-    /// message: only a pick refused while the window stays open does.
+    /// A refusal is about the pick in this tick's bundle. A delayed answer
+    /// to an older click must not cancel the player's new choice.
     pub(super) fn read_pick_answer(&mut self, ev: &[sim::SimEvent]) {
-        let seat = self.local_human_seat();
-        let refused = ev.iter().any(|e| {
-            matches!(e, sim::SimEvent::InputRejected { seat: s, reason: sim::RejectReason::BadRespawn }
-                if Some(*s) == seat)
-        });
-        let Some(sim) = self.sim().filter(|_| self.is_live_match()) else {
+        let Some(choice) = &self.pick_answers.choice else {
             return;
         };
-        let down = (sim.artificers().iter())
-            .find(|w| w.seat.is_some() && w.seat == seat)
-            .and_then(|w| sim.live_life(w.id))
-            .map_or(0, |l| l.down);
-        if down == 0 {
-            self.pick_answers = PickAnswers::default();
-        } else if refused && down < sim::RESPAWN_PICK_TICKS {
-            self.pick_answers.refuse();
+        if !ev.iter().any(|e| {
+            matches!(e, sim::SimEvent::InputRejected {
+                seat, reason: sim::RejectReason::BadRespawn
+            } if *seat == choice.seat)
+        }) {
+            return;
         }
+        let Some(sim) = self.sim() else { return };
+        let tick = sim.tick_count();
+        if choice.bundled != Some(tick)
+            || tick >= choice.deadline
+            || self.local_human_seat() != Some(choice.seat)
+            || self.local_down() == 0
+        {
+            return;
+        }
+        let cell = choice.cell;
+        let bodies = sim
+            .artificers()
+            .into_iter()
+            .filter(|w| w.alive)
+            .filter_map(|w| Some((w.seat?.0, w.pos.x, w.pos.y)))
+            .collect();
+        if let Some(choice) = &mut self.pick_answers.choice {
+            choice.refused_at = Some(tick);
+            choice.bodies = bodies;
+        }
+        self.pick_answers.refuse(cell);
     }
 
     /// The cell of a pick the room just refused, while the player can still pick another.
@@ -896,8 +1024,7 @@ impl Net {
     /// As if the room had just refused a pick at `cell`.
     #[cfg(test)]
     pub(crate) fn refuse_pick_at(&mut self, cell: (u16, u16)) {
-        self.pick_answers.sent(Some(cell));
-        self.pick_answers.refuse();
+        self.pick_answers.refuse(cell);
     }
 
     #[cfg(test)]
@@ -942,6 +1069,12 @@ impl Net {
             "map": [sim.size().0, sim.size().1],
             "spots": spots.iter().map(|s| [s.x, s.y]).collect::<Vec<_>>(),
             "sent": {"count": sent, "screen": sent_at.map(|p| [p.x, p.y]), "cell": sent_cell.map(|c| [c.0, c.1])},
+            "pick": self.pick_answers.choice.as_ref().map(|p| serde_json::json!({
+                "cell": p.cell, "deadline": p.deadline, "sent_tick": p.first_sent,
+                "attempts": p.attempts, "bundle_tick": p.bundled, "refused_tick": p.refused_at,
+                "bodies_at_refusal": p.bodies,
+            })),
+            "rtt_ms": self.session.rtt(),
             "refused": self.refused_pick().map(|c| [c.0, c.1]),
             "refused_box": crate::respawn_pick::refused_box()
                 .map(|r| [r.min.x, r.min.y, r.width(), r.height()]),
@@ -956,11 +1089,30 @@ impl Net {
 
     /// Sends the local player's respawn pick (feet, in cells) with the next live input.
     pub(crate) fn queue_respawn(&mut self, x: u16, y: u16) {
-        if self.local_pick().is_some()
-            && let Some(m) = self.m.as_mut()
-        {
-            m.pending = Some(Act::Respawn { x, y });
-            self.idle_drop.waiting = false;
+        let (Some(me), Some(seat), Some(sim)) =
+            (self.local_pick(), self.local_human_seat(), self.sim())
+        else {
+            return;
+        };
+        let Some(life) = sim.live_life(me) else {
+            return;
+        };
+        let deadline = sim.tick_count().saturating_add(u32::from(life.down));
+        self.pick_answers.choice = Some(Choice {
+            seat,
+            cell: (x, y),
+            deadline,
+            first_sent: None,
+            attempts: 0,
+            retry_at: 0,
+            bundled: None,
+            refused_at: None,
+            bodies: Vec::new(),
+        });
+        self.pick_answers.refused = None;
+        self.idle_drop.acted = true;
+        if let Some(m) = &mut self.m {
+            m.pending = None;
         }
     }
 
@@ -1069,6 +1221,19 @@ mod buffer_tests {
         hold.aim = 5;
         assert!(!bot.update(super::AIM_REFRESH_MS - 1, &hold, true));
         assert!(bot.update(super::AIM_REFRESH_MS, &hold, true));
+    }
+
+    #[test]
+    fn progress_counts_only_ticks_replayed_since_this_return() {
+        let sync = LiveSync {
+            replay_from: Some(6000),
+            ..Default::default()
+        };
+        assert_eq!(sync.percent(6000, 3000), Some(0));
+        assert_eq!(sync.percent(7200, 1800), Some(40));
+        assert_eq!(sync.percent(7800, 1800), Some(50));
+        assert_eq!(sync.percent(9599, 1), Some(99));
+        assert_eq!(sync.percent(9600, 0), None);
     }
 
     #[test]

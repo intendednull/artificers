@@ -156,14 +156,20 @@ impl<T: Transport> RoomHost<T> {
     }
 
     pub fn pump(&mut self, now: u64) {
-        self.pump_with_file_limit(
+        self.pump_with_limits(
             now,
-            proto::room::MAX_ROOM_BLOB_BYTES + proto::MAX_SNAPSHOT_COMPRESSED_BYTES,
+            proto::room::MAX_ROOM_BLOB_BYTES,
+            proto::MAX_SNAPSHOT_COMPRESSED_BYTES,
         );
     }
 
     pub fn pump_with_file_limit(&mut self, now: u64, file_limit: usize) {
+        self.pump_with_limits(now, file_limit, proto::MAX_SNAPSHOT_COMPRESSED_BYTES);
+    }
+
+    pub fn pump_with_limits(&mut self, now: u64, file_limit: usize, snapshot_limit: usize) {
         self.room.pace_delivery(file_limit);
+        self.room.set_snapshot_limit(snapshot_limit);
         // Finish each delivery before polling the next frame. A close can remove
         // either endpoint, including a superseded transport later in this pump.
         let ids: Vec<_> = self.conns.iter().map(|(id, _)| *id).collect();
@@ -201,6 +207,18 @@ impl<T: Transport> RoomHost<T> {
             // even if the other end has already stopped accepting replies.
             self.close_failed(now, failed);
         }
+        // A returning player has first use of the shared allowance. The
+        // five-second stream can also wait through a busy live tick.
+        let (viewers, players): (Vec<_>, Vec<_>) = ids
+            .into_iter()
+            .partition(|&id| self.room.delayed_viewer(id));
+        self.page(now, players, 0);
+        let tick_outs = self.room.tick(now);
+        self.deliver(now, tick_outs);
+        self.page(now, viewers, 512 << 10);
+    }
+
+    fn page(&mut self, now: u64, ids: Vec<ConnId>, reserve: usize) {
         for id in ids {
             let Some((_, t)) = self.conns.iter().find(|(c, _)| *c == id) else {
                 continue;
@@ -210,13 +228,15 @@ impl<T: Transport> RoomHost<T> {
                 .send_spare_bytes()
                 .min(512 * 1024)
                 .saturating_sub(64 * 1024);
-            let out = self
-                .room
-                .delivery_portion(now, id, frames, local, t.shared_spare_bytes());
+            let out = self.room.delivery_portion(
+                now,
+                id,
+                frames,
+                local,
+                t.shared_spare_bytes().saturating_sub(reserve),
+            );
             self.deliver(now, out);
         }
-        let tick_outs = self.room.tick(now);
-        self.deliver(now, tick_outs);
     }
 
     fn deliver(&mut self, now: u64, outs: Vec<Out>) {

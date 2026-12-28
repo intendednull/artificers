@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::text::{FontFeatureTag, FontFeatures, FontSmoothing, FontSource};
 use std::collections::BTreeMap;
+use ui::model::status::{Status, TABLE};
 
 /// Disables OpenType ligatures (`liga`, `clig`, `dlig`, `calt`) so `PixelifySans` never
 /// collapses `fi`/`ff`/`fl` into broken glyphs (e.g. `Artificer`, `Confirm`, `Effects`).
@@ -39,6 +40,7 @@ pub struct Theme {
     pub(super) swift: Handle<Image>,
     pub(super) small_clock: Handle<Image>,
     damage_icons: [Handle<Image>; 5],
+    status_icons: [Handle<Image>; TABLE.len()],
     pub void: Color,
     pub slate_bg: Color,
     pub slate_panel: Color,
@@ -53,6 +55,7 @@ pub struct Theme {
     pub amber: Color,
     pub header: Handle<Font>,
     pub body: Handle<Font>,
+    pub(super) figures: Handle<Image>,
     /// Crisp monospace font (Bevy's built-in FiraMono) for Room Codes, Share Codes,
     /// and small tooltip body copy where `0/O`, `1/I/L`, and `2/Z` must be unmistakable.
     pub mono: Handle<Font>,
@@ -402,6 +405,11 @@ pub fn hex(s: &str) -> Option<Color> {
 }
 
 impl Theme {
+    /// The small sign of what a friend is doing, white, 9 x 9.
+    pub fn status_icon(&self, status: Status) -> &Handle<Image> {
+        &self.status_icons[status as usize]
+    }
+
     pub(super) fn damage_icon(
         &self,
         parent: &mut ChildSpawnerCommands,
@@ -588,6 +596,7 @@ impl Theme {
             workbench: images.add(bench),
             swift: images.add(swift_icon()),
             small_clock: images.add(small_clock_icon()),
+            status_icons: TABLE.map(|e| images.add(stain_image(e.sign))),
             damage_icons: crate::damage::SIGNS.map(|s| {
                 images
                     .add(pixel_icon(s.rows.map(|bits| {
@@ -608,6 +617,7 @@ impl Theme {
             amber: tok("noir.amber_warn", "#F5AD3B"),
             header: fonts.head.clone(),
             body: fonts.body.clone(),
+            figures: images.add(super::digits::atlas()),
             mono: Handle::default(),
             body_px: f32::from(size) * 2.0,
             materials,

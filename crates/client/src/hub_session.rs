@@ -862,7 +862,8 @@ impl HubSession {
                         self.emit(HubEvent::Error(code));
                     }
                 }
-                SessionEvent::WatchTicket(_)
+                SessionEvent::MatchEnded(_)
+                | SessionEvent::WatchTicket(_)
                 | SessionEvent::WatchChallenge(_)
                 | SessionEvent::Watchers(_)
                 | SessionEvent::Ephemeral { .. }
@@ -1679,6 +1680,15 @@ mod tests {
                 1
             );
         }
+        let walk = Act::Sandbox(SandboxOp::WalkDummies(true));
+        assert!(!room.peers[6].queue_act(walk));
+        assert!(room.peers[5].queue_act(walk));
+        room.run(120);
+        for peer in &room.peers {
+            let sim = peer.sim().unwrap();
+            assert!(sim.walking_dummies());
+            assert_eq!(sim.artificers().len(), 7);
+        }
         room.peers[1].leave();
         room.run(180);
         assert_eq!(room.peers[6].local_seat(), Some(SeatId(1)));
@@ -1692,6 +1702,7 @@ mod tests {
         for peer in &room.peers[2..] {
             assert_eq!(peer.epoch(), 2);
             assert_eq!(peer.sim().unwrap().artificers().len(), 7);
+            assert!(!peer.sim().unwrap().walking_dummies());
             assert_eq!(peer.names()[0], "Player 7");
             assert_eq!(peer.names()[1], "Player 6");
         }
@@ -1717,6 +1728,7 @@ mod tests {
             radius: 4,
             mat: MatId(2),
         }));
+        assert!(room.peers[0].queue_act(Act::Sandbox(SandboxOp::WalkDummies(true))));
         // Use the production 1,800-tick threshold so late peers skip the original OpenStart.
         room.run(3720);
         assert!(room.peers[0].live_tick().unwrap() > proto::FAST_FORWARD_LOG_TICKS);
@@ -1753,6 +1765,8 @@ mod tests {
         assert!(guest.take_repaint());
         assert_eq!(guest.local_seat(), Some(SeatId(1)));
         assert_eq!(guest.sim().unwrap().artificers().len(), 3);
+        assert!(guest.sim().unwrap().walking_dummies());
+        // Hash agreement below includes the position and direction after the join.
         // Snapshot bytes contain physics only. The roster restores titles
         // even for a host whose OpenStart predates the log window.
         assert_eq!(guest.books()[0].spell_names[6], "Hightide");

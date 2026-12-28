@@ -660,7 +660,29 @@ fn main() -> Result<(), String> {
     let (t, _) = harness::play::content()?;
     let input = args
         .get(1)
-        .ok_or("use --catalog, --check FILE, --range RECIPES or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--guided-3] [--tables] [--effect] [--part=FROM,COUNT] [--idle-jobs] [--times] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+        .ok_or("use --catalog, --check FILE, --range RECIPES, --range-walk RECIPES [SAMPLES] or FILE|--starters ROUND REPEATS [--guided] [--guided-2[=careful|normal|bold]] [--guided-3] [--tables] [--effect] [--part=FROM,COUNT] [--idle-jobs] [--times] [--explain] [--blame] [--reach] [--retreats] [--aim-error=DEGREES,POWER] [--replay=INDEX,FILE] [--bot=easy|tactical] [--live=PLAYERS] [--versus] [--beginner]")?;
+    if input == "--range-walk" {
+        let file = args.get(2).ok_or("expected a file of recipes")?;
+        let n = args
+            .get(3)
+            .map_or(Some(1), |s| s.parse::<usize>().ok())
+            .filter(|n| (1..=99).contains(n))
+            .ok_or("expected 1 to 99 samples")?;
+        let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        for recipe in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
+            for gap in [40, 100, 220] {
+                match measure::walk::samples(&t, recipe, gap, n) {
+                    Ok(rows) => {
+                        for row in rows {
+                            println!("{row}");
+                        }
+                    }
+                    Err(e) => println!("{}", json!({"shot":recipe,"gap":gap,"error":e})),
+                }
+            }
+        }
+        return Ok(());
+    }
     if input == "--catalog" {
         let levels = content::builtin::levels().map_err(|e| format!("{e:?}"))?;
         println!("{}", dictionary(&t, &levels));
@@ -1136,9 +1158,10 @@ mod tests {
         let mut v = json!({
             "name": "Handyman", "near": 80, "close": [1,2,3,4,5,6,7], "far": [1,2,3,4,5,6,7],
             "lift": 10, "power": 90, "pilot": "guided-3",
-            "jobs": {"2": {"job": "wall"}, "3": {"job": "trap"}, "4": {"job": "move"}, "5": {"job": "wall"}},
+            "jobs": {"2": {"job": "wall"}, "3": {"job": "trap"}, "4": {"job": "move"}, "5": {"job": "wall"}, "6": {"job": "trap"}},
             "spells": ["ball explosive", "ball create_terrain:Stone size_up size_up size_up",
-                "ball sticky when_near ball explosive size_up size_up", "ball warp", "ball explosive", "", ""]
+                "ball sticky when_near ball explosive size_up size_up", "ball warp", "ball explosive",
+                "ball create_terrain:Lava size_up", ""]
         });
         let entry = parse(&t, &v).unwrap();
         assert_eq!(entry.pilot, "guided-3");
@@ -1155,7 +1178,8 @@ mod tests {
                 && more(&r["turns_it_stood"], 0)
         });
         some(&rows[2], &|r| {
-            r["damage_if_they_stand"] == 0 && more(&r["damage_if_they_walk"], 9)
+            // Embers and flames go on after the walk: it showed 33 health without them.
+            r["damage_if_they_stand"] == 0 && more(&r["damage_if_they_walk"], 40)
         });
         some(&rows[3], &|r| {
             more(&r["moved_px"]["sideways"], 23)
@@ -1164,6 +1188,31 @@ mod tests {
         // An explosion is no wall. The checker says so by finding no place for it.
         let none = rows[4]["on_the_range"].as_array().unwrap();
         assert!(none.iter().all(|r| r["cast"].is_null()), "{}", rows[4]);
+        assert!(
+            none.iter().all(|r| {
+                let why = r["no_cast_because"].as_str().unwrap_or("");
+                why.starts_with("nothing it built came between you") || why.contains("your risk")
+            }),
+            "{}",
+            rows[4]
+        );
+        // The pool lies where they stand, and burns them as soon as their turn is over.
+        some(&rows[5], &|r| {
+            more(&r["damage_if_they_stand"], 40)
+                && more(&r["damage_if_they_walk"], 40)
+                && more(&r["still_bites_after_turns"], 1)
+        });
+        // Every job without a cast says why, and no job with one does.
+        for row in rows[1..6]
+            .iter()
+            .flat_map(|r| r["on_the_range"].as_array().unwrap())
+        {
+            assert_eq!(
+                row["cast"].is_null(),
+                row["no_cast_because"].is_string(),
+                "{row}"
+            );
+        }
 
         v["pilot"] = json!("guided-2");
         assert!(parse(&t, &v).is_err(), "round 3's pilot knows no jobs");

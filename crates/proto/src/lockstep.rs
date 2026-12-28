@@ -259,14 +259,18 @@ impl<S: LockstepSim> Driver<S> {
         self.sim.tick_multi(inputs, scratch);
         out.extend_from_slice(scratch);
         let tick = self.sim.tick_count();
-        let ended = matches!(self.sim.needs(), Needs::Finished(_));
-        if tick > 0 && tick.is_multiple_of(LIVE_HASH_INTERVAL_TICKS) {
-            let hash = self.sim.state_hash();
-            self.live_hashes.push(LiveHash { tick, hash, ended });
-        } else if ended {
-            // Also report match completion on the exact tick it ends so the sequencer ends cleanly.
-            let hash = self.sim.state_hash();
-            self.live_hashes.push(LiveHash { tick, hash, ended });
+        let outcome = match self.sim.needs() {
+            Needs::Finished(result) => Some(result),
+            _ => None,
+        };
+        // Vote on the exact final tick, even between checkpoints.
+        if outcome.is_some() || tick > 0 && tick.is_multiple_of(LIVE_HASH_INTERVAL_TICKS) {
+            self.live_hashes.push(LiveHash {
+                tick,
+                hash: self.sim.state_hash(),
+                ended: outcome.is_some(),
+                outcome,
+            });
         }
     }
 

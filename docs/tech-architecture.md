@@ -406,7 +406,7 @@ Implementations: `WsNative` (tokio-tungstenite, for bots and tests), `WsWeb` (`w
   - **Join by log.** A reconnect whose `resume_seq` is still in the ring receives the tail. A fresh join receives the whole log when the room is under 1 800 ticks old and its start entry is still in the ring.
   - **Join by snapshot.** Otherwise the sequencer picks the next hash tick `T` and asks a donor for its state at `T`: the admin first, then a seated connection, then any other. A connection is never a donor while it is catching up, has its tab hidden, was ejected for a hash mismatch, or already failed as a donor in this epoch. The donor uploads at most 1 MiB compressed, in 60 KiB chunks, and the relay forwards the chunks without storing them. The joiner checks the blob hash, inflates with a bound, runs `Sim::restore` (§2.7), checks the tick, and checks the state hash against the agreed one when the room has it. It then receives the log from `T`, paged.
   - **Failover.** A donor has 3 s to begin after `T` is emitted and 15 s to finish. A joiner may reject a snapshot (3 times per connection) and is offered the next donor; a joiner that has rejected every donor is closed, and its rejects never affect other joiners or the room. Only when no caught-up, visible client exists does an open session restart its epoch (`OpenStart` again with the current seats), and never more than once per 10 s.
-  - **State hash every 120 ticks.** Clients send `LiveHash{tick, hash, ended}`. A strict majority of seated, caught-up connections makes a hash the agreed one; dissenters are sent `Desync` and their seats leave. Only seated connections create votes; anyone else is only compared with the agreed hash. A vote counts only for a checkpoint newer than the newest agreed one and within **480 ticks (8 s)** of the sequencer's clock. This bounds the pending votes, so no minority can crowd out a checkpoint; a seated client further behind than that does not vote until it catches up, and nothing is ejected or restarted meanwhile. When no majority is possible, a Live Trial ends as no-contest and an open session restarts its epoch. A Live Trial ends when a majority reports `ended`.
+  - **State hash every 120 ticks.** Clients send `LiveHash{tick, hash, ended, outcome}`. A strict majority of seated, caught-up connections makes a hash the agreed one; dissenters are sent `Desync` and their seats leave. Only seated connections create votes; anyone else is only compared with the agreed hash. A vote counts only for a checkpoint newer than the newest agreed one and within **480 ticks (8 s)** of the sequencer's clock. This bounds the pending votes, so no minority can crowd out a checkpoint; a seated client further behind than that does not vote until it catches up, and nothing is ejected or restarted meanwhile. When no majority is possible, a Live Trial ends as no-contest and an open session restarts its epoch. A Live Trial ends when a majority reports `ended`.
   - **Seats.** In an open session `EnterSeat` and `LeaveSeat` are logged as `Ctl::SeatJoined` and `Ctl::SeatLeft` in the next bundle and apply before its first tick. A leave is never dropped; at most 6 joins fit one bundle. A closed connection leaves its seat at once, a tab hidden for 30 s leaves its seat, and a seat left ownerless by a drain handoff leaves after `away_grace_ms`. A Live Trial keeps the two graces above.
   - **Connections.** A live room holds at most 14 connections, and one per token: a `Hello` with a known token closes every older connection that holds it.
 - **Seat ownership:** one connection may own several seats. `Welcome` tells a client its `ConnId`, and every `LobbySeat` names its `owner`. `LobbyOp::AddLocalSeat` adds another human seat owned by the same connection, which is how **hot-seat** play works, locally over `Loopback` and in online rooms. **Bot seats** are owned by the lobby admin's connection (`Easy Bot`, `Tactical Bot`) or reserved for an external `artificers-cli join` client (`LLM Harness Slot`, UA §3.4). `Input` names its seat, and the sequencer accepts it only from the owner.
@@ -415,10 +415,33 @@ Implementations: `WsNative` (tokio-tungstenite, for bots and tests), `WsWeb` (`w
 - **Admin role:** the room creator administers the lobby (map, timers, kick, start). In relay rooms the role passes to the lowest seat if the admin leaves; nothing else depends on it.
 - **`Ctl::Concede(seat)`** is requested by a client with `ClientMsg::Concede(seat)` (the pause-menu forfeit) and is applied exactly like `SeatLeft`.
 - **Tokens and entropy:** a connection gets one reconnect token covering every seat it owns; bot seats move to the new admin when the admin role migrates. `RoomCore` stays pure by taking fresh random bytes from its host as an argument (the relay's OS generator, the browser's `crypto.getRandomValues`). Tokens and match seeds are those bytes, not values derived from a room secret through a non-cryptographic hash.
-- A room holds six seats. A running turn match also admits eight party watchers, independently of sixteen pending challenges. Watchers have no seat, token, admin rights or vote. They receive no ephemeral traffic and never keep a room alive. Only local rooms accept spectator Hello. Protocol 9 keeps client messages and input bundles within 4 KiB. The server can send up to 8 KiB for Welcome, LobbyState, Start and OpenStart. Blob and snapshot chunks retain their 64 KiB limit. Validate the direction and message kind before granting extra space. Apply per-connection rate limits and close on unknown tags.
+- A room holds six seats. A running turn match or Live Trial also admits eight party watchers, independently of sixteen pending challenges. Watchers have no seat, token, admin rights or vote. They receive no ephemeral traffic and never keep a room alive. Only local rooms accept spectator Hello. Protocol 9 keeps client messages and input bundles within 4 KiB. The server can send up to 8 KiB for Welcome, LobbyState, Start and OpenStart. Blob and snapshot chunks retain their 64 KiB limit. Validate the direction and message kind before granting extra space. Apply per-connection rate limits and close on unknown tags.
 - A book carries up to 148 entries across seven shortcuts, including the extra rows for terrain stamps. The UI and game use the shared point budget. Per-slot titles stay in room state and are excluded from physics. Restore them from the seat roster after a snapshot join. See the [maximum roster test and migration notes](playtest/known-issues.md#workshop-review-sim-34).
 
+Live Trials share the existing ring with up to eight verified viewers, one cursor each.
+The relay rounds closure times up to 50 ms buckets and holds their sequences for five
+seconds. It serves player traffic first. A stalled viewer who loses the cursor leaves
+without a donor request. A handoff ages imported history anew. The last bundles survive
+the transition to Over until the delayed stream finishes or its viewers leave.
+Only after the result and every bundle have aged, and the viewer's own cursor reaches
+the end, a final LobbyState repeats the public setup from Welcome. No other LobbyState
+goes to that viewer. A split match sends Desync instead. The viewer can finish a complete
+trial locally, playing the final three seconds at normal speed.
+See [sizes and replay timing](perf/2026-12-27-live-watch.md).
+
 ### 4.4 Wire protocol
+
+Room protocol 10 appends `WalkDummies(bool)` to `SandboxOp`. It travels in the usual logged
+seat inputs. Both the Practice switch and each dummy's facing are in the state hash and
+snapshot. The separate party protocol stays at 3.
+
+Protocol 10 also carries the winning team or draw on the last Live Trial hash. Reports
+must have an outcome exactly when `ended` is true. A majority must agree on both
+the hash and the outcome. The relay stores that result with the finished room. A player
+still receiving history or a snapshot gets `MatchEnded` before the socket closes.
+A returning player with a valid seat token gets the same answer while the room exists.
+Delayed viewers still play through the delayed ending. A result without a complete
+history shows the team number or a draw and omits the score sheet and replay.
 
 Protocol 9 appends `WantWatchTicket`, `Watch` and `WatchProof` to the client messages, and
 `WatchTicket`, `WatchChallenge` and `Watchers` to server messages. Welcome adds `log_end`,
@@ -539,7 +562,8 @@ Phase 2, not needed for launch: **room resurrection.** Because clients hold the 
 The contract is `docs/handoff/hub-spec.md` §4; this is the architectural summary.
 
 - **A second layer beside rooms.** `PartyCore` is a pure state machine in `proto`, like `RoomCore`, hosted by the relay under a party code. A client in a party holds a **second WebSocket** (`GET /ws/party?party=<code>`) that stays open across the hub, crafting, practice and matches. The party announces room codes and signs room challenges for connected members of its current game.
-  At the start of a turn match, the creator forwards a ticket with `OfferWatch`. The party server
+  Party protocol 3 reports summary presence and a Live Trial watch window. At the start
+  of a match, the creator forwards a ticket with `OfferWatch`. The party server
   derives a room key from its private seed and installs it over the private listener. Only confirmation
   by the room enables signing. The ticket binds the room to one key. Repeating that key is safe.
   `SignWatch` allows four signatures per member, then one more per five seconds. New members

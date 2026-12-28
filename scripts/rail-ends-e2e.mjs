@@ -63,3 +63,58 @@ export async function walkRailEnds({send, ui, synced, runStep, sleep, shot}) {
     console.log(`rail ${width}x${height}: ${longest.last + 1} runes by arrow and by dragging, every arrow free`);
   }
 }
+
+// Between two cutouts: Back and Save by touch, and the tools behind More.
+export async function walkTopRow({send, ui, synced, runStep, sleep, shot, inspectLayout, W, H, safeArea}) {
+  const need = (ok, message) => { if (!ok) throw Error(message); };
+  const state = async () => { await synced(); return ui('snapshot'); };
+  const MORE = 'select.craft.more';
+  try {
+    for (const [width, side, count] of [[740, 59, 3], [640, 59, 4], [740, 34, 0]]) {
+      await send('Emulation.setDeviceMetricsOverride', {width, height: 360, deviceScaleFactor: 1, mobile: true});
+      await sleep(400);
+      await ui('cmd', {reset: {relay_down: false, real: true, layout: 'compact_touch'}});
+      await ui('cmd', {safe_area: {top: 0, right: side, bottom: 0, left: side}});
+      await runStep({do: 'click', id: 'station.hub.crafting'});
+      const at = `${width} px with ${side} px cutouts`;
+      const snap = await state();
+      const issues = new Map();
+      inspectLayout(snap, width, 360, {top: 0, right: side, bottom: 0, left: side}, issues);
+      need(!issues.size, `${at}: ${[...issues.values()].join('; ')}`);
+      let {nodes} = snap;
+      for (const id of ['btn.craft.cancel', 'btn.craft.save_back']) {
+        const b = nodes[id].bounds;
+        need(b && b.x >= side && b.x + b.w <= width - side, `${at}: ${id} at ${JSON.stringify(b)}`);
+      }
+      // All seven spells: one press on the far side of each tab.
+      for (let spell = 0; spell < 7; spell++) {
+        const id = 'tab.craft.spell.' + spell, b = nodes[id].bounds;
+        const at = {x: b.x + b.w - 4, y: b.y + b.h / 2, id: 9};
+        await send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [at]});
+        await synced();
+        await send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+        nodes = (await state()).nodes;
+        need(nodes[id].selected, `${width} px with ${side} px cutouts: spell ${spell + 1} cannot be opened at ${JSON.stringify(b)}`);
+      }
+      need(!!nodes[MORE] === count > 0, `${at}: More is ${nodes[MORE] ? '' : 'not '}there`);
+      await shot(`top-${width}-${side}`);
+      if (count) {
+        await runStep({do: 'click', id: MORE});
+        await synced();
+        const list = await ui('options', MORE);
+        need(list.length === count && list.every(o => o.rect && o.rect.x >= side && o.rect.x + o.rect.w <= width - side && o.rect.h >= 44), `${at}: ${JSON.stringify(list)}`);
+        await shot(`more-${width}-${side}`);
+        await runStep({do: 'click', id: MORE});
+        await runStep({do: 'select', id: MORE, option: 'Import'});
+        need((await state()).open_modals.at(-1) === 'modal.import_code', at + ': Import did not open');
+        await runStep({do: 'click', id: 'btn.import.cancel'});
+      }
+      await runStep({do: 'click', id: 'btn.craft.save_back'});
+      need((await state()).active_screen === 'screen.title', at + ': Save did not leave the Workshop');
+      console.log(`top row at ${at}: Back and Save free, ${count} tools behind More`);
+    }
+  } finally {
+    await ui('cmd', {safe_area: safeArea ?? {top: 0, right: 0, bottom: 0, left: 0}});
+    await send('Emulation.setDeviceMetricsOverride', {width: W, height: H, deviceScaleFactor: 1, mobile: true});
+  }
+}

@@ -18,6 +18,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod history;
 pub mod lockstep;
 pub mod party;
 pub mod replay_file;
@@ -26,7 +27,7 @@ pub mod room;
 mod room_live;
 pub mod testkit;
 mod watch;
-pub use party::WatchOffer;
+pub use party::{LiveWatch, WatchOffer};
 pub use watch::{WatchKey, WatchMac, WatchTicket};
 
 pub use lockstep::{BATCH_TICKS, Lockstep, LockstepError, LockstepSim};
@@ -45,12 +46,12 @@ pub use room::{
 /// Seat ids and wire-embedded sim input/config types re-exported so `net`, `relay` and tools can
 /// construct and inspect wire messages without depending directly on `sim` (tech §1).
 pub use sim::{
-    Act, BlobHash, MatId, MatchConfig, MatchMode, MatchStart, SandboxOp, SeatId, SeatStart,
-    Spellbook, TeamId, TickInput, TombstoneMask, buttons,
+    Act, BlobHash, MatId, MatchConfig, MatchMode, MatchStart, Outcome, SandboxOp, SeatId,
+    SeatStart, Spellbook, TeamId, TickInput, TombstoneMask, buttons,
 };
 
 /// Bumped on any wire-format change. `Hello` carries it.
-pub const PROTO_VERSION: u16 = 9;
+pub const PROTO_VERSION: u16 = 10;
 
 /// Maximum message size in bytes (tech §4.3); blob and snapshot chunks may use [`MAX_BLOB_MSG`].
 pub const MAX_MSG: u32 = 4 * 1024;
@@ -248,6 +249,8 @@ pub struct LiveHash {
     pub hash: u64,
     /// `true` once the sim reached `Needs::Finished(_)` (lets sequencer end Live Trial without sim).
     pub ended: bool,
+    /// Present exactly on the final tick. A vote covers the result as well as the hash.
+    pub outcome: Option<sim::Outcome>,
 }
 
 /// What a connection wants to be.
@@ -265,7 +268,7 @@ pub struct Frames(pub Vec<(TickInput, u16)>);
 impl Frames {
     /// Run-length encodes a tick-by-tick input slice.
     pub fn encode(inputs: &[TickInput]) -> Frames {
-        let mut runs: Vec<(TickInput, u16)> = Vec::new();
+        let mut runs: Vec<(TickInput, u16)> = Vec::with_capacity(usize::from(!inputs.is_empty()));
         for &i in inputs {
             match runs.last_mut() {
                 Some((last, n)) if *last == i && *n < u16::MAX => *n += 1,
@@ -463,6 +466,10 @@ pub enum ServerMsg {
         nonce: [u8; 16],
     },
     Watchers(Vec<String>),
+    /// A Live Trial ended before this returning player could reconstruct it.
+    MatchEnded {
+        outcome: sim::Outcome,
+    },
 }
 
 /// The lobby as everyone sees it.

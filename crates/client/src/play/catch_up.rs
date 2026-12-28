@@ -4,8 +4,8 @@
 //!
 //! The ticks are held until the page is level again and then shown together, once:
 //! the last [`RECENT_TICKS`] in full, and from up to [`FREEZE_TICKS`] back only the casts, the
-//! knockouts, world damage ticks and one direct total per Artificer. After a longer gap (a rejoined match) nothing
-//! older than [`RECENT_TICKS`] is shown.
+//! knockouts, world damage ticks and one direct total per Artificer. A fresh
+//! page and a longer reconnect skip Held entirely while replaying history.
 //!
 //! What lands in that one frame is bounded by the limits every frame has: `juice.rs` caps its
 //! particles, rings and full blasts, and the sound director its voices and repeats.
@@ -18,6 +18,7 @@ use sim::{SimEvent, TICKS_PER_SECOND, TickStats};
 const RECENT_TICKS: usize = TICKS_PER_SECOND as usize / 2;
 /// The longest catch-up that counts as a freeze: three seconds.
 const FREEZE_TICKS: u32 = 3 * TICKS_PER_SECOND;
+pub(super) const FREEZE_MS: u64 = FREEZE_TICKS as u64 * 1000 / TICKS_PER_SECOND as u64;
 
 /// The world clock stands while aiming. Stamp its separate movement
 /// boundaries on the renderer's copy before quiet ticks are dropped.

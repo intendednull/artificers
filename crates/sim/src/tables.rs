@@ -28,6 +28,7 @@ use crate::{
 pub struct Tables {
     /// Hash of the compiled tables (computed by `content`). Feeds [`crate::sim_id`].
     pub content_hash: u64,
+    pub piece_sets: Vec<crate::pieces::Set>,
     /// Indexed by `MatId.0`; `materials[0]` is `Air`. At most [`MatId::LIMIT`] entries.
     pub materials: Vec<MatProps>,
     pub reactions: ReactionTable,
@@ -113,6 +114,7 @@ impl Tables {
         };
         Tables {
             content_hash: 0,
+            piece_sets: Vec::new(),
             materials: vec![air, bedrock],
             reactions: ReactionTable::empty(2),
             statuses: Vec::new(),

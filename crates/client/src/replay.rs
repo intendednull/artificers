@@ -380,7 +380,10 @@ struct PendingCast {
     turn: u32,
     seat: SeatId,
     slot: u8,
+    caster: ArtificerId,
     damage: u32,
+    self_damage: u32,
+    indirect: ui::CastIndirect,
     chain: u16,
     knockouts: u8,
 }
@@ -445,7 +448,10 @@ impl CastLogRecorder {
                             turn: self.current_turn,
                             seat,
                             slot,
+                            caster: artificer,
                             damage: 0,
+                            self_damage: 0,
+                            indirect: ui::CastIndirect::default(),
                             chain: 0,
                             knockouts: 0,
                         });
@@ -475,7 +481,17 @@ impl CastLogRecorder {
                     if let Some(p) = &mut self.pending
                         && by == Some(p.seat)
                     {
-                        p.damage = p.damage.saturating_add(u32::from(amount));
+                        let hit = u32::from(amount);
+                        p.damage = p.damage.saturating_add(hit);
+                        let indirect = if artificer == p.caster {
+                            p.self_damage = p.self_damage.saturating_add(hit);
+                            &mut p.indirect.caster
+                        } else {
+                            &mut p.indirect.others
+                        };
+                        if !crate::play::direct_hit(cause) {
+                            *indirect = indirect.saturating_add(hit);
+                        }
                     }
                 }
                 SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
@@ -568,8 +584,11 @@ impl CastLogRecorder {
             spell_name,
             rune_chain,
             damage: p.damage,
+            self_damage: p.self_damage,
+            indirect: Some(p.indirect),
             chain: p.chain,
             knockouts: p.knockouts,
+            is_archived: false,
             is_ultimate: earned_gold(tables, book, p.slot),
             is_local: self.local_seats.contains(&p.seat),
         }
@@ -858,8 +877,12 @@ impl ActiveReplay {
                         spell_name: h.detail.clone(),
                         rune_chain: String::new(),
                         damage: h.damage,
+                        // Archived summaries have no victim ids.
+                        self_damage: 0,
+                        indirect: None,
                         chain: h.chain,
                         knockouts: h.knockouts,
+                        is_archived: true,
                         is_ultimate: gold,
                         is_local: false,
                     });
@@ -964,20 +987,10 @@ impl ActiveReplay {
             for seat in &report.seats {
                 let _ = writeln!(summary, "{} · {}", seat.name, seat.spellbook_name);
             }
-            if !report.cast_highlights.is_empty() {
+            if !facts.cast_log.is_empty() {
                 summary.push_str("\nRecorded highlights\n");
-                for h in &report.cast_highlights {
-                    let caster = self
-                        .log
-                        .seat_names
-                        .get(usize::from(h.seat.0))
-                        .map_or("Player", String::as_str);
-                    let _ = writeln!(
-                        summary,
-                        "{}  {caster} · {}",
-                        ui::model::format_tick_mmss(h.tick),
-                        h.detail
-                    );
+                for cast in &facts.cast_log {
+                    let _ = writeln!(summary, "{}", cast.format_line());
                 }
             }
         }
@@ -2043,7 +2056,10 @@ mod tests {
             turn: 0,
             seat: SeatId(0),
             slot: 0,
+            caster: ArtificerId(0),
             damage: 0,
+            self_damage: 0,
+            indirect: ui::CastIndirect::default(),
             chain: 0,
             knockouts: 0,
         });
@@ -2066,7 +2082,9 @@ mod tests {
             ],
         );
         let row = &recorder.snapshot(&t)[0];
-        assert_eq!(row.damage, 50);
+        assert_eq!((row.damage, row.self_damage), (50, 50));
+        assert!(row.format_line().contains("self-hit: 50 direct"));
+        assert!(!row.format_line().contains("dmg"));
         assert_eq!(row.spell_name, "Kindling");
         assert!(!row.is_ultimate && !row.is_local);
     }
@@ -2089,6 +2107,110 @@ mod tests {
     }
 
     #[test]
+    fn a_cast_separates_hits_on_the_caster_from_hits_on_others() {
+        let t = crate::play::real_catalog().tables.clone();
+        let init = sim::MatchInit::duel(42, &t);
+        let sim = Sim::new(t.clone(), &init).unwrap();
+        let mut log = CastLogRecorder::new(vec![], vec![], vec![SeatId(0)]);
+        let cast = || SimEvent::Cast {
+            artificer: ArtificerId(0),
+            slot: 0,
+            aim: 0,
+            power: 100,
+        };
+        let hit = |victim, amount, by| SimEvent::Damage {
+            artificer: ArtificerId(victim),
+            by,
+            amount,
+            at: sim::Px { x: 1, y: 2 },
+            kind: sim::DamageKind::Blast,
+            cause: sim::DamageCause::Blast,
+            ticked: false,
+        };
+        let me = Some(SeatId(0));
+        log.observe(
+            &t,
+            &sim,
+            &[
+                cast(),
+                hit(0, 10, me),
+                hit(0, 7, None),
+                hit(0, 8, Some(SeatId(1))),
+            ],
+        );
+        let own = log.snapshot(&t)[0].format_line();
+        assert!(
+            own.contains("self-hit: 10 direct") && !own.contains(" dmg"),
+            "{own}"
+        );
+        log.observe(
+            &t,
+            &sim,
+            &[hit(1, 14, me), hit(0, 3, me), cast(), hit(1, 5, me)],
+        );
+        let rows = log.snapshot(&t);
+        assert_eq!((rows[0].damage, rows[0].self_damage), (27, 13));
+        assert!(
+            rows[0]
+                .format_line()
+                .contains("14 direct · self-hit: 13 direct")
+        );
+        let mut spectator = rows[0].clone();
+        spectator.is_local = false;
+        assert_eq!(spectator.format_line(), rows[0].format_line());
+        assert!(rows[1].format_line().ends_with("5 direct"));
+    }
+
+    #[test]
+    fn only_owned_cloud_hits_add_to_indirect_cast_damage() {
+        use sim::DamageCause::{Arc as Shock, Blast, Contact, Status};
+        let t = crate::play::real_catalog().tables.clone();
+        let init = sim::MatchInit::duel(42, &t);
+        let sim = Sim::new(t.clone(), &init).unwrap();
+        let mut log = CastLogRecorder::new(vec![], vec![], vec![SeatId(0)]);
+        let cast = || SimEvent::Cast {
+            artificer: ArtificerId(0),
+            slot: 0,
+            aim: 0,
+            power: 100,
+        };
+        let hit = |victim, amount, cause, by| SimEvent::Damage {
+            artificer: ArtificerId(victim),
+            by,
+            amount,
+            at: sim::Px { x: 1, y: 2 },
+            kind: sim::DamageKind::Shock,
+            cause,
+            ticked: true,
+        };
+        let me = Some(SeatId(0));
+        let cloud = Status { stain: 0 };
+        log.observe(
+            &t,
+            &sim,
+            &[
+                cast(),
+                hit(1, 2, Shock, me),
+                hit(0, 10, Blast, me),
+                hit(0, 4, cloud, me),
+                hit(1, 4, cloud, me),
+                hit(0, 48, cloud, None),
+                hit(1, 46, Contact { mat: sim::MatId(1) }, None),
+                hit(1, 12, cloud, Some(SeatId(1))),
+                cast(),
+                hit(1, 4, cloud, me),
+            ],
+        );
+        let rows = log.snapshot(&t);
+        assert_eq!(rows[0].damage, 20);
+        assert_eq!(
+            rows[0].result_suffix(),
+            " — 2 direct + 4 indirect · self-hit: 10 direct + 4 indirect"
+        );
+        assert_eq!(rows[1].result_suffix(), " — 4 indirect");
+    }
+
+    #[test]
     fn cast_log_knockouts_count_only_opponents() {
         let t = crate::play::real_catalog().tables.clone();
         let mut init = sim::MatchInit::duel(42, &t);
@@ -2105,7 +2227,10 @@ mod tests {
             turn: 0,
             seat: SeatId(0),
             slot: 0,
+            caster: ArtificerId(0),
             damage: 0,
+            self_damage: 0,
+            indirect: ui::CastIndirect::default(),
             chain: 0,
             knockouts: 0,
         };
@@ -2150,6 +2275,71 @@ mod tests {
             ],
         );
         assert_eq!(recorder.snapshot(&t).last().unwrap().knockouts, 1);
+    }
+
+    #[test]
+    fn an_archived_highlight_is_shown_once_in_both_views() {
+        let t = crate::play::real_catalog().tables.clone();
+        let mut file = decode_replay_bytes(
+            include_bytes!("../../../tests/replays/legacy/sim18-apothecary.artreplay"),
+            &t,
+        )
+        .unwrap();
+        // This archive carries short descriptions from the recorder. Replace
+        // just the first one with a complete line as saved by the client.
+        let report = &mut file.summary;
+        let h = &mut report.cast_highlights[0];
+        let caster = report
+            .seats
+            .iter()
+            .find(|s| s.seat == h.seat)
+            .unwrap()
+            .name
+            .clone();
+        let cast = CastLogEntry {
+            tick: h.tick,
+            round: h.round,
+            turn: 1,
+            seat: h.seat,
+            caster,
+            slot: h.slot,
+            spell_name: "Acid Ball".into(),
+            rune_chain: "Ball · Acid".into(),
+            damage: 27,
+            self_damage: 13,
+            indirect: Some(ui::CastIndirect::default()),
+            chain: h.chain,
+            knockouts: h.knockouts,
+            is_archived: false,
+            is_ultimate: true,
+            is_local: false,
+        };
+        h.damage = cast.damage;
+        h.detail = cast.format_line();
+        let first = h.detail.clone();
+        let second = &report.cast_highlights[1];
+        let who = &report
+            .seats
+            .iter()
+            .find(|s| s.seat == second.seat)
+            .unwrap()
+            .name;
+        let short = format!(
+            "{} · {who} · {}",
+            ui::model::format_tick_mmss(second.tick),
+            second.detail
+        );
+        let viewer = ActiveReplay::open(file, t.clone(), 6, KeyframeBudget::Phone, &[]).unwrap();
+        let facts = viewer.opening_facts(&t);
+        let summary = facts
+            .archive_summary
+            .split_once("Recorded highlights\n")
+            .unwrap()
+            .1;
+        let log = ui::model::format_cast_log_panel(&facts.cast_log, ui::CastLogFilter::All, 24);
+        println!("Summary {summary:?}, log {log:?}");
+        assert_eq!(summary.trim_end(), format!("{first}\n{short}"));
+        assert_eq!(log, summary.trim_end());
     }
 
     #[test]

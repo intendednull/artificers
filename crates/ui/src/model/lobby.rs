@@ -29,6 +29,7 @@ fn attack(book: &str, arena: Option<&str>) -> (u8, &'static str) {
     const FIRST: u8 = 0;
     const SECOND: u8 = 1;
     const THIRD: u8 = 2;
+    const FOURTH: u8 = 3;
     const FIFTH: u8 = 4;
     const SIXTH: u8 = 5;
     const SEVENTH: u8 = 6;
@@ -36,12 +37,16 @@ fn attack(book: &str, arena: Option<&str>) -> (u8, &'static str) {
         "Volta" => "Bank off a wall",
         "Vial" => "Lob past cover",
         "Geoclast" => "Bury a route",
-        "Zephyr" => "Ignite a cloud",
+        "Zephyr" => "Aim above the rival",
         _ => "Aim at a ledge",
     };
     let arena = arena.unwrap_or_default();
     match (arena.strip_prefix("The ").unwrap_or(arena), book) {
         // What the arena itself offers (`a_starter_can_trigger_each_landmark_from_either_side`).
+        (
+            "Mossfall Vale" | "Crystal Conduit" | "Drowned Apothecary" | "Volcanic Forge",
+            "Zephyr",
+        ) => (FOURTH, "Charge a pool"),
         ("Mossfall Vale", "Geoclast") => (THIRD, "Drain the pond"),
         ("Helix Laboratory", "Ignis") => (THIRD, "Break a vessel"),
         ("Cinder Rail", "Ignis") => (THIRD, "Ignite a wagon"),
@@ -53,50 +58,50 @@ fn attack(book: &str, arena: Option<&str>) -> (u8, &'static str) {
         ) => (FIRST, "Aim straight at them"),
         ("Acid Catacombs", "Ignis") => (FIRST, "Try 44° · 100%"),
         ("Acid Catacombs", "Volta") => (THIRD, "Try 10° · 100%"),
-        ("Acid Catacombs", "Vial") => (THIRD, "Try 25° · 100%"),
+        ("Acid Catacombs", "Vial") => (SECOND, "Try 13° · 100%"),
         ("Acid Catacombs", "Geoclast") => (THIRD, "Try 21° · 100%"),
         ("Alchemist's Cistern", "Ignis") => (THIRD, "Try 32° · 100%"),
         ("Alchemist's Cistern", "Volta") => (THIRD, "Try 17° · 100%"),
-        ("Alchemist's Cistern", "Vial") => (THIRD, "Try 21° · 100%"),
+        ("Alchemist's Cistern", "Vial") => (THIRD, "Try 17° · 100%"),
         ("Alchemist's Cistern", "Geoclast") => (THIRD, "Try 17° · 100%"),
         ("Belltower Foundry", "Vial") => (SEVENTH, "Step in · 18° full"),
         ("Cinder Rail", "Volta") => (THIRD, "Try 15° · 100%"),
-        ("Cinder Rail", "Vial") => (SECOND, "Try 20° · 100%"),
+        ("Cinder Rail", "Vial") => (SECOND, "Try 15° · 100%"),
         ("Cinder Rail", "Geoclast") => (THIRD, "Try 15° · 100%"),
         ("Frozen Reliquary", "Ignis") => (THIRD, "Try 26° · 100%"),
         ("Frozen Reliquary", "Volta") => (THIRD, "Try 13° · 100%"),
-        ("Frozen Reliquary", "Vial") => (THIRD, "Try 15° · 100%"),
+        ("Frozen Reliquary", "Vial") => (SECOND, "Try 11° · 100%"),
         ("Frozen Reliquary", "Geoclast") => (THIRD, "Try 18° · 100%"),
         ("Gallows Bridges", "Ignis") => (THIRD, "Try 57° · 100%"),
         ("Gallows Bridges", "Volta") => (FIFTH, "Try 41° · 100%"),
-        ("Gallows Bridges", "Vial") => (SEVENTH, "Try 41° · 100%"),
+        ("Gallows Bridges", "Vial") => (THIRD, "Try 37° · 100%"),
         ("Gallows Bridges", "Geoclast") => (SEVENTH, "Try 70° · 92%"),
         ("Helix Laboratory", "Volta") => (THIRD, "Try 17° · 100%"),
-        ("Helix Laboratory", "Vial") => (SECOND, "Try 32° · 100%"),
+        ("Helix Laboratory", "Vial") => (SECOND, "Try 26° · 100%"),
         ("Helix Laboratory", "Geoclast") => (THIRD, "Try 33° · 100%"),
         ("Mossfall Vale", "Ignis") => (THIRD, "Try 28° · 100%"),
         ("Mossfall Vale", "Volta") => (THIRD, "Try 17° · 100%"),
-        ("Mossfall Vale", "Vial") => (SECOND, "Try 17° · 100%"),
+        ("Mossfall Vale", "Vial") => (SECOND, "Try 11° · 100%"),
         ("Obsidian Spire", "Ignis") => (THIRD, "Try 24° · 100%"),
         ("Obsidian Spire", "Volta") => (THIRD, "Try 17° · 90%"),
-        ("Obsidian Spire", "Vial") => (SECOND, "Try 13° · 100%"),
+        ("Obsidian Spire", "Vial") => (SECOND, "Try 9° · 100%"),
         ("Obsidian Spire", "Geoclast") => (SEVENTH, "Try 13° · 100%"),
         ("Powder Mill", "Ignis") => (THIRD, "Step in · 39° full"),
         ("Powder Mill", "Volta") => (FIFTH, "Try 36° · 100%"),
-        ("Powder Mill", "Vial") => (THIRD, "Try 27° · 100%"),
+        ("Powder Mill", "Vial") => (SEVENTH, "Try 30° · 100%"),
         ("Powder Mill", "Geoclast") => (SIXTH, "Try 27° · 92%"),
         ("Skyforge Aqueducts", "Ignis") => (FIFTH, "Try 24° · 100%"),
         ("Skyforge Aqueducts", "Volta") => (THIRD, "Try 23° · 100%"),
-        ("Skyforge Aqueducts", "Vial") => (SECOND, "Try 23° · 100%"),
+        ("Skyforge Aqueducts", "Vial") => (SIXTH, "Try 24° · 100%"),
         ("Skyforge Aqueducts", "Geoclast") => (THIRD, "Try 24° · 100%"),
         ("Sunken Orchard", "Volta") => (FIFTH, "Try 25° · 100%"),
-        ("Sunken Orchard", "Vial") => (SECOND, "Try 25° · 100%"),
+        ("Sunken Orchard", "Vial") => (SECOND, "Try 23° · 100%"),
         ("Sunken Orchard", "Geoclast") => (SEVENTH, "Try 25° · 100%"),
-        _ => (THIRD, general),
+        _ => (if book == "Zephyr" { FOURTH } else { THIRD }, general),
     }
 }
 
-fn first_moves(name: &str, arena: Option<&str>) -> Option<[OpeningMove; 3]> {
+fn first_moves(name: &str, arena: Option<&str>, mode: sim::MatchMode) -> Option<[OpeningMove; 3]> {
     let (slot, tip) = attack(name, arena);
     let attack = OpeningMove {
         slot,
@@ -137,7 +142,15 @@ fn first_moves(name: &str, arena: Option<&str>) -> Option<[OpeningMove; 3]> {
                 role: "Mist",
                 tip: "Lift with Arcane Flux",
             },
-            breach("Erode a surface"),
+            OpeningMove {
+                slot,
+                role: "Bolt",
+                tip: if mode == sim::MatchMode::Live {
+                    "Fire into Shock Fog"
+                } else {
+                    tip
+                },
+            },
         ],
         _ => return None,
     })
@@ -711,6 +724,8 @@ impl UiModel {
                 }
                 E::InProgress => "That match is over",
                 E::RoomNotFound | E::CannotWatch if ended => "That match is over",
+                E::CannotWatch if self.almost_over() => "Almost over · you join the next one",
+                E::CannotWatch if self.too_late_to_watch() => "You join the next one",
                 E::CannotWatch if self.party.conn == crate::PartyConnStatus::Connected => {
                     "You can't watch this match"
                 }
@@ -753,6 +768,11 @@ impl UiModel {
                 .room
                 .as_ref()
                 .is_some_and(|r| r.kind == RoomKind::P2pGuest);
+            if code == E::InProgress && self.room.as_ref().is_some_and(|r| r.lobby.started) {
+                let out = self.go_title();
+                self.late_return_notice();
+                return out;
+            }
             let msg = if code == E::InProgress {
                 "The match started while you were away"
             } else if code == E::BadToken {
@@ -1170,7 +1190,7 @@ impl UiModel {
             .iter()
             .find(|p| p.spells[..4] == book.spells[..4])
             .and_then(|p| {
-                let moves = first_moves(&p.name, arena)?;
+                let moves = first_moves(&p.name, arena, room.config.mode)?;
                 // The attack can be one of the later shortcuts, which the player may have changed.
                 let same = |m: &OpeningMove| {
                     let spell = |b: &sim::Spellbook| b.slot(m.slot).map(|(s, _)| s.0.clone());
@@ -1179,7 +1199,7 @@ impl UiModel {
                 if moves.iter().all(same) {
                     Some(moves)
                 } else {
-                    first_moves(&p.name, None)
+                    first_moves(&p.name, None, room.config.mode)
                 }
             })
     }

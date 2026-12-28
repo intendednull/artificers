@@ -184,9 +184,20 @@ pub(super) struct Incoming {
 }
 
 /// "Nightbird · Spell 3". A long name is cut so that the shortcut always shows.
+/// Letters of a book's name beside a shortcut's number.
+const NAME_LETTERS: usize = 12;
+
 fn place(book: &str, slot: u8) -> String {
-    let mut name: String = book.chars().take(12).collect();
-    if book.chars().count() > 12 {
+    place_in(book, slot, NAME_LETTERS)
+}
+
+/// "New book · Spell 1" with at most this many letters of the book's name, and without the book for none.
+fn place_in(book: &str, slot: u8, letters: usize) -> String {
+    if letters == 0 {
+        return format!("Spell {}", slot + 1);
+    }
+    let mut name: String = book.chars().take(letters).collect();
+    if book.chars().count() > letters {
         name.truncate(name.trim_end().len());
         name.push('…');
     }
@@ -260,8 +271,46 @@ impl Trial {
 }
 
 impl UiModel {
-    pub(super) fn place(&self, book: usize, slot: u8) -> String {
-        place(&self.book_or_new(book).name, slot)
+    /// Where the chosen spell would go, with at most this many letters of the book's name.
+    fn use_place(&self, t: &Trial, letters: usize) -> String {
+        let (book, slot) = match t.incoming() {
+            Some(dest) => (dest.book, dest.slot),
+            None => (self.home_of(t), self.forge.spell),
+        };
+        place_in(&self.book_or_new(book).name, slot, letters)
+    }
+
+    fn use_label(&self, t: &Trial, letters: usize) -> String {
+        if t.beside_saved() && t.pick == 1 {
+            return "Keep editing B".to_owned();
+        }
+        let a = t.incoming().is_some() || t.pick == 0;
+        format!(
+            "Use {} in {}",
+            if a { "A" } else { "B" },
+            self.use_place(t, letters)
+        )
+    }
+
+    /// The same place in the explanation, where the book's name has room.
+    pub(super) fn full_use_place(&self, t: &Trial) -> String {
+        self.use_place(t, NAME_LETTERS)
+    }
+
+    pub(super) fn shown_use_label(&self, t: &Trial) -> String {
+        self.use_label(t, NAME_LETTERS - self.forge.use_short)
+    }
+
+    /// Shortens the name of the book on that button until `fits`, and then leaves it out. Three letters are the
+    /// least that say anything.
+    pub fn fit_use_label(&mut self, fits: impl Fn(&str) -> bool) {
+        let Some(t) = &self.forge.trial else { return };
+        let mut some = (3..=NAME_LETTERS).rev();
+        let letters = some.find(|&n| fits(&self.use_label(t, n))).unwrap_or(0);
+        if self.forge.use_short != NAME_LETTERS - letters {
+            self.forge.use_short = NAME_LETTERS - letters;
+            self.bump_view();
+        }
     }
 
     pub(in crate::model) fn current_spell_link(&self) -> Option<String> {

@@ -1328,6 +1328,7 @@ mod tests {
                 };
                 init.config.phase_ticks.intro = 1;
                 init.level = sim::Level {
+                    piece_set: None,
                     w: lvl.w,
                     h: lvl.h,
                     cells: lvl.cells.clone(),

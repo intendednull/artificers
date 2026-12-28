@@ -222,6 +222,8 @@ pub enum SessionEvent {
     },
     /// No-contest, or this client was the dissenter (tech §4.3).
     Desync(Turn),
+    /// Quorum result for a player who could not finish replaying the room.
+    MatchEnded(proto::Outcome),
     /// The relay is shutting down; this room runs to completion.
     Draining,
     Reconnecting,
@@ -413,6 +415,7 @@ pub struct Session<T, S, F> {
     /// The server sent a fatal error; the close that follows is final.
     fatal: Option<ErrorCode>,
     watching: bool,
+    complete_trial: bool,
     waiting_party: bool,
     challenge: Option<[u8; 16]>,
     desync: Option<Turn>,
@@ -474,6 +477,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             retry_at: 0,
             fatal: None,
             watching: false,
+            complete_trial: false,
             waiting_party: false,
             challenge: None,
             desync: None,
@@ -497,6 +501,15 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     }
     pub fn lobby(&self) -> Option<&LobbyState> {
         self.lobby.as_ref()
+    }
+    /// First entry beyond the history advertised by the last Welcome.
+    /// A page can drain one portion while the next is still on the way.
+    pub fn welcome_log_end(&self) -> Seq {
+        self.log_end
+    }
+    /// Time of the last incoming frame on this connection, on the pump clock.
+    pub fn last_heard_ms(&self) -> u64 {
+        self.last_heard
     }
     pub fn conn(&self) -> Option<ConnId> {
         self.conn
@@ -1218,6 +1231,38 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     pub fn watch_room(&self) -> &RoomCode {
         &self.cfg.room
     }
+    /// A trial that ended while its viewer was replaying. Never run past
+    /// the last three seconds at catch-up speed, even on a long frame.
+    pub fn closing_trial(&self, buffered: u32, elapsed: u32) -> Option<(u32, bool)> {
+        if !self.complete_trial {
+            return None;
+        }
+        let fast = buffered.saturating_sub(3 * 60);
+        Some(if fast > 0 {
+            (fast, true)
+        } else {
+            (buffered.min(elapsed), false)
+        })
+    }
+
+    /// Seconds of already public history still to simulate. Include portions
+    /// advertised by Welcome that have not arrived yet.
+    pub fn watch_backlog(&self) -> Option<u32> {
+        let ls = self.ls.as_ref()?;
+        if !self.watching || !ls.is_live() {
+            return None;
+        }
+        let remaining = self
+            .log_end
+            .max(ls.next_seq())
+            .saturating_sub(1)
+            .saturating_mul(proto::BUNDLE_TICKS)
+            .saturating_sub(ls.sim().tick_count());
+        if self.complete_trial && remaining <= 180 {
+            return None;
+        }
+        (remaining > 12).then(|| remaining.div_ceil(60))
+    }
     pub fn watching(&self) -> bool {
         self.watching
     }
@@ -1451,7 +1496,20 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 });
                 self.set_lobby(lobby);
             }
-            ServerMsg::LobbyState(l) => self.set_lobby(l),
+            ServerMsg::LobbyState(l) => {
+                if self.watching
+                    && self.ls.as_ref().is_some_and(|ls| ls.is_live())
+                    && self.lobby.as_ref() == Some(&l)
+                {
+                    // A delayed Live viewer receives no intermediate roster
+                    // updates. The terminal one means all inputs are local.
+                    self.complete_trial = true;
+                    self.challenge = None;
+                    self.leave();
+                } else {
+                    self.set_lobby(l)
+                }
+            }
             ServerMsg::Blob {
                 hash,
                 offset,
@@ -1479,6 +1537,12 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             ServerMsg::Log { seq, entry } => self.log(now, seq, entry),
             ServerMsg::Ephemeral { from, bytes } => {
                 self.events.push(SessionEvent::Ephemeral { from, bytes })
+            }
+            ServerMsg::MatchEnded { outcome } => {
+                // This can precede Welcome on a reload. Discard any partial
+                // transfer and stop reconnecting even if the close arrives later.
+                self.leave();
+                self.events.push(SessionEvent::MatchEnded(outcome));
             }
             ServerMsg::Desync { turn } => {
                 self.desync = Some(turn);

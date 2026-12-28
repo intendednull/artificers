@@ -27,6 +27,7 @@ pub mod elements;
 pub mod items;
 pub mod level;
 mod load;
+mod pieces;
 pub mod pixel;
 mod pngx;
 pub mod present;

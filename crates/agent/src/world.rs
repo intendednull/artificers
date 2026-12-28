@@ -128,6 +128,28 @@ pub fn support(sim: &Sim, px: i32, py: i32) -> Option<MatId> {
         .and_then(|x| mat_at(sim, x, y))
 }
 
+/// Shortest unobstructed walk out of the path of a nearby falling piece.
+/// A rider is above the leading row. A player under a roof can stay put.
+pub(crate) fn fall_exit(sim: &Sim, w: &ArtificerView) -> Option<(i32, u16)> {
+    if !w.grounded {
+        return None;
+    }
+    let (x, y) = top_left(w);
+    let (lo, hi, bottom) = sim
+        .falling_pieces()
+        .map(|(a, b, c)| (i32::from(a), i32::from(b), i32::from(c)))
+        .filter(|&(lo, hi, row)| lo < x + W && hi >= x && (1..=96).contains(&(y - row)))
+        .max_by_key(|&(_, _, row)| row)?;
+    if (bottom + 1..y).any(|row| blocks(sim, w.pos.x, row)) {
+        return None;
+    }
+    let mut ways = [(-1, x + W - lo), (1, hi + 1 - x)];
+    ways.sort_by_key(|&(_, n)| n);
+    ways.into_iter()
+        .find(|&(dir, n)| walk_room(sim, w, dir, n) == n)
+        .map(|(dir, n)| (dir, n as u16))
+}
+
 /// Controllers never steer a artificer closer than this to the left or right map edge: past the
 /// edge is a ring-out, and a hover hop over a border wall would carry it there.
 pub const EDGE_MARGIN: i32 = 12;

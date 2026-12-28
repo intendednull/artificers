@@ -265,7 +265,9 @@ fn lobby(
     assert_eq!(cfg.gravity, level.meta.gravity().unwrap());
     assert_eq!(cfg.wind, level.meta.wind());
     assert_eq!(sh.model.lobby_book(), Some(book));
-    (cfg, sh.model.lobby_openers().unwrap()[0])
+    // Zephyr's attack is the third card, after Gas and Mist.
+    let index = if book.name == "Zephyr" { 2 } else { 0 };
+    (cfg, sh.model.lobby_openers().unwrap()[index])
 }
 
 /// Every way a player may follow the tip and still has to hit: `(walk, elevation, power)`.
@@ -382,4 +384,61 @@ fn every_tip_hits_from_both_ledges_and_spares_the_caster() {
     );
     // The other cards give advice or name something in the arena.
     assert_eq!(fired, 45, "arenas and books with a shot to follow");
+}
+
+/// A pool tip must be playable on that map, from either starting ledge.
+/// The angles are witnesses, not promises of a hit on another player.
+#[test]
+fn zephyr_can_charge_water_from_both_starts_where_the_card_suggests_it() {
+    let set = content::load(&content::builtin::files()).unwrap();
+    let t = Arc::new(content::compile(&set).unwrap());
+    let books: Vec<_> = content::starter::books(&t)
+        .unwrap()
+        .into_iter()
+        .map(|b| b.0)
+        .collect();
+    let book = books.iter().find(|b| b.name == "Zephyr").unwrap();
+    let water = sim::MatId(t.materials.iter().position(|m| m.name == "Water").unwrap() as u8);
+    let mut tested = 0;
+    for (id, level) in content::builtin::levels().unwrap() {
+        let (cfg, hint) = lobby(&t, &books, &level, book);
+        if hint.tip != "Charge a pool" {
+            continue;
+        }
+        tested += 1;
+        assert!(level.cells.contains(&water), "{id} has no water");
+        let (degrees, power) = match id {
+            "crystal_conduit" => ([352, 186], 100),
+            "drowned_apothecary" => ([346, 194], 100),
+            "mossfall_vale" => ([84, 96], 100),
+            "volcanic_forge" => ([6, 174], 85),
+            _ => panic!("measure a first-turn shot on {id}"),
+        };
+        for seed in SEEDS {
+            let mut sim = opening(&t, &level, book, seed, cfg.clone());
+            let side = usize::from(sim.turn().active_artificer.unwrap().0);
+            let mut events = Vec::new();
+            let charged = (0..180).any(|tick| {
+                events.clear();
+                sim.tick(
+                    TickInput {
+                        aim: ((degrees[side] * 65536 + 180) / 360) as u16,
+                        act: (tick == 0).then_some(Act::Cast {
+                            slot: hint.slot,
+                            power,
+                        }),
+                        ..TickInput::default()
+                    },
+                    &mut events,
+                );
+                tick % 5 == 4
+                    && sim
+                        .cells()
+                        .iter()
+                        .any(|c| c.mat == water && c.flags.contains(sim::CellFlags::CHARGED))
+            });
+            assert!(charged, "{id} from ledge {side} on seed {seed}");
+        }
+    }
+    assert_eq!(tested, 4);
 }

@@ -117,6 +117,7 @@ fn any_message(g: &mut Rng, start: &SeatStart) -> ClientMsg {
             tick: g.next() as u32,
             hash: 1,
             ended: true,
+            outcome: Some(sim::Outcome::Draw),
         }),
         13 => EnterSeat {
             start: Box::new(start.clone()),

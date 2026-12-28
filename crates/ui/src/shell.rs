@@ -837,7 +837,7 @@ impl ScriptedSim {
                 *d += 12;
             }
         }
-        // Scripted: 2 turns, ticking down at the caster's own intro (so `CD: 1` next turn).
+        // Scripted: 2 turns, ticking down at the caster's own intro (so `1 turn` next turn).
         if let Some(cds) = self.cooldowns.get_mut(usize::from(seat))
             && let Some(c) = cds.get_mut(usize::from(wand))
         {
@@ -862,8 +862,11 @@ impl ScriptedSim {
                 spell_name: format!("Spell {}", u16::from(wand) + 1),
                 rune_chain: "Spark Bolt".into(),
                 damage: 12,
+                self_damage: 0,
+                indirect: Some(Default::default()),
                 chain: 1,
                 knockouts: 0,
+                is_archived: false,
                 is_ultimate: false, // The scripted service always casts one unmodified spark bolt.
                 is_local: self.local == Some(SeatId(seat)),
             },
@@ -960,6 +963,14 @@ impl SimService for ScriptedSim {
         };
     }
 
+    fn sandbox_op(&mut self, op: crate::SandboxOp) {
+        match op {
+            crate::SandboxOp::WalkDummies(on) => self.facts.walking_dummies = on,
+            crate::SandboxOp::Reset => self.facts.walking_dummies = false,
+            _ => {}
+        }
+    }
+
     fn act(&mut self, act: Act) {
         if !self.running {
             return;
@@ -1033,6 +1044,7 @@ impl SimService for ScriptedSim {
             cast_log: cast_log.clone(),
         });
         vec![UiAction::MatchOver(Box::new(PostMatchFacts {
+            gave_up: false,
             outcome: Some(winner.map_or(Outcome::Draw, Outcome::Win)),
             rows,
             highlight: Some("Graceful Exit: conceded with dignity".into()),

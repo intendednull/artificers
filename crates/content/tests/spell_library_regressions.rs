@@ -47,6 +47,7 @@ fn level(slab: Option<usize>) -> Level {
         }
     }
     Level {
+        piece_set: None,
         w: W as u16,
         h: H as u16,
         cells,

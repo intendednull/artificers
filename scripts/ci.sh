@@ -130,10 +130,10 @@ for f in tests/replays/*.json; do
   echo "$f: $(wc -l <<<"$native") samples identical, final $(tail -1 <<<"$native")"
 done
 
-step "league scripts: briefs, checker, handout and result labels"
+step "league scripts: briefs, checker, handout, result labels and the standing books"
 # Only links the example: the step above has already built its crates.
 cargo build -q -p harness --example league
-LEAGUE_RUNNER=$(realpath "$tgt/debug/examples/league") node --test scripts/test-league-pilots.mjs scripts/test-league-logs.mjs
+LEAGUE_RUNNER=$(realpath "$tgt/debug/examples/league") node --test scripts/test-league-pilots.mjs scripts/test-league-logs.mjs scripts/test-simulations.mjs
 
 step "Live Trial: a draining map ends with no inputs on native and WASI"
 # Let all four seats rely on fallback placement. On this map lava can

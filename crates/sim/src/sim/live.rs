@@ -600,6 +600,7 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_mark(2);
         self.run_effects(out);
+        self.step_pieces(out);
         #[cfg(feature = "profile")]
         self.prof_mark(3);
         let (cursor, budget) = self
@@ -993,6 +994,7 @@ impl Sim {
         match op {
             SandboxOp::Paint { .. }
             | SandboxOp::PaintStroke { .. }
+            | SandboxOp::WalkDummies(_)
             | SandboxOp::SpawnDummy { .. } => self.sandbox_op(op),
             SandboxOp::NoCooldowns(on) => {
                 let s_idx = usize::from(seat);

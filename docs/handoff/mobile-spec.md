@@ -218,12 +218,12 @@ Works for **100% of combat spells** (including `material_brush` directional stre
 - **Wand pills (`btn.hud.wand.0..3`):** 4 equal-width buttons (`height: 46 CSS px`, `min_width: 72 CSS px`, `4 px` gap):
   - `3 px` left V1 element colour stripe (`#FF8C24`, `#A66BFF`, `#F0A53A`, `#80FF33`, `#7DF2FF`, `#8CC2DC`).
   - Short wand name without desktop `[1]`–`[4]` key prefixes (e.g. `Ember Dart`, `Oil Pitcher`, `Brimstone`, `Napalm`).
-  - Selected wand: `2 px #C9A45C` brass border; cooldown wand: `45%` opacity + amber `CD 2` sublabel.
+  - Selected wand: `2 px #C9A45C` brass border; a cooling spell dims and shows an amber hourglass beside the turns left or the Live seconds (`2s`).
   - Off-turn: entire strip dims to `40%` opacity.
 
 ### 3.6 Bottom-Right `Swift` & `Pass` Action Cluster
 - Anchored at `right: safe_right + 10 px`, `bottom: safe_bottom + 10 px` (footprint `88×100 CSS px`):
-  - **Bottom (primary right-thumb reach):** **`Swift`** (`btn.hud.utility`, `84×50 CSS px`) — shows short utility name (`Gust`, `Blink`, `Cleanse`) + `CD N` when cooling; `2 px` cyan/brass accent when ready. Single tap fires `Act::Swift { power: 100 }` along current `aim_dir`.
+  - **Bottom (primary right-thumb reach):** **`Swift`** (`btn.hud.utility`, `84×50 CSS px`) — shows short utility name (`Gust`, `Blink`, `Cleanse`) + the same hourglass and remaining wait when cooling; `2 px` cyan/brass accent when ready. Single tap fires `Act::Swift { power: 100 }` along current `aim_dir`.
   - **Top (above `Swift`, `6 px` gap):** **`Pass`** (`btn.hud.touch.pass`, `84×44 CSS px`, subdued slate `#2B3042` border, enabled only on local `Action` turn). Uses a **2-tap safety confirm** (first tap switches label to **`Pass?`** with amber border for `1.8 s`; second tap emits `Act::EndTurn`) so players never fat-finger End Turn.
 
 ### 3.7 `UiQaId` Summary (Mobile)

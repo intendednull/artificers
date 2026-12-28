@@ -6,6 +6,9 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+/// Per-room baseline allowance for a map, independent of the shared file pool.
+pub(crate) const ROOM_MAP_FLOOR: usize = 32 << 10;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Key {
     Address(IpKey),
@@ -15,6 +18,7 @@ struct Share {
     inbound: Arc<Semaphore>,
     outbound: Arc<Semaphore>,
     files: Arc<Semaphore>,
+    snapshots: Arc<Semaphore>,
 }
 impl Share {
     fn new() -> Self {
@@ -23,18 +27,21 @@ impl Share {
             inbound: pool(2),
             outbound: pool(8),
             files: pool(12),
+            snapshots: pool(2),
         }
     }
 }
 
 pub(crate) struct Accounts {
     files: Arc<Semaphore>,
+    snapshots: Arc<Semaphore>,
     peers: Mutex<BTreeMap<Key, Weak<Share>>>,
 }
 impl Default for Accounts {
     fn default() -> Self {
         Self {
-            files: Arc::new(Semaphore::new(40 << 20)),
+            files: Arc::new(Semaphore::new(32 << 20)),
+            snapshots: Arc::new(Semaphore::new(8 << 20)),
             peers: Mutex::default(),
         }
     }
@@ -72,6 +79,20 @@ impl Accounts {
             _shares: shares,
             pools,
             held: 0,
+            floor: ROOM_MAP_FLOOR,
+        }
+    }
+    pub fn snapshots(&self, ip: Option<IpAddr>) -> Files {
+        let shares = self.shares(ip);
+        let pools = std::iter::once(self.snapshots.clone())
+            .chain(shares.0.iter().map(|s| s.snapshots.clone()))
+            .map(|s| (s, None))
+            .collect();
+        Files {
+            _shares: shares,
+            pools,
+            held: 0,
+            floor: 0,
         }
     }
 }
@@ -106,22 +127,25 @@ pub(crate) struct Files {
     _shares: Shares,
     pools: Vec<(Arc<Semaphore>, Option<OwnedSemaphorePermit>)>,
     held: usize,
+    floor: usize,
 }
 impl Files {
     pub fn reserve(&mut self, target: usize) -> usize {
+        let base = target.min(self.floor);
+        let shared_target = target.saturating_sub(self.floor);
         let more = self
             .pools
             .iter()
-            .fold(target.saturating_sub(self.held), |n, (s, _)| {
+            .fold(shared_target.saturating_sub(self.held), |n, (s, _)| {
                 n.min(s.available_permits())
             });
         if more == 0 {
-            return self.held;
+            return base + self.held;
         }
         for (pool, slot) in &mut self.pools {
             let Ok(extra) = pool.clone().try_acquire_many_owned(more as u32) else {
-                self.release_to(self.held);
-                return self.held;
+                self.release_shared(self.held);
+                return base + self.held;
             };
             if let Some(held) = slot {
                 held.merge(extra);
@@ -130,15 +154,18 @@ impl Files {
             }
         }
         self.held += more;
-        self.held
+        base + self.held
     }
     pub fn release_to(&mut self, used: usize) {
+        self.release_shared(used.saturating_sub(self.floor));
+    }
+    fn release_shared(&mut self, shared_used: usize) {
         for (_, slot) in &mut self.pools {
             if let Some(held) = slot {
-                drop(held.split(held.num_permits().saturating_sub(used)));
+                drop(held.split(held.num_permits().saturating_sub(shared_used)));
             }
         }
-        self.held = used;
+        self.held = self.held.min(shared_used);
     }
 }
 
@@ -151,11 +178,15 @@ mod tests {
         let ip = Some("192.0.2.1".parse().unwrap());
         let peer = Some("192.0.2.2".parse().unwrap());
         let mut files = a.files(ip);
-        assert_eq!(files.reserve(12 << 20), 12 << 20);
-        assert_eq!(a.files(ip).reserve(1), 0);
-        assert_eq!(a.files(peer).reserve(1), 1);
+        let full = (12 << 20) + ROOM_MAP_FLOOR;
+        assert_eq!(files.reserve(full), full);
+        assert_eq!(a.files(ip).reserve(ROOM_MAP_FLOOR + 1), ROOM_MAP_FLOOR);
+        assert_eq!(
+            a.files(peer).reserve(ROOM_MAP_FLOOR + 1),
+            ROOM_MAP_FLOOR + 1
+        );
         files.release_to(0);
-        assert_eq!(a.files(ip).reserve(1), 1);
+        assert_eq!(a.files(ip).reserve(ROOM_MAP_FLOOR + 1), ROOM_MAP_FLOOR + 1);
         let shares = a.shares(ip);
         let _full = shares.outgoing(8 << 20).unwrap();
         assert!(a.shares(ip).outgoing(1).is_none());
@@ -163,5 +194,23 @@ mod tests {
         let _full = shares.incoming(2 << 20).unwrap();
         assert!(a.shares(ip).incoming(1).is_none());
         assert!(a.shares(peer).incoming(1).is_some());
+    }
+
+    #[test]
+    fn room_capacity_snapshot_budget_is_independent_of_files() {
+        let a = Accounts::default();
+        let ip = Some("192.0.2.1".parse().unwrap());
+        let peer = Some("192.0.2.2".parse().unwrap());
+        let mut files = a.files(ip);
+        assert_eq!(
+            files.reserve((12 << 20) + ROOM_MAP_FLOOR),
+            (12 << 20) + ROOM_MAP_FLOOR
+        );
+        let mut snaps = a.snapshots(ip);
+        assert_eq!(snaps.reserve(2 << 20), 2 << 20);
+        assert_eq!(a.snapshots(ip).reserve(1 << 20), 0);
+        assert_eq!(a.snapshots(peer).reserve(1 << 20), 1 << 20);
+        snaps.release_to(0);
+        assert_eq!(a.snapshots(ip).reserve(1 << 20), 1 << 20);
     }
 }

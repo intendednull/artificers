@@ -75,7 +75,7 @@ function recordConnections() {
 }
 
 export async function runSharedLab({
-  send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long, meet = false, watching = false, mobile, safeArea, inspectLayout,
+  send, evaluate, pageUrl, shotDir, consoleErrors, W, H, long, meet = false, watching = false, live = false, mobile, safeArea, inspectLayout,
 }) {
   const contexts = [];
   const pages = [];
@@ -202,9 +202,10 @@ export async function runSharedLab({
     pages.push(p);
     requireState(await p.eval('!location.hash && !window.__artificers_ui.view().manual_clock'),
       name + ' did not enter the live guest shell with a clean URL');
+    const touchName = name === 'player' ? 'Sunstone' : 'Moonstone';
     await acceptWelcome({ send, evaluate, sid: sessionId, mobile: touch,
       party: invite ? 'fresh' : undefined,
-      name: touch || (watching && name === 'linked') ? 'Moonstone' : temporary ? 'Skyglass' : undefined,
+      name: touch || (watching && name === 'linked') ? touchName : temporary ? 'Skyglass' : undefined,
       checkpoint: s => inspect(p, s),
       beforeChoice: async () => requireState(await p.eval('window.__welcomeContacts() === 0'),
         name + ' initiated a connection before accepting the invitation'),
@@ -224,7 +225,7 @@ export async function runSharedLab({
       await frames(p);
       const s = await p.snap();
       inspect(p, s);
-      requireState(s.nodes['badge.party.code']?.value === invite && s.nodes['list.party.members']?.value?.includes('Moonstone (You)'),
+      requireState(s.nodes['badge.party.code']?.value === invite && s.nodes['list.party.members']?.value?.includes(touchName + ' (You)'),
         'Touch guest did not join under the chosen name');
     }
     return p;
@@ -409,6 +410,17 @@ export async function runSharedLab({
     });
   }
 
+  async function joinPracticeFromParty(p) {
+    await until('friend already in Practice', async () =>
+      (await p.snap()).nodes['list.party.members']?.value?.includes('[Practice]'));
+    await openParty(p);
+    await hit(p, 'btn.party.join_practice');
+    await until('joined Practice with the party window closed', async () => {
+      const s = await p.snap();
+      return s.active_screen === HUD && !s.open_modals.length && s.nodes['btn.sandbox.craft']?.enabled;
+    });
+  }
+
   async function leavePractice(p) {
     await hit(p, 'btn.hud.pause');
     await hit(p, 'btn.pause.forfeit');
@@ -463,7 +475,7 @@ export async function runSharedLab({
       const [s, lab] = await Promise.all([p.snap(), p.shared()]);
       const roster = s.nodes['list.party.members']?.value ?? '';
       return s.active_screen === HOME && !s.open_modals.length && s.nodes['badge.party.code']?.bounds
-        && roster.includes('(You) [In Hub]') && roster.match(/\[Practice\]/g)?.length === 2
+        && roster.includes('(You) [Lab]') && roster.match(/\[Practice\]/g)?.length === 2
         && lab?.kind === 'lab' && lab.status === 'seated' && lab.seat === before.seat
         && lab.epoch === before.epoch && lab.peers === 1 && lab.tick > before.tick && s;
     });
@@ -533,6 +545,9 @@ export async function runSharedLab({
       const [a, b] = await Promise.all([editor.shared(), peer.shared()]);
       return a?.status === 'stepped_out' && a.casts > alone[0].casts && b?.casts > alone[1].casts;
     });
+    const walk = 'toggle.sandbox.walk_dummies';
+    await hit(peer, walk);
+    await until('peer started the Practice walkers', async () => (await peer.snap()).nodes[walk]?.selected);
     await hit(peer, 'btn.sandbox.spawn_dummy');
     const changed = await until('dummy visible to the stepped-out editor', async () => {
       const [a, b] = await Promise.all([editor.shared(), peer.shared()]);
@@ -546,6 +561,9 @@ export async function runSharedLab({
       'Peer input interrupted the draft');
     await hit(editor, 'btn.craft.save_back');
     const saved = await agree(group, 'practice', active);
+    await until('walker setting on return from editing', async () => (await editor.snap()).nodes[walk]?.selected);
+    await hit(editor, walk);
+    await until('peer saw the walker stop', async () => (await peer.snap()).nodes[walk]?.selected === false);
     await stepOut();
     requireState((await editor.snap()).nodes['input.craft.book_name']?.value === 'starfall',
       'Saved book did not reopen in Practice');
@@ -618,7 +636,7 @@ export async function runSharedLab({
     const homes = await until('party intact after the match', async () => {
       const snapshots = await Promise.all(members.map(p => p.snap()));
       return snapshots.every(s => s.active_screen === HOME && !s.open_modals.length
-        && s.nodes['list.party.members']?.value?.match(/\[In Hub\]/g)?.length === members.length)
+        && s.nodes['list.party.members']?.value?.match(/\[Lab\]/g)?.length === members.length)
         && snapshots;
     });
     for (const s of homes) assertLabHome(s, true);
@@ -693,6 +711,14 @@ export async function runSharedLab({
     const linked = await open('linked', invite, { touch: mobile });
     await meeting([host, linked], 'by link');
 
+    // Keep the watcher on the phone and give the returning player a real
+    // touch layout too. The earlier meeting already exercised joining by code.
+    if (live && watching && mobile) {
+      const player = await open('player', invite, { touch: true });
+      await meeting([host, linked, player], 'second touch guest');
+      return watchMatch([host, linked, player]);
+    }
+
     phase('a friend joins by code');
     const coded = await open('coded');
     await openParty(coded);
@@ -708,7 +734,7 @@ export async function runSharedLab({
     if (await hasLabels(host)) {
       phase('a friend at the Anvil has a status');
       await hit(linked, 'station.hub.crafting');
-      await labels(host, 2, [], ['Crafting']);
+      await labels(host, 2, [], ['Anvil']);
       await shot(host, 'meet-crafting');
       await hit(linked, 'btn.craft.cancel');
       await labels(host, 2, []);
@@ -758,7 +784,7 @@ export async function runSharedLab({
   async function watchMatch([host, spectator, guest]) {
     const { runWatching } = await import('./watching-e2e.mjs');
     await runWatching({ host, spectator, guest, until, hit, phase, shot, inspect, requireState,
-      chargedShot, reload, frames, openParty, mobile, safeArea, gesture });
+      chargedShot, reload, frames, openParty, mobile, safeArea, gesture, live, mouse });
     requireState(!consoleErrors.length, 'Errors while watching');
     log('pass');
     return 0;
@@ -803,7 +829,7 @@ export async function runSharedLab({
     if (mobile) {
       await connected(all);
       const joined = await host.snap();
-      requireState(joined.nodes['list.party.members']?.value?.includes('Moonstone [In Hub]'),
+      requireState(joined.nodes['list.party.members']?.value?.includes('Moonstone [Lab]'),
         'Host did not see the phone guest in the Lab');
       inspect(host, joined);
     }
@@ -820,7 +846,7 @@ export async function runSharedLab({
     await enterPractice(host);
     await seated([first, second], 'lab', lab);
     const [soloPractice] = await seated([host], 'practice');
-    await enterPractice(second);
+    await joinPracticeFromParty(second);
     const [staying] = await seated([first], 'lab', lab);
     const practice = await agree([host, second], 'practice', soloPractice);
     await labWitness(first, staying);

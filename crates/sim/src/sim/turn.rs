@@ -49,6 +49,7 @@ pub(super) struct TurnState {
     pub cast_spell: u8,
     pub swift_used: bool,
     pub no_cooldowns: bool,
+    pub walk_dummies: bool,
     pub sudden_death: bool,
     /// Rows of lava tide risen so far.
     pub tide: u16,
@@ -83,6 +84,7 @@ impl TurnState {
             cast_spell: 0,
             swift_used: false,
             no_cooldowns: false,
+            walk_dummies: false,
             sudden_death: false,
             tide: 0,
             tide_round: 0,
@@ -196,7 +198,8 @@ impl Sim {
     /// grounded (or floating in a liquid) and below rest speed. Ambient CA activity does not
     /// count.
     fn quiescent(&self) -> bool {
-        !self.state.bodies.iter().any(|b| b.holds_turn())
+        self.falling_pieces().next().is_none()
+            && !self.state.bodies.iter().any(|b| b.holds_turn())
             && self.state.effects.is_empty()
             && self.state.artificers.iter().filter(|w| w.alive).all(|w| {
                 w.grounded && w.vx.abs() < REST_SPEED && w.vy.abs() < REST_SPEED
@@ -889,6 +892,13 @@ impl Sim {
                 if self.state.turn.active_artificer == NONE {
                     self.state.turn.active_artificer = id;
                 }
+                Ok(())
+            }
+            SandboxOp::WalkDummies(on) => {
+                if self.state.config.mode != MatchMode::Sandbox || self.is_lab() {
+                    return Err(RejectReason::NotSandbox);
+                }
+                self.state.turn.walk_dummies = on;
                 Ok(())
             }
             SandboxOp::NoCooldowns(on) => {

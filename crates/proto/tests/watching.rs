@@ -152,7 +152,7 @@ fn every_message_of_a_watcher_leaves_the_match_untouched() {
         Ephemeral(_) => Ephemeral(vec![1]),
         Ping => Ping,
         LiveInput { .. } => LiveInput { seat, frames },
-        LiveHash(_) => LiveHash(proto::LiveHash { tick: 0, hash: 1, ended: true }),
+        LiveHash(_) => LiveHash(proto::LiveHash { tick: 0, hash: 1, ended: true, outcome: Some(sim::Outcome::Draw) }),
         EnterSeat { .. } => EnterSeat { start: Box::new(start.seats[0].clone()), at: None },
         LeaveSeat(_) => LeaveSeat(seat),
         SnapshotBegin { .. } => SnapshotBegin { transfer_id: 1, tick: 1, total_len: 1, hash },
@@ -512,8 +512,7 @@ fn a_ticket_sets_one_key() {
         [Out::Send(W, ServerMsg::WatchTicket(TICKET))]
     );
 }
-#[test]
-fn a_live_trial_cannot_be_watched_yet() {
+fn live() -> RoomCore {
     let mut r = lobby();
     let mut config = MatchConfig::duel();
     config.mode = MatchMode::Live;
@@ -528,5 +527,436 @@ fn a_live_trial_cannot_be_watched_yet() {
     }
     r.handle(0, A, ClientMsg::Lobby(LobbyOp::Start), [0; 16]);
     assert!(r.is_live());
-    assert_eq!(join(&mut r, W, 1), denied(W, ErrorCode::CannotWatch));
+    r
+}
+
+fn logs(out: &[Out], id: ConnId) -> Vec<Seq> {
+    out.iter()
+        .filter_map(|o| match o {
+            Out::Send(c, ServerMsg::Log { seq, .. }) if *c == id => Some(*seq),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_live_watcher_is_five_seconds_behind() {
+    let mut r = live();
+    let welcome = join(&mut r, W, 1);
+    assert!(listed(&welcome, A));
+    assert!(welcome.iter().any(|o| matches!(
+        o,
+        Out::Send(
+            W,
+            ServerMsg::Welcome {
+                seat: None,
+                token: None,
+                log_end: 0,
+                ..
+            }
+        )
+    )));
+    assert!(logs(&welcome, W).is_empty());
+    let first = r.tick(50);
+    assert_eq!(logs(&first, A), [1]);
+    assert!(logs(&first, W).is_empty());
+    // The pump catches up in batches. Tick labels alone would release them early.
+    assert!(logs(&r.tick(4999), W).is_empty());
+    assert_eq!(logs(&r.tick(5000), W), [0]);
+    assert!(logs(&r.tick(5049), W).is_empty());
+    assert_eq!(logs(&r.tick(5050), W), [1]);
+    assert!(logs(&r.tick(9000), W).is_empty());
+    assert!(
+        r.closed(9001, A)
+            .iter()
+            .all(|o| !matches!(o, Out::Send(W, ServerMsg::LobbyState(_))))
+    );
+}
+
+#[test]
+fn a_watcher_is_never_a_donor() {
+    let mut r = live();
+    join(&mut r, W, 1);
+    for now in (0..=181000).step_by(1000) {
+        for id in [A, B, W] {
+            let out = r.handle(now, id, ClientMsg::Ping, [3; 16]);
+            if out
+                .iter()
+                .any(|o| matches!(o, Out::Send(W, ServerMsg::WatchChallenge { .. })))
+            {
+                r.handle(now, W, proof(3, 1), [4; 16]);
+            }
+        }
+        let out = r.tick_with_replay_budget(now, |_| 0);
+        assert!(
+            !out.iter()
+                .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
+        );
+    }
+    assert_eq!(
+        join(&mut r, ConnId(20), 2),
+        denied(ConnId(20), ErrorCode::CannotWatch)
+    );
+    let out = r.tick(181001);
+    assert!(closed(&out, W));
+    assert!(
+        !out.iter()
+            .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
+    );
+}
+
+#[test]
+fn a_live_result_drains_the_last_five_seconds() {
+    let mut r = live();
+    join(&mut r, W, 1);
+    r.tick(50);
+    for c in [A, B] {
+        let out = r.handle(
+            51,
+            c,
+            ClientMsg::LiveHash(LiveHash {
+                tick: 2,
+                hash: 17,
+                ended: true,
+                outcome: Some(sim::Outcome::Draw),
+            }),
+            [0; 16],
+        );
+        assert!(!out.iter().any(|o| matches!(o, Out::Send(W, _))));
+    }
+    assert_eq!(r.phase(), RoomPhase::Over);
+    assert_eq!(logs(&r.tick(5000), W), [0]);
+    // During the remaining delay a lost socket may finish, but a new member cannot join.
+    let mut back = r.clone();
+    back.closed(5001, W);
+    back.tick(5002);
+    for member in [2, 1] {
+        let mut msg = watch();
+        if let ClientMsg::Watch { resume_seq, .. } = &mut msg {
+            *resume_seq = Some(0);
+        }
+        back.handle(5003, W, msg, [8; 16]);
+        let out = back.handle(5004, W, proof(8, member), [0; 16]);
+        assert_eq!(closed(&out, W), member == 2);
+        assert!(logs(&out, W).is_empty());
+    }
+    assert_eq!(logs(&back.tick(5050), W), [1]);
+    assert_eq!(logs(&r.tick(5050), W), [1]);
+    assert!(!closed(&r.tick(5051), W));
+}
+
+#[test]
+fn every_live_frame_waits_across_reconnect_renewal_and_forfeit() {
+    let mut r = live();
+    let mut history = vec![];
+    let mut seen = 0;
+    let mut client = W;
+    join(&mut r, client, 1);
+    for now in (50..=72_000).step_by(50) {
+        let mut out = vec![];
+        if now % 2000 == 0 {
+            for id in [A, B, client] {
+                out.extend(r.handle(now, id, ClientMsg::Ping, [33; 16]));
+            }
+            if out
+                .iter()
+                .any(|m| matches!(m,Out::Send(c,ServerMsg::WatchChallenge{..}) if *c==client))
+            {
+                out.extend(r.handle(now, client, proof(33, 1), [0; 16]));
+            }
+        }
+        if now == 6000 {
+            r.closed(now, client);
+            client = ConnId(7);
+            let resume = ClientMsg::Watch {
+                proto: PROTO_VERSION,
+                sim_id: 1,
+                room: code(),
+                resume_seq: Some(seen - 1),
+            };
+            r.handle(now, client, resume, [7; 16]);
+            out.extend(r.handle(now, client, proof(7, 1), [0; 16]));
+        }
+        if now == 66_000 {
+            out.extend(r.handle(now, A, ClientMsg::Concede(SeatId(0)), [0; 16]));
+            out.extend(r.handle(now, B, ClientMsg::Ephemeral(vec![9]), [0; 16]));
+        }
+        out.extend(r.tick(now));
+        for o in &out {
+            if let Out::Send(B, msg @ ServerMsg::Log { seq, .. }) = o {
+                assert_eq!(*seq as usize, history.len() + 1);
+                history.push((now, encode(msg)));
+            }
+        }
+        for o in &out {
+            let Out::Send(c, m) = o else {
+                assert!(!matches!(o,Out::Close(id) if *id==client));
+                continue;
+            };
+            if *c != client {
+                continue;
+            }
+            match m {
+                ServerMsg::Welcome { log_end, lobby, .. } => {
+                    assert!(lobby.seats.iter().all(|s| s.owner.is_none()));
+                    assert!(
+                        *log_end
+                            <= 1 + history.iter().take_while(|(t, _)| t + 5000 <= now).count()
+                                as Seq
+                    );
+                }
+                ServerMsg::Log { seq, entry } => {
+                    assert_eq!(*seq, seen);
+                    seen += 1;
+                    if *seq == 0 {
+                        assert!(matches!(entry, LogEntry::Start(_)) && now >= 5000);
+                    } else {
+                        let (at, b) = &history[*seq as usize - 1];
+                        assert!(now >= at + 5000);
+                        assert_eq!(&encode(m), b);
+                    }
+                }
+                ServerMsg::Watchers(_) | ServerMsg::WatchChallenge { .. } | ServerMsg::Pong => {}
+                _ => panic!("unexpected live viewer message"),
+            }
+        }
+    }
+    assert_eq!(seen, 1 + 67 * 30);
+}
+
+#[test]
+fn eight_live_viewers_have_independent_cursors_and_no_snapshot_path() {
+    let mut r = live();
+    r.pace_delivery(0);
+    let viewers: Vec<_> = (3..=10).map(ConnId).collect();
+    for (n, &id) in viewers.iter().enumerate() {
+        assert!(join(&mut r, id, id.0).contains(&Out::Send(
+            A,
+            ServerMsg::Watchers(vec!["Mara".into(); n + 1])
+        )));
+    }
+    for now in (50..=7000).step_by(50) {
+        let out = r.tick(now);
+        assert!(
+            out.iter()
+                .all(|o| !matches!(o,Out::Send(id,ServerMsg::Log{..}) if viewers.contains(id)))
+        );
+        for &id in &viewers {
+            assert!(r.delivery_portion(now, id, 0, 0, 0).is_empty());
+        }
+    }
+    assert_eq!(r.live_ring_len(), 211);
+    for &id in &viewers {
+        let out = r.delivery_portion(7000, id, 8, 512 << 10, 512 << 10);
+        assert_eq!(logs(&out, id), (0..8).collect::<Vec<_>>());
+    }
+    assert!(
+        r.delivery_portion(10000, W, 8, 512 << 10, 512 << 10)
+            .is_empty()
+    );
+    assert!(closed(&r.tick(10000), W));
+}
+
+#[test]
+fn moving_a_live_room_cannot_shorten_the_delay() {
+    let mut source = live();
+    source.tick(900);
+    let mut room = RoomCore::import(
+        RoomConfig::new(code(), RoomKind::Relay),
+        &source.export(900),
+        0,
+    )
+    .unwrap();
+    let welcome = join(&mut room, W, 1);
+    assert!(logs(&welcome, W).is_empty());
+    assert!(logs(&room.tick(4999), W).is_empty());
+    assert_eq!(logs(&room.tick(5000), W), (0..28).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_shorter_live_history_serves_recent_cursors_and_refuses_older_ones() {
+    let mut r = live();
+    let pool = history::Pool::default();
+    r.account_history(pool.clone(), None);
+    join(&mut r, W, 1);
+    let shot = TickInput {
+        act: Some(Act::CastStroke {
+            slot: 1,
+            stroke: sim::Stroke {
+                n: 16,
+                pts: [(512, 160); 16],
+            },
+        }),
+        ..Default::default()
+    };
+    let frames = Frames::encode(&[shot, TickInput { aim: 12, ..shot }]);
+    let mut refusals = 0;
+    for seq in 1..=3600u64 {
+        let now = (seq * 1000).div_ceil(30);
+        for id in [A, B] {
+            r.handle(
+                now,
+                id,
+                ClientMsg::LiveInput {
+                    seat: SeatId(id.0 as u8 - 1),
+                    frames: frames.clone(),
+                },
+                [0; 16],
+            );
+        }
+        if seq % 60 == 0 {
+            let p = r.handle(now, W, ClientMsg::Ping, [11; 16]);
+            if p.iter()
+                .any(|o| matches!(o, Out::Send(W, ServerMsg::WatchChallenge { .. })))
+            {
+                r.handle(now, W, proof(11, 1), [0; 16]);
+            }
+        }
+        let out = r.tick_with_replay_budget(now, |_| 0);
+        assert!(
+            out.iter()
+                .any(|o| matches!(o, Out::Send(A, ServerMsg::Log { .. })))
+        );
+        assert!(r.history_bytes() <= history::ROOM_BYTES);
+        if closed(&out, W) {
+            assert!(out.contains(&Out::Send(
+                W,
+                ServerMsg::Error {
+                    code: ErrorCode::CannotWatch
+                }
+            )));
+            assert!(r.live_ring_len() < seq as usize);
+            refusals += 1;
+        }
+    }
+    assert!(r.live_ring_len() < 3600);
+    assert_eq!(r.history_bytes(), history::ROOM_BYTES);
+    let now = 120_000;
+    assert_eq!(refusals, 1);
+    r.handle(now, W, watch(), [6; 16]);
+    assert_eq!(
+        r.handle(now, W, proof(6, 2), [0; 16]),
+        denied(W, ErrorCode::CannotWatch)
+    );
+    let back = ConnId(7);
+    for last in [None, Some(0)] {
+        let mut h = hello(Some(SeatToken([1; 16])), Role::Player);
+        if let ClientMsg::Hello { resume_seq, .. } = &mut h {
+            *resume_seq = last;
+        }
+        assert_eq!(
+            r.handle(now, back, h, [0; 16]),
+            denied(back, ErrorCode::InProgress)
+        );
+        assert_eq!(r.lobby().seats[0].owner, Some(A));
+    }
+    let mut h = hello(Some(SeatToken([1; 16])), Role::Player);
+    if let ClientMsg::Hello { resume_seq, .. } = &mut h {
+        *resume_seq = Some(3597);
+    }
+    let out = r.handle(now, back, h, [0; 16]);
+    assert!(closed(&out, A));
+    assert_eq!(logs(&out, back), [3598, 3599, 3600]);
+    assert_eq!(r.lobby().seats[0].owner, Some(back));
+    for id in [back, B] {
+        r.handle(
+            now,
+            id,
+            ClientMsg::LiveHash(LiveHash {
+                tick: 7200,
+                hash: 1,
+                ended: true,
+                outcome: Some(sim::Outcome::Draw),
+            }),
+            [0; 16],
+        );
+    }
+    assert_eq!(r.phase(), RoomPhase::Over);
+    assert_eq!(pool.bytes(), 0);
+}
+
+#[test]
+fn a_fresh_view_requires_start_even_if_the_delayed_tail_would_fit() {
+    let mut r = live();
+    for now in (1000..=180000).step_by(1000) {
+        for id in [A, B] {
+            r.handle(now, id, ClientMsg::Ping, [0; 16]);
+        }
+        r.tick(now);
+        if now >= 179000 {
+            let mut copy = r.clone();
+            copy.handle(now, W, watch(), [3; 16]);
+            assert!(listed(&copy.handle(now, W, proof(3, 1), [0; 16]), A));
+        }
+    }
+    r.tick(180034);
+    r.handle(180034, W, watch(), [3; 16]);
+    assert_eq!(
+        r.handle(180034, W, proof(3, 1), [0; 16]),
+        denied(W, ErrorCode::CannotWatch)
+    );
+}
+
+#[test]
+fn a_late_viewer_on_a_slow_line_has_a_gapless_log_or_a_clear_refusal() {
+    for joined in [45_000, 90_000, 100_000] {
+        for slow in [false, true] {
+            let mut r = live();
+            r.pace_delivery(0);
+            let mut next = 0;
+            let mut caught = false;
+            let mut refused = false;
+            for now in (100..=181_000).step_by(100) {
+                if now % 2000 == 0 {
+                    for id in [A, B, W] {
+                        if id == W && now <= joined {
+                            continue;
+                        }
+                        let out = r.handle(now, id, ClientMsg::Ping, [19; 16]);
+                        if out
+                            .iter()
+                            .any(|m| matches!(m, Out::Send(W, ServerMsg::WatchChallenge { .. })))
+                        {
+                            r.handle(now, W, proof(19, 1), [0; 16]);
+                        }
+                    }
+                }
+                let out = r.tick(now);
+                assert!(!closed(&out, W));
+                if now == joined {
+                    r.handle(now, W, watch(), [7; 16]);
+                    let admitted = r.handle(now, W, proof(7, 1), [0; 16]);
+                    assert!(listed(&admitted, A));
+                }
+                if now < joined {
+                    continue;
+                }
+                let bytes = if slow && now <= 180_000 {
+                    0
+                } else {
+                    10 * MAX_ROSTER_MSG as usize
+                };
+                let out = r.delivery_portion(now, W, 10, 512 << 10, bytes);
+                if closed(&out, W) {
+                    assert!(out.contains(&Out::Send(
+                        W,
+                        ServerMsg::Error {
+                            code: ErrorCode::CannotWatch
+                        }
+                    )));
+                    refused = true;
+                    break;
+                }
+                for seq in logs(&out, W) {
+                    assert_eq!(seq, next);
+                    next += 1;
+                }
+                if next == 1 + (now - 5000) as u32 * 30 / 1000 {
+                    caught = true;
+                    break;
+                }
+            }
+            assert_eq!((caught, refused), (!slow, slow));
+        }
+    }
 }

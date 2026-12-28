@@ -5,6 +5,7 @@
 
 pub(super) mod liquid;
 mod stage;
+mod trap;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -97,6 +98,39 @@ impl Comparison {
     }
 }
 
+/// Every click on the same spell keeps the ground, so a pool from an
+/// earlier shot can still hurt the dummy. Measure HP lost since the cast.
+struct Shot {
+    start_hp: u16,
+    previous: Vec<u32>,
+}
+
+impl Shot {
+    fn before_cast(sim: &Sim, start_hp: u16) -> Self {
+        // A carrier still in flight can land and arm after the next shot.
+        let previous = sim
+            .bodies()
+            .into_iter()
+            .map(|b| b.id.0)
+            .chain(sim.pending_triggers().map(|t| t.id))
+            .collect();
+        Self { start_hp, previous }
+    }
+
+    fn result(&self, hp: u16, waiting: bool, settled: bool) -> String {
+        let lost = self.start_hp.saturating_sub(hp);
+        if lost > 0 {
+            format!("Since this shot: {lost}")
+        } else if waiting {
+            "Lying in wait".into()
+        } else if settled {
+            "No damage".into()
+        } else {
+            "No damage yet".into()
+        }
+    }
+}
+
 /// Active live testbox simulation and CPU pixel renderer.
 #[derive(Default)]
 pub struct LiveTestbox {
@@ -109,6 +143,7 @@ pub struct LiveTestbox {
     image: Option<Handle<Image>>,
     tick_acc: f32,
     ticks_since_fire: u32,
+    walk: trap::Walk,
     /// Long fuses, sustained fields and triggers keep the cavern awake until they settle.
     settle_until: u32,
     reduced_flash: bool,
@@ -125,8 +160,7 @@ pub struct LiveTestbox {
     rings: Vec<FxRing>,
     /// Dummy damage flash countdown (ticks).
     dummy_flash: u8,
-    /// Last non-zero damage hit on the dummy (for player-facing status readout).
-    last_hit_dmg: Option<u16>,
+    shot: Option<Shot>,
     /// Last recorded dummy HP (`0..=DUMMY_HP`).
     dummy_hp: u16,
     /// Reusable event buffer.
@@ -146,6 +180,16 @@ impl LiveTestbox {
 
     pub fn status(&self) -> &str {
         &self.status
+    }
+
+    pub fn target(&self) -> String {
+        if self.shot.is_none() {
+            "Practice".into()
+        } else if self.dummy_hp == 0 {
+            "Dummy KO".into()
+        } else {
+            format!("Dummy {}/{DUMMY_HP} HP", self.dummy_hp)
+        }
     }
 
     /// Preview changes once. Explicit reset leaves a clean target for a manual shot.
@@ -251,12 +295,13 @@ impl LiveTestbox {
     }
 
     fn rebuild(&mut self, tables: &Arc<Tables>, book: &Spellbook, slot: u8) {
+        self.walk = default();
         self.trails.clear();
         self.sweeps.clear();
         self.discharge = default();
         self.rings.clear();
         self.dummy_flash = 0;
-        self.last_hit_dmg = None;
+        self.shot = None;
         self.dummy_hp = DUMMY_HP;
         self.tick_acc = 0.0;
         self.ticks_since_fire = SETTLE_TICKS;
@@ -348,16 +393,27 @@ impl LiveTestbox {
 
     fn step_one_tick(&mut self) {
         self.ticks_since_fire = self.ticks_since_fire.saturating_add(1);
-        let aim = self.last_aim;
-        self.step_sim_only(TickInput {
-            buttons: 0,
-            aim,
-            act: None,
-        });
+        if let Some(sim) = &self.sim {
+            let input = self.walk.input(sim, self.ticks_since_fire, self.last_aim);
+            self.step_sim_only(input);
+        }
         self.dirty_image = true;
     }
 
     fn cast_now(&mut self, aim: u16, power: u8) {
+        // A click can interrupt the walk. Control and Cast are separate actions.
+        if let Some(input) = self
+            .sim
+            .as_ref()
+            .and_then(|s| trap::return_control(s, self.last_aim))
+        {
+            self.step_sim_only(input);
+        }
+        self.walk = self
+            .sim
+            .as_ref()
+            .map(trap::Walk::before_cast)
+            .unwrap_or_default();
         self.last_aim = aim;
         self.last_power = power;
         self.ticks_since_fire = 0;
@@ -374,12 +430,31 @@ impl LiveTestbox {
         let Some(sim) = self.sim.as_mut() else {
             return;
         };
+        let start = matches!(input.act, Some(Act::Cast { .. }))
+            .then(|| Shot::before_cast(sim, self.dummy_hp));
         self.events.clear();
         sim.tick(input, &mut self.events);
+        if let Some(start) = start
+            && self
+                .events
+                .iter()
+                .any(|e| matches!(e, SimEvent::Cast { .. }))
+        {
+            self.shot = Some(start);
+        }
+        let new_trap = |id| {
+            self.shot
+                .as_ref()
+                .is_some_and(|s| !s.previous.contains(&id))
+        };
+        let mut waiting = false;
         if let Some(left) = sim
             .pending_fuses()
             .map(|(_, left, _)| left)
-            .chain(sim.pending_triggers().map(|t| t.left))
+            .chain(sim.pending_triggers().map(|t| {
+                waiting |= !t.on_expire && new_trap(t.id);
+                t.left
+            }))
             .chain(sim.active_phenomena().map(|field| field.left))
             .chain(sim.plume_sustain_left())
             .max()
@@ -454,7 +529,6 @@ impl LiveTestbox {
                 } => {
                     if artificer.0 != 0 && amount > 0 {
                         self.dummy_flash = 10;
-                        self.last_hit_dmg = Some(amount);
                         self.rings.push(FxRing {
                             x: at.x,
                             y: at.y,
@@ -469,7 +543,6 @@ impl LiveTestbox {
                     if artificer.0 != 0 =>
                 {
                     self.dummy_hp = 0;
-                    self.status = "KO! Click to retry".to_owned();
                     self.rings.push(FxRing {
                         x: at.x.clamp(4, i32::from(W) - 5),
                         y: at.y.clamp(4, i32::from(H) - 5),
@@ -507,19 +580,19 @@ impl LiveTestbox {
         self.rings.retain(|r| r.age <= r.max_age);
         self.dummy_flash = self.dummy_flash.saturating_sub(1);
 
-        // Refresh dummy HP readout.
         let arts = sim.artificers();
         if let Some(dummy) = arts.iter().find(|a| a.id.0 != 0) {
-            self.dummy_hp = dummy.hp;
-            if dummy.alive {
-                if let Some(dmg) = self.last_hit_dmg {
-                    self.status = format!("Dummy {}/{DUMMY_HP} HP · Last -{dmg}", dummy.hp);
-                } else {
-                    self.status = "Click to fire".to_owned();
-                }
-            } else {
-                self.status = "KO! Click to retry".to_owned();
-            }
+            self.dummy_hp = if dummy.alive { dummy.hp } else { 0 };
+        }
+        if let Some(shot) = &self.shot {
+            waiting |= sim
+                .body_adornments()
+                .any(|b| b.mine && b.planted && new_trap(b.id));
+            self.status = shot.result(
+                self.dummy_hp,
+                waiting,
+                self.ticks_since_fire >= self.settle_until,
+            );
         }
 
         // Refresh aim-arc preview when no active projectiles are flying (keeps view crisp).
@@ -548,6 +621,14 @@ impl LiveTestbox {
     /// Screen Y grows downwards but world angles are positive upwards.
     /// A shallow rise keeps the default shot out of the caster's footing.
     fn default_aim(&self, tables: &Tables, book: &Spellbook, slot: u8, sim: &Sim) -> (u16, u8) {
+        // A new mine should land on the floor between the two actors. Keep
+        // manual shots and paired lessons at the player's or lesson's aim.
+        if self.comparison.is_none()
+            && let Some((spell, _)) = book.slot(slot)
+            && let Some(launch) = trap::mine_launch(sim, spell, slot)
+        {
+            return launch;
+        }
         let (rise, power) = match primary_delivery_kind(tables, book, slot) {
             Some(DeliveryKind::Lob | DeliveryKind::Flask | DeliveryKind::Mine) => (0.28, 79),
             Some(DeliveryKind::Brush | DeliveryKind::Drill) => (0.0, 92),
@@ -998,6 +1079,7 @@ fn build_testbox_level(tables: &Tables, slab: bool) -> Level {
     }
 
     Level {
+        piece_set: None,
         w: W,
         h: H,
         cells,
@@ -1715,6 +1797,86 @@ mod tests {
     }
 
     #[test]
+    fn preview_sums_the_blast_and_later_acid_then_counts_from_the_next_shot() {
+        let cat = crate::play::real_catalog();
+        let t = &cat.tables;
+        let mut book = t.default_spellbook.clone();
+        book.spells[0] =
+            content::starter::recipe(t, 0, "ball on_impact liquid:Acid explosive").unwrap();
+        let mut tb = LiveTestbox::default();
+        tb.reset(t, &book, 0);
+        tb.cast_now(tb.last_aim, tb.last_power);
+        let mut hits = Vec::new();
+        for _ in 0..SETTLE_TICKS {
+            let before = tb.dummy_hp;
+            tb.step_one_tick();
+            if before > tb.dummy_hp {
+                hits.push(before - tb.dummy_hp);
+                assert_eq!(
+                    tb.status(),
+                    format!("Since this shot: {}", DUMMY_HP - tb.dummy_hp)
+                );
+            }
+        }
+        assert!(hits.len() > 1 && tb.dummy_hp > 0, "{hits:?}");
+        let hp = tb.dummy_hp;
+        let tick = tb.sim.as_ref().unwrap().tick_count();
+        tb.fire_at(t, &book, 0, 118, 82);
+        assert_eq!(tb.sim.as_ref().unwrap().tick_count(), tick + 1);
+        assert_eq!(tb.shot.as_ref().unwrap().start_hp, hp);
+        for _ in 0..SETTLE_TICKS {
+            tb.step_one_tick();
+        }
+        assert!(tb.dummy_hp < hp);
+        assert_eq!(
+            tb.status(),
+            format!("Since this shot: {}", hp - tb.dummy_hp)
+        );
+
+        // Same shortcut, different runes. The opening cast after the
+        // edit must have a fresh dummy even if an old pool was active.
+        let mut shell = super::super::core::new_shell(crate::play::Mode::Real, false);
+        shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
+        let (draft, slot) = shell.model.forge_preview();
+        assert_eq!(slot, 0);
+        assert_ne!(draft.spells[0], book.spells[0]);
+        let mut images = Assets::<Image>::default();
+        let mut fonts = Assets::<Font>::default();
+        let theme = Theme::load(&crate::fonts::Fonts::add(&mut fonts), &mut images);
+        tb.update(&shell.model, None, 0., &theme, &mut images);
+        assert_eq!(tb.shot.as_ref().unwrap().start_hp, DUMMY_HP);
+        assert_eq!(tb.dummy_hp, DUMMY_HP);
+        assert!(tb.sim.as_ref().unwrap().tick_count() < tick);
+    }
+
+    #[test]
+    fn a_live_trap_is_waiting_but_an_old_one_cannot_answer_for_a_new_shot() {
+        let cat = crate::play::real_catalog();
+        let t = &cat.tables;
+        let mut book = t.default_spellbook.clone();
+        book.spells[0] = content::starter::recipe(t, 0, "ball when_near gas explosive").unwrap();
+        let mut tb = LiveTestbox::default();
+        tb.reset(t, &book, 0);
+        tb.fire_at(t, &book, 0, 66, 92);
+        // Hold the dummy still to inspect the armed sensor.
+        for _ in 0..45 {
+            tb.step_sim_only(TickInput::default());
+        }
+        assert_eq!(tb.status(), "Lying in wait");
+        tb.fire_at(t, &book, 0, 110, 30);
+        assert_eq!(tb.status(), "No damage yet");
+        tb.reset(t, &book, 0);
+        assert_eq!(tb.status(), "Click to fire");
+        book.spells[0] = content::starter::recipe(t, 0, "gas").unwrap();
+        tb.reset(t, &book, 0);
+        tb.cast_now(tb.last_aim, tb.last_power);
+        for _ in 0..SETTLE_TICKS {
+            tb.step_one_tick();
+        }
+        assert_eq!(tb.status(), "No damage");
+    }
+
+    #[test]
     fn live_testbox_fires_at_dummy_and_resets_cleanly() {
         let cat = crate::play::real_catalog();
         let tables = &cat.tables;
@@ -1730,7 +1892,7 @@ mod tests {
         let mut saw_body_or_event = false;
         for _ in 0..90 {
             tb.step_one_tick();
-            if !tb.trails.is_empty() || !tb.rings.is_empty() || tb.last_hit_dmg.is_some() {
+            if !tb.trails.is_empty() || !tb.rings.is_empty() || tb.dummy_hp < DUMMY_HP {
                 saw_body_or_event = true;
             }
         }
@@ -1744,7 +1906,7 @@ mod tests {
         assert!(tb.sim.is_some());
         tb.reset(tables, book, 0);
         assert_eq!(tb.dummy_hp, DUMMY_HP);
-        assert_eq!(tb.last_hit_dmg, None);
+        assert!(tb.shot.is_none());
     }
 
     #[test]

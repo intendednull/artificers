@@ -14,10 +14,11 @@ use std::collections::BTreeSet;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiScale};
 use bevy::window::PrimaryWindow;
-use ui::{LayoutMode, QaId, Tooltip};
+use ui::{LayoutMode, QaId, Tooltip, UiAction};
 
 use super::core::{self, SafeAreaInsets};
 use super::theme::Theme;
+use super::view::{Hit, LAYER_TIP, QaTag};
 
 /// Desktop hover delay before opening a cold tooltip (must stay `<= 60 ms`).
 pub const DESKTOP_HOVER_DELAY_MS: f32 = 55.0;
@@ -28,21 +29,30 @@ pub const DESKTOP_WARM_MS: f32 = 180.0;
 pub const MOBILE_LONG_PRESS_MS: f32 = 500.0;
 /// Auto-dismiss timer for the mobile inspect strip (`4.0 s`).
 pub const MOBILE_DISMISS_MS: f32 = 4000.0;
+/// With the Add button in it there is something to read and then to press.
+const MOBILE_ADD_DISMISS_MS: f32 = 9000.0;
 /// Maximum finger movement before a mobile touch is treated as a drag instead of a long-press.
 const MOBILE_MOVE_SLOP_PX: f32 = 14.0;
 
 const CARD_MAX_W: f32 = 324.0;
 const EDGE_MARGIN: f32 = 8.0;
+/// What `replay::spawn_cast_log_panel` keeps free at the right of the match summary's cast log on a desktop.
+pub(super) const LOG_MARGIN: f32 = 48.;
 const ANCHOR_GAP: f32 = 8.0;
 
 /// Keeps text rendered in Bevy's built-in `FiraMono-subset.ttf` strictly inside ASCII glyphs
 /// so typographic separators never draw missing-glyph tofu boxes.
-fn mono_ascii(s: &str) -> String {
+pub(super) fn mono_ascii(s: &str) -> String {
     s.replace('·', "|")
         .replace(['—', '–'], "-")
         .replace('…', "...")
         .replace('→', "->")
         .replace('×', "x")
+        .replace(['‘', '’'], "'")
+        .replace(['“', '”'], "\"")
+        .replace('−', "-")
+        .replace('›', ">")
+        .replace('≥', ">=")
 }
 
 /// Visible `QaTag` nodes carrying a `Tooltip`, in paint order (topmost last), window logical px.
@@ -52,6 +62,11 @@ fn mono_ascii(s: &str) -> String {
 pub struct TooltipTargets(pub Vec<(Rect, u8, QaId)>);
 
 impl TooltipTargets {
+    /// Where that node is on the screen.
+    fn of(&self, id: &QaId) -> Option<Rect> {
+        self.0.iter().find(|(_, _, t)| t == id).map(|(r, _, _)| *r)
+    }
+
     pub fn at(&self, p: Vec2) -> Option<(Rect, QaId)> {
         self.0
             .iter()
@@ -99,7 +114,9 @@ pub struct TooltipState {
     /// Touch finger IDs that triggered a mobile long-press inspect strip; consumed on finger
     /// release/cancel by `input::pointer_and_keys` so lifting the finger never fires `UiAction::Click`.
     suppressed_touch_fingers: BTreeSet<u64>,
-    shown_key: Option<(QaId, Tooltip, LayoutMode)>,
+    shown_key: Option<(QaId, Tooltip, LayoutMode, bool)>,
+    /// Where the card lies, window logical px.
+    shown_at: Rect,
 }
 
 impl TooltipState {
@@ -110,7 +127,7 @@ impl TooltipState {
             id,
             tooltip,
             rect,
-            remaining_ms: MOBILE_DISMISS_MS,
+            remaining_ms: MOBILE_ADD_DISMISS_MS,
         });
     }
 
@@ -206,7 +223,7 @@ pub fn update(
     let ui_scale = scale.0.max(0.01);
     let ui_vp = win_vp / ui_scale;
 
-    let (layout, safe_area, open_select, desired) = core::with(|c| {
+    let (layout, safe_area, open_select, desired, asked) = core::with(|c| {
         let snap = c.shell.snapshot_arc();
         let layout = snap.layout;
         let safe_area = c.safe_area;
@@ -216,6 +233,11 @@ pub fn update(
         let step_dt_ms = if c.manual_clock { 16.0 } else { dt_ms };
 
         let inspect = c.inspect_on_release.take();
+        // The card in the library that was tapped or clicked: its explanation has the Add button.
+        let mut asked = (snap.nodes)
+            .contains_key(&ui::ids::BTN_CRAFT_ADD_RUNE.id())
+            .then(|| c.shell.model.asked_card().cloned())
+            .flatten();
         let desired: Option<(QaId, Tooltip, Rect)> = match layout {
             LayoutMode::Desktop => {
                 state.touch_hold = None;
@@ -238,7 +260,26 @@ pub fn update(
                     state.warm_ms = DESKTOP_WARM_MS;
                     quiet = false;
                 }
-                if open_select || quiet || mouse.pressed(MouseButton::Left) {
+                // After a click it stays, so that the pointer can go to the button, until the pointer
+                // points at another thing with an explanation.
+                if let Some(id) = &asked {
+                    let left = window.cursor_position().is_some_and(|p| {
+                        !state.shown_at.contains(p)
+                            && !mouse.pressed(MouseButton::Left)
+                            && targets.at(p).is_some_and(|(_, other)| other != *id)
+                    });
+                    if left || open_select || targets.of(id).is_none() {
+                        c.act(UiAction::Inspect(None));
+                        asked = None;
+                    }
+                }
+                if let Some(id) = &asked
+                    && let Some(rect) = targets.of(id)
+                    && let Some(tip) = snap.nodes.get(id).and_then(|n| n.tooltip.clone())
+                {
+                    state.warm_ms = DESKTOP_WARM_MS;
+                    Some((id.clone(), tip, rect))
+                } else if open_select || quiet || mouse.pressed(MouseButton::Left) {
                     state.hover_id = None;
                     state.hover_ms = 0.0;
                     None
@@ -317,11 +358,19 @@ pub fn update(
                                 let id = hold.id.clone();
                                 let rect = hold.rect;
                                 state.suppressed_touch_fingers.insert(finger);
+                                let card = id.as_str().starts_with("card.craft.rune.");
+                                if card {
+                                    c.act(UiAction::Inspect(Some(id.clone())));
+                                }
                                 state.mobile_active = Some(MobileInspect {
                                     id,
                                     tooltip: tip,
                                     rect,
-                                    remaining_ms: MOBILE_DISMISS_MS,
+                                    remaining_ms: if card {
+                                        MOBILE_ADD_DISMISS_MS
+                                    } else {
+                                        MOBILE_DISMISS_MS
+                                    },
                                 });
                             }
                         }
@@ -340,6 +389,17 @@ pub fn update(
                         state.mobile_active = None;
                     }
                 }
+                // Add was pressed, or the strip went by itself: the two go together.
+                let asked_now = c.shell.model.asked_card().cloned();
+                match &state.mobile_active {
+                    Some(a) if a.id.as_str().starts_with("card.craft.rune.") => {
+                        if asked_now.is_none() && snap.nodes.get(&a.id).is_some_and(|n| n.enabled) {
+                            state.mobile_active = None;
+                        }
+                    }
+                    _ if asked_now.is_some() => c.act(UiAction::Inspect(None)),
+                    _ => {}
+                }
 
                 state
                     .mobile_active
@@ -351,13 +411,16 @@ pub fn update(
         c.active_tooltip = desired
             .as_ref()
             .map(|(id, tip, _)| format!("{id}: {}", tip.title));
-        (layout, safe_area, open_select, desired)
+        (layout, safe_area, open_select, desired, asked)
     });
 
     let _ = open_select;
     let Some((id, mut tip, anchor_win)) = desired else {
         if *vis != Visibility::Hidden {
             *vis = Visibility::Hidden;
+            // Hidden nodes still take taps, and the Add button would lie over the library unseen.
+            commands.entity(root_entity).despawn_children();
+            state.shown_key = None;
         }
         return;
     };
@@ -383,7 +446,8 @@ pub fn update(
             .into(),
         );
     }
-    let key = (id.clone(), tip.clone(), layout);
+    let add = asked.as_ref() == Some(&id);
+    let key = (id.clone(), tip.clone(), layout, add);
     let content_changed = state.shown_key.as_ref() != Some(&key);
     if content_changed {
         state.shown_key = Some(key);
@@ -428,6 +492,9 @@ pub fn update(
                 None
             });
             build_tooltip_contents(card, &theme, &tip, compact, icon);
+            if add {
+                add_button(card, &theme, compact);
+            }
         });
     }
 
@@ -441,10 +508,15 @@ pub fn update(
     let pos = if compact {
         clamp_mobile_strip_pos(anchor_ui, measured, ui_vp, safe_area)
     } else {
-        clamp_desktop_pos(anchor_ui, measured, ui_vp)
+        clamp_desktop_pos(&id, anchor_ui, measured, ui_vp)
     };
     node.left = Val::Px(pos.x.round());
     node.top = Val::Px(pos.y.round());
+    // With the gap to the card, which the pointer crosses on its way to the button.
+    state.shown_at = Rect::from_corners(
+        (pos - ANCHOR_GAP) * ui_scale,
+        (pos + measured + ANCHOR_GAP) * ui_scale,
+    );
     if *vis != Visibility::Visible {
         *vis = Visibility::Visible;
     }
@@ -477,9 +549,27 @@ fn estimate_card_size(tip: &Tooltip, compact: bool, viewport_w: f32) -> Vec2 {
 }
 
 /// Computes a clamped top-left position for a Desktop hover tooltip card (`UI-8` safe).
-pub fn clamp_desktop_pos(anchor: Rect, card_size: Vec2, viewport: Vec2) -> Vec2 {
+pub fn clamp_desktop_pos(id: &QaId, anchor: Rect, card_size: Vec2, viewport: Vec2) -> Vec2 {
     let max_x = (viewport.x - card_size.x - EDGE_MARGIN).max(EDGE_MARGIN);
     let max_y = (viewport.y - card_size.y - EDGE_MARGIN).max(EDGE_MARGIN);
+
+    // Below the cast log are the buttons and above it the scores. Beside it the card may lie over the
+    // last few pixels of the log, which no line reaches.
+    let right = anchor.max.x + ANCHOR_GAP;
+    if *id == ui::ids::PANEL_POST_CAST_LOG.id() && right - max_x <= LOG_MARGIN {
+        let y = anchor.max.y - card_size.y;
+        return Vec2::new(right.min(max_x), y.clamp(EDGE_MARGIN, max_y));
+    }
+    // Above the scores are the winner and title. Open beside the table
+    // if there is room, otherwise below its right edge.
+    if *id == ui::ids::LIST_POST_STATS.id() {
+        let y = if right <= max_x {
+            anchor.min.y
+        } else {
+            anchor.max.y + ANCHOR_GAP
+        };
+        return Vec2::new(right.clamp(EDGE_MARGIN, max_x), y.clamp(EDGE_MARGIN, max_y));
+    }
 
     let above_y = anchor.min.y - card_size.y - ANCHOR_GAP;
     let y = if above_y >= EDGE_MARGIN {
@@ -547,6 +637,43 @@ fn chip_color(t: &Theme, chip: &str) -> Color {
     } else {
         t.parchment
     }
+}
+
+/// Does what the card does on a second tap, for whoever doesn't know about that.
+fn add_button(card: &mut ChildSpawnerCommands, t: &Theme, compact: bool) {
+    let id = ui::ids::BTN_CRAFT_ADD_RUNE.id();
+    card.spawn((
+        Node {
+            align_self: AlignSelf::FlexEnd,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            column_gap: Val::Px(8.),
+            min_width: Val::Px(if compact { 120. } else { 96. }),
+            min_height: Val::Px(if compact { 44. } else { 30. }),
+            flex_shrink: 0.,
+            border: UiRect::all(Val::Px(1.)),
+            ..default()
+        },
+        BackgroundColor(t.brass_bright),
+        BorderColor::all(t.brass),
+        QaTag(id.clone()),
+        Hit::Node(id),
+        LAYER_TIP,
+    ))
+    .with_children(|b| {
+        b.spawn((
+            Text::new("Add"),
+            t.body_font_px(if compact { 15. } else { 14. }),
+            TextColor(t.void),
+        ));
+        if !compact {
+            b.spawn((
+                Text::new("Enter"),
+                t.mono_font(10.),
+                TextColor(t.void.with_alpha(0.7)),
+            ));
+        }
+    });
 }
 
 fn build_tooltip_contents(
@@ -697,20 +824,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_score_tip_leaves_the_winner_above_the_table_visible() {
+        let scores = Rect::new(300., 264., 980., 394.);
+        let card = Vec2::new(CARD_MAX_W, 150.);
+        for width in [1280., 1600.] {
+            let vp = Vec2::new(width, 720.);
+            let p = clamp_desktop_pos(&ui::ids::LIST_POST_STATS.id(), scores, card, vp);
+            assert!(p.y >= scores.min.y);
+            assert!(p.x >= scores.max.x || p.y >= scores.max.y);
+            assert!(p.x + card.x <= vp.x - EDGE_MARGIN && p.y + card.y <= vp.y - EDGE_MARGIN);
+            // The log's card ends where the log does, so the buttons below stay free.
+            let log = Rect::new(300., 402., 980., 519.);
+            let p = clamp_desktop_pos(&ui::ids::PANEL_POST_CAST_LOG.id(), log, card, vp);
+            assert!(
+                p.x >= log.max.x - LOG_MARGIN && p.y + card.y <= log.max.y,
+                "{p:?}"
+            );
+            assert!(p.x + card.x <= vp.x - EDGE_MARGIN);
+        }
+    }
+
+    #[test]
     fn desktop_tooltip_clamps_inside_viewport_on_all_edges() {
         let vp = Vec2::new(1280.0, 720.0);
         let card = Vec2::new(300.0, 120.0);
 
         // Top-left corner: flips below anchor and stays >= EDGE_MARGIN.
         let top_left = Rect::from_corners(Vec2::new(4.0, 4.0), Vec2::new(60.0, 32.0));
-        let p = clamp_desktop_pos(top_left, card, vp);
+        let p = clamp_desktop_pos(&ui::ids::BTN_HUD_UTILITY.id(), top_left, card, vp);
         assert!(p.x >= EDGE_MARGIN && p.x + card.x <= vp.x - EDGE_MARGIN);
         assert!(p.y >= top_left.max.y);
         assert!(p.y + card.y <= vp.y - EDGE_MARGIN);
 
         // Bottom-right corner: stays above anchor and clamped left of right edge.
         let bot_right = Rect::from_corners(Vec2::new(1220.0, 680.0), Vec2::new(1276.0, 716.0));
-        let p = clamp_desktop_pos(bot_right, card, vp);
+        let p = clamp_desktop_pos(&ui::ids::BTN_HUD_UTILITY.id(), bot_right, card, vp);
         assert!(p.x >= EDGE_MARGIN && p.x + card.x <= vp.x - EDGE_MARGIN);
         assert!(p.y >= EDGE_MARGIN && p.y + card.y <= bot_right.min.y);
     }

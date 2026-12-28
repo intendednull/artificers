@@ -28,6 +28,41 @@ const CLEAR: i32 = 48;
 const STROLL: u32 = 90;
 const BITE: i32 = 10;
 
+/// Why a cast didn't do its job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobMiss {
+    /// The spell can't be cast now.
+    NotReady,
+    /// No aim ends where this job could be done.
+    NoPlace,
+    /// It cost the caster more than the entrant's risk allows.
+    TooCostly { lost: i32, dealt: i32 },
+    /// The caster fell.
+    Fell,
+    /// A move that ended this near where it began.
+    StillHere(i32),
+    /// A move into something harmful.
+    IntoDanger,
+    /// A move to a place no better: as many rivals see it, and it is no closer to the distances asked for.
+    NoBetter,
+    /// The rival's line to the caster is as open as before.
+    StillSeen,
+    /// Health a rival loses by walking about, and by standing still.
+    Harmless { walking: i32, standing: i32 },
+}
+
+/// One cast played forward for a job.
+#[derive(Clone, Copy, Debug)]
+pub struct JobTrial {
+    pub aim: i32,
+    pub power: u8,
+    /// Where the first ray ends, and how far that is from the nearest rival.
+    pub end: Px,
+    pub from_rival: i32,
+    /// `None` if it did its job.
+    pub miss: Option<JobMiss>,
+}
+
 struct Aim {
     aim: i32,
     power: u8,
@@ -118,41 +153,49 @@ fn wish(
     }
 }
 
-/// Whether the cast that led from `before` to `after` did its job.
-fn worked(
+/// What was wrong with the cast that led from `before` to `after`, if it didn't do its job.
+fn miss(
     before: &Sim,
     after: &Sim,
     script: &LeagueStrategy,
     me: &ArtificerView,
     job: Job,
-) -> bool {
-    let Some(now) = after.artificers().into_iter().find(|a| a.id == me.id) else {
-        return false;
+) -> Option<JobMiss> {
+    let now = after.artificers().into_iter().find(|a| a.id == me.id);
+    let Some(now) = now.filter(|a| a.alive && a.hp > 0) else {
+        return Some(JobMiss::Fell);
     };
-    if !now.alive || now.hp == 0 {
-        return false;
-    }
     let (was, foes) = (rivals(before, me), rivals(after, me));
     match job {
         Job::Move => {
             let lines = |s: &Sim, f: &[ArtificerView], at: Px| open_lines(s, f, at);
-            gap(me.pos, now.pos) >= ELSEWHERE
-                && world::danger(after, &now).is_none()
-                && (lines(after, &foes, now.pos) < lines(before, &was, me.pos)
-                    || outside(script, &foes, now.pos) + 8 < outside(script, &was, me.pos)
-                    || world::danger(before, me).is_some())
+            let far = gap(me.pos, now.pos);
+            if far < ELSEWHERE {
+                return Some(JobMiss::StillHere(far));
+            }
+            if world::danger(after, &now).is_some() {
+                return Some(JobMiss::IntoDanger);
+            }
+            let better = lines(after, &foes, now.pos) < lines(before, &was, me.pos)
+                || outside(script, &foes, now.pos) + 8 < outside(script, &was, me.pos)
+                || world::danger(before, me).is_some();
+            (!better).then_some(JobMiss::NoBetter)
         }
         // The line is cut now, and the ground as it was before would not have cut it.
-        Job::Wall => foes.iter().any(|f| {
+        Job::Wall => (!foes.iter().any(|f| {
             line_of_sight(after, f.pos, now.pos).is_some()
                 && line_of_sight(before, f.pos, now.pos).is_none()
-        }),
-        Job::Trap => catches(after, me.id),
+        }))
+        .then_some(JobMiss::StillSeen),
+        Job::Trap => {
+            let (walking, standing) = bite(after, me.id);
+            (walking - standing < BITE).then_some(JobMiss::Harmless { walking, standing })
+        }
     }
 }
 
-/// Whether the next rival to move loses clearly more by walking about than by standing still.
-fn catches(after: &Sim, owner: ArtificerId) -> bool {
+/// Health the next rival to move loses by walking about, the costlier way, and by standing still.
+fn bite(after: &Sim, owner: ArtificerId) -> (i32, i32) {
     let mut sim = after.clone();
     let mut events = Vec::new();
     let mut wait = 0;
@@ -160,14 +203,14 @@ fn catches(after: &Sim, owner: ArtificerId) -> bool {
         match sim.needs() {
             Needs::Input(_) => match sim.turn().active_artificer {
                 Some(id) if id != owner => break id,
-                _ => return false,
+                _ => return (0, 0),
             },
             Needs::Nothing if wait < 900 => {
                 sim.tick(TickInput::default(), &mut events);
                 events.clear();
                 wait += 1;
             }
-            _ => return false,
+            _ => return (0, 0),
         }
     };
     let health = |s: &Sim| {
@@ -191,10 +234,9 @@ fn catches(after: &Sim, owner: ArtificerId) -> bool {
         }
         health(&s)
     };
-    let still = left(0);
-    [buttons::LEFT, buttons::RIGHT]
-        .into_iter()
-        .any(|keys| still - left(keys) >= BITE)
+    let from = health(&sim);
+    let walking = left(buttons::LEFT).min(left(buttons::RIGHT));
+    (from - walking, from - left(0))
 }
 
 /// The first shortcut in the entrant's order whose job is wanted `now` and works, with the entrant's own
@@ -213,20 +255,88 @@ pub(super) fn find(
         if book.slot(slot).is_none() || check_cast(sim, info, me.id, slot).is_err() {
             continue;
         }
-        let mut all: Vec<(i32, Aim)> = aims(sim, me, slot)
-            .into_iter()
-            .filter_map(|a| Some((wish(sim, script, me, &foes, job, a.end)?, a)))
-            .collect();
-        all.sort_by_key(|(w, a)| (*w, a.aim, a.power));
-        all.truncate(TRIES);
-        for (_, a) in all {
+        for a in best(sim, script, me, &foes, slot, job) {
             let step = guided::job_cast(script, slot, a.aim, a.power);
-            let (after, lost, dealt) = guided::play(sim, info, me, step);
-            let fine = script.risk.is_none_or(|r| r.takes(lost, dealt));
-            if fine && worked(sim, &after, script, me, job) {
+            if attempt(sim, info, script, me, job, step).is_none() {
                 return Some((when, step));
             }
         }
     }
     None
+}
+
+/// The aims of one shortcut worth playing forward, best first.
+fn best(
+    sim: &Sim,
+    script: &LeagueStrategy,
+    me: &ArtificerView,
+    foes: &[ArtificerView],
+    slot: u8,
+    job: Job,
+) -> Vec<Aim> {
+    let mut all: Vec<(i32, Aim)> = aims(sim, me, slot)
+        .into_iter()
+        .filter_map(|a| Some((wish(sim, script, me, foes, job, a.end)?, a)))
+        .collect();
+    all.sort_by_key(|(w, a)| (*w, a.aim, a.power));
+    all.truncate(TRIES);
+    all.into_iter().map(|(_, a)| a).collect()
+}
+
+/// Plays one cast forward. What was wrong with it, or `None` if it did its job for a price the entrant pays.
+fn attempt(
+    sim: &Sim,
+    info: &MatchInfo,
+    script: &LeagueStrategy,
+    me: &ArtificerView,
+    job: Job,
+    step: Step,
+) -> Option<JobMiss> {
+    let (after, lost, dealt) = guided::play(sim, info, me, step);
+    if !script.risk.is_none_or(|r| r.takes(lost, dealt)) {
+        return Some(JobMiss::TooCostly { lost, dealt });
+    }
+    miss(sim, &after, script, me, job)
+}
+
+/// Every cast the script would consider for the job of `slot`, for whoever wants to know why it does none.
+pub(super) fn trials(
+    sim: &Sim,
+    info: &MatchInfo,
+    script: &LeagueStrategy,
+    book: &Spellbook,
+    me: &ArtificerView,
+    slot: u8,
+) -> Result<Vec<JobTrial>, JobMiss> {
+    let Some(&assignment) = script.jobs.get(usize::from(slot)) else {
+        return Err(JobMiss::NotReady);
+    };
+    let Some((job, _)) = assignment else {
+        return Ok(Vec::new());
+    };
+    if book.slot(slot).is_none() || check_cast(sim, info, me.id, slot).is_err() {
+        return Err(JobMiss::NotReady);
+    }
+    let foes = rivals(sim, me);
+    let all = best(sim, script, me, &foes, slot, job);
+    if all.is_empty() {
+        return Err(JobMiss::NoPlace);
+    }
+    Ok(all
+        .into_iter()
+        .map(|a| JobTrial {
+            aim: a.aim,
+            power: a.power,
+            end: a.end,
+            from_rival: foes.iter().map(|f| gap(f.pos, a.end)).min().unwrap_or(0),
+            miss: attempt(
+                sim,
+                info,
+                script,
+                me,
+                job,
+                guided::job_cast(script, slot, a.aim, a.power),
+            ),
+        })
+        .collect())
 }

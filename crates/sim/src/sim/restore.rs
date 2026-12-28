@@ -108,6 +108,7 @@ struct StateTail {
     turn: TurnState,
     live: Option<LiveState>,
     gas: Option<GasField>,
+    rig: Option<super::rig::Rig>,
 }
 
 /// Pre-sizes `Vec<Cell>` to the exact validated grid size instead of letting `serde`'s 4096-capped
@@ -270,6 +271,7 @@ impl Sim {
             turn: tail.turn,
             live: tail.live,
             gas: tail.gas,
+            rig: tail.rig,
         };
 
         validate_state(&tables, &state)?;
@@ -321,6 +323,12 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
     if s.cells.len() != n_cells
         || s.woken.0.len() != chunks
         || !s.woken.on_grid(s.w, s.h, s.w.div_ceil(CHUNK))
+    {
+        return Err(RestoreError::Malformed);
+    }
+
+    if let Some(rig) = &s.rig
+        && !rig.valid(tables, (s.w, s.h))
     {
         return Err(RestoreError::Malformed);
     }
@@ -382,7 +390,8 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
 
     // 5. TurnState.
     let t = &s.turn;
-    if usize::from(t.active_seat) >= MAX_SEATS
+    if (t.walk_dummies && (!is_sandbox || s.live.as_ref().is_some_and(|l| l.lab_walk)))
+        || usize::from(t.active_seat) >= MAX_SEATS
         || (!is_open_sandbox && s.seats > 0 && t.active_seat >= s.seats)
         || (t.active_artificer != NONE && !s.artificers.iter().any(|w| w.id == t.active_artificer))
         || (t.removed & !SEAT_MASK_ALL) != 0
@@ -1246,6 +1255,14 @@ mod tests {
             snap.state.live.as_mut().unwrap().lab_walk = true
         });
         assert_eq!(switched.unwrap_err(), RestoreError::Malformed);
+    }
+
+    #[test]
+    fn a_live_trial_cannot_restore_the_practice_walker() {
+        let t = Arc::new(Tables::minimal());
+        let live = base_live(&t);
+        let altered = round_trip_mutated(&t, &live, |snap| snap.state.turn.walk_dummies = true);
+        assert_eq!(altered.unwrap_err(), RestoreError::Malformed);
     }
 
     #[test]

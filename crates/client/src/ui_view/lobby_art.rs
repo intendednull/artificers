@@ -397,7 +397,7 @@ mod tests {
         for (map, book, expected) in [
             ("The Drowned Apothecary", "Ignis", "Aim straight at them"),
             ("Gallows Bridges", "Ignis", "Try 57° · 100%"),
-            ("Skyforge Aqueducts", "Vial", "Try 23° · 100%"),
+            ("Skyforge Aqueducts", "Vial", "Try 24° · 100%"),
             ("Skyforge Aqueducts", "Geoclast", "Try 24° · 100%"),
             ("Mossfall Vale", "Geoclast", "Drain the pond"),
             ("Helix Laboratory", "Ignis", "Break a vessel"),
@@ -493,8 +493,14 @@ mod tests {
             ("Volta", ["Arc", "Ice Pen", "Wire Cutter"]),
             ("Vial", ["Acid Trail", "Springboard", "Solvent"]),
             ("Geoclast", ["Drill Bit", "Stone Brush", "Breach"]),
-            ("Zephyr", ["Shock Fog", "Updraft", "Scouring Mist"]),
+            ("Zephyr", ["Shock Fog", "Updraft", "Storm Dart"]),
         ] {
+            if name == "Zephyr" {
+                sh.act(UiAction::Select {
+                    id: ids::SELECT_LOBBY_MAP.id(),
+                    option: "Crystal Conduit".into(),
+                });
+            }
             sh.act(UiAction::Select {
                 id: ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap(),
                 option: format!("{name} · ready-made"),
@@ -502,6 +508,10 @@ mod tests {
             let book = sh.model.lobby_book().unwrap();
             assert_eq!(book.name, name);
             let tips = sh.model.lobby_openers().unwrap();
+            if name == "Zephyr" {
+                assert_eq!(tips[2].role, "Bolt");
+                assert_eq!(tips[2].tip, "Charge a pool");
+            }
             for (hint, expected) in tips.iter().zip(expected) {
                 let (spell, _) = book.slot(hint.slot).unwrap();
                 assert_eq!(cat.spell_name_at(book, hint.slot), Some(expected));
@@ -510,6 +520,23 @@ mod tests {
                     expected
                 );
                 assert!(!sim::legacy_ultimate(&cat.tables, &spell.0));
+            }
+            if name == "Zephyr" {
+                sh.act(UiAction::Select {
+                    id: ids::SELECT_LOBBY_MAP.id(),
+                    option: "Cinder Rail".into(),
+                });
+                assert_eq!(
+                    sh.model.lobby_openers().unwrap()[2].tip,
+                    "Aim above the rival"
+                );
+                let mut live = sh.model.room().unwrap().lobby.clone();
+                live.config.mode = sim::MatchMode::Live;
+                sh.act(UiAction::LobbyChanged(Box::new(live)));
+                assert_eq!(
+                    sh.model.lobby_openers().unwrap()[2].tip,
+                    "Fire into Shock Fog"
+                );
             }
         }
     }

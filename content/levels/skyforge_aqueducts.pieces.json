@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "pieces": [
+    {
+      "name": "East powder bridge",
+      "mask": {
+        "at": [
+          320,
+          136
+        ],
+        "rows": [
+          "................wwwwwwwwwwwwwwwwwwwwwwww..................",
+          "................wwwwwwwwwwwwwwwwwwwwwwww..................",
+          "................wwggggggggggggggggggggww..................",
+          "................wwggggggggggggggggggggww..................",
+          "................wwggggggggggggggggggggww..................",
+          "................wwggggggggggggggggggggww..................",
+          "................wwggggggggggggggggggggww..................",
+          "................wwggggggggggggggggggggww..................",
+          "................wwggggggggggggggggggggww..................",
+          "................wwggggggggggggggggggggww..................",
+          "................wwggggggggggggggggggggww..................",
+          "................wwggggggggggggggggggggww..................",
+          "................wwggggggggggggggggggggww..................",
+          "................wwggggggggggggggggggggww..................",
+          "................wwggggggggggggggggggggww..................",
+          "................wwggggggggggggggggggggww............wwwwww",
+          "................wwwwwwwwwwwwwwwwwwwwwwww....wwwwwwwwwwwwww",
+          "................wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "............wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "wwwwwwwwwww.wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww......",
+          "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww..............",
+          "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww.......................",
+          "wwwwwwwwwwww..............................................",
+          "...........w.............................................."
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            378,
+            150
+          ],
+          "rows": [
+            "wwwwww",
+            "wwwwww",
+            "wwwwww",
+            "wwwwww"
+          ],
+          "anchor": "right"
+        },
+        {
+          "at": [
+            314,
+            155
+          ],
+          "rows": [
+            "wwwwww",
+            "wwwwww",
+            "wwwwww",
+            "wwwwww"
+          ],
+          "anchor": "left"
+        }
+      ],
+      "cargo": "g",
+      "fragile": true
+    },
+    {
+      "name": "West powder bridge",
+      "mask": {
+        "at": [
+          134,
+          136
+        ],
+        "rows": [
+          "..................wwwwwwwwwwwwwwwwwwwwwwww................",
+          "..................wwwwwwwwwwwwwwwwwwwwwwww................",
+          "..................wwggggggggggggggggggggww................",
+          "..................wwggggggggggggggggggggww................",
+          "..................wwggggggggggggggggggggww................",
+          "..................wwggggggggggggggggggggww................",
+          "..................wwggggggggggggggggggggww................",
+          "..................wwggggggggggggggggggggww................",
+          "..................wwggggggggggggggggggggww................",
+          "..................wwggggggggggggggggggggww................",
+          "..................wwggggggggggggggggggggww................",
+          "..................wwggggggggggggggggggggww................",
+          "..................wwggggggggggggggggggggww................",
+          "..................wwggggggggggggggggggggww................",
+          "..................wwggggggggggggggggggggww................",
+          "wwwwww............wwggggggggggggggggggggww................",
+          "wwwwwwwwwwwwww....wwwwwwwwwwwwwwwwwwwwwwww................",
+          "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww................",
+          "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww............",
+          "......wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww.wwwwwwwwwww",
+          "..............wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          ".......................wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "..............................................wwwwwwwwwwww",
+          "..............................................w..........."
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            128,
+            150
+          ],
+          "rows": [
+            "wwwwww",
+            "wwwwww",
+            "wwwwww",
+            "wwwwww"
+          ],
+          "anchor": "left"
+        },
+        {
+          "at": [
+            192,
+            155
+          ],
+          "rows": [
+            "wwwwww",
+            "wwwwww",
+            "wwwwww",
+            "wwwwww"
+          ],
+          "anchor": "right"
+        }
+      ],
+      "cargo": "g",
+      "fragile": true
+    }
+  ]
+}

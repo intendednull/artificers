@@ -77,6 +77,7 @@ fn play(map: &str, title: &str, n: u64) -> String {
                         DamageCause::Status { .. } => "status",
                         DamageCause::Inferno => "fire",
                         DamageCause::Tide => "tide",
+                        DamageCause::Crush => "crush",
                         DamageCause::Fall | DamageCause::Slam => "fall",
                         _ => "spells",
                     };

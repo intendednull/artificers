@@ -1,0 +1,415 @@
+{
+  "version": 1,
+  "pieces": [
+    {
+      "name": "East oil light 160",
+      "mask": {
+        "at": [
+          347,
+          68
+        ],
+        "rows": [
+          "...CCC...",
+          "...CCC...",
+          "...CoC...",
+          "CCCCoCCCC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CCCCCCCCC"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            351,
+            46
+          ],
+          "rows": [
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "o",
+      "fragile": true
+    },
+    {
+      "name": "West oil light 160",
+      "mask": {
+        "at": [
+          156,
+          68
+        ],
+        "rows": [
+          "...CCC...",
+          "...CCC...",
+          "...CoC...",
+          "CCCCoCCCC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CCCCCCCCC"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            159,
+            46
+          ],
+          "rows": [
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "o",
+      "fragile": true
+    },
+    {
+      "name": "East oil light 215",
+      "mask": {
+        "at": [
+          292,
+          52
+        ],
+        "rows": [
+          "...CCC...",
+          "...CCC...",
+          "...CoC...",
+          "CCCCoCCCC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CCCCCCCCC"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            296,
+            33
+          ],
+          "rows": [
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "o",
+      "fragile": true
+    },
+    {
+      "name": "West oil light 215",
+      "mask": {
+        "at": [
+          211,
+          52
+        ],
+        "rows": [
+          "...CCC...",
+          "...CCC...",
+          "...CoC...",
+          "CCCCoCCCC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CCCCCCCCC"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            214,
+            33
+          ],
+          "rows": [
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "o",
+      "fragile": true
+    },
+    {
+      "name": "East oil light 84",
+      "mask": {
+        "at": [
+          423,
+          164
+        ],
+        "rows": [
+          "...CCC...",
+          "...CCC...",
+          "...CoC...",
+          "CCCCoCCCC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CCCCCCCCC"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            427,
+            152
+          ],
+          "rows": [
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "o",
+      "fragile": true
+    },
+    {
+      "name": "West oil light 84",
+      "mask": {
+        "at": [
+          80,
+          164
+        ],
+        "rows": [
+          "...CCC...",
+          "...CCC...",
+          "...CoC...",
+          "CCCCoCCCC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CCCCCCCCC"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            83,
+            152
+          ],
+          "rows": [
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "o",
+      "fragile": true
+    },
+    {
+      "name": "East oil light 174",
+      "mask": {
+        "at": [
+          333,
+          164
+        ],
+        "rows": [
+          "...CCC...",
+          "...CCC...",
+          "...CoC...",
+          "CCCCoCCCC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CCCCCCCCC"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            337,
+            152
+          ],
+          "rows": [
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "o",
+      "fragile": true
+    },
+    {
+      "name": "West oil light 174",
+      "mask": {
+        "at": [
+          170,
+          164
+        ],
+        "rows": [
+          "...CCC...",
+          "...CCC...",
+          "...CoC...",
+          "CCCCoCCCC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CoooooooC",
+          "CCCCCCCCC"
+        ]
+      },
+      "supports": [
+        {
+          "at": [
+            173,
+            152
+          ],
+          "rows": [
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm",
+            "mm"
+          ],
+          "anchor": "top"
+        }
+      ],
+      "cargo": "o",
+      "fragile": true
+    }
+  ]
+}

@@ -73,6 +73,7 @@ fn flat_arena(t: &sim::Tables) -> Level {
         }
     }
     Level {
+        piece_set: None,
         w,
         h,
         cells,
