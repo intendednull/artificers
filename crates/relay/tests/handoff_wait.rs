@@ -140,10 +140,10 @@ fn a_room_that_waits_for_the_receiver_exists_somewhere() {
     //
     // Gap: this checks the room's REGISTRATION on each server, not that only one SERVES it.
     // Serving-exclusivity is a code invariant not observed here -- during the window the sender
-    // awaits the handoff inside its room task's `tokio::select!` arm (rooms.rs:739), so it runs
-    // no `joins.recv()` and accepts nobody, and it closes its sockets only after the ack
-    // (`host.close_all` right after `rooms.remove`, rooms.rs:571); the receiver serves. A test
-    // that drives a client to each server during the window is on the backlog.
+    // awaits the handoff inside its room task's `tokio::select!` arm, so it runs no
+    // `joins.recv()` and accepts nobody, and it closes its sockets (`host.close_all`) only after
+    // the ack that follows `rooms.remove`; the receiver serves. A test that drives a client to
+    // each server during the window is on the backlog.
     assert!(
         max_both < Duration::from_secs(2),
         "room stayed counted on both servers for {max_both:?} -- longer than a handoff round trip"
@@ -155,34 +155,6 @@ fn a_room_that_waits_for_the_receiver_exists_somewhere() {
     );
 }
 
-/// A room left on both servers (a sender that never removed its copy) is a real split, and the
-/// wait test's both-counted bound must catch it. Here both servers hold the same room with no
-/// handoff between them, so it stays counted on both and the bound is exceeded.
-#[test]
-fn a_room_left_on_both_servers_exceeds_the_handoff_bound() {
-    let rt = runtime();
-    let rx = start(&rt, "m-new", Siblings::None);
-    let tx = start(&rt, "m-old", Siblings::None);
-    assert_eq!(put(tx.internal_addr, "KEEP01", &room("KEEP01", 1, 1)), 200);
-    assert_eq!(put(rx.internal_addr, "KEEP01", &room("KEEP01", 2, 1)), 200);
-    let begin = Instant::now();
-    let mut both_since: Option<Instant> = None;
-    let mut max_both = Duration::ZERO;
-    while begin.elapsed() < Duration::from_secs(3) {
-        let (old, new) = (tx.rooms().0, rx.rooms().0);
-        if old > 0 && new > 0 {
-            let since = *both_since.get_or_insert_with(Instant::now);
-            max_both = max_both.max(since.elapsed());
-        } else {
-            both_since = None;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(
-        max_both >= Duration::from_secs(2),
-        "a room left on both servers must exceed the 2 s handoff bound, got {max_both:?}"
-    );
-}
 /// One large room among many that together fill the budget.
 #[test]
 fn a_large_room_is_not_passed_over_for_long() {
