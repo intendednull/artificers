@@ -9,6 +9,17 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**On top of v0.46.0 in the browser and on the server** (same `sim_id` and protocol, so no tag; desktop gets it with the next version):
+
+- **Whoever gives up online hears how the match ends, in a Live Trial too.** The summary says "You gave up · the match goes on" and offers Keep watching, and the real result follows. Before, a Live Trial left the room at once, and that line stayed for good.
+  Reloading the page brings them back as themselves, only to watch. Before, they came back without a seat, or in a bot's with the controls of a player. The summary counts their time up to the moment they left. A match outside the relay is still left at once: "You gave up before the end".
+- **An outdated page says "This page is out of date. Reload it to play online."** whatever the player was doing: making a room, joining by code, coming back to a seat, in a party, in a lobby or in a match. Making a room had blamed the connection, and coming back had said nothing. The seat is kept for the reload.
+  Two players who connect directly read that their versions differ and that both should reload.
+- **Errors of a direct connection can be seen on phones.** They began 79 px below the visible part of the window at 640x360, "Could not connect" too. Now they stand above the buttons and never scroll away.
+- **Gust Wave leaves the seventh spell free** on the smallest phones with cutouts: every spell keeps 44 px at 640x360.
+- **"Stole a life" stays clear of the display** while the camera zooms and while a card is rebuilt.
+- **Checks:** the tests of both fixes for giving up and outdated pages fail without them. Reviewed by Gemini 4 Neon, and the relay's part by a second Opus reader. Not tested: real phones and other browsers than Chromium.
+
 **On top of v0.46.0 on the server** (same `sim_id` and protocol, so no tag):
 
 - **The host role stays put when everybody has given up.** A host who gave up but is still connected keeps the role and goes on driving the bots; once they leave, it moves to somebody who is still there. A player still in play comes first, as before (`crates/proto/tests/host_role.rs`).
@@ -829,7 +840,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **In Crown Hunt nothing says which cast stole a life or when the lead changed** (2026-12-28), neither the cast log nor the end of a trial. In a trial with six seats somebody who did nothing won.
 - **Nothing tells a new player that a rope can be cut** (2026-12-28). In the Foundry it is a few brown pixels between gold links.
 - **The knockouts and stolen lives in the anonymous counts come from one player's page and can be faked** (2026-12-28). They are fine for trends, not as proof.
-- **Gust Wave covers part of the seventh spell on the smallest phones with cutouts** (2026-12-28). At 640x360 with 59 px on both sides it lies over 18 of the button's 44 px.
 - **The lobby's map box can stand 6 px past its frame at 640x360 with cutouts** (2026-12-28), when "The Drowned Apothecary" is written out beside a long name for the second Live mode.
   Everything stays readable. Look again once that mode has its final name, and fix it only if it still sticks out.
 - **The mist's warm-up fits only maps 512 wide** (2026-12-27, measured). It runs behind the Lab, 512x288. Software drawing compiles the mist's shader again for a texture whose width isn't a power of two, so a page stops once at its first mist on the two maps of 768x432:
