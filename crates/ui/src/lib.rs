@@ -818,7 +818,7 @@ pub struct PaintedCell {
 pub struct PostMatchFacts {
     /// `None` = no contest (desync), or the player gave up and the others play on.
     pub outcome: Option<sim::Outcome>,
-    /// The player gave up while the match goes on without them.
+    /// The player gave up while others were still playing.
     #[serde(default)]
     pub gave_up: bool,
     /// One row per artificer.

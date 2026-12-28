@@ -2545,6 +2545,9 @@ impl Net {
             let Some(seat) = self.local_human_seat() else {
                 return false;
             };
+            if self.session.has_conceded(seat) {
+                return false;
+            }
             return self.sim().is_some_and(|s| {
                 s.artificers()
                     .iter()
@@ -3245,7 +3248,7 @@ impl Net {
             .is_some_and(|l| l.outcome().is_some() || l.desync().is_some())
     }
 
-    /// `true` when at least two distinct teams would still have living artificers after `seat`
+    /// `true` when at least two distinct teams would still be playing after `seat`
     /// concedes, so conceding `seat` will not finish the match for everyone else.
     fn match_continues_after_concede(&self, seat: SeatId) -> bool {
         let Some(sim) = self.sim() else {
@@ -3253,7 +3256,9 @@ impl Net {
         };
         let mut first_team: Option<sim::TeamId> = None;
         for w in sim.artificers() {
-            if !w.alive {
+            // In a Live Trial somebody who is down comes back while they have a life left.
+            let playing = (self.displayed_life(sim, &w)).map_or(w.alive, |life| life.lives > 0);
+            if !playing {
                 continue;
             }
             if w.seat == Some(seat) || w.seat.is_some_and(|s| self.session.has_conceded(s)) {
@@ -4880,9 +4885,7 @@ impl SimService for ClientSim {
                     .find(|s| m.kinds[usize::from(s.0)] == SeatKind::Human)
             });
             if let Some(s) = seat {
-                if n.match_continues_after_concede(s)
-                    && (n.transport_kind != TransportKind::Relay || n.is_live_match())
-                {
+                if n.match_continues_after_concede(s) && n.transport_kind != TransportKind::Relay {
                     if let Some(m) = &mut n.m {
                         m.leaving_concede = Some(s);
                     }
@@ -4971,7 +4974,6 @@ impl SimService for ClientSim {
             } else if not_sent
                 && n.should_leave_after_concede()
                 && n.transport_kind == TransportKind::Relay
-                && !n.is_live_match()
             {
                 // Stay subscribed on the player socket. This is a provisional
                 // summary only. The real result and replay still arrive later.
@@ -8043,6 +8045,151 @@ pub(crate) mod tests {
         click(&mut c2, "btn.post.main_menu");
         c2.tick(16);
         assert_eq!(screen(&c2), "screen.title");
+    }
+
+    /// In a Live Trial the page left the room, and minutes after the end it still read that the match goes on.
+    #[test]
+    fn whoever_gives_up_online_hears_how_the_match_ends() {
+        for (mode, code) in [
+            (MatchMode::FreeForAll, "QUITFF"),
+            (MatchMode::Live, "QUITLV"),
+        ] {
+            let mut c = Core::with_mode(Mode::Real);
+            let mut room = RoomHost::new(
+                RoomConfig::new(RoomCode(code.into()), RoomKind::Relay),
+                same_every_run(code),
+            );
+            let me = connect_relay_peer(&mut room, code, "Morgana");
+            let mut others =
+                ["Hecate", "Circe"].map(|name| connect_relay_peer(&mut room, code, name));
+            NET.with(|n| *n.borrow_mut() = Some(me));
+            c.shell.rooms.local = true;
+            c.shell.rooms.online = Some(OnlineRoom {
+                kind: OnlineKind::Relay,
+                phase: OnlinePhase::Joining {
+                    create: Some(MatchMode::FreeForAll),
+                },
+                shown: None,
+                waiting_since: None,
+                last_change: 0,
+                tokens: Vec::new(),
+                over: false,
+            });
+            let mut now = wall_ms();
+            let mut run =
+                |c: &mut Core, others: &mut [Net; 2], done: &dyn Fn(&Core, &[Net; 2]) -> bool| {
+                    for _ in 0..600 {
+                        now += 16;
+                        room.pump(now);
+                        c.tick(16);
+                        for n in others.iter_mut() {
+                            if n.m.is_none() && n.session.lockstep().is_some() {
+                                n.begin_match();
+                            }
+                            n.step(16, &mut HumanFrame::default());
+                        }
+                        if done(c, others) {
+                            return true;
+                        }
+                    }
+                    false
+                };
+            let has_map = |n: &Net| n.session.lobby().is_some_and(|l| l.level.is_some());
+            assert!(run(&mut c, &mut others, &|c, o| {
+                screen(c) == "screen.lobby_room" && o.iter().all(has_map)
+            }));
+            with_net(|n| {
+                let mut cfg = n.session.lobby().unwrap().config.clone();
+                cfg.mode = mode;
+                n.session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
+            });
+            assert!(run(&mut c, &mut others, &|_, o| {
+                (o.iter()).all(|n| n.session.lobby().is_some_and(|l| l.config.mode == mode))
+            }));
+            click(&mut c, "btn.lobby.toggle_ready");
+            for n in &mut others {
+                n.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+            }
+            assert!(run(&mut c, &mut others, &|c, _| {
+                c.shell.snapshot().nodes[&ui::ids::BTN_LOBBY_START_MATCH.id()].enabled
+            }));
+            click(&mut c, "btn.lobby.start_match");
+            assert!(run(&mut c, &mut others, &|c, o| {
+                screen(c) == "screen.match_hud" && o.iter().all(|n| n.m.is_some())
+            }));
+            assert_eq!(
+                with_net(|n| n.is_live_match()),
+                Some(mode == MatchMode::Live)
+            );
+
+            click(&mut c, "btn.hud.pause");
+            click(&mut c, "btn.pause.forfeit");
+            click(&mut c, "btn.forfeit.confirm");
+            let summary = |c: &Core| modals(c).iter().any(|m| m == "modal.post_match");
+            assert!(run(&mut c, &mut others, &|c, _| summary(c)), "{mode:?}");
+            let rematch = |c: &Core| {
+                let node = &c.shell.snapshot().nodes[&ui::ids::BTN_POST_REMATCH.id()];
+                (node.label.clone(), node.enabled)
+            };
+            let winner = |c: &Core| val(c, "readout.post.winner").unwrap();
+            assert_eq!(winner(&c), "You gave up · the match goes on", "{mode:?}");
+            assert_eq!(rematch(&c), ("Keep watching".to_owned(), true));
+            // Still in the room, but out of the match: nothing more is sent for this player.
+            with_net(|n| {
+                assert_eq!(*n.session.state(), SessionState::Playing);
+                assert!(!n.human_turn() && n.local_pick().is_none());
+            });
+            let still_on = |c: &Core| winner(c) == "You gave up · the match goes on";
+            assert!(
+                !run(&mut c, &mut others, &|c, _| !still_on(c)),
+                "{mode:?} ended early"
+            );
+
+            others[0].session.concede(SeatId(1)).unwrap();
+            assert!(
+                run(&mut c, &mut others, &|c, _| !still_on(c)),
+                "{mode:?} never ended"
+            );
+            assert!(summary(&c));
+            assert_eq!(winner(&c), "Circe — Last Artificer Standing", "{mode:?}");
+            assert_eq!(rematch(&c), ("New Room".to_owned(), true));
+            NET.with(|n| *n.borrow_mut() = None);
+        }
+    }
+
+    /// A rival who waits to come back is still in the match, so it goes on when a third player gives up.
+    #[test]
+    fn a_rival_who_is_down_still_plays_on() {
+        let (mut room, mut host, mut guest) =
+            live_trial_room_with("DOWNED", Some(5), &[BotKind::Tactical], None);
+        let me = SeatId(1);
+        let mut input = HumanFrame::default();
+        let base = wall_ms();
+        let mut seen = false;
+        for frame in 1..=6_000 {
+            room.pump(base + frame * 16);
+            host.step(16, &mut input);
+            guest.step(16, &mut input);
+            if guest.finished() {
+                break;
+            }
+            let sim = guest.sim().unwrap();
+            let rivals: Vec<_> = (sim.artificers().into_iter())
+                .filter(|w| w.seat != Some(me))
+                .map(|w| (w.alive, sim.live_life(w.id).unwrap().lives))
+                .collect();
+            let still_in = rivals.iter().filter(|(_, lives)| *lives > 0).count();
+            assert_eq!(
+                guest.match_continues_after_concede(me),
+                still_in == 2,
+                "{rivals:?}"
+            );
+            seen |= still_in == 2 && rivals.iter().any(|(alive, _)| !alive);
+            if seen {
+                break;
+            }
+        }
+        assert!(seen, "nobody was down with a life left");
     }
 
     #[test]

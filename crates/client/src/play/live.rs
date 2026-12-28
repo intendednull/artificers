@@ -823,7 +823,8 @@ impl Net {
             } else {
                 // One keyboard drives one Artificer. An early pick has
                 // already consumed its action, independently of bot seats.
-                if Some(seat) != me || Some(seat) == picked {
+                // The room ignores a seat that gave up, and counts its input against the connection.
+                if Some(seat) != me || Some(seat) == picked || self.session.has_conceded(seat) {
                     continue;
                 }
                 TickInput {
@@ -991,6 +992,10 @@ impl Net {
             return None;
         }
         let seat = self.local_human_seat()?;
+        // Whoever gave up while they were down doesn't come back.
+        if self.session.has_conceded(seat) {
+            return None;
+        }
         let sim = self.sim()?;
         sim.artificers()
             .iter()

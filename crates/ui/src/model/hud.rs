@@ -1634,8 +1634,10 @@ impl UiModel {
                         }
                     }
                     Some(sim::Outcome::Draw) => "Mutual Annihilation — Draw".to_owned(),
-                    // Nobody has won yet, and the others are still at it.
-                    None if gave_up => "You gave up · the match goes on".to_owned(),
+                    // Nobody has won yet, and the others are still at it. The result follows.
+                    None if gave_up && h.continuing => "You gave up · the match goes on".to_owned(),
+                    // This page has left the room and hears no more of it.
+                    None if gave_up => "You gave up before the end".to_owned(),
                     None => "No Contest".to_owned(),
                 };
                 let label = if gave_up { "" } else { "Winner" };
@@ -3164,7 +3166,7 @@ pub(super) mod tests {
         let winner = &snap.nodes[&ids::READOUT_POST_WINNER.id()];
         assert_eq!(
             (winner.label.as_str(), winner.value.as_deref()),
-            ("", Some("You gave up · the match goes on"))
+            ("", Some("You gave up before the end"))
         );
         assert!(!snap.nodes[&ids::BTN_POST_REMATCH.id()].enabled);
         assert_eq!(
