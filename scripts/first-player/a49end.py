@@ -13,6 +13,8 @@ def judge(p,tag,over_at,limit=45):
     else:
         gap=first['ms']-(hud or first)['ms']
         if gap>1000: bad.append(f'the summary comes {gap} ms after the match appears')
+    bare=[e for e in R if hud and e['at']>=hud['at'] and 'match_hud' in e['screen'] and not e['winner'] and (not first or e['at']<first['at'])]
+    if bare: bad.append(f"the match shows for {(first or R[-1])['ms']-bare[0]['ms']} ms before the summary")
     for e in R:
         if e['winner']==GAVE and (e['rows'] or e['log'] is not None or e['high']!='Catching up...'): bad.append('only gave up, and yet: '+str((e['high'],e['rows'],e['log'])))
         if e['winner']==GOES_ON and not e['rows']: bad.append('goes on, without numbers')
@@ -35,6 +37,10 @@ def play(seconds):
         time.sleep(1)
 def finish():
     ends={p.name:(p.until(lambda h,u:real(dict(winner=(u.get('readout.post.winner') or {'value':''})['value'])),45) or [0,{}])[1].get('readout.post.winner',{}).get('value') for p in ALL}; tell('story','THE END ON ALL PAGES',**ends); len(set(ends.values()))==1 or mara.problem('the pages name different ends '+str(ends)); [p.shot('the-real-end') for p in ALL]; tell('story','the numbers agree?',rows={p.name:(p.nodes().get('list.post.stats') or {}).get('value') for p in ALL}); back(ALL)
+KEYS="Object.fromEntries(Object.entries(localStorage).concat(Object.entries(sessionStorage)).filter(([k]) => /seat/.test(k)).map(([k, v]) => [k, v.length]))"
+def still_plays(p,tag):
+    """They gave up in the match before, not in this one: after a reload they play on."""
+    k=js(p,KEYS); reload(p); p.until(lambda h,u:'match_hud' in h['screen'] and 'btn.hud.spell.0' in u and (u.get('hud.banner.turn') or {'value':'Catching'})['value'][:8]!='Catching',60) or p.problem(tag+': does not play on'); time.sleep(2); R=rec(p); said=[e['winner'] for e in R if e['winner']]; p.shot(tag); tell(p.name,'STILL PLAYS '+tag,said=said,keys_before=k,keys=js(p,KEYS),me=mine(p),line=short(R)[:6]); said and p.problem(f'{tag}: reads {said}')
 def ada_ends(s): time.sleep(s); ada.click('btn.forfeit.confirm')
 def dark(p,tag):
     """Replay and Export belong to a match that is over. Here it still runs."""
@@ -45,10 +51,20 @@ def first():
 def late(p,s): time.sleep(s); reload(p)
 def ends():
     """The match ends while two pages load: three seconds before the end, and one."""
-    begin_turns(); goes_on(nina,'nina-gives-up',give_up(nina,'nina-gives-up')); dark(nina,'second-match'); play(LONG); mara.my_turn(60); forfeit(mara); time.sleep(1.5); dark(mara,'second-match'); reload(nina); judge(nina,'nina-while-it-goes-on',0); dark(nina,'after-a-reload'); ada.click('btn.hud.pause','btn.pause.forfeit'); ada.send(op='wait',ms=400)
+    begin_turns(); still_plays(nina,'gave-up-the-match-before'); goes_on(nina,'nina-gives-up',give_up(nina,'nina-gives-up')); tell('nina','the page keeps',keys=js(nina,KEYS)); dark(nina,'second-match'); play(LONG); mara.my_turn(60); forfeit(mara); time.sleep(1.5); dark(mara,'second-match'); reload(nina); judge(nina,'nina-while-it-goes-on',0); dark(nina,'after-a-reload'); ada.click('btn.hud.pause','btn.pause.forfeit'); ada.send(op='wait',ms=400)
     both((late,nina,0),(late,mara,.8),(ada_ends,1)); o=end_time(); tell('story','it ended',at=o,loads={p.name:js(p,'window.__t0')-o for p in (nina,mara)}); judge(nina,'nina-ends-while-loading',o); judge(mara,'host-ends-while-loading',o); finish()
 def again():
     """The same once more with other gaps, and the end during the catching up."""
     begin_turns(); give_up(nina,'nina-gives-up'); dark(nina,'third-match'); play(LONG*2//3); mara.my_turn(60); forfeit(mara); time.sleep(1.5); ada.click('btn.hud.pause','btn.pause.forfeit'); ada.send(op='wait',ms=400); both((late,mara,0),(late,nina,2.2),(ada_ends,2.6)); o=end_time(); tell('story','it ended',at=o,loads={p.name:js(p,'window.__t0')-o for p in (nina,mara)}); judge(nina,'nina-ends-again',o); judge(mara,'host-ends-again',o); finish()
+def live(seconds):
+    global START
+    lobby(mara,ALL); choose(mara,'select.lobby.play_style','Live Trial'); choose(mara,'select.lobby.sudden_death','Off'); START=int(time.time()*1000); start(*ALL); time.sleep(seconds)
+def live_on():
+    """Live: Nina gives up and reloads twice while the others play on. Then the trial ends while she and Mara load."""
+    live(25); goes_on(nina,'live-nina',give_up(nina,'live-nina')); dark(nina,'live-first'); reload(nina,'live-film',7000); judge(nina,'live-while-it-goes-on',0); dark(nina,'live-after-the-reload'); forfeit(mara); time.sleep(1.5); goes_on(mara,'live-mara',summary_of(mara,'live-mara',5)); reload(mara); judge(mara,'live-mara-while-it-goes-on',0); ada.click('btn.hud.pause','btn.pause.forfeit'); ada.send(op='wait',ms=400); both((late,nina,0),(late,mara,1.2),(ada_ends,1.4)); o=end_time(); tell('story','it ended',at=o,loads={p.name:js(p,'window.__t0')-o for p in (nina,mara)}); judge(nina,'live-nina-ends-while-loading',o); judge(mara,'live-mara-ends-while-loading',o); finish()
+def live_next():
+    """The next trial: whoever gave up before plays on after a reload. Then the end before the page asks."""
+    live(12); still_plays(nina,'live-gave-up-the-match-before'); give_up(nina,'live-nina-2'); dark(nina,'live-second'); forfeit(mara); time.sleep(1.5); ada.click('btn.hud.pause','btn.pause.forfeit'); ada.send(op='wait',ms=400); both((late,nina,0),(late,mara,0),(ada_ends,.1)); o=end_time(); tell('story','it ended',at=o,loads={p.name:js(p,'window.__t0')-o for p in (nina,mara)}); judge(nina,'live-nina-over-at-once',o); judge(mara,'live-mara-over-at-once',o); finish()
+if os.environ.get('LIVE49')=='1': ROUNDS=['live_on','live_next']
 for r in ROUNDS: do(globals()[r]); r!=ROUNDS[-1] and [do(home,p) for p in ALL]
 done(*ALL)
