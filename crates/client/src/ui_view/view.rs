@@ -4268,8 +4268,8 @@ const TOP_PILL_RIGHT_WATCHING: f32 = 88.;
 /// on a phone. They give way from the back: the player list shows the lives too.
 fn top_pill_room(width: f32, first: &str, clock: &str, lives: Option<&str>) -> usize {
     let text = |s: &str, letter: f32| s.chars().count() as f32 * letter;
-    // Border, padding and a little to spare: letters differ in width.
-    let mut left = width - 20. - text(first, 6.3);
+    // Border and padding, and something to spare for the first text: letters differ in width, most of all in a short one.
+    let mut left = width - 16. - (text(first, 5.7) + 10.);
     let parts = [
         text(clock, 5.7) + 11.,
         47.,
