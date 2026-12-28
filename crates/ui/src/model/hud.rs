@@ -1665,7 +1665,9 @@ impl UiModel {
                 let table = post
                     .map(|p| p.rows.iter().map(score_line).collect::<Vec<_>>().join("; "))
                     .unwrap_or_default();
-                v.put(
+                // Nothing to count yet on a page that is still catching up.
+                if rows > 0 || !h.continuing {
+                    v.put(
                     ids::LIST_POST_STATS,
                     UiNode::new(Role::List, format!("{rows} artificers")).val(table).tip_full(
                         "Indirect damage",
@@ -1673,6 +1675,7 @@ impl UiModel {
                         std::iter::empty::<&str>(), std::iter::empty::<&str>(),
                     ),
                 );
+                }
                 let next = self
                     .party_next_room()
                     .filter(|_| {
@@ -2127,6 +2130,45 @@ pub(super) mod tests {
             assert!(!bar.contains("behind"), "{bar}");
             assert_eq!(nodes.contains_key(&ids::HUD_ROUND_COUNTER.id()), !left);
             assert_eq!(nodes.contains_key(&ids::BTN_HUD_LEAVE.id()), left);
+        }
+    }
+
+    #[test]
+    fn the_numbers_after_giving_up_follow_only_into_an_open_summary() {
+        for watches_on in [false, true] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(two_player_lobby()),
+                seat: Some(SeatId(0)),
+            });
+            let facts = |rows| {
+                UiAction::ContinuingMatch(Box::new(crate::PostMatchFacts {
+                    gave_up: true,
+                    outcome: None,
+                    rows,
+                    highlight: None,
+                    cast_log: vec![],
+                    has_replay: false,
+                }))
+            };
+            let list = ids::LIST_POST_STATS.id();
+            m.update(facts(vec![]));
+            assert!(!m.view().nodes.contains_key(&list));
+            if watches_on {
+                m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+            }
+            m.update(facts(vec![crate::PostMatchRow {
+                name: "Morgana".into(),
+                team: TeamId(0),
+                survived_ticks: 60,
+                damage_dealt: 0,
+                env_damage: 0,
+                self_damage: 0,
+                kos: 0,
+                stolen: 0,
+            }]));
+            assert_eq!(m.view().open_modals.is_empty(), watches_on);
+            assert_eq!(m.view().nodes.contains_key(&list), !watches_on);
         }
     }
 

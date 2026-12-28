@@ -757,7 +757,14 @@ impl UiModel {
                 Vec::new()
             }
             UiAction::ContinuingMatch(facts) => {
-                self.hud.continuing = true;
+                // The numbers follow once a reloaded page has caught up. Whoever watches on by then
+                // is not sent back to the summary.
+                if std::mem::replace(&mut self.hud.continuing, true) {
+                    if self.hud.post.is_some() {
+                        self.hud.post = Some(*facts);
+                    }
+                    return Vec::new();
+                }
                 self.match_over(*facts)
             }
             UiAction::TrialEnded(outcome) => {
