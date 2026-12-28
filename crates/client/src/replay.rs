@@ -497,11 +497,20 @@ impl CastLogRecorder {
         self.story.as_ref()?.why(names, spell)
     }
 
+    /// Who won, with the names to show.
+    fn winner(&self) -> Option<String> {
+        self.story.as_ref()?.winner(&self.seat_names)
+    }
+
     /// Adds to each cast whom it took a life from, with the names to show.
     pub(crate) fn tell_steals(&self, log: &mut [CastLogEntry], names: &[String]) {
+        self.tell_steals_until(u32::MAX, log, names);
+    }
+
+    fn tell_steals_until(&self, now: u32, log: &mut [CastLogEntry], names: &[String]) {
         if let Some(story) = &self.story {
             for e in log {
-                e.stolen_from = story.stolen(e.seat, e.tick, names);
+                e.stolen_from = story.stolen(e.seat, e.tick, now, names);
             }
         }
     }
@@ -743,7 +752,7 @@ impl CastLogRecorder {
             }
         }
         out.sort_by_key(|e| e.tick);
-        self.tell_steals(&mut out, &self.seat_names);
+        self.tell_steals_until(tick, &mut out, &self.seat_names);
         out
     }
 
@@ -1155,20 +1164,6 @@ impl ActiveReplay {
         })
     }
 
-    /// Who won, for the end of a trial by the leader's rules.
-    fn winner(&self, file: &ReplayFile) -> Option<String> {
-        self.log.story.as_ref()?;
-        Some(match file.summary.outcome? {
-            Outcome::Win(team) => {
-                let seats = file.replay.start.seats.iter().zip(&self.log.seat_names);
-                let of_team = seats.filter(|(s, _)| s.team == team);
-                let names: Vec<_> = of_team.map(|(_, name)| name.as_str()).collect();
-                format!("Winner · {}", names.join(" & "))
-            }
-            Outcome::Draw => "Draw".to_owned(),
-        })
-    }
-
     /// The roster and recipes are fixed. Send them to the display once.
     fn opening_facts(&self, tables: &Tables) -> ReplayFacts {
         use std::fmt::Write;
@@ -1276,6 +1271,17 @@ impl ActiveReplay {
                     Destination::Tick(t) => t,
                     Destination::NextTurn(_) | Destination::NextMoment(_) => prog.indexed_ticks,
                 });
+                let finished = prog.done && current_tick >= prog.indexed_ticks && seeking.is_none();
+                // Only the end shows them, and they are not free.
+                let (winner, why) = if finished {
+                    let tables = player.sim().tables();
+                    (
+                        self.log.winner(),
+                        self.log.why(tables, &self.log.seat_names),
+                    )
+                } else {
+                    (None, None)
+                };
                 ReplayFacts {
                     map_title: self.map_title.clone(),
                     current_tick,
@@ -1295,13 +1301,13 @@ impl ActiveReplay {
                     current_round: turn.round.max(1),
                     paused: self.paused,
                     speed: self.speed,
-                    finished: prog.done && current_tick >= prog.indexed_ticks && seeking.is_none(),
+                    finished,
                     hash_verified: complete && mismatch.is_none() && expected != 0,
                     hash_mismatch: mismatch,
                     incompatible_reason: None,
                     archive_summary: String::new(),
-                    winner: self.winner(player.file()),
-                    why: self.log.why(player.sim().tables(), &self.log.seat_names),
+                    winner,
+                    why,
                     moment_ticks: player.moments().iter().map(|m| m.tick).collect(),
                     cast_log: self.log.visible_window(player.sim().tables(), current_tick),
                 }

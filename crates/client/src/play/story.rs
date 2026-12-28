@@ -25,11 +25,12 @@ struct Fall {
     by: Option<(SeatId, Option<u8>)>,
 }
 
-/// A life that `by` took with the cast of tick `cast`.
+/// A life that `by` took at tick `at` with the cast of tick `cast`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Steal {
     by: SeatId,
     cast: u32,
+    at: u32,
     from: SeatId,
 }
 
@@ -53,6 +54,7 @@ pub(crate) struct Story {
     falls: Vec<Fall>,
     steals: Vec<Steal>,
     ending: Option<Ending>,
+    outcome: Option<Outcome>,
 }
 
 fn bit(seat: SeatId) -> u16 {
@@ -66,7 +68,8 @@ fn seat_of(sim: &Sim, id: ArtificerId) -> Option<SeatId> {
 
 /// Two players of one name, as two bots of a kind, get their number from the health cards.
 pub(crate) fn told_apart(names: &[String]) -> Vec<String> {
-    let twice = |name: &String| names.iter().filter(|n| *n == name).count() > 1;
+    // One without a name is called by their number anyway.
+    let twice = |name: &String| !name.is_empty() && names.iter().filter(|n| *n == name).count() > 1;
     (names.iter().enumerate())
         .map(|(i, name)| {
             if twice(name) {
@@ -88,12 +91,15 @@ impl Story {
             falls: Vec::new(),
             steals: Vec::new(),
             ending: None,
+            outcome: None,
         }
     }
 
     /// Takes in what a tick hurts, before its knockouts.
     pub fn note(&mut self, sim: &Sim, events: &[SimEvent]) {
         self.falls.clear();
+        // Whatever still hits somebody without health is reported too, so in one tick only what all agree on is sure.
+        let mut now = 0u16;
         for e in events {
             let SimEvent::Damage {
                 artificer,
@@ -119,7 +125,13 @@ impl Story {
             if self.last_hurt.len() <= i {
                 self.last_hurt.resize(i + 1, Hurt::World);
             }
-            self.last_hurt[i] = hurt;
+            let first = now & bit(SeatId(artificer.0)) == 0;
+            now |= bit(SeatId(artificer.0));
+            self.last_hurt[i] = if first || self.last_hurt[i] == hurt {
+                hurt
+            } else {
+                Hurt::Unclear
+            };
         }
     }
 
@@ -158,12 +170,14 @@ impl Story {
             self.steals.push(Steal {
                 by: taker,
                 cast,
+                at: sim.tick_count(),
                 from: victim,
             });
         }
     }
 
     pub fn ended(&mut self, tick: u32, outcome: Outcome) {
+        self.outcome = Some(outcome);
         let Outcome::Win(team) = outcome else {
             return;
         };
@@ -182,9 +196,21 @@ impl Story {
         });
     }
 
-    /// The names of those whom the cast of `by` at `tick` took a life from.
-    pub fn stolen(&self, by: SeatId, tick: u32, names: &[String]) -> Vec<String> {
-        let of_cast = |s: &&Steal| s.by == by && s.cast == tick;
+    /// Who won, as far as the simulation has come.
+    pub fn winner(&self, names: &[String]) -> Option<String> {
+        match self.outcome? {
+            Outcome::Win(team) => {
+                let won = (self.teams.iter().enumerate()).filter(|(_, t)| **t == team);
+                let won: Vec<_> = won.map(|(i, _)| name(names, SeatId(i as u8))).collect(); // ≤ MAX_SEATS
+                (!won.is_empty()).then(|| format!("Winner · {}", won.join(" & ")))
+            }
+            Outcome::Draw => Some("Draw".to_owned()),
+        }
+    }
+
+    /// The names of those whom the cast of `by` at tick `cast` has taken a life from until tick `now`.
+    pub fn stolen(&self, by: SeatId, cast: u32, now: u32, names: &[String]) -> Vec<String> {
+        let of_cast = |s: &&Steal| s.by == by && s.cast == cast && s.at <= now;
         let from = self.steals.iter().filter(of_cast).map(|s| s.from);
         from.map(|s| name(names, s)).collect()
     }
@@ -404,8 +430,71 @@ mod tests {
         }
     }
 
+    /// Lava still burns whoever a piece or their own bomb has just finished.
+    #[test]
+    fn what_a_tick_disagrees_on_is_not_claimed() {
+        let (sim, _) = crate::play::tests::a_four_player_fight();
+        let me = sim.artificers()[1];
+        let hurt = |by, cause| SimEvent::Damage {
+            artificer: me.id,
+            amount: 5,
+            kind: sim::DamageKind::Impact,
+            at: me.pos,
+            cause,
+            by,
+            ticked: false,
+        };
+        let own = hurt(me.seat, DamageCause::Blast);
+        let lava = hurt(None, DamageCause::Tide);
+        let piece = hurt(None, DamageCause::Crush);
+        let cases = [
+            (vec![own.clone(), own.clone()], Hurt::Themselves),
+            (vec![lava.clone(), lava.clone()], Hurt::World),
+            (vec![own.clone(), lava.clone()], Hurt::Unclear),
+            (vec![lava.clone(), own.clone()], Hurt::Unclear),
+            (vec![piece, lava.clone()], Hurt::Unclear),
+        ];
+        for (events, want) in cases {
+            let mut story = Story::new(vec![TeamId(0); 4], 0);
+            // An earlier tick doesn't count.
+            story.note(&sim, std::slice::from_ref(&own));
+            story.note(&sim, &events);
+            assert_eq!(story.last_hurt[usize::from(me.id.0)], want, "{events:?}");
+            assert_eq!(story.fought, 0);
+        }
+    }
+
+    #[test]
+    fn a_stolen_life_shows_only_once_it_is_stolen() {
+        let names = ["Mara", "Nina"].map(String::from);
+        let mut story = Story::new(vec![TeamId(0), TeamId(1)], 0);
+        let (by, from) = (SeatId(0), SeatId(1));
+        let (cast, at) = (1_200, 1_440);
+        story.steals.push(Steal { by, cast, at, from });
+        assert!(story.stolen(by, cast, 1_439, &names).is_empty());
+        assert_eq!(story.stolen(by, cast, 1_440, &names), ["Nina"]);
+        assert!(story.stolen(from, cast, 1_440, &names).is_empty());
+    }
+
+    #[test]
+    fn the_winner_is_who_the_simulation_says() {
+        let names = ["Mara", "Nina", "Theo"].map(String::from);
+        let mut story = Story::new([0, 1, 0].map(TeamId).into(), 0);
+        assert_eq!(story.winner(&names), None);
+        story.ended(60, Outcome::Win(TeamId(0)));
+        assert_eq!(
+            story.winner(&names).as_deref(),
+            Some("Winner · Mara & Theo")
+        );
+        story.ended(60, Outcome::Win(TeamId(7)));
+        assert_eq!(story.winner(&names), None);
+        story.ended(60, Outcome::Draw);
+        assert_eq!(story.winner(&names).as_deref(), Some("Draw"));
+    }
+
     #[test]
     fn only_shared_names_get_a_number() {
+        assert_eq!(told_apart(&[String::new(), String::new()]), ["", ""]);
         let names = ["Mara", "Easy Bot", "Nina", "Easy Bot"].map(String::from);
         assert_eq!(
             told_apart(&names),

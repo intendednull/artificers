@@ -347,6 +347,11 @@ impl UiModel {
                 Some(why) if self.layout == crate::LayoutMode::Desktop => {
                     (won.clone(), format!("{why}\n{status}"))
                 }
+                // One name fits there, with its number. A whole team is cut.
+                _ if won.chars().count() > 28 => {
+                    let start: String = won.chars().take(27).collect();
+                    (format!("{}…", start.trim_end()), status)
+                }
                 _ => (won.clone(), status),
             },
             None => (heading, status),
@@ -667,6 +672,19 @@ mod tests {
                     finished && desktop
                 );
                 assert!(value.contains("1:59 / 1:59"), "{value}");
+                let mut team = m.replay.facts.clone();
+                let names = "P1 Sixteen letters1 & P2 Sixteen letters1";
+                team.winner = Some(format!("Winner · {names}"));
+                let _ = m.update(UiAction::ReplayFacts(Box::new(team)));
+                let label = m.view().nodes[&ids::READOUT_REPLAY_STATUS.id()]
+                    .label
+                    .clone();
+                assert_eq!(finished && desktop, label.contains(names), "{label}");
+                assert!(desktop || label.chars().count() <= 44, "{label}");
+                assert!(
+                    desktop || !finished || label.chars().count() <= 28,
+                    "{label}"
+                );
             }
         }
     }
