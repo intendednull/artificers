@@ -757,10 +757,8 @@ impl proto::LockstepSim for RoomSim {
         self.world.tick_count()
     }
     fn remove_seat(&mut self, seat: SeatId) {
-        // In turns a knockout follows. A Live Trial takes the body away without a word.
-        if self.world.is_live()
-            && let Some(row) = self.score.stats.get_mut(usize::from(seat.0))
-        {
+        // A Live Trial takes the body away without a word, and turns do so only when the running one is over.
+        if let Some(row) = self.score.stats.get_mut(usize::from(seat.0)) {
             row.out_at.get_or_insert(self.world.tick_count());
         }
         self.world.remove_seat(seat);
