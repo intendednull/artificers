@@ -40,7 +40,12 @@ pub(crate) fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
     .init_resource::<crate::pointer::Pointer>()
     .add_systems(Startup, (setup, joystick::setup).chain())
     .add_systems(Update, (scale_to_window, sync, joystick::update).chain())
-    .add_systems(PostUpdate, measure.after(UiSystems::PostLayout))
+    .add_systems(
+        PostUpdate,
+        (notices::place, measure)
+            .chain()
+            .after(UiSystems::PostLayout),
+    )
     .add_systems(Last, digits::draw);
     let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
     let fonts = crate::fonts::Fonts::add(&mut fonts);

@@ -493,7 +493,12 @@ fn say(
             let half = half_size(&text, font_px(rig.view));
             let aim = crate::juice::aim_runs();
             let scale = window.single().map_or(1., Window::scale_factor);
-            let mut hud = hud_panels();
+            // In a phone match the notice moves around this hint, never vice versa.
+            let phone_match = in_match
+                && crate::ui_view::core::with(|c| {
+                    c.shell.model.layout() == ui::LayoutMode::CompactTouch
+                });
+            let mut hud = hud_panels(phone_match);
             hud.extend(crate::ui_view::roster::frames(frames.iter(), scale));
             let mut at = place(me, &actors, &rig, half, &hud, &aim, pulling);
             // The dots move with every step of the finger. The line stays where it is until

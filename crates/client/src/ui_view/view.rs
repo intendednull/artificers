@@ -941,7 +941,27 @@ pub fn build(
                         tr.left = Val::Percent(4.0);
                         tr.width = Val::Percent(92.0);
                     }
-                    frame.spawn((tr, ZIndex(50))).with_children(|r| {
+                    let in_match = compact
+                        && snap.active_screen.as_str() == "screen.match_hud"
+                        && snap.open_modals.is_empty()
+                        && !snap
+                            .nodes
+                            .contains_key(&ui::ids::BTN_PRACTICE_RETURN_LAB.id());
+                    if in_match {
+                        tr.top = Val::Px(44.);
+                        tr.bottom = Val::Auto;
+                        // With many cards the list can reach all the way down to the controls.
+                        if ctx.hud.artificers.len() > 2 {
+                            tr.left = Val::Px(TOP_PILL_LEFT);
+                            tr.right = Val::Px(6.);
+                            tr.width = Val::Auto;
+                        }
+                    }
+                    let mut group = frame.spawn((tr, ZIndex(50)));
+                    if in_match {
+                        group.insert(super::notices::Stack);
+                    }
+                    group.with_children(|r| {
                         for (id, n) in toasts {
                             widget(r, ctx, id, n, Some(Layer(4)));
                         }
@@ -1202,6 +1222,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 rnode.width = Val::Auto;
             }
             let mut e = s.spawn(rnode);
+            if compact && live && is_match && r.name != "world" {
+                e.insert(super::notices::Region(r.name));
+            }
             if r.name == "party_follow" {
                 e.insert(ZIndex(45));
             }

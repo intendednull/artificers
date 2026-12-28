@@ -143,12 +143,14 @@ pub(crate) fn clear_of(at: Vec2, limit: Vec2, panels: &[Rect]) -> Vec2 {
 }
 
 /// Every HUD node on screen but the arena itself, in window pixels.
-pub(crate) fn hud_panels() -> Vec<Rect> {
+pub(crate) fn hud_panels(skip_notices: bool) -> Vec<Rect> {
     crate::ui_view::core::with(|c| {
         c.bounds
             .iter()
             .filter(|(id, _)| {
-                **id != ui::ids::CANVAS_HUD_WORLD.id() && !id.as_str().starts_with("screen.")
+                **id != ui::ids::CANVAS_HUD_WORLD.id()
+                    && !id.as_str().starts_with("screen.")
+                    && !(skip_notices && id.as_str().starts_with("toast."))
             })
             .map(|(_, r)| Rect {
                 min: Vec2::new(r.x as f32, r.y as f32),
@@ -180,7 +182,7 @@ fn say_refused(
         let amber = Color::Srgba(Srgba::hex(crate::juice::AMBER).unwrap_or(Srgba::WHITE));
         crate::juice::spawn_text(&mut commands, REFUSED, &fonts.body, 16., amber, 1.5).0
     });
-    let at = refused_at(cell, actors.size, &rig, &hud_panels());
+    let at = refused_at(cell, actors.size, &rig, &hud_panels(false));
     let middle = Vec2::new(rig.view.x / 2. + at.x, rig.view.y / 2. - at.y);
     REFUSED_AT.with(|r| r.set(Some(Rect::from_center_half_size(middle, REFUSED_HALF))));
     commands.entity(label).insert((

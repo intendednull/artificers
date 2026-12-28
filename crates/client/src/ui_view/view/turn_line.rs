@@ -52,7 +52,8 @@ pub(super) fn fit(text: String, heading: bool, room: f32) -> (String, f32, f32) 
         .strip_suffix("'s Turn")
         .or_else(|| rest.strip_suffix("’s retreat"))
         .unwrap_or(rest);
-    let stem = name.rsplit_once(' ')
+    let stem = name
+        .rsplit_once(' ')
         .filter(|(_, tail)| !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()))
         .map_or(name, |(stem, _)| stem);
     let suffix = &rest[stem.len()..];

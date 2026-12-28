@@ -23,6 +23,7 @@ pub mod layout;
 pub(crate) mod layout_check;
 mod lobby_art;
 mod metalwork;
+mod notices;
 pub mod party;
 mod rail_drag;
 pub mod replay;
@@ -90,7 +91,7 @@ impl Plugin for UiViewPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (measure, hover_style, roster::see_through)
+                (notices::place, measure, hover_style, roster::see_through)
                     .chain()
                     .after(UiSystems::PostLayout),
             )
@@ -1321,6 +1322,11 @@ fn measure(
             if clipped_out(entity, r) {
                 continue;
             }
+            let r = if tag.0.as_str().starts_with("toast.") {
+                Rect::from_center_size(r.center(), r.size() * xf.to_scale_angle_translation().0)
+            } else {
+                r
+            };
             let qa_rect = to_qa_rect(r);
             bounds.insert(tag.0.clone(), qa_rect);
             if let Some(n) = snap.nodes.get(&tag.0)
