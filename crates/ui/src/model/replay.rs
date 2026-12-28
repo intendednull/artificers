@@ -234,16 +234,19 @@ impl UiModel {
         if self.hud.result_only {
             return;
         }
-        // The panel scrolls, so show the whole log rather than hiding early casts/highlights.
-        let log_text =
-            format_cast_log_panel(&self.replay.post_cast_log, CastLogFilter::All, usize::MAX);
-        let count = self.replay.post_cast_log.len();
-        v.put(
-            ids::PANEL_POST_CAST_LOG,
-            UiNode::new(Role::Panel, format!("Cast Log ({count})"))
-                .val(log_text)
-                .tip(CAST_TIP),
-        );
+        // Whoever gave up gets the log with the result. Until then it said that nobody had cast.
+        if !self.hud.continuing {
+            // The panel scrolls, so show the whole log rather than hiding early casts/highlights.
+            let log_text =
+                format_cast_log_panel(&self.replay.post_cast_log, CastLogFilter::All, usize::MAX);
+            let count = self.replay.post_cast_log.len();
+            v.put(
+                ids::PANEL_POST_CAST_LOG,
+                UiNode::new(Role::Panel, format!("Cast Log ({count})"))
+                    .val(log_text)
+                    .tip(CAST_TIP),
+            );
+        }
         v.put(
             ids::BTN_POST_WATCH_REPLAY,
             UiNode::new(Role::Button, "Watch Replay")
