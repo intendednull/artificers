@@ -494,6 +494,19 @@ pub struct Lockstep<S> {
     log_end: Seq,
     /// Entries from `base_seq` onward; `log[i]` has sequence number `base_seq + i`.
     log: Vec<LogEntry>,
+    /// Canonical entries evicted from `log` by the live compaction, kept in order so a complete
+    /// Live Trial replay can still be saved (`recording_log`). Stored postcard-encoded in chunks
+    /// (one per compaction) to keep the page's footprint small — the decoded `Vec<LogEntry>` is
+    /// several times larger because every entry carries the inline `Start` variant's size. Each
+    /// chunk is `(entry_count, encoded_bytes)`, oldest first. Empty in Turn-Based mode (never
+    /// compacts) and in Open Sessions (never saved as a replay).
+    record: Vec<(usize, Vec<u8>)>,
+    /// Total entries across `record`, for the cap.
+    record_len: usize,
+    /// Whether the retained log still covers the match from its `Start`: `false` once an entry
+    /// is dropped (snapshot restore, the cap, or an Open-Session compaction), so the client never
+    /// offers a partial recording as a whole replay.
+    complete_recording: bool,
     local: Vec<SeatId>,
     spec: Option<Spec<S>>,
     /// Local frames not yet sent, for `(seat, turn)` (Turn-Based).
@@ -551,6 +564,11 @@ impl<S: LockstepSim> Lockstep<S> {
             base_seq,
             log_end: 0,
             log: Vec::new(),
+            record: Vec::new(),
+            record_len: 0,
+            // A driver built from the match `Start` (`base_seq <= 1`) holds the whole log; one
+            // restored mid-match from a donor snapshot (`from_snapshot`) never saw the prefix.
+            complete_recording: base_seq <= 1,
             local,
             spec: None,
             batch: Vec::new(),
@@ -631,6 +649,43 @@ impl<S: LockstepSim> Lockstep<S> {
     /// The canonical log after `Start` (compacted periodically in Live / Open-Session mode).
     pub fn log(&self) -> &[LogEntry] {
         &self.log
+    }
+
+    /// The full canonical log for recording a replay: entries evicted from [`Self::log`] by the
+    /// live compaction (decoded back from [`Self::record`]), followed by the entries still
+    /// resident. In Turn-Based mode this equals [`Self::log`]. Only meaningful when
+    /// [`Self::recording_complete`] is true.
+    pub fn recording_log(&self) -> Vec<LogEntry> {
+        let mut full = Vec::with_capacity(self.record_len + self.log.len());
+        for (_, bytes) in &self.record {
+            // Encoded by `advance` from a `Vec<LogEntry>`; decoding back cannot fail.
+            full.extend(crate::decode::<Vec<LogEntry>>(bytes).unwrap_or_default());
+        }
+        full.extend_from_slice(&self.log);
+        full
+    }
+
+    /// Whether [`Self::recording_log`] still covers the match from its `Start`. A snapshot-restored
+    /// driver (a reloaded Open Session, a watcher) or a run past the replay cap is incomplete, and
+    /// the client must not offer such a recording as a whole replay.
+    pub fn recording_complete(&self) -> bool {
+        self.complete_recording
+    }
+
+    /// Caps the retained recording prefix so a pathologically long live session cannot grow it
+    /// without bound. The cap matches the replay format's own tick limit; dropping anything makes
+    /// the recording incomplete.
+    fn cap_record(&mut self) {
+        const MAX_RECORD_ENTRIES: usize =
+            (crate::replay_file::MAX_REPLAY_TICKS / BUNDLE_TICKS) as usize;
+        while self.record_len > MAX_RECORD_ENTRIES {
+            let Some((count, _)) = self.record.first() else {
+                break;
+            };
+            self.record_len -= *count;
+            self.record.remove(0);
+            self.complete_recording = false;
+        }
     }
 
     /// Accepts one canonical entry. Duplicates (already-received `seq`) are ignored.
@@ -940,10 +995,21 @@ impl<S: LockstepSim> Lockstep<S> {
                 self.d.live_hashes.drain(..old);
                 self.released_live -= old;
             }
-            // Keep long-running live / open-session logs bounded on the client too.
+            // Keep long-running live / open-session logs bounded on the client too. For a Live
+            // Trial (the only mode that can be saved as a replay) the evicted entries are kept,
+            // encoded, for `recording_log`. An Open Session (Lab / Practice) is never saved, so
+            // its evicted entries are dropped and the recording is marked incomplete.
             if self.d.cursor >= 256 {
                 let n = self.d.cursor;
-                self.log.drain(..n);
+                if self.d.sim.is_open_sandbox() {
+                    self.log.drain(..n);
+                    self.complete_recording = false;
+                } else {
+                    let chunk: Vec<LogEntry> = self.log.drain(..n).collect();
+                    self.record_len += chunk.len();
+                    self.record.push((chunk.len(), crate::encode(&chunk)));
+                    self.cap_record();
+                }
                 self.base_seq = self.base_seq.saturating_add(n as Seq);
                 self.d.cursor = 0;
             }
