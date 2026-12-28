@@ -339,6 +339,7 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
         chain: 3,
         knockouts: 1,
         is_archived: false,
+        stolen_from: Vec::new(),
         is_ultimate: false,
         is_local: true,
         crushed_self: 0,
@@ -363,6 +364,7 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
                 cast_log: vec![cast.clone()],
                 has_replay: false,
                 gave_up: false,
+                why: None,
             })));
         let snap = c.shell.snapshot_arc();
         let panel = &snap.nodes[&ids::PANEL_POST_CAST_LOG.id()];
@@ -445,6 +447,7 @@ fn a_cast_that_crushed_its_caster_stays_whole_in_a_phones_cast_log() {
         chain: 12,
         knockouts: 2,
         is_archived: false,
+        stolen_from: Vec::new(),
         is_ultimate: true,
         is_local: true,
     };
@@ -483,6 +486,7 @@ fn a_cast_that_crushed_its_caster_stays_whole_in_a_phones_cast_log() {
                 cast_log: vec![cast],
                 has_replay: false,
                 gave_up: false,
+                why: None,
             })));
         core::with(|core| *core = c);
         let mut app = phone(Vec2::new(667., 375.), safe);
@@ -502,6 +506,84 @@ fn a_cast_that_crushed_its_caster_stays_whole_in_a_phones_cast_log() {
             "{line:?} {:?} in {width}, last row {last:?}",
             info.size
         );
+    }
+}
+
+/// The end of a replay, with the longest names: the bar stays above the arena's middle, inside the screen, and beside its
+/// buttons.
+#[test]
+fn the_winner_fits_the_bar_of_a_finished_replay() {
+    use bevy::ui::UiGlobalTransform;
+    let long = "W".repeat(16);
+    for (size, side, layout) in [
+        (Vec2::new(640., 360.), 59., LayoutMode::CompactTouch),
+        (Vec2::new(667., 375.), 0., LayoutMode::CompactTouch),
+        (Vec2::new(1024., 600.), 0., LayoutMode::Desktop),
+        (Vec2::new(1280., 720.), 0., LayoutMode::Desktop),
+    ] {
+        let mut c = core::Core::with_mode(Mode::Stub);
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.safe_area = SafeAreaInsets {
+            left: side,
+            right: side,
+            ..default()
+        };
+        let safe = c.safe_area;
+        c.shell.model.set_layout(layout);
+        let spell = "W".repeat(sim::Spellbook::NAME_MAX);
+        let facts = ui::ReplayFacts {
+            current_tick: 7_140,
+            total_ticks: 7_140,
+            finished: true,
+            hash_verified: true,
+            winner: Some(format!("Winner · P1 {long}")),
+            why: Some(format!(
+                "1:59 · P1 {long} knocked out P3 {long}, the last rival, with {spell}"
+            )),
+            ..default()
+        };
+        (c.shell.model).update(UiAction::ReplayFacts(Box::new(facts)));
+        core::with(|core| *core = c);
+        let mut app = phone(size, safe);
+        for _ in 0..4 {
+            app.update();
+        }
+        let bounds = core::with(|c| c.bounds.clone());
+        let bar = bounds[&ids::READOUT_REPLAY_STATUS.id()];
+        let at = format!("{size} cut {side}: {bar:?}");
+        println!("{at}");
+        assert!(bar.w > 60 && bar.x >= side as i32 && bar.y >= 0, "{at}");
+        assert!(bar.y + bar.h <= size.y as i32 / 4, "{at}");
+        for (id, b) in &bounds {
+            if id.as_str().starts_with("btn.") {
+                assert!(!overlap(bar, *b), "{at} over {id:?} {b:?}");
+                assert!(b.x + b.w <= (size.x - side) as i32, "{at} {id:?} {b:?}");
+            }
+        }
+        let mut texts = (app.world_mut()).query::<(
+            &Text,
+            &ComputedNode,
+            &UiGlobalTransform,
+            &bevy::text::TextLayoutInfo,
+        )>();
+        let mut whole = 0;
+        for (t, node, xf, info) in texts.iter(app.world()) {
+            if t.contains("Winner ·") || t.contains("1:59") {
+                whole += 1;
+                let r = rect_of(node, xf);
+                assert!(
+                    info.size.x <= node.size().x + 8.,
+                    "{at} {t:?} {:?}",
+                    info.size
+                );
+                assert!(
+                    r.min.x >= side && r.max.x <= size.x - side,
+                    "{at} {t:?} {r:?}"
+                );
+            }
+        }
+        assert_eq!(whole, 2, "{at}");
     }
 }
 
@@ -779,7 +861,7 @@ fn every_message_fits_wherever_it_belongs() {
     let errors = (ids::FIXED.iter().map(|id| id.id()))
         .chain(families)
         .filter(|id| {
-            ["err.", "toast."]
+            ["err.", "toast.", ids::READOUT_POST_WHY.0]
                 .iter()
                 .any(|kind| id.as_str().starts_with(kind))
         });
@@ -953,6 +1035,7 @@ fn a_stolen_life_fits_the_summary_row_on_the_smallest_phone() {
             cast_log: vec![],
             has_replay: false,
             gave_up: false,
+            why: None,
         })));
     core::with(|core| *core = c);
     let mut app = phone(Vec2::new(667., 375.), safe);

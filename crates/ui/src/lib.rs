@@ -834,6 +834,9 @@ pub struct PostMatchFacts {
     pub rows: Vec<PostMatchRow>,
     /// Award card text, if any (`badge.post.highlight`).
     pub highlight: Option<String>,
+    /// How a trial by the leader's rules was decided, in one line (`readout.post.why`).
+    #[serde(default)]
+    pub why: Option<String>,
     /// Chronological cast log recorded during the match (`panel.post.cast_log`, Replay-2).
     #[serde(default)]
     pub cast_log: Vec<CastLogEntry>,
@@ -879,6 +882,9 @@ pub struct CastLogEntry {
     /// Keep damage, chains and knockouts for filtering, without restating them.
     #[serde(default)]
     pub is_archived: bool,
+    /// Whom the cast took a life from, in a trial by the leader's rules.
+    #[serde(default)]
+    pub stolen_from: Vec<String>,
 }
 
 impl CastLogEntry {
@@ -952,6 +958,13 @@ impl CastLogEntry {
         }
         if self.knockouts > 0 {
             tags.push(format!("{} KO", self.knockouts));
+        }
+        match self.stolen_from.as_slice() {
+            [] => {}
+            [one] => tags.push(format!("stole a life from {one}")),
+            [most @ .., last] => {
+                tags.push(format!("stole lives from {} and {last}", most.join(", ")))
+            }
         }
         if tags.is_empty() {
             String::new()
@@ -1070,6 +1083,11 @@ pub struct ReplayFacts {
     pub incompatible_reason: Option<String>,
     #[serde(default)]
     pub archive_summary: String,
+    /// Who won a trial by the leader's rules, and how. Shown once the replay has finished.
+    #[serde(default)]
+    pub winner: Option<String>,
+    #[serde(default)]
+    pub why: Option<String>,
     pub moment_ticks: Vec<u32>,
     /// A nonblocking jump is in progress. The renderer holds its previous frame.
     #[serde(default)]

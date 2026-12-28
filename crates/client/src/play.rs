@@ -29,6 +29,7 @@ pub(crate) mod credit;
 pub(crate) mod live;
 pub(crate) mod practice;
 mod predict;
+pub(crate) mod story;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -699,6 +700,8 @@ impl RoomSim {
             last_cast: credit::LastCast::default(),
         };
         let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
+        let teams = init.seats.iter().map(|s| s.team).collect();
+        let from = world.tick_count();
         Self {
             world,
             score,
@@ -706,7 +709,11 @@ impl RoomSim {
             last_placement: vec![None; count],
             // Human ownership can move during a room migration. Resolve names
             // and local players when producing the final report.
-            casts: crate::replay::CastLogRecorder::new(Vec::new(), books, Vec::new()),
+            casts: crate::replay::CastLogRecorder::new(Vec::new(), books, Vec::new()).telling(
+                &init.config,
+                teams,
+                from,
+            ),
             flags: RecordedTickFlags::default(),
             repaint: true,
         }
@@ -732,11 +739,16 @@ impl RoomSim {
         self.score.full_tide = full;
     }
 
+    /// With the names as they are, for the replay file.
     fn cast_log(&self, m: &Match) -> Vec<ui::CastLogEntry> {
+        self.named_log(m, &m.names)
+    }
+
+    fn named_log(&self, m: &Match, names: &[String]) -> Vec<ui::CastLogEntry> {
         let mut log = self.casts.snapshot(self.world.tables());
         for row in &mut log {
             let idx = usize::from(row.seat.0);
-            if let Some(name) = m.names.get(idx) {
+            if let Some(name) = names.get(idx) {
                 row.caster.clone_from(name);
             }
             row.is_local =
@@ -3162,10 +3174,12 @@ impl Net {
         let m = self.m.as_ref()?;
         let end = ls.sim().tick_count();
         let outcome = ls.outcome();
-        let cast_log = ls.sim().cast_log(m);
+        let names = ls.sim().casts.shown_names(&m.names);
+        let mut cast_log = ls.sim().named_log(m, &names);
+        ls.sim().casts.tell_steals(&mut cast_log, &names);
+        let why = ls.sim().casts.why(ls.sim().tables(), &names);
         let teams = &m.info;
-        let rows: Vec<PostMatchRow> = m
-            .names
+        let rows: Vec<PostMatchRow> = names
             .iter()
             .enumerate()
             .map(|(i, name)| {
@@ -3197,6 +3211,7 @@ impl Net {
         let highlight = Some(highlight(&rows, &cast_log));
         Some(PostMatchFacts {
             gave_up: false,
+            why,
             outcome,
             rows,
             highlight,
@@ -4292,6 +4307,7 @@ impl ClientRooms {
 fn still_catching_up() -> PostMatchFacts {
     PostMatchFacts {
         gave_up: true,
+        why: None,
         outcome: None,
         rows: Vec::new(),
         highlight: Some("Catching up...".into()),
@@ -5456,6 +5472,7 @@ pub(crate) mod tests {
             knockouts: 0,
             indirect: Some(Default::default()),
             is_archived: false,
+            stolen_from: Vec::new(),
             is_ultimate: false,
             is_local: true,
             crushed_self: 0,
@@ -10759,7 +10776,25 @@ pub(crate) mod tests {
             let stats = &room.score.stats;
             assert_eq!([0, 1, 2].map(|i| stats[i].kos), kos, "{rules:?} {seed}");
             assert_eq!([0, 1, 2].map(|i| stats[i].stolen), lives);
-            let log = room.casts.snapshot(&data.tables);
+            let mut log = room.casts.snapshot(&data.tables);
+            let names = ["Same", "Same", "Nina"].map(String::from);
+            let names = room.casts.shown_names(&names);
+            room.casts.tell_steals(&mut log, &names);
+            // Every stolen life stands with a cast of the thief, and nowhere in the standard rules.
+            let told = |s: &u8| {
+                let mine = log.iter().filter(|e| e.seat == SeatId(*s));
+                mine.map(|e| e.stolen_from.len() as u8).sum::<u8>()
+            };
+            assert_eq!([0, 1, 2].map(|i| told(&i)), lives, "{rules:?} {seed}");
+            let why = room.casts.why(&data.tables, &names);
+            println!("{rules:?} {seed}: {why:?}");
+            if rules == sim::LiveRules::Leader {
+                assert_eq!(names, ["P1 Same", "P2 Same", "Nina"]);
+                let won = matches!(room.world.needs(), Needs::Finished(Outcome::Win(_)));
+                assert_eq!(why.is_some(), won);
+            } else {
+                assert_eq!((why, &names[0]), (None, &"Same".to_owned()));
+            }
             assert!(log.is_sorted_by_key(|e| e.tick));
             for seat in 0..3u8 {
                 let mine = log.iter().filter(|e| e.seat == SeatId(seat));
@@ -10771,6 +10806,72 @@ pub(crate) mod tests {
         }
         println!("{knockouts} knockouts, {stolen} lives stolen");
         assert!(knockouts >= 8 && stolen >= 1, "{knockouts} {stolen}");
+    }
+
+    /// One of three does nothing. The line under the winner must say what the score sheet says: "hit nobody" only
+    /// of a winner without any damage, and a knockout only if somebody got it.
+    #[test]
+    fn the_line_under_the_winner_agrees_with_the_score_of_whole_matches() {
+        let data = crate::scene::GameData::load().unwrap();
+        let names = ["Mara", "Theo", "Nina"].map(String::from);
+        let (mut waited, mut fought) = (0, 0);
+        for seed in 1..=24 {
+            if waited > 0 && fought > 2 {
+                break;
+            }
+            let mut init = MatchInit::duel(seed, &data.tables);
+            init.config.mode = MatchMode::Live;
+            init.config.live_rules = sim::LiveRules::Leader;
+            init.config.hp = 40;
+            init.seats[1].team = sim::TeamId(1);
+            let mut third = init.seats[0].clone();
+            third.team = sim::TeamId(2);
+            init.seats.push(third);
+            init.level.spawns.push((384, 200));
+            let info = agent::MatchInfo::from_init(&init);
+            let world = Sim::new(data.tables.clone(), &init).unwrap();
+            let mut room = RoomSim::new(world, &init);
+            let mut bots: Vec<_> = (1..3)
+                .map(|i| agent::LiveBot::new(agent::BotKind::Tactical, SeatId(i)))
+                .collect();
+            let mut events = Vec::new();
+            let mut before = [0u8; 3];
+            while !matches!(room.world.needs(), Needs::Finished(_)) {
+                let mut inputs = vec![TickInput::default()];
+                inputs.extend(bots.iter_mut().map(|b| b.input(&room, &info)));
+                before = [0, 1, 2].map(|i| room.score.stats[i].kos);
+                events.clear();
+                proto::LockstepSim::tick_multi(&mut room, &inputs, &mut events);
+            }
+            let why = room.casts.why(&data.tables, &names);
+            println!("{seed}: {why:?}");
+            let Needs::Finished(Outcome::Win(team)) = room.world.needs() else {
+                assert_eq!(why, None);
+                continue;
+            };
+            let why = why.expect("a last fall");
+            let stats = &room.score.stats;
+            let won = &stats[usize::from(team.0)];
+            let nothing = won.dealt + won.env == 0 && won.kos == 0;
+            assert_eq!(why.starts_with("The Art of Waiting"), nothing, "{why}");
+            if nothing {
+                waited += 1;
+                continue;
+            }
+            fought += 1;
+            // Whoever got a knockout in the last tick is the one named.
+            let got: Vec<_> = (0..3).filter(|&i| stats[i].kos > before[i]).collect();
+            for (i, name) in names.iter().enumerate() {
+                let named = why.contains(&format!("· {name} knocked out"));
+                assert!(!named || got == [i], "{why}: {got:?}");
+            }
+            assert_eq!(
+                why.contains("knocked out"),
+                got.len() == 1,
+                "{why}: {got:?}"
+            );
+        }
+        assert!(waited > 0 && fought > 2, "{waited} waited, {fought} fought");
     }
 
     /// In turns a falling piece counts for the last cast, in the summary and in the cast log alike.

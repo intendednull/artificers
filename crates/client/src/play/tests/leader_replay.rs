@@ -97,6 +97,9 @@ fn assert_the_file_tells_the_same(mut played: Played) {
     let outcome = ls.outcome();
     assert!(outcome.is_some() && ls.desync().is_none() && ls.recording_complete());
     assert!(!cast_log.is_empty());
+    let why = ls.sim().casts.why(&tables, &names);
+    assert!(why.is_some());
+    println!("{why:?}");
     let hash = ls.sim_mut().world.state_hash();
     let file = crate::replay::build_replay_file(
         &tables,
@@ -142,9 +145,13 @@ fn assert_the_file_tells_the_same(mut played: Played) {
     let lives = |s: &Sim| [0, 1, 2].map(|i| s.live_life(ArtificerId(i)));
     assert_eq!(lives(&again.sim().world), lives(&ls.sim().world));
     assert_eq!(again.sim().casts.snapshot(&tables), cast_log);
+    assert_eq!(again.sim().casts.why(&tables, &names), why);
 
     // The viewer, with the cast log it shows.
+    let teams = (opened.replay.start.seats.iter()).map(|s| s.team).collect();
+    let config = opened.replay.start.config.clone();
     let mut shown = crate::replay::CastLogRecorder::new(Vec::new(), books, Vec::new());
+    shown = shown.telling(&config, teams, 0);
     let budget = net::replay::KeyframeBudget::Desktop;
     let mut viewer = net::replay::ReplayPlayer::new(opened, world, budget);
     assert!(viewer.index_all().done);
@@ -160,6 +167,19 @@ fn assert_the_file_tells_the_same(mut played: Played) {
     assert_eq!(viewer.current_tick(), end);
     assert_eq!(viewer.sim_mut().state_hash(), hash);
     assert_eq!(shown.snapshot(&tables), cast_log);
+    assert_eq!(shown.why(&tables, &names), why);
+    let told = |casts: &crate::replay::CastLogRecorder| {
+        let mut log = casts.snapshot(&tables);
+        casts.tell_steals(&mut log, &names);
+        log
+    };
+    let log = told(&shown);
+    assert_eq!(log, told(&ls.sim().casts));
+    let taken = |(_, e): &&(u32, SimEvent)| matches!(e, SimEvent::LifeTaken { .. });
+    assert_eq!(
+        log.iter().map(|e| e.stolen_from.len()).sum::<usize>(),
+        played.events.iter().filter(taken).count()
+    );
 }
 
 /// One by one, so that a difference names the first event that is not the same.

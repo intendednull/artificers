@@ -152,6 +152,8 @@ pub fn message_limit(id: &str) -> usize {
         "err.canvas.safe_footing" => 104,
         // Eight names.
         "toast.party.notice" => 152,
+        // Not an error, but as long as names and spells make it.
+        "readout.post.why" => 152,
         _ if id.starts_with("toast.") => 112,
         _ if id.starts_with("err.import.") => 124,
         _ if id.starts_with("err.p2p.") || id.starts_with("err.canvas.") => 96,
@@ -182,6 +184,7 @@ fn message_owners(id: &str) -> &'static [Owner] {
         "err.canvas.dimensions" => {
             return &[M(Modal::CanvasSize)];
         }
+        "readout.post.why" => return &[M(Modal::PostMatch)],
         _ => {}
     }
     if id.starts_with("toast.") {
@@ -868,6 +871,7 @@ impl UiModel {
                 let facts = crate::PostMatchFacts {
                     outcome: Some(outcome),
                     gave_up: false,
+                    why: None,
                     rows: Vec::new(),
                     highlight: Some("The trial ended while you were reconnecting.".into()),
                     cast_log: Vec::new(),
@@ -2359,13 +2363,35 @@ impl UiModel {
                         self.open_anvil();
                     }
                     Modal::CanvasSize => self.start_canvas_size(None),
+                    Modal::PostMatch => {
+                        let row = |i: u8| crate::PostMatchRow {
+                            name: format!("Sixteen letters{i}"),
+                            team: sim::TeamId(i),
+                            survived_ticks: 0,
+                            damage_dealt: 0,
+                            env_damage: 0,
+                            self_damage: 0,
+                            kos: 0,
+                            stolen: 0,
+                        };
+                        self.hud.post = Some(crate::PostMatchFacts {
+                            outcome: Some(sim::Outcome::Win(sim::TeamId(0))),
+                            gave_up: false,
+                            rows: (0..6).map(row).collect(),
+                            highlight: None,
+                            why: Some(text.to_owned()).filter(|t| !t.is_empty()),
+                            cast_log: Vec::new(),
+                            has_replay: true,
+                        });
+                        self.open(modal);
+                    }
                     _ => self.open(modal),
                 }
             }
         }
-        if !id.as_str().starts_with("toast.") {
+        if id.as_str().starts_with("err.") {
             self.staged = Some((id.clone(), text.to_owned()));
-        } else if !text.is_empty() {
+        } else if id.as_str().starts_with("toast.") && !text.is_empty() {
             self.toasts.push((id.clone(), text.to_owned(), TOAST_MS));
         }
         true

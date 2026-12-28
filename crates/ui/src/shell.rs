@@ -867,6 +867,7 @@ impl ScriptedSim {
                 chain: 1,
                 knockouts: 0,
                 is_archived: false,
+                stolen_from: Vec::new(),
                 is_ultimate: false, // The scripted service always casts one unmodified spark bolt.
                 is_local: self.local == Some(SeatId(seat)),
                 crushed_self: 0,
@@ -1040,6 +1041,8 @@ impl SimService for ScriptedSim {
             hash_mismatch: None,
             incompatible_reason: None,
             archive_summary: String::new(),
+            winner: None,
+            why: None,
             seeking: None,
             indexed_ticks: 0,
             builds: "Artificer · Codex 1\n1  Spark Bolt".into(),
@@ -1049,6 +1052,7 @@ impl SimService for ScriptedSim {
         });
         vec![UiAction::MatchOver(Box::new(PostMatchFacts {
             gave_up: false,
+            why: None,
             outcome: Some(winner.map_or(Outcome::Draw, Outcome::Win)),
             rows,
             highlight: Some("Graceful Exit: conceded with dignity".into()),
@@ -1158,6 +1162,8 @@ impl SimService for ScriptedSim {
                     hash_mismatch: None,
                     incompatible_reason: None,
                     archive_summary: String::new(),
+                    winner: None,
+                    why: None,
                     seeking: None,
                     indexed_ticks: 0,
                     builds: "Artificer · Codex 1\n1  Spark Bolt".into(),
@@ -1184,6 +1190,8 @@ impl SimService for ScriptedSim {
                         hash_mismatch: None,
                         incompatible_reason: None,
                         archive_summary: String::new(),
+                        winner: None,
+                        why: None,
                         seeking: None,
                         indexed_ticks: 0,
                         builds: "Artificer · Codex 1\n1  Spark Bolt".into(),

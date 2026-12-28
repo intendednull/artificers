@@ -441,6 +441,8 @@ pub struct CastLogRecorder {
     /// Turns: health after the last tick, by [`ArtificerId`]. A piece counts for what it took.
     hp: Vec<u16>,
     entries: Arc<Vec<CastLogEntry>>,
+    /// Only in a trial by the leader's rules.
+    story: Option<crate::play::story::Story>,
 }
 
 impl CastLogRecorder {
@@ -460,6 +462,47 @@ impl CastLogRecorder {
             last_cast: crate::play::credit::LastCast::default(),
             hp: Vec::new(),
             entries: Arc::new(Vec::new()),
+            story: None,
+        }
+    }
+
+    /// Keeps how the match is decided, if it is a trial by the leader's rules. `from` is the first
+    /// tick that this page sees.
+    pub(crate) fn telling(
+        mut self,
+        config: &sim::MatchConfig,
+        teams: Vec<sim::TeamId>,
+        from: u32,
+    ) -> Self {
+        use ui::model::live_mode::LiveMode;
+        self.story = (LiveMode::of(config) == Some(LiveMode::Crown))
+            .then(|| crate::play::story::Story::new(teams, from));
+        self
+    }
+
+    /// The names to show for `names`: in a trial by the leader's rules two of one name are told apart.
+    pub(crate) fn shown_names(&self, names: &[String]) -> Vec<String> {
+        match self.story {
+            Some(_) => crate::play::story::told_apart(names),
+            None => names.to_vec(),
+        }
+    }
+
+    /// How the match was decided, with the names to show.
+    pub(crate) fn why(&self, tables: &Tables, names: &[String]) -> Option<String> {
+        let spell = |seat: SeatId, slot: u8| {
+            let book = self.books.get(usize::from(seat.0));
+            spell_name_and_chain(tables, book.unwrap_or(&tables.default_spellbook), slot).0
+        };
+        self.story.as_ref()?.why(names, spell)
+    }
+
+    /// Adds to each cast whom it took a life from, with the names to show.
+    pub(crate) fn tell_steals(&self, log: &mut [CastLogEntry], names: &[String]) {
+        if let Some(story) = &self.story {
+            for e in log {
+                e.stolen_from = story.stolen(e.seat, e.tick, names);
+            }
         }
     }
 
@@ -469,6 +512,9 @@ impl CastLogRecorder {
         if live {
             self.credit
                 .note(events, tick, |by, victim| is_opponent_ko(sim, by, victim));
+        }
+        if let Some(story) = &mut self.story {
+            story.note(sim, events);
         }
         for ev in events {
             match *ev {
@@ -568,8 +614,10 @@ impl CastLogRecorder {
                 SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. }
                     if live =>
                 {
-                    if let Some((by, hit)) = self.credit.take(artificer, tick) {
-                        self.count_knockout(by, hit);
+                    let claim = self.credit.take(artificer, tick);
+                    let cast = claim.and_then(|(by, hit)| self.count_knockout(by, hit));
+                    if let Some(story) = &mut self.story {
+                        story.fell(sim, ev, claim.map(|c| c.0), cast, events);
                     }
                 }
                 SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
@@ -595,8 +643,11 @@ impl CastLogRecorder {
                         p.knockouts = p.knockouts.saturating_add(1);
                     }
                 }
-                SimEvent::MatchEnded { .. } => {
+                SimEvent::MatchEnded { outcome } => {
                     self.flush(tables);
+                    if let Some(story) = &mut self.story {
+                        story.ended(tick, outcome);
+                    }
                 }
                 _ => {}
             }
@@ -692,6 +743,7 @@ impl CastLogRecorder {
             }
         }
         out.sort_by_key(|e| e.tick);
+        self.tell_steals(&mut out, &self.seat_names);
         out
     }
 
@@ -717,15 +769,18 @@ impl CastLogRecorder {
         }
     }
 
-    /// Counts for the cast of `by` that was running at tick `hit`, not for one made since.
-    fn count_knockout(&mut self, by: SeatId, hit: u32) {
+    /// Counts for the cast of `by` that was running at tick `hit`, not for one made since. Returns
+    /// that cast's tick and slot.
+    fn count_knockout(&mut self, by: SeatId, hit: u32) -> Option<(u32, u8)> {
         let mut running = self.pending.iter_mut().chain(&mut self.others);
         if let Some(p) = running.find(|p| p.seat == by && p.tick <= hit) {
             p.knockouts = p.knockouts.saturating_add(1);
-        } else if let Some(i) = (self.entries.iter()).rposition(|e| e.seat == by && e.tick <= hit) {
-            let e = &mut Arc::make_mut(&mut self.entries)[i];
-            e.knockouts = e.knockouts.saturating_add(1);
+            return Some((p.tick, p.slot));
         }
+        let i = (self.entries.iter()).rposition(|e| e.seat == by && e.tick <= hit)?;
+        let e = &mut Arc::make_mut(&mut self.entries)[i];
+        e.knockouts = e.knockouts.saturating_add(1);
+        Some((e.tick, e.slot))
     }
 
     fn describe(&self, tables: &Tables, p: &PendingCast) -> CastLogEntry {
@@ -757,6 +812,7 @@ impl CastLogRecorder {
             knockouts: p.knockouts,
             crushed_self: p.crushed_self,
             is_archived: false,
+            stolen_from: Vec::new(),
             is_ultimate: earned_gold(tables, book, p.slot),
             is_local: self.local_seats.contains(&p.seat),
         }
@@ -967,6 +1023,8 @@ struct ActiveReplay {
     generation: u64,
     backend: ViewerBackend,
     books: Vec<Spellbook>,
+    /// As in the file.
+    names: Vec<String>,
     skins: Vec<Option<content::Skin>>,
     map_title: String,
     paused: bool,
@@ -1012,7 +1070,7 @@ impl ActiveReplay {
                 crate::play::decode_skin(bytes)
             })
             .collect();
-        let names = (0..books.len())
+        let names: Vec<_> = (0..books.len())
             .map(|i| {
                 file.summary
                     .seats
@@ -1023,14 +1081,20 @@ impl ActiveReplay {
                     .unwrap_or_else(|| format!("Artificer {}", i + 1))
             })
             .collect();
-        let mut log = CastLogRecorder::new(names, books.clone(), locals.to_vec());
+        let config = file.replay.start.config.clone();
+        let teams = (file.replay.start.seats.iter()).map(|s| s.team).collect();
+        let mut log = CastLogRecorder::new(names.clone(), books.clone(), locals.to_vec());
         let arena = arena(file.replay.start.level, &file.replay.blobs);
         let opened = open_replay(file, tables.content_hash, budget, |replay| {
             build_sim_for_replay(replay, &tables)
         })
         .map_err(|_| "This replay needs a map or build that is unavailable.".to_owned())?;
         let backend = match opened {
-            OpenedReplay::Playable(player) => ViewerBackend::Playable(player),
+            OpenedReplay::Playable(player) => {
+                log = log.telling(&config, teams, 0);
+                log.seat_names = log.shown_names(&names);
+                ViewerBackend::Playable(player)
+            }
             OpenedReplay::Incompatible(old) => {
                 // Preserve the archived descriptions. Never guess power from
                 // a shortcut or run archived recipes through the current sim.
@@ -1061,6 +1125,7 @@ impl ActiveReplay {
                         chain: h.chain,
                         knockouts: h.knockouts,
                         is_archived: true,
+                        stolen_from: Vec::new(),
                         is_ultimate: gold,
                         is_local: false,
                         crushed_self: 0,
@@ -1075,6 +1140,7 @@ impl ActiveReplay {
             paused: matches!(backend, ViewerBackend::Incompatible(_)),
             backend,
             books,
+            names,
             skins,
             map_title,
             speed: ReplaySpeed::Normal,
@@ -1089,6 +1155,20 @@ impl ActiveReplay {
         })
     }
 
+    /// Who won, for the end of a trial by the leader's rules.
+    fn winner(&self, file: &ReplayFile) -> Option<String> {
+        self.log.story.as_ref()?;
+        Some(match file.summary.outcome? {
+            Outcome::Win(team) => {
+                let seats = file.replay.start.seats.iter().zip(&self.log.seat_names);
+                let of_team = seats.filter(|(s, _)| s.team == team);
+                let names: Vec<_> = of_team.map(|(_, name)| name.as_str()).collect();
+                format!("Winner · {}", names.join(" & "))
+            }
+            Outcome::Draw => "Draw".to_owned(),
+        })
+    }
+
     /// The roster and recipes are fixed. Send them to the display once.
     fn opening_facts(&self, tables: &Tables) -> ReplayFacts {
         use std::fmt::Write;
@@ -1096,7 +1176,7 @@ impl ActiveReplay {
         let archived_content = self.file().content_hash != tables.content_hash;
         let mut text = String::new();
         for (i, book) in self.books.iter().enumerate() {
-            let who = &self.log.seat_names[i];
+            let who = &self.names[i];
             if i != 0 {
                 text.push('\n');
             }
@@ -1220,6 +1300,8 @@ impl ActiveReplay {
                     hash_mismatch: mismatch,
                     incompatible_reason: None,
                     archive_summary: String::new(),
+                    winner: self.winner(player.file()),
+                    why: self.log.why(player.sim().tables(), &self.log.seat_names),
                     moment_ticks: player.moments().iter().map(|m| m.tick).collect(),
                     cast_log: self.log.visible_window(player.sim().tables(), current_tick),
                 }
@@ -2571,6 +2653,7 @@ mod tests {
             chain: h.chain,
             knockouts: h.knockouts,
             is_archived: false,
+            stolen_from: Vec::new(),
             is_ultimate: true,
             is_local: false,
             crushed_self: 0,

@@ -341,6 +341,16 @@ impl UiModel {
         } else {
             title
         };
+        let (heading, status) = match f.winner.as_ref().filter(|_| playable && f.finished) {
+            // A phone's bar has room for the winner alone.
+            Some(won) => match &f.why {
+                Some(why) if self.layout == crate::LayoutMode::Desktop => {
+                    (won.clone(), format!("{why}\n{status}"))
+                }
+                _ => (won.clone(), status),
+            },
+            None => (heading, status),
+        };
         v.put(
             ids::READOUT_REPLAY_STATUS,
             UiNode::new(Role::Readout, heading).val(status),
@@ -613,6 +623,51 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_cast_names_whom_it_took_a_life_from() {
+        let mut e = sample_entry(60, 0, false, 1, 0);
+        let plain = e.result_suffix();
+        e.stolen_from = vec!["Nina".into()];
+        assert_eq!(
+            e.result_suffix(),
+            format!("{plain} · stole a life from Nina")
+        );
+        e.stolen_from.push("P3 Easy Bot".into());
+        assert!(
+            e.result_suffix()
+                .ends_with(" · stole lives from Nina and P3 Easy Bot")
+        );
+    }
+
+    /// Winner and line stand in the bar when it is over, not before. A phone has room for the winner alone.
+    #[test]
+    fn a_finished_replay_says_who_won_and_how() {
+        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
+            for finished in [false, true] {
+                let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
+                m.set_layout(layout);
+                let _ = m.update(UiAction::ReplayFacts(Box::new(ReplayFacts {
+                    map_title: "Gallows Bridges".into(),
+                    current_tick: 7_140,
+                    total_ticks: 7_140,
+                    finished,
+                    winner: Some("Winner · Mara".into()),
+                    why: Some("1:59 · Nina fell last".into()),
+                    ..ReplayFacts::default()
+                })));
+                let bar = &m.view().nodes[&ids::READOUT_REPLAY_STATUS.id()].clone();
+                let value = bar.value.as_deref().unwrap();
+                assert_eq!(bar.label == "Winner · Mara", finished);
+                let desktop = layout == crate::LayoutMode::Desktop;
+                assert_eq!(
+                    value.starts_with("1:59 · Nina fell last\n"),
+                    finished && desktop
+                );
+                assert!(value.contains("1:59 / 1:59"), "{value}");
+            }
+        }
+    }
+
     fn sample_entry(tick: u32, seat: u8, ult: bool, kos: u8, chain: u16) -> CastLogEntry {
         CastLogEntry {
             tick,
@@ -637,6 +692,7 @@ mod tests {
             chain,
             knockouts: kos,
             is_archived: false,
+            stolen_from: Vec::new(),
             is_ultimate: ult,
             is_local: seat == 0,
             crushed_self: 0,
@@ -680,6 +736,7 @@ mod tests {
             .collect();
         let facts = PostMatchFacts {
             gave_up: false,
+            why: None,
             outcome: Some(sim::Outcome::Win(sim::TeamId(0))),
             rows: vec![],
             highlight: None,
@@ -737,6 +794,8 @@ mod tests {
             hash_mismatch: None,
             incompatible_reason: None,
             archive_summary: String::new(),
+            winner: None,
+            why: None,
             seeking: None,
             indexed_ticks: 0,
             local_only: false,

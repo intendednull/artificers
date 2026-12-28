@@ -623,6 +623,14 @@ piece, the tide or a fall. Damage nobody owns goes to the same rival, except the
 cast never counts. In the log the knockout stands with the cast that was running when that rival hit. A life stolen from
 a leader follows the KOs: “2 KOs · stole 1 life”.
 
+A trial by the leader's rules says under the winner how it was decided (`readout.post.why`, `play/story.rs`), in the summary and,
+on the desktop, in the bar of a finished replay; a phone's bar names the winner alone. “1:32 · Theo knocked out Easy Bot, the last
+rival, with Drill Bit”, whoever that was. “The Art of Waiting: Mara hit nobody, and Easy Bot fell last at 1:59” for a winner
+without any damage to others. “1:59 · Easy Bot fell last, by nobody's hand”, or by their own hand, or neither where a piece somebody may
+have cut loose fell on them. Nothing if the last rival left or nobody won. A page that hasn't seen the whole match doesn't
+say “hit nobody”. The cast that took a life says from whom: “1 KO · stole a life from Nina”. Two players of one name get their
+number there and in the rows: “P3 Easy Bot”. The replay file stays as it was.
+
 In turns a falling piece counts for the last cast, also when the turn changes during the fall: its damage as indirect,
 and the knockout. Whoever brings it down on themselves gets the self-damage, nobody gets the knockout, and the log says
 “crushed themselves: 120”. Before the first cast it counts for nobody. The simulation doesn’t know who cut a piece

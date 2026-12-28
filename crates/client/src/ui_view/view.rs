@@ -400,7 +400,8 @@ pub fn structure_key(
             || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".lives")
             || matches!(
                 id.as_str(),
-                "readout.combo.rule"
+                "readout.post.why"
+                    | "readout.combo.rule"
                     | "select.combo.lesson"
                     | "panel.lobby.arena"
                     | "btn.craft.paint_item"
@@ -6261,6 +6262,21 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                                     });
                                     continue;
                                 }
+                                if **id == ui::ids::READOUT_POST_WHY.id() {
+                                    b.spawn((
+                                        QaTag((*id).clone()),
+                                        Text::new(n.label.clone()),
+                                        t.body_font_px(if compact { 13.0 } else { 16.0 }),
+                                        TextColor(t.brass_bright),
+                                        LAYER_MODAL,
+                                        Node {
+                                            max_width: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
+                                            ..default()
+                                        },
+                                    ));
+                                    continue;
+                                }
                                 widget(b, ctx, id, n, Some(LAYER_MODAL));
                             }
                         } else {
@@ -9206,6 +9222,7 @@ mod tests {
             chain: 1,
             knockouts: 0,
             is_archived: false,
+            stolen_from: Vec::new(),
             is_ultimate: false,
             is_local: true,
             crushed_self: 0,
