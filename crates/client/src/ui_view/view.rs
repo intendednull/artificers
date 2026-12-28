@@ -8,7 +8,7 @@
 pub(super) mod arena_picker;
 pub(super) mod books;
 mod casting;
-mod combos;
+pub(in crate::ui_view) mod combos;
 mod craft;
 mod hideout;
 mod lobby;
@@ -413,6 +413,11 @@ pub fn structure_key(
             k.push_str(&n.label);
         } else if id.as_str() == "hud.net.transport" {
             let _ = write!(k, "=loc:{}", u8::from(n.value.as_deref() == Some("Local")));
+        } else if id.as_str() == "btn.party.open"
+            && snap.nodes.contains_key(&ui::ids::BTN_COMBO_USE.id())
+        {
+            // More friends leave less room for the rest of that row.
+            let _ = write!(k, "={}{:?}", n.label, n.value);
         } else if id.as_str().starts_with("btn.hud.spell.") || id.as_str() == "btn.hud.utility" {
             // Dock glyphs and the selected spell caption are built with the button.
             let _ = write!(k, "={:?}:{}:{}", n.value, n.label, ultimate(n));

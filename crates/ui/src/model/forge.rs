@@ -50,6 +50,8 @@ pub struct ForgeState {
     trial: Option<combos::Trial>,
     /// What Try combos can compare the open spell with, worked out when it opens.
     mine: Option<combos::Mine>,
+    /// How many letters fewer of a book's name the button that takes a spell over has room for.
+    use_short: usize,
     util_open: bool,
     filter: u8,
     slot: Option<u8>,
