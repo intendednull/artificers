@@ -234,6 +234,8 @@ impl UiModel {
         if self.hud.result_only {
             return;
         }
+        // The replay still kept is that of the match before. It would leave the one that goes on.
+        let ready = self.replay.has_latest_replay && !self.hud.continuing;
         // Whoever gave up gets the log with the result. Until then it said that nobody had cast.
         if !self.hud.continuing {
             // The panel scrolls, so show the whole log rather than hiding early casts/highlights.
@@ -250,13 +252,13 @@ impl UiModel {
         v.put(
             ids::BTN_POST_WATCH_REPLAY,
             UiNode::new(Role::Button, "Watch Replay")
-                .on(self.replay.has_latest_replay)
+                .on(ready)
                 .tip("Watch this match again and jump between turns."),
         );
         v.put(
             ids::BTN_POST_EXPORT_REPLAY,
             UiNode::new(Role::Button, "Export Replay")
-                .on(self.replay.has_latest_replay && self.room.as_ref().is_none_or(|r| r.lobby.config.phase_ticks.action.is_some()))
+                .on(ready && self.room.as_ref().is_none_or(|r| r.lobby.config.phase_ticks.action.is_some()))
                 .tip("Export includes names, builds, artwork and the arena. Unlimited matches stay local."),
         );
     }
