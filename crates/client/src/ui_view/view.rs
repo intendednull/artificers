@@ -354,6 +354,14 @@ pub fn structure_key(
             u8::from(n.selected),
             u8::from(n.error_text.is_some())
         );
+        // A phone's Workshop measures these texts to find room for its preview.
+        if snap.layout == LayoutMode::CompactTouch {
+            if id.as_str().starts_with("err.craft.") {
+                let _ = write!(k, "={:?}", n.error_text);
+            } else if id.as_str().starts_with("meter.craft.") {
+                let _ = write!(k, "={:?}", n.value);
+            }
+        }
         // The points on the spell tabs come and go with the budget.
         if n.role == Role::Tab && n.value.is_some() {
             k.push('v');
