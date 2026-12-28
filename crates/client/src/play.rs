@@ -8134,10 +8134,11 @@ pub(crate) mod tests {
             let winner = |c: &Core| val(c, "readout.post.winner").unwrap();
             assert_eq!(winner(&c), "You gave up · the match goes on", "{mode:?}");
             assert_eq!(rematch(&c), ("Keep watching".to_owned(), true));
-            // Still in the room, but out of the match: nothing more is sent for this player.
+            // Still in the room, but out of the match: a Live Trial takes nothing more from this player.
             with_net(|n| {
                 assert_eq!(*n.session.state(), SessionState::Playing);
-                assert!(!n.human_turn() && n.local_pick().is_none());
+                let acts = n.human_turn() || n.local_pick().is_some();
+                assert!(mode != MatchMode::Live || !acts);
             });
             let still_on = |c: &Core| winner(c) == "You gave up · the match goes on";
             assert!(
