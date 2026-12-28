@@ -354,3 +354,68 @@ mod aim {
         assert!(!s.step(&ray(0), 0.1).is_empty());
     }
 }
+
+/// Median per frame, without a graphics context: the ropes alone, a shot that stops at a rope, and
+/// a ray of the longest guide.
+#[test]
+#[ignore = "manual timing"]
+fn time_ropes_and_glint() {
+    use std::hint::black_box;
+    let data = GameData::load().unwrap();
+    let wood = data.mat("Wood");
+    for (map, _) in EXPECTED {
+        let sim = world(&data, map);
+        let set = set(&data, &sim).unwrap();
+        let mut ropes = Ropes::of(set, wood);
+        let shown = Shown {
+            cells: sim.cells(),
+            size: sim.size(),
+            metal: data.mat("Metal"),
+        };
+        let strip = &set.pieces[0].supports[0].strip;
+        let y = i32::from(strip.y + strip.h / 2);
+        let stop = Some(sim::Px {
+            x: i32::from(strip.x),
+            y,
+        });
+        let shot = AimedAt {
+            stop,
+            ray: Vec::new(),
+        };
+        // Misses everything until its last points.
+        let ray = AimedAt {
+            stop,
+            ray: (0..400).map(|i| sim::Px { x: i, y: 1 }).collect(),
+        };
+        let mut out = Vec::new();
+        let mut glint = Glint::default();
+        let mut time = |f: &mut dyn FnMut()| {
+            let mut runs: Vec<f64> = (0..9)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    (0..500).for_each(|_| f());
+                    t.elapsed().as_secs_f64() * 1e6 / 500.0
+                })
+                .collect();
+            runs.sort_by(f64::total_cmp);
+            runs[4]
+        };
+        let a = time(&mut || {
+            ropes.look(sim.cells(), sim.size(), wood, 9, &mut out);
+            black_box(&out);
+        });
+        let b = time(&mut || {
+            glint.step(set, shown, &shot, 0.001, false, &mut out);
+            black_box(&out);
+        });
+        let c = time(&mut || {
+            glint.step(set, shown, &ray, 0.001, false, &mut out);
+            black_box(&out);
+        });
+        let d = time(&mut || {
+            glint.step(set, shown, &AimedAt::default(), 0.001, false, &mut out);
+            black_box(&out);
+        });
+        println!("{map:22} ropes {a:6.2} us  shot {b:6.2} us  ray {c:6.2} us  no aim {d:6.2} us");
+    }
+}
