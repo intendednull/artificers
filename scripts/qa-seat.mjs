@@ -1337,6 +1337,20 @@ class QaSeat {
         return;
       }
 
+      case 'film_loading': {
+        // What a player sees from the first moment on: pictures while the page loads, whatever state it is in.
+        const dir = join(this.dir, 'film', 'loading'); await mkdir(dir, {recursive: true});
+        let going = true; const log = [], t0 = Date.now();
+        const camera = (async () => { for (let n = 0; going && n < 400; n++) {
+          const at = Date.now() - t0;
+          try { const {data} = await this.send('Page.captureScreenshot', {format: 'jpeg', quality: 80}, this.sid); await writeFile(join(dir, `${String(n).padStart(3, '0')}.jpg`), Buffer.from(data, 'base64')); log.push({n, at}); } catch { /* between two pages */ }
+          await sleep(40);
+        } })();
+        await this.executeCommand({op: 'open', path: cmd.path}); await sleep(Number(cmd.ms ?? 3000)); going = false; await camera;
+        await writeFile(join(dir, 'log.json'), JSON.stringify(log));
+        return;
+      }
+
       case 'trace_start':
         await globalThis.__trace.start(cmd.categories);
         return;

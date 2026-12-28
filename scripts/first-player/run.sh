@@ -4,6 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 story=$2 out=$(mkdir -p "$1" && cd "$1" && pwd)
 [[ -f scripts/first-player/$story.py ]] || { echo "no story $story"; exit 2; }
+if [[ $story == v45fix* ]]; then   # both scenes three times, each in a new browser, and no shader kept from the run before
+  for i in 1 2 3; do for w in plain mistfirst; do
+    WAY45=$w ROUND45=$i MESA_SHADER_CACHE_DISABLE=true timeout 600 bash scripts/first-player/run.sh "$out/$w$i" v45one || echo "$w$i broke off"
+    sleep 2
+  done; done
+  cat "$out"/*/story.jsonl > "$out/story.jsonl"; exit 0
+fi
 export RELAY_BIN=$PWD/out/relay RELAY_STATIC_DIR=$PWD/out/dist ARTIFICERS_NO_AUDIO=1 UI_WALK_MESA=1 LP_NUM_THREADS=4 LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=:88
 "${XVFB:-Xvfb}" :88 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & display=$!
 sleep 2
