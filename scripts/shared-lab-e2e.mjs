@@ -93,7 +93,7 @@ export async function runSharedLab({
     requireState(s.layout === (p.touch ? 'compact_touch' : 'desktop'), p.name + ' wrong layout');
     const issues = new Map();
     inspectLayout(s, p.width, p.height, safeArea, issues);
-    const error = Object.keys(s.nodes).find(id => id.startsWith('err.'));
+    const error = Object.keys(s.nodes).find(id => id.startsWith('err.') && !(process.env.LIVE_MODE_PICTURES && id === 'err.create.server_failed'));
     const problem = error ?? issues.keys().next().value;
     const rect = problem?.startsWith('out:') && s.nodes[problem.slice(4)]?.bounds;
     requireState(!problem, p.name + ' ' + s.active_screen + ' layout or UI error: ' + problem
@@ -225,7 +225,7 @@ export async function runSharedLab({
       await frames(p);
       const s = await p.snap();
       inspect(p, s);
-      requireState(s.nodes['badge.party.code']?.value === invite && s.nodes['list.party.members']?.value?.includes(touchName + ' (You)'),
+      requireState(!invite || s.nodes['badge.party.code']?.value === invite && s.nodes['list.party.members']?.value?.includes(touchName + ' (You)'),
         'Touch guest did not join under the chosen name');
     }
     return p;
@@ -715,6 +715,11 @@ export async function runSharedLab({
     return at;
   }
   async function meetFriends() {
+    if (process.env.LIVE_MODE_PICTURES) {
+      const { liveModePictures } = await import('./live-mode-pictures.mjs');
+      const me = await open(mobile ? 'player' : 'host', undefined, { touch: mobile });
+      return liveModePictures({ me, hit, until, frames, gesture, mouse, dir: process.env.LIVE_MODE_PICTURES });
+    }
     phase('create a party');
     const host = await open('host');
     await openParty(host);
