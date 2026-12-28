@@ -3305,16 +3305,27 @@ impl Net {
             .is_some_and(|s| self.session.has_conceded(s) && self.match_continues_after_concede(s))
     }
 
-    /// A reloaded page still replays a match that every player on it gave up. The log may already hold who
-    /// gave up last, so this doesn't ask whether the match goes on.
-    fn returns_after_giving_up(&self) -> bool {
-        let Some(m) = self.m.as_ref().filter(|_| self.replaying_history) else {
+    /// Every player on this page has given up, as the log says.
+    fn all_gave_up(&self) -> bool {
+        let Some(m) = &self.m else {
             return false;
         };
         let mut players = (m.local.iter())
             .filter(|s| m.kinds.get(usize::from(s.0)) == Some(&SeatKind::Human))
             .peekable();
         players.peek().is_some() && players.all(|s| self.session.has_conceded(*s))
+    }
+
+    /// The page noted it before it was reloaded. In a long log it stands at the end.
+    fn gave_up_before(&self) -> bool {
+        self.transport_kind == TransportKind::Relay
+            && (self.session.token()).is_some_and(crate::seat_storage::gave_up)
+    }
+
+    /// A reloaded page still replays a match that its players gave up. The log may already hold who gave
+    /// up last, so this doesn't ask whether the match goes on.
+    fn returns_after_giving_up(&self) -> bool {
+        self.replaying_history && self.all_gave_up()
     }
 
     // --- The game bridge (tech §5.6): `window.__artificers_game`.
@@ -4074,10 +4085,16 @@ impl ClientRooms {
                     {
                         crate::seat_storage::save(&l.room.0, &token);
                     }
+                    let returns_to_watch = was_rejoining
+                        && l.started
+                        && with_net(|n| n.gave_up_before()).unwrap_or(false);
                     out.push(UiAction::RoomJoined {
                         lobby: Box::new(l),
                         seat,
                     });
+                    if returns_to_watch {
+                        out.push(UiAction::ContinuingMatch(Box::new(still_catching_up())));
+                    }
                     if let Some(a) = announced {
                         out.push(a);
                     }
@@ -4268,6 +4285,18 @@ impl ClientRooms {
             self.online = Some(r);
         }
         out
+    }
+}
+
+/// The summary of a player who gave up, until their page knows more.
+fn still_catching_up() -> PostMatchFacts {
+    PostMatchFacts {
+        gave_up: true,
+        outcome: None,
+        rows: Vec::new(),
+        highlight: Some("Catching up...".into()),
+        cast_log: Vec::new(),
+        has_replay: false,
     }
 }
 
@@ -5061,10 +5090,13 @@ impl SimService for ClientSim {
                         m.offered_watch = ready;
                         m.told_gave_up = true;
                     }
+                    if n.all_gave_up()
+                        && let Some(token) = n.session.token()
+                    {
+                        crate::seat_storage::mark_gave_up(token);
+                    }
                     if !ready {
-                        p.rows.clear();
-                        p.cast_log.clear();
-                        p.highlight = Some("Catching up...".into());
+                        p = still_catching_up();
                     }
                     p.has_replay = false;
                     p.gave_up = true;
@@ -8217,6 +8249,8 @@ pub(crate) mod tests {
             };
             let winner = |c: &Core| val(c, "readout.post.winner").unwrap();
             assert_eq!(winner(&c), "You gave up · the match goes on", "{mode:?}");
+            let token = with_net(|n| n.session.token().cloned()).flatten().unwrap();
+            assert!(crate::seat_storage::gave_up(&token), "noted for a reload");
             assert_eq!(rematch(&c), ("Keep watching".to_owned(), true));
             // Still in the room, but out of the match: a Live Trial takes nothing more from this player.
             with_net(|n| {
@@ -8350,14 +8384,17 @@ pub(crate) mod tests {
     #[test]
     fn a_reload_after_giving_up_in_turns_says_so_at_once() {
         for end in [End::NotYet, End::BeforeTheReload, End::WhileCatchingUp] {
-            reload_after_giving_up(MatchMode::FreeForAll, end);
+            // From the page's own note, and from the log alone.
+            for noted in [true, false] {
+                reload_after_giving_up(MatchMode::FreeForAll, end, noted);
+            }
         }
     }
 
     #[test]
     fn a_reload_after_giving_up_in_a_live_trial_says_so_at_once() {
         for end in [End::NotYet, End::BeforeTheReload, End::WhileCatchingUp] {
-            reload_after_giving_up(MatchMode::Live, end);
+            reload_after_giving_up(MatchMode::Live, end, true);
         }
     }
 
@@ -8369,8 +8406,9 @@ pub(crate) mod tests {
         WhileCatchingUp,
     }
 
-    fn reload_after_giving_up(mode: MatchMode, end: End) {
-        let at = format!("{mode:?} {end:?}");
+    fn reload_after_giving_up(mode: MatchMode, end: End, noted: bool) {
+        let at = format!("{mode:?} {end:?} noted {noted}");
+        crate::seat_storage::clear();
         let code = "QUITTU";
         let mut room = RoomHost::new(
             RoomConfig::new(RoomCode(code.into()), RoomKind::Relay),
@@ -8404,15 +8442,18 @@ pub(crate) mod tests {
         }
         run(&mut room, &mut pages, 20);
         pages[0].session.lobby_op(LobbyOp::Start).unwrap();
-        // Far more than a page catches up with in one picture, and still the first turn: nobody plays here,
-        // and the room lets go of a page that lets its turn run out.
-        run(&mut room, &mut pages, 1_000);
+        // More than a page catches up with in three pictures. After ten seconds without a word the room
+        // lets go of a page, and nobody plays here.
+        run(&mut room, &mut pages, 480);
         let [_, _, circe] = &mut pages;
         circe.session.concede(SeatId(2)).unwrap();
         run(&mut room, &mut pages, 40);
         let [mut morgana, mut hecate, circe] = pages;
         assert!(circe.should_leave_after_concede(), "the others play on");
         let token = circe.session.token().cloned().unwrap();
+        if noted {
+            crate::seat_storage::mark_gave_up(&token);
+        }
         drop(circe);
 
         if end == End::BeforeTheReload {
@@ -8452,7 +8493,6 @@ pub(crate) mod tests {
         });
         let summary = |c: &Core| modals(c).iter().any(|m| m == "modal.post_match");
         let table = |c: &Core| val(c, "list.post.stats");
-        let behind = || with_net(|n| n.catching_up()) == Some(true);
         let gave_up = || with_net(|n| n.session.has_conceded(SeatId(2))) == Some(true);
         let says = |c: &Core| val(c, "readout.post.winner").unwrap_or_default();
         let (mut before, mut ended) = (Vec::new(), end == End::BeforeTheReload);
@@ -8466,6 +8506,9 @@ pub(crate) mod tests {
             c.tick(16);
             // From the moment the page knows, nothing but the summary.
             assert!(summary(&c) || !gave_up(), "{at}: the match rushes by");
+            // With its note it knows from the first picture.
+            let playing = noted && screen(&c) == "screen.match_hud";
+            assert!(summary(&c) || !playing, "{at}: the match for a moment");
             if !summary(&c) {
                 continue;
             }
@@ -8474,7 +8517,6 @@ pub(crate) mod tests {
                 before.push(now_says.clone());
             }
             if now_says == "You gave up" {
-                assert!(behind(), "{at}");
                 assert_eq!(
                     table(&c),
                     None,
