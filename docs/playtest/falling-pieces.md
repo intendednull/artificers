@@ -1,4 +1,4 @@
-# Falling pieces in SIM 45
+# Falling pieces, since SIM 45
 
 ## Where the rules come from
 
@@ -12,7 +12,8 @@ Open room snapshots also pin the level hash outside the compressed world. Restor
 
 ## What happens in play
 
-- Cutting a support or burning it through can release a piece. **Metal is the exception:** its hardness is 200, while Dig and Shatter reach 130 and an explosion 125. Only liquid acid and Transmute get through. Where a chain ends on crystal or stone (Obsidian Spire, the lower oil vials on Gallows Bridges, Frozen Reliquary, Volcanic Forge) a player can break the piece loose there. The Foundry's four lamps are metal throughout. A bridge held at both ends stays up after one cut. Cut across the middle and the two halves can still hang from opposite ends. Cut one end now and the free side falls. A piece gets one heavy fall.
+- Cutting a support or burning it through can release a piece. **Metal is the exception:** its hardness is 200, while Dig and Shatter reach 130 and an explosion 125. Only liquid acid and Transmute get through. Since SIM 46 no piece hangs from metal alone. The chains of the Forge, the Reliquary and the Spire have links of rope. The Foundry's four lamps hang from ropes 3 px wide with metal links between them, and its bell from a wooden neck that now stands free. Players can walk through and climb a rope of that width. A bridge held at both ends stays up after one cut. Cut across the middle and the two halves can still hang from opposite ends. Cut one end now and the free side falls. A piece gets one heavy fall.
+- The Apothecary's two upper shelves hang from ropes and can fall, which makes 48 pieces. The two lower ones, where players can start, hang from a metal chain and stay. An upper shelf lands on the lower one.
 - At most one connected part of a piece falls: the largest that has come loose, if it has at least eight cells and a quarter of the original frame. It takes only its own contents along. Everything else that has come loose crumbles into rubble at once, and small parts don't use up the fall. So a chip off the bell's rim neither rings it nor saves it, and a bridge that loses both ends after a cut through the middle drops one half.
 - The same goes when a falling piece is split in the air: the largest part falls on while it has eight cells, the rest crumbles. A bridge that is on fire all over frays into embers on the way down.
 - What stays attached after the fall can still crumble when it loses its hold. It never falls or crushes a second time.
@@ -30,9 +31,15 @@ Run `cargo nextest run -p content --test falling_pieces` for the plateaus, hazar
 
 `cargo nextest run -p harness --example falling_rig` plays a deliberate cut, a fire and a ride on Gallows Bridges, the Foundry bell, the Catacombs baths and a falling Orchard fruit, and verifies each replay. To inspect one in the viewer, use `cargo run --release -p harness --example falling_rig -- ride ride.artreplay`, substituting `cut`, `burn`, `bell`, `baths` or `fruit` for the other shots.
 
+## Every piece comes down with real spells
+
+`cargo nextest run -p harness --test pieces_come_down` (about 15 s) stands a player at up to six places that the game itself offers after a knockout, 30 to 300 px from a piece, and casts ready-made spells at its supports until it loses its hold. Each piece must fall to at least **two of the five ready-made books**, in at most four casts of one spell. The test searches afresh every time, so a new map or a changed recipe needs no new numbers.
+
+On the maps of SIM 46 all 48 pieces pass. In 36 of them, one cast is enough with either of the two books found, mostly Ignis's Fire Drill and Volta's Wire Cutter. The slowest is the Forge's central tank, with three casts of either. The bell falls to Vial's Geyser or Ignis's Firebomb. On the maps of v0.45.0 the same test fails for the Foundry's four lamps and the Forge's two cooling tanks: each fell to one book only.
+
 ## What the checks don't show
 
-Most tests cut a support by removing its cells. Real spells cut in six scripted scenes, and none of them cuts a metal chain. How easily a player brings down each piece from where they can stand has not been part of these checks.
+The search casts without cooldowns and with nobody shooting back. It shows that a piece can be brought down, not how often players do it in a match.
 
 ## What it costs
 
