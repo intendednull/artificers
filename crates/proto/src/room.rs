@@ -279,6 +279,8 @@ pub(crate) struct Conn {
     /// One completed outfit waiting for EnterSeat. An unannounced upload never
     /// enters shared history and never generates traffic to other connections.
     pub(crate) staged_skin: Option<(BlobHash, Vec<u8>)>,
+    /// Which of [`RoomCore::told`] this connection has, from its `Welcome` or since. 0: none.
+    pub(crate) lobby: u64,
 }
 
 impl Conn {
@@ -385,6 +387,8 @@ pub struct RoomCore {
     /// Every recorded desync: `(turn, connection)`.
     pub(crate) desyncs: Vec<(Turn, ConnId)>,
     finished_trial: Option<TrialReport>,
+    /// The last lobby state that anybody was sent, and its number. Delayed viewers have one of their own.
+    told: (u64, Option<LobbyState>),
 }
 
 impl RoomCore {
@@ -415,6 +419,7 @@ impl RoomCore {
             blob_bytes: 0,
             desyncs: Vec::new(),
             finished_trial: None,
+            told: (0, None),
         }
     }
 
@@ -732,6 +737,7 @@ impl RoomCore {
             blob_bytes: total_blob_bytes,
             desyncs: Vec::new(),
             finished_trial: None,
+            told: (0, None),
         })
     }
 
@@ -1355,6 +1361,7 @@ impl RoomCore {
             rejected_donors: Vec::new(),
             uploads: Vec::new(),
             staged_skin: None,
+            lobby: 0,
         }
     }
     fn hello(
@@ -1527,7 +1534,9 @@ impl RoomCore {
         let lobby = if delayed {
             self.viewer_setup()
         } else {
-            self.lobby()
+            let (n, lobby) = self.numbered_lobby();
+            self.conns[pos].lobby = n;
+            lobby
         };
         let log_end = if delayed {
             self.delay.cutoff(now)
@@ -1587,7 +1596,8 @@ impl RoomCore {
             }
         }
         if self.conns[pos].watcher.is_none() {
-            self.broadcast_lobby_except(from, out);
+            // `from` has it from its `Welcome`.
+            self.broadcast_lobby(out);
         }
     }
 
@@ -1759,9 +1769,9 @@ impl RoomCore {
     }
 
     /// Refuses a message about a seat of one's own; while rows move it is only out of date.
-    fn not_your_seat(&self, from: ConnId, seat: SeatId, out: &mut Vec<Out>) {
+    fn not_your_seat(&mut self, from: ConnId, seat: SeatId, out: &mut Vec<Out>) {
         if self.row_just_moved(from, seat) {
-            out.push(Out::Send(from, ServerMsg::LobbyState(self.lobby())));
+            self.answer_with_lobby(from, out);
         } else {
             err(out, from, ErrorCode::NotAdmin);
         }
@@ -1952,17 +1962,34 @@ impl RoomCore {
         }
     }
 
-    pub(crate) fn broadcast_lobby(&self, out: &mut Vec<Out>) {
-        self.broadcast(&ServerMsg::LobbyState(self.lobby()), out);
+    /// The lobby state as it is now. It has a new number if it differs from the last one.
+    pub(crate) fn numbered_lobby(&mut self) -> (u64, LobbyState) {
+        let lobby = self.lobby();
+        if self.told.1.as_ref() != Some(&lobby) {
+            self.told = (self.told.0 + 1, Some(lobby.clone()));
+        }
+        (self.told.0, lobby)
     }
 
-    pub(crate) fn broadcast_lobby_except(&self, except: ConnId, out: &mut Vec<Out>) {
-        let msg = ServerMsg::LobbyState(self.lobby());
-        for c in &self.conns {
-            if c.id != except && !c.delayed {
-                out.push(Out::Send(c.id, msg.clone()));
+    /// The lobby state, to everybody who doesn't have it yet. Delayed viewers get theirs in
+    /// [`Self::page_delayed`], where the same one again means that the trial is over.
+    pub(crate) fn broadcast_lobby(&mut self, out: &mut Vec<Out>) {
+        let (n, lobby) = self.numbered_lobby();
+        for c in &mut self.conns {
+            if !c.delayed && c.lobby != n {
+                c.lobby = n;
+                out.push(Out::Send(c.id, ServerMsg::LobbyState(lobby.clone())));
             }
         }
+    }
+
+    /// The answer to a press that came too late. It goes out even if nothing in it is new.
+    fn answer_with_lobby(&mut self, to: ConnId, out: &mut Vec<Out>) {
+        let (n, lobby) = self.numbered_lobby();
+        if let Some(i) = self.conn_index(to) {
+            self.conns[i].lobby = n;
+        }
+        out.push(Out::Send(to, ServerMsg::LobbyState(lobby)));
     }
 
     fn append(&mut self, entry: LogEntry, out: &mut Vec<Out>) {
@@ -2065,7 +2092,7 @@ impl RoomCore {
             }
             LobbyOp::SetTeam { seat, team } => {
                 if self.row_just_moved(from, seat) {
-                    out.push(Out::Send(from, ServerMsg::LobbyState(self.lobby())));
+                    self.answer_with_lobby(from, out);
                     return;
                 }
                 let Some(s) = self.seats.get_mut(usize::from(seat.0)) else {
@@ -2162,7 +2189,7 @@ impl RoomCore {
                     return err(out, from, ErrorCode::NotAdmin);
                 }
                 if self.row_just_moved(from, seat) {
-                    out.push(Out::Send(from, ServerMsg::LobbyState(self.lobby())));
+                    self.answer_with_lobby(from, out);
                     return;
                 }
                 let removed = self.remove_lobby_seat(i, now, Some(from));
