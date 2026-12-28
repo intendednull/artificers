@@ -1000,7 +1000,10 @@ impl UiModel {
             self.reject(ids::ERR_CREATE_SERVER_FAILED, OUTDATED);
             return out;
         }
-        self.toast(ids::TOAST_LOBBY_OUTDATED, OUTDATED);
+        // In the Lab the line stands anyway. For a few seconds more it lay over a window's buttons.
+        if self.screen != Screen::Title {
+            self.toast(ids::TOAST_LOBBY_OUTDATED, OUTDATED);
+        }
         Vec::new()
     }
 

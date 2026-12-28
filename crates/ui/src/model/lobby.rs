@@ -826,9 +826,8 @@ impl UiModel {
                 "Lost the room: it closed or the relay is unreachable"
             };
             let out = self.go_title();
-            if code == E::VersionMismatch {
-                self.toast(ids::TOAST_LOBBY_OUTDATED, super::OUTDATED);
-            } else {
+            // The Lab's own line says that the page is out of date.
+            if code != E::VersionMismatch {
                 self.toast(ids::TOAST_LOBBY_HOST_LEFT, msg);
             }
             return out;
