@@ -516,6 +516,12 @@ impl Core {
                 match eff {
                     #[cfg(target_arch = "wasm32")]
                     ui::UiEffect::OpenFeedback => crate::feedback::show(model),
+                    #[cfg(target_arch = "wasm32")]
+                    ui::UiEffect::ReloadPage => {
+                        if let Some(page) = web_sys::window() {
+                            let _ = page.location().reload();
+                        }
+                    }
                     ui::UiEffect::LevelPhysics { running: true } => {
                         sim.start_level_physics(model.level_doc(), model.catalog().tables.clone());
                     }

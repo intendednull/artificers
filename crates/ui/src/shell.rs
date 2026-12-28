@@ -1506,7 +1506,10 @@ impl<R: RoomService, S: Storage, M: SimService, P: PartyService> HeadlessShell<R
                     }
                 }
             }
-            UiEffect::Sfx(_) | UiEffect::ApplySettings | UiEffect::OpenFeedback => {}
+            UiEffect::Sfx(_)
+            | UiEffect::ApplySettings
+            | UiEffect::OpenFeedback
+            | UiEffect::ReloadPage => {}
             UiEffect::Party(op) => q.extend(self.party.op(&op)),
             UiEffect::Replay(op) => q.extend(self.sim.replay(&op)),
         }

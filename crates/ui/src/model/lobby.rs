@@ -751,6 +751,9 @@ impl UiModel {
 
     pub(super) fn join_failed(&mut self, code: proto::ErrorCode) -> Vec<UiEffect> {
         use proto::ErrorCode as E;
+        if code == E::VersionMismatch {
+            self.room_refused_for_version();
+        }
         if let Some(room) = self.party.watching.clone() {
             let ended = self.party.state.as_ref().and_then(|p| p.game.as_ref()) != Some(&room);
             let msg = match code {
@@ -899,6 +902,11 @@ impl UiModel {
             _ if self.modals.contains(&Modal::P2pJoin) => RoomKind::P2pGuest,
             _ => RoomKind::Relay,
         };
+        if kind == RoomKind::Relay {
+            // A server that was still being replaced had refused this page.
+            self.outdated = false;
+            self.rooms_refused = false;
+        }
         let quick = matches!(pending, Some(Pending::QuickDuel | Pending::CraftDuel));
         let mut out = Vec::new();
         let mut booked = Vec::new();
@@ -1739,9 +1747,14 @@ impl UiModel {
                 let busy = self.pending.is_some();
                 v.put(
                     ids::BTN_CREATE_CONFIRM,
-                    UiNode::new(Role::Button, "Create Room").on(!busy),
+                    UiNode::new(Role::Button, "Create Room").on(!busy && !self.rooms_refused),
                 );
-                if self.errs.contains_key(&ids::ERR_CREATE_SERVER_FAILED.id()) {
+                if self.rooms_refused {
+                    v.put(
+                        ids::ERR_CREATE_SERVER_FAILED,
+                        super::err_node(super::OUTDATED),
+                    );
+                } else if self.errs.contains_key(&ids::ERR_CREATE_SERVER_FAILED.id()) {
                     v.put(
                         ids::BTN_CREATE_RETRY,
                         UiNode::new(Role::Button, "Retry").on(!busy),
@@ -1765,8 +1778,12 @@ impl UiModel {
                 );
                 v.put(
                     ids::BTN_JOIN_CONFIRM,
-                    UiNode::new(Role::Button, "Join").on(self.pending.is_none()),
+                    UiNode::new(Role::Button, "Join")
+                        .on(self.pending.is_none() && !self.rooms_refused),
                 );
+                if self.rooms_refused {
+                    v.put(ids::ERR_JOIN_NOT_FOUND, super::err_node(super::OUTDATED));
+                }
                 v.put(
                     ids::BTN_JOIN_P2P_JOIN,
                     UiNode::new(Role::Button, "Join a P2P Host"),
@@ -2711,7 +2728,7 @@ mod tests {
             node.and_then(|n| n.error_text.or(n.value).or(Some(n.label)))
         };
 
-        // Making a room: in its own window, where a retry stays possible.
+        // Making a room: in its own window.
         let mut m = fresh();
         m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
         m.update(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
@@ -2753,8 +2770,7 @@ mod tests {
         };
         let mut m = fresh();
         m.update(refused());
-        let notice = ids::TOAST_PARTY_NOTICE.id();
-        assert_eq!(said(&m, &notice).as_deref(), Some(OUTDATED));
+        assert_eq!(said(&m, &toast).as_deref(), Some(OUTDATED));
         let mut m = fresh();
         m.open(crate::model::Modal::Party);
         m.update(refused());

@@ -298,6 +298,10 @@ pub const EXEMPT: &[(&str, &str)] = &[
         "return after a split Live Trial needs a relay (LIVE_RELOAD_SPLIT=1 in live-reload-e2e)",
     ),
     (
+        "btn.page.reload",
+        "only on an outdated page in a browser; an_outdated_page_offers_a_reload_and_nothing_that_cannot_work clicks it",
+    ),
+    (
         "toast.lobby.outdated",
         "the stub's rooms always speak the page's version; an_outdated_page_reads_that_it_must_reload runs in client tests",
     ),

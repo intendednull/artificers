@@ -926,10 +926,10 @@ pub fn build(
                     }
                 }
                 // Toasts float above everything.
-                let toasts: Vec<_> = snap
-                    .nodes
-                    .iter()
+                let reload = ui::ids::BTN_PAGE_RELOAD.id();
+                let toasts: Vec<_> = (snap.nodes.iter())
                     .filter(|(id, _)| id.as_str().starts_with("toast."))
+                    .chain(snap.nodes.get_key_value(&reload))
                     .collect();
                 if !toasts.is_empty() {
                     let mut tr = region_node(&layout::TOASTS);
@@ -992,6 +992,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             || s.starts_with("modal.")
             || s.starts_with("toast.")
             || *id == ui::ids::BTN_FEEDBACK_OPEN.id()
+            || *id == ui::ids::BTN_PAGE_RELOAD.id()
             // Drawn in the explanation itself (`tooltip.rs`).
             || *id == ui::ids::BTN_CRAFT_ADD_RUNE.id()
             || layout::QA_ONLY.contains(&s)

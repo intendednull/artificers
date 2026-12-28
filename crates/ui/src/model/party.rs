@@ -320,7 +320,8 @@ impl UiModel {
     /// `true` when clicking Quick Duel should open a Relay Duel room so party members can follow
     /// together (active party with >= 2 members and launch permission).
     pub(super) fn party_should_launch_relay(&self) -> bool {
-        self.party.conn == PartyConnStatus::Connected
+        !self.rooms_refused
+            && self.party.conn == PartyConnStatus::Connected
             && self.party.can_launch()
             && self
                 .party
@@ -691,7 +692,8 @@ impl UiModel {
         format!("{} · You join the next one", Status::Match.sentence(name))
     }
     fn can_watch(&self) -> bool {
-        !self.too_late_to_watch() && self.party.conn == PartyConnStatus::Connected
+        !self.rooms_refused
+            && !self.too_late_to_watch() && self.party.conn == PartyConnStatus::Connected
             && self.party.state.as_ref().is_some_and(|p| p.watchable)
             && self.party.game().is_some()
             // Messages cross at the start and the end of a match. Then the room is there to join.
@@ -783,7 +785,7 @@ impl UiModel {
         let free = matches!(self.screen, Screen::Title | Screen::Match { sandbox: true })
             && self.room.is_none()
             && self.party.conn == PartyConnStatus::Connected;
-        if !free || self.party.game_running() {
+        if !free || self.party.game_running() || self.rooms_refused {
             return None;
         }
         let p = self.party.state.as_ref()?;
@@ -1019,9 +1021,10 @@ impl UiModel {
                     self.pending = None;
                     self.party.conn = PartyConnStatus::Disconnected;
                 }
+                self.outdated |= code == PartyErrorCode::VersionMismatch;
                 if self.modals.contains(&Modal::Party) {
                     self.reject(ids::ERR_PARTY_FAILED, msg);
-                } else {
+                } else if code != PartyErrorCode::VersionMismatch || self.screen != Screen::Title {
                     self.toast(ids::TOAST_PARTY_NOTICE, msg);
                 }
                 Vec::new()
@@ -1049,7 +1052,7 @@ impl UiModel {
     }
 
     fn sync_follow_from_state(&mut self) {
-        let Some(p) = &self.party.state else {
+        let Some(p) = self.party.state.as_ref().filter(|_| !self.rooms_refused) else {
             self.party.follow = None;
             return;
         };
@@ -1797,6 +1800,71 @@ mod tests {
         state.game = game.then(|| RoomCode("234567".into()));
         state.watchable = watchable;
         sh.act(UiAction::Party(PartyUiEvent::State(Box::new(state))));
+    }
+
+    #[test]
+    fn an_outdated_page_offers_a_reload_and_nothing_that_cannot_work() {
+        let line = ids::TOAST_LOBBY_OUTDATED.id();
+        let reload = ids::BTN_PAGE_RELOAD.id();
+        let shows = |sh: &HeadlessShell, id: &QaId| sh.snapshot().nodes.contains_key(id);
+        let mut sh = leader();
+        sh.model.can_reload = true;
+        mira(&mut sh, Presence::InMatch, true, true);
+        assert!(shows(&sh, &ids::BTN_PARTY_WATCH.id()));
+        assert!(!shows(&sh, &line) && !shows(&sh, &reload));
+
+        sh.act(UiAction::Outdated);
+        // The match her friends play, and then their next room with its countdown.
+        for presence in [Presence::InMatch, Presence::AtStation(0)] {
+            mira(&mut sh, presence, true, presence == Presence::InMatch);
+            sh.tick(60_000);
+            assert!(shows(&sh, &line) && shows(&sh, &reload), "{presence:?}");
+            for id in [
+                ids::BTN_PARTY_WATCH,
+                ids::PANEL_PARTY_FOLLOW,
+                ids::BTN_PARTY_FOLLOW_NOW,
+            ] {
+                assert!(!shows(&sh, &id.id()), "{presence:?} {id:?}");
+            }
+            assert!(sh.model.party_play().is_none());
+        }
+        assert!(!sh.model.party_should_launch_relay());
+        assert!(sh.model.room().is_none(), "nobody took them along");
+
+        // Its windows say why they cannot help. A direct connection needs no server.
+        for (open, confirm, error, direct) in [
+            (
+                Modal::LobbyCreate,
+                ids::BTN_CREATE_CONFIRM,
+                ids::ERR_CREATE_SERVER_FAILED,
+                ids::BTN_CREATE_P2P_HOST,
+            ),
+            (
+                Modal::LobbyJoin,
+                ids::BTN_JOIN_CONFIRM,
+                ids::ERR_JOIN_NOT_FOUND,
+                ids::BTN_JOIN_P2P_JOIN,
+            ),
+        ] {
+            sh.model.open(open);
+            let nodes = sh.snapshot().nodes;
+            assert!(!nodes[&confirm.id()].enabled, "{open:?}");
+            assert!(nodes[&direct.id()].enabled, "{open:?}");
+            assert!(nodes[&error.id()].error_text.is_some(), "{open:?}");
+            assert!(!nodes.contains_key(&reload), "{open:?}: only in the Lab");
+            sh.model.close(open);
+        }
+        sh.act(UiAction::Click(reload));
+        assert_eq!(sh.effects.last(), Some(&UiEffect::ReloadPage));
+
+        // A server lets the page in after all.
+        let lobby = crate::model::hud::tests::two_player_lobby();
+        sh.model.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(proto::SeatId(0)),
+        });
+        sh.model.go_title();
+        assert!(!shows(&sh, &line));
     }
 
     #[test]

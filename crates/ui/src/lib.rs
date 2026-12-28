@@ -736,6 +736,8 @@ pub enum UiEffect {
     Replay(ReplayOp),
     /// Open the private note editor. Drafts never enter actions or effect history.
     OpenFeedback,
+    /// Load the page again, for the version the server speaks.
+    ReloadPage,
 }
 
 /// Where a created room lives (UA §3.4).
