@@ -9816,6 +9816,129 @@ pub(crate) mod tests {
         }
     }
 
+    /// The same with nothing staged but the cuts: a turn match on a shipped map, where the brazier
+    /// falls on somebody the world has already hurt, and the knockout follows on a later tick.
+    #[test]
+    fn a_real_crush_after_earlier_damage_reads_the_same_in_both_views() {
+        let t = real_catalog().tables.clone();
+        let (_, map) = (built_in_maps().iter())
+            .find(|(id, _)| *id == "frozen_reliquary")
+            .unwrap();
+        let acid = real_catalog().mat("Acid").unwrap();
+        let seats = [0, 1].map(|i| content::LocalSeat {
+            team: sim::TeamId(i),
+            spellbook: t.default_spellbook.clone(),
+            skin: None,
+        });
+        let config = sim::MatchConfig::duel();
+        let (start, blobs) = content::local_start(4, config, map, &seats).unwrap();
+        // Whoever doesn't begin stands under the brazier.
+        let (mut room, caster, victim) = (0..2)
+            .find_map(|under| {
+                let mut init = content::resolve(&start, &blobs, &t).unwrap();
+                init.level.spawns[under] = (82, 172);
+                let mut world = Sim::new(t.clone(), &init).unwrap();
+                for x in 70..94 {
+                    world.paint_cell(x, 173, sim::MatId(2));
+                }
+                let mut room = RoomSim::new(world, &init);
+                for _ in 0..600 {
+                    if room.world.turn().phase == TurnPhase::Action {
+                        break;
+                    }
+                    let idle = TickInput::default();
+                    proto::LockstepSim::tick(&mut room, idle, &mut Vec::new());
+                }
+                let caster = room.world.turn().active_seat?;
+                let all = room.world.artificers();
+                let victim = all.iter().find(|a| a.seat != Some(caster))?;
+                ((victim.pos.x - 82).abs() < 8).then_some((room, caster, victim.id))
+            })
+            .expect("the waiting player stands under the brazier");
+        let me = |room: &RoomSim| {
+            let all = room.world.artificers();
+            *all.iter().find(|a| a.id == victim).unwrap()
+        };
+        let full = me(&room).hp;
+        let (mut cast, mut cut) = (false, false);
+        // Tick, health left and the piece's damage.
+        let mut crush = None;
+        let mut out = None;
+        for _ in 0..1_500 {
+            let before = me(&room);
+            if cast && !cut {
+                let hurt = before.hp < full;
+                for y in before.pos.y - 4..=before.pos.y + 4 {
+                    for x in before.pos.x - 2..=before.pos.x + 2 {
+                        let (x, y) = (x as u16, y as u16);
+                        let mat = room.world.cells()
+                            [usize::from(y) * usize::from(room.world.size().0) + usize::from(x)]
+                        .mat;
+                        if hurt && mat == acid {
+                            room.world.paint_cell(x, y, sim::MatId::AIR);
+                        } else if !hurt && mat == sim::MatId::AIR {
+                            room.world.paint_cell(x, y, acid);
+                        }
+                    }
+                }
+                if hurt {
+                    for (x, y) in [(68, 88), (69, 88), (92, 86), (93, 86)] {
+                        room.world.paint_cell(x, y, sim::MatId::AIR);
+                    }
+                    cut = true;
+                }
+            }
+            let input = TickInput {
+                act: (!cast).then_some(sim::Act::Cast { slot: 0, power: 80 }),
+                ..TickInput::default()
+            };
+            let mut events = Vec::new();
+            proto::LockstepSim::tick(&mut room, input, &mut events);
+            let tick = room.world.tick_count();
+            let mut left = before.hp;
+            for e in &events {
+                match *e {
+                    SimEvent::Cast { .. } => cast = true,
+                    SimEvent::Damage {
+                        artificer,
+                        amount,
+                        cause,
+                        ..
+                    } if artificer == victim => {
+                        if cause == sim::DamageCause::Crush && crush.is_none() {
+                            crush = Some((tick, left, amount));
+                        }
+                        left = left.saturating_sub(amount);
+                    }
+                    SimEvent::Knockout { artificer, .. } if artificer == victim => {
+                        out = Some(tick);
+                    }
+                    _ => {}
+                }
+            }
+            if out.is_some() {
+                break;
+            }
+        }
+        let (at, left, amount) = crush.expect("the brazier hits");
+        let out = out.expect("a knockout");
+        println!("{left} of {full} left, crushed for {amount} at {at}, out at {out}");
+        assert!(
+            (1..full).contains(&left) && amount > left,
+            "{left} {amount}"
+        );
+        assert!(out > at, "the knockout follows later: {at} {out}");
+        let stats = room.score.stats[usize::from(caster.0)];
+        assert_eq!((stats.kos, stats.env), (1, u32::from(full)));
+        let log = room.casts.snapshot(&t);
+        let [line] = log.as_slice() else {
+            panic!("one cast: {log:?}");
+        };
+        assert_eq!((line.seat, line.knockouts), (caster, 1));
+        // The acid has no line. The piece counts for what was left, not for its whole force.
+        assert_eq!(line.indirect.unwrap().others, u32::from(left));
+    }
+
     #[test]
     fn a_live_claim_lasts_five_seconds_and_one_life() {
         let at = sim::Px { x: 1, y: 1 };
