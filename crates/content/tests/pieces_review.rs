@@ -229,6 +229,9 @@ fn afloat_at(s: &Sim, masks: &[&sim::pieces::Mask]) -> (usize, [usize; 4], [u32;
     let solid: Vec<bool> = s.cells().iter().map(|c| t.mat(c.mat).is_some_and(|p| matches!(p.phase, sim::Phase::Solid | sim::Phase::Powder))).collect();
     let mut inside = vec![false; w * h];
     for m in masks { for i in 0..m.cells.len() { let (x, y) = m.position(i); if m.cells[i] != MatId::AIR { inside[usize::from(y) * w + usize::from(x)] = true; } } }
+    let mut solid = solid;
+    // Contents still in place carry their decorations.
+    for m in masks { for i in 0..m.cells.len() { let (x, y) = m.position(i); let c = usize::from(y) * w + usize::from(x); solid[c] |= m.cells[i] != MatId::AIR && s.cells()[c].mat == m.cells[i]; } }
     let mut seen = vec![false; w * h];
     let mut worst = (0, [0; 4], [0; 32]);
     for a in 0..w * h {
