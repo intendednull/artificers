@@ -837,6 +837,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **The relay doesn't know the current `sim_id`** (2026-12-28, by reading). The first page fixes it for a room, so an old page could make one that nobody with the new page can join. A raised `PROTO_VERSION` prevents that, and a test asks for it (`crates/harness/tests/versions.rs`).
+  Cleaner: the relay gets the number with its build and refuses old pages itself. It doesn't depend on the simulation today, so the number would have to come with the deployment.
 - **In Crown Hunt nothing says which cast stole a life or when the lead changed** (2026-12-28), neither the cast log nor the end of a trial. In a trial with six seats somebody who did nothing won.
 - **Wood put in place of a cut rope looks like rope to somebody who joins later** (2026-12-28). The page draws what holds a hanging piece as hemp, and it knows about a cut only if it saw it. A page that joins, reloads or jumps ahead in a replay sees wood where the map has rope and draws hemp, though cutting it may bring nothing down. The simulation knows which support cells are left after a fall (`ropes` in `sim/rig.rs`), but shows them to nobody.
 - **The knockouts and stolen lives in the anonymous counts come from one player's page and can be faked** (2026-12-28). They are fine for trends, not as proof.
