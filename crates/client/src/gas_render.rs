@@ -500,20 +500,19 @@ mod tests {
                 .init_resource::<GasFeed>()
                 .add_systems(Update, sync_gas_overlay);
             // One frame of a match: is the overlay drawn, and with which switch?
-            let mut frame = |size, gas: Option<u32>, uploaded: bool| {
-                app.insert_resource(WorldSource::Match(Box::new(crate::scene::MatchView {
-                    size,
-                    gas: gas.map(|tick| sim::GasSnapshot {
-                        tick,
-                        ..empty_gas()
-                    }),
-                    ..default()
-                })));
+            let mut frame = |size, gas: Option<u32>| {
+                let mut view = crate::scene::MatchView::default();
+                view.size = size;
+                view.gas = gas.map(|tick| sim::GasSnapshot {
+                    tick,
+                    ..empty_gas()
+                });
+                app.insert_resource(WorldSource::Match(Box::new(view)));
                 app.update();
                 let world = app.world_mut();
                 // What `extract_gas` does once the textures exist.
                 let mut feed = world.resource_mut::<GasFeed>();
-                if uploaded && feed.dirty && feed.active {
+                if feed.dirty && feed.active {
                     (feed.dirty, feed.filled) = (false, true);
                 }
                 let (e, m) = (feed.mesh_entity.unwrap(), feed.mat_handle.clone().unwrap());
@@ -522,16 +521,16 @@ mod tests {
                 (on, material.params.extra.y)
             };
             let small = (512, 288);
-            frame(small, None, true);
-            assert_eq!(frame(small, None, true), (true, 1.0), "the warm-up");
+            frame(small, None);
+            assert_eq!(frame(small, None), (true, 1.0), "the warm-up");
             // The same tick again and again: a pause, or a match that waits.
             for _ in 0..pause {
-                assert_eq!(frame(small, Some(7), true), (true, 1.0));
+                assert_eq!(frame(small, Some(7)), (true, 1.0));
             }
             for _ in 0..WARMUP_FRAMES {
-                assert_eq!(frame(map, None, true), (false, 0.0), "pause {pause}");
+                assert_eq!(frame(map, None), (false, 0.0), "pause {pause}");
             }
-            assert_eq!(frame(map, Some(9), true), (true, 1.0));
+            assert_eq!(frame(map, Some(9)), (true, 1.0));
         }
         // Gas that went before its upload has left the textures empty: the warm-up goes on.
         let mut feed = GasFeed {
