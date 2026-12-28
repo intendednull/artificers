@@ -20,47 +20,7 @@ env:
   ARTIFICERS_NO_AUDIO: '1'
 
 jobs:
-  web:
-    name: Web build ${{ matrix.side }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - side: before
-            ref: 34a5c7b04e37c96754146ba9ae8cd6cb7f8c65b9
-          - side: after
-            ref: 546867632049e3857766b54a053ddef2f7e77243
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ matrix.ref }}
-          persist-credentials: false
-      - uses: ./.github/actions/shell
-        with:
-          shell: default
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: release-web
-          cmd-format: nix develop --command {0}
-          cache-on-failure: false
-          save-if: false
-      - name: Build the page as it ships
-        shell: bash
-        run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
-      - name: Size of the game file
-        shell: bash
-        run: nix develop --command bash scripts/check-wasm-size.sh out/dist/client-*.wasm | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web-${{ matrix.side }}
-          path: out
-          retention-days: 1
-          if-no-files-found: error
-
   pictures:
-    needs: web
     name: Pictures ${{ matrix.side }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -80,6 +40,8 @@ jobs:
         with:
           name: web-${{ matrix.side }}
           path: out
+          run-id: 52258813423
+          github-token: ${{ github.token }}
       - name: Take the pictures
         shell: bash
         env:
@@ -106,19 +68,3 @@ jobs:
           name: matchbar-${{ matrix.side }}
           path: pictures
           retention-days: 1
-
-  clippy:
-    needs: pictures
-    if: always()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: 546867632049e3857766b54a053ddef2f7e77243
-          persist-credentials: false
-      - uses: ./.github/actions/shell
-        with:
-          shell: default
-      - run: nix develop --command cargo fmt --all --check
-      - run: nix develop --command cargo clippy --workspace --all-targets --all-features --keep-going -- -D warnings

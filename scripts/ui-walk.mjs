@@ -3835,6 +3835,9 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await synced();
     await tap('station.hub.simulator'); await tap('btn.title.quick_duel'); await tick(200);
     await tap('btn.lobby.toggle_ready'); await tap('btn.lobby.start_match'); await tick(2200);
+    // Whoever begins: the picture belongs to the player's own turn.
+    for (let i = 0; i < 400 && !(await ui('snapshot')).nodes['btn.hud.spell.0']?.enabled; i++) await tick(250);
+    if (!(await ui('snapshot')).nodes['btn.hud.spell.0']?.enabled) throw Error('never my turn');
     await synced(); await sleep(1500); await synced();
     await checkpoint('match');
     const nodes = (await ui('snapshot')).nodes;
