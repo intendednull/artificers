@@ -5070,6 +5070,7 @@ mod tests {
     fn stole_a_life_stands_whole_beside_the_display_and_every_number() {
         use crate::ui_view::layout_check::phone;
         use bevy::ui::{ComputedNode, UiGlobalTransform};
+        use sim::SeatId;
         use ui::{LayoutMode, UiAction};
         // Who scores and where the victims fall, in cells of the 512 by 288 arena.
         type Scene = (&'static str, &'static [((i32, i32), (i32, i32))]);
