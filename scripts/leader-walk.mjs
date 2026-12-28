@@ -78,6 +78,23 @@ export async function walkLeader({ui, send, evaluate, runStep, synced, W, H, sho
     }
     before = lives;
   }
+  // Pictures only: the end of this real trial, and of its replay.
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const over = async () => (await ui('snapshot')).open_modals.at(-1) === 'modal.post_match';
+  for (let ms = 0; ms < 600_000 && !(await over()); ms += 100) await ui('cmd', {advance: 100});
+  assert(await over(), 'the trial never ended');
+  const end = await ui('snapshot');
+  log('LINE ' + end.nodes['readout.post.why']?.label);
+  log('ROWS ' + end.nodes['list.post.stats']?.value);
+  for (const l of (end.nodes['panel.post.cast_log']?.value ?? '').split('\n')) if (/ KO/.test(l)) log('CAST ' + l);
+  await sleep(600); await shot('end');
+  await runStep({do: 'click', id: 'btn.post.watch_replay'});
+  await sleep(1500);
+  await runStep({do: 'select', id: 'slider.replay.timeline', option: '100%'});
+  const bar = async () => (await ui('snapshot')).nodes['readout.replay.status'];
+  for (let i = 0; i < 1200 && !/Verified|Finished|Incomplete|Different/.test((await bar()).value); i++) { await ui('cmd', {advance: 100}); await sleep(50); }
+  log('REPLAY ' + JSON.stringify(await bar()));
+  await sleep(600); await shot('replay-end');
   assert(crown && taken > 0, `crown ${crown}, ${taken} lives taken`);
   return taken;
 }
