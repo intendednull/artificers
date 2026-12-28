@@ -218,7 +218,7 @@ impl Script {
                 let me = all[i];
                 let mut input = TickInput::default();
                 // Several tries a second: too early ones are refused.
-                let try_now = tick % 12 == 0;
+                let try_now = tick.is_multiple_of(12);
                 // A little higher or lower each time, until one hits.
                 let nth = (tick / 60 % 6) as usize;
                 if !me.alive {
