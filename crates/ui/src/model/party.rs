@@ -1470,11 +1470,17 @@ impl UiModel {
                     UiNode::new(Role::Button, "Copy Invite Link")
                         .tip("Copy clickable party invite link to clipboard"),
                 );
+                // A long press on a phone. Under a mouse the card would cover the party's code
+                // whenever the pointer rests on the list.
+                let members = UiNode::new(Role::List, "Members")
+                    .val(format_members_summary(p, self.party.me));
                 v.put(
                     ids::LIST_PARTY_MEMBERS,
-                    UiNode::new(Role::List, "Members")
-                        .val(format_members_summary(p, self.party.me))
-                        .tip(format_members_sentences(p, self.party.me)),
+                    if self.layout == LayoutMode::CompactTouch {
+                        members.tip(format_members_sentences(p, self.party.me))
+                    } else {
+                        members
+                    },
                 );
                 if is_leader {
                     for (idx, m) in p.members.iter().enumerate() {
@@ -1581,6 +1587,7 @@ mod tests {
     #[test]
     fn a_friend_in_practice_can_be_joined_from_their_entry() {
         let mut sh = leader();
+        sh.set_layout(LayoutMode::CompactTouch);
         sh.model.open_party_modal();
         let join = ids::BTN_PARTY_JOIN_PRACTICE.id();
         for presence in [Presence::InLab, Presence::InMatch] {

@@ -311,19 +311,13 @@ fn a_long_name_gives_way_to_the_word_in_the_party_window() {
         let list = bounds[&ids::LIST_PARTY_MEMBERS.id()];
         let join = bounds[&ids::BTN_PARTY_JOIN_PRACTICE.id()];
         assert!(!phone_size || join.h >= 44, "{size} {join:?}");
-        // The visible part of the list still says the full sentences.
+        // On a phone the visible part of the list still says the full sentences.
         let targets = &app.world().resource::<tooltip::TooltipTargets>().0;
         let list_id = ids::LIST_PARTY_MEMBERS.id();
         let read_out = |t: &&(Rect, u8, QaId)| t.2 == list_id && t.1 == view::LAYER_MODAL.0;
-        let shown = targets
-            .iter()
-            .find(read_out)
-            .expect("the list explains itself")
-            .0;
-        assert!(
-            shown.height() >= 44. && shown.max.y <= size.y,
-            "{size} {shown:?}"
-        );
+        let shown = targets.iter().find(read_out).map(|t| t.0);
+        assert_eq!(shown.is_some(), phone_size, "{size}");
+        assert!(shown.is_none_or(|r| r.height() >= 44. && r.max.y <= size.y));
         // Eight friends once pushed these through the bottom of the window.
         let window = bounds[&ids::MODAL_PARTY.id()];
         assert!(window.y >= 0 && window.y + window.h <= size.y as i32);
