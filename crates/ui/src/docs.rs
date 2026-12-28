@@ -356,7 +356,7 @@ impl LevelDoc {
                 rule: "spawn_clearance",
                 message: format!(
                     "Spawn {} lacks {SPAWN_CLEAR_W}×{SPAWN_CLEAR_H} headroom",
-                    crowded.join(", ")
+                    spawn_list(&crowded)
                 ),
             });
         }
@@ -371,7 +371,7 @@ impl LevelDoc {
                 rule: "safe_footing",
                 message: format!(
                     "Spawn {} has no safe footing (needs 8 px solid/powder below, no Lava/Acid/Gunpowder)",
-                    unsafe_.join(", ")
+                    spawn_list(&unsafe_)
                 ),
             });
         }
@@ -415,7 +415,7 @@ impl LevelDoc {
                 rule: "spawn_clearance",
                 message: format!(
                     "Spawn {} lacks {SPAWN_CLEAR_W}×{SPAWN_CLEAR_H} headroom",
-                    crowded.join(", ")
+                    spawn_list(&crowded)
                 ),
             });
         }
@@ -434,7 +434,7 @@ impl LevelDoc {
                 rule: "safe_footing",
                 message: format!(
                     "Spawn {} has no safe footing (Air, Lava or Acid below)",
-                    unsafe_.join(", ")
+                    spawn_list(&unsafe_)
                 ),
             });
         }
@@ -1406,6 +1406,14 @@ pub fn parse_book_code(code: &str) -> Option<Spellbook> {
     parse_book_code_result(code).ok()
 }
 
+/// A map can have more spawns than its message has room for.
+fn spawn_list(spawns: &[String]) -> String {
+    if spawns.len() <= 4 {
+        return spawns.join(", ");
+    }
+    format!("{} · {} more", spawns[..3].join(", "), spawns.len() - 3)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1475,6 +1483,25 @@ mod tests {
             for x in 0..PREVIEW_W {
                 assert_eq!(px(&left, x, y), px(&cast, PREVIEW_W - 1 - x, y));
             }
+        }
+    }
+
+    #[test]
+    fn every_bad_spawn_of_a_full_map_fits_its_message() {
+        let catalog = crate::catalog::Catalog::stub();
+        let mut doc = LevelDoc::empty();
+        doc.spawns = (0..16).map(|i| (20 + i * 25, 40)).collect();
+        let failures = doc.validate_tables(&catalog.tables);
+        let footing = failures.iter().find(|f| f.rule == "safe_footing").unwrap();
+        assert!(
+            footing
+                .message
+                .starts_with("Spawn #1, #2, #3 · 13 more has no")
+        );
+        for f in &failures {
+            let id = crate::ids::ERR_CANVAS_RULE.named(f.rule).unwrap();
+            let most = crate::model::message_limit(id.as_str());
+            assert!(f.message.chars().count() <= most, "{}", f.message);
         }
     }
 
