@@ -2703,6 +2703,7 @@ mod tests {
     #[test]
     fn an_outdated_page_says_so_on_every_way_into_a_room() {
         use crate::model::OUTDATED;
+        use crate::{P2pError, P2pEvent};
         let toast = ids::TOAST_LOBBY_OUTDATED.id();
         let fresh = || UiModel::new(Arc::new(Catalog::stub()), 1);
         let said = |m: &UiModel, id: &crate::QaId| {
