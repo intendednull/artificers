@@ -5084,7 +5084,7 @@ mod tests {
             ("top, off the middle", &[((330, 18), (342, 18))]),
         ];
         let mut faults = Vec::new();
-        let mut looks = 0;
+        let (mut looks, mut low) = (0, 0);
         for (view, layout) in [
             (Vec2::new(1280., 720.), LayoutMode::Desktop),
             (Vec2::new(667., 375.), LayoutMode::CompactTouch),
@@ -5316,15 +5316,18 @@ mod tests {
                                     let mut fault = |by: &str, o: Rect| {
                                         let both = r.intersect(o);
                                         if both.width() > 0.5 && both.height() > 0.5 {
-                                            faults.push(format!(
-                                                "{what}, {frame}: {by} {o:?} on {r:?}"
+                                            faults.push((
+                                                format!("{what}: {by}"),
+                                                format!("frame {frame}, {o:?} on {r:?}"),
                                             ));
                                         }
                                     };
                                     panels.iter().for_each(|&p| fault("panel", p));
                                     for &(n, below) in &numbers {
                                         fault("number", n);
-                                        assert!(z > below, "{what}: words under a number");
+                                        if z <= below {
+                                            low += 1;
+                                        }
                                     }
                                     for &(other, _) in &words[i + 1..] {
                                         fault("words", other);
@@ -5335,7 +5338,10 @@ mod tests {
                                         || r.min.y < -room.y + safe.bottom
                                         || r.max.y > room.y
                                     {
-                                        faults.push(format!("{what}, {frame}: cut off {r:?}"));
+                                        faults.push((
+                                            format!("{what}: cut off"),
+                                            format!("frame {frame}, {r:?}"),
+                                        ));
                                     }
                                     // Still at one of the scorers: no further than the bar is high.
                                     let near = lives.iter().map(|(at, _)| {
@@ -5345,29 +5351,35 @@ mod tests {
                                     });
                                     let near = near.min_by(f32::total_cmp).unwrap();
                                     if near > 150. {
-                                        faults.push(format!("{what}, {frame}: {near} px away"));
+                                        faults.push((
+                                            format!("{what}: far away"),
+                                            format!("frame {frame}, {near} px, {r:?}"),
+                                        ));
                                     }
                                 }
                             }
                             if read < 35 {
-                                faults.push(format!("{what}: only {read} frames"));
+                                faults
+                                    .push((format!("{what}: too short"), format!("{read} frames")));
                             }
                         }
                     }
                 }
             }
         }
-        println!("{looks} looks, {} faults", faults.len());
         let mut kinds = std::collections::BTreeMap::new();
-        for f in &faults {
-            let scene = f.rsplit_once(", ").map_or(f.as_str(), |s| s.0);
-            *kinds.entry(scene.to_owned()).or_insert(0) += 1;
+        for (kind, detail) in &faults {
+            kinds.entry(kind).or_insert((0, detail)).0 += 1;
         }
+        let list: Vec<_> = kinds
+            .iter()
+            .map(|(k, (n, d))| format!("{n} x {k}, {d}"))
+            .collect();
+        println!("{looks} looks, {} faults, {low} not on top", faults.len());
         assert!(
-            faults.is_empty(),
-            "{} faults: {kinds:#?}\nfirst:\n{}",
-            faults.len(),
-            faults[..faults.len().min(24)].join("\n")
+            faults.is_empty() && low == 0,
+            "{low} not on top\n{}",
+            list.join("\n")
         );
     }
 
