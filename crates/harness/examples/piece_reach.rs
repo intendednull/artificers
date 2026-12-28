@@ -282,7 +282,8 @@ fn look(id: &str) {
                 for y in s.middle.1 - 4..=s.middle.1 + 4 {
                     for x in s.x.0 - 5..s.x.1 + 5 {
                         let cell = usize::try_from(y * i32::from(w) + x).ok();
-                        let air = |i| sim.cells().get(i).is_some_and(|c| c.mat == MatId::AIR);
+                        let air =
+                            |i: usize| sim.cells().get(i).is_some_and(|c| c.mat == MatId::AIR);
                         if cell.is_some_and(air) {
                             sim.paint_cell(x as u16, y as u16, mat);
                         }
