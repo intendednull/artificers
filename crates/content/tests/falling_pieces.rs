@@ -763,7 +763,7 @@ fn a_falling_lamp_does_not_hold_the_bell() {
 #[test]
 fn shelf_on_somebody_in_the_lake() {
     let mut said = String::new();
-    for (case, x) in [("as it is", 60u16), ("way free", 60), ("way free", 75), ("way free", 95), ("ends cut", 75)] {
+    for (case, x) in [("as it is", 60u16), ("way free", 60), ("way free", 75), ("way free", 95), ("way free", 85)] {
         let mut s = world(SHELF);
         s.tick(
             TickInput {
@@ -773,8 +773,8 @@ fn shelf_on_somebody_in_the_lake() {
             &mut vec![],
         );
         if case == "way free" {
-            cut(&mut s, 84, 80, 100, 50); // the lower shelf
-            cut(&mut s, 44, 72, 14, 185); // the shore
+            cut(&mut s, 80, 72, 110, 110); // the lower shelf
+            cut(&mut s, 40, 72, 20, 188); // the shore
         }
         for _ in 0..90 {
             tick(&mut s);
