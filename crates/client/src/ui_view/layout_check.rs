@@ -529,11 +529,12 @@ fn the_words_of_a_stolen_life_fit_their_plate() {
     }
 }
 
-/// What went wrong in the windows that lead into a room must be read whole between the fields and the buttons.
+/// What went wrong in the windows that lead into a room or take a code must be read whole between the fields
+/// and the buttons.
 /// At 640x360 it began below what could be seen. On a desktop the longest message didn't wrap, and widened
 /// every field and button until they ran out of the window.
 #[test]
-fn errors_on_the_way_into_a_room_stand_whole_inside_their_window() {
+fn errors_stand_whole_inside_their_window() {
     use bevy::text::TextLayoutInfo;
     use bevy::ui::UiGlobalTransform;
     let click = |id: ids::FixedId| UiAction::Click(id.id());
@@ -618,6 +619,18 @@ fn errors_on_the_way_into_a_room_stand_whole_inside_their_window() {
             ],
             vec!["Enter a display name", "Room codes are"],
         ),
+        (
+            ids::MODAL_IMPORT_CODE,
+            ids::BTN_IMPORT_CANCEL,
+            vec![
+                click(ids::STATION_HUB_CRAFTING),
+                click(ids::BTN_CRAFT_PAINT_ITEM),
+                click(ids::BTN_ANVIL_IMPORT),
+                typ(ids::INPUT_IMPORT_CODE, "not a code"),
+            ],
+            vec![click(ids::BTN_IMPORT_CONFIRM)],
+            vec!["Not a valid item icon code"],
+        ),
     ];
     let rect = |node: &ComputedNode, at: &UiGlobalTransform| {
         Rect::from_center_size(at.translation, node.size())
@@ -658,7 +671,7 @@ fn errors_on_the_way_into_a_room_stand_whole_inside_their_window() {
                 app.update();
             }
             let mut tags = (app.world_mut()).query::<(&QaTag, &ComputedNode, &UiGlobalTransform)>();
-            let parts = ["modal.", "btn.", "input.", "select.", "readout."];
+            let parts = ["modal.", "btn.", "input.", "select.", "readout.", "badge."];
             let named: BTreeMap<QaId, Rect> = (tags.iter(app.world()))
                 .filter(|(tag, ..)| parts.iter().any(|p| tag.0.as_str().starts_with(p)))
                 .map(|(tag, node, at)| (tag.0.clone(), rect(node, at)))
@@ -684,6 +697,15 @@ fn errors_on_the_way_into_a_room_stand_whole_inside_their_window() {
                 assert!(is.max.x <= frame.max.x, "{at} {id:?} {is:?} past {frame:?}");
             }
             assert!(compared >= 4, "{at} compared {compared}");
+            // Nor does anything that came with it, such as Retry, stick out.
+            assert!(
+                frame.min.x >= side && frame.max.x <= size.x - side,
+                "{at} {frame:?}"
+            );
+            for (id, r) in named.iter().filter(|(_, r)| frame.contains(r.center())) {
+                let inside = r.min.x >= frame.min.x && r.max.x <= frame.max.x;
+                assert!(inside, "{at} {id:?} {r:?} past {frame:?}");
+            }
 
             let mut clips =
                 (app.world_mut()).query::<(&ScrollClip, &ComputedNode, &UiGlobalTransform)>();
