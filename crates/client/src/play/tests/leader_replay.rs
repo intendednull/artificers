@@ -179,7 +179,8 @@ fn towards(from: sim::Px, to: (i32, i32)) -> u16 {
 struct Script {
     /// The leader's health when everybody stands in place.
     whole: Option<u16>,
-    hurt: bool,
+    /// When the rival hurt it.
+    hurt: Option<u32>,
     taken: bool,
 }
 
@@ -193,7 +194,7 @@ impl Script {
     const ROPE: (i32, i32) = (67, 31);
     /// Where they drop in: the leader where it stood, the rival a few steps behind it, and the cutter
     /// on the ledge beside the rope.
-    const DROP: [(u16, u16); 3] = [(80, 137), (122, 133), (48, 77)];
+    const DROP: [(u16, u16); 3] = [(80, 137), (122, 133), (30, 77)];
     /// Ignis: Ember Dart, Firebomb and Fire Drill.
     const DART: u8 = 0;
     const BOMB: u8 = 2;
@@ -204,10 +205,13 @@ impl Script {
         let all = sim.artificers();
         let life = [0, 1, 2].map(|i| sim.live_life(ArtificerId(i)).unwrap());
         let leader = all[Self::LEADER];
-        self.taken |= life[Self::RIVAL].lives == 3 && self.hurt;
+        self.taken |= life[Self::RIVAL].lives == 3 && self.hurt.is_some();
         let set = sim.live_leads(ArtificerId(0)) && all.iter().all(|a| a.alive);
         if set {
-            self.hurt |= leader.hp < *self.whole.get_or_insert(leader.hp);
+            let whole = *self.whole.get_or_insert(leader.hp);
+            if leader.hp < whole {
+                self.hurt.get_or_insert(tick);
+            }
         }
         (0..3)
             .map(|i| {
@@ -241,19 +245,18 @@ impl Script {
                     }
                     // Once each at the start, and to the end when all is done.
                     _ if self.taken || life[i].lives == 3 => cast(Self::BOMB, feet),
-                    Self::RIVAL if set && !self.hurt => {
+                    Self::RIVAL if set && self.hurt.is_none() => {
                         let up = [0, 4, 8, 14, 20, -4][nth];
                         cast(
                             Self::DART,
                             towards(me.pos, (leader.pos.x, leader.pos.y - up)),
                         );
                     }
-                    Self::CUTTER if set && self.hurt => {
-                        let along = [0, -6, 6, -12, 10, 3][nth];
-                        cast(
-                            Self::DRILL,
-                            towards(me.pos, (Self::ROPE.0, Self::ROPE.1 + along)),
-                        );
+                    Self::CUTTER if set && self.hurt.is_some() => {
+                        // The drill takes long to come back, so other spells follow it.
+                        let since = (tick - self.hurt.unwrap_or(tick)) / 40 % 3;
+                        let slot = [Self::DRILL, Self::BOMB, Self::DART][since as usize];
+                        cast(slot, towards(me.pos, Self::ROPE));
                     }
                     _ => {}
                 }
@@ -267,7 +270,7 @@ impl Script {
 fn a_crush_that_takes_the_leaders_life_is_the_same_in_a_saved_replay() {
     let mut script = Script {
         whole: None,
-        hurt: false,
+        hurt: None,
         taken: false,
     };
     let played = play("acid_catacombs", 1, [0; 3], |sim, _| script.inputs(sim));
