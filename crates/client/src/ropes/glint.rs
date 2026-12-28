@@ -167,6 +167,9 @@ impl Glint {
             }
         }
         let Some((i, s)) = self.at else { return };
+        if self.line == 0.0 && self.age >= RUN {
+            return;
+        }
         let Some(p) = set.pieces.get(i).filter(|p| shown.hangs(p)) else {
             *self = Glint::default();
             return;
