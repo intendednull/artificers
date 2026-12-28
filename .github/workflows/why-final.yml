@@ -46,7 +46,7 @@ jobs:
           TRUNK_SKIP_VERSION_CHECK: 'true'
         run: |
           nix develop --command trunk build --release --cargo-profile web --dist out/dist
-          nix develop --command bash scripts/check-wasm-size.sh out/dist
+          nix develop --command bash scripts/check-wasm-size.sh out/dist/client-*.wasm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -62,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        v: [{dir: small, args: --mobile --size 640x360 --safe-area 0,59,16,59}, {dir: phone, args: --mobile --size 667x375}, {dir: desktop, args: --size 1280x720}]
+        v: [{dir: small, args: '--mobile --size 640x360 --safe-area 0,59,16,59'}, {dir: phone, args: --mobile --size 667x375}, {dir: desktop, args: --size 1280x720}]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
