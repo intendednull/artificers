@@ -1,6 +1,11 @@
 [
  {
-  "story": "v45live_foundry",
+  "story": "v45sure",
+  "run": 52220673107,
+  "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
+ },
+ {
+  "story": "v45crush",
   "run": 52220673107,
   "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
  },
@@ -11,42 +16,17 @@
   "old": 52200803874
  },
  {
-  "story": "v45ends",
+  "story": "v45trap",
   "run": 52220673107,
   "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
  },
  {
-  "story": "v45turns_gallows",
+  "story": "v45lamps",
   "run": 52220673107,
   "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
  },
  {
-  "story": "v45dummy",
-  "run": 52220673107,
-  "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
- },
- {
-  "story": "v45live_gallows",
-  "run": 52220673107,
-  "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
- },
- {
-  "story": "v45live_baths",
-  "run": 52220673107,
-  "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
- },
- {
-  "story": "v45turns_foundry",
-  "run": 52220673107,
-  "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
- },
- {
-  "story": "v45turns_baths",
-  "run": 52220673107,
-  "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
- },
- {
-  "story": "v45quiet",
+  "story": "v45bell",
   "run": 52220673107,
   "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
  }

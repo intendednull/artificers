@@ -18,11 +18,17 @@ def look_of(g): v=(g.get('respawn') or {}).get('view') or g['view']; return {'vi
 def at(p,cell,g=None): return p.on_screen(look_of(g or p.game()),cell)
 def shoot(p,slot,cell,g=None):
     """What to do to send the spell of this shortcut straight at a cell. None when the cell is off the screen."""
-    g=g or p.game(); q=at(p,cell,g); W,H=look_of(g)['view']['size']; me=mine(p,g)
-    if not me or not (0<q[0]<W and 0<q[1]<H): return None
-    p.send(op='click',id=f'btn.hud.spell.{slot}')
-    if not p.touch: return dict(op='click_at',x=round(q[0]),y=round(q[1]),hold_ms=900)
+    p.send(op='click',id=f'btn.hud.spell.{slot}'); q=None
+    for k in range(5 if not p.touch else 1):   # the view of a large map follows the pointer, so aim in steps
+        g=p.game(); me=mine(p,g); W,H=look_of(g)['view']['size']; n=at(p,cell,g)
+        if not me: return None
+        if p.touch: break
+        n=(min(max(n[0],8),W-8),min(max(n[1],8),H-8)); done_=q and math.dist(n,q)<2; q=n; p.send(op='hover',x=round(q[0]),y=round(q[1])); p.send(op='wait',ms=350)
+        if done_: break
+    if not p.touch:
+        real=at(p,cell); tell(p.name,'aims',off_by_px=round(math.dist(real,q),1)); return dict(op='click_at',x=round(q[0]),y=round(q[1]),hold_ms=700) if math.dist(real,q)<14 else None
     a=math.atan2(cell[1]-(me['pos'][1]-7),cell[0]-me['pos'][0]); x,y=W*.5,H*.42; return dict(op='drag',**{'from':[x,y],'to':[x-math.cos(a)*115,y-math.sin(a)*115],'steps':6,'step_ms':40,'hold_end_ms':250})
+def heard(p): return js(p,"(() => { try { return JSON.parse(window.__artificers_audio.snapshot()); } catch (e) { return String(e); } })()")
 def walk(p,x,limit=9,near=6):
     """Walks until the feet are at this column, jumping when stuck."""
     t=time.time(); last=None

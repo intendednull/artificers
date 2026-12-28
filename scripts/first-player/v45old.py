@@ -27,7 +27,7 @@ def lab(p):
 def by_room_code(p,code,tag):
     lab(p); p.click('station.hub.simulator','btn.title.join_room'); p.type('input.join.room_code',code); p.click('btn.join.confirm'); reads(p,tag); lab(p)
 def by_party_code(p,code,tag):
-    lab(p); p.click('station.hub.simulator','btn.party.open'); 'input.party.name' in p.nodes() and p.type('input.party.name',p.name.title()); p.type('input.party.code',code); p.click('btn.party.join'); reads(p,tag)
+    lab(p); p.click('station.hub.simulator','btn.party.open'); p.send(op='wait',ms=900); 'btn.party.leave' in p.nodes() and (p.click('btn.party.leave'),p.send(op='wait',ms=1200)); 'modal.party' in p.look()[0]['modals'] or p.click('station.hub.simulator','btn.party.open'); 'input.party.name' in p.nodes() and p.type('input.party.name',p.name.title()); p.type('input.party.code',code); p.click('btn.party.join'); reads(p,tag)
 first_visit(theo,'Theo','/'); first_visit(nina,'Nina','/',(667,375)); tell('story','old pages are open',theo=version(theo),nina=version(nina)); theo.shot('old-page-before')
 # Theo and Nina are in a party of the old server when it goes.
 theo.click('station.hub.simulator','btn.party.open'); theo.click('btn.party.create'); old=theo.until(lambda h,u:'readout.party.code' in u)[1]['readout.party.code']['value']; by_party_code(nina,old,'old party'); server=swap()
@@ -37,10 +37,8 @@ try:
     by_room_code(theo,code,'old page, room code'); by_room_code(nina,code,'old phone page, room code'); mara.click('btn.lobby.leave'); mara.until(lambda h,u:'title' in h['screen'],20)
     mara.click('station.hub.simulator','btn.party.open'); 'input.party.name' in mara.nodes() and mara.type('input.party.name','Mara'); mara.click('btn.party.create'); party=mara.until(lambda h,u:'readout.party.code' in u)[1]['readout.party.code']['value']
     for p in (theo,nina):
-        u=p.nodes()
-        if 'btn.party.leave' in u: p.click('btn.party.leave'); p.send(op='wait',ms=800)
         by_party_code(p,party,'old page, party code'); lab(p)
-    mara.shot('who-is-in-the-party'); tell('host','the party',members=(mara.nodes().get('list.party.members') or {}).get('value')); 'btn.party.play' in mara.nodes() or mara.click('station.hub.simulator','btn.party.open'); mara.click('btn.party.play'); mara.until(lambda h,u:'lobby_room' in h['screen'],30)
+    mara.send(op='wait',ms=1500); mara.shot('who-is-in-the-party'); tell('host','the party',members=(mara.nodes().get('list.party.members') or {}).get('value')); 'btn.party.play' in mara.nodes() or mara.click('station.hub.simulator','btn.party.open'); mara.click('btn.party.play'); mara.until(lambda h,u:'lobby_room' in h['screen'],30)
     t=[Thread(target=reads,args=(p,'the party plays',16)) for p in (theo,nina)]; [x.start() for x in t]; [x.join() for x in t]; mara.shot('mara-in-the-room')
     # What the words ask for: a reload.
     for p in (theo,nina): p.send(op='reload',timeout_ms=60000); reads(p,'after the reload',20); tell(p.name,'after the reload',version=version(p))

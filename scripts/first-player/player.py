@@ -26,7 +26,7 @@ class Player(Seat):
         try: return json.load(open(s.d+'/game.json')) or {}
         except (OSError,ValueError): return {}
     def film(s,name,ms=4000,every=250,do=None):
-        s.films+=1; n=f'{s.films:02d}-{name}'; s.send(op='film',name=n,ms=ms,every=every,timeout_ms=ms*4+20000,**({'do':do} if do else {}))
+        s.films+=1; n=''.join(c if c.isalnum() or c in '_-' else '-' for c in f'{s.films:02d}-{name}'); s.send(op='film',name=n,ms=ms,every=every,timeout_ms=ms*4+20000,**({'do':do} if do else {}))
         try: log=json.load(open(f'{s.d}/film/{n}/log.json'))
         except (OSError,ValueError): return s.problem('no film '+n)
         hp=[[a.get('hp') for a in ((l['game'] or {}).get('observed') or {}).get('artificers',[])] for l in log]
