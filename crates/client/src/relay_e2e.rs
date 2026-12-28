@@ -1106,3 +1106,180 @@ fn two_clients_load_and_play_custom_world_canvas_map_over_relay() {
     assert_eq!(h_end["hash"], g_end["hash"]);
     assert!(h_end["hashes"].as_u64().unwrap_or(0) >= 2, "{h_end}");
 }
+
+/// A floor and three places to start, saved as the first map of one's own.
+fn save_own_map(c: &mut Core) {
+    let canvas = |c: &mut Core, op| {
+        c.act(UiAction::Canvas {
+            id: QaId::parse("canvas.canvas.level").unwrap(),
+            op,
+        });
+    };
+    let stone = crate::play::real_catalog().mat("Stone").expect("Stone");
+    click(c, "station.hub.worlds");
+    click(c, "toggle.canvas.mirror_x");
+    click(c, &format!("palette.canvas.mat.{}", stone.0));
+    click(c, "tool.canvas.line");
+    c.act(UiAction::Select {
+        id: QaId::parse("slider.canvas.brush_size").unwrap(),
+        option: "32".into(),
+    });
+    canvas(c, ui::CanvasOp::DragPath(vec![(0, 240), (255, 240)]));
+    canvas(c, ui::CanvasOp::DragPath(vec![(0, 272), (255, 272)]));
+    click(c, "toggle.canvas.mirror_x");
+    click(c, "tool.canvas.spawn");
+    for x in [110, 256, 400] {
+        canvas(c, ui::CanvasOp::ClickAt { x, y: 209 });
+    }
+    assert_eq!(val(c, "badge.canvas.validator").as_deref(), Some("pass"));
+    click(c, "btn.canvas.save");
+    assert_eq!(c.shell.model.last_rejection(), None);
+    click(c, "btn.canvas.exit");
+}
+
+/// Alice's own map lasts into her next room. There she leaves the lobby, and Bob takes over: the seats, her bot
+/// and the map, which only the room still has.
+#[test]
+fn a_map_of_ones_own_lasts_into_the_next_room_and_to_whoever_takes_it_over() {
+    const FIRST: &str = "OWNMP2";
+    const NEXT: &str = "OWNMP3";
+    const BOBS: &str = "OWNMP4";
+    let stop = Arc::new(AtomicBool::new(false));
+    let (rooms, servers): (Vec<_>, Vec<_>) = [FIRST, NEXT, BOBS]
+        .map(|code| {
+            let (tx, server) = serve_code(code, Arc::clone(&stop));
+            ((code, tx), server)
+        })
+        .into_iter()
+        .unzip();
+    let page = |rooms: Vec<(&'static str, Sender<Chan>)>, next_create| {
+        set_endpoint(Box::new(MultiRoomEndpoint {
+            rooms,
+            next_create,
+            created: None,
+        }));
+        Core::with_mode(Mode::Real)
+    };
+    let in_room = |c: &Core, code: &str, map: &str, seats: usize| {
+        screen(c) == "screen.lobby_room"
+            && val(c, "badge.lobby.room_code").as_deref() == Some(code)
+            && val(c, "select.lobby.map").as_deref() == Some(map)
+            && c.shell.model.room().is_some_and(|r| {
+                let acked = |s: &proto::LobbySeat| s.level_ack == proto::LevelAck::Ok;
+                r.lobby.seats.len() == seats && r.lobby.seats.iter().all(acked)
+            })
+    };
+    let ready = |c: &mut Core| {
+        click(c, "btn.lobby.toggle_ready");
+        until(c, 10, "all ready", |c| {
+            let start = QaId::parse("btn.lobby.start_match").unwrap();
+            c.shell.model.room().is_some_and(|r| {
+                (r.lobby.seats.iter()).all(|s| s.ready && s.spellbook.is_some())
+                    && (!r.is_admin() || c.shell.snapshot().nodes[&start].enabled)
+            })
+        });
+    };
+    let forfeit = |c: &mut Core| {
+        for id in ["btn.hud.pause", "btn.pause.forfeit", "btn.forfeit.confirm"] {
+            click(c, id);
+        }
+    };
+    let over = |c: &mut Core| has_modal(c, "modal.post_match");
+    let (made_tx, made_rx) = channel::<()>();
+    let (joined_tx, joined_rx) = channel::<()>();
+    let wait = Duration::from_secs(30);
+
+    let alices = rooms.clone();
+    let alice = thread::spawn(move || {
+        let mut c = page(alices, 0);
+        save_own_map(&mut c);
+        let map = "Custom 1: Custom Map 1";
+        click(&mut c, "station.hub.simulator");
+        click(&mut c, "btn.title.create_room");
+        typ(&mut c, "input.create.player_name", "Alice");
+        click(&mut c, "btn.create.confirm");
+        until(&mut c, 10, "Alice's room", |c| in_room(c, FIRST, map, 1));
+        made_tx.send(()).unwrap();
+        until(&mut c, 20, "Bob", |c| in_room(c, FIRST, map, 2));
+        ready(&mut c);
+        click(&mut c, "btn.lobby.start_match");
+        until(&mut c, 10, "the match", |c| screen(c) == "screen.match_hud");
+        forfeit(&mut c);
+        until(&mut c, 15, "the end", over);
+        click(&mut c, "btn.post.rematch");
+        until(&mut c, 10, "the next room with her map", |c| {
+            in_room(c, NEXT, map, 1)
+        });
+        made_tx.send(()).unwrap();
+        until(&mut c, 20, "Bob again", |c| in_room(c, NEXT, map, 2));
+        click(&mut c, "btn.lobby.add_bot");
+        until(&mut c, 10, "her bot", |c| in_room(c, NEXT, map, 3));
+        // Leaving frees the seat at once: only after Bob has seen everything.
+        joined_rx.recv_timeout(wait).unwrap();
+        click(&mut c, "btn.lobby.leave");
+        c.tick(16);
+        assert_eq!(screen(&c), "screen.title");
+    });
+
+    let bob = thread::spawn(move || {
+        let mut c = page(rooms, 2);
+        let join = |c: &mut Core, code: &str| {
+            click(c, "station.hub.simulator");
+            click(c, "btn.title.join_room");
+            typ(c, "input.join.player_name", "Bob");
+            typ(c, "input.join.room_code", code);
+            click(c, "btn.join.confirm");
+        };
+        made_rx.recv_timeout(wait).unwrap();
+        join(&mut c, FIRST);
+        until(&mut c, 10, "the first room", |c| {
+            in_room(c, FIRST, "Custom Map 1", 2)
+        });
+        ready(&mut c);
+        until(&mut c, 20, "the match", |c| screen(c) == "screen.match_hud");
+        until(&mut c, 20, "the end", over);
+        click(&mut c, "btn.post.main_menu");
+        c.tick(16);
+        made_rx.recv_timeout(wait).unwrap();
+        join(&mut c, NEXT);
+        until(&mut c, 20, "the next room and the bot", |c| {
+            in_room(c, NEXT, "Custom Map 1", 3)
+        });
+        joined_tx.send(()).unwrap();
+
+        until(&mut c, 20, "Bob is the host", |c| {
+            in_room(c, NEXT, "Custom Map 1", 2)
+                && c.shell.model.room().is_some_and(|r| r.is_admin())
+        });
+        let lobby = c.shell.model.room().unwrap().lobby.clone();
+        assert_eq!(lobby.seats[0].name, "Bob");
+        assert!(matches!(lobby.seats[1].kind, proto::SeatKind::Bot(_)));
+        assert_eq!(lobby.seats[1].owner, lobby.seats[0].owner);
+        assert!(c.shell.snapshot().nodes[&QaId::parse("select.lobby.map").unwrap()].enabled);
+        ready(&mut c);
+        click(&mut c, "btn.lobby.start_match");
+        until(&mut c, 10, "his match", |c| screen(c) == "screen.match_hud");
+        // The bot takes its turns, driven by his page now.
+        let mut planned = None;
+        until(&mut c, 120, "two turns on her map", |c| {
+            play_turns(c, &mut planned);
+            state()["hashes"].as_u64().unwrap_or(0) >= 2 || over(c)
+        });
+        if !over(&mut c) {
+            forfeit(&mut c);
+            until(&mut c, 15, "the end of his match", over);
+        }
+        // His own next room cannot have a map that he does not have.
+        click(&mut c, "btn.post.rematch");
+        let first = crate::play::real_catalog().arenas[0].0.clone();
+        until(&mut c, 10, "his room", |c| in_room(c, BOBS, &first, 1));
+        ready(&mut c);
+    });
+
+    alice.join().expect("Alice");
+    bob.join().expect("Bob");
+    stop.store(true, Ordering::Relaxed);
+    for server in servers {
+        server.join().unwrap();
+    }
+}
