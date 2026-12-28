@@ -336,6 +336,15 @@ fn live_reconnect_succeeds_when_shared_files_are_full() {
             && ss[0].lobby().is_some_and(|l| l.seats.len() == 2)
     });
 
+    // Both connect at once and the first to arrive is the admin, whichever that is. Only the admin
+    // may choose the map and start, so this test used to wait in vain now and then.
+    let mut guest = "Bo";
+    if !p1.is_admin() {
+        std::mem::swap(&mut p1, &mut p2);
+        guest = "Ada";
+    }
+    assert!(p1.is_admin());
+
     let live_map = vec![0x2A; 16 << 10];
     let live_hash = p1.set_level(live_map).unwrap();
     p1.lobby_op(LobbyOp::SetConfig(MatchConfig {
@@ -375,7 +384,7 @@ fn live_reconnect_succeeds_when_shared_files_are_full() {
 
     fill_shared_file_budget(relay.internal_addr);
 
-    let mut p2_back = make_session(addr, &live_code, "Bo", Some(p2_token));
+    let mut p2_back = make_session(addr, &live_code, guest, Some(p2_token));
     let mut restored = false;
     pump_until(
         t0,
@@ -450,82 +459,6 @@ fn new_room_uploads_normal_map_when_shared_files_are_full() {
     );
 }
 
-fn look(what: &str, t: Instant, ss: &[&mut Session<WsNative, FakeSim, SnapFactory>], level: Option<BlobHash>) -> String {
-    let mut out = format!("{what} after {:?}", t.elapsed());
-    for s in ss {
-        out += &format!("\n  state {:?} blob {:?} lobby {:?}", s.state(), level.map(|h| s.blobs().get(h).is_some()), s.lobby());
-    }
-    out
-}
-
-/// The opening of the test above, again and again, each on a fresh relay.
-fn openings(tag: &str, rounds: usize) {
-    let rt = runtime();
-    let (mut slow, mut worst, mut stuck) = (0, [Duration::ZERO; 2], 0);
-    for k in 0..rounds {
-        let relay = start_relay(&rt, &format!("{tag}-{k}"));
-        relay.set_live_timings(6, 2_000, 10_000, 30_000);
-        let addr = relay.addr;
-        let t0 = Instant::now();
-        let code = create_room_for_ip(addr, "192.0.2.1");
-        let mut p1 = make_session(addr, &code, "Ada", None);
-        let mut p2 = make_session(addr, &code, "Bo", None);
-        let mut events: Vec<String> = vec![];
-        let mut wait = |ss: &mut [&mut Session<WsNative, FakeSim, SnapFactory>], done: &dyn Fn(&[&mut Session<WsNative, FakeSim, SnapFactory>]) -> bool| -> bool {
-            let t = Instant::now();
-            loop {
-                let now = t0.elapsed().as_millis() as u64;
-                for (n, s) in ss.iter_mut().enumerate() {
-                    s.pump(now);
-                    s.flush();
-                    for e in s.drain_events() { if events.len() < 60 { events.push(format!("{now} p{} {}", n + 1, format!("{e:?}").chars().take(160).collect::<String>())); } }
-                }
-                if done(ss) { return true; }
-                if t.elapsed() > Duration::from_secs(20) { return false; }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        };
-        let a = Instant::now();
-        let mut ss = [&mut p1, &mut p2];
-        let joined = wait(&mut ss, &|ss| ss[0].state() == &SessionState::Lobby && ss[1].state() == &SessionState::Lobby && ss[0].lobby().is_some_and(|l| l.seats.len() == 2));
-        worst[0] = worst[0].max(a.elapsed());
-        if a.elapsed() > Duration::from_secs(1) { slow += 1; println!("{tag} {k} {}", look("JOIN slow", a, &ss, None)); }
-        if !joined { stuck += 1; println!("{tag} {k} STUCK in join\n{events:#?}"); continue; }
-        let hash = ss[0].set_level(vec![0x2A; 16 << 10]).unwrap();
-        ss[0].lobby_op(LobbyOp::SetConfig(MatchConfig { mode: MatchMode::Sandbox, ..MatchConfig::duel() })).unwrap();
-        let b = Instant::now();
-        let ok = wait(&mut ss, &|ss| ss[0].blobs().get(hash).is_some() && ss[1].blobs().get(hash).is_some() && ss[0].lobby().is_some_and(|l| l.level == Some(hash) && l.seats.iter().all(|s| s.level_ack == LevelAck::Ok) && l.config.mode == MatchMode::Sandbox));
-        worst[1] = worst[1].max(b.elapsed());
-        if b.elapsed() > Duration::from_secs(1) { slow += 1; println!("{tag} {k} {}", look("MAP slow", b, &ss, Some(hash))); }
-        if !ok { stuck += 1; println!("{tag} {k} STUCK with the map\n{events:#?}"); }
-        if stuck > 2 { break; }
-    }
-    println!("RESULT {tag}: {rounds} rounds, slow {slow}, stuck {stuck}, longest join {:?}, longest map {:?}", worst[0], worst[1]);
-}
-#[test]
-fn openings_0() { openings("o0", 1500); }
-#[test]
-fn openings_1() { openings("o1", 1500); }
-#[test]
-fn openings_2() { openings("o2", 1500); }
-#[test]
-fn openings_3() { openings("o3", 1500); }
-#[test]
-fn openings_4() { openings("o4", 1500); }
-#[test]
-fn openings_5() { openings("o5", 1500); }
-#[test]
-fn openings_6() { openings("o6", 1500); }
-#[test]
-fn openings_7() { openings("o7", 1500); }
-#[test]
-fn openings_8() { openings("o8", 1500); }
-#[test]
-fn openings_9() { openings("o9", 1500); }
-#[test]
-fn openings_10() { openings("o10", 1500); }
-#[test]
-fn openings_11() { openings("o11", 1500); }
 #[test]
 fn whole_0() { for k in 0..60 { println!("whole 0 {k}"); live_reconnect_succeeds_when_shared_files_are_full(); } }
 #[test]
