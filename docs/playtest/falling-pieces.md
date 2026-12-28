@@ -12,7 +12,7 @@ Open room snapshots also pin the level hash outside the compressed world. Restor
 
 ## What happens in play
 
-- Cutting a support, melting it or burning it through can release a piece. A bridge held at both ends stays up after one cut. Cut across the middle and the two halves can still hang from opposite ends. Cut one end now and the free side falls. A piece gets one heavy fall.
+- Cutting a support or burning it through can release a piece. **Metal is the exception:** its hardness is 200, while Dig and Shatter reach 130 and an explosion 125. Only liquid acid and Transmute get through. Where a chain ends on crystal or stone (Obsidian Spire, the lower oil vials on Gallows Bridges, Frozen Reliquary, Volcanic Forge) a player can break the piece loose there. The Foundry's four lamps are metal throughout. A bridge held at both ends stays up after one cut. Cut across the middle and the two halves can still hang from opposite ends. Cut one end now and the free side falls. A piece gets one heavy fall.
 - At most one connected part of a piece falls: the largest that has come loose, if it has at least eight cells and a quarter of the original frame. It takes only its own contents along. Everything else that has come loose crumbles into rubble at once, and small parts don't use up the fall. So a chip off the bell's rim neither rings it nor saves it, and a bridge that loses both ends after a cut through the middle drops one half.
 - The same goes when a falling piece is split in the air: the largest part falls on while it has eight cells, the rest crumbles. A bridge that is on fire all over frays into embers on the way down.
 - What stays attached after the fall can still crumble when it loses its hold. It never falls or crushes a second time.
@@ -29,6 +29,10 @@ Open room snapshots also pin the level hash outside the compressed world. Restor
 Run `cargo nextest run -p content --test falling_pieces` for the plateaus, hazards, simultaneous drops, cell counts, spawn changes, hash comparison and size limits. The all-supports test cuts the strips and compares events and hashes after a restore. `cargo nextest run -p sim sim::rig` checks motion bounds, the tide and respawn clearance. The agent's `falling_pieces` test covers both Live bots and Tactical in turns. The audio test `supports_lost_together_give_one_immediate_creak` uses a silent backend.
 
 `cargo nextest run -p harness --example falling_rig` plays a deliberate cut, a fire and a ride on Gallows Bridges, the Foundry bell, the Catacombs baths and a falling Orchard fruit, and verifies each replay. To inspect one in the viewer, use `cargo run --release -p harness --example falling_rig -- ride ride.artreplay`, substituting `cut`, `burn`, `bell`, `baths` or `fruit` for the other shots.
+
+## What the checks don't show
+
+Most tests cut a support by removing its cells. Real spells cut in six scripted scenes, and none of them cuts a metal chain. How easily a player brings down each piece from where they can stand has not been part of these checks.
 
 ## What it costs
 
