@@ -107,7 +107,7 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
     const path = join(dir, saved);
     const bytes = await readFile(path);
     assert(bytes.subarray(0,4).toString('ascii') === 'ARRP', 'Replay file lacks the ARRP header');
-    assert(bytes.readUInt16LE(4)===2, 'Expected the named replay format');
+    assert(bytes.readUInt16LE(4) === 3, 'Expected replay format 3');
     await click('btn.share.close');
     await click('btn.post.main_menu');
     await openReplays();

@@ -246,7 +246,7 @@ A status fades at the **end** of its victim's own turn (every 2 s in a Live Tria
 ### 2.5 What hangs can fall (since SIM 45)
 
 On twelve maps chosen things hang from ropes, chains, posts or their own ends: flasks, shelves, baths, bridges, the great bell, the Orchard's fruit. **When the last support is cut or burnt through, they fall.**
-**Rope means it can be cut, plain metal means it holds.** Metal withstands digging, explosions and fire; only acid and Transmute get through. So every piece hangs from something softer: rope, wood, crystal or stone, on its own or between the links of a metal chain (since SIM 46). Each of the 48 pieces comes down with at least two of the five ready-made books, from a place where a player can stand, and a test holds every map to that.
+**Rope means it can be cut, plain metal means it holds.** Metal withstands digging, explosions and fire; only acid and Transmute get through. So every piece has a softer place to cut or break: rope, wood, crystal or stone, on its own, between the links of a metal chain (since SIM 46), or where the piece joins it. Each of the 48 pieces comes down with at least two of the five ready-made books, from a place where a player can stand, and a test holds every map to that.
 What hangs from a plain metal chain stays up, such as the Apothecary's two lower shelves, where players can start.
 
 - There is no delay. Dust, a creak and, for the bell, a ring go with the start of the fall. A player who sees it coming can walk or jump clear, and whoever stands on it rides along.

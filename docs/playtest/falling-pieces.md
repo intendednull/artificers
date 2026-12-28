@@ -12,7 +12,7 @@ Open room snapshots also pin the level hash outside the compressed world. Restor
 
 ## What happens in play
 
-- Cutting a support or burning it through can release a piece. **Metal is the exception:** its hardness is 200, while Dig and Shatter reach 130 and an explosion 125. Only liquid acid and Transmute get through. Since SIM 46 no piece hangs from metal alone. The chains of the Forge, the Reliquary and the Spire have links of rope. The Foundry's four lamps hang from ropes 3 px wide with metal links between them, and its bell from a wooden neck that now stands free. Players can walk through and climb a rope of that width. A bridge held at both ends stays up after one cut. Cut across the middle and the two halves can still hang from opposite ends. Cut one end now and the free side falls. A piece gets one heavy fall.
+- Cutting a support or burning it through can release a piece. **Metal is the exception:** its hardness is 200, while Dig and Shatter reach 130 and an explosion 125. Only liquid acid and Transmute get through. So since SIM 46 almost every chain has a soft part. The two lower oil vials on Gallows Bridges are the exception: the one wooden cell in their chains doesn't carry them alone, and a player breaks the crystal where the vial joins the chain. The chains of the Forge, the Reliquary and the Spire have links of rope. The Foundry's four lamps hang from ropes 3 px wide with metal links between them, and its bell from a wooden neck that now stands free. Players can walk through and climb a rope of that width. A bridge held at both ends stays up after one cut. Cut across the middle and the two halves can still hang from opposite ends. Cut one end now and the free side falls. A piece gets one heavy fall.
 - The Apothecary's two upper shelves hang from ropes and can fall, which makes 48 pieces. The two lower ones, where players can start, hang from a metal chain and stay. An upper shelf lands on the lower one.
 - At most one connected part of a piece falls: the largest that has come loose, if it has at least eight cells and a quarter of the original frame. It takes only its own contents along. Everything else that has come loose crumbles into rubble at once, and small parts don't use up the fall. So a chip off the bell's rim neither rings it nor saves it, and a bridge that loses both ends after a cut through the middle drops one half.
 - The same goes when a falling piece is split in the air: the largest part falls on while it has eight cells, the rest crumbles. A bridge that is on fire all over frays into embers on the way down.
@@ -33,9 +33,14 @@ Run `cargo nextest run -p content --test falling_pieces` for the plateaus, hazar
 
 ## Every piece comes down with real spells
 
-`cargo nextest run -p harness --test pieces_come_down` (about 15 s) stands a player at up to six places that the game itself offers after a knockout, 30 to 300 px from a piece, and casts ready-made spells at its supports until it loses its hold. Each piece must fall to at least **two of the five ready-made books**, in at most four casts of one spell. The test searches afresh every time, so a new map or a changed recipe needs no new numbers.
+`cargo nextest run -p harness --test pieces_come_down` (about two and a half minutes, most of it for the Orchard) stands a player at up to six places, 30 to 300 px from a piece, and casts ready-made spells at its supports. Each piece must come down with at least **two of the five ready-made books**, in at most four casts of one spell.
 
-On the maps of SIM 46 all 48 pieces pass. In 36 of them, one cast is enough with either of the two books found, mostly Ignis's Fire Drill and Volta's Wire Cutter. The slowest is the Forge's central tank, with three casts of either. The bell falls to Vial's Geyser or Ignis's Firebomb. On the maps of v0.45.0 the same test fails for the Foundry's four lamps and the Forge's two cooling tanks: each fell to one book only.
+- The places are on the ground right below where the game lets a player drop in after a knockout. Before every cast the player has both feet on the ground.
+- Gravity and wind are the map's own, and the wanted spell must really have been cast.
+- A piece has come down when it has lost its hold and then sunk by 8 px. Without a cast it must hang on for the same time.
+- The test searches afresh every time, so a new map or a changed recipe needs no new numbers.
+
+On the maps of SIM 46 all 48 pieces pass. For 30 of them one cast is enough with either of the two books found, mostly Ignis's Fire Drill and Volta's Wire Cutter. The slowest are the Orchard's two inner fruits, with three casts of Geoclast's Drill Bit, and the Foundry's western oil lamp, with three of the Wire Cutter. The bell falls to one Geyser (Vial) or Firebomb (Ignis). On the maps of v0.45.0 the same test fails for the Foundry's lamps and the Forge's cooling tanks, which fall to one book only.
 
 ## What the checks don't show
 
