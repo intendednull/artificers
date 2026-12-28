@@ -1,5 +1,6 @@
 //! Whose knockout it is in a Live Trial: one rule for the match summary and the cast log, in both
-//! modes. It is the rule by which the simulation takes a leader's life.
+//! modes. It is the rule by which the simulation takes a leader's life. In turns this decides only
+//! about falling pieces.
 
 use sim::{ArtificerId, KNOCKOUT_CREDIT_TICKS, SeatId, SimEvent};
 
@@ -50,5 +51,49 @@ impl LiveCredit {
             *claim = None;
         }
         hit
+    }
+}
+
+/// Turns: a falling piece counts for the last cast. The simulation doesn't know who cut it loose,
+/// but the world moves only for a while after each cast or pass. That cast keeps the credit when
+/// the turn changes during the fall. A rope that one player lit can burn through after the next
+/// one's cast, which then gets the credit: a known limit.
+///
+/// `T` is what the summary or the cast log needs to find the caster again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LastCast<T> {
+    last: Option<T>,
+    /// Who a piece has finished, and by whose cast. The knockout can follow many ticks later.
+    crushed: Vec<(ArtificerId, Option<T>)>,
+}
+
+impl<T> Default for LastCast<T> {
+    fn default() -> Self {
+        Self {
+            last: None,
+            crushed: Vec::new(),
+        }
+    }
+}
+
+impl<T: Copy> LastCast<T> {
+    pub fn cast(&mut self, by: T) {
+        self.last = Some(by);
+    }
+
+    pub fn last(&self) -> Option<T> {
+        self.last
+    }
+
+    /// A piece took the last health of `victim`.
+    pub fn crushed(&mut self, victim: ArtificerId) {
+        self.crushed.retain(|c| c.0 != victim);
+        self.crushed.push((victim, self.last));
+    }
+
+    /// Settles a knockout: `None` unless a piece did it, else whose cast it was, if anybody's.
+    pub fn take(&mut self, victim: ArtificerId) -> Option<Option<T>> {
+        let i = self.crushed.iter().position(|c| c.0 == victim)?;
+        Some(self.crushed.swap_remove(i).1)
     }
 }

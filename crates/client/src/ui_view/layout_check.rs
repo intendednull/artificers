@@ -243,6 +243,7 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
         is_archived: false,
         is_ultimate: false,
         is_local: true,
+        crushed_self: 0,
     };
     for side in [0., 44.] {
         let safe = SafeAreaInsets {

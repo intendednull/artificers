@@ -869,6 +869,7 @@ impl ScriptedSim {
                 is_archived: false,
                 is_ultimate: false, // The scripted service always casts one unmodified spark bolt.
                 is_local: self.local == Some(SeatId(seat)),
+                crushed_self: 0,
             },
         );
         self.enter(TurnPhase::Retreat);

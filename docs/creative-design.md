@@ -249,7 +249,7 @@ On twelve maps chosen things hang from ropes, chains, posts or their own ends: f
 Metal chains hold against digging, explosions and fire. There a player breaks the piece loose below the chain, or uses acid or Transmute. The Foundry's four lamps are metal throughout, so only those two bring them down.
 
 - There is no delay. Dust, a creak and, for the bell, a ring go with the start of the fall. A player who sees it coming can walk or jump clear, and whoever stands on it rides along.
-- Whoever is underneath takes one **Impact** for each falling piece: its weight times its speed, without a cap, so a bath or the bell can end a round. It is a direct hit and waits for no tick. Shields block it, and the surroundings get the credit, not whoever cut the rope.
+- Whoever is underneath takes one **Impact** for each falling piece: its weight times its speed, without a cap, so a bath or the bell can end a round. It is a direct hit and waits for no tick. Shields block it, and the simulation names nobody for it. In turns the summary and the cast log count it for the last cast, in a Live Trial for the last rival who hurt the victim within 5 s.
 - What was inside spills and hurts by the table above.
 - One connected part falls, once. Small chips and whatever hangs from nothing crumble.
 - A fall goes on while somebody aims. A piece that falls after a turn's shot holds the turn up to the usual limit.

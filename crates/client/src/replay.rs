@@ -386,6 +386,8 @@ struct PendingCast {
     indirect: ui::CastIndirect,
     chain: u16,
     knockouts: u8,
+    /// The part of `self_damage` by pieces the caster brought down on themselves.
+    crushed_self: u32,
 }
 
 /// Pure, bounded Cast Log extractor driven directly by [`SimEvent`]s (§2).
@@ -407,6 +409,11 @@ pub struct CastLogRecorder {
     others: Vec<PendingCast>,
     /// Who gets a knockout in a Live Trial, by the match summary's rule.
     credit: crate::play::credit::LiveCredit,
+    /// Turns: whose cast a falling piece counts for, and the tick that names its line. A Swift
+    /// spell has no line.
+    last_cast: crate::play::credit::LastCast<(SeatId, Option<u32>)>,
+    /// Turns: health after the last tick, by [`ArtificerId`]. A piece counts for what it took.
+    hp: Vec<u16>,
     entries: Arc<Vec<CastLogEntry>>,
 }
 
@@ -424,6 +431,8 @@ impl CastLogRecorder {
             pending: None,
             others: Vec::new(),
             credit: crate::play::credit::LiveCredit::default(),
+            last_cast: crate::play::credit::LastCast::default(),
+            hp: Vec::new(),
             entries: Arc::new(Vec::new()),
         }
     }
@@ -471,7 +480,15 @@ impl CastLogRecorder {
                             indirect: ui::CastIndirect::default(),
                             chain: 0,
                             knockouts: 0,
+                            crushed_self: 0,
                         });
+                        self.last_cast.cast((seat, Some(tick)));
+                    }
+                }
+                SimEvent::SwiftCast { artificer, .. } => {
+                    if let Some(seat) = artificer_seat(sim, artificer).or(self.active_seat) {
+                        let line = self.pending.as_ref().filter(|p| p.seat == seat);
+                        self.last_cast.cast((seat, line.map(|p| p.tick)));
                     }
                 }
                 SimEvent::Explosion { .. } => {
@@ -495,6 +512,18 @@ impl CastLogRecorder {
                     } else {
                         self.tide_hits &= !bit;
                     }
+                    let i = usize::from(artificer.0);
+                    // Nothing is known before the first tick with an event.
+                    let left = self.hp.get(i).copied().unwrap_or(u16::MAX);
+                    if let Some(hp) = self.hp.get_mut(i) {
+                        *hp = left.saturating_sub(amount);
+                    }
+                    if !live && cause == sim::DamageCause::Crush && by.is_none() {
+                        if left > 0 {
+                            self.count_crush(sim, artificer, amount.min(left), amount >= left);
+                        }
+                        continue;
+                    }
                     let mut running = self.pending.iter_mut().chain(&mut self.others);
                     if let Some(p) = running.find(|p| by == Some(p.seat)) {
                         let hit = u32::from(amount);
@@ -514,13 +543,21 @@ impl CastLogRecorder {
                     if live =>
                 {
                     if let Some((by, hit)) = self.credit.take(artificer, tick) {
-                        self.count_live_knockout(by, hit);
+                        self.count_knockout(by, hit);
                     }
                 }
                 SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
                     let burned = self.tide_hits & bit != 0;
                     self.tide_hits &= !bit;
+                    if let Some(caster) = self.last_cast.take(artificer) {
+                        if let Some((seat, Some(line))) = caster
+                            && is_opponent_ko(sim, seat, artificer)
+                        {
+                            self.count_knockout(seat, line);
+                        }
+                        continue;
+                    }
                     if burned && matches!(ev, SimEvent::Knockout { .. }) {
                         continue;
                     }
@@ -537,6 +574,60 @@ impl CastLogRecorder {
                 }
                 _ => {}
             }
+        }
+        if !live {
+            self.hp.clear();
+            for a in sim.artificers() {
+                let i = usize::from(a.id.0);
+                if self.hp.len() <= i {
+                    self.hp.resize(i + 1, 0);
+                }
+                self.hp[i] = a.hp;
+            }
+        }
+    }
+
+    /// Turns: a piece took `amount` from `victim`. The turn may have changed since the cast.
+    fn count_crush(&mut self, sim: &Sim, victim: ArtificerId, amount: u16, last: bool) {
+        if last {
+            self.last_cast.crushed(victim);
+        }
+        let Some((seat, Some(line))) = self.last_cast.last() else {
+            return;
+        };
+        let own = artificer_seat(sim, victim) == Some(seat);
+        let amount = u32::from(amount);
+        let add = |n: &mut u32| *n = n.saturating_add(amount);
+        let count = |damage: &mut u32,
+                     self_damage: &mut u32,
+                     crushed_self: &mut u32,
+                     indirect: &mut ui::CastIndirect| {
+            add(damage);
+            if own {
+                add(self_damage);
+                add(crushed_self);
+                add(&mut indirect.caster);
+            } else {
+                add(&mut indirect.others);
+            }
+        };
+        if let Some(p) = (self.pending.as_mut()).filter(|p| p.seat == seat && p.tick == line) {
+            count(
+                &mut p.damage,
+                &mut p.self_damage,
+                &mut p.crushed_self,
+                &mut p.indirect,
+            );
+        } else if let Some(i) =
+            (self.entries.iter()).rposition(|e| e.seat == seat && e.tick == line)
+        {
+            let e = &mut Arc::make_mut(&mut self.entries)[i];
+            count(
+                &mut e.damage,
+                &mut e.self_damage,
+                &mut e.crushed_self,
+                e.indirect.get_or_insert_default(),
+            );
         }
     }
 
@@ -600,8 +691,8 @@ impl CastLogRecorder {
         }
     }
 
-    /// Counts for the cast that was running when `by` hit at tick `hit`, not for one made since.
-    fn count_live_knockout(&mut self, by: SeatId, hit: u32) {
+    /// Counts for the cast of `by` that was running at tick `hit`, not for one made since.
+    fn count_knockout(&mut self, by: SeatId, hit: u32) {
         let mut running = self.pending.iter_mut().chain(&mut self.others);
         if let Some(p) = running.find(|p| p.seat == by && p.tick <= hit) {
             p.knockouts = p.knockouts.saturating_add(1);
@@ -638,6 +729,7 @@ impl CastLogRecorder {
             indirect: Some(p.indirect),
             chain: p.chain,
             knockouts: p.knockouts,
+            crushed_self: p.crushed_self,
             is_archived: false,
             is_ultimate: earned_gold(tables, book, p.slot),
             is_local: self.local_seats.contains(&p.seat),
@@ -945,6 +1037,7 @@ impl ActiveReplay {
                         is_archived: true,
                         is_ultimate: gold,
                         is_local: false,
+                        crushed_self: 0,
                     });
                 }
                 ViewerBackend::Incompatible(old)
@@ -2122,6 +2215,7 @@ mod tests {
             indirect: ui::CastIndirect::default(),
             chain: 0,
             knockouts: 0,
+            crushed_self: 0,
         });
         let damage = |by| SimEvent::Damage {
             artificer: ArtificerId(0),
@@ -2361,6 +2455,7 @@ mod tests {
             indirect: ui::CastIndirect::default(),
             chain: 0,
             knockouts: 0,
+            crushed_self: 0,
         };
         let px = sim::Px { x: 1, y: 2 };
         // Seats: 0 (team 0) cast, 1 (team 1) is an opponent, 2 (team 0) is a teammate.
@@ -2441,6 +2536,7 @@ mod tests {
             is_archived: false,
             is_ultimate: true,
             is_local: false,
+            crushed_self: 0,
         };
         h.damage = cast.damage;
         h.detail = cast.format_line();
