@@ -1616,7 +1616,7 @@ async function runMain() {
   if (mesa && (!process.env.DISPLAY || process.env.LIBGL_ALWAYS_SOFTWARE !== '1'))
     throw new Error('UI_WALK_MESA needs a virtual X display and LIBGL_ALWAYS_SOFTWARE=1');
   const chromeArgs = [
-    '--mute-audio',
+    '--mute-audio', '--disable-features=WebRtcHideLocalIpsWithMdns',
     '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
     `--window-size=${maxW},${maxH}`,
