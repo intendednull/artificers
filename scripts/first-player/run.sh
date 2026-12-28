@@ -13,6 +13,13 @@ if [[ $story == v45pair* ]]; then   # out/ and old/ are two versions: in turn on
   done; done
   cat "$out"/*/story.jsonl > "$out/story.jsonl"; exit 0
 fi
+if [[ $story == a49speed && -z ${VER49:-} ]]; then   # the same replay with two versions, in turn on this one machine
+  chmod +x out/relay old/relay; mv out pair-new; mv old pair-old; n=0
+  for v in new old new old old new; do n=$((n+1)); ln -sfn "pair-$v" out
+    VER49=$v FILE49=$out/shared.artreplay timeout 700 bash scripts/first-player/run.sh "$out/$n" a49speed || echo "$n $v broke off"; sleep 2
+  done
+  cat "$out"/*/story.jsonl > "$out/story.jsonl"; exit 0
+fi
 if [[ $story == v45size* ]]; then   # the first mist on maps of three sizes, each in a new browser
   n=0; for m in "The Belltower Foundry" "Gallows Bridges" "Sunken Orchard" "Cinder Rail" "Gallows Bridges" "The Belltower Foundry"; do n=$((n+1))
     WAY45=mistonly MAP45="$m" ROUND45=$n MESA_SHADER_CACHE_DISABLE=true timeout 400 bash scripts/first-player/run.sh "$out/$n" v45one || echo "$m broke off"
