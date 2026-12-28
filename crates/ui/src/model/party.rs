@@ -1032,14 +1032,6 @@ impl UiModel {
                 Vec::new()
             }
             PartyUiEvent::Failed(reason) => {
-                // It can hold a browser's own words, of any length.
-                let most = super::message_limit(ids::ERR_PARTY_FAILED.0);
-                let reason = if reason.chars().count() > most {
-                    let start: String = reason.chars().take(most - 1).collect();
-                    format!("{}…", start.trim_end())
-                } else {
-                    reason
-                };
                 if matches!(
                     self.pending(),
                     Some(Pending::PartyCreate | Pending::PartyJoin)

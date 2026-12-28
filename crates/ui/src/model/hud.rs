@@ -866,7 +866,7 @@ impl UiModel {
             "btn.hud.leave" => return self.go_title(),
             "btn.hud.follow" => self.hud.free = false,
             "btn.hud.watchers" => {
-                let names = self.watcher_names().join(" · ");
+                let names = names_that_fit(&self.watcher_names());
                 self.toast(ids::TOAST_PARTY_NOTICE, &names);
             }
             "btn.hud.pause" => self.open(Modal::Pause),
@@ -1840,8 +1840,40 @@ fn short_cast(t: &sim::Tables, spell: &sim::SpellRef, limit: usize) -> Option<St
     }
 }
 
+/// Whole names as far as they fit, and how many more there are.
+fn names_that_fit(names: &[String]) -> String {
+    let most = super::message_limit(ids::TOAST_PARTY_NOTICE.0);
+    let fits = |line: &String| line.chars().count() <= most;
+    let some = |shown: usize| {
+        let more = names.len() - shown;
+        format!("{} · {more} more", names[..shown].join(" · "))
+    };
+    let all = Some(names.join(" · ")).filter(fits);
+    all.or_else(|| (1..names.len()).rev().map(some).find(fits))
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 pub(super) mod tests {
+    #[test]
+    fn many_watchers_are_whole_names_and_a_number() {
+        let names = |n: usize| -> Vec<String> {
+            (0..n)
+                .map(|i| format!("Sixteen letters{}", i % 10))
+                .collect()
+        };
+        let all = super::names_that_fit(&names(8));
+        assert_eq!(all.matches("Sixteen letters").count(), 8);
+        assert!(!all.contains("more"), "{all}");
+        let some = super::names_that_fit(&names(16));
+        let shown = some.matches("Sixteen letters").count();
+        assert!(shown >= 6, "{some}");
+        let end = format!("Sixteen letters{} · {} more", shown - 1, 16 - shown);
+        assert!(some.ends_with(&end), "{some}");
+        assert!(some.chars().count() <= crate::model::message_limit("toast.party.notice"));
+        assert_eq!(super::names_that_fit(&names(1)), "Sixteen letters0");
+    }
+
     use std::sync::Arc;
 
     use proto::{ConnId, LevelAck, LobbySeat, LobbyState, RoomCode, SeatKind};

@@ -12,7 +12,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 **For the next browser update** (`fix/messages-fit`, no change to `sim_id` or protocol):
 
 - **Errors in the party window stay in sight.** On the smallest phone with cutouts they stood below the visible part of the window. They now stand above its buttons.
-- **Long notices wrap.** On phones the longest ran out of the screen on both sides.
+- **Long notices wrap.** On phones the longest ran out of the screen on both sides. They use the phone's width there. Reasons from a browser or a replay file are cut to what fits, and a long list of watchers ends with how many more there are.
 - **"Host Serverless P2P" stands beside Retry on phones when the server can't be reached,** because the message recommends it. One had to scroll to find it. If that button is ever not offered, no message recommends it (`offers_p2p_host`).
 - **On an outdated page the Lab's status says "Reload to share the Lab"** ("Update to share the Lab" on the desktop). It had said "Reload to join party" though the party was connected.
 - **Several key conflicts from saved keys show the first and how many more there are,** instead of all in one long line.

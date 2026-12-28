@@ -569,6 +569,30 @@ mod tests {
     use crate::shell::HeadlessShell;
 
     #[test]
+    fn a_long_reason_against_a_replay_is_cut_to_what_fits() {
+        let long = format!("Invalid replay. {}", "seat 3 has no name, ".repeat(40));
+        for window in [true, false] {
+            let mut sh = HeadlessShell::stub();
+            let m = &mut sh.model;
+            if window {
+                m.open(Modal::ImportCode);
+            }
+            m.replay_import_failed(long.clone());
+            let id = if window {
+                ids::ERR_IMPORT_INVALID_REPLAY
+            } else {
+                ids::TOAST_REPLAY_NOTICE
+            };
+            let said = m.view().nodes[&id.id()].label.clone();
+            assert!(said.starts_with("Invalid replay. seat 3") && said.ends_with('…'));
+            assert!(
+                said.chars().count() <= crate::model::message_limit(id.0),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
     fn a_piece_dropped_on_oneself_is_said_plainly() {
         let mut e = sample_entry(60, 0, false, 0, 0);
         (e.damage, e.self_damage, e.crushed_self) = (120, 120, 120);
