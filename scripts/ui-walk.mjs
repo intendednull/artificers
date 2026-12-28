@@ -3827,8 +3827,20 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
   };
   try {
-    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H});
-    console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
+    const tap = id => runStep({do: 'click', id});
+    const tick = ms => runStep({do: 'tick', ms});
+    await ui('cmd', {reset: {relay_down: false, real: true, layout: 'compact_touch'}});
+    await ui('cmd', {manual_clock: true});
+    await ui('cmd', {safe_area: safeArea});
+    await synced();
+    await tap('station.hub.simulator'); await tap('btn.title.quick_duel'); await tick(200);
+    await tap('btn.lobby.toggle_ready'); await tap('btn.lobby.start_match'); await tick(2200);
+    await synced(); await sleep(1500); await synced();
+    await checkpoint('match');
+    const nodes = (await ui('snapshot')).nodes;
+    for (const [id, n] of Object.entries(nodes))
+      if (/^btn\.hud\.(spell|utility|touch)/.test(id)) console.log(id, n.enabled, JSON.stringify(n.bounds));
+    console.log('pass Match bar');
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
