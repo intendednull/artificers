@@ -204,7 +204,8 @@ pub(super) struct Glint {
     away: f32,
     /// How much of the line is there.
     line: f32,
-    /// The cells round the piece.
+    /// The cells of the piece that are left, in the order of its mask, and those round them.
+    left: Vec<bool>,
     round: Vec<(u16, u16)>,
 }
 
@@ -225,7 +226,6 @@ impl Glint {
                 if self.at != Some(at) {
                     *self = Glint {
                         at: Some(at),
-                        round: outline(&set.pieces[at.0]),
                         ..Glint::default()
                     };
                 } else if self.away >= REST {
@@ -252,6 +252,14 @@ impl Glint {
             [r, g, b, (alpha * 255.0).round() as u8]
         };
         if self.line > 0.0 {
+            // It can lose parts, or its contents, while the aim is on it.
+            let left = p.body.cells.len();
+            let same = self.left.len() == left
+                && (self.left.iter().enumerate()).all(|(i, &was)| was == shown.stands(&p.body, i));
+            if !same {
+                self.left = (0..left).map(|i| shown.stands(&p.body, i)).collect();
+                self.round = outline(&p.body, &self.left);
+            }
             let ink = part(LINE_ALPHA * self.line);
             let free = |&&(x, y): &&(u16, u16)| shown.mat(x, y) == Some(MatId::AIR);
             out.extend(self.round.iter().filter(free).map(|&(x, y)| (x, y, ink)));
@@ -286,14 +294,12 @@ impl Glint {
     }
 }
 
-/// The cells beside the piece, each once.
-fn outline(p: &Piece) -> Vec<(u16, u16)> {
-    let m = &p.body;
-    let own = |x: u16, y: u16| m.at(x, y).is_some_and(|i| m.cells[i] != MatId::AIR);
-    let mut round: Vec<(u16, u16)> = p
-        .occupied
-        .iter()
-        .flat_map(|&i| m.neighbours(usize::from(i)))
+/// The cells beside those that are `left` of a piece, each once.
+fn outline(m: &Mask, left: &[bool]) -> Vec<(u16, u16)> {
+    let own = |x: u16, y: u16| m.at(x, y).is_some_and(|i| left[i]);
+    let mut round: Vec<(u16, u16)> = (0..left.len())
+        .filter(|&i| left[i])
+        .flat_map(|i| m.neighbours(i))
         .filter(|&(x, y)| !own(x, y))
         .collect();
     round.sort_unstable();

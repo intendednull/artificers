@@ -394,6 +394,59 @@ mod aim {
         assert!(!s.step(&stop(whole.x, whole.y + 5), 0.1).is_empty());
     }
 
+    #[test]
+    fn the_line_follows_what_is_left_of_a_piece() {
+        let mut s = Scene::new("acid_catacombs");
+        let p = s.set().pieces[0].clone();
+        let (body, rope) = (&p.body, &p.supports[0].strip);
+        let on = stop(rope.x, rope.y + 5);
+        let w = usize::from(s.sim.size().0);
+        // The cells round the piece as it stands in the world, looked up one by one.
+        let round = |sim: &Sim| {
+            let mat = |x: u16, y: u16| sim.cells()[usize::from(y) * w + usize::from(x)].mat;
+            let left = |x: u16, y: u16| {
+                (body.at(x, y))
+                    .is_some_and(|i| body.cells[i] != MatId::AIR && mat(x, y) == body.cells[i])
+            };
+            let mut cells = Vec::new();
+            for y in body.y - 1..=body.y + body.h {
+                for x in body.x - 1..=body.x + body.w {
+                    let beside =
+                        left(x - 1, y) || left(x + 1, y) || left(x, y - 1) || left(x, y + 1);
+                    if beside && !left(x, y) && mat(x, y) == MatId::AIR {
+                        cells.push((x, y));
+                    }
+                }
+            }
+            cells.sort_unstable();
+            cells
+        };
+        // The light on the rope is over after half a second.
+        let line = |s: &mut Scene| {
+            let mut lit = Vec::new();
+            for _ in 0..10 {
+                lit = s.step(&on, 0.05);
+            }
+            let mut cells: Vec<_> = lit.iter().map(|c| (c.0, c.1)).collect();
+            cells.sort_unstable();
+            cells
+        };
+        let whole = line(&mut s);
+        assert_eq!(whole, round(&s.sim));
+        // The lower corner on the right goes while the aim stays.
+        for y in body.y + body.h - 6..body.y + body.h {
+            for x in body.x + body.w - 6..body.x + body.w {
+                s.sim.paint_cell(x, y, MatId::AIR);
+            }
+        }
+        let damaged = line(&mut s);
+        assert_eq!(damaged, round(&s.sim));
+        assert_ne!(damaged, whole);
+        // The same for an aim that comes only now.
+        s.glint.clear();
+        assert_eq!(line(&mut s), damaged);
+    }
+
     /// The guide is laid inside `GameSet::Sprites`. One from before a new match, still there when
     /// the frame begins, must not start a light.
     #[test]
