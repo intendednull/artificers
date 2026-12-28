@@ -20,7 +20,7 @@ pub mod input;
 pub mod joystick;
 pub mod layout;
 #[cfg(test)]
-mod layout_check;
+pub(crate) mod layout_check;
 mod lobby_art;
 mod metalwork;
 pub mod party;

@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use ui::{HudLive, LayoutMode, TransportState, ids};
 
 /// The layout systems of [`UiViewPlugin`] on the shared core, for a phone of `size`.
-fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
+pub(crate) fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
