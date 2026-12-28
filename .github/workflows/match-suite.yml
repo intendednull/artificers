@@ -1,0 +1,44 @@
+name: Match suite alone
+
+# Throwaway: one browser suite of this commit on the page that the full checks of 8f45d783 built. Only the script differs.
+on:
+  push:
+    branches: [wip/match-suite]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  match:
+    name: Suite match
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: 52262929712
+          github-token: ${{ github.token }}
+      - name: Walk
+        shell: bash
+        env:
+          ARTIFICERS_NO_AUDIO: '1'
+        run: |
+          chmod +x out/relay
+          nix develop .#browser --command node scripts/full-suites.mjs --out out/suites --dist out/dist --jobs 1 --part match | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: match
+          path: out/suites
+          retention-days: 2
