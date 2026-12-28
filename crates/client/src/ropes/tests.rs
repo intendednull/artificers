@@ -245,7 +245,7 @@ mod aim {
                 x: i32::from(x),
                 y: i32::from(y),
             }),
-            ray: Vec::new(),
+            ..AimedAt::default()
         }
     }
 
@@ -263,14 +263,16 @@ mod aim {
             let metal = s.data.mat("Metal");
             for p in s.set().pieces {
                 let strip = &p.supports[0].strip;
-                let soft = (0..strip.cells.len())
-                    .find(|&i| strip.cells[i] != MatId::AIR && strip.cells[i] != metal);
-                // The two oil vials on Gallows hang from one wooden cell each.
-                let (x, y) = strip.position(soft.unwrap());
+                let soft: Vec<usize> = (0..strip.cells.len())
+                    .filter(|&i| strip.cells[i] != MatId::AIR && strip.cells[i] != metal)
+                    .collect();
+                // In the middle, where a whole row or column is soft.
+                let (x, y) = strip.position(soft[soft.len() / 2]);
                 s.glint.clear();
                 let lit = s.step(&stop(x, y), 0.05);
-                assert!(!lit.is_empty(), "{map}");
-                answered += 1;
+                // One wooden cell beside metal holds nothing: the two oil vials on Gallows.
+                assert_eq!(lit.is_empty(), soft.len() == 1, "{map}: {x},{y}");
+                answered += usize::from(!lit.is_empty());
                 for (x, y, _) in lit {
                     let i = usize::from(y) * usize::from(s.sim.size().0) + usize::from(x);
                     let mat = s.sim.cells()[i].mat;
@@ -282,7 +284,7 @@ mod aim {
                 }
             }
         }
-        assert_eq!(answered, 48);
+        assert_eq!(answered, 46);
     }
 
     #[test]
@@ -337,18 +339,37 @@ mod aim {
     }
 
     #[test]
+    fn an_aim_that_only_rests_there_does_not_count() {
+        let mut a = AimedAt::default();
+        let turn = |n| Some((1, n, Some(sim::ArtificerId(0))));
+        let at = |x| Some(Vec2::new(x, 50.0));
+        assert!(!a.in_use(turn(4), at(10.0), 100, false), "the turn begins");
+        assert!(!a.in_use(turn(4), at(10.0), 200, false), "the camera moves");
+        assert!(!a.in_use(turn(4), at(20.0), 200, false), "over a button");
+        assert!(a.in_use(turn(4), at(30.0), 300, false), "the mouse aims");
+        assert!(a.in_use(turn(4), at(30.0), 300, false), "and rests");
+        assert!(!a.in_use(turn(5), at(40.0), 400, false), "the next turn");
+        assert!(a.in_use(turn(5), at(40.0), 400, true), "a pull or a charge");
+        assert!(a.in_use(turn(5), at(40.0), 400, false));
+        // On a phone there is no mouse.
+        assert!(!a.in_use(turn(6), None, 400, false));
+        assert!(!a.in_use(turn(6), None, 500, false));
+        assert!(a.in_use(turn(6), None, 600, true));
+    }
+
+    #[test]
     fn a_ray_lights_what_it_goes_through() {
         let mut s = Scene::new("drowned_apothecary");
         let p = s.set().pieces[0].clone();
         let (x, y) = p.supports[0].strip.position(20);
         let ray = |dy: i32| AimedAt {
-            stop: None,
             ray: (-30..30)
                 .map(|i| sim::Px {
                     x: i32::from(x) + i,
                     y: i32::from(y) + dy,
                 })
                 .collect(),
+            ..AimedAt::default()
         };
         assert!(s.step(&ray(-60), 0.1).is_empty());
         assert!(!s.step(&ray(0), 0.1).is_empty());
@@ -380,12 +401,13 @@ fn time_ropes_and_glint() {
         });
         let shot = AimedAt {
             stop,
-            ray: Vec::new(),
+            ..AimedAt::default()
         };
         // Misses everything until its last points.
         let ray = AimedAt {
             stop,
             ray: (0..400).map(|i| sim::Px { x: i, y: 1 }).collect(),
+            ..AimedAt::default()
         };
         let mut out = Vec::new();
         let mut glint = Glint::default();

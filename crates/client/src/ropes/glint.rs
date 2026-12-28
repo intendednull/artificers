@@ -5,7 +5,7 @@
 //! whether the spell in hand is strong enough, so nothing of it looks like a target. Only the person
 //! who aims has a guide, so nobody else sees it.
 
-use sim::pieces::{Edge, Piece, Set};
+use sim::pieces::{Edge, Piece, Set, Support};
 use sim::{Cell, MatId, Px};
 
 /// Where the player's own guide lies this frame, in cells. Empty without one.
@@ -15,12 +15,45 @@ pub(crate) struct AimedAt {
     pub stop: Option<Px>,
     /// The route of a ray, which goes through what it cuts.
     pub ray: Vec<Px>,
+    hand: Hand,
+}
+
+/// Whether the player has done anything with the aim in this turn.
+#[derive(Default)]
+struct Hand {
+    /// The match, the turn and whose it is.
+    turn: Option<(u64, u32, Option<sim::ArtificerId>)>,
+    cursor: Option<bevy::math::Vec2>,
+    aim: u16,
+    used: bool,
 }
 
 impl AimedAt {
     pub(crate) fn clear(&mut self) {
         self.stop = None;
         self.ray.clear();
+    }
+
+    /// Call it in every frame. True once the aim was moved or pulled in this `turn`. A turn often
+    /// begins with an aim that rests on a rope by chance, and with a camera that moves the world
+    /// under a still mouse; neither is the player's doing.
+    pub(crate) fn in_use(
+        &mut self,
+        turn: Option<(u64, u32, Option<sim::ArtificerId>)>,
+        cursor: Option<bevy::math::Vec2>,
+        aim: u16,
+        pulls: bool,
+    ) -> bool {
+        let h = &mut self.hand;
+        if h.turn != turn {
+            h.used = false;
+        } else if h.cursor != cursor && h.aim != aim {
+            // Over a button the mouse moves and the aim does not.
+            h.used = true;
+        }
+        h.used |= pulls;
+        (h.turn, h.cursor, h.aim) = (turn, cursor, aim);
+        h.used
     }
 }
 
@@ -72,17 +105,27 @@ impl Shown<'_> {
 
     /// The cells of a support that a spell can get through and that are still there.
     fn soft(&self, p: &Piece, support: usize) -> impl Iterator<Item = (u16, u16)> {
-        let strip = &p.supports[support].strip;
-        (0..strip.cells.len()).filter_map(move |i| {
-            let m = strip.cells[i];
-            let (x, y) = strip.position(i);
-            self.softens(x, y, m).then_some((x, y))
-        })
+        let s = &p.supports[support];
+        (0..s.strip.cells.len())
+            .filter(move |&i| self.softens(s, i))
+            .map(move |i| s.strip.position(i))
     }
 
-    /// Whether `m`, which the map has here, is still here and no obstacle to a spell.
-    fn softens(&self, x: u16, y: u16, m: MatId) -> bool {
-        m != MatId::AIR && m != self.metal && self.mat(x, y) == Some(m)
+    /// Whether cell `i` of the support is still there and a cut through it can part the support.
+    /// Beside metal it can't.
+    fn softens(&self, s: &Support, i: usize) -> bool {
+        let m = &s.strip;
+        let (x, y) = m.position(i);
+        if m.cells[i] == MatId::AIR || self.mat(x, y) != Some(m.cells[i]) {
+            return false;
+        }
+        let (w, at) = (usize::from(m.w), i % usize::from(m.w));
+        match s.anchor {
+            Edge::Top | Edge::Bottom => !m.cells[i - at..][..w].contains(&self.metal),
+            Edge::Left | Edge::Right => {
+                !(m.cells[at..].iter().step_by(w)).any(|c| *c == self.metal)
+            }
+        }
     }
 
     /// The piece and support that the aim meets, the nearest one first.
@@ -96,9 +139,9 @@ impl Shown<'_> {
             aim.ray.iter().find_map(|a| {
                 let (x, y) = (u16::try_from(a.x).ok()?, u16::try_from(a.y).ok()?);
                 supports().find_map(|(i, p, s)| {
-                    let strip = &p.supports[s].strip;
-                    let m = strip.cells[strip.at(x, y)?];
-                    self.softens(x, y, m).then_some((i, s))
+                    let support = &p.supports[s];
+                    let cell = support.strip.at(x, y)?;
+                    self.softens(support, cell).then_some((i, s))
                 })
             })
         };
