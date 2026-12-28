@@ -1,15 +1,25 @@
-//! Whose knockout it is in a Live Trial: one rule for the match summary and the cast log, and the
-//! same one the simulation takes a leader's life by.
+//! Whose knockout it is where a leader's life can be stolen: one rule for the match summary and the cast log, and the
+//! same one the simulation takes the life by. Standard Live Trials and turns count as they always have.
 
-use sim::{ArtificerId, KNOCKOUT_CREDIT_TICKS, SeatId, SimEvent};
+use sim::{ArtificerId, KNOCKOUT_CREDIT_TICKS, SeatId, Sim, SimEvent};
 
-/// The last rival who hurt each Artificer in its current life, and when. The simulation keeps this
-/// only where a life can be stolen, so the page keeps its own for every Live Trial. Nobody else is
-/// ever credited: a cast that happens to run while the world knocks somebody out proves nothing.
+/// The last rival who hurt each Artificer in its current life, and when. The simulation forgets it
+/// within the tick of the knockout and reports only a life that moves, so the page keeps its own.
+/// Nobody else is ever credited: a cast that happens to run while the world knocks somebody out
+/// proves nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LiveCredit(Vec<Option<(SeatId, u32)>>);
 
 impl LiveCredit {
+    /// For a match by the rules that steal lives, else `None`.
+    pub fn of(sim: &Sim) -> Option<Self> {
+        Self::applies(sim).then(Self::default)
+    }
+
+    pub fn applies(sim: &Sim) -> bool {
+        sim.live_rules().is_some_and(sim::LiveRules::steals)
+    }
+
     /// Takes in a whole tick before any knockout of that tick is looked at, as the simulation does.
     /// `rival` says whether a seat plays against an Artificer.
     pub fn note(
