@@ -812,6 +812,168 @@ fn a_phones_network_readout_never_covers_the_rest_of_a_live_trial_hud() {
     );
 }
 
+/// "Dropping you in · 1s · tap to choose" broke "Lava in 0:46" and "1 life" in two on the smallest phone.
+#[test]
+fn the_top_bar_of_a_live_trial_stays_on_one_line_while_a_place_is_chosen() {
+    let cutout = SafeAreaInsets {
+        top: 0.,
+        right: 44.,
+        bottom: 16.,
+        left: 44.,
+    };
+    let none = SafeAreaInsets::default();
+    let phones = [
+        (640., 360.),
+        (667., 375.),
+        (740., 360.),
+        (800., 360.),
+        (844., 390.),
+        (932., 430.),
+    ];
+    let mut screens: Vec<_> = (phones.iter())
+        .flat_map(|&(w, h)| {
+            [none, cutout].map(|safe| (Vec2::new(w, h), safe, LayoutMode::CompactTouch))
+        })
+        .collect();
+    screens.push((Vec2::new(1280., 720.), none, LayoutMode::Desktop));
+    let playing = HudLive {
+        lives: 3,
+        sudden_death_in: Some(142 * sim::TICKS_PER_SECOND),
+        ..Default::default()
+    };
+    let down = |down_ticks, dropping_in| HudLive {
+        down_ticks: Some(down_ticks),
+        dropping_in,
+        ..playing
+    };
+    let moments = [
+        playing,
+        HudLive {
+            shield_ticks: 60,
+            sudden_death_in: Some(600 * sim::TICKS_PER_SECOND),
+            ..playing
+        },
+        HudLive {
+            sudden_death_in: None,
+            sudden_death: true,
+            ..playing
+        },
+        HudLive {
+            lives: 0,
+            ..playing
+        },
+        down(sim::RESPAWN_PICK_TICKS + 60, None),
+        down(sim::RESPAWN_PICK_TICKS, None),
+        down(400, Some(180)),
+        down(300, Some(0)),
+    ];
+    let mut faults = Vec::new();
+    for (size, safe, layout) in screens {
+        for seat in [Some(sim::SeatId(0)), None] {
+            let mut c = core::Core::with_mode(Mode::Real);
+            crate::play::tests::quick_duel(&mut c, 0);
+            c.manual_clock = true;
+            c.layout_override = Some(layout);
+            let m = &mut c.shell.model;
+            let mut lobby = Box::new(m.room().unwrap().lobby.clone());
+            lobby.config.mode = sim::MatchMode::Live;
+            m.update(UiAction::RoomJoined { lobby, seat });
+            let start = m.hud_facts().clone();
+            core::with(|core| *core = c);
+            let mut app = phone(size, safe);
+            // Nobody asks a viewer for a place.
+            let moments = if seat.is_some() {
+                &moments[..]
+            } else {
+                &moments[..1]
+            };
+            for live in moments {
+                let mut facts = Box::new(start.clone());
+                facts.phase = Some(sim::TurnPhase::Sandbox);
+                facts.active_seat = Some(sim::SeatId(0));
+                facts.wind_pct = -88;
+                facts.live = Some(*live);
+                core::with(|c| c.shell.model.update(UiAction::HudFacts(facts)));
+                for _ in 0..4 {
+                    app.update();
+                }
+                let (snap, bounds) = core::with(|c| (c.shell.snapshot_arc(), c.bounds.clone()));
+                let banner = snap.nodes[&ids::HUD_BANNER_TURN.id()]
+                    .value
+                    .clone()
+                    .unwrap();
+                let cut = if safe.left > 0. { "cutouts" } else { "none" };
+                let what = format!("{size} {cut} {banner:?}");
+                let parts = [
+                    ids::HUD_BANNER_TURN,
+                    ids::HUD_TIMER_TURN,
+                    ids::HUD_ROUND_COUNTER,
+                    ids::HUD_WIND_VANE,
+                ];
+                let shown: Vec<_> = (parts.iter().map(|id| id.id()))
+                    .filter_map(|id| bounds.get(&id).map(|b| (id, *b)))
+                    .collect();
+                eprintln!(
+                    "{what}: {:?}",
+                    shown
+                        .iter()
+                        .map(|(_, b)| (b.x, b.w, b.h))
+                        .collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    shown.first().map(|(id, _)| id),
+                    Some(&ids::HUD_BANNER_TURN.id()),
+                    "{what}"
+                );
+                // The lives give way first, then the wind, then the clock, and none of them without need.
+                let room = size.x - safe.left - safe.right;
+                let picks = (live.down_ticks).is_some_and(|t| t <= sim::RESPAWN_PICK_TICKS);
+                let least = match (seat, layout) {
+                    (None, _) => 3,
+                    _ if layout == LayoutMode::Desktop || room >= 720. => 4,
+                    _ if live.lives == 0 => 2,
+                    _ if picks && room < 620. => 1,
+                    _ if picks => 2,
+                    _ if room < 579. => 3,
+                    _ => 4,
+                };
+                let order = [0, 1, 3, 2].map(|i: usize| parts[i].id());
+                let kept: BTreeSet<_> = shown.iter().map(|(id, _)| id.clone()).collect();
+                if kept.len() < least || order.iter().take(kept.len()).any(|id| !kept.contains(id))
+                {
+                    faults.push(format!("{what} shows only {shown:?}"));
+                }
+                let mut texts = app
+                    .world_mut()
+                    .query::<(&Text, &bevy::text::TextLayoutInfo, &Bind)>();
+                for (text, info, bind) in texts.iter(app.world()) {
+                    if shown.iter().any(|(id, _)| *id == bind.id)
+                        && info.glyphs.iter().any(|g| g.line_index > 0)
+                    {
+                        faults.push(format!("{what} breaks {:?}", text.0));
+                    }
+                }
+                for (id, b) in &shown {
+                    for (other, o) in &bounds {
+                        let list = other.as_str().starts_with("hud.artificer.");
+                        let button =
+                            [ids::BTN_FEEDBACK_OPEN.id(), ids::BTN_HUD_PAUSE.id()].contains(other);
+                        if (list || button) && overlap(*b, *o) {
+                            faults.push(format!("{what}: {id:?} {b:?} lies on {other:?} {o:?}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        faults.is_empty(),
+        "{} faults:\n{}",
+        faults.len(),
+        faults.join("\n")
+    );
+}
+
 /// On phones the plate took two lines and covered the upper middle of the arena.
 #[test]
 fn a_phones_sudden_death_plate_is_one_line_above_the_middle() {
