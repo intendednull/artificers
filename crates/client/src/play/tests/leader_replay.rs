@@ -11,9 +11,19 @@ const NAMES: [&str; 3] = ["Leader", "Rival", "Cutter"];
 struct Played {
     ls: Lockstep<RoomSim>,
     recorded: crate::replay::RecordedStart,
-    init: MatchInit,
-    /// All that happened, with the tick after which it was seen.
-    events: Vec<(u32, SimEvent)>,
+    events: Happened,
+}
+
+/// All that happened, each with its tick.
+type Happened = Vec<(u32, SimEvent)>;
+
+/// Runs whatever the log allows, one tick at a time, and notes what happens in each.
+fn run(ls: &mut Lockstep<RoomSim>, all: &mut Happened) {
+    let mut events = Vec::new();
+    while ls.advance(1, &mut events) > 0 {
+        let tick = ls.sim().world.tick_count();
+        all.extend(events.drain(..).map(|e| (tick, e)));
+    }
 }
 
 /// Plays one trial of three to its end. What the players do goes through the room's log and nothing
@@ -48,7 +58,6 @@ fn play(
     let world = Sim::new(tables, &init).unwrap();
     let mut ls = Lockstep::new(RoomSim::new(world, &init), 0, Vec::new());
     let mut all = Vec::new();
-    let mut events = Vec::new();
     for seq in 1.. {
         let first_tick = ls.sim().world.tick_count();
         assert!(first_tick < MOST_TICKS, "the trial never ended: {all:?}");
@@ -65,9 +74,7 @@ fn play(
             inputs,
         };
         ls.on_log(seq, bundle).unwrap();
-        while ls.advance(proto::BUNDLE_TICKS, &mut events) > 0 {}
-        let tick = ls.sim().world.tick_count();
-        all.extend(events.drain(..).map(|e| (tick, e)));
+        run(&mut ls, &mut all);
         if ls.outcome().is_some() {
             break;
         }
@@ -75,7 +82,6 @@ fn play(
     Played {
         ls,
         recorded,
-        init,
         events: all,
     }
 }
@@ -114,12 +120,21 @@ fn assert_the_file_tells_the_same(mut played: Played) {
     assert_eq!(opened.summary.outcome, outcome);
     let world = crate::replay::build_sim_for_replay(&opened.replay, &tables).unwrap();
 
-    // The room's simulation, from nothing but the file.
-    let mut again = Lockstep::new(RoomSim::new(world.clone(), &played.init), 0, Vec::new());
-    for (seq, entry) in (1..).zip(&opened.replay.log) {
+    // From here on nothing but the opened file is used.
+    let file = &opened.replay;
+    let blobs: content::Blobs = file.blobs.iter().cloned().collect();
+    let init = content::resolve(&file.start, &blobs, &tables).unwrap();
+    let books = file.start.seats.iter().map(|s| s.spellbook.clone());
+    let books: Vec<_> = books.collect();
+
+    // The room's simulation, which counts for the summary.
+    let mut again = Lockstep::new(RoomSim::new(world.clone(), &init), 0, Vec::new());
+    for (seq, entry) in (1..).zip(&file.log) {
         again.on_log(seq, entry.clone()).unwrap();
     }
-    while again.advance(1_000, &mut Vec::new()) > 0 {}
+    let mut happened = Happened::new();
+    run(&mut again, &mut happened);
+    assert_same_events(&happened, &played.events);
     assert_eq!(again.sim().world.tick_count(), end);
     assert_eq!(again.sim_mut().world.state_hash(), hash);
     assert_eq!(again.outcome(), outcome);
@@ -128,43 +143,31 @@ fn assert_the_file_tells_the_same(mut played: Played) {
     assert_eq!(lives(&again.sim().world), lives(&ls.sim().world));
     assert_eq!(again.sim().casts.snapshot(&tables), cast_log);
 
-    // The viewer, tick by tick, with the cast log it shows.
-    let mut viewer =
-        net::replay::ReplayPlayer::new(opened, world, net::replay::KeyframeBudget::Desktop);
+    // The viewer, with the cast log it shows.
+    let mut shown = crate::replay::CastLogRecorder::new(Vec::new(), books, Vec::new());
+    let budget = net::replay::KeyframeBudget::Desktop;
+    let mut viewer = net::replay::ReplayPlayer::new(opened, world, budget);
     assert!(viewer.index_all().done);
     assert!(viewer.hash_mismatch().is_none());
-    let books = played.init.seats.iter().map(|s| s.spellbook.clone());
-    let mut shown = crate::replay::CastLogRecorder::new(Vec::new(), books.collect(), Vec::new());
-    let mut seen = Vec::new();
+    let mut happened = Happened::new();
     let mut events = Vec::new();
     while viewer.step_playback(1, &mut events) > 0 {
         shown.observe(&tables, viewer.sim(), &events);
-        seen.append(&mut events);
+        let tick = viewer.current_tick();
+        happened.extend(events.drain(..).map(|e| (tick, e)));
     }
+    assert_same_events(&happened, &played.events);
     assert_eq!(viewer.current_tick(), end);
     assert_eq!(viewer.sim_mut().state_hash(), hash);
     assert_eq!(shown.snapshot(&tables), cast_log);
-    assert_eq!(
-        count(seen.iter()),
-        count(played.events.iter().map(|(_, e)| e))
-    );
 }
 
-/// Knockouts, stolen lives and hits by falling pieces.
-fn count<'a>(events: impl Iterator<Item = &'a SimEvent>) -> [u32; 3] {
-    let mut n = [0; 3];
-    for e in events {
-        match e {
-            SimEvent::Knockout { .. } | SimEvent::RingOut { .. } => n[0] += 1,
-            SimEvent::LifeTaken { .. } => n[1] += 1,
-            SimEvent::Damage {
-                cause: sim::DamageCause::Crush,
-                ..
-            } => n[2] += 1,
-            _ => {}
-        }
+/// One by one, so that a difference names the first event that is not the same.
+fn assert_same_events(replayed: &Happened, played: &Happened) {
+    for (a, b) in replayed.iter().zip(played) {
+        assert_eq!(a, b);
     }
-    n
+    assert_eq!(replayed.len(), played.len());
 }
 
 /// Where a shot from `from` must point to reach `to` in a straight line.
@@ -298,16 +301,53 @@ fn a_crush_that_takes_the_leaders_life_is_the_same_in_a_saved_replay() {
         all.any(|(_, e)| matches!(e, SimEvent::SupportLost { .. })),
         "no shot brings the bath down"
     );
-    let taken = (played.events.iter())
-        .find(|(_, e)| matches!(e, SimEvent::LifeTaken { from, .. } if *from == leader))
-        .expect("a life changes hands")
-        .0;
-    let crush = played.events.iter().any(|(tick, e)| {
-        let on_leader = matches!(e, SimEvent::Damage { artificer, cause: sim::DamageCause::Crush, .. }
-            if *artificer == leader);
-        on_leader && *tick <= taken
-    });
-    assert!(crush, "the bath did it");
+    // One tick: the bath hits for more than the leader has left, knocks it out, and the life goes to
+    // the rival who hurt it before.
+    let (at, amount) = (played.events.iter())
+        .find_map(|(tick, e)| match e {
+            SimEvent::Damage {
+                artificer,
+                amount,
+                cause: sim::DamageCause::Crush,
+                ..
+            } if *artificer == leader => Some((*tick, *amount)),
+            _ => None,
+        })
+        .expect("the bath hits the leader");
+    let mut left = HP;
+    let mut claim = None;
+    for (tick, e) in played.events.iter().filter(|(tick, _)| *tick < at) {
+        match e {
+            SimEvent::Damage {
+                artificer,
+                amount,
+                by,
+                ..
+            } if *artificer == leader => {
+                left = left.saturating_sub(*amount);
+                claim = by.map(|by| (by, *tick)).or(claim);
+            }
+            SimEvent::Knockout { artificer, .. } => assert_ne!(*artificer, leader, "too early"),
+            _ => {}
+        }
+    }
+    assert!(left > 0 && amount >= left, "{amount} of {left}");
+    let (by, hurt) = claim.expect("the rival hits first");
+    assert_eq!(by, SeatId(1));
+    assert!(at - hurt <= sim::KNOCKOUT_CREDIT_TICKS);
+    let then = |wanted: &dyn Fn(&SimEvent) -> bool| {
+        let mut now = played.events.iter().filter(|(tick, _)| *tick == at);
+        now.any(|(_, e)| wanted(e))
+    };
+    assert!(then(
+        &|e| matches!(e, SimEvent::Knockout { artificer, .. } if *artificer == leader)
+    ));
+    assert!(then(
+        &|e| matches!(e, SimEvent::LifeTaken { artificer, from, .. }
+        if (*artificer, *from) == (ArtificerId(1), leader))
+    ));
+    let lives = |(_, e): &&(u32, SimEvent)| matches!(e, SimEvent::LifeTaken { .. });
+    assert_eq!(played.events.iter().filter(lives).count(), 1);
     let stats = &played.ls.sim().score.stats;
     assert_eq!((stats[1].kos, stats[1].stolen), (1, 1));
     assert_eq!((stats[2].kos, stats[2].stolen), (0, 0));
