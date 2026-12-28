@@ -5064,6 +5064,89 @@ mod tests {
         assert_eq!(world.query::<&Sprite>().iter(world).count(), 0);
     }
 
+    /// The plate is drawn once, so its place must go by the size it was drawn at when the camera zooms.
+    #[test]
+    fn a_plate_keeps_clear_when_the_camera_zooms() {
+        let view = Vec2::new(1280., 720.);
+        let cutout = 59.;
+        for (before, after) in [(3., 1.), (1., 3.)] {
+            let mut app = fx_app(GameData::load().unwrap(), Config::defaults(), view);
+            app.insert_resource(crate::shell::SafeAreaInsets {
+                left: cutout,
+                right: 0.,
+                top: 0.,
+                bottom: 0.,
+            });
+            let (sim, _) = crate::play::tests::a_four_player_fight();
+            let mut views = sim.artificers();
+            views[1].pos = sim::Px { x: 300, y: 120 };
+            views[3].pos = sim::Px { x: 306, y: 120 };
+            let lives = [(1, 0), (3, 2)].map(|(to, from)| SimEvent::LifeTaken {
+                artificer: views[to].id,
+                from: views[from].id,
+                at: sim::Px { x: 310, y: 120 },
+            });
+            app.world_mut().resource_mut::<Actors>().artificers = views;
+            app.world_mut().resource_mut::<SimClock>().frame_events = lives.to_vec();
+            let mut draw = Schedule::default();
+            draw.add_systems(leader::track);
+            let mut zoomed = 0;
+            for frame in 0..60 {
+                let ppc = if frame < 25 { before } else { after };
+                // The scorers stay in the upper left corner of the screen.
+                let corner = Vec2::new(view.x, -view.y) * 0.5 / ppc;
+                let world = app.world_mut();
+                let at = cell_to_world(Vec2::new(300., 120.), world.resource::<Actors>().size);
+                world.insert_resource(CameraRig::for_test(at + corner, ppc, view));
+                let step = std::time::Duration::from_millis(40);
+                world
+                    .resource_mut::<Time<Real>>()
+                    .update_with_duration(step);
+                draw.run(world);
+                world.resource_mut::<SimClock>().frame_events.clear();
+
+                let mut roots = world.query::<(&Transform, &Visibility, &Children)>();
+                let mut parts = world.query::<(&Sprite, &Transform)>();
+                let world = &*world;
+                let mut drawn: Vec<Rect> = Vec::new();
+                for (root, shown, children) in roots.iter(world) {
+                    if *shown == Visibility::Hidden {
+                        continue; // spawned this frame
+                    }
+                    let plate = children
+                        .iter()
+                        .filter_map(|c| parts.get(world, c).ok())
+                        .filter_map(|(s, tf)| {
+                            let at = (root.translation + tf.translation).truncate();
+                            Some(Rect::from_center_size(at, s.custom_size?))
+                        })
+                        .reduce(|a, b| a.union(b));
+                    drawn.extend(plate);
+                }
+                if drawn.is_empty() {
+                    continue;
+                }
+                let what = format!("{before} to {after}, frame {frame}: {drawn:?}");
+                assert_eq!(drawn.len(), 2, "{what}");
+                zoomed += usize::from(frame >= 25);
+                let room =
+                    Rect::from_corners(Vec2::new(cutout - view.x * 0.5, -view.y * 0.5), view * 0.5);
+                for r in &drawn {
+                    assert!(room.contains(r.min) && room.contains(r.max), "{what}");
+                }
+                assert!(drawn[0].intersect(drawn[1]).is_empty(), "{what}");
+                // The damage numbers make way for what is drawn.
+                let plates = world.resource::<Juice>().plates();
+                for r in &drawn {
+                    let near =
+                        |p: &Rect| p.min.distance(r.min) < 0.1 && p.max.distance(r.max) < 0.1;
+                    assert!(plates.iter().any(near), "{what}, said {plates:?}");
+                }
+            }
+            assert!(zoomed > 25, "{before} to {after}: read for {zoomed} frames");
+        }
+    }
+
     /// In a filmed match a red "-14 KO!" ran through the words, and once they stood behind the spell bar. Here the
     /// real display is laid out for a player and a watcher, and whatever it draws must leave the words whole.
     #[test]
