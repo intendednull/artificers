@@ -18,11 +18,14 @@ use crate::{
     SeatStart, SeatToken, Seq, ServerMsg, Turn, TurnHash, decode, decode_client, encode,
 };
 
+mod trials;
 mod watching;
 use crate::WatchKey;
 use watching::{Asked, Watcher};
 mod delayed;
 use delayed::Delay;
+pub(crate) use trials::Presence;
+pub use trials::{TrialEnd, TrialReport, TrialWinner};
 
 /// Handoff wire format version carried in [`RoomCore::export`] alongside [`PROTO_VERSION`].
 pub const HANDOFF_VERSION: u16 = 2;
@@ -381,6 +384,7 @@ pub struct RoomCore {
     blob_bytes: usize,
     /// Every recorded desync: `(turn, connection)`.
     pub(crate) desyncs: Vec<(Turn, ConnId)>,
+    finished_trial: Option<TrialReport>,
 }
 
 impl RoomCore {
@@ -410,6 +414,7 @@ impl RoomCore {
             blobs: Vec::new(),
             blob_bytes: 0,
             desyncs: Vec::new(),
+            finished_trial: None,
         }
     }
 
@@ -726,6 +731,7 @@ impl RoomCore {
             blobs: body.blobs,
             blob_bytes: total_blob_bytes,
             desyncs: Vec::new(),
+            finished_trial: None,
         })
     }
 
@@ -1542,6 +1548,14 @@ impl RoomCore {
             },
         ));
         let before = out.len();
+        // A split trial has no Start to replay. Repeat its terminal event
+        // privately for a returning player who missed the broadcast.
+        if let Phase::Desynced(turn) = self.phase
+            && self.config.mode == MatchMode::Live
+            && seat.is_some()
+        {
+            out.push(Out::Send(from, ServerMsg::Desync { turn }));
+        }
         if self.conns[pos].watcher.is_some() {
             self.broadcast(&self.watchers(), out);
         } else if self.cfg.kind == RoomKind::Relay {

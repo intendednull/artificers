@@ -164,6 +164,9 @@ pub fn compact_button_label(id: &str) -> Option<&'static str> {
     }
 }
 
+/// Beside the title of a phone's cast log.
+pub(super) const HOLD_HINT: &str = "Hold for details";
+
 /// Renders a crisp, color-coded Cast Log panel (`panel.post.cast_log` or `panel.replay.cast_log`).
 pub fn spawn_cast_log_panel<'a>(
     p: &'a mut ChildSpawnerCommands,
@@ -229,11 +232,23 @@ pub fn spawn_cast_log_panel<'a>(
     };
     let body = n.value.as_deref().unwrap_or("No casts recorded.");
     e.with_children(|col| {
-        col.spawn((
-            Text::new(n.label.clone()),
-            header_font,
-            TextColor(t.brass_bright),
-        ));
+        col.spawn(Node {
+            width: Val::Percent(100.0),
+            justify_content: JustifyContent::SpaceBetween,
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                Text::new(n.label.clone()),
+                header_font.clone(),
+                TextColor(t.brass_bright),
+            ));
+            // Nothing else on a phone tells that the log explains what it counts.
+            if is_post && compact {
+                row.spawn((Text::new(HOLD_HINT), header_font, TextColor(t.ash)));
+            }
+        });
         for (i, line) in body.lines().enumerate() {
             let entry = if is_post {
                 ctx.replay.post_cast_log.get(i)

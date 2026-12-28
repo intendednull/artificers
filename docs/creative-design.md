@@ -109,6 +109,7 @@ flowchart LR
 - **Pick-Anywhere Respawn (`Act::Respawn { x, y }`):**
   - *Turn-Based:* When turn rotation reaches a down Artificer, the turn opens with `TurnPhase::Respawn` (`10 s` timer), then flows straight into `TurnIntro` and a full normal turn — letting the player pick with current battlefield info and act immediately so respawns cannot be camped.
   - *Live Trial:* `2 s` (`120` ticks) knockout spectacle → `8 s` (`480` ticks) pick window → `2 s` (`120` ticks) invulnerability halo (ended early by casting any spell or Swift).
+  - *A second way to play a Live Trial (`sim::LiveRules::Leader`), chosen by the host; the standard one stays the default.* Everybody has `3` lives. With three or more seats at the start, whoever is ahead wears a crown: they have the most lives, a rival has fewer, and at most half of the players still in are that far ahead. A rival with fewer lives who knocks out a crowned player takes one of theirs. The leader loses one life, as in any knockout. The credit goes to the last rival who hurt them within `5 s` (`300` ticks), whatever finished them off. Nobody gets more lives than they started with, and nobody comes back from elimination. Two players simply have three lives. ([Measurements](playtest/live-leader.md))
   - *Simultaneous:* Down Artificers include `Act::Respawn` in their plan; at tick `0` of `Execute`, all respawns resolve in rotating seat order via `respawn_snap`, separating colliding secret picks cleanly.
 - **Deterministic Placement & Snap Rules:**
   - Valid points stay inside arena margins (`x ∈ 12..w−12`, `y ∈ 16..h−20`), at least `24 px` above the Lava Tide, with a `12×18` clearance box free of `Solid` and contact-damage hazard cells (harmless liquids/gases and **mid-air drops** with full Hover are legal; placement never carves terrain).
@@ -241,6 +242,20 @@ A status fades at the **end** of its victim's own turn (every 2 s in a Live Tria
 - If the turn's own shot is still in flight after 300 ticks, the world goes on until 60 ticks after it lands, at most to the end of the settle phase. A late shot can still set off powder.
 - Statuses hurt only in their victim's own turn. Otherwise the same Burning would take three times as much with six players as with two.
 - **The full Lava Tide keeps its own clock** and burns while somebody aims, because it is there to end the match. Without a turn timer nothing else would. The rising tide takes `15` a tick like any other hazard.
+
+### 2.5 What hangs can fall (since SIM 45)
+
+On twelve maps chosen things hang from ropes, chains, posts or their own ends: flasks, shelves, baths, bridges, the great bell, the Orchard's fruit. **When the last support is cut or burnt through, they fall.**
+Metal chains hold against digging, explosions and fire. There a player breaks the piece loose below the chain, or uses acid or Transmute. The Foundry's four lamps are metal throughout, so only those two bring them down.
+
+- There is no delay. Dust, a creak and, for the bell, a ring go with the start of the fall. A player who sees it coming can walk or jump clear, and whoever stands on it rides along.
+- Whoever is underneath takes one **Impact** for each falling piece: its weight times its speed, without a cap, so a bath or the bell can end a round. It is a direct hit and waits for no tick. Shields block it, and the simulation names nobody for it. In turns the summary and the cast log count it for the last cast, in a Live Trial for the last rival who hurt the victim within 5 s.
+- What was inside spills and hurts by the table above.
+- One connected part falls, once. Small chips and whatever hangs from nothing crumble.
+- A fall goes on while somebody aims. A piece that falls after a turn's shot holds the turn up to the usual limit.
+- Only chosen pieces fall. Everything else that seems to hang, and every map made by a player, stays as before.
+
+The pieces, their limits, checks and cost are in [falling pieces](playtest/falling-pieces.md).
 
 ---
 

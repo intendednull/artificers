@@ -7,10 +7,14 @@ use std::sync::Arc;
 
 use net::replay::{
     CastLogHighlight, IncompatibleReplay, KeyframeBudget, MAX_REPLAY_TICKS, OpenedReplay,
-    PlaybackSpeed, ReplayContentValidator, ReplayFile, ReplayFileError, ReplayPlayer,
-    ReplaySummary, SeatSummary, compute_sim_id, encode_replay_file, open_replay,
-    validate_replay_file, validate_replay_spellbooks,
+    PlaybackSpeed, ReplayContentValidator, ReplayFile, ReplayPlayer, ReplaySummary, SeatSummary,
+    compute_sim_id, encode_replay_file, open_replay, validate_replay_file,
+    validate_replay_spellbooks,
 };
+// The code encoder is now only exercised by tests; production builds the checked code from
+// `shareable_bytes`, so keep the helper and its error type out of the non-test build.
+#[cfg(test)]
+use net::replay::ReplayFileError;
 use proto::{BlobHash, LogEntry, MatchStart, Replay, TurnHash};
 use sim::{
     ArtificerId, Outcome, SIM_VERSION, SeatId, Sim, SimEvent, Spellbook, Tables, TickStats,
@@ -216,10 +220,23 @@ fn b64url_decode(input: &str) -> Option<Vec<u8>> {
 }
 
 /// Encodes a [`ReplayFile`] into a shareable `arrp1.<base64url>` code backed by `Replay-1-core`'s
-/// canonical `ARRP` container.
+/// canonical `ARRP` container. Test-only: production builds the code from [`shareable_bytes`], the
+/// round-trip-checked encoder.
+#[cfg(test)]
 pub fn encode_replay_code(file: &ReplayFile) -> Result<String, ReplayFileError> {
     let bytes = encode_replay_file(file)?;
     Ok(format!("{REPLAY_CODE_PREFIX}.{}", b64url_encode(&bytes)))
+}
+
+/// The encoded replay bytes, but only when the game's own import would accept them: encoded
+/// within the file cap AND decoded within the 64 MiB budget by the very routine a recipient uses
+/// ([`decode_replay_bytes`]). The game offers a file or a code only when this succeeds, so an
+/// offered replay always re-opens; a match too long for the budget returns `None` (Watch Replay
+/// still works). Encodes exactly once.
+fn shareable_bytes(file: &ReplayFile) -> Option<Vec<u8>> {
+    let bytes = encode_replay_file(file).ok()?;
+    decode_replay_bytes(&bytes, &crate::play::real_catalog().tables).ok()?;
+    Some(bytes)
 }
 
 /// Decodes and validates an untrusted `arrp1.<base64url>` replay code through `Replay-1-core`'s
@@ -241,7 +258,7 @@ pub fn decode_replay_code(code: &str, tables: &Tables) -> Result<ReplayFile, Str
     decode_replay_bytes(&bytes, tables)
 }
 
-fn decode_replay_bytes(bytes: &[u8], tables: &Tables) -> Result<ReplayFile, String> {
+pub(crate) fn decode_replay_bytes(bytes: &[u8], tables: &Tables) -> Result<ReplayFile, String> {
     let mut validator = ContentReplayValidator(tables);
     // Check framing, caps, seat structure and embedded blobs before any
     // playback or display. An old module index is meaningful only to the
@@ -254,14 +271,23 @@ fn decode_replay_bytes(bytes: &[u8], tables: &Tables) -> Result<ReplayFile, Stri
     {
         validate_replay_spellbooks(&file, tables).map_err(|e| format!("Invalid replay. {e}"))?;
     }
-    // The turn player doesn't implement dynamic live-roster bundles.
-    if file.replay.log.iter().any(|e| {
-        matches!(
-            e,
-            LogEntry::Bundle { .. } | LogEntry::Ctl(proto::Ctl::SeatJoined { .. })
-        )
-    }) {
-        return Err("This viewer supports turn-based matches.".into());
+    // Turn-Based and Live Trial replays play. Dynamic live rosters (Open Session: a mid-match
+    // SeatJoined) are not supported — the player has no such join. Open-Session `OpenStart` is
+    // already refused by the file validator.
+    let dynamic_roster = file.replay.log.iter().any(|e| match e {
+        LogEntry::Ctl(c) => matches!(c, proto::Ctl::SeatJoined { .. }),
+        LogEntry::Bundle { ctl, .. } => ctl
+            .iter()
+            .any(|c| matches!(c, proto::Ctl::SeatJoined { .. })),
+        _ => false,
+    });
+    if dynamic_roster {
+        return Err("This viewer supports turn-based and Live Trial matches.".into());
+    }
+    // A live recording's bundles are contiguous from tick 0; a gap or a first tick far ahead
+    // would replay a match that never happened (the driver ignores `first_tick`). Refuse it.
+    if !proto::replay_file::live_bundles_contiguous(&file.replay.log) {
+        return Err("Invalid replay. Its recording has a gap.".into());
     }
     clean_artwork(&mut file.replay);
     Ok(file)
@@ -386,6 +412,8 @@ struct PendingCast {
     indirect: ui::CastIndirect,
     chain: u16,
     knockouts: u8,
+    /// The part of `self_damage` by pieces the caster brought down on themselves.
+    crushed_self: u32,
 }
 
 /// Pure, bounded Cast Log extractor driven directly by [`SimEvent`]s (§2).
@@ -400,7 +428,18 @@ pub struct CastLogRecorder {
     turn_explosions: u16,
     // A tide knockout is environmental even when a cast is in flight.
     tide_hits: u16,
+    /// The newest cast. Further damage and knockouts of its caster are added to it.
     pending: Option<PendingCast>,
+    /// Live Trials: the newest cast of every other player. They all play at once, so a cast by one
+    /// doesn't end what another has begun.
+    others: Vec<PendingCast>,
+    /// Who gets a knockout in a Live Trial, by the match summary's rule.
+    credit: crate::play::credit::LiveCredit,
+    /// Turns: whose cast a falling piece counts for, and the tick that names its line. A Swift
+    /// spell has no line.
+    last_cast: crate::play::credit::LastCast<(SeatId, Option<u32>)>,
+    /// Turns: health after the last tick, by [`ArtificerId`]. A piece counts for what it took.
+    hp: Vec<u16>,
     entries: Arc<Vec<CastLogEntry>>,
 }
 
@@ -416,12 +455,21 @@ impl CastLogRecorder {
             turn_explosions: 0,
             tide_hits: 0,
             pending: None,
+            others: Vec::new(),
+            credit: crate::play::credit::LiveCredit::default(),
+            last_cast: crate::play::credit::LastCast::default(),
+            hp: Vec::new(),
             entries: Arc::new(Vec::new()),
         }
     }
 
     pub fn observe(&mut self, tables: &Tables, sim: &Sim, events: &[SimEvent]) {
         let tick = sim.tick_count();
+        let live = crate::play::live::is_live_trial(sim);
+        if live {
+            self.credit
+                .note(events, tick, |by, victim| is_opponent_ko(sim, by, victim));
+        }
         for ev in events {
             match *ev {
                 SimEvent::PhaseChanged { phase, turn, round } => {
@@ -438,9 +486,13 @@ impl CastLogRecorder {
                 SimEvent::Cast {
                     artificer, slot, ..
                 } => {
-                    self.flush(tables);
-                    self.turn_explosions = 0;
                     let seat = artificer_seat(sim, artificer).or(self.active_seat);
+                    if live {
+                        self.set_aside(tables, seat);
+                    } else {
+                        self.flush(tables);
+                    }
+                    self.turn_explosions = 0;
                     if let Some(seat) = seat {
                         self.pending = Some(PendingCast {
                             tick,
@@ -454,7 +506,15 @@ impl CastLogRecorder {
                             indirect: ui::CastIndirect::default(),
                             chain: 0,
                             knockouts: 0,
+                            crushed_self: 0,
                         });
+                        self.last_cast.cast((seat, Some(tick)));
+                    }
+                }
+                SimEvent::SwiftCast { artificer, .. } => {
+                    if let Some(seat) = artificer_seat(sim, artificer).or(self.active_seat) {
+                        let line = self.pending.as_ref().filter(|p| p.seat == seat);
+                        self.last_cast.cast((seat, line.map(|p| p.tick)));
                     }
                 }
                 SimEvent::Explosion { .. } => {
@@ -478,9 +538,20 @@ impl CastLogRecorder {
                     } else {
                         self.tide_hits &= !bit;
                     }
-                    if let Some(p) = &mut self.pending
-                        && by == Some(p.seat)
-                    {
+                    let i = usize::from(artificer.0);
+                    // Nothing is known before the first tick with an event.
+                    let left = self.hp.get(i).copied().unwrap_or(u16::MAX);
+                    if let Some(hp) = self.hp.get_mut(i) {
+                        *hp = left.saturating_sub(amount);
+                    }
+                    if !live && cause == sim::DamageCause::Crush && by.is_none() {
+                        if left > 0 {
+                            self.count_crush(sim, artificer, amount.min(left), amount >= left);
+                        }
+                        continue;
+                    }
+                    let mut running = self.pending.iter_mut().chain(&mut self.others);
+                    if let Some(p) = running.find(|p| by == Some(p.seat)) {
                         let hit = u32::from(amount);
                         p.damage = p.damage.saturating_add(hit);
                         let indirect = if artificer == p.caster {
@@ -494,10 +565,25 @@ impl CastLogRecorder {
                         }
                     }
                 }
+                SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. }
+                    if live =>
+                {
+                    if let Some((by, hit)) = self.credit.take(artificer, tick) {
+                        self.count_knockout(by, hit);
+                    }
+                }
                 SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
                     let burned = self.tide_hits & bit != 0;
                     self.tide_hits &= !bit;
+                    if let Some(caster) = self.last_cast.take(artificer) {
+                        if let Some((seat, Some(line))) = caster
+                            && is_opponent_ko(sim, seat, artificer)
+                        {
+                            self.count_knockout(seat, line);
+                        }
+                        continue;
+                    }
                     if burned && matches!(ev, SimEvent::Knockout { .. }) {
                         continue;
                     }
@@ -515,13 +601,67 @@ impl CastLogRecorder {
                 _ => {}
             }
         }
+        if !live {
+            self.hp.clear();
+            for a in sim.artificers() {
+                let i = usize::from(a.id.0);
+                if self.hp.len() <= i {
+                    self.hp.resize(i + 1, 0);
+                }
+                self.hp[i] = a.hp;
+            }
+        }
+    }
+
+    /// Turns: a piece took `amount` from `victim`. The turn may have changed since the cast.
+    fn count_crush(&mut self, sim: &Sim, victim: ArtificerId, amount: u16, last: bool) {
+        if last {
+            self.last_cast.crushed(victim);
+        }
+        let Some((seat, Some(line))) = self.last_cast.last() else {
+            return;
+        };
+        let own = artificer_seat(sim, victim) == Some(seat);
+        let amount = u32::from(amount);
+        let add = |n: &mut u32| *n = n.saturating_add(amount);
+        let count = |damage: &mut u32,
+                     self_damage: &mut u32,
+                     crushed_self: &mut u32,
+                     indirect: &mut ui::CastIndirect| {
+            add(damage);
+            if own {
+                add(self_damage);
+                add(crushed_self);
+                add(&mut indirect.caster);
+            } else {
+                add(&mut indirect.others);
+            }
+        };
+        if let Some(p) = (self.pending.as_mut()).filter(|p| p.seat == seat && p.tick == line) {
+            count(
+                &mut p.damage,
+                &mut p.self_damage,
+                &mut p.crushed_self,
+                &mut p.indirect,
+            );
+        } else if let Some(i) =
+            (self.entries.iter()).rposition(|e| e.seat == seat && e.tick == line)
+        {
+            let e = &mut Arc::make_mut(&mut self.entries)[i];
+            count(
+                &mut e.damage,
+                &mut e.self_damage,
+                &mut e.crushed_self,
+                e.indirect.get_or_insert_default(),
+            );
+        }
     }
 
     /// Returns a read-only snapshot of the Cast Log including any currently in-flight cast.
     pub fn snapshot(&self, tables: &Tables) -> Vec<CastLogEntry> {
         let mut out = self.entries.as_ref().clone();
-        if let Some(p) = &self.pending {
-            push_bounded_cast_log(&mut out, self.describe(tables, p));
+        for p in self.pending.iter().chain(&self.others) {
+            file_cast(&mut out, self.describe(tables, p));
         }
         out
     }
@@ -546,18 +686,45 @@ impl CastLogRecorder {
             }
         }
         out.reverse();
-        if let Some(p) = &self.pending
-            && p.tick <= tick
-        {
-            out.push(self.describe(tables, p));
+        for p in self.pending.iter().chain(&self.others) {
+            if p.tick <= tick {
+                out.push(self.describe(tables, p));
+            }
         }
+        out.sort_by_key(|e| e.tick);
         out
     }
 
     fn flush(&mut self, tables: &Tables) {
-        if let Some(p) = self.pending.take() {
-            let entry = self.describe(tables, &p);
-            push_bounded_cast_log(Arc::make_mut(&mut self.entries), entry);
+        let mut done = std::mem::take(&mut self.others);
+        done.extend(self.pending.take());
+        for p in done {
+            self.file(tables, &p);
+        }
+    }
+
+    fn file(&mut self, tables: &Tables, p: &PendingCast) {
+        let entry = self.describe(tables, p);
+        file_cast(Arc::make_mut(&mut self.entries), entry);
+    }
+
+    /// `caster` casts in a Live Trial: only their own last cast is finished by that.
+    fn set_aside(&mut self, tables: &Tables, caster: Option<SeatId>) {
+        self.others.extend(self.pending.take());
+        if let Some(i) = self.others.iter().position(|p| Some(p.seat) == caster) {
+            let last = self.others.swap_remove(i);
+            self.file(tables, &last);
+        }
+    }
+
+    /// Counts for the cast of `by` that was running at tick `hit`, not for one made since.
+    fn count_knockout(&mut self, by: SeatId, hit: u32) {
+        let mut running = self.pending.iter_mut().chain(&mut self.others);
+        if let Some(p) = running.find(|p| p.seat == by && p.tick <= hit) {
+            p.knockouts = p.knockouts.saturating_add(1);
+        } else if let Some(i) = (self.entries.iter()).rposition(|e| e.seat == by && e.tick <= hit) {
+            let e = &mut Arc::make_mut(&mut self.entries)[i];
+            e.knockouts = e.knockouts.saturating_add(1);
         }
     }
 
@@ -588,10 +755,21 @@ impl CastLogRecorder {
             indirect: Some(p.indirect),
             chain: p.chain,
             knockouts: p.knockouts,
+            crushed_self: p.crushed_self,
             is_archived: false,
             is_ultimate: earned_gold(tables, book, p.slot),
             is_local: self.local_seats.contains(&p.seat),
         }
+    }
+}
+
+/// Casts of a Live Trial finish in any order, and the log is read by time.
+fn file_cast(log: &mut Vec<CastLogEntry>, entry: CastLogEntry) {
+    push_bounded_cast_log(log, entry);
+    if let [.., before, last] = log.as_slice()
+        && last.tick < before.tick
+    {
+        log.sort_by_key(|e| e.tick);
     }
 }
 
@@ -885,6 +1063,7 @@ impl ActiveReplay {
                         is_archived: true,
                         is_ultimate: gold,
                         is_local: false,
+                        crushed_self: 0,
                     });
                 }
                 ViewerBackend::Incompatible(old)
@@ -1386,11 +1565,16 @@ pub fn handle_replay_op(op: &ReplayOp, is_mobile: bool) -> Vec<UiAction> {
                 let Some(file) = store.export() else {
                     return Vec::new();
                 };
-                match encode_replay_code(file) {
-                    Ok(code) => vec![UiAction::ReplayExported(code)],
-                    Err(_) => vec![UiAction::ReplayImportFailed(
-                        "This match can only be watched locally.".into(),
-                    )],
+                // Offer a code only if the game's own import would accept it — the same
+                // `decode_replay_bytes` and the same 64 MiB budget a recipient uses — so a copied
+                // code always re-opens. Encode once. If it can't round-trip, open the share
+                // window to explain; Watch Replay still works.
+                match shareable_bytes(file) {
+                    Some(bytes) => vec![UiAction::ReplayExported(format!(
+                        "{REPLAY_CODE_PREFIX}.{}",
+                        b64url_encode(&bytes)
+                    ))],
+                    None => vec![UiAction::ReplayTooLongToShare],
                 }
             }
             ReplayOp::ChooseFile => {
@@ -1399,11 +1583,14 @@ pub fn handle_replay_op(op: &ReplayOp, is_mobile: bool) -> Vec<UiAction> {
                 Vec::new()
             }
             ReplayOp::DownloadFile => {
+                // Offer a file only if the game could re-open it (the same round-trip check).
+                let Some(bytes) = store.export().and_then(shareable_bytes) else {
+                    return vec![UiAction::ReplayTooLongToShare];
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let _ = &bytes;
                 #[cfg(target_arch = "wasm32")]
-                if let Some(file) = store.export()
-                    && let Ok(bytes) = encode_replay_file(file)
-                    && web::download_replay(&bytes)
-                {
+                if web::download_replay(&bytes) {
                     return vec![UiAction::ReplayDownloadStarted];
                 }
                 vec![UiAction::ReplayImportFailed(
@@ -2062,6 +2249,7 @@ mod tests {
             indirect: ui::CastIndirect::default(),
             chain: 0,
             knockouts: 0,
+            crushed_self: 0,
         });
         let damage = |by| SimEvent::Damage {
             artificer: ArtificerId(0),
@@ -2210,6 +2398,74 @@ mod tests {
         assert_eq!(rows[1].result_suffix(), " — 4 indirect");
     }
 
+    /// A bystander casts while a falling plank finishes somebody a rival has hurt.
+    #[test]
+    fn a_live_knockout_counts_for_the_cast_that_hurt_not_for_the_newest_one() {
+        let t = crate::play::real_catalog().tables.clone();
+        let mut init = sim::MatchInit::duel(42, &t);
+        init.config.mode = sim::MatchMode::Live;
+        let mut third = init.seats[0].clone();
+        third.team = TeamId(2);
+        init.seats.push(third);
+        init.level.spawns.push((384, 200));
+        let mut sim = Sim::new(t.clone(), &init).expect("sim");
+        let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
+        let mut log = CastLogRecorder::new(vec![], books, vec![]);
+        let at = sim::Px { x: 1, y: 2 };
+        let cast = |who| SimEvent::Cast {
+            artificer: ArtificerId(who),
+            slot: 0,
+            aim: 0,
+            power: 80,
+        };
+        let hit = |by, amount, cause| SimEvent::Damage {
+            artificer: ArtificerId(0),
+            amount,
+            kind: sim::DamageKind::Impact,
+            at,
+            cause,
+            by,
+            ticked: false,
+        };
+        let plank = [
+            hit(None, 20, sim::DamageCause::Crush),
+            SimEvent::Knockout {
+                artificer: ArtificerId(0),
+                at,
+            },
+        ];
+        let mut tick = |log: &mut CastLogRecorder, events: &[SimEvent]| {
+            sim.tick_multi(&[TickInput::default(); 3], &mut Vec::new());
+            log.observe(&t, &sim, events);
+        };
+        let rows = |log: &CastLogRecorder| -> Vec<_> {
+            let rows = log.snapshot(&t);
+            assert!(rows.is_sorted_by_key(|e| e.tick));
+            (rows.iter().map(|e| (e.seat.0, e.damage, e.knockouts))).collect()
+        };
+        let rival = Some(SeatId(1));
+        tick(&mut log, &[cast(1)]);
+        // Seat 2 has cast since. The hit is still seat 1's.
+        tick(&mut log, &[cast(2)]);
+        tick(&mut log, &[hit(rival, 5, sim::DamageCause::Hit)]);
+        // Neither the rival's next cast nor the bystander's has anything to do with the plank.
+        tick(&mut log, &[cast(1)]);
+        tick(&mut log, &[&[cast(2)], &plank[..]].concat());
+        assert_eq!(rows(&log), [(1, 5, 1), (2, 0, 0), (1, 0, 0), (2, 0, 0)]);
+        // Nobody had hurt them in the next life, so nobody gets that one.
+        tick(&mut log, &plank);
+        assert_eq!(rows(&log).iter().map(|r| r.2).sum::<u8>(), 1);
+        // A hit is forgotten after five seconds, even if a cast runs as the plank falls.
+        tick(&mut log, &[hit(rival, 5, sim::DamageCause::Hit)]);
+        for _ in 0..sim::KNOCKOUT_CREDIT_TICKS {
+            tick(&mut log, &[]);
+        }
+        tick(&mut log, &plank);
+        assert_eq!(rows(&log).iter().map(|r| r.2).sum::<u8>(), 1);
+        log.flush(&t);
+        assert_eq!(rows(&log), [(1, 5, 1), (2, 0, 0), (1, 5, 0), (2, 0, 0)]);
+    }
+
     #[test]
     fn cast_log_knockouts_count_only_opponents() {
         let t = crate::play::real_catalog().tables.clone();
@@ -2233,6 +2489,7 @@ mod tests {
             indirect: ui::CastIndirect::default(),
             chain: 0,
             knockouts: 0,
+            crushed_self: 0,
         };
         let px = sim::Px { x: 1, y: 2 };
         // Seats: 0 (team 0) cast, 1 (team 1) is an opponent, 2 (team 0) is a teammate.
@@ -2313,6 +2570,7 @@ mod tests {
             is_archived: false,
             is_ultimate: true,
             is_local: false,
+            crushed_self: 0,
         };
         h.damage = cast.damage;
         h.detail = cast.format_line();

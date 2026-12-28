@@ -348,7 +348,7 @@ All codecs and validators live in `content`, pure and shared by client and CLI.
 | **Skin** | PNG sheet (`32×32`) with chunk `arSk`, or share code `ars2.<hex>` | `[SKIN_FORMAT = 2] ++ postcard{layers, custom: [[u8; 3]; 7], epitaph}` (hat 16×10, robe 12×12, Focus 10×4, tombstone 12×14; `0` transparent, `1..=24` frozen curated palette, `25..=31` custom RGB; 32-char epitaph; `profiles-spec.md` §1) | ~400 B |
 | **Spellbook** | Share code `arb2.<hex>`, `arb3.<hex>` or `arb4.<hex>` | Formats 2 and 3 use the original unnamed shortcuts. Format 4 carries the seven optional spell titles and optional artwork. | 4 KiB limit |
 | **Profile / Share bundle** | `.artificers` (magic `ARPF`, format `1`, `xxh3_64` checksum; `profiles-spec.md` §2) | `ARPF` container wrapping `postcard(ProfileBody)` (flags bit 0 = `BUNDLE`) | 20–100 KB (cap 4 MiB) |
-| **Replay** | `.artreplay` (player file with magic `ARRP`, format `2` and `xxh3_64` checksum), share code `arrp1.` or a JSON harness fixture | `postcard{sim_id, MatchStart, referenced blobs, log entries, turn hashes}` (§4.4), wrapped in `ARRP` with advisory `ReplaySummary` for `.artreplay` | 50–300 KB (cap 4 MiB) |
+| **Replay** | `.artreplay` (player file with magic `ARRP`, format `3` and `xxh3_64` checksum), share code `arrp1.` or a JSON harness fixture | `postcard{sim_id, MatchStart, referenced blobs, log entries, turn hashes}` (§4.4), wrapped in `ARRP` with advisory `ReplaySummary` for `.artreplay` | 50–300 KB (cap 4 MiB) |
 
 - A level PNG opens in any image viewer and can be painted in any pixel editor that preserves palettes. Levels contain materials only; per-pixel custom colours are not supported (the polish shader and `shade` provide the look).
 - Level metadata: `{format, title, author, theme, gravity_pct, wind_profile, sudden_death, spawns: [[x, y]]}`. Validation implements CD §4.2 exactly.
@@ -430,6 +430,10 @@ trial locally, playing the final three seconds at normal speed.
 See [sizes and replay timing](perf/2026-12-27-live-watch.md).
 
 ### 4.4 Wire protocol
+
+Room protocol 11 appends `live_rules` to the match config: the Live Trial mode, chosen by the
+host. The last Live Trial hash also carries a tally of knockouts and stolen lives, exactly
+beside an outcome. The tally is no part of the vote; the relay only counts it, without names.
 
 Room protocol 10 appends `WalkDummies(bool)` to `SandboxOp`. It travels in the usual logged
 seat inputs. Both the Practice switch and each dummy's facing are in the state hash and
@@ -531,6 +535,7 @@ Deploy mechanics:
 - The last look and the refusal of new rooms and parties happen under both registries' locks, so nobody can be given a room on a relay that stops. It then stops accepting connections, finishes open answers (5 s at most) and exits 0.
 - Fly's docs recommend `auto_stop_machines = "off"` with `auto_start_machines = true` for an app that does this. The default restart policy, `on-failure`, leaves a Machine stopped after exit 0 until the proxy starts it for the next request.
 - Fly doesn't document what its proxy does with a request that reaches a Machine as it exits. The page therefore asks once more, a second later, when creating a room or party gets no answer or a 502, 503 or 504. Rooms and parties already reconnect by themselves.
+- **Live Trials are counted without names.** When one ends, or everybody has left it, the relay writes one line: `relay: trial rules=leader seats=4 players=2 seconds=97 end=player idle=0 quits=1 knockouts=12 taken=4`. No room code, name or address, only relay rooms, and nothing from a match in one's own tab. `end` is `player`, `idle_player`, `bot`, `draw`, `split` or `abandoned`; idle is who pressed nothing in the first 30 seconds. Knockouts and taken lives come with the players' final votes. `/healthz` adds `trials_standard` and `trials_leader` since the start. `scripts/trial-counts.mjs` makes a table of the lines.
 - `/healthz` shows `rooms`, `playing`, `parties`, `sockets` and `idle_s`. A Machine that stays up with `idle_s=0` and no rooms has a counter that is stuck.
 - One log line at the start gives the setting, and one at the end says `relay: idle for N s, exiting`. A deploy logs `draining` instead.
 - Known edge: a Machine that was already awake and nearly out of time when a deploy starts can stop just before the other one drains. The rooms then find no sibling and run on as far as `kill_timeout` allows. In three deploys on 2026-12-23 the second Machine was replaced 38 to 46 s after the step that starts them all.

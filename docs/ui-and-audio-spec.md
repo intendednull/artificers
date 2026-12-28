@@ -528,6 +528,7 @@ On phones the compact lobby identifies each seat by number. With five or six pla
 - While the world waits during turn-based aiming, the local active player sees each contact hazard’s sign beneath the boots. Two pale strokes over a broken bronze line match a paused fuse. Taking a step replaces them with a short wake in the hazard’s colour. Only an actual hit shows a number.
 - Use the same [seven-pixel signs](../crates/client/src/damage.rs) on the rail, spell cards, status badges and damaging clouds in the preview. Blast is a gold burst, Burn an orange flame, Corrode green drops eating through a ledge, Shock a cyan bolt and Choke a violet cloud. Shape carries the distinction when hues converge.
 - `hud.artificer.<idx>.lives`: Diamond pips in seat color (hidden when `lives == 1`; compacted to `◆×N` on `CompactTouch` or `6` lives).
+- By the leader rules of a Live Trial: a crown before the name of whoever is ahead, and a 9×6 one over the head, above the team sigil. `hud.artificer.<idx>.lives` is `selected` then. A taken life flies in 0.7 s from where the leader fell to over the scorer's head, from one seat colour to the other, followed by `Stole a life` for 1.6 s, at least 17 px high.
 - `hud.artificer.<idx>.stain`: Single dominant stain icon (`Wet`, `Oiled`, `Burning`, `Corroding`, `Slimed`, `Choking`, `Chilled`, `Shocked`, `Cursed Toad`).
 - `hud.artificer.<idx>.danger`: Pulsing vermilion `!` pip when next to hot terrain (`≤ 8 px`) or at `≤ 25%` HP.
 - **My side in a team match:** every teammate wears a cream shield with a dark outline over the head, 9×10 cells, instead of the small diamond, and the
@@ -603,8 +604,22 @@ say “Almost over · you join the next one”. The summary presence reads
 Always show total damage and survival. Omit zero indirect damage, self-damage and KOs. The total
 matches Heaviest Hand. Hover over the scores or hold a row on a phone to learn what
 counts as indirect. That share can include hazards, falls, ring-outs and the rising tide in turns.
+On a phone the cast log's title line says "Hold for details". The explanation stays while the
+finger rests, then 50 ms for each character, at least 4 s and at most 12 s.
 The score can assign ownerless damage to the active seat or a previous attacker. A cast that hits
 its caster labels that amount separately as a self-hit for every viewer.
+
+In both Live modes the summary and the cast log give a knockout to the last rival who hurt the victim within five
+seconds, by the simulation’s own rule (`play/credit.rs`, `sim::KNOCKOUT_CREDIT_TICKS`), whatever finished them: a falling
+piece, the tide or a fall. Damage nobody owns goes to the same rival, except the tide’s, else to nobody. A bystander’s
+cast never counts. In the log the knockout stands with the cast that was running when that rival hit. A life stolen from
+a leader follows the KOs: “2 KOs · stole 1 life”.
+
+In turns a falling piece counts for the last cast, also when the turn changes during the fall: its damage as indirect,
+and the knockout. Whoever brings it down on themselves gets the self-damage, nobody gets the knockout, and the log says
+“crushed themselves: 120”. Before the first cast it counts for nobody. The simulation doesn’t know who cut a piece
+loose, so a rope that one player lit and that burns through after the next one’s cast counts for the latter: a known
+limit. A Swift spell has no line in the log, so there only the summary shows it.
 
 The cast log splits its amounts by the scorecard’s rule: “2 direct + 4 indirect · self-hit: 10 direct”. Hits, blasts
 and lightning are direct, what an owned cloud or status does later is indirect. It assigns nothing new: the explanation

@@ -17,6 +17,7 @@ mod comparison;
 mod forge;
 mod hub;
 mod hud;
+pub mod live_mode;
 mod lobby;
 pub mod party;
 mod profile;
@@ -260,6 +261,9 @@ pub struct UiModel {
     replay: ReplayState,
     /// Text of `readout.share.code` while `modal.share_code` is open.
     share: String,
+    /// `modal.share_code` opened to explain that a replay is too long to save or share (the
+    /// game won't offer a file or code it couldn't re-open); Watch Replay still works.
+    share_too_long: bool,
     /// `modal.import_code`: the document kind and the pasted text.
     import: (DocKind, String),
     /// Where an editor returns on save/discard.
@@ -323,6 +327,7 @@ impl UiModel {
             hud: HudState::default(),
             replay: ReplayState::default(),
             share: String::new(),
+            share_too_long: false,
             import: (DocKind::Spellbook, String::new()),
             return_to: Screen::Title,
             codex,
@@ -683,6 +688,15 @@ impl UiModel {
                 );
                 out
             }
+            UiAction::TrialUnconfirmed(room) => {
+                let out = self.go_title();
+                self.party.trial_ended(room);
+                self.toast(
+                    ids::TOAST_LOBBY_UNCONFIRMED,
+                    "This match couldn't be confirmed and ended without a result.",
+                );
+                out
+            }
             UiAction::LateReturn => {
                 self.late_return_notice();
                 Vec::new()
@@ -765,6 +779,12 @@ impl UiModel {
             }
             UiAction::ReplayExported(code) => {
                 self.replay_exported(code);
+                Vec::new()
+            }
+            UiAction::ReplayTooLongToShare => {
+                self.share.clear();
+                self.share_too_long = true;
+                self.open(Modal::ShareCode);
                 Vec::new()
             }
             UiAction::ReplayImportFailed(msg) => {
@@ -852,6 +872,12 @@ impl UiModel {
         }
         self.toasts.retain(|t| t.2 > 0);
         self.hud_tick(dt);
+        if let Some(room) = self.room.as_mut().filter(|r| r.map_due_ms > 0) {
+            room.map_due_ms = room.map_due_ms.saturating_sub(dt);
+            if room.map_due_ms == 0 {
+                self.bump_view();
+            }
+        }
         let mut out = self.party_tick(dt);
         if let Some((p, waited)) = self.pending {
             let waited = waited.saturating_add(dt);
@@ -929,7 +955,7 @@ impl UiModel {
     fn toast(&mut self, id: FixedId, text: &str) {
         self.toasts.retain(|t| t.0 != id.id());
         // Give someone landing back in the Lab time to read why.
-        let ms = if id == ids::TOAST_LOBBY_LATE_RETURN {
+        let ms = if id == ids::TOAST_LOBBY_LATE_RETURN || id == ids::TOAST_LOBBY_UNCONFIRMED {
             5000
         } else {
             TOAST_MS
@@ -1781,6 +1807,7 @@ impl UiModel {
             "btn.share.close" => {
                 self.close(Modal::ShareCode);
                 self.share.clear();
+                self.share_too_long = false;
                 Vec::new()
             }
             _ => Vec::new(),
@@ -2314,35 +2341,54 @@ impl UiModel {
     }
 
     fn view_share(&self, v: &mut View) {
+        if self.share_too_long {
+            v.put(
+                ids::READOUT_SHARE_CODE,
+                UiNode::new(Role::Readout, "Too long to save").val(
+                    "This match is too long to save as a file or share by code. You can still \
+                     watch the replay right after the match.",
+                ),
+            );
+            v.put(ids::BTN_SHARE_CLOSE, UiNode::new(Role::Button, "Close"));
+            return;
+        }
         let replay = self.share.starts_with("arrp1.");
-        let (label, code) = if replay {
-            if self.replay.allow_files {
-                v.put(
+        // A Live Trial code is hundreds of KiB — fine within the limit, but too long for most
+        // chats. When the code is long, recommend the file, which shares the same match more
+        // easily and plays back identically.
+        let long_code = replay && self.share.len() > 16 * 1024;
+        let (label, code) =
+            if replay {
+                if self.replay.allow_files {
+                    v.put(
                     ids::BTN_SHARE_REPLAY_FILE,
-                    UiNode::new(Role::Button, "Save .artreplay"),
+                    UiNode::new(Role::Button, "Save .artreplay").sel(long_code).tip(
+                        "A file shares this match more easily than a very long code, and plays \
+                         back the same.",
+                    ),
                 );
-            }
-            // A full replay can be several MiB. Only the copy action needs the
-            // entire code. Leave the snapshot and line layout small.
-            let excerpt: String = self.share.chars().take(40).collect();
-            (
-                "Includes player names, builds, artwork and the arena",
-                format!("{excerpt}… ({} characters)", self.share.len()),
-            )
-        } else if self.share.starts_with("arl1.") {
-            (
-                "Includes the map name, terrain, spawns and settings",
-                self.share.clone(),
-            )
-        } else if self.share.starts_with("ari1.") {
-            ("One icon and the colors it uses", self.share.clone())
-        } else if self.share.starts_with("arb4.") {
-            ("Spellbook with custom spell names", self.share.clone())
-        } else if self.share.starts_with("arb3.") {
-            ("Spellbook with item artwork", self.share.clone())
-        } else {
-            ("Share Code", self.share.clone())
-        };
+                }
+                // A full replay can be several MiB. Only the copy action needs the
+                // entire code. Leave the snapshot and line layout small.
+                let excerpt: String = self.share.chars().take(40).collect();
+                (
+                    "Includes player names, builds, artwork and the arena",
+                    format!("{excerpt}… ({} characters)", self.share.len()),
+                )
+            } else if self.share.starts_with("arl1.") {
+                (
+                    "Includes the map name, terrain, spawns and settings",
+                    self.share.clone(),
+                )
+            } else if self.share.starts_with("ari1.") {
+                ("One icon and the colors it uses", self.share.clone())
+            } else if self.share.starts_with("arb4.") {
+                ("Spellbook with custom spell names", self.share.clone())
+            } else if self.share.starts_with("arb3.") {
+                ("Spellbook with item artwork", self.share.clone())
+            } else {
+                ("Share Code", self.share.clone())
+            };
         v.put(
             ids::READOUT_SHARE_CODE,
             UiNode::new(Role::Readout, label).val(code),
@@ -2974,6 +3020,7 @@ mod tests {
                 is_active: true,
                 lives: None,
                 down: false,
+                leads: false,
             }],
             ..crate::HudFacts::default()
         })));

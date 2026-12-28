@@ -12,7 +12,7 @@ Open room snapshots also pin the level hash outside the compressed world. Restor
 
 ## What happens in play
 
-- Cutting a support, melting it or burning it through can release a piece. A bridge held at both ends stays up after one cut. Cut across the middle and the two halves can still hang from opposite ends. Cut one end now and the free side falls. A piece gets one heavy fall.
+- Cutting a support or burning it through can release a piece. **Metal is the exception:** its hardness is 200, while Dig and Shatter reach 130 and an explosion 125. Only liquid acid and Transmute get through. Where a chain ends on crystal or stone (Obsidian Spire, the lower oil vials on Gallows Bridges, Frozen Reliquary, Volcanic Forge) a player can break the piece loose there. The Foundry's four lamps are metal throughout. A bridge held at both ends stays up after one cut. Cut across the middle and the two halves can still hang from opposite ends. Cut one end now and the free side falls. A piece gets one heavy fall.
 - At most one connected part of a piece falls: the largest that has come loose, if it has at least eight cells and a quarter of the original frame. It takes only its own contents along. Everything else that has come loose crumbles into rubble at once, and small parts don't use up the fall. So a chip off the bell's rim neither rings it nor saves it, and a bridge that loses both ends after a cut through the middle drops one half.
 - The same goes when a falling piece is split in the air: the largest part falls on while it has eight cells, the rest crumbles. A bridge that is on fire all over frays into embers on the way down.
 - What stays attached after the fall can still crumble when it loses its hold. It never falls or crushes a second time.
@@ -21,7 +21,7 @@ Open room snapshots also pin the level hash outside the compressed world. Restor
 - After spell effects and before cellular motion, a piece accelerates by 1/16 pixel per tick each tick up to 3 pixels per tick. Lower pieces move first, with ties in authored order. Each pixel is swept separately. Falling continues while someone aims. A fall during Chaos holds the turn up to the existing limit.
 - Existing cells trade places from the bottom up. The material, shade, burning and charge travel with them. Liquid sensors follow their cells. The normal world clock still controls fire and corrosion. A hole stays open and liquid can leak out. A rider follows the supporting surface and can jump off. So does somebody who stands on the floor of a full bath. Swimming in the contents gives no shelter from a lid above.
 - The first landing or collision ends the fall. Fragile pieces break, as do hard landings, crushes and contact with the rising tide or the bottom of the map. Only the rows that are left count for that. The usual rubble rules convert the frame. The contents spill. A sturdy span can settle intact after a drop of at most ten pixels. A respawn checks the terrain as it is then, and a shield still prevents damage.
-- A player underneath takes one immediate **Impact** from the piece, with cause `Crush`. Weight is two units per surviving crystal cell and one per other cell. Damage is weight times speed in pixels per tick divided by eight, rounded up. There is no health-bar cap. The surroundings get credit. A burning support can give way much later, even during somebody else's cast. Spills do their own normal damage.
+- A player underneath takes one immediate **Impact** from the piece, with cause `Crush`. Weight is two units per surviving crystal cell and one per other cell. Damage is weight times speed in pixels per tick divided by eight, rounded up. There is no health-bar cap. The event has no owner. The page counts it for the last cast in turns and by the five-second rule in Live Trials (`crates/client/src/play/credit.rs`). Known limit: a burning support can give way much later, even during somebody else's cast, and then counts for that cast. Spills do their own normal damage.
 - Live bots look for the nearer clear walk out from under an approaching piece. A Tactical turn bot rehearses that step before aiming. Neither plans cuts deliberately.
 
 ## Checks
@@ -29,6 +29,10 @@ Open room snapshots also pin the level hash outside the compressed world. Restor
 Run `cargo nextest run -p content --test falling_pieces` for the plateaus, hazards, simultaneous drops, cell counts, spawn changes, hash comparison and size limits. The all-supports test cuts the strips and compares events and hashes after a restore. `cargo nextest run -p sim sim::rig` checks motion bounds, the tide and respawn clearance. The agent's `falling_pieces` test covers both Live bots and Tactical in turns. The audio test `supports_lost_together_give_one_immediate_creak` uses a silent backend.
 
 `cargo nextest run -p harness --example falling_rig` plays a deliberate cut, a fire and a ride on Gallows Bridges, the Foundry bell, the Catacombs baths and a falling Orchard fruit, and verifies each replay. To inspect one in the viewer, use `cargo run --release -p harness --example falling_rig -- ride ride.artreplay`, substituting `cut`, `burn`, `bell`, `baths` or `fruit` for the other shots.
+
+## What the checks don't show
+
+Most tests cut a support by removing its cells. Real spells cut in six scripted scenes, and none of them cuts a metal chain. How easily a player brings down each piece from where they can stand has not been part of these checks.
 
 ## What it costs
 

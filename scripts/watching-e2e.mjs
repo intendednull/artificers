@@ -11,6 +11,8 @@ export function missingPartyControls({ nodes }) {
 export async function runWatching({ host, spectator, guest, until, hit, phase, shot, inspect,
   requireState, chargedShot, reload, frames, openParty, mobile, safeArea, gesture, live = false, mouse }) {
   const players = [host, guest], all = [...players, spectator];
+  // Either way to play a Live Trial, by its name in the lobby.
+  const liveMode = process.env.LIVE_MODE ?? 'Live Trial';
   const lobby = s => s.active_screen === 'screen.lobby_room';
   const post = s => s.open_modals.includes('modal.post_match');
   const views = group => Promise.all(group.map(p => p.snap()));
@@ -20,7 +22,7 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
     await until('watcher has played the opening history', async () => {
       const g = await spectator.game();
       return g.running && !g.catching_up && (!live ||
-        (await spectator.snap()).nodes['hud.banner.turn']?.value === 'Live Trial · 5 s behind');
+        (await spectator.snap()).nodes['hud.banner.turn']?.value === liveMode + ' · 5 s behind');
     });
     await frames(spectator);
     const states = await until('one named watcher on every page', async () => {
@@ -32,7 +34,7 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
       'A watcher has casting controls');
     requireState((await spectator.game()).your_seats?.length === 0, 'Watcher got a seat');
     const heading = s.nodes['hud.banner.turn']?.value;
-    requireState(live ? heading === 'Live Trial · 5 s behind' : s.nodes['hud.phase']?.value === 'retreat'
+    requireState(live ? heading === liveMode + ' · 5 s behind' : s.nodes['hud.phase']?.value === 'retreat'
       ? heading?.endsWith('’s retreat') : heading?.startsWith('Watching'), 'Missing watching banner');
     for (const id of ['btn.hud.leave', 'btn.hud.watchers']) {
       const b = s.nodes[id]?.bounds;
@@ -50,14 +52,14 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   if (live) {
     await hit(host, 'select.lobby.play_style');
     const b = await until('Live Trial option', () => host.eval(
-      "window.__artificers_ui.options('select.lobby.play_style').find(o=>o.label==='Live Trial')?.rect"));
+      "window.__artificers_ui.options('select.lobby.play_style').find(o=>o.label===" + JSON.stringify(liveMode) + ")?.rect"));
     const x = b.x + b.w / 2, y = b.y + b.h / 2;
     await mouse(host, 'mouseMoved', x, y);
     await frames(host);
     await mouse(host, 'mousePressed', x, y);
     await mouse(host, 'mouseReleased', x, y);
     await until('Live Trial selected', async () => (await views(players)).every(s =>
-      s.nodes['select.lobby.play_style']?.value === 'Live Trial'));
+      s.nodes['select.lobby.play_style']?.value === liveMode));
     if (late) {
       await hit(host, 'btn.lobby.toggle_rules');
       await hit(host, 'select.lobby.sudden_death');
@@ -74,6 +76,10 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   }
   await Promise.all(players.map(p => hit(p, 'btn.lobby.toggle_ready', s => s.nodes['btn.lobby.toggle_ready']?.selected)));
   await hit(host, 'btn.lobby.start_match');
+  if (live && process.env.LIVE_RELOAD_SPLIT === '1') {
+    const {splitReturn} = await import('./live-reload-e2e.mjs');
+    return splitReturn({guest, host, phase, reload, shot, until, requireState, frames, post});
+  }
   if (late) {
     const {lateReturn} = await import('./live-reload-e2e.mjs');
     return lateReturn({guest, host, phase, reload, shot, until, requireState, frames});

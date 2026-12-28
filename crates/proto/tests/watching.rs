@@ -152,7 +152,7 @@ fn every_message_of_a_watcher_leaves_the_match_untouched() {
         Ephemeral(_) => Ephemeral(vec![1]),
         Ping => Ping,
         LiveInput { .. } => LiveInput { seat, frames },
-        LiveHash(_) => LiveHash(proto::LiveHash { tick: 0, hash: 1, ended: true, outcome: Some(sim::Outcome::Draw) }),
+        LiveHash(_) => LiveHash(proto::LiveHash { tick: 0, hash: 1, ended: true, outcome: Some(sim::Outcome::Draw), tally: None, }),
         EnterSeat { .. } => EnterSeat { start: Box::new(start.seats[0].clone()), at: None },
         LeaveSeat(_) => LeaveSeat(seat),
         SnapshotBegin { .. } => SnapshotBegin { transfer_id: 1, tick: 1, total_len: 1, hash },
@@ -606,6 +606,33 @@ fn a_watcher_is_never_a_donor() {
 }
 
 #[test]
+fn a_trial_split_keeps_a_loading_viewer_on_the_delayed_clock() {
+    let mut r = live();
+    join(&mut r, W, 1);
+    r.tick(2000);
+    let tick = LIVE_HASH_INTERVAL_TICKS;
+    for (c, hash) in [(A, 1), (B, 2)] {
+        let vote = LiveHash {
+            tick,
+            hash,
+            ended: false,
+            outcome: None,
+            tally: None,
+        };
+        let out = r.handle(2001, c, ClientMsg::LiveHash(vote), [0; 16]);
+        assert!(
+            !out.iter()
+                .any(|o| matches!(o, Out::Send(W, _) | Out::Close(W)))
+        );
+    }
+    assert_eq!(r.phase(), RoomPhase::Desynced { turn: tick });
+    assert_eq!(logs(&r.tick(5000), W), [0]);
+    let end = Out::Send(W, ServerMsg::Desync { turn: tick });
+    assert!(!r.tick(7000).contains(&end));
+    assert!(r.tick(7100).contains(&end));
+}
+
+#[test]
 fn a_live_result_drains_the_last_five_seconds() {
     let mut r = live();
     join(&mut r, W, 1);
@@ -619,6 +646,7 @@ fn a_live_result_drains_the_last_five_seconds() {
                 hash: 17,
                 ended: true,
                 outcome: Some(sim::Outcome::Draw),
+                tally: None,
             }),
             [0; 16],
         );
@@ -867,6 +895,7 @@ fn a_shorter_live_history_serves_recent_cursors_and_refuses_older_ones() {
                 hash: 1,
                 ended: true,
                 outcome: Some(sim::Outcome::Draw),
+                tally: None,
             }),
             [0; 16],
         );

@@ -32,6 +32,7 @@ PREFIX = 'feedback/v1/'
 KEY = re.compile(r'feedback/v1/[0-9]{10}-[0-9a-f]{32}\.json')
 REPO = Path(__file__).resolve().parent.parent
 KINDS = {'bug': 'Bug', 'idea': 'Idea', 'other': 'Other'}
+PLAYS = {'turns':'Turn-Based', 'live_standard':'Live, standard rules', 'live_leader':'Live, leader rules'}
 AREAS = {'lab': 'Lab', 'spellcraft': 'Spellcraft', 'canvas': 'World Canvas',
          'wardrobe': 'Wardrobe', 'practice': 'Practice', 'match': 'Match',
          'results': 'Results', 'lobby': 'Lobby', 'replay': 'Replay', 'other': 'Other'}
@@ -148,13 +149,16 @@ def parse_report(name, body):
     require(kind in KINDS and isinstance(text,str) and 0 < len(text) <= 1200)
     report = {'id': short_id(name), 'key': name, 'kind': kind,
               'submitted': when.strftime('%Y-%m-%dT%H:%M:%SZ'),
-              'area': None, 'layout': None, 'build': None, 'message': text}
+              'area': None, 'layout': None, 'play': None, 'build': None, 'message': text}
     location = []
     if 'details' in note:
         info = note['details']
         report['area'] = AREAS[info['area']]
         report['layout'] = {'touch':'Touch','desktop':'Desktop'}[info['layout']]
         location += [report['area'], report['layout']]
+        if 'play' in info:
+            report['play'] = PLAYS[info['play']]
+            location.append(report['play'])
         if 'build' in info:
             require(re.fullmatch('[a-fA-F0-9]{6,16}',info['build']))
             report['build'] = info['build']

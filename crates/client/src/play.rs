@@ -25,6 +25,7 @@
 //! the scripted suites A–F, and to `Mode::Real` for the real-match suite.
 
 mod catch_up;
+pub(crate) mod credit;
 pub(crate) mod live;
 pub(crate) mod practice;
 mod predict;
@@ -694,6 +695,8 @@ impl RoomSim {
             live: live::is_live_trial(&world),
             full_tide: world.full_lava_tide(),
             tide_fatal: 0,
+            credit: credit::LiveCredit::default(),
+            last_cast: credit::LastCast::default(),
         };
         let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
         Self {
@@ -792,9 +795,7 @@ impl proto::LockstepSim for RoomSim {
             }
         }
         // Only this tick's events enter the cast log and scorecard.
-        self.score.turn_seat = None;
         self.record_tick(&out[first..], None);
-        self.score.turn_seat = None;
         if first < out.len() {
             live::settle_lives(&mut self.score, &self.world, &out[first..]);
         }
@@ -1050,6 +1051,10 @@ struct Scorecard {
     // One bit per Artificer. In a turn match the KO can arrive many
     // ticks after the lethal pulse, in a different call to record_tick.
     tide_fatal: u16,
+    /// Who gets a knockout in a Live Trial. Turns go by `turn_seat` and `last_by` instead.
+    credit: credit::LiveCredit,
+    /// Turns: the seat that a falling piece counts for.
+    last_cast: credit::LastCast<usize>,
 }
 
 /// Result of applying one tick's `SimEvent`s to match stats and turn tracking.
@@ -1132,6 +1137,13 @@ fn apply_match_events(
             0
         }
     };
+    if m.live {
+        let teams = &m.teams;
+        m.credit.note(ev, tick, |by, victim| {
+            let by = usize::from(by.0);
+            by < n_seats && seat_of(victim).is_some_and(|v| credited_opponent(teams, by, v))
+        });
+    }
     for e in ev {
         match *e {
             SimEvent::TurnBegan { seat, .. } => {
@@ -1146,6 +1158,7 @@ fn apply_match_events(
                 if let Some(s) = seat_of(artificer) {
                     m.turn_seat = Some(s);
                     m.turn_cast = true;
+                    m.last_cast.cast(s);
                 }
             }
             SimEvent::SuddenDeath { .. } => {
@@ -1181,7 +1194,31 @@ fn apply_match_events(
                     // cast on the same tick does not make it that player's.
                     continue;
                 }
+                if m.live && by.is_none() {
+                    // What the simulation gives no owner goes to whoever a knockout would go to
+                    // now, else to nobody. A cast by a bystander says nothing about it.
+                    if let Some((b, _)) = m.credit.rival(artificer, tick) {
+                        m.stats[usize::from(b.0)].env += u32::from(credited);
+                    }
+                    continue;
+                }
                 let victim = seat_of(artificer);
+                if cause == sim::DamageCause::Crush && by.is_none() {
+                    if credited == remaining {
+                        m.last_cast.crushed(artificer);
+                    }
+                    if let Some(c) = m.last_cast.last() {
+                        if victim == Some(c) {
+                            m.stats[c].self_dmg += u32::from(credited);
+                        } else {
+                            m.stats[c].env += u32::from(credited);
+                            if let Some(v) = victim {
+                                m.stats[v].last_by = Some(c);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let explicit_by = by.map(|s| usize::from(s.0)).filter(|&b| b < m.stats.len());
                 let active = m
                     .turn_seat
@@ -1226,17 +1263,51 @@ fn apply_match_events(
                         if let Some(v) = victim {
                             m.stats[v].last_by = Some(b);
                         }
-                    } else if let Some(v) = victim
-                        && !m.live
-                    {
+                    } else if let Some(v) = victim {
                         m.stats[v].self_dmg += dmg;
                     }
                 }
             }
-            SimEvent::Knockout { artificer, .. } => {
-                let _ = take_hp(&mut m.artificer_hp, artificer);
+            SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. }
+                if m.live =>
+            {
+                let left = u32::from(take_hp(&mut m.artificer_hp, artificer));
+                // Only a fall out of the arena takes health nobody has counted yet.
+                let lost = if matches!(e, SimEvent::RingOut { .. }) {
+                    left
+                } else {
+                    0
+                };
+                m.tide_fatal &= !1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                let killer = m.credit.take(artificer, tick);
                 if let Some(v) = seat_of(artificer) {
                     m.stats[v].out_at.get_or_insert(tick);
+                    if let Some((by, _)) = killer {
+                        let by = &mut m.stats[usize::from(by.0)];
+                        by.env += lost;
+                        by.kos = by.kos.saturating_add(1);
+                    } else {
+                        m.stats[v].self_dmg += lost;
+                    }
+                }
+            }
+            SimEvent::LifeTaken { artificer, .. } => {
+                if let Some(s) = seat_of(artificer) {
+                    m.stats[s].stolen = m.stats[s].stolen.saturating_add(1);
+                }
+            }
+            SimEvent::Knockout { artificer, .. } => {
+                let _ = take_hp(&mut m.artificer_hp, artificer);
+                let crushed = m.last_cast.take(artificer);
+                if let Some(v) = seat_of(artificer) {
+                    m.stats[v].out_at.get_or_insert(tick);
+                    if let Some(caster) = crushed {
+                        // Dropping it on yourself is nobody's knockout, whoever hit you before.
+                        if let Some(c) = caster.filter(|&c| credited_opponent(&m.teams, c, v)) {
+                            m.stats[c].kos = m.stats[c].kos.saturating_add(1);
+                        }
+                        continue;
+                    }
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
                     if m.tide_fatal & bit != 0 {
                         m.tide_fatal &= !bit;
@@ -1258,8 +1329,16 @@ fn apply_match_events(
             }
             SimEvent::RingOut { artificer, .. } => {
                 let lost = take_hp(&mut m.artificer_hp, artificer);
+                let crushed = m.last_cast.take(artificer);
                 if let Some(v) = seat_of(artificer) {
                     m.stats[v].out_at.get_or_insert(tick);
+                    if let Some(caster) = crushed {
+                        // The piece had finished them before they fell out.
+                        if let Some(c) = caster.filter(|&c| credited_opponent(&m.teams, c, v)) {
+                            m.stats[c].kos = m.stats[c].kos.saturating_add(1);
+                        }
+                        continue;
+                    }
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
                     if m.tide_fatal & bit != 0 {
                         m.tide_fatal &= !bit;
@@ -1297,6 +1376,8 @@ struct RowStats {
     env: u32,
     self_dmg: u32,
     kos: u8,
+    /// Lives taken from a leader ([`SimEvent::LifeTaken`]).
+    stolen: u8,
     out_at: Option<u32>,
     /// The seat that last damaged this one (`SimEvent::Damage::by`), credited with its KO.
     last_by: Option<usize>,
@@ -1872,6 +1953,12 @@ impl Net {
     /// on modal open, and uses asynchronous lobby ops.
     pub fn is_remote(&self) -> bool {
         !matches!(self.link, Link::Local { .. } | Link::Sandbox)
+    }
+
+    /// How this room is set up, for the feedback form.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn room_config(&self) -> Option<sim::MatchConfig> {
+        self.session.lobby().map(|l| l.config.clone())
     }
 
     /// Only this tab runs the match, so it holds still behind a panel or the feedback form.
@@ -2989,32 +3076,37 @@ impl Net {
             active_artificer: t.active_artificer,
             artificers: artificers
                 .iter()
-                .map(|w| HudArtificer {
-                    id: w.id,
-                    team: w.team,
-                    hp: if w.alive { w.hp } else { 0 },
-                    hover: self
-                        .own_walk()
-                        .filter(|(id, _)| *id == w.id)
-                        .map_or(w.hover, |(_, walk)| walk.hover),
-                    stain: top_stain(&w.stains),
-                    danger: !catching_up && agent::world::danger(sim, w).is_some(),
-                    name: w
-                        .seat
-                        .and_then(|s| names.get(usize::from(s.0)))
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            if is_sandbox {
-                                "Dummy".to_owned()
-                            } else {
-                                String::new()
-                            }
-                        }),
-                    seat: w.seat,
-                    is_local: local_seat.is_some() && w.seat == local_seat,
-                    is_active: t.active_artificer == Some(w.id),
-                    lives: sim.live_life(w.id).map(|l| l.lives),
-                    down: sim.live_life(w.id).is_some_and(|l| l.down > 0),
+                .map(|w| {
+                    let life = self.displayed_life(sim, w);
+                    HudArtificer {
+                        id: w.id,
+                        team: w.team,
+                        hp: if w.alive { w.hp } else { 0 },
+                        hover: self
+                            .own_walk()
+                            .filter(|(id, _)| *id == w.id)
+                            .map_or(w.hover, |(_, walk)| walk.hover),
+                        stain: top_stain(&w.stains),
+                        danger: !catching_up && agent::world::danger(sim, w).is_some(),
+                        name: w
+                            .seat
+                            .and_then(|s| names.get(usize::from(s.0)))
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                if is_sandbox {
+                                    "Dummy".to_owned()
+                                } else {
+                                    String::new()
+                                }
+                            }),
+                        seat: w.seat,
+                        is_local: local_seat.is_some() && w.seat == local_seat,
+                        is_active: t.active_artificer == Some(w.id),
+                        lives: life.map(|l| l.lives),
+                        down: life.is_some_and(|l| l.down > 0),
+                        // A player who is out of the room wears no crown either.
+                        leads: life.is_some_and(|l| l.lives > 0) && sim.live_leads(w.id),
+                    }
                 })
                 .collect(),
             spell_cooldowns: dock_artificer.map_or([0; sim::SLOTS], |w| w.cooldowns),
@@ -3065,10 +3157,22 @@ impl Net {
                     env_damage: s.env,
                     self_damage: s.self_dmg,
                     kos: s.kos,
+                    stolen: s.stolen,
                 }
             })
             .collect();
-        let has_replay = self.recorded_start.borrow().is_some();
+        // The stricter whole-and-finished rule is new, and applies to Live Trials only — the one
+        // mode whose log is compacted and whose viewers/snapshots can hold a partial recording.
+        // Turn-Based is unchanged: a match that ended in a desync stays saveable as it is today.
+        // For Live: offer a replay only if the page holds the whole log (a player, or a viewer
+        // who followed from the Start — not a snapshot restore or a run past the file's cap) AND
+        // the match reached a real result (a desync — a slow viewer cut off at the delay
+        // deadline, or a mid-trial minority ejection — has no outcome and is not offered).
+        let has_replay = self.recorded_start.borrow().is_some()
+            && self.session.lockstep().is_some_and(|l| {
+                !l.is_live()
+                    || (l.outcome().is_some() && l.desync().is_none() && l.recording_complete())
+            });
         let highlight = Some(highlight(&rows, &cast_log));
         Some(PostMatchFacts {
             gave_up: false,
@@ -3089,6 +3193,14 @@ impl Net {
         // Zero budget cannot tick the world or consume another input. Lockstep
         // still withholds unconfirmed, speculative hashes.
         ls.advance(0, &mut Vec::new());
+        // Live Trials only: save a replay only for a match that reached a real result with the
+        // whole log from the Start — a desync (no trustworthy result) or a partial recording is
+        // not a whole replay. Turn-Based is unchanged (a desync match stays saveable as today).
+        if ls.is_live()
+            && !(ls.outcome().is_some() && ls.desync().is_none() && ls.recording_complete())
+        {
+            return;
+        }
         let Some(m) = self.m.as_ref() else {
             return;
         };
@@ -3101,10 +3213,13 @@ impl Net {
         let cast_log = ls.sim().cast_log(m);
         let map_title = crate::replay::builtin_level_title(recorded_start.start.level)
             .unwrap_or_else(|| "Custom Arena".into());
+        // A Live / Open-Session log is compacted during play; save the full recording log so
+        // the replay keeps every tick from the start, not just the resident tail.
+        let log = ls.recording_log();
         let file = crate::replay::build_replay_file(
             &self.tables,
             &recorded_start,
-            ls.log(),
+            &log,
             ls.hash_trail(),
             &map_title,
             &m.names,
@@ -3335,7 +3450,7 @@ impl Net {
             "live_hash": self.session.lockstep().and_then(|l| l.live_hash_trail().last()).map(|h| format!("{}:{:016x}", h.tick, h.hash)),
             "live_hashes": self.session.lockstep().map_or(0, |l| l.live_hash_trail().len()),
             "full_tide": sim.full_lava_tide(),
-            "lives": sim.artificers().iter().map(|w| sim.live_life(w.id).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
+            "lives": sim.artificers().iter().map(|w| self.displayed_life(sim, w).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
             "respawn": self.bridge_respawn(),
             "predict": self.bridge_predict(),
         });
@@ -3962,6 +4077,19 @@ impl ClientRooms {
                         return vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))];
                     }
                     return self.relay_refused(create.is_some(), ErrorCode::RoomNotFound);
+                }
+                // A returning page after a trial split receives Welcome and
+                // Desync, but no Start. In-play desyncs have their own ending.
+                (OnlinePhase::InRoom, SessionEvent::Desync(_)) => {
+                    if let Some(lobby) = &self.lobby
+                        && lobby.config.mode == MatchMode::Live
+                        && with_net(|n| !n.session.watching() && n.session.lockstep().is_none())
+                            == Some(true)
+                    {
+                        let room = lobby.room.clone();
+                        self.close_room();
+                        return vec![UiAction::TrialUnconfirmed(room)];
+                    }
                 }
                 (OnlinePhase::InRoom, SessionEvent::Error(code)) => {
                     r.waiting_since = None;
@@ -4706,6 +4834,7 @@ impl SimService for ClientSim {
 
     fn sandbox_op(&mut self, op: UiSandboxOp) {
         if !self.real {
+            self.stub.sandbox_op(op);
             return;
         }
         with_net(|n| n.sandbox_op(op));
@@ -5049,6 +5178,7 @@ pub const GAME_BRIDGE: &str = "__artificers_game";
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod leader_replay;
     mod pick_delivery;
     use super::*;
     use crate::ui_view::core::Core;
@@ -5165,6 +5295,7 @@ pub(crate) mod tests {
             env_damage: 0,
             self_damage,
             kos: 0,
+            stolen: 0,
         };
         let h = |rows: &[PostMatchRow]| highlight(rows, &[]);
         assert_eq!(
@@ -5191,6 +5322,7 @@ pub(crate) mod tests {
             env_damage: 0,
             self_damage: 0,
             kos: 0,
+            stolen: 0,
         }];
         let cast = |chain, name: &str| ui::CastLogEntry {
             tick: 487,
@@ -5209,6 +5341,7 @@ pub(crate) mod tests {
             is_archived: false,
             is_ultimate: false,
             is_local: true,
+            crushed_self: 0,
         };
         assert!(highlight(&rows, &[cast(2, "Spark Bolt")]).starts_with("Cold Feet"));
         let log = [
@@ -5788,6 +5921,21 @@ pub(crate) mod tests {
         panic!("control never passed: {seen:?} {}", state());
     }
 
+    /// Suites F and G run on the scripted game: the page has to hand it the Practice tools too.
+    #[test]
+    fn the_scripted_practice_answers_the_walk_switch() {
+        let mut c = Core::with_mode(Mode::Stub);
+        let walk = QaId::parse("toggle.sandbox.walk_dummies").unwrap();
+        let on = |c: &Core| c.shell.snapshot().nodes[&walk].selected;
+        click(&mut c, "station.hub.simulator");
+        click(&mut c, "btn.title.sandbox");
+        assert!(!on(&c));
+        click(&mut c, "toggle.sandbox.walk_dummies");
+        assert!(on(&c));
+        click(&mut c, "btn.sandbox.reset");
+        assert!(!on(&c));
+    }
+
     #[test]
     fn p2p_modals_carry_privacy_copy_and_host_left_toasts_guest() {
         const PRIVACY: &str = "Share P2P codes only with people you trust — codes and direct play reveal your IP address.";
@@ -6131,6 +6279,355 @@ pub(crate) mod tests {
         guest.begin_match();
         assert!(host.is_live_match() && guest.is_live_match());
         (room_host, host, guest)
+    }
+
+    /// A real two-page Live Trial, saved through the actual client recording path and played
+    /// back deterministically. Regression: a saved Live replay used to play back as zero ticks
+    /// because the replay driver blocked on `Needs::All` instead of consuming its bundles.
+    #[test]
+    fn live_trial_replay_saves_and_plays_back_every_tick() {
+        let (mut room_host, mut host, mut guest) =
+            live_trial_room_with("RPLYLIVE", Some(900), &[], None);
+        let mut now = wall_ms();
+        let (mut a, mut b) = (HumanFrame::default(), HumanFrame::default());
+        for _ in 0..300 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.session.lockstep().map_or(0, |l| l.sim().tick_count()) >= 80 {
+                break;
+            }
+        }
+        assert!(host.session.lockstep().map_or(0, |l| l.sim().tick_count()) >= 40);
+        // End the match for real: the guest concedes, so the host's team wins with an outcome.
+        guest.session.concede(SeatId(1)).unwrap();
+        for _ in 0..600 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.finished() {
+                break;
+            }
+        }
+        assert!(host.finished(), "the conceded match must finish");
+        let (end, hash) = {
+            let ls = host.session.lockstep_mut().unwrap();
+            assert!(
+                ls.outcome().is_some() && ls.desync().is_none(),
+                "a real result"
+            );
+            (ls.sim().tick_count(), ls.sim_mut().world.state_hash())
+        };
+        host.record_completed_replay();
+        let file = crate::replay::latest_for_test();
+        assert_eq!(file.summary.total_ticks, end);
+        assert!(
+            !file.replay.log.is_empty(),
+            "the saved replay must carry the live bundle log"
+        );
+        // The player's way: save to a file, then re-open it through the real import path.
+        let bytes = net::replay::encode_replay_file(&file).expect("encode replay file");
+        let file = crate::replay::decode_replay_bytes(&bytes, &host.tables)
+            .expect("re-open the downloaded replay file");
+        let sim = crate::replay::build_sim_for_replay(&file.replay, &host.tables).unwrap();
+        let mut viewer =
+            net::replay::ReplayPlayer::new(file, sim, net::replay::KeyframeBudget::Desktop);
+        assert!(viewer.index_all().done);
+        assert_eq!(
+            viewer.seek(end).unwrap(),
+            end,
+            "a saved Live replay must play every tick to the end, not stop at zero"
+        );
+        assert_eq!(
+            viewer.sim_mut().state_hash(),
+            hash,
+            "replayed Live state must match the recorded match bit-for-bit"
+        );
+
+        // A tampered Live file is refused on the real import path, not played: a tick gap, and a
+        // dynamic-roster (Open Session) join the viewer doesn't support.
+        let base = crate::replay::latest_for_test();
+        let mut gapped = base.clone();
+        if let Some(proto::LogEntry::Bundle { first_tick, .. }) = gapped.replay.log.get_mut(1) {
+            *first_tick = first_tick.saturating_add(100);
+        }
+        let gb = net::replay::encode_replay_file(&gapped).expect("encode gapped");
+        assert!(
+            crate::replay::decode_replay_bytes(&gb, &host.tables).is_err(),
+            "a Live file with a tick gap must be refused on import"
+        );
+        let mut joined = base.clone();
+        let seat_start = Box::new(joined.replay.start.seats[0].clone());
+        if let Some(proto::LogEntry::Bundle { ctl, .. }) = joined.replay.log.get_mut(0) {
+            ctl.push(proto::Ctl::SeatJoined {
+                seat: SeatId(2),
+                start: seat_start,
+                at: None,
+            });
+        }
+        let jb = net::replay::encode_replay_file(&joined).expect("encode joined");
+        assert!(
+            crate::replay::decode_replay_bytes(&jb, &host.tables).is_err(),
+            "a Live file with a dynamic-roster join must be refused on import"
+        );
+    }
+
+    /// A player who reloads mid Live Trial reconnects with its seat token and replays from the
+    /// Start (the room gives a trial player the whole log, never a snapshot), so its recording is
+    /// complete and saves a whole replay. Regression for Task 3 of the saved-replay fix.
+    #[test]
+    fn live_trial_reload_saves_a_complete_replay() {
+        let (mut room_host, mut host, mut guest) =
+            live_trial_room_with("RPLYRLD", Some(900), &[], None);
+        let guest_token = guest.session.token().cloned().expect("guest seat token");
+        let mut a = HumanFrame::default();
+        let mut b = HumanFrame::default();
+        let mut now = wall_ms();
+        for _ in 0..200 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.session.lockstep().map_or(0, |l| l.sim().tick_count()) >= 60 {
+                break;
+            }
+        }
+
+        // Reload the guest tab: a fresh page reconnecting with the stored seat token.
+        let (peer_end, host_end) = Loopback::pair();
+        assert!(room_host.accept(host_end).is_some());
+        let mut reloaded = Net::new_with_token(
+            Link::Remote,
+            "RPLYRLD",
+            "Hecate",
+            TransportKind::Relay,
+            Some(guest_token),
+            once_transport(AnyTransport(Box::new(peer_end))),
+        );
+        pump_relay(&mut room_host, &mut [&mut host, &mut reloaded], 8);
+        reloaded.begin_match();
+        // Built from the replayed Start, the recording is already whole.
+        assert!(
+            reloaded
+                .session
+                .lockstep()
+                .is_some_and(|l| l.recording_complete()),
+            "a reloaded Live Trial player replays from Start, so its recording is complete"
+        );
+
+        // Catch up, then keep playing a little so it is live.
+        for _ in 0..600 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            reloaded.step(16, &mut b);
+            host.records.clear();
+            reloaded.records.clear();
+            if !reloaded.catching_up()
+                && reloaded
+                    .session
+                    .lockstep()
+                    .map_or(0, |l| l.sim().tick_count())
+                    >= 120
+            {
+                break;
+            }
+        }
+
+        // End the match for real: the host concedes, so the reloaded player wins with an outcome
+        // and saves its complete replay (a reload alone, with no result, is not saved).
+        host.session.concede(SeatId(0)).unwrap();
+        for _ in 0..600 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            reloaded.step(16, &mut b);
+            host.records.clear();
+            reloaded.records.clear();
+            if reloaded.finished() {
+                break;
+            }
+        }
+        assert!(
+            reloaded.finished(),
+            "the conceded match must finish for the reloaded player"
+        );
+        let ls = reloaded.session.lockstep().expect("reloaded lockstep");
+        assert!(
+            ls.outcome().is_some() && ls.desync().is_none(),
+            "a real result"
+        );
+        assert!(
+            ls.recording_complete(),
+            "a reloaded Live Trial player replays from Start, so its recording is complete"
+        );
+        let end = ls.sim().tick_count();
+        reloaded.record_completed_replay();
+        assert!(
+            crate::replay::has_latest_replay(),
+            "a complete reload recording must be saved as a replay"
+        );
+        let file = crate::replay::latest_for_test();
+        let bytes = net::replay::encode_replay_file(&file).expect("encode replay file");
+        let file = crate::replay::decode_replay_bytes(&bytes, &reloaded.tables)
+            .expect("re-open the downloaded replay file");
+        let sim = crate::replay::build_sim_for_replay(&file.replay, &reloaded.tables).unwrap();
+        let mut viewer =
+            net::replay::ReplayPlayer::new(file, sim, net::replay::KeyframeBudget::Desktop);
+        assert!(viewer.index_all().done);
+        assert_eq!(
+            viewer.seek(end).unwrap(),
+            end,
+            "the reloaded player's saved replay plays every tick to the end"
+        );
+    }
+
+    /// A Live Trial that ends in a desync (no trustworthy result) is never offered or saved as a
+    /// replay, even though the page holds the whole log from the Start.
+    #[test]
+    fn a_live_desync_is_not_offered_or_saved() {
+        let (mut room_host, mut host, mut guest) =
+            live_trial_room_with("RPLYDSY", Some(900), &[], None);
+        let mut now = wall_ms();
+        let (mut a, mut b) = (HumanFrame::default(), HumanFrame::default());
+        for _ in 0..200 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.session.lockstep().map_or(0, |l| l.sim().tick_count()) >= 40 {
+                break;
+            }
+        }
+        // The trial falls apart: a desync, with no outcome.
+        host.session.lockstep_mut().unwrap().on_desync(0);
+        assert!(host.finished(), "a desync finishes the match");
+        assert!(
+            host.session.lockstep().unwrap().outcome().is_none(),
+            "a desync has no result"
+        );
+        assert!(
+            host.session.lockstep().unwrap().recording_complete(),
+            "the page still holds the whole log from the Start"
+        );
+        assert!(
+            !host.post_match().is_some_and(|p| p.has_replay),
+            "a Live desync must not be offered as a replay"
+        );
+        host.record_completed_replay();
+        assert!(
+            !crate::replay::has_latest_replay(),
+            "a Live desync must not be saved"
+        );
+    }
+
+    /// Turn-Based is untouched by the Live replay rules: a match that ended in a desync still
+    /// saves and offers a replay, exactly as it does today.
+    #[test]
+    fn a_turn_based_desync_still_saves_a_replay() {
+        let mut c = Core::new();
+        quick_duel(&mut c, 0);
+        for _ in 0..400 {
+            c.tick(40);
+            if with_net(|n| n.session.lockstep().map_or(0, |l| l.sim().tick_count())).unwrap_or(0)
+                >= 30
+            {
+                break;
+            }
+        }
+        with_net(|n| {
+            assert!(!n.is_live_match(), "quick_duel is a Turn-Based match");
+            n.session.lockstep_mut().unwrap().on_desync(0);
+            assert!(n.session.lockstep().unwrap().desync().is_some());
+            assert!(n.finished(), "a desync finishes the match");
+            assert!(
+                n.post_match().is_some_and(|p| p.has_replay),
+                "a Turn-Based desync still offers a replay, as today"
+            );
+            n.record_completed_replay();
+        })
+        .unwrap();
+        assert!(
+            crate::replay::has_latest_replay(),
+            "a Turn-Based desync replay is still saved, unchanged from today"
+        );
+    }
+
+    /// Regression (Astra): a match too long to re-open (fits the 4 MiB file but not the 64 MiB
+    /// decode budget — ~25 min, six seats) is not offered as a file or code; the share window
+    /// opens to explain, and local Watch Replay still works. The log is built directly, not
+    /// played, so the test stays fast.
+    #[test]
+    fn a_match_too_long_to_round_trip_is_not_offered_for_export() {
+        let (mut room_host, mut host, mut guest) =
+            live_trial_room_with("RPLYBIG", Some(900), &[], None);
+        let mut a = HumanFrame::default();
+        let mut b = HumanFrame::default();
+        let mut now = wall_ms();
+        for _ in 0..200 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.session.lockstep().map_or(0, |l| l.sim().tick_count()) >= 40 {
+                break;
+            }
+        }
+        guest.session.concede(SeatId(1)).unwrap();
+        for _ in 0..600 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.finished() {
+                break;
+            }
+        }
+        host.record_completed_replay();
+        // Pad the real recording directly to ~25 min of six-seat neutral bundles.
+        let mut file = crate::replay::latest_for_test();
+        let neutral = proto::Frames::encode(&[TickInput::default(); 2]);
+        file.replay.log = (0..45_000u32)
+            .map(|i| proto::LogEntry::Bundle {
+                first_tick: i * 2,
+                ctl: Vec::new(),
+                inputs: vec![neutral.clone(); 6],
+            })
+            .collect();
+        file.summary.total_ticks = 90_000;
+        crate::replay::store_latest_replay(file, vec![SeatId(0)]);
+
+        // Neither a code nor a file is offered; the share window opens to say why.
+        let export = crate::replay::handle_replay_op(&ui::ReplayOp::ExportLatest, false);
+        assert!(
+            matches!(export.as_slice(), [UiAction::ReplayTooLongToShare]),
+            "a match too long to re-open must not be exported: {export:?}"
+        );
+        let download = crate::replay::handle_replay_op(&ui::ReplayOp::DownloadFile, false);
+        assert!(
+            matches!(download.as_slice(), [UiAction::ReplayTooLongToShare]),
+            "a match too long to re-open must not download a file: {download:?}"
+        );
+        // Local Watch Replay still works — it never needs to re-decode.
+        let watch = crate::replay::handle_replay_op(&ui::ReplayOp::OpenLatest, false);
+        assert!(
+            matches!(watch.as_slice(), [UiAction::ReplayFacts(_)]),
+            "Watch Replay must still open a too-long match locally: {watch:?}"
+        );
     }
 
     /// A slow device (4 frames a second, found in a software-rendered P2P walk) keeps pace with
@@ -7987,6 +8484,65 @@ pub(crate) mod tests {
         assert!(build_failure_reason("resolve: BadBlob").contains("failed to load"));
     }
 
+    /// The running match, the room and the HUD all have to agree, on the second rematch as well.
+    #[test]
+    fn a_local_rematch_keeps_the_way_a_live_trial_is_played() {
+        use ui::model::live_mode::{LiveMode, WORDS, lives};
+        for w in &WORDS {
+            let mut c = Core::with_mode(Mode::Real);
+            click(&mut c, "station.hub.simulator");
+            click(&mut c, "btn.title.quick_duel");
+            c.tick(16);
+            c.act(UiAction::Select {
+                id: QaId::parse("select.lobby.play_style").unwrap(),
+                option: w.name.into(),
+            });
+            click(&mut c, "btn.lobby.toggle_ready");
+            click(&mut c, "btn.lobby.start_match");
+            c.tick(16);
+            let mut seeds = Vec::new();
+            for round in 0..3 {
+                let what = format!("{} match {round}", w.name);
+                assert_eq!(screen(&c), "screen.match_hud", "{what}");
+                let (config, seed) = with_net(|n| {
+                    let init = n.init.borrow();
+                    init.as_ref().map(|i| (i.config.clone(), i.seed))
+                })
+                .flatten()
+                .expect("a running match");
+                assert_eq!(LiveMode::of(&config), Some(w.mode), "{what}");
+                let room = &c.shell.model.room().expect("the room").lobby.config;
+                assert_eq!(LiveMode::of(room), Some(w.mode), "{what}");
+                let each: Vec<_> = with_net(|n| {
+                    let sim = n.sim().expect("a world");
+                    let all = sim.artificers();
+                    all.iter()
+                        .map(|a| sim.live_life(a.id).unwrap().lives)
+                        .collect()
+                })
+                .unwrap();
+                assert_eq!(each, vec![lives(&config); 2], "{what}");
+                let shown = val(&c, "hud.round.counter");
+                assert_eq!(shown, Some(format!("{} lives", lives(&config))), "{what}");
+                seeds.push(seed);
+
+                click(&mut c, "btn.hud.pause");
+                click(&mut c, "btn.pause.forfeit");
+                click(&mut c, "btn.forfeit.confirm");
+                for _ in 0..200 {
+                    c.tick(16);
+                    if modals(&c).iter().any(|m| m == "modal.post_match") {
+                        break;
+                    }
+                }
+                click(&mut c, "btn.post.rematch");
+                c.tick(16);
+            }
+            seeds.dedup();
+            assert_eq!(seeds.len(), 3, "every match is a new one");
+        }
+    }
+
     #[test]
     fn local_quick_duel_rematch_starts_fresh_match_in_one_click() {
         // MF-P1-3 regression: Quick Duel with custom rules (Unlimited timer) & non-default map
@@ -9005,6 +9561,94 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn live_trial_departure_shows_out_while_others_play() {
+        let (mut room, mut host, mut guest) = live_trial_room("EXIT01");
+        let mut input = HumanFrame::default();
+        let seat = SeatId(1);
+        guest.session.concede(seat).unwrap();
+        let base = wall_ms();
+        for frame in 1..=30 {
+            room.pump(base + frame * 16);
+            host.step(16, &mut input);
+        }
+        assert!(!host.finished());
+        let facts = host.facts(&input).unwrap();
+        let player = facts
+            .artificers
+            .iter()
+            .find(|w| w.seat == Some(seat))
+            .unwrap();
+        assert_eq!((player.hp, player.lives, player.down), (0, Some(0), false));
+        assert_eq!(host.state_json()["lives"][1], 0);
+    }
+
+    #[test]
+    fn live_trial_return_after_a_split_explains_the_ending_once() {
+        let mut c = Core::with_mode(Mode::Real);
+        let (host, a, b) = live_trial_room_with("SPLIT1", None, &[], None);
+        let mut room = host.room().clone();
+        let now = wall_ms() + 2100;
+        room.tick(now);
+        let tick = proto::LIVE_HASH_INTERVAL_TICKS;
+        for (peer, hash) in [(&a, 1), (&b, 2)] {
+            let vote = proto::LiveHash {
+                tick,
+                hash,
+                ended: false,
+                outcome: None,
+                tally: None,
+            };
+            room.handle(
+                now,
+                peer.me().unwrap(),
+                proto::ClientMsg::LiveHash(vote),
+                [0; 16],
+            );
+        }
+        assert_eq!(room.phase(), proto::RoomPhase::Desynced { turn: tick });
+        for peer in [&a, &b] {
+            room.closed(now, peer.me().unwrap());
+        }
+        let mut relay = RoomHost::from_room(room, entropy());
+        let (page, socket) = Loopback::pair();
+        relay.accept(socket).unwrap();
+        let net = Net::new_with_token(
+            Link::Remote,
+            "SPLIT1",
+            "Hecate",
+            TransportKind::Relay,
+            b.session.token().cloned(),
+            once_transport(AnyTransport(Box::new(page))),
+        );
+        c.shell.rooms.install_net(net);
+        c.shell.rooms.local = true;
+        c.shell.rooms.online = Some(OnlineRoom {
+            kind: OnlineKind::Relay,
+            phase: OnlinePhase::Rejoining,
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+        for _ in 0..12 {
+            relay.pump(now);
+            c.tick(16);
+        }
+        assert_eq!(screen(&c), "screen.title");
+        let notice = ui::ids::TOAST_LOBBY_UNCONFIRMED.id();
+        assert_eq!(
+            c.shell.snapshot().nodes[&notice].label,
+            "This match couldn't be confirmed and ended without a result."
+        );
+        assert!(c.shell.rooms.online.is_none());
+        for _ in 0..320 {
+            c.tick(16);
+        }
+        assert!(!c.shell.snapshot().nodes.contains_key(&notice));
+    }
+
+    #[test]
     fn only_a_late_seat_refusal_gives_one_notice() {
         for code in [
             ErrorCode::InProgress,
@@ -9217,6 +9861,8 @@ pub(crate) mod tests {
             live: false,
             full_tide: false,
             tide_fatal: 0,
+            credit: credit::LiveCredit::default(),
+            last_cast: credit::LastCast::default(),
         }
     }
 
@@ -9234,9 +9880,513 @@ pub(crate) mod tests {
                     env_damage: s.env,
                     self_damage: s.self_dmg,
                     kos: s.kos,
+                    stolen: s.stolen,
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn a_live_crush_credits_the_same_rival_as_the_stolen_life() {
+        let mut score = test_match(&["Leader", "Rival", "Bystander"], 15);
+        score.live = true;
+        score.turn_seat = None;
+        let owners = [Some(0), Some(1), Some(2)];
+        let at = sim::Px { x: 100, y: 100 };
+        let victim = ArtificerId(0);
+        apply_match_events(
+            &mut score,
+            &[SimEvent::Damage {
+                artificer: victim,
+                amount: 1,
+                kind: sim::DamageKind::Impact,
+                at,
+                cause: sim::DamageCause::Hit,
+                by: Some(SeatId(1)),
+                ticked: false,
+            }],
+            &owners,
+            None,
+            90,
+        );
+        score.turn_seat = None;
+        apply_match_events(
+            &mut score,
+            &[
+                SimEvent::Cast {
+                    artificer: ArtificerId(2),
+                    slot: 0,
+                    aim: 0,
+                    power: 80,
+                },
+                SimEvent::Damage {
+                    artificer: victim,
+                    amount: 20,
+                    kind: sim::DamageKind::Impact,
+                    at,
+                    cause: sim::DamageCause::Crush,
+                    by: None,
+                    ticked: false,
+                },
+                SimEvent::Knockout {
+                    artificer: victim,
+                    at,
+                },
+                SimEvent::LifeTaken {
+                    artificer: ArtificerId(1),
+                    from: victim,
+                    at,
+                },
+            ],
+            &owners,
+            None,
+            100,
+        );
+        assert_eq!((score.stats[1].kos, score.stats[2].kos), (1, 0));
+    }
+
+    /// Whole matches of bots in both Live modes: the summary, the cast log and the simulation must
+    /// name the same player for every knockout and every stolen life.
+    #[test]
+    fn summary_cast_log_and_rules_agree_on_every_live_knockout() {
+        let data = crate::scene::GameData::load().unwrap();
+        let (mut knockouts, mut stolen) = (0, 0);
+        for (rules, seed) in [
+            (sim::LiveRules::Leader, 1),
+            (sim::LiveRules::Leader, 2),
+            (sim::LiveRules::Leader, 3),
+            (sim::LiveRules::Standard, 4),
+            (sim::LiveRules::Standard, 5),
+        ] {
+            let mut init = MatchInit::duel(seed, &data.tables);
+            init.config.mode = MatchMode::Live;
+            init.config.live_rules = rules;
+            init.config.hp = 40;
+            init.seats[1].team = sim::TeamId(1);
+            let mut third = init.seats[0].clone();
+            third.team = sim::TeamId(2);
+            init.seats.push(third);
+            init.level.spawns.push((384, 200));
+            let info = agent::MatchInfo::from_init(&init);
+            let world = Sim::new(data.tables.clone(), &init).unwrap();
+            let mut room = RoomSim::new(world, &init);
+            let mut bots: Vec<_> = (0..3)
+                .map(|i| agent::LiveBot::new(agent::BotKind::Tactical, SeatId(i)))
+                .collect();
+            let mut rule = credit::LiveCredit::default();
+            let mut kos = [0u8; 3];
+            let mut lives = [0u8; 3];
+            let mut events = Vec::new();
+            while !matches!(room.world.needs(), Needs::Finished(_)) {
+                let inputs: Vec<_> = bots.iter_mut().map(|b| b.input(&room, &info)).collect();
+                events.clear();
+                proto::LockstepSim::tick_multi(&mut room, &inputs, &mut events);
+                let tick = room.world.tick_count();
+                // Everybody stands alone here, and an Artificer has its seat's number.
+                rule.note(&events, tick, |by, victim| by.0 != victim.0);
+                let mut credited = Vec::new();
+                for e in &events {
+                    match *e {
+                        SimEvent::Knockout { artificer, .. }
+                        | SimEvent::RingOut { artificer, .. } => {
+                            if let Some((by, _)) = rule.take(artificer, tick) {
+                                kos[usize::from(by.0)] += 1;
+                                credited.push((by.0, artificer));
+                            }
+                        }
+                        SimEvent::LifeTaken {
+                            artificer, from, ..
+                        } => {
+                            assert!(credited.contains(&(artificer.0, from)), "tick {tick}");
+                            lives[usize::from(artificer.0)] += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let stats = &room.score.stats;
+            assert_eq!([0, 1, 2].map(|i| stats[i].kos), kos, "{rules:?} {seed}");
+            assert_eq!([0, 1, 2].map(|i| stats[i].stolen), lives);
+            let log = room.casts.snapshot(&data.tables);
+            assert!(log.is_sorted_by_key(|e| e.tick));
+            for seat in 0..3u8 {
+                let mine = log.iter().filter(|e| e.seat == SeatId(seat));
+                let in_log: u32 = mine.map(|e| u32::from(e.knockouts)).sum();
+                assert_eq!(in_log, u32::from(kos[usize::from(seat)]), "log of {seat}");
+            }
+            knockouts += kos.iter().map(|&k| u32::from(k)).sum::<u32>();
+            stolen += lives.iter().map(|&k| u32::from(k)).sum::<u32>();
+        }
+        println!("{knockouts} knockouts, {stolen} lives stolen");
+        assert!(knockouts >= 8 && stolen >= 1, "{knockouts} {stolen}");
+    }
+
+    /// In turns a falling piece counts for the last cast, in the summary and in the cast log alike.
+    #[test]
+    fn a_crush_in_turns_counts_for_the_last_cast_in_both_views() {
+        let t = real_catalog().tables.clone();
+        let mut init = MatchInit::duel(42, &t);
+        init.config.hp = 120;
+        let mut third = init.seats[0].clone();
+        third.team = sim::TeamId(2);
+        init.seats.push(third);
+        init.level.spawns.push((384, 200));
+        let sim = Sim::new(t.clone(), &init).unwrap();
+        let at = sim::Px { x: 1, y: 1 };
+        let hurt = |who, by, amount, cause| SimEvent::Damage {
+            artificer: ArtificerId(who),
+            amount,
+            kind: sim::DamageKind::Impact,
+            at,
+            cause,
+            by,
+            ticked: false,
+        };
+        // More than anybody has: both views count what was left.
+        let crush = |who| {
+            vec![
+                hurt(who, None, 300, sim::DamageCause::Crush),
+                SimEvent::Knockout {
+                    artificer: ArtificerId(who),
+                    at,
+                },
+            ]
+        };
+        let begin = |who: u8| {
+            vec![
+                SimEvent::PhaseChanged {
+                    phase: TurnPhase::TurnIntro,
+                    turn: u32::from(who),
+                    round: 1,
+                },
+                SimEvent::TurnBegan {
+                    seat: SeatId(who),
+                    artificer: ArtificerId(who),
+                },
+            ]
+        };
+        let cast = |who| {
+            vec![SimEvent::Cast {
+                artificer: ArtificerId(who),
+                slot: 0,
+                aim: 0,
+                power: 80,
+            }]
+        };
+        let swift = |who| {
+            vec![SimEvent::SwiftCast {
+                artificer: ArtificerId(who),
+                utility: 0,
+            }]
+        };
+        let graze = |who| vec![hurt(who, Some(SeatId(0)), 5, sim::DamageCause::Hit)];
+        // Per player: indirect, self-damage, KOs. Per line: seat, indirect to others, the
+        // caster's own crush, KOs.
+        type Rows = [(u32, u32, u8); 3];
+        type Lines = &'static [(u8, u32, u32, u8)];
+        let none = (0, 0, 0);
+        let cases: [(&str, Vec<Vec<SimEvent>>, Rows, Lines); 9] = [
+            (
+                "cut loose onto a rival",
+                vec![begin(0), cast(0), crush(1)],
+                [(120, 0, 1), none, none],
+                &[(0, 120, 0, 1)],
+            ),
+            (
+                "onto the third player, as the next turn has begun",
+                vec![begin(0), cast(0), begin(1), crush(2)],
+                [(120, 0, 1), none, none],
+                &[(0, 120, 0, 1)],
+            ),
+            (
+                "onto the player whose turn has begun",
+                vec![begin(0), cast(0), begin(1), crush(1)],
+                [(120, 0, 1), none, none],
+                &[(0, 120, 0, 1)],
+            ),
+            (
+                "onto the same player, hurt a turn ago by somebody else than the caster",
+                vec![
+                    begin(0),
+                    cast(0),
+                    graze(1),
+                    begin(2),
+                    cast(2),
+                    begin(1),
+                    crush(1),
+                ],
+                [none, none, (115, 0, 1)],
+                &[(0, 0, 0, 0), (2, 115, 0, 1)],
+            ),
+            (
+                "onto the caster, whom a rival had hurt",
+                vec![begin(0), cast(0), graze(1), begin(1), cast(1), crush(1)],
+                [none, (0, 115, 0), none],
+                &[(0, 0, 0, 0), (1, 0, 115, 0)],
+            ),
+            (
+                "onto the caster of the turn before",
+                vec![begin(0), cast(0), begin(1), crush(0)],
+                [(0, 120, 0), none, none],
+                &[(0, 0, 120, 0)],
+            ),
+            (
+                "before anybody has cast",
+                vec![begin(0), crush(1)],
+                [none; 3],
+                &[],
+            ),
+            (
+                "by a Swift spell, which has no line of its own",
+                vec![begin(0), cast(0), begin(1), swift(1), crush(2)],
+                [none, (120, 0, 1), none],
+                &[(0, 0, 0, 0)],
+            ),
+            (
+                "by a Swift spell after the same player's cast",
+                vec![begin(0), cast(0), swift(0), crush(2)],
+                [(120, 0, 1), none, none],
+                &[(0, 120, 0, 1)],
+            ),
+        ];
+        for (what, ticks, rows, lines) in cases {
+            let mut m = test_match(&["A", "B", "C"], 120);
+            let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
+            let mut log = crate::replay::CastLogRecorder::new(vec![], books, vec![]);
+            // The room observes from its first tick on.
+            log.observe(&t, &sim, &[]);
+            let mut active = 0;
+            for (i, ev) in ticks.iter().enumerate() {
+                for e in ev {
+                    if let SimEvent::TurnBegan { seat, .. } = e {
+                        active = usize::from(seat.0);
+                    }
+                }
+                let owners = [Some(0), Some(1), Some(2)];
+                apply_match_events(&mut m, ev, &owners, Some(active), i as u32);
+                log.observe(&t, &sim, ev);
+            }
+            let got = [0, 1, 2].map(|i| (m.stats[i].env, m.stats[i].self_dmg, m.stats[i].kos));
+            assert_eq!(got, rows, "summary, {what}");
+            let log = log.snapshot(&t);
+            let got: Vec<_> = (log.iter())
+                .map(|e| {
+                    let others = e.indirect.unwrap().others;
+                    (e.seat.0, others, e.crushed_self, e.knockouts)
+                })
+                .collect();
+            // The test's world stands still, so to the log the graze has healed by the next tick.
+            let full = |l: &(u8, u32, u32, u8)| {
+                let up = |n: u32| if n == 115 { 120 } else { n };
+                (l.0, up(l.1), up(l.2), l.3)
+            };
+            assert_eq!(
+                got,
+                lines.iter().map(full).collect::<Vec<_>>(),
+                "log, {what}"
+            );
+        }
+    }
+
+    /// The same with nothing staged but the cuts: a turn match on a shipped map, where the brazier
+    /// falls on somebody the world has already hurt, and the knockout follows on a later tick.
+    #[test]
+    fn a_real_crush_after_earlier_damage_reads_the_same_in_both_views() {
+        let t = real_catalog().tables.clone();
+        let (_, map) = (built_in_maps().iter())
+            .find(|(id, _)| *id == "frozen_reliquary")
+            .unwrap();
+        let acid = real_catalog().mat("Acid").unwrap();
+        let seats = [0, 1].map(|i| content::LocalSeat {
+            team: sim::TeamId(i),
+            spellbook: t.default_spellbook.clone(),
+            skin: None,
+        });
+        let config = sim::MatchConfig::duel();
+        let (start, blobs) = content::local_start(4, config, map, &seats).unwrap();
+        // Whoever doesn't begin stands under the brazier.
+        let (mut room, caster, victim) = (0..2)
+            .find_map(|under| {
+                let mut init = content::resolve(&start, &blobs, &t).unwrap();
+                init.level.spawns[under] = (82, 172);
+                let mut world = Sim::new(t.clone(), &init).unwrap();
+                for x in 70..94 {
+                    world.paint_cell(x, 173, sim::MatId(2));
+                }
+                let mut room = RoomSim::new(world, &init);
+                for _ in 0..600 {
+                    if room.world.turn().phase == TurnPhase::Action {
+                        break;
+                    }
+                    let idle = TickInput::default();
+                    proto::LockstepSim::tick(&mut room, idle, &mut Vec::new());
+                }
+                let caster = room.world.turn().active_seat?;
+                let all = room.world.artificers();
+                let victim = all.iter().find(|a| a.seat != Some(caster))?;
+                ((victim.pos.x - 82).abs() < 8).then_some((room, caster, victim.id))
+            })
+            .expect("the waiting player stands under the brazier");
+        let me = |room: &RoomSim| {
+            let all = room.world.artificers();
+            *all.iter().find(|a| a.id == victim).unwrap()
+        };
+        let full = me(&room).hp;
+        let (mut cast, mut cut) = (false, false);
+        // Tick, health left and the piece's damage.
+        let mut crush = None;
+        let mut out = None;
+        for _ in 0..1_500 {
+            let before = me(&room);
+            if cast && !cut {
+                let hurt = before.hp < full;
+                for y in before.pos.y - 4..=before.pos.y + 4 {
+                    for x in before.pos.x - 2..=before.pos.x + 2 {
+                        let (x, y) = (x as u16, y as u16);
+                        let mat = room.world.cells()
+                            [usize::from(y) * usize::from(room.world.size().0) + usize::from(x)]
+                        .mat;
+                        if hurt && mat == acid {
+                            room.world.paint_cell(x, y, sim::MatId::AIR);
+                        } else if !hurt && mat == sim::MatId::AIR {
+                            room.world.paint_cell(x, y, acid);
+                        }
+                    }
+                }
+                if hurt {
+                    for (x, y) in [(68, 88), (69, 88), (92, 86), (93, 86)] {
+                        room.world.paint_cell(x, y, sim::MatId::AIR);
+                    }
+                    cut = true;
+                }
+            }
+            let input = TickInput {
+                act: (!cast).then_some(sim::Act::Cast { slot: 0, power: 80 }),
+                ..TickInput::default()
+            };
+            let mut events = Vec::new();
+            proto::LockstepSim::tick(&mut room, input, &mut events);
+            let tick = room.world.tick_count();
+            let mut left = before.hp;
+            for e in &events {
+                match *e {
+                    SimEvent::Cast { .. } => cast = true,
+                    SimEvent::Damage {
+                        artificer,
+                        amount,
+                        cause,
+                        ..
+                    } if artificer == victim => {
+                        if cause == sim::DamageCause::Crush && crush.is_none() {
+                            crush = Some((tick, left, amount));
+                        }
+                        left = left.saturating_sub(amount);
+                    }
+                    SimEvent::Knockout { artificer, .. } if artificer == victim => {
+                        out = Some(tick);
+                    }
+                    _ => {}
+                }
+            }
+            if out.is_some() {
+                break;
+            }
+        }
+        let (at, left, amount) = crush.expect("the brazier hits");
+        let out = out.expect("a knockout");
+        println!("{left} of {full} left, crushed for {amount} at {at}, out at {out}");
+        assert!(
+            (1..full).contains(&left) && amount > left,
+            "{left} {amount}"
+        );
+        assert!(out > at, "the knockout follows later: {at} {out}");
+        let stats = room.score.stats[usize::from(caster.0)];
+        assert_eq!((stats.kos, stats.env), (1, u32::from(full)));
+        let log = room.casts.snapshot(&t);
+        let [line] = log.as_slice() else {
+            panic!("one cast: {log:?}");
+        };
+        assert_eq!((line.seat, line.knockouts), (caster, 1));
+        // The acid has no line. The piece counts for what was left, not for its whole force.
+        assert_eq!(line.indirect.unwrap().others, u32::from(left));
+    }
+
+    #[test]
+    fn a_live_claim_lasts_five_seconds_and_one_life() {
+        let at = sim::Px { x: 1, y: 1 };
+        let victim = ArtificerId(0);
+        let hit = |by, amount| SimEvent::Damage {
+            artificer: victim,
+            amount,
+            kind: sim::DamageKind::Impact,
+            at,
+            cause: sim::DamageCause::Hit,
+            by: Some(SeatId(by)),
+            ticked: false,
+        };
+        let out = SimEvent::RingOut {
+            artificer: victim,
+            at,
+        };
+        let owners = [Some(0), Some(1), Some(2)];
+        let kos = |ticks: &[(u32, SimEvent)]| {
+            let mut m = test_match(&["Leader", "Rival", "Other"], 100);
+            m.live = true;
+            m.turn_seat = None;
+            for (tick, e) in ticks {
+                apply_match_events(&mut m, std::slice::from_ref(e), &owners, None, *tick);
+            }
+            [0, 1, 2].map(|i| m.stats[i].kos)
+        };
+        let last = sim::KNOCKOUT_CREDIT_TICKS;
+        assert_eq!(kos(&[(10, hit(1, 5)), (10 + last, out.clone())]), [0, 1, 0]);
+        assert_eq!(kos(&[(10, hit(1, 5)), (11 + last, out.clone())]), [0, 0, 0]);
+        // The last rival counts. A hit on oneself or one that did nothing changes nothing.
+        let hits = [
+            (10, hit(1, 5)),
+            (20, hit(2, 5)),
+            (30, hit(0, 5)),
+            (40, hit(1, 0)),
+        ];
+        assert_eq!(kos(&[&hits[..], &[(50, out.clone())]].concat()), [0, 0, 1]);
+        // A cast of the same tick is no claim, with or without an older hit by somebody else.
+        let cast = SimEvent::Cast {
+            artificer: ArtificerId(2),
+            slot: 0,
+            aim: 0,
+            power: 80,
+        };
+        assert_eq!(kos(&[(50, cast.clone()), (50, out.clone())]), [0, 0, 0]);
+        let late = [(10, hit(1, 5)), (50, cast), (50, out.clone())];
+        assert_eq!(kos(&late), [0, 1, 0]);
+        // Nor does what burns somebody during a cast become a claim for later.
+        let burn = SimEvent::Damage {
+            artificer: victim,
+            amount: 5,
+            kind: sim::DamageKind::Burn,
+            at,
+            cause: sim::DamageCause::Contact {
+                mat: sim::MatId(17),
+            },
+            by: None,
+            ticked: true,
+        };
+        let cast = SimEvent::SwiftCast {
+            artificer: ArtificerId(2),
+            utility: 0,
+        };
+        let during = [(50, cast), (50, burn)];
+        assert_eq!(
+            kos(&[&during[..], &[(80, out.clone())]].concat()),
+            [0, 0, 0]
+        );
+        let hurt = [&[(10, hit(1, 5))], &during[..], &[(80, out.clone())]].concat();
+        assert_eq!(kos(&hurt), [0, 1, 0]);
+        // The next life starts without a claim.
+        assert_eq!(
+            kos(&[(10, hit(1, 5)), (20, out.clone()), (30, out)]),
+            [0, 1, 0]
+        );
     }
 
     #[test]

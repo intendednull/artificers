@@ -118,6 +118,7 @@ fn any_message(g: &mut Rng, start: &SeatStart) -> ClientMsg {
             hash: 1,
             ended: true,
             outcome: Some(sim::Outcome::Draw),
+            tally: None,
         }),
         13 => EnterSeat {
             start: Box::new(start.clone()),

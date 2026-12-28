@@ -15,7 +15,9 @@ use serde::{Deserialize, Serialize};
 use sim::{MatchMode, SeatId, SeatStart, TeamId, TickInput};
 
 use crate::history::{History, Packed};
-use crate::room::{Conn, Out, Phase, RoomCore, Seat, empty_spellbook, err, new_seat, send_blob};
+use crate::room::{
+    Conn, Out, Phase, Presence, RoomCore, Seat, empty_spellbook, err, new_seat, send_blob,
+};
 use crate::{
     BUNDLE_TICKS, BlobHash, ConnId, Ctl, ErrorCode, Frames, LIVE_HASH_INTERVAL_TICKS,
     LIVE_REPLAY_PAGE_ENTRIES, LevelAck, LiveHash, LogEntry, MAX_SEAT_QUEUE_TICKS, MAX_SEATS,
@@ -218,6 +220,8 @@ pub(crate) struct LiveHashBucket {
     pub votes: Vec<(SeatToken, u64, Option<sim::Outcome>)>,
     #[serde(skip)]
     pub checks: Vec<(ConnId, u64, Option<sim::Outcome>)>,
+    #[serde(skip)]
+    pub tallies: Vec<(SeatToken, crate::LiveTally)>,
 }
 
 #[derive(Clone, Debug)]
@@ -291,6 +295,7 @@ pub(crate) struct LivePlay {
     pub pending_split_restart: bool,
     /// Current epoch's initial `MatchStart` template (used when restarting epochs).
     pub epoch_seed: u64,
+    pub presence: Presence,
 }
 
 /// Handoff-serialisable subset of [`LivePlay`] (active ephemeral snapshot transfers restart cleanly
@@ -307,6 +312,7 @@ pub(crate) struct HandoffLive {
     pub pending_ctl: Vec<Ctl>,
     pub canon_hashes: Vec<(u32, u64)>,
     pub epoch_seed: u64,
+    pub presence: Presence,
 }
 
 impl LivePlay {
@@ -337,6 +343,7 @@ impl LivePlay {
             last_epoch_restart_ms: None,
             pending_split_restart: false,
             epoch_seed,
+            presence: Presence::default(),
         }
     }
 
@@ -352,6 +359,7 @@ impl LivePlay {
             pending_ctl: self.pending_ctl.clone(),
             canon_hashes: self.canon_hashes.iter().map(|(&k, &v)| (k, v)).collect(),
             epoch_seed: self.epoch_seed,
+            presence: self.presence,
         }
     }
 
@@ -395,6 +403,7 @@ impl LivePlay {
             last_epoch_restart_ms: None,
             pending_split_restart: false,
             epoch_seed: h.epoch_seed,
+            presence: h.presence,
         })
     }
 
@@ -693,6 +702,9 @@ impl RoomCore {
                     if known {
                         // Check the cursor before taking over a working seat.
                         if !open_session && !in_ring {
+                            // This page discards its token on refusal. End the grace
+                            // only for its abandoned seats, never a working tab.
+                            self.retire_trial_seats(|s| s.token.as_ref() == Some(&tok));
                             return refuse(out, ErrorCode::InProgress);
                         }
                         // Close ALL existing connections holding this token (even if their seat
@@ -944,28 +956,10 @@ impl RoomCore {
                 self.leave_open_seat(now, s, out);
             }
         } else {
-            // Live Trial away-grace seat removal (same 120 s / 10 s rule as Turn-Based).
-            // `SeatLeft` is NEVER dropped.
-            let mut left = Vec::new();
-            for i in 0..self.seats.len() {
-                let s = &self.seats[i];
-                if !s.out
-                    && s.s.owner.is_none()
-                    && s.gone_since
-                        .is_some_and(|t| now.saturating_sub(t) >= self.cfg.away_grace_ms)
-                {
-                    self.seats[i].out = true;
-                    left.push(SeatId(i as u8));
-                }
-            }
-            if !left.is_empty()
-                && let Phase::Live(l) = &mut self.phase
-            {
-                for seat in left {
-                    l.queues[usize::from(seat.0)].reset();
-                    l.pending_ctl.push(Ctl::SeatLeft(seat));
-                }
-            }
+            let grace = self.cfg.away_grace_ms;
+            self.retire_trial_seats(|s| {
+                s.gone_since.is_some_and(|t| now.saturating_sub(t) >= grace)
+            });
         }
 
         // 1.5 Deferred open-session hash-split epoch restart once the 10 s cooldown expires.
@@ -1034,6 +1028,7 @@ impl RoomCore {
     }
 
     fn close_live_bundle(&mut self, now: u64, out: &mut Vec<Out>) {
+        let present = self.player_connections() > 0;
         let num_slots = self.seats.len().clamp(1, usize::from(MAX_SEATS));
         let active_mask: [bool; MAX_SEATS as usize] =
             core::array::from_fn(|i| self.seats.get(i).is_some_and(|s| !s.out));
@@ -1043,6 +1038,9 @@ impl RoomCore {
             };
             let first_tick = l.next_bundle_tick;
             l.next_bundle_tick = l.next_bundle_tick.saturating_add(BUNDLE_TICKS);
+            if present {
+                l.presence.seen(l.next_bundle_tick);
+            }
             let ctl = std::mem::take(&mut l.pending_ctl);
             let mut inputs = Vec::with_capacity(num_slots);
             for (i, active) in active_mask.iter().enumerate().take(num_slots) {
@@ -1133,6 +1131,7 @@ impl RoomCore {
         if let Phase::Live(l) = &mut self.phase
             && idx < usize::from(MAX_SEATS)
         {
+            l.presence.input(idx, l.next_bundle_tick, &frames);
             l.queues[idx].push(&frames);
         }
     }
@@ -1148,6 +1147,7 @@ impl RoomCore {
             return;
         };
         if lh.ended != lh.outcome.is_some()
+            || (lh.tally.is_some() && !lh.ended)
             || (l.open_session && lh.ended)
             || matches!(lh.outcome, Some(sim::Outcome::Win(team)) if !self.seats.iter().any(|s| s.s.team == team))
         {
@@ -1211,6 +1211,9 @@ impl RoomCore {
                 if bucket.votes.iter().any(|(tok, _, _)| *tok == v) {
                     return;
                 }
+                if let Some(tally) = lh.tally {
+                    bucket.tallies.push((v.clone(), tally));
+                }
                 bucket.votes.push((v, lh.hash, lh.outcome));
             }
         }
@@ -1230,9 +1233,14 @@ impl RoomCore {
     }
 
     fn check_live_quorum(&mut self, now: u64, tick: u32, out: &mut Vec<Out>) {
-        let (open_session, votes, checks) = match &self.phase {
+        let (open_session, votes, checks, tallies) = match &self.phase {
             Phase::Live(l) => match l.hash_buckets.get(&tick) {
-                Some(b) => (l.open_session, b.votes.clone(), b.checks.clone()),
+                Some(b) => (
+                    l.open_session,
+                    b.votes.clone(),
+                    b.checks.clone(),
+                    b.tallies.clone(),
+                ),
                 None => return,
             },
             _ => return,
@@ -1291,6 +1299,7 @@ impl RoomCore {
                         l.pending_split_restart = true;
                     }
                 } else {
+                    self.count_trial(tick, None, None);
                     self.disconnect_syncing(None, out);
                     self.freeze_delayed(now);
                     self.phase = Phase::Desynced(tick);
@@ -1303,6 +1312,12 @@ impl RoomCore {
 
         // Strict majority reached: record canonical hash and eject dissenters.
         let (canon_hash, outcome) = best;
+        // From somebody who voted with the majority.
+        let tally = tallies.into_iter().find(|(v, _)| {
+            let mut votes = active_votes.iter();
+            votes.any(|(w, h, e)| w == v && (*h, *e) == best)
+        });
+        let tally = tally.map(|(_, t)| t);
         let active_donor_for_tick = if let Phase::Live(l) = &mut self.phase {
             l.pending_split_restart = false;
             l.hash_buckets.retain(|&tk, _| tk > tick);
@@ -1373,6 +1388,7 @@ impl RoomCore {
             ));
         }
         if let Some(result) = outcome {
+            self.count_trial(tick, Some(result), tally);
             self.disconnect_syncing(Some(result), out);
             self.freeze_delayed(now);
             self.phase = Phase::Over(Some(result));
@@ -1704,6 +1720,20 @@ impl RoomCore {
         self.broadcast_lobby(out);
     }
 
+    /// Commit the departure once, in the next canonical bundle.
+    fn retire_trial_seats(&mut self, retire: impl Fn(&Seat) -> bool) {
+        let Phase::Live(l) = &mut self.phase else {
+            return;
+        };
+        for (i, s) in self.seats.iter_mut().enumerate() {
+            if !s.out && s.s.owner.is_none() && retire(s) {
+                s.out = true;
+                l.queues[i].reset();
+                l.pending_ctl.push(Ctl::SeatLeft(SeatId(i as u8)));
+            }
+        }
+    }
+
     // -----------------------------------------------------------------------------------------
     // Connection drop hook in Live / Open-Session mode
 
@@ -1813,9 +1843,11 @@ impl RoomCore {
             {
                 if let Some(outcome) = outcome {
                     out.push(Out::Send(c.id, ServerMsg::MatchEnded { outcome }));
-                } else {
+                } else if self.cfg.kind != crate::RoomKind::Relay {
                     err(out, c.id, ErrorCode::RoomNotFound);
                 }
+                // On a split let the relay player reconnect normally. The terminal
+                // Welcome + Desync distinguishes this from an individual rejection.
                 out.push(Out::Close(c.id));
                 false
             } else {
@@ -3149,7 +3181,75 @@ mod portion_tests {
             hash: 123,
             ended: true,
             outcome: Some(result),
+            tally: None,
         })
+    }
+
+    /// Seats 1 and 3 play, 2 presses nothing but the page's own drop-in, 4 leaves, 5 is idle.
+    #[test]
+    fn a_trial_is_counted_once_and_without_a_name() {
+        use crate::{LiveTally, TrialEnd, TrialReport, TrialWinner};
+        let press = |i: u16, input: TickInput| ClientMsg::LiveInput {
+            seat: SeatId(i as u8 - 1),
+            frames: Frames(vec![(input, 2)]),
+        };
+        let left = TickInput {
+            buttons: crate::buttons::LEFT,
+            ..TickInput::default()
+        };
+        let drop_in = TickInput {
+            act: Some(crate::Act::Respawn { x: 1, y: 1 }),
+            ..TickInput::default()
+        };
+        for winner in [0, 1] {
+            let mut r = table();
+            r.tick(10);
+            for (i, input) in [(1, left), (2, drop_in), (3, left), (4, left)] {
+                r.handle(20, ConnId(i), press(i, input), [0; 16]);
+            }
+            r.tick(2_050);
+            r.handle(2_060, ConnId(4), ClientMsg::Concede(SeatId(3)), [0; 16]);
+            r.tick(2_100);
+            assert_eq!(r.take_finished_trial(), None);
+            let gone = r.abandoned_trial().unwrap();
+            assert_eq!((gone.end, gone.seconds), (TrialEnd::Abandoned, 2));
+            // The votes on tick 120 come a second late, and the trial is no longer for it.
+            r.tick(3_100);
+            let win = sim::Outcome::Win(r.lobby().seats[winner].team);
+            let tally = LiveTally {
+                knockouts: 9,
+                taken: 2,
+            };
+            for i in [1, 2, 3, 5] {
+                let ClientMsg::LiveHash(vote) = final_vote(win) else {
+                    unreachable!()
+                };
+                let vote = ClientMsg::LiveHash(LiveHash {
+                    tally: Some(tally),
+                    ..vote
+                });
+                r.handle(3_110, ConnId(i), vote, [0; 16]);
+            }
+            let report = r.take_finished_trial().expect("one report");
+            let who = [TrialWinner::Player, TrialWinner::Idle][winner];
+            let quits = report.quits;
+            assert_eq!(
+                report,
+                TrialReport {
+                    rules: sim::LiveRules::Standard,
+                    seats: 5,
+                    players: 5,
+                    seconds: 2,
+                    end: TrialEnd::Won(who),
+                    idle: 2,
+                    quits,
+                    tally: Some(tally),
+                }
+            );
+            assert_eq!(quits, 1, "who conceded");
+            assert_eq!(r.take_finished_trial(), None, "counted once");
+            assert_eq!(r.abandoned_trial(), None, "over is not abandoned");
+        }
     }
 
     #[test]
@@ -3167,6 +3267,7 @@ mod portion_tests {
                 hash: 123,
                 ended,
                 outcome,
+                tally: None,
             });
             let replies = r.handle(2005, ConnId(1), bad, [0; 16]);
             assert!(replies.contains(&Out::Send(
