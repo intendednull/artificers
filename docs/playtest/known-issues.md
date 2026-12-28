@@ -12,6 +12,12 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**Leaving a Live Trial.** A rejected reload used to leave an abandoned seat in play for
+the rest of the two-minute grace. Check that a second tab cannot evict a connected player,
+and that a departed player shows Out even if they still had lives. A player who missed a
+split ending used to see an empty room. Check for one explanation in the Lab, no result,
+and no second notice on reload. See the two optional Live Trial walks in the coverage map.
+
 **What did my spell do?** A blast followed by a pool used to show only the last small tick in the
 Workshop. Check the whole loss on a phone, then fire again into the same cavern. In the summary,
 check the indirect share against Heaviest Hand and look for a self-hit in the cast log.

@@ -7,9 +7,20 @@ export async function lateReturn({guest, host, phase, reload, shot, until, requi
     if (g.live && g.tick > 10920) return true;
     await new Promise(resolve => setTimeout(resolve, 900));
   }, 260000);
+  const seat = (await guest.game()).your_seats[0];
+  requireState((await host.game()).lives[seat] > 0, 'Guest was already out');
   await shot(guest, 'before-late-reload');
+  await guest.send('Page.addScriptToEvaluateOnNewDocument', {source: '(' + timeReturn + ')()'});
   phase('fresh page after three minutes');
   await reload([guest]);
+  const answered = await until('relay answer', () => guest.eval('window.__returnMs.answer'));
+  const out = await until('host sees the guest go out', async () => {
+    const g = await host.game();
+    return g.lives?.[seat] === 0 && g.outcome?.win != null && g;
+  }, 2000);
+  const elapsed = Math.round(await guest.eval('performance.now()') - answered);
+  phase('guest out and host won within ' + elapsed + ' ms of refusal at tick ' + out.tick);
+  requireState(elapsed <= 2000, 'Guest lingered after refusal');
   const notice = 'toast.lobby.late_return';
   const state = await until('late return notice in the Lab', async () => {
     const s = await guest.snap();
@@ -22,8 +33,59 @@ export async function lateReturn({guest, host, phase, reload, shot, until, requi
   await until('notice clears', async () => !(await guest.snap()).nodes[notice], 8000);
   await frames(guest, 5);
   requireState(!(await guest.snap()).nodes[notice], 'Repeated the refusal');
-  requireState((await host.game()).live && !(await guest.game()).live, 'Expected only the host in the match');
+  requireState((await host.snap()).open_modals.includes('modal.post_match')
+    && !(await guest.game()).live, 'Expected a result only for the host');
   await shot(guest, 'live-refusal-settled');
+}
+
+// LIVE_RELOAD_SPLIT=1 on the loopback walk only. Change one checkpoint
+// in transit and let the returning page miss the terminal broadcast.
+// The relay and the other player follow their normal paths throughout.
+function missSplit() {
+  const send = WebSocket.prototype.send;
+  WebSocket.prototype.send = function(data) {
+    if (new URL(this.url).pathname === '/ws' && data[0] === 9) {
+      WebSocket.prototype.send = send;
+      const vote = data.slice();
+      // ClientMsg::LiveHash = tag, tick varint, hash varint, ended.
+      let i = 1;
+      while (vote[i++] & 128) {}
+      vote[i] ^= 1;
+      this.addEventListener('message', event => {
+        if (new Uint8Array(event.data)[0] === 5) {
+          event.stopImmediatePropagation();
+          window.__missedSplit = true;
+        }
+      }, {capture: true});
+      return send.call(this, vote);
+    }
+    return send.call(this, data);
+  };
+}
+
+export async function splitReturn({guest, host, phase, reload, shot, until, requireState, frames, post}) {
+  phase('miss the ending of a split trial');
+  await until('two players in the trial', async () => (await guest.game()).live && (await host.game()).live);
+  await guest.eval('(' + missSplit + ')()');
+  await until('split reached both sockets', async () =>
+    await guest.eval('!!window.__missedSplit') && post(await host.snap()), 15000);
+  requireState(!(await host.game()).outcome, 'A split produced a result');
+  await reload([guest]);
+  const id = 'toast.lobby.unconfirmed';
+  const s = await until('unconfirmed trial notice in the Lab', async () => {
+    const s = await guest.snap();
+    return s.active_screen === 'screen.title' && s.nodes[id]?.bounds && s;
+  }, 10000);
+  requireState(!s.open_modals.length && s.nodes[id].label ===
+    "This match couldn't be confirmed and ended without a result.", 'Wrong split explanation');
+  requireState(await guest.eval("!localStorage.getItem('artificers.seat.v1')"), 'Finished seat was retained');
+  await frames(guest, 3);
+  await shot(guest, 'live-unconfirmed');
+  await until('notice clears', async () => !(await guest.snap()).nodes[id], 8000);
+  await reload([guest]);
+  await frames(guest, 5);
+  requireState(!(await guest.snap()).nodes[id] && !(await guest.game()).live, 'Repeated the split ending');
+  phase('one explanation after a split, no result');
 }
 
 // A fresh document uses its own performance clock. Keep only times, never

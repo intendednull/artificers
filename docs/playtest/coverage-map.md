@@ -208,6 +208,13 @@ Vial, Volta, Zephyr).
   `a_watch_press_survives_only_the_timeout_of_its_own_room` covers the last second,
   a held press, stale offers and the switch to Almost over.
   The friends and friends-phone release walks also run it in fresh profiles.
+  With the same command, set `LIVE_RELOAD_LATE=1` to wait out the history and check the
+  host sees the guest out within two seconds of refusal. Set `LIVE_RELOAD_SPLIT=1` instead
+  to change one checkpoint on the local socket, miss the ending and check the notice on
+  return. Both accept `--mobile --size 800x360 --safe-area 0,44,16,44`.
+  The `live_trial_` tests in `proto/tests/live2_lab2.rs` compare refusal with an ordinary
+  disconnect and cover private delivery after a split. Client tests check the lives readout
+  during continued play and the return through a loopback relay.
   Relay tests cover cross-machine timing and six players with eight viewers. See
   [Live replay cost](../perf/2026-12-27-live-watch.md). Physical phones remain uncovered.
 
