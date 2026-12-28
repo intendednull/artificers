@@ -1620,6 +1620,9 @@ fn a_live_wait_and_a_turn_wait_share_the_cooling_frame_and_clock() {
     for (width, height, side, layout) in [
         (667., 375., 0., LayoutMode::CompactTouch),
         (667., 375., 44., LayoutMode::CompactTouch),
+        (640., 360., 59., LayoutMode::CompactTouch),
+        (568., 320., 44., LayoutMode::CompactTouch),
+        (568., 320., 59., LayoutMode::CompactTouch),
         (844., 390., 0., LayoutMode::CompactTouch),
         (1280., 720., 0., LayoutMode::Desktop),
     ] {
@@ -3653,4 +3656,129 @@ fn workshop_review_custom_names_and_split_prices() {
     faults.sort();
     faults.dedup();
     assert!(faults.is_empty(), "{} faults {faults:#?}", faults.len());
+}
+
+/// At 640 × 360 with 59 px cutouts Swift lay over 18 px of the seventh spell.
+#[test]
+fn the_match_buttons_stay_apart_on_every_phone() {
+    let sizes = [
+        (568., 320.),
+        (640., 360.),
+        (667., 375.),
+        (740., 360.),
+        (800., 360.),
+        (812., 375.),
+        (844., 390.),
+        (852., 393.),
+        (915., 412.),
+        (932., 430.),
+    ];
+    let mut faults = Vec::new();
+    for controls in [
+        ui::TouchControlMode::Joystick,
+        ui::TouchControlMode::Buttons,
+    ] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        c.shell.model.set_touch_controls(controls);
+        let base = c.shell.model.hud_facts().clone();
+        core::with(|core| *core = c);
+        for (w, h) in sizes {
+            for side in [0., 44., 59.] {
+                let size = Vec2::new(w, h);
+                let safe = SafeAreaInsets {
+                    top: 0.,
+                    right: side,
+                    bottom: if side > 0. { 21. } else { 0. },
+                    left: side,
+                };
+                core::with(|c| {
+                    c.safe_area = safe;
+                    c.synced = false;
+                });
+                let mut app = phone(size, safe);
+                for live in [false, true] {
+                    let mut facts = base.clone();
+                    facts.phase = Some(sim::TurnPhase::Action);
+                    if live {
+                        facts.phase = Some(sim::TurnPhase::Sandbox);
+                        facts.live = Some(HudLive {
+                            lives: 3,
+                            ..default()
+                        });
+                    }
+                    core::with(|c| c.shell.model.update(UiAction::HudFacts(Box::new(facts))));
+                    for _ in 0..3 {
+                        app.update();
+                    }
+                    let bounds = core::with(|c| c.bounds.clone());
+                    let at = format!("{w}x{h} cut {side} {controls:?} live {live}");
+                    let buttons: Vec<_> = (bounds.iter())
+                        .filter(|(id, _)| {
+                            let id = id.as_str();
+                            id.starts_with("btn.hud.spell.")
+                                || id.starts_with("hold.hud.touch.")
+                                || id == ids::BTN_HUD_TOUCH_PASS.id().as_str()
+                                || id == ids::BTN_HUD_UTILITY.id().as_str()
+                        })
+                        .collect();
+                    let spells = (buttons.iter())
+                        .filter(|(id, _)| id.as_str().starts_with("btn.hud.spell."))
+                        .count();
+                    assert_eq!(spells, sim::SLOTS, "{at}");
+                    assert!(bounds.contains_key(&ids::BTN_HUD_UTILITY.id()), "{at}");
+                    let pad = (buttons.iter())
+                        .filter(|(id, _)| id.as_str().starts_with("hold."))
+                        .count();
+                    let by_buttons = controls == ui::TouchControlMode::Buttons;
+                    assert_eq!(pad, if by_buttons { 3 } else { 0 }, "{at}");
+                    let usable = w - 2. * side;
+                    // The narrowest phones with cutouts have no room for seven full targets.
+                    let least = if usable >= 522. {
+                        44
+                    } else if usable >= 480. {
+                        38
+                    } else {
+                        33
+                    };
+                    let ring = crate::pointer::joystick_rest_center(size, safe).x
+                        + crate::pointer::JOYSTICK_RADIUS_PX;
+                    for (i, (id, a)) in buttons.iter().enumerate() {
+                        let spell = id.as_str().starts_with("btn.hud.spell.");
+                        if a.w < if spell { least } else { 44 } || a.h < 44 {
+                            faults.push(format!("{at}: {id} is small: {a:?}"));
+                        }
+                        if (a.x as f32) < safe.left
+                            || (a.x + a.w) as f32 > w - safe.right
+                            || a.y < 0
+                            || (a.y + a.h) as f32 > h - safe.bottom
+                        {
+                            faults.push(format!("{at}: {id} leaves the safe area: {a:?}"));
+                        }
+                        if spell && !by_buttons && (a.x as f32) < ring {
+                            faults.push(format!("{at}: {id} over the stick: {a:?}"));
+                        }
+                        for (other, b) in &buttons[..i] {
+                            if overlap(**a, **b) {
+                                faults.push(format!("{at}: {id} {a:?} over {other} {b:?}"));
+                            }
+                        }
+                    }
+                    // What fitted before keeps its place.
+                    let swift = bounds[&ids::BTN_HUD_UTILITY.id()];
+                    if swift.w != if usable >= 546. { 84 } else { 72 } {
+                        faults.push(format!("{at}: Swift is {} px wide", swift.w));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        faults.is_empty(),
+        "{} faults, first:\n{}",
+        faults.len(),
+        faults[..faults.len().min(12)].join("\n")
+    );
 }

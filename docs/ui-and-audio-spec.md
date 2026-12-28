@@ -562,6 +562,7 @@ Designed for phone landscape (`844×390` iOS, `800×360` Android) without touchi
   - **Open-Arena Pull-Back Slingshot Aim:** Single finger on `canvas.hud.world` pulls back to aim forward (`16 px` cancel deadzone; `16..=120 px` maps `5–100%` power), draws forward dotted trajectory arc & above-Artificer power readout (zero finger occlusion), shows **`btn.hud.touch.cancel_cast`** (`× Cancel`), and aborts cleanly into **2-Finger Pinch-Zoom & Pan** if a second finger touches down.
   - **Bottom-Center `5+2` Spell Bar:** All seven pills on one bar (`5 × 64 + 2 × 68 = 486 px`, every target `≥ 44×44` px; on narrow phones the 2 Ultimates stack cleanly above Swift) — short spell names without desktop key prefixes, element color stripe, and an hourglass with a turn count or seconds in Live.
   - **Bottom-Right Action Cluster:** **`btn.hud.utility`** (`Swift`, `84×50` px) + **`btn.hud.touch.pass`** (`Pass` → `Pass?` 2-tap `1.8 s` safety confirm, `84×44` px).
+    With less than 546 px between the cutouts both are 72 px wide and the gaps in the spell row shrink, so that all seven spells stay clear of Swift. They keep 44 px down to 522 px (640×360 with 59 px cutouts); on 568×320 with cutouts of 44 or 59 px they are 38 or 33 px wide and 50 px high.
   - **Tap-to-Inspect Everywhere:** No interaction depends on pointer hover.
 
 ---
