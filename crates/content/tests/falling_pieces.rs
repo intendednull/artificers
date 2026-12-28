@@ -758,3 +758,58 @@ fn a_falling_lamp_does_not_hold_the_bell() {
         }
     }
 }
+
+/// Seen in play: the upper shelf sinks onto somebody at the bottom of the lake and does no harm.
+#[test]
+fn shelf_on_somebody_in_the_lake() {
+    let mut said = String::new();
+    for (live, x, left) in [
+        (false, 60u16, 46u16),
+        (false, 60, 55),
+        (false, 60, 57),
+        (false, 75, 46),
+        (false, 90, 55),
+    ] {
+        let _ = live;
+        let mut s = world(SHELF);
+        s.tick(
+            TickInput {
+                act: Some(Act::Sandbox(SandboxOp::SpawnDummy { x, y: 262 })),
+                ..Default::default()
+            },
+            &mut vec![],
+        );
+        for _ in 0..60 {
+            tick(&mut s);
+        }
+        if left > 46 {
+            cut(&mut s, 46, 50, left - 46, 22);
+        }
+        cut(&mut s, 50, 30, 2, 3);
+        said += &format!("\n== x {x}, plank from {left}:");
+        let mut last = (0, 0, 0);
+        for t in 0..240 {
+            for e in tick(&mut s) {
+                if let SimEvent::Damage { artificer, amount, cause, .. } = e {
+                    said += &format!(" [t{t} W{} -{amount} {cause:?}]", artificer.0 + 1);
+                }
+            }
+            if let Some(f) = s.falling_pieces().next() {
+                last = (f.0, f.1, f.2);
+                if t % 20 == 0 {
+                    said += &format!(" t{t}:{last:?}");
+                }
+            }
+        }
+        let a = &s.artificers()[1];
+        said += &format!(" last {last:?} counts {:?} dummy at {:?} hp {}", s.piece_counts(), a.pos, a.hp);
+        let w = usize::from(s.size().0);
+        for y in 236..276 {
+            let row: Vec<_> = (50..110).map(|i| s.cells()[y * w + i].mat.0).collect();
+            if y % 4 == 0 {
+                said += &format!("\n{y} {row:?}");
+            }
+        }
+    }
+    panic!("{said}");
+}
