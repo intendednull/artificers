@@ -795,9 +795,10 @@ impl Plugin for JuicePlugin {
             (
                 events,
                 hover::track,
+                // The damage numbers make way for its words.
+                leader::track,
                 simulate,
                 damage::draw,
-                leader::track,
                 aim_arc,
                 shake,
             )
@@ -3502,6 +3503,8 @@ fn simulate(
     let line = f32::from(j.tune.callout_px) * 1.2;
     let top = rig.view.y / 2.0 - f32::from(j.tune.callout_px) * 1.8;
     let mut slot = 0.0;
+    let plates = j.plates();
+    let number_px = f32::from(j.tune.number_px) * ppc * 1.28;
     j.floaters.retain_mut(|f| {
         f.age += dt;
         // 240 ms elastic scale-punch decay (1.0 -> 0.0).
@@ -3528,12 +3531,19 @@ fn simulate(
                 Vec2::new(0.0, y)
             }
         };
-        tf.translation = p.round().extend(Z_TEXT);
         let scale = if f.number.is_some() {
             damage_pop_scale(f.pop, f.base_scale)
         } else {
             1.0 + 0.28 * f.pop
         };
+        let p = match f.number {
+            Some((_, total, _)) => {
+                let size = leader::number_size(total, f.ko, number_px * scale);
+                leader::beside(p, size, rig.view, &plates)
+            }
+            None => p,
+        };
+        tf.translation = p.round().extend(Z_TEXT);
         tf.scale = Vec3::splat(scale);
         let fade = ((f.max - f.age) / 0.30).clamp(0.0, 1.0);
         for e in f.texts {
@@ -4140,6 +4150,7 @@ fn aim_arc(
     mut batches: ResMut<FxBatches>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut footing: Local<footing::Footing>,
+    mut aimed_at: Option<ResMut<crate::ropes::glint::AimedAt>>,
     // Reads the lockstep sim in `crate::play`'s thread-local.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
@@ -4238,6 +4249,17 @@ fn aim_arc(
                 crate::play::with_net(|n| n.sim().map(|sim| arc(sim, w, n.own_launch(w.id))));
             }
             WorldSource::Synthetic { .. } => {}
+        }
+    }
+    if let Some(aimed) = &mut aimed_at {
+        aimed.clear();
+        if in_match && !dots.is_empty() && !crate::replay::is_active() {
+            aimed.stop = (j.preview.impact)
+                .filter(|i| matches!(i.hit, sim::PreviewHit::Terrain(_)))
+                .map(|i| i.at);
+            if j.preview.instant {
+                aimed.ray.extend_from_slice(&j.preview.path);
+            }
         }
     }
     // During touch slingshot, tint the forward arc with `#FFF07A` / selected spell accent (§3.3).
@@ -4446,6 +4468,21 @@ mod tests {
 
     /// An app with everything the effect systems read, except the world they draw.
     fn fx_app(data: GameData, cfg: Config, view: Vec2) -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+            bevy::time::TimePlugin,
+        ));
+        app.init_asset::<Mesh>();
+        app.init_asset::<Image>();
+        app.init_asset::<Font>();
+        add_fx(&mut app, data, cfg, view);
+        app
+    }
+
+    /// The effects without their systems, in a page that may have more in it.
+    fn add_fx(app: &mut App, data: GameData, cfg: Config, view: Vec2) {
         let r = &data.present.render;
         let mut tones = vec![[Color::BLACK; 3]; 256];
         for m in &data.set.materials {
@@ -4460,16 +4497,7 @@ mod tests {
         let blocks = rain_blockers(&data.set);
         let seat_colors = r.player_colors.iter().map(|c| color_of(c)).collect();
 
-        let mut app = App::new();
-        app.add_plugins((
-            bevy::app::TaskPoolPlugin::default(),
-            bevy::asset::AssetPlugin::default(),
-            bevy::time::TimePlugin,
-        ));
-        app.init_asset::<Mesh>();
         app.init_asset::<ColorMaterial>();
-        app.init_asset::<Image>();
-        app.init_asset::<Font>();
         app.add_message::<Callout>();
         app.insert_resource(cfg);
         app.insert_resource(data);
@@ -4560,7 +4588,6 @@ mod tests {
             world.insert_resource(batches);
             world.flush();
         }
-        app
     }
 
     /// The operator dropped the "may hit you" warning (2026-12-22): hurting yourself is part of the
@@ -5047,6 +5074,338 @@ mod tests {
         assert!(world.resource::<Juice>().taken.is_empty());
         assert_eq!(world.query::<&Text2d>().iter(world).count(), 0);
         assert_eq!(world.query::<&Sprite>().iter(world).count(), 0);
+    }
+
+    /// In a filmed match a red "-14 KO!" ran through the words, and once they stood behind the spell bar. Here the
+    /// real display is laid out for a player and a watcher, and whatever it draws must leave the words whole.
+    #[test]
+    fn stole_a_life_stands_whole_beside_the_display_and_every_number() {
+        use crate::ui_view::layout_check::phone;
+        use bevy::ui::{ComputedNode, UiGlobalTransform};
+        use sim::SeatId;
+        use ui::{LayoutMode, UiAction};
+        // Who scores and where the victims fall, in cells of the 512 by 288 arena.
+        type Scene = (&'static str, &'static [((i32, i32), (i32, i32))]);
+        const SCENES: [Scene; 11] = [
+            ("beside the victim", &[((300, 150), (312, 150))]),
+            (
+                "two at once",
+                &[((300, 150), (312, 150)), ((318, 154), (290, 150))],
+            ),
+            ("low in the middle", &[((256, 268), (268, 268))]),
+            (
+                "two low",
+                &[((250, 268), (240, 268)), ((262, 268), (275, 268))],
+            ),
+            ("left edge", &[((5, 160), (16, 160))]),
+            ("right edge", &[((507, 160), (496, 160))]),
+            ("top edge", &[((256, 14), (266, 14))]),
+            ("lower left", &[((12, 270), (24, 270))]),
+            ("upper right", &[((500, 20), (490, 20))]),
+            ("under the relay line", &[((452, 52), (440, 52))]),
+            ("top, off the middle", &[((330, 18), (342, 18))]),
+        ];
+        let mut faults = Vec::new();
+        let (mut looks, mut low) = (0, 0);
+        for (view, layout) in [
+            (Vec2::new(1280., 720.), LayoutMode::Desktop),
+            (Vec2::new(667., 375.), LayoutMode::CompactTouch),
+            (Vec2::new(640., 360.), LayoutMode::CompactTouch),
+        ] {
+            for side in [0., 59.] {
+                for seat in [Some(SeatId(0)), None] {
+                    let who = if seat.is_some() { "player" } else { "watcher" };
+                    let safe = crate::shell::SafeAreaInsets {
+                        left: side,
+                        right: side,
+                        bottom: if side > 0. { 16. } else { 0. },
+                        top: 0.,
+                    };
+                    let mut c = crate::ui_view::core::Core::with_mode(crate::play::Mode::Real);
+                    crate::play::tests::quick_duel(&mut c, 0);
+                    for _ in 0..600 {
+                        let there = |n: &mut crate::play::Net| n.sim().is_some();
+                        if crate::play::with_net(there) == Some(true) {
+                            break;
+                        }
+                        c.tick(16);
+                    }
+                    c.manual_clock = true;
+                    c.layout_override = Some(layout);
+                    c.safe_area = safe;
+                    let m = &mut c.shell.model;
+                    let lobby = Box::new(m.room().unwrap().lobby.clone());
+                    m.update(UiAction::RoomJoined { lobby, seat });
+                    m.update(UiAction::Watchers(vec!["Moonstone".into()]));
+                    m.update(UiAction::Transport(ui::TransportState::Relay {
+                        rtt_ms: 170,
+                    }));
+                    let mut facts = Box::new(m.hud_facts().clone());
+                    facts.phase = Some(TurnPhase::Sandbox);
+                    facts.live = Some(ui::HudLive {
+                        lives: 2,
+                        sudden_death: true,
+                        input_delay_ms: Some(170),
+                        ..Default::default()
+                    });
+                    facts.artificers = (0..6)
+                        .map(|i| ui::HudArtificer {
+                            id: ArtificerId(i),
+                            team: sim::TeamId(i),
+                            seat: Some(SeatId(i)),
+                            is_local: seat == Some(SeatId(i)),
+                            name: format!("P{} Tactical", i + 1),
+                            lives: Some(2),
+                            leads: i == 1,
+                            hp: 100,
+                            hover: 100,
+                            stain: None,
+                            danger: false,
+                            is_active: false,
+                            down: false,
+                        })
+                        .collect();
+                    m.update(UiAction::HudFacts(facts));
+                    let sim = crate::play::with_net(|n| n.sim().unwrap().clone()).unwrap();
+                    let body = sim.artificers()[0];
+                    crate::ui_view::core::with(|core| *core = c);
+                    let mut app = phone(view, safe);
+                    for _ in 0..4 {
+                        app.update();
+                    }
+                    // In a second film they stood behind these two and the top bar.
+                    crate::ui_view::core::with(|c| {
+                        for id in [
+                            ui::ids::BTN_HUD_WATCHERS,
+                            ui::ids::HUD_NET_TRANSPORT,
+                            ui::ids::HUD_TIMER_TURN,
+                        ] {
+                            let id = id.id();
+                            assert!(c.bounds.contains_key(&id), "{who} {view}: no {id:?}");
+                        }
+                    });
+                    // Everything the page draws over the arena, whoever knows about it.
+                    let mut nodes = app.world_mut().query::<(
+                        &ComputedNode,
+                        &UiGlobalTransform,
+                        &InheritedVisibility,
+                        Option<&BackgroundColor>,
+                        Has<Text>,
+                        Has<ImageNode>,
+                    )>();
+                    let panels: Vec<Rect> = (nodes.iter(app.world()))
+                        .filter(|(n, _, shown, ground, text, image)| {
+                            let ground = ground.is_some_and(|c| c.0.alpha() > 0.05);
+                            shown.get() && !n.is_empty() && (ground || *text || *image)
+                        })
+                        .map(|(n, xf, ..)| Rect::from_center_size(xf.translation, n.size()))
+                        // The frame around the whole screen.
+                        .filter(|r| r.width() < view.x * 0.9 || r.height() < view.y * 0.9)
+                        .map(|r| Rect {
+                            min: Vec2::new(r.min.x - view.x / 2., view.y / 2. - r.max.y),
+                            max: Vec2::new(r.max.x - view.x / 2., view.y / 2. - r.min.y),
+                        })
+                        .collect();
+                    assert!(panels.len() > 8, "{who} at {view}: {}", panels.len());
+
+                    add_fx(
+                        &mut app,
+                        GameData::load().unwrap(),
+                        Config::defaults(),
+                        view,
+                    );
+                    let ppc = (view / Vec2::new(512., 288.)).min_element();
+                    app.insert_resource(CameraRig::for_test(Vec2::ZERO, ppc, view));
+                    app.insert_resource(WorldSource::Sim {
+                        sim: Box::new(sim),
+                        spawns: vec![],
+                        books: vec![],
+                    });
+                    let mut draw = Schedule::default();
+                    draw.add_systems((events, leader::track, simulate, damage::draw).chain());
+                    for (scene, lives) in SCENES {
+                        for ticked in [false, true] {
+                            let what =
+                                format!("{who} {view} cutout {side}, {scene}, ticked {ticked}");
+                            app.world_mut().resource_mut::<Actors>().artificers = (lives.iter())
+                                .flat_map(|(scorer, victim)| [scorer, victim])
+                                .enumerate()
+                                .map(|(i, at)| sim::ArtificerView {
+                                    id: ArtificerId(i as u8),
+                                    seat: Some(SeatId(i as u8)),
+                                    pos: Px { x: at.0, y: at.1 },
+                                    ..body
+                                })
+                                .collect();
+                            let mut read = 0;
+                            for frame in 0..62 {
+                                // The victim beside the scorer is hit again and again.
+                                let mut now = Vec::new();
+                                for (i, (_, victim)) in lives.iter().enumerate() {
+                                    let (scorer, id) =
+                                        (ArtificerId(2 * i as u8), ArtificerId(2 * i as u8 + 1));
+                                    let at = Px {
+                                        x: victim.0,
+                                        y: victim.1,
+                                    };
+                                    if [0, 14, 26, 38].contains(&frame) {
+                                        now.push(SimEvent::Damage {
+                                            artificer: id,
+                                            amount: 14,
+                                            kind: DamageKind::Burn,
+                                            at,
+                                            cause: sim::DamageCause::Hit,
+                                            by: Some(SeatId(scorer.0)),
+                                            ticked,
+                                        });
+                                        now.push(SimEvent::Knockout { artificer: id, at });
+                                    }
+                                    if frame == 0 {
+                                        now.push(SimEvent::LifeTaken {
+                                            artificer: scorer,
+                                            from: id,
+                                            at,
+                                        });
+                                    }
+                                }
+                                let world = app.world_mut();
+                                let mut clock = world.resource_mut::<SimClock>();
+                                clock.frame_events.clone_from(&now);
+                                let mut stats = sim::TickStats::default();
+                                stats.damage_tick = !now.is_empty();
+                                clock.frame_ticks = vec![(stats, now)];
+                                let step = std::time::Duration::from_millis(40);
+                                world
+                                    .resource_mut::<Time<Real>>()
+                                    .update_with_duration(step);
+                                draw.run(world);
+
+                                // Words, with a plate if they have one, and numbers.
+                                let mut words: Vec<(Rect, f32)> = Vec::new();
+                                let mut numbers: Vec<(Rect, f32)> = Vec::new();
+                                let mut roots =
+                                    world.query::<(&Transform, &Visibility, &Children)>();
+                                let mut texts = world.query::<(&Text2d, &TextFont)>();
+                                let mut sprites =
+                                    world.query::<(&Sprite, &Transform, Option<&ChildOf>)>();
+                                let world = &*world;
+                                for (tf, shown, children) in roots.iter(world) {
+                                    let Some((text, font)) =
+                                        children.iter().find_map(|c| texts.get(world, c).ok())
+                                    else {
+                                        continue;
+                                    };
+                                    if *shown == Visibility::Hidden {
+                                        continue; // spawned this frame
+                                    }
+                                    let FontSize::Px(px) = font.font_size else {
+                                        panic!("{:?}", font.font_size)
+                                    };
+                                    let px = px * tf.scale.x;
+                                    let chars = text.0.chars().count() as f32;
+                                    let at = tf.translation.truncate();
+                                    let mut r = Rect::from_center_size(
+                                        at,
+                                        Vec2::new(chars * 0.42, 0.7) * px,
+                                    );
+                                    if text.0 == leader::WORDS {
+                                        for c in children.iter() {
+                                            let Ok((part, tf, _)) = sprites.get(world, c) else {
+                                                continue;
+                                            };
+                                            if let Some(size) = part.custom_size {
+                                                let at = at + tf.translation.truncate();
+                                                r = r.union(Rect::from_center_size(at, size));
+                                            }
+                                        }
+                                        words.push((r, tf.translation.z));
+                                    } else if text.0.starts_with('-') {
+                                        numbers.push((r, tf.translation.z));
+                                    }
+                                }
+                                let images = world.resource::<Assets<Image>>();
+                                for (s, tf, parent) in sprites.iter(world) {
+                                    let chip = parent.is_none() && tf.translation.z == Z_TEXT - 1.;
+                                    if let Some(i) = images.get(&s.image).filter(|_| chip) {
+                                        let size = i.size_f32() * tf.scale.truncate();
+                                        let at = tf.translation.truncate();
+                                        numbers.push((
+                                            Rect::from_center_size(at, size),
+                                            tf.translation.z,
+                                        ));
+                                    }
+                                }
+                                read += usize::from(words.len() == lives.len());
+                                for (i, &(r, z)) in words.iter().enumerate() {
+                                    looks += 1;
+                                    let mut fault = |by: &str, o: Rect| {
+                                        let both = r.intersect(o);
+                                        if both.width() > 0.5 && both.height() > 0.5 {
+                                            faults.push((
+                                                format!("{what}: {by}"),
+                                                format!("frame {frame}, {o:?} on {r:?}"),
+                                            ));
+                                        }
+                                    };
+                                    panels.iter().for_each(|&p| fault("panel", p));
+                                    for &(n, below) in &numbers {
+                                        fault("number", n);
+                                        if z <= below {
+                                            low += 1;
+                                        }
+                                    }
+                                    for &(other, _) in &words[i + 1..] {
+                                        fault("words", other);
+                                    }
+                                    let room = view / 2. - Vec2::new(side, 0.);
+                                    if r.min.x < -room.x
+                                        || r.max.x > room.x
+                                        || r.min.y < -room.y + safe.bottom
+                                        || r.max.y > room.y
+                                    {
+                                        faults.push((
+                                            format!("{what}: cut off"),
+                                            format!("frame {frame}, {r:?}"),
+                                        ));
+                                    }
+                                    // Still at one of the scorers: no further than the bar is high.
+                                    let near = lives.iter().map(|(at, _)| {
+                                        let cell = Vec2::new(at.0 as f32, at.1 as f32 - 27.);
+                                        let head = cell_to_world(cell, (512, 288)) * ppc;
+                                        head.distance(head.clamp(r.min, r.max))
+                                    });
+                                    let near = near.min_by(f32::total_cmp).unwrap();
+                                    if near > 150. {
+                                        faults.push((
+                                            format!("{what}: far away"),
+                                            format!("frame {frame}, {near} px, {r:?}"),
+                                        ));
+                                    }
+                                }
+                            }
+                            if read < 35 {
+                                faults
+                                    .push((format!("{what}: too short"), format!("{read} frames")));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut kinds = std::collections::BTreeMap::new();
+        for (kind, detail) in &faults {
+            kinds.entry(kind).or_insert((0, detail)).0 += 1;
+        }
+        let list: Vec<_> = kinds
+            .iter()
+            .map(|(k, (n, d))| format!("{n} x {k}, {d}"))
+            .collect();
+        println!("{looks} looks, {} faults, {low} not on top", faults.len());
+        assert!(
+            faults.is_empty() && low == 0,
+            "{low} not on top\n{}",
+            list.join("\n")
+        );
     }
 
     #[test]

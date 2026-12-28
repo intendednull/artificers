@@ -292,9 +292,11 @@ pub(super) fn draw(
         rig.view,
         Vec2::ZERO,
     ));
+    let plates = j.plates();
+    occupied.extend(&plates);
     // Reserve the direct hits' moving faces, especially their larger KO text.
     for f in &j.floaters {
-        if let (Some(at), Some(_)) = (f.anchor, f.number) {
+        if let (Some(at), Some((_, total, _))) = (f.anchor, f.number) {
             let k = (f.age / f.max).min(1.);
             let ppc = rig.ppc.max(1.);
             let center = screen(at)
@@ -304,6 +306,9 @@ pub(super) fn draw(
                 );
             let height =
                 f32::from(j.tune.number_px) * ppc * 1.28 * damage_pop_scale(f.pop, f.base_scale);
+            // Where a plate has moved it.
+            let size = leader::number_size(total, f.ko, height);
+            let center = leader::beside(center, size, rig.view, &plates);
             occupied.push(Rect::from_center_size(
                 center,
                 Vec2::new(if f.ko { 5. } else { 2.5 }, 1.) * height,

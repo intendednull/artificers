@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use ui::{HudLive, LayoutMode, TransportState, ids};
 
 /// The layout systems of [`UiViewPlugin`] on the shared core, for a phone of `size`.
-fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
+pub(crate) fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -404,6 +404,30 @@ fn a_cast_that_crushed_its_caster_stays_whole_in_a_phones_cast_log() {
             "{line:?} {:?} in {width}, last row {last:?}",
             info.size
         );
+    }
+}
+
+/// The plate behind "Stole a life" has a fixed size, so the words must have room on it.
+#[test]
+fn the_words_of_a_stolen_life_fit_their_plate() {
+    let mut app = phone(Vec2::new(667., 375.), SafeAreaInsets::default());
+    let font = app.world().resource::<crate::fonts::Fonts>().body.clone();
+    for ppc in [1., 1.3, 2.5, 4.] {
+        let (px, room) = crate::juice::leader::room(ppc);
+        let words = app
+            .world_mut()
+            .spawn((
+                Text::new(crate::juice::leader::WORDS),
+                TextFont::from_font_size(px).with_font(font.clone()),
+            ))
+            .id();
+        for _ in 0..3 {
+            app.update();
+        }
+        let size = app.world().get::<ComputedNode>(words).unwrap().size;
+        println!("{px} px: words {size}, room {room}");
+        assert!(size.x > 40. && size.x <= room.x, "{size} in {room}");
+        app.world_mut().entity_mut(words).despawn();
     }
 }
 

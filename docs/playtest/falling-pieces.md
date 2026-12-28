@@ -21,7 +21,7 @@ Open room snapshots also pin the level hash outside the compressed world. Restor
 - The last cut sends up dust and plays a short creak. It comes from filtered noise, clicks and an oscillator in the game's synthesizer. Several supports going at once share a sound. There are no recordings or external samples.
 - After spell effects and before cellular motion, a piece accelerates by 1/16 pixel per tick each tick up to 3 pixels per tick. Lower pieces move first, with ties in authored order. Each pixel is swept separately. Falling continues while someone aims. A fall during Chaos holds the turn up to the existing limit.
 - Existing cells trade places from the bottom up. The material, shade, burning and charge travel with them. Liquid sensors follow their cells. The normal world clock still controls fire and corrosion. A hole stays open and liquid can leak out. A rider follows the supporting surface and can jump off. So does somebody who stands on the floor of a full bath. Swimming in the contents gives no shelter from a lid above.
-- The first landing or collision ends the fall. Fragile pieces break, as do hard landings, crushes and contact with the rising tide or the bottom of the map. Only the rows that are left count for that. The usual rubble rules convert the frame. The contents spill. A sturdy span can settle intact after a drop of at most ten pixels. A respawn checks the terrain as it is then, and a shield still prevents damage.
+- The first landing or collision ends the fall. Fragile pieces break, as do hard landings, crushes and contact with the rising tide or the bottom of the map. Only the rows that are left count for that. The usual rubble rules convert the frame. The contents spill. Water doesn't slow a piece down and doesn't shield anybody from it. The rubble afterwards, ash or sand, sinks through water and hurts nobody. A sturdy span can settle intact after a drop of at most ten pixels. A respawn checks the terrain as it is then, and a shield still prevents damage.
 - A player underneath takes one immediate **Impact** from the piece, with cause `Crush`. Weight is two units per surviving crystal cell and one per other cell. Damage is weight times speed in pixels per tick divided by eight, rounded up. There is no health-bar cap. The event has no owner. The page counts it for the last cast in turns and by the five-second rule in Live Trials (`crates/client/src/play/credit.rs`). Known limit: a burning support can give way much later, even during somebody else's cast, and then counts for that cast. Spills do their own normal damage.
 - Live bots look for the nearer clear walk out from under an approaching piece. A Tactical turn bot rehearses that step before aiming. Neither plans cuts deliberately.
 
@@ -36,7 +36,7 @@ Run `cargo nextest run -p content --test falling_pieces` for the plateaus, hazar
 `cargo nextest run -p harness --test pieces_come_down` (about two and a half minutes, most of it for the Orchard) stands a player at up to six places, 30 to 300 px from a piece, and casts ready-made spells at its supports. Each piece must come down with at least **two of the five ready-made books**, in at most four casts of one spell.
 
 - The places are on the ground right below where the game lets a player drop in after a knockout. Before every cast the player has both feet on the ground.
-- Gravity and wind are the map's own, and the wanted spell must really have been cast.
+- The search runs in the map's own gravity and without wind. The wanted spell must really have been cast.
 - A piece has come down when it has lost its hold and then sunk by 8 px. Without a cast it must hang on for the same time.
 - The test searches afresh every time, so a new map or a changed recipe needs no new numbers.
 
@@ -44,7 +44,7 @@ On the maps of SIM 46 all 48 pieces pass. For 30 of them one cast is enough with
 
 ## What the checks don't show
 
-The search casts without cooldowns and with nobody shooting back. It shows that a piece can be brought down, not how often players do it in a match.
+The search casts without wind and cooldowns, and with nobody shooting back. The same search was run once by hand in the strongest wind (100) from either side: all 48 pieces still come down with two books. The closest was one of the Orchard's inner fruits, which needed four casts with either book. It shows that a piece can be brought down, not how often players do it in a match.
 
 ## What it costs
 
