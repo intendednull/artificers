@@ -414,9 +414,10 @@ pub fn spawn_party_follow(
     });
 }
 
-/// Renders the custom body of `modal.party` (both Solo Create/Join and Connected Party roster). Its errors stand
-/// below it, where they never scroll away (`modal_layer`).
+/// Renders the custom body of `modal.party` (both Solo Create/Join and Connected Party roster).
 pub fn spawn_party_modal_body(body: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot) {
+    let t = ctx.theme;
+    let compact = ctx.compact();
     let live = Some(LAYER_MODAL);
 
     let is_in_party = snap.nodes.contains_key(&ui::ids::READOUT_PARTY_CODE.id());
@@ -425,6 +426,14 @@ pub fn spawn_party_modal_body(body: &mut ChildSpawnerCommands, ctx: &BuildCtx, s
     } else {
         spawn_connected_party_body(body, ctx, snap, live);
     }
+
+    // Surface any active `err.party.*` nodes cleanly at the bottom of the modal body.
+    for (id, n) in &snap.nodes {
+        if id.as_str().starts_with("err.party.") {
+            view::widget(body, ctx, id, n, live);
+        }
+    }
+    let _ = (t, compact);
 }
 
 fn spawn_solo_party_body(
