@@ -214,6 +214,8 @@ impl Script {
                 let mut input = TickInput::default();
                 // Several tries a second: too early ones are refused.
                 let try_now = tick % 12 == 0;
+                // A little higher or lower each time, until one hits.
+                let nth = (tick / 60 % 6) as usize;
                 if !me.alive {
                     let (x, y) = Self::DROP[i];
                     if life[i].lives > 0 && try_now {
@@ -239,10 +241,18 @@ impl Script {
                     // Once each at the start, and to the end when all is done.
                     _ if self.taken || life[i].lives == 3 => cast(Self::BOMB, feet),
                     Self::RIVAL if set && !self.hurt => {
-                        cast(Self::DART, towards(me.pos, (leader.pos.x, leader.pos.y)));
+                        let up = [4, 10, 18, 28, 40, 0][nth];
+                        cast(
+                            Self::DART,
+                            towards(me.pos, (leader.pos.x, leader.pos.y - up)),
+                        );
                     }
                     Self::CUTTER if set && self.hurt => {
-                        cast(Self::DRILL, towards(me.pos, Self::ROPE));
+                        let along = [0, -8, 8, -16, 14, 20][nth];
+                        cast(
+                            Self::DRILL,
+                            towards(me.pos, (Self::ROPE.0, Self::ROPE.1 + along)),
+                        );
                     }
                     _ => {}
                 }
@@ -271,6 +281,9 @@ fn a_crush_that_takes_the_leaders_life_is_the_same_in_a_saved_replay() {
                 ..
             } if *artificer == leader => println!("{tick}: {amount} by {by:?}, {cause:?}"),
             SimEvent::Knockout { .. } | SimEvent::RingOut { .. } | SimEvent::LifeTaken { .. } => {
+                println!("{tick}: {e:?}");
+            }
+            SimEvent::Cast { .. } | SimEvent::SupportLost { .. } if *tick < 2_000 => {
                 println!("{tick}: {e:?}");
             }
             _ => {}
