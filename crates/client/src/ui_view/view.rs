@@ -935,9 +935,10 @@ pub fn build(
                     let mut tr = region_node(&layout::TOASTS);
                     if compact {
                         tr.top = Val::Auto;
-                        tr.bottom = Val::Px(10.0);
-                        tr.left = Val::Percent(22.0);
-                        tr.width = Val::Percent(56.0);
+                        // As wide as there is room, so that a long one takes few lines from what is below it.
+                        tr.bottom = Val::Px(4.0);
+                        tr.left = Val::Percent(4.0);
+                        tr.width = Val::Percent(92.0);
                     }
                     frame.spawn((tr, ZIndex(50))).with_children(|r| {
                         for (id, n) in toasts {
