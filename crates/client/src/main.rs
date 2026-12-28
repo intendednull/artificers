@@ -15,7 +15,6 @@ mod clipboard;
 mod config;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod console;
-mod damage;
 mod early_input;
 #[cfg(not(target_arch = "wasm32"))]
 mod element_clips;

@@ -337,14 +337,17 @@ fn party(
         ));
     }
     if follow {
-        let screen = layout::screen_layout_for(snap.active_screen.as_str(), snap.layout);
-        let mut list: Vec<_> = snap
+        let list: Vec<_> = snap
             .nodes
             .iter()
-            .map(|(id, n)| (layout::place_screen(screen, id), id, n))
-            .filter(|(place, _, _)| place.region == "party_follow")
+            .filter(|(id, _)| {
+                matches!(
+                    id.as_str(),
+                    "panel.party.follow" | "btn.party.follow_now" | "btn.party.follow_cancel"
+                )
+            })
+            .map(|(id, n)| (layout::place_modal(id), id, n))
             .collect();
-        list.sort_by_key(|(place, _, _)| place.order);
         let room = (width - w - if compact { 22. } else { 62. }).min(600.);
         stage
             .spawn(Node {
@@ -691,21 +694,8 @@ pub(super) fn console(
                 });
             }
             if simulator {
-                let friend = ctx.party.practice_friend.and_then(|id| {
-                    let party = ctx.party.state?;
-                    party.members.iter().find(|m| m.id == id)
-                });
                 p.spawn((
-                    Text::new(match friend {
-                        Some(m) => {
-                            let name = hub::short_name(&m.name);
-                            format!(
-                                "{}. Join in whenever you like.",
-                                Status::Practice.sentence(&name)
-                            )
-                        }
-                        None => "Practice is real time. Enter or leave whenever you like.".into(),
-                    }),
+                    Text::new("Practice is real time. Enter or leave whenever you like."),
                     t.body_font_px(if compact { 12. } else { 15. }),
                     TextColor(t.ash),
                 ));

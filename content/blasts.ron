@@ -8,7 +8,7 @@
   // Rune Mine detonation (Juice-2: r 8→13 [1.63x], pow 100 spares Stone/Metal, dmg 16, imp 4.0→8.0 [2.0x]). TUNE(neon)
   Blast(name: "mine", radius: 13, power: 100, damage: 16, impulse: 8.0, ignite_pct: 80, halo_spawn: (Ember, 3)),
   // One gunpowder cell; chains tear open soft terrain (Juice-2: r 6→10 [1.67x], pow 85 spares Stone, dmg 12, imp 2.8→5.5 [1.96x]). TUNE(neon)
-  Blast(name: "gunpowder_cell", radius: 10, power: 85, damage: 20, impulse: 5.5, ignite_pct: 85, halo_spawn: (Ember, 3)),
+  Blast(name: "gunpowder_cell", radius: 10, power: 85, damage: 12, impulse: 5.5, ignite_pct: 85, halo_spawn: (Ember, 3)),
   // Fuel-air flash across a connected cloud (Juice-2: r 7→12 [1.71x], pow 50 shatters brittle, dmg 20, imp 4.0→8.0 [2.0x]). TUNE(neon)
   Blast(name: "gas_flash", radius: 12, power: 50, damage: 20, impulse: 8.0, ignite_pct: 90, halo_spawn: (Ember, 3)),
   // Slime + Flux/Electricity "violet detonation (high knockback + crater)" (Juice-2: r 8→13 [1.63x], pow 95 spares Stone, imp 6.0→11.5 [1.92x]). TUNE(neon)

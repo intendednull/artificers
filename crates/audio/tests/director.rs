@@ -562,7 +562,6 @@ fn pan_follows_uaspec_formula_and_clamps() {
         at: Px { x, y: 0 },
         cause: DamageCause::Hit,
         by: None,
-        ticked: false,
     };
     let mut cfg = config();
     cfg.events.push(audio::EventRule {
@@ -932,7 +931,6 @@ fn zoom_and_offscreen_attenuation() {
                 at: Px { x, y: 0 },
                 cause: DamageCause::Hit,
                 by: None,
-                ticked: false,
             }],
         );
         let mut b = NullBackend::default();

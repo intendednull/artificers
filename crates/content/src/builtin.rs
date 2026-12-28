@@ -112,7 +112,7 @@ pub const LEVELS: [(&str, &[u8]); 15] = [
 /// A replay names a built-in map by the hash of its bytes, and until 2026-12-26 it did not carry them.
 /// These bring the bytes back. Add a line whenever a shipped map changes its places; a map whose
 /// cells change needs its old file.
-const FORMER_SPAWNS: [(&str, &[[u16; 2]]); 7] = [
+const FORMER_SPAWNS: [(&str, &[[u16; 2]]); 4] = [
     (
         "drowned_apothecary",
         &[[126, 127], [386, 127], [40, 169], [472, 169]],
@@ -150,88 +150,21 @@ const FORMER_SPAWNS: [(&str, &[[u16; 2]]); 7] = [
             [476, 73],
         ],
     ),
-    (
-        "frozen_reliquary",
-        &[
-            [124, 137],
-            [388, 137],
-            [36, 189],
-            [476, 189],
-            [38, 77],
-            [474, 77],
-        ],
-    ),
-    (
-        "skyforge_aqueducts",
-        &[
-            [108, 145],
-            [404, 145],
-            [36, 203],
-            [476, 203],
-            [36, 65],
-            [476, 65],
-        ],
-    ),
-    (
-        "alchemists_cistern",
-        &[
-            [126, 141],
-            [386, 141],
-            [36, 237],
-            [476, 237],
-            [36, 87],
-            [476, 87],
-        ],
-    ),
-];
-
-/// Shipped levels as they were before their cells changed: until SIM 44 (`_v44`) and SIM 45.
-const FORMER_LEVELS: [(&str, &[u8]); 6] = [
-    (
-        "sunken_orchard",
-        include_bytes!("../../../content/levels/sunken_orchard_v44.png"),
-    ),
-    (
-        "belltower_foundry",
-        include_bytes!("../../../content/levels/belltower_foundry_v45.png"),
-    ),
-    (
-        "drowned_apothecary",
-        include_bytes!("../../../content/levels/drowned_apothecary_v45.png"),
-    ),
-    (
-        "frozen_reliquary",
-        include_bytes!("../../../content/levels/frozen_reliquary_v45.png"),
-    ),
-    (
-        "obsidian_spire",
-        include_bytes!("../../../content/levels/obsidian_spire_v45.png"),
-    ),
-    (
-        "volcanic_forge",
-        include_bytes!("../../../content/levels/volcanic_forge_v45.png"),
-    ),
 ];
 
 /// Earlier versions of shipped levels, for replays recorded on them.
 pub fn former_levels()
 -> Result<Vec<(&'static str, crate::LevelData)>, crate::level::LevelCodecError> {
-    let mut former: Vec<_> = FORMER_SPAWNS
+    FORMER_SPAWNS
         .iter()
         .filter_map(|&(id, spawns)| {
-            // The cells of that time, where a map has changed since.
-            let mut maps = FORMER_LEVELS.iter().chain(&LEVELS);
-            let (_, png) = maps.find(|(name, _)| *name == id)?;
+            let (_, png) = LEVELS.iter().find(|(name, _)| *name == id)?;
             Some(crate::LevelData::from_png(png).map(|mut level| {
                 level.meta.spawns = spawns.to_vec();
                 (id, level)
             }))
         })
-        .collect::<Result<_, _>>()?;
-    for &(id, png) in &FORMER_LEVELS {
-        former.push((id, crate::LevelData::from_png(png)?));
-    }
-    Ok(former)
+        .collect()
 }
 
 /// The shipped starter levels, decoded, in [`LEVELS`] order.

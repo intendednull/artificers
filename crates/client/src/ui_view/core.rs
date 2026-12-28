@@ -197,8 +197,6 @@ pub struct Core {
     pub joystick_state: Option<crate::pointer::JoystickState>,
     /// Preserved vertical scroll offsets (UI logical px) per `ScrollClip` container key across rebuilds.
     pub scroll_offsets: BTreeMap<&'static str, f32>,
-    /// A book was just opened: the lists of books have to show it.
-    pub reveal_book: Option<usize>,
     /// Currently displayed universal tooltip (`"<qa_id>: <title>"`), mirrored for inspection.
     pub active_tooltip: Option<String>,
     /// Live renderer visuals & accessibility config mirrored each frame.
@@ -282,7 +280,6 @@ impl Core {
             rail_drag: None,
             joystick_state: None,
             scroll_offsets: BTreeMap::new(),
-            reveal_book: None,
             active_tooltip: None,
             runtime_visuals: RuntimeVisuals::default(),
             last_observed: None,
@@ -390,20 +387,10 @@ impl Core {
             _ => None,
         };
         let clicked = matches!(action, UiAction::Click(_)) && activated.is_some();
-        // Add does the same as the second tap on the card.
         let choose_rune = clicked
-            && activated.as_ref().is_some_and(|id| {
-                id.as_str().starts_with("card.craft.rune.")
-                    || *id == ui::ids::BTN_CRAFT_ADD_RUNE.id()
-            });
-        // Water does nobody any harm, and the choice below the rail is easy to miss.
-        let liquid = ui::ids::CARD_CRAFT_RUNE.named("liquid");
-        let added = if activated == Some(ui::ids::BTN_CRAFT_ADD_RUNE.id()) {
-            self.shell.model.asked_card()
-        } else {
-            activated.as_ref()
-        };
-        let chooses_liquid = choose_rune && added == liquid.as_ref();
+            && activated
+                .as_ref()
+                .is_some_and(|id| id.as_str().starts_with("card.craft.rune."));
         let cancel_cast = matches!(&action, UiAction::Click(id) if id.as_str() == "btn.hud.touch.cancel_cast")
             && activated.is_some();
         if let UiAction::Click(id) | UiAction::Hover(id) = &action
@@ -426,15 +413,6 @@ impl Core {
             self.cancel_cast_pending = true;
         }
         let previous_selection = self.shell.model.selection_revision();
-        let open_book = self.shell.model.open_book();
-        let search = self.shell.model.book_search().to_owned();
-        // Escape closes the explanation of a clicked card. The next Enter must not add it unseen.
-        if matches!(&action, UiAction::Key(k) if k == "Escape")
-            && self.focus.is_some()
-            && self.focus.as_ref() == self.shell.model.asked_card()
-        {
-            self.focus = None;
-        }
         self.shell.act(action);
         if self.mode == Mode::Real
             && self.shell.model.selection_revision() != previous_selection
@@ -447,7 +425,7 @@ impl Core {
             && next_snap
                 .nodes
                 .contains_key(&ui::ids::SELECT_CRAFT_MAT_PARAM.id())
-            && (chooses_liquid || self.shell.model.rune_menu().is_some())
+            && self.shell.model.rune_menu().is_some()
         {
             self.open_select = Some(ui::ids::SELECT_CRAFT_MAT_PARAM.id());
             self.open_select_idx = None;
@@ -464,13 +442,6 @@ impl Core {
         } else if next_snap.open_modals != modals {
             self.scroll_offsets.remove("modal.body");
         }
-        let now_open = self.shell.model.open_book();
-        if now_open != open_book {
-            self.reveal_book = now_open;
-        } else if self.shell.model.book_search() != search {
-            // Fewer or more rows: back to the open one, or to the top if it is not among them.
-            self.reveal_book = now_open;
-        }
         self.flush_effects();
         if self.shell.model.last_rejection().is_some() {
             self.cue(CUE_ERROR);
@@ -485,17 +456,6 @@ impl Core {
             self.select_all = false;
             #[cfg(target_arch = "wasm32")]
             self.resume_entry();
-        }
-    }
-
-    /// Moves the keyboard's focus. An explanation says "Add, Enter", which is true only while Enter is for
-    /// that card.
-    pub fn move_focus(&mut self, next: Option<QaId>) {
-        self.focus = next;
-        let add = ui::ids::BTN_CRAFT_ADD_RUNE.id();
-        let asked = self.shell.model.asked_card();
-        if asked.is_some() && self.focus.as_ref() != asked && self.focus.as_ref() != Some(&add) {
-            self.act(UiAction::Inspect(None));
         }
     }
 

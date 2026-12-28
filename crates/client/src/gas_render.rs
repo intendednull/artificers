@@ -530,7 +530,8 @@ mod tests {
             panic!("no scald on the target (cast={cast})");
         };
         let reaction = sample(false);
-        assert_eq!(reaction.0, sim::CLOUD_DAMAGE[1].1, "a tick of steam");
+        // Steam takes 10 a second, one at a time (SIM 37).
+        assert_eq!(reaction.0, 1);
         assert_eq!(reaction, sample(true));
     }
 
@@ -734,7 +735,6 @@ mod tests {
             vx: vec![0; n],
             vy: vec![0; n],
             neutral: vec![0; n],
-            mist: vec![],
             flavor: vec![0; n],
             miasma: vec![0; n],
             brine: vec![0; n],

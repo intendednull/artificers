@@ -40,7 +40,6 @@ Picture *Noita*'s volatile elemental sandbox meeting *Hyper Light Drifter* / *Tu
 | `noir.amber_warn` | `#F5AD3B` | Molten amber (P2 accent, P2P fallback badge, Retreat urgency & warnings) |
 
 - **Typography (`content/theme.ron`):** `PixelifySans-Variable.ttf` for crisp UI body/captions; `Jacquard12-Regular.ttf` for display headers until a visually verified carved geometric pixel display font pass runs.
-- **Small figures.** In text through 20 logical px, draw the narrow numbers, percent and slash from `ui_view/digits`. Use the matching S before a digit in labels like S5. Health readings and the turn timer use bold figures where their slot has at least 20 logical px. Content-sized slots keep that weight when the number gets shorter and still fits. The heading face keeps its own figures from 16 physical px. Leave the separate three-by-five damage and fuse sprites alone. Preserve all text advances, line breaks and touch bounds.
 
 #### B. Physical Material Pixel Ramps (28 IDs — Base + Dither Grain + Emissive)
 Each material hashes `(x, y)` (or carries a 2-bit visual variant) across a 3-tone ramp so solid masses have tactile pixel grain:
@@ -130,8 +129,6 @@ All rendering runs on WebGL2 / WebGPU in Bevy WASM and Vulkan/Metal/DX12 on Desk
 | **Slime + Flux Detonation** | Wet arcane *SQUELCH-BWAAAM!* | Resonant lowpass sweep + dissonant tritone synth stab + sub drop | Max 2 |
 | **HexOoze Polymorph** | Runic *POOF* + grumpy toad croak | Pink noise puff + granular sawtooth croak (`160 → 120 Hz`, `22 Hz` flutter) | Max 2 |
 | **ArcaneFlux Warp** | Hollow vacuum *VWIP-POP!* | Fast upward/downward sine sweep (`900 → 220 → 1400 Hz`, `0.15 s`) + airy reverb | Max 3 |
-
-A bolt travelling through conducting mist lights the connected cloud from the point of contact. Only cells reached by the simulation conduct. The last 30 steps of strikes survive a short freeze. All active branches share 256 cells and draw at most 768 quads on phones or 1,280 on desktop. The brightest branches reach the edges in 160 ms and the glow dies out within 460 ms. With reduced flashing, soft cyan filaments travel across the mist in 360 ms, rise gently and fade without a bright pulse. The `cloud_discharge` patch in `content/audio.ron` layers a short crack over a low, delayed rumble. It uses the SFX bus and a single voice. The practice cavern in the editor stays silent. Original visuals and procedural sound by GPT-6.3 Astra, MIT OR Apache-2.0.
 
 ### 2.3 Combat, Movement & UI Foley (Procedural SFX — Preserved & Extended)
 | Event | Sound Identity | Synthesis Notes |
@@ -328,7 +325,7 @@ Carries amber privacy subtitle (`"Share P2P codes only with people you trust —
 | `badge.lobby.guidance` | Info Banner | Non-blocking guidance for player count vs map suggestion (`S 2–4 / M 4–8 / L 7–14`), Turn-Based `≥ 7` seats, P2P `> 6` seats, `CompactTouch ≥ 10` seats, or P2P Simultaneous host-trust caveat (`seats-and-keys-spec.md` §1.4) | Never blocks `Start Match` |
 | `list.lobby.players` | Scrollable List | Uncapped seats (up to 32-seat relay ceiling; local player pinned): Artificer miniature, Name, Team Color (`btn.lobby.team.<idx>`), Spellbook (`select.lobby.spellbook.<idx>`), Ready (`badge.lobby.ready.<idx>`), Kick (`btn.lobby.kick.<idx>`), LLM claim token (`readout.lobby.llm_token.<idx>`, `btn.lobby.copy_llm_token.<idx>`) | Disconnected peer shows `badge.lobby.peer_dropped` / Away during `120 s` grace |
 | `btn.lobby.add_bot` | Button (Host) | Adds `Easy Bot` / `Tactical Bot` / `LLM Harness Slot` (LLM slots refused in Live Trial) | Disabled at relay ceiling |
-| `readout.lobby.opening` | Readout | The local starter’s attack, construction and breach, or Gas, Mist and Bolt for Zephyr. Custom books show all seven shortcuts. For a known duel arena with its expected gravity and wind, the attack suggests an elevation and power. “Step in” means a short move toward the centre first. | Folds away as the roster grows. Custom terrain, changed physics and other modes show general advice. |
+| `readout.lobby.opening` | Readout | The local starter’s attack, construction and breach, or all seven custom shortcuts. For a known duel arena with its expected gravity and wind, the attack suggests an elevation and power. “Step in” means a short move toward the centre first. | Folds away as the roster grows. Custom terrain, changed physics and other modes show general advice. |
 | `panel.lobby.arena` | Panel | Selected terrain, spawn points, map tier, dimensions and suggested players. A heavier map gives phone guidance. | Collapses for Match Rules. Guests see custom terrain only after the selected map is received and validated. The guidance never disables Start. |
 | `select.lobby.map` | Select (Host) | Starter arenas or saved `World Canvas` maps (displays size `S/M/L` & suggested players) | Broadcasts custom map blob (`badge.lobby.map_syncing`) |
 | `select.lobby.play_style` | Select (Host) | `Turn-Based` / `Live Trial` / `Simultaneous` (`live-and-wego-spec.md` §0) | — |
@@ -352,67 +349,39 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 
 | Semantic ID (Pass B) | Role | Shortcut | Action / Transition | Edge / Error State |
 | :--- | :--- | :---: | :--- | :--- |
-| `tab.craft.book.<0..N>` | Tab | — | Opens a book from the player's list. The ready-made books come first for a new player, and every book can be changed. A small tag reads **ready-made** or **edited** | On desktop the column scrolls. A phone shows the six books around the open one |
-| `btn.craft.add_book` | Button | — | **Add book** puts a new teaching book at the end of the list and opens it | At 128 books a notice asks to remove one first |
-| `btn.craft.books` | Button | — | Opens `modal.codex`, the whole list | Shows the number of books on a phone |
-| `input.craft.book_name` | TextInput | — | Renames the open Spellbook (`1–20` chars) | — |
+| `tab.craft.preset.<0..N>` | Tab | — | Selects a read-only starter spellbook | Editing copies the preset into the last selected custom book |
+| `tab.craft.custom.<0..2>` | Tab | — | Selects editable custom Spellbook slot. Reads **New book** (**+ New** on phones), as does the name field, until something in it changes | — |
+| `input.craft.book_name` | TextInput | — | Renames active custom Spellbook (`1–20` chars) | — |
 | `tab.craft.spell.<0..6>` | Tab | `1–7` | Selects **Spell 1** through **Spell 7**. The tooltip shows weight and wait, with an **Ultimate** chip and gold presentation at weight 9 or higher | Marks a spell with validation errors |
 | `tab.craft.utility` | Tab | `Q` | Opens the 5-option **Swift Utility** selector (`btn.craft.util.<name>`) | — |
-| `btn.craft.clear_spell` | Button | — | **Clear spell** removes every rune on the current rail. **Undo clear** restores the cleared spell. A ready-made book is ready-made again | Undo stays available on that tab until the next edit or exit. Disabled on an empty rail without undo |
+| `btn.craft.clear_spell` | Button | — | **Clear spell** removes every rune on the current rail. **Undo clear** restores the cleared spell and any custom book overwritten by a preset copy | Undo stays available on that tab until the next edit or exit. Disabled on an empty rail without undo |
 | `btn.craft.paint_item` | Button | — | Opens the selected spell’s 16×16 icon in the Anvil | A book has seven custom inks. Saving remaps an ink if another icon needs its original colour. |
 | `tab.anvil.palette`, `tab.anvil.inks`, `tab.anvil.shapes` | Tabs | Touch | Colours, Custom and Shapes in the landscape Anvil | The 16×16 grid, previews and tool controls stay visible. |
 | `btn.anvil.export` | Button | — | Copies one icon through the share panel | Its `ari1.` code includes only the custom colours used on this icon. Export remains available if all seven book inks are taken. |
 | `slot.craft.rune.<n>` | Drag/Click Slot | — | Click to select, click again to remove, drag to reorder. A long spell shows eight groups at once on desktop and six on a phone, and scrolls while a dragged rune is held near an end. Shows the rune glyph and name with any bound material | Unpaired runes show **Idle** and add zero weight |
 | `btn.craft.move_left`, `btn.craft.move_right` | Buttons | `Left` / `Right` arrow | **< Move** and **Move >** step the selected rune, with its whole stack, one place along the rail | Shown while a rune is selected. Disabled at the ends |
 | `filter.craft.category.<cat>` | Filter Tabs | — | `all` / `delivery` / `modifier` / `fork` / `trigger` / `ultimate` | Fork groups every fan. Apex includes high-energy runes of every role. |
-| `btn.share.spell` | Button | — | Link spell N | Copies only the selected recipe. A link opens practice. The local player chooses a destination, then Use, then Save. The destination is the open book, or a new book if a ready-made one has no points left for the spell |
+| `btn.share.spell` | Button | — | Link spell N | Copies only the selected recipe. A link opens practice. The local player chooses a destination, then Use, then Save. |
 | `btn.craft.combos` | Button | — | Try combos | Opens a practice page without editing a book |
-| `btn.craft.rail_combos` | Button | — | Try combos | The same examples, beside the hint in the spell row, while a spell has only its first piece |
+| `btn.craft.rail_combos` | Button | — | Try combos | The same examples, beside the hint in the spell row, while a spell of the player's own book has only its first piece |
 | `readout.combo.rule`, `btn.combo.prev`, `btn.combo.next` | Readout and buttons | — | Compare two casts | Both use the same launch settings. Personal comparisons also keep the same ingredients. |
 | `select.combo.lesson` | Select | — | Jump to a lesson | The title opens all authored examples. Shared and personal comparisons stay on their own rails. |
-| `btn.combo.mine` | Button | — | My spell / Examples | An edited spell starts beside the version from before the edit: **Saved** (or **Ready-made**) in A, **Editing** in B, and B stays with **Keep editing B**. Then keep A fixed and cycle other orders of the same runes in B. Leave out orders that are the same cast. Needs a changed spell, or a shot with an order that casts differently. |
-| `btn.combo.a`, `btn.combo.b` | Buttons | — | Both recipes show their glyphs, price, wait, hits and any sustained damage, including the combined rate. If one throws harder than a plain Ball, both say how fast, as far as there is a number | Each tap fires that row in a fresh practice cavern |
-| `btn.combo.use`, `btn.combo.back` | Buttons | Esc goes back | Adopt one spell or leave the draft untouched | Undo combo restores the prior recipe before another edit. On a phone without room for “Use B in New book · Spell 1” the book’s name shortens to three letters at least and then goes: “Use B in Spell 1”. The explanation keeps the place. In a row that is tighter still, the number of friends online goes first, then the title |
+| `btn.combo.mine` | Button | — | My spell / Examples | Keep A fixed and cycle alternative orders in B. Needs a shot and at least two different runes. |
+| `btn.combo.a`, `btn.combo.b` | Buttons | — | Two recipes with glyphs and waits | Each tap fires that row in a fresh practice cavern |
+| `btn.combo.use`, `btn.combo.back` | Buttons | Esc goes back | Adopt one spell or leave the draft untouched | Undo combo restores the prior recipe before another edit |
 | `card.craft.rune.<id>` | Draggable/Click | — | Tap to place it behind the selected rune, or at the end without one; a trigger or a further emitter goes behind everything that belongs to that emitter. Drag to an exact position. The card shows what it costs now (**2+5 pts** for a second emitter), its explanation what it does to the wait (**Then every 3rd turn**). Active Apex runes raise the spell’s weight to at least 9 in any tab | Cards are disabled only when all five spaces are full |
-| `select.craft.more` | Select | — | **More**, only on a phone with less than 650 px between its cutouts: Combos, Export and Import, and below 551 px also Reset. Their own buttons are gone then, so that Back and Save stay on the screen | — |
 | `select.craft.mat_param` | Sub-Picker | — | Selects bound material for parameterized Runes (`flask`, `material_brush`, `material_trail`, `brimstone_wake`, `alchemical_deluge`, `transmute`) | — |
 | `meter.craft.spell_budget` | Meter | — | **Weight** shows effective weight as a number. Inspect for rune contributions and the Apex minimum | No weight limit |
 | `meter.craft.book_budget` | Meter | — | **Slots** shows occupied spaces on this rail as `n / 5` | Idle runes still occupy space |
-| `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Every turn**, **Every 2nd turn**, **Every 7th turn**, then the Live Trial clock. Below it stand the hit, a blast if there is one, and the strongest source per damage type across all active stages. With several emitters say who hits, the two strongest in the order of the cast: “Ball hits 14 · Water hits 5”. Emitters of one name are counted (“1st Ball”). A hit that throws harder than a plain Ball says how fast at best: “Throws up to 450 px/s”, with “(limit)” at 720. The explanation compares it with walking and, for lightning, says that a Wet player flies half again as fast. Fields, plumes and waiting mines have no such number, also beside a spell that has one. On a phone a line that is too long loses first the second hit, then the extent. Name the damage kinds and give a combined rate for two or more kinds that can hurt one player continuously at once. Heavy mists share one channel, so separate their rates with a dot and omit the sum. Ignition and lightning cast through a cloud are separate hits. Pair the open spell’s signs with “Damage types add up. Mix them to hit harder.” When two different shortcuts in the draft make and discharge charged mist, replace that advice on both cards with a short Live tip. Keep the tip on both tabs. An idle rune’s explanation takes priority on the open card. | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
+| `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Every turn**, **Every 2nd turn**, **Every 7th turn**, then the Live Trial clock. Below it stand the hit, a blast if there is one, and the worst of what any stage leaves behind for whoever stays in it (**Lava 15/s**, **Lightning 26+**, where a soaked target takes double) | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
 | `canvas.craft.testbox` | Interactive Sim | Click to fire | Live `160 × 120` micro-sandbox (plus `128 × 96` Artificer Anvil & Magic Hammer reaction scene) | Disabled when active spell has validation errors |
 | `btn.craft.testbox_reset` | Button | — | Resets the testbox arena cleanly | — |
 | `btn.craft.export` | Button | — | Opens `modal.share_code` with `arb2.<hex>` (or `arb3.<hex>` once painted items land) | Blocked if Spellbook invalid |
-| `btn.craft.import` | Button | — | Opens `modal.import_code` to paste a Spellbook share code. The book is added to the list and never replaces another | Malformed → `err.import.invalid_spellbook`; legacy `bsb1.` → `err.import.old_spellbook`. If the list is full, the code waits in the field until there is room |
+| `btn.craft.import` | Button | — | Opens `modal.import_code` to paste a Spellbook share code | Malformed → `err.import.invalid_spellbook`; legacy `bsb1.` → `err.import.old_spellbook` |
 | Painted items | Spell tabs and dock | — | Custom 16×16 icons appear beside the spell number or lead glyph | Local to the selected book. Only explicit painted-book codes include the artwork |
-| `btn.craft.duel` | Save + Duel | — | Saves the draft, equips the open book and opens a local lobby against a bot | Only from the title screen. The player still chooses the arena and marks Ready |
+| `btn.craft.duel` | Save + Duel | — | Saves the draft and equips the chosen book in a local lobby against a bot | Only from the title screen. The player still chooses the arena and marks Ready |
 | `btn.craft.cancel` | Button | `Esc` | Back returns to the previous screen without equipping a book | Unsaved changes prompt for confirmation |
-| `btn.craft.save_back` | Button | — | Saves the list, equips the open book (firing `anvil_strike`) and returns to Lobby or Title. The Lab, the lobby and the Workshop always agree on the equipped book, also after a reload | Invalid unsaved state → `modal.confirm_discard` |
-
-**Workshop preview.** Under the cavern, show how much health the dummy has lost since the last
-accepted cast. Count later burns and pools, including pools left by earlier shots. Repeated shots
-keep their terrain. Editing the spell, pressing Reset or switching comparisons gives a fresh
-cavern. Give an untriggered trap a waiting message. If the preview settles with no damage,
-say so. Keep the result visible beside a phone’s budget notice.
-
-#### The list of books (`modal.codex`, titled "My books")
-
-Every change belongs to the draft: Save keeps it, Back offers to discard it. The left side is the
-list, the right side acts on the open book. Rows and buttons are 44 px high in both layouts.
-
-| Semantic ID | Role | Shortcut | Action |
-| :--- | :--- | :---: | :--- |
-| `tab.codex.book.<n>` | Tab | `Up`, `Down`, `Home`, `End` | Opens a book. The list scrolls to it |
-| `input.codex.name` | TextInput | `Enter` | Renames the open book. Enter is Done |
-| `input.codex.find`, `btn.codex.find_clear` | TextInput, Button | `Enter` opens the first book found and stays in the list | From 20 books on: shows only books with this text in their name or in the name of one of their spells, and then names that spell in the row. Opens nothing by itself, and Remove and Reset are off while the open book is not among them. **Clear** takes the place of **Sort by name** |
-| `btn.codex.sort` | Button | — | From 20 books on: sorts the list by name, once. "(2)" comes before "(10)". **Undo sort** brings the old order back |
-| `btn.codex.add`, `btn.codex.copy` | Buttons | — | A new teaching book at the end, or a copy after the open book |
-| `btn.codex.up`, `btn.codex.down` | Buttons | `Page Up` / `Page Down` | Moves the open book in the list. Not during a search |
-| `btn.codex.reset` | Button | — | Gives an edited ready-made book its spells and icons back |
-| `btn.codex.remove`, `btn.codex.undo` | Buttons | `Delete` | Takes the open book out. **Undo remove** or **Undo sort** stays until the next change. The last book cannot be removed |
-| `btn.codex.again.<n>` | Buttons | — | **Add again**, beside the list, brings a removed ready-made book back |
-| `readout.codex.count` | Readout | — | "60 books, and 2 ready-made ones unchanged", in the same words as on the profile page and in a backup's preview. A plain sentence at the limit of 128, and "3 of 62 books" during a search |
-| `readout.codex.kept` | Readout | — | Only if there are any: "3 books from another version are kept, but can't be opened." Also below the desktop column, in a backup's preview and on the profile page |
-| `btn.codex.close` | Button | `Esc`, `Enter` | Back to the editor |
+| `btn.craft.save_back` | Button | — | Saves valid Spellbook (firing `anvil_strike`) and returns to Lobby or Title | Invalid unsaved state → `modal.confirm_discard` |
 
 ---
 
@@ -512,23 +481,20 @@ On phones the compact lobby identifies each seat by number. With five or six pla
 | `hud.round.counter` | Top Center-Left | `Round N` + Sudden Death countdown (`Lava Tide in 3!` → pulsing `LAVA TIDE ACTIVE!`) |
 | `hud.net.transport` | Top Right; under Feedback and Pause on a phone | `Relay 24ms` (cyan) / `P2P 38ms` (amber) / `Local` (slate) / `Catching up...` |
 | `btn.hud.pause` | Top Right (`Esc`) | Opens `modal.pause` |
-| `hud.dock.spells` | Bottom Center | **7 Spell Cards (`btn.hud.spell.<0..6>`)**: **5 Standard (`0..=4`, keys `1–5`)** + **2 Ultimate (`5..=6`, keys `6/E` & `7/R`, solar-gold / vermilion crown frame)**. Shows item/rune icon, a dimmed cooling frame and an hourglass with the remaining wait, active border, and chain preview (`hud.selected_spell`). Off-turn dims cleanly. On a phone use up to two lines for a shortcut. Preserve a fitting title. For a long phrase keep words that distinguish the spell from its neighbours. Show the full selected name above the dock. All tiles, Swift included, show seconds in Live (`3s`) and turns otherwise (`3`). Tooltips and the accessible value spell out seconds or turns. It stays `ready` at zero even if a different rule disables casting. |
-| `btn.hud.utility` | Bottom Left of Dock (`Q`) | **Swift Utility** card showing icon, the same wait as a spell, and `USED` dim state after casting this turn |
+| `hud.dock.spells` | Bottom Center | **7 Spell Cards (`btn.hud.spell.<0..6>`)**: **5 Standard (`0..=4`, keys `1–5`)** + **2 Ultimate (`5..=6`, keys `6/E` & `7/R`, solar-gold / vermilion crown frame)**. Shows item/rune icon, pure Cooldown overlay (`CD: 2`), active border, and chain preview (`hud.selected_spell`). Off-turn dims cleanly. |
+| `btn.hud.utility` | Bottom Left of Dock (`Q`) | **Swift Utility** card showing icon, Cooldown overlay, and `USED` dim state after casting this turn |
 | `hud.bar.hover` | Over your own Artificer | Hover fuel (`0..100`), drawn in the world by `juice/hover.rs` (#65030dcb). It shows while hover is in use or not full and fades once full: cyan, gold when low, a red outline round an empty bar. It moves under the feet near the top HUD and when you aim steeply up. The node stays in the UI tree with its value, but has no box in the dock |
 | `hud.toast.callout` | Upper Center | Highlight callout (`SELF-OWN!`, `CONDUCTED!`, `FLOOR GONE!`, `TOAD DUNK!`, `ALCHEMICAL MASTERPIECE!`) |
 
 #### B. Phase-Specific, Respawn, Inspect & Simultaneous Controls
-- **`TURN_INTRO` / `ACTION_PHASE` / `RETREAT_PHASE` / `CHAOS_RESOLUTION` / `TURN_RESOLVE`:** Verified via `hud.phase`, `hud.world.aim_arc`, `hud.aim.angle`, `hud.aim.power`, `hud.selected_spell`, `badge.hud.cast_warn` (attempting to cast a cooling spell), `hud.bar.retreat`, and `hud.retreat.remaining_ms`.
+- **`TURN_INTRO` / `ACTION_PHASE` / `RETREAT_PHASE` / `CHAOS_RESOLUTION` / `TURN_RESOLVE`:** Verified via `hud.phase`, `hud.world.aim_arc`, `hud.aim.angle`, `hud.aim.power`, `hud.selected_spell`, `badge.hud.cast_warn` (attempting to cast a cooling spell), `hud.bar.retreat`, `hud.retreat.remaining_ms`, and `badge.hud.camera_director`.
 - **Pick-Anywhere Respawn (`TurnPhase::Respawn`, `lives-spec.md` §6):** Whole-arena overview camera, `CHOOSE RESPAWN · 9s` banner, snapped ghost Artificer at cursor (cyan `DROP` valid; vermilion `Blocked`/`Hazard`/`Too Close` invalid). On `CompactTouch`, dock & move pad hide, tap/drag places beacon, and **`btn.hud.respawn.confirm`** (`"Drop Here"`, `160×48 px`) or double-tap confirms.
 - **Non-Modal Build Inspect & Cast Log (`replays-and-inspect-spec.md` §1–§3):** Hovering/pinning (`I`) an Artificer opens non-modal **`panel.hud.inspect`** (`btn.inspect.save_book`, `btn.inspect.save_skin` saving with `Provenance::Player`); `L` toggles the non-modal Cast Log (`All | Highlights | Me`). Neither ever steals focus or blocks live movement/casting.
 - **Simultaneous (`WeGo`) Plan Controls (`live-and-wego-spec.md` §3.3):** `btn.hud.plan.reset` (restores frozen planning clone) and `btn.hud.plan.lock` (seals final input slice).
 
 #### C. Diegetic Per-Artificer World & Roster Badges
-- `hud.artificer.<idx>.hp` keeps the micro HP bar clear. Direct hits keep their rising numbers. Each player has one bronze-edged strip for world damage. Refresh it in place with the new tick’s loss and fade it after the last hit. One type shows its sign and loss in the same ink. Multiple types share a pale total with one sign for each contribution. A stronger hit of the same type increases the number without repeating its sign.
-- While the world waits during turn-based aiming, the local active player sees each contact hazard’s sign beneath the boots. Two pale strokes over a broken bronze line match a paused fuse. Taking a step replaces them with a short wake in the hazard’s colour. Only an actual hit shows a number.
-- Use the same [seven-pixel signs](../crates/client/src/damage.rs) on the rail, spell cards, status badges and damaging clouds in the preview. Blast is a gold burst, Burn an orange flame, Corrode green drops eating through a ledge, Shock a cyan bolt and Choke a violet cloud. Shape carries the distinction when hues converge.
+- `hud.artificer.<idx>.hp`: Crisp micro HP bar + numeric damage popups.
 - `hud.artificer.<idx>.lives`: Diamond pips in seat color (hidden when `lives == 1`; compacted to `◆×N` on `CompactTouch` or `6` lives).
-- By the leader rules of a Live Trial: a crown before the name of whoever is ahead, and a 9×6 one over the head, above the team sigil. `hud.artificer.<idx>.lives` is `selected` then. A taken life flies in 0.7 s from where the leader fell to over the scorer's head, from one seat colour to the other, followed by `Stole a life` for 1.6 s, at least 17 px high.
 - `hud.artificer.<idx>.stain`: Single dominant stain icon (`Wet`, `Oiled`, `Burning`, `Corroding`, `Slimed`, `Choking`, `Chilled`, `Shocked`, `Cursed Toad`).
 - `hud.artificer.<idx>.danger`: Pulsing vermilion `!` pip when next to hot terrain (`≤ 8 px`) or at `≤ 25%` HP.
 - **My side in a team match:** every teammate wears a cream shield with a dark outline over the head, 9×10 cells, instead of the small diamond, and the
@@ -540,18 +506,8 @@ On phones the compact lobby identifies each seat by number. With five or six pla
   so nothing moves when they come and go. A long press on the picture still names the status.
 - **High Player Counts (`seats-and-keys-spec.md` §1.2):** Roster collapses cleanly above `8` seats (`2` on `CompactTouch` with `+N` toggle), and off-screen indicators cap at `6` arrows + count.
 
-The table gives contrast against the strip (`#0A0C10`) and card (`#1C232C`), then simulated ink colours at full severity in linear RGB (Machado, Oliveira & Fernandes, 2009). Run `cargo nextest run -p client damage_contrast --no-capture` to regenerate the figures. The near match between Blast and Corrode in the deuteranopia column is why the silhouettes must remain distinct.
-
-| Kind | Ink | Strip | Card | Protanopia | Deuteranopia | Tritanopia |
-| --- | --- | ---: | ---: | --- | --- | --- |
-| Blast | `#FFDB69` | 14.53 | 11.75 | `#F0D85D` | `#F9E26E` | `#FFCCC2` |
-| Burn | `#FF8B54` | 8.46 | 6.84 | `#AB9B4E` | `#C7B452` | `#FF747E` |
-| Corrode | `#ADF651` | 14.98 | 12.12 | `#FFE539` | `#F7DF5F` | `#B1ECD5` |
-| Shock | `#68E5FF` | 13.27 | 10.74 | `#D1DEFF` | `#BBCDFF` | `#00EFED` |
-| Choke | `#E79EFF` | 10.00 | 8.09 | `#8FB5FF` | `#A2BCFC` | `#E7AAC3` |
-
 #### D. Trial Lab Sandbox Toolbar (`screen.match_hud` when `mode == sandbox`)
-- `hud.sandbox.toolbar`: `toggle.sandbox.no_cooldowns` (`No Cooldowns`), `select.sandbox.paint_mat` (`Live Paint Material`), `btn.sandbox.spawn_dummy` (`Spawn Dummy`), `toggle.sandbox.walk_dummies` (`Walk Dummies`, next to `Dummy` as `Walk` on phones), `btn.sandbox.reset` (`Reset Arena`), **`btn.sandbox.craft`** (`Open Spellcraft`).
+- `hud.sandbox.toolbar`: `toggle.sandbox.no_cooldowns` (`No Cooldowns`), `select.sandbox.paint_mat` (`Live Paint Material`), `btn.sandbox.spawn_dummy` (`Spawn Dummy`), `btn.sandbox.reset` (`Reset Arena`), **`btn.sandbox.craft`** (`Open Spellcraft`).
 
 #### E. `CompactTouch` Mobile Landscape Layout (`docs/handoff/mobile-spec.md`, `Scope::CompactTouch`)
 Designed for phone landscape (`844×390` iOS, `800×360` Android) without touching Desktop `1280×720`:
@@ -560,7 +516,7 @@ Designed for phone landscape (`844×390` iOS, `800×360` Android) without touchi
 - **Multi-Touch Match Controls:**
   - **Left-thumb Move Pad (`Role::Hold`):** `hold.hud.touch.left`, `hold.hud.touch.right`, `hold.hud.touch.hover` (supports slide-to-steer without lifting; dims off-turn).
   - **Open-Arena Pull-Back Slingshot Aim:** Single finger on `canvas.hud.world` pulls back to aim forward (`16 px` cancel deadzone; `16..=120 px` maps `5–100%` power), draws forward dotted trajectory arc & above-Artificer power readout (zero finger occlusion), shows **`btn.hud.touch.cancel_cast`** (`× Cancel`), and aborts cleanly into **2-Finger Pinch-Zoom & Pan** if a second finger touches down.
-  - **Bottom-Center `5+2` Spell Bar:** All seven pills on one bar (`5 × 64 + 2 × 68 = 486 px`, every target `≥ 44×44` px; on narrow phones the 2 Ultimates stack cleanly above Swift) — short spell names without desktop key prefixes, element color stripe, and an hourglass with a turn count or seconds in Live.
+  - **Bottom-Center `5+2` Spell Bar:** All seven pills on one bar (`5 × 64 + 2 × 68 = 486 px`, every target `≥ 44×44` px; on narrow phones the 2 Ultimates stack cleanly above Swift) — short spell names without desktop key prefixes, element color stripe, and `CD N` sublabels.
   - **Bottom-Right Action Cluster:** **`btn.hud.utility`** (`Swift`, `84×50` px) + **`btn.hud.touch.pass`** (`Pass` → `Pass?` 2-tap `1.8 s` safety confirm, `84×44` px).
   - **Tap-to-Inspect Everywhere:** No interaction depends on pointer hover.
 
@@ -581,51 +537,8 @@ Designed for phone landscape (`844×390` iOS, `800×360` Android) without touchi
 - The deferred profile additions include `select.profile.title`, `list.profile.feats`, `btn.profile.open_data_folder` for native builds and `panel.profile.sync_card` for optional sync.
 - `btn.settings.close` (`Esc`).
 
-#### Watching a party match
-
-The Lab follow banner and party panel offer `btn.party.watch` when the party game is watchable.
-The watching HUD keeps the roster, current turn and clock. It omits the dock, Swift, touch controls,
-aim guides and cooldowns. Drag or use the arrow keys to release the camera, then use
-`btn.hud.follow` to follow again. `btn.hud.leave` returns to the Lab. Everyone sees
-`btn.hud.watchers` with a count and plain-text names on inspection or tap.
-After forfeiting a continuing relay match, Keep watching retains the player socket. At the result,
-Join Room takes the viewer to the next party match.
-
-Live Trials show “Live Trial · 5 s behind” and the delayed clock, lives and knockouts.
-During catch-up the heading reports seconds of history left. A viewer never sees a respawn
-picker or an opponent's spell controls. After Watch expires the party names the friend
-in the match and offers the next one. Only near the end of the history ring does it
-say “Almost over · you join the next one”. The summary presence reads
-“Reading the summary”.
-
 #### C. `modal.post_match` (Match Summary & Cast Log)
-- `readout.post.winner` (`"<Name> Prevails!"` or `"Mutual Annihilation — Draw"`, plus local earned Runic Feat title/notification), `list.post.stats` (damage to others including the indirect share, self-damage, KOs and survival), `badge.post.highlight`, `panel.post.cast_log` (`All | Highlights | Me`), `btn.post.rematch`, `btn.post.main_menu` (`Exit Simulator` / `Main Menu`).
-
-Always show total damage and survival. Omit zero indirect damage, self-damage and KOs. The total
-matches Heaviest Hand. Hover over the scores or hold a row on a phone to learn what
-counts as indirect. That share can include hazards, falls, ring-outs and the rising tide in turns.
-On a phone the cast log's title line says "Hold for details". The explanation stays while the
-finger rests, then 50 ms for each character, at least 4 s and at most 12 s.
-The score can assign ownerless damage to the active seat or a previous attacker. A cast that hits
-its caster labels that amount separately as a self-hit for every viewer.
-
-In both Live modes the summary and the cast log give a knockout to the last rival who hurt the victim within five
-seconds, by the simulation’s own rule (`play/credit.rs`, `sim::KNOCKOUT_CREDIT_TICKS`), whatever finished them: a falling
-piece, the tide or a fall. Damage nobody owns goes to the same rival, except the tide’s, else to nobody. A bystander’s
-cast never counts. In the log the knockout stands with the cast that was running when that rival hit. A life stolen from
-a leader follows the KOs: “2 KOs · stole 1 life”.
-
-In turns a falling piece counts for the last cast, also when the turn changes during the fall: its damage as indirect,
-and the knockout. Whoever brings it down on themselves gets the self-damage, nobody gets the knockout, and the log says
-“crushed themselves: 120”. Before the first cast it counts for nobody. The simulation doesn’t know who cut a piece
-loose, so a rope that one player lit and that burns through after the next one’s cast counts for the latter: a known
-limit. A Swift spell has no line in the log, so there only the summary shows it.
-
-The cast log splits its amounts by the scorecard’s rule: “2 direct + 4 indirect · self-hit: 10 direct”. Hits, blasts
-and lightning are direct, what an owned cloud or status does later is indirect. It assigns nothing new: the explanation
-says that pools and burning can count in the summary although no single cast is known. Where a line is too long, the
-runes go first and then both names shorten, never the numbers. On the desktop the explanation opens beside the log and
-leaves the buttons free.
+- `readout.post.winner` (`"<Name> Prevails!"` or `"Mutual Annihilation — Draw"`, plus local earned Runic Feat title/notification), `list.post.stats` (per-Artificer survival, total damage, chain-reaction damage, self-damage, KOs), `badge.post.highlight`, `panel.post.cast_log` (`All | Highlights | Me`), `btn.post.rematch`, `btn.post.main_menu` (`Exit Simulator` / `Main Menu`).
 
 #### D. Shared Editor Modals (`modal.share_code`, `modal.import_code`, `modal.confirm_discard`)
 - `readout.share.code`, `btn.share.copy` (`toast.share.copied`), `btn.share.close`; `input.import.code`, `btn.import.paste`, `btn.import.confirm`, `btn.import.cancel`; `btn.discard.confirm`, `btn.discard.cancel`. Legacy `bs*` share codes produce `err.import.old_spellbook` (or kind equivalent).

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::actors::Artificer;
 use super::{MAX_H, Sim};
 use crate::trig::isqrt;
-use crate::{ARTIFICER_H, ARTIFICER_W, ArtificerId, Cell, CellFlags, MatId, Phase};
+use crate::{ARTIFICER_H, ARTIFICER_W, ArtificerId, CellFlags, Phase};
 
 const W: i32 = ARTIFICER_W as i32;
 const H: i32 = ARTIFICER_H as i32;
@@ -26,10 +26,6 @@ const SNAP_RADIUS: i32 = 16;
 const SCAN_STRIDE: u16 = 16;
 /// Maximum solid-footing distance below feet for candidate spots (`lives-spec.md` §3).
 const FOOTING_DEPTH: i32 = 40;
-/// Ground that holds: this many cells thick, and no more than that uneven under the feet.
-const GROUND: i32 = 3;
-/// How near something harmful may be to the ground somebody lands on: lava and acid creep.
-const BESIDE: i32 = 2 * ARTIFICER_W as i32;
 /// Maximum candidates returned by `respawn_spots` (`lives-spec.md` §3).
 const MAX_SPOTS: usize = 16;
 /// Maximum Bresenham ray steps for sightline test (`lives-spec.md` §5).
@@ -43,43 +39,6 @@ pub struct RespawnSpot {
     pub enemy_dist: u16,
     pub sightline: bool,
 }
-
-/// What somebody lands on who falls straight down, best first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Ground {
-    /// As wide as the body, a few cells thick, and nothing harmful in it or right beside it.
-    Good,
-    /// It stops a fall, but is narrower or thinner than that: a stump, or what is left of a jar.
-    Poor,
-    /// Something harmful is in it or right beside it.
-    Risky,
-    /// The fall goes into something harmful, or out of the map.
-    Bad,
-}
-
-/// The grounds that count as footing when they are near enough.
-const FOOTINGS: usize = 3;
-
-#[derive(Clone, Copy)]
-struct Landing {
-    ground: Ground,
-    /// At most [`FOOTING_DEPTH`] below.
-    near: bool,
-}
-
-/// What a sweep is for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Scan {
-    /// The list to choose from.
-    Spots,
-    /// One place, even in the air.
-    Fallback,
-    /// Only the gap of the best spots.
-    Gap,
-}
-
-/// Spots by ground and then by enemy gap, best first.
-type Tiers = [Vec<RespawnSpot>; FOOTINGS * GAP_TIERS.len()];
 
 impl Sim {
     /// Placement rule (`lives-spec.md` §3): whether feet position `(x, y)` is valid for
@@ -173,7 +132,7 @@ impl Sim {
         out: &mut Vec<RespawnSpot>,
     ) {
         out.clear();
-        let (mut tier_spots, _) = self.scan_all_tiers(team, ignore_id, Scan::Spots);
+        let (mut tier_spots, _) = self.scan_all_tiers(team, ignore_id, false);
         for spots in &mut tier_spots {
             if !spots.is_empty() {
                 spots.sort_by(|a, b| b.enemy_dist.cmp(&a.enemy_dist).then_with(|| a.x.cmp(&b.x)));
@@ -188,7 +147,7 @@ impl Sim {
     }
 
     pub(super) fn respawn_fallback_for(&self, team: u8, ignore_id: Option<u8>) -> (u16, u16) {
-        let (tier_spots, midair_best) = self.scan_all_tiers(team, ignore_id, Scan::Fallback);
+        let (tier_spots, midair_best) = self.scan_all_tiers(team, ignore_id, true);
         for spots in &tier_spots {
             if let Some(best) = spots
                 .iter()
@@ -197,7 +156,7 @@ impl Sim {
                 return (best.x, best.y);
             }
         }
-        if let Some((_, _, bx, by)) = midair_best {
+        if let Some((_, bx, by)) = midair_best {
             return (bx, by);
         }
         // Last resort on a fully obstructed map. Prefer top centre, then
@@ -238,60 +197,94 @@ impl Sim {
         (x_lo, x_hi, y_lo, y_hi)
     }
 
-    /// The active enemy gap (`40 → 20 → 8`): that of the best spots there are.
+    /// Computes the active enemy-gap tier (`40 → 20 → 8`) in a single column-sweep pass,
+    /// returning `40` immediately on the first footed spot found at tier `40`.
     fn active_gap_tier(&self, team: u8, ignore_id: Option<u8>) -> i32 {
-        let (tiers, _) = self.scan_all_tiers(team, ignore_id, Scan::Gap);
-        let best = tiers.iter().position(|spots| !spots.is_empty());
-        GAP_TIERS[best.map_or(GAP_TIERS.len() - 1, |k| k % GAP_TIERS.len())]
-    }
-
-    /// Single-pass column sweep across all grounds and gap tiers, and for [`Scan::Fallback`] the least bad place
-    /// in the air (ground, enemy distance, feet), if there is no footing anywhere. Each column gives its topmost
-    /// spot of each tier. Tiers behind one that has spots may be incomplete.
-    #[allow(clippy::type_complexity)]
-    fn scan_all_tiers(
-        &self,
-        team: u8,
-        ignore_id: Option<u8>,
-        scan: Scan,
-    ) -> (Tiers, Option<(Ground, u16, u16, u16)>) {
-        let mut tiers = Tiers::default();
-        let mut midair_best: Option<(Ground, u16, u16, u16)> = None;
-        // The first tier that has spots: later ones no longer matter.
-        let mut best = tiers.len();
         let (x_lo, x_hi, y_lo, y_hi) = self.respawn_bounds();
         let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
         let y_min = y_lo.max((H - 1 + 2) as u16); // py - 2 >= 0 => y >= 15
         let y_max = y_hi.min(self.state.h.saturating_sub(2)); // py + H + 2 <= h => y + 3 <= h
         if y_min >= y_max {
-            return (tiers, midair_best);
+            return GAP_TIERS[GAP_TIERS.len() - 1];
         }
-
-        let none = Landing {
-            ground: Ground::Bad,
-            near: false,
-        };
-        let mut landings = [none; MAX_H as usize];
+        let mut found_20 = false;
+        let mut footing = [false; MAX_H as usize];
         let mut x = x_lo;
         while x < x_hi {
             let px = i32::from(x) - W / 2;
             if px - 2 >= 0 && px + W + 2 <= gw {
-                // The best ground in this column. One behind the best tier so far cannot matter any more.
-                let col_best = self.fill_column_landings(px, y_min, &mut landings) as usize;
-                if best < tiers.len() && col_best * GAP_TIERS.len() > best {
-                    x = x.saturating_add(SCAN_STRIDE);
-                    continue;
-                }
-                let mut col_found = [false; FOOTINGS * GAP_TIERS.len()];
-                let mut col_midair = None;
+                self.fill_column_footing(x, &mut footing);
                 let mut clear_run = 0u16;
                 let mut powder_mask = 0u32;
                 let r_start = y_min - (H - 1 + 2) as u16;
                 let r_end = (y_max - 1) + 2;
                 for r in r_start..=r_end {
-                    // Nothing further down can be better than its best ground at the widest gap.
-                    let done = col_found.get(col_best * GAP_TIERS.len()) == Some(&true);
-                    if i32::from(r) >= gh || done {
+                    if i32::from(r) >= gh {
+                        break;
+                    }
+                    let (clear12, no_powder8) = self.row_12_scan(px, r);
+                    powder_mask = (powder_mask << 1) | u32::from(!no_powder8);
+                    if clear12 {
+                        clear_run = clear_run.saturating_add(1);
+                    } else {
+                        clear_run = 0;
+                    }
+                    if r >= y_min + 2 && clear_run >= BOX_H {
+                        let y = r - 2;
+                        if !footing[usize::from(y)] {
+                            continue;
+                        }
+                        let py = i32::from(y) - (H - 1);
+                        let min_gap = if found_20 { GAP_TIERS[0] } else { GAP_TIERS[1] };
+                        if self.actors_ok(team, ignore_id, px, py, min_gap)
+                            && (((powder_mask >> 2) & HITBOX_POWDER_MASK) == 0 || self.free(px, py))
+                        {
+                            if self.actors_ok(team, ignore_id, px, py, GAP_TIERS[0]) {
+                                return GAP_TIERS[0];
+                            }
+                            found_20 = true;
+                        }
+                    }
+                }
+            }
+            x = x.saturating_add(SCAN_STRIDE);
+        }
+        if found_20 { GAP_TIERS[1] } else { GAP_TIERS[2] }
+    }
+
+    /// Single-pass column sweep across all gap tiers (`40`, `20`, `8`) and optional mid-air
+    /// fallback (`gap = 0`, no footing), touching each cell in each scanned column at most once.
+    #[allow(clippy::type_complexity)]
+    fn scan_all_tiers(
+        &self,
+        team: u8,
+        ignore_id: Option<u8>,
+        want_midair: bool,
+    ) -> ([Vec<RespawnSpot>; 3], Option<(u16, u16, u16)>) {
+        let mut tiers: [Vec<RespawnSpot>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        let mut midair_best: Option<(u16, u16, u16)> = None;
+        let (x_lo, x_hi, y_lo, y_hi) = self.respawn_bounds();
+        let (gw, gh) = (i32::from(self.state.w), i32::from(self.state.h));
+        let y_min = y_lo.max((H - 1 + 2) as u16);
+        let y_max = y_hi.min(self.state.h.saturating_sub(2));
+        if y_min >= y_max {
+            return (tiers, midair_best);
+        }
+
+        let mut footing = [false; MAX_H as usize];
+        let mut x = x_lo;
+        while x < x_hi {
+            let px = i32::from(x) - W / 2;
+            if px - 2 >= 0 && px + W + 2 <= gw {
+                self.fill_column_footing(x, &mut footing);
+                let mut col_found = [false; 3];
+                let mut col_midair = false;
+                let mut clear_run = 0u16;
+                let mut powder_mask = 0u32;
+                let r_start = y_min - (H - 1 + 2) as u16;
+                let r_end = (y_max - 1) + 2;
+                for r in r_start..=r_end {
+                    if i32::from(r) >= gh {
                         break;
                     }
                     let (clear12, no_powder8) = self.row_12_scan(px, r);
@@ -306,12 +299,18 @@ impl Sim {
                     }
                     let y = r - 2;
                     let py = i32::from(y) - (H - 1);
-                    let Landing { ground, near } = landings[usize::from(y)];
-                    let tier = ground as usize * GAP_TIERS.len();
-                    let footed = near && tier <= best && col_found.get(tier) == Some(&false);
-                    let need_mid = scan == Scan::Fallback
-                        && best == tiers.len()
-                        && col_midair.is_none_or(|g| ground < g);
+                    let need_any_footed = !col_found[0]
+                        || (!col_found[1] && tiers[0].is_empty())
+                        || (!col_found[2] && tiers[0].is_empty() && tiers[1].is_empty());
+                    let need_mid = want_midair
+                        && !col_midair
+                        && tiers[0].is_empty()
+                        && tiers[1].is_empty()
+                        && tiers[2].is_empty();
+                    if !need_any_footed && !need_mid {
+                        break;
+                    }
+                    let footed = footing[usize::from(y)];
                     if !footed && !need_mid {
                         continue;
                     }
@@ -323,31 +322,30 @@ impl Sim {
                     }
                     let ed = self.nearest_enemy_dist(team, ignore_id, x, y);
                     if need_mid {
-                        col_midair = Some(ground);
-                        let better = midair_best.is_none_or(|(bg, bd, bx, _)| {
-                            (ground, u16::MAX - ed, x) < (bg, u16::MAX - bd, bx)
-                        });
+                        col_midair = true;
+                        let better = match midair_best {
+                            None => true,
+                            Some((bd, bx, _)) => ed > bd || (ed == bd && x < bx),
+                        };
                         if better {
-                            midair_best = Some((ground, ed, x, y));
+                            midair_best = Some((ed, x, y));
                         }
                     }
-                    if !footed {
-                        continue;
-                    }
-                    for (gap, k) in GAP_TIERS.iter().zip(tier..) {
-                        if !col_found[k] && i32::from(ed) >= *gap {
-                            col_found[k] = true;
-                            best = best.min(k);
-                            tiers[k].push(RespawnSpot {
-                                x,
-                                y,
-                                enemy_dist: ed,
-                                sightline: false,
-                            });
+                    if need_any_footed && footed {
+                        for ti in 0..3 {
+                            if !col_found[ti] && i32::from(ed) >= GAP_TIERS[ti] {
+                                col_found[ti] = true;
+                                tiers[ti].push(RespawnSpot {
+                                    x,
+                                    y,
+                                    enemy_dist: ed,
+                                    sightline: false,
+                                });
+                            }
                         }
-                    }
-                    if scan == Scan::Gap && best == 0 {
-                        return (tiers, midair_best);
+                        if col_found[0] {
+                            break;
+                        }
                     }
                 }
             }
@@ -356,89 +354,29 @@ impl Sim {
         (tiers, midair_best)
     }
 
-    /// Where a body whose left edge is `px` lands from every row of feet, in one pass from the bottom up to row
-    /// `from`. Returns the best ground that is near enough to stand on, or [`Ground::Bad`].
-    fn fill_column_landings(
-        &self,
-        px: i32,
-        from: u16,
-        out: &mut [Landing; MAX_H as usize],
-    ) -> Ground {
-        let mut best = Ground::Bad;
-        let mut ground = Ground::Bad;
-        let mut dist = u16::MAX;
-        let mut blocked = false;
-        for y in (from..self.state.h).rev() {
-            let row = i32::from(y);
-            let (harmful, blocks) = self.body_row(px, row);
-            if blocked && !blocks {
-                (ground, dist) = (self.ground_at(px, row + 1), 1);
-                best = best.min(ground);
-            }
-            out[usize::from(y)] = Landing {
-                ground,
-                near: dist <= FOOTING_DEPTH as u16,
-            };
-            if harmful {
-                (ground, dist) = (Ground::Bad, u16::MAX);
+    /// Precomputes `has_footing(x, y)` for every row `y` in column `x` in one bottom-up pass.
+    #[inline]
+    fn fill_column_footing(&self, x: u16, out: &mut [bool; MAX_H as usize]) {
+        let h = self.state.h;
+        let w = usize::from(self.state.w);
+        let ix = usize::from(x);
+        let mut dist: u16 = u16::MAX;
+        for y in (0..h).rev() {
+            out[usize::from(y)] = dist <= FOOTING_DEPTH as u16;
+            let c = self.state.cells[usize::from(y) * w + ix];
+            let hazard = c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED)
+                || self
+                    .tables
+                    .mat(c.mat)
+                    .is_some_and(|p| p.contact_damage.is_some());
+            if hazard {
+                dist = u16::MAX;
+            } else if matches!(self.info(c.mat).phase, Phase::Solid | Phase::Powder) {
+                dist = 1;
             } else {
                 dist = dist.saturating_add(1);
             }
-            blocked = blocks;
         }
-        best
-    }
-
-    /// Whether the row `y` harms a body whose left edge is `px`, and otherwise whether it holds it.
-    fn body_row(&self, px: i32, y: i32) -> (bool, bool) {
-        let (mut run, mut some) = (0, false);
-        for c in self.row(px, px + W, y) {
-            if self.hurts(c) {
-                return (true, false);
-            }
-            let phase = self.info(c.mat).phase;
-            run = if phase == Phase::Solid { run + 1 } else { 0 };
-            some |= matches!(phase, Phase::Solid | Phase::Powder);
-        }
-        let holds = |x| self.artificer_blocks(x, y);
-        (false, run == W || (some && (px..px + W).any(holds)))
-    }
-
-    /// What the ground is like whose topmost row under the body is `top`. Bounded: 8 columns and one box.
-    fn ground_at(&self, px: i32, top: i32) -> Ground {
-        let mut rows = top - H..top + 2 * GROUND;
-        if rows.any(|y| (self.row(px - BESIDE, px + W + BESIDE, y).iter()).any(|c| self.hurts(c))) {
-            return Ground::Risky;
-        }
-        let holds = |x: i32| {
-            let first = (top..=top + GROUND).find(|&y| self.artificer_blocks(x, y));
-            first.is_some_and(|y| (y..y + GROUND).all(|y| self.blocks(x, y)))
-        };
-        if (px..px + W).all(holds) {
-            Ground::Good
-        } else {
-            Ground::Poor
-        }
-    }
-
-    /// The cells `x0..x1` of row `y` that are on the map.
-    fn row(&self, x0: i32, x1: i32, y: i32) -> &[Cell] {
-        let (w, h) = (i32::from(self.state.w), i32::from(self.state.h));
-        let (x0, x1) = (x0.clamp(0, w), x1.clamp(0, w));
-        if !(0..h).contains(&y) || x0 >= x1 {
-            return &[];
-        }
-        let at = (y * w) as usize;
-        &self.state.cells[at + x0 as usize..at + x1 as usize]
-    }
-
-    /// Whether a cell hurts whoever touches it.
-    #[inline]
-    fn hurts(&self, c: &Cell) -> bool {
-        let marked = c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED);
-        marked
-            || (c.mat != MatId::AIR
-                && (self.tables.mat(c.mat)).is_some_and(|p| p.contact_damage.is_some()))
     }
 
     /// Scans the 12-wide row `(px-2..px+W+2, r)`:
@@ -626,7 +564,7 @@ mod tests {
     use super::*;
     use crate::tables::{ContactDamage, MatProps};
     use crate::{
-        DamageKind, Level, MatchConfig, MatchInit, MatchMode, SeatInit, Sim, Tables, TeamId,
+        DamageKind, Level, MatId, MatchConfig, MatchInit, MatchMode, SeatInit, Sim, Tables, TeamId,
         TombstoneMask,
     };
 
@@ -644,8 +582,9 @@ mod tests {
             phase: Phase::Liquid,
             density: 200,
             contact_damage: Some(ContactDamage {
-                per_tick: 6,
+                hp_per_second: 12,
                 kind: DamageKind::Burn,
+                turn_cap: None,
             }),
             ..base
         });
@@ -653,29 +592,36 @@ mod tests {
     }
 
     fn ref_cell_hazard(sim: &Sim, x: i32, y: i32) -> bool {
-        sim.row(x, x + 1, y).iter().any(|c| sim.hurts(c))
+        let (gw, gh) = (i32::from(sim.state.w), i32::from(sim.state.h));
+        if x < 0 || y < 0 || x >= gw || y >= gh {
+            return false;
+        }
+        let c = sim.state.cells[sim.idx(x as u16, y as u16)];
+        c.flags.intersects(CellFlags::BURNING | CellFlags::CHARGED)
+            || sim
+                .tables
+                .mat(c.mat)
+                .is_some_and(|p| p.contact_damage.is_some())
     }
 
-    /// Falls row by row, as a body does.
-    fn ref_landing(sim: &Sim, x: u16, y: u16) -> (Ground, bool) {
-        let px = i32::from(x) - W / 2;
-        let y = i32::from(y);
-        for row in y + 1..i32::from(sim.state.h) {
-            if (px..px + W).any(|x| ref_cell_hazard(sim, x, row)) {
-                return (Ground::Bad, false);
+    fn ref_has_footing(sim: &Sim, x: u16, y: u16) -> bool {
+        let ix = i32::from(x);
+        let iy = i32::from(y);
+        for d in 1..=FOOTING_DEPTH {
+            let cy = iy + d;
+            if cy >= i32::from(sim.state.h) {
+                return false;
             }
-            if (px..px + W).any(|x| sim.artificer_blocks(x, row)) {
-                return (sim.ground_at(px, row), row - y <= FOOTING_DEPTH);
+            if ref_cell_hazard(sim, ix, cy) {
+                return false;
+            }
+            if let Some(m) = sim.cell_mat(ix, cy)
+                && matches!(sim.info(m).phase, Phase::Solid | Phase::Powder)
+            {
+                return true;
             }
         }
-        (Ground::Bad, false)
-    }
-
-    /// The tier of a footing and the gap that goes with it, best first.
-    fn ref_tiers() -> impl Iterator<Item = (Ground, i32)> {
-        [Ground::Good, Ground::Poor, Ground::Risky]
-            .into_iter()
-            .flat_map(|g| GAP_TIERS.map(|gap| (g, gap)))
+        false
     }
 
     fn ref_point_ok(sim: &Sim, team: u8, ignore_id: Option<u8>, x: u16, y: u16, gap: i32) -> bool {
@@ -716,14 +662,12 @@ mod tests {
     ) -> (Vec<RespawnSpot>, (u16, u16)) {
         let (x_lo, x_hi, y_lo, y_hi) = sim.respawn_bounds();
         let mut spots: Vec<RespawnSpot> = Vec::new();
-        for (ground, gap) in ref_tiers() {
+        for &gap in &GAP_TIERS {
             let mut found = Vec::new();
             let mut x = x_lo;
             while x < x_hi {
                 for y in y_lo..y_hi {
-                    if ref_landing(sim, x, y) == (ground, true)
-                        && ref_point_ok(sim, team, ignore_id, x, y, gap)
-                    {
+                    if ref_has_footing(sim, x, y) && ref_point_ok(sim, team, ignore_id, x, y, gap) {
                         found.push(RespawnSpot {
                             x,
                             y,
@@ -749,24 +693,26 @@ mod tests {
             return (spots, (top.x, top.y));
         }
 
-        // No footing: the least bad place in the air, for each column its topmost of each ground.
-        let mut best: Option<(Ground, u16, u16, u16)> = None;
+        // Mid-air fallback (no footing, gap = 0).
+        let mut best: Option<(u16, u16, u16)> = None;
         let mut x = x_lo;
         while x < x_hi {
-            let mut column = None;
             for y in y_lo..y_hi {
-                let (ground, _) = ref_landing(sim, x, y);
-                if column.is_none_or(|g| ground < g) && ref_point_ok(sim, team, ignore_id, x, y, 0)
-                {
-                    column = Some(ground);
+                if ref_point_ok(sim, team, ignore_id, x, y, 0) {
                     let ed = sim.nearest_enemy_dist(team, ignore_id, x, y);
-                    let here = (ground, u16::MAX - ed, x, y);
-                    best = Some(best.map_or(here, |b| b.min(here)));
+                    let better = match best {
+                        None => true,
+                        Some((bd, bx, _)) => ed > bd || (ed == bd && x < bx),
+                    };
+                    if better {
+                        best = Some((ed, x, y));
+                    }
+                    break;
                 }
             }
             x = x.saturating_add(SCAN_STRIDE);
         }
-        let fb = if let Some((_, _, x, y)) = best {
+        let fb = if let Some((_, x, y)) = best {
             (x, y)
         } else {
             (sim.state.w / 2, 16u16.min(sim.state.h.saturating_sub(1)))
@@ -898,17 +844,25 @@ mod tests {
                     "scenario {scenario} wid {wid}: respawn_fallback mismatch vs brute-force"
                 );
                 let opt_gap = sim.active_gap_tier(team, Some(wid));
-                let ref_gap = ref_tiers()
-                    .find(|&(ground, gap)| {
+                let ref_gap = GAP_TIERS
+                    .iter()
+                    .copied()
+                    .find(|&g| {
                         let (x_lo, x_hi, y_lo, y_hi) = sim.respawn_bounds();
-                        (x_lo..x_hi).step_by(usize::from(SCAN_STRIDE)).any(|x| {
-                            (y_lo..y_hi).any(|y| {
-                                ref_landing(&sim, x, y) == (ground, true)
-                                    && ref_point_ok(&sim, team, Some(wid), x, y, gap)
-                            })
-                        })
+                        let mut x = x_lo;
+                        while x < x_hi {
+                            for y in y_lo..y_hi {
+                                if ref_has_footing(&sim, x, y)
+                                    && ref_point_ok(&sim, team, Some(wid), x, y, g)
+                                {
+                                    return true;
+                                }
+                            }
+                            x = x.saturating_add(SCAN_STRIDE);
+                        }
+                        false
                     })
-                    .map_or(GAP_TIERS[GAP_TIERS.len() - 1], |(_, gap)| gap);
+                    .unwrap_or(GAP_TIERS[GAP_TIERS.len() - 1]);
                 assert_eq!(
                     opt_gap, ref_gap,
                     "scenario {scenario} wid {wid}: active_gap_tier mismatch vs brute-force"

@@ -275,46 +275,29 @@ mod tests {
         assert_eq!(acid.wait, "", "the current choice changes nothing");
     }
 
-    /// One tap on a card only explains it. A new player tapped, and nothing happened.
     #[test]
-    fn the_explanation_of_a_card_offers_to_add_it() {
-        let add = ids::BTN_CRAFT_ADD_RUNE.id();
-        let card = |name: &str| QaId::parse(&format!("card.craft.rune.{name}")).unwrap();
-        let offers = |m: &crate::model::UiModel| m.view().nodes.contains_key(&add);
-        let rail = |m: &crate::model::UiModel| {
-            let slots = |k: &&QaId| k.as_str().starts_with("slot.craft.rune.");
-            m.view().nodes.keys().filter(slots).count()
+    fn an_untouched_codex_is_a_new_book() {
+        let mut m = super::super::tests::workshop(); // clears a spell of the first Codex
+        let tab = |m: &UiModel, i| {
+            m.view().nodes[&ids::TAB_CRAFT_CUSTOM.at(i).unwrap()]
+                .label
+                .clone()
         };
-        let mut m = super::super::tests::workshop();
-        assert!(!offers(&m));
-        let before = rail(&m);
-        m.update(UiAction::Inspect(Some(card("ball"))));
-        assert!(offers(&m));
-        assert_eq!(rail(&m), before, "asking changes nothing");
-        m.update(UiAction::Click(add.clone()));
-        assert_eq!(rail(&m), before + 1);
-        assert!(!offers(&m), "read and done");
-        // The same as the card itself does, for the next rune too.
-        let mut by_card = m.clone();
-        by_card.update(UiAction::Click(card("bounce")));
-        m.update(UiAction::Inspect(Some(card("bounce"))));
-        m.update(UiAction::Click(add.clone()));
-        assert_eq!(m.view().nodes, by_card.view().nodes);
-
-        // It goes with the explanation, on Escape, which stays in the Workshop, and on any other press.
-        let screen = m.screen();
-        m.update(UiAction::Inspect(Some(card("gas"))));
-        m.update(UiAction::Key("Escape".into()));
-        assert!(!offers(&m) && m.screen() == screen);
-        m.update(UiAction::Inspect(Some(card("gas"))));
-        m.update(UiAction::Inspect(None));
-        assert!(!offers(&m));
-        m.update(UiAction::Inspect(Some(card("gas"))));
-        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
-        assert!(!offers(&m));
-        // Only a card in the library can be added.
-        m.update(UiAction::Inspect(Some(ids::BTN_CRAFT_CLEAR_SPELL.id())));
-        assert!(!offers(&m));
+        assert_eq!(
+            [0, 1, 2].map(|i| tab(&m, i)),
+            ["Codex 1", "New book", "New book"]
+        );
+        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
+        assert_eq!(tab(&m, 1), "New book", "a look changes nothing");
+        let field = |m: &UiModel| {
+            m.view().nodes[&ids::INPUT_CRAFT_BOOK_NAME.id()]
+                .value
+                .clone()
+        };
+        assert_eq!(field(&m).as_deref(), Some("New book"));
+        tap(&mut m, "bounce");
+        assert_eq!(tab(&m, 1), "Codex 2");
+        assert_eq!(field(&m).as_deref(), Some("Codex 2"));
     }
 
     #[test]

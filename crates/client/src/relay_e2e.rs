@@ -603,7 +603,7 @@ fn reloaded_guest_rejoins_mid_match_from_stored_token_and_converges() {
         let (mut c, _) = client(&guest_conns);
         open_rx.recv_timeout(Duration::from_secs(20)).unwrap();
         click(&mut c, "station.hub.crafting");
-        click(&mut c, "btn.craft.add_book");
+        click(&mut c, "tab.craft.custom.1");
         typ(&mut c, "input.craft.book_name", "Kelpsong");
         typ(&mut c, "input.craft.spell_name", "Highwater");
         click(&mut c, "btn.craft.save_back");
@@ -611,7 +611,7 @@ fn reloaded_guest_rejoins_mid_match_from_stored_token_and_converges() {
         wait_for_default_map(&mut c, 1);
         c.act(UiAction::Select {
             id: QaId::parse("select.lobby.spellbook.1").unwrap(),
-            option: "Kelpsong".into(),
+            option: "Custom 2: Kelpsong".into(),
         });
         until(&mut c, 10, "guest's spell title shared", |c| {
             c.shell

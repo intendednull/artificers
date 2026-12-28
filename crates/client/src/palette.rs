@@ -245,8 +245,6 @@ impl WorldParams {
     pub const BACKDROP: u32 = 2;
     pub const REDUCED_FLASH: u32 = 4;
     pub const FULL_TIDE: u32 = 8;
-    /// The world stands while somebody aims, and something burns: the shader moves the flames.
-    pub const WAITING_FIRE: u32 = 16;
 
     pub fn new(render: &RenderConsts, border: &str, features: u32) -> WorldParams {
         let f = |p: u8| f32::from(p) / 100.0;

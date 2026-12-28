@@ -114,8 +114,8 @@ fn dodging_walks_out_of_lava_that_standing_still_would_sit_in() {
         cover: false,
     }));
     assert!(still >= 40, "the pool hurts: {still}");
-    assert!(nimble * 3 <= still * 2, "{nimble} of {still}");
-    assert!(late * 3 <= still * 2, "{late} of {still}");
+    assert!(nimble * 2 <= still, "{nimble} of {still}");
+    assert!(late * 2 <= still, "{late} of {still}");
 }
 
 /// The way out leads through the lava itself, and the hover gauge is empty: walk anyway.
@@ -216,8 +216,8 @@ fn easy_thinks_twice_before_a_spell_that_mostly_hurts_itself() {
         fog += i32::from(*slot < 4);
         own += play(&sim, &info, &plan)[0];
     }
-    // Without the second thought: 558. It walks out of most fog, so it still casts it often.
-    assert!(own <= 480, "lost {own} health to itself");
+    // Without the second thought: 244. It walks out of most fog, so it still casts it often.
+    assert!(own <= 200, "lost {own} health to itself");
     // Its careless turns are part of the fun.
     assert!(
         fog >= 3 && own >= 60,
@@ -427,16 +427,7 @@ fn easy_sometimes_walks_closer_when_nothing_reaches() {
 fn easy_stays_beatable_and_still_blunders() {
     let t = tables();
     let books: Vec<_> = content::starter::books(&t).unwrap();
-    // The maps as they were when these limits were set, without falling pieces. With them the same
-    // 72 duels give 32 to itself and 77 to its rival instead of 35 and 82: other duels, the same bot.
-    let mut levels = content::builtin::levels().unwrap();
-    let former = content::builtin::former_levels().unwrap();
-    for (id, level) in &mut levels {
-        if *id == "sunken_orchard" {
-            let old = former.iter().find(|(name, _)| name == id);
-            *level = old.unwrap().1.clone();
-        }
-    }
+    let levels = content::builtin::levels().unwrap();
     let script = LeagueStrategy::from_json(&serde_json::json!({"near": 0, "lift": 4, "power": 74,
         "close": [1,2,3,4,5,6,7], "far": [1,2,3,4,5,6,7]}))
     .unwrap();
@@ -444,7 +435,6 @@ fn easy_stays_beatable_and_still_blunders() {
         let (_, level) = &levels[n % levels.len()];
         let mut init = MatchInit::duel(700 + n as u64, &t);
         init.level = level.to_sim();
-        init.level.piece_set = None;
         init.config.gravity = level.meta.gravity().unwrap();
         init.config.wind = level.meta.wind();
         let easy = n % 2;
@@ -540,19 +530,10 @@ fn easy_does_not_blow_its_fan_up_at_its_own_feet() {
     assert!(wasted * 100 <= 25 * turns, "{wasted} Fans hurt nobody");
 }
 
-/// An electric cloud hurts whoever stands in it, its caster too. Tactical steps back and up in a Live Trial, which
-/// spares it most of what the same casts take from a bot that stays where it is.
+/// An electric cloud strikes whoever still stands in it two thirds of a second later, its caster
+/// too. Tactical steps back and up in a Live Trial.
 #[test]
 fn tactical_gets_clear_of_its_own_electric_cloud_in_a_live_trial() {
-    let (casts, own, dealt) = clouds_in_a_live_trial(false);
-    let (_, rooted, _) = clouds_in_a_live_trial(true);
-    println!("{casts} clouds dealt {dealt} and took {own}, from a rooted caster {rooted}");
-    assert!(casts >= 4 && dealt >= 60, "{casts} casts dealt {dealt}");
-    assert!(own * 3 <= rooted * 2, "{own} of {rooted}");
-}
-
-/// Casts, health the caster lost and its rival lost.
-fn clouds_in_a_live_trial(rooted: bool) -> (u32, u16, u16) {
     let t = tables();
     let (mut casts, mut own, mut dealt) = (0, 0, 0);
     for (seed, gap) in [(1, 70u16), (2, 80), (3, 90), (4, 100)] {
@@ -584,19 +565,17 @@ fn clouds_in_a_live_trial(rooted: bool) -> (u32, u16, u16) {
         let mut sim = Sim::new(t.clone(), &init).unwrap();
         let mut bot = LiveBot::new(BotKind::Tactical, SeatId(0));
         let mut ev = vec![];
-        // Nobody casts in the first four seconds.
-        for _ in 0..840 {
-            let mut input = bot.input(&sim, &info);
-            if rooted {
-                input.buttons = 0;
-            }
+        for _ in 0..600 {
+            let input = bot.input(&sim, &info);
             sim.tick_multi(&[input, TickInput::default()], &mut ev);
             for e in ev.drain(..) {
                 match e {
                     SimEvent::Cast { slot: 0, .. } => casts += 1,
-                    // Its mist and the pulse in it alike.
                     SimEvent::Damage {
-                        artificer, amount, ..
+                        artificer,
+                        amount,
+                        cause: DamageCause::Arc,
+                        ..
                     } if artificer.0 == 0 => own += amount,
                     SimEvent::Damage {
                         artificer, amount, ..
@@ -606,5 +585,7 @@ fn clouds_in_a_live_trial(rooted: bool) -> (u32, u16, u16) {
             }
         }
     }
-    (casts, own, dealt)
+    // Without stepping clear it takes 104 and deals the same 198.
+    assert!(casts >= 4 && dealt >= 100, "{casts} casts dealt {dealt}");
+    assert!(own <= 26, "struck itself for {own}");
 }

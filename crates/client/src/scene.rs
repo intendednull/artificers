@@ -131,15 +131,10 @@ pub struct MatchView {
     adornments: Vec<sim::view::BodyAdornments>,
     lines: Vec<sim::view::LineFlash>,
     traces: Vec<sim::view::BallTrace>,
-    pub(crate) tick: u32,
-    pub(crate) discharges: Vec<sim::view::Discharge>,
-    leaders: Vec<sim::ArtificerId>,
     warps: Vec<(sim::Px, sim::view::WarpLanding, u8)>,
     grapples: Vec<(sim::Px, sim::Px)>,
     // Replace on each sync, including rollback, reconnect and replay seeks.
     fuses: Vec<(sim::Px, u16, u16)>,
-    /// Somebody aims, so fuses at rest wait ([`sim::Sim::world_stands`]).
-    world_stands: bool,
     phenomena: Vec<sim::view::Phenomenon>,
     triggers: Vec<crate::phenomena::Signal>,
     pub turn: Option<TurnView>,
@@ -148,11 +143,6 @@ pub struct MatchView {
     pub local_seat: Option<SeatId>,
     /// Active coarse-grid gas fluid snapshot, if any (`None` when idle).
     pub gas: Option<sim::GasSnapshot>,
-}
-
-fn find_leaders(sim: &Sim, all: &[ArtificerView], out: &mut Vec<sim::ArtificerId>) {
-    out.clear();
-    out.extend(all.iter().map(|w| w.id).filter(|id| sim.live_leads(*id)));
 }
 
 impl MatchView {
@@ -184,7 +174,6 @@ impl MatchView {
 
     pub fn refresh_actors(&mut self, sim: &Sim) {
         self.artificers = sim.artificers();
-        find_leaders(sim, &self.artificers, &mut self.leaders);
         self.bodies = sim.bodies();
         self.body_materials.clear();
         self.body_materials.extend(sim.body_materials());
@@ -194,16 +183,12 @@ impl MatchView {
         self.lines.extend(sim.recent_lines());
         self.traces.clear();
         self.traces.extend(sim.recent_ball_traces());
-        self.tick = sim.tick_count();
-        self.discharges.clear();
-        self.discharges.extend(sim.recent_discharges().cloned());
         self.warps.clear();
         self.warps.extend(sim.recent_warps());
         self.grapples.clear();
         self.grapples.extend(sim.carry_links());
         self.fuses.clear();
         self.fuses.extend(sim.pending_fuses());
-        self.world_stands = sim.world_stands();
         self.phenomena.clear();
         self.phenomena.extend(sim.active_phenomena());
         self.triggers.clear();
@@ -252,7 +237,6 @@ impl MatchView {
             }
         }
         self.artificers = sim.artificers();
-        find_leaders(sim, &self.artificers, &mut self.leaders);
         self.bodies = sim.bodies();
         self.body_materials.clear();
         self.body_materials.extend(sim.body_materials());
@@ -262,16 +246,12 @@ impl MatchView {
         self.lines.extend(sim.recent_lines());
         self.traces.clear();
         self.traces.extend(sim.recent_ball_traces());
-        self.tick = sim.tick_count();
-        self.discharges.clear();
-        self.discharges.extend(sim.recent_discharges().cloned());
         self.warps.clear();
         self.warps.extend(sim.recent_warps());
         self.grapples.clear();
         self.grapples.extend(sim.carry_links());
         self.fuses.clear();
         self.fuses.extend(sim.pending_fuses());
-        self.world_stands = sim.world_stands();
         self.phenomena.clear();
         self.phenomena.extend(sim.active_phenomena());
         self.triggers.clear();
@@ -434,17 +414,16 @@ impl WorldSource {
         }
     }
 
-    /// Position, ticks left and in total, and whether it waits.
-    pub fn for_each_fuse(&self, mut draw: impl FnMut(sim::Px, u16, u16, bool)) {
+    pub fn for_each_fuse(&self, mut draw: impl FnMut(sim::Px, u16, u16)) {
         match self {
             Self::Sim { sim, .. } => {
                 for (at, left, total) in sim.pending_fuses() {
-                    draw(at, left, total, sim.world_stands());
+                    draw(at, left, total);
                 }
             }
             Self::Match(m) => {
                 for &(at, left, total) in &m.fuses {
-                    draw(at, left, total, m.world_stands);
+                    draw(at, left, total);
                 }
             }
             Self::Synthetic { .. } => {}
@@ -459,29 +438,12 @@ impl WorldSource {
         }
     }
 
-    /// Somebody aims, so fire and gas wait ([`sim::Sim::world_stands`]).
-    pub fn world_stands(&self) -> bool {
-        match self {
-            WorldSource::Sim { sim, .. } => sim.world_stands(),
-            WorldSource::Match(m) => m.world_stands,
-            WorldSource::Synthetic { .. } => false,
-        }
-    }
-
     /// Read from the same live or replay snapshot as the rendered terrain.
     pub fn full_tide(&self) -> bool {
         match self {
             WorldSource::Sim { sim, .. } => sim.full_lava_tide(),
             WorldSource::Match(m) => m.full_tide,
             WorldSource::Synthetic { .. } => false,
-        }
-    }
-
-    pub fn leaders(&self, out: &mut Vec<sim::ArtificerId>) {
-        match self {
-            WorldSource::Sim { sim, .. } => find_leaders(sim, &sim.artificers(), out),
-            WorldSource::Match(m) => out.clone_from(&m.leaders),
-            WorldSource::Synthetic { .. } => out.clear(),
         }
     }
 
@@ -670,7 +632,6 @@ fn cavern(data: &GameData, seed: u64, storm: bool) -> Level {
         .map(|&x| (x as u16, ground[x].saturating_sub(1) as u16))
         .collect();
     Level {
-        piece_set: None,
         w: W as u16,
         h: H as u16,
         cells,
@@ -688,7 +649,6 @@ pub(crate) mod match_upload {
         cells[usize::from(w) * usize::from(floor)..].fill(data.mat("Stone"));
         let init = duel_on(
             Level {
-                piece_set: None,
                 w,
                 h,
                 cells,

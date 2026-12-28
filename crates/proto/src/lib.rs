@@ -18,7 +18,6 @@
 
 use serde::{Deserialize, Serialize};
 
-pub mod history;
 pub mod lockstep;
 pub mod party;
 pub mod replay_file;
@@ -26,9 +25,6 @@ pub mod replay_player;
 pub mod room;
 mod room_live;
 pub mod testkit;
-mod watch;
-pub use party::{LiveWatch, WatchOffer};
-pub use watch::{WatchKey, WatchMac, WatchTicket};
 
 pub use lockstep::{BATCH_TICKS, Lockstep, LockstepError, LockstepSim};
 pub use party::{
@@ -41,18 +37,17 @@ pub use party::{
 };
 pub use room::{
     HANDOFF_VERSION, ImportError, Out, RateLimit, RoomConfig, RoomCore, RoomKind, RoomPhase,
-    TrialEnd, TrialReport, TrialWinner,
 };
 
 /// Seat ids and wire-embedded sim input/config types re-exported so `net`, `relay` and tools can
 /// construct and inspect wire messages without depending directly on `sim` (tech §1).
 pub use sim::{
-    Act, BlobHash, LiveRules, MatId, MatchConfig, MatchMode, MatchStart, Outcome, SandboxOp,
-    SeatId, SeatStart, Spellbook, TeamId, TickInput, TombstoneMask, buttons,
+    Act, BlobHash, MatId, MatchConfig, MatchMode, MatchStart, SandboxOp, SeatId, SeatStart,
+    Spellbook, TeamId, TickInput, TombstoneMask, buttons,
 };
 
 /// Bumped on any wire-format change. `Hello` carries it.
-pub const PROTO_VERSION: u16 = 11;
+pub const PROTO_VERSION: u16 = 8;
 
 /// Maximum message size in bytes (tech §4.3); blob and snapshot chunks may use [`MAX_BLOB_MSG`].
 pub const MAX_MSG: u32 = 4 * 1024;
@@ -229,18 +224,6 @@ pub enum ClientMsg {
     ResetEpoch,
     /// Open-Session: client reports tab visibility (hidden >= 30 s leaves seat; skipped as donor).
     TabHidden(bool),
-    WantWatchTicket,
-    Watch {
-        proto: u16,
-        sim_id: u64,
-        room: RoomCode,
-        resume_seq: Option<Seq>,
-    },
-    WatchProof {
-        member: MemberId,
-        name: String,
-        mac: WatchMac,
-    },
 }
 
 /// Periodic state-hash report in Live Trial and Open-Session rooms (`live-and-wego-spec.md` §2.1).
@@ -250,19 +233,6 @@ pub struct LiveHash {
     pub hash: u64,
     /// `true` once the sim reached `Needs::Finished(_)` (lets sequencer end Live Trial without sim).
     pub ended: bool,
-    /// Present exactly on the final tick. A vote covers the result as well as the hash.
-    pub outcome: Option<sim::Outcome>,
-    /// Only beside an outcome. No part of the vote: the relay counts it and knows no names
-    /// ([`room::TrialReport`]).
-    pub tally: Option<LiveTally>,
-}
-
-/// What happened in a whole Live Trial.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LiveTally {
-    pub knockouts: u16,
-    /// Lives taken from a leader ([`sim::LiveRules::Leader`]).
-    pub taken: u16,
 }
 
 /// What a connection wants to be.
@@ -280,7 +250,7 @@ pub struct Frames(pub Vec<(TickInput, u16)>);
 impl Frames {
     /// Run-length encodes a tick-by-tick input slice.
     pub fn encode(inputs: &[TickInput]) -> Frames {
-        let mut runs: Vec<(TickInput, u16)> = Vec::with_capacity(usize::from(!inputs.is_empty()));
+        let mut runs: Vec<(TickInput, u16)> = Vec::new();
         for &i in inputs {
             match runs.last_mut() {
                 Some((last, n)) if *last == i && *n < u16::MAX => *n += 1,
@@ -406,8 +376,6 @@ pub enum ServerMsg {
         token: Option<SeatToken>,
         lobby: LobbyState,
         log_from: Seq,
-        /// First sequence number beyond the history at admission.
-        log_end: Seq,
     },
     LobbyState(LobbyState),
     Blob {
@@ -472,15 +440,6 @@ pub enum ServerMsg {
     SnapshotPending {
         epoch: u32,
         target_tick: u32,
-    },
-    WatchTicket(WatchTicket),
-    WatchChallenge {
-        nonce: [u8; 16],
-    },
-    Watchers(Vec<String>),
-    /// A Live Trial ended before this returning player could reconstruct it.
-    MatchEnded {
-        outcome: sim::Outcome,
     },
 }
 
@@ -559,7 +518,6 @@ pub enum ErrorCode {
     /// `Start` refused: the level has fewer spawn points than the seats need
     /// ([`sim::MatchMode::fits_map`]). Appended in PROTO 8.
     MapTooSmall,
-    CannotWatch,
 }
 
 // ---------------------------------------------------------------------------------------------

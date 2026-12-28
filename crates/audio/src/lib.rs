@@ -922,17 +922,6 @@ impl AudioDirector {
         self.retreat_step();
     }
 
-    /// A bolt lit a connected cloud. The renderer sees its extent even if
-    /// the cloud was empty or Shock already reached its maximum this tick.
-    pub fn cloud_discharge(&mut self, at: sim::Px) {
-        if self.sim_active
-            && !self.match_ended
-            && let Some(patch) = self.cfg.patch("cloud_discharge")
-        {
-            self.trigger(patch, Some((at.x, at.y)), None);
-        }
-    }
-
     pub fn cue(&mut self, cue: &Cue) {
         match cue {
             Cue::Ui(name) => match self.cfg.patch(name) {
@@ -1080,15 +1069,7 @@ impl AudioDirector {
                 self.handle_match_ended(*outcome);
                 return;
             }
-            SimEvent::SupportLost { at, bell, .. } => {
-                let pos = Some((at.x, at.y));
-                if *bell {
-                    self.fire(EventKey::FoundryBell, pos);
-                }
-                (EventKey::SupportLost, pos)
-            }
-            // The knockout of the same tick is heard already.
-            SimEvent::Respawned { .. } | SimEvent::LifeTaken { .. } => return,
+            SimEvent::Respawned { .. } => return,
         };
         self.record_sustained_event(key, pos);
         self.fire_variant(key, pos, variant);

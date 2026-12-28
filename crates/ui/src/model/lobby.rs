@@ -3,13 +3,9 @@
 use proto::{BotKind, LevelAck, LobbyOp, LobbyState, SeatKind};
 use sim::{Calamity, SeatId, TeamId};
 
-use super::live_mode::{LiveMode, WORDS, lives, note};
 use super::{Modal, NodeExt, Pending, Screen, UiModel, View, opt};
 use crate::ids::{self, QaId};
 use crate::{P2pError, P2pEvent, P2pOp, Role, RoomTransport, TransportState, UiEffect, UiNode};
-
-/// Marks an untouched ready-made book in the lobby's picker.
-pub const READY_MADE_TAG: &str = " · ready-made";
 
 /// Named actions that work on the first turn of a stock book. Keep the
 /// order on screen consistent, even when the shortcuts differ.
@@ -20,94 +16,67 @@ pub struct OpeningMove {
     pub tip: &'static str,
 }
 
-/// The first attack of a ready-made book: the shortcut and what to do with it.
-///
-/// Keyed by the trusted arena in the catalog, never a title received from the room. Every number,
-/// "Step in" and "Aim straight at them" is measured from today's starting places: it hits from both sides,
-/// also a little beside, and never hurts the caster. `opening_tips` checks that in CI and finds new ones
-/// (docs/playtest/opening-guides.md). Where no shot does, the advice promises none.
-fn attack(book: &str, arena: Option<&str>) -> (u8, &'static str) {
-    const FIRST: u8 = 0;
-    const SECOND: u8 = 1;
-    const THIRD: u8 = 2;
-    const FOURTH: u8 = 3;
-    const FIFTH: u8 = 4;
-    const SIXTH: u8 = 5;
-    const SEVENTH: u8 = 6;
-    let general = match book {
-        "Volta" => "Bank off a wall",
-        "Vial" => "Lob past cover",
-        "Geoclast" => "Bury a route",
-        "Zephyr" => "Aim above the rival",
-        _ => "Aim at a ledge",
+// These are starting points for a player who has not moved. Keyed by
+// the trusted arena in the catalog, never a title received from the room.
+// See docs/playtest/opening-guides.md for the measurements.
+fn attack_tip(book: &str, arena: Option<&str>) -> &'static str {
+    let Some(arena) = arena else {
+        return match book {
+            "Volta" => "Bank off a wall",
+            "Vial" => "Lob past cover",
+            "Geoclast" => "Bury a route",
+            "Zephyr" => "Ignite a cloud",
+            _ => "Aim at a ledge",
+        };
     };
-    let arena = arena.unwrap_or_default();
-    match (arena.strip_prefix("The ").unwrap_or(arena), book) {
-        // What the arena itself offers (`a_starter_can_trigger_each_landmark_from_either_side`).
-        (
-            "Mossfall Vale" | "Crystal Conduit" | "Drowned Apothecary" | "Volcanic Forge",
-            "Zephyr",
-        ) => (FOURTH, "Charge a pool"),
-        ("Mossfall Vale", "Geoclast") => (THIRD, "Drain the pond"),
-        ("Helix Laboratory", "Ignis") => (THIRD, "Break a vessel"),
-        ("Cinder Rail", "Ignis") => (THIRD, "Ignite a wagon"),
-        ("Sunken Orchard", "Ignis") => (THIRD, "Burn a branch"),
-        // A shelf or a pillar stops every lob here. The dart flies level between them.
-        (
-            "Belltower Foundry" | "Crystal Conduit" | "Drowned Apothecary" | "Volcanic Forge",
-            "Ignis",
-        ) => (FIRST, "Aim straight at them"),
-        ("Acid Catacombs", "Ignis") => (FIRST, "Try 44° · 100%"),
-        ("Acid Catacombs", "Volta") => (THIRD, "Try 10° · 100%"),
-        ("Acid Catacombs", "Vial") => (SECOND, "Try 13° · 100%"),
-        ("Acid Catacombs", "Geoclast") => (THIRD, "Try 21° · 100%"),
-        ("Alchemist's Cistern", "Ignis") => (THIRD, "Try 32° · 100%"),
-        ("Alchemist's Cistern", "Volta") => (THIRD, "Try 17° · 100%"),
-        ("Alchemist's Cistern", "Vial") => (THIRD, "Try 17° · 100%"),
-        ("Alchemist's Cistern", "Geoclast") => (THIRD, "Try 17° · 100%"),
-        ("Belltower Foundry", "Vial") => (SEVENTH, "Step in · 18° full"),
-        ("Cinder Rail", "Volta") => (THIRD, "Try 15° · 100%"),
-        ("Cinder Rail", "Vial") => (SECOND, "Try 15° · 100%"),
-        ("Cinder Rail", "Geoclast") => (THIRD, "Try 15° · 100%"),
-        ("Frozen Reliquary", "Ignis") => (THIRD, "Try 26° · 100%"),
-        ("Frozen Reliquary", "Volta") => (THIRD, "Try 13° · 100%"),
-        ("Frozen Reliquary", "Vial") => (SECOND, "Try 11° · 100%"),
-        ("Frozen Reliquary", "Geoclast") => (THIRD, "Try 18° · 100%"),
-        ("Gallows Bridges", "Ignis") => (THIRD, "Try 57° · 100%"),
-        ("Gallows Bridges", "Volta") => (FIFTH, "Try 41° · 100%"),
-        ("Gallows Bridges", "Vial") => (THIRD, "Try 37° · 100%"),
-        ("Gallows Bridges", "Geoclast") => (SEVENTH, "Try 70° · 92%"),
-        ("Helix Laboratory", "Volta") => (THIRD, "Try 17° · 100%"),
-        ("Helix Laboratory", "Vial") => (SECOND, "Try 26° · 100%"),
-        ("Helix Laboratory", "Geoclast") => (THIRD, "Try 33° · 100%"),
-        ("Mossfall Vale", "Ignis") => (THIRD, "Try 28° · 100%"),
-        ("Mossfall Vale", "Volta") => (THIRD, "Try 17° · 100%"),
-        ("Mossfall Vale", "Vial") => (SECOND, "Try 11° · 100%"),
-        ("Obsidian Spire", "Ignis") => (THIRD, "Try 24° · 100%"),
-        ("Obsidian Spire", "Volta") => (THIRD, "Try 17° · 90%"),
-        ("Obsidian Spire", "Vial") => (SECOND, "Try 9° · 100%"),
-        ("Obsidian Spire", "Geoclast") => (SEVENTH, "Try 13° · 100%"),
-        ("Powder Mill", "Ignis") => (THIRD, "Step in · 39° full"),
-        ("Powder Mill", "Volta") => (FIFTH, "Try 36° · 100%"),
-        ("Powder Mill", "Vial") => (SEVENTH, "Try 30° · 100%"),
-        ("Powder Mill", "Geoclast") => (SIXTH, "Try 27° · 92%"),
-        ("Skyforge Aqueducts", "Ignis") => (FIFTH, "Try 24° · 100%"),
-        ("Skyforge Aqueducts", "Volta") => (THIRD, "Try 23° · 100%"),
-        ("Skyforge Aqueducts", "Vial") => (SIXTH, "Try 24° · 100%"),
-        ("Skyforge Aqueducts", "Geoclast") => (THIRD, "Try 24° · 100%"),
-        ("Sunken Orchard", "Volta") => (FIFTH, "Try 25° · 100%"),
-        ("Sunken Orchard", "Vial") => (SECOND, "Try 23° · 100%"),
-        ("Sunken Orchard", "Geoclast") => (SEVENTH, "Try 25° · 100%"),
-        _ => (if book == "Zephyr" { FOURTH } else { THIRD }, general),
+    // The lob, bouncing arc, acid trail and Drill Bit have different
+    // trajectories. Recheck the real starter spells on any recipe change.
+    let arena = arena.strip_prefix("The ").unwrap_or(arena);
+    match (arena, book) {
+        ("Mossfall Vale", "Geoclast") => "Drain the pond",
+        ("Mossfall Vale", _) => "Aim down the slope",
+        ("Helix Laboratory", "Volta") => "Arc through water",
+        ("Helix Laboratory", _) => "Break a vessel",
+        ("Cinder Rail", "Ignis") => "Ignite a wagon",
+        ("Cinder Rail", _) => "Aim along the rail",
+        ("Sunken Orchard", "Ignis") => "Burn a branch",
+        ("Sunken Orchard", _) => "Aim low in low G",
+        ("Drowned Apothecary", "Ignis") => "Try 42° · 100%",
+        ("Drowned Apothecary", "Volta") => "Try 27° · 100%",
+        ("Drowned Apothecary", "Vial") => "Try 20° · 100%",
+        ("Drowned Apothecary", _) => "Try 21° · 100%",
+        ("Gallows Bridges", "Ignis") => "Try 56° · 100%",
+        ("Gallows Bridges", "Volta") => "Try 55° · 75%",
+        ("Gallows Bridges", "Vial") => "Try 50° · 75%",
+        ("Gallows Bridges", _) => "Try 42° · 74%",
+        ("Powder Mill" | "Skyforge Aqueducts", "Ignis") => "Step in · 44° full",
+        ("Powder Mill", _) => "Try 25° · 95%",
+        ("Crystal Conduit", "Ignis") => "Try 20° · 100%",
+        ("Crystal Conduit", "Volta") => "Try 50° · 100%",
+        ("Crystal Conduit", _) => "Try 10° · 100%",
+        ("Alchemist's Cistern" | "Volcanic Forge" | "Acid Catacombs", "Ignis") => "Try 44° · 100%",
+        ("Alchemist's Cistern", _) | ("Volcanic Forge" | "Acid Catacombs", "Volta") => {
+            "Try 20° · 100%"
+        }
+        ("Skyforge Aqueducts", "Volta") => "Try 24° · 100%",
+        ("Frozen Reliquary", "Ignis") | ("Volcanic Forge" | "Skyforge Aqueducts", _) => {
+            "Try 23° · 100%"
+        }
+        ("Frozen Reliquary", _) => "Try 13° · 100%",
+        ("Acid Catacombs", _) => "Try 22° · 100%",
+        ("Obsidian Spire", "Ignis") => "Try 27° · 100%",
+        ("Obsidian Spire", _) => "Try 14° · 100%",
+        ("Belltower Foundry", "Ignis") => "Try 30° · 100%",
+        ("Belltower Foundry", _) => "Try 15° · 100%",
+        _ => attack_tip(book, None),
     }
 }
 
-fn first_moves(name: &str, arena: Option<&str>, mode: sim::MatchMode) -> Option<[OpeningMove; 3]> {
-    let (slot, tip) = attack(name, arena);
+fn first_moves(name: &str, arena: Option<&str>) -> Option<[OpeningMove; 3]> {
     let attack = OpeningMove {
-        slot,
+        slot: 2,
         role: "Attack",
-        tip,
+        tip: attack_tip(name, arena),
     };
     let build = |slot, tip| OpeningMove {
         slot,
@@ -143,15 +112,7 @@ fn first_moves(name: &str, arena: Option<&str>, mode: sim::MatchMode) -> Option<
                 role: "Mist",
                 tip: "Lift with Arcane Flux",
             },
-            OpeningMove {
-                slot,
-                role: "Bolt",
-                tip: if mode == sim::MatchMode::Live {
-                    "Fire into Shock Fog"
-                } else {
-                    tip
-                },
-            },
+            breach("Erode a surface"),
         ],
         _ => return None,
     })
@@ -162,24 +123,10 @@ const MODES: &[&str] = &[
     "Quick Duel (1v1)",
     "Squad Skirmish (2v2)",
     "Arcane Party (FFA)",
-    WORDS[0].name,
-    WORDS[1].name,
 ];
 const VISIBILITY: &[&str] = &["Private (Code Only)", "Public Room"];
-/// The entry of [`MODES`] that a room with `config` plays.
-fn create_mode_of(config: &sim::MatchConfig) -> u8 {
-    if let Some(live) = LiveMode::of(config) {
-        let at = MODES.iter().position(|m| *m == live.name());
-        return at.unwrap_or(0) as u8;
-    }
-    match config.mode {
-        sim::MatchMode::Squad => 1,
-        sim::MatchMode::FreeForAll => 2,
-        _ => 0,
-    }
-}
 /// `select.lobby.play_style` (`live-and-wego-spec.md` §0). Simultaneous joins when it is built.
-const PLAY_STYLES: &[&str] = &["Turn-Based", WORDS[0].name, WORDS[1].name];
+const PLAY_STYLES: &[&str] = &["Turn-Based", "Live Trial"];
 
 /// The turn-based mode a room returns to when it leaves Live Trial: seats sharing a team are a
 /// Squad, two seats a Duel, otherwise a free-for-all.
@@ -286,10 +233,7 @@ fn rules_summary(c: &sim::MatchConfig) -> String {
         } else {
             "Sudden Death Off"
         };
-        return match LiveMode::of(c) {
-            Some(LiveMode::Crown) => format!("{} lives · take the leader's · {sd}", lives(c)),
-            _ => format!("Real time · {} lives · {sd}", lives(c)),
-        };
+        return format!("Real time · {} lives · {sd}", sim::LIVE_TRIAL_LIVES);
     }
     let turn = match c.phase_ticks.action {
         Some(t) => format!("{}s turn", t / sim::TICKS_PER_SECOND),
@@ -320,14 +264,9 @@ pub struct RoomState {
     /// Whether the `Match Rules` collapsible drawer is expanded (default collapsed).
     pub rules_open: bool,
     bot_cycle: u8,
-    /// How much longer the host's own new room may still wait for its map without a word about it.
-    pub(super) map_due_ms: u32,
     /// (Admin) claim tokens of LLM Harness Slot seats, as last announced by the room.
     pub(super) claim_tokens: Vec<(SeatId, String)>,
 }
-
-/// The host's page sends the map right after the room has opened, so it arrives a round trip later.
-const MAP_DUE_MS: u32 = 5_000;
 
 impl RoomState {
     pub fn is_admin(&self) -> bool {
@@ -441,25 +380,20 @@ impl UiModel {
         v
     }
 
-    /// Label and recipe of every book in the list, in its order. The tag tells a ready-made book from
-    /// one of the player's own with the same name, a number tells the player's own apart.
     fn book_options(&self) -> Vec<(String, sim::Spellbook)> {
-        let mut out: Vec<(String, sim::Spellbook)> = Vec::new();
-        for e in &self.codex.entries {
-            let name = if e.handle.is_none() {
-                format!("{}{READY_MADE_TAG}", e.book.name)
-            } else {
-                e.book.name.clone()
-            };
-            let mut label = name.clone();
-            let mut n = 2;
-            while out.iter().any(|(o, _)| *o == label) {
-                label = format!("{name} ({n})");
-                n += 1;
-            }
-            out.push((label, e.book.clone()));
-        }
-        out
+        let mut v: Vec<(String, sim::Spellbook)> = self
+            .cat
+            .presets
+            .iter()
+            .map(|b| (format!("Preset: {}", b.name), b.clone()))
+            .collect();
+        v.extend(
+            self.books
+                .iter()
+                .enumerate()
+                .map(|(i, b)| (format!("Custom {}: {}", i + 1, b.name), b.clone())),
+        );
+        v
     }
 
     pub(super) fn lobby_type(&mut self, id: &QaId, text: String) {
@@ -496,12 +430,7 @@ impl UiModel {
     pub(super) fn lobby_select(&mut self, id: &QaId, option: &str) -> Vec<UiEffect> {
         let pos = |opts: &[&str]| opts.iter().position(|o| *o == option).unwrap_or(0);
         if id.as_str() == "select.create.mode" {
-            let chosen = pos(MODES) as u8;
-            if chosen != self.lobby.create_mode {
-                // A new choice, not the last match's rules once more.
-                self.lobby.next_setup = None;
-            }
-            self.lobby.create_mode = chosen;
+            self.lobby.create_mode = pos(MODES) as u8;
             self.lobby.mode_chosen = true;
             return Vec::new();
         }
@@ -521,13 +450,13 @@ impl UiModel {
         let mut config = room.lobby.config.clone();
         match id.as_str() {
             "select.lobby.play_style" => {
-                if let Some(mode) = LiveMode::by_name(option) {
-                    mode.set(&mut config);
+                config.mode = if pos(PLAY_STYLES) == 1 {
+                    sim::MatchMode::Live
                 } else if config.mode == sim::MatchMode::Live {
-                    config.mode = turn_based_mode(&room.lobby.seats);
+                    turn_based_mode(&room.lobby.seats)
                 } else {
                     return Vec::new();
-                }
+                };
             }
             "select.lobby.turn_timer" => config.phase_ticks.action = TURN_TICKS[pos(TURN_TIMERS)],
             "select.lobby.retreat_timer" => {
@@ -572,21 +501,15 @@ impl UiModel {
                 else {
                     return Vec::new();
                 };
-                let Some(index) = self.book_options().iter().position(|(o, _)| o == option) else {
-                    return Vec::new();
-                };
-                let mut out = vec![UiEffect::Lobby(LobbyOp::SetSpellbook {
-                    seat,
-                    spellbook: self.codex.entries[index].book.clone(),
-                })];
-                // The player's own seat and the Workshop always show the same book.
-                if self.room.as_ref().and_then(|r| r.seat) == Some(seat) && index != self.forge.sel
-                {
-                    self.forge.sel = index;
-                    self.forge.spell = 0;
-                    out.push(self.store_codex(&self.codex, index));
-                }
-                return out;
+                let book = self
+                    .book_options()
+                    .into_iter()
+                    .find(|(o, _)| o == option)
+                    .map(|(_, b)| b);
+                return book
+                    .map(|spellbook| UiEffect::Lobby(LobbyOp::SetSpellbook { seat, spellbook }))
+                    .into_iter()
+                    .collect();
             }
             _ => return Vec::new(),
         }
@@ -710,7 +633,11 @@ impl UiModel {
         self.errs.remove(&ids::ERR_CREATE_SERVER_FAILED.id());
         self.lobby.creating = Some(transport);
         self.set_pending(Pending::Create);
-        let mode = self.create_match_mode();
+        let mode = match self.lobby.create_mode {
+            1 => sim::MatchMode::Squad,
+            2 => sim::MatchMode::FreeForAll,
+            _ => sim::MatchMode::Duel,
+        };
         vec![UiEffect::CreateRoom {
             name,
             mode,
@@ -718,28 +645,12 @@ impl UiModel {
         }]
     }
 
-    fn created_live_mode(&self) -> Option<LiveMode> {
-        LiveMode::by_name(MODES.get(usize::from(self.lobby.create_mode))?)
-    }
-
-    fn create_match_mode(&self) -> sim::MatchMode {
-        match self.lobby.create_mode {
-            _ if self.created_live_mode().is_some() => sim::MatchMode::Live,
-            1 => sim::MatchMode::Squad,
-            2 => sim::MatchMode::FreeForAll,
-            _ => sim::MatchMode::Duel,
-        }
-    }
-
     pub(super) fn create_failed(&mut self) -> Vec<UiEffect> {
         self.pending = None;
+        self.forge.duel_book = None;
         self.lobby.creating = None;
         if self.lobby.create_name.is_empty() {
             self.lobby.create_name = self.profile_name.clone();
-        }
-        // `New Room` after a match never went through this window: show what is still to be sent.
-        if let Some((config, _)) = &self.lobby.next_setup {
-            self.lobby.create_mode = create_mode_of(config);
         }
         self.open(Modal::LobbyCreate);
         self.reject(
@@ -751,31 +662,6 @@ impl UiModel {
 
     pub(super) fn join_failed(&mut self, code: proto::ErrorCode) -> Vec<UiEffect> {
         use proto::ErrorCode as E;
-        if let Some(room) = self.party.watching.clone() {
-            let ended = self.party.state.as_ref().and_then(|p| p.game.as_ref()) != Some(&room);
-            let msg = match code {
-                E::RoomFull => "8 friends are watching already. You join the next match.",
-                E::RateLimited => "Couldn't join. Try again.",
-                E::VersionMismatch => {
-                    if cfg!(target_arch = "wasm32") {
-                        "Reload to watch this match"
-                    } else {
-                        "Update to watch this match"
-                    }
-                }
-                E::InProgress => "That match is over",
-                E::RoomNotFound | E::CannotWatch if ended => "That match is over",
-                E::CannotWatch if self.almost_over() => "Almost over · you join the next one",
-                E::CannotWatch if self.too_late_to_watch() => "You join the next one",
-                E::CannotWatch if self.party.conn == crate::PartyConnStatus::Connected => {
-                    "You can't watch this match"
-                }
-                _ => "Connection lost",
-            };
-            let out = self.go_title();
-            self.toast(ids::TOAST_PARTY_NOTICE, msg);
-            return out;
-        }
         let was_joining = matches!(self.pending(), Some(Pending::Join));
         let was_starting = matches!(self.pending(), Some(Pending::Start));
         self.pending = None;
@@ -809,11 +695,6 @@ impl UiModel {
                 .room
                 .as_ref()
                 .is_some_and(|r| r.kind == RoomKind::P2pGuest);
-            if code == E::InProgress && self.room.as_ref().is_some_and(|r| r.lobby.started) {
-                let out = self.go_title();
-                self.late_return_notice();
-                return out;
-            }
             let msg = if code == E::InProgress {
                 "The match started while you were away"
             } else if code == E::BadToken {
@@ -899,13 +780,19 @@ impl UiModel {
         let quick = matches!(pending, Some(Pending::QuickDuel | Pending::CraftDuel));
         let mut out = Vec::new();
         let mut booked = Vec::new();
-        // Save + Duel has just equipped the saved draft. Regular rooms fall through to the same
-        // book for every empty seat below.
+        // Consume this launch intent just once: Save + Duel equips the saved draft, not
+        // the previous selection. Regular rooms fall through to the player's Codex loadout.
         let craft_duel = pending == Some(Pending::CraftDuel);
+        let duel_book = if craft_duel {
+            self.forge.duel_book.take()
+        } else {
+            self.forge.duel_book = None;
+            None
+        };
         if craft_duel && !lobby.started && seat == Some(lobby.admin) {
             out.push(UiEffect::Lobby(LobbyOp::SetSpellbook {
                 seat: lobby.admin,
-                spellbook: self.lab_book().clone(),
+                spellbook: duel_book.unwrap_or_else(|| self.active_book()),
             }));
             booked.push(lobby.admin);
         }
@@ -971,42 +858,28 @@ impl UiModel {
         } else if seat == Some(lobby.admin)
             && !lobby.started
             && matches!(kind, RoomKind::Local | RoomKind::Relay | RoomKind::P2pHost)
+            && let Some(slot) = self.preferred_map
+            && let Some(doc) = self.maps.get(slot).cloned()
         {
+            let hash = sim::BlobHash::of(&doc.to_bytes());
+            map_name = format!("Custom {}: {}", slot + 1, doc.name);
+            out.push(UiEffect::Lobby(LobbyOp::SetLevel(hash)));
             let mut cfg = lobby.config.clone();
-            let created = pending == Some(Pending::Create) && kind != RoomKind::Local;
-            if created && kind == RoomKind::Relay {
-                cfg.mode = self.create_match_mode();
+            if kind == RoomKind::Relay && pending == Some(Pending::Create) {
+                cfg.mode = match self.lobby.create_mode {
+                    1 => sim::MatchMode::Squad,
+                    2 => sim::MatchMode::FreeForAll,
+                    _ => sim::MatchMode::Duel,
+                };
             }
-            let mut changed = false;
-            // `CreateRoom` carries the mode alone. The room needs the rules of this one, too.
-            if created && let Some(mode) = self.created_live_mode() {
-                let before = cfg.live_rules;
-                mode.set(&mut cfg);
-                changed = cfg.live_rules != before;
-            }
-            if let Some(slot) = self.preferred_map
-                && let Some(doc) = self.maps.get(slot).cloned()
-            {
-                let hash = sim::BlobHash::of(&doc.to_bytes());
-                map_name = format!("Custom {}: {}", slot + 1, doc.name);
-                out.push(UiEffect::Lobby(LobbyOp::SetLevel(hash)));
-                let grav = doc.gravity_preset();
-                let wind = doc.wind_preset();
-                if cfg.gravity != grav || cfg.wind != wind {
-                    cfg.gravity = grav;
-                    cfg.wind = wind;
-                    changed = true;
-                }
-            }
-            if changed {
+            let grav = doc.gravity_preset();
+            let wind = doc.wind_preset();
+            if cfg.gravity != grav || cfg.wind != wind {
+                cfg.gravity = grav;
+                cfg.wind = wind;
                 out.push(UiEffect::Lobby(LobbyOp::SetConfig(cfg)));
             }
         }
-        let map_due_ms = if seat == Some(lobby.admin) && lobby.level.is_none() {
-            MAP_DUE_MS
-        } else {
-            0
-        };
         self.room = Some(RoomState {
             lobby,
             seat,
@@ -1016,7 +889,6 @@ impl UiModel {
             quick,
             rules_open: false,
             bot_cycle: 0,
-            map_due_ms,
             claim_tokens: Vec::new(),
         });
         self.modals.clear();
@@ -1067,9 +939,6 @@ impl UiModel {
                 .position(|s| s.owner == Some(me) && s.kind == SeatKind::Human)
         }) {
             room.seat = Some(SeatId(i as u8)); // < MAX_SEATS
-        }
-        if lobby.level.is_some() {
-            room.map_due_ms = 0;
         }
         // The level can change under us (a relay room picks it after we joined; the host
         // changes it). Always clear a stale title, even across admin migration.
@@ -1178,7 +1047,7 @@ impl UiModel {
         {
             return Some(format!("{} is not ready (unclaimed)", s.name));
         }
-        if r.lobby.level.is_none() && r.map_due_ms == 0 {
+        if r.lobby.level.is_none() {
             return Some("Choose a map".into());
         }
         None
@@ -1248,19 +1117,7 @@ impl UiModel {
             .presets
             .iter()
             .find(|p| p.spells[..4] == book.spells[..4])
-            .and_then(|p| {
-                let moves = first_moves(&p.name, arena, room.config.mode)?;
-                // The attack can be one of the later shortcuts, which the player may have changed.
-                let same = |m: &OpeningMove| {
-                    let spell = |b: &sim::Spellbook| b.slot(m.slot).map(|(s, _)| s.0.clone());
-                    spell(p) == spell(book)
-                };
-                if moves.iter().all(same) {
-                    Some(moves)
-                } else {
-                    first_moves(&p.name, None, room.config.mode)
-                }
-            })
+            .and_then(|p| first_moves(&p.name, arena))
     }
 
     pub(super) fn lobby_click(&mut self, id: &QaId) -> Vec<UiEffect> {
@@ -1440,12 +1297,9 @@ impl UiModel {
                 .spellbook
                 .as_ref()
                 .unwrap_or(&self.cat.tables.default_spellbook);
-            // Of two equal books, the player's own seat names the one that is equipped.
-            let equipped = books
-                .get(self.forge.equipped())
-                .filter(|(_, b)| mine && b == effective);
-            let book_label = equipped
-                .or_else(|| books.iter().find(|(_, b)| b == effective))
+            let book_label = books
+                .iter()
+                .find(|(_, b)| b == effective)
                 .map_or_else(|| effective.name.clone(), |(o, _)| o.clone());
             v.fam(
                 ids::SELECT_LOBBY_SPELLBOOK,
@@ -1589,13 +1443,17 @@ impl UiModel {
             );
         }
         let live = c.mode == sim::MatchMode::Live;
-        let style = LiveMode::of(c).map_or(PLAY_STYLES[0], LiveMode::name);
         v.put(
             ids::SELECT_LOBBY_PLAY_STYLE,
             UiNode::new(Role::Select, "Play Style")
                 .on(admin)
-                .val(style)
-                .tip(note("select.lobby.play_style", style).unwrap_or_default()),
+                .val(PLAY_STYLES[usize::from(live)])
+                .tip(if live {
+                    "Live Trial: no turns. Everyone moves, aims and casts at once; cooldowns count \
+                     seconds; 4 lives each; last Artificer standing."
+                } else {
+                    "Turn-Based: one Artificer acts at a time, then a short retreat."
+                }),
         );
         v.put(
             ids::BTN_LOBBY_TOGGLE_RULES,
@@ -1680,10 +1538,8 @@ impl UiModel {
         }
         if admin {
             let reason = self.start_error(r);
-            // A map on its way gives no reason, and a rejoined room can be all ready without it.
-            let prepared = r.lobby.level.is_some()
-                && seats.len() >= 2
-                && seats.iter().all(|s| s.ready && s.level_ack == LevelAck::Ok);
+            let prepared =
+                seats.len() >= 2 && seats.iter().all(|s| s.ready && s.level_ack == LevelAck::Ok);
             v.put(
                 ids::BTN_LOBBY_START_MATCH,
                 UiNode::new(Role::Button, "Start Match")
@@ -1726,12 +1582,6 @@ impl UiModel {
                 v.put(
                     ids::SELECT_CREATE_MODE,
                     UiNode::new(Role::Select, "Mode").val(opt(MODES, f.create_mode)),
-                );
-                let mode = MODES[usize::from(f.create_mode).min(MODES.len() - 1)];
-                v.put(
-                    ids::READOUT_CREATE_MODE,
-                    UiNode::new(Role::Readout, "About this mode")
-                        .val(note("select.create.mode", mode).unwrap_or_default()),
                 );
                 let busy = self.pending.is_some();
                 v.put(
@@ -1845,15 +1695,11 @@ impl UiModel {
 
 #[cfg(test)]
 mod tests {
-    use super::{LiveMode, MAP_DUE_MS, WORDS, extract_room_code_input, normalise_room_code, note};
-    use crate::model::hud::tests::two_player_lobby;
+    use super::{extract_room_code_input, normalise_room_code};
     use crate::shell::HeadlessShell;
-    use crate::{Catalog, TransportState, UiAction, UiEffect, UiModel, ids};
-    use proto::{
-        BotKind, ConnId, LevelAck, LobbyOp, LobbySeat, LobbyState, RoomCode, SeatId, SeatKind,
-    };
+    use crate::{Catalog, TransportState, UiAction, UiModel, ids};
+    use proto::{BotKind, ConnId, LevelAck, LobbySeat, LobbyState, RoomCode, SeatId, SeatKind};
     use sim::MatchConfig;
-    use std::sync::Arc;
 
     #[test]
     fn room_codes_normalise() {
@@ -1920,8 +1766,9 @@ mod tests {
             sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
             let seat = ids::SELECT_LOBBY_SPELLBOOK.at(0).unwrap();
             for (label, expected) in [
-                ("Volta · ready-made", "Volta"),
-                ("Geoclast · ready-made", "Geoclast"),
+                ("Preset: Volta", "Volta"),
+                ("Custom 3: Codex 3", "Codex 3"),
+                ("Preset: Geoclast", "Geoclast"),
             ] {
                 sh.act(UiAction::Select {
                     id: seat.clone(),
@@ -1930,16 +1777,16 @@ mod tests {
                 assert_eq!(sh.snapshot().nodes[&seat].value.as_deref(), Some(label));
                 sh.act(UiAction::Click(ids::BTN_LOBBY_OPEN_CRAFT.id()));
                 assert_eq!(sh.model.forge_preview().0.name, expected);
-                sh.act(UiAction::Click(ids::TAB_CRAFT_BOOK.at(0).unwrap()));
+                sh.act(UiAction::Click(ids::TAB_CRAFT_PRESET.at(0).unwrap()));
                 sh.act(UiAction::Click(ids::BTN_CRAFT_CANCEL.id()));
                 assert_eq!(sh.snapshot().nodes[&seat].value.as_deref(), Some(label));
             }
             sh.act(UiAction::Click(ids::BTN_LOBBY_OPEN_CRAFT.id()));
-            sh.act(UiAction::Click(ids::TAB_CRAFT_BOOK.at(1).unwrap()));
+            sh.act(UiAction::Click(ids::TAB_CRAFT_PRESET.at(1).unwrap()));
             sh.act(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
             assert_eq!(
                 sh.snapshot().nodes[&seat].value.as_deref(),
-                Some("Volta · ready-made")
+                Some("Preset: Volta")
             );
         }
     }
@@ -1955,7 +1802,7 @@ mod tests {
         book.name = "Ignis".into();
         lobby.seats[0].spellbook = Some(book.clone());
         sh.act(UiAction::LobbyChanged(Box::new(lobby.clone())));
-        assert_eq!(sh.model.lobby_openers().unwrap()[0].tip, "Bank off a wall");
+        assert_eq!(sh.model.lobby_openers().unwrap()[0].tip, "Try 27° · 100%");
         book.spells.swap(0, 1);
         lobby.seats[0].spellbook = Some(book);
         sh.act(UiAction::LobbyChanged(Box::new(lobby.clone())));
@@ -2006,81 +1853,6 @@ mod tests {
                 assert!(reason.is_none());
             }
         }
-    }
-
-    #[test]
-    fn a_new_room_asks_for_a_map_only_if_none_arrives() {
-        let error = ids::ERR_LOBBY_CANNOT_START.id();
-        let asks = |m: &UiModel| {
-            // The cached view, as the page draws it.
-            let view = m.view_arc();
-            assert!(!view.nodes[&ids::BTN_LOBBY_START_MATCH.id()].enabled);
-            view.nodes.get(&error).and_then(|n| n.error_text.clone())
-        };
-        let mut sh = HeadlessShell::stub();
-        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
-        sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
-        let with_map = sh.model.room.as_ref().unwrap().lobby.clone();
-        assert!(with_map.level.is_some());
-        let mut without = with_map.clone();
-        without.level = None;
-        let joined = |seat| {
-            let mut m = UiModel::new(std::sync::Arc::new(Catalog::stub()), 1);
-            let _ = m.update(UiAction::RoomJoined {
-                lobby: Box::new(without.clone()),
-                seat: Some(seat),
-            });
-            m
-        };
-
-        // The map arrives in time, and no word about it appears later either.
-        let mut m = joined(without.admin);
-        assert_eq!(asks(&m), None);
-        let _ = m.update(UiAction::Tick { dt_ms: 100 });
-        assert_eq!(asks(&m), None);
-        let _ = m.update(UiAction::LobbyChanged(Box::new(with_map)));
-        let _ = m.update(UiAction::Tick { dt_ms: 100 });
-        assert_eq!(asks(&m), None);
-        // Nothing is on its way any more, so a map that goes away is missed at once.
-        let _ = m.update(UiAction::LobbyChanged(Box::new(without.clone())));
-        assert_eq!(asks(&m).as_deref(), Some("Choose a map"));
-
-        // It never arrives. The page must notice without anything else happening.
-        let mut m = joined(without.admin);
-        let _ = m.update(UiAction::Tick {
-            dt_ms: MAP_DUE_MS - 1,
-        });
-        assert_eq!(asks(&m), None);
-        let _ = m.update(UiAction::Tick { dt_ms: 1 });
-        assert_eq!(asks(&m).as_deref(), Some("Choose a map"));
-    }
-
-    /// The host reloads the page in a room where everybody is ready, and loads its own map again.
-    #[test]
-    fn a_ready_room_starts_only_once_its_map_is_there() {
-        let mut sh = HeadlessShell::stub();
-        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
-        sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
-        let mut lobby = sh.model.room.as_ref().unwrap().lobby.clone();
-        assert!(lobby.seats.len() >= 2);
-        for s in &mut lobby.seats {
-            s.ready = true;
-            s.level_ack = LevelAck::Ok;
-        }
-        let with_map = lobby.clone();
-        assert!(with_map.level.is_some());
-        lobby.level = None;
-        let mut m = UiModel::new(std::sync::Arc::new(Catalog::stub()), 1);
-        let _ = m.update(UiAction::RoomJoined {
-            seat: Some(lobby.admin),
-            lobby: Box::new(lobby),
-        });
-        let can_start = |m: &UiModel| m.view_arc().nodes[&ids::BTN_LOBBY_START_MATCH.id()].enabled;
-        assert!(!can_start(&m));
-        let _ = m.update(UiAction::Tick { dt_ms: MAP_DUE_MS });
-        assert!(!can_start(&m));
-        let _ = m.update(UiAction::LobbyChanged(Box::new(with_map)));
-        assert!(can_start(&m));
     }
 
     #[test]
@@ -2178,7 +1950,7 @@ mod tests {
             .nodes
             .get(&crate::ids::SELECT_LOBBY_SPELLBOOK.at(1).unwrap())
             .and_then(|n| n.value.as_deref());
-        assert_eq!(book, Some("Ignis · ready-made"));
+        assert_eq!(book, Some("Preset: Ignis"));
         let tr = s
             .nodes
             .get(&crate::ids::BADGE_LOBBY_TRANSPORT.id())
@@ -2585,212 +2357,12 @@ mod tests {
         assert!(tip.chips.iter().any(|c| c.contains("Coming Soon")));
     }
 
-    /// Creates a relay room in `mode` and returns the model with what the room is asked for.
-    fn created(mode: &str) -> (UiModel, Vec<UiEffect>) {
-        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
-        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
-        m.update(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
-        m.update(UiAction::Type {
-            id: ids::INPUT_CREATE_PLAYER_NAME.id(),
-            text: "Ada".into(),
-        });
-        m.update(UiAction::Select {
-            id: ids::SELECT_CREATE_MODE.id(),
-            option: mode.into(),
-        });
-        let line = m.view().nodes[&ids::READOUT_CREATE_MODE.id()].value.clone();
-        assert_eq!(line.as_deref(), note("select.create.mode", mode));
-        let mut out = m.update(UiAction::Click(ids::BTN_CREATE_CONFIRM.id()));
-        let mut lobby = two_player_lobby();
-        lobby.started = false;
-        out.extend(m.update(UiAction::RoomJoined {
-            lobby: Box::new(lobby),
-            seat: Some(SeatId(0)),
-        }));
-        (m, out)
-    }
-
-    fn asked_config(out: &[UiEffect]) -> Option<&sim::MatchConfig> {
-        out.iter().rev().find_map(|e| match e {
-            UiEffect::Lobby(LobbyOp::SetConfig(c)) => Some(c),
-            _ => None,
-        })
-    }
-
-    #[test]
-    fn a_new_room_gets_the_live_mode_chosen_for_it() {
-        for w in &WORDS {
-            let (_, out) = created(w.name);
-            assert!(out.iter().any(|e| matches!(
-                e,
-                UiEffect::CreateRoom {
-                    mode: sim::MatchMode::Live,
-                    ..
-                }
-            )));
-            // Today's Live Trial is what a room plays unless it is told otherwise.
-            let rules = asked_config(&out).map(LiveMode::of);
-            assert_eq!(
-                rules.unwrap_or(Some(LiveMode::Standing)),
-                Some(w.mode),
-                "{}",
-                w.name
-            );
-        }
-        assert!(asked_config(&created("Quick Duel (1v1)").1).is_none());
-    }
-
-    #[test]
-    fn everyone_in_the_lobby_reads_the_live_mode_and_only_the_host_changes_it() {
-        for w in &WORDS {
-            for seat in [Some(SeatId(0)), Some(SeatId(1)), None] {
-                let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
-                let mut lobby = two_player_lobby();
-                lobby.started = false;
-                w.mode.set(&mut lobby.config);
-                m.update(UiAction::RoomJoined {
-                    lobby: Box::new(lobby),
-                    seat,
-                });
-                let v = m.view();
-                let style = &v.nodes[&ids::SELECT_LOBBY_PLAY_STYLE.id()];
-                assert_eq!(style.value.as_deref(), Some(w.name));
-                assert_eq!(style.enabled, seat == Some(SeatId(0)));
-                let rules = v.nodes[&ids::BTN_LOBBY_TOGGLE_RULES.id()].value.clone();
-                assert!(rules.unwrap().contains(match w.mode {
-                    LiveMode::Standing => "4 lives",
-                    LiveMode::Crown => "3 lives · take the leader's",
-                }));
-            }
-        }
-    }
-
-    /// A match in `mode` ends, and the player asks for a new room.
-    fn after_a_match_in(mode: LiveMode) -> (UiModel, Vec<UiEffect>) {
-        let (mut m, _) = created("Quick Duel (1v1)");
-        let mut lobby = two_player_lobby();
-        mode.set(&mut lobby.config);
-        lobby.config.hp = 77;
-        m.update(UiAction::LobbyChanged(Box::new(lobby)));
-        m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
-            outcome: Some(sim::Outcome::Draw),
-            rows: vec![],
-            highlight: None,
-            cast_log: vec![],
-            has_replay: false,
-            gave_up: false,
-        })));
-        let out = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
-        (m, out)
-    }
-
-    /// The new room opens. What is it asked to play?
-    fn opened(m: &mut UiModel) -> Option<sim::MatchConfig> {
-        let mut fresh = two_player_lobby();
-        fresh.started = false;
-        let out = m.update(UiAction::RoomJoined {
-            lobby: Box::new(fresh),
-            seat: Some(SeatId(0)),
-        });
-        asked_config(&out).cloned()
-    }
-
-    #[test]
-    fn a_choice_after_a_failed_new_room_replaces_the_last_match() {
-        for (last, now) in [
-            (LiveMode::Crown, LiveMode::Standing),
-            (LiveMode::Standing, LiveMode::Crown),
-        ] {
-            let (mut m, _) = after_a_match_in(last);
-            m.update(UiAction::CreateFailed);
-            let select = ids::SELECT_CREATE_MODE.id();
-            // The window shows what is still waiting to be sent.
-            assert_eq!(m.view().nodes[&select].value.as_deref(), Some(last.name()));
-            m.update(UiAction::Select {
-                id: select.clone(),
-                option: now.name().into(),
-            });
-            assert_eq!(m.view().nodes[&select].value.as_deref(), Some(now.name()));
-            let out = m.update(UiAction::Click(ids::BTN_CREATE_RETRY.id()));
-            let live = |e: &UiEffect| {
-                matches!(
-                    e,
-                    UiEffect::CreateRoom {
-                        mode: sim::MatchMode::Live,
-                        ..
-                    }
-                )
-            };
-            assert!(out.iter().any(live), "{out:?}");
-            // `CreateRoom` alone makes today's Live Trial.
-            let asked = opened(&mut m);
-            let got = asked
-                .as_ref()
-                .map_or(Some(LiveMode::Standing), LiveMode::of);
-            assert_eq!(got, Some(now));
-            assert!(asked.is_none_or(|c| c.hp != 77), "the old rules came along");
-        }
-    }
-
-    #[test]
-    fn a_choice_of_turns_after_a_failed_new_room_counts_too() {
-        let (mut m, _) = after_a_match_in(LiveMode::Crown);
-        m.update(UiAction::CreateFailed);
-        m.update(UiAction::Select {
-            id: ids::SELECT_CREATE_MODE.id(),
-            option: "Arcane Party (FFA)".into(),
-        });
-        let out = m.update(UiAction::Click(ids::BTN_CREATE_RETRY.id()));
-        assert!(out.iter().any(|e| matches!(
-            e,
-            UiEffect::CreateRoom {
-                mode: sim::MatchMode::FreeForAll,
-                ..
-            }
-        )));
-        assert!(opened(&mut m).is_none_or(|c| LiveMode::of(&c).is_none()));
-    }
-
-    #[test]
-    fn a_plain_retry_still_plays_by_the_last_match() {
-        for w in &WORDS {
-            for same_again in [false, true] {
-                let (mut m, _) = after_a_match_in(w.mode);
-                m.update(UiAction::CreateFailed);
-                if same_again {
-                    m.update(UiAction::Select {
-                        id: ids::SELECT_CREATE_MODE.id(),
-                        option: w.name.into(),
-                    });
-                }
-                m.update(UiAction::Click(ids::BTN_CREATE_RETRY.id()));
-                let config = opened(&mut m).expect("the rules go along");
-                assert_eq!((LiveMode::of(&config), config.hp), (Some(w.mode), 77));
-            }
-        }
-    }
-
-    #[test]
-    fn a_new_room_after_a_match_keeps_the_live_mode() {
-        for w in &WORDS {
-            let (mut m, out) = after_a_match_in(w.mode);
-            assert!(
-                out.iter().any(|e| matches!(e, UiEffect::CreateRoom { .. })),
-                "{out:?}"
-            );
-            let config = opened(&mut m).expect("the rules go along");
-            assert_eq!(LiveMode::of(&config), Some(w.mode), "{}", w.name);
-        }
-    }
-
     #[test]
     fn new_room_equips_the_players_codex_and_leaves_bots_and_peers_alone() {
         let cat = std::sync::Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
-        m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        m.update(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
-        m.forge_rename("Nightbird".into());
-        m.update(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
+        m.books[0].name = "Nightbird".into();
+        m.forge.sel = crate::model::forge::BookSel::Custom(0);
         let wanted = m.lab_book().clone();
         assert_eq!(wanted.name, "Nightbird");
         let seat = |name: &str, kind: SeatKind, owner: Option<ConnId>, i: u8| LobbySeat {
@@ -2845,7 +2417,7 @@ mod tests {
 
         // The host can switch a built-in bot's strategy without modifying a
         // remote human's book or their own. The target follows the row ID.
-        let option = format!("{}{}", m.catalog().presets[0].name, super::READY_MADE_TAG);
+        let option = format!("Preset: {}", m.catalog().presets[0].name);
         let select = |i| ids::SELECT_LOBBY_SPELLBOOK.at(i).unwrap();
         assert_eq!(
             matches!(

@@ -76,8 +76,6 @@ pub struct SimClock {
 pub struct Actors {
     pub size: (u16, u16),
     pub artificers: Vec<ArtificerView>,
-    /// Who wears the crown of a Live Trial ([`sim::Sim::live_leads`]).
-    pub leaders: Vec<ArtificerId>,
     pub bodies: Vec<BodyView>,
     pub turn: Option<TurnView>,
     /// Resolved seat spellbooks (indexed by `SeatId`).
@@ -110,7 +108,6 @@ impl Default for Actors {
         Self {
             size: (0, 0),
             artificers: Vec::new(),
-            leaders: Vec::new(),
             bodies: Vec::new(),
             turn: None,
             books: Vec::new(),
@@ -334,9 +331,6 @@ fn resize_world(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<CellMaterial>>,
     mut board: Query<(&mut Mesh2d, &MeshMaterial2d<CellMaterial>)>,
-    data: Option<Res<GameData>>,
-    // Frames since the world stands, and whether something burned when last looked.
-    mut waiting: Local<(u32, bool)>,
 ) {
     let (w, h) = source.size();
     // A rematch can switch scenery without resizing the cell texture.
@@ -348,30 +342,12 @@ fn resize_world(
     // The heat overlay is a single feature bit. Never reupload the
     // terrain or rebuild the sky just because the last lava row filled.
     let hot = source.full_tide();
-    // So are flames that wait. Nothing new catches fire meanwhile, so one look in a while is enough.
-    let (looked, fire) = &mut *waiting;
-    if !source.world_stands() {
-        (*looked, *fire) = (0, false);
-    } else {
-        if looked.is_multiple_of(64) {
-            *fire = data.as_ref().is_some_and(|d| {
-                let lit = |m: sim::MatId| {
-                    let m = d.tables.mat(m);
-                    m.is_some_and(|m| m.tags.contains(sim::tables::MatTags::IGNITER))
-                };
-                source.cells().iter().any(|c| lit(c.mat))
-            });
-        }
-        *looked += 1;
-    }
-    let bits =
-        u32::from(hot) * WorldParams::FULL_TIDE + u32::from(*fire) * WorldParams::WAITING_FIRE;
     for (_, handle) in &board {
         let Some(current) = materials.get(&handle.0) else {
             continue;
         };
         let flags = current.params.misc.z as u32;
-        let next = (flags & !(WorldParams::FULL_TIDE | WorldParams::WAITING_FIRE)) | bits;
+        let next = (flags & !WorldParams::FULL_TIDE) | (u32::from(hot) * WorldParams::FULL_TIDE);
         if (current.biome != biome || flags != next)
             && let Some(mut m) = materials.get_mut(&handle.0)
         {
@@ -647,7 +623,6 @@ fn refresh_actors(
     }
     actors.size = source.size();
     actors.artificers = source.artificers();
-    source.leaders(&mut actors.leaders);
     // Only the running match has a player to draw ahead of the room; a replay has its own ids.
     if matches!(*source, WorldSource::Match(_)) && !crate::replay::is_active() {
         actors.own_pose = crate::play::with_net(|n| {

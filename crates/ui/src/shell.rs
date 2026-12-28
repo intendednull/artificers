@@ -43,9 +43,6 @@ const MAX_CASCADE: usize = 256;
 
 /// Lobby and transport service.
 pub trait RoomService {
-    fn watch(&mut self, _code: &RoomCode, _name: &str) -> Vec<UiAction> {
-        vec![UiAction::JoinFailed(proto::ErrorCode::CannotWatch)]
-    }
     fn create(&mut self, name: &str, mode: MatchMode, transport: RoomTransport) -> Vec<UiAction>;
     fn join(&mut self, code: &RoomCode, name: &str) -> Vec<UiAction>;
     fn lobby(&mut self, op: &LobbyOp) -> Vec<UiAction>;
@@ -167,8 +164,7 @@ impl LoopbackParty {
                     PartyServerMsg::Error { code } => {
                         actions.push(UiAction::Party(PartyUiEvent::Error(code)));
                     }
-                    PartyServerMsg::WatchProof { .. }
-                    | PartyServerMsg::ActivityResolved { .. }
+                    PartyServerMsg::ActivityResolved { .. }
                     | PartyServerMsg::Draining
                     | PartyServerMsg::Pong => {}
                 }
@@ -837,7 +833,7 @@ impl ScriptedSim {
                 *d += 12;
             }
         }
-        // Scripted: 2 turns, ticking down at the caster's own intro (so `1 turn` next turn).
+        // Scripted: 2 turns, ticking down at the caster's own intro (so `CD: 1` next turn).
         if let Some(cds) = self.cooldowns.get_mut(usize::from(seat))
             && let Some(c) = cds.get_mut(usize::from(wand))
         {
@@ -862,14 +858,10 @@ impl ScriptedSim {
                 spell_name: format!("Spell {}", u16::from(wand) + 1),
                 rune_chain: "Spark Bolt".into(),
                 damage: 12,
-                self_damage: 0,
-                indirect: Some(Default::default()),
                 chain: 1,
                 knockouts: 0,
-                is_archived: false,
                 is_ultimate: false, // The scripted service always casts one unmodified spark bolt.
                 is_local: self.local == Some(SeatId(seat)),
-                crushed_self: 0,
             },
         );
         self.enter(TurnPhase::Retreat);
@@ -911,7 +903,6 @@ impl SimService for ScriptedSim {
                     is_active: i == 0,
                     lives: None,
                     down: false,
-                    leads: false,
                 })
                 .collect(),
             ..HudFacts::default()
@@ -960,18 +951,9 @@ impl SimService for ScriptedSim {
                 is_active: true,
                 lives: None,
                 down: false,
-                leads: false,
             }],
             ..HudFacts::default()
         };
-    }
-
-    fn sandbox_op(&mut self, op: crate::SandboxOp) {
-        match op {
-            crate::SandboxOp::WalkDummies(on) => self.facts.walking_dummies = on,
-            crate::SandboxOp::Reset => self.facts.walking_dummies = false,
-            _ => {}
-        }
     }
 
     fn act(&mut self, act: Act) {
@@ -1022,7 +1004,6 @@ impl SimService for ScriptedSim {
                 env_damage: 0,
                 self_damage: 0,
                 kos: 0,
-                stolen: 0,
             })
             .collect();
         let total_ticks = self.total_ticks.max(600);
@@ -1048,7 +1029,6 @@ impl SimService for ScriptedSim {
             cast_log: cast_log.clone(),
         });
         vec![UiAction::MatchOver(Box::new(PostMatchFacts {
-            gave_up: false,
             outcome: Some(winner.map_or(Outcome::Draw, Outcome::Win)),
             rows,
             highlight: Some("Graceful Exit: conceded with dignity".into()),
@@ -1442,7 +1422,6 @@ impl<R: RoomService, S: Storage, M: SimService, P: PartyService> HeadlessShell<R
                 mode,
                 transport,
             } => q.extend(self.rooms.create(&name, mode, transport)),
-            UiEffect::WatchRoom { code, name } => q.extend(self.rooms.watch(&code, &name)),
             UiEffect::JoinRoom { code, name } => q.extend(self.rooms.join(&code, &name)),
             UiEffect::Lobby(op) => {
                 if let LobbyOp::SetLevel(doc_hash) = &op

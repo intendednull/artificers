@@ -6,6 +6,3 @@ node_modules/
 /tests/out/
 *.log
 /deploy/stage/
-
-# Compiled Python
-__pycache__/

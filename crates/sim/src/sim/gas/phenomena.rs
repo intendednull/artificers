@@ -7,7 +7,6 @@ use crate::sim::Sim;
 use crate::sim::ca::{cell_rng, tick_key};
 use crate::sim::spell::{Node, VORTEX_MAX_RADIUS, VORTEX_MAX_STRENGTH};
 use crate::sim::stamp::{StampRule, StampShape};
-use crate::tables::VaporChannel;
 use crate::{GasSpecies, MatId, Phase, Px, RestoreError, Tables, TurnPhase};
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +26,7 @@ pub(in crate::sim) struct Infusion {
     // The dominant carrier travels with the same advection as its material.
     watch: Option<u32>,
     /// Air means an untyped or legacy cloud.
-    pub(super) element: MatId,
+    element: MatId,
     deposit: Option<MatId>,
     /// An elemental film settles more slowly than deliberate construction.
     settles: bool,
@@ -60,10 +59,6 @@ impl Infusion {
     /// The source of a sustained cloud keeps its mark while the reserve lasts.
     pub(super) fn held(self) -> bool {
         self.hold > 0
-    }
-
-    pub(super) fn is_mist(self) -> bool {
-        self.species == Some(Vapor::Reactive(GasSpecies::Brine))
     }
 
     fn travels(self) -> bool {
@@ -116,9 +111,6 @@ struct Anchor {
 pub(in crate::sim) struct Phenomena {
     /// Empty until a cloud with special properties is emitted.
     pub(super) clouds: Vec<Infusion>,
-    /// What the mist (`Brine`) in each cell is made of, whatever else is in the cell: air for none, or for one
-    /// without an element. Empty until a mist with an element is emitted.
-    pub(super) mists: Vec<MatId>,
     anchors: Vec<Anchor>,
 }
 
@@ -147,12 +139,6 @@ impl Phenomena {
                     || a.share == 0
             })
             || (!self.clouds.is_empty() && self.clouds.len() != GAS_N)
-            || (!self.mists.is_empty() && self.mists.len() != GAS_N)
-            || self.mists.iter().any(|&m| {
-                let form = tables.reactions.field.form(m);
-                m != MatId::AIR
-                    && form.is_none_or(|f| f.channel != VaporChannel::Heavy || f.element != m)
-            })
             || self.clouds.iter().any(|c| {
                 c.hold > MAX_DURATION * TICKS_PER_TURN
                     || tables.mat(c.element).is_none()
@@ -286,44 +272,6 @@ impl GasField {
             self.cloud_tmp[i] = Infusion::default();
         }
     }
-}
-
-impl Phenomena {
-    /// What the mist in cell `i` is made of.
-    pub(super) fn mist(&self, i: usize) -> MatId {
-        self.mists.get(i).copied().unwrap_or(MatId::AIR)
-    }
-
-    /// `amount` of a mist of `element` came to the `had` in cell `i`. It names the cell if it is at least half as
-    /// much, as a new cloud does.
-    pub(super) fn add_mist(&mut self, i: usize, element: MatId, amount: i32, had: i32) {
-        if amount <= 0 || amount < had / 2 {
-            return;
-        }
-        if element != MatId::AIR && self.mists.is_empty() {
-            self.mists.resize(GAS_N, MatId::AIR);
-        }
-        if let Some(m) = self.mists.get_mut(i) {
-            *m = element;
-        }
-    }
-}
-
-/// The element that most of the mist in a cell comes from, given the parts that flow into it (`from`) and what it
-/// was (`own`). Parts of one element count together. Of equal ones the cell keeps its own, and otherwise the lower
-/// material number wins. All parts are from before the tick, so neither the order in which cells are visited nor
-/// the side that a part comes from matters.
-pub(super) fn most_of(own: MatId, from: [(MatId, i32); 5]) -> MatId {
-    let mut best = (0, own);
-    for (element, _) in from {
-        let all = from.iter().filter(|p| p.0 == element);
-        let sum: i64 = all.map(|p| i64::from(p.1)).sum();
-        let tied = sum == best.0 && best.1 != own && (element == own || element < best.1);
-        if sum > best.0 || tied {
-            best = (sum, element);
-        }
-    }
-    best.1
 }
 
 impl Sim {
@@ -656,21 +604,6 @@ impl Sim {
         changes
     }
 
-    /// While the world stands a field only counts its turns, at the start of each.
-    pub(super) fn count_field_turn(&mut self) {
-        let turn = &self.state.turn;
-        if turn.phase != TurnPhase::TurnIntro || turn.ticks_in_phase != 0 {
-            return;
-        }
-        if let Some(g) = self.state.gas.as_mut() {
-            g.sustain(true);
-            g.effects.anchors.retain_mut(|a| {
-                a.left = a.left.saturating_sub(1);
-                a.left != 0
-            });
-        }
-    }
-
     pub(super) fn step_phenomena(&mut self, lava: MatId) {
         let turn = &self.state.turn;
         let advance = turn.phase == TurnPhase::Sandbox
@@ -750,8 +683,7 @@ mod tests {
                 sim.active_phenomena()
                     .all(|a| a.total == 14 && a.left == remaining)
             );
-            let turn = sim.turn().turn;
-            while sim.turn().turn == turn {
+            for _ in 0..4 {
                 sim.tick(crate::TickInput::default(), &mut vec![]);
             }
         }

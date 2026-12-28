@@ -288,9 +288,6 @@ pub enum EventKey {
     MatchEnded,
     /// A Terrain-Flux stamp began (`Fill`, `Erase`, `Shatter`, `Transmute`); `variant` is `MatId`.
     Stamp(StampKind),
-    /// The last support of a suspended structure gave way.
-    SupportLost,
-    FoundryBell,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

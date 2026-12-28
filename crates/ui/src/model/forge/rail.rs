@@ -7,8 +7,19 @@ use std::ops::Range;
 /// The row of sockets a legacy fixture always has.
 const SOCKETS: usize = 5;
 
-/// The most groups that a phone shows beside the two arrows. A narrow one has room for fewer.
-const PHONE_GROUPS: usize = 6;
+/// How many groups show beside the two arrows. A phone's stay 44 px wide, for a finger.
+fn window(layout: crate::LayoutMode) -> usize {
+    match layout {
+        crate::LayoutMode::Desktop => 8,
+        crate::LayoutMode::CompactTouch => 6,
+    }
+}
+
+/// Without the arrows there is room for one more.
+pub(super) fn visible_len(layout: crate::LayoutMode, len: usize) -> usize {
+    let most = window(layout);
+    if len <= most + 1 { len } else { most }
+}
 
 pub(super) fn id<'a>(t: &'a sim::Tables, r: &ModuleRef) -> &'a str {
     t.modules
@@ -224,53 +235,10 @@ pub(super) fn launch_readout(
 }
 
 impl UiModel {
-    /// How many groups show beside the two arrows. A phone's stay 44 px wide, for a finger.
-    fn window(&self) -> usize {
-        match self.layout {
-            crate::LayoutMode::Desktop => 8,
-            crate::LayoutMode::CompactTouch => PHONE_GROUPS - usize::from(self.forge.rail_short),
-        }
-    }
-
-    /// How many of `len` show. Without the arrows there is room for more: a phone's are as wide as
-    /// two groups.
-    pub(super) fn visible_len(&self, len: usize) -> usize {
-        let most = self.window();
-        let all = match self.layout {
-            crate::LayoutMode::Desktop => most + 1,
-            crate::LayoutMode::CompactTouch => (most + 2).min(PHONE_GROUPS + 1),
-        };
-        if len <= all { len } else { most }
-    }
-
-    /// The number of groups that this phone has room for beside both arrows.
-    pub fn set_rail_room(&mut self, groups: usize) {
-        let short = PHONE_GROUPS.saturating_sub(groups).min(PHONE_GROUPS - 1) as u8;
-        if short == self.forge.rail_short {
-            return;
-        }
-        self.forge.rail_short = short;
-        self.fit_rail();
-        self.bump_view();
-    }
-
-    /// After a change of the window: it ends with the rail, and the selected rune stays in view.
-    pub(in crate::model) fn fit_rail(&mut self) {
-        self.clamp_window();
-        if let Some(raw) = self.forge.slot {
-            self.focus_rune(raw.into());
-        }
-    }
-
     pub(super) fn rail_groups(&self) -> Vec<Range<usize>> {
         self.book_on_rail()
             .slot(self.forge.spell)
             .map_or_else(Vec::new, |(s, _)| groups(&self.cat.tables, &s.0))
-    }
-
-    /// Number of groups of the open spell.
-    pub fn rail_len(&self) -> usize {
-        self.rail_groups().len()
     }
 
     pub(super) fn focus_rune(&mut self, raw: usize) {
@@ -278,9 +246,8 @@ impl UiModel {
         if let Some(ordinal) = groups.iter().position(|g| g.contains(&raw)) {
             self.forge.slot = u8::try_from(groups[ordinal].start).ok();
             let len = window_len(&self.cat.tables, &groups);
-            let width = self.visible_len(len);
-            // The open end comes along with the last rune, unless there is room for one only.
-            let end = if ordinal + 1 == groups.len() && width > 1 {
+            let width = visible_len(self.layout, len);
+            let end = if ordinal + 1 == groups.len() {
                 len
             } else {
                 ordinal + 1
@@ -296,11 +263,11 @@ impl UiModel {
 
     fn clamp_window(&mut self) {
         let len = window_len(&self.cat.tables, &self.rail_groups());
-        self.forge.start = self.forge.start.min(len - self.visible_len(len));
+        self.forge.start = self.forge.start.min(len - visible_len(self.layout, len));
     }
 
     pub(super) fn shift_window(&mut self, forward: bool) {
-        let page = (self.window() as i32 - 1).max(1);
+        let page = window(self.layout) as i32 - 1;
         self.scroll_rail(if forward { page } else { -page });
         self.forge.slot = None;
     }

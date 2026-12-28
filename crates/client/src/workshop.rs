@@ -459,7 +459,6 @@ impl Workshop {
             "epoch": session.map_or(0,HubSession::epoch),
             "peers": actors.iter().filter(|a|a.seat.is_some()).count(),
             "dummy_count": actors.iter().filter(|a|a.seat.is_none() && a.alive).count(),
-            "dummy_x": actors.iter().filter(|a|a.seat.is_none() && a.alive).map(|a|a.pos.x).collect::<Vec<_>>(),
             "casts":session.map_or(0,HubSession::observed_casts), "hashes":hashes, "snapshot_joins":l.snapshots
         }))
     }

@@ -57,13 +57,10 @@ const ROOM: &str = "ABC123";
 
 impl World {
     fn new() -> World {
-        Self::with_kind(RoomKind::Relay)
-    }
-    fn with_kind(kind: RoomKind) -> World {
         let mut n = 0u8;
         World {
             host: RoomHost::new(
-                RoomConfig::new(RoomCode(ROOM.into()), kind),
+                RoomConfig::new(RoomCode(ROOM.into()), RoomKind::Relay),
                 Box::new(move || {
                     n = n.wrapping_add(1);
                     [n; 16]
@@ -115,20 +112,14 @@ impl World {
     }
 
     fn step(&mut self) {
-        self.step_holding(None);
-    }
-
-    fn step_holding(&mut self, held: Option<usize>) {
         self.now += 16;
         for t in self.pending.borrow_mut().drain(..) {
             self.host.accept(t).unwrap();
         }
         self.host.pump(self.now);
-        for (i, (s, _, rng, evs)) in self.clients.iter_mut().enumerate() {
+        for (s, _, rng, evs) in &mut self.clients {
             s.pump(self.now);
-            if Some(i) != held {
-                play_frame(s, rng);
-            }
+            play_frame(s, rng);
             evs.extend(s.drain_events());
         }
     }
@@ -188,7 +179,7 @@ impl World {
 
 #[test]
 fn lobby_start_play_reconnect_and_converge() {
-    let mut w = World::with_kind(RoomKind::Local);
+    let mut w = World::new();
     let a = w.join("Ada", Role::Player);
     let b = w.join("Bo", Role::Player);
     let c = w.join("Cy", Role::Player);
@@ -890,7 +881,6 @@ impl SnapshotEndpoint {
             seat: donor.then_some(SeatId(0)),
             token: None,
             lobby,
-            log_end: u32::MAX,
             log_from: self.session.lockstep().map_or(0, |ls| ls.next_seq()),
         });
         self.send(ServerMsg::Blob {
@@ -1243,7 +1233,6 @@ fn open_reconnect_beyond_ring_gates_the_old_world_as_soon_as_welcome_arrives() {
         seat: None,
         token: None,
         lobby,
-        log_end: u32::MAX,
         log_from: next + proto::LIVE_LOG_RING_BUNDLES as u32 + 1,
     });
     // A Welcome by itself is a legal WebSocket poll. No map or SnapshotPending yet.
@@ -1293,7 +1282,6 @@ fn open_map_interrupted_before_start_reassembles_from_offset_zero_after_reconnec
         token: None,
         lobby: lobby.clone(),
         log_from: 0,
-        log_end: u32::MAX,
     };
     let prefix = ServerMsg::Blob {
         hash,
@@ -1352,7 +1340,7 @@ fn open_in_ring_resume_updates_art_and_re_equipping_a_pruned_skin_restores_it() 
         .unwrap();
     w.s(owner).start_open_session().unwrap();
     w.steps(8);
-    let watcher = w.join("Observer", Role::Player);
+    let watcher = w.join("Observer", Role::Spectator);
     w.steps(60);
     assert!(w.s(watcher).blobs().get(old).is_some());
 
@@ -1467,328 +1455,5 @@ fn open_receiver_keeps_the_level_but_bounds_art_without_a_roster_update() {
     assert!(
         sent.iter().filter(|&&h| blobs.get(h).is_some()).count()
             <= usize::from(proto::MAX_SEATS) + 1
-    );
-}
-
-#[test]
-fn a_live_match_ends_during_catch_up_and_the_last_seconds_play_normally() {
-    let mut w = World::new();
-    w.join("Ada", Role::Player);
-    w.join("Bo", Role::Player);
-    w.steps(3);
-    let mut cfg = MatchConfig::duel();
-    cfg.mode = MatchMode::Live;
-    w.s(0).lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
-    w.steps(3);
-    w.lobby_ready();
-    w.s(0).want_watch_ticket().unwrap();
-    w.s(0).lobby_op(LobbyOp::Start).unwrap();
-    w.steps(1950);
-    let ticket = w
-        .events(0)
-        .iter()
-        .find_map(|e| match e {
-            SessionEvent::WatchTicket(k) => Some(k.clone()),
-            _ => None,
-        })
-        .unwrap();
-    let key = proto::WatchKey([7; 16]);
-    assert_eq!(w.host.set_watch_key(&ticket, key.clone()), 200);
-    let viewer = w.join("Mara", Role::Spectator);
-    w.s(viewer).watch();
-    w.steps(4);
-    let code = RoomCode(ROOM.into());
-    let nonce = w.s(viewer).watch_challenge().unwrap();
-    let member = proto::MemberId(1);
-    w.s(viewer).answer_watch(
-        &code,
-        nonce,
-        member,
-        "Mara".into(),
-        key.sign(&code, nonce, member, "Mara").unwrap(),
-    );
-    // Keep draining the socket but give playback no CPU until the room is gone.
-    for _ in 0..1800 {
-        w.step_holding(Some(viewer));
-    }
-    assert_eq!(w.host.room().phase(), RoomPhase::Over);
-    assert_eq!(w.s(viewer).state(), &SessionState::Ended);
-    assert!(w.s(viewer).watch_backlog().is_some());
-    let mut normal = 0;
-    let mut fast = 0;
-    for _ in 0..500 {
-        let s = w.s(viewer);
-        let ls = s.lockstep().unwrap();
-        if ls.outcome().is_some() {
-            break;
-        }
-        let (ticks, catchup) = s.closing_trial(ls.live_buffered_ticks(), 1).unwrap();
-        if catchup {
-            fast += 1;
-        } else {
-            assert_eq!(ticks, 1);
-            assert!(s.watch_backlog().is_none());
-            normal += 1;
-        }
-        s.lockstep_mut()
-            .unwrap()
-            .advance(ticks.min(128), &mut vec![]);
-    }
-    assert!(fast > 0);
-    assert!(
-        (178..=180).contains(&normal),
-        "{normal} ticks at normal speed"
-    );
-    let expected = w.s(0).lockstep().unwrap().live_hash_trail().to_vec();
-    let ls = w.s(viewer).lockstep().unwrap();
-    assert!(ls.outcome().is_some());
-    assert_eq!(ls.live_hash_trail(), expected);
-}
-
-#[test]
-fn a_live_viewer_resumes_once_after_a_move_reages_the_ring() {
-    let mut w = World::new();
-    w.join("Ada", Role::Player);
-    w.join("Bo", Role::Player);
-    w.steps(3);
-    let mut cfg = MatchConfig::duel();
-    cfg.mode = MatchMode::Live;
-    w.s(0).lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
-    w.steps(3);
-    w.lobby_ready();
-    w.s(0).want_watch_ticket().unwrap();
-    w.s(0).lobby_op(LobbyOp::Start).unwrap();
-    w.steps(4);
-    let ticket = w
-        .events(0)
-        .iter()
-        .find_map(|e| match e {
-            SessionEvent::WatchTicket(k) => Some(k.clone()),
-            _ => None,
-        })
-        .unwrap();
-    let key = proto::WatchKey([7; 16]);
-    assert_eq!(w.host.set_watch_key(&ticket, key.clone()), 200);
-    let viewer = w.join("Mara", Role::Spectator);
-    w.s(viewer).watch();
-    let code = RoomCode(ROOM.into());
-    let prove = |w: &mut World| {
-        let nonce = w.s(viewer).watch_challenge().unwrap();
-        let member = proto::MemberId(1);
-        w.s(viewer).answer_watch(
-            &code,
-            nonce,
-            member,
-            "Mara".into(),
-            key.sign(&code, nonce, member, "Mara").unwrap(),
-        );
-        w.steps(4);
-        assert_eq!(w.s(viewer).state(), &SessionState::Playing);
-    };
-    w.steps(4);
-    prove(&mut w);
-    w.steps(500);
-    let tick = |w: &mut World| w.s(viewer).lockstep().unwrap().sim().tick_count();
-    let before = tick(&mut w);
-    assert!(before > 120);
-    let room = RoomCore::import(
-        RoomConfig::new(code.clone(), RoomKind::Relay),
-        &w.host.room().export(w.now),
-        w.now,
-    )
-    .unwrap();
-    w.host.close_all();
-    w.host = RoomHost::from_room(room, Box::new(|| [91; 16]));
-    w.steps(130);
-    prove(&mut w);
-    w.steps(150);
-    assert_eq!(tick(&mut w), before);
-    w.steps(200);
-    assert!(tick(&mut w) > before);
-    let hashes = w.s(viewer).lockstep().unwrap().live_hash_trail().to_vec();
-    assert!(hashes.len() >= 3);
-    assert!(
-        w.s(0)
-            .lockstep()
-            .unwrap()
-            .live_hash_trail()
-            .starts_with(&hashes)
-    );
-    assert_eq!(
-        w.events(viewer)
-            .iter()
-            .filter(|e| matches!(e, SessionEvent::Started))
-            .count(),
-        1
-    );
-}
-
-#[test]
-fn proved_watcher_reconnects_without_casting_a_vote() {
-    let mut w = World::new();
-    w.join("Ada", Role::Player);
-    w.join("Bo", Role::Player);
-    w.steps(3);
-    w.lobby_ready();
-    w.s(0).want_watch_ticket().unwrap();
-    w.s(0).lobby_op(LobbyOp::Start).unwrap();
-    w.steps(4);
-    let ticket = w
-        .events(0)
-        .iter()
-        .find_map(|e| {
-            if let SessionEvent::WatchTicket(k) = e {
-                Some(k.clone())
-            } else {
-                None
-            }
-        })
-        .unwrap();
-    let key = proto::WatchKey([7; 16]);
-    assert_eq!(w.host.set_watch_key(&ticket, key.clone()), 200);
-    let id = w.join("Mara", Role::Spectator);
-    w.s(id).watch();
-    let room = RoomCode(ROOM.into());
-    let member = proto::MemberId(1);
-    for retry in [false, true] {
-        if retry {
-            w.cut(id);
-            w.steps(130);
-        }
-        w.steps(4);
-        let nonce = w
-            .events(id)
-            .iter()
-            .rev()
-            .find_map(|e| {
-                if let SessionEvent::WatchChallenge(n) = e {
-                    Some(*n)
-                } else {
-                    None
-                }
-            })
-            .unwrap();
-        w.s(id).answer_watch(
-            &room,
-            nonce,
-            member,
-            "Mara".into(),
-            key.sign(&room, nonce, member, "Mara").unwrap(),
-        );
-        w.steps(10);
-        assert_eq!(w.s(id).state(), &SessionState::Playing);
-        assert!(w.s(id).token().is_none());
-        assert!(w.s(id).lobby_op(LobbyOp::Start).is_err());
-    }
-    w.play_until_over(50_000);
-    w.assert_converged();
-}
-
-/// Somebody who didn't open the room asks for the ticket. The refusal costs them nothing.
-#[test]
-fn a_refused_ticket_does_not_end_the_match_for_a_player() {
-    let mut w = World::new();
-    w.join("Ada", Role::Player);
-    let b = w.join("Bo", Role::Player);
-    w.steps(3);
-    w.lobby_ready();
-    w.s(0).lobby_op(LobbyOp::Start).unwrap();
-    w.steps(4);
-    w.s(b).want_watch_ticket().unwrap();
-    w.steps(4);
-    assert!(
-        w.events(b)
-            .contains(&SessionEvent::Error(ErrorCode::CannotWatch))
-    );
-    w.cut(b);
-    w.steps(130);
-    assert_eq!(w.s(b).state(), &SessionState::Playing);
-}
-
-/// The party asked for patience, then the room can't be reached for a while.
-#[test]
-fn a_waiting_friend_does_not_connect_without_a_pause() {
-    let tries = Rc::new(Cell::new(0usize));
-    let tries2 = Rc::clone(&tries);
-    let connect = Box::new(move || {
-        tries2.set(tries2.get() + 1);
-        let gone = TransportEvent::Closed(CloseReason::Error("502".into()));
-        if tries2.get() == 1 {
-            let nonce =
-                TransportEvent::Message(encode(&ServerMsg::WatchChallenge { nonce: [1; 16] }));
-            Scripted([TransportEvent::Open, nonce].into())
-        } else {
-            Scripted([gone].into())
-        }
-    });
-    let mut s: Session<Scripted, FakeSim, FakeFactory> = Session::new(
-        SessionConfig::new(
-            RoomCode(ROOM.into()),
-            "Mara",
-            Role::Spectator,
-            7,
-            TransportKind::Relay,
-        ),
-        connect,
-        FakeFactory::default(),
-    );
-    s.watch();
-    let mut now = 0;
-    while now < 14_000 {
-        s.pump(now);
-        if now == 160 {
-            assert!(s.watch_challenge().is_some());
-            s.watch_busy();
-        }
-        now += 16;
-    }
-    assert!(tries.get() < 10, "{} connections in 14 s", tries.get());
-}
-
-#[test]
-fn a_busy_watch_queue_retries_at_two_four_and_eight_seconds() {
-    let attempts = Rc::new(Cell::new(0));
-    let calls = Rc::clone(&attempts);
-    let connector = Box::new(move || {
-        calls.set(calls.get() + 1);
-        Scripted(
-            [
-                TransportEvent::Open,
-                TransportEvent::Message(encode(&ServerMsg::Error {
-                    code: ErrorCode::RateLimited,
-                })),
-                TransportEvent::Closed(CloseReason::Remote),
-            ]
-            .into(),
-        )
-    });
-    let mut s: Session<Scripted, FakeSim, FakeFactory> = Session::new(
-        SessionConfig::new(
-            RoomCode(ROOM.into()),
-            "Mara",
-            Role::Spectator,
-            7,
-            TransportKind::Relay,
-        ),
-        connector,
-        FakeFactory::default(),
-    );
-    s.watch();
-    for (now, n) in [
-        (0, 1),
-        (1999, 1),
-        (2000, 2),
-        (5999, 2),
-        (6000, 3),
-        (13999, 3),
-        (14000, 4),
-        (18000, 4),
-    ] {
-        s.pump(now);
-        assert_eq!(attempts.get(), n);
-    }
-    assert_eq!(
-        s.state(),
-        &SessionState::Failed(Failure::Refused(ErrorCode::RateLimited))
     );
 }

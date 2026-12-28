@@ -9,169 +9,11 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**SIM 46, room protocol 11** is assembled and being checked, not released. The rules are in [the design](creative-design.md), sections 1 and 2.5.
+**On top of v0.42.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
-- **A second way to play a Live Trial, chosen by the host** (working name "Crown Hunt"; the name stands in one place, `WORDS` in `crates/ui/src/model/live_mode.rs`). Everybody has three lives. With three or more players, whoever is ahead wears a crown, and a rival with fewer lives
-  who knocks them out takes one of theirs. Standing still wins less often: 11% among four bots, where 25% is even and the standard rules give 46% ([measurements](playtest/live-leader.md)). The standard rules stay the default and play as before.
-- **A crush counts for somebody.** In turns the summary and the cast log give a falling piece to the last cast, in a Live Trial to the last rival who hurt the victim within five seconds. In the new mode such a crush can take a life. The simulation still names nobody.
-- **Softer links in the metal chains** of the Forge, the Reliquary, the Spire and the Foundry's four lamps: visible rope between the metal. Rope can be cut, plain metal holds. The bell's wooden neck stands free.
-- **48 pieces instead of 46:** the Apothecary's two upper shelves can fall. The two lower ones, where players can start, hang from a metal chain and stay. Replays on the five changed maps find the old versions among the former levels.
-- **Every piece comes down with real spells** (`crates/harness/tests/pieces_come_down.rs`): with at least two of the five ready-made books, in at most four casts, by a player who stands on the ground, in the map's own gravity and without wind. One cast is enough for 30 of the 48 with either book found;
-  the slowest three need three casts with one of the two: the Orchard's inner fruits and the Foundry's western oil lamp. On the maps of v0.45.0 the test fails for the Foundry's lamps and the Forge's cooling tanks.
-- **Saved replays of the new mode tell the same story** (`crates/client/src/play/tests/leader_replay.rs`): a trial in which a crush takes a life, and one between three bots, come back from their files with the same events at the same ticks, the same end, summary, lives and cast log.
-- **A relay test failed now and then** (`handoff_wait.rs`): it forbade the short moment in which a moving room is registered on both servers. The test was wrong, not the relay.
-
-**On top of v0.45.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
-
-- **Saved Live Trial replays play from the first tick to the last.** Before, they ran no ticks, and the file lost the start of a longer trial. Files and codes open again in the game. A replay is offered only for a finished trial with a result,
-  and saved or shared only if the game's own import would accept it; a match too long for that can still be watched on the spot.
-- **On a phone the cast log says "Hold for details".** The explanation stays under the finger, and then long enough to read.
-- **The top bar of a Live Trial stays on one line on phones,** also while somebody chooses a respawn place, catches up or watches. It measures its texts with the font's own widths and leaves out lives, wind and clock, in that order, when they don't fit.
-- **Checks:** the full release checks passed on `672a392d` (run 52248091612): all eleven browser suites, the client and headless tests, lints, licences and the web build. Gemini 4 Neon reviewed the bar and found two faults, both fixed.
-  In the play-through, replays of duels and Live Trials matched the match as played, also from files and codes. The bar was measured on two phone sizes with cutouts. Chromium only, no real phone.
-
-**v0.45.0 (SIM 45, protocol 10)** was released on 2026-12-27: what hangs can fall, dummies that walk, and the result after a dropped connection. The rules are in [the design](creative-design.md), section 2.5.
-
-- **46 hanging pieces on twelve maps fall when their last support goes** ([rules, limits, checks and cost](playtest/falling-pieces.md)). Each is declared beside its map in `content/levels/<id>.pieces.json` and checked against it when the content is compiled. One connected part falls,
-  once, with its own contents; everything else without a hold crumbles. Moving cells stay in the ordinary grid, so shots, hazards, bots and hashes see them. A hit has the new cause `Crush`, no cap, and gives nobody credit. The outer fruits of the Orchard hang 12 px higher;
-  replays on the old map find it among the former levels.
-- **Metal chains hold against digging and explosions.** Of the pieces on metal, those in the Spire, the Reliquary, the Forge and the two lower vials on Gallows can be broken loose below the chain; the Foundry's four lamps need acid or Transmute. Softer links are planned for SIM 46.
-- **Practice dummies walk** when somebody switches it on, in a shared Lab for everyone. It turns at a wall and before an abyss, and walks down a drop it survives.
-- **Whoever reloads while a Live Trial ends learns the result:** hash votes carry the outcome, and the relay hands it on once enough players agree.
-- **One ending for everybody in a Live Trial.** A page that comes back too late frees its seat at once, and the others see that player as out. Somebody who returns after a split reads "This match couldn't be confirmed and ended without a result."; after a normal ending they get the result.
-  Tests cover a refusal among the last votes too (`crates/proto/tests/live_endings.rs`). A page that is still loading when the trial splits comes back by itself and reads the notice too; without a relay it still gets a room error.
-- **The Workshop on low phones:** preview and caption stay whole while a book is over budget, and picking a rune closes Swift's row.
-- **A relay test failed now and then** because it took the first of two players for the admin; it asks now.
-- **Easy's blunder check runs on the maps without pieces,** where its limits were set: 35 to itself in 100 turns, exactly the floor. With the pieces the same 72 duels give 32, with the same bot.
-- **Cost:** with everything on a map cut at once and six seats, the slowest tick at a quarter of the CPU speed takes 7 ms in the Foundry and 5.3 ms with five acid baths, typically. The simulation only, no real phone.
-- **Two reviews** (GPT-6.3 Astra and Gemini 4 Neon) raised nine points on earlier versions, all fixed, every fault with a test; both passed `655877bd`.
-- **Known:** a page that draws without a graphics card stands still for about a second at its first mist on the Belltower Foundry and Cinder Rail. The browser version before this one does the same. On a real card (RX 9070 XT, Vulkan and OpenGL) the next picture came after 10 to 18 ms in 8 of 8 rounds. See the backlog.
-- **Checks:** the full release checks passed on `f9207760` (run 52228435223): all eleven browser suites, the client and headless tests, native against web, replays, lints, licences and the web build. This commit adds docs only.
-
-**On top of v0.44.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
-
-- **A respawn choice survives a dropped connection.** If the connection cuts right after you pick where to come back, the page now repeats that choice until it's answered, instead of losing it and dropping you in at a random spot after eight seconds.
-- **The match summary and cast log say exactly what they count:** "self-hit: 10" reads the same to everybody, zeros are left out, and the cast log splits damage into "direct" and "indirect," the same way the summary already does.
-- **A friend's status is one word with a small sign,** everywhere it appears: Lab, Anvil, Mirror, Match and the rest. A friend in Practice gets a "join in" button, so people actually find out Practice can be shared.
-- **"Catching up" shows how far along it is,** a percentage, for a returning player and for someone watching alike.
-- **The comparison button in Try combos stays inside its frame** on the narrowest phones, even behind an open dialog; the book's name shortens before anything else does.
-- **Reloading the page returns a player to a Live Trial,** as long as the room still has the trial's start, about its first three minutes: the page replays it (0.6 s for 170 s with six seats, without a picture).
-  Before, only the first 30 s worked. Later than that needs a snapshot restore for Live Trials, as the Lab has (backlog).
-- **The relay's memory has a ceiling for everything it keeps:** 161 MiB resident with every pool full (256 MiB machine). Live history is kept in compact pages, 12 MiB for the server and 4 MiB for an address, and the
-  oldest pages go first, a Lab's before a trial's. Rooms move to a new server in turn, within 32 MiB on each side, and play on while they wait.
-- **"What did my spell do?" has an answer too.** The Workshop counts "Since this shot: 48", pools and burning included, on phones as well. The match summary says "79 damage, 53 indirect" (pools, fire, falls and the tide that
-  count for you), and the cast log splits every cast the same way: "2 direct + 4 indirect · self-hit: 10 direct". The log counts damage for a player's latest cast, so an older pool can count for a newer one.
-- **A trap goes off in the Workshop's preview:** the dummy walks into it after a moment (`ui_view/testbox/trap.rs`). In Practice it still stands still; walking there needs SIM 45.
-- **Whoever comes back too late reads why:** "It's too late to rejoin this match." While a page catches up, old casts, sounds and messages stay quiet; a hit missed in a drop of up to 3 s is still shown.
-- **While a book is over budget, every spell tab shows its points,** and the message points at them. They go once the book fits. On phones the points stand in place of "Spell 3", so no tab grows
-  (`points_on_the_spell_tabs_fit_every_workshop`). It comes from [the second evening](playtest/second-evening.md): what gets in the way of a spell of one's own.
-- **Liquid opens its choice of material when it is added,** as Element does. It starts as Water, whose jet hits for 5 and whose pool does nothing.
-- **The Workshop's buttons hold their words on the narrowest phones.** At 667 px "Emitters", "Triggers" and "Enhance" ran 1 to 8 px over their frames, and "+ Add" and "All 6" began below the edge. The sign of a filter now
-  stands above its word there, "Save + Duel" has two lines, and four books fit beside the target. Below 575 px of usable width one still swipes for the last books. Rune cards stand two in a row where three have no room for "Emitter 3+5 pts".
-- **No more boxes in explanations.** The top of "a Ball□s arc" has its apostrophe, and a test reads every explanation and names any sign that the font there can't draw.
-- **"Is my new one better?" has an answer.** In Try combos, My spell starts with the saved version beside the one being edited. Orders that are the same cast are gone.
-- **The card says who hits and how hard a hit throws:** "Ball hits 14 · Water hits 5" for rain, where "Peak hit 14" was the Ball's, and "Throws up to 450 px/s", measured against real shots (`crates/content/tests/throws.rs`).
-- **Every waiting spell shows the same hourglass and a number,** "26s" in a Live Trial and "5" in turns, Swift too. In Live a waiting spell looked almost like a ready one. The tooltip and the screen reader's text name the unit.
-- **Three friends' names in the Lab stay readable on a phone;** the third one stood under the Runic Simulator's sign.
-- **The phone's dock names spells so that one knows them.** A name that fits stays whole, a long one takes two lines, and two different names never get the same label. "Eye of the Storm" was "the".
-- **The Workshop says when two of a book's spells belong together:** "In Live: lights your charged mist" on the lightning, "Lightning lights it" on the mist, and only where the rules really do that.
-- **Numbers in a phone's headings can be read,** such as "Live Trial · 5 s behind": figures of 16 real pixels and more keep the heading font's own shape.
-- **A Live Trial can be watched too,** five seconds behind ([measurements](perf/2026-12-27-live-watch.md)). A viewer replays it from the start out of the room's own log, so no player's page does anything for them, and
-  input reaches the players as fast with eight viewers as with none. Watch is offered in the first 100 s of a trial on desktop and 90 s on a phone. Parties speak protocol 3, so every open page reloads once.
-- **The ready-made books are closer together** ([report](playtest/five-books.md)). Zephyr has Storm Dart, a bolt that lights its own Shock Fog. Vial and Volta wait longer for their quick attacks. Between Tactical Bots each
-  book wins 44 to 58% in Live Trials (36 to 74% before) and 41 to 67% in turns (35 to 75%). Copies that players saved stay as they are.
-- **Small figures can be told apart.** 2, 5 and 8 looked almost the same, so 120 health read as 180. Figures in small text are our own drawings now, on the letters' texture page; health and the turn timer are
-  bold. No box moved on 105 card screens and three lobbies, and a frame of a six-seat Live Trial makes 95 draw calls instead of 91.
-- **The Workshop's top row fits every phone.** Save, Back and all seven spell tabs stay whole and at least 44 px; where it gets tight, Combos, Export and Import stand behind "More".
-- **The explanation of a rune has an Add button** (`btn.craft.add_rune`), by tap, click and Enter, and opens the choice of material or variant as a second tap does. A first tap only explained the card, and what adds it stood in small print. Escape closes the explanation before it leaves the Workshop. The offer goes when the keyboard's focus moves to something else.
-- **A long wait says what it means in a match** and what shortens it: "Every 7th turn", then "About once a match · Cooldown −1: 4 pts". Measured in bot matches, a player has three to six turns whether two or six play
-  (`cargo run --release -p harness --example own_turns -- 0 32`), so one sentence holds for all: "Once or twice a match" for every 4th or 5th turn, "About once a match" above, nothing below.
-- **The lobby's measured tip stands in the match too,** in the first round, for a player who has never hit anybody on this device. It belongs to one seat and one shortcut with exactly that spell. Any first cast uses it up, and it goes when the player
-  leaves the starting place; a "Step in" holds for the measured step towards the rival.
-- **Whoever gave up reads "You gave up · the match goes on"** while the others play, instead of "No Contest". A match in turns offers to watch the rest; a Live Trial does not.
-- **A first Live Trial opens with "Everyone plays at once"** for three seconds, until this device has finished one. Its clock says "Lava in 1:27" and then "Lava rising". The camera's name is gone from the screen.
-- **A friend who reads the summary is "In Match" in the Lab,** not "Away", for up to two minutes or until they stand in the Lab again. That goes for whoever watched to the end, too. The party list still says "In Hub" for them.
-- **The words under friends' names in the Lab are current again.** Whatever changed while a match or a lobby covered the Lab was lost, and the label kept its old word or none. Bevy lays a `Text2d` out only if its camera saw one
-  in the frame before, and forgets an earlier change; a label that comes back asks again (`what_changed_while_the_lab_was_out_of_sight_is_drawn`).
-- **Watch and Join room never stand side by side** in the party window when messages cross; the room to join wins.
-- **A status and the red "!" stand on the health's line on a phone,** so the list of two players keeps its height. On the narrowest phones the lives of a Live Trial stand under the health bar.
-
-**v0.44.0 (SIM 44, protocol 9)** is live since 2026-12-27: clouds that keep their kind, drop-ins that land on solid ground, and what came to the browser since v0.43.0. The rules are in [the design](creative-design.md), section 2.4.
-
-- **A mist keeps its element** when steam or flame mixes in. A gas cell remembered only its main cloud, so the mist in it hurt as a nameless one: Choke on top, and Wet even from acid. Now each cell also holds the
-  element that most of its mist came from. Equal parts are settled without regard to order or side. It takes one byte per gas cell, only once there is such a mist, in the hash and in snapshots. In a test of 55 pairs of hazards nothing hurts any more that
-  the card doesn't name; before, 13 pairs did. `GasSnapshot::mist` gives it to the client.
-- **Acid and electric clouds lost that extra Choke.** A bot that stayed in its own electric fog lost 17 health and now loses 8. Measured, their numbers stay.
-- **A reaction blast takes 20 health (gunpowder took 30) and shoves a player once in a damage tick.** Before, every grain of a chain shoved, and the falls cost more health. It goes for Gunpowder, gas flashes and Slime with Flux or Electricity. The strongest
-  shove in the first 1/60 s that reaches a player counts, and Gunpowder throws players 2.5 times as hard, because one shove now does the work of a keg. Nothing new is stored. In 90 duels between the books of league round 4, nearly all with Gunpowder, knockouts on
-  the first turn fell from 18 to 7. At tables of four to six, eliminations on turn one fell from 10 to 1 in 180 matches. Powder still makes 82.5% of the knockouts between these books (86.4% before), and the one book without it wins 20 of 72 tables (16 before).
-  With the ready-made books nothing moved: the opener wins 203 of 352 decided duels (206 before), and none of 360 had a knockout on the first turn.
-- **A drop-in lands on ground that holds.** The room took any single cell for ground, and dropped a player through the shell of a broken jar into acid. Ground is now as wide as the body, three cells thick and without
-  anything harmful within 16 px. On all 15 maps with random damage, 0 of 360 landings hurt within three seconds after the shield (33 before), and 1 of 225 with much heavier damage (21 before). There are fewer places to choose from: 9.9 on average instead of 15.9 in ruined worlds.
-- **A bolt runs through the whole cloud again,** drawn from a render-only record of the sim (`Sim::recent_discharges`). Each player has one damage strip that updates, and a sign under the feet shows a hazard that waits
-  while its player aims. Cards and the A/B page add up kinds that can hit together, Wet and Oiled included; two mists show their rates without a sum.
-- **Books, watching, fairer duel starts, bots that vary their shots and the drop-in after five seconds** come to the desktop with this version. They are described below, as they reached the browser.
-- **The lobby's aiming tips are measured.** All 45 are fired from both starts on four seeds, up to 2° beside and with 4 points of power more or less, in the regular checks (`opening_tips`). Where no safe shot exists the card gives general advice.
-- **Checks:** the full release checks passed on `0a35d4bd` (run 52109000121): all eleven browser suites, the client and headless tests, lints and the web build. Replays and element map recorded again with the final rules.
-
-**On top of v0.43.0 in the browser** from 2026-12-27 (same `sim_id`, so no tag; desktop gets it with v0.44.0):
-
-- **One list of books, with room for 128** (2026-12-26). The Workshop opens with the five ready-made books, and every book can be changed, renamed, copied, moved and removed. An untouched
-  ready-made book follows changes to its recipes; an edited one is the player's own, and Reset or Add again brings the original back. The limit of 128 counts saved books, not untouched ready-made ones, and
-  comes from the profile format: an older client refuses a profile with more. An import is always a new book, and so is a shared spell or example that a ready-made book has no points left for. The equipped book is saved now, and the
-  Lab, the lobby and the Workshop agree on it. Order and equipped book are in profile field 6 ([format](handoff/profiles-spec.md)). Tested with profiles that the client before this one
-  wrote, and with that client opening and saving a list of 62 books: nothing was lost or reordered. Pictures and a reload with 3, 12 and 60 books: `ui-walk.mjs --books [--mobile]`.
-- **Who does nothing after a knockout drops in after five seconds,** at the safest place, and is told so before. Any key, pointer or touch keeps the full time to choose. A player who
-  never presses a key wins 36% of trials against two Easy Bots now (57% before; an even share is 33%).
-- **A name typed in the party form is kept** after a reload, and Create Room and Join Room show it.
-- **A turn-based room bounds its wait for the result of a forfeited turn.** After 45 seconds or more it goes on, and whoever hasn't answered can come back as after a lost connection.
-  A page that just came back gets the full time.
-- **Live bots vary their shots.** With seven equally priced Balls, Easy used 2.34 different spells a match before and 7 now, Tactical 5.78 and 7. With the ready-made books they already used nearly every spell they could aim. [The comparison](playtest/live-variety.md) includes strength, timing, mixing and lightning through mist.
-- **Three more duel starts move on their ledge.** On fresh seeds with 3° and 3 power points of aim error, opening wins per 100 games fell from 67 to 51
-  on Skyforge Aqueducts, 55 to 49 on Alchemist’s Cistern and 58 to 56 on Frozen Reliquary. Perfect aim still favours the opener on Skyforge and Cistern
-  (71–73%). Acid Catacombs, Belltower Foundry and Sunken Orchard keep their places. Both sides can still reach each other on turn one.
-  [Mirrored duels, 3v3, Live and replay checks](playtest/duel-starts.md).
-
-**v0.43.0 (SIM 43, protocol 9)** is live since 2026-12-27: a new rule for damage, livelier bots in Live Trials, and watching a match. The rules are in [the design](creative-design.md), section 2.4.
-
-- **Kinds of damage add up, and there is no limit on the total.** Twice a second (`sim::DAMAGE_TICK`), in every mode, the world can hit a player once with each
-  kind: Blast, Burn, Corrode, Shock, Choke. Of one kind the strongest hit counts, whatever the order. What a shot hits, its own blast, bolts and falls stay direct.
-  This replaces the limit of 100 on lingering damage and the cap of 20 for Fire and Ember.
-- **What a tick takes:** lava 6, acid 5, flame cloud 5, steam, acid mist and slime fog 4, fire 3, ember 2. Five seconds in lava and acid together take 110 of 120 health. The first try, lava 8 and acid 7,
-  took 150: with books full of such pools and exact aim, 136 of 360 duels had a knockout in the first turn. Now it is 24, and 6 with an aim error of 3 degrees and 3 points of power.
-- **An explosion is one hit.** A chain of gunpowder takes 30 a tick, flat. In 270 openings between Tactical Bots, most of whose books held Gunpowder, games with a knockout on the
-  first turn fell from 173 to 7.
-- **Mixing pays** ([report](playtest/damage-tuning.md)). At the same price and with the same delivery, acid and lava together beat the better of the two alone in all 96 shots on fresh seeds, by a quarter or
-  more in 84. Over whole matches a book of mixed pools wins 58.7% of the decided duels in turns with exact aim, 58.8% with an aim error, and 58.3% in Live Trials. Combinations that hit at once win
-  69.1%, 59.7% and 81.0%. With those, 85 of 360 duels have a knockout in the first turn with exact aim and 25 with the error.
-- **Going first did not clearly gain.** With ready-made books and the aim error the starting player wins 180 of 360 duels (188 on the old rules), without a knockout in the first turn. With exact aim it
-  was 243 (234), measured with flame clouds and steam one point higher.
-- **One cloud, one kind,** the one its colour tells. Until now almost all lightning damage in Live Trials (93%, 480 matches between bots) came from lightning that ran through
-  a cloud, 26 health a time and double when wet. Charged mist and its own pulse now take 2 a tick, a bolt cast through it 5, double when wet.
-- **The world has its own time in turns.** It runs for 300 ticks from each cast or pass, however long somebody thought. While they aim, powders and liquids settle; reactions, fire,
-  gas, lasting black holes and damage wait, and so does a fuse at rest. Mines keep watch, and a Gust Wave blows clouds away at once. A turn used to last 390 ticks of the world at least and up to 1,980. Whoever walks through a hazard while aiming is still hurt.
-  The full Lava Tide keeps its own clock, because it ends matches without a turn timer.
-- **Statuses hurt through their victim's own turn,** 1 health a tick, and fade at its end. Before, Burning took 10 at once as that turn began. Because it stays with the victim's own turn,
-  it doesn't grow with the number of players. Chilled, Wet and Oiled now last through that turn too, so Chilled slows its victim's walk.
-- **The Live Trial's budget counts woken cells.** On Sunken Orchard sand and fire ran at about a seventh of their speed. The woken cells are state now, hashed and in snapshots.
-- **On screen** each kind has its own colour and sign, and cards name what goes on hurting. `SimEvent::Damage::ticked` and `TickStats::damage_tick` tell the client what belongs together;
-  neither is stored or sent.
-- **Bots in Live Trials** move on foot, stay out of pits and find their way back to a fight ([how](handoff/live-trial.md)). They hold their fire for four seconds, and whoever hasn't cast for eight draws one of them,
-  five seconds later a second. Trials between bots in which nobody casts for eight seconds: 5 to 8%, a quarter of them before. A stand-in for a beginner wins 56% against two Easy Bots. Somebody who
-  never presses a key still wins too often; that needs a change to the rules (backlog).
-- **Watch your party play.** Friends who arrive late or sit out a turn-based match can watch from the Lab. Players see who’s watching. Drag to look around or follow each turn, then join the next room. If you forfeit while others play on, you can keep watching. When you reload, you and your bots wait until the whole match history has played before taking a turn.
-- **Checks:** the full release checks (run 52079442330). Replays and element map recorded again.
-
-**On top of v0.42.0 in the browser** (same `sim_id`, so no tag; desktop gets it with v0.43.0):
-
-- **You see your party in the Lab.** Every friend has their name overhead in their colour and a short status while they are busy, such as "Anvil". Friends in Practice or a
+- **You see your party in the Lab.** Every friend has their name overhead in their colour and a short status while they are busy, such as "Crafting". Friends in Practice or a
   match, with a hidden tab or offline are named ghosts by the portal; before, a hidden tab made a friend vanish after 30 seconds. The release checks walk three friends through
   it on desktop and phone.
-- **Reloading in a long turn-based match works.** The room sent its whole history at once, and in a match of more than about 250 inputs the relay then closed the connection as too slow, on
-  every try. It now sends portions, as Live already does (`crates/relay/tests/turn_late_join.rs`).
-- **The relay sends everything large in portions,** files and the state of a running world included, and what a room, a socket and an address may hold has a limit. A late joiner on
-  a slow line gets a busy world complete, and nobody waits for a slow reader (`crates/relay/tests/room_addresses.rs`, `crates/proto/tests/room_capacity.rs`).
-- **A press just under half a second no longer opens the explanation instead** on a phone that draws about ten frames a second. 1 of 320 presses did in the walk with three friends.
 
 **v0.42.0 (SIM 42, protocol 8)** is live since 2026-12-26. It holds these and everything the browser got since v0.41.0, listed below.
 
@@ -800,65 +642,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - Phase 1 editors (World Canvas, Pixel Wardrobe) ship minimal but functional so UI suites D and E
   pass on the prototype (Neon's recommendation, accepted by PM).
 
-## Closed without building
-
-- **Open books from before emitters as a draft over budget** (raised 2026-12-26, closed 2026-12-27). Practically nobody can still have one.
-  Browser saves belong to a web address, and the game moved to today's on 15 December with a new, empty profile. Emitters arrived on 20 December. So only
-  books saved in about five days before the first tagged release can exist, in a browser or a backup file. We don't count visitors, so this is an estimate: of the 41 feedback notes read by 19 December,
-  36 came from agents and 5 did not, all from one day. Nothing is lost: such books stay stored, travel with a backup, and the list, the profile page and a backup's preview say that they
-  can't be opened (`a_player_is_told_about_books_that_cannot_be_opened`). Look at this again if a player asks about that message. Converted spell by spell, where a book may cost 100 points:
-
-  | Book | Spells that convert | Points together |
-  | :--- | ---: | ---: |
-  | Ignis | 7 of 7 | 126 |
-  | Vial | 7 of 7 | 117 |
-  | Volta | 7 of 7 | 130 |
-  | Zephyr | 7 of 7 | 126 |
-  | Geoclast | 5 of 7 (not the two with metal) | 63 |
-
 ## Backlog
 
-- **Gust Wave covers part of the seventh spell on the smallest phones with cutouts** (2026-12-28). At 640x360 with 59 px on both sides it lies over 18 of the button's 44 px.
-- **Whoever gave up in a Live Trial still reads "the match goes on"** minutes after the trial has ended (2026-12-28).
-- **The mist's warm-up fits only maps 512 wide** (2026-12-27, measured). It runs behind the Lab, 512x288. Software drawing compiles the mist's shader again for a texture whose width isn't a power of two, so a page stops once at its first mist on the two maps of 768x432:
-  1.1 s on the Foundry and Cinder Rail, 0.05 s on Gallows Bridges. If somebody wants it: empty the three gas textures and warm up again while a match with another size loads (`gas_render.rs`). Drawing the empty mist with its switch on (`51f43a34`) doesn't help and wasn't merged. Not tested: phones, other cards, the desktop client.
-- **Jumping back in a replay can show a knockout early** (2026-12-27, by reading). The cast log filters its rows by the time of the cast, not of the knockout, so an earlier cast already carries the final count.
-- **What else may stop a page the first time it is drawn** (2026-12-27, from reading, not measured). The mist overlay's warm-up counts frames without asking whether its pipeline exists or the page is visible. Two parts of the world shader first run during play:
-  the full lava tide (`FEAT_FULL_TIDE`, at the first Sudden Death) and the look of fire that waits while somebody aims (`FEAT_WAITING_FIRE`). The recording that found the mist's stop would show these too.
-- **No test that a handoff is served by only one server at a time** (2026-12-28). `handoff_wait.rs` checks a moving room's *registration* — never on neither server (reading the sender before the receiver, so a straddling read can't fake a gap), counted on both only within one adopt round trip (measured well under one 2 ms sample on a loaded runner), and ending on the receiver — but it drives no players, so it can't directly observe that only one server *serves* the room during the window. That holds by code today: the sender awaits the handoff inside its room task's `tokio::select!` arm, accepting no joins during the window, and closes its sockets only after the ack that follows `rooms.remove`, while the receiver serves. A test that connects a client to each server during the window would make the exclusivity explicit.
-- **The cast log can miss all indirect damage on phones** (2026-12-27). In a real match all 106 points of damage dealt to others were indirect (pools, burning) and none of it reached the log; the explanation for why is correct but wasn't seen on the phone screen it was tested on. Worth a second look at where that explanation shows up on a phone.
-- **Try combos at 568x320 (very low screens): the price line of both cards spills slightly over the bottom edge** (2026-12-27). Cosmetic, outside the phone sizes we usually check.
-- **In the Lab, the "Tap · Runic Anvil" prompt can cover part of a friend's name** standing right next to it (2026-12-27). Cosmetic.
-- **Dragging a rune along the rail keeps Swift's row open** (2026-12-27). Selecting or adding a rune now closes the Swift utility row on low phones, but dragging an already-placed rune doesn't, so the Swift row can stay open over it. Cosmetic, very narrow case.
-- **Restore a Live Trial after its start has gone** (deferred). Keep replay first. A returning player missing history would need a verified snapshot.
-  The match factory needs Live versions of `encode_snapshot` and `restore_snapshot`, the original setup and files, and a contiguous tail from the agreed tick.
-  Add donor capability and decline to a future room protocol. Choose one visible, caught-up seated player with time and upload capacity to spare.
-  Clone at a 120-tick checkpoint, compress off the frame path and pace behind inputs. Earlier medium Wasm measurements took 3.7 ms to serialize and 8.2 ms to compress before cloning.
-  [Six busy seats at 1024×576](perf/2026-12-27-snapshot-size.md) peaked at 653,909 B in SIM 43, 62% of 1 MiB, or 5.2 s at 1 Mbit/s. Recheck late play on a slow phone.
-  Reuse one shared buffer per room, 8 MiB per server and 2 MiB per address or wider IPv6 prefix. Give returning players priority.
-  Bound inflation to 2.5 MiB. Validate the map, rules, seats, tick and majority hash. A duel with only one donor has no independent witness.
-  Mark partial scores and cast history, and disable incomplete replay export. A failed transfer must never reset the match.
-  Later, watchers could reuse a checkpoint after the relay holds its last byte for five seconds, with the same delay on metadata, tail and result.
-  Require a security review and compare play with zero and eight watchers, including a room move and a return at match end.
-- **Keep 180 seconds of history** ([six-seat measurements](https://github.com/intendednull/artificers/actions/runs/52188830797), SIM 44, Rust 1.97.1). With both inputs changing in each bundle, 180 / 240 / 300 s cost 432 / 576 / 720 KiB.
-  That fits 28 / 21 / 17 trials per server and 9 / 7 / 5 per address. A 300 s handoff with a built-in map took 664–672 kB. Older servers refused longer histories.
-  In Chromium at quarter CPU speed, six Tactical seats with extra health and Sudden Death off took 9–16 / 18–27 / 25–37 s to replay 60 / 120 / 170 s, before drawing or networking.
-  Replaying 290 s took 43–58 s. Catching the moving match took 66–70 s on medium and large maps. The small match ended first. Keep Watch at 90 s on phones and 100 s on desktop.
-
-- **Two small things in the Workshop on a phone** (2026-12-27). While a book is being renamed, its button may show the old name until the text field loses focus (`structure_key` leaves out the labels of `tab.craft.book`; found by reading). At 667 px with cutouts, "Paint icon" begins below the edge and takes a swipe.
-- **Coming back after a Live Trial split** (2026-12-27). If the pages of a Live Trial disagree about the world, the room ends it as desynced, without an outcome. A player who returns then finds a lobby and no word about the ending.
-- **Should the top levels of Force do more?** (2026-12-27, a rules question for SIM 45.) Nobody flies faster than 12 px per tick (720 px/s) sideways. An exploding Ball that touches a standing player gives 450 px/s, 540 with one level of
-  Force, 630 with two and 720 with three. Levels four and up cost points and wait and add no speed for a hit from the side, only height and a better throw for slanted or distant hits. A plain Ball starts at 180 and needs 15 levels.
-- **A chain explosion can bury the player it throws** (2026-12-27, SIM 44). In 5 of 36 traced contacts with kegs and powder trails the victim hardly moves: the embers of the same explosion appear inside their body and block the one shove.
-  Leaving those embers out was tried (branch `feat/powder-embers`, commit `34418cd2`). All five then fly, but out of what burns: beside a rival, at 40 px, powder fell from 74 to 49 health and powder with lava or acid from 116 and 124 to 49. It needs a way that keeps
-  the damage. The rounds stayed the same (7 of 90 duels over on turn one, 343 of 430 knockouts from powder). [All measurements](playtest/sim44-powder.md). In 15 of the 36 a stronger grain also comes one or two frames after the first and is ignored, 2.17 times as strong at worst; counting it would take a stored value.
-- **League pilots take the first good shot** (2026-12-27). `guided-2` fires as soon as a shot costs it no more than it deals, without comparing other places to stand. A `guided-4` could compare them when a shot costs more than 4 health. It needs its own name, so
-  that older rounds replay as recorded, and a measurement.
-- **Things that hang stay in the air when their beam burns away** (2026-12-26, seen on film on Gallows Bridges: two lanterns). Not new in SIM 43: they are cells of the
-  level, and no material uses `collapses`, so nothing solid falls when what holds it is gone.
-- **Turn-based hash wait limit scope** (2026-12-26): the post-forfeit wait limit for `TurnHash` reports applies to forfeited turns, so matches
-  without a turn timer are not covered unless a turn is forfeited by disconnect or leave. After the wait limit closes unreported voters, one
-  remaining player's result decides the turn.
 - **Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). The chain of powder blasts has no limit in SIM 42; a larger version
   of the rules takes it up. In 90 duels between scripts, 33 were over on
   turn 1 and 46 by turn 2. All 33 first-turn knockouts opened with a Gunpowder spell, and in 33 of the 89 duels with a winner the loser never
@@ -867,7 +652,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   Without the Gunpowder it takes 50 to 72. Measured on SIM 40 with `guided-3` scripts and an aim error of 3 degrees and 3 points of power, on
   `feat/league-round-4` at `bc28327a`. Eight of the ten books held Gunpowder (five from round 3, five by the organizer), so this shows how strong
   it is, not how often players will meet it.
-- **Empty slots obscure the result of spell comparisons.** With just the test spell equipped, Live Tactical used it on 184/3,509 casts on the mixed side and 187/3,508 on the Lava side. Keep a seven-slot comparison and report fallback share separately in future league measurements. See [the paired books](playtest/damage-tuning.md).
 - **A low ray can waste the whole Fan** (2026-12-23): `ball straight explosive split split`, fired level, does no damage at 100 and 220 px, because
   the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. The Tactical Bot never wasted one
   (239 casts), since it plays its shots forward. Easy wasted all of them; it now looks at every ray and mostly takes another spell. Measured before
@@ -878,8 +662,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   (11 points). In 240 duels under the v0.41.0 rules no match ends on turn 1 (25 before), the median stays at 7 turns, Ignis wins 38% and the others 38 to 59%.
   The bot doesn't plan traps: it cast the waiting Caldera once in those duels, so Ignis is worth more to a player than that share says. Two more recipe
   sets, a smaller Firebomb with a wider trap and one with quicker waits, gave 38% and 33% (measured with the three open rules on, where this one also had 38%): no better, so the first one stays.
-- **Duel starts with perfect aim.** Acid Catacombs still gives the opener 64/80 wins with exact Tactical aim, despite 100/180 with human-like error.
-  Skyforge and Cistern also lean toward the opener with perfect aim. Recheck new ledges or sightlines against [the SIM 43 samples](playtest/duel-starts.md).
+- **Other maps still favour whoever goes first** (2026-12-26, 32 fresh duels each, perfect aim): Skyforge Aqueducts 84%, Alchemist's Cistern 81%, Acid Catacombs 78%.
+  Frozen Reliquary favours the second player (22%).
 - **Vial's Geyser can end a duel on turn 1 on Gallows Bridges** (2026-12-26): it knocks the rival off the bridge. 2 of 600 duels between Tactical Bots,
   both on the same start (seed 3241, Vial against Vial), one from the bot before 2026-12-26 and one from the one after.
 - **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three
@@ -891,11 +675,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   scripts only cast at opponents, so 18 of 41 runes were in no book. First let a script spend a turn on a move, a wall or a trap when it has no good
   shot, as its entrant asks. Then play four at a table: longer matches and more than one threat give a wall or a trap time to pay off.
   Live Trials come later, because real-time play tests reactions more than book building.
-- **League traps** (2026-12-27, SIM 44). The checker now gives a reason when a job doesn't fire, and counts a rival's whole turn beside a trap: the world stands while they walk and does its
-  harm afterwards. Without that a lava pool read 24 health instead of 84, and 0 instead of 60 for whoever stands still, and nobody bought a trap in round 4. The pilot's own test for a
-  trap is not too strict: on open ground a dozen mines and pools passed it in most of their tries. It does aim as near to the rival as it can, which is not where a mine does most: the best of its twelve aims cost a rival
-  50 to 67 health, the one it takes 14 to 43. Choosing the aim that bites most needs a new pilot name and a measurement. Round 4's books are the
-  [standing dry run](github-checks.md#a-rules-change-against-books-made-for-the-rules) now.
 - **League checker, from the round 3 entrants:** say why no shot was found (none in reach, or too risky); add a target behind a wall and one 30
   to 50 px away; keep measuring the other files when one is over budget; say that `damage_if_every_ray_lands` leaves out slams, falls and Gunpowder;
   and let the warning for a rune after a trigger say that the stage has no emitter.
@@ -963,16 +742,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   and Geyser on 7 of 10. So its judging is not the reason. They need the rival close, or a second spell to set them off, which the bot doesn't plan for.
   All but Burning Veil have new recipes since 2026-12-25. It still hardly casts Sandfall: 6 times in 240 duels.
   Since 2026-12-26 it also drops it as cover where that closes a rival's line, which is rare: 7 times in 456 turns.
-- **How the new Live Trial bots measure up** (2026-12-27, SIM 43, `live_trials`, 240 trials for each line-up, uncertainty about 6 points). A beginner
-  stand-in wins 56% against two Easy Bots; the aim was at least 55%. Trials between bots in which nobody casts for eight seconds: 5 to 8%, a
-  quarter of them before the new bots. Nobody shoots in the first four seconds: somebody who stands still loses the first life after 10 to
-  13 s (median), 6 to 9 s without that pause.
-- **Standing still wins too often in a Live Trial** (2026-12-27, SIM 43). Somebody who never presses a key wins 57, 45 and 44% with three seats, where 33%
-  would be even, and 62 and 67% with six, where it is 17%. The bots do look for them now: with three seats they lose 2.1 to 2.3 lives for each
-  minute they stand, the bots 2.3. What is left is the time after a knockout. Who doesn't pick a place is out of
-  everyone's reach for about ten seconds, a quarter of the trial, and a bot for two. With six seats the bots also lose more lives to each
-  other. Both are for the rules, not for the bots: a shorter wait for who doesn't pick, or points for knockouts.
-- **Live bot Brush screen, tried and dropped.** Four of five starter books carry Brush. In 900 three-Tactical matches, only 78 wall opportunities arose in 71 matches (one per 35 seats), all Stone. A 72-tick shot leaves less than a second after shared recovery, so most books rarely qualify. From each opportunity, replaying both choices with all bots reacting gave +0.15 HP taken over three seconds with the wall (approximate 95% interval −4.59 to +4.89, clustered by match). No clear benefit. See experiment `f26b46a9` and paired probe `64caf8e7` (run 52078779642). A later attempt to wait behind cover was stopped before evaluation. No bridge was tried.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
   (probably because a Wet body takes double). The bot now steps back and up. That is enough on open ground (104 HP of

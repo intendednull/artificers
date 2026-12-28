@@ -263,7 +263,7 @@
   {
    "do": "select",
    "id": "select.lobby.spellbook.0",
-   "option": "Volta · ready-made"
+   "option": "Preset: Volta"
   },
   {
    "wait": {
@@ -273,7 +273,7 @@
   {
    "expect": {
     "node": "select.lobby.spellbook.0",
-    "value": "Volta · ready-made"
+    "value": "Preset: Volta"
    }
   },
   {

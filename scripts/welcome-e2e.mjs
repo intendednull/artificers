@@ -2,7 +2,6 @@
 // Chromium profile. No profile writes, bridge actions or invite values in diagnostics.
 import { strict as assert } from 'node:assert';
 import { assertLabHome } from './hub-e2e.mjs';
-import { tapTouch } from './walk-input.mjs';
 
 const MODAL = 'modal.welcome';
 const NAME = 'input.welcome.name';
@@ -58,9 +57,9 @@ function tab({ send, evaluate, sid, mobile = false, timeoutMs = 60000 }) {
   async function point({ x, y }) {
     if (mobile) {
       const p = { id: 1, x: Math.round(x), y: Math.round(y), radiusX: 1, radiusY: 1 };
-      await tapTouch(p, (type, [q]) => cdp('Input.dispatchTouchEvent', {
-        type, touchPoints: [{...q, force: type === 'touchEnd' ? 0 : 1}],
-      }), synced);
+      await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{...p, force: 1}] });
+      await synced();
+      await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [{...p, force: 0}] });
     } else {
       await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
       await synced();

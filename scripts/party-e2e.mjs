@@ -9,7 +9,7 @@
 //     `history.replaceState` IMMEDIATELY strips `#p=` & any stray `secret` from `window.location`
 //     before screenshots (defensive scrub, never accepting secrets from links), and Seat 2
 //     joins Seat 1's party via `#p=<code>` only after accepting the invitation.
-//  4. Presence sync: Seat 2 enters Spellcraft -> Seat 1 sees `Anvil`; returns -> `Lab`.
+//  4. Presence sync: Seat 2 enters Spellcraft -> Seat 1 sees `Crafting`; returns -> `In Hub`.
 //  5. Mandatory hidden-tab idle disconnect (Fable security requirement): Seat 2 dispatches
 //     `visibilitychange -> hidden` while rAF is paused/hidden -> Web Worker heartbeat fires at
 //     `1500 ms` (`party_idle_ms`), closes the real WebSocket (`state === 'idle_hidden'`), Seat 1
@@ -198,7 +198,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
   // The walk gives each seat a distinct name so we can verify who returned.
   function roster(s, count) {
     const people = s.nodes['list.party.members']?.value?.split(' · ') ?? [];
-    return people.length === count && people.every(row => row.endsWith('[Lab]'))
+    return people.length === count && people.every(row => row.endsWith('[In Hub]'))
       && people.some(row => row.includes('Morgana (You)'))
       && people.some(row => row.includes('Sable ['))
       && (count === 2 || people.some(row => row.includes('Visitor [')));
@@ -223,13 +223,13 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
           || JSON.stringify(s).includes(outside)) {
         throw new Error('Joining by code exposed the outside lobby to another party member');
       }
-      return s.nodes['list.party.members']?.value?.includes('[Lobby]');
+      return s.nodes['list.party.members']?.value?.includes('[In Lobby]');
     });
     await leader.click('btn.lobby.leave');
     await visitor.click('btn.lobby.leave');
     await until(visitor, 'private lobby exit', 10, s => s.active_screen === 'screen.title');
     await until(leader, 'leader leaves the outside lobby', 10, s => s.active_screen === 'screen.title');
-    await until(peer, 'leader back in Lab', 10, s => s.nodes['list.party.members']?.value?.includes('Morgana [Lab]'));
+    await until(peer, 'leader back in Lab', 10, s => s.nodes['list.party.members']?.value?.includes('Morgana [In Hub]'));
     log('outside lobby stayed private');
   }
 
@@ -245,8 +245,8 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await visitor.type('input.party.name', 'Visitor');
     await visitor.type('input.party.code', partyCode);
     await visitor.click('btn.party.join');
-    // The window closes by itself, and the Lab shows the party.
-    await until(visitor, 'visitor membership', 15, s => !s.open_modals.length && s.nodes['badge.party.code']?.value === partyCode);
+    await until(visitor, 'visitor membership', 15, s => s.nodes['readout.party.code']?.value === partyCode);
+    await visitor.click('btn.party.close');
     await until(leader, 'third member online', 10, s => roster(s, 3));
     if (!(await visitor.audit()).valid) throw new Error('Missing visitor membership record');
     const start = Date.now();
@@ -305,7 +305,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await nav('/');
     await acceptWelcome({...page, party:'returning', beforeChoice: () => assertBeforeChoice(visitor)});
     await until(visitor, 'named invitation accepted', 15, s => s.nodes['badge.party.code']?.value === partyCode);
-    await until(leader, 'saved name arrived', 10, s => s.nodes['list.party.members']?.value?.includes('Visitor [Lab]'));
+    await until(leader, 'saved name arrived', 10, s => s.nodes['list.party.members']?.value?.includes('Visitor [In Hub]'));
     // An existing membership cannot authorize a different invitation. Decline
     // it, then check that the original trusted invitation still resumes silently.
     const other = partyCode === 'ABCDEFGHJKMNP' ? 'ABCDEFGHJKMNQ' : 'ABCDEFGHJKMNP';
@@ -380,11 +380,11 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     log('both seats see each other in the live 2-seat party!');
     await seat1.shot('03-party-banner-2seat');
 
-    // 3. Presence badge sync: Seat 2 enters Spellcraft -> Seat 1 sees `[Anvil]`!
+    // 3. Presence badge sync: Seat 2 enters Spellcraft -> Seat 1 sees `[Crafting]`!
     await seat2.clickReal('station.hub.crafting');
     await until(seat2, 'seat2 in spellcraft', 5, (s) => s.active_screen === 'screen.spellcraft');
-    await until(seat1, 'seat1 sees Anvil presence', 10, (s) => (s.nodes['list.party.members']?.value ?? '').includes('[Anvil]'));
-    log('presence sync verified: Seat 2 -> Anvil visible on Seat 1');
+    await until(seat1, 'seat1 sees Crafting presence', 10, (s) => (s.nodes['list.party.members']?.value ?? '').includes('[Crafting]'));
+    log('presence sync verified: Seat 2 -> Crafting visible on Seat 1');
 
     // Verify the panel offers the leader's controls for the second member.
     await openParty(seat1);
@@ -396,7 +396,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
     await sleep(600);
     await seat2.click('btn.craft.save_back');
     await until(seat2, 'seat2 back on title', 5, (s) => s.active_screen === 'screen.title');
-    await until(seat1, 'seat1 sees Lab presence', 10, (s) => !(s.nodes['list.party.members']?.value ?? '').includes('[Anvil]'));
+    await until(seat1, 'seat1 sees In Hub presence', 10, (s) => !(s.nodes['list.party.members']?.value ?? '').includes('[Crafting]'));
 
     // 4. Mandatory Hidden-Tab Idle Disconnect & Silent Auto-Rejoin (Fable security requirement)!
     // Simulate a hidden browser tab by overriding document.visibilityState to 'hidden' and firing
@@ -439,7 +439,7 @@ export async function runPartyE2e({ send, evaluate, pageUrl, shotDir, consoleErr
       await sleep(100);
     }
     await until(seat1, 'seat1 sees seat2 online again', 10, (s) => !(s.nodes['list.party.members']?.value ?? '').includes('[Away]'));
-    log('silent auto-rejoin on tab return verified (Seat 2 reconnected; Seat 1 sees Lab)');
+    log('silent auto-rejoin on tab return verified (Seat 2 reconnected; Seat 1 sees In Hub)');
 
     const url = new URL(pageUrl);
     url.searchParams.set('party_visible_idle_ms', '4000');

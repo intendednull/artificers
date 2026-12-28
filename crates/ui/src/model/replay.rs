@@ -104,43 +104,6 @@ pub fn parse_timeline_target(option: &str, total_ticks: u32) -> Option<u32> {
     Some(((u64::from(total_ticks) * pct) / 100) as u32)
 }
 
-const CAST_TIP: &str = "Direct damage comes from hits, blasts and lightning. The log only counts damage linked to the caster. Pools and burning can add indirect damage to the summary even when no single cast is known.";
-
-fn matching_casts(
-    entries: &[CastLogEntry],
-    filter: CastLogFilter,
-    limit: usize,
-) -> Vec<&CastLogEntry> {
-    let mut rows: Vec<_> = entries
-        .iter()
-        .rev()
-        .filter(|e| filter.matches(e))
-        .take(limit.max(1))
-        .collect();
-    rows.reverse();
-    rows
-}
-
-impl ReplayState {
-    fn played_casts(&self) -> &[CastLogEntry] {
-        let f = &self.facts;
-        let end = if f.finished {
-            f.cast_log.len()
-        } else {
-            f.cast_log.partition_point(|e| e.tick <= f.current_tick)
-        };
-        &f.cast_log[..end]
-    }
-
-    /// Fit the same entries the panel announces without parsing names as results.
-    pub fn visible_casts(&self) -> Vec<&CastLogEntry> {
-        if self.show_builds || !self.show_cast_log || self.facts.incompatible_reason.is_some() {
-            return Vec::new();
-        }
-        matching_casts(self.played_casts(), self.log_filter, 24)
-    }
-}
-
 /// Formats filtered Cast Log entries as newline-separated readable lines (showing the newest
 /// `max_lines` entries in chronological order so panels remain crisp and bounded).
 pub fn format_cast_log_panel(
@@ -148,7 +111,7 @@ pub fn format_cast_log_panel(
     filter: CastLogFilter,
     max_lines: usize,
 ) -> String {
-    let matching = matching_casts(entries, filter, max_lines);
+    let matching: Vec<&CastLogEntry> = entries.iter().filter(|e| filter.matches(e)).collect();
     if matching.is_empty() {
         return if entries.is_empty() {
             "No casts recorded in this match.".to_owned()
@@ -156,7 +119,8 @@ pub fn format_cast_log_panel(
             format!("No casts match filter ({}).", filter.label())
         };
     }
-    matching
+    let start = matching.len().saturating_sub(max_lines.max(1));
+    matching[start..]
         .iter()
         .map(|e| e.format_line())
         .collect::<Vec<_>>()
@@ -215,7 +179,6 @@ impl UiModel {
 
     /// Opens `Modal::ShareCode` with an exported `arrp1.<base64url>` replay code.
     pub(super) fn replay_exported(&mut self, code: String) {
-        self.share_too_long = false;
         self.open_share(code);
     }
 
@@ -231,9 +194,6 @@ impl UiModel {
 
     /// Adds the Post-Match Cast Log panel and Watch / Export Replay buttons to `Modal::PostMatch`.
     pub(super) fn view_post_match_replay(&self, v: &mut View) {
-        if self.hud.result_only {
-            return;
-        }
         // The panel scrolls, so show the whole log rather than hiding early casts/highlights.
         let log_text =
             format_cast_log_panel(&self.replay.post_cast_log, CastLogFilter::All, usize::MAX);
@@ -242,7 +202,7 @@ impl UiModel {
             ids::PANEL_POST_CAST_LOG,
             UiNode::new(Role::Panel, format!("Cast Log ({count})"))
                 .val(log_text)
-                .tip(CAST_TIP),
+                .tip("Recent casts, direct damage and explosions seen on that turn."),
         );
         v.put(
             ids::BTN_POST_WATCH_REPLAY,
@@ -438,17 +398,20 @@ impl UiModel {
                     .val(self.replay.log_filter.label())
                     .tip("Filter Cast Log: All / Highlights / Me"),
             );
-            let visible_entries = self.replay.played_casts();
-            let text = if !f.finished && visible_entries.is_empty() {
+            let end = if !playable || f.finished {
+                f.cast_log.len()
+            } else {
+                f.cast_log.partition_point(|e| e.tick <= f.current_tick)
+            };
+            let visible_entries = &f.cast_log[..end];
+            let text = if playable && !f.finished && visible_entries.is_empty() {
                 "Waiting for the first cast".to_owned()
             } else {
                 format_cast_log_panel(visible_entries, self.replay.log_filter, 24)
             };
             v.put(
                 ids::PANEL_REPLAY_CAST_LOG,
-                UiNode::new(Role::Panel, "Recent casts")
-                    .val(text)
-                    .tip(CAST_TIP),
+                UiNode::new(Role::Panel, "Recent casts").val(text),
             );
         }
 
@@ -563,27 +526,6 @@ mod tests {
     use crate::UiAction;
     use crate::shell::HeadlessShell;
 
-    #[test]
-    fn a_piece_dropped_on_oneself_is_said_plainly() {
-        let mut e = sample_entry(60, 0, false, 0, 0);
-        (e.damage, e.self_damage, e.crushed_self) = (120, 120, 120);
-        e.indirect = Some(crate::CastIndirect {
-            others: 0,
-            caster: 120,
-        });
-        assert_eq!(e.result_suffix(), " — crushed themselves: 120");
-        // The rest of what a cast did stands apart from it.
-        (e.damage, e.self_damage) = (150, 134);
-        e.indirect = Some(crate::CastIndirect {
-            others: 6,
-            caster: 124,
-        });
-        assert_eq!(
-            e.result_suffix(),
-            " — 10 direct + 6 indirect · self-hit: 10 direct + 4 indirect · crushed themselves: 120"
-        );
-    }
-
     fn sample_entry(tick: u32, seat: u8, ult: bool, kos: u8, chain: u16) -> CastLogEntry {
         CastLogEntry {
             tick,
@@ -603,28 +545,11 @@ mod tests {
             },
             rune_chain: "Lob Bomb → Fire Trail".into(),
             damage: if kos > 0 { 95 } else { 24 },
-            self_damage: 0,
-            indirect: Some(Default::default()),
             chain,
             knockouts: kos,
-            is_archived: false,
             is_ultimate: ult,
             is_local: seat == 0,
-            crushed_self: 0,
         }
-    }
-
-    #[test]
-    fn a_log_without_victim_data_does_not_guess_a_self_hit() {
-        let mut entry = sample_entry(60, 0, false, 0, 1);
-        entry.indirect = None;
-        let mut old = serde_json::to_value(&entry).unwrap();
-        old.as_object_mut().unwrap().remove("self_damage");
-        old.as_object_mut().unwrap().remove("indirect");
-        old.as_object_mut().unwrap().remove("is_archived");
-        let read: CastLogEntry = serde_json::from_value(old).unwrap();
-        assert_eq!(read, entry);
-        assert!(read.format_line().contains("24 dmg"));
     }
 
     #[test]
@@ -650,7 +575,6 @@ mod tests {
             .chain((1..16u32).map(|i| sample_entry(60 + i * 30, 1, false, 0, 1)))
             .collect();
         let facts = PostMatchFacts {
-            gave_up: false,
             outcome: Some(sim::Outcome::Win(sim::TeamId(0))),
             rows: vec![],
             highlight: None,
@@ -819,42 +743,6 @@ mod tests {
             sh.snapshot()
                 .nodes
                 .contains_key(&ids::ERR_IMPORT_INVALID_REPLAY.id())
-        );
-    }
-
-    #[test]
-    fn a_too_long_replay_opens_the_share_window_to_explain_only() {
-        let mut sh = HeadlessShell::stub();
-        sh.act(UiAction::ReplayTooLongToShare);
-        assert_eq!(sh.snapshot().open_modals, vec![ids::MODAL_SHARE_CODE.id()]);
-        let nodes = sh.snapshot().nodes;
-        assert!(
-            nodes.contains_key(&ids::READOUT_SHARE_CODE.id()),
-            "explanation shown"
-        );
-        assert!(
-            nodes.contains_key(&ids::BTN_SHARE_CLOSE.id()),
-            "Close shown"
-        );
-        assert!(
-            !nodes.contains_key(&ids::BTN_SHARE_COPY.id()),
-            "no Copy for a replay that can't be shared"
-        );
-        assert!(
-            !nodes.contains_key(&ids::BTN_SHARE_REPLAY_FILE.id()),
-            "no Save for a replay that can't be shared"
-        );
-        // A normal export then offers Copy and Save again.
-        sh.act(UiAction::Click(ids::BTN_SHARE_CLOSE.id()));
-        sh.act(UiAction::ReplayExported("arrp1.AAAA".into()));
-        let nodes = sh.snapshot().nodes;
-        assert!(
-            nodes.contains_key(&ids::BTN_SHARE_COPY.id()),
-            "Copy shown for a normal replay"
-        );
-        assert!(
-            nodes.contains_key(&ids::BTN_SHARE_REPLAY_FILE.id()),
-            "Save shown for a normal replay"
         );
     }
 }

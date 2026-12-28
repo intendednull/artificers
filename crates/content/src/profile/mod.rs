@@ -106,11 +106,6 @@ pub const FIELD_ACTIVE_TITLE: u16 = 3;
 pub const FIELD_DEFAULT_SPELLBOOK: u16 = 4;
 /// Field key 5: equipped skin item id (16 bytes; §2.3).
 pub const FIELD_EQUIPPED_SKIN: u16 = 5;
-/// Field key 6: [`CodexLayout`], the order of the player's spellbooks (§2.3). Older builds keep it
-/// unread.
-pub const FIELD_CODEX: u16 = 6;
-/// First byte of [`FIELD_CODEX`].
-const CODEX_LAYOUT_FORMAT: u8 = 1;
 
 // --------------------------------------------------------------------------- stats & feats (§6.1)
 
@@ -314,46 +309,6 @@ impl SyncedSettings {
     pub fn from_bytes(bytes: &[u8]) -> Option<SyncedSettings> {
         let s: SyncedSettings = from_postcard_exact(bytes)?;
         s.is_valid().then_some(s)
-    }
-}
-
-// ------------------------------------------------------------------------------- list of books
-
-/// One place in the player's list of spellbooks.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CodexPlace {
-    /// The stored spellbook. `None` is a ready-made book that the player has not changed.
-    pub item: Option<[u8; 16]>,
-    /// Name of the ready-made book this is or was made from.
-    pub origin: Option<String>,
-}
-
-/// Order of the player's spellbooks, with the ready-made ones among them.
-///
-/// Books that it does not mention are not lost: they follow at the end of the list. That is how
-/// books arrive from an older build, another tab or an imported backup.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CodexLayout {
-    pub places: Vec<CodexPlace>,
-    /// Ready-made books that the player removed.
-    pub removed: Vec<String>,
-    /// The equipped book.
-    pub chosen: CodexPlace,
-}
-
-impl CodexLayout {
-    /// `None` if the list would not fit a field.
-    pub fn to_bytes(&self) -> Option<Vec<u8>> {
-        let mut out = vec![CODEX_LAYOUT_FORMAT];
-        out.extend(to_postcard(self));
-        (out.len() <= MAX_FIELD_BYTES).then_some(out)
-    }
-
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        match bytes.split_first()? {
-            (&CODEX_LAYOUT_FORMAT, body) => from_postcard_exact(body),
-            _ => None,
-        }
     }
 }
 
@@ -572,11 +527,6 @@ impl Profile {
             .as_slice()
             .try_into()
             .ok()
-    }
-
-    /// Returns the order of the player's spellbooks (field 6), if set and readable.
-    pub fn codex_layout(&self) -> Option<CodexLayout> {
-        CodexLayout::from_bytes(&self.field(FIELD_CODEX)?.bytes)
     }
 
     /// Returns a lifetime stat value, or `0` if absent.

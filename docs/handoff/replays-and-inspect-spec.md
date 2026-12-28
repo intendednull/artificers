@@ -3,8 +3,6 @@
 Author: Fable (technical designer, `b08eb958`), 2026-12-12, with Neon's (`ae3cb452`) UX, copy and
 caps. Status: **approved by the operator, nothing built.**
 
-**Live Trial rules.** Format 3 adds `MatchConfig::live_rules`. Formats 1 and 2 still open, as standard Live Trials.
-
 **SIM 34 update.** The file writer now emits ARRP format 2 for spell titles. The format 1 reader decodes the original unnamed seat layout wherever a book was embedded, including joins in bundles. The `arrp1.` text envelope still transports either file version. The turn viewer inspects historical turn matches and reports unsupported live recordings. See [the migration review](../playtest/known-issues.md#workshop-review-sim-34).
 
 ## 0. Decisions
@@ -33,14 +31,10 @@ nothing adds to the profile format beyond `Provenance::Player` (profiles-spec §
 
 ## 2. Cast log
 
-- Each line keeps its caster, slot, tick, round, damage, chain count and knockouts. The recorder
-  uses damage events attributed to the pending caster’s seat. A new cast or turn closes the entry.
-  The events carry no cast ID, so overlapping effects in Live cannot always be assigned to a
-  particular spell. The log does not assign ownerless damage by the scorecard’s indirect rules.
-- The UI records how much of that damage struck the casting Artificer. A mixed hit shows that
-  amount separately from damage to others. Older summaries without victim data keep their total.
-- Both amounts are split into direct and indirect by cause, with the scorecard’s own function
-  (`play::direct_hit`). An entry without that breakdown shows its total as “24 dmg”.
+- One line per cast: caster, slot, tick, round, total damage, chain count, knockouts. It is a pure
+  function of the sim's event stream, using the cast numbers (`Cast.cast`, `Damage.cast`,
+  `Explosion.cast` and `.chain`, `Knockout.cast`), so it is right in Turn-Based, Simultaneous and
+  Live Trial, where casts overlap.
 - **Bounded:** 4 096 lines (about 64 bytes each). When full, the oldest ordinary lines are
   dropped and highlights are always kept. A highlight is a knockout, an Ultimate cast or a chain
   of 3 or more.

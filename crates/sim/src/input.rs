@@ -116,8 +116,6 @@ pub enum SandboxOp {
         mat: MatId,
         radius: u8,
     },
-    /// All Practice dummies walk until switched off or the arena resets.
-    WalkDummies(bool),
 }
 
 /// Longest [`SandboxOp::PaintStroke`], in pixels: the longer of its width and height, summed over

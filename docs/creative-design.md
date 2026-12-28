@@ -88,7 +88,7 @@ flowchart LR
 1. **`TURN_INTRO` (`1.0 s` / 60 ticks):**
    - Camera frames the active Artificer with a concentric seat-color pulse and `▼ YOU` marker.
    - **Wind Shift:** Wind updates subtly (`-1.0` to `+1.0`, shifting up to `±0.25` per round), affecting lobbed projectiles, falling powders (`Snow`/`Ash`), and drifting gases (`Smoke`/`ToxicGas`).
-   - **Start-of-Turn Refresh & Status:** Refills **Hover Gauge to `100`** and starts the turn's clock. While somebody aims the world stands (§2.4): sand and water settle, nothing burns. Pure-cooldown casting means **no mana pool or Overcast**.
+   - **Start-of-Turn Refresh & Status:** Refills **Hover Gauge to `100`** and applies start-of-turn status ticks (`Burning`, `Corroding`, `Choking`). Pure-cooldown casting means **no mana pool or Overcast**.
 2. **`ACTION_PHASE` (Default `20 s`; lobby options: `15 s` / `20 s` / `30 s` / `Unlimited`):**
    - Active Artificer moves freely within Hover Gauge and aims.
    - **Action Budget per Turn:**
@@ -109,13 +109,11 @@ flowchart LR
 - **Pick-Anywhere Respawn (`Act::Respawn { x, y }`):**
   - *Turn-Based:* When turn rotation reaches a down Artificer, the turn opens with `TurnPhase::Respawn` (`10 s` timer), then flows straight into `TurnIntro` and a full normal turn — letting the player pick with current battlefield info and act immediately so respawns cannot be camped.
   - *Live Trial:* `2 s` (`120` ticks) knockout spectacle → `8 s` (`480` ticks) pick window → `2 s` (`120` ticks) invulnerability halo (ended early by casting any spell or Swift).
-  - *A second way to play a Live Trial (`sim::LiveRules::Leader`), chosen by the host; the standard one stays the default.* Everybody has `3` lives. With three or more seats at the start, whoever is ahead wears a crown: they have the most lives, a rival has fewer, and at most half of the players still in are that far ahead. A rival with fewer lives who knocks out a crowned player takes one of theirs. The leader loses one life, as in any knockout. The credit goes to the last rival who hurt them within `5 s` (`300` ticks), whatever finished them off. Nobody gets more lives than they started with, and nobody comes back from elimination. Two players simply have three lives. ([Measurements](playtest/live-leader.md))
   - *Simultaneous:* Down Artificers include `Act::Respawn` in their plan; at tick `0` of `Execute`, all respawns resolve in rotating seat order via `respawn_snap`, separating colliding secret picks cleanly.
 - **Deterministic Placement & Snap Rules:**
   - Valid points stay inside arena margins (`x ∈ 12..w−12`, `y ∈ 16..h−20`), at least `24 px` above the Lava Tide, with a `12×18` clearance box free of `Solid` and contact-damage hazard cells (harmless liquids/gases and **mid-air drops** with full Hover are legal; placement never carves terrain).
   - Minimum enemy distance is **`40 px`**, relaxing to `20 px` then `8 px` only when no scanned spot passes. Solid and hazard rules never relax.
   - The sim snaps clicks within `16 px` (`respawn_snap`); timer expiry or forfeit uses the top scanned fallback candidate (or top-center in an all-lava arena) so a respawn never fails.
-  - Where the room chooses (SIM 44), it looks for ground as wide as the body, at least `3 px` thick, within `40 px` of the drop and with nothing harmful in it or within `16 px` beside it; then for the place farthest from any rival. Without such ground it takes the least bad place: a stump, then ground beside something harmful, and last a drop into it.
 - **Cooldown Rule on Respawn:** HP and Hover refill to full, stains/statuses clear, and **Standard spell & Swift cooldowns reset to `0`**. **Ultimate cooldowns are kept** and continue counting down, so dying is never a shortcut to recharge an Ultimate.
 - **Pacing, Cast Numbers & Replays:** Default Sudden Death scales with lives (`1 → Rd 8`, `2 → Rd 9`, `4 → Rd 10`, `6 → Rd 12`), Lava Tide rises `16 / 24 / 32 px` per round on S / M / L, and the round limit is `30` (`40` at 6 lives), tie-broken by remaining team lives → total standing HP → draw. Every accepted cast receives a monotonic per-match **cast number** carried onto projectiles, damage, chain explosions, and knockouts — powering the live **Cast Log**, in-match **Build Inspection** (with 1-click Save Spellbook / Artificer carrying `Provenance::Player`), and deterministic `.artreplay` (`ARRP`) archives ([`docs/handoff/replays-and-inspect-spec.md`](./handoff/replays-and-inspect-spec.md)).
 
@@ -165,7 +163,7 @@ Engineered to fit cleanly inside a `u8` (`0..=27`, append-only frozen indices in
 | `15` | **Water** | Shimmering clear blue | Density `1.0`. Extinguishes `Fire`, washes off `Acid`/`Oil`/`Slime`, freezes to `Ice`, boils to `Steam` on `Lava` (forming `Stone` crust!), **conducts `Electricity`** across entire pools! |
 | `16` | **Oil** | Iridescent slick obsidian-violet | Density `0.8` (**floats on `Water`!**). Stains Artificers `Oiled`; survives blast craters and ignites into roaring sustained `Fire` (non-dousable, burning down to the waterline) while venting `Smoke`! |
 | `17` | **Acid** | Bubbling neon-lime green | Density `1.2`. **Corrodes downward** through `Stone`, `Dirt`, `Wood`, `Metal`, `Ice` (bounded corrosion budget so small drops don't drill infinitely while pools devour whole bunkers!). |
-| `18` | **Lava** | Viscous glowing molten orange | Density `2.0`. Slow-flowing magma; ignites flammables, melts `Ice`/`Snow`, quenches into **`Stone` + `Steam`** on `Water` contact, deals `12 HP/sec` (see §2.4). |
+| `18` | **Lava** | Viscous glowing molten orange | Density `2.0`. Slow-flowing magma; ignites flammables, melts `Ice`/`Snow`, quenches into **`Stone` + `Steam`** on `Water` contact, the worst thing to stand in: `15 HP/sec` (see lingering damage in §2.3). |
 | `19` | **Slime** | Thick glowing chartreuse-violet goo | Density `1.4`. Clings sluggishly; heavily slows Artificers & halves Hover lift. **Alchemical Combo:** Touching `ArcaneFlux` or `Electricity` triggers a **violet shockwave blast!** |
 | `20` | **ArcaneFlux** | Shimmering cyan-magenta runic liquid | Density `0.9`. Inspired by *Noita*'s Teleportatium: dipping/splashing **warps an Artificer `45–85 px`** in a safe-checked arc (escaping traps OR warping straight into chaos!) and ignites into volatile sparks. |
 | `21` | **HexOoze** | Bubbling hot-pink runic elixir | Density `1.1`. Inspired by *Noita*'s Polymorphine: splashing an Artificer transforms them into a **1-Turn Cursed Toad** *(see §2.3 — pure dark-comedy slapstick, fair in PvP!)*. |
@@ -206,57 +204,29 @@ Artificers physically absorb stains (`0–100%` gauge) from touching liquids, ga
 | :--- | :--- | :--- | :--- |
 | **Wet** | `Water` / melted `Ice` | Extinguishes `Burning`; `-50%` fire damage. **Vulnerability:** `2×` Electricity damage + extra shock knockback! | Wash off `Acid`/`Oil`, but watch out for Storm Artificers! |
 | **Oiled** | `Oil` | `+15%` slide/momentum. **Vulnerability:** Any `Fire`/`Spark` ignites into **Inferno** (`2×` burn dmg & immediate `+12` burst!). | Wash off with `Water` before someone flicks a spark. |
-| **Burning** | `Fire`, `Lava`, `Ember` | `1 HP` a tick through your own turn, for 2 turns (§2.4); sheds tiny sparks that ignite `Oil`/`Gunpowder` you walk over! | Dive into `Water`, cast `Cleanse Splash`, or melt `Ice`. |
-| **Corroding** | `Acid` | `1 HP` a tick through your next turn if coated (§2.4). | Immediately wash off with `Water` or `Blink Step` clear. |
+| **Burning** | `Fire`, `Lava`, `Ember` | `10 HP` damage at turn start (lasts 2 turns); sheds tiny sparks that ignite `Oil`/`Gunpowder` you walk over! (Direct contact with `Fire`/`Ember` is capped at `20 HP` per Artificer per turn; `Lava` takes `15 HP/sec`.) | Dive into `Water`, cast `Cleanse Splash`, or melt `Ice`. |
+| **Corroding** | `Acid` | `4 HP/sec` while immersed + `8 HP` residual DoT at turn start if coated. | Immediately wash off with `Water` or `Blink Step` clear. |
 | **Slimed** | `Slime` | `-45%` walk speed & `-50%` Hover efficiency! **Vulnerability:** Explodes if hit by `ArcaneFlux` or `Electricity`. | Wash off with `Water` or use `Blink Step`. |
-| **Choking** | Dense `Smoke` / `ToxicGas` | Breath meter drains in `2.5 s`; `1 HP` a tick through your next turn (§2.4). | Blow clear with `Gust Wave` or climb out of gas pockets. |
-| **Chilled** | `Cryo` spells / prolonged `Ice` | `-25%` move speed through your next turn; takes `+25%` brittle shatter damage from blunt/explosive impacts. | Warm up near fire or take cover. |
+| **Choking** | Dense `Smoke` / `ToxicGas` | Breath meter drains in `2.5 s`; deals `6 HP/sec` while trapped in cloud (`ToxicGas` also applies mild aim jitter). | Blow clear with `Gust Wave` or climb out of gas pockets. |
+| **Chilled** | `Cryo` spells / prolonged `Ice` | `-25%` move speed for 1 turn; takes `+25%` brittle shatter damage from blunt/explosive impacts. | Warm up near fire or take cover. |
 | **Shocked** | `Electricity` | Instant burst + directional jolt knockback; disrupts hovering briefly (`0.5 s`). | Stay off conductive `Metal` and dry out! |
 | **Polymorphed** | `HexOoze` | **1-Turn Cursed Toad!** Transforms into a `10×10` grumpy swamp toad with glowing sulfur eyes (`+25%` incoming knockback, bouncy hops, tiny croak-bump, cannot cast Spells this turn). Retains real HP; breaks early if hit for `≥ 10 HP` (`+8` bonus pop damage); grants 2-turn polymorph immunity afterward! | Hop furiously behind cover — pure party-game comedy, never an unfair permastun! |
 
-A status fades at the **end** of its victim's own turn (every 2 s in a Live Trial). So "2 turns" are your next two, the icon is there for as long as it hurts, and Chilled, Wet and Oiled change how you play your own turn.
+**Lingering damage (SIM 37).** Standing in something nasty hurts and makes you move, without deleting you before you can react. A full-health player lasts at least 4 seconds in any one source or any mix, even Oiled or Wet.
 
-### 2.4 What the world does to you, and when (since SIM 43)
+| Source | HP a second |
+| :--- | ---: |
+| `Lava` | 15 |
+| Flame cloud, `Electricity` | 12 |
+| Steam cloud | 10 |
+| Brine cloud | 8 |
+| `Fire` | 6 |
+| `Acid`, `ToxicGas` | 4 |
+| `Ember` | 3 |
 
-**One tick for all damage of the world.** Twice a second, in every mode (`sim::DAMAGE_TICK`), each kind of damage can hit you once. Of one kind only the strongest hit counts; different kinds add up in full. There is no limit on the total, so a chain that mixes kinds beats more of the same.
-
-| Kind | Sources, `HP` a tick |
-| :--- | :--- |
-| Blast | Gunpowder, gas flashes and Slime reacting with Flux or Electricity share one flat `20` hit and one shove per player per damage tick. The strongest shove in the first 1/60 s step that reaches you sets the launch. The first reaction gets credit and wins ties. A spawn shield blocks the damage and allows the shove. Direct spell blasts and impulses on spell bodies remain separate. |
-| Burn | Lava `6`, flame cloud `5`, steam `4`, Fire `3`, Ember `2`, Burning `1`; the `+12` burst of an Oiled coat |
-| Corrode | Acid `5`, acid mist `4`, Corroding `1` |
-| Shock | Charged mist and its automatic last pulse `2`, charged cells `5`, a bolt through a cloud (including a later stage) `5`. On a Wet player that bolt raises the tick from `4` to `10` |
-| Choke | Slime and Hex Ooze fog `4`, `ToxicGas` `2`, Choking `1` |
-
-- Wet doubles Shock and halves Burn; Oiled doubles Burn. That applies to each hit, before the strongest is chosen.
-- Damage lands at once and doesn't wait for the tick. A stronger hit in the same tick adds only what it is above the last one, credited to whoever caused it. The order of hits never changes the total.
-- **Direct hits are no ticks:** what a shot hits, its own blast, every lightning bolt (also of a later stage), falls and slams.
-- **One cloud, one kind**, the one its colour tells: charged mist shocks, acid mist corrodes, slime fog chokes. Acid mist doesn't make you wet, or it would wash its own acid off. Where two clouds meet you can take both. A mist stays what it is when steam or flame mixes in (SIM 44). Fire boils two thirds of it into plain steam, which only scalds, and the rest keeps its element.
-- No single source takes a full `120 HP` from an uncoated player in one turn. Several kinds at once can.
-
-**The world has its own time in turn-based matches.** It runs for `300` ticks (5 s) from each cast or pass, ten ticks of damage, however long the player thought.
-
-- While somebody aims, powders and liquids fall and flow, and everything else stands: reactions, fire, decay, gas (its drift too), and the damage of all of it. A fuse at rest waits as well, on the ground or stuck to a player, and shows a pause sign; so does the pull of a black hole that lasts over turns. Flames and clouds keep moving on screen.
-- What lies in wait keeps watching: a mine goes off under whoever comes near, with a direct hit, though powder it lights waits. What sticks to a player moves with them. A Gust Wave blows clouds away at once; the gas then runs for a second and hurts nobody who stands still.
-- Whoever *moves* through a hazard while aiming is hurt by it on the usual tick. Standing still doesn't hurt.
-- If the turn's own shot is still in flight after 300 ticks, the world goes on until 60 ticks after it lands, at most to the end of the settle phase. A late shot can still set off powder.
-- Statuses hurt only in their victim's own turn. Otherwise the same Burning would take three times as much with six players as with two.
-- **The full Lava Tide keeps its own clock** and burns while somebody aims, because it is there to end the match. Without a turn timer nothing else would. The rising tide takes `15` a tick like any other hazard.
-
-### 2.5 What hangs can fall (since SIM 45)
-
-On twelve maps chosen things hang from ropes, chains, posts or their own ends: flasks, shelves, baths, bridges, the great bell, the Orchard's fruit. **When the last support is cut or burnt through, they fall.**
-**Rope means it can be cut, plain metal means it holds.** Metal withstands digging, explosions and fire; only acid and Transmute get through. So every piece has a softer place to cut or break: rope, wood, crystal or stone, on its own, between the links of a metal chain (since SIM 46), or where the piece joins it. Each of the 48 pieces comes down with at least two of the five ready-made books, from a place where a player can stand, in the map's own gravity and without wind, and a test holds every map to that.
-What hangs from a plain metal chain stays up, such as the Apothecary's two lower shelves, where players can start.
-
-- There is no delay. Dust, a creak and, for the bell, a ring go with the start of the fall. A player who sees it coming can walk or jump clear, and whoever stands on it rides along.
-- Whoever is underneath takes one **Impact** for each falling piece: its weight times its speed, without a cap, so a bath or the bell can end a round. It is a direct hit and waits for no tick. Shields block it, and the simulation names nobody for it. In turns the summary and the cast log count it for the last cast, in a Live Trial for the last rival who hurt the victim within 5 s.
-- What was inside spills and hurts by the table above.
-- One connected part falls, once. Small chips and whatever hangs from nothing crumble.
-- A fall goes on while somebody aims. A piece that falls after a turn's shot holds the turn up to the usual limit.
-- Only chosen pieces fall. Everything else that seems to hang, and every map made by a player, stays as before.
-
-The pieces, their limits, checks and cost are in [falling pieces](playtest/falling-pieces.md).
+- Of everything touching you, cells and clouds alike, only the worst counts, after Wet and Oiled.
+- In turn-based matches all of it together, with Burning, Corroding and Choking at turn start, takes at most `100 HP` until your own turn ends. In a Live Trial you can always walk out, so there is no limit.
+- Blasts, direct hits, falls, the `+12` Inferno burst and the Lava Tide are separate. The tide burns at its own `30 HP/sec`, because it has to end the match.
 
 ---
 

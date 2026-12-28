@@ -11,23 +11,6 @@ use crate::{Transport, TransportEvent};
 /// Messages read per connection per pump, so one chatty peer cannot starve the others.
 const READS_PER_PUMP: usize = 256;
 
-fn fullest(waiting: &[(ConnId, Option<usize>)]) -> Option<ConnId> {
-    let mut most = 0;
-    let mut oldest = None;
-    for &(id, origin) in waiting {
-        let count = if origin.is_some() {
-            waiting.iter().filter(|(_, g)| *g == origin).count()
-        } else {
-            1
-        };
-        if count > most {
-            oldest = Some(id);
-            most = count;
-        }
-    }
-    oldest
-}
-
 pub struct RoomHost<T> {
     room: RoomCore,
     /// Fresh random bytes for every message (seat tokens, seeds): the OS generator on the
@@ -36,7 +19,6 @@ pub struct RoomHost<T> {
     /// Open connections, ascending by id.
     conns: Vec<(ConnId, T)>,
     next_id: u16,
-    opening: Vec<ConnId>,
     /// The host is shutting down (relay `SIGTERM`): every connection, including ones welcomed
     /// later, is told `Draining`; the room runs to completion.
     draining: bool,
@@ -54,24 +36,12 @@ impl<T: Transport> RoomHost<T> {
             entropy,
             conns: Vec::new(),
             next_id: 1,
-            opening: Vec::new(),
             draining: false,
         }
     }
 
-    pub fn set_watch_key(&mut self, ticket: &proto::WatchTicket, key: proto::WatchKey) -> u16 {
-        if self.draining {
-            return 503;
-        }
-        self.room.set_watch_key(ticket, key)
-    }
     pub fn room(&self) -> &RoomCore {
         &self.room
-    }
-
-    /// The Live Trial that has ended since the last call, counted without anybody's name.
-    pub fn take_finished_trial(&mut self) -> Option<proto::TrialReport> {
-        self.room.take_finished_trial()
     }
 
     /// Open connections.
@@ -107,149 +77,61 @@ impl<T: Transport> RoomHost<T> {
         self.conns.clear();
     }
 
-    /// Waiting ids are in arrival order. Only comparable origins are
-    /// grouped. Equal counts therefore keep the oldest candidate.
-    fn make_room(&mut self, asked_only: bool) -> Option<()> {
-        let eligible: Vec<_> = self
-            .opening
-            .iter()
-            .filter_map(|&id| {
-                if !(self.room.asked(id) || !asked_only && self.room.opening(id)) {
-                    return None;
-                }
-                let (_, t) = self.conns.iter().find(|(c, _)| *c == id)?;
-                Some((id, t.origin()))
-            })
-            .collect();
-        let id = fullest(&eligible)?;
-        let i = self.conns.binary_search_by_key(&id, |(c, _)| *c).ok()?;
-        self.opening.retain(|c| *c != id);
-        let (_, mut t) = self.conns.remove(i);
-        if self.room.cancel_request(id) {
-            let _ = t.send(&encode(&ServerMsg::Error {
-                code: proto::ErrorCode::RateLimited,
-            }));
-        }
-        t.close();
-        Some(())
-    }
-    pub fn has_opening(&self) -> bool {
-        self.conns.iter().any(|(id, _)| self.room.opening(*id))
-    }
-
-    /// Uses a fresh id, skipping open transports and any retained room references.
+    /// Adopts a new connection. `None` when ids are exhausted (65 535 connections in one room).
     pub fn accept(&mut self, transport: T) -> Option<ConnId> {
-        self.opening.retain(|id| {
-            self.conns.binary_search_by_key(id, |(c, _)| *c).is_ok()
-                && !self.room.references_connection(*id)
-        });
-        if self.conns.len() >= 32 {
-            self.make_room(false)?;
-        }
-        for _ in 0..u16::MAX {
-            let id = ConnId(self.next_id);
-            self.next_id = self.next_id.wrapping_add(1).max(1);
-            if let Err(i) = self.conns.binary_search_by_key(&id, |(c, _)| *c)
-                && !self.room.references_connection(id)
-            {
-                self.conns.insert(i, (id, transport));
-                self.opening.push(id);
-                return Some(id);
-            }
-        }
-        None
+        let id = ConnId(self.next_id);
+        self.next_id = self.next_id.checked_add(1)?;
+        self.conns.push((id, transport));
+        Some(id)
     }
 
+    /// Reads every connection, feeds the room, ticks it, and delivers its outputs.
     pub fn pump(&mut self, now: u64) {
-        self.pump_with_limits(
-            now,
-            proto::room::MAX_ROOM_BLOB_BYTES,
-            proto::MAX_SNAPSHOT_COMPRESSED_BYTES,
-        );
-    }
-
-    pub fn pump_with_file_limit(&mut self, now: u64, file_limit: usize) {
-        self.pump_with_limits(now, file_limit, proto::MAX_SNAPSHOT_COMPRESSED_BYTES);
-    }
-
-    pub fn pump_with_limits(&mut self, now: u64, file_limit: usize, snapshot_limit: usize) {
-        self.room.pace_delivery(file_limit);
-        self.room.set_snapshot_limit(snapshot_limit);
-        // Finish each delivery before polling the next frame. A close can remove
-        // either endpoint, including a superseded transport later in this pump.
-        let ids: Vec<_> = self.conns.iter().map(|(id, _)| *id).collect();
-        for &id in &ids {
-            let mut failed = Vec::new();
+        let mut outs = Vec::new();
+        let mut closed = Vec::new();
+        for (id, t) in &mut self.conns {
             for _ in 0..READS_PER_PUMP {
-                let Ok(i) = self.conns.binary_search_by_key(&id, |(c, _)| *c) else {
-                    break;
-                };
-                match self.conns[i].1.poll() {
+                match t.poll() {
                     None => break,
                     Some(TransportEvent::Open) => {}
                     Some(TransportEvent::Message(bytes)) => {
-                        if self.room.needs_proof_slot(id, &bytes) {
-                            self.make_room(true);
-                        }
-                        let replies = self.room.handle_bytes(now, id, &bytes, (self.entropy)());
-                        let close = replies
-                            .iter()
-                            .any(|o| matches!(o, Out::Close(c) if *c == id));
-                        self.dispatch(replies, &mut failed);
-                        if close {
-                            break;
-                        }
+                        outs.extend(self.room.handle_bytes(now, *id, &bytes, (self.entropy)()));
                     }
                     Some(TransportEvent::Closed(_)) => {
-                        self.conns.remove(i);
-                        let out = self.room.closed(now, id);
-                        self.deliver(now, out);
+                        closed.push(*id);
                         break;
                     }
                 }
             }
-            // The final input batch may contain several LeaveSeat frames
-            // even if the other end has already stopped accepting replies.
-            self.close_failed(now, failed);
         }
-        // A returning player has first use of the shared allowance. The
-        // five-second stream can also wait through a busy live tick.
-        let (viewers, players): (Vec<_>, Vec<_>) = ids
-            .into_iter()
-            .partition(|&id| self.room.delayed_viewer(id));
-        self.page(now, players, 0);
-        let tick_outs = self.room.tick(now);
-        self.deliver(now, tick_outs);
-        self.page(now, viewers, 512 << 10);
-    }
-
-    fn page(&mut self, now: u64, ids: Vec<ConnId>, reserve: usize) {
-        for id in ids {
-            let Some((_, t)) = self.conns.iter().find(|(c, _)| *c == id) else {
-                continue;
-            };
-            let frames = t.send_spare_capacity().saturating_sub(64);
-            let local = t
-                .send_spare_bytes()
-                .min(512 * 1024)
-                .saturating_sub(64 * 1024);
-            let out = self.room.delivery_portion(
-                now,
-                id,
-                frames,
-                local,
-                t.shared_spare_bytes().saturating_sub(reserve),
-            );
-            self.deliver(now, out);
+        for id in closed {
+            self.conns.retain(|(c, _)| *c != id);
+            outs.extend(self.room.closed(now, id));
         }
+        // Keep headroom in bounded per-socket queues so paged live-log catch-up never overflows
+        // them (reserving 64 slots for live bundles, blobs, and control frames).
+        let conns = &self.conns;
+        let queued = &outs;
+        let tick_outs = self.room.tick_with_replay_budget(now, |cid| {
+            let spare = conns
+                .iter()
+                .find(|(c, _)| *c == cid)
+                .map_or(0, |(_, t)| t.send_spare_capacity());
+            let already_queued = queued
+                .iter()
+                .filter(|o| matches!(o, Out::Send(to, _) if *to == cid))
+                .count();
+            spare
+                .saturating_sub(already_queued)
+                .saturating_sub(64)
+                .min(proto::LIVE_REPLAY_PAGE_ENTRIES)
+        });
+        outs.extend(tick_outs);
+        self.deliver(now, outs);
     }
 
     fn deliver(&mut self, now: u64, outs: Vec<Out>) {
         let mut failed = Vec::new();
-        self.dispatch(outs, &mut failed);
-        self.close_failed(now, failed);
-    }
-    fn dispatch(&mut self, outs: Vec<Out>, failed: &mut Vec<ConnId>) {
         for o in outs {
             match o {
                 Out::Send(to, msg) => {
@@ -272,8 +154,6 @@ impl<T: Transport> RoomHost<T> {
                 }
             }
         }
-    }
-    fn close_failed(&mut self, now: u64, mut failed: Vec<ConnId>) {
         failed.sort();
         failed.dedup();
         for id in failed {
@@ -284,111 +164,5 @@ impl<T: Transport> RoomHost<T> {
                 self.deliver(now, more);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod capacity_tests {
-    use super::*;
-    use crate::Loopback;
-    use proto::{ClientMsg, PROTO_VERSION, Role, RoomCode, RoomKind, decode_server};
-    #[test]
-    fn the_fullest_address_makes_room() {
-        let mut peers = vec![
-            (ConnId(9), Some(1)),
-            (ConnId(1), Some(2)),
-            (ConnId(4), Some(2)),
-        ];
-        assert_eq!(fullest(&peers), Some(ConnId(1)));
-        peers.push((ConnId(2), Some(1)));
-        assert_eq!(fullest(&peers), Some(ConnId(9)));
-        assert_eq!(
-            fullest(&[(ConnId(10), None), (ConnId(3), None)]),
-            Some(ConnId(10))
-        );
-    }
-
-    fn host() -> RoomHost<Loopback> {
-        RoomHost::new(
-            RoomConfig::new(RoomCode("ABC123".into()), RoomKind::Relay),
-            Box::new(|| [1; 16]),
-        )
-    }
-
-    #[test]
-    fn room_capacity_cycles_ids_and_preserves_old_seat() {
-        let mut h = host();
-        let hello = |token| {
-            encode(&ClientMsg::Hello {
-                proto: PROTO_VERSION,
-                sim_id: 1,
-                room: RoomCode("ABC123".into()),
-                role: Role::Player,
-                name: "Ada".into(),
-                token,
-                resume_seq: None,
-            })
-        };
-        let (mut first, a) = Loopback::pair();
-        h.accept(a).unwrap();
-        first.send(&hello(None)).unwrap();
-        h.pump(0);
-        drop(first);
-        h.pump(1);
-        for _ in 0..=u16::MAX {
-            let (client, b) = Loopback::pair();
-            let id = h.accept(b).unwrap();
-            assert_ne!(id.0, 0);
-            drop(client);
-            h.pump(2);
-        }
-        let (mut back, b) = Loopback::pair();
-        h.accept(b).unwrap();
-        back.send(&hello(Some(proto::SeatToken([1; 16])))).unwrap();
-        h.pump(3);
-        back.poll();
-        let Some(TransportEvent::Message(bytes)) = back.poll() else {
-            panic!()
-        };
-        assert!(matches!(
-            decode_server(&bytes),
-            Ok(ServerMsg::Welcome {
-                seat: Some(proto::SeatId(0)),
-                ..
-            })
-        ));
-    }
-
-    #[test]
-    fn room_capacity_includes_opening_transports() {
-        let mut h = host();
-        let mut clients = Vec::new();
-        for _ in 0..32 {
-            let (a, b) = Loopback::pair();
-            clients.push(a);
-            assert!(h.accept(b).is_some());
-        }
-        let (mut returning, b) = Loopback::pair();
-        h.accept(b).unwrap();
-        assert_eq!(h.connections(), 32);
-        clients[0].poll();
-        assert!(matches!(clients[0].poll(), Some(TransportEvent::Closed(_))));
-        returning
-            .send(&encode(&ClientMsg::Hello {
-                proto: PROTO_VERSION,
-                sim_id: 1,
-                room: RoomCode("ABC123".into()),
-                role: Role::Player,
-                name: "Ada".into(),
-                token: None,
-                resume_seq: None,
-            }))
-            .unwrap();
-        h.pump(0);
-        returning.poll();
-        assert!(matches!(returning.poll(), Some(TransportEvent::Message(_))));
-        clients.pop();
-        h.pump(0);
-        assert!(h.accept(Loopback::pair().1).is_some());
     }
 }

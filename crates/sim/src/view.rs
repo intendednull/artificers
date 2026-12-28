@@ -64,27 +64,6 @@ pub struct Pose {
     pub vy: Fx,
 }
 
-/// Lightning that ran through a cloud: a bolt or an electric ball struck conducting mist. For drawing only.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Discharge {
-    /// [`crate::Sim::tick_count`] after the tick it happened in, the same tick as its events.
-    pub tick: u32,
-    /// Where the lightning met the cloud, in pixels.
-    pub at: Px,
-    /// The cells of the gas field ([`crate::GAS_W`] by [`crate::GAS_H`], by row) that it ran through, nearest first.
-    /// The first is the one it entered by, and every other one touches a cell before it.
-    pub cells: Vec<u16>,
-}
-
-impl Discharge {
-    /// How long one is kept: as long as a page that froze shows the past in full.
-    pub const TICKS: u32 = crate::TICKS_PER_SECOND / 2;
-    /// The most that are kept, the newest ones.
-    pub const KEPT: usize = 8;
-    /// The most cells of one.
-    pub const CELLS: usize = 256;
-}
-
 /// Which way a artificer faces.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Facing {

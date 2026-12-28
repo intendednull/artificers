@@ -10,7 +10,6 @@ let db, rev, base;
 let writing = false, waiting = false, dirty, timer, collision, attempts = 0;
 let requested = false, signal = 0;
 let picker, generation = 0, result = null;
-let series = null, exporting = false;
 
 function disable() {
   clearTimeout(timer);
@@ -226,16 +225,11 @@ export function profile_signal() {
   return result === null ? 0 : 4;
 }
 
-function close_picker() {
+export function cancel_profile_picker() {
   ++generation;
   picker?.remove();
   picker = null;
   result = null;
-}
-
-export function cancel_profile_picker() {
-  close_picker();
-  series = null;
 }
 
 export function take_profile_result() {
@@ -270,57 +264,25 @@ export function pick_profile(limit) {
   catch { cancel_profile_picker(); result = 'This browser could not open the file picker.'; }
 }
 
-const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
-
-// Hands one file to the share sheet or downloads it. False if the player cancelled.
-async function hand_out(file) {
-  const files = [file];
-  try {
-    if (navigator.maxTouchPoints > 0 && navigator.canShare?.({files})) {
-      await navigator.share({files});
-      return 'sent to the share sheet';
-    }
-  } catch (err) {
-    if (err.name === 'AbortError') return false;
-  }
-  download(file);
-  return 'download started';
-}
-
-// A backup that needs several files takes one press for each of them. A browser may block a second
-// download or share from the same press without a word, so every part has its own result, and the
-// backup is complete only after the last one. A part that was cancelled comes again. If the profile
-// has changed in between, the parts would not belong together: then it starts over.
-export async function export_profile(parts, name, ext, note) {
-  if (exporting) return;
-  close_picker();
+export async function export_profile(data, name, ext) {
+  cancel_profile_picker();
   const id = generation;
-  const report = text => { if (id === generation) result = note ? text + ' ' + note : text; };
-  const count = parts.length;
-  if (!series || series.parts.length !== count || !parts.every((p, i) => same(p, series.parts[i])))
-    series = {parts: parts.map(p => p.slice()), next: 0};
-  const current = series;
-  const n = current.next + 1;
-  exporting = true;
+  const report = text => { if (id === generation) result = text; };
   try {
     const safe = name.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16) || 'Guest';
-    const filename = 'Workshop-' + safe + '-' + new Date().toISOString().slice(0,10) +
-      (count > 1 ? `-part-${n}-of-${count}` : '') + '.' + ext;
-    const how = await hand_out(new File([current.parts[n - 1]], filename, {type: 'application/octet-stream'}));
-    if (count === 1) {
-      report(!how ? 'Save cancelled.' : how === 'download started' ? 'Backup download started.' : 'Backup sent to the share sheet.');
-      series = null;
-    } else if (!how) {
-      report(`Part ${n} of ${count} was cancelled. Press Save backup to try it again.`);
-    } else if (n < count) {
-      current.next = n;
-      report(`Part ${n} of ${count}: ${how}. Not complete yet: press Save backup again for part ${n + 1}.`);
-    } else {
-      report(`Part ${n} of ${count}: ${how}. That was the last one. Keep all ${count} parts.`);
-      if (series === current) series = null;
+    const filename = 'Workshop-' + safe + '-' + new Date().toISOString().slice(0,10) + '.' + ext;
+    const file = new File([data.slice()], filename, {type: 'application/octet-stream'});
+    const files = [file];
+    try {
+      if (navigator.maxTouchPoints > 0 && navigator.canShare?.({files})) {
+        await navigator.share({files});
+        report('Backup sent to the share sheet.');
+        return;
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') { report('Save cancelled.'); return; }
     }
-  } catch {
-    report(count > 1 ? `Part ${n} of ${count} could not be saved. Press Save backup to try it again.`
-      : 'Could not save the backup. Try another browser.');
-  } finally { exporting = false; }
+    download(file);
+    report('Backup download started.');
+  } catch { report('Could not save the backup. Try another browser.'); }
 }

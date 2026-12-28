@@ -3,7 +3,6 @@
 
 use sim::{Act, MatchConfig, MatchMode, MatchStart, SeatStart, TeamId, TurnPhase};
 
-use super::live_mode::LiveMode;
 use super::{Modal, NodeExt, Pending, Screen, UiModel, View};
 use crate::ids::{self, QaId};
 use crate::keys::KeyAction;
@@ -32,29 +31,6 @@ pub(super) fn live_seconds(ticks: u16) -> String {
 
 /// How long the 2-tap `Pass?` confirmation stays armed in `CompactTouch` (mobile spec §3.6, §7.1).
 pub const PASS_CONFIRM_MS: u32 = 1800;
-
-/// Effective per-shortcut waits after applying the Practice settings.
-/// A turn change or the brief global recovery can disable a ready button
-/// without putting that spell on cooldown.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DockCooldowns {
-    pub spells: [u8; sim::SLOTS],
-    pub swift: u8,
-    pub swift_used: bool,
-    pub live: bool,
-}
-
-impl DockCooldowns {
-    /// Full units in the accessible value, including at one.
-    fn label(&self, count: u8) -> String {
-        if count == 0 {
-            return "ready".into();
-        }
-        let unit = if self.live { "second" } else { "turn" };
-        let plural = if count == 1 { "" } else { "s" };
-        format!("{count} {unit}{plural}")
-    }
-}
 
 /// Exactly one action owns a new world gesture. A rejected selection has no fallback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,10 +62,6 @@ impl CastSelection {
 
 #[derive(Clone, Debug, Default)]
 pub struct HudState {
-    pub(super) watchers: Vec<String>,
-    pub(super) continuing: bool,
-    pub(super) result_only: bool,
-    pub(super) free: bool,
     pub(super) active: bool,
     sandbox: bool,
     pub(super) facts: HudFacts,
@@ -128,29 +100,6 @@ impl HudState {
             ..HudState::default()
         };
     }
-}
-
-/// Damage and survival anchor every row, even for a player who never cast.
-fn score_line(row: &crate::PostMatchRow) -> String {
-    use std::fmt::Write;
-    let mut line = format!("{}: {} damage", row.name, row.total_damage());
-    if row.env_damage > 0 {
-        let _ = write!(line, ", {} indirect", row.env_damage);
-    }
-    if row.self_damage > 0 {
-        let _ = write!(line, " · {} self-damage", row.self_damage);
-    }
-    if row.kos > 0 {
-        let unit = if row.kos == 1 { "KO" } else { "KOs" };
-        let _ = write!(line, " · {} {unit}", row.kos);
-    }
-    if row.stolen > 0 {
-        let unit = if row.stolen == 1 { "life" } else { "lives" };
-        let _ = write!(line, " · stole {} {unit}", row.stolen);
-    }
-    let seconds = row.survived_ticks / sim::TICKS_PER_SECOND;
-    let _ = write!(line, " · survived {seconds} s");
-    line
 }
 
 /// `ember_dart` becomes "Ember Dart".
@@ -386,7 +335,7 @@ impl UiModel {
                 summary.push_str(&format!(" · Cooldown {before} to {delay}"));
             }
             chips.push(if cd > 0 {
-                format!("Ready in {}", self.dock_cooldowns().label(cd))
+                format!("Ready in {cd}s")
             } else if clock.recovery_ticks > 0 {
                 format!("Recovering {}", live_seconds(clock.recovery_ticks))
             } else {
@@ -395,7 +344,10 @@ impl UiModel {
         } else if round1_locked {
             chips.push("Locked Round 1 — heavy spell".to_owned());
         } else if cd > 0 {
-            chips.push(format!("Cooldown: {}", self.dock_cooldowns().label(cd)));
+            chips.push(format!(
+                "Cooldown: {cd} turn{}",
+                if cd == 1 { "" } else { "s" }
+            ));
         } else {
             chips.push("Ready".to_owned());
         }
@@ -436,7 +388,7 @@ impl UiModel {
                     "Swift: free action".to_owned(),
                     format!("Cooldown {delay}"),
                     if cd > 0 {
-                        format!("Ready in {}", self.dock_cooldowns().label(cd))
+                        format!("Ready in {cd}s")
                     } else {
                         "Ready".to_owned()
                     },
@@ -447,7 +399,7 @@ impl UiModel {
         let status_chip = if used {
             "Used this turn".to_owned()
         } else if cd > 0 {
-            format!("Cooldown: {}", self.dock_cooldowns().label(cd))
+            format!("Cooldown: {cd} turn{}", if cd == 1 { "" } else { "s" })
         } else {
             "Ready".to_owned()
         };
@@ -456,64 +408,14 @@ impl UiModel {
             summary: format!("{desc} You can still cast a spell."),
             chips: vec![
                 "Swift: free action".to_owned(),
-                format!("{base_cd}-turn cooldown"),
+                format!("{base_cd}-turn CD"),
                 status_chip,
             ],
             keywords: kws.iter().map(|s| (*s).to_owned()).collect(),
         }
     }
 
-    pub fn camera_free(&self) -> bool {
-        self.hud.free
-    }
-    pub fn watching(&self) -> bool {
-        if self.hud.sandbox {
-            return false;
-        }
-        self.room.as_ref().is_some_and(|r| {
-            r.lobby.started
-                && r.kind == super::lobby::RoomKind::Relay
-                && (r.seat.is_none()
-                    || self.hud.continuing
-                    || self.hud.facts.live.is_none()
-                        && self.hud.facts.artificers.iter().any(|w| w.is_local)
-                        && !self
-                            .hud
-                            .facts
-                            .artificers
-                            .iter()
-                            .any(|w| w.is_local && w.hp > 0))
-        })
-    }
-    fn watcher_names(&self) -> Vec<String> {
-        let mut names = self.hud.watchers.clone();
-        if let Some(r) = &self.room
-            && r.kind == super::lobby::RoomKind::Relay
-        {
-            for (i, s) in r.lobby.seats.iter().enumerate() {
-                let seat = Some(sim::SeatId(i as u8));
-                let mut bodies = self
-                    .hud
-                    .facts
-                    .artificers
-                    .iter()
-                    .filter(|w| w.seat == seat)
-                    .peekable();
-                if s.kind == proto::SeatKind::Human
-                    && s.owner.is_some()
-                    && bodies.peek().is_some()
-                    && bodies.all(|w| w.hp == 0 && w.lives.is_none_or(|n| n == 0))
-                {
-                    names.push(s.name.clone());
-                }
-            }
-        }
-        names
-    }
     pub fn my_turn(&self) -> bool {
-        if self.watching() {
-            return false;
-        }
         if self.hud.sandbox {
             return self.hud.facts.phase.is_none() || self.hud_seat().is_some();
         }
@@ -541,14 +443,6 @@ impl UiModel {
             .is_some()
     }
 
-    /// What this room calls its Live Trial.
-    fn live_name(&self) -> &'static str {
-        (self.room.as_ref())
-            .and_then(|r| LiveMode::of(&r.lobby.config))
-            .unwrap_or(LiveMode::Standing)
-            .name()
-    }
-
     fn turn_banner(&self, phase: Option<TurnPhase>, mine: bool) -> String {
         if let Some(l) = self.hud.facts.live.filter(|_| !self.hud.sandbox) {
             if self.hud.facts.catching_up {
@@ -568,23 +462,12 @@ impl UiModel {
             return match l.down_ticks {
                 // `lives-spec.md` §6: 2 s of knockout, then the pick window.
                 Some(t) if t > sim::RESPAWN_PICK_TICKS => "Knocked out".into(),
-                Some(t) => match (l.dropping_in, self.layout) {
-                    (None, _) => format!("Choose respawn · {}s", t.div_ceil(60)),
-                    (Some(0), _) => "Dropping you in".into(),
-                    (Some(wait), layout) => {
-                        let how = match layout {
-                            crate::LayoutMode::CompactTouch => "tap",
-                            _ => "move",
-                        };
-                        let secs = wait.div_ceil(60);
-                        format!("Dropping you in · {secs}s · {how} to choose")
-                    }
-                },
+                Some(t) => format!("Choose respawn · {}s", t.div_ceil(60)),
                 None if l.lives == 0 => "Eliminated · Watching".into(),
                 None if self.hud.facts.full_tide => "Final tide".into(),
                 None if !mine => "Watching".into(),
                 None if l.shield_ticks > 0 => "Shielded".into(),
-                None => self.live_name().into(),
+                None => "Live Trial".into(),
             };
         }
         if phase == Some(TurnPhase::Sandbox) {
@@ -644,24 +527,15 @@ impl UiModel {
     /// the player cards and the Feedback pill takes taps for the respawn pick
     /// (`lives-spec.md` §6).
     pub fn touch_pick_through(&self) -> bool {
-        self.layout == crate::LayoutMode::CompactTouch && !self.watching() && self.live_sidelined()
+        self.layout == crate::LayoutMode::CompactTouch && self.live_sidelined()
     }
 
-    pub fn dock_cooldowns(&self) -> DockCooldowns {
-        let h = &self.hud;
-        DockCooldowns {
-            spells: if h.no_cooldowns {
-                [0; sim::SLOTS]
-            } else {
-                h.facts.spell_cooldowns
-            },
-            swift: if h.no_cooldowns {
-                0
-            } else {
-                h.facts.swift_cooldown
-            },
-            swift_used: h.facts.swift_used && !h.sandbox,
-            live: h.facts.live.is_some(),
+    /// A Live Trial cooldown in whole seconds, rounded up (`ready` at 0).
+    fn cooldown_label(&self, cd: u8) -> String {
+        if self.hud.facts.live.is_some() {
+            format!("{cd}s")
+        } else {
+            format!("CD: {cd}")
         }
     }
 
@@ -862,12 +736,6 @@ impl UiModel {
         }
         match s {
             "btn.practice.return_lab" if self.hud.sandbox => return self.go_title(),
-            "btn.hud.leave" => return self.go_title(),
-            "btn.hud.follow" => self.hud.free = false,
-            "btn.hud.watchers" => {
-                let names = self.watcher_names().join(" · ");
-                self.toast(ids::TOAST_PARTY_NOTICE, &names);
-            }
             "btn.hud.pause" => self.open(Modal::Pause),
             "btn.hud.touch.cancel_cast" => {
                 self.hud.refused = None;
@@ -879,12 +747,6 @@ impl UiModel {
                 self.hud.no_cooldowns = !self.hud.no_cooldowns;
                 return vec![UiEffect::Sandbox(SandboxOp::NoCooldowns(
                     self.hud.no_cooldowns,
-                ))];
-            }
-            "toggle.sandbox.walk_dummies" if self.hud.sandbox && self.my_turn() => {
-                // Wait for the logged input before showing the new setting.
-                return vec![UiEffect::Sandbox(SandboxOp::WalkDummies(
-                    !self.hud.facts.walking_dummies,
                 ))];
             }
             "btn.sandbox.spawn_dummy" => return vec![UiEffect::Sandbox(SandboxOp::SpawnDummy)],
@@ -914,12 +776,6 @@ impl UiModel {
                 self.modals.clear();
                 self.set_pending(Pending::Concede);
                 return vec![UiEffect::Concede];
-            }
-            "btn.post.rematch" if self.hud.continuing => {
-                self.hud.post = None;
-                self.hud.active = true;
-                self.modals.clear();
-                return self.party_on_screen_changed();
             }
             "btn.post.rematch" => {
                 let kind = self.room.as_ref().map(|r| r.kind);
@@ -1084,36 +940,7 @@ impl UiModel {
         );
         let mine = self.my_turn();
         // Resolve the incoming seat once for both the persistent banner and the intro flash.
-        let watching = self.watching();
-        let live_viewer = watching
-            && self
-                .room
-                .as_ref()
-                .is_some_and(|r| r.seat.is_none() && r.lobby.config.mode == sim::MatchMode::Live);
-        let progress = f.live.and_then(|l| l.catch_up_percent);
-        let banner = if let Some(percent) = progress {
-            format!("Catching up {percent}%")
-        } else if live_viewer {
-            match f.live {
-                None => "Waiting for the 5 s delay…".into(),
-                Some(_) => format!("{} · 5 s behind", self.live_name()),
-            }
-        } else if watching {
-            let name = f
-                .active_seat
-                .and_then(|s| self.room.as_ref()?.lobby.seats.get(usize::from(s.0)))
-                .map(|s| s.name.as_str());
-            match name {
-                Some(n) if phase == Some(TurnPhase::Retreat) => format!("{n}’s retreat"),
-                Some(n) if self.layout == crate::LayoutMode::CompactTouch => {
-                    format!("Watching · {n}")
-                }
-                Some(n) => format!("Watching · {n}’s turn"),
-                None => "Watching".to_string(),
-            }
-        } else {
-            self.turn_banner(phase, mine)
-        };
+        let banner = self.turn_banner(phase, mine);
         if !f.catching_up
             && let Some(c) = &f.callout
         {
@@ -1129,7 +956,6 @@ impl UiModel {
                 v.put(ids::HUD_TOAST_CALLOUT, UiNode::new(Role::Toast, c.clone()));
             }
         }
-        let sync_banner = progress.is_some() || banner == "Catching up..." || banner == "Syncing…";
         v.put(
             ids::HUD_BANNER_TURN,
             UiNode::new(Role::Hud, "Turn")
@@ -1171,38 +997,34 @@ impl UiModel {
                 .map(|t| t.div_ceil(sim::TICKS_PER_SECOND))
                 .map_or("∞".to_owned(), |s| s.to_string())
         };
-        if !live_viewer || f.live.is_some() {
-            v.put(
-                ids::HUD_TIMER_TURN,
-                UiNode::new(Role::Hud, "Timer").val(timer_val),
-            );
-            let wind = i32::from(f.wind_pct);
-            v.put(
-                ids::HUD_WIND_VANE,
-                UiNode::new(Role::Hud, "Wind").val(format!(
-                    "{}{}.{:02}",
-                    if wind < 0 { "-" } else { "+" },
-                    wind.abs() / 100,
-                    wind.abs() % 100
+        v.put(
+            ids::HUD_TIMER_TURN,
+            UiNode::new(Role::Hud, "Timer").val(timer_val),
+        );
+        let wind = i32::from(f.wind_pct);
+        v.put(
+            ids::HUD_WIND_VANE,
+            UiNode::new(Role::Hud, "Wind").val(format!(
+                "{}{}.{:02}",
+                if wind < 0 { "-" } else { "+" },
+                wind.abs() / 100,
+                wind.abs() % 100
+            )),
+        );
+        v.put(
+            ids::HUD_ROUND_COUNTER,
+            match f.live {
+                Some(l) => UiNode::new(Role::Hud, "Lives").val(format!(
+                    "{} {}",
+                    l.lives,
+                    if l.lives == 1 { "life" } else { "lives" }
                 )),
-            );
-        }
-        if !live_viewer {
-            v.put(
-                ids::HUD_ROUND_COUNTER,
-                match f.live {
-                    Some(l) => UiNode::new(Role::Hud, "Lives").val(format!(
-                        "{} {}",
-                        l.lives,
-                        if l.lives == 1 { "life" } else { "lives" }
-                    )),
-                    None => UiNode::new(Role::Hud, "Round").val(format!("Round {}", f.round)),
-                },
-            );
-        }
+                None => UiNode::new(Role::Hud, "Round").val(format!("Round {}", f.round)),
+            },
+        );
         // Live Trial adds the local input delay, so playtesters can report what they had.
         // One line a playtester can read out: transport RTT, input delay, stutters.
-        let input = f.live.filter(|_| !live_viewer).map_or(String::new(), |l| {
+        let input = f.live.map_or(String::new(), |l| {
             let delay = l
                 .input_delay_ms
                 .map_or(String::new(), |ms| format!(" · input {ms}ms"));
@@ -1222,12 +1044,10 @@ impl UiModel {
                 Some(TransportState::Local) | None => "Local".to_owned(),
             }
         };
-        if !sync_banner {
-            v.put(
-                ids::HUD_NET_TRANSPORT,
-                UiNode::new(Role::Hud, "Network").val(net),
-            );
-        }
+        v.put(
+            ids::HUD_NET_TRANSPORT,
+            UiNode::new(Role::Hud, "Network").val(net),
+        );
         if sandbox {
             v.put(
                 ids::BTN_PRACTICE_RETURN_LAB,
@@ -1235,38 +1055,23 @@ impl UiModel {
                     .tip("Leave Practice without resetting the arena for anyone else."),
             );
         }
-        if watching {
-            v.put(ids::BTN_HUD_LEAVE, UiNode::new(Role::Button, "Leave"));
-            if h.free {
-                v.put(
-                    ids::BTN_HUD_FOLLOW,
-                    UiNode::new(Role::Button, "Follow again"),
-                );
-            }
-        } else {
-            v.put(ids::BTN_HUD_PAUSE, UiNode::new(Role::Button, "Pause"));
-        }
-        let names = self.watcher_names();
-        if !names.is_empty() {
-            v.put(
-                ids::BTN_HUD_WATCHERS,
-                UiNode::new(Role::Button, format!("{} watching", names.len()))
-                    .tip(names.join(" · ")),
-            );
-        }
+        v.put(ids::BTN_HUD_PAUSE, UiNode::new(Role::Button, "Pause"));
         // On a phone, a Live Trial player who is down or out can neither move nor cast, and the
         // dock, move pad and aim row would cover arena it may want to tap to drop in on
         // (`lives-spec.md` §6). The banner, cards and Pause stay.
         let act = self.can_act();
         let touch_sidelined =
-            watching || self.layout == crate::LayoutMode::CompactTouch && self.live_sidelined();
+            self.layout == crate::LayoutMode::CompactTouch && self.live_sidelined();
         if !touch_sidelined {
             v.put(ids::HUD_DOCK_SPELLS, UiNode::new(Role::Panel, "Spells"));
             let hover = self.active_hover();
             let book = self.hud_book_ref();
-            let waits = self.dock_cooldowns();
             for w in 0..sim::SLOTS as u8 {
-                let cd = waits.spells[usize::from(w)];
+                let cd = if h.no_cooldowns {
+                    0
+                } else {
+                    f.spell_cooldowns[usize::from(w)]
+                };
                 let Some((spell, _)) = book.slot(w) else {
                     continue;
                 };
@@ -1281,12 +1086,16 @@ impl UiModel {
                 let mut spell_node = UiNode::new(Role::Button, label)
                     .on(act && cd == 0 && !recovering)
                     .sel(h.armed == CastSelection::Spell(w))
-                    .val(waits.label(cd));
+                    .val(if cd > 0 {
+                        self.cooldown_label(cd)
+                    } else {
+                        "ready".to_owned()
+                    });
                 spell_node.tooltip = Some(self.spell_tooltip(spell, &name, cd));
                 v.fam(ids::BTN_HUD_SPELL, usize::from(w), spell_node);
             }
-            let swift_cd = waits.swift;
-            let swift_used = waits.swift_used;
+            let swift_cd = if h.no_cooldowns { 0 } else { f.swift_cooldown };
+            let swift_used = f.swift_used && !h.sandbox;
             let swift_hint = self.keybinds.hint(KeyAction::Swift);
             let mut swift_node = UiNode::new(
                 Role::Button,
@@ -1299,8 +1108,10 @@ impl UiModel {
             .sel(h.armed == CastSelection::Swift)
             .val(if swift_used {
                 "USED".to_owned()
+            } else if swift_cd > 0 {
+                self.cooldown_label(swift_cd)
             } else {
-                waits.label(swift_cd)
+                "ready".to_owned()
             });
             swift_node.tooltip = Some(self.swift_tooltip(swift_cd, swift_used));
             v.put(ids::BTN_HUD_UTILITY, swift_node);
@@ -1380,9 +1191,15 @@ impl UiModel {
                     UiNode::new(Role::Hud, "Retreat ms").val(ms.to_string()),
                 );
             }
+            Some(TurnPhase::Chaos) => {
+                v.put(
+                    ids::BADGE_HUD_CAMERA_DIRECTOR,
+                    UiNode::new(Role::Badge, "Camera Director"),
+                );
+            }
             _ => {}
         }
-        if !watching && let Some(choice) = h.refused {
+        if let Some(choice) = h.refused {
             let mut n = UiNode::new(Role::Badge, "Cannot cast");
             n.error_text = Some(
                 self.cast_block(choice)
@@ -1425,29 +1242,6 @@ impl UiModel {
             );
             if let Some((kind, gauge)) = wz.stain {
                 let stain_name = format!("{kind:?}");
-                let mut chips = vec!["Status Stain".to_owned(), format!("Gauge: {gauge}%")];
-                use sim::tables::{StatusKind, StatusMod};
-                if let Some(row) = self.cat.tables.statuses.get(kind as usize) {
-                    for modifier in &row.modifiers {
-                        match *modifier {
-                            StatusMod::DamagePerTick(hit) => {
-                                let name = match kind {
-                                    StatusKind::Corroding => "Corrode",
-                                    StatusKind::Choking => "Choke",
-                                    StatusKind::Shocked => "Shock",
-                                    _ => "Burn",
-                                };
-                                let rate =
-                                    u32::from(hit) * (sim::TICKS_PER_SECOND / sim::DAMAGE_TICK);
-                                chips.push(format!("{name} {rate} per second"));
-                            }
-                            StatusMod::DamageTakenPct { kind, pct } => {
-                                chips.push(format!("{kind:?} {pct:+}%"))
-                            }
-                            _ => {}
-                        }
-                    }
-                }
                 let related: &[&str] = match stain_name.as_str() {
                     "Wet" => &["Burning", "Shocked"],
                     "Oiled" => &["Burning"],
@@ -1463,7 +1257,7 @@ impl UiModel {
                         .tip_full(
                             stain_name.clone(),
                             crate::keywords::stain_summary(&stain_name),
-                            chips,
+                            ["Status Stain".to_owned(), format!("Gauge: {gauge}%")],
                             related.iter().copied(),
                         ),
                 );
@@ -1474,9 +1268,7 @@ impl UiModel {
                     ids::HUD_ARTIFICER_LIVES,
                     i,
                     UiNode::new(Role::Hud, if wz.down { "Down" } else { "Lives" })
-                        .val(if lives == 0 { "Out".to_owned() } else { pips })
-                        // The crown.
-                        .sel(wz.leads),
+                        .val(if lives == 0 { "Out".to_owned() } else { pips }),
                 );
             }
             if wz.danger {
@@ -1522,12 +1314,6 @@ impl UiModel {
             v.put(
                 ids::BTN_SANDBOX_SPAWN_DUMMY,
                 UiNode::new(Role::Button, "Spawn Dummy").on(mine),
-            );
-            v.put(
-                ids::TOGGLE_SANDBOX_WALK_DUMMIES,
-                UiNode::new(Role::Toggle, "Walk Dummies")
-                    .sel(f.walking_dummies)
-                    .on(mine),
             );
             v.put(
                 ids::BTN_SANDBOX_RESET,
@@ -1613,7 +1399,6 @@ impl UiModel {
             }
             Modal::PostMatch => {
                 let post = h.post.as_ref();
-                let gave_up = post.is_some_and(|p| p.gave_up && p.outcome.is_none());
                 let winner = match post.and_then(|p| p.outcome) {
                     Some(sim::Outcome::Win(team)) => {
                         let names: Vec<String> = post
@@ -1625,47 +1410,42 @@ impl UiModel {
                                     .collect()
                             })
                             .unwrap_or_default();
-                        if names.is_empty() {
-                            format!("Team {} wins", u16::from(team.0) + 1)
-                        } else if names.len() > 1 {
+                        if names.len() > 1 {
                             format!("{} — Last team standing", names.join(" & "))
                         } else {
                             format!("{} — Last Artificer Standing", names.join(" & "))
                         }
                     }
                     Some(sim::Outcome::Draw) => "Mutual Annihilation — Draw".to_owned(),
-                    // Nobody has won yet, and the others are still at it.
-                    None if gave_up => "You gave up · the match goes on".to_owned(),
                     None => "No Contest".to_owned(),
                 };
-                let label = if gave_up { "" } else { "Winner" };
                 v.put(
                     ids::READOUT_POST_WINNER,
-                    UiNode::new(Role::Readout, label).val(winner),
+                    UiNode::new(Role::Readout, "Winner").val(winner),
                 );
                 let rows = post.map_or(0, |p| p.rows.len());
-                if h.result_only
-                    && let Some(result) = post
-                {
-                    if let Some(text) = &result.highlight {
-                        v.put(ids::BADGE_POST_HIGHLIGHT, UiNode::new(Role::Badge, text));
-                    }
-                    v.put(
-                        ids::BTN_POST_MAIN_MENU,
-                        UiNode::new(Role::Button, "Back to Lab"),
-                    );
-                    return;
-                }
                 let table = post
-                    .map(|p| p.rows.iter().map(score_line).collect::<Vec<_>>().join("; "))
+                    .map(|p| {
+                        p.rows
+                            .iter()
+                            .map(|r| {
+                                format!(
+                                    "{}: survived {}s, dealt {}, env {}, self {}, KOs {}",
+                                    r.name,
+                                    r.survived_ticks / sim::TICKS_PER_SECOND,
+                                    r.damage_dealt,
+                                    r.env_damage,
+                                    r.self_damage,
+                                    r.kos
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    })
                     .unwrap_or_default();
                 v.put(
                     ids::LIST_POST_STATS,
-                    UiNode::new(Role::List, format!("{rows} artificers")).val(table).tip_full(
-                        "Indirect damage",
-                        "Pools, fire, falls and even the rising tide can count toward your total. A hazard nobody made can count for the last attacker or the player taking a turn.",
-                        std::iter::empty::<&str>(), std::iter::empty::<&str>(),
-                    ),
+                    UiNode::new(Role::List, format!("{rows} artificers")).val(table),
                 );
                 let next = self
                     .party_next_room()
@@ -1682,14 +1462,6 @@ impl UiModel {
                 let forfeited_continuing = post.is_some_and(|p| p.outcome.is_none());
                 let room_kind = self.room.as_ref().map(|r| r.kind);
                 let rematch = match room_kind {
-                    Some(super::lobby::RoomKind::Relay) if h.continuing => {
-                        UiNode::new(Role::Button, "Keep watching")
-                    }
-                    Some(super::lobby::RoomKind::Relay)
-                        if self.party.watching.is_some() && !waiting =>
-                    {
-                        UiNode::new(Role::Button, "Join Room").on(false)
-                    }
                     Some(super::lobby::RoomKind::Local) => {
                         UiNode::new(Role::Button, "Rematch").on(!forfeited_continuing)
                     }
@@ -1809,7 +1581,7 @@ fn short_cast(t: &sim::Tables, spell: &sim::SpellRef, limit: usize) -> Option<St
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use std::sync::Arc;
 
     use proto::{ConnId, LevelAck, LobbySeat, LobbyState, RoomCode, SeatKind};
@@ -1817,7 +1589,7 @@ pub(super) mod tests {
 
     use crate::{Catalog, HudArtificer, HudFacts, UiAction, UiModel, ids};
 
-    pub(in crate::model) fn two_player_lobby() -> LobbyState {
+    fn two_player_lobby() -> LobbyState {
         LobbyState {
             room: RoomCode("ABC234".into()),
             admin: SeatId(0),
@@ -1934,7 +1706,7 @@ pub(super) mod tests {
             let tip = model.spell_tooltip(&spell(text), "Test", 2);
             assert!(tip.summary.contains(expected), "{text}: {}", tip.summary);
             assert!(!tip.summary.contains(" turn"));
-            assert!(tip.chips.iter().any(|c| c == "Ready in 2 seconds"));
+            assert!(tip.chips.iter().any(|c| c == "Ready in 2s"));
         }
         let ready = model.spell_tooltip(&spell("ball cooldown_up"), "Ball", 0);
         assert!(!ready.summary.contains("Cooldown"));
@@ -1944,7 +1716,7 @@ pub(super) mod tests {
         assert!(recovering.chips.iter().any(|c| c == "Recovering 0.6s"));
         let swift = model.swift_tooltip(3, false);
         assert!(!swift.summary.contains("turn"));
-        assert!(swift.chips.iter().any(|c| c == "Ready in 3 seconds"));
+        assert!(swift.chips.iter().any(|c| c == "Ready in 3s"));
         assert!(swift.chips.iter().all(|c| !c.contains("turn")));
     }
 
@@ -2073,210 +1845,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn keeping_watch_after_a_forfeit_preserves_the_player_connection() {
-        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
-        m.update(UiAction::RoomJoined {
-            lobby: Box::new(two_player_lobby()),
-            seat: Some(SeatId(0)),
-        });
-        m.update(UiAction::ContinuingMatch(Box::new(crate::PostMatchFacts {
-            gave_up: false,
-            outcome: None,
-            rows: vec![],
-            highlight: None,
-            cast_log: vec![],
-            has_replay: false,
-        })));
-        assert_eq!(
-            m.view().nodes[&ids::BTN_POST_REMATCH.id()].label,
-            "Keep watching"
-        );
-        let effects = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
-        assert!(!effects.iter().any(|e| matches!(
-            e,
-            crate::UiEffect::LeaveRoom | crate::UiEffect::WatchRoom { .. }
-        )));
-        assert!(m.watching());
-        assert_eq!(m.room().unwrap().seat, Some(SeatId(0)));
-        assert!(m.view().nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
-    }
-
-    /// Players, viewers and whoever came back mid-match have the room's settings, and so its name.
-    #[test]
-    fn the_hud_names_the_live_mode_for_players_and_viewers() {
-        for w in &crate::model::live_mode::WORDS {
-            for (seat, banner) in [
-                (Some(SeatId(0)), w.name.to_owned()),
-                (None, format!("{} · 5 s behind", w.name)),
-            ] {
-                let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
-                let mut lobby = two_player_lobby();
-                w.mode.set(&mut lobby.config);
-                m.update(UiAction::RoomJoined {
-                    lobby: Box::new(lobby),
-                    seat,
-                });
-                m.update(UiAction::HudFacts(Box::new(HudFacts {
-                    phase: Some(TurnPhase::Sandbox),
-                    active_seat: Some(SeatId(0)),
-                    live: Some(crate::HudLive {
-                        lives: 3,
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                })));
-                let v = m.view();
-                assert_eq!(
-                    v.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
-                    Some(&*banner)
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_live_viewer_sees_progress_and_lives_without_a_playable_seat() {
-        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
-        let mut lobby = two_player_lobby();
-        lobby.config.mode = sim::MatchMode::Live;
-        m.party.watching = Some(lobby.room.clone());
-        m.toast(ids::TOAST_PARTY_NOTICE, "Joining…");
-        m.update(UiAction::RoomJoined {
-            lobby: Box::new(lobby),
-            seat: None,
-        });
-        let waiting = m.view();
-        for id in [
-            ids::HUD_ROUND_COUNTER,
-            ids::HUD_WIND_VANE,
-            ids::HUD_TIMER_TURN,
-            ids::TOAST_PARTY_NOTICE,
-        ] {
-            assert!(!waiting.nodes.contains_key(&id.id()));
-        }
-        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
-            m.set_layout(layout);
-            for percent in [Some(0), Some(40), Some(99), None] {
-                m.update(UiAction::HudFacts(Box::new(HudFacts {
-                    phase: Some(TurnPhase::Sandbox),
-                    active_seat: Some(SeatId(0)),
-                    live: Some(crate::HudLive {
-                        catch_up_percent: percent,
-                        down_ticks: Some(60),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                })));
-                let s = m.view();
-                let heading = s.nodes[&ids::HUD_BANNER_TURN.id()]
-                    .value
-                    .as_deref()
-                    .unwrap();
-                assert_eq!(
-                    heading,
-                    percent.map_or_else(
-                        || "Live Trial · 5 s behind".into(),
-                        |n| format!("Catching up {n}%")
-                    )
-                );
-                assert!(s.nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
-                assert!(!m.can_move() && !m.touch_pick_through());
-                assert!(s.nodes.keys().all(|id| {
-                    !["aim", "spell", "touch.", "utility", "cooldown", "respawn"]
-                        .iter()
-                        .any(|word| id.as_str().contains(word))
-                }));
-            }
-        }
-    }
-
-    #[test]
-    fn a_watcher_sees_whose_retreat_it_is() {
-        let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
-        m.update(UiAction::RoomJoined {
-            lobby: Box::new(two_player_lobby()),
-            seat: None,
-        });
-        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
-            m.set_layout(layout);
-            for (seat, name) in [(0, "Morgana"), (1, "Hecate")] {
-                m.update(UiAction::HudFacts(Box::new(HudFacts {
-                    phase: Some(TurnPhase::Retreat),
-                    active_seat: Some(SeatId(seat)),
-                    ticks_left: Some(144),
-                    ..Default::default()
-                })));
-                let snap = m.view();
-                assert_eq!(
-                    snap.nodes[&ids::HUD_BANNER_TURN.id()].value,
-                    Some(format!("{name}’s retreat"))
-                );
-                assert_eq!(
-                    snap.nodes[&ids::HUD_BAR_RETREAT.id()].value.as_deref(),
-                    Some("2.4s")
-                );
-                assert!(!snap.nodes.contains_key(&ids::HUD_SELECTED_SPELL.id()));
-            }
-        }
-    }
-
-    #[test]
-    fn a_watcher_has_no_spell_row_no_aim_and_no_cooldowns() {
-        for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
-            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
-            m.set_layout(layout);
-            m.update(UiAction::RoomJoined {
-                lobby: Box::new(two_player_lobby()),
-                seat: None,
-            });
-            m.update(UiAction::HudFacts(Box::new(HudFacts {
-                phase: Some(TurnPhase::Action),
-                active_seat: Some(SeatId(1)),
-                spell_cooldowns: [3; sim::SLOTS],
-                swift_cooldown: 4,
-                aim: Some(crate::HudAim {
-                    power: 55,
-                    angle: 21,
-                }),
-                ..Default::default()
-            })));
-            m.update(UiAction::Watchers(vec!["Mara".into()]));
-            let snap = m.view();
-            assert!(snap.nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
-            assert!(snap.nodes.contains_key(&ids::BTN_HUD_WATCHERS.id()));
-            let clear = |s: &crate::UiSnapshot| {
-                s.nodes.iter().all(|(id, node)| {
-                    let text = format!("{} {node:?}", id.as_str()).to_lowercase();
-                    ![
-                        "spell", "swift", "cooldown", "aim", "pass", "utility", "touch.",
-                    ]
-                    .iter()
-                    .any(|term| text.contains(term))
-                })
-            };
-            assert!(clear(&snap));
-            for id in [
-                ids::HUD_AIM_POWER,
-                ids::HUD_DOCK_SPELLS,
-                ids::BTN_HUD_UTILITY,
-            ] {
-                let mut leaked = snap.clone();
-                leaked
-                    .nodes
-                    .insert(id.id(), crate::UiNode::new(crate::Role::Hud, "Visible"));
-                assert!(!clear(&leaked));
-            }
-            let mut leaked = snap;
-            leaked
-                .nodes
-                .get_mut(&ids::HUD_BANNER_TURN.id())
-                .unwrap()
-                .label = "Cooldown 4".into();
-            assert!(!clear(&leaked));
-        }
-    }
-
-    #[test]
     fn enemy_turn_banner_and_roster_use_real_names_and_you_tag() {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
@@ -2303,7 +1871,6 @@ pub(super) mod tests {
                     is_active: false,
                     lives: None,
                     down: false,
-                    leads: false,
                 },
                 HudArtificer {
                     id: ArtificerId(1),
@@ -2318,7 +1885,6 @@ pub(super) mod tests {
                     is_active: true,
                     lives: None,
                     down: false,
-                    leads: false,
                 },
             ],
             ..HudFacts::default()
@@ -2441,7 +2007,10 @@ pub(super) mod tests {
             s.nodes[&ids::HUD_TIMER_TURN.id()].value.as_deref(),
             Some("—")
         );
-        assert!(!s.nodes.contains_key(&ids::HUD_NET_TRANSPORT.id()));
+        assert_eq!(
+            s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
+            Some("Syncing...")
+        );
 
         // At the same boundary as Sim::live_pick_open the player can
         // choose, even if the jitter buffer is still draining.
@@ -2466,16 +2035,8 @@ pub(super) mod tests {
             m.view().nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
             Some("Catching up...")
         );
-        m.hud.facts.live.as_mut().unwrap().catch_up_percent = Some(40);
-        let progress = m.view();
-        assert_eq!(
-            progress.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
-            Some("Catching up 40%")
-        );
-        assert!(!progress.nodes.contains_key(&ids::HUD_NET_TRANSPORT.id()));
         m.hud.facts.catching_up = false;
         let live = m.hud.facts.live.as_mut().unwrap();
-        live.catch_up_percent = None;
         live.down_ticks = Some(400);
         live.syncing = false;
         live.input_delay_ms = Some(85);
@@ -2492,45 +2053,6 @@ pub(super) mod tests {
             s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
             Some("Relay 52ms · input 85ms · stutters 0/10s")
         );
-    }
-
-    /// Whoever does nothing reads that they are about to be dropped in and how to stop it. Before the
-    /// window opens and while the clock settles, the prompt is as for everyone.
-    #[test]
-    fn the_prompt_says_when_the_page_is_about_to_drop_the_player_in() {
-        for (layout, says) in [
-            (
-                crate::LayoutMode::Desktop,
-                "Dropping you in · 3s · move to choose",
-            ),
-            (
-                crate::LayoutMode::CompactTouch,
-                "Dropping you in · 3s · tap to choose",
-            ),
-        ] {
-            let mut m = local_action_model();
-            m.set_layout(layout);
-            for (down, dropping_in, syncing, banner) in [
-                (sim::RESPAWN_PICK_TICKS + 1, Some(181), false, "Knocked out"),
-                (sim::RESPAWN_PICK_TICKS, Some(180), false, says),
-                (301, Some(1), false, &says.replace("3s", "1s")),
-                (300, Some(0), false, "Dropping you in"),
-                (sim::RESPAWN_PICK_TICKS, Some(180), true, "Choose respawn"),
-                (sim::RESPAWN_PICK_TICKS, None, false, "Choose respawn · 8s"),
-            ] {
-                m.hud.facts.live = Some(crate::HudLive {
-                    lives: 2,
-                    down_ticks: Some(down),
-                    dropping_in,
-                    syncing,
-                    ..Default::default()
-                });
-                assert_eq!(
-                    m.view().nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
-                    Some(banner)
-                );
-            }
-        }
     }
 
     #[test]
@@ -2567,33 +2089,6 @@ pub(super) mod tests {
         }
     }
 
-    #[test]
-    fn only_a_player_who_was_in_the_match_is_told_it_is_too_late_to_return() {
-        for started in [false, true] {
-            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
-            let mut lobby = two_player_lobby();
-            lobby.started = started;
-            m.update(UiAction::RoomJoined {
-                lobby: Box::new(lobby),
-                seat: Some(SeatId(0)),
-            });
-            m.update(UiAction::JoinFailed(proto::ErrorCode::InProgress));
-            let view = m.view();
-            let (id, expected) = if started {
-                (
-                    ids::TOAST_LOBBY_LATE_RETURN,
-                    "It's too late to rejoin this match.",
-                )
-            } else {
-                (
-                    ids::TOAST_LOBBY_HOST_LEFT,
-                    "The match started while you were away",
-                )
-            };
-            assert_eq!(view.nodes[&id.id()].label, expected);
-        }
-    }
-
     fn local_action_model() -> UiModel {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
@@ -2620,7 +2115,6 @@ pub(super) mod tests {
                 is_active: true,
                 lives: None,
                 down: false,
-                leads: false,
             }],
             ..HudFacts::default()
         })));
@@ -2792,39 +2286,6 @@ pub(super) mod tests {
         assert!(!s.nodes.contains_key(&ids::CANVAS_WARDROBE_GRID.id()));
         m.update(UiAction::Click(ids::BTN_WARDROBE_SAVE_BACK.id()));
         assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
-    }
-
-    #[test]
-    fn the_dock_names_the_actual_unit_and_honours_practice_settings() {
-        let mut m = local_action_model();
-        let display = |m: &UiModel| {
-            let snap = m.view();
-            [
-                ids::BTN_HUD_SPELL.at(0).unwrap(),
-                ids::BTN_HUD_SPELL.at(1).unwrap(),
-                ids::BTN_HUD_SPELL.at(2).unwrap(),
-                ids::BTN_HUD_UTILITY.id(),
-            ]
-            .map(|id| snap.nodes[&id].value.clone().unwrap())
-        };
-        let mut f = m.hud_facts().clone();
-        f.spell_cooldowns[0] = 1;
-        f.spell_cooldowns[1] = 3;
-        f.swift_cooldown = 2;
-        m.update(UiAction::HudFacts(Box::new(f.clone())));
-        assert_eq!(display(&m), ["1 turn", "3 turns", "ready", "2 turns"]);
-        f.phase = Some(TurnPhase::Sandbox);
-        f.live = Some(crate::HudLive {
-            lives: 3,
-            recovery_ticks: 12,
-            ..Default::default()
-        });
-        m.update(UiAction::HudFacts(Box::new(f)));
-        assert_eq!(display(&m), ["1 second", "3 seconds", "ready", "2 seconds"]);
-        assert!(!m.view().nodes[&ids::BTN_HUD_SPELL.at(2).unwrap()].enabled);
-        m.hud.no_cooldowns = true;
-        m.bump_view();
-        assert_eq!(display(&m), ["ready"; 4]);
     }
 
     #[test]
@@ -3022,68 +2483,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn quiet_score_rows_keep_only_damage_and_survival() {
-        let mut row = crate::PostMatchRow {
-            name: "Theo".into(),
-            team: TeamId(0),
-            survived_ticks: 93 * sim::TICKS_PER_SECOND,
-            damage_dealt: 0,
-            env_damage: 0,
-            self_damage: 60,
-            kos: 0,
-            stolen: 0,
-        };
-        assert_eq!(
-            super::score_line(&row),
-            "Theo: 0 damage · 60 self-damage · survived 93 s"
-        );
-        row.self_damage = 0;
-        row.survived_ticks = 0;
-        assert_eq!(super::score_line(&row), "Theo: 0 damage · survived 0 s");
-        row.env_damage = 8;
-        row.kos = 2;
-        assert_eq!(
-            super::score_line(&row),
-            "Theo: 8 damage, 8 indirect · 2 KOs · survived 0 s"
-        );
-        row.stolen = 1;
-        assert_eq!(
-            super::score_line(&row),
-            "Theo: 8 damage, 8 indirect · 2 KOs · stole 1 life · survived 0 s"
-        );
-    }
-
-    #[test]
-    fn the_summary_counts_indirect_damage_once_and_explains_it() {
-        let mut m = local_action_model();
-        m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
-            outcome: Some(sim::Outcome::Win(TeamId(0))),
-            gave_up: false,
-            rows: vec![crate::PostMatchRow {
-                name: "Ash".into(),
-                team: TeamId(0),
-                survived_ticks: 120,
-                damage_dealt: 26,
-                env_damage: 53,
-                self_damage: 10,
-                kos: 1,
-                stolen: 0,
-            }],
-            highlight: None,
-            cast_log: Vec::new(),
-            has_replay: false,
-        })));
-        let snap = m.view();
-        let stats = &snap.nodes[&ids::LIST_POST_STATS.id()];
-        assert_eq!(
-            stats.value.as_deref(),
-            Some("Ash: 79 damage, 53 indirect · 10 self-damage · 1 KO · survived 2 s")
-        );
-        let tip = stats.tooltip.as_ref().unwrap();
-        assert!(tip.summary.contains("rising tide") && tip.summary.contains("last attacker"));
-    }
-
-    #[test]
     fn post_match_rematch_handles_local_relay_forfeit_and_p2p_guest() {
         use crate::{PostMatchFacts, RoomTransport, UiEffect};
         use proto::LobbyOp;
@@ -3091,7 +2490,6 @@ pub(super) mod tests {
 
         let post = |outcome: Option<Outcome>, highlight: Option<&str>| PostMatchFacts {
             cast_log: Vec::new(),
-            gave_up: false,
             has_replay: false,
             outcome,
             rows: Vec::new(),
@@ -3156,16 +2554,11 @@ pub(super) mod tests {
             lobby: Box::new(two_player_lobby()),
             seat: Some(SeatId(0)),
         });
-        m.update(UiAction::MatchOver(Box::new(PostMatchFacts {
-            gave_up: true,
-            ..post(None, None)
-        })));
+        m.update(UiAction::MatchOver(Box::new(post(
+            None,
+            Some("Forfeited — match continues without you"),
+        ))));
         let snap = m.view();
-        let winner = &snap.nodes[&ids::READOUT_POST_WINNER.id()];
-        assert_eq!(
-            (winner.label.as_str(), winner.value.as_deref()),
-            ("", Some("You gave up · the match goes on"))
-        );
         assert!(!snap.nodes[&ids::BTN_POST_REMATCH.id()].enabled);
         assert_eq!(
             snap.nodes[&ids::BTN_POST_MAIN_MENU.id()].label,
@@ -3193,43 +2586,13 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_reload_can_show_the_live_result_without_a_roster_or_replay() {
-        for (result, text) in [
-            (sim::Outcome::Win(sim::TeamId(1)), "Team 2 wins"),
-            (sim::Outcome::Draw, "Draw"),
-        ] {
-            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
-            m.update(UiAction::TrialEnded(result));
-            let view = m.view();
-            assert!(view.open_modals.contains(&ids::MODAL_POST_MATCH.id()));
-            assert!(
-                view.nodes[&ids::READOUT_POST_WINNER.id()]
-                    .value
-                    .as_ref()
-                    .unwrap()
-                    .contains(text)
-            );
-            for missing in [
-                ids::LIST_POST_STATS,
-                ids::PANEL_POST_CAST_LOG,
-                ids::BTN_POST_WATCH_REPLAY,
-                ids::BTN_POST_EXPORT_REPLAY,
-            ] {
-                assert!(!view.nodes.contains_key(&missing.id()));
-            }
-            m.update(UiAction::Click(ids::BTN_POST_MAIN_MENU.id()));
-            assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id());
-        }
-    }
-
-    #[test]
     fn trial_lab_defaults_no_cooldowns_on_and_tracks_active_spellbook() {
         let cat = Arc::new(Catalog::stub());
         let mut m = UiModel::new(cat, 1);
 
         // A high-energy ingredient can be equipped on the first shortcut.
         m.update(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        m.update(UiAction::Click(ids::TAB_CRAFT_BOOK.at(1).unwrap()));
+        m.update(UiAction::Click(ids::TAB_CRAFT_CUSTOM.at(1).unwrap()));
         let before_slot0 = m.hud_book().spells[0].clone();
         let before_ult0 = m.hud_book().ultimates[0].clone();
         m.update(UiAction::Click(
@@ -3316,7 +2679,6 @@ pub(super) mod tests {
                 is_active: true,
                 lives: None,
                 down: false,
-                leads: false,
             }],
             ..HudFacts::default()
         };
@@ -3362,7 +2724,6 @@ pub(super) mod tests {
                 is_active: true,
                 lives: None,
                 down: false,
-                leads: false,
             }],
             ..HudFacts::default()
         })));
@@ -3411,7 +2772,10 @@ pub(super) mod tests {
             s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
             Some("Catching up...")
         );
-        assert!(!s.nodes.contains_key(&ids::HUD_NET_TRANSPORT.id()));
+        assert_eq!(
+            s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
+            Some("Syncing...")
+        );
         assert!(!s.nodes.contains_key(&ids::HUD_TOAST_CALLOUT.id()));
         assert!(!s.nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()].enabled);
         assert!(!s.nodes[&ids::BTN_HUD_UTILITY.id()].enabled);
@@ -3472,7 +2836,6 @@ pub(super) mod tests {
         let facts = || {
             Box::new(crate::PostMatchFacts {
                 cast_log: Vec::new(),
-                gave_up: false,
                 has_replay: false,
                 outcome: Some(sim::Outcome::Win(TeamId(0))),
                 rows: vec![crate::PostMatchRow {
@@ -3483,7 +2846,6 @@ pub(super) mod tests {
                     env_damage: 0,
                     self_damage: 0,
                     kos: 1,
-                    stolen: 0,
                 }],
                 highlight: Some("Clean KO".into()),
             })
@@ -3601,7 +2963,6 @@ pub(super) mod tests {
                     is_active: true,
                     lives: None,
                     down: false,
-                    leads: false,
                 },
                 HudArtificer {
                     id: ArtificerId(1),
@@ -3616,14 +2977,12 @@ pub(super) mod tests {
                     is_active: false,
                     lives: None,
                     down: false,
-                    leads: false,
                 },
             ],
             ..HudFacts::default()
         })));
         let _ = m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
             cast_log: Vec::new(),
-            gave_up: false,
             has_replay: false,
             outcome: Some(sim::Outcome::Win(TeamId(0))),
             rows: Vec::new(),

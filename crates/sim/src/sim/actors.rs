@@ -14,7 +14,7 @@ use crate::tables::StatusKind;
 use crate::trig::isqrt;
 use crate::{
     ARTIFICER_H, ARTIFICER_W, ArtificerId, DamageCause, DamageKind, FOOTSTEP_PX, Fx, MatId, Phase,
-    Px, STATUS_KINDS, SeatId, SimEvent, StampKind, Tables,
+    Px, STATUS_KINDS, SeatId, SimEvent, StampKind, Tables, TurnPhase,
 };
 
 const SALT_CRUMBLE: u64 = 0x4352_554D_424C_4500;
@@ -22,7 +22,7 @@ const SALT_CRUMBLE: u64 = 0x4352_554D_424C_4500;
 // ------------------------------------------------------------------------ tuning (TUNE(neon))
 
 /// Walk speed, px/tick in Fx (60 px/s).
-pub(super) const WALK: Fx = 256;
+const WALK: Fx = 256;
 /// Panic Sprint in `Retreat` (CD §1.3: +25 %).
 const PANIC_PCT: i32 = 125;
 /// Walking while at least half submerged in a liquid.
@@ -87,9 +87,6 @@ const SEALED_CHECK_TICKS: u32 = 15;
 pub(super) const MAX_BODIES: usize = super::MAX_SEATS * crate::MAX_RAYS as usize;
 /// Explosions reach this far beyond their crater radius (Juice-2: 8 → 12 px shockwave envelope).
 const BLAST_REACH: i32 = 12;
-/// Player impulse only. Four linked kegs must still throw someone about
-/// 100 px along the bridge when just one grain supplies the impulse.
-const POWDER_SHOVE_PCT: i64 = 250;
 /// Vine Grapple reel-in speed, Fx/tick (TUNE(neon)).
 const REEL_SPEED: Fx = 6 * 256;
 /// The reel ends this close to the anchor, in pixels.
@@ -120,29 +117,14 @@ pub(super) struct Jump {
 /// Kinds of damage, for one [`Harm`] each.
 const HARM_KINDS: usize = DamageKind::Choke as usize + 1;
 
-/// The kinds of damage that come in ticks: all but `Impact`.
-pub(super) const TICK_KINDS: usize = 5;
-/// Reaction blasts share both a damage allowance and one shove.
-pub(super) const BLAST_SLOT: usize = 0;
-
-/// Where [`Artificer::dealt`] keeps `kind`. `None`: always direct.
-pub(super) const fn tick_slot(kind: DamageKind) -> Option<usize> {
-    match kind {
-        DamageKind::Impact => None,
-        DamageKind::Blast => Some(BLAST_SLOT),
-        DamageKind::Burn => Some(1),
-        DamageKind::Corrode => Some(2),
-        DamageKind::Shock => Some(3),
-        DamageKind::Choke => Some(4),
-    }
-}
-
 /// Something that hurts for as long as a player is in it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Harm {
-    /// In each [`crate::DAMAGE_TICK`], before the player's statuses.
-    pub hit: u16,
+    /// Before the player's statuses.
+    pub hps: u16,
     pub kind: DamageKind,
+    /// Its own limit per turn ([`crate::tables::ContactDamage::turn_cap`]).
+    pub cap: Option<u16>,
     pub cause: DamageCause,
     pub by: Option<SeatId>,
 }
@@ -172,8 +154,14 @@ pub(super) struct Artificer {
     pub fall_top: i32,
     /// Pixels walked since the last footstep.
     pub stride: u16,
-    /// What each kind of damage has taken in this [`crate::DAMAGE_TICK`], by [`tick_slot`].
-    pub dealt: [u16; TICK_KINDS],
+    /// Contact damage owed, in HP/60.
+    pub contact_acc: u16,
+    /// Damage taken this turn from materials with a `ContactDamage::turn_cap` (reset at every
+    /// turn start).
+    pub capped_contact: u16,
+    /// Damage taken from cells, clouds and turn-start statuses since this seat's last turn ended, up to
+    /// [`crate::LINGER_LIMIT`]. Always 0 outside turn-based matches.
+    pub lingered: u16,
     /// Consecutive ticks spent overlapping terrain (INV-6).
     pub stuck: u8,
     /// Vine Grapple: ticks of reel-in left (0 = not reeling) and the anchor in pixels.
@@ -208,7 +196,9 @@ impl Artificer {
             alive: true,
             fall_top: py,
             stride: 0,
-            dealt: [0; TICK_KINDS],
+            contact_acc: 0,
+            capped_contact: 0,
+            lingered: 0,
             stuck: 0,
             reel: 0,
             reel_x: 0,
@@ -216,6 +206,13 @@ impl Artificer {
             travel: Default::default(),
             jump: Default::default(),
         }
+    }
+
+    /// Counts lingering damage towards [`crate::LINGER_LIMIT`]; returns what is left of it.
+    pub(super) fn linger(&mut self, dmg: u16) -> u16 {
+        let dmg = dmg.min(crate::LINGER_LIMIT.saturating_sub(self.lingered));
+        self.lingered = self.lingered.saturating_add(dmg);
+        dmg
     }
 
     pub(super) fn px(&self) -> (i32, i32) {
@@ -262,32 +259,6 @@ pub(super) fn blast_damage(base: u16, power_pct: u16, (ray, share): (u16, u16)) 
 /// frozen-world aim guide both measure this from the actor's centre.
 pub(super) fn blast_reach(b: &crate::tables::BlastProps, crater_pct: u16, share: u16) -> i32 {
     i32::from(super::ca::scaled_blast_radius(b, crater_pct)) + BLAST_REACH / i32::from(share.max(1))
-}
-
-/// Transient candidates for this physics step. The first hit sets the Blast
-/// slot, but every reaction in that same step can compete for the shove.
-pub(super) type ReactionShoves = [Option<Impulse>; super::turn::SANDBOX_MAX_ARTIFICERS];
-
-#[derive(Clone, Copy)]
-pub(super) struct Impulse(i64, i64);
-
-impl Impulse {
-    fn strength(self) -> i128 {
-        let (x, y) = (i128::from(self.0), i128::from(self.1));
-        x * x + y * y
-    }
-
-    fn push(self, vx: &mut Fx, vy: &mut Fx, limit: Fx) {
-        let limit = i64::from(limit);
-        *vx = (i64::from(*vx) + self.0).clamp(-limit, limit) as Fx;
-        *vy = (i64::from(*vy) + self.1).clamp(-limit, limit) as Fx;
-    }
-
-    fn launch(self, w: &mut Artificer) {
-        self.push(&mut w.vx, &mut w.vy, MAX_SPEED);
-        w.grounded = false;
-        w.reel = 0;
-    }
 }
 
 impl Sim {
@@ -433,7 +404,7 @@ impl Sim {
     /// ([`Self::is_thin_nonblocking_solid`]); powders block only when settled on a blocking solid
     /// or deep pile (never loose/falling embers, ash, or sand raining through the air, Q4-8 /
     /// Juice-2).
-    pub(super) fn artificer_blocks(&self, x: i32, y: i32) -> bool {
+    fn artificer_blocks(&self, x: i32, y: i32) -> bool {
         let Some(m) = self.cell_mat(x, y) else {
             return false;
         };
@@ -614,66 +585,6 @@ impl Sim {
 
     // -------------------------------------------------------------------- artificers (step 2)
 
-    /// The dummy's facing is its direction, already in the snapshot and hash.
-    /// Only choose a button. The ordinary step below handles water, traps and knocks.
-    fn dummy_buttons(&self, w: &Artificer) -> u8 {
-        use crate::buttons::{LEFT, RIGHT};
-        if !self.walking_dummies()
-            || w.seat != NO_SEAT
-            || !w.standing()
-            || !w.grounded
-            || w.vx.abs() > WALK
-            || w.vy != 0
-        {
-            return 0;
-        }
-        let (ahead, back) = if w.facing_left {
-            (LEFT, RIGHT)
-        } else {
-            (RIGHT, LEFT)
-        };
-        if self.can_patrol(w, ahead) {
-            ahead
-        } else if self.can_patrol(w, back) {
-            back
-        } else {
-            0
-        }
-    }
-
-    fn can_patrol(&self, w: &Artificer, button: u8) -> bool {
-        let (x, y) = w.px();
-        // WALK is one pixel per tick on dry ground and slower in liquid.
-        let next = x + if button == crate::buttons::LEFT {
-            -1
-        } else {
-            1
-        };
-        // Most steps are on level ground. A full wall blocks even the highest step.
-        if self.free(next, y) && self.support(next, y).is_some() {
-            return true;
-        }
-        if !(0..=STEP_UP).any(|k| self.free(next, y - k) && self.free(x, y - k)) {
-            return false;
-        }
-        // At a ledge, try the step and the resulting fall on just this actor.
-        // Let it drop to a lower path if it can land alive on today's terrain.
-        // No sim clone, no world steps, at most a second of falling.
-        let mut trial = *w;
-        let mut ignored = Vec::new();
-        self.step_artificer(&self.tables, &mut trial, button, false, &mut ignored);
-        for _ in 0..crate::TICKS_PER_SECOND {
-            if !trial.standing() || self.off_grid(trial.px().0, trial.px().1) {
-                return false;
-            }
-            if trial.grounded {
-                return true;
-            }
-            self.step_artificer(&self.tables, &mut trial, 0, false, &mut ignored);
-        }
-        false
-    }
-
     /// Moves every living artificer one tick. `intent` (buttons) applies to `active` only.
     pub(super) fn step_artificers(
         &mut self,
@@ -691,7 +602,7 @@ impl Sim {
             let my_intent = if active == Some(w.id) && w.hp > 0 {
                 intent
             } else {
-                self.dummy_buttons(&w)
+                0
             };
             let thrust = self.step_artificer(&t, &mut w, my_intent, panic, out);
             self.count_hover(thrust);
@@ -715,7 +626,7 @@ impl Sim {
             let my_intent = if w.hp > 0 && usize::from(w.seat) < super::MAX_SEATS {
                 intents[usize::from(w.seat)]
             } else {
-                self.dummy_buttons(&w)
+                0
             };
             let thrust = self.step_artificer(&t, &mut w, my_intent, false, out);
             self.count_hover(thrust);
@@ -1126,8 +1037,6 @@ impl Sim {
         crater_pct: u16,
         share: (u16, u16),
         by: u8,
-        chain: bool,
-        shoves: &mut ReactionShoves,
         out: &mut Vec<SimEvent>,
     ) {
         let t = self.tables.clone();
@@ -1138,7 +1047,7 @@ impl Sim {
         let reach = blast_reach(b, crater_pct, share.1);
         let reach64 = i64::from(reach);
         let (x, y) = (i32::from(x), i32::from(y));
-        let impulse = |dx: i32, dy: i32| {
+        let push = |vx: &mut Fx, vy: &mut Fx, dx: i32, dy: i32, limit: Fx| -> Option<i32> {
             let d2 = i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy);
             if d2 >= reach64 * reach64 {
                 return None;
@@ -1154,119 +1063,76 @@ impl Sim {
             let mag = (i64::from(b.impulse).saturating_mul(imp_pct) / 100)
                 .saturating_mul(imp_weight)
                 / (reach64 * 4);
+            let limit = i64::from(limit);
             let (ux, uy) = if d == 0 { (0, -1) } else { (dx, dy) };
             let dd = i64::from(d.max(1));
             let dvx = mag * i64::from(ux) / dd;
             // Strong upward launch bias (Juice-2: 60% vs 33%) so blasts loft artificers in
             // dramatic Worms-style arcs across the arena rather than skidding along the floor.
             let dvy = mag * i64::from(uy) / dd - mag * 60 / 100;
-            Some((fall, Impulse(dvx, dvy)))
+            *vx = (i64::from(*vx) + dvx).clamp(-limit, limit) as Fx;
+            *vy = (i64::from(*vy) + dvy).clamp(-limit, limit) as Fx;
+            Some(fall)
         };
-        for (w, candidate) in self.state.artificers.iter_mut().zip(shoves) {
-            // A spent slot with no candidate was spent in an earlier step.
-            if !w.alive || (chain && w.dealt[BLAST_SLOT] > 0 && candidate.is_none()) {
+        for i in 0..self.state.artificers.len() {
+            let mut w = self.state.artificers[i];
+            if !w.alive {
                 continue;
             }
             let c = w.centre();
-            if let Some((fall, mut kick)) = impulse(c.x - x, c.y - y) {
-                if chain {
-                    // A lone powder shove has to carry a keg. Scale the player's
-                    // impulse only. Bodies still get the original per-grain push.
-                    if Some(blast) == t.flags.chain_blast {
-                        kick = Impulse(
-                            kick.0 * POWDER_SHOVE_PCT / 100,
-                            kick.1 * POWDER_SHOVE_PCT / 100,
-                        );
-                    }
-                    if candidate.is_none_or(|old| kick.strength() > old.strength()) {
-                        *candidate = Some(kick);
-                    }
-                    // Equal flat damage, credited to the first reaction in reach.
-                    // See reaction_blasts_share_one_flat_hit.
-                    status::tick(
-                        &t,
-                        w,
-                        b.damage,
-                        DamageKind::Blast,
-                        DamageCause::Blast,
-                        seat(by),
-                        out,
-                    );
-                } else {
-                    kick.launch(w);
-                    let base = i64::from(blast_damage(b.damage, power_pct, share));
-                    let dmg = (base * i64::from(fall) + reach64 - 1) / reach64;
-                    let dmg = u16::try_from(dmg).unwrap_or(u16::MAX);
-                    status::hurt(
-                        &t,
-                        w,
-                        dmg,
-                        DamageKind::Blast,
-                        DamageCause::Blast,
-                        seat(by),
-                        out,
-                    );
-                }
+            if let Some(fall) = push(&mut w.vx, &mut w.vy, c.x - x, c.y - y, MAX_SPEED) {
+                let base = i64::from(blast_damage(b.damage, power_pct, share));
+                let dmg = (base * i64::from(fall) + reach64 - 1) / reach64;
+                status::hurt(
+                    &t,
+                    &mut w,
+                    u16::try_from(dmg).unwrap_or(u16::MAX),
+                    DamageKind::Blast,
+                    DamageCause::Blast,
+                    seat(by),
+                    out,
+                );
+                w.grounded = false;
+                w.reel = 0;
             }
+            self.state.artificers[i] = w;
         }
         for body in self.state.bodies.iter_mut().filter(|b| b.live()) {
-            if let Some((_, kick)) = impulse((body.x >> 8) - x, (body.y >> 8) - y) {
-                kick.push(&mut body.vx, &mut body.vy, body.node.motion_limit());
-            }
-        }
-    }
-
-    /// Direct pushes happen immediately. Reactions come last, after the
-    /// effects loop, so the largest impulse wins before the speed clamp.
-    pub(super) fn launch_reactions(&mut self, shoves: ReactionShoves) {
-        for (w, shove) in self.state.artificers.iter_mut().zip(shoves) {
-            if let Some(kick) = shove {
-                kick.launch(w);
-            }
+            let _ = push(
+                &mut body.vx,
+                &mut body.vy,
+                (body.x >> 8) - x,
+                (body.y >> 8) - y,
+                body.node.motion_limit(),
+            );
         }
     }
 
     // -------------------------------------------------------------------- contact (step 6)
 
-    /// Forgets what each kind of damage has taken when a new [`crate::DAMAGE_TICK`] begins.
-    pub(super) fn start_damage_tick(&mut self) {
-        if self.damage_tick_begins() {
-            self.stats.damage_tick = !self.stands;
-            for w in &mut self.state.artificers {
-                w.dealt = [0; TICK_KINDS];
-            }
-        }
+    /// Whether the limits on damage until your own turn ends apply, such as [`crate::LINGER_LIMIT`]:
+    /// in a Live Trial or a sandbox you can always walk out.
+    pub(super) fn limits_damage(&self) -> bool {
+        self.state.turn.phase != TurnPhase::Sandbox && self.state.live.is_none()
     }
 
-    /// Before a player's input while the world stands: what the walk so far has taken, and a clean slate for the
-    /// world that a cast sets going.
-    pub(super) fn take_dealt(&mut self) -> [[u16; TICK_KINDS]; Sim::MAX_ARTIFICERS as usize] {
-        let mut taken = [[0; TICK_KINDS]; Sim::MAX_ARTIFICERS as usize];
-        for (t, w) in taken.iter_mut().zip(&mut self.state.artificers) {
-            *t = core::mem::take(&mut w.dealt);
-        }
-        taken
-    }
-
-    /// The input was no cast: the walk goes on.
-    pub(super) fn put_dealt(&mut self, taken: &[[u16; TICK_KINDS]]) {
-        for (t, w) in taken.iter().zip(&mut self.state.artificers) {
-            for (was, now) in t.iter().zip(&mut w.dealt) {
-                *now = (*now).max(*was);
-            }
-        }
-    }
-
-    /// What touching cells and clouds and active statuses do; ring-out. While the world stands only `mover`,
-    /// who walked, flew or was carried this tick, feels anything.
-    pub(super) fn contact_artificers(&mut self, mover: Option<u8>, out: &mut Vec<SimEvent>) {
+    /// Stains and lingering damage from touching cells and clouds; ring-out. Of everything that
+    /// hurts at once only the worst counts, after the player's statuses.
+    pub(super) fn contact_artificers(&mut self, out: &mut Vec<SimEvent>) {
         let t = self.tables.clone();
         // Cells the Rising Lava Tide has filled: its material, from row `tide_top` down.
-        let (tide_mat, tide_hit) = match t.calamity(crate::Calamity::LavaTide) {
-            Some(&crate::tables::CalamityProps::LavaTide { mat, per_tick, .. }) => (mat, per_tick),
+        let (tide_mat, tide_hps) = match t.calamity(crate::Calamity::LavaTide) {
+            Some(&crate::tables::CalamityProps::LavaTide {
+                mat, hp_per_second, ..
+            }) => (mat, hp_per_second),
             _ => (MatId::AIR, 0),
         };
         let tide_top = i32::from(self.state.h) - i32::from(self.state.turn.tide);
+        let in_turns = self.state.turn.phase != TurnPhase::Sandbox;
+        // Solo sandbox has no turns/windows; Live and open Sandbox reset the Fire cap every 120
+        // ticks (`live-and-wego-spec.md` §2.2).
+        let capped = in_turns || self.state.live.is_some();
+        let limited = self.limits_damage();
         for i in 0..self.state.artificers.len() {
             let mut w = self.state.artificers[i];
             if !w.alive {
@@ -1284,16 +1150,21 @@ impl Sim {
                 self.state.artificers[i] = w;
                 continue;
             }
-            if self.stands && mover != Some(w.id) {
-                continue;
-            }
             let mut rates = [0u8; STATUS_KINDS];
             let mut in_tide = false;
-            // The strongest of each kind.
+            let left = if limited {
+                crate::LINGER_LIMIT.saturating_sub(w.lingered)
+            } else {
+                u16::MAX
+            };
+            // The worst of each kind of damage: statuses scale kinds differently. A spent cap or
+            // limit counts as nothing, so the best remaining hazard applies (P3c).
             let mut worst = [None::<Harm>; HARM_KINDS];
             let mut hurts = |h: Harm| {
+                let spent = (h.cause != DamageCause::Tide && left == 0)
+                    || h.cap.is_some_and(|c| capped && w.capped_contact >= c);
                 let slot = &mut worst[h.kind as usize];
-                if h.hit > slot.map_or(0, |s| s.hit) {
+                if !spent && h.hps > slot.map_or(0, |s| s.hps) {
                     *slot = Some(h);
                 }
             };
@@ -1318,8 +1189,9 @@ impl Sim {
                         let tide = m == tide_mat && y >= tide_top;
                         in_tide |= tide;
                         hurts(Harm {
-                            hit: if tide { tide_hit } else { cd.per_tick },
+                            hps: if tide { tide_hps } else { cd.hp_per_second },
                             kind: cd.kind,
+                            cap: cd.turn_cap,
                             cause: if tide {
                                 DamageCause::Tide
                             } else {
@@ -1337,14 +1209,7 @@ impl Sim {
                     }
                 }
             }
-            self.cloud_harm(&w)
-                .into_iter()
-                .flatten()
-                .for_each(&mut hurts);
-            // In turns a status hurts in its victim's own turn, or it would hurt more the more rivals play.
-            if self.state.live.is_some() || self.state.turn.active_artificer == w.id {
-                status::harms(&t, &w).for_each(hurts);
-            }
+            self.cloud_harm(&w).into_iter().flatten().for_each(hurts);
             // Fire on an Oiled coat: Inferno (CD §2.3).
             if rates[StatusKind::Burning as usize] > 0 {
                 status::ignite(&t, &mut w, out);
@@ -1361,8 +1226,31 @@ impl Sim {
                 w.vy = 0;
                 w.fall_top = ny;
             }
+            // Statuses scale the rate, not the per-tick damage (0 or 1 HP at ≤ 60 HP/s,
+            // which a −50% would round to nothing) (P3c).
+            let mut most = None::<(u16, Harm)>;
             for h in worst.into_iter().flatten() {
-                status::tick(&t, &mut w, h.hit, h.kind, h.cause, h.by, out);
+                let scaled = status::scaled(&t, &w, h.hps, h.kind);
+                if scaled > most.map_or(0, |(s, _)| s) {
+                    most = Some((scaled, h));
+                }
+            }
+            if let Some((scaled, h)) = most {
+                w.contact_acc = w.contact_acc.saturating_add(scaled);
+                let mut dmg = w.contact_acc / 60;
+                w.contact_acc %= 60;
+                // Capped per turn (Fire, Ember); the cap counts damage actually dealt, after
+                // scaling. A sandbox has no turns to reset it, so it is uncapped there.
+                if let Some(cap) = h.cap.filter(|_| capped) {
+                    dmg = dmg.min(cap.saturating_sub(w.capped_contact));
+                    w.capped_contact = w.capped_contact.saturating_add(dmg);
+                }
+                if limited && h.cause != DamageCause::Tide {
+                    dmg = w.linger(dmg);
+                }
+                status::deal(&mut w, dmg, h.kind, h.cause, h.by, out);
+            } else {
+                w.contact_acc = 0;
             }
             self.state.artificers[i] = w;
         }
@@ -1380,156 +1268,6 @@ mod tests {
 
     use super::*;
     use crate::{MatchInit, MatchMode, TickInput};
-
-    fn chain_scene() -> Sim {
-        let mut tables = Tables::phase1_stub();
-        let powder = &mut tables.blasts[0];
-        powder.damage = 20;
-        let mut violet = powder.clone();
-        violet.name = "slime_flux".into();
-        violet.impulse *= 2;
-        let mut flash = violet.clone();
-        flash.name = "gas_flash".into();
-        tables.blasts.extend([violet, flash]);
-        let mut init = MatchInit::duel(771, &tables);
-        init.config.mode = MatchMode::Live;
-        let mut sim = Sim::new(Arc::new(tables), &init).unwrap();
-        sim.tick_multi(&[TickInput::default(); 2], &mut Vec::new());
-        sim
-    }
-
-    fn detonate(sim: &mut Sim, blast: u8, chain: bool, out: &mut Vec<SimEvent>) {
-        let c = sim.state.artificers[0].centre();
-        let at = ((c.x - 3) as u16, c.y as u16);
-        let mut shoves = ReactionShoves::default();
-        sim.blast_actors(at, blast, 100, 100, 100, (0, 1), 1, chain, &mut shoves, out);
-        sim.launch_reactions(shoves);
-    }
-
-    #[test]
-    fn reaction_shove_boosts_only_players_hit_by_powder() {
-        for blast in [0, 2] {
-            let mut sim = chain_scene();
-            let c = sim.state.artificers[0].centre();
-            let origin = crate::sim::spell::Origin {
-                ray: 0,
-                owner: 0,
-                book: 0,
-                slot: 0,
-                journey: sim.begin_journey(0, 0),
-                x: c.x,
-                y: c.y,
-                motion: (0, 0),
-            };
-            let mut out = Vec::new();
-            let shots = sim.cast_group(0, 0, 0).unwrap();
-            sim.launch_group(origin, 0, &shots, (1 << 14, 0), 90, &mut out);
-            let body = &mut sim.state.bodies[0];
-            (body.x, body.y, body.vx, body.vy) = (c.x << 8, c.y << 8, 0, 0);
-            // At three pixels from the centre, reach 16, weight (3*13+16)/64.
-            let raw = sim.tables.blasts[usize::from(blast)].impulse * 55 / 64;
-            detonate(&mut sim, blast, true, &mut out);
-            let player = if blast == 0 { raw * 5 / 2 } else { raw };
-            assert_eq!(sim.state.artificers[0].vx, player);
-            assert_eq!(sim.state.bodies[0].vx, raw);
-            detonate(&mut sim, blast, true, &mut out);
-            assert_eq!(sim.state.artificers[0].vx, player);
-            assert_eq!(sim.state.bodies[0].vx, raw * 2);
-        }
-    }
-
-    #[test]
-    fn reaction_shove_uses_the_strongest_grain_in_either_order() {
-        let launch = |offsets: &[i32]| {
-            let mut sim = chain_scene();
-            let c = sim.state.artificers[0].centre();
-            for dx in offsets {
-                sim.enqueue(crate::sim::ca::Effect::Explode {
-                    x: (c.x - dx) as u16,
-                    y: c.y as u16,
-                    blast: 0,
-                    impulse_pct: 100,
-                    power_pct: 100,
-                    crater_pct: 100,
-                    share: (0, 1),
-                    by: 1,
-                    chain: true,
-                });
-            }
-            sim.run_effects(&mut Vec::new());
-            let w = sim.state.artificers[0];
-            (w.vx, w.vy, w.hp)
-        };
-        let strong = launch(&[2]);
-        assert!(strong.0 > 0);
-        assert!(launch(&[-14]).0 < 0);
-        assert_eq!(launch(&[-14, 2]), strong);
-        assert_eq!(launch(&[2, -14]), strong);
-        assert_eq!(launch(&[2, -2]), strong, "first wins ties");
-    }
-
-    #[test]
-    fn reaction_shove_once_across_kinds_and_restore() {
-        for (first, second) in [(0, 0), (1, 1), (0, 1), (1, 0), (2, 0), (0, 2)] {
-            let mut sim = chain_scene();
-            let hp = sim.state.artificers[0].hp;
-            let mut out = Vec::new();
-            detonate(&mut sim, first, true, &mut out);
-            let w = sim.state.artificers[0];
-            assert!(w.vx > 0);
-            assert_eq!(w.hp, hp - 20);
-            let mut copy = Sim::restore(sim.tables.clone(), &sim.snapshot()).unwrap();
-            for game in [&mut sim, &mut copy] {
-                out.clear();
-                detonate(game, second, true, &mut out);
-                assert!(out.is_empty());
-                let now = game.state.artificers[0];
-                assert_eq!((now.hp, now.vx, now.vy), (w.hp, w.vx, w.vy));
-            }
-            assert_eq!(sim.state_hash(), copy.state_hash());
-            detonate(&mut copy, second, false, &mut out);
-            assert!(copy.state.artificers[0].vx > w.vx);
-            assert!(copy.state.artificers[0].hp < w.hp);
-
-            sim.state.tick = crate::DAMAGE_TICK;
-            sim.start_damage_tick();
-            detonate(&mut sim, second, true, &mut out);
-            assert!(sim.state.artificers[0].vx > w.vx);
-            assert_eq!(sim.state.artificers[0].hp, hp - 40);
-        }
-    }
-
-    #[test]
-    fn reaction_shove_under_shield_and_damage_on_release() {
-        for cast in [false, true] {
-            let mut sim = chain_scene();
-            let hp = sim.state.artificers[0].hp;
-            let mut out = Vec::new();
-            sim.state.live.as_mut().unwrap().actors[0].invuln = if cast { 60 } else { 2 };
-            let snap = sim.shield_capture(&out);
-            detonate(&mut sim, 0, true, &mut out);
-            sim.shield_restore(&snap, &mut out);
-            assert!(out.is_empty());
-            let vx = sim.state.artificers[0].vx;
-            assert!(vx > 0);
-            let snap = sim.shield_capture(&out);
-            detonate(&mut sim, 1, true, &mut out);
-            sim.shield_restore(&snap, &mut out);
-            assert_eq!(sim.state.artificers[0].vx, vx);
-            assert_eq!(sim.state.artificers[0].hp, hp);
-            let mut inputs = [TickInput::default(); 2];
-            if cast {
-                inputs[0].act = Some(crate::Act::Cast { slot: 0, power: 90 });
-            } else {
-                sim.tick_multi(&inputs, &mut out);
-            }
-            sim.tick_multi(&inputs, &mut out);
-            assert_eq!(sim.state.live.as_ref().unwrap().actors[0].invuln, 0);
-            assert_eq!(sim.state.artificers[0].hp, hp);
-            detonate(&mut sim, 2, true, &mut out);
-            assert_eq!(sim.state.artificers[0].hp, hp - 20);
-        }
-    }
 
     /// The automaton can put ground right under a falling body after its step. That is a landing
     /// like any other: one event, and the damage of the whole fall.

@@ -1820,7 +1820,6 @@ mod tests {
             tick: 1,
             vx: vec![0; n],
             vy: vec![0; n],
-            mist: vec![],
             flavor: vec![0; n],
             neutral: vec![0; n],
             miasma: vec![0; n],

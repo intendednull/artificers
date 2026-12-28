@@ -157,7 +157,6 @@ struct Client {
     trail_written: usize,
     dir_ready: bool,
     over_at: Option<u64>,
-    reported: Option<proto::Outcome>,
     reconnects: u32,
     last_ready: u64,
     state: String,
@@ -486,7 +485,6 @@ impl Client {
             trail_written: 0,
             dir_ready: false,
             over_at: None,
-            reported: None,
             reconnects: 0,
             last_ready: 0,
             state: "connecting".into(),
@@ -574,10 +572,6 @@ impl Client {
             SessionEvent::Reconnected => say("artificers-cli join: reconnected"),
             SessionEvent::Started => say("artificers-cli join: match started"),
             SessionEvent::Error(code) => say(&format!("artificers-cli join: room says {code:?}")),
-            SessionEvent::MatchEnded(outcome) => {
-                self.reported = Some(outcome);
-                self.over_at = Some(self.now());
-            }
             SessionEvent::Desync(t) => {
                 self.error = format!("desync at turn {}", t + 1);
                 say(&format!("artificers-cli join: DESYNC at turn {}", t + 1));
@@ -604,9 +598,6 @@ impl Client {
                 }
             }
             SessionEvent::Lobby(_)
-            | SessionEvent::WatchTicket(_)
-            | SessionEvent::WatchChallenge(_)
-            | SessionEvent::Watchers(_)
             | SessionEvent::BlobReady(_)
             | SessionEvent::Ephemeral { .. }
             | SessionEvent::SnapshotPending { .. }
@@ -964,7 +955,7 @@ impl Client {
             "steps": self.steps,
             "note": self.note,
             "error": self.error,
-            "outcome": self.reported.or_else(|| ls.and_then(|l| l.outcome())).map(|o| format!("{o:?}")),
+            "outcome": ls.and_then(|l| l.outcome()).map(|o| format!("{o:?}")),
             "trail_len": ls.map(|l| l.hash_trail().len()),
             "final_hash": ls.and_then(|l| l.hash_trail().last()).map(|h| format!("{:016x}", h.hash)),
             "reconnects": self.reconnects,
@@ -984,7 +975,7 @@ impl Client {
         let ls = self.session.lockstep();
         say(&format!(
             "artificers-cli join: done: outcome {:?}, {} turn hashes, final {}",
-            self.reported.or_else(|| ls.and_then(|l| l.outcome())),
+            ls.and_then(|l| l.outcome()),
             ls.map_or(0, |l| l.hash_trail().len()),
             ls.and_then(|l| l.hash_trail().last())
                 .map_or("-".into(), |h| format!("{:016x}", h.hash))

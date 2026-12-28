@@ -443,7 +443,6 @@ pub fn level(t: &Tables, seed: u64, scene: Scene) -> Level {
         }
     }
     Level {
-        piece_set: None,
         w: W,
         h: H,
         cells,

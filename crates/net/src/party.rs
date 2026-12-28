@@ -87,19 +87,6 @@ impl<T: Transport> PartyHost<T> {
         self.unwelcomed_timeout_ms = ms;
     }
 
-    pub fn next_watch_offer(&mut self, now: u64) -> Option<proto::WatchOffer> {
-        self.party.next_watch_offer(now)
-    }
-    pub fn watch_result(
-        &mut self,
-        now: u64,
-        offer: &proto::WatchOffer,
-        status: u16,
-        age: Option<u64>,
-    ) {
-        let out = self.party.watch_confirmation(now, offer, status, age);
-        self.deliver(now, out, &mut Vec::new());
-    }
     pub fn party(&self) -> &PartyCore {
         &self.party
     }
@@ -384,13 +371,6 @@ pub enum PartySessionState {
 /// Events surfaced to the caller / UI layer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PartyEvent {
-    WatchProof {
-        room: RoomCode,
-        nonce: [u8; 16],
-        member: MemberId,
-        name: String,
-        mac: proto::WatchMac,
-    },
     Welcome {
         member_id: MemberId,
         state: PartyState,
@@ -586,16 +566,6 @@ impl<T: Transport> PartySession<T> {
         self.send(&PartyClientMsg::ClearActivity { kind, room })
     }
 
-    pub fn offer_watch(
-        &mut self,
-        room: RoomCode,
-        ticket: proto::WatchTicket,
-    ) -> Result<(), NotConnected> {
-        self.send(&PartyClientMsg::OfferWatch { room, ticket })
-    }
-    pub fn sign_watch(&mut self, room: RoomCode, nonce: [u8; 16]) -> Result<(), NotConnected> {
-        self.send(&PartyClientMsg::SignWatch { room, nonce })
-    }
     pub fn kick(&mut self, member: MemberId) -> Result<(), NotConnected> {
         self.send(&PartyClientMsg::Kick(member))
     }
@@ -939,19 +909,6 @@ impl<T: Transport> PartySession<T> {
                     self.fatal = Some(code);
                 }
             }
-            PartyServerMsg::WatchProof {
-                room,
-                nonce,
-                member,
-                name,
-                mac,
-            } => self.events.push(PartyEvent::WatchProof {
-                room,
-                nonce,
-                member,
-                name,
-                mac,
-            }),
             PartyServerMsg::Pong => {
                 if let Some(at) = self.ping_at.take() {
                     self.rtt = Some(now.saturating_sub(at));

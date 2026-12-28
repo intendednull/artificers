@@ -11,8 +11,6 @@
 //! total, at most an arena diagonal per component of a swept step,
 //! grid-clipped terrain writes and at most two `Conduct` effects per arc.
 
-mod reading;
-pub use reading::{PLAIN_THROW, Throw, WALK_SPEED, keep_different_casts, throw};
 pub(super) mod crossing;
 mod growth;
 mod guide;
@@ -1465,14 +1463,6 @@ impl Body {
                 && self.vy.abs() < 256)
     }
 
-    /// At rest with a fuse, or lying in wait: its age counts the world's time, not a player's thought. A Sticky Ball
-    /// that only clings for a moment ([`Sim::step_attached`]) is no fuse.
-    fn age_waits(&self) -> bool {
-        !self.holds_turn()
-            && (self.node.kind == DeliveryKind::Mine
-                || matches!(self.node.trigger, Some(TriggerKind::Timer { .. })))
-    }
-
     fn px(&self) -> (i32, i32) {
         (self.x >> 8, self.y >> 8)
     }
@@ -2239,7 +2229,7 @@ impl Sim {
             let node = &ray;
             match node.kind {
                 DeliveryKind::Arc => {
-                    self.arc(&o, stage, node, d, false, out);
+                    self.arc(&o, stage, node, d, out);
                 }
                 DeliveryKind::Drill => self.drill(&o, stage, node, d, out),
                 DeliveryKind::Construct(ConstructShape::Bridge) => {
@@ -3058,18 +3048,18 @@ impl Sim {
                     strength: signed_strength(b.node.vortex_strength, b.node.repulsion),
                 }
             })
-            // A field that lasts over turns is part of the world and doesn't pull while somebody thinks.
-            .chain(self.anchored_vortexes().filter(|_| !self.stands).map(
-                |(at, radius, strength, repulsion)| VortexSrc {
-                    id: u32::MAX,
-                    owner: NO_SEAT,
-                    affects_owner: true,
-                    x: at.x,
-                    y: at.y,
-                    radius: i64::from(radius),
-                    strength: signed_strength(strength, repulsion),
-                },
-            ))
+            .chain(
+                self.anchored_vortexes()
+                    .map(|(at, radius, strength, repulsion)| VortexSrc {
+                        id: u32::MAX,
+                        owner: NO_SEAT,
+                        affects_owner: true,
+                        x: at.x,
+                        y: at.y,
+                        radius: i64::from(radius),
+                        strength: signed_strength(strength, repulsion),
+                    }),
+            )
             .collect();
         if sources.is_empty() {
             return;
@@ -3161,18 +3151,6 @@ impl Sim {
             if b.id >= first_new {
                 i += 1;
                 continue;
-            }
-            // A fuse at rest burns in the world's time, not while somebody thinks. All else goes on: a mine watches,
-            // what sticks to a player moves with them, and a charge falls when its hold is gone.
-            if self.stands && b.age_waits() {
-                let falls = b.mode == Mode::Fly && !self.has_hold(&b);
-                if !falls && matches!(b.mode, Mode::Fly | Mode::Marker) {
-                    i += 1;
-                    continue;
-                }
-                if !falls {
-                    b.age = b.age.saturating_sub(1); // its step counts this tick
-                }
             }
             if !turns.take(&b) {
                 i += 1;
@@ -3676,7 +3654,6 @@ impl Sim {
                 crater_pct: n.crater_pct,
                 share: (n.ray, n.share),
                 by: self.seat_byte(b.owner),
-                chain: false,
             });
         }
         let gas_by = self.seat_byte(b.owner);
@@ -3721,7 +3698,7 @@ impl Sim {
         }
         if n.lightning {
             if let Some(seat) = super::actors::seat(gas_by) {
-                self.gas_on_arc(x, y, seat, false, out);
+                self.gas_on_arc(x, y, seat, out);
             }
             'contact: for px in x - 2..=x + 2 {
                 for py in y - 2..=y + 2 {
@@ -4145,18 +4122,13 @@ impl Sim {
 
     fn step_mine(&mut self, b: &mut Body, out: &mut Vec<SimEvent>) -> bool {
         b.age = b.age.saturating_add(1);
+        let (x, y) = b.px();
         // Terrain blasted away underneath: fall again.
-        if !self.has_hold(b) {
+        if !(-1..=1).any(|dy| (-1..=1).any(|dx| self.blocks(x + dx, y + dy))) {
             b.mode = Mode::Fly;
             return true;
         }
         self.check_near(b, None, out)
-    }
-
-    /// Whether there is something firm around `b` that it can lie on or stick to.
-    fn has_hold(&self, b: &Body) -> bool {
-        let (x, y) = b.px();
-        (-1..=1).any(|dy| (-1..=1).any(|dx| self.blocks(x + dx, y + dy)))
     }
 
     fn near_armed(&self, b: &Body) -> bool {
@@ -4413,7 +4385,7 @@ impl Sim {
                     cryo: false,
                     ..b.node
                 };
-                self.arc(&o, b.stage, &arc, dir, true, out);
+                self.arc(&o, b.stage, &arc, dir, out);
             }
             if let Some(blast) = b.node.blast.filter(|id| self.bursts(&b.node, *id))
                 && self.on_grid(end.0, end.1)
@@ -4427,7 +4399,6 @@ impl Sim {
                     power_pct: b.node.power_pct,
                     crater_pct: b.node.crater_pct,
                     share: (b.node.ray, b.node.share),
-                    chain: false,
                 });
             }
             self.place_field(b, end.0, end.1, by);
@@ -4942,8 +4913,6 @@ impl Sim {
         stage: u8,
         node: &Node,
         dir: (i32, i32),
-        // Only the automatic end of a plume. A Line bought for a later stage is a full bolt.
-        plume_pulse: bool,
         out: &mut Vec<SimEvent>,
     ) -> Vec<u8> {
         let t = self.tables.clone();
@@ -4999,7 +4968,7 @@ impl Sim {
                 let cur_d2 = (p.0 - o.x) * (p.0 - o.x) + (p.1 - o.y) * (p.1 - o.y);
                 let at_end = cur_d2 >= end_d2 || k >= max_k;
                 let sample = if at_end { end } else { p };
-                if self.gas_on_arc(sample.0, sample.1, caster_seat, plume_pulse, out) || at_end {
+                if self.gas_on_arc(sample.0, sample.1, caster_seat, out) || at_end {
                     break;
                 }
                 k += 8;
@@ -5235,7 +5204,7 @@ impl Sim {
         let shocked = if node.lightning {
             let mut arc = *node;
             arc.trigger = None;
-            self.arc(o, stage, &arc, dir, false, out)
+            self.arc(o, stage, &arc, dir, out)
         } else {
             Vec::new()
         };

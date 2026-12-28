@@ -328,9 +328,6 @@ fn run(args: &[String]) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod reload;
-
-#[cfg(test)]
 mod tests {
     use super::*;
 

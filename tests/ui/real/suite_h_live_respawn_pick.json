@@ -175,51 +175,6 @@
     "node": "hud.round.counter",
     "value": "3 lives"
    }
-  },
-  {
-   "note": "Knocked out again, and this time the player does nothing at all: the page says so and drops them in five seconds after the knockout, half the room's time."
-  },
-  {
-   "wait": {
-    "until": {
-     "node": "hud.banner.turn",
-     "value": "Live Trial"
-    },
-    "timeout_ms": 5000
-   }
-  },
-  {
-   "wait": {
-    "until": {
-     "node": "hud.banner.turn",
-     "value": "Knocked out"
-    },
-    "timeout_ms": 360000
-   }
-  },
-  {
-   "wait": {
-    "until": {
-     "node": "hud.banner.turn",
-     "value_contains": "s · move to choose"
-    },
-    "timeout_ms": 2500
-   }
-  },
-  {
-   "wait": {
-    "until": {
-     "node": "hud.banner.turn",
-     "value": "Shielded"
-    },
-    "timeout_ms": 5000
-   }
-  },
-  {
-   "expect": {
-    "node": "hud.round.counter",
-    "value": "2 lives"
-   }
   }
  ]
 }

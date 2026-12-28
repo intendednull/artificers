@@ -487,72 +487,30 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
 fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
     let dir = tmp("r2-causal");
     let d = dir.to_str().unwrap();
-    // W1 plays with fire at its own feet, stays there, and burns through its next turn, from the pass
-    // on. Which spell does that without a knockout depends on the map, so the first one is taken.
-    let burns = |&(slot, aim, power): &(u8, i32, f32)| {
-        let _ = std::fs::remove_dir_all(&dir);
-        let (code, out) = run_cli(&[
-            "match",
-            "new",
-            d,
-            "--map",
-            "drowned_apothecary",
-            "--seed",
-            "12",
-            "--seats",
-            "llm,pass",
-            "--books",
-            "ignis,ignis",
-        ]);
-        assert_eq!(code, 0, "{out}");
-        let ignite = format!(
-            r#"{{"steps":[{{"cast":{{"slot":{slot},"aim_deg":{aim},"power":{power},"retreat":"stay","allow_self_blast":true}}}}]}}"#
-        );
-        let (code, out) = run_cli(&["match", "act", d, "--plan", &ignite]);
-        if code != 0 {
-            println!("{out}");
-            return None;
-        }
-        let pass = r#"{"steps":["end_turn"]}"#;
-        let (code, out) = run_cli(&["match", "act", d, "--plan", pass]);
-        assert_eq!(code, 0, "{out}");
-        let live = harness::matchdir::Live::load(&dir).expect("loads match");
-        let lines = live.events.since(0);
-        // T3 is W1's next turn. A dip in the water puts the fire out before it.
-        let burning = |l: &String| l.starts_with("T3 ") && l.contains("(Burning status)");
-        let burned = lines.iter().any(burning);
-        if !burned {
-            println!("{slot} at {aim}: {}", lines.join("\n"));
-        }
-        burned.then_some(lines)
-    };
-    // Ignis: Ember Dart, Firebomb, Fire Drill and Burning Veil are its slots 1, 3, 4 and 5.
-    let shots = [
-        (5, 300, 0.4),
-        (5, 330, 0.4),
-        (5, 0, 0.2),
-        (5, 80, 0.2),
-        (4, 300, 1.0),
-        (1, 300, 0.4),
-        (1, 330, 0.4),
-        (3, 330, 0.4),
-        (3, 60, 0.2),
-        (5, 45, 0.4),
-        (5, 90, 0.4),
-        (5, 180, 0.4),
-        (5, 240, 0.4),
-        (4, 0, 1.0),
-        (4, 180, 1.0),
-        (1, 180, 0.4),
-        (1, 90, 0.2),
-        (1, 270, 0.2),
-    ];
-    let lines = shots
-        .iter()
-        .find_map(burns)
-        .expect("a shot that sets its own caster on fire");
+    let (code, out) = run_cli(&[
+        "match",
+        "new",
+        d,
+        "--map",
+        "drowned_apothecary",
+        "--seed",
+        "12",
+        "--seats",
+        "llm,pass",
+        "--books",
+        "ignis,ignis",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    // Cast slot 1 (Ember Dart) across the deck ahead of W1
+    // (15°/40%) and step onto [56, 163] during retreat so W1 catches Burning from the thick
+    // Fire trail cleanly without lethal self-blast damage, then observe start-of-turn Burn
+    // ordering on round 2.
+    let ignite = r#"{"steps":[{"cast":{"slot":1,"aim_deg":15,"power":0.40,"retreat":{"to":[56,163]},"allow_self_blast":true}}]}"#;
+    let (code, out) = run_cli(&["match", "act", d, "--plan", ignite]);
+    assert_eq!(code, 0, "{out}");
+    let live = harness::matchdir::Live::load(&dir).expect("loads match");
+    let lines = live.events.since(0);
     let joined = lines.join("\n");
-    println!("{joined}");
     let pos_sub = |needle: &str| {
         lines
             .iter()
@@ -564,14 +522,17 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
         .iter()
         .rposition(|l| l.contains("settled:"))
         .unwrap_or_else(|| panic!("missing settled before round 2 in:\n{joined}"));
-    let after = |from: usize, needle: &str| {
-        let at = lines[from..].iter().position(|l| l.contains(needle));
-        from + at.unwrap_or_else(|| panic!("missing {needle:?} after line {from} in:\n{joined}"))
-    };
-    let act_idx = after(round2, "W1 to act");
-    let burn_idx = after(act_idx, "(Burning status)");
-    let settled = after(act_idx, "settled:");
-    assert!(settled_before < round2 && burn_idx < settled, "{joined}");
+    let burn_idx = lines[round2..]
+        .iter()
+        .position(|l| l.contains("W1 took 10 Burn (Burning status)"))
+        .map(|i| round2 + i)
+        .unwrap_or_else(|| panic!("missing start-of-turn Burn after round 2 in:\n{joined}"));
+    let act_idx = lines[burn_idx..]
+        .iter()
+        .position(|l| l.contains("W1 to act"))
+        .map(|i| burn_idx + i)
+        .unwrap_or_else(|| panic!("missing W1 to act after Burn in:\n{joined}"));
+    assert!(settled_before < round2 && round2 < burn_idx && burn_idx < act_idx);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

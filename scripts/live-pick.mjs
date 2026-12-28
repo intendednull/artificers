@@ -14,9 +14,6 @@ function clickWindow(st) {
   return {start:st.tick, end:st.tick + remaining, sent:st.respawn.sent.count};
 }
 
-/** The prompt while a place can be picked: whoever has done nothing yet reads that they will be dropped in. */
-export const PICKING = /^(Choose respawn|Dropping you in)/;
-
 // The guest's own seat. When the host's connection drops, the relay hands the bots to the guest,
 // whose page then lists their seats beside its own, so the bot's seat is no error.
 function ownSeat(st) {
@@ -85,27 +82,8 @@ export function openPickSpot(snapshot, r) {
   return null;
 }
 
-// A second is worth reporting. A still unanswered choice must fail well
-// inside the eight-second window, even if no later placement was observed.
-const LATE_TICKS = 60;
-const LIMIT_TICKS = 150;
-
-async function queuedBytes(p) {
-  if (!p.eval) return null;
-  return p.eval(`window.__sockets?.filter(ws => ws.readyState === 1)
-    .reduce((n, ws) => n + ws.bufferedAmount, 0) ?? null`);
-}
-
-function delivery(st, pend, applied = null) {
-  const r = st.respawn;
-  const pick = r?.pick?.deadline === pend.window.end && r.sent.count > pend.clickCount ? r.pick : null;
-  return JSON.stringify({
-    click: pend.tick, sent: pick?.sent_tick ?? null, attempts: pick?.attempts ?? null,
-    bundled: pick?.bundle_tick ?? null, applied, refused: pick?.refused_tick ?? null,
-    bodies: pick?.bodies_at_refusal, now: st.tick, rtt_ms: r?.rtt_ms ?? null,
-    echo_ms: r?.input_delay_ms, queued_bytes: pend.bytes, reconnects: st.reconnects,
-  });
-}
+// One second: several round trips, and far inside the eight second pick window.
+const RETRY_TICKS = 60;
 
 export function livePicker(log, send) {
   const pending = new Map(); // page name -> pick window and attempted click
@@ -117,7 +95,7 @@ export function livePicker(log, send) {
     /** Call once per loop iteration per page with its HUD snapshot and game state. */
     async step(p, s, st, label = '') {
       const banner = s.nodes['hud.banner.turn']?.value ?? '';
-      const open = PICKING.test(banner);
+      const open = banner.startsWith('Choose respawn');
       const pend = pending.get(p.name);
       const r = st.respawn;
       const click = async () => {
@@ -137,50 +115,40 @@ export function livePicker(log, send) {
       if (!pend && ready) {
         const spot = await click();
         if (!spot) return;
-        pending.set(p.name, {window: clickWindow(st), label, spot, tick: st.tick,
-          clickCount: r.sent.count, bytes: await queuedBytes(p), reported: false});
+        pending.set(p.name, { window: clickWindow(st), label, spot, tick: st.tick });
         log(`${p.name}: clicked spot ${JSON.stringify(spot)} to drop in at tick ${st.tick} (${banner})${label ? ' ' + label : ''}`);
       } else if (pend && !st.catching_up) {
         const {start, end, sent} = pend.window;
         const event = r?.placement;
-        const queued = await queuedBytes(p);
-        if (queued != null) pend.bytes = Math.max(pend.bytes ?? 0, queued);
         if ((!event || event.tick <= start) && st.tick < end) {
-          const elapsed = st.tick - pend.tick;
-          const cell = r.sent.count > pend.clickCount ? r.sent.cell : null;
+          // A page that just rejoined plays behind the room, so the answer to a click is further
+          // off by as many ticks: count only from when it has caught up.
+          if (r?.syncing) pend.tick = Math.max(pend.tick, st.tick);
+          if (!ready || st.tick < pend.tick + RETRY_TICKS) return;
+          // The camera can still be moving to the overview when the first click
+          // lands, and the sim refuses a pick with no safe spot within 16 cells.
+          // A player sees the red ghost and clicks again. But a pick that went out
+          // for a spot that is still safe must never be ignored.
+          const cell = r.sent.count > sent ? r.sent.cell : null;
           const near = ([x, y]) => cell && Math.abs(x - cell[0]) <= 1 && Math.abs(y - cell[1]) <= 1;
-          // A body may land or move away between submission, validation and
-          // this sample. The actual BadRespawn answer wins over today's list.
-          const choice = cell && r.pick?.deadline === end && near(r.pick.cell) ? r.pick : null;
-          const refused = choice?.refused_tick > pend.tick || (r.refused && near(r.refused));
-          if (!refused && elapsed >= LATE_TICKS && !pend.reported) {
-            log(`${p.name}: waiting for a late pick ${delivery(st, pend)}`);
-            pend.reported = true;
+          if (near(pend.spot) && r.spots.some(near)) {
+            throw Error(`${p.name}: the safe pick at ${JSON.stringify(cell)} was ignored for ${st.tick - pend.tick} ticks`);
           }
-          // Only try another click if the game refused this one, or the
-          // click missed its target. The page resends an unanswered choice.
-          const missed = !near(pend.spot) && elapsed >= LATE_TICKS;
-          if (!refused && elapsed >= LIMIT_TICKS)
-            throw Error(`${p.name}: unanswered respawn pick at ${JSON.stringify(pend.spot)} ${delivery(st, pend)}`);
-          if (!ready || (!refused && !missed)) return;
           const spot = await click();
           if (!spot) return;
-          log(`${p.name}: ${refused ? 'refused' : 'missed'} ${JSON.stringify(cell)} ${delivery(st, pend)}; clicked ${JSON.stringify(spot)} at tick ${st.tick}`);
-          Object.assign(pend, {spot, tick: st.tick, clickCount: r.sent.count, bytes: queued, reported: false});
+          log(`${p.name}: the click for ${JSON.stringify(pend.spot)} went out as ${JSON.stringify(cell)} and was not placed; clicked ${JSON.stringify(spot)} at tick ${st.tick}`);
+          Object.assign(pend, {spot, tick: st.tick});
           return;
         }
         pending.delete(p.name);
         const after = (event?.tick ?? st.tick) - start;
         const pick = {page:p.name, at:start, after, banner, label:pend.label};
         if (event && !event.fallback && event.tick > start && event.tick <= end && r.sent.count > sent) {
-          const delay = event.tick - pend.tick;
-          const detail = delivery(st, pend, event.tick);
-          if (delay > LIMIT_TICKS) throw Error(`${p.name}: respawn pick arrived too late ${detail}`);
           picks.push(pick);
-          log(`${p.name}: dropped in ${after} ticks after the click (${banner})${delay >= LATE_TICKS ? ' late' : ''} ${detail}`);
+          log(`${p.name}: dropped in ${after} ticks after the click (${banner})`);
         } else {
           failures.push(pick);
-          log(`${p.name}: no confirmed choice between ticks ${start} and ${end} ${delivery(st, pend, event?.tick)}`);
+          log(`${p.name}: no confirmed choice between ticks ${start} and ${end}, sent ${r?.sent?.count - sent}, event ${JSON.stringify(event)}`);
         }
       }
     },

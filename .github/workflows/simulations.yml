@@ -8,12 +8,9 @@ on:
       branch:
         description: Branch or commit to play
         default: main
-      set:
-        description: "A standing set, compared with the last release: round-4-books. Needs only branch and jobs"
-        default: ''
       example:
-        description: Or a harness example (crates/harness/examples)
-        default: ''
+        description: Harness example (crates/harness/examples)
+        required: true
       args:
         description: "Its arguments; {from} and {count}, or {part} and {parts}, become each process's share"
         default: '{from} {count}'
@@ -27,13 +24,12 @@ on:
         description: Runners, 1 to 16, with four processes each
         default: '8'
 
-run-name: "${{ inputs.set || format('{0} {1} from {2}, {3} seeds', inputs.example, inputs.args, inputs.from, inputs.count) }} (${{ inputs.branch }})"
+run-name: ${{ inputs.example }} ${{ inputs.args }} from ${{ inputs.from }}, ${{ inputs.count }} seeds (${{ inputs.branch }})
 
 permissions:
   contents: read
 
 env:
-  SET: ${{ inputs.set }}
   EXAMPLE: ${{ inputs.example }}
   ARGS: ${{ inputs.args }}
   FROM: ${{ inputs.from }}
@@ -64,13 +60,9 @@ jobs:
           shell: headless
       - name: Build
         working-directory: played
-        env:
-          EXAMPLE: ${{ steps.plan.outputs.example }}
         run: nix develop .#headless --command cargo build --release -p harness --example "$EXAMPLE"
       - name: Pack it with its libraries, so that the runners need no Nix
         working-directory: played
-        env:
-          EXAMPLE: ${{ steps.plan.outputs.example }}
         run: |
           mkdir -p ../pack/lib
           cp "target/release/examples/$EXAMPLE" ../pack/example

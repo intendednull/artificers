@@ -27,9 +27,6 @@ pub struct MatchInit {
 /// Cosmetic metadata (title, author, theme) is not here; it never affects the sim.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Level {
-    /// Only the exact authored map selects a set of suspended structures.
-    #[serde(default)]
-    pub piece_set: Option<crate::BlobHash>,
     /// Grid width in cells. Supported: 512 (canonical), 640, at most 1024.
     pub w: u16,
     /// Grid height in cells. Supported: 288 (canonical), 360, at most 576.
@@ -51,7 +48,6 @@ impl Level {
             }
         }
         Level {
-            piece_set: None,
             w,
             h,
             cells,

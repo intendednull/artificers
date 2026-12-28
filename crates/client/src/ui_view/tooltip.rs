@@ -14,48 +14,34 @@ use std::collections::BTreeSet;
 use bevy::prelude::*;
 use bevy::ui::{ComputedNode, UiScale};
 use bevy::window::PrimaryWindow;
-use ui::{LayoutMode, QaId, Tooltip, UiAction};
+use ui::{LayoutMode, QaId, Tooltip};
 
 use super::core::{self, SafeAreaInsets};
 use super::theme::Theme;
-use super::view::{Hit, LAYER_TIP, QaTag};
 
 /// Desktop hover delay before opening a cold tooltip (must stay `<= 60 ms`).
 pub const DESKTOP_HOVER_DELAY_MS: f32 = 55.0;
 /// Grace window where moving to another tooltipped widget keeps tooltips instant.
 pub const DESKTOP_WARM_MS: f32 = 180.0;
-/// Mobile long-press duration to open the inspect strip (`>= 500 ms`, as phones have it). The strip opens a
-/// frame later: on a slow page a release can arrive after the frame that follows it.
+/// Mobile long-press duration to open the inspect strip (`>= 500 ms`, as phones have it).
 pub const MOBILE_LONG_PRESS_MS: f32 = 500.0;
-/// Shortest time the mobile inspect strip stays after the finger has left (`4.0 s`).
+/// Auto-dismiss timer for the mobile inspect strip (`4.0 s`).
 pub const MOBILE_DISMISS_MS: f32 = 4000.0;
-/// Reading time for one character of a longer explanation, and the longest time a strip stays.
-const MOBILE_READ_MS: f32 = 50.0;
-const MOBILE_LONGEST_MS: f32 = 12_000.0;
-/// With the Add button in it there is something to read and then to press.
-const MOBILE_ADD_DISMISS_MS: f32 = 9000.0;
 /// Maximum finger movement before a mobile touch is treated as a drag instead of a long-press.
 const MOBILE_MOVE_SLOP_PX: f32 = 14.0;
 
 const CARD_MAX_W: f32 = 324.0;
 const EDGE_MARGIN: f32 = 8.0;
-/// What `replay::spawn_cast_log_panel` keeps free at the right of the match summary's cast log on a desktop.
-pub(super) const LOG_MARGIN: f32 = 48.;
 const ANCHOR_GAP: f32 = 8.0;
 
 /// Keeps text rendered in Bevy's built-in `FiraMono-subset.ttf` strictly inside ASCII glyphs
 /// so typographic separators never draw missing-glyph tofu boxes.
-pub(super) fn mono_ascii(s: &str) -> String {
+fn mono_ascii(s: &str) -> String {
     s.replace('·', "|")
         .replace(['—', '–'], "-")
         .replace('…', "...")
         .replace('→', "->")
         .replace('×', "x")
-        .replace(['‘', '’'], "'")
-        .replace(['“', '”'], "\"")
-        .replace('−', "-")
-        .replace('›', ">")
-        .replace('≥', ">=")
 }
 
 /// Visible `QaTag` nodes carrying a `Tooltip`, in paint order (topmost last), window logical px.
@@ -65,11 +51,6 @@ pub(super) fn mono_ascii(s: &str) -> String {
 pub struct TooltipTargets(pub Vec<(Rect, u8, QaId)>);
 
 impl TooltipTargets {
-    /// Where that node is on the screen.
-    fn of(&self, id: &QaId) -> Option<Rect> {
-        self.0.iter().find(|(_, _, t)| t == id).map(|(r, _, _)| *r)
-    }
-
     pub fn at(&self, p: Vec2) -> Option<(Rect, QaId)> {
         self.0
             .iter()
@@ -117,9 +98,7 @@ pub struct TooltipState {
     /// Touch finger IDs that triggered a mobile long-press inspect strip; consumed on finger
     /// release/cancel by `input::pointer_and_keys` so lifting the finger never fires `UiAction::Click`.
     suppressed_touch_fingers: BTreeSet<u64>,
-    shown_key: Option<(QaId, Tooltip, LayoutMode, bool)>,
-    /// Where the card lies, window logical px.
-    shown_at: Rect,
+    shown_key: Option<(QaId, Tooltip, LayoutMode)>,
 }
 
 impl TooltipState {
@@ -130,7 +109,7 @@ impl TooltipState {
             id,
             tooltip,
             rect,
-            remaining_ms: MOBILE_ADD_DISMISS_MS,
+            remaining_ms: MOBILE_DISMISS_MS,
         });
     }
 
@@ -226,7 +205,7 @@ pub fn update(
     let ui_scale = scale.0.max(0.01);
     let ui_vp = win_vp / ui_scale;
 
-    let (layout, safe_area, open_select, desired, asked) = core::with(|c| {
+    let (layout, safe_area, open_select, desired) = core::with(|c| {
         let snap = c.shell.snapshot_arc();
         let layout = snap.layout;
         let safe_area = c.safe_area;
@@ -236,11 +215,6 @@ pub fn update(
         let step_dt_ms = if c.manual_clock { 16.0 } else { dt_ms };
 
         let inspect = c.inspect_on_release.take();
-        // The card in the library that was tapped or clicked: its explanation has the Add button.
-        let mut asked = (snap.nodes)
-            .contains_key(&ui::ids::BTN_CRAFT_ADD_RUNE.id())
-            .then(|| c.shell.model.asked_card().cloned())
-            .flatten();
         let desired: Option<(QaId, Tooltip, Rect)> = match layout {
             LayoutMode::Desktop => {
                 state.touch_hold = None;
@@ -263,26 +237,7 @@ pub fn update(
                     state.warm_ms = DESKTOP_WARM_MS;
                     quiet = false;
                 }
-                // After a click it stays, so that the pointer can go to the button, until the pointer
-                // points at another thing with an explanation.
-                if let Some(id) = &asked {
-                    let left = window.cursor_position().is_some_and(|p| {
-                        !state.shown_at.contains(p)
-                            && !mouse.pressed(MouseButton::Left)
-                            && targets.at(p).is_some_and(|(_, other)| other != *id)
-                    });
-                    if left || open_select || targets.of(id).is_none() {
-                        c.act(UiAction::Inspect(None));
-                        asked = None;
-                    }
-                }
-                if let Some(id) = &asked
-                    && let Some(rect) = targets.of(id)
-                    && let Some(tip) = snap.nodes.get(id).and_then(|n| n.tooltip.clone())
-                {
-                    state.warm_ms = DESKTOP_WARM_MS;
-                    Some((id.clone(), tip, rect))
-                } else if open_select || quiet || mouse.pressed(MouseButton::Left) {
+                if open_select || quiet || mouse.pressed(MouseButton::Left) {
                     state.hover_id = None;
                     state.hover_ms = 0.0;
                     None
@@ -347,12 +302,9 @@ pub fn update(
                         if pos.distance(hold.start) > MOBILE_MOVE_SLOP_PX {
                             state.touch_hold = None;
                         } else {
-                            // Judged by the time up to the last frame. This frame's may have
-                            // passed with the finger already up, and its release on the way.
-                            let held_ms = hold.elapsed_ms;
                             hold.elapsed_ms += step_dt_ms;
                             if !hold.triggered
-                                && held_ms >= MOBILE_LONG_PRESS_MS
+                                && hold.elapsed_ms >= MOBILE_LONG_PRESS_MS
                                 && let Some(tip) =
                                     snap.nodes.get(&hold.id).and_then(|n| n.tooltip.clone())
                             {
@@ -361,19 +313,11 @@ pub fn update(
                                 let id = hold.id.clone();
                                 let rect = hold.rect;
                                 state.suppressed_touch_fingers.insert(finger);
-                                let card = id.as_str().starts_with("card.craft.rune.");
-                                if card {
-                                    c.act(UiAction::Inspect(Some(id.clone())));
-                                }
                                 state.mobile_active = Some(MobileInspect {
                                     id,
-                                    rect,
-                                    remaining_ms: if card {
-                                        MOBILE_ADD_DISMISS_MS
-                                    } else {
-                                        reading_ms(&tip)
-                                    },
                                     tooltip: tip,
+                                    rect,
+                                    remaining_ms: MOBILE_DISMISS_MS,
                                 });
                             }
                         }
@@ -386,26 +330,11 @@ pub fn update(
                 if open_select {
                     state.mobile_active = None;
                 }
-                // It stays as long as the finger that asked for it rests.
-                let resting = state.touch_hold.as_ref().is_some_and(|h| h.triggered);
                 if let Some(active) = &mut state.mobile_active {
-                    if !resting {
-                        active.remaining_ms = (active.remaining_ms - step_dt_ms).max(0.0);
-                    }
+                    active.remaining_ms = (active.remaining_ms - step_dt_ms).max(0.0);
                     if active.remaining_ms <= 0.0 || !snap.nodes.contains_key(&active.id) {
                         state.mobile_active = None;
                     }
-                }
-                // Add was pressed, or the strip went by itself: the two go together.
-                let asked_now = c.shell.model.asked_card().cloned();
-                match &state.mobile_active {
-                    Some(a) if a.id.as_str().starts_with("card.craft.rune.") => {
-                        if asked_now.is_none() && snap.nodes.get(&a.id).is_some_and(|n| n.enabled) {
-                            state.mobile_active = None;
-                        }
-                    }
-                    _ if asked_now.is_some() => c.act(UiAction::Inspect(None)),
-                    _ => {}
                 }
 
                 state
@@ -418,16 +347,13 @@ pub fn update(
         c.active_tooltip = desired
             .as_ref()
             .map(|(id, tip, _)| format!("{id}: {}", tip.title));
-        (layout, safe_area, open_select, desired, asked)
+        (layout, safe_area, open_select, desired)
     });
 
     let _ = open_select;
     let Some((id, mut tip, anchor_win)) = desired else {
         if *vis != Visibility::Hidden {
             *vis = Visibility::Hidden;
-            // Hidden nodes still take taps, and the Add button would lie over the library unseen.
-            commands.entity(root_entity).despawn_children();
-            state.shown_key = None;
         }
         return;
     };
@@ -453,8 +379,7 @@ pub fn update(
             .into(),
         );
     }
-    let add = asked.as_ref() == Some(&id);
-    let key = (id.clone(), tip.clone(), layout, add);
+    let key = (id.clone(), tip.clone(), layout);
     let content_changed = state.shown_key.as_ref() != Some(&key);
     if content_changed {
         state.shown_key = Some(key);
@@ -499,9 +424,6 @@ pub fn update(
                 None
             });
             build_tooltip_contents(card, &theme, &tip, compact, icon);
-            if add {
-                add_button(card, &theme, compact);
-            }
         });
     }
 
@@ -515,24 +437,13 @@ pub fn update(
     let pos = if compact {
         clamp_mobile_strip_pos(anchor_ui, measured, ui_vp, safe_area)
     } else {
-        clamp_desktop_pos(&id, anchor_ui, measured, ui_vp)
+        clamp_desktop_pos(anchor_ui, measured, ui_vp)
     };
     node.left = Val::Px(pos.x.round());
     node.top = Val::Px(pos.y.round());
-    // With the gap to the card, which the pointer crosses on its way to the button.
-    state.shown_at = Rect::from_corners(
-        (pos - ANCHOR_GAP) * ui_scale,
-        (pos + measured + ANCHOR_GAP) * ui_scale,
-    );
     if *vis != Visibility::Visible {
         *vis = Visibility::Visible;
     }
-}
-
-/// How long a phone shows an explanation that a hold has opened.
-fn reading_ms(tip: &Tooltip) -> f32 {
-    (tip.summary.chars().count() as f32 * MOBILE_READ_MS)
-        .clamp(MOBILE_DISMISS_MS, MOBILE_LONGEST_MS)
 }
 
 /// Conservative size estimate used on the single frame before Bevy measures the new tooltip.
@@ -562,27 +473,9 @@ fn estimate_card_size(tip: &Tooltip, compact: bool, viewport_w: f32) -> Vec2 {
 }
 
 /// Computes a clamped top-left position for a Desktop hover tooltip card (`UI-8` safe).
-pub fn clamp_desktop_pos(id: &QaId, anchor: Rect, card_size: Vec2, viewport: Vec2) -> Vec2 {
+pub fn clamp_desktop_pos(anchor: Rect, card_size: Vec2, viewport: Vec2) -> Vec2 {
     let max_x = (viewport.x - card_size.x - EDGE_MARGIN).max(EDGE_MARGIN);
     let max_y = (viewport.y - card_size.y - EDGE_MARGIN).max(EDGE_MARGIN);
-
-    // Below the cast log are the buttons and above it the scores. Beside it the card may lie over the
-    // last few pixels of the log, which no line reaches.
-    let right = anchor.max.x + ANCHOR_GAP;
-    if *id == ui::ids::PANEL_POST_CAST_LOG.id() && right - max_x <= LOG_MARGIN {
-        let y = anchor.max.y - card_size.y;
-        return Vec2::new(right.min(max_x), y.clamp(EDGE_MARGIN, max_y));
-    }
-    // Above the scores are the winner and title. Open beside the table
-    // if there is room, otherwise below its right edge.
-    if *id == ui::ids::LIST_POST_STATS.id() {
-        let y = if right <= max_x {
-            anchor.min.y
-        } else {
-            anchor.max.y + ANCHOR_GAP
-        };
-        return Vec2::new(right.clamp(EDGE_MARGIN, max_x), y.clamp(EDGE_MARGIN, max_y));
-    }
 
     let above_y = anchor.min.y - card_size.y - ANCHOR_GAP;
     let y = if above_y >= EDGE_MARGIN {
@@ -652,43 +545,6 @@ fn chip_color(t: &Theme, chip: &str) -> Color {
     }
 }
 
-/// Does what the card does on a second tap, for whoever doesn't know about that.
-fn add_button(card: &mut ChildSpawnerCommands, t: &Theme, compact: bool) {
-    let id = ui::ids::BTN_CRAFT_ADD_RUNE.id();
-    card.spawn((
-        Node {
-            align_self: AlignSelf::FlexEnd,
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            column_gap: Val::Px(8.),
-            min_width: Val::Px(if compact { 120. } else { 96. }),
-            min_height: Val::Px(if compact { 44. } else { 30. }),
-            flex_shrink: 0.,
-            border: UiRect::all(Val::Px(1.)),
-            ..default()
-        },
-        BackgroundColor(t.brass_bright),
-        BorderColor::all(t.brass),
-        QaTag(id.clone()),
-        Hit::Node(id),
-        LAYER_TIP,
-    ))
-    .with_children(|b| {
-        b.spawn((
-            Text::new("Add"),
-            t.body_font_px(if compact { 15. } else { 14. }),
-            TextColor(t.void),
-        ));
-        if !compact {
-            b.spawn((
-                Text::new("Enter"),
-                t.mono_font(10.),
-                TextColor(t.void.with_alpha(0.7)),
-            ));
-        }
-    });
-}
-
 fn build_tooltip_contents(
     card: &mut ChildSpawnerCommands,
     t: &Theme,
@@ -748,14 +604,9 @@ fn build_tooltip_contents(
         },))
             .with_children(|row| {
                 for chip in &tip.chips {
-                    let sign = crate::damage::SIGNS
-                        .into_iter()
-                        .find(|s| chip.split_whitespace().any(|word| word == s.name));
-                    let col = sign.map_or_else(|| chip_color(t, chip), |s| s.color());
+                    let col = chip_color(t, chip);
                     row.spawn((
                         Node {
-                            align_items: AlignItems::Center,
-                            column_gap: Val::Px(4.),
                             padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
                             border: UiRect::all(Val::Px(1.0)),
                             flex_shrink: 0.0,
@@ -765,9 +616,6 @@ fn build_tooltip_contents(
                         BorderColor::all(col.with_alpha(0.55)),
                     ))
                     .with_children(|pill| {
-                        if let Some(s) = sign {
-                            t.damage_icon(pill, s, 14.);
-                        }
                         pill.spawn((
                             Text::new(mono_ascii(chip)),
                             t.mono_font(if compact { 9.5 } else { 10.5 }),
@@ -837,41 +685,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_score_tip_leaves_the_winner_above_the_table_visible() {
-        let scores = Rect::new(300., 264., 980., 394.);
-        let card = Vec2::new(CARD_MAX_W, 150.);
-        for width in [1280., 1600.] {
-            let vp = Vec2::new(width, 720.);
-            let p = clamp_desktop_pos(&ui::ids::LIST_POST_STATS.id(), scores, card, vp);
-            assert!(p.y >= scores.min.y);
-            assert!(p.x >= scores.max.x || p.y >= scores.max.y);
-            assert!(p.x + card.x <= vp.x - EDGE_MARGIN && p.y + card.y <= vp.y - EDGE_MARGIN);
-            // The log's card ends where the log does, so the buttons below stay free.
-            let log = Rect::new(300., 402., 980., 519.);
-            let p = clamp_desktop_pos(&ui::ids::PANEL_POST_CAST_LOG.id(), log, card, vp);
-            assert!(
-                p.x >= log.max.x - LOG_MARGIN && p.y + card.y <= log.max.y,
-                "{p:?}"
-            );
-            assert!(p.x + card.x <= vp.x - EDGE_MARGIN);
-        }
-    }
-
-    #[test]
     fn desktop_tooltip_clamps_inside_viewport_on_all_edges() {
         let vp = Vec2::new(1280.0, 720.0);
         let card = Vec2::new(300.0, 120.0);
 
         // Top-left corner: flips below anchor and stays >= EDGE_MARGIN.
         let top_left = Rect::from_corners(Vec2::new(4.0, 4.0), Vec2::new(60.0, 32.0));
-        let p = clamp_desktop_pos(&ui::ids::BTN_HUD_UTILITY.id(), top_left, card, vp);
+        let p = clamp_desktop_pos(top_left, card, vp);
         assert!(p.x >= EDGE_MARGIN && p.x + card.x <= vp.x - EDGE_MARGIN);
         assert!(p.y >= top_left.max.y);
         assert!(p.y + card.y <= vp.y - EDGE_MARGIN);
 
         // Bottom-right corner: stays above anchor and clamped left of right edge.
         let bot_right = Rect::from_corners(Vec2::new(1220.0, 680.0), Vec2::new(1276.0, 716.0));
-        let p = clamp_desktop_pos(&ui::ids::BTN_HUD_UTILITY.id(), bot_right, card, vp);
+        let p = clamp_desktop_pos(bot_right, card, vp);
         assert!(p.x >= EDGE_MARGIN && p.x + card.x <= vp.x - EDGE_MARGIN);
         assert!(p.y >= EDGE_MARGIN && p.y + card.y <= bot_right.min.y);
     }
@@ -1001,7 +828,9 @@ mod tests {
             *c = core::Core::new();
             c.shell.set_layout(LayoutMode::CompactTouch);
             c.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
-            c.act(ui::UiAction::Click(ui::ids::BTN_CRAFT_ADD_BOOK.id()));
+            c.act(ui::UiAction::Click(
+                ui::ids::TAB_CRAFT_CUSTOM.at(0).unwrap(),
+            ));
             let node = &c.shell.snapshot_arc().nodes[&card];
             assert!(node.enabled && node.tooltip.is_some());
         });
@@ -1032,65 +861,6 @@ mod tests {
         core::with(|c| *c = core::Core::new());
     }
 
-    /// The cast log's explanation went after four seconds, even under a resting finger.
-    #[test]
-    fn an_explanation_stays_under_the_finger_and_then_long_enough_to_read() {
-        use std::time::Duration;
-
-        use bevy::input::touch::{TouchInput, TouchPhase};
-
-        let id = ui::ids::PANEL_POST_CAST_LOG.id();
-        let rect = Rect::from_corners(Vec2::new(200.0, 230.0), Vec2::new(600.0, 310.0));
-        core::with(|c| {
-            *c = core::Core::with_mode(crate::play::Mode::Real);
-            crate::play::tests::quick_duel(c, 0);
-            c.shell.set_layout(LayoutMode::CompactTouch);
-            let facts = ui::PostMatchFacts {
-                outcome: Some(sim::Outcome::Draw),
-                rows: vec![],
-                highlight: None,
-                cast_log: vec![],
-                has_replay: false,
-                gave_up: false,
-            };
-            let over = ui::UiAction::MatchOver(Box::new(facts));
-            c.shell.model.update(over);
-        });
-        let (mut app, window) = touch_app(rect, &id);
-        // Seconds pass in frames of 50 ms. Is there still an explanation?
-        let mut after = |phase: Option<TouchPhase>, seconds: u32| {
-            if let Some(phase) = phase {
-                app.world_mut().write_message(TouchInput {
-                    phase,
-                    position: rect.center(),
-                    window,
-                    force: None,
-                    id: 1,
-                });
-            }
-            for _ in 0..seconds * 20 {
-                let step = Duration::from_millis(50);
-                app.world_mut().resource_mut::<Time>().advance_by(step);
-                app.update();
-            }
-            let state = app.world().resource::<TooltipState>();
-            state.mobile_active.is_some()
-        };
-        assert!(after(Some(TouchPhase::Started), 20), "the finger rests");
-        assert!(after(Some(TouchPhase::Ended), 9), "time to read");
-        assert!(!after(None, 4), "it goes by itself");
-        core::with(|c| *c = core::Core::new());
-
-        let tip = |chars| Tooltip {
-            title: String::new(),
-            summary: "x".repeat(chars),
-            chips: vec![],
-            keywords: vec![],
-        };
-        assert_eq!(reading_ms(&tip(20)), MOBILE_DISMISS_MS);
-        assert_eq!(reading_ms(&tip(900)), MOBILE_LONGEST_MS);
-    }
-
     /// Slow thumbs count: only a press as long as a phone's own long press explains a button.
     #[test]
     fn a_slow_press_on_a_phone_still_presses_the_button() {
@@ -1101,8 +871,7 @@ mod tests {
         let id = ui::ids::TAB_CRAFT_SPELL.at(2).unwrap();
         let rect = Rect::from_corners(Vec2::new(200.0, 260.0), Vec2::new(320.0, 320.0));
         // Frames of 50 ms after the one in which the finger lands.
-        // Explained by the first frame that finds it still down after 500 ms.
-        for (frames, presses) in [(1, true), (7, true), (10, true), (11, false), (14, false)] {
+        for (frames, presses) in [(1, true), (7, true), (9, true), (10, false), (14, false)] {
             core::with(|c| {
                 *c = core::Core::with_mode(crate::play::Mode::Stub);
                 c.shell.set_layout(LayoutMode::CompactTouch);
@@ -1144,48 +913,6 @@ mod tests {
                 "{} ms",
                 frames * 50
             );
-        }
-        core::with(|c| *c = core::Core::new());
-    }
-
-    /// Frames measured on a slow phone page: the finger lifted after 485 ms, during a long frame, and the
-    /// release arrived only with the frame after the next. A press shorter than 500 ms presses.
-    #[test]
-    fn a_release_that_arrives_late_on_a_slow_phone_still_presses_the_button() {
-        use std::time::Duration;
-
-        use bevy::input::touch::{TouchInput, TouchPhase};
-
-        let id = ui::ids::TAB_CRAFT_SPELL.at(2).unwrap();
-        let rect = Rect::from_corners(Vec2::new(200.0, 260.0), Vec2::new(320.0, 320.0));
-        let measured = [75, 88, 90, 89, 71, 71, 94].as_slice();
-        // Somebody who means it: over a second, at ten frames a second.
-        let long = [100; 12].as_slice();
-        for (frames, presses) in [(measured, true), (long, false)] {
-            core::with(|c| {
-                *c = core::Core::with_mode(crate::play::Mode::Stub);
-                c.shell.set_layout(LayoutMode::CompactTouch);
-                c.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
-            });
-            let (mut app, window) = touch_app(rect, &id);
-            let mut finger = |phase, frames: &[u64]| {
-                app.world_mut().write_message(TouchInput {
-                    phase,
-                    position: rect.center(),
-                    window,
-                    force: None,
-                    id: 1,
-                });
-                for &ms in frames {
-                    let step = Duration::from_millis(ms);
-                    app.world_mut().resource_mut::<Time>().advance_by(step);
-                    app.update();
-                }
-            };
-            finger(TouchPhase::Started, frames);
-            finger(TouchPhase::Ended, &[76]);
-            let pressed = core::with(|c| c.shell.snapshot_arc().nodes[&id].selected);
-            assert_eq!(pressed, presses, "{frames:?}");
         }
         core::with(|c| *c = core::Core::new());
     }
@@ -1239,7 +966,7 @@ mod tests {
                 .is_touch_suppressed(1)
         );
 
-        for _ in 0..8 {
+        for _ in 0..7 {
             app.world_mut()
                 .resource_mut::<Time>()
                 .advance_by(Duration::from_millis(80));

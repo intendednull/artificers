@@ -28,7 +28,6 @@ use crate::{
 pub struct Tables {
     /// Hash of the compiled tables (computed by `content`). Feeds [`crate::sim_id`].
     pub content_hash: u64,
-    pub piece_sets: Vec<crate::pieces::Set>,
     /// Indexed by `MatId.0`; `materials[0]` is `Air`. At most [`MatId::LIMIT`] entries.
     pub materials: Vec<MatProps>,
     pub reactions: ReactionTable,
@@ -114,7 +113,6 @@ impl Tables {
         };
         Tables {
             content_hash: 0,
-            piece_sets: Vec::new(),
             materials: vec![air, bedrock],
             reactions: ReactionTable::empty(2),
             statuses: Vec::new(),
@@ -326,9 +324,14 @@ pub struct StainProps {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContactDamage {
-    /// Health lost in each [`crate::DAMAGE_TICK`] spent touching it, before the player's statuses.
-    pub per_tick: u16,
+    pub hp_per_second: u16,
     pub kind: DamageKind,
+    /// Per-turn cap (P3b, Neon's F6/N4 ruling): `Some(n)` limits the damage a artificer takes
+    /// from touching *capped* materials to `n` HP per turn (after status scaling). All capped
+    /// materials share one per-artificer counter that resets at every turn start; each caps it at
+    /// its own `n`. `None`: only [`crate::LINGER_LIMIT`] applies (Lava, Acid, Electricity).
+    #[serde(default)]
+    pub turn_cap: Option<u16>,
 }
 
 /// The same contact vocabulary is used for material and vapor forms.
@@ -525,8 +528,9 @@ pub enum CalamityProps {
         mat: MatId,
         /// Rounds of warning (rumble) before the first rise.
         warning_rounds: u8,
-        /// Burn damage of the risen tide in each [`crate::DAMAGE_TICK`]. Not the material's own.
-        per_tick: u16,
+        /// Burn damage a second from touching the risen tide. Not the material's own rate, and
+        /// outside [`crate::LINGER_LIMIT`].
+        hp_per_second: u16,
     },
 }
 
@@ -572,8 +576,7 @@ pub enum StatusMod {
         kind: DamageKind,
         pct: i16,
     },
-    /// Health lost in each [`crate::DAMAGE_TICK`]: during the victim's own turns, and always in Live.
-    DamagePerTick(u16),
+    StartOfTurnDamage(u16),
     /// The status ends after taking at least this much damage in one hit.
     BreaksOnDamage(u16),
     /// Immune to re-application for this many turns after it ends.

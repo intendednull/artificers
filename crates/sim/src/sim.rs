@@ -48,7 +48,6 @@ mod lives;
 mod predict;
 mod respawn;
 mod restore;
-mod rig;
 mod spell;
 mod stamp;
 mod status;
@@ -70,20 +69,19 @@ use crate::{
 };
 
 use gas::GasField;
-pub use gas::{CHARGED_MIST, CLOUD_DAMAGE, FOG_LIGHTNING, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
+pub use gas::{CLOUD_DAMAGE, FOG_LIGHTNING, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
 pub use live::{LIVE_CELL_BUDGET, live_spell_cd_ticks, live_swift_cd as live_swift_cd_ticks};
 pub use lives::{
-    DOWN_TICKS, DOWN_TOTAL_TICKS, KNOCKOUT_CREDIT_TICKS, LEADER_SEATS, LIVE_TRIAL_LIVES, LiveLife,
-    RESPAWN_PICK_TICKS, SPAWN_SHIELD_TICKS,
+    DOWN_TICKS, DOWN_TOTAL_TICKS, LIVE_TRIAL_LIVES, LiveLife, RESPAWN_PICK_TICKS,
+    SPAWN_SHIELD_TICKS,
 };
 pub use predict::{MAX_PREDICT_TICKS, PredictedWalk};
 pub use respawn::RespawnSpot;
 pub(crate) use spell::enhancement_grows;
 pub use spell::{
-    CastExtent, CastStats, PLAIN_THROW, PowerShare, Throw, WALK_SPEED, blast_share, brush_spec,
-    cast_stats, emitter_kind, emitter_stats, fuse_ticks, keep_different_casts, lasting_turns,
-    near_radius, opening_shot, power_shares, power_values, spell_blast_radius, spell_share,
-    spell_shot_counts, throw,
+    CastExtent, CastStats, PowerShare, blast_share, brush_spec, cast_stats, emitter_kind,
+    emitter_stats, fuse_ticks, lasting_turns, near_radius, opening_shot, power_shares,
+    power_values, spell_blast_radius, spell_share, spell_shot_counts,
 };
 pub use stroke::{PlannedStroke, plan_stroke};
 
@@ -128,22 +126,19 @@ pub struct Sim {
     chunk_dirty: Vec<u8>,
     /// Chunks changed since the last [`Sim::drain_render_dirty`]. Not state.
     render_dirty: Vec<bool>,
-    /// The dirty rectangles being scanned this tick (taken from `awake`). Scratch.
+    /// The dirty rectangles being scanned this tick (taken from `state.awake`). Scratch.
     cur: Vec<Span>,
-    /// Per chunk, the box round its cells in `state.woken`. Derived, not state.
-    awake: Vec<Span>,
+    /// Per chunk, the cells woken for the next scan, inside `state.awake`. Not state.
+    woken: Vec<ca::WokenRows>,
     /// The woken cells of the chunks being scanned this tick, and where each chunk's are. Scratch.
     cur_woken: Vec<ca::WokenRows>,
     cur_slot: Vec<u16>,
-    /// The scan visits whole rectangles, not only woken cells: for tables with a [`ca::restless`]
-    /// material. Follows from the tables.
+    /// The scan visits whole rectangles, not only woken cells: in a restored sim, and for tables with a
+    /// [`ca::restless`] material. The results are the same. Not state.
     whole_rects: bool,
     /// Counts wakes, for the check of the visits left out. Not state.
     #[cfg(debug_assertions)]
     wakes: u64,
-    /// Whether to make that check: not in a restored sim.
-    #[cfg(debug_assertions)]
-    check_unwoken: bool,
     /// Scan position while the automaton runs; `None` outside the scan. Scratch.
     scan: Option<ca::ScanPos>,
     /// The last liquid cell that moved down in each column. Scratch.
@@ -160,10 +155,6 @@ pub struct Sim {
     /// Same isolation rules as the render-dirty rectangles.
     ball_traces: VecDeque<(u32, crate::view::BallTrace)>,
     warps: VecDeque<(u32, crate::Px, crate::view::WarpLanding)>,
-    /// For drawing only, like the ones above.
-    discharges: VecDeque<crate::view::Discharge>,
-    /// [`Sim::world_stands`] for this tick. Not state.
-    stands: bool,
     /// Tick-local work budget shared by all trigger chains.
     emissions_left: u16,
     /// Optional non-state phase profiler clock (nanoseconds from the harness).
@@ -202,8 +193,9 @@ struct State {
     /// Wind in signed percent of the preset's maximum (`-100..=100`). The turn machine (A2)
     /// draws it per turn; until then it stays 0 outside fixtures.
     wind: i8,
-    /// The cells to look at in the next scans (tech §2.3).
-    woken: ca::Woken,
+    /// Per chunk, the dirty rectangle to scan next tick (tech §2.3). State, because which cells
+    /// are updated is behaviour.
+    awake: Vec<Span>,
     /// Pending effects, first-in first-out (tech §2.6 step 4).
     effects: VecDeque<Effect>,
     /// The lobby's choices (mode, HP, phase lengths, gravity, wind, sudden death).
@@ -224,7 +216,6 @@ struct State {
     live: Option<LiveState>,
     /// Optional coarse-grid integer gas/fluid simulation (`None` when idle -> 0 bytes / 0 us).
     gas: Option<GasField>,
-    rig: Option<rig::Rig>,
 }
 
 /// Snapshot envelope.
@@ -383,7 +374,6 @@ impl Sim {
             seats as u8, // checked <= MAX_SEATS above
         );
         sim.state.config = init.config.clone();
-        sim.install_pieces(level)?;
         sim.state.books = init.seats.iter().map(|s| s.spellbook.for_sim()).collect();
         let mut id = 0u8;
         for (si, seat) in init.seats.iter().enumerate() {
@@ -506,7 +496,6 @@ impl Sim {
             mode: MatchMode::Sandbox,
             ..init.config.clone()
         };
-        sim.install_pieces(level)?;
         sim.state.books = init.seats.iter().map(|s| s.spellbook.for_sim()).collect();
         let mut id = 0u8;
         for (si, seat) in init.seats.iter().enumerate() {
@@ -544,7 +533,7 @@ impl Sim {
             cells: vec![Cell::AIR; usize::from(w) * usize::from(h)],
             seats,
             wind: 0,
-            woken: ca::Woken(vec![[0; CHUNK as usize]; chunks]),
+            awake: vec![Span::EMPTY; chunks],
             effects: VecDeque::new(),
             config: MatchConfig {
                 mode: crate::MatchMode::Sandbox,
@@ -559,7 +548,6 @@ impl Sim {
             turn: TurnState::sandbox(),
             live: None,
             gas: None,
-            rig: None,
         };
         let mut sim = Sim::from_state(tables, state);
         let key = ca::tick_key(seed, u32::MAX, ca::SALT_INIT);
@@ -581,13 +569,11 @@ impl Sim {
         Sim {
             whole_rects: ca::restless(&mats),
             mats,
-            awake: state.woken.spans(),
+            woken: vec![[0; CHUNK as usize]; chunks],
             cur_woken: Vec::new(),
             cur_slot: Vec::new(),
             #[cfg(debug_assertions)]
             wakes: 0,
-            #[cfg(debug_assertions)]
-            check_unwoken: true,
             liquid_falls: vec![ca::LiquidFall::default(); usize::from(state.w)],
             state,
             tables,
@@ -604,8 +590,6 @@ impl Sim {
             line_flashes: VecDeque::new(),
             ball_traces: VecDeque::new(),
             warps: VecDeque::new(),
-            discharges: VecDeque::new(),
-            stands: false,
             emissions_left: 256,
             #[cfg(feature = "profile")]
             prof_clock: None,
@@ -697,9 +681,6 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_start();
         self.announce(out);
-        self.stands = self.world_stands();
-        self.start_damage_tick();
-        let walk = self.stands.then(|| self.take_dealt());
 
         // 1. Input: applied only on interactive ticks.
         let intent = match needs {
@@ -715,19 +696,6 @@ impl Sim {
             _ => None,
         };
         let panic = self.state.turn.phase == TurnPhase::Retreat;
-        // A cast sets the world going at once, with its first damage tick.
-        self.stands = self.world_stands();
-        if let Some(walk) = walk {
-            if self.stands {
-                self.put_dealt(&walk);
-            } else {
-                self.stats.damage_tick = true;
-            }
-        }
-        let before = active.and_then(|id| self.artificer_index(id)).map(|i| {
-            let w = &self.state.artificers[i];
-            (i, (w.x, w.y))
-        });
 
         // 2. Artificers; 3. bodies; 4. effects, up to budget; 5. the automaton (its reactions queue
         // effects for next tick); 6. artificer–world contact; 7. the turn machine.
@@ -741,17 +709,12 @@ impl Sim {
         #[cfg(feature = "profile")]
         self.prof_mark(2);
         self.run_effects(out);
-        self.step_pieces(out);
         #[cfg(feature = "profile")]
         self.prof_mark(3);
         self.ca_step();
         #[cfg(feature = "profile")]
         self.prof_mark(4);
-        let mover = before.and_then(|(i, at)| {
-            let w = &self.state.artificers[i];
-            ((w.x, w.y) != at).then_some(w.id)
-        });
-        self.contact_artificers(mover, out);
+        self.contact_artificers(out);
         self.burn_final_tide(out);
         #[cfg(feature = "profile")]
         self.prof_mark(5);
@@ -831,7 +794,7 @@ impl Sim {
         // Serialising plain owned data directly into the hasher cannot fail.
         let _ = postcard::serialize_with_flavor(
             &(
-                &s.woken,
+                &s.awake,
                 &s.bodies,
                 &s.strokes,
                 &s.watches,
@@ -846,9 +809,6 @@ impl Sim {
         );
         if let Some(live) = &s.live {
             let _ = postcard::serialize_with_flavor(live, Xxh3Flavor::new(&mut hasher));
-        }
-        if let Some(rig) = &s.rig {
-            let _ = postcard::serialize_with_flavor(rig, Xxh3Flavor::new(&mut hasher));
         }
         if let Some(gas) = &s.gas {
             gas.hash_into(&mut hasher);
@@ -865,7 +825,7 @@ impl Sim {
         let stroke_bytes: usize = s.strokes.iter().map(|st| st.pts.len() * 4 + 32).sum();
         let cap = 32
             + s.cells.len() * 4
-            + s.woken.0.len() * 130
+            + s.awake.len() * 8
             + s.effects.len() * 24
             + s.books.len() * 512
             + s.artificers.len() * 128
@@ -974,13 +934,6 @@ impl Sim {
             .rev()
             .take_while(|(tick, _)| self.state.tick.wrapping_sub(*tick) <= 16)
             .map(|(_, line)| *line)
-    }
-
-    /// Lightning that ran through a cloud in the last [`crate::view::Discharge::TICKS`] ticks, oldest first. The
-    /// pulse at the end of a charged plume is not in it. Never part of a snapshot, replay or state hash.
-    pub fn recent_discharges(&self) -> impl Iterator<Item = &crate::view::Discharge> + '_ {
-        let recent = |tick| self.state.tick.wrapping_sub(tick) < crate::view::Discharge::TICKS;
-        self.discharges.iter().filter(move |d| recent(d.tick))
     }
 
     /// Newest first. Never part of a snapshot, replay or state hash.
@@ -1129,11 +1082,6 @@ impl Sim {
         self.preview::<true, true, true>(artificer, slot, aim, power, max_ticks, from, out)
     }
 
-    /// The shared Practice switch, including after a snapshot join.
-    pub fn walking_dummies(&self) -> bool {
-        self.state.turn.walk_dummies
-    }
-
     /// The turn machine's state.
     pub fn turn(&self) -> TurnView {
         let t = &self.state.turn;
@@ -1269,6 +1217,23 @@ impl Sim {
             }
         }
         Ok(())
+    }
+
+    fn spans_in_bounds(&self) -> bool {
+        let (w, h) = (self.state.w, self.state.h);
+        self.state.awake.iter().enumerate().all(|(ci, sp)| {
+            if sp.is_empty() {
+                return true;
+            }
+            let ci = ci as u16; // at most 32 × 18 chunks
+            let (bx, by) = ((ci % self.cw) * CHUNK, (ci / self.cw) * CHUNK);
+            sp.x0 <= sp.x1
+                && sp.y0 <= sp.y1
+                && bx + u16::from(sp.x1) < w
+                && by + u16::from(sp.y1) < h
+                && sp.x1 < CHUNK as u8
+                && sp.y1 < CHUNK as u8
+        })
     }
 }
 
@@ -1417,7 +1382,7 @@ mod tests {
         buf.push(s.wind as u8);
         buf.extend_from_slice(
             &postcard::to_allocvec(&(
-                &s.woken,
+                &s.awake,
                 &s.bodies,
                 &s.strokes,
                 &s.watches,
@@ -1489,7 +1454,6 @@ mod tests {
         let tables = Arc::new(Tables::minimal());
         let mut init = init(11);
         init.level = crate::Level {
-            piece_set: None,
             w: MAX_W,
             h: MAX_H,
             cells: vec![crate::MatId::AIR; usize::from(MAX_W) * usize::from(MAX_H)],

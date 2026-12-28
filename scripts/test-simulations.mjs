@@ -4,8 +4,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {collect, request, runs, shares} from './simulations.mjs';
-import * as standing from './standing-books.mjs';
+import {collect, request, shares} from './simulations.mjs';
 
 const env = {EXAMPLE: 'live_trials', ARGS: '{from} {count} TT PEE', FROM: '100', COUNT: '26', JOBS: '2'};
 
@@ -44,57 +43,4 @@ test('the results name a process that failed or never reported', () => {
   } finally {
     rmSync(d, {recursive: true});
   }
-});
-
-const archive = (name) => readFileSync(new URL(`../playtests/league/sonnet-s1/${name}`, import.meta.url), 'utf8');
-
-test('the standing set plays every match once, and each process gets duels and tables', () => {
-  for (const jobs of ['1', '3', '8', '16']) {
-    const all = runs(request({SET: 'round-4-books', JOBS: jobs}));
-    assert.equal(all.length, Number(jobs) * 4);
-    const played = new Set();
-    let matches = 0;
-    for (const starts of all) {
-      assert.deepEqual(new Set(starts.map((a) => a.includes('--tables'))), new Set([false, true]));
-      for (const args of starts) {
-        const [from, count] = args.at(-1).split('=')[1].split(',').map(Number);
-        const most = args.includes('--tables') ? 60 : 90;
-        assert.ok(from + count <= most);
-        for (let i = from; i < from + count; i++, matches++) played.add([args[1], args.includes('--tables'), i].join());
-      }
-    }
-    assert.equal(matches, standing.MATCHES);
-    assert.equal(played.size, standing.MATCHES);
-  }
-  assert.throws(() => request({SET: 'no-such', JOBS: '8'}), /round-4-books/);
-  assert.throws(() => request({SET: 'round-4-books', EXAMPLE: 'league', JOBS: '8'}), /not both/);
-});
-
-test('the standing table counts what the round 4 notes count', () => {
-  const {games} = standing.read(archive('round-4-duels.jsonl') + archive('round-4.jsonl').split('\n').slice(1).join('\n'));
-  const entries = JSON.parse(archive('round-4-entries.json'));
-  const v = standing.measure(games, entries);
-  assert.deepEqual(v['Duels over on turn 1'], [18, 90]);
-  assert.deepEqual(v['Duels over by turn 2'], [39, 90]);
-  assert.deepEqual(v['First to act wins the duel'], [64, 88]);
-  assert.deepEqual(v['Loser of the duel never cast'], [27, 88]);
-  assert.equal(v['Median turns of a duel'], 3);
-  assert.equal(standing.kind('ball element:Gunpowder explosive on_impact liquid:Lava'), 'Gunpowder with Lava or Acid');
-  const by = (what) => Object.entries(v).filter(([k]) => k.startsWith(`Knockouts by ${what}`)).map(([, n]) => n);
-  const total = by('spell')[0][1];
-  for (const list of [by('spell'), by('last hit')]) assert.equal(list.reduce((sum, [n]) => sum + n, 0), total);
-});
-
-test('the standing table refuses half a run and a book the rules no longer allow', () => {
-  assert.match(standing.collect(archive('round-4-duels.jsonl'), undefined, 'abc'), /90 of 600 matches/);
-  assert.match(standing.collect('Error: "entry 3: Kegs: OverBudget"\n', undefined, 'abc'), /entry 3/);
-});
-
-test('the fixed schedule reports percentage points and turns, even with changed denominators', () => {
-  const run = (wins, median) => ({version: 'test', sim: 44, commit: 'abc', values: {wins, median}});
-  const result = standing.table(run([1, 4], 4), run([3, 6], 3.5));
-  assert.match(result, /[+]25 pp/);
-  assert.match(result, /-0[.]5 turns/);
-  assert.doesNotMatch(result, /chance/i);
-  assert.match(standing.table(run([0, 0], 4), run([1, 4], 4)), /wins [|] — [|] 1 of 4 .* [|] — [|]/);
 });

@@ -7,8 +7,8 @@
 //!   `Sit Out`.
 
 use bevy::prelude::*;
-use proto::{PartyMember, PartyState};
-use ui::model::status::Status;
+use proto::{PartyMember, PartyState, Presence};
+use ui::model::party::presence_label;
 use ui::{QaId, UiNode, UiSnapshot};
 
 use super::layout::Placement;
@@ -22,66 +22,28 @@ pub struct PartyViewData<'a> {
     pub state: Option<&'a PartyState>,
     pub me: Option<proto::MemberId>,
     pub follow_remaining_ms: Option<u32>,
-    /// Whose entry carries `Practice · join in`.
-    pub practice_friend: Option<proto::MemberId>,
 }
 
-fn status_color(t: &Theme, status: Status) -> Color {
-    match status {
-        Status::Lab | Status::Lobby => t.cyan,
-        Status::Anvil | Status::Mirror | Status::Maps | Status::Practice => t.amber,
-        Status::Match | Status::Watching => t.acid,
-        Status::Waiting | Status::Summary => t.brass_bright,
-        Status::Away | Status::Offline => t.ash,
+/// Accent colour for a member's presence badge (`In Hub`, `In Lobby`, `Crafting`, `Practice`,
+/// `In Match`, `Away`).
+pub fn presence_color(t: &Theme, presence: Presence, online: bool) -> Color {
+    if !online {
+        return t.ash;
+    }
+    match presence {
+        Presence::InLab | Presence::AtStation(0) => t.cyan,
+        Presence::AtStation(_) | Presence::InPractice => t.amber,
+        Presence::InMatch => t.acid,
+        Presence::Away => t.ash,
     }
 }
 
-/// The sign and the word. They stay whole; a long name beside them gives way.
-pub(super) fn spawn_status(
-    parent: &mut ChildSpawnerCommands,
-    t: &Theme,
-    status: Status,
-    compact: bool,
-) {
-    let color = status_color(t, status);
+/// Crisp procedural 9×7 golden pixel crown built from 3 tiny Bevy UI rects (no font glyph needed).
+fn spawn_leader_crown(parent: &mut ChildSpawnerCommands, t: &Theme) {
     parent
         .spawn(Node {
-            align_items: AlignItems::Center,
-            column_gap: Val::Px(4.0),
-            flex_shrink: 0.0,
-            ..default()
-        })
-        .with_children(|s| {
-            s.spawn((
-                Node {
-                    width: Val::Px(9.0),
-                    height: Val::Px(9.0),
-                    flex_shrink: 0.0,
-                    ..default()
-                },
-                ImageNode::new(t.status_icon(status).clone()).with_color(color),
-            ));
-            s.spawn((
-                Text::new(status.word()),
-                TextLayout::no_wrap(),
-                t.body_font_px(if compact { 10.0 } else { 11.0 }),
-                TextColor(color),
-            ));
-        });
-}
-
-/// A golden pixel crown of small rectangles, no glyph or picture needed: 11×9 px, or 7×7 beside small names. The
-/// leader of a party wears it, and whoever leads a Live Trial.
-pub(super) fn spawn_leader_crown(parent: &mut ChildSpawnerCommands, t: &Theme, small: bool) {
-    let (width, height, band, points) = if small {
-        (7.0, 7.0, 3.0, [(1.0, 3.0), (1.0, 4.0), (1.0, 3.0)])
-    } else {
-        (11.0, 9.0, 3.0, [(2.0, 3.0), (3.0, 4.0), (2.0, 3.0)])
-    };
-    parent
-        .spawn(Node {
-            width: Val::Px(width),
-            height: Val::Px(height),
+            width: Val::Px(11.0),
+            height: Val::Px(9.0),
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::FlexEnd,
             align_items: AlignItems::Stretch,
@@ -89,6 +51,7 @@ pub(super) fn spawn_leader_crown(parent: &mut ChildSpawnerCommands, t: &Theme, s
             ..default()
         })
         .with_children(|crown| {
+            // Three crown points.
             crown
                 .spawn(Node {
                     width: Val::Percent(100.0),
@@ -98,22 +61,37 @@ pub(super) fn spawn_leader_crown(parent: &mut ChildSpawnerCommands, t: &Theme, s
                     align_items: AlignItems::FlexEnd,
                     ..default()
                 })
-                .with_children(|row| {
-                    for (w, h) in points {
-                        row.spawn((
-                            Node {
-                                width: Val::Px(w),
-                                height: Val::Px(h),
-                                ..default()
-                            },
-                            BackgroundColor(t.brass_bright),
-                        ));
-                    }
+                .with_children(|pts| {
+                    pts.spawn((
+                        Node {
+                            width: Val::Px(2.0),
+                            height: Val::Px(3.0),
+                            ..default()
+                        },
+                        BackgroundColor(t.brass_bright),
+                    ));
+                    pts.spawn((
+                        Node {
+                            width: Val::Px(3.0),
+                            height: Val::Px(4.0),
+                            ..default()
+                        },
+                        BackgroundColor(t.brass_bright),
+                    ));
+                    pts.spawn((
+                        Node {
+                            width: Val::Px(2.0),
+                            height: Val::Px(3.0),
+                            ..default()
+                        },
+                        BackgroundColor(t.brass_bright),
+                    ));
                 });
+            // Crown base band.
             crown.spawn((
                 Node {
                     width: Val::Percent(100.0),
-                    height: Val::Px(band),
+                    height: Val::Px(3.0),
                     ..default()
                 },
                 BackgroundColor(t.brass),
@@ -121,20 +99,45 @@ pub(super) fn spawn_leader_crown(parent: &mut ChildSpawnerCommands, t: &Theme, s
         });
 }
 
-/// The status in a thin frame, as it stands in the party window.
-fn spawn_status_pill(parent: &mut ChildSpawnerCommands, t: &Theme, status: Status, compact: bool) {
+/// Small colored presence status pill (`In Hub`, `Crafting`, `In Match`, `Away`, …).
+fn spawn_presence_pill(
+    parent: &mut ChildSpawnerCommands,
+    t: &Theme,
+    presence: Presence,
+    online: bool,
+    compact: bool,
+) {
+    let accent = presence_color(t, presence, online);
+    let label = presence_label(presence, online);
     parent
         .spawn((
             Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(4.0),
                 padding: UiRect::axes(Val::Px(if compact { 5.0 } else { 6.0 }), Val::Px(2.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 flex_shrink: 0.0,
                 ..default()
             },
             BackgroundColor(t.void.with_alpha(0.55)),
-            BorderColor::all(status_color(t, status).with_alpha(0.65)),
+            BorderColor::all(accent.with_alpha(0.65)),
         ))
-        .with_children(|pill| spawn_status(pill, t, status, compact));
+        .with_children(|pill| {
+            pill.spawn((
+                Node {
+                    width: Val::Px(5.0),
+                    height: Val::Px(5.0),
+                    ..default()
+                },
+                BackgroundColor(accent),
+            ));
+            pill.spawn((
+                Text::new(label),
+                t.body_font_px(if compact { 10.0 } else { 11.0 }),
+                TextColor(accent),
+            ));
+        });
 }
 
 /// Compact member chip for the global persistent Party Banner.
@@ -148,6 +151,7 @@ fn spawn_banner_member_chip(
     compact: bool,
 ) {
     let accent = t.player_color(idx);
+    let pres_col = presence_color(t, member.presence, member.online);
     let name_col = if !member.online {
         t.ash.with_alpha(0.75)
     } else if is_me {
@@ -181,7 +185,7 @@ fn spawn_banner_member_chip(
         ))
         .with_children(|chip| {
             if is_leader {
-                spawn_leader_crown(chip, t, false);
+                spawn_leader_crown(chip, t);
             }
             chip.spawn((
                 Text::new(if is_me {
@@ -192,7 +196,11 @@ fn spawn_banner_member_chip(
                 t.body_font_px(if compact { 11.0 } else { 12.0 }),
                 TextColor(name_col),
             ));
-            spawn_status(chip, t, Status::of(member), compact);
+            chip.spawn((
+                Text::new(presence_label(member.presence, member.online)),
+                t.body_font_px(if compact { 10.0 } else { 11.0 }),
+                TextColor(pres_col),
+            ));
         });
 }
 
@@ -339,6 +347,12 @@ pub fn spawn_party_follow(
     let panel_item = items
         .iter()
         .find(|(_, id, _)| id.as_str() == "panel.party.follow");
+    let now_item = items
+        .iter()
+        .find(|(_, id, _)| id.as_str() == "btn.party.follow_now");
+    let cancel_item = items
+        .iter()
+        .find(|(_, id, _)| id.as_str() == "btn.party.follow_cancel");
 
     let mut box_e = rg.spawn((
         Node {
@@ -401,16 +415,11 @@ pub fn spawn_party_follow(
             ..default()
         })
         .with_children(|btns| {
-            for (_, id, n) in items {
-                if id.as_str() == "panel.party.follow" {
-                    continue;
-                }
-                if n.role == ui::Role::Button {
-                    let primary = id.as_str() != "btn.party.follow_cancel";
-                    spawn_compact_action_btn(btns, ctx, id, n, live, primary, false);
-                } else {
-                    view::widget(btns, ctx, id, n, live);
-                }
+            if let Some((_, id, n)) = now_item {
+                spawn_compact_action_btn(btns, ctx, id, n, live, true, false);
+            }
+            if let Some((_, id, n)) = cancel_item {
+                spawn_compact_action_btn(btns, ctx, id, n, live, false, false);
             }
         });
     });
@@ -551,9 +560,7 @@ fn spawn_connected_party_body(
     let t = ctx.theme;
     let compact = ctx.compact();
     let party = ctx.party.state;
-    if let Some((id, n)) = snap.nodes.get_key_value(&ui::ids::BTN_PARTY_WATCH.id()) {
-        spawn_compact_action_btn(body, ctx, id, n, live, true, false);
-    }
+
     // Header card: status + monospace 13-char code + Copy Invite Link.
     body.spawn((
         Node {
@@ -648,18 +655,12 @@ fn spawn_connected_party_body(
     // Member roster with leader crown, presence badges, and leader-only Promote/Kick buttons.
     if let Some((list_id, list_node)) = snap.nodes.get_key_value(&ui::ids::LIST_PARTY_MEMBERS.id())
     {
-        let join = (snap.nodes).get_key_value(&ui::ids::BTN_PARTY_JOIN_PRACTICE.id());
-        let practice_friend = ctx.party.practice_friend;
-        // A full party fits a 720 px desktop without scrolling.
-        let tight = compact || party.is_some_and(|p| p.members.len() > 6);
         body.spawn((
             QaTag(list_id.clone()),
-            LAYER_MODAL,
             Node {
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
-                flex_shrink: 0.0,
-                row_gap: Val::Px(if tight { 4.0 } else { 6.0 }),
+                row_gap: Val::Px(if compact { 4.0 } else { 6.0 }),
                 ..default()
             },
         ))
@@ -682,11 +683,7 @@ fn spawn_connected_party_body(
                             column_gap: Val::Px(8.0),
                             padding: UiRect::axes(
                                 Val::Px(10.0),
-                                Val::Px(match (compact, tight) {
-                                    (true, _) => 5.0,
-                                    (_, true) => 2.0,
-                                    _ => 7.0,
-                                }),
+                                Val::Px(if compact { 5.0 } else { 7.0 }),
                             ),
                             border: UiRect {
                                 left: Val::Px(3.0),
@@ -714,12 +711,11 @@ fn spawn_connected_party_body(
                             align_items: AlignItems::Center,
                             column_gap: Val::Px(7.0),
                             flex_shrink: 1.0,
-                            min_width: Val::Px(0.0),
                             ..default()
                         })
                         .with_children(|left| {
                             if is_leader {
-                                spawn_leader_crown(left, t, false);
+                                spawn_leader_crown(left, t);
                             }
                             left.spawn((
                                 Text::new(if is_me {
@@ -727,13 +723,6 @@ fn spawn_connected_party_body(
                                 } else {
                                     m.name.clone()
                                 }),
-                                TextLayout::no_wrap(),
-                                // Where room is short the name gives way, never the status.
-                                Node {
-                                    min_width: Val::Px(0.0),
-                                    overflow: Overflow::clip(),
-                                    ..default()
-                                },
                                 t.body_font_px(if compact { 13.0 } else { 15.0 }),
                                 TextColor(if !m.online {
                                     t.ash
@@ -743,11 +732,7 @@ fn spawn_connected_party_body(
                                     t.parchment
                                 }),
                             ));
-                            if let Some((id, n)) = join.filter(|_| practice_friend == Some(m.id)) {
-                                spawn_join_practice(left, ctx, id, n, live);
-                            } else {
-                                spawn_status_pill(left, t, Status::of(m), compact);
-                            }
+                            spawn_presence_pill(left, t, m.presence, m.online, compact);
                         });
                         if promote_node.is_some() || kick_node.is_some() {
                             row.spawn(Node {
@@ -855,53 +840,6 @@ fn spawn_compact_action_btn(
                 id: id.clone(),
                 part: Part::Label,
             },
-        ));
-    });
-}
-
-/// `Practice · join in`, in the place of the status.
-fn spawn_join_practice(
-    parent: &mut ChildSpawnerCommands,
-    ctx: &BuildCtx,
-    id: &QaId,
-    n: &UiNode,
-    live: Option<Layer>,
-) {
-    let t = ctx.theme;
-    let compact = ctx.compact();
-    let color = status_color(t, Status::Practice);
-    let mut e = parent.spawn((
-        Node {
-            min_height: Val::Px(if compact { 44.0 } else { 28.0 }),
-            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
-            border: UiRect::all(Val::Px(1.0)),
-            column_gap: Val::Px(4.0),
-            align_items: AlignItems::Center,
-            flex_shrink: 0.0,
-            ..default()
-        },
-        BackgroundColor(t.slate_panel.mix(&color, 0.16)),
-        BorderColor::all(color),
-        BaseBorder::all(color),
-    ));
-    if let Some(l) = live {
-        e.insert((QaTag(id.clone()), l, Hit::Node(id.clone())));
-    }
-    e.with_children(|b| {
-        b.spawn((
-            Node {
-                width: Val::Px(9.0),
-                height: Val::Px(9.0),
-                flex_shrink: 0.0,
-                ..default()
-            },
-            ImageNode::new(t.status_icon(Status::Practice).clone()).with_color(color),
-        ));
-        b.spawn((
-            Text::new(n.label.clone()),
-            TextLayout::no_wrap(),
-            t.body_font_px(if compact { 11.0 } else { 12.0 }),
-            TextColor(color),
         ));
     });
 }

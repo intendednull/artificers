@@ -101,7 +101,7 @@ fn measure() -> Value {
     let mut model = UiModel::new(cat.clone(), 7);
     for id in [
         ids::STATION_HUB_CRAFTING.id(),
-        ids::BTN_CRAFT_ADD_BOOK.id(),
+        ids::TAB_CRAFT_CUSTOM.at(0).unwrap(),
         ids::BTN_CRAFT_CLEAR_SPELL.id(),
     ] {
         model.update(UiAction::Click(id));

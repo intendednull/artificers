@@ -182,7 +182,6 @@ fn drive(
     settings: Res<AudioSettings>,
     time: Res<Time<Real>>,
     mut cues: MessageReader<AudioCue>,
-    discharge: Option<Res<crate::spell_fx::discharge::Discharges>>,
 ) {
     let t0 = bevy::platform::time::Instant::now();
     let dir = &mut *dir;
@@ -241,9 +240,6 @@ fn drive(
     dir.director.set_sim_active(sim_active);
     for cue in &frame_cues {
         dir.director.cue(cue);
-    }
-    if let Some(at) = discharge.and_then(|d| d.sound) {
-        dir.director.cloud_discharge(at);
     }
     for (stats, events) in &clock.frame_ticks {
         dir.director.sim_tick(stats, events);

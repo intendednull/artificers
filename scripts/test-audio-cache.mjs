@@ -705,10 +705,7 @@ const flush = () => new Promise((r) => setTimeout(r, 25));
     const mod = await import(`${audioJsUrl}?test=shipped-maps`);
     mod.audio_init('[]', '[]');
     const heard = {};
-    // Beside the maps lie their falling pieces and an older version (`_v44`) for old replays.
-    const files = (await readdir(join(repo, 'content/levels'))).filter((f) => /^[a-z_]+\.png$/.test(f));
-    assert.equal(files.length, 15);
-    for (const file of files) {
+    for (const file of await readdir(join(repo, 'content/levels'))) {
       const map = file.replace(/\.png$/, '');
       mod.audio_apply(JSON.stringify([{ MusicMap: { map } }, { Music: { state: 'Match', transpose: 0 } }]));
       await flush();

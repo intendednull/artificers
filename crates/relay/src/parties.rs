@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket};
 use axum::http::HeaderMap;
-use net::{PartyHost, PartyHostEvent, Transport};
+use net::{CloseReason, PartyHost, PartyHostEvent, SendError, Transport, TransportEvent};
 use proto::{
     PARTY_MAX_MSG, PARTY_PROTO_VERSION, PartyClientMsg, PartyCode, PartyConfig, PartyCore,
     PartyErrorCode, PartySecret, PartyServerMsg, decode_party_client, decode_party_server,
@@ -46,12 +46,8 @@ use tokio::net::TcpStream;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 
-use crate::chan::{
-    ChanTransport, FIRST_MESSAGE_TIMEOUT, SocketEnds, WRITE_TIMEOUT, channel_with_limits,
-    close_gracefully, party_limits,
-};
+use crate::chan::{FIRST_MESSAGE_TIMEOUT, close_gracefully};
 use crate::rooms::{AdoptRefuse, Clock, Entropy, ROOM_IDLE_TTL_MS};
-use crate::shares::Shares;
 use crate::siblings::{ADOPT_TIMEOUT, AdoptOutcome, Siblings};
 
 /// Idle TTL for a party that had members and is now empty (hub-spec §4.2: 150 s).
@@ -67,6 +63,8 @@ const CACHE_TTL: Duration = Duration::from_secs(30);
 const CACHE_MAX: usize = 4096;
 /// Largest internal HTTP response body read from a sibling.
 const MAX_INTERNAL_RESPONSE: usize = 4096;
+/// Bounded per-direction frame queue for one party WebSocket.
+const WS_QUEUE: usize = 128;
 /// Periodic post-revival sibling tie-break cadence (M4): first check at 250 ms, then every 3 s
 /// during the first 30 s, and every 15 s thereafter.
 const REVIVAL_FIRST_RECHECK_MS: u64 = 250;
@@ -131,16 +129,16 @@ pub fn extract_client_ip(
 
 /// Rate-limit / concurrent-cap key: IPv4 `/32` or IPv6 `/64` prefix (H2, R2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum IpKey {
+enum IpKey {
     V4([u8; 4]),
     V6Prefix([u8; 8]),
 }
 
 /// Aggregate IPv6 `/56` prefix key (stops a residential `/56` from multiplying limits by 256x, R2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct V6Prefix56([u8; 7]);
+struct V6Prefix56([u8; 7]);
 
-pub(crate) fn ip_key(ip: IpAddr) -> IpKey {
+fn ip_key(ip: IpAddr) -> IpKey {
     match canonical_ip(ip) {
         IpAddr::V4(v4) => IpKey::V4(v4.octets()),
         IpAddr::V6(v6) => {
@@ -152,7 +150,7 @@ pub(crate) fn ip_key(ip: IpAddr) -> IpKey {
     }
 }
 
-pub(crate) fn ip_v6_56_key(ip: IpAddr) -> Option<V6Prefix56> {
+fn ip_v6_56_key(ip: IpAddr) -> Option<V6Prefix56> {
     match canonical_ip(ip) {
         IpAddr::V4(_) => None,
         IpAddr::V6(v6) => {
@@ -767,66 +765,199 @@ fn parse_plain_json_string(s: &str) -> Option<&str> {
 // ---------------------------------------------------------------------------------------------
 // PartyChanTransport / PartySocketEnds
 
-pub type PartyChanTransport = ChanTransport;
+pub struct PartyChanTransport {
+    inbound: mpsc::Receiver<TransportEvent>,
+    outbound: Option<mpsc::Sender<Vec<u8>>>,
+    done: bool,
+    closing: bool,
+}
 
-pub struct PartySocketEnds(SocketEnds);
+pub struct PartySocketEnds {
+    inbound: mpsc::Sender<TransportEvent>,
+    outbound: mpsc::Receiver<Vec<u8>>,
+    wake: Arc<Notify>,
+    hello_timeout: Duration,
+}
 
 fn party_channel(
     wake: Arc<Notify>,
     hello_timeout: Duration,
-    shares: Shares,
 ) -> (PartyChanTransport, PartySocketEnds) {
-    let (t, ends) = channel_with_limits(wake, shares, party_limits(hello_timeout));
-    (t, PartySocketEnds(ends))
+    let (in_tx, in_rx) = mpsc::channel(WS_QUEUE);
+    let (out_tx, out_rx) = mpsc::channel(WS_QUEUE);
+    (
+        PartyChanTransport {
+            inbound: in_rx,
+            outbound: Some(out_tx),
+            done: false,
+            closing: false,
+        },
+        PartySocketEnds {
+            inbound: in_tx,
+            outbound: out_rx,
+            wake,
+            hello_timeout,
+        },
+    )
+}
+
+impl Transport for PartyChanTransport {
+    fn send(&mut self, bytes: &[u8]) -> Result<(), SendError> {
+        match &self.outbound {
+            Some(tx) if !self.done => tx.try_send(bytes.to_vec()).map_err(|_| SendError),
+            _ => Err(SendError),
+        }
+    }
+
+    fn poll(&mut self) -> Option<TransportEvent> {
+        if self.done {
+            return None;
+        }
+        if self.closing {
+            self.done = true;
+            return Some(TransportEvent::Closed(CloseReason::Local));
+        }
+        match self.inbound.try_recv() {
+            Ok(ev) => {
+                if let TransportEvent::Closed(_) = ev {
+                    self.done = true;
+                }
+                Some(ev)
+            }
+            Err(mpsc::error::TryRecvError::Empty) => None,
+            Err(mpsc::error::TryRecvError::Disconnected) => {
+                self.done = true;
+                Some(TransportEvent::Closed(CloseReason::Remote))
+            }
+        }
+    }
+
+    fn close(&mut self) {
+        self.outbound = None;
+        if !self.done {
+            self.closing = true;
+        }
+    }
 }
 
 impl PartySocketEnds {
-    /// Pumps a party WebSocket using the shared bounded channel, optionally injecting an
-    /// already-read first binary frame.
+    async fn deliver(&self, ev: TransportEvent) -> bool {
+        let ok = self.inbound.send(ev).await.is_ok();
+        self.wake.notify_one();
+        ok
+    }
+
+    /// Pumps a party WebSocket, optionally injecting an already-read first binary frame.
     ///
     /// - **H3:** `heard` is set ONLY when a Binary or Text data frame arrives (NOT on Ping/Pong!),
     ///   so an idle connection spamming Ping frames is closed at `hello_timeout`.
     /// - **L3:** When `mask_auth_errors` is `true` (IP is auth-throttled on a shared NAT and only
     ///   allowed through to try a valid-token reconnect), any auth/existence refusal from
-    ///   `PartyCore` is rewritten to `PartyErrorCode::RateLimited`.
+    ///   `PartyCore` is rewritten to `PartyErrorCode::RateLimited` so attackers get zero oracle.
     pub async fn run_with_hook(
-        self,
-        ws: WebSocket,
+        mut self,
+        mut ws: WebSocket,
         initial_frame: Option<Vec<u8>>,
         mask_auth_errors: bool,
         mut on_first_outcome: impl FnMut(&PartyServerMsg),
     ) {
+        if !self.deliver(TransportEvent::Open).await {
+            return;
+        }
+        let mut heard = false;
+        if let Some(frame) = initial_frame {
+            heard = true;
+            if !self.deliver(TransportEvent::Message(frame)).await {
+                return;
+            }
+        }
         let mut logged = false;
-        self.0
-            .run_with_frame_hook(ws, initial_frame, move |bytes| {
-                if !logged
-                    && let Ok(msg) = decode_party_server(bytes)
-                    && matches!(
-                        msg,
-                        PartyServerMsg::Welcome { .. } | PartyServerMsg::Error { .. }
-                    )
-                {
-                    logged = true;
-                    on_first_outcome(&msg);
-                    if mask_auth_errors
-                        && matches!(
-                            msg,
-                            PartyServerMsg::Error {
-                                code: PartyErrorCode::PartyNotFound
-                                    | PartyErrorCode::BadToken
-                                    | PartyErrorCode::BadRevivalProof
-                                    | PartyErrorCode::PartyClosed
-                                    | PartyErrorCode::PartyFull,
-                            }
-                        )
+        let mut pre_hello_controls: u32 = 0;
+        let hello_deadline = tokio::time::Instant::now() + self.hello_timeout;
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep_until(hello_deadline), if !heard => {
+                    close_gracefully(ws).await;
+                    self.deliver(TransportEvent::Closed(CloseReason::Error("no hello".into())))
+                        .await;
+                    return;
+                }
+                m = ws.recv() => {
+                    if matches!(m, Some(Ok(Message::Binary(_) | Message::Text(_)))) {
+                        heard = true;
+                    } else if !heard
+                        && matches!(m, Some(Ok(Message::Ping(_) | Message::Pong(_))))
                     {
-                        *bytes = encode(&PartyServerMsg::Error {
-                            code: PartyErrorCode::RateLimited,
-                        });
+                        pre_hello_controls = pre_hello_controls.saturating_add(1);
+                        if pre_hello_controls > MAX_PRE_HELLO_CONTROL_FRAMES {
+                            close_gracefully(ws).await;
+                            self.deliver(TransportEvent::Closed(CloseReason::Error(
+                                "pre-hello ping flood".into(),
+                            )))
+                            .await;
+                            return;
+                        }
+                    }
+                    if !self.on_recv(m).await {
+                        return;
                     }
                 }
-            })
-            .await;
+                out = self.outbound.recv() => match out {
+                    Some(mut bytes) => {
+                        if !logged
+                            && let Ok(msg) = decode_party_server(&bytes)
+                            && matches!(msg, PartyServerMsg::Welcome { .. } | PartyServerMsg::Error { .. })
+                        {
+                            logged = true;
+                            on_first_outcome(&msg);
+                            if mask_auth_errors
+                                && matches!(
+                                    msg,
+                                    PartyServerMsg::Error {
+                                        code: PartyErrorCode::PartyNotFound
+                                            | PartyErrorCode::BadToken
+                                            | PartyErrorCode::BadRevivalProof
+                                            | PartyErrorCode::PartyClosed
+                                            | PartyErrorCode::PartyFull,
+                                    }
+                                )
+                            {
+                                bytes = encode(&PartyServerMsg::Error {
+                                    code: PartyErrorCode::RateLimited,
+                                });
+                            }
+                        }
+                        if let Err(e) = ws.send(Message::Binary(bytes.into())).await {
+                            self.deliver(TransportEvent::Closed(CloseReason::Error(e.to_string())))
+                                .await;
+                            return;
+                        }
+                    }
+                    None => return close_gracefully(ws).await,
+                },
+            }
+        }
+    }
+
+    async fn on_recv(&mut self, m: Option<Result<Message, axum::Error>>) -> bool {
+        match m {
+            Some(Ok(Message::Binary(b))) => self.deliver(TransportEvent::Message(b.to_vec())).await,
+            Some(Ok(Message::Text(t))) => {
+                self.deliver(TransportEvent::Message(t.as_str().as_bytes().to_vec()))
+                    .await
+            }
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => true,
+            Some(Ok(Message::Close(_))) | None => {
+                self.deliver(TransportEvent::Closed(CloseReason::Remote))
+                    .await;
+                false
+            }
+            Some(Err(e)) => {
+                self.deliver(TransportEvent::Closed(CloseReason::Error(e.to_string())))
+                    .await;
+                false
+            }
+        }
     }
 }
 
@@ -928,7 +1059,7 @@ pub async fn read_first_revive_frame(
 /// Sends one `PartyServerMsg::Error` frame and closes the WebSocket gracefully.
 pub async fn send_party_error_and_close(mut ws: WebSocket, code: PartyErrorCode) {
     let bytes = encode(&PartyServerMsg::Error { code });
-    let _ = tokio::time::timeout(WRITE_TIMEOUT, ws.send(Message::Binary(bytes.into()))).await;
+    let _ = ws.send(Message::Binary(bytes.into())).await;
     close_gracefully(ws).await;
 }
 
@@ -973,7 +1104,7 @@ pub async fn adopt_party_with_timeout(
         match post_adopt(addr, &path, body, timeout).await {
             AdoptOutcome::Adopted => return AdoptOutcome::Adopted,
             AdoptOutcome::Ambiguous => return AdoptOutcome::Ambiguous,
-            AdoptOutcome::Busy | AdoptOutcome::Refused => continue,
+            AdoptOutcome::Refused => continue,
         }
     }
     AdoptOutcome::Refused
@@ -1300,9 +1431,6 @@ struct Spawn {
 
 /// Every active party on this Machine.
 pub struct Parties {
-    rooms: std::sync::OnceLock<Arc<crate::rooms::Rooms>>,
-    room_owners: crate::siblings::Owners,
-    pub(crate) clock_offset_ms: AtomicU64,
     map: Mutex<BTreeMap<String, Entry>>,
     spawn: mpsc::UnboundedSender<Spawn>,
     next_instance_id: AtomicU64,
@@ -1321,19 +1449,6 @@ pub struct Parties {
 }
 
 impl Parties {
-    pub(crate) fn attach_rooms(&self, rooms: Arc<crate::rooms::Rooms>) {
-        let _ = self.rooms.set(rooms);
-    }
-    async fn register_watch(&self, offer: &proto::WatchOffer) -> crate::rooms::WatchReply {
-        if let Some(rooms) = self.rooms.get()
-            && rooms.owns(&offer.room.0)
-        {
-            return rooms
-                .register(&offer.room.0, offer.ticket.clone(), offer.key.clone())
-                .await;
-        }
-        self.room_owners.register_watch(offer).await
-    }
     pub fn start(
         entropy: Entropy,
         clock: Clock,
@@ -1343,9 +1458,6 @@ impl Parties {
     ) -> std::io::Result<Arc<Parties>> {
         let (tx, mut rx) = mpsc::unbounded_channel::<Spawn>();
         let parties = Arc::new(Parties {
-            rooms: std::sync::OnceLock::new(),
-            room_owners: crate::siblings::Owners::new(siblings.clone()),
-            clock_offset_ms: AtomicU64::new(0),
             map: Mutex::new(BTreeMap::new()),
             spawn: tx,
             next_instance_id: AtomicU64::new(1),
@@ -1528,10 +1640,6 @@ impl Parties {
         Ok((code, instance_id))
     }
 
-    fn shares(&self, ip: Option<IpAddr>) -> Shares {
-        self.rooms.get().map(|r| r.shares(ip)).unwrap_or_default()
-    }
-
     /// Revives (if absent) and joins a socket atomically under the map lock.
     /// Returns `(code, ends, Some(instance_id))` when a new revived party was created, or
     /// `(code, ends, None)` if it attached to an existing entry (dropping the unused `slot_guard`).
@@ -1541,22 +1649,11 @@ impl Parties {
         max_parties: usize,
         slot_guard: SlotGuard,
     ) -> Option<(PartyCode, PartySocketEnds, Option<u64>)> {
-        self.revive_and_join_for(secret, max_parties, slot_guard, None)
-    }
-
-    pub(crate) fn revive_and_join_for(
-        &self,
-        secret: PartySecret,
-        max_parties: usize,
-        slot_guard: SlotGuard,
-        ip: Option<IpAddr>,
-    ) -> Option<(PartyCode, PartySocketEnds, Option<u64>)> {
         let code = derive_party_code(&secret);
         let hello_timeout = self.hello_timeout();
-        let shares = self.shares(ip);
         let mut map = self.lock();
         if let Some(e) = map.get(&code.0) {
-            let (t, ends) = party_channel(Arc::clone(&e.handle.wake), hello_timeout, shares);
+            let (t, ends) = party_channel(Arc::clone(&e.handle.wake), hello_timeout);
             e.handle.joins.send(t).ok()?;
             e.handle.wake.notify_one();
             drop(slot_guard);
@@ -1573,7 +1670,7 @@ impl Parties {
         let handoff_pending = Arc::new(AtomicBool::new(false));
         let evicted = Arc::new(AtomicBool::new(false));
         let established = Arc::new(AtomicBool::new(false));
-        let (t, ends) = party_channel(Arc::clone(&wake), hello_timeout, shares);
+        let (t, ends) = party_channel(Arc::clone(&wake), hello_timeout);
         joins_tx.send(t).ok()?;
         let spawn = Spawn {
             instance_id,
@@ -1685,15 +1782,10 @@ impl Parties {
 
     /// Hands a new socket to party `code` (active code or retired alias), or `None` if not here.
     pub fn join(&self, code: &str) -> Option<PartySocketEnds> {
-        self.join_for(code, None)
-    }
-
-    pub(crate) fn join_for(&self, code: &str, ip: Option<IpAddr>) -> Option<PartySocketEnds> {
         let hello_timeout = self.hello_timeout();
-        let shares = self.shares(ip);
         let map = self.lock();
         let e = map.get(code)?;
-        let (t, ends) = party_channel(Arc::clone(&e.handle.wake), hello_timeout, shares);
+        let (t, ends) = party_channel(Arc::clone(&e.handle.wake), hello_timeout);
         e.handle.joins.send(t).ok()?;
         e.handle.wake.notify_one();
         Some(ends)
@@ -1797,7 +1889,7 @@ async fn try_party_handoff(
             let label = match outcome {
                 AdoptOutcome::Adopted => "handed_off",
                 AdoptOutcome::Ambiguous => "ambiguous_deleted",
-                AdoptOutcome::Busy | AdoptOutcome::Refused => unreachable!(),
+                AdoptOutcome::Refused => unreachable!(),
             };
             println!(
                 "relay: party_handoff machine={} party={log_id} outcome={label}",
@@ -1811,7 +1903,7 @@ async fn try_party_handoff(
             }
             true
         }
-        AdoptOutcome::Busy | AdoptOutcome::Refused => {
+        AdoptOutcome::Refused => {
             println!(
                 "relay: party_handoff machine={} party={log_id} outcome=refused(fallback)",
                 parties.machine_id
@@ -1837,9 +1929,6 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
     let entropy_parties = Arc::clone(&parties);
     let entropy = Box::new(move || entropy_parties.entropy.bytes16());
     let mut host = PartyHost::from_party(party, entropy);
-    let mut pending: Option<
-        tokio::sync::oneshot::Receiver<(proto::WatchOffer, crate::rooms::WatchReply)>,
-    > = None;
     host.set_unwelcomed_timeout_ms(parties.hello_timeout_ms.load(Ordering::Relaxed));
     let started_at = parties.clock.now();
     let mut empty_since = started_at;
@@ -1876,24 +1965,7 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
         while let Ok(t) = joins.try_recv() {
             let _ = host.accept(t);
         }
-        let now = parties
-            .clock
-            .now()
-            .saturating_add(parties.clock_offset_ms.load(Ordering::Relaxed));
-        if let Some(rx) = &mut pending {
-            match rx.try_recv() {
-                Ok((offer, (status, age))) => {
-                    println!(
-                        "relay: watch machine={} outcome={status}",
-                        parties.machine_id
-                    );
-                    host.watch_result(now, &offer, status, age);
-                    pending = None;
-                }
-                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => pending = None,
-                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
-            }
-        }
+        let now = parties.clock.now();
 
         if revived
             && ever_joined
@@ -1971,25 +2043,6 @@ async fn party_task(parties: Arc<Parties>, s: Spawn) {
                     code = new_code.0;
                 }
             }
-        }
-        if pending.is_none()
-            && !parties.draining()
-            && let Some(offer) = host.next_watch_offer(now)
-        {
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            pending = Some(rx);
-            let service = parties.clone();
-            let wake = wake.clone();
-            tokio::task::spawn_local(async move {
-                let status = tokio::time::timeout(
-                    Duration::from_millis(1500),
-                    service.register_watch(&offer),
-                )
-                .await
-                .unwrap_or((503, None));
-                let _ = tx.send((offer, status));
-                wake.notify_one();
-            });
         }
         if host.party().member_count() > 0 {
             ever_joined = true;

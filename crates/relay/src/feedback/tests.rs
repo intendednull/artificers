@@ -47,8 +47,7 @@ async fn anonymous_text_and_visible_details_only() {
         .insert("referer", "https://artificers.fly.dev/".parse().unwrap());
     svc.accept(first, local()).await.unwrap();
     let mut second = note();
-    second["details"] =
-        json!({"area":"results","layout":"touch","play":"live_leader","build":"0123456789abcdef"});
+    second["details"] = json!({"area":"results","layout":"touch","build":"0123456789abcdef"});
     second["kind"] = "idea".into();
     second["message"] = "Try a brighter portal 🌙".into();
     svc.accept(valid(second.to_string()), local())

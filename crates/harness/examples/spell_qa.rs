@@ -56,7 +56,6 @@ fn level(t: &Tables, slab: bool, wall_x: u16) -> Level {
         }
     }
     Level {
-        piece_set: None,
         w: W,
         h: H,
         cells,
@@ -899,7 +898,7 @@ fn main() {
             let mut m = UiModel::new(lab.cat.clone(), 7);
             for id in [
                 ids::STATION_HUB_CRAFTING.id(),
-                ids::BTN_CRAFT_ADD_BOOK.id(),
+                ids::TAB_CRAFT_CUSTOM.at(0).unwrap(),
                 ids::BTN_CRAFT_CLEAR_SPELL.id(),
                 ids::BTN_CRAFT_COMBOS.id(),
             ] {
@@ -1018,7 +1017,7 @@ fn main() {
                 let mut m = UiModel::new(lab.cat.clone(), 7);
                 for id in [
                     ids::STATION_HUB_CRAFTING.id(),
-                    ids::BTN_CRAFT_ADD_BOOK.id(),
+                    ids::TAB_CRAFT_CUSTOM.at(0).unwrap(),
                     ids::BTN_CRAFT_CLEAR_SPELL.id(),
                 ] {
                     m.update(UiAction::Click(id));

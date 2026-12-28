@@ -83,8 +83,7 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
   };
   const book = async text => {
     await click('station.hub.crafting');
-    // The player's first own book comes after the five ready-made ones.
-    await click((await nodes())['tab.craft.book.5'] ? 'tab.craft.book.5' : 'btn.craft.add_book');
+    await click('tab.craft.custom.0');
     await type('input.craft.book_name',text);
     await click('tab.craft.spell.0');
     await type('input.craft.spell_name',text+' Tide');
@@ -155,8 +154,8 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     await close();
     await click('station.hub.crafting');
     const books = [];
-    for (const n of [5,6]) {
-      const active=await click('tab.craft.book.'+n);
+    for (const n of [0,1]) {
+      const active=await click('tab.craft.custom.'+n);
       const title = active['input.craft.book_name'].value;
       assert(active['input.craft.spell_name'].value === title+' Tide', 'Merge detached a title from its book');
       books.push(title);
@@ -196,10 +195,10 @@ export async function checkProfile({ send, evaluate, ui, synced, runStep, checkL
     assert((await saved())[state].value.includes('1 book'),'Replace did not restore original backup');
     await reload();
     await click('station.hub.crafting');
-    const restoredBook = await click('tab.craft.book.5');
+    const restoredBook = await click('tab.craft.custom.0');
     assert(restoredBook['input.craft.book_name'].value==='Ember','Original book was not restored');
     assert(restoredBook['input.craft.spell_name'].value==='Ember Tide','Backup dropped a custom title');
-    assert(!restoredBook['tab.craft.book.6'],'A replaced book leaked into the restored backup');
+    assert((await click('tab.craft.custom.1'))['input.craft.book_name'].value==='Codex 2','Deleted slot leaked into restored backup');
     phase = 'storage denied';
     console.log('profile • limits, checksum, cancel, merge and replace passed');
     const deny = await send('Page.addScriptToEvaluateOnNewDocument', {

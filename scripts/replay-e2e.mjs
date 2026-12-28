@@ -67,7 +67,7 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
       await click('btn.title.quick_duel');
     } else {
       await click('station.hub.crafting');
-      await click('btn.craft.add_book');
+      await click('tab.craft.custom.0');
       await click('tab.craft.spell.0');
       await runStep({do:'type',id:'input.craft.book_name',text:''});
       await runStep({do:'type',id:'input.craft.spell_name',text:titleToFind});
@@ -107,7 +107,7 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
     const path = join(dir, saved);
     const bytes = await readFile(path);
     assert(bytes.subarray(0,4).toString('ascii') === 'ARRP', 'Replay file lacks the ARRP header');
-    assert(bytes.readUInt16LE(4) === 3, 'Expected replay format 3');
+    assert(bytes.readUInt16LE(4)===2, 'Expected the named replay format');
     await click('btn.share.close');
     await click('btn.post.main_menu');
     await openReplays();

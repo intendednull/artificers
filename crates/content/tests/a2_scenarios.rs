@@ -121,20 +121,6 @@ fn water_wets_and_lava_burns() {
     }
     let mut sim = duel(&t, lv, 120);
     let mut ev = Vec::new();
-    // Nothing touches anybody until the first pass.
-    while sim.turn().phase != sim::TurnPhase::Action {
-        tick(&mut sim, TickInput::default(), &mut ev);
-    }
-    assert!(
-        sim.artificers()
-            .iter()
-            .all(|w| w.hp == 120 && w.stains == [0; 9])
-    );
-    let pass = TickInput {
-        act: Some(Act::EndTurn),
-        ..TickInput::default()
-    };
-    tick(&mut sim, pass, &mut ev);
     for _ in 0..60 {
         tick(&mut sim, TickInput::default(), &mut ev);
     }

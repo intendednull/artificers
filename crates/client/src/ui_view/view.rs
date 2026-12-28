@@ -6,9 +6,8 @@
 //! meter fills), so HUD timers do not respawn the tree every frame.
 
 pub(super) mod arena_picker;
-pub(super) mod books;
 mod casting;
-pub(in crate::ui_view) mod combos;
+mod combos;
 mod craft;
 mod hideout;
 mod lobby;
@@ -22,8 +21,6 @@ pub(super) use lobby::LobbyGuide;
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use ui::model::live_mode::note;
-use ui::model::status::Status;
 use ui::{LayoutMode, QaId, Role, UiNode, UiSnapshot};
 
 use super::canvas::CanvasImages;
@@ -78,8 +75,6 @@ pub struct Layer(pub u8);
 pub const LAYER_WORLD: Layer = Layer(0);
 pub const LAYER_SCREEN: Layer = Layer(1);
 pub const LAYER_MODAL: Layer = Layer(2);
-/// The explanation of a card, over everything.
-pub const LAYER_TIP: Layer = Layer(3);
 pub const LAYER_DROPDOWN: Layer = Layer(3);
 
 /// A text or bar bound to a node field, updated in place.
@@ -98,10 +93,6 @@ pub enum Part {
     Error,
     /// Touch editor caption with the tool and grid readings on separate lines.
     CanvasStatus,
-    /// The live preview result under a small cavern.
-    ShotResult {
-        narrow: bool,
-    },
     /// Power and extent from the current Workshop comparison.
     SpellDetails,
     /// Meter fill width, from a `"a / b"` value.
@@ -143,8 +134,6 @@ pub struct BuildCtx<'a> {
     pub small_rail: bool,
     pub focus: Option<&'a QaId>,
     pub open_select: Option<&'a QaId>,
-    /// The entry that the arrow keys have reached in a list of actions.
-    pub menu_cursor: Option<usize>,
     pub(super) arena_grid: Option<arena_picker::Grid>,
     /// Rects of the last layout, in UI logical px (for anchoring the dropdown).
     pub ui_rects: &'a BTreeMap<QaId, Rect>,
@@ -152,11 +141,7 @@ pub struct BuildCtx<'a> {
     pub anvil_textures: &'a crate::anvil::AnvilTextures,
     pub options: &'a dyn Fn(&QaId) -> Vec<(String, bool)>,
     pub hud: &'a ui::HudFacts,
-    pub waits: ui::model::DockCooldowns,
-    pub replay: &'a ui::model::ReplayState,
     pub max_hp: u16,
-    /// Lives at the start of a Live Trial, by the rules of this room.
-    pub max_lives: u8,
     pub retreat_ticks: u32,
     pub my_turn: bool,
     pub local_seat: Option<sim::SeatId>,
@@ -164,7 +149,6 @@ pub struct BuildCtx<'a> {
     pub spell_colors: [Color; sim::SLOTS],
     /// Lead shot artwork for each spell, including its bound material.
     pub spell_icons: [Option<Handle<Image>>; sim::SLOTS],
-    pub custom_titles: [bool; sim::SLOTS],
     /// Fallback when the selected recipe's description would hide the payload.
     pub short_cast: Option<String>,
     /// The same compiled per-ray values shown by the Workshop and dock.
@@ -218,15 +202,6 @@ impl BuildCtx<'_> {
         self.layout == LayoutMode::CompactTouch
     }
 
-    /// Where the player scrolled to, or `start` until then.
-    pub(super) fn scroll_or(&self, key: &'static str, start: f32) -> ScrollPosition {
-        if self.scroll_offsets.contains_key(key) {
-            self.scroll_pos(key)
-        } else {
-            ScrollPosition(Vec2::new(0.0, start.max(0.0)))
-        }
-    }
-
     pub(super) fn scroll_pos(&self, key: &'static str) -> ScrollPosition {
         ScrollPosition(Vec2::new(
             0.0,
@@ -236,18 +211,14 @@ impl BuildCtx<'_> {
 
     /// Usable inner viewport dimensions (CSS px minus safe-area insets in `CompactTouch`).
     pub(super) fn usable_viewport(&self) -> Vec2 {
-        usable_viewport(self.layout, self.viewport, self.safe_area)
-    }
-}
-
-fn usable_viewport(layout: LayoutMode, viewport: Vec2, safe: SafeAreaInsets) -> Vec2 {
-    if layout == LayoutMode::CompactTouch {
-        Vec2::new(
-            (viewport.x - safe.left - safe.right).max(320.0),
-            (viewport.y - safe.top - safe.bottom).max(240.0),
-        )
-    } else {
-        super::DESIGN
+        if self.compact() {
+            Vec2::new(
+                (self.viewport.x - self.safe_area.left - self.safe_area.right).max(320.0),
+                (self.viewport.y - self.safe_area.top - self.safe_area.bottom).max(240.0),
+            )
+        } else {
+            super::DESIGN
+        }
     }
 }
 
@@ -333,16 +304,12 @@ pub fn structure_key(
             u8::from(sudden_death),
             u8::from(hud.full_tide),
         );
-        let usable = usable_viewport(snap.layout, viewport, safe_area);
-        if let Some(fit) = top_pill_fit(snap, hud, usable.x, match_over) {
-            let _ = write!(k, "|tp:{}:{}", fit.parts, fit.first_px);
-        }
         for w in &hud.artificers {
             let low = w.hp.saturating_mul(4) <= max_hp;
             let dead = w.hp == 0;
             let _ = write!(
                 k,
-                "|w{}:{}:{:?}:{}{}{}{}{}",
+                "|w{}:{}:{:?}:{}{}{}{}",
                 w.id.0,
                 w.team.0,
                 w.seat.map(|s| s.0),
@@ -350,12 +317,14 @@ pub fn structure_key(
                 u8::from(w.is_active),
                 u8::from(low),
                 u8::from(dead),
-                u8::from(w.leads),
             );
         }
     }
-    let progress = hud.live.is_some_and(|l| l.catch_up_percent.is_some());
-    let catching_up = hud.catching_up || progress;
+    let catching_up = snap
+        .nodes
+        .get(&ui::ids::HUD_BANNER_TURN.id())
+        .and_then(|n| n.value.as_deref())
+        == Some("Catching up...");
     for (id, n) in &snap.nodes {
         let _ = write!(
             k,
@@ -365,30 +334,6 @@ pub fn structure_key(
             u8::from(n.selected),
             u8::from(n.error_text.is_some())
         );
-        // A phone's Workshop measures these texts to find room for its preview.
-        if snap.layout == LayoutMode::CompactTouch {
-            if id.as_str().starts_with("err.craft.") {
-                let _ = write!(k, "={:?}", n.error_text);
-            } else if id.as_str().starts_with("meter.craft.") {
-                let _ = write!(k, "={:?}", n.value);
-            }
-        }
-        // The points on the spell tabs come and go with the budget.
-        if n.role == Role::Tab && n.value.is_some() {
-            k.push('v');
-        }
-        if matches!(
-            id.as_str(),
-            "readout.craft.spell_stats" | "btn.combo.a" | "btn.combo.b"
-        ) && let Some(tip) = &n.tooltip
-        {
-            let _ = write!(k, "{:?}", tip.chips);
-        }
-        // Update the bound number in place instead of rebuilding the HUD every percent.
-        if progress && id.as_str() == "hud.banner.turn" {
-            k.push_str("=progress");
-            continue;
-        }
         // Values that change the shape or styling of a widget, not just its text.
         // Skip `hud.phase` structural churn while catching up on historical ticks.
         if matches!(
@@ -433,11 +378,6 @@ pub fn structure_key(
             k.push_str(&n.label);
         } else if id.as_str() == "hud.net.transport" {
             let _ = write!(k, "=loc:{}", u8::from(n.value.as_deref() == Some("Local")));
-        } else if id.as_str() == "btn.party.open"
-            && snap.nodes.contains_key(&ui::ids::BTN_COMBO_USE.id())
-        {
-            // More friends leave less room for the rest of that row.
-            let _ = write!(k, "={}{:?}", n.label, n.value);
         } else if id.as_str().starts_with("btn.hud.spell.") || id.as_str() == "btn.hud.utility" {
             // Dock glyphs and the selected spell caption are built with the button.
             let _ = write!(k, "={:?}:{}:{}", n.value, n.label, ultimate(n));
@@ -451,11 +391,6 @@ pub fn structure_key(
                     }
                 }
             }
-        } else if id.as_str().starts_with("tab.codex.book.")
-            || matches!(id.as_str(), "readout.codex.count" | "btn.codex.undo")
-        {
-            // Sorting, searching and renaming change rows that stay where they are.
-            let _ = write!(k, "={}:{:?}", n.label, n.value);
         } else if id.as_str() == "input.craft.spell_name" {
             // Text refresh handles each keystroke. Only the mode and slot
             // heading need a new field.
@@ -487,34 +422,19 @@ pub fn structure_key(
     k
 }
 
-/// The spell summary under a phone's rune library: three lines, their padding and the rule above them.
-const PHONE_SUMMARY_PX: f32 = 3. * PHONE_SUMMARY_LINE_PX + 2. * PHONE_SUMMARY_PAD_PX + 1.;
-const PHONE_SUMMARY_LINE_PX: f32 = 13.;
-const PHONE_SUMMARY_PAD_PX: f32 = 2.;
-
 /// Player-facing `hud.phase` copy for the raw phase token (the snapshot keeps the token).
 pub fn phase_text(raw: &str) -> String {
     match raw {
         "turn_intro" => "Preparing",
         "action" => "Aim & Cast",
         "retreat" => "Retreat!",
-        // After a pass the world runs its whole time in the second of the two.
-        "chaos_resolution" | "turn_resolve" => "Resolving...",
+        "chaos_resolution" => "Resolving...",
+        "turn_resolve" => "Turn End",
         "sandbox" => "Practice",
         "waiting" => "Waiting",
         other => return other.to_owned(),
     }
     .to_owned()
-}
-
-/// Whether the turn is out of its player's hands and the world only plays out, after a cast, a pass or a timeout.
-/// Then the banner says so instead of counting down.
-fn plays_out(phase: Option<&str>, match_over: bool) -> bool {
-    match phase {
-        Some("chaos_resolution") => true,
-        Some("turn_resolve") => !match_over,
-        _ => false,
-    }
 }
 
 /// Jacquard 12 has no ALL-CAPS: a shouted string (`SELF-OWN!`) becomes Title Case
@@ -550,9 +470,6 @@ pub fn redundant(label: &str, value: Option<&str>) -> bool {
     })
 }
 
-const FOLLOW_WIDTH: f32 = 104.;
-const WATCH_GAP: f32 = 8.;
-
 /// Display-only shortening for `badge.lobby.transport` (snapshot keeps full strings for suites).
 pub fn compact_transport(raw: &str) -> String {
     if let Some(rest) = raw.strip_prefix("Fly Relay (WebSocket)") {
@@ -566,18 +483,9 @@ pub fn compact_transport(raw: &str) -> String {
     }
 }
 
-/// The name in the lobby's seat row, without the tag that the picker shows beside it.
+/// Display-only shortening for built-in spellbook dropdowns (`Preset: Ignis` → `Ignis`).
 pub fn compact_spellbook(raw: &str) -> String {
-    book_label(raw).0.to_owned()
-}
-
-/// Name and tag of a book in the lobby's picker (`Ignis · ready-made`).
-fn book_label(raw: &str) -> (&str, Option<&str>) {
-    let tag = ui::model::READY_MADE_TAG;
-    match raw.strip_suffix(tag) {
-        Some(name) => (name, Some(tag.trim_start_matches([' ', '·']))),
-        None => (raw, None),
-    }
+    raw.strip_prefix("Preset: ").unwrap_or(raw).to_owned()
 }
 
 /// Compact Title profile pill (`Occultist-1234 · Grimoire 1 · v0.1.0` → `Occultist-1234 · Grimoire 1`).
@@ -621,20 +529,17 @@ fn compact_round(raw: &str) -> String {
 fn compact_timer(raw: &str) -> String {
     if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) {
         format!("{raw}s")
-    } else if raw.contains(':') {
-        // A Live Trial counts down to the lava. A bare 1:27 told a new player nothing, nor did SD.
-        format!("Lava in {raw}")
-    } else if raw == "SD" {
-        "Lava rising".to_owned()
     } else {
         raw.to_owned()
     }
 }
 
-/// Only non-ready values need a suffix in the text-only version.
+/// Ready spell cards show no suffix; cooldowns show `"· CD 2"`, used swift shows `"· USED"`.
 fn compact_spell_value(raw: &str) -> String {
     if raw.is_empty() || raw == "ready" {
         String::new()
+    } else if let Some(n) = raw.strip_prefix("CD: ") {
+        format!("· CD {n}")
     } else {
         format!("· {raw}")
     }
@@ -642,13 +547,6 @@ fn compact_spell_value(raw: &str) -> String {
 
 /// Display text of a readout's value part.
 pub fn value_text(id: &QaId, n: &UiNode) -> String {
-    // The narrowest spell tab has room for "130 pts", and for "1005" alone.
-    if id.as_str().starts_with("tab.craft.spell.")
-        && let Some(points) = n.value.as_deref().and_then(|v| v.strip_suffix(" pts"))
-        && points.len() > 3
-    {
-        return points.to_owned();
-    }
     if n.role == Role::Toast {
         return display_case(n.value.as_deref().unwrap_or(&n.label));
     }
@@ -738,7 +636,6 @@ fn display_button_label(id: &QaId, n: &UiNode, compact: bool) -> String {
             "btn.craft.testbox_reset" => Some("Reset"),
             "toggle.sandbox.no_cooldowns" => Some("No CD"),
             "btn.sandbox.spawn_dummy" => Some("Dummy"),
-            "toggle.sandbox.walk_dummies" => Some("Walk"),
             "btn.sandbox.reset" => Some("Reset"),
             "btn.sandbox.craft" => Some("Craft"),
             "btn.practice.return_lab" => Some("Lab"),
@@ -992,8 +889,6 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             || s.starts_with("modal.")
             || s.starts_with("toast.")
             || *id == ui::ids::BTN_FEEDBACK_OPEN.id()
-            // Drawn in the explanation itself (`tooltip.rs`).
-            || *id == ui::ids::BTN_CRAFT_ADD_RUNE.id()
             || layout::QA_ONLY.contains(&s)
         {
             continue;
@@ -1069,9 +964,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             }
             let items = buckets.remove(r.name).unwrap_or_default();
             let is_header = sl.header.is_some_and(|(h, _)| h == r.name);
-            // The corner with Pause also holds Feedback, which is no item of its own.
-            let corner = is_match && r.name == "pause";
-            if items.is_empty() && !is_header && !corner {
+            if items.is_empty() && !is_header {
                 continue;
             }
             let dock_dim = is_match && r.name == "dock" && !ctx.my_turn;
@@ -1079,32 +972,6 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             let mut scrollable = false;
             if compact {
                 scrollable = configure_compact_region(screen_str, r.name, &mut rnode);
-                if is_match
-                    && r.name == "watch"
-                    && snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id())
-                {
-                    // Keep the edges of the arena clear for both players.
-                    rnode.top = Val::Auto;
-                    rnode.bottom = Val::Px(4.);
-                    rnode.left = Val::Px(0.);
-                    rnode.width = Val::Percent(100.);
-                    // Keep Leave still across a second tap on Follow again.
-                    rnode.column_gap = Val::Px(WATCH_GAP);
-                    rnode.padding.left = Val::Px(FOLLOW_WIDTH + WATCH_GAP);
-                    if !snap.nodes.contains_key(&ui::ids::BTN_HUD_FOLLOW.id()) {
-                        rnode.padding.right = Val::Px(FOLLOW_WIDTH + WATCH_GAP);
-                    }
-                    rnode.flex_direction = FlexDirection::Row;
-                    rnode.align_items = AlignItems::Center;
-                    rnode.justify_content = JustifyContent::Center;
-                }
-                if is_match
-                    && r.name == "top"
-                    && snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id())
-                {
-                    // Only Feedback stands at the right of a viewer: Pause is a player's.
-                    rnode.right = Val::Px(TOP_PILL_RIGHT_WATCHING);
-                }
                 if is_forge && r.name == "top" && ctx.usable_viewport().x < 780. {
                     // Keep the 44px controls clear of landscape screen cutouts.
                     rnode.column_gap = Val::Px(2.);
@@ -1283,7 +1150,21 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     }
                 }
                 if is_forge && !compact && r.name == "books" {
-                    books::column(rg, ctx, snap, lay);
+                    let mut custom = false;
+                    if ctx.party.state.is_none() {
+                        craft::tab_heading(rg, t, "Starter books");
+                    }
+                    for (_, id, n) in &items {
+                        if !custom && id.as_str().starts_with("tab.craft.custom.") {
+                            custom = true;
+                            if ctx.party.state.is_none() {
+                                craft::tab_heading(rg, t, "My books");
+                            }
+                        }
+                        if id.as_str().starts_with("tab.craft.") {
+                            widget(rg, ctx, id, n, lay);
+                        }
+                    }
                     spawn_book_party(rg, ctx, snap, lay);
                     return;
                 }
@@ -1562,8 +1443,8 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node) -> boo
             rnode.row_gap = Val::Px(2.0);
         }
         ("screen.match_hud", "top") => {
-            rnode.left = Val::Px(TOP_PILL_LEFT);
-            rnode.right = Val::Px(TOP_PILL_RIGHT);
+            rnode.left = Val::Px(160.0);
+            rnode.right = Val::Px(156.0);
             rnode.top = Val::Px(6.0);
             rnode.width = Val::Auto;
             rnode.height = Val::Auto;
@@ -1578,10 +1459,6 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node) -> boo
             rnode.justify_content = JustifyContent::FlexEnd;
             rnode.align_items = AlignItems::Center;
             rnode.column_gap = Val::Px(8.0);
-        }
-        ("screen.match_hud", "watch") => {
-            // Clear the 44 px buttons and the network readout underneath, even on short phones.
-            rnode.top = Val::Px(80.0);
         }
         ("screen.match_hud", "alerts") => {
             rnode.left = Val::Px(164.0);
@@ -1742,19 +1619,12 @@ fn spawn_lobby_top_compact(
         .nodes
         .get(&snap.active_screen)
         .map_or("Lobby", |n| n.label.as_str());
-    // Use the height of the touch row for the heading and room code. The
-    // party count, Feedback and the host's Add Bot still need full tap targets.
-    let narrow = ctx.usable_viewport().x < 720.;
     rg.spawn((
-        Text::new(if narrow {
-            label.replace(' ', "\n")
-        } else {
-            label.to_owned()
-        }),
-        t.header_font_px(if narrow { 18. } else { 24. }),
+        Text::new(label),
+        t.header_font_px(24.0),
         TextColor(t.brass_bright),
         Node {
-            margin: UiRect::right(Val::Px(if narrow { 0. } else { 6. })),
+            margin: UiRect::right(Val::Px(6.0)),
             flex_shrink: 0.0,
             ..default()
         },
@@ -1804,15 +1674,9 @@ fn spawn_lobby_players_compact(
     let t = ctx.theme;
     let mut groups: BTreeMap<u16, Vec<(&QaId, &UiNode)>> = BTreeMap::new();
     let mut singles: Vec<(&QaId, &UiNode)> = Vec::new();
-    let mut notices = Vec::new();
     for (pl, id, n) in items {
         if let Some(k) = pl.row {
             groups.entry(k).or_default().push((id, n));
-        } else if matches!(
-            id.as_str(),
-            "badge.lobby.map_syncing" | "badge.lobby.peer_dropped"
-        ) {
-            notices.push((*id, *n));
         } else {
             singles.push((id, n));
         }
@@ -1824,7 +1688,6 @@ fn spawn_lobby_players_compact(
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
                 padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
-                column_gap: Val::Px(6.),
                 flex_shrink: 0.0,
                 ..default()
             });
@@ -1841,17 +1704,6 @@ fn spawn_lobby_players_compact(
                         part: Part::Value,
                     },
                 ));
-                // Transient notices must not shift the controls under a finger.
-                for &(id, notice) in &notices {
-                    let mut text = h.spawn((
-                        Text::new(notice.label.clone()),
-                        t.body_font_px(11.),
-                        TextColor(status_color(t, id, notice)),
-                    ));
-                    if let Some(layer) = live {
-                        text.insert((QaTag(id.clone()), layer));
-                    }
-                }
             });
         } else if id.as_str() != "readout.lobby.opening" {
             widget(rg, ctx, id, n, live);
@@ -2342,10 +2194,7 @@ fn spawn_forge_top_compact(
         let s = id.as_str();
         let is_save = s == "btn.craft.duel" || (s == "btn.craft.save_back" && !has_duel);
         if is_save && !feedback_placed && live.is_some() {
-            // On the smallest phones it would push Save off the screen. The Lab has it too.
-            if ctx.usable_viewport().x >= 720. {
-                hideout::inline_feedback_pill(rg, ctx, snap, live);
-            }
+            hideout::inline_feedback_pill(rg, ctx, snap, live);
             feedback_placed = true;
         }
         let short: Option<String> = match s {
@@ -2363,17 +2212,8 @@ fn spawn_forge_top_compact(
             "btn.craft.combos" => Some("Combos".to_owned()),
             "btn.craft.export" => Some("Export".to_owned()),
             "btn.craft.import" => Some("Import".to_owned()),
-            "select.craft.more" => Some("More".to_owned()),
             "btn.party.open" => Some("Party".to_owned()),
-            // In one line it touches the frame where the padding is small.
-            "btn.craft.duel" => Some(
-                if narrow {
-                    "Save +\nDuel"
-                } else {
-                    "Save + Duel"
-                }
-                .to_owned(),
-            ),
+            "btn.craft.duel" => Some("Save + Duel".to_owned()),
             "btn.craft.save_back" => Some("Save".to_owned()),
             _ => None,
         };
@@ -2420,7 +2260,7 @@ fn spawn_forge_top_compact(
             e.with_children(|b| {
                 b.spawn((
                     Text::new(lbl),
-                    TextLayout::new(Justify::Center, bevy::text::LineBreak::NoWrap),
+                    TextLayout::no_wrap(),
                     t.body_font_px(if narrow { 11.0 } else { 12.0 }),
                     TextColor(if action {
                         t.void
@@ -2437,108 +2277,17 @@ fn spawn_forge_top_compact(
     }
 }
 
-// A line of 11 px type plus the gap above it.
-const SHOT_ROW: f32 = 16.;
-
-/// The smallest preview that still shows enough.
-const SMALLEST_CAVERN: f32 = 88.;
-
-/// Lines that `text` takes in a box of this width, at `px` high letters.
-fn text_lines(text: &str, px: f32, width: f32) -> f32 {
-    let (mut lines, mut used) = (1., 0.);
-    for word in text.split_inclusive(' ') {
-        let wide = |w: &str| casting::name_width(w) * px / 11.;
-        if used > 0. && used + wide(word.trim_end()) > width {
-            lines += 1.;
-            used = 0.;
-        }
-        used += wide(word);
-    }
-    lines
-}
-
-/// What the rows between the top of a phone's Workshop and its preview take, each with the gap below it: the
-/// spell tabs, the spell, the arrows, the Swift choices, the numbers and the errors.
-fn above_cavern(row: f32, arrows: bool, swift: bool, numbers: &[String], errors: &[&str]) -> f32 {
-    // One row of tabs, the spell and one line of numbers.
-    let mut height = 175.;
-    if spell_tab_width(row) * 7. > row {
-        height += 46.;
-    }
-    height += 47. * (f32::from(u8::from(arrows)) + f32::from(u8::from(swift)));
-    // The numbers stand side by side, each in a frame of 5 px, and all of them shrink alike.
-    let natural: Vec<f32> = (numbers.iter())
-        .map(|text| casting::name_width(text) * 12. / 11.)
-        .collect();
-    let gaps = numbers.len().saturating_sub(1) as f32 * 4. + numbers.len() as f32 * 10.;
-    let share = ((row - gaps) / natural.iter().sum::<f32>().max(1.)).min(1.);
-    let lines = (numbers.iter().zip(&natural))
-        .map(|(text, wide)| text_lines(text, 12., wide * share + 0.1))
-        .fold(1., f32::max);
-    height += (lines - 1.) * 14.4;
-    for text in errors {
-        // The seal, its gap, the padding and the edge stand beside the text.
-        height += text_lines(text, 12., row - 37.) * 14.4 + 2. + 3.;
-    }
-    height.ceil()
-}
-
 /// Reserve four 44px book buttons plus gaps, and keep the 4:3 practice
-/// target and its line above the bottom inset, below everything `above` it
-/// and even with a material picker beneath it.
-fn cavern_width(available: Vec2, above: f32, material: bool, crowded: bool) -> f32 {
-    // Beside 104 px a phone with cutouts had three books in a row, and began a third row below the edge. A target
-    // below 88 px would show too little, so the narrowest phones still swipe for the last books.
-    let beside_books = (forge_row(available.x) - 5. - (4. * 44. + 3. * 3.)).floor();
-    let least = if beside_books < SMALLEST_CAVERN {
-        104.
-    } else {
-        beside_books.min(104.)
-    };
-    let room = available.y - above - 15. - SHOT_ROW - if material { 48. } else { 0. };
-    let wide = if crowded {
-        least
-    } else {
-        (available.x * 0.5 - 212.0).clamp(least, 200.0)
-    };
-    wide.min(room * 4.0 / 3.0).max(SMALLEST_CAVERN).floor()
-}
-
-/// Width of a rune on a phone and of the arrows beside them, and the gap between them.
-const TOUCH_SLOT: f32 = 44.;
-const TOUCH_SLOT_GAP: f32 = 2.;
-
-/// Width of each of the seven spell tabs: all in one row, or four and three below each other where
-/// seven would be too narrow for a finger.
-fn spell_tab_width(row: f32) -> f32 {
-    let fit = |n: f32| ((row - (n - 1.) * TOUCH_SLOT_GAP) / n).floor();
-    if fit(7.) >= TOUCH_SLOT {
-        fit(7.)
-    } else {
-        fit(4.)
+/// target above the bottom inset even with a material picker beneath it.
+fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
+    if crowded {
+        return 104.0;
     }
-}
-
-/// Width inside the left half of a phone's Workshop, without the panel's border and padding.
-fn forge_row(usable_width: f32) -> f32 {
-    usable_width * 0.5 - 2. * 5.
-}
-
-/// How many tools of the Workshop's top row go behind one button, so that Back and Save always
-/// stay on the screen. The whole row needs 650 px, which a phone with cutouts may not have.
-pub(super) fn tools_without_room(usable_width: f32) -> usize {
-    match usable_width {
-        w if w >= 650. => 0,
-        // One button in place of three saves 99 px, and one in place of four 145.
-        w if w >= 551. => 3,
-        _ => 4,
-    }
-}
-
-/// How many runes fit beside both arrows in the left half of a phone's Workshop.
-pub(super) fn rail_room(usable_width: f32) -> usize {
-    let cells = (forge_row(usable_width) + TOUCH_SLOT_GAP) / (TOUCH_SLOT + TOUCH_SLOT_GAP);
-    (cells.floor() as usize).saturating_sub(2)
+    let room = available.y - 190.0 - if material { 48.0 } else { 0.0 };
+    (available.x * 0.5 - 212.0)
+        .min(room * 4.0 / 3.0)
+        .clamp(104.0, 200.0)
+        .floor()
 }
 
 /// Seven shortcuts, a moving rail and the practice cavern.
@@ -2554,24 +2303,21 @@ fn spawn_forge_left_compact(
         .filter(|(_, id, _)| id.as_str().starts_with("tab.craft.spell."))
         .collect();
     if !spell_tabs.is_empty() {
-        let width = spell_tab_width(forge_row(ctx.usable_viewport().x));
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
-            flex_wrap: FlexWrap::Wrap,
-            column_gap: Val::Px(TOUCH_SLOT_GAP),
-            row_gap: Val::Px(TOUCH_SLOT_GAP),
+            column_gap: Val::Px(2.0),
             flex_shrink: 0.0,
             ..default()
         })
         .with_children(|row| {
             for (_, id, n) in spell_tabs {
-                spawn_forge_compact_tab(row, ctx, id, n, width, live);
+                spawn_forge_compact_tab(row, ctx, id, n, live);
             }
         });
     }
 
-    // `rail_room` keeps every rune and both paging arrows wide enough for a finger.
+    // Keep the five-rune window and both paging arrows touchable.
     let slots: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("slot.craft.rune."))
@@ -2580,7 +2326,7 @@ fn spawn_forge_left_compact(
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(TOUCH_SLOT_GAP),
+            column_gap: Val::Px(3.0),
             flex_shrink: 0.0,
             ..default()
         })
@@ -2590,9 +2336,7 @@ fn spawn_forge_left_compact(
             for (_, id, n) in slots {
                 spawn_forge_compact_slot(row, ctx, id, n, live);
             }
-            // A page of a long spell on a very narrow phone has as few, and no room for the hint.
-            let paged = (items.iter()).any(|(_, id, _)| **id == ui::ids::BTN_CRAFT_RAIL_NEXT.id());
-            if count < 3 && !paged {
+            if count < 3 {
                 craft::rail_hint(row, ctx, items, live, count);
             }
             craft::page_button(row, ctx, items, live, true);
@@ -2618,47 +2362,7 @@ fn spawn_forge_left_compact(
         .iter()
         .find(|(_, id, _)| id.as_str() == "select.craft.mat_param");
     let below_cavern = if controls.is_empty() { picker } else { None };
-    let over_budget = items
-        .iter()
-        .any(|(_, id, _)| **id == ui::ids::ERR_CRAFT_BUDGET.id());
-    let metrics: Vec<_> = items
-        .iter()
-        .filter(|(_, id, _)| {
-            // The note stands in the summary of the spell, and an error about the budget says itself how far
-            // over it the book is.
-            **id != ui::ids::READOUT_CRAFT_WAIT_NOTE.id()
-                && !(over_budget && **id == ui::ids::METER_CRAFT_BOOK_BUDGET.id())
-                && (id.as_str().starts_with("meter.craft.")
-                    || id.as_str().starts_with("readout.craft."))
-        })
-        .collect();
-    let errors: Vec<_> = items
-        .iter()
-        .filter(|(_, id, _)| id.as_str().starts_with("err."))
-        .collect();
-    let safe = ctx.safe_area;
-    let available = ctx.viewport - Vec2::new(safe.left + safe.right, safe.top + safe.bottom);
-    let number = |n: &UiNode| {
-        let value = n.value.as_deref().unwrap_or_default();
-        if n.role == Role::Meter {
-            format!("{}: {value}", n.label)
-        } else {
-            value.to_owned()
-        }
-    };
-    let numbers: Vec<_> = metrics.iter().map(|(_, _, n)| number(n)).collect();
-    let texts: Vec<_> = (errors.iter())
-        .map(|(_, _, n)| n.error_text.as_deref().unwrap_or(&n.label))
-        .collect();
-    let swift = items
-        .iter()
-        .any(|(_, id, _)| id.as_str().starts_with("btn.craft.util."));
-    let above = |arrows| above_cavern(forge_row(available.x), arrows, swift, &numbers, &texts);
-    // A choice of the Swift spell closes its row again. On a low phone it stands in place of the arrows meanwhile.
-    let least = SMALLEST_CAVERN * 0.75 + SHOT_ROW;
-    let arrows = !controls.is_empty() && !(swift && above(true) + least > available.y - 4.);
-    let above = above(arrows);
-    if arrows {
+    if !controls.is_empty() {
         rg.spawn(pocket::line()).with_children(|row| {
             if let Some((_, id, n)) = picker {
                 row.spawn(Node {
@@ -2748,6 +2452,12 @@ fn spawn_forge_left_compact(
     }
 
     // Row 4: Compact single-line metrics & stats.
+    let metrics: Vec<_> = items
+        .iter()
+        .filter(|(_, id, _)| {
+            id.as_str().starts_with("meter.craft.") || id.as_str().starts_with("readout.craft.")
+        })
+        .collect();
     if !metrics.is_empty() {
         rg.spawn(Node {
             width: Val::Percent(100.0),
@@ -2762,7 +2472,12 @@ fn spawn_forge_left_compact(
             for (_, id, n) in metrics {
                 let is_err = n.error_text.is_some();
                 let meter = n.role == Role::Meter;
-                let short = number(n);
+                let value = n.value.as_deref().unwrap_or_default();
+                let short = if meter {
+                    format!("{}: {value}", n.label)
+                } else {
+                    value.to_owned()
+                };
                 let mut e = row.spawn((
                     Node {
                         padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
@@ -2796,7 +2511,10 @@ fn spawn_forge_left_compact(
         });
     }
 
-    for (_, id, n) in errors {
+    for (_, id, n) in items
+        .iter()
+        .filter(|(_, id, _)| id.as_str().starts_with("err."))
+    {
         widget(rg, ctx, id, n, live);
     }
 
@@ -2804,21 +2522,22 @@ fn spawn_forge_left_compact(
     let books: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| {
-            id.as_str().starts_with("tab.craft.book.")
-                || *id == &ui::ids::BTN_CRAFT_ADD_BOOK.id()
-                || *id == &ui::ids::BTN_CRAFT_BOOKS.id()
+            id.as_str().starts_with("tab.craft.preset.")
+                || id.as_str().starts_with("tab.craft.custom.")
         })
         .collect();
     let testbox = items
         .iter()
         .find(|(_, id, _)| id.as_str() == "canvas.craft.testbox");
+    let safe = ctx.safe_area;
+    let available = ctx.viewport - Vec2::new(safe.left + safe.right, safe.top + safe.bottom);
     let crowded = items.iter().any(|(_, id, _)| {
         id.as_str().starts_with("err.")
             || id.as_str().starts_with("btn.craft.util.")
             || id.as_str().starts_with("btn.craft.tune_")
             || id.as_str() == "btn.craft.shape"
     });
-    let width = cavern_width(available, above, below_cavern.is_some(), crowded);
+    let width = cavern_width(available, below_cavern.is_some(), crowded);
 
     rg.spawn(Node {
         width: Val::Percent(100.0),
@@ -2888,7 +2607,7 @@ fn spawn_forge_left_compact(
         })
         .with_children(|tb_col| {
             if let Some((_, id, n)) = testbox {
-                spawn_forge_compact_testbox(tb_col, ctx, id, n, live, width);
+                spawn_forge_compact_testbox(tb_col, ctx, id, n, live);
             }
             if let Some((_, id, n)) = below_cavern {
                 widget(tb_col, ctx, id, n, live);
@@ -2953,6 +2672,8 @@ fn spawn_book_party(
             } else {
                 truncate_chars(&member.name, 11)
             };
+            let state = ui::model::party::presence_label(member.presence, member.online);
+            let color = super::party::presence_color(t, member.presence, member.online);
             rows.spawn(Node {
                 width: Val::Percent(100.),
                 align_items: AlignItems::Center,
@@ -2974,7 +2695,16 @@ fn spawn_book_party(
                         ..default()
                     },
                 ));
-                super::party::spawn_status(row, t, Status::of(member), false);
+                row.spawn((
+                    Text::new(state),
+                    t.body_font_px(11.),
+                    TextColor(color),
+                    TextLayout::no_wrap(),
+                    Node {
+                        flex_shrink: 0.,
+                        ..default()
+                    },
+                ));
             });
         }
     });
@@ -2997,7 +2727,6 @@ fn spawn_forge_compact_tab(
     ctx: &BuildCtx,
     id: &QaId,
     n: &UiNode,
-    width: f32,
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
@@ -3035,8 +2764,9 @@ fn spawn_forge_compact_tab(
     };
     let mut e = row.spawn((
         Node {
-            width: Val::Px(width),
-            flex_shrink: 0.0,
+            flex_grow: 1.0,
+            flex_basis: Val::Px(0.0),
+            min_width: Val::Px(44.0),
             height: Val::Px(44.0),
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::Center,
@@ -3070,26 +2800,14 @@ fn spawn_forge_compact_tab(
     }
     e.with_children(|b| {
         craft::tab_status(b, t, n);
-        // An empty shortcut has no picture, and still needs its number beside the points.
-        let icon = spell_idx.and_then(|i| craft::book_icon(ctx, i));
-        if icon.is_some() || n.value.is_some() {
+        if let Some(icon) = spell_idx.and_then(|i| craft::book_icon(ctx, i)) {
             b.spawn(Node {
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(2.),
                 ..default()
             })
             .with_children(|row| {
-                // In front of the picture: behind it the dot of `tab_status` would cover it.
-                if let (Some(i), Some(_)) = (spell_idx, &n.value) {
-                    row.spawn((
-                        Text::new((i + 1).to_string()),
-                        t.body_font_px(13.),
-                        TextColor(t.parchment),
-                    ));
-                }
-                if let Some(icon) = icon {
-                    item_image(row, icon, 18., 1.);
-                }
+                item_image(row, icon, 18., 1.);
                 if is_ult {
                     item_image(row, &t.rune_apex, 9., 1.);
                 }
@@ -3105,29 +2823,15 @@ fn spawn_forge_compact_tab(
                 ImageNode::new(t.rune_apex.clone()).with_color(t.brass_bright),
             ));
         }
-        // Over budget the points stand in place of "Spell 3". The number is then beside the picture.
-        let mut line = b.spawn((
-            Text::new(if n.value.is_some() {
-                value_text(id, n)
-            } else {
-                n.label.clone()
-            }),
-            TextLayout::no_wrap(),
+        b.spawn((
+            Text::new(n.label.clone()),
             t.body_font_px(11.0),
-            TextColor(if n.value.is_some() {
-                t.amber
-            } else if n.selected || is_ult {
+            TextColor(if n.selected || is_ult {
                 t.brass_bright
             } else {
                 t.parchment
             }),
         ));
-        if n.value.is_some() {
-            line.insert(Bind {
-                id: id.clone(),
-                part: Part::Value,
-            });
-        }
     });
 }
 
@@ -3170,7 +2874,7 @@ fn spawn_forge_compact_slot(
         Node {
             flex_grow: 1.0,
             flex_basis: Val::Px(0.0),
-            min_width: Val::Px(TOUCH_SLOT),
+            min_width: Val::Px(44.0),
             max_width: Val::Px(95.),
             height: Val::Px(44.0),
             flex_direction: FlexDirection::Column,
@@ -3241,19 +2945,28 @@ fn spawn_forge_compact_book_tab(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
-    let (short, label_px) = if *id == ui::ids::BTN_CRAFT_ADD_BOOK.id() {
-        ("+ Add".to_owned(), 12.)
-    } else if *id == ui::ids::BTN_CRAFT_BOOKS.id() {
-        let all = format!("All {}", n.value.as_deref().unwrap_or(""));
-        let px = if all.len() > 6 { 11. } else { 12. };
-        (all, px)
+    let s = id.as_str();
+    let short = if let Some(i) = s
+        .strip_prefix("tab.craft.custom.")
+        .and_then(|i| i.parse::<usize>().ok())
+    {
+        match n.label.as_str() {
+            "New book" => "+ New".to_owned(),
+            name if name.starts_with("Codex ") => format!("C{}", i + 1),
+            name => truncate_chars(name, 8),
+        }
     } else {
-        books::tab_name(&n.label)
+        truncate_chars(&n.label, 8)
     };
     let border = if n.selected {
         t.brass_bright
     } else {
         t.ink_border
+    };
+    let label_px = if short.chars().count() > 6 {
+        10.0
+    } else {
+        12.0
     };
     let mut e = grid.spawn((
         Node {
@@ -3293,27 +3006,13 @@ fn spawn_forge_compact_book_tab(
     });
 }
 
-fn shot_result(status: Option<&str>, compact: bool, narrow: bool) -> String {
-    match status {
-        Some("Click to fire") if compact => "Tap to fire",
-        Some("Fix spell error to preview") if compact => "Fix spell first",
-        Some("Testbox unavailable") if narrow => "Unavailable",
-        Some(text) if narrow => return text.replacen("Since this shot", "Since shot", 1),
-        Some(text) => text,
-        None => "",
-    }
-    .to_owned()
-}
-
 fn spawn_forge_compact_testbox(
     col: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
     id: &QaId,
     n: &UiNode,
     live: Option<Layer>,
-    width: f32,
 ) {
-    let narrow = width < 104.;
     let t = ctx.theme;
     let image = ctx.canvases.handle(id);
     let mut e = col.spawn((
@@ -3337,31 +3036,6 @@ fn spawn_forge_compact_testbox(
             e.insert(Hit::Node(id.clone()));
         }
     }
-    // In Try combos the lit flask on the workbench sits directly behind
-    // the digits. Keep the ink on a solid strip, on either layout.
-    let pair = ctx.combo.is_some();
-    col.spawn((
-        Node {
-            align_self: AlignSelf::Center,
-            flex_shrink: 0.,
-            padding: UiRect::horizontal(Val::Px(if pair { 8. } else { 0. })),
-            ..default()
-        },
-        BackgroundColor(if pair { t.void } else { Color::NONE }),
-    ))
-    .with_children(|line| {
-        line.spawn((
-            Text::new(shot_result(n.value.as_deref(), ctx.compact(), narrow)),
-            TextLayout::no_wrap(),
-            t.body_font_px(if ctx.compact() { 11. } else { 14. }),
-            bevy::text::LineHeight::Px(if ctx.compact() { 13. } else { 17. }),
-            TextColor(t.brass_bright),
-            Bind {
-                id: id.clone(),
-                part: Part::ShotResult { narrow },
-            },
-        ));
-    });
 }
 
 /// Compact Spellcraft right pane (mobile spec §2.5 + SB-3):
@@ -3381,13 +3055,10 @@ fn spawn_forge_right_compact(
         .filter(|(_, id, _)| id.as_str().starts_with("filter.craft.category."))
         .collect();
     if !filters.is_empty() {
-        // "Emitters" beside its sign needs 66 px with the frame. Where five of them don't fit, the sign stands above.
-        let row_px = ctx.usable_viewport().x * TOUCH_LIBRARY_PERCENT / 100. - 2. * 5.;
-        let above = (row_px - 4. * 3.) / 5. < 66.;
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(if above { 2.0 } else { 3.0 }),
+            column_gap: Val::Px(3.0),
             flex_shrink: 0.0,
             ..default()
         })
@@ -3412,18 +3083,11 @@ fn spawn_forge_right_compact(
                 let mut e = row.spawn((
                     Node {
                         flex_grow: 1.0,
-                        // Where room is short, "All" leaves some to "Emitters".
-                        flex_basis: if above { Val::Auto } else { Val::Px(0.0) },
-                        padding: UiRect::horizontal(Val::Px(1.0)),
+                        flex_basis: Val::Px(0.0),
                         min_width: Val::Px(44.0),
                         height: Val::Px(44.0),
-                        flex_direction: if above {
-                            FlexDirection::Column
-                        } else {
-                            FlexDirection::Row
-                        },
+                        flex_direction: FlexDirection::Row,
                         column_gap: Val::Px(3.0),
-                        row_gap: Val::Px(1.0),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         border: UiRect::all(Val::Px(if n.selected { 2.0 } else { 1.0 })),
@@ -3450,8 +3114,7 @@ fn spawn_forge_right_compact(
                     filter_icon(b, t, id);
                     b.spawn((
                         Text::new(short),
-                        TextLayout::no_wrap(),
-                        t.body_font_px(if row_px < 254. { 10.0 } else { 11.0 }),
+                        t.body_font_px(11.0),
                         TextColor(if n.selected || is_ult {
                             t.brass_bright
                         } else {
@@ -3468,9 +3131,6 @@ fn spawn_forge_right_compact(
         .iter()
         .filter(|(_, id, _)| id.as_str().starts_with("card.craft.rune."))
         .collect();
-    // Where three don't fit, two take the whole row instead of leaving a third of it empty.
-    let across = touch_rune_percent(ctx.usable_viewport().x);
-    let price_room = touch_rune_grid(ctx.usable_viewport().x) * across / 100. - TOUCH_RUNE_PAD - 3.;
     let mut grid_e = rg.spawn((
         Node {
             width: Val::Percent(100.0),
@@ -3510,7 +3170,7 @@ fn spawn_forge_right_compact(
             };
             let mut e = grid.spawn((
                 Node {
-                    width: Val::Percent(across),
+                    width: Val::Percent(TOUCH_RUNE_PERCENT),
                     min_width: Val::Px(48.0),
                     height: Val::Px(card_height),
                     flex_direction: FlexDirection::Column,
@@ -3562,7 +3222,7 @@ fn spawn_forge_right_compact(
                     ));
                 });
                 b.spawn((
-                    Text::new(touch_card_price(craft::details(n), price_room)),
+                    Text::new(craft::details(n)),
                     TextLayout::no_wrap(),
                     t.body_font_px(TOUCH_RUNE_DETAIL),
                     TextColor(if n.enabled { craft::hue(t, n) } else { t.ash }),
@@ -3573,92 +3233,32 @@ fn spawn_forge_right_compact(
 
     // The current spell and any idle rune stay readable without a long press.
     let summary_id = ui::ids::READOUT_CRAFT_SPELL_STATS.id();
-    let summary = snap.nodes.get(&summary_id);
-    let inspect_text = summary.map_or("", |n| n.label.as_str());
-    let pair = summary.and_then(ui::model::spell_pair_hint);
-    let note_id = ui::ids::READOUT_CRAFT_WAIT_NOTE.id();
-    let note = snap.nodes.get(&note_id);
-    // With both pieces of advice, spend the padding and rule on a
-    // fourth whole line. Neither the font nor the library shrinks.
-    let (pitch, pad, rule) = if pair.is_some() && note.is_some() {
-        (PHONE_SUMMARY_PX / 4., 0., 0.)
-    } else {
-        (PHONE_SUMMARY_LINE_PX, PHONE_SUMMARY_PAD_PX, 1.)
-    };
-    let line = bevy::text::LineHeight::Px(pitch);
+    let inspect_text = snap.nodes.get(&summary_id).map_or("", |n| n.label.as_str());
     rg.spawn((
         Node {
             width: Val::Percent(100.0),
             min_height: Val::Px(26.0),
-            // Clip the general advice and description before the damage and specific hints.
-            max_height: Val::Px(PHONE_SUMMARY_PX),
+            max_height: Val::Px(58.0),
             overflow: Overflow::clip(),
             flex_shrink: 0.0,
             flex_direction: FlexDirection::Column,
-            justify_content: JustifyContent::FlexStart,
-            padding: UiRect::axes(Val::Px(6.0), Val::Px(pad)),
-            border: UiRect::top(Val::Px(rule)),
+            justify_content: JustifyContent::Center,
+            padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
+            border: UiRect::top(Val::Px(1.0)),
             ..default()
         },
         BackgroundColor(t.void.with_alpha(0.75)),
         BorderColor::all(t.ink_border),
     ))
     .with_children(|bar| {
-        if let Some(node) = summary {
-            bar.spawn(Node {
-                column_gap: Val::Px(4.),
-                flex_shrink: 0.,
-                ..default()
-            })
-            .with_children(|row| {
-                craft::signs(row, t, node, pitch);
-                row.spawn((
-                    Node {
-                        flex_grow: 1.,
-                        flex_basis: Val::Px(0.),
-                        min_width: Val::Px(0.),
-                        ..default()
-                    },
-                    Text::new(craft::spell_details(node, true)),
-                    t.body_font_px(11.0),
-                    line,
-                    TextColor(t.cyan),
-                    Bind {
-                        id: summary_id.clone(),
-                        part: Part::SpellDetails,
-                    },
-                ));
-            });
-        }
-        if let Some(note) = note {
-            let mut e = bar.spawn((
-                Text::new(note.label.clone()),
-                t.body_font_px(11.0),
-                line,
-                TextColor(t.brass_bright),
-                Bind {
-                    id: note_id.clone(),
-                    part: Part::Label,
-                },
-                Node {
-                    flex_shrink: 0.,
-                    align_self: AlignSelf::FlexStart,
-                    ..default()
-                },
-            ));
-            if let Some(layer) = live {
-                e.insert((QaTag(note_id), layer));
-            }
-        }
-        if let Some(hint) = pair {
+        if let Some(node) = snap.nodes.get(&summary_id) {
             bar.spawn((
-                Text::new(hint),
-                t.body_font_px(11.),
-                line,
-                TextColor(t.brass_bright),
-                Node {
-                    flex_shrink: 0.,
-                    ..default()
+                Text::new(craft::spell_details(node)),
+                t.body_font_px(11.0),
+                TextColor(t.cyan),
+                Bind {
+                    id: summary_id.clone(),
+                    part: Part::SpellDetails,
                 },
             ));
         }
@@ -3669,25 +3269,8 @@ fn spawn_forge_right_compact(
                 part: Part::Label,
             },
             t.body_font_px(11.0),
-            line,
             TextColor(t.ash),
-            Node {
-                flex_shrink: 0.,
-                ..default()
-            },
         ));
-        if note.is_none() && pair.is_none() {
-            bar.spawn((
-                Text::new(craft::MIXING),
-                t.body_font_px(11.0),
-                line,
-                TextColor(t.brass_bright),
-                Node {
-                    flex_shrink: 0.,
-                    ..default()
-                },
-            ));
-        }
     });
 }
 
@@ -3818,37 +3401,6 @@ fn spawn_hud_touch_pad(
     });
 }
 
-/// Keep the complete line in the accessible value. For narrow displays
-/// give up the rune list first, then shorten the title before any result.
-pub(super) fn fit_cast(entry: &ui::CastLogEntry, full: &str, room: f32) -> String {
-    use casting::{clip, name_width};
-    if entry.is_archived || name_width(full) <= room {
-        return full.to_owned();
-    }
-    let time = ui::model::format_tick_mmss(entry.tick);
-    let prefix = format!("{time} · ");
-    let suffix = entry.result_suffix();
-    let names = room - name_width(&prefix) - name_width(" · ");
-    let free = names - name_width(&suffix);
-    // In the replay sidebar a mixed hit can need a row of its own.
-    let split = free < 54.;
-    let budget = if split { names } else { free };
-    // Each name gets half, and what the other doesn't need.
-    let caster = clip(
-        &entry.caster,
-        (budget - name_width(&entry.spell_name)).max(budget / 2.),
-    );
-    let spell = clip(&entry.spell_name, budget - name_width(&caster));
-    if split {
-        format!(
-            "{prefix}{caster} · {spell}\n{}",
-            suffix.trim_start_matches(" — ")
-        )
-    } else {
-        format!("{prefix}{caster} · {spell}{suffix}")
-    }
-}
-
 /// Keep the count and payload visible. The dock tile already carries the title.
 fn spell_caption(spell: &UiNode, short: Option<&str>, limit: usize) -> String {
     let name = strip_key_prefix(&spell.label);
@@ -3879,103 +3431,43 @@ pub(super) fn caption_limit(layout: LayoutMode) -> usize {
     }
 }
 
-/// Fit whole facts in the space left by Power. Let the layout engine
-/// measure the actual font. A fact and its separator wrap as one unit,
-/// and only the first row is visible.
-pub(super) fn phone_cast_line(row: &mut ChildSpawnerCommands, t: &Theme, stats: &str) {
-    row.spawn(Node {
-        align_self: AlignSelf::Stretch,
-        height: Val::Px(14.),
-        flex_shrink: 0.,
-        flex_wrap: FlexWrap::Wrap,
-        align_content: AlignContent::FlexStart,
-        justify_content: JustifyContent::Center,
-        column_gap: Val::Px(3.),
-        row_gap: Val::Px(2.),
-        overflow: Overflow::clip(),
-        ..default()
-    })
-    .with_children(|line| {
-        for (i, fact) in stats.split(" · ").enumerate() {
-            line.spawn((
-                Text::new(if i == 0 {
-                    fact.to_owned()
-                } else {
-                    format!("· {fact}")
-                }),
-                TextLayout::no_wrap(),
-                // Pixelify Sans loses the difference between 1 and 7 at
-                // 10.5 px with smoothing off. Match the caption below.
-                t.body_font_px(11.),
-                TextColor(t.cyan),
-                Node {
-                    flex_shrink: 0.,
-                    height: Val::Px(14.),
-                    ..default()
-                },
-            ));
-        }
-    });
-}
-
-pub(super) fn spell_plate(compact: bool) -> Node {
-    Node {
-        flex_direction: FlexDirection::Column,
-        min_height: Val::Px(if compact { 21. } else { 27. }),
-        // Hover moved above the player, so only Power shares this row.
-        max_width: Val::Percent(if compact { 100. } else { 64. }),
-        padding: UiRect::axes(Val::Px(if compact { 5. } else { 8. }), Val::Px(3.)),
-        overflow: Overflow::clip(),
-        justify_content: JustifyContent::Center,
-        align_items: AlignItems::Center,
-        ..default()
-    }
-}
-
 fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &UiNode) {
     let t = ctx.theme;
     let compact = ctx.compact();
-    let mut caption = spell_caption(spell, ctx.short_cast.as_deref(), caption_limit(ctx.layout));
-    if compact {
-        // The socket can show a shortened title. Keep the full one above
-        // it, with the chain when it fits beside Power and the plate rim.
-        let name = strip_key_prefix(&spell.label);
-        let room = ctx.usable_viewport().x - 124. - 98. - 86. - 3. - 10.;
-        if !caption.contains(name) || casting::name_width(&caption) > room {
-            let effect = ctx.short_cast.as_deref().unwrap_or(&caption);
-            let both = format!("{name} · {effect}");
-            caption = if !effect.contains(name) && casting::name_width(&both) <= room {
-                both
-            } else {
-                name.to_owned()
-            };
-        }
-    }
-    rg.spawn((spell_plate(compact), t.metal.plate(Finish::Inset)))
-        .with_children(|row| {
-            if let Some(stats) = &ctx.cast_stats {
-                if compact {
-                    phone_cast_line(row, t, stats);
-                } else {
-                    row.spawn((
-                        Text::new(stats.clone()),
-                        TextLayout::no_wrap(),
-                        t.body_font_px(12.),
-                        TextColor(t.cyan),
-                    ));
-                }
-            }
+    let caption = spell_caption(spell, ctx.short_cast.as_deref(), caption_limit(ctx.layout));
+    rg.spawn((
+        Node {
+            flex_direction: FlexDirection::Column,
+            min_height: Val::Px(if compact { 21. } else { 27. }),
+            max_width: Val::Percent(if compact { 59. } else { 64. }),
+            padding: UiRect::axes(Val::Px(if compact { 5. } else { 8. }), Val::Px(3.)),
+            overflow: Overflow::clip(),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        t.metal.plate(Finish::Inset),
+    ))
+    .with_children(|row| {
+        if let Some(stats) = &ctx.cast_stats {
             row.spawn((
-                Text::new(caption),
+                Text::new(stats.clone()),
                 TextLayout::no_wrap(),
-                t.body_font_px(if compact { 11.0 } else { 13.0 }),
-                TextColor(if ultimate(spell) {
-                    t.brass_bright
-                } else {
-                    t.parchment
-                }),
+                t.body_font_px(if compact { 10.5 } else { 12.0 }),
+                TextColor(t.cyan),
             ));
-        });
+        }
+        row.spawn((
+            Text::new(caption),
+            TextLayout::no_wrap(),
+            t.body_font_px(if compact { 11.0 } else { 13.0 }),
+            TextColor(if ultimate(spell) {
+                t.brass_bright
+            } else {
+                t.parchment
+            }),
+        ));
+    });
 }
 
 /// CompactTouch bottom-right `Pass` (`84×44`, 2-tap confirm) + `Swift` (`84×50`) cluster (§3.6).
@@ -4054,7 +3546,7 @@ fn spawn_hud_actions_compact(
     }
 
     if let Some((id, n)) = find("btn.hud.utility") {
-        let ready = n.enabled;
+        let ready = n.enabled && n.value.as_deref() == Some("ready");
         let selected = ready && n.selected;
         let alpha = if ready { 0.92 } else { 0.45 };
         let border = if selected {
@@ -4118,22 +3610,16 @@ fn spawn_hud_actions_compact(
                     t.ash.with_alpha(0.6)
                 }),
             ));
-            if ctx.waits.swift_used {
+            let sub = match n.value.as_deref() {
+                Some("ready") | None => String::new(),
+                Some(v) => v.replace("CD: ", "CD "),
+            };
+            if !sub.is_empty() {
                 b.spawn((
-                    Text::new("USED"),
-                    t.body_font_px(11.),
+                    Text::new(sub),
+                    t.body_font_px(11.0),
                     TextColor(t.amber.with_alpha(alpha)),
                 ));
-            } else if ctx.waits.swift > 0 {
-                b.spawn(Node {
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(2.),
-                    ..default()
-                })
-                .with_children(|row| {
-                    let text = casting::short_wait(ctx.waits.swift, ctx.waits.live);
-                    casting::countdown(row, t, &text, 11., alpha);
-                });
             }
         });
     }
@@ -4158,15 +3644,11 @@ fn spawn_hud_sandbox_compact(
     if let Some((id, n)) = find("hud.sandbox.toolbar") {
         widget(rg, ctx, id, n, live);
     }
-    let rows: [&[&str]; 2] = [
-        &["btn.sandbox.spawn_dummy", "toggle.sandbox.walk_dummies"],
-        &[
-            "toggle.sandbox.no_cooldowns",
-            "btn.sandbox.reset",
-            "btn.sandbox.craft",
-        ],
+    let pairs = [
+        ("toggle.sandbox.no_cooldowns", "btn.sandbox.spawn_dummy"),
+        ("btn.sandbox.reset", "btn.sandbox.craft"),
     ];
-    for tools in rows {
+    for (a, b) in pairs {
         rg.spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Row,
@@ -4174,15 +3656,10 @@ fn spawn_hud_sandbox_compact(
             ..default()
         })
         .with_children(|row| {
-            for &wanted in tools {
+            for wanted in [a, b] {
                 if let Some((id, n)) = find(wanted) {
                     row.spawn(Node {
-                        // Leave room for the checkbox in the row of three.
-                        flex_grow: if wanted == "toggle.sandbox.no_cooldowns" {
-                            1.35
-                        } else {
-                            1.0
-                        },
+                        flex_grow: 1.0,
                         flex_basis: Val::Px(0.0),
                         ..default()
                     })
@@ -4260,87 +3737,6 @@ fn spawn_pill_divider(p: &mut ChildSpawnerCommands, t: &Theme) {
     ));
 }
 
-/// Beside a phone's top bar: the player list, then Feedback and Pause. A viewer has no Pause.
-const TOP_PILL_LEFT: f32 = 160.;
-const TOP_PILL_RIGHT: f32 = 156.;
-const TOP_PILL_RIGHT_WATCHING: f32 = 88.;
-const TOP_PILL_TIGHT_GAP: f32 = 4.;
-const TOP_PILL_TIGHT_PADDING: f32 = 6.;
-
-/// What stands on the one line of a Live Trial's top bar on a phone.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct TopPillFit {
-    /// How many of the clock, the wind and the lives fit beside the first text. They give way from the back: the
-    /// player list shows the lives too.
-    parts: usize,
-    /// Size of the first text.
-    first_px: f32,
-}
-
-/// `None` where the bar isn't fitted: on a desktop, in turns and in practice. The fit belongs to the structure key,
-/// because most of these texts change without a rebuild. Digits count as a 0, the widest in this font, so that a
-/// running number doesn't make a part come and go.
-fn top_pill_fit(
-    snap: &UiSnapshot,
-    hud: &ui::HudFacts,
-    usable_width: f32,
-    match_over: bool,
-) -> Option<TopPillFit> {
-    let live = hud.live?;
-    if snap.layout != LayoutMode::CompactTouch {
-        return None;
-    }
-    // Layout rounds each text up to a whole pixel.
-    let wide = |text: &str, px: f32| {
-        let widest: String = (text.chars())
-            .map(|c| if c.is_ascii_digit() { '0' } else { c })
-            .collect();
-        (casting::name_width(&widest) * px / 11.).ceil()
-    };
-    let text = |id: ui::ids::FixedId| {
-        let id = id.id();
-        snap.nodes.get(&id).map(|n| value_text(&id, n))
-    };
-    let border = if hud.catching_up {
-        1.5
-    } else if hud.full_tide {
-        2.
-    } else {
-        1.
-    };
-    let right = if snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id()) {
-        TOP_PILL_RIGHT_WATCHING
-    } else {
-        TOP_PILL_RIGHT
-    };
-    let mut left = usable_width - TOP_PILL_LEFT - right - 2. * (border + TOP_PILL_TIGHT_PADDING);
-    let (first, px) = if live.catch_up_percent.is_some() {
-        ("Catching up 100%".to_owned(), 14.)
-    } else {
-        (text(ui::ids::HUD_BANNER_TURN).unwrap_or_default(), 12.)
-    };
-    let first_px = if wide(&first, px) <= left { px } else { 11. };
-    left -= wide(&first, first_px);
-    let gap = TOP_PILL_TIGHT_GAP;
-    let divider = gap + 1. + gap;
-    let clock = text(ui::ids::HUD_TIMER_TURN)
-        .filter(|clock| !hud.catching_up && (!match_over || clock == "∞"))
-        .map_or(0., |clock| gap + wide("·", 12.) + gap + wide(&clock, 12.));
-    let wind = text(ui::ids::HUD_WIND_VANE).map_or(0., |wind| {
-        let arrow = if hud.wind_pct == 0 { 0. } else { 11. + 3. };
-        divider + arrow + wide(&wind, 12.)
-    });
-    let lives = text(ui::ids::HUD_ROUND_COUNTER).map_or(0., |lives| divider + wide(&lives, 12.));
-    let parts = [clock, wind, lives]
-        .iter()
-        .take_while(|&need| {
-            left -= need;
-            left >= 0.
-        })
-        .count();
-    Some(TopPillFit { parts, first_px })
-}
-
 /// Match HUD single top-center turn pill (U2 §3):
 /// Normal: `YOUR TURN · 18s | Rd 2 | ← 0.4` (or `· Calm`).
 /// Retreat: amber border & tint, `Retreat! 2.4s | Rd 2 | ← 0.4` + slim 3 px amber countdown bar.
@@ -4366,7 +3762,7 @@ fn spawn_hud_top_pill(
         .and_then(|n| n.value.as_deref());
     let is_catching_up = ctx.hud.catching_up;
     let is_retreat = !is_catching_up && phase_raw == Some("retreat");
-    let resolves = !is_catching_up && plays_out(phase_raw, ctx.match_over);
+    let is_chaos = !is_catching_up && phase_raw == Some("chaos_resolution");
     let is_sandbox = phase_raw == Some("sandbox");
     // Live Trial shares the continuous simulation phase with practice.
     // Only Live Trial has a Sudden Death clock in that phase.
@@ -4393,11 +3789,6 @@ fn spawn_hud_top_pill(
     };
 
     let compact = ctx.compact();
-    // Mode, countdown, lives and wind of a Live Trial share one line between the player list and
-    // Feedback, also on the smallest phone.
-    let tight = compact && ctx.hud.live.is_some();
-    let fit = top_pill_fit(snap, ctx.hud, ctx.usable_viewport().x, ctx.match_over);
-    let shown = fit.map_or(3, |f| f.parts);
     let hdr_font = if compact {
         t.header_font_px(20.0)
     } else {
@@ -4428,16 +3819,9 @@ fn spawn_hud_top_pill(
         pill.spawn(Node {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            column_gap: Val::Px(match (compact, tight) {
-                (true, true) => TOP_PILL_TIGHT_GAP,
-                (true, _) => 6.0,
-                _ => 10.0,
-            }),
+            column_gap: Val::Px(if compact { 6.0 } else { 10.0 }),
             padding: if compact {
-                UiRect::axes(
-                    Val::Px(if tight { TOP_PILL_TIGHT_PADDING } else { 10.0 }),
-                    Val::Px(3.0),
-                )
+                UiRect::axes(Val::Px(10.0), Val::Px(3.0))
             } else {
                 UiRect::axes(Val::Px(14.0), Val::Px(5.0))
             },
@@ -4445,29 +3829,15 @@ fn spawn_hud_top_pill(
         })
         .with_children(|row| {
             if is_retreat {
-                let watching = snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id());
-                let heading = if watching {
-                    "hud.banner.turn"
-                } else {
-                    "hud.phase"
-                };
-                if let Some((phase_id, phase_node)) = find(heading) {
-                    let text = value_text(phase_id, phase_node);
-                    let long = text.chars().count() > 20;
+                if let Some((phase_id, phase_node)) = find("hud.phase") {
                     let mut e = row.spawn(Node::default());
                     if let Some(layer) = live {
                         e.insert((QaTag(phase_id.clone()), layer));
                     }
                     e.with_children(|c| {
                         c.spawn((
-                            Text::new(text),
-                            if watching && compact && long {
-                                small_font.clone()
-                            } else if watching {
-                                body_font.clone()
-                            } else {
-                                hdr_font.clone()
-                            },
+                            Text::new(value_text(phase_id, phase_node)),
+                            hdr_font.clone(),
                             TextColor(t.amber),
                             TextShadow {
                                 offset: Vec2::splat(2.0),
@@ -4530,19 +3900,9 @@ fn spawn_hud_top_pill(
                                 },
                             ));
                         } else if is_sandbox {
-                            let counts =
-                                (ctx.hud.live).is_some_and(|l| l.catch_up_percent.is_some());
                             c.spawn((
                                 Text::new(value_text(banner_id, banner_node)),
-                                // The heading's old figures are too hard to read in a number that
-                                // runs: "3%" looked like "y%".
-                                if let Some(fit) = fit {
-                                    t.body_font_px(fit.first_px)
-                                } else if counts {
-                                    t.body_font_px(if compact { 14.0 } else { 18.0 })
-                                } else {
-                                    hdr_font.clone()
-                                },
+                                hdr_font.clone(),
                                 TextColor(t.brass_bright),
                                 Bind {
                                     id: banner_id.clone(),
@@ -4572,7 +3932,7 @@ fn spawn_hud_top_pill(
                         }
                     });
                 }
-                if resolves {
+                if is_chaos {
                     if let Some((phase_id, phase_node)) = find("hud.phase") {
                         row.spawn((Text::new("·"), small_font.clone(), TextColor(t.ash)));
                         let mut e = row.spawn(Node::default());
@@ -4597,7 +3957,7 @@ fn spawn_hud_top_pill(
                 {
                     let timer_raw = timer_node.value.as_deref().unwrap_or("");
                     let hide_timer = ctx.match_over && timer_raw != "∞";
-                    if !hide_timer && shown > 0 {
+                    if !hide_timer {
                         let timer_low = hud_timer_low(ctx.hud, ctx.match_over) && timer_raw != "∞";
                         row.spawn((
                             Text::new("·"),
@@ -4629,9 +3989,7 @@ fn spawn_hud_top_pill(
                 }
             }
 
-            if let Some((rd_id, rd_node)) = find("hud.round.counter")
-                && shown > 2
-            {
+            if let Some((rd_id, rd_node)) = find("hud.round.counter") {
                 spawn_pill_divider(row, t);
                 let mut e = row.spawn(Node::default());
                 if let Some(layer) = live {
@@ -4667,9 +4025,7 @@ fn spawn_hud_top_pill(
                 }
             }
 
-            if let Some((wind_id, wind_node)) = find("hud.wind.vane")
-                && shown > 1
-            {
+            if let Some((wind_id, wind_node)) = find("hud.wind.vane") {
                 spawn_pill_divider(row, t);
                 let (sign, mag_text) = compact_wind(wind_node.value.as_deref().unwrap_or(""));
                 let mut e = row.spawn(Node {
@@ -4814,15 +4170,6 @@ fn spawn_hud_pause(
 const TOUCH_LIBRARY_PERCENT: f32 = 47.5;
 const TOUCH_LIBRARY_PAD: f32 = 4.;
 const TOUCH_RUNE_PERCENT: f32 = 32.35;
-/// Three cards in a row, or two on the narrowest phones: "Emitter 3+5 pts" and "Boomerang" need 92 px with the
-/// frame, and three times that with the gaps is more than such a library has.
-fn touch_rune_percent(usable_width: f32) -> f32 {
-    if touch_rune_grid(usable_width) * TOUCH_RUNE_PERCENT / 100. < 92. {
-        49.
-    } else {
-        TOUCH_RUNE_PERCENT
-    }
-}
 // A short landscape window must fit four rows above the cast description,
 // including when the latter needs a second line.
 const TOUCH_RUNE_MIN_HEIGHT: f32 = 46.;
@@ -4838,25 +4185,6 @@ const TOUCH_RUNE_GAP: f32 = 3.;
 const TOUCH_RUNE_GLYPH: f32 = 16.;
 const TOUCH_RUNE_TITLE: f32 = 12.;
 const TOUCH_RUNE_DETAIL: f32 = 10.;
-
-/// Width of the library's list on a phone, without its padding and outline.
-fn touch_rune_grid(usable_width: f32) -> f32 {
-    (usable_width * TOUCH_LIBRARY_PERCENT / 100.).floor() - 2. * (TOUCH_LIBRARY_PAD + 1.)
-}
-
-/// "Emitter · 3+5 pts". A further emitter behind a wide Split costs more than has room: then without "pts", and
-/// at last without the role, which the picture and the colour show as well.
-fn touch_card_price(full: String, room: f32) -> String {
-    let fits = |s: &str| casting::name_width(s) * TOUCH_RUNE_DETAIL / 11. <= room;
-    if fits(&full) {
-        return full;
-    }
-    let short = full.strip_suffix(" pts").unwrap_or(&full);
-    if fits(short) {
-        return short.to_owned();
-    }
-    full.rsplit(" · ").next().unwrap_or(&full).to_owned()
-}
 
 fn touch_card_name(id: &str) -> String {
     let name = pretty(id);
@@ -5270,8 +4598,6 @@ fn spawn_artificer_row(
             is_active,
             ally,
             lives: wz.and_then(|w| w.lives),
-            leads: wz.is_some_and(|w| w.leads),
-            max_lives: ctx.max_lives,
         };
         let find = |end: &str| {
             items
@@ -5360,9 +4686,6 @@ fn spawn_artificer_row(
                     ImageNode::new(t.active_arrow.clone()).with_color(pc),
                 ));
             }
-            if wz.is_some_and(|w| w.leads) {
-                super::party::spawn_leader_crown(top, t, compact);
-            }
             if ally {
                 top.spawn((
                     Node {
@@ -5392,14 +4715,7 @@ fn spawn_artificer_row(
         // Line 2: [48×4 micro HP bar] [120] [Burning] [!]
         row.spawn(Node {
             flex_direction: FlexDirection::Row,
-            // On a phone one line of a fixed height, so that nothing moves when a status or the
-            // warning comes and goes.
-            flex_wrap: if compact {
-                FlexWrap::NoWrap
-            } else {
-                FlexWrap::Wrap
-            },
-            height: if compact { Val::Px(16.0) } else { Val::Auto },
+            flex_wrap: FlexWrap::Wrap,
             align_items: AlignItems::Center,
             column_gap: Val::Px(if compact { 4.0 } else { 6.0 }),
             row_gap: Val::Px(2.0),
@@ -5409,80 +4725,37 @@ fn spawn_artificer_row(
         })
         .insert(BackgroundColor(t.void.with_alpha(0.6)))
         .with_children(|stats| {
-            // Live Trial lives: one square pip per life in the seat colour, spent ones dimmed.
-            let lives_of = |stats: &mut ChildSpawnerCommands| {
-                if let Some((lives_id, _)) = lives_item {
-                    let left = wz.and_then(|w| w.lives).unwrap_or(0);
-                    let pip = if compact { 4.0 } else { 5.0 };
-                    let mut e = stats.spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Center,
-                        column_gap: Val::Px(2.0),
-                        ..default()
-                    });
-                    if let Some(layer) = live {
-                        e.insert((QaTag((*lives_id).clone()), layer));
-                    }
-                    e.with_children(|pips| {
-                        for k in 0..ctx.max_lives {
-                            pips.spawn((
-                                Node {
-                                    width: Val::Px(pip),
-                                    height: Val::Px(pip),
-                                    flex_shrink: 0.0,
-                                    ..default()
-                                },
-                                BackgroundColor(if k < left { pc } else { pc.with_alpha(0.18) }),
-                            ));
-                        }
-                    });
-                }
-            };
-
             let bar_color = if low_hp { t.crimson } else { pc };
-            // A narrow phone has no room for the lives beside the health.
-            let lives_below = compact && lives_item.is_some() && ctx.usable_viewport().x < 640.0;
-            let mut health = stats.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(2.0),
-                flex_shrink: 0.0,
-                ..default()
-            });
-            health.with_children(|health| {
-                health
-                    .spawn((
+            stats
+                .spawn((
+                    Node {
+                        width: Val::Px(if compact { 36.0 } else { 48.0 }),
+                        height: Val::Px(4.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    BackgroundColor(t.void.with_alpha(0.9)),
+                ))
+                .with_children(|bar| {
+                    let mut fill = bar.spawn((
                         Node {
-                            width: Val::Px(if compact { 26.0 } else { 48.0 }),
-                            height: Val::Px(4.0),
-                            flex_shrink: 0.0,
+                            width: Val::Percent(frac * 100.0),
+                            height: Val::Percent(100.0),
                             ..default()
                         },
-                        BackgroundColor(t.void.with_alpha(0.9)),
-                    ))
-                    .with_children(|bar| {
-                        let mut fill = bar.spawn((
-                            Node {
-                                width: Val::Percent(frac * 100.0),
-                                height: Val::Percent(100.0),
-                                ..default()
-                            },
-                            BackgroundColor(if dead {
-                                bar_color.with_alpha(0.35)
-                            } else {
-                                bar_color
-                            }),
-                        ));
-                        if let Some((hp_id, _)) = hp_item {
-                            fill.insert(Bind {
-                                id: (*hp_id).clone(),
-                                part: Part::ArtificerHpFill,
-                            });
-                        }
-                    });
-                if lives_below {
-                    lives_of(health);
-                }
-            });
+                        BackgroundColor(if dead {
+                            bar_color.with_alpha(0.35)
+                        } else {
+                            bar_color
+                        }),
+                    ));
+                    if let Some((hp_id, _)) = hp_item {
+                        fill.insert(Bind {
+                            id: (*hp_id).clone(),
+                            part: Part::ArtificerHpFill,
+                        });
+                    }
+                });
 
             if let Some((hp_id, hp_node)) = hp_item {
                 let mut e = stats.spawn(Node {
@@ -5511,25 +4784,41 @@ fn spawn_artificer_row(
                 });
             }
 
-            if !lives_below {
-                lives_of(stats);
+            // Live Trial lives: one square pip per life in the seat colour, spent ones dimmed.
+            if let Some((lives_id, _)) = lives_item {
+                let left = wz.and_then(|w| w.lives).unwrap_or(0);
+                let pip = if compact { 4.0 } else { 5.0 };
+                let mut e = stats.spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(2.0),
+                    ..default()
+                });
+                if let Some(layer) = live {
+                    e.insert((QaTag((*lives_id).clone()), layer));
+                }
+                e.with_children(|pips| {
+                    for k in 0..sim::LIVE_TRIAL_LIVES {
+                        pips.spawn((
+                            Node {
+                                width: Val::Px(pip),
+                                height: Val::Px(pip),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            BackgroundColor(if k < left { pc } else { pc.with_alpha(0.18) }),
+                        ));
+                    }
+                });
             }
 
             if let Some((stain_id, stain_node)) = stain_item {
                 let stain = stain_node.value.clone().unwrap_or_default();
                 let sc = t.stain_color(&stain);
-                // Beside the lives of a Live Trial, on a narrow phone or for the longest word only the
-                // picture has room, as in a longer list.
-                let narrow = ctx.usable_viewport().x < 640.;
-                let picture = compact && (lives_item.is_some() || narrow || stain.len() > 8);
                 let mut e = stats.spawn((
                     Node {
-                        padding: UiRect::axes(
-                            Val::Px(if compact { 3.0 } else { 5.0 }),
-                            Val::Px(if compact { 0.0 } else { 1.0 }),
-                        ),
+                        padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
                         border: UiRect::all(Val::Px(1.0)),
-                        flex_shrink: 0.0,
                         ..default()
                     },
                     BackgroundColor(t.void.with_alpha(0.72)),
@@ -5539,25 +4828,9 @@ fn spawn_artificer_row(
                     e.insert((QaTag((*stain_id).clone()), layer));
                 }
                 e.with_children(|c| {
-                    if picture {
-                        c.spawn((
-                            Node {
-                                width: Val::Px(10.0),
-                                height: Val::Px(10.0),
-                                ..default()
-                            },
-                            ImageNode::new(t.stain_icon(&stain)).with_color(sc),
-                        ));
-                        return;
-                    }
                     c.spawn((
                         Text::new(stain),
-                        TextLayout::no_wrap(),
-                        if compact {
-                            t.body_font_px(10.0)
-                        } else {
-                            t.body_font(0.75)
-                        },
+                        t.body_font(0.75),
                         TextColor(sc),
                         Bind {
                             id: (*stain_id).clone(),
@@ -5570,12 +4843,8 @@ fn spawn_artificer_row(
             if let Some((danger_id, _)) = danger_item {
                 let mut e = stats.spawn((
                     Node {
-                        padding: UiRect::axes(
-                            Val::Px(if compact { 3.0 } else { 5.0 }),
-                            Val::Px(if compact { 0.0 } else { 1.0 }),
-                        ),
+                        padding: UiRect::axes(Val::Px(5.0), Val::Px(1.0)),
                         border: UiRect::all(Val::Px(1.0)),
-                        flex_shrink: 0.0,
                         ..default()
                     },
                     // High-contrast crimson badge so `!` pops on both cyan and amber-tinted active cards.
@@ -5588,11 +4857,7 @@ fn spawn_artificer_row(
                 e.with_children(|c| {
                     c.spawn((
                         Text::new("!"),
-                        if compact {
-                            t.body_font_px(10.0)
-                        } else {
-                            t.body_font(0.75)
-                        },
+                        t.body_font(0.75),
                         TextColor(Color::srgb_u8(0xFF, 0xF5, 0xF5)),
                     ));
                 });
@@ -5613,8 +4878,6 @@ struct SlimRow {
     is_active: bool,
     ally: bool,
     lives: Option<u8>,
-    leads: bool,
-    max_lives: u8,
 }
 
 impl SlimRow {
@@ -5680,9 +4943,6 @@ impl SlimRow {
                 ));
             }
             row.spawn(fixed(54.0)).with_children(|c| {
-                if self.leads {
-                    super::party::spawn_leader_crown(c, t, true);
-                }
                 if self.ally {
                     c.spawn((
                         Node {
@@ -5738,7 +4998,7 @@ impl SlimRow {
                     let mut e = c.spawn(fixed(18.0));
                     tag(&mut e, id);
                     e.with_children(|pips| {
-                        for k in 0..self.max_lives {
+                        for k in 0..sim::LIVE_TRIAL_LIVES {
                             pips.spawn((
                                 Node {
                                     height: Val::Px(3.0),
@@ -5859,10 +5119,6 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
         }
         if modal == &ui::ids::MODAL_STAMP.id() {
             craft::stamp_editor(scrim, ctx, snap);
-            return;
-        }
-        if modal == &ui::ids::MODAL_CODEX.id() {
-            books::manager(scrim, ctx, snap);
             return;
         }
         if modal == &ui::ids::MODAL_CANVAS_SIZE.id() {
@@ -6014,9 +5270,6 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         continue;
                     };
                     let compact_body = compact && name == "body";
-                    // Eight friends can need more than a desktop window has, too.
-                    let scrolls =
-                        compact_body || name == "body" && *modal == ui::ids::MODAL_PARTY.id();
                     let wrap_row_body =
                         compact_body && matches!(modal.as_str(), "modal.pause" | "modal.settings");
                     let settings_footer = name == "footer" && modal.as_str() == "modal.settings";
@@ -6044,7 +5297,7 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         } else {
                             8.0
                         }),
-                        flex_wrap: if settings_footer || (scrolls && !wrap_row_body) {
+                        flex_wrap: if settings_footer || (compact_body && !wrap_row_body) {
                             FlexWrap::NoWrap
                         } else {
                             FlexWrap::Wrap
@@ -6071,10 +5324,14 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         } else {
                             UiRect::ZERO
                         },
-                        flex_grow: if scrolls { 1.0 } else { 0.0 },
-                        flex_shrink: if scrolls { 1.0 } else { 0.0 },
-                        min_height: if scrolls { Val::Px(0.0) } else { Val::Auto },
-                        overflow: if scrolls {
+                        flex_grow: if compact_body { 1.0 } else { 0.0 },
+                        flex_shrink: if compact_body { 1.0 } else { 0.0 },
+                        min_height: if compact_body {
+                            Val::Px(0.0)
+                        } else {
+                            Val::Auto
+                        },
+                        overflow: if compact_body {
                             Overflow::scroll_y()
                         } else {
                             Overflow::DEFAULT
@@ -6084,7 +5341,7 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                     if settings_footer {
                         sec.insert(BorderColor::all(t.ink_border));
                     }
-                    if scrolls {
+                    if compact_body {
                         sec.insert((
                             ScrollClip("modal.body"),
                             ctx.scroll_pos("modal.body"),
@@ -6703,10 +5960,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         let usable = ctx.usable_viewport();
         let origin = Vec2::new(ctx.safe_area.left, ctx.safe_area.top);
         let anchor = Rect::from_corners(raw_anchor.min - origin, raw_anchor.max - origin);
-        let noted = opts.iter().any(|(o, _)| note(sel.as_str(), o).is_some());
-        let cols: usize = if noted {
-            1
-        } else if opts.len() > 16 && usable.x >= 560.0 {
+        let cols: usize = if opts.len() > 16 && usable.x >= 560.0 {
             4
         } else if opts.len() > 10 {
             3
@@ -6715,7 +5969,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         } else {
             1
         };
-        let col_w = if noted { 400.0 } else { 136.0_f32 };
+        let col_w = 136.0_f32;
         let drop_w = (cols as f32 * col_w + 12.0).min(usable.x - 12.0);
         let rows = opts.len().div_ceil(cols);
         let est_h = (rows as f32 * 46.0 + 8.0).min(usable.y - 12.0);
@@ -6726,8 +5980,6 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             (anchor.min.y - est_h - 2.0).clamp(4.0, (usable.y - est_h - 4.0).max(4.0))
         };
         let max_h = (usable.y - top - 4.0).max(48.0);
-        let row = opts.iter().position(|(o, _)| *o == current).unwrap_or(0) / cols;
-        let scroll = ctx.scroll_or("dropdown", row as f32 * 46.0 - max_h / 2.0);
         root.spawn((
             Node {
                 position_type: PositionType::Absolute,
@@ -6750,7 +6002,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             ZIndex(100),
             LAYER_DROPDOWN,
             ScrollClip("dropdown"),
-            scroll,
+            ctx.scroll_pos("dropdown"),
         ))
         .with_children(|list| {
             let pct = match cols {
@@ -6759,17 +6011,10 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                 2 => 48.5,
                 _ => 100.0,
             };
-            let menu = super::input::is_menu(sel);
-            for (i, (label, enabled)) in opts.into_iter().enumerate() {
-                let on = if menu {
-                    ctx.menu_cursor == Some(i)
-                } else {
-                    label == current
-                };
+            for (label, enabled) in opts {
+                let on = label == current;
                 let coming_soon =
                     sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
-                let tag = book_label(&label).1.map(str::to_owned);
-                let line = note(sel.as_str(), &label);
                 let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
                     compact_spellbook(&label)
                 } else if matches!(
@@ -6786,21 +6031,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                     Node {
                         width: Val::Percent(pct),
                         min_height: Val::Px(44.0),
-                        align_items: if noted {
-                            AlignItems::FlexStart
-                        } else {
-                            AlignItems::Center
-                        },
-                        flex_direction: if noted {
-                            FlexDirection::Column
-                        } else {
-                            FlexDirection::Row
-                        },
-                        justify_content: if noted {
-                            JustifyContent::Center
-                        } else {
-                            JustifyContent::FlexStart
-                        },
+                        align_items: AlignItems::Center,
                         padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
                         border: UiRect::all(Val::Px(1.0)),
                         ..default()
@@ -6828,12 +6059,6 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                             t.parchment
                         }),
                     ));
-                    if let Some(line) = line {
-                        row.spawn((Text::new(line), t.body_font_px(11.0), TextColor(t.ash)));
-                    }
-                    if let Some(tag) = &tag {
-                        books::small_tag(row, t, tag);
-                    }
                 });
             }
         });
@@ -6873,8 +6098,6 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         let on = label == current;
         let coming_soon =
             sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
-        let tag = book_label(&label).1.map(str::to_owned);
-        let line = note(sel.as_str(), &label);
         let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
             compact_spellbook(&label)
         } else if matches!(
@@ -6891,11 +6114,6 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             Node {
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                 border: UiRect::all(Val::Px(1.0)),
-                flex_direction: if line.is_some() {
-                    FlexDirection::Column
-                } else {
-                    FlexDirection::Row
-                },
                 ..default()
             },
             BackgroundColor(if on { t.ink_border } else { Color::NONE }),
@@ -6921,45 +6139,16 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                     t.parchment
                 }),
             ));
-            if let Some(line) = line {
-                row.spawn((
-                    Text::new(line),
-                    TextLayout::no_wrap(),
-                    t.body_font_px(13.0),
-                    TextColor(t.ash),
-                ));
-            }
-            if let Some(tag) = &tag {
-                books::small_tag(row, t, tag);
-            }
         });
     };
-    let long = opts.len() > 20;
-    let mut start = 0.;
-    if long {
-        let height = if below {
-            720. - anchor.max.y - 10.
-        } else {
-            anchor.min.y - 10.
-        }
-        .min(420.);
-        n.max_height = Val::Px(height);
-        n.overflow = Overflow::scroll_y();
-        // Open at the current choice. A row is 30 px high.
-        let index = opts.iter().position(|(o, _)| *o == current).unwrap_or(0);
-        start = (index % opts.len().div_ceil(2)) as f32 * 30. - height / 2.;
-    }
-    let mut menu = root.spawn((
+    root.spawn((
         n,
         BackgroundColor(t.slate_panel),
         BorderColor::all(t.brass),
         ZIndex(100),
         LAYER_DROPDOWN,
-    ));
-    if long {
-        menu.insert((ScrollClip("dropdown"), ctx.scroll_or("dropdown", start)));
-    }
-    menu.with_children(|list| {
+    ))
+    .with_children(|list| {
         if two_col {
             let split = opts.len().div_ceil(2);
             let mut it = opts.into_iter();
@@ -7358,6 +6547,8 @@ fn button_like<'a>(
         .and_then(|i| i.parse::<usize>().ok())
         .map(|i| t.player_color(i));
     let wide = (!compact && s.starts_with("btn.pause."))
+        || s.starts_with("tab.craft.preset.")
+        || s.starts_with("tab.craft.custom.")
         || s.starts_with("list.wardrobe.preset.")
         || s.starts_with("tab.wardrobe.slot.");
     let outfit = s
@@ -7416,13 +6607,8 @@ fn button_like<'a>(
         flex_shrink: 0.0,
         ..default()
     };
-    if compact && s == "btn.hud.follow" {
-        node.width = Val::Px(FOLLOW_WIDTH);
-    }
     if compact && (s.starts_with("toggle.sandbox.") || s.starts_with("btn.sandbox.")) {
         node.width = Val::Percent(100.0);
-        node.column_gap = Val::Px(3.0);
-        node.padding = UiRect::axes(Val::Px(3.0), Val::Px(4.0));
     }
     if card {
         node.width = Val::Px(if n.role == Role::Slot { 118.0 } else { 158.0 });
@@ -7475,9 +6661,7 @@ fn button_like<'a>(
             node.padding = UiRect::axes(Val::Px(8.), Val::Px(5.));
         } else if s.starts_with("tab.craft.spell.") || s == "tab.craft.utility" {
             node.min_height = Val::Px(36.);
-            // The points below the number fit into the same height.
-            let points = n.value.is_some() && s != "tab.craft.utility";
-            node.padding = UiRect::axes(Val::Px(6.), Val::Px(if points { 1. } else { 3. }));
+            node.padding = UiRect::axes(Val::Px(6.), Val::Px(3.));
         } else if wide {
             node.height = Val::Px(34.);
             node.padding = UiRect::axes(Val::Px(9.), Val::Px(4.));
@@ -7520,6 +6704,9 @@ fn button_like<'a>(
         e.insert((plate, BackgroundColor(Color::NONE)));
     }
     e.with_children(|b| {
+        if is_forge && !compact && wide {
+            craft::small_book(b, t, s, n);
+        }
         if s.starts_with("tab.craft.spell.") {
             craft::tab_status(b, t, n);
         }
@@ -7591,41 +6778,17 @@ fn button_like<'a>(
         if let Some(index) = s
             .strip_prefix("tab.craft.spell.")
             .and_then(|v| v.parse::<usize>().ok())
-            && let art = craft::book_icon(ctx, index)
-            && (art.is_some() || n.value.is_some())
+            && let Some(art) = craft::book_icon(ctx, index)
         {
-            if let Some(art) = art {
-                item_image(b, art, 18., 1.);
-            }
+            item_image(b, art, 18., 1.);
             if star {
                 item_image(b, &t.rune_apex, 9., 1.);
             }
-            b.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                ..default()
-            })
-            .with_children(|b| {
-                let points = n.value.is_some();
-                b.spawn((
-                    Text::new((index + 1).to_string()),
-                    t.body_font_px(if points { 13. } else { 15. }),
-                    TextColor(label_color),
-                ));
-                // Over budget: what this spell costs.
-                if points {
-                    b.spawn((
-                        Text::new(value_text(id, n)),
-                        TextLayout::no_wrap(),
-                        t.body_font_px(11.),
-                        TextColor(t.amber),
-                        Bind {
-                            id: id.clone(),
-                            part: Part::Value,
-                        },
-                    ));
-                }
-            });
+            b.spawn((
+                Text::new((index + 1).to_string()),
+                t.body_font_px(15.),
+                TextColor(label_color),
+            ));
         } else {
             if s == "btn.craft.paint_item"
                 && let Some(art) = ctx.anvil_textures.selected_item()
@@ -7660,7 +6823,7 @@ fn button_like<'a>(
                 },
             ));
         }
-        if n.value.is_some() && !s.starts_with("tab.craft.spell.") {
+        if n.value.is_some() {
             let shown_val = value_text(id, n);
             if !shown_val.is_empty() {
                 let mut val_color = if ready_lobby {
@@ -7928,8 +7091,6 @@ fn select<'a>(
     }
     let lobby_row = id.as_str().starts_with("select.lobby.spellbook.");
     let split = id.as_str() == "select.craft.mat_param" && n.label == "Split";
-    // Half a column on the smallest phone, and the mode's name stays on one line.
-    let narrow = id.as_str() == "select.lobby.play_style";
     if compact || split {
         let short_label = match id.as_str() {
             "select.create.visibility" => "Visibility",
@@ -7954,14 +7115,7 @@ fn select<'a>(
                 },
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::Center,
-                padding: UiRect::axes(
-                    Val::Px(match (lobby_row, narrow) {
-                        (true, _) => 4.0,
-                        (_, true) => 5.0,
-                        _ => 7.0,
-                    }),
-                    Val::Px(2.0),
-                ),
+                padding: UiRect::axes(Val::Px(if lobby_row { 4.0 } else { 7.0 }), Val::Px(2.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 flex_shrink: if lobby_row { 1.0 } else { 0.0 },
                 ..default()
@@ -7983,18 +7137,13 @@ fn select<'a>(
                 flex_direction: FlexDirection::Row,
                 justify_content: JustifyContent::SpaceBetween,
                 align_items: AlignItems::Center,
-                column_gap: Val::Px(if narrow { 2.0 } else { 6.0 }),
+                column_gap: Val::Px(6.0),
                 ..default()
             })
             .with_children(|b| {
                 b.spawn((
                     Text::new(truncate_chars(&value_text(id, n), 16)),
-                    if narrow {
-                        TextLayout::no_wrap()
-                    } else {
-                        TextLayout::default()
-                    },
-                    t.body_font_px(if narrow { 11.0 } else { 12.0 }),
+                    t.body_font_px(12.0),
                     TextColor(text_color(t, n)),
                     Bind {
                         id: id.clone(),
@@ -8415,9 +7564,6 @@ fn error<'a>(
         .unwrap_or_else(|| n.label.clone())
         .replace("★ ", "")
         .replace('★', "");
-    // Leave room for the result below the cavern even with the Move
-    // controls and two lines explaining what is wrong on a small phone.
-    let budget = ctx.compact() && id.as_str().starts_with("err.craft.");
     let info_notice = is_controls_info_notice(id.as_str(), &text);
     let (bg, accent) = if info_notice {
         (t.amber.with_alpha(0.14), t.brass_bright)
@@ -8429,7 +7575,7 @@ fn error<'a>(
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             column_gap: Val::Px(8.0),
-            padding: UiRect::axes(Val::Px(8.0), Val::Px(if budget { 1. } else { 4. })),
+            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
             border: UiRect::left(Val::Px(3.0)),
             ..default()
         },
@@ -8448,11 +7594,7 @@ fn error<'a>(
         ));
         c.spawn((
             Text::new(text),
-            if budget {
-                t.body_font_px(12.)
-            } else {
-                t.body_font(1.0)
-            },
+            t.body_font(1.0),
             TextColor(t.parchment),
             Bind {
                 id: id.clone(),
@@ -8623,24 +7765,6 @@ fn readout<'a>(
         });
         return e;
     }
-    if s == "readout.craft.wait_note" {
-        let mut e = p.spawn(Node {
-            flex_shrink: 0.0,
-            ..default()
-        });
-        e.with_children(|c| {
-            c.spawn((
-                Text::new(n.label.clone()),
-                t.body_font_px(11.0),
-                TextColor(t.brass_bright),
-                Bind {
-                    id: id.clone(),
-                    part: Part::Label,
-                },
-            ));
-        });
-        return e;
-    }
     if s == "readout.settings.instant_movement" {
         let mut e = p.spawn(Node {
             width: Val::Percent(100.0),
@@ -8718,11 +7842,9 @@ fn readout<'a>(
         Color::NONE
     };
     let is_share_code = s == "readout.share.code";
-    let stack_room =
-        s == "badge.lobby.room_code" && ctx.compact() && ctx.usable_viewport().x < 720.;
     let mut e = p.spawn((
         Node {
-            flex_direction: if long || stack_room {
+            flex_direction: if long {
                 FlexDirection::Column
             } else {
                 FlexDirection::Row
@@ -8733,9 +7855,7 @@ fn readout<'a>(
                 AlignItems::Center
             },
             column_gap: Val::Px(if is_canvas_validator { 5.0 } else { 6.0 }),
-            padding: if is_sudden_death_callout && ctx.compact() {
-                UiRect::axes(Val::Px(10.0), Val::Px(2.0))
-            } else if is_your_turn_callout || is_sudden_death_callout {
+            padding: if is_your_turn_callout || is_sudden_death_callout {
                 UiRect::axes(Val::Px(18.0), Val::Px(6.0))
             } else if is_canvas_validator {
                 UiRect::axes(Val::Px(7.0), Val::Px(3.0))
@@ -8791,12 +7911,7 @@ fn readout<'a>(
             // Neon: Jacquard 12 at 36 px, 2 px noir.void shadow, over a subtle scrim.
             c.spawn((
                 Text::new(value_text(id, n)),
-                if is_sudden_death_callout && ctx.compact() {
-                    // One line between the player list and the buttons, so that it never lies
-                    // over the middle of the arena. It is about 13 times as wide as its size.
-                    let free = ctx.usable_viewport().x - 2. * 164. - 24.;
-                    t.header_font_px((free / 13.).floor().clamp(12., 24.))
-                } else if is_your_turn_callout && ctx.compact() && n.label.chars().count() > 16 {
+                if is_your_turn_callout && ctx.compact() && n.label.chars().count() > 16 {
                     t.header_font_px(24.0)
                 } else {
                     t.header_font(36.0)
@@ -8909,9 +8024,8 @@ fn readout<'a>(
             },
         ));
         if s == "readout.craft.spell_stats" {
-            craft::mixing(c, t, n);
             c.spawn((
-                Text::new(craft::spell_details(n, false)),
+                Text::new(craft::spell_details(n)),
                 t.body_font(0.75),
                 TextColor(t.parchment),
                 Bind {
@@ -8964,12 +8078,7 @@ pub fn refresh(
             }
             Part::Value => value_text(&b.id, n),
             Part::CanvasStatus => touch_canvas::status(n),
-            Part::ShotResult { narrow } => shot_result(
-                over.and_then(|(_, _, s)| s).or(n.value.as_deref()),
-                snap.layout == LayoutMode::CompactTouch,
-                narrow,
-            ),
-            Part::SpellDetails => craft::spell_details(n, snap.layout == LayoutMode::CompactTouch),
+            Part::SpellDetails => craft::spell_details(n),
             Part::LabelValue => {
                 let (label, value) = match over {
                     Some((_, label, value)) => (label, value),
@@ -8986,9 +8095,6 @@ pub fn refresh(
             Part::Error => n.error_text.clone().unwrap_or_else(|| n.label.clone()),
             Part::Input if b.id.as_str() == "input.craft.spell_name" => {
                 craft::name_text(n, focus == Some(&b.id))
-            }
-            Part::Input if b.id.as_str() == "input.codex.find" => {
-                books::find_text(n, focus == Some(&b.id))
             }
             Part::Input => input_text(n.value.as_deref().unwrap_or(""), focus == Some(&b.id)),
             Part::MeterFill | Part::ChargeFill | Part::RetreatFill | Part::ArtificerHpFill => {
@@ -9061,7 +8167,6 @@ mod tests {
                 is_active: false,
                 lives: None,
                 down: false,
-                leads: false,
             };
             let artificers = teams.into_iter().enumerate().map(one).collect();
             let hud = ui::HudFacts {
@@ -9128,12 +8233,13 @@ mod tests {
         shell.act(ui::UiAction::Click(ui::ids::STATION_HUB_CRAFTING.id()));
         let fourth = ui::ids::TAB_CRAFT_SPELL.at(3).unwrap();
         shell.act(ui::UiAction::Click(fourth.clone()));
-        // Storm Dart discharges mist. Leave a real breach selected for the edit check.
-        for i in (0..5).rev() {
-            shell.act(ui::UiAction::Click(ui::ids::TAB_CRAFT_BOOK.at(i).unwrap()));
+        for i in 0..5 {
+            shell.act(ui::UiAction::Click(
+                ui::ids::TAB_CRAFT_PRESET.at(i).unwrap(),
+            ));
             let snap = shell.snapshot();
             let tip = snap.nodes[&fourth].tooltip.as_ref().unwrap();
-            assert_eq!(tip.chips.iter().any(|c| c == "Break terrain"), i != 4);
+            assert!(tip.chips.iter().any(|c| c == "Break terrain"));
         }
         shell.act(ui::UiAction::Click(
             ui::ids::CARD_CRAFT_RUNE.named("bounce").unwrap(),
@@ -9144,71 +8250,11 @@ mod tests {
     }
 
     #[test]
-    fn a_mixed_hit_takes_a_row_of_its_own_in_the_replay_viewers_narrow_log() {
-        let cast = |caster: &str, spell_name: &str, damage, self_damage| ui::CastLogEntry {
-            tick: 58 * sim::TICKS_PER_SECOND,
-            round: 1,
-            turn: 1,
-            seat: sim::SeatId(0),
-            slot: 0,
-            caster: caster.into(),
-            spell_name: spell_name.into(),
-            rune_chain: "Gas · Electricity".into(),
-            damage,
-            self_damage,
-            indirect: Some(ui::CastIndirect {
-                others: 4,
-                caster: 4,
-            }),
-            chain: 1,
-            knockouts: 0,
-            is_archived: false,
-            is_ultimate: false,
-            is_local: true,
-            crushed_self: 0,
-        };
-        // The room for a phone's lines in `replay::spawn_cast_log_panel`.
-        let room = 260. - 26. - 5.;
-        let show = |c: &ui::CastLogEntry| fit_cast(c, &c.format_line(), room);
-        let mixed = show(&cast("Theo", "Shock Fog", 20, 14));
-        assert_eq!(
-            mixed,
-            "0:58 · Theo · Shock Fog\n2 direct + 4 indirect · self-hit: 10 direct + 4 indirect"
-        );
-        let long = show(&cast(&"M".repeat(16), &"W".repeat(20), 20, 14));
-        let (names, numbers) = long.split_once('\n').unwrap();
-        assert!(casting::name_width(names) <= room, "{names}");
-        assert!(names.contains("M… · W") && names.ends_with('…'), "{names}");
-        assert_eq!(Some(numbers), mixed.split_once('\n').map(|m| m.1));
-        // A short result stays beside the names.
-        let short = show(&cast("Theo", "Shock Fog", 4, 0));
-        assert_eq!(short, "0:58 · Theo · Shock Fog — 4 indirect");
-    }
-
-    #[test]
-    fn the_narrow_cavern_has_room_for_three_digits() {
-        for damage in [1, 99, 120, 167, 200] {
-            let line = format!("Since this shot: {damage}");
-            let short = shot_result(Some(&line), true, true);
-            assert!(
-                casting::name_width(&short) <= 88. && short.ends_with(&damage.to_string()),
-                "{short}"
-            );
-            assert_eq!(shot_result(Some(&line), true, false), line);
-        }
-    }
-
-    #[test]
     fn practice_cavern_uses_spare_phone_space_and_yields_to_errors() {
-        let width = |x, y, above, material, crowded| {
-            cavern_width(Vec2::new(x, y), above, material, crowded)
-        };
-        assert_eq!(width(844., 390., 175., false, false), 200.);
-        assert_eq!(width(800., 360., 175., false, false), 188.);
-        assert!(width(800., 360., 175., true, false) <= 162.);
-        assert!(width(800., 360., 222., false, false) <= 162.);
-        assert_eq!(width(800., 360., 222., false, true), 104.);
-        assert_eq!(width(800., 360., 300., false, true), 88.);
+        assert_eq!(cavern_width(Vec2::new(844., 390.), false, false), 200.);
+        assert_eq!(cavern_width(Vec2::new(800., 360.), false, false), 188.);
+        assert!(cavern_width(Vec2::new(800., 360.), true, false) <= 162.);
+        assert_eq!(cavern_width(Vec2::new(800., 360.), true, true), 104.);
     }
 
     #[test]
@@ -9522,8 +8568,8 @@ mod tests {
         assert_eq!(compact_transport("Local Simulation"), "Local");
         assert_eq!(compact_transport("Reconnecting..."), "Reconnecting...");
 
-        assert_eq!(compact_spellbook("Ignis · ready-made"), "Ignis");
-        assert_eq!(compact_spellbook("Codex 1"), "Codex 1");
+        assert_eq!(compact_spellbook("Preset: Ignis"), "Ignis");
+        assert_eq!(compact_spellbook("Custom 1: Codex 1"), "Custom 1: Codex 1");
 
         assert_eq!(compact_wind("+0.00"), (0, "· Calm".to_owned()));
         assert_eq!(compact_wind("-0.40"), (-1, "0.4".to_owned()));
@@ -9532,19 +8578,12 @@ mod tests {
 
         assert_eq!(compact_round("Round 2"), "Rd 2");
         assert_eq!(compact_timer("18"), "18s");
-        for (clock, drawn) in [
-            ("1:30", "Lava in 1:30"),
-            ("0:01", "Lava in 0:01"),
-            ("SD", "Lava rising"),
-            ("LAVA", "LAVA"),
-            ("∞", "∞"),
-        ] {
-            assert_eq!(compact_timer(clock), drawn);
+        for live_clock in ["1:30", "0:01", "SD", "∞"] {
+            assert_eq!(compact_timer(live_clock), live_clock);
         }
 
         assert_eq!(compact_spell_value("ready"), "");
-        assert_eq!(compact_spell_value("2 turns"), "· 2 turns");
-        assert_eq!(compact_spell_value("1 second"), "· 1 second");
+        assert_eq!(compact_spell_value("CD: 2"), "· CD 2");
         assert_eq!(compact_spell_value("USED"), "· USED");
     }
 
@@ -9607,28 +8646,6 @@ mod tests {
         node.value = Some(long);
         let rendered = value_text(&id, &node);
         assert_eq!(rendered, preview);
-    }
-
-    #[test]
-    fn the_banner_says_resolving_after_a_pass_as_after_a_cast() {
-        for raw in ["chaos_resolution", "turn_resolve"] {
-            assert!(plays_out(Some(raw), false), "{raw}: no countdown");
-            assert_eq!(phase_text(raw), "Resolving...");
-        }
-        for raw in ["turn_intro", "action", "retreat", "sandbox", "waiting"] {
-            assert!(!plays_out(Some(raw), false), "{raw}");
-        }
-        assert!(!plays_out(Some("turn_resolve"), true), "the match is over");
-        assert!(!plays_out(None, false));
-    }
-
-    #[test]
-    fn a_phones_spell_summary_shows_whole_lines_and_leaves_the_library_its_rows() {
-        let inside = PHONE_SUMMARY_PX - 2. * PHONE_SUMMARY_PAD_PX - 1.;
-        assert_eq!(inside % PHONE_SUMMARY_LINE_PX, 0., "no line is cut in half");
-        // With 58 the library ended eight pixels above the end of its fourth row on a phone of 844 by 390,
-        // and a rune that is not whole cannot be touched.
-        const { assert!(PHONE_SUMMARY_PX <= 50.) };
     }
 
     #[test]

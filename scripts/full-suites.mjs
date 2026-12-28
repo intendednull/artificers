@@ -26,8 +26,8 @@ export const PARTS = {
   // The layouts again with a party connected: its button is wider then.
   party: {inParty: true, suites: ['suite_b_lobby', 'suite_c_spellforge', 'suite_d_world_canvas', 'suite_e_wardrobe', 'suite_k_anvil',
     'suite_l_live_trial', 'suite_m_editor_toolbar']},
-  phone: {mobile: true, extra: ['mobile_rune_library', 'mobile_real_dom_touch', 'world_canvas_library', 'replay_e2e', 'books']},
-  craft: {suites: ['suite_c_spellforge'], extra: ['desktop_wheel_scroll', 'books']},
+  phone: {mobile: true, extra: ['mobile_rune_library', 'mobile_real_dom_touch', 'world_canvas_library', 'replay_e2e']},
+  craft: {suites: ['suite_c_spellforge'], extra: ['desktop_wheel_scroll']},
   // Whatever no other part names, so that a new suite is never forgotten.
   rest: {rest: true, extra: []},
   editors: {suites: ['suite_d_world_canvas', 'suite_m_editor_toolbar', 'suite_k_anvil', 'suite_e_wardrobe', 'real/suite_d_custom_map'],
@@ -36,9 +36,9 @@ export const PARTS = {
     extra: ['keys1_real_rebind_match', 'p0b_trial_lab_and_wand_isolation', 'replay_e2e']},
   'party-phone': {mobile: true, inParty: true, suites: ['mobile/suite_l_phone_live', 'mobile/suite_w_touch_wardrobe',
     'mobile/suite_y_touch_canvas', 'mobile/suite_z_touch_anvil']},
-  // Three friends in the Lab, then watching a duel and a Live Trial with a player reload at one minute.
-  friends: {walk: ['--shared-lab', '--meet', '--watching'], suites: []},
-  'friends-phone': {walk: ['--shared-lab', '--meet', '--watching', '--mobile', '--size', '800x360', '--safe-area', '0,44,16,44'], suites: []},
+  // Three friends in the party's Lab: link, code, match, reloads, and a tab hidden for over 30 s.
+  friends: {walk: ['--shared-lab', '--meet'], suites: []},
+  'friends-phone': {walk: ['--shared-lab', '--meet', '--mobile', '--size', '800x360', '--safe-area', '0,44,16,44'], suites: []},
   // The same party in Practice: painting, editing a book, a match, leaving and a kick.
   'shared-lab': {walk: ['--shared-lab'], suites: []},
   'shared-lab-phone': {walk: ['--shared-lab', '--mobile', '--size', '800x360', '--safe-area', '0,44,16,44'], suites: []},
@@ -79,7 +79,7 @@ async function main() {
     else opt[key] = a;
   }
   const found = [];
-  for (const d of ['', 'real/', 'mobile/', 'mobile/real/'])
+  for (const d of ['', 'real/', 'mobile/'])
     for (const f of (await readdir(join(repo, 'tests/ui', d))).sort())
       if (/^suite_.*\.json$/.test(f)) found.push(d + basename(f, '.json'));
   const parts = plan(found);

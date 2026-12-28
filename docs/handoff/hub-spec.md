@@ -139,14 +139,6 @@ state machine and its protocol do not change (§4.4).
 
 ### 4.1 Shape
 
-Party protocol 3 adds `ReadingSummary` and a Live Trial admission window. The summary presence
-carries no score, time, health or outcome. The party holds the transition from InMatch and
-automatic clearing of a Live Trial for five seconds, preserving the first deadline and the
-latest presence. An explicit replacement room can be announced immediately. A watching member
-appears as a ghost in the Lab. A member waiting for a free place is labelled Waiting. The
-visible inactivity timer pauses during a running match watched on screen. Hidden tabs still
-disconnect after five minutes.
-
 - **`PartyCore`**: a pure state machine in `proto`, beside `RoomCore`, hosted by the relay under
   a **party code**. It reuses the room machinery unchanged: Crockford codes, owner discovery
   (`/internal/owns`), `fly-replay` to the owning Machine, export and import on drain
@@ -235,13 +227,7 @@ Working names; the PM lands the types.
   outside code is never announced, and neither is the room that follows it. While friends play, a
   member in the Lab sees that they are in a match and is not sent to it. The last one out of a
   room clears it; while someone is still there, it stays the party's.
-- A member who misses the start can watch an announced match from the Lab or party panel.
-  The room challenges the page. The party signs for the connected member under their party name.
-  The creator offers a one-use ticket. Only the party and room servers hold the key.
-  Viewers receive enough inputs and books to simulate the entire match.
-  Players see every viewer. The page hides rival casting controls. See [Watching](watching-plan.md).
-  In a Live Trial the room holds the history five seconds behind. Watch is offered early
-  enough for a fresh page to replay from Start. Peer-hosted rooms do not offer this option.
+- A member who misses the start can spectate; a turn-based match has no mid-match seat join.
 - Rooms, their lobby, their protocol and their tokens are untouched. A room can still be joined
   by code from outside any party.
 
@@ -334,11 +320,7 @@ lands, so there is one engine and no network.
     changed book or skin, the client sends `LeaveSeat` and `EnterSeat` together.
 - `at` is a request. The sim uses the lives-spec placement validator and its fallback; `Lab-1`
   brings that function if the lives track has not landed.
-- Cooldowns are per seat. In Practice any seated player can switch walking on or off for
-  all training dummies, including new ones. The setting starts off and resets with the
-  arena. The dummies use the usual left and right buttons and turn back at walls and
-  unsafe drops. They take no seats. A late joiner sees the same walkers and switch.
-  `Control` is refused in an open session. An epoch restart is
+- Sandbox tools work per seat. `Control` is refused in an open session. An epoch restart is
   limited to one per 10 s.
 
 ### 5.4 Sim (`Lab-1`)

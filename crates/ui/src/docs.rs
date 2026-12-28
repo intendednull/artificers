@@ -1355,8 +1355,6 @@ pub enum BookCodeError {
     OldFormat,
     /// Malformed or unrecognized code (`err.import.invalid_spellbook`).
     Invalid,
-    /// A good code, but the list of books has no room for it.
-    Full,
 }
 
 /// `<prefix>.<lowercase hex>`.

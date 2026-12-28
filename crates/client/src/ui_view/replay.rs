@@ -164,9 +164,6 @@ pub fn compact_button_label(id: &str) -> Option<&'static str> {
     }
 }
 
-/// Beside the title of a phone's cast log.
-pub(super) const HOLD_HINT: &str = "Hold for details";
-
 /// Renders a crisp, color-coded Cast Log panel (`panel.post.cast_log` or `panel.replay.cast_log`).
 pub fn spawn_cast_log_panel<'a>(
     p: &'a mut ChildSpawnerCommands,
@@ -208,57 +205,19 @@ pub fn spawn_cast_log_panel<'a>(
     } else {
         t.body_font(0.85)
     };
-    let px = if compact { 11. } else { 14. };
-    let line_font = t.body_font_px(px);
-    // The widths inside the panel and its parent, in 11 px body type.
-    let width = match (is_post, compact) {
-        (true, _) => {
-            super::layout::modal_width_for("modal.post_match", ctx.layout, ctx.usable_viewport().x)
-                - if compact {
-                    36.
-                } else {
-                    // Its explanation opens over the right end.
-                    30. + super::tooltip::LOG_MARGIN
-                }
-        }
-        (false, true) => 260. - 26.,
-        (false, false) => ctx.usable_viewport().x * 0.30 - 40.,
-    };
-    let room = (width - 5.) * 11. / px;
-    let replay_rows = if is_post {
-        Vec::new()
+    let line_font = if compact {
+        t.body_font_px(12.0)
     } else {
-        ctx.replay.visible_casts()
+        t.body_font_px(14.0)
     };
     let body = n.value.as_deref().unwrap_or("No casts recorded.");
     e.with_children(|col| {
-        col.spawn(Node {
-            width: Val::Percent(100.0),
-            justify_content: JustifyContent::SpaceBetween,
-            flex_shrink: 0.0,
-            ..default()
-        })
-        .with_children(|row| {
-            row.spawn((
-                Text::new(n.label.clone()),
-                header_font.clone(),
-                TextColor(t.brass_bright),
-            ));
-            // Nothing else on a phone tells that the log explains what it counts.
-            if is_post && compact {
-                row.spawn((Text::new(HOLD_HINT), header_font, TextColor(t.ash)));
-            }
-        });
-        for (i, line) in body.lines().enumerate() {
-            let entry = if is_post {
-                ctx.replay.post_cast_log.get(i)
-            } else {
-                replay_rows.get(i).copied()
-            };
-            let shown = entry.map_or_else(
-                || line.to_owned(),
-                |cast| super::view::fit_cast(cast, line, room),
-            );
+        col.spawn((
+            Text::new(n.label.clone()),
+            header_font,
+            TextColor(t.brass_bright),
+        ));
+        for line in body.lines() {
             let color = if line.contains(" KO") {
                 t.crimson
             } else if line.contains("ULT") {
@@ -271,7 +230,7 @@ pub fn spawn_cast_log_panel<'a>(
                 t.parchment
             };
             col.spawn((
-                Text::new(shown),
+                Text::new(line.to_owned()),
                 line_font.clone(),
                 TextColor(color),
                 Node {

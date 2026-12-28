@@ -294,14 +294,6 @@ impl core::fmt::Display for CoverageReport {
 /// UI-2 exemptions: ids the headless stubs cannot produce yet, with the reason.
 pub const EXEMPT: &[(&str, &str)] = &[
     (
-        "toast.lobby.unconfirmed",
-        "return after a split Live Trial needs a relay (LIVE_RELOAD_SPLIT=1 in live-reload-e2e)",
-    ),
-    (
-        "toast.lobby.late_return",
-        "the stub has no stored-seat reload; only_a_late_seat_refusal_gives_one_notice runs in client tests, and LIVE_RELOAD_LATE=1 runs the real refusal in live-reload-e2e",
-    ),
-    (
         "toast.lobby.host_left",
         "needs a room-closed event from the transport (F1/D3)",
     ),
@@ -424,10 +416,6 @@ pub const EXEMPT: &[(&str, &str)] = &[
     (
         "btn.hud.touch.cancel_cast",
         "needs live slingshot charging in HudFacts (Mob-1)",
-    ),
-    (
-        "btn.party.join_practice",
-        "nobody practises in stub parties; a_friend_in_practice_can_be_joined_from_their_entry covers it",
     ),
     (
         "btn.party.kick.0",
@@ -618,12 +606,6 @@ fn run_step(shell: &mut HeadlessShell, step: &Step, cov: &mut Coverage) -> Resul
             usable(shell, &id)?;
             cov.activated.insert(id.clone());
             UiAction::Click(id)
-        }
-        // One tap on a card of the library, which only explains it.
-        "ask" => {
-            let id = need(&step.id, "id")?;
-            usable(shell, &id)?;
-            UiAction::Inspect(Some(id))
         }
         "hover" => {
             let id = need(&step.id, "id")?;

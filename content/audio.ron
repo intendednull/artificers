@@ -31,7 +31,6 @@ Audio(
       (name: "gunpowder", max_voices: 2, priority: 60, len: 64, min_gap: 5,
           duck: (db: -6.0, frames: 42)),                              // 83 ms cooldown; big sub-bass + rumble
       (name: "gas_flash", max_voices: 2, priority: 60, len: 54, min_gap: 5),  // 83 ms cooldown
-      (name: "cloud_discharge", max_voices: 1, priority: 74, len: 34, min_gap: 12),
       (name: "electric", max_voices: 2, len: 20, min_gap: 6, micro: true),    // 100 ms cooldown
       (name: "flask", max_voices: 2, len: 8, min_gap: 6, micro: true),        // 100 ms cooldown
       (name: "crystal", max_voices: 2, len: 24, min_gap: 6, micro: true),     // 100 ms cooldown
@@ -59,8 +58,6 @@ Audio(
           duck: (db: -6.0, frames: 36)),
       (name: "stamp_transmute", max_voices: 2, priority: 58, len: 38, min_gap: 6),
       // §2.3 movement: footstep filter retuned per material by the backend (variant = MatId)
-      (name: "foundry_bell", max_voices: 1, priority: 79, len: 114, min_gap: 60),
-      (name: "support_creak", max_voices: 2, priority: 77, len: 22, min_gap: 5),
       (name: "footstep", max_voices: 2, priority: 40, len: 3, min_gap: 6, micro: true),
       (name: "hover", max_voices: 1, priority: 30),                   // loop
       // §2.4 soundscape and stings
@@ -88,8 +85,6 @@ Audio(
       (on: Impact, patch: "impact"),
       (on: Footstep, patch: "footstep"),
       (on: Landed, patch: "footstep"),
-      (on: FoundryBell, patch: "foundry_bell"),
-      (on: SupportLost, patch: "support_creak"),
       (on: Explosion, patch: "gunpowder"),          // spell blasts share the cellar BOOM
       (on: Knockout, patch: "ko_bell"),
       (on: RingOut, patch: "ko_bell"),
@@ -237,17 +232,6 @@ Audio(
       Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [260.0, 58.0], ms: 760)))
             , env: (attack_ms: 6, decay_ms: 760), delay_ms: 90, gain_db: -2.5),
     ]),
-    // A short electrical crack, then the lower report of the whole cloud.
-    Patch(name: "cloud_discharge", reverb_pct: 36, layers: [
-      Layer(source: Noise(White), filter: Some((kind: Bandpass, hz: (points: [5200.0, 950.0], ms: 85), q: 1.4)),
-            env: (attack_ms: 1, decay_ms: 112), drive_pct: 62, gain_db: -2.0),
-      Layer(source: Osc(wave: Saw, hz: (points: [560.0, 94.0], ms: 115)),
-            env: (attack_ms: 1, decay_ms: 136), crush_bits: Some(5), gain_db: -9.0),
-      Layer(source: Osc(wave: Sine, hz: (points: [142.0, 43.0], ms: 185)),
-            env: (attack_ms: 3, decay_ms: 315), delay_ms: 22, gain_db: 0.0),
-      Layer(source: Noise(Brown), filter: Some((kind: Lowpass, hz: (points: [640.0, 76.0], ms: 440))),
-            env: (attack_ms: 7, decay_ms: 476), delay_ms: 37, gain_db: -2.5),
-    ]),
     Patch(name: "electric", layers: [
       Layer(source: Osc(wave: Saw, hz: (points: [180.0])), env: (attack_ms: 1, decay_ms: 60), crush_bits: Some(4), gain_db: -6.0),
       Layer(source: Noise(White), env: (attack_ms: 1, decay_ms: 60), crush_bits: Some(4), gain_db: -8.0),
@@ -317,26 +301,6 @@ Audio(
     ]),
 
     // ---------------------------------------------------------------- §2.3 combat, movement, UI
-    // Bronze shell and clapper. Inharmonic partials decay independently.
-    Patch(name: "foundry_bell", reverb_pct: 60, layers: [
-      Layer(source: Osc(wave: Sine, hz: (points: [114.0, 110.0], ms: 90)), env: (attack_ms: 5, decay_ms: 1820), gain_db: -9.0),
-      Layer(source: Osc(wave: Sine, hz: (points: [220.8])), env: (attack_ms: 3, decay_ms: 1470), am_hz: Some(3.0), gain_db: -10.0),
-      Layer(source: Osc(wave: Sine, hz: (points: [263.4])), env: (attack_ms: 3, decay_ms: 1120), gain_db: -12.0),
-      Layer(source: Osc(wave: Sine, hz: (points: [592.0])), env: (attack_ms: 1, decay_ms: 680), gain_db: -14.0),
-      Layer(source: Noise(White), filter: Some((kind: Bandpass, hz: (points: [1750.0]), q: 1.8)), env: (attack_ms: 1, decay_ms: 76), gain_db: -9.0),
-    ]),
-    // A short strain under load, splitting fibres, then the joint letting go.
-    // Original synthesis using the game's own oscillators and noise.
-    Patch(name: "support_creak", reverb_pct: 22, layers: [
-      Layer(source: Noise(Brown), filter: Some((kind: Bandpass, hz: (points: [330.0, 480.0, 190.0], ms: 210), q: 2.4))
-            , env: (attack_ms: 3, decay_ms: 300), am_hz: Some(27.0), drive_pct: 28, gain_db: -5.5),
-      Layer(source: Osc(wave: Triangle, hz: (points: [386.0, 513.0, 468.0, 236.0], ms: 218))
-            , env: (attack_ms: 9, decay_ms: 215), am_hz: Some(34.0), gain_db: -13.0),
-      Layer(source: Clicks(rate: (35.0, 70.0)), filter: Some((kind: Bandpass, hz: (points: [1950.0, 760.0], ms: 200), q: 1.4))
-            , env: (attack_ms: 4, decay_ms: 255), gain_db: -6.0),
-      Layer(source: Noise(White), filter: Some((kind: Lowpass, hz: (points: [2900.0, 150.0], ms: 110)))
-            , env: (attack_ms: 1, decay_ms: 110), delay_ms: 142, drive_pct: 44, gain_db: -7.0),
-    ]),
     Patch(name: "footstep", layers: [   // filter retuned per MaterialId under the hitbox by the backend
       Layer(source: Noise(White), filter: Some((kind: Bandpass, hz: (points: [1200.0]), q: 2.0)), env: (attack_ms: 1, decay_ms: 30), gain_db: -18.0),
     ]),

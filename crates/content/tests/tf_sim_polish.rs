@@ -240,8 +240,8 @@ impl Lab {
 }
 
 #[test]
-fn sim_version_is_45() {
-    assert_eq!(SIM_VERSION, 46);
+fn sim_version_is_42() {
+    assert_eq!(SIM_VERSION, 42);
 }
 
 // ========================================================================= Rank 1: CT-3 Homing
@@ -373,7 +373,7 @@ fn rank1_ct3_homing_is_team_safe_and_bounced_saw_still_slices_caster() {
     };
     let mut sim = Sim::new(t.clone(), &init).expect("squad init");
     let mut ev = Vec::new();
-    for _ in 0..2_000 {
+    for _ in 0..600 {
         let turn = sim.turn();
         if turn.phase == TurnPhase::Action {
             if turn.active_seat == Some(SeatId(0)) {
@@ -469,7 +469,7 @@ fn rank2_cryo_bridge_arc_drill_freeze_and_chill() {
     let choking = &t.statuses[StatusKind::Choking as usize];
     assert_eq!(choking.threshold, 30);
     assert_eq!(choking.duration_turns, 1);
-    assert!(choking.modifiers.contains(&StatusMod::DamagePerTick(1)));
+    assert!(choking.modifiers.contains(&StatusMod::StartOfTurnDamage(8)));
 
     // 1. Volta S1 Cryo Bridge freezes Water along the bridge and chills an artificer near it.
     let mut lv = flat_level(&t, W, H, vec![(100, 229)]);
@@ -589,14 +589,6 @@ fn rank2_toxic_gas_applies_choking_and_choke_damage() {
     };
     let mut sim = Sim::new(t.clone(), &init).expect("init");
     let mut ev = Vec::new();
-    while sim.turn().phase != TurnPhase::Action {
-        sim.tick(TickInput::default(), &mut ev);
-    }
-    let pass = TickInput {
-        act: Some(Act::EndTurn),
-        ..TickInput::default()
-    };
-    sim.tick(pass, &mut ev);
     for _ in 0..90 {
         sim.tick(TickInput::default(), &mut ev);
     }
@@ -923,7 +915,6 @@ fn shipped_level_with_spawns(id: &str, spawns: Vec<(u16, u16)>) -> Level {
         .find(|(k, _)| *k == id)
         .unwrap_or_else(|| panic!("missing builtin level {id}"));
     Level {
-        piece_set: None,
         w: data.w,
         h: data.h,
         cells: data.cells,

@@ -56,8 +56,6 @@ pub const BADGE_TITLE_PROFILE_PREVIEW: FixedId = FixedId("badge.title.profile_pr
 pub const INPUT_CREATE_PLAYER_NAME: FixedId = FixedId("input.create.player_name");
 pub const SELECT_CREATE_VISIBILITY: FixedId = FixedId("select.create.visibility");
 pub const SELECT_CREATE_MODE: FixedId = FixedId("select.create.mode");
-/// One line about the mode chosen above it.
-pub const READOUT_CREATE_MODE: FixedId = FixedId("readout.create.mode");
 pub const BTN_CREATE_CONFIRM: FixedId = FixedId("btn.create.confirm");
 pub const BTN_CREATE_CANCEL: FixedId = FixedId("btn.create.cancel");
 pub const BTN_CREATE_RETRY: FixedId = FixedId("btn.create.retry");
@@ -123,8 +121,6 @@ pub const ERR_LOBBY_INVALID_SPELLBOOK: FixedId = FixedId("err.lobby.invalid_spel
 pub const BTN_LOBBY_START_MATCH: FixedId = FixedId("btn.lobby.start_match");
 pub const ERR_LOBBY_CANNOT_START: FixedId = FixedId("err.lobby.cannot_start");
 pub const BTN_LOBBY_LEAVE: FixedId = FixedId("btn.lobby.leave");
-pub const TOAST_LOBBY_UNCONFIRMED: FixedId = FixedId("toast.lobby.unconfirmed");
-pub const TOAST_LOBBY_LATE_RETURN: FixedId = FixedId("toast.lobby.late_return");
 pub const TOAST_LOBBY_HOST_LEFT: FixedId = FixedId("toast.lobby.host_left");
 pub const INPUT_CRAFT_BOOK_NAME: FixedId = FixedId("input.craft.book_name");
 pub const INPUT_CRAFT_SPELL_NAME: FixedId = FixedId("input.craft.spell_name");
@@ -142,39 +138,12 @@ pub const CANVAS_STAMP_GRID: FixedId = FixedId("canvas.stamp.grid");
 pub const READOUT_STAMP_FOOTPRINT: FixedId = FixedId("readout.stamp.footprint");
 pub const BTN_STAMP_CLEAR: FixedId = FixedId("btn.stamp.clear");
 pub const BTN_STAMP_APPLY: FixedId = FixedId("btn.stamp.apply");
-/// The whole list of books with everything that can be done to it.
-pub const MODAL_CODEX: FixedId = FixedId("modal.codex");
-pub const BTN_CRAFT_ADD_BOOK: FixedId = FixedId("btn.craft.add_book");
-/// Opens `modal.codex`.
-pub const BTN_CRAFT_BOOKS: FixedId = FixedId("btn.craft.books");
-pub const INPUT_CODEX_NAME: FixedId = FixedId("input.codex.name");
-/// Search in the list, by the name of a book or of one of its spells. Only a long list has it.
-pub const INPUT_CODEX_FIND: FixedId = FixedId("input.codex.find");
-pub const BTN_CODEX_FIND_CLEAR: FixedId = FixedId("btn.codex.find_clear");
-pub const BTN_CODEX_SORT: FixedId = FixedId("btn.codex.sort");
-pub const BTN_CODEX_ADD: FixedId = FixedId("btn.codex.add");
-pub const BTN_CODEX_COPY: FixedId = FixedId("btn.codex.copy");
-pub const BTN_CODEX_UP: FixedId = FixedId("btn.codex.up");
-pub const BTN_CODEX_DOWN: FixedId = FixedId("btn.codex.down");
-pub const BTN_CODEX_RESET: FixedId = FixedId("btn.codex.reset");
-pub const BTN_CODEX_REMOVE: FixedId = FixedId("btn.codex.remove");
-pub const BTN_CODEX_UNDO: FixedId = FixedId("btn.codex.undo");
-pub const BTN_CODEX_CLOSE: FixedId = FixedId("btn.codex.close");
-pub const READOUT_CODEX_COUNT: FixedId = FixedId("readout.codex.count");
-/// Stored books that this version cannot open, beside the desktop editor and in `modal.codex`.
-pub const READOUT_CODEX_KEPT: FixedId = FixedId("readout.codex.kept");
 pub const BTN_STAMP_CANCEL: FixedId = FixedId("btn.stamp.cancel");
-/// On a narrow phone, the tools of the top row that have no room beside Back and Save.
-pub const SELECT_CRAFT_MORE: FixedId = FixedId("select.craft.more");
 pub const SELECT_CRAFT_MAT_PARAM: FixedId = FixedId("select.craft.mat_param");
 pub const METER_CRAFT_SPELL_BUDGET: FixedId = FixedId("meter.craft.spell_budget");
 pub const METER_CRAFT_BOOK_BUDGET: FixedId = FixedId("meter.craft.book_budget");
 pub const READOUT_CRAFT_SPELL_STATS: FixedId = FixedId("readout.craft.spell_stats");
-/// What a long wait means in a match, and what shortens it.
-pub const READOUT_CRAFT_WAIT_NOTE: FixedId = FixedId("readout.craft.wait_note");
 pub const ERR_CRAFT_MISSING_DELIVERY: FixedId = FixedId("err.craft.missing_delivery");
-/// In the explanation of a rune, for whoever tapped it once.
-pub const BTN_CRAFT_ADD_RUNE: FixedId = FixedId("btn.craft.add_rune");
 pub const BTN_CRAFT_COMBOS: FixedId = FixedId("btn.craft.combos");
 pub const BTN_CRAFT_RAIL_COMBOS: FixedId = FixedId("btn.craft.rail_combos");
 pub const BTN_COMBO_MINE: FixedId = FixedId("btn.combo.mine");
@@ -298,10 +267,10 @@ pub const HUD_AIM_POWER: FixedId = FixedId("hud.aim.power");
 pub const HUD_SELECTED_SPELL: FixedId = FixedId("hud.selected_spell");
 pub const HUD_BAR_RETREAT: FixedId = FixedId("hud.bar.retreat");
 pub const HUD_RETREAT_REMAINING_MS: FixedId = FixedId("hud.retreat.remaining_ms");
+pub const BADGE_HUD_CAMERA_DIRECTOR: FixedId = FixedId("badge.hud.camera_director");
 pub const HUD_SANDBOX_TOOLBAR: FixedId = FixedId("hud.sandbox.toolbar");
 pub const TOGGLE_SANDBOX_NO_COOLDOWNS: FixedId = FixedId("toggle.sandbox.no_cooldowns");
 pub const SELECT_SANDBOX_PAINT_MAT: FixedId = FixedId("select.sandbox.paint_mat");
-pub const TOGGLE_SANDBOX_WALK_DUMMIES: FixedId = FixedId("toggle.sandbox.walk_dummies");
 pub const BTN_SANDBOX_SPAWN_DUMMY: FixedId = FixedId("btn.sandbox.spawn_dummy");
 pub const BTN_SANDBOX_RESET: FixedId = FixedId("btn.sandbox.reset");
 pub const BTN_SANDBOX_CRAFT: FixedId = FixedId("btn.sandbox.craft");
@@ -431,17 +400,11 @@ pub const READOUT_PARTY_CODE: FixedId = FixedId("readout.party.code");
 pub const LIST_PARTY_MEMBERS: FixedId = FixedId("list.party.members");
 pub const TOGGLE_PARTY_OPEN: FixedId = FixedId("toggle.party.open");
 pub const TOGGLE_PARTY_MEMBERS_LAUNCH: FixedId = FixedId("toggle.party.members_launch");
-/// On the entry of the first friend in the party's shared Practice.
-pub const BTN_PARTY_JOIN_PRACTICE: FixedId = FixedId("btn.party.join_practice");
 /// `Play together`, or `Join room` while a friend waits in one.
 pub const BTN_PARTY_PLAY: FixedId = FixedId("btn.party.play");
 pub const BTN_PARTY_LEAVE: FixedId = FixedId("btn.party.leave");
 pub const BTN_PARTY_CLOSE: FixedId = FixedId("btn.party.close");
 pub const PANEL_PARTY_FOLLOW: FixedId = FixedId("panel.party.follow");
-pub const BTN_PARTY_WATCH: FixedId = FixedId("btn.party.watch");
-pub const BTN_HUD_WATCHERS: FixedId = FixedId("btn.hud.watchers");
-pub const BTN_HUD_FOLLOW: FixedId = FixedId("btn.hud.follow");
-pub const BTN_HUD_LEAVE: FixedId = FixedId("btn.hud.leave");
 pub const BTN_PARTY_FOLLOW_NOW: FixedId = FixedId("btn.party.follow_now");
 pub const BTN_PARTY_FOLLOW_CANCEL: FixedId = FixedId("btn.party.follow_cancel");
 
@@ -505,23 +468,16 @@ pub const BTN_LOBBY_COPY_LLM_TOKEN: FamilyId = FamilyId {
     suffix: "",
     family: Family::Indexed(0, 6),
 };
-/// Every book in the player's list, in its order.
-pub const TAB_CRAFT_BOOK: FamilyId = FamilyId {
-    prefix: "tab.craft.book",
-    suffix: "",
-    family: Family::Indexed(0, 160),
-};
-/// The same books as rows of `modal.codex`.
-pub const TAB_CODEX_BOOK: FamilyId = FamilyId {
-    prefix: "tab.codex.book",
-    suffix: "",
-    family: Family::Indexed(0, 160),
-};
-/// Brings back a removed ready-made book.
-pub const BTN_CODEX_AGAIN: FamilyId = FamilyId {
-    prefix: "btn.codex.again",
+pub const TAB_CRAFT_PRESET: FamilyId = FamilyId {
+    prefix: "tab.craft.preset",
     suffix: "",
     family: Family::Indexed(0, 6),
+};
+/// Custom spellbook slots.
+pub const TAB_CRAFT_CUSTOM: FamilyId = FamilyId {
+    prefix: "tab.craft.custom",
+    suffix: "",
+    family: Family::Indexed(0, 3),
 };
 /// Seven spell tabs.
 pub const TAB_CRAFT_SPELL: FamilyId = FamilyId {
@@ -751,7 +707,6 @@ pub const FIXED: &[FixedId] = &[
     INPUT_CREATE_PLAYER_NAME,
     SELECT_CREATE_VISIBILITY,
     SELECT_CREATE_MODE,
-    READOUT_CREATE_MODE,
     BTN_CREATE_CONFIRM,
     BTN_CREATE_CANCEL,
     BTN_CREATE_RETRY,
@@ -814,8 +769,6 @@ pub const FIXED: &[FixedId] = &[
     BTN_LOBBY_START_MATCH,
     ERR_LOBBY_CANNOT_START,
     BTN_LOBBY_LEAVE,
-    TOAST_LOBBY_UNCONFIRMED,
-    TOAST_LOBBY_LATE_RETURN,
     TOAST_LOBBY_HOST_LEFT,
     INPUT_CRAFT_BOOK_NAME,
     INPUT_CRAFT_SPELL_NAME,
@@ -833,32 +786,12 @@ pub const FIXED: &[FixedId] = &[
     READOUT_STAMP_FOOTPRINT,
     BTN_STAMP_CLEAR,
     BTN_STAMP_APPLY,
-    MODAL_CODEX,
-    BTN_CRAFT_ADD_BOOK,
-    BTN_CRAFT_BOOKS,
-    INPUT_CODEX_NAME,
-    INPUT_CODEX_FIND,
-    BTN_CODEX_FIND_CLEAR,
-    BTN_CODEX_SORT,
-    BTN_CODEX_ADD,
-    BTN_CODEX_COPY,
-    BTN_CODEX_UP,
-    BTN_CODEX_DOWN,
-    BTN_CODEX_RESET,
-    BTN_CODEX_REMOVE,
-    BTN_CODEX_UNDO,
-    BTN_CODEX_CLOSE,
-    READOUT_CODEX_COUNT,
-    READOUT_CODEX_KEPT,
     BTN_STAMP_CANCEL,
-    SELECT_CRAFT_MORE,
     SELECT_CRAFT_MAT_PARAM,
     METER_CRAFT_SPELL_BUDGET,
     METER_CRAFT_BOOK_BUDGET,
     READOUT_CRAFT_SPELL_STATS,
-    READOUT_CRAFT_WAIT_NOTE,
     ERR_CRAFT_MISSING_DELIVERY,
-    BTN_CRAFT_ADD_RUNE,
     BTN_CRAFT_COMBOS,
     BTN_CRAFT_RAIL_COMBOS,
     BTN_COMBO_MINE,
@@ -972,11 +905,11 @@ pub const FIXED: &[FixedId] = &[
     HUD_SELECTED_SPELL,
     HUD_BAR_RETREAT,
     HUD_RETREAT_REMAINING_MS,
+    BADGE_HUD_CAMERA_DIRECTOR,
     HUD_SANDBOX_TOOLBAR,
     TOGGLE_SANDBOX_NO_COOLDOWNS,
     SELECT_SANDBOX_PAINT_MAT,
     BTN_SANDBOX_SPAWN_DUMMY,
-    TOGGLE_SANDBOX_WALK_DUMMIES,
     BTN_SANDBOX_RESET,
     BTN_SANDBOX_CRAFT,
     BTN_PAUSE_RESUME,
@@ -1096,15 +1029,10 @@ pub const FIXED: &[FixedId] = &[
     LIST_PARTY_MEMBERS,
     TOGGLE_PARTY_OPEN,
     TOGGLE_PARTY_MEMBERS_LAUNCH,
-    BTN_PARTY_JOIN_PRACTICE,
     BTN_PARTY_PLAY,
     BTN_PARTY_LEAVE,
     BTN_PARTY_CLOSE,
     PANEL_PARTY_FOLLOW,
-    BTN_PARTY_WATCH,
-    BTN_HUD_WATCHERS,
-    BTN_HUD_FOLLOW,
-    BTN_HUD_LEAVE,
     BTN_PARTY_FOLLOW_NOW,
     BTN_PARTY_FOLLOW_CANCEL,
     TAB_ANVIL_PALETTE,
@@ -1140,9 +1068,8 @@ pub const FAMILIES: &[FamilyId] = &[
     BTN_LOBBY_KICK,
     READOUT_LOBBY_LLM_TOKEN,
     BTN_LOBBY_COPY_LLM_TOKEN,
-    TAB_CRAFT_BOOK,
-    TAB_CODEX_BOOK,
-    BTN_CODEX_AGAIN,
+    TAB_CRAFT_PRESET,
+    TAB_CRAFT_CUSTOM,
     TAB_CRAFT_SPELL,
     BTN_CRAFT_UTIL,
     SLOT_CRAFT_RUNE,
@@ -1197,7 +1124,6 @@ pub fn scope(id: &str) -> crate::Scope {
             | "tab.anvil.inks"
             | "tab.anvil.shapes"
             | "btn.settings.touch_controls"
-            | "select.craft.more"
     ) {
         return crate::Scope::CompactTouch;
     }

@@ -1,7 +1,7 @@
-//! Standing in something nasty hurts and makes you move, but leaves time to react.
+//! SIM 37: standing in something nasty hurts and makes you move, but leaves time to react.
 use sim::{
-    DamageCause, DamageKind, Level, MatId, MatchInit, MatchMode, Sim, SimEvent, SuddenDeath,
-    Tables, TickInput, WindPreset, tables::StatusMod,
+    DamageCause, Level, MatId, MatchInit, MatchMode, Sim, SimEvent, SuddenDeath, Tables, TickInput,
+    WindPreset, tables::StatusMod,
 };
 use std::sync::Arc;
 
@@ -17,21 +17,19 @@ fn mat(t: &Tables, name: &str) -> MatId {
 
 /// One player on a stone floor whose hitbox is refilled with `cells`, checkerboard, every tick.
 /// Air itself keeps `coat` on them. Returns ticks until `HEALTH` is gone to lingering damage,
-/// without the burst of an Oiled coat catching fire, or `None` after `limit` ticks. Only `kinds` count, if there
-/// are any.
+/// without the burst of an Oiled coat catching fire, or `None` after `limit` ticks.
 fn lasts(
     t: &Tables,
     coat: Option<sim::tables::StatusKind>,
     cells: &[MatId],
-    kinds: &[DamageKind],
     limit: u32,
 ) -> Option<u32> {
     let mut t = t.clone();
     t.materials[0].stain = coat.map(|kind| sim::tables::StainProps { kind, rate: 100 });
-    // Statuses are looked at on their own.
+    // Statuses at turn start are a separate rule.
     for s in &mut t.statuses {
         s.modifiers
-            .retain(|m| !matches!(m, StatusMod::DamagePerTick(_)));
+            .retain(|m| !matches!(m, StatusMod::StartOfTurnDamage(_)));
     }
     let stone = mat(&t, "Stone");
     let mut init = MatchInit::duel(3, &t);
@@ -72,12 +70,10 @@ fn lasts(
             if let SimEvent::Damage {
                 artificer,
                 amount,
-                kind,
                 cause: DamageCause::Contact { .. } | DamageCause::Status { .. },
                 ..
             } = e
                 && artificer.0 == 0
-                && (kinds.is_empty() || kinds.contains(kind))
             {
                 lost += amount;
             }
@@ -89,66 +85,63 @@ fn lasts(
     None
 }
 
-/// The rule for tuning: no single source takes a full health bar within one turn from a player without a coat.
-/// Several kinds at once may.
+/// The rule for tuning: no source, and so no pair (only the worst one counts), may take a full
+/// health bar in under four seconds, even through the status that hurts most.
 #[test]
-fn no_source_alone_takes_full_health_in_a_turn() {
+fn full_health_lasts_four_seconds_in_any_source_at_its_worst() {
     let t = tables();
+    let worst = |kind| {
+        let more = t.statuses.iter().flat_map(|s| &s.modifiers);
+        let pct = more.filter_map(|m| match m {
+            StatusMod::DamageTakenPct { kind: k, pct } if *k == kind => Some(i32::from(*pct)),
+            _ => None,
+        });
+        100 + pct.filter(|p| *p > 0).sum::<i32>()
+    };
     let cells = t
         .materials
         .iter()
         .filter_map(|m| Some((m.name.as_str(), m.contact_damage?)))
-        .map(|(n, d)| (n, d.per_tick, d.kind));
-    let ticks = u32::from(sim::WORLD_TICKS_PER_TURN) / sim::DAMAGE_TICK;
+        .map(|(n, d)| (n, d.hp_per_second, d.kind));
     let mut seen = 0;
-    for (name, hit, _) in cells.chain(sim::CLOUD_DAMAGE) {
-        assert!(
-            u32::from(hit) * ticks < u32::from(HEALTH),
-            "{name}: {hit} a tick"
-        );
+    for (name, hps, kind) in cells.chain(sim::CLOUD_DAMAGE) {
+        let hps = i32::from(hps) * worst(kind) / 100;
+        assert!(hps * 4 <= i32::from(HEALTH), "{name}: {hps} a second");
         seen += 1;
     }
     assert_eq!(seen, 9, "six cells and three clouds");
     // Lava is the worst thing to stand in.
     let lava = t.materials[usize::from(mat(&t, "Lava").0)].contact_damage;
-    let lava = lava.unwrap().per_tick;
+    let lava = lava.unwrap().hp_per_second;
     let rest = t.materials.iter().filter(|m| m.name != "Lava");
-    let rest = rest.filter_map(|m| Some(m.contact_damage?.per_tick));
+    let rest = rest.filter_map(|m| Some(m.contact_damage?.hp_per_second));
     assert!(rest.chain(sim::CLOUD_DAMAGE.map(|c| c.1)).all(|n| n < lava));
 }
 
-/// In play, for every pair of cells that hurt: two of one kind are as bad as the worse one, two kinds add up.
+/// The same rule in play, for every pair of cells that hurt.
 #[test]
-fn pairs_of_cells_add_up_by_kind() {
+fn full_health_lasts_four_seconds_in_every_pair_of_cells() {
     let t = tables();
     let hurts: Vec<_> = (0..t.materials.len() as u8)
         .map(MatId)
-        .filter_map(|m| Some((m, t.materials[usize::from(m.0)].contact_damage?)))
+        .filter(|m| t.materials[usize::from(m.0)].contact_damage.is_some())
         .collect();
-    let mut added = 0;
-    for (i, (a, da)) in hurts.iter().enumerate() {
-        for (b, db) in &hurts[i + 1..] {
-            let hit = if da.kind == db.kind {
-                da.per_tick.max(db.per_tick)
-            } else {
-                added += 1;
-                da.per_tick + db.per_tick
-            };
-            // Reactions between the two can only take some of it away. They may leave something else that hurts:
-            // charged toxic gas explodes and burns on, which is a third kind and not counted here.
-            let least = u32::from(HEALTH.div_ceil(hit) - 1) * sim::DAMAGE_TICK;
-            if let Some(ticks) = lasts(&t, None, &[*a, *b], &[da.kind, db.kind], 600) {
-                assert!(
-                    ticks >= least,
-                    "{a:?} and {b:?}: {ticks} ticks, not {least}"
-                );
+    use sim::tables::StatusKind::{Oiled, Wet};
+    let mut quickest = u32::MAX;
+    for (i, a) in hurts.iter().enumerate() {
+        for b in &hurts[i..] {
+            for coat in [None, Some(Oiled), Some(Wet)] {
+                if let Some(ticks) = lasts(&t, coat, &[*a, *b], 240) {
+                    quickest = quickest.min(ticks);
+                    assert!(ticks >= 239, "{a:?} and {b:?}, {coat:?}: {ticks} ticks");
+                }
             }
         }
     }
-    assert!(added > 5);
+    // The scene does hurt: plain Lava takes eight seconds.
     let lava = mat(&t, "Lava");
-    let ticks = lasts(&t, None, &[lava], &[], 600).expect("Lava takes a full health bar");
-    assert!((570..=600).contains(&ticks), "20 ticks of 6: {ticks}");
+    let ticks = lasts(&t, None, &[lava], 600).expect("Lava still takes a full health bar");
+    assert!((470..=520).contains(&ticks), "{ticks}");
 }
 
 /// Waits and prices never follow damage. The digest is v0.36.3's, over every rune with every
@@ -191,23 +184,24 @@ fn no_wait_or_price_has_changed_and_none_follows_damage() {
         let mut tuned = t.clone();
         for m in &mut tuned.materials {
             if let Some(d) = &mut m.contact_damage {
-                d.per_tick = hps;
+                d.hp_per_second = hps;
             }
         }
-        assert_eq!(digest(&tuned), now, "{hps} a tick");
+        assert_eq!(digest(&tuned), now, "{hps} a second");
     }
 }
 
 const V0363: (i32, u64) = (408, 8_469_154_768_279_787_271);
 
-/// Lava got slower; the tide did not.
+/// Lava got slower; the tide did not, and it ignores the limit on lingering damage.
 #[test]
 fn the_tide_keeps_its_own_rate() {
     let t = tables();
-    let Some(sim::tables::CalamityProps::LavaTide { per_tick, .. }) =
+    let Some(sim::tables::CalamityProps::LavaTide { hp_per_second, .. }) =
         t.calamity(sim::Calamity::LavaTide)
     else {
         panic!("no tide");
     };
-    assert_eq!(*per_tick, 15);
+    assert_eq!(*hp_per_second, 30);
+    assert!(u32::from(sim::LINGER_LIMIT) < u32::from(HEALTH));
 }

@@ -103,34 +103,6 @@ fn dial_name<'a>(
     truncate_chars(label, max_chars)
 }
 
-mod names;
-pub(super) use names::{clip, name_width};
-
-pub(super) fn short_wait(count: u8, live: bool) -> String {
-    if live {
-        format!("{count}s")
-    } else {
-        count.to_string()
-    }
-}
-
-/// The same hourglass marks a wait on both clocks, including Swift.
-pub(super) fn countdown(
-    row: &mut ChildSpawnerCommands,
-    t: &Theme,
-    text: &str,
-    px: f32,
-    alpha: f32,
-) {
-    small_image(row, &t.small_clock, 7., 9., t.amber.with_alpha(alpha));
-    row.spawn((
-        Text::new(text),
-        TextLayout::no_wrap(),
-        t.body_font_px(px),
-        TextColor(t.brass_bright.with_alpha(alpha)),
-    ));
-}
-
 pub(super) fn dock(
     parent: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -147,22 +119,6 @@ pub(super) fn dock(
     } else {
         (width - 77.) / 8.
     };
-    let phone = compact.then(|| {
-        let mut labels = [""; sim::SLOTS];
-        for (_, id, button) in items {
-            if let Some(i) = id
-                .as_str()
-                .strip_prefix("btn.hud.spell.")
-                .and_then(|s| s.parse::<usize>().ok())
-                && let Some(label) = labels.get_mut(i)
-            {
-                *label = strip_key_prefix(&button.label);
-            }
-        }
-        // The title has 96% of the width between the two 1 px borders.
-        let room = ((slot_w.max(ui::MIN_TOUCH_TARGET as f32).floor() - 2.) * 0.96).floor();
-        names::shortcuts(labels, ctx.custom_titles, room)
-    });
     let alpha = if dim { 0.68 } else { 1. };
     let metal = &t.metal;
     parent
@@ -216,11 +172,10 @@ pub(super) fn dock(
                 let ready = button.enabled && !dim;
                 let apex = !utility && ultimate(button);
                 let selected = button.selected && !dim;
-                let wait = index
-                    .and_then(|i| ctx.waits.spells.get(i).copied())
-                    .unwrap_or(ctx.waits.swift);
-                let spent = utility && ctx.waits.swift_used;
-                let cooling = wait > 0 || spent;
+                let value = button.value.as_deref().unwrap_or_default();
+                let turns = value.strip_prefix("CD: ");
+                let spent = value == "USED";
+                let cooling = turns.is_some() || spent;
                 let ink = slot_ink(t, selected, apex, dim);
                 let element = index
                     .and_then(|i| ctx.spell_colors.get(i).copied())
@@ -295,37 +250,12 @@ pub(super) fn dock(
                             ));
                         });
                     }
-                    let label = strip_key_prefix(&button.label);
-                    let others = items
-                        .iter()
-                        .filter(|(_, key, _)| key != id)
-                        .map(|(_, _, node)| strip_key_prefix(&node.label));
-                    let name = if let Some(name) = index.and_then(|i| phone.as_ref()?.get(i)) {
-                        name.clone()
-                    } else {
-                        dial_name(
-                            label,
-                            ((slot_w - 13.) / 7.35).clamp(10., 21.) as usize,
-                            others,
-                        )
-                    };
-                    let two_lines = compact && name.contains('\n');
-                    // On a phone with cutouts even "60s" fits beside the socket.
-                    let tight = compact && cooling && slot_w < 54.;
-                    let icon_size = if tight {
-                        11.
-                    } else if two_lines {
-                        15.
-                    } else if compact {
+                    let icon_size = if compact {
                         if cooling { 15. } else { 18. }
                     } else {
                         22.
                     };
-                    let socket_size = if tight {
-                        13.
-                    } else if two_lines {
-                        20.
-                    } else if compact {
+                    let socket_size = if compact {
                         if cooling { 22. } else { 24. }
                     } else {
                         30.
@@ -333,7 +263,7 @@ pub(super) fn dock(
                     face.spawn(Node {
                         flex_direction: FlexDirection::Row,
                         align_items: AlignItems::Center,
-                        column_gap: Val::Px(if tight { 1. } else { 2. }),
+                        column_gap: Val::Px(2.),
                         ..default()
                     })
                     .with_children(|row| {
@@ -374,8 +304,12 @@ pub(super) fn dock(
                             }
                         });
                         if compact && cooling {
-                            let text = short_wait(wait, ctx.waits.live);
-                            countdown(row, t, &text, if tight { 11. } else { 13. }, alpha);
+                            small_image(row, &t.small_clock, 7., 9., t.amber.with_alpha(alpha));
+                            row.spawn((
+                                Text::new(turns.unwrap_or("–")),
+                                t.body_font_px(13.),
+                                TextColor(t.brass_bright.with_alpha(alpha)),
+                            ));
                         }
                     });
                     if !compact {
@@ -388,14 +322,19 @@ pub(super) fn dock(
                             ..default()
                         })
                         .with_children(|state| {
-                            if spent {
+                            if cooling {
+                                small_image(
+                                    state,
+                                    &t.small_clock,
+                                    9.,
+                                    12.,
+                                    t.amber.with_alpha(alpha),
+                                );
                                 state.spawn((
-                                    Text::new("USED"),
-                                    t.body_font_px(11.),
-                                    TextColor(t.amber.with_alpha(alpha)),
+                                    Text::new(turns.unwrap_or("–")),
+                                    t.body_font_px(15.),
+                                    TextColor(t.brass_bright.with_alpha(alpha)),
                                 ));
-                            } else if cooling {
-                                countdown(state, t, &short_wait(wait, ctx.waits.live), 15., alpha);
                             } else if apex {
                                 small_image(
                                     state,
@@ -422,10 +361,22 @@ pub(super) fn dock(
                             ImageNode::new(t.down_arrow.clone()).with_color(edge),
                         ));
                     }
-                    let mut title = face.spawn((
-                        Text::new(name),
-                        TextLayout::no_wrap().with_justify(Justify::Center),
-                        t.body_font_px(if compact { 11. } else { 13. }),
+                    let max_chars = if compact {
+                        ((slot_w - 10.) / 6.3).clamp(6., 11.) as usize
+                    } else {
+                        ((slot_w - 13.) / 7.35).clamp(10., 21.) as usize
+                    };
+                    face.spawn((
+                        Text::new(dial_name(
+                            strip_key_prefix(&button.label),
+                            max_chars,
+                            items
+                                .iter()
+                                .filter(|(_, key, _)| key != id)
+                                .map(|(_, _, node)| strip_key_prefix(&node.label)),
+                        )),
+                        TextLayout::no_wrap(),
+                        t.body_font_px(if compact { 11.5 } else { 13. }),
                         TextColor(if cooling && !dim {
                             t.ash.mix(&ink, 0.5)
                         } else {
@@ -433,20 +384,14 @@ pub(super) fn dock(
                         }),
                         Node {
                             max_width: Val::Percent(96.),
-                            // Centred stack: four pixels below lift both rows
-                            // and their socket by two, clear of the corner trim.
-                            margin: UiRect::bottom(Val::Px(if two_lines { 4. } else { 0. })),
                             overflow: Overflow::clip(),
                             ..default()
                         },
                     ));
-                    if two_lines {
-                        title.insert(bevy::text::LineHeight::Px(11.));
-                    }
                     face.spawn((
                         Node {
                             position_type: PositionType::Absolute,
-                            bottom: Val::Px(if two_lines { 0. } else { 3. }),
+                            bottom: Val::Px(3.),
                             width: Val::Percent(if selected { 58. } else { 24. }),
                             height: Val::Px(2.),
                             ..default()

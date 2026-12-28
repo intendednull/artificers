@@ -27,7 +27,6 @@ pub mod fixed;
 pub mod init;
 pub mod input;
 pub mod phase1;
-pub mod pieces;
 pub mod rng;
 mod sim;
 mod spellbook;
@@ -38,8 +37,8 @@ pub mod view;
 
 pub use cell::{Cell, CellFlags, MatId, Phase};
 pub use config::{
-    Calamity, GravityPreset, LiveRules, MatchConfig, MatchMode, PhaseTicks, SuddenDeath,
-    WindPreset, spawns_hold,
+    Calamity, GravityPreset, MatchConfig, MatchMode, PhaseTicks, SuddenDeath, WindPreset,
+    spawns_hold,
 };
 pub use cooldown::{
     COOLDOWN_CAP_TICKS, COOLDOWN_FLOOR_TICKS, COOLDOWN_LEVEL_TICKS, LAVA_FLOOR_TICKS,
@@ -60,14 +59,13 @@ pub use input::{
     SandboxOp, Stroke, TickInput, buttons,
 };
 pub use sim::{
-    CHARGED_MIST, CLOUD_DAMAGE, CastExtent, CastStats, CellViolation, DOWN_TICKS, DOWN_TOTAL_TICKS,
-    DirtyRect, FOG_LIGHTNING, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot, KNOCKOUT_CREDIT_TICKS,
-    LEADER_SEATS, LIVE_CELL_BUDGET, LIVE_TRIAL_LIVES, LiveLife, MAX_PREDICT_TICKS, PLAIN_THROW,
-    PlannedStroke, PowerShare, PredictedWalk, RESPAWN_PICK_TICKS, RespawnSpot, SPAWN_SHIELD_TICKS,
-    Sim, Throw, WALK_SPEED, blast_share, brush_spec, cast_stats, emitter_kind, emitter_stats,
-    fixture, fuse_ticks, keep_different_casts, lasting_turns, live_spell_cd_ticks,
-    live_swift_cd_ticks, near_radius, opening_shot, plan_stroke, power_shares, power_values,
-    spell_blast_radius, spell_share, spell_shot_counts, throw,
+    CLOUD_DAMAGE, CastExtent, CastStats, CellViolation, DOWN_TICKS, DOWN_TOTAL_TICKS, DirtyRect,
+    FOG_LIGHTNING, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot, LIVE_CELL_BUDGET, LIVE_TRIAL_LIVES,
+    LiveLife, MAX_PREDICT_TICKS, PlannedStroke, PowerShare, PredictedWalk, RESPAWN_PICK_TICKS,
+    RespawnSpot, SPAWN_SHIELD_TICKS, Sim, blast_share, brush_spec, cast_stats, emitter_kind,
+    emitter_stats, fixture, fuse_ticks, lasting_turns, live_spell_cd_ticks, live_swift_cd_ticks,
+    near_radius, opening_shot, plan_stroke, power_shares, power_values, spell_blast_radius,
+    spell_share, spell_shot_counts,
 };
 #[cfg(feature = "profile")]
 pub use sim::{PROFILE_PHASES, SpellProfile};
@@ -91,17 +89,13 @@ use serde::{Deserialize, Serialize};
 /// Bumped on **any** change to simulation behaviour (tech §2.2 rule 9).
 ///
 /// Peers and replays with a different `sim_id` cannot play together.
-pub const SIM_VERSION: u32 = 46;
+pub const SIM_VERSION: u32 = 42;
 
-/// The one tick on which the world hurts, for every kind of damage and in every mode. Within a tick each
-/// [`DamageKind`] takes only its strongest hit; different kinds add up. Hits land at once: a stronger one
-/// later in the tick adds the difference. Direct hits, falls and a shot's own blast are not part of it.
-pub const DAMAGE_TICK: u32 = TICKS_PER_SECOND / 2;
-
-/// How long reactions, fire, gas and the damage of the world run after a cast or a pass, however long the
-/// player thought. While a shot is still in flight they go on, and for [`WORLD_AFTER_LANDING`] more.
-pub const WORLD_TICKS_PER_TURN: u16 = LIVE_FIELD_TICKS_PER_TURN;
-pub const WORLD_AFTER_LANDING: u16 = 60;
+/// Most damage over time a player takes until their own turn ends: everything they stand in, cells
+/// and clouds together, and statuses such as Burning at turn start. Turn-based matches only: in a
+/// Live Trial you can always walk out. Blasts, hits, falls, an Oiled coat catching fire and the
+/// tide are not part of it.
+pub const LINGER_LIMIT: u16 = 100;
 
 /// Pixels a grounded artificer walks per [`SimEvent::Footstep`].
 pub const FOOTSTEP_PX: u16 = 6;

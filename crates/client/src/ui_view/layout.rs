@@ -127,7 +127,6 @@ const TITLE: ScreenLayout = ScreenLayout {
         p("btn.party.copy_link", "party"),
         p("list.party.members", "party"),
         p("panel.party.follow", "party_follow"),
-        p("btn.party.watch", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
         p("btn.party.follow_cancel", "party_follow"),
     ],
@@ -179,7 +178,6 @@ const LOBBY: ScreenLayout = ScreenLayout {
         p("select.lobby.sudden_death", "settings"),
         p("select.lobby.sd_round", "settings"),
         p("panel.party.follow", "party_follow"),
-        p("btn.party.watch", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
         p("btn.party.follow_cancel", "party_follow"),
         p("btn.lobby.open_craft", "bottom"),
@@ -220,10 +218,8 @@ const FORGE: ScreenLayout = ScreenLayout {
         p("btn.party.open", "top"),
         p("btn.craft.duel", "top"),
         p("btn.craft.save_back", "top"),
-        p("tab.craft.book.", "books"),
-        p("btn.craft.add_book", "books"),
-        p("btn.craft.books", "books"),
-        p("readout.codex.kept", "books"),
+        p("tab.craft.preset.", "books"),
+        p("tab.craft.custom.", "books"),
         p("badge.party.code", "books"),
         p("btn.party.copy_link", "books"),
         p("list.party.members", "books"),
@@ -251,7 +247,6 @@ const FORGE: ScreenLayout = ScreenLayout {
         p("meter.craft.", "testbox"),
         p("readout.craft.", "testbox"),
         p("panel.party.follow", "party_follow"),
-        p("btn.party.watch", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
         p("btn.party.follow_cancel", "party_follow"),
     ],
@@ -302,7 +297,6 @@ const CANVAS: ScreenLayout = ScreenLayout {
         p("btn.canvas.import", "drawer"),
         p("btn.canvas.exit", "drawer"),
         p("panel.party.follow", "party_follow"),
-        p("btn.party.watch", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
         p("btn.party.follow_cancel", "party_follow"),
     ],
@@ -352,7 +346,6 @@ const WARDROBE: ScreenLayout = ScreenLayout {
         p("readout.wardrobe.inks", "inks"),
         p("palette.wardrobe.custom.", "inks"),
         p("panel.party.follow", "party_follow"),
-        p("btn.party.watch", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
         p("btn.party.follow_cancel", "party_follow"),
     ],
@@ -377,7 +370,6 @@ const HUD: ScreenLayout = ScreenLayout {
     regions: &[
         r("world", [0.0, 0.0, 100.0, 100.0], Flow::Column, false),
         rc("top", [22.0, 1.0, 56.0, -1.0], Flow::Row, false),
-        r("watch", [80.0, 9.0, 19.0, -1.0], Flow::Column, false),
         r("pause", [80.0, 1.0, 19.0, -1.0], Flow::Row, false),
         r("wizards", [1.0, 1.0, 20.0, -1.0], Flow::Column, true),
         rc("alerts", [30.0, 10.5, 40.0, -1.0], Flow::Column, false),
@@ -401,9 +393,6 @@ const HUD: ScreenLayout = ScreenLayout {
         p("hud.wind.vane", "top"),
         p("hud.net.transport", "pause"),
         p("btn.practice.return_lab", "pause"),
-        p("btn.hud.watchers", "watch"),
-        p("btn.hud.leave", "watch"),
-        p("btn.hud.follow", "watch"),
         p("btn.hud.pause", "pause"),
         g("hud.artificer.", "wizards"),
         p("badge.hud.", "alerts"),
@@ -421,7 +410,6 @@ const HUD: ScreenLayout = ScreenLayout {
         p("select.sandbox.", "sandbox"),
         p("btn.sandbox.", "sandbox"),
         p("panel.party.follow", "party_follow"),
-        p("btn.party.watch", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
         p("btn.party.follow_cancel", "party_follow"),
     ],
@@ -464,7 +452,6 @@ const TITLE_COMPACT: ScreenLayout = ScreenLayout {
         p("btn.party.copy_link", "party"),
         p("list.party.members", "party"),
         p("panel.party.follow", "party_follow"),
-        p("btn.party.watch", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
         p("btn.party.follow_cancel", "party_follow"),
         p("badge.title.", "corner"),
@@ -503,11 +490,11 @@ const LOBBY_COMPACT: ScreenLayout = ScreenLayout {
         p("badge.lobby.room_code", "top"),
         p("btn.lobby.copy_link", "top"),
         p("badge.lobby.transport", "top"),
+        p("badge.lobby.map_syncing", "top"),
+        p("badge.lobby.peer_dropped", "top"),
         p("btn.party.open", "top"),
         p("btn.lobby.add_bot", "top"),
         p("list.lobby.players", "players"),
-        p("badge.lobby.map_syncing", "players"),
-        p("badge.lobby.peer_dropped", "players"),
         g("btn.lobby.team.", "players"),
         g("select.lobby.spellbook.", "players"),
         g("badge.lobby.ready.", "players"),
@@ -526,7 +513,6 @@ const LOBBY_COMPACT: ScreenLayout = ScreenLayout {
         p("select.lobby.sudden_death", "settings"),
         p("select.lobby.sd_round", "settings"),
         p("panel.party.follow", "party_follow"),
-        p("btn.party.watch", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
         p("btn.party.follow_cancel", "party_follow"),
         p("btn.lobby.open_craft", "bottom"),
@@ -561,7 +547,6 @@ const FORGE_COMPACT: ScreenLayout = ScreenLayout {
         p("btn.craft.combos", "top"),
         p("btn.craft.export", "top"),
         p("btn.craft.import", "top"),
-        p("select.craft.more", "top"),
         p("btn.party.open", "top"),
         p("btn.craft.duel", "top"),
         p("btn.craft.save_back", "top"),
@@ -581,15 +566,13 @@ const FORGE_COMPACT: ScreenLayout = ScreenLayout {
         p("readout.craft.", "left"),
         p("err.craft.", "left"),
         p("err.import.", "left"),
-        p("tab.craft.book.", "left"),
-        p("btn.craft.add_book", "left"),
-        p("btn.craft.books", "left"),
+        p("tab.craft.preset.", "left"),
+        p("tab.craft.custom.", "left"),
         p("canvas.craft.testbox", "left"),
         p("select.craft.mat_param", "left"),
         p("filter.craft.category.", "right"),
         p("card.craft.rune.", "right"),
         p("panel.party.follow", "party_follow"),
-        p("btn.party.watch", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
         p("btn.party.follow_cancel", "party_follow"),
     ],
@@ -617,7 +600,6 @@ const EDITOR_GATE_COMPACT: ScreenLayout = ScreenLayout {
         p("btn.wardrobe.edit", "gate"),
         p("btn.wardrobe.save_back", "gate"),
         p("panel.party.follow", "party_follow"),
-        p("btn.party.watch", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
         p("btn.party.follow_cancel", "party_follow"),
     ],
@@ -630,7 +612,6 @@ const HUD_COMPACT: ScreenLayout = ScreenLayout {
         r("world", [0.0, 0.0, 100.0, 100.0], Flow::Column, false),
         r("wizards", [0.8, 1.5, 20.0, -1.0], Flow::Column, true),
         rc("top", [21.5, 1.5, 57.0, -1.0], Flow::Row, false),
-        r("watch", [79.0, 15.0, 20.0, -1.0], Flow::Column, false),
         r("pause", [79.0, 1.5, 20.0, -1.0], Flow::Row, false),
         rc("alerts", [26.0, 12.0, 48.0, -1.0], Flow::Column, false),
         r("pad", [1.0, 68.0, 16.0, -1.0], Flow::Column, false),
@@ -655,9 +636,6 @@ const HUD_COMPACT: ScreenLayout = ScreenLayout {
         p("hud.wind.vane", "top"),
         p("hud.net.transport", "pause"),
         p("btn.practice.return_lab", "pause"),
-        p("btn.hud.watchers", "watch"),
-        p("btn.hud.leave", "watch"),
-        p("btn.hud.follow", "watch"),
         p("btn.hud.pause", "pause"),
         g("hud.artificer.", "wizards"),
         p("btn.hud.touch.cancel_cast", "alerts"),
@@ -680,7 +658,6 @@ const HUD_COMPACT: ScreenLayout = ScreenLayout {
         p("select.sandbox.", "sandbox"),
         p("btn.sandbox.", "sandbox"),
         p("panel.party.follow", "party_follow"),
-        p("btn.party.watch", "party_follow"),
         p("btn.party.follow_now", "party_follow"),
         p("btn.party.follow_cancel", "party_follow"),
     ],
@@ -802,12 +779,10 @@ pub fn place_modal(id: &QaId) -> Placement {
         ("tabs", 0)
     } else if s == "readout.settings.credits" {
         ("footer", 0)
-    } else if s == "readout.settings.instant_movement" || s == "readout.create.mode" {
-        ("body", 2) // under its toggle or list
+    } else if s == "readout.settings.instant_movement" {
+        ("body", 2) // under its toggle
     } else if s == "btn.party.leave" {
         ("footer", 2) // after Close, never beside the button that plays
-    } else if s == "btn.party.follow_cancel" {
-        ("footer", 0) // before Join room; the buttons after it keep their places
     } else if s.starts_with("btn.") && !s.starts_with("btn.profile.") && FOOTER.contains(&last) {
         ("footer", 1)
     } else {
@@ -1065,8 +1040,6 @@ mod tests {
         };
         assert_eq!(order("btn.party.play"), order("btn.party.close"));
         assert!(order("btn.party.close") < order("btn.party.leave"));
-        assert!(order("btn.party.follow_cancel") < order("btn.party.play"));
-        assert_eq!(order("btn.party.follow_cancel").0, "footer");
         assert_eq!(
             id_order("tab.craft.spell.10", "tab.craft.spell.9"),
             core::cmp::Ordering::Greater

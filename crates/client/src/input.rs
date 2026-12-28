@@ -335,14 +335,7 @@ impl Default for LocalInput {
 
 impl LocalInput {
     pub fn spell_armed(&self) -> bool {
-        self.armed_slot().is_some()
-    }
-
-    pub fn armed_slot(&self) -> Option<u8> {
-        match self.armed {
-            CastSelection::Spell(slot) => Some(slot),
-            _ => None,
-        }
+        matches!(self.armed, CastSelection::Spell(_))
     }
 
     /// A new selection owns only gestures begun after the change. Never consume

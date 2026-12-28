@@ -447,36 +447,7 @@ impl PendingLeave {
     }
 }
 
-// Credentials stay in memory and are scoped to one party session. The
-// room session independently checks room and outstanding nonce on return.
-pub(crate) fn watch_ticket(room: proto::RoomCode, ticket: proto::WatchTicket) {
-    PARTY.with(|p| {
-        let mut p = p.borrow_mut();
-        if p.announced.as_ref() == Some(&room) {
-            p.offer = Some((room, ticket));
-        }
-    });
-}
-pub(crate) fn ticket_refused(room: &proto::RoomCode) {
-    PARTY.with(|p| {
-        let mut p = p.borrow_mut();
-        if p.announced.as_ref() == Some(room) {
-            p.announced = None;
-            p.offer = None;
-            #[cfg(target_arch = "wasm32")]
-            web::party_store_room("", "");
-        }
-    });
-}
-pub(crate) fn challenge(room: proto::RoomCode, nonce: [u8; 16]) {
-    PARTY.with(|p| p.borrow_mut().request = Some((room, nonce, None)));
-}
 struct PartyRuntime {
-    next_offer: u64,
-    next_ticket: u64,
-    announced: Option<proto::RoomCode>,
-    offer: Option<(proto::RoomCode, proto::WatchTicket)>,
-    request: Option<(proto::RoomCode, [u8; 16], Option<u64>)>,
     creating_name: Option<String>,
     session: Option<PartySession<AnyTransport>>,
     pending_leave: Option<PendingLeave>,
@@ -493,11 +464,6 @@ struct PartyRuntime {
 impl PartyRuntime {
     fn new() -> PartyRuntime {
         PartyRuntime {
-            next_offer: 0,
-            next_ticket: 0,
-            announced: None,
-            offer: None,
-            request: None,
             creating_name: None,
             session: None,
             pending_leave: None,
@@ -572,9 +538,6 @@ impl PartyRuntime {
 
     fn start_create(&mut self, name: String) {
         self.switch_from = None;
-        self.announced = None;
-        self.offer = None;
-        self.request = None;
         if let Some(mut old) = self.session.take() {
             old.leave();
         }
@@ -592,15 +555,6 @@ impl PartyRuntime {
         secret: Option<PartySecret>,
         raw_now: u64,
     ) {
-        self.announced = None;
-        #[cfg(target_arch = "wasm32")]
-        if token.is_some() {
-            self.announced = proto::normalize_activity_room_code(&web::party_creator_room(&code.0));
-        }
-        self.next_ticket = 0;
-        self.next_offer = 0;
-        self.request = None;
-        self.offer = None;
         if let Some(mut old) = self.session.take() {
             old.leave();
         }
@@ -688,9 +642,6 @@ impl PartyRuntime {
     }
 
     fn leave(&mut self) {
-        self.announced = None;
-        self.request = None;
-        self.offer = None;
         self.switch_from = None;
         self.creating_name = None;
         if let Some(mut s) = self.session.take() {
@@ -730,12 +681,6 @@ impl PartyRuntime {
                     PartyOp::SetName(n) => s.set_name(n.clone()),
                     PartyOp::SetPresence(p) => s.set_presence(*p),
                     PartyOp::AnnounceGame { room, replacing } => {
-                        self.announced = Some(room.clone());
-                        #[cfg(target_arch = "wasm32")]
-                        web::party_store_room(&s.code().0, &room.0);
-                        self.next_ticket = 0;
-                        self.next_offer = 0;
-                        self.offer = None;
                         s.announce_activity(ActivityKind::Game, room.clone(), replacing.clone())
                     }
                     PartyOp::ClearGame { room } => {
@@ -791,37 +736,6 @@ impl PartyRuntime {
                 s.on_hidden(now.saturating_sub(self.hidden_idle_ms));
             }
             s.pump(now);
-            if let Some(room) = &self.announced
-                && s.party()
-                    .is_some_and(|p| p.game.as_ref() == Some(room) && !p.watchable)
-            {
-                let ask = self.offer.is_none() && now >= self.next_ticket;
-                let playing = crate::play::creator_room(room, ask);
-                if ask {
-                    self.next_ticket = now.saturating_add(10_000);
-                }
-                if playing
-                    && now >= self.next_offer
-                    && let Some((code, ticket)) = &self.offer
-                    && room == code
-                    && s.offer_watch(room.clone(), ticket.clone()).is_ok()
-                {
-                    self.next_offer = now.saturating_add(10_000);
-                }
-            }
-            if self
-                .request
-                .as_ref()
-                .is_some_and(|(room, nonce, _)| !crate::play::watch_request_current(room, *nonce))
-            {
-                self.request = None;
-            }
-            if let Some((room, nonce, last)) = &mut self.request
-                && last.is_none_or(|t| now.saturating_sub(t) >= 5000)
-                && s.sign_watch(room.clone(), *nonce).is_ok()
-            {
-                *last = Some(now);
-            }
             self.collect_session_events(now);
         }
 
@@ -915,30 +829,6 @@ impl PartyRuntime {
 
         for ev in events {
             match ev {
-                PartyEvent::WatchProof {
-                    room,
-                    nonce,
-                    member,
-                    name,
-                    mac,
-                } => {
-                    if self
-                        .request
-                        .as_ref()
-                        .is_some_and(|(r, n, _)| *r == room && *n == nonce)
-                    {
-                        self.request = None;
-                        crate::play::answer_watch(&room, nonce, member, name, mac);
-                    }
-                }
-                PartyEvent::Error(PartyErrorCode::RateLimited) if self.request.is_some() => {
-                    crate::play::watch_busy()
-                }
-                PartyEvent::Error(PartyErrorCode::CannotWatch) => {
-                    if self.request.take().is_some() {
-                        self.push_event(PartyUiEvent::Error(PartyErrorCode::CannotWatch));
-                    }
-                }
                 PartyEvent::Welcome { member_id, state } => {
                     save_creds = true;
                     self.push_event(PartyUiEvent::Welcome {
@@ -950,10 +840,6 @@ impl PartyRuntime {
                     self.push_event(PartyUiEvent::State(Box::new(state)));
                 }
                 PartyEvent::CodeRotated { code } => {
-                    #[cfg(target_arch = "wasm32")]
-                    if let Some(room) = &self.announced {
-                        web::party_store_room(&code.0, &room.0);
-                    }
                     save_creds = true;
                     self.push_event(PartyUiEvent::CodeRotated { code });
                 }
@@ -1206,19 +1092,6 @@ fn pump_party_into_ui(
             boot.done = true;
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    crate::ui_view::core::with(|c| {
-        if c.mode == Mode::Real
-            && let Some(p) = c.shell.model.party()
-            && c.shell.model.party_conn() == ui::PartyConnStatus::Connected
-        {
-            let resume = web::party_resume_watch();
-            if !resume.is_empty() && p.watchable && p.game.as_ref().is_some_and(|g| g.0 == resume) {
-                c.act(UiAction::ResumeWatch);
-            }
-        }
-        web::party_watching(c.shell.model.watching_room().unwrap_or(""));
-    });
     let actions = crate::ui_view::core::with(|c| {
         if c.mode != Mode::Real {
             return Vec::new();
@@ -1272,10 +1145,6 @@ mod web {
         fn party_now_ms() -> f64;
         fn party_idle_ms() -> f64;
         pub(super) fn party_is_hidden() -> bool;
-        pub(super) fn party_watching(room: &str);
-        pub(super) fn party_resume_watch() -> String;
-        pub(super) fn party_store_room(party: &str, room: &str);
-        pub(super) fn party_creator_room(party: &str) -> String;
         pub(super) fn party_is_suspended() -> bool;
         fn party_origin() -> String;
         fn party_take_url_invite() -> String;

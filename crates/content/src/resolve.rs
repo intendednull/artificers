@@ -128,13 +128,10 @@ fn resolve_start(
         })
         .collect();
 
-    let mut level = level.to_sim();
-    // A different compression of the same cells is still a different blob.
-    level.piece_set = level.piece_set.filter(|&key| key == start.level);
     Ok(MatchInit {
         seed: start.seed,
         config: start.config.clone(),
-        level,
+        level: level.to_sim(),
         seats,
     })
 }

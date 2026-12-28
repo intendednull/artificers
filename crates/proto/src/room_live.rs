@@ -14,10 +14,7 @@ use std::collections::{BTreeMap, VecDeque};
 use serde::{Deserialize, Serialize};
 use sim::{MatchMode, SeatId, SeatStart, TeamId, TickInput};
 
-use crate::history::{History, Packed};
-use crate::room::{
-    Conn, Out, Phase, Presence, RoomCore, Seat, empty_spellbook, err, new_seat, send_blob,
-};
+use crate::room::{Conn, Out, Phase, RoomCore, Seat, empty_spellbook, err, new_seat, send_blob};
 use crate::{
     BUNDLE_TICKS, BlobHash, ConnId, Ctl, ErrorCode, Frames, LIVE_HASH_INTERVAL_TICKS,
     LIVE_REPLAY_PAGE_ENTRIES, LevelAck, LiveHash, LogEntry, MAX_SEAT_QUEUE_TICKS, MAX_SEATS,
@@ -217,17 +214,13 @@ pub(crate) struct LiveLogItem {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct LiveHashBucket {
-    pub votes: Vec<(SeatToken, u64, Option<sim::Outcome>)>,
+    pub votes: Vec<(SeatToken, u64, bool)>,
     #[serde(skip)]
-    pub checks: Vec<(ConnId, u64, Option<sim::Outcome>)>,
-    #[serde(skip)]
-    pub tallies: Vec<(SeatToken, crate::LiveTally)>,
+    pub checks: Vec<(ConnId, u64, bool)>,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct ActiveSnapshot {
-    buffer: Vec<u8>,
-    state_hash: Option<u64>,
     pub transfer_id: u32,
     pub donor: ConnId,
     pub tick: u32,
@@ -259,7 +252,6 @@ pub(crate) struct CompletedSnapshot {
 /// Live Trial and Open-Session Sandbox room state (`Phase::Live`).
 #[derive(Clone, Debug)]
 pub(crate) struct LivePlay {
-    pages: Option<Pages>,
     pub open_session: bool,
     pub epoch: u32,
     /// Wall-clock ms when `tick == 0` of the current epoch started.
@@ -269,7 +261,7 @@ pub(crate) struct LivePlay {
     /// Next canonical `Seq` to assign (monotonically increasing across epochs).
     pub next_seq: Seq,
     /// Bounded 10,800-tick (default) input log ring.
-    pub ring: History,
+    pub ring: VecDeque<LiveLogItem>,
     /// Per-seat input queues (indexed by `SeatId.0`).
     pub queues: [SeatInputQueue; MAX_SEATS as usize],
     /// Dynamic `Ctl` events (`SeatJoined`, `SeatLeft`) queued for the next bundle.
@@ -295,7 +287,6 @@ pub(crate) struct LivePlay {
     pub pending_split_restart: bool,
     /// Current epoch's initial `MatchStart` template (used when restarting epochs).
     pub epoch_seed: u64,
-    pub presence: Presence,
 }
 
 /// Handoff-serialisable subset of [`LivePlay`] (active ephemeral snapshot transfers restart cleanly
@@ -307,12 +298,11 @@ pub(crate) struct HandoffLive {
     pub elapsed_ms: u64,
     pub next_bundle_tick: u32,
     pub next_seq: Seq,
-    pub ring: Packed,
+    pub ring: Vec<LiveLogItem>,
     pub queues: Vec<SeatInputQueue>,
     pub pending_ctl: Vec<Ctl>,
     pub canon_hashes: Vec<(u32, u64)>,
     pub epoch_seed: u64,
-    pub presence: Presence,
 }
 
 impl LivePlay {
@@ -329,7 +319,7 @@ impl LivePlay {
             start_ms: now,
             next_bundle_tick: 0,
             next_seq,
-            ring: History::default(),
+            ring: VecDeque::new(),
             queues: core::array::from_fn(|_| SeatInputQueue::default()),
             pending_ctl: Vec::new(),
             hash_buckets: BTreeMap::new(),
@@ -337,13 +327,11 @@ impl LivePlay {
             next_transfer_id: 1,
             active_snapshot: None,
             last_completed_snapshot: None,
-            pages: None,
             waiting_snapshot: Vec::new(),
             last_snapshot_req_ms: None,
             last_epoch_restart_ms: None,
             pending_split_restart: false,
             epoch_seed,
-            presence: Presence::default(),
         }
     }
 
@@ -354,12 +342,11 @@ impl LivePlay {
             elapsed_ms: now.saturating_sub(self.start_ms),
             next_bundle_tick: self.next_bundle_tick,
             next_seq: self.next_seq,
-            ring: self.ring.read(Clone::clone),
+            ring: self.ring.iter().cloned().collect(),
             queues: self.queues.to_vec(),
             pending_ctl: self.pending_ctl.clone(),
             canon_hashes: self.canon_hashes.iter().map(|(&k, &v)| (k, v)).collect(),
             epoch_seed: self.epoch_seed,
-            presence: self.presence,
         }
     }
 
@@ -371,7 +358,7 @@ impl LivePlay {
             return None;
         }
         let max_entries = ((ring_ticks / BUNDLE_TICKS).max(1) as usize) + 2;
-        if h.ring.len > max_entries {
+        if h.ring.len() > max_entries {
             return None;
         }
         let mut queues: [SeatInputQueue; MAX_SEATS as usize] =
@@ -389,7 +376,7 @@ impl LivePlay {
             start_ms: now.saturating_sub(h.elapsed_ms),
             next_bundle_tick: h.next_bundle_tick,
             next_seq: h.next_seq,
-            ring: h.ring.into(),
+            ring: h.ring.into_iter().collect(),
             queues,
             pending_ctl: h.pending_ctl,
             hash_buckets: BTreeMap::new(),
@@ -397,22 +384,22 @@ impl LivePlay {
             next_transfer_id: 1,
             active_snapshot: None,
             last_completed_snapshot: None,
-            pages: None,
             waiting_snapshot: Vec::new(),
             last_snapshot_req_ms: None,
             last_epoch_restart_ms: None,
             pending_split_restart: false,
             epoch_seed: h.epoch_seed,
-            presence: h.presence,
         })
     }
 
     pub(crate) fn ring_first_seq(&self) -> Option<Seq> {
-        self.ring.first()
+        self.ring.front().map(|i| i.seq)
     }
 
     pub(crate) fn ring_has_start_for_epoch(&self) -> bool {
-        self.ring.has_start()
+        self.ring
+            .front()
+            .is_some_and(|i| matches!(i.entry, LogEntry::Start(_) | LogEntry::OpenStart { .. }))
     }
 
     /// Exact `Seq` of the first `Bundle` with `first_tick >= tick` (or `next_seq` if not closed yet).
@@ -425,12 +412,18 @@ impl LivePlay {
         if tick > self.next_bundle_tick {
             return (!self.open_session).then_some(self.next_seq);
         }
-        let delta = self.next_bundle_tick - tick;
-        if !delta.is_multiple_of(BUNDLE_TICKS) {
-            return None;
+        for item in &self.ring {
+            if let LogEntry::Bundle { first_tick, .. } = item.entry
+                && first_tick >= tick
+            {
+                if first_tick == tick {
+                    return Some(item.seq);
+                }
+                // Oldest bundle in ring is strictly after `tick` -> `tick` was evicted.
+                return None;
+            }
         }
-        let seq = self.next_seq.checked_sub(delta / BUNDLE_TICKS)?;
-        (seq >= self.ring.first()?).then_some(seq)
+        None
     }
 
     pub(crate) fn next_hash_tick(&self) -> u32 {
@@ -478,14 +471,11 @@ impl RoomCore {
         room.prepare_open_blobs();
         let mut live = LivePlay::new(true, 1, now, 0, start.seed);
         let entry = LogEntry::OpenStart { epoch: 1, start };
-        live.ring.push(
-            &LiveLogItem {
-                seq: 0,
-                tick: 0,
-                entry,
-            },
-            1,
-        );
+        live.ring.push_back(LiveLogItem {
+            seq: 0,
+            tick: 0,
+            entry,
+        });
         live.next_seq = 1;
         room.phase = Phase::Live(Box::new(live));
         room
@@ -509,16 +499,11 @@ impl RoomCore {
         }
     }
 
-    /// Milliseconds until the next Live / Open-Session bundle closes or the next replay portion
-    /// is due (`None` when idle outside live mode).
+    /// Milliseconds until the next Live / Open-Session bundle closes (`None` outside live mode).
+    /// Relay room tasks use this to wake at the 30 Hz bundle cadence instead of 100 ms.
     pub fn next_wake_ms(&self, now: u64) -> Option<u64> {
-        let replaying = matches!(&self.phase,Phase::Live(l) if l.pages.is_some())
-            || self
-                .conns
-                .iter()
-                .any(|c| !c.files.is_empty() || c.replay_next_seq.is_some());
         let Phase::Live(l) = &self.phase else {
-            return replaying.then_some(LIVE_REPLAY_WAKE_MS);
+            return None;
         };
         let target_ticks = u64::from(l.next_bundle_tick).saturating_add(u64::from(BUNDLE_TICKS));
         // Ceiling division: smallest `dt` such that `dt * 60 >= target_ticks * 1000`.
@@ -526,7 +511,7 @@ impl RoomCore {
             .start_ms
             .saturating_add((target_ticks.saturating_mul(1000)).div_ceil(60));
         let bundle_wake = target_ms.saturating_sub(now);
-        if replaying {
+        if self.conns.iter().any(|c| c.replay_next_seq.is_some()) {
             Some(bundle_wake.min(LIVE_REPLAY_WAKE_MS))
         } else {
             Some(bundle_wake)
@@ -581,8 +566,6 @@ impl RoomCore {
             seats,
         };
         self.phase = Phase::Live(Box::new(LivePlay::new(false, 1, now, 0, seed)));
-        self.attach_history();
-        self.delay.record(now, 1);
         self.append_live(0, LogEntry::Start(start), out);
         self.broadcast_lobby(out);
     }
@@ -626,7 +609,6 @@ impl RoomCore {
         };
         self.prepare_open_blobs();
         self.phase = Phase::Live(Box::new(LivePlay::new(true, 1, now, 0, seed)));
-        self.attach_history();
         self.append_live(0, LogEntry::OpenStart { epoch: 1, start }, out);
         self.broadcast_lobby(out);
     }
@@ -668,22 +650,26 @@ impl RoomCore {
             _ => return,
         };
 
-        // Epoch resets clear the ring but keep sequence numbers increasing. A fresh
-        // open join starts at this epoch's OpenStart. A cursor ahead of the room
-        // cannot safely resume either. Treat it as a fresh join so a short epoch
-        // can use its own log without an unnecessary snapshot or restart.
-        let fresh_join =
-            resume_seq.is_none() || (open_session && resume_seq.is_some_and(|s| s >= next_seq));
-        let want_from = if open_session && fresh_join && has_start {
-            ring_first.unwrap_or(0)
-        } else {
-            resume_seq.map_or(0, |s| s.saturating_add(1)).min(next_seq)
+        let mut conn = Conn {
+            id: from,
+            role,
+            name: name.clone(),
+            token: None,
+            last_heard: now,
+            bucket: u64::from(self.cfg.rate.burst) * 1000,
+            refilled: now,
+            live_buckets: [(u64::from(self.cfg.live_rate.burst) * 1000, now); MAX_SEATS as usize],
+            limited: false,
+            syncing_snapshot: false,
+            replay_next_seq: None,
+            hidden_since: None,
+            snapshot_rejects: 0,
+            ejected: false,
+            bad_donor: false,
+            rejected_donors: Vec::new(),
+            uploads: Vec::new(),
+            staged_skin: None,
         };
-        let in_ring = match ring_first {
-            Some(first) => want_from >= first && (want_from > 0 || has_start),
-            None => want_from == next_seq,
-        };
-        let mut conn = self.new_conn(now, from, role, name.clone());
 
         match role {
             Role::Spectator => {
@@ -700,13 +686,6 @@ impl RoomCore {
                 if let Some(tok) = token {
                     let known = self.seats.iter().any(|s| s.token.as_ref() == Some(&tok));
                     if known {
-                        // Check the cursor before taking over a working seat.
-                        if !open_session && !in_ring {
-                            // This page discards its token on refusal. End the grace
-                            // only for its abandoned seats, never a working tab.
-                            self.retire_trial_seats(|s| s.token.as_ref() == Some(&tok));
-                            return refuse(out, ErrorCode::InProgress);
-                        }
                         // Close ALL existing connections holding this token (even if their seat
                         // already left in Live Trial) before admitting the new connection.
                         let mut old: Vec<ConnId> = self
@@ -770,14 +749,26 @@ impl RoomCore {
             }
         }
 
-        // A returning trial player can replay from Start at any age.
-        // Keep the Lab's shortcut through a donor for long sessions.
-        let needs_snapshot = if !open_session && role == Role::Player {
-            false
-        } else if fresh_join {
-            !has_start || cur_tick >= self.cfg.fast_forward_max_ticks
+        // Epoch resets clear the ring but keep sequence numbers increasing. A fresh
+        // open join starts at this epoch's OpenStart. A cursor ahead of the room
+        // cannot safely resume either. Treat it as a fresh join so a short epoch
+        // can use its own log without an unnecessary snapshot or restart.
+        let fresh =
+            resume_seq.is_none() || (open_session && resume_seq.is_some_and(|s| s >= next_seq));
+        let want_from = if open_session && fresh && has_start {
+            ring_first.unwrap_or(0)
         } else {
+            resume_seq.map_or(0, |s| s.saturating_add(1)).min(next_seq)
+        };
+        let in_ring = match ring_first {
+            Some(first) => want_from >= first && (want_from > 0 || has_start),
+            None => want_from == next_seq,
+        };
+        let needs_snapshot = if !fresh {
             !in_ring
+        } else {
+            // Fresh join: fast-forward when under `fast_forward_max_ticks` and start is still in ring.
+            !(cur_tick < self.cfg.fast_forward_max_ticks && has_start)
         };
 
         self.cfg.sim_id.get_or_insert(sim_id);
@@ -798,7 +789,6 @@ impl RoomCore {
                 token: out_token,
                 lobby: self.lobby(),
                 log_from,
-                log_end: next_seq,
             },
         ));
         let before = out.len();
@@ -809,11 +799,7 @@ impl RoomCore {
             if let Some(level) = self.level
                 && let Some(bytes) = self.stored_blob(level)
             {
-                if self.paged {
-                    self.conns[pos].files.push_back(level);
-                } else {
-                    send_blob(out, from, level, bytes);
-                }
+                send_blob(out, from, level, bytes);
                 sent.push(level);
             }
             for hash in self
@@ -827,49 +813,31 @@ impl RoomCore {
                         .stored_blob(hash)
                         .filter(|b| b.len() <= crate::room::MAX_OPEN_SKIN_BYTES)
                 {
-                    if self.paged {
-                        self.conns[pos].files.push_back(hash);
-                    } else {
-                        send_blob(out, from, hash, bytes);
-                    }
+                    send_blob(out, from, hash, bytes);
                     sent.push(hash);
                 }
             }
         } else if resume_seq.is_none() || needs_snapshot {
             for (hash, bytes) in &self.blobs {
-                if self.paged {
-                    self.conns[pos].files.push_back(*hash);
-                } else {
-                    send_blob(out, from, *hash, bytes);
-                }
+                send_blob(out, from, *hash, bytes);
             }
         }
         let blob_frames = out.len().saturating_sub(before);
-        if needs_snapshot && self.paged {
-            self.conns[pos].snapshot_after_files = true;
-        } else if needs_snapshot {
+        if needs_snapshot {
             self.enqueue_snapshot_joiner(now, from, Vec::new(), false, out);
-        } else if !self.paged && want_from < next_seq {
+        } else if want_from < next_seq {
             // Page the initial catch-up burst so Hello never overflows the relay's 256-frame
             // per-socket queue. Remaining entries stream in `tick_live`.
             let init_budget = LIVE_REPLAY_PAGE_ENTRIES.saturating_sub(blob_frames).max(1);
             self.pump_replay_for_conn(now, from, init_budget, out);
         }
-        if !open_session && self.conns.iter().any(|c| c.delayed) {
-            out.push(Out::Send(from, self.watchers()));
-        }
         self.broadcast_lobby_except(from, out);
     }
 
     /// Emits up to `budget` queued live-log replay entries for `conn` in strict `Seq` order.
-    /// Only open sessions can restore an evicted cursor from a donor snapshot.
-    pub(crate) fn pump_replay_for_conn(
-        &mut self,
-        now: u64,
-        conn: ConnId,
-        budget: usize,
-        out: &mut Vec<Out>,
-    ) {
+    /// If the ring evicted `conn`'s cursor while it was catching up, transitions `conn` cleanly
+    /// onto the Donor Snapshot Join path.
+    fn pump_replay_for_conn(&mut self, now: u64, conn: ConnId, budget: usize, out: &mut Vec<Out>) {
         if budget == 0 {
             return;
         }
@@ -879,34 +847,40 @@ impl RoomCore {
         let Some(cursor) = self.conns[ci].replay_next_seq else {
             return;
         };
-        let Phase::Live(l) = &self.phase else { return };
-        if cursor >= l.next_seq {
-            self.conns[ci].replay_next_seq = None;
-            return;
-        }
-        let Some(items) = l.ring.portion(cursor, l.next_seq, budget) else {
-            if !l.open_session {
-                // A page already welcomed treats a missing room as final.
-                err(out, conn, ErrorCode::RoomNotFound);
-                out.push(Out::Close(conn));
-                self.drop_conn(now, now, conn, out);
-                return;
+        let (items, new_cursor, evicted) = match &self.phase {
+            Phase::Live(l) => {
+                if cursor >= l.next_seq {
+                    (Vec::new(), None, false)
+                } else if l.ring_first_seq().is_none_or(|first| cursor < first) {
+                    (Vec::new(), None, true)
+                } else {
+                    let mut batch = Vec::with_capacity(budget.min(l.ring.len()));
+                    let mut next = cursor;
+                    for item in &l.ring {
+                        if item.seq < next {
+                            continue;
+                        }
+                        if batch.len() >= budget {
+                            break;
+                        }
+                        batch.push((item.seq, item.entry.clone()));
+                        next = item.seq.saturating_add(1);
+                    }
+                    let remaining = (next < l.next_seq).then_some(next);
+                    (batch, remaining, false)
+                }
             }
+            _ => return,
+        };
+        if evicted {
             self.conns[ci].replay_next_seq = None;
             self.conns[ci].syncing_snapshot = true;
             self.enqueue_snapshot_joiner(now, conn, Vec::new(), false, out);
             return;
-        };
-        let next = cursor.saturating_add(items.len() as Seq);
-        self.conns[ci].replay_next_seq = (next < l.next_seq).then_some(next);
-        for item in items {
-            out.push(Out::Send(
-                conn,
-                ServerMsg::Log {
-                    seq: item.seq,
-                    entry: item.entry,
-                },
-            ));
+        }
+        self.conns[ci].replay_next_seq = new_cursor;
+        for (seq, entry) in items {
+            out.push(Out::Send(conn, ServerMsg::Log { seq, entry }));
         }
     }
 
@@ -956,10 +930,28 @@ impl RoomCore {
                 self.leave_open_seat(now, s, out);
             }
         } else {
-            let grace = self.cfg.away_grace_ms;
-            self.retire_trial_seats(|s| {
-                s.gone_since.is_some_and(|t| now.saturating_sub(t) >= grace)
-            });
+            // Live Trial away-grace seat removal (same 120 s / 10 s rule as Turn-Based).
+            // `SeatLeft` is NEVER dropped.
+            let mut left = Vec::new();
+            for i in 0..self.seats.len() {
+                let s = &self.seats[i];
+                if !s.out
+                    && s.s.owner.is_none()
+                    && s.gone_since
+                        .is_some_and(|t| now.saturating_sub(t) >= self.cfg.away_grace_ms)
+                {
+                    self.seats[i].out = true;
+                    left.push(SeatId(i as u8));
+                }
+            }
+            if !left.is_empty()
+                && let Phase::Live(l) = &mut self.phase
+            {
+                for seat in left {
+                    l.queues[usize::from(seat.0)].reset();
+                    l.pending_ctl.push(Ctl::SeatLeft(seat));
+                }
+            }
         }
 
         // 1.5 Deferred open-session hash-split epoch restart once the 10 s cooldown expires.
@@ -1001,9 +993,7 @@ impl RoomCore {
         let replaying: Vec<ConnId> = self
             .conns
             .iter()
-            .filter(|c| {
-                !self.paged && !c.delayed && c.files.is_empty() && c.replay_next_seq.is_some()
-            })
+            .filter(|c| c.replay_next_seq.is_some())
             .map(|c| c.id)
             .collect();
         for cid in replaying {
@@ -1018,7 +1008,6 @@ impl RoomCore {
 
         // 5. Prune expired completed-snapshot record.
         if let Phase::Live(l) = &mut self.phase
-            && l.pages.is_none()
             && l.last_completed_snapshot
                 .as_ref()
                 .is_some_and(|c| now.saturating_sub(c.completed_at) >= COMPLETED_SNAPSHOT_KEEP_MS)
@@ -1028,7 +1017,6 @@ impl RoomCore {
     }
 
     fn close_live_bundle(&mut self, now: u64, out: &mut Vec<Out>) {
-        let present = self.player_connections() > 0;
         let num_slots = self.seats.len().clamp(1, usize::from(MAX_SEATS));
         let active_mask: [bool; MAX_SEATS as usize] =
             core::array::from_fn(|i| self.seats.get(i).is_some_and(|s| !s.out));
@@ -1038,9 +1026,6 @@ impl RoomCore {
             };
             let first_tick = l.next_bundle_tick;
             l.next_bundle_tick = l.next_bundle_tick.saturating_add(BUNDLE_TICKS);
-            if present {
-                l.presence.seen(l.next_bundle_tick);
-            }
             let ctl = std::mem::take(&mut l.pending_ctl);
             let mut inputs = Vec::with_capacity(num_slots);
             for (i, active) in active_mask.iter().enumerate().take(num_slots) {
@@ -1060,11 +1045,6 @@ impl RoomCore {
             ctl,
             inputs,
         };
-        if let Phase::Live(l) = &self.phase
-            && !l.open_session
-        {
-            self.delay.record(now, l.next_seq.saturating_add(1));
-        }
         self.append_live(first_tick, entry, out);
     }
 
@@ -1072,25 +1052,33 @@ impl RoomCore {
     /// (skipping connections currently waiting for a donor snapshot).
     pub(crate) fn append_live(&mut self, tick: u32, entry: LogEntry, out: &mut Vec<Out>) {
         let max_bundles = (self.cfg.live_log_ring_ticks / BUNDLE_TICKS).max(1) as usize;
-        let Phase::Live(l) = &mut self.phase else {
-            return;
-        };
-        let seq = l.next_seq;
-        l.next_seq = l.next_seq.saturating_add(1);
-        let cap = max_bundles + usize::from(l.next_bundle_tick <= self.cfg.live_log_ring_ticks);
-        let item = LiveLogItem { seq, tick, entry };
-        l.ring.push(&item, cap);
-        let msg = ServerMsg::Log {
-            seq,
-            entry: item.entry,
-        };
-        for c in &mut self.conns {
-            if c.delayed {
-                continue;
+        let seq = {
+            let Phase::Live(l) = &mut self.phase else {
+                return;
+            };
+            let seq = l.next_seq;
+            l.next_seq = l.next_seq.saturating_add(1);
+            l.ring.push_back(LiveLogItem {
+                seq,
+                tick,
+                entry: entry.clone(),
+            });
+            // Keep at most `max_bundles` bundles (plus the initial Start while within the ring window).
+            let cap = if l.next_bundle_tick <= self.cfg.live_log_ring_ticks
+                && l.ring_has_start_for_epoch()
+            {
+                max_bundles + 1
+            } else {
+                max_bundles
+            };
+            while l.ring.len() > cap {
+                l.ring.pop_front();
             }
-            if !c.syncing_snapshot && !c.files.is_empty() {
-                c.replay_next_seq.get_or_insert(seq);
-            } else if !c.syncing_snapshot && c.replay_next_seq.is_none() {
+            seq
+        };
+        let msg = ServerMsg::Log { seq, entry };
+        for c in &self.conns {
+            if !c.syncing_snapshot && c.replay_next_seq.is_none() {
                 out.push(Out::Send(c.id, msg.clone()));
             }
         }
@@ -1131,7 +1119,6 @@ impl RoomCore {
         if let Phase::Live(l) = &mut self.phase
             && idx < usize::from(MAX_SEATS)
         {
-            l.presence.input(idx, l.next_bundle_tick, &frames);
             l.queues[idx].push(&frames);
         }
     }
@@ -1146,13 +1133,6 @@ impl RoomCore {
         let Phase::Live(l) = &mut self.phase else {
             return;
         };
-        if lh.ended != lh.outcome.is_some()
-            || (lh.tally.is_some() && !lh.ended)
-            || (l.open_session && lh.ended)
-            || matches!(lh.outcome, Some(sim::Outcome::Win(team)) if !self.seats.iter().any(|s| s.s.team == team))
-        {
-            return err(out, from, ErrorCode::Malformed);
-        }
         // Clients run without speculation in Live mode and can never report ticks past
         // `next_bundle_tick`. Off-checkpoint `ended` reports are accepted ONLY from a seated voter
         // in Live Trial (`!open_session`), never from spectators or in open sessions.
@@ -1187,7 +1167,7 @@ impl RoomCore {
                 if let Some(bucket) = l.hash_buckets.get_mut(&lh.tick)
                     && !bucket.checks.iter().any(|(c, _, _)| *c == from)
                 {
-                    bucket.checks.push((from, lh.hash, lh.outcome));
+                    bucket.checks.push((from, lh.hash, lh.ended));
                 }
                 return;
             }
@@ -1211,10 +1191,7 @@ impl RoomCore {
                 if bucket.votes.iter().any(|(tok, _, _)| *tok == v) {
                     return;
                 }
-                if let Some(tally) = lh.tally {
-                    bucket.tallies.push((v.clone(), tally));
-                }
-                bucket.votes.push((v, lh.hash, lh.outcome));
+                bucket.votes.push((v, lh.hash, lh.ended));
             }
         }
         self.check_live_quorum(now, lh.tick, out);
@@ -1233,14 +1210,9 @@ impl RoomCore {
     }
 
     fn check_live_quorum(&mut self, now: u64, tick: u32, out: &mut Vec<Out>) {
-        let (open_session, votes, checks, tallies) = match &self.phase {
+        let (open_session, votes, checks) = match &self.phase {
             Phase::Live(l) => match l.hash_buckets.get(&tick) {
-                Some(b) => (
-                    l.open_session,
-                    b.votes.clone(),
-                    b.checks.clone(),
-                    b.tallies.clone(),
-                ),
+                Some(b) => (l.open_session, b.votes.clone(), b.checks.clone()),
                 None => return,
             },
             _ => return,
@@ -1250,11 +1222,11 @@ impl RoomCore {
         if n == 0 {
             return;
         }
-        let active_votes: Vec<(SeatToken, u64, Option<sim::Outcome>)> = votes
+        let active_votes: Vec<(SeatToken, u64, bool)> = votes
             .into_iter()
             .filter(|(v, _, _)| seated.contains(v))
             .collect();
-        let count = |val: &(u64, Option<sim::Outcome>)| {
+        let count = |val: &(u64, bool)| {
             active_votes
                 .iter()
                 .filter(|(_, h, e)| (*h, *e) == *val)
@@ -1299,9 +1271,6 @@ impl RoomCore {
                         l.pending_split_restart = true;
                     }
                 } else {
-                    self.count_trial(tick, None, None);
-                    self.disconnect_syncing(None, out);
-                    self.freeze_delayed(now);
                     self.phase = Phase::Desynced(tick);
                     self.broadcast(&ServerMsg::Desync { turn: tick }, out);
                     self.broadcast_lobby(out);
@@ -1311,13 +1280,7 @@ impl RoomCore {
         }
 
         // Strict majority reached: record canonical hash and eject dissenters.
-        let (canon_hash, outcome) = best;
-        // From somebody who voted with the majority.
-        let tally = tallies.into_iter().find(|(v, _)| {
-            let mut votes = active_votes.iter();
-            votes.any(|(w, h, e)| w == v && (*h, *e) == best)
-        });
-        let tally = tally.map(|(_, t)| t);
+        let (canon_hash, ended) = best;
         let active_donor_for_tick = if let Phase::Live(l) = &mut self.phase {
             l.pending_split_restart = false;
             l.hash_buckets.retain(|&tk, _| tk > tick);
@@ -1387,11 +1350,8 @@ impl RoomCore {
                 },
             ));
         }
-        if let Some(result) = outcome {
-            self.count_trial(tick, Some(result), tally);
-            self.disconnect_syncing(Some(result), out);
-            self.freeze_delayed(now);
-            self.phase = Phase::Over(Some(result));
+        if ended && !open_session {
+            self.phase = Phase::Over;
             self.broadcast_lobby(out);
         }
     }
@@ -1675,7 +1635,6 @@ impl RoomCore {
         // Every connected client enters the new epoch directly from tick 0 (fresh sim state).
         for c in &mut self.conns {
             c.syncing_snapshot = false;
-            c.snapshot_after_files = false;
             c.replay_next_seq = None;
             c.ejected = false;
             c.bad_donor = false;
@@ -1696,7 +1655,6 @@ impl RoomCore {
             l.hash_buckets.clear();
             l.canon_hashes.clear();
             l.last_completed_snapshot = None;
-            l.pages = None;
             l.waiting_snapshot.clear();
             l.last_epoch_restart_ms = Some(now);
             l.pending_split_restart = false;
@@ -1718,20 +1676,6 @@ impl RoomCore {
             out,
         );
         self.broadcast_lobby(out);
-    }
-
-    /// Commit the departure once, in the next canonical bundle.
-    fn retire_trial_seats(&mut self, retire: impl Fn(&Seat) -> bool) {
-        let Phase::Live(l) = &mut self.phase else {
-            return;
-        };
-        for (i, s) in self.seats.iter_mut().enumerate() {
-            if !s.out && s.s.owner.is_none() && retire(s) {
-                s.out = true;
-                l.queues[i].reset();
-                l.pending_ctl.push(Ctl::SeatLeft(SeatId(i as u8)));
-            }
-        }
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1769,7 +1713,6 @@ impl RoomCore {
     fn cleanup_conn_snapshot_state(&mut self, now: u64, id: ConnId, out: &mut Vec<Out>) {
         let donor_dropped = if let Phase::Live(l) = &mut self.phase {
             l.waiting_snapshot.retain(|c| *c != id);
-            l.stop_download(id);
             if let Some(comp) = &mut l.last_completed_snapshot {
                 comp.recipients.retain(|c| *c != id);
             }
@@ -1806,8 +1749,7 @@ impl RoomCore {
 
     fn pick_donor(&self, exclude: &[ConnId], failed: &[ConnId]) -> Option<ConnId> {
         let eligible = |c: &Conn| {
-            c.role == Role::Player
-                && !c.syncing_snapshot
+            !c.syncing_snapshot
                 && c.replay_next_seq.is_none()
                 && c.hidden_since.is_none()
                 && !c.ejected
@@ -1834,131 +1776,7 @@ impl RoomCore {
         self.conns.iter().find(|c| eligible(c)).map(|c| c.id)
     }
 
-    fn disconnect_syncing(&mut self, outcome: Option<sim::Outcome>, out: &mut Vec<Out>) {
-        self.conns.retain(|c| {
-            // Ending drops the player log. Include a reload still receiving
-            // pages or map bytes. Watchers finish on their own delayed clock.
-            if !c.delayed
-                && (c.syncing_snapshot || c.replay_next_seq.is_some() || !c.files.is_empty())
-            {
-                if let Some(outcome) = outcome {
-                    out.push(Out::Send(c.id, ServerMsg::MatchEnded { outcome }));
-                } else if self.cfg.kind != crate::RoomKind::Relay {
-                    err(out, c.id, ErrorCode::RoomNotFound);
-                }
-                // On a split let the relay player reconnect normally. The terminal
-                // Welcome + Desync distinguishes this from an individual rejection.
-                out.push(Out::Close(c.id));
-                false
-            } else {
-                true
-            }
-        });
-        for seat in &mut self.seats {
-            if seat
-                .s
-                .owner
-                .is_some_and(|id| !self.conns.iter().any(|c| c.id == id))
-            {
-                seat.s.owner = None;
-            }
-        }
-    }
-    pub(crate) fn snapshot_reservation(&self) -> usize {
-        if self.paged
-            && matches!(&self.phase,Phase::Live(l) if l.active_snapshot.is_some() || l.pages.is_some())
-        {
-            MAX_SNAPSHOT_COMPRESSED_BYTES
-        } else {
-            0
-        }
-    }
-    fn snapshot_space(&self) -> bool {
-        !self.paged
-            || self.snapshot_reservation() == 0
-                && MAX_SNAPSHOT_COMPRESSED_BYTES <= self.snapshot_limit
-    }
-    pub(crate) fn send_snapshot_portion(
-        &mut self,
-        now: u64,
-        i: usize,
-        mut frames: usize,
-        mut bytes: usize,
-        out: &mut Vec<Out>,
-    ) {
-        let Phase::Live(l) = &mut self.phase else {
-            return;
-        };
-        let Some(pages) = &mut l.pages else { return };
-        let Some(comp) = &mut l.last_completed_snapshot else {
-            return;
-        };
-        let id = self.conns[i].id;
-        let Some(offset) = pages.cursors.get_mut(&id) else {
-            return;
-        };
-        let transfer_id = comp.transfer_id;
-        if l.ring.first().is_none_or(|seq| seq > pages.tail) {
-            for recipient in pages.cursors.keys() {
-                out.push(Out::Send(
-                    *recipient,
-                    ServerMsg::SnapshotAbort { transfer_id },
-                ));
-                if !l.waiting_snapshot.contains(recipient) {
-                    l.waiting_snapshot.push(*recipient);
-                }
-            }
-            l.pages = None;
-            l.last_completed_snapshot = None;
-            return;
-        }
-        if *offset == 0 {
-            if frames < 2 || bytes < 128 + SNAPSHOT_CHUNK_BYTES {
-                return;
-            }
-            out.push(Out::Send(
-                id,
-                ServerMsg::SnapshotBegin {
-                    transfer_id,
-                    epoch: l.epoch,
-                    tick: pages.tick,
-                    tail_from_seq: pages.tail,
-                    total_len: pages.bytes.len() as u32,
-                    hash: pages.hash,
-                    state_hash: pages.state_hash,
-                },
-            ));
-            frames -= 1;
-            bytes -= 96;
-        }
-        for _ in 0..frames {
-            let end = (*offset + SNAPSHOT_CHUNK_BYTES).min(pages.bytes.len());
-            let cost = end - *offset + 32;
-            if bytes < cost {
-                break;
-            }
-            bytes -= cost;
-            out.push(Out::Send(
-                id,
-                ServerMsg::SnapshotChunk {
-                    transfer_id,
-                    offset: *offset as u32,
-                    bytes: pages.bytes[*offset..end].to_vec(),
-                },
-            ));
-            *offset = end;
-            self.conns[i].file_progress = None;
-            if end == pages.bytes.len() {
-                comp.completed_at = now;
-                self.conns[i].syncing_snapshot = false;
-                self.conns[i].replay_next_seq = Some(pages.tail);
-                l.stop_download(id);
-                break;
-            }
-        }
-    }
-
-    pub(crate) fn enqueue_snapshot_joiner(
+    fn enqueue_snapshot_joiner(
         &mut self,
         now: u64,
         conn: ConnId,
@@ -1973,32 +1791,11 @@ impl RoomCore {
                 }
             }
         }
-        if let Phase::Live(l) = &mut self.phase
-            && let Some(pages) = &mut l.pages
-            && let Some(comp) = &mut l.last_completed_snapshot
-            && !failed_donors.contains(&comp.donor)
-            && l.ring.first().is_some_and(|seq| seq <= pages.tail)
-        {
-            if !comp.recipients.contains(&conn) {
-                comp.recipients.push(conn);
-            }
-            pages.cursors.entry(conn).or_insert(0);
-            out.push(Out::Send(
-                conn,
-                ServerMsg::SnapshotPending {
-                    epoch: l.epoch,
-                    target_tick: pages.tick,
-                },
-            ));
-            return;
-        }
         let (epoch, coalesce, waiting_tick) = match &mut self.phase {
             Phase::Live(l) => {
                 if let Some(act) = &mut l.active_snapshot {
-                    let can_coalesce = (self.paged
-                        || act.begun_at.is_none()
-                            && now.saturating_sub(act.requested_at)
-                                <= self.cfg.snapshot_coalesce_ms)
+                    let can_coalesce = act.begun_at.is_none()
+                        && now.saturating_sub(act.requested_at) <= self.cfg.snapshot_coalesce_ms
                         && !failed_donors.contains(&act.donor)
                         && (!from_reject || act.from_reject);
                     if can_coalesce {
@@ -2104,7 +1901,7 @@ impl RoomCore {
                 }
                 _ => return,
             };
-        if cooldown_blocked || !self.snapshot_space() {
+        if cooldown_blocked {
             if let Phase::Live(l) = &mut self.phase {
                 for r in &recipients {
                     if !l.waiting_snapshot.contains(r) {
@@ -2158,8 +1955,6 @@ impl RoomCore {
             l.last_snapshot_req_ms = Some(now);
             let target_reached_at = (l.next_bundle_tick >= target_tick).then_some(now);
             l.active_snapshot = Some(ActiveSnapshot {
-                buffer: Vec::new(),
-                state_hash: None,
                 transfer_id: tid,
                 donor,
                 tick: target_tick,
@@ -2286,9 +2081,6 @@ impl RoomCore {
             self.failover_active_snapshot(now, !waiting_for_votes, false, out);
             return;
         }
-        if !self.snapshot_space() {
-            return;
-        }
         let ready_waiting = match &mut self.phase {
             Phase::Live(l)
                 if l.active_snapshot.is_none()
@@ -2351,10 +2143,6 @@ impl RoomCore {
                 None
             } else if let Some(tail_seq) = tail_from_seq {
                 act.begun_at = Some(now);
-                if self.paged {
-                    act.buffer = Vec::with_capacity(total_len as usize);
-                    act.state_hash = canon;
-                }
                 act.total_len = total_len;
                 act.expected_hash = hash;
                 act.received_offset = 0;
@@ -2369,9 +2157,6 @@ impl RoomCore {
             self.failover_active_snapshot(now, true, false, out);
             return;
         };
-        if self.paged {
-            return;
-        }
         let msg = ServerMsg::SnapshotBegin {
             transfer_id,
             epoch,
@@ -2422,9 +2207,6 @@ impl RoomCore {
             if !valid {
                 None
             } else {
-                if self.paged {
-                    act.buffer.extend_from_slice(&bytes);
-                }
                 act.received_offset = offset + bytes.len() as u32;
                 let done = act.received_offset == act.total_len;
                 Some((act.recipients.clone(), done))
@@ -2435,16 +2217,15 @@ impl RoomCore {
             self.failover_active_snapshot(now, true, false, out);
             return;
         };
-        if !self.paged {
-            let chunk_msg = ServerMsg::SnapshotChunk {
-                transfer_id,
-                offset,
-                bytes,
-            };
-            for &r in &recipients {
-                if self.conn_index(r).is_some() {
-                    out.push(Out::Send(r, chunk_msg.clone()));
-                }
+        // Forward chunk directly without storing snapshot bytes in relay memory.
+        let chunk_msg = ServerMsg::SnapshotChunk {
+            transfer_id,
+            offset,
+            bytes,
+        };
+        for &r in &recipients {
+            if self.conn_index(r).is_some() {
+                out.push(Out::Send(r, chunk_msg.clone()));
             }
         }
         if done {
@@ -2456,16 +2237,6 @@ impl RoomCore {
                     return;
                 };
                 let tail_from = act.tail_from_seq;
-                if self.paged {
-                    l.pages = Some(Pages {
-                        tick: act.tick,
-                        tail: tail_from,
-                        hash: act.expected_hash,
-                        state_hash: act.state_hash,
-                        bytes: act.buffer,
-                        cursors: act.recipients.iter().map(|&id| (id, 0)).collect(),
-                    });
-                }
                 let comp = CompletedSnapshot {
                     transfer_id: act.transfer_id,
                     donor: act.donor,
@@ -2476,9 +2247,6 @@ impl RoomCore {
                 l.last_completed_snapshot = Some(comp.clone());
                 (comp, tail_from)
             };
-            if self.paged {
-                return;
-            }
             for r in completed.recipients {
                 if let Some(ci) = self.conn_index(r) {
                     self.conns[ci].syncing_snapshot = false;
@@ -2559,12 +2327,6 @@ impl RoomCore {
             let Phase::Live(l) = &mut self.phase else {
                 return;
             };
-            if l.last_completed_snapshot
-                .as_ref()
-                .is_some_and(|c| c.transfer_id == transfer_id)
-            {
-                l.stop_download(from);
-            }
             if let Some(comp) = &mut l.last_completed_snapshot
                 && comp.transfer_id == transfer_id
                 && comp.recipients.contains(&from)
@@ -2703,7 +2465,6 @@ mod book_limits {
                     token: Some(SeatToken([0; 16])),
                     lobby: lobby.clone(),
                     log_from: u32::MAX,
-                    log_end: u32::MAX,
                 },
             ),
             ("LobbyState", ServerMsg::LobbyState(lobby)),
@@ -2834,480 +2595,5 @@ mod book_limits {
             },
         };
         assert!(crate::encode(&msg).len() <= crate::MAX_MSG as usize);
-    }
-}
-
-#[cfg(test)]
-mod portion_tests {
-    use super::*;
-    use crate::{ClientMsg, LobbyOp, PROTO_VERSION, RoomCode, RoomConfig, RoomKind};
-    fn table() -> RoomCore {
-        let code = RoomCode("ABC123".into());
-        let mut r = RoomCore::new(RoomConfig::new(code.clone(), RoomKind::Relay));
-        for i in 1..=5 {
-            r.handle(
-                0,
-                ConnId(i),
-                ClientMsg::Hello {
-                    proto: PROTO_VERSION,
-                    sim_id: 1,
-                    room: code.clone(),
-                    name: "Ada".into(),
-                    role: Role::Player,
-                    token: None,
-                    resume_seq: None,
-                },
-                [i as u8; 16],
-            );
-        }
-        let mut cfg = sim::MatchConfig::duel();
-        cfg.mode = MatchMode::Live;
-        r.handle(
-            1,
-            ConnId(1),
-            ClientMsg::Lobby(LobbyOp::SetConfig(cfg)),
-            [0; 16],
-        );
-        r.handle(
-            2,
-            ConnId(1),
-            ClientMsg::Lobby(LobbyOp::SetLevel(BlobHash(1))),
-            [0; 16],
-        );
-        for i in 1..=5 {
-            for op in [LobbyOp::BlobOk(BlobHash(1)), LobbyOp::SetReady(true)] {
-                r.handle(3, ConnId(i), ClientMsg::Lobby(op), [0; 16]);
-            }
-        }
-        r.handle(4, ConnId(1), ClientMsg::Lobby(LobbyOp::Start), [0; 16]);
-        assert!(r.is_live());
-        r.pace_delivery(0);
-        r.set_snapshot_limit(MAX_SNAPSHOT_COMPRESSED_BYTES);
-        r
-    }
-    fn ask(r: &mut RoomCore, id: u16, now: u64) -> Vec<Out> {
-        let i = r.conn_index(ConnId(id)).unwrap();
-        r.conns[i].syncing_snapshot = true;
-        let mut out = Vec::new();
-        r.enqueue_snapshot_joiner(now, ConnId(id), Vec::new(), false, &mut out);
-        out
-    }
-    fn upload(r: &mut RoomCore) -> (u32, Vec<u8>) {
-        let requests = ask(r, 3, 5);
-        let (transfer_id, tick) = requests
-            .iter()
-            .find_map(|o| match o {
-                Out::Send(ConnId(1), ServerMsg::SnapshotWanted { transfer_id, tick }) => {
-                    Some((*transfer_id, *tick))
-                }
-                _ => None,
-            })
-            .unwrap();
-        ask(r, 4, 6);
-        r.tick(2004);
-        let data = vec![4; MAX_SNAPSHOT_COMPRESSED_BYTES];
-        let out = r.handle(
-            2005,
-            ConnId(1),
-            ClientMsg::SnapshotBegin {
-                transfer_id,
-                tick,
-                total_len: data.len() as u32,
-                hash: BlobHash::of(&data),
-            },
-            [0; 16],
-        );
-        assert!(
-            !out.iter()
-                .any(|o| matches!(o, Out::Send(_, ServerMsg::Error { .. })))
-        );
-        for (i, b) in data.chunks(SNAPSHOT_CHUNK_BYTES).enumerate() {
-            let out = r.handle(
-                2006,
-                ConnId(1),
-                ClientMsg::SnapshotChunk {
-                    transfer_id,
-                    offset: (i * SNAPSHOT_CHUNK_BYTES) as u32,
-                    bytes: b.to_vec(),
-                },
-                [0; 16],
-            );
-            assert!(!out.iter().any(|o| matches!(
-                o,
-                Out::Send(_, ServerMsg::SnapshotChunk { .. } | ServerMsg::Error { .. })
-            )));
-        }
-        assert_eq!(r.snapshot_bytes(), data.len());
-        (transfer_id, data)
-    }
-    fn read(r: &mut RoomCore, id: u16, now: u64, got: &mut Vec<u8>, budget: usize) {
-        let out = r.delivery_portion(now, ConnId(id), 32, budget, budget);
-        assert!(
-            out.iter()
-                .map(|o| match o {
-                    Out::Send(_, m) => crate::encode(m).len(),
-                    _ => 0,
-                })
-                .sum::<usize>()
-                <= budget
-        );
-        for o in out {
-            match o {
-                Out::Send(_, ServerMsg::SnapshotBegin { .. }) => assert!(got.is_empty()),
-                Out::Send(_, ServerMsg::SnapshotChunk { offset, bytes, .. }) => {
-                    assert_eq!(got.len(), offset as usize);
-                    got.extend(bytes);
-                }
-                Out::Send(_, ServerMsg::Log { .. }) => {
-                    assert_eq!(got.len(), MAX_SNAPSHOT_COMPRESSED_BYTES)
-                }
-                _ => panic!("unexpected transfer event"),
-            }
-        }
-    }
-    #[test]
-    fn snapshot_portions_have_independent_readers_and_a_shared_copy() {
-        let mut r = table();
-        let (_, data) = upload(&mut r);
-        let mut fast = Vec::new();
-        let mut slow = Vec::new();
-        let mut late = Vec::new();
-        read(&mut r, 4, 2007, &mut slow, 65536);
-        assert!(slow.len() < data.len());
-        let input = sim::TickInput {
-            aim: 2345,
-            ..Default::default()
-        };
-        r.handle(
-            2008,
-            ConnId(1),
-            ClientMsg::LiveInput {
-                seat: SeatId(0),
-                frames: Frames::encode(&[input; 2]),
-            },
-            [0; 16],
-        );
-        let out = r.tick(2040);
-        assert!(out.iter().any(|o|matches!(o,Out::Send(ConnId(2),ServerMsg::Log{entry:LogEntry::Bundle{inputs,..},..}) if inputs[0].decode().next()==Some(input))));
-        r.closed(2041, ConnId(1));
-        assert!(
-            !ask(&mut r, 5, 2042)
-                .iter()
-                .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
-        );
-        for now in 2043..2047 {
-            read(&mut r, 3, now, &mut fast, 448 << 10);
-            read(&mut r, 5, now, &mut late, 448 << 10);
-        }
-        assert!(fast == data && late == data);
-        assert_eq!(r.snapshot_bytes(), data.len());
-        for now in 2047..2070 {
-            read(&mut r, 4, now, &mut slow, 65536);
-        }
-        assert!(slow == data);
-        assert_eq!(r.snapshot_bytes(), 0);
-    }
-    #[test]
-    fn snapshot_portions_retry_elsewhere_and_release_on_disconnect() {
-        let mut r = table();
-        let (transfer_id, _) = upload(&mut r);
-        r.closed(2007, ConnId(4));
-        let mut bytes = Vec::new();
-        read(&mut r, 3, 2008, &mut bytes, 65536);
-        let out = r.handle(
-            2009,
-            ConnId(3),
-            ClientMsg::SnapshotReject { transfer_id },
-            [0; 16],
-        );
-        assert!(
-            out.iter()
-                .any(|o| matches!(o, Out::Send(ConnId(2), ServerMsg::SnapshotWanted { .. })))
-        );
-        r.closed(2010, ConnId(3));
-        assert_eq!(r.snapshot_bytes(), 0);
-    }
-    #[test]
-    fn snapshot_portions_wait_for_storage() {
-        let mut r = table();
-        r.set_snapshot_limit(0);
-        assert!(
-            !ask(&mut r, 3, 5)
-                .iter()
-                .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
-        );
-        r.set_snapshot_limit(MAX_SNAPSHOT_COMPRESSED_BYTES);
-        assert!(
-            r.tick(6)
-                .iter()
-                .any(|o| matches!(o, Out::Send(_, ServerMsg::SnapshotWanted { .. })))
-        );
-    }
-
-    #[test]
-    fn snapshot_portions_rejection_only_detaches_that_reader() {
-        let mut r = table();
-        let (tid, data) = upload(&mut r);
-        let mut bad = Vec::new();
-        read(&mut r, 3, 2007, &mut bad, 65536);
-        let replies = r.handle(
-            2008,
-            ConnId(3),
-            ClientMsg::SnapshotReject { transfer_id: tid },
-            [0; 16],
-        );
-        assert!(!replies.iter().any(|m| matches!(
-            m,
-            Out::Close(ConnId(4)) | Out::Send(ConnId(4), ServerMsg::SnapshotAbort { .. })
-        )));
-        let mut other = Vec::new();
-        for now in 2009..2014 {
-            read(&mut r, 4, now, &mut other, 448 << 10);
-        }
-        assert!(other == data);
-        let retry = r.tick(2100);
-        assert!(
-            retry
-                .iter()
-                .any(|m| matches!(m, Out::Send(ConnId(2), ServerMsg::SnapshotWanted { .. })))
-        );
-    }
-
-    #[test]
-    fn snapshot_portions_repeat_from_a_new_donor_after_rejections() {
-        let mut r = table();
-        let (tid, _) = upload(&mut r);
-        for id in [3, 4] {
-            let out = r.handle(
-                2007,
-                ConnId(id),
-                ClientMsg::SnapshotReject { transfer_id: tid },
-                [0; 16],
-            );
-            assert!(
-                !out.iter()
-                    .any(|o| matches!(o, Out::Send(ConnId(1), ServerMsg::SnapshotWanted { .. })))
-            );
-        }
-        let requests = ask(&mut r, 5, 2008);
-        assert!(requests.iter().all(|o|!matches!(o,Out::Send(_,ServerMsg::SnapshotBegin{transfer_id,..}) if *transfer_id==tid)));
-        let Phase::Live(l) = &r.phase else { panic!() };
-        assert_eq!(l.active_snapshot.as_ref().unwrap().donor, ConnId(2));
-    }
-
-    #[test]
-    fn snapshot_portions_restart_when_the_tail_changes() {
-        let mut r = table();
-        let (tid, _) = upload(&mut r);
-        r.cfg.live_log_ring_ticks = 2;
-        r.tick(2200);
-        let out = r.delivery_portion(2201, ConnId(3), 32, 65536, 65536);
-        assert!(out.contains(&Out::Send(
-            ConnId(3),
-            ServerMsg::SnapshotAbort { transfer_id: tid }
-        )));
-        assert_eq!(r.snapshot_bytes(), 0);
-        assert!(r.tick(2202).iter().any(|o|matches!(o,Out::Send(_,ServerMsg::SnapshotWanted{transfer_id,..}) if *transfer_id!=tid)));
-    }
-
-    #[test]
-    fn snapshot_portions_end_on_epoch_or_match_change() {
-        let mut r = table();
-        upload(&mut r);
-        let mut epoch = r.clone();
-        epoch.restart_epoch(2010, 42, &mut Vec::new());
-        assert_eq!(epoch.snapshot_bytes(), 0);
-        assert!(epoch.conns.iter().all(|c| !c.syncing_snapshot));
-        // The other joiner is waiting for a log page, as on a trial reload.
-        let ci = r.conn_index(ConnId(5)).unwrap();
-        r.conns[ci].replay_next_seq = Some(0);
-        let winner = sim::Outcome::Win(r.lobby().seats[0].team);
-        let mut replies = Vec::new();
-        for i in [1, 2] {
-            replies.extend(r.handle(2010, ConnId(i), final_vote(winner), [0; 16]));
-        }
-        assert!(matches!(r.phase, Phase::Over(Some(o)) if o == winner));
-        assert_eq!(r.snapshot_bytes(), 0);
-        for id in [3, 4, 5] {
-            let sent = replies
-                .iter()
-                .filter(|o| match o {
-                    Out::Send(c, _) | Out::Close(c) => *c == ConnId(id),
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            assert_eq!(
-                sent,
-                [
-                    Out::Send(ConnId(id), ServerMsg::MatchEnded { outcome: winner }),
-                    Out::Close(ConnId(id)),
-                ]
-            );
-        }
-        assert!(r.conns.iter().all(|c| !c.syncing_snapshot));
-        let token = r.seats[2].token.clone().unwrap();
-        let mut restored = RoomCore::import(r.cfg.clone(), &r.export(2011), 2100).unwrap();
-        let hello = |token| ClientMsg::Hello {
-            proto: PROTO_VERSION,
-            sim_id: 1,
-            room: RoomCode("ABC123".into()),
-            token,
-            name: "Back".into(),
-            role: Role::Player,
-            resume_seq: None,
-        };
-        for room in [&mut r, &mut restored] {
-            for wrong in [None, Some(SeatToken([11; 16]))] {
-                let denied = room.handle(2110, ConnId(6), hello(wrong), [0; 16]);
-                assert!(
-                    !denied
-                        .iter()
-                        .any(|o| matches!(o, Out::Send(_, ServerMsg::MatchEnded { .. })))
-                );
-            }
-            assert_eq!(
-                room.handle(2111, ConnId(7), hello(Some(token.clone())), [0; 16]),
-                [
-                    Out::Send(ConnId(7), ServerMsg::MatchEnded { outcome: winner }),
-                    Out::Close(ConnId(7)),
-                ]
-            );
-        }
-    }
-
-    fn final_vote(result: sim::Outcome) -> ClientMsg {
-        ClientMsg::LiveHash(LiveHash {
-            tick: 120,
-            hash: 123,
-            ended: true,
-            outcome: Some(result),
-            tally: None,
-        })
-    }
-
-    /// Seats 1 and 3 play, 2 presses nothing but the page's own drop-in, 4 leaves, 5 is idle.
-    #[test]
-    fn a_trial_is_counted_once_and_without_a_name() {
-        use crate::{LiveTally, TrialEnd, TrialReport, TrialWinner};
-        let press = |i: u16, input: TickInput| ClientMsg::LiveInput {
-            seat: SeatId(i as u8 - 1),
-            frames: Frames(vec![(input, 2)]),
-        };
-        let left = TickInput {
-            buttons: crate::buttons::LEFT,
-            ..TickInput::default()
-        };
-        let drop_in = TickInput {
-            act: Some(crate::Act::Respawn { x: 1, y: 1 }),
-            ..TickInput::default()
-        };
-        for winner in [0, 1] {
-            let mut r = table();
-            r.tick(10);
-            for (i, input) in [(1, left), (2, drop_in), (3, left), (4, left)] {
-                r.handle(20, ConnId(i), press(i, input), [0; 16]);
-            }
-            r.tick(2_050);
-            r.handle(2_060, ConnId(4), ClientMsg::Concede(SeatId(3)), [0; 16]);
-            r.tick(2_100);
-            assert_eq!(r.take_finished_trial(), None);
-            let gone = r.abandoned_trial().unwrap();
-            assert_eq!((gone.end, gone.seconds), (TrialEnd::Abandoned, 2));
-            // The votes on tick 120 come a second late, and the trial is no longer for it.
-            r.tick(3_100);
-            let win = sim::Outcome::Win(r.lobby().seats[winner].team);
-            let tally = LiveTally {
-                knockouts: 9,
-                taken: 2,
-            };
-            for i in [1, 2, 3, 5] {
-                let ClientMsg::LiveHash(vote) = final_vote(win) else {
-                    unreachable!()
-                };
-                let vote = ClientMsg::LiveHash(LiveHash {
-                    tally: Some(tally),
-                    ..vote
-                });
-                r.handle(3_110, ConnId(i), vote, [0; 16]);
-            }
-            let report = r.take_finished_trial().expect("one report");
-            let who = [TrialWinner::Player, TrialWinner::Idle][winner];
-            let quits = report.quits;
-            assert_eq!(
-                report,
-                TrialReport {
-                    rules: sim::LiveRules::Standard,
-                    seats: 5,
-                    players: 5,
-                    seconds: 2,
-                    end: TrialEnd::Won(who),
-                    idle: 2,
-                    quits,
-                    tally: Some(tally),
-                }
-            );
-            assert_eq!(quits, 1, "who conceded");
-            assert_eq!(r.take_finished_trial(), None, "counted once");
-            assert_eq!(r.abandoned_trial(), None, "over is not abandoned");
-        }
-    }
-
-    #[test]
-    fn live_quorum_requires_the_same_result_and_rejects_inconsistent_votes() {
-        let mut r = table();
-        r.tick(2004);
-        let win = sim::Outcome::Win(r.lobby().seats[0].team);
-        for (ended, outcome) in [
-            (true, None),
-            (false, Some(win)),
-            (true, Some(sim::Outcome::Win(sim::TeamId(255)))),
-        ] {
-            let bad = ClientMsg::LiveHash(LiveHash {
-                tick: 120,
-                hash: 123,
-                ended,
-                outcome,
-                tally: None,
-            });
-            let replies = r.handle(2005, ConnId(1), bad, [0; 16]);
-            assert!(replies.contains(&Out::Send(
-                ConnId(1),
-                ServerMsg::Error {
-                    code: ErrorCode::Malformed
-                }
-            )));
-        }
-        r.handle(2006, ConnId(1), final_vote(win), [0; 16]);
-        r.handle(2006, ConnId(2), final_vote(sim::Outcome::Draw), [0; 16]);
-        r.handle(2006, ConnId(3), final_vote(win), [0; 16]);
-        assert!(
-            r.is_live(),
-            "two wins and a draw are not a majority of five"
-        );
-        let replies = r.handle(2007, ConnId(4), final_vote(win), [0; 16]);
-        assert!(matches!(r.phase, Phase::Over(Some(o)) if o == win));
-        assert!(replies.contains(&Out::Send(ConnId(2), ServerMsg::Desync { turn: 120 })));
-    }
-}
-
-// A completed donation stays in the room until each recipient has its own
-// copy on the wire. Only the cursors vary by recipient. Handoffs start fresh.
-#[derive(Clone, Debug)]
-struct Pages {
-    tick: u32,
-    tail: Seq,
-    hash: BlobHash,
-    state_hash: Option<u64>,
-    bytes: Vec<u8>,
-    cursors: BTreeMap<ConnId, usize>,
-}
-impl LivePlay {
-    fn stop_download(&mut self, id: ConnId) {
-        if let Some(pages) = &mut self.pages {
-            pages.cursors.remove(&id);
-            if pages.cursors.is_empty() {
-                self.pages = None;
-            }
-        }
     }
 }

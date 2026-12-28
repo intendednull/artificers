@@ -294,7 +294,7 @@ impl Sim {
     fn hot(&self, m: Option<MatId>) -> bool {
         m.and_then(|m| self.tables.mat(m))
             .and_then(|p| p.contact_damage)
-            .is_some_and(|d| d.per_tick > 0)
+            .is_some_and(|d| d.hp_per_second > 0)
     }
 
     fn effect_reaches(&self, caster: &Artificer, n: &Node, at: Px) -> bool {

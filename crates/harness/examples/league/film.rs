@@ -1,4 +1,4 @@
-//! One league match as a replay file (`--replay=INDEX,FILE`), to watch in the game's own viewer.
+//! One league duel as a replay file (`--replay=INDEX,FILE`), to watch in the game's own viewer.
 use std::sync::Arc;
 
 use proto::replay_file::{ReplayFile, ReplaySummary, SeatSummary, encode_replay_file};
@@ -8,13 +8,13 @@ use sim::{MatchInit, SIM_VERSION, SeatId, Sim, Tables, TickInput};
 /// Every input a script gave: who, on which turn, and what. One per tick that asked for one.
 pub type Inputs = Vec<(SeatId, proto::Turn, TickInput)>;
 
-/// Encodes the match and plays the result once more, which must end in the same state.
+/// Encodes the duel and plays the result once more, which must end in the same state.
 pub fn save(
     t: &Arc<Tables>,
     level: &content::LevelData,
     init: &MatchInit,
     inputs: &Inputs,
-    names: &[&str],
+    names: [&str; 2],
     end: u64,
 ) -> Result<Vec<u8>, String> {
     let blob = level.to_blob().map_err(|e| format!("{e:?}"))?;
@@ -52,18 +52,14 @@ pub fn save(
     }
     while play.advance(600, &mut Vec::new()) > 0 {}
     if play.sim().clone().state_hash() != end {
-        return Err("the replay does not end like the match".into());
+        return Err("the replay does not end like the duel".into());
     }
-    let seats = names
-        .iter()
-        .zip(&init.seats)
-        .zip(0..)
-        .map(|((name, seat), i)| SeatSummary {
-            seat: SeatId(i),
-            name: (*name).into(),
-            team: seat.team,
-            spellbook_name: (*name).into(),
-        });
+    let seats = (0..2).map(|i| SeatSummary {
+        seat: SeatId(i as u8),
+        name: names[i].into(),
+        team: init.seats[i].team,
+        spellbook_name: names[i].into(),
+    });
     encode_replay_file(&ReplayFile {
         sim_version: SIM_VERSION,
         content_hash: t.content_hash,

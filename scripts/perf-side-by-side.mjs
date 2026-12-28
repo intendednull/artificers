@@ -142,7 +142,7 @@ async function open(name, dist) {
   if (opt.mobile) await ui('cmd', { safe_area: { top: 0, right: 44, bottom: 16, left: 44 } });
   await hit('station.hub.simulator'); await hit('btn.title.sandbox'); await on('screen.match_hud');
   await hit('btn.sandbox.craft'); await on('screen.spellcraft');
-  await hit('btn.craft.import'); await hit('input.import.code');
+  await hit('tab.craft.custom.0'); await hit('btn.craft.import'); await hit('input.import.code');
   await send('Input.insertText', { text: opt.book }); await synced();
   if ((await node('input.import.code')).value !== opt.book) {
     for (const key of opt.book) for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, ...(type === 'keyDown' && { text: key }) });

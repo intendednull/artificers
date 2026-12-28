@@ -2,7 +2,6 @@
 //! live in the UI, so a shortcut still works if a device loses the world pass.
 mod art;
 mod names;
-pub(crate) use names::short as short_name;
 #[cfg(target_arch = "wasm32")]
 mod picture;
 mod presence;

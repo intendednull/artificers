@@ -6,7 +6,7 @@
 //! | Offset | Size | Field |
 //! | :--- | :--- | :--- |
 //! | 0 | 4 | magic `ARRP` |
-//! | 4 | 2 | `format: u16` LE (1 unnamed, 2 with labels, 3 with the rules of a Live Trial) |
+//! | 4 | 2 | `format: u16` LE (1 unnamed, 2 with labels) |
 //! | 6 | 2 | `flags: u16` LE (= 0; non-zero rejected) |
 //! | 8 | 4 | `body_len: u32` LE |
 //! | 12 | `body_len` | `postcard(ReplayFile)` (no trailing bytes) |
@@ -41,10 +41,9 @@ mod legacy;
 /// Fixed 4-byte magic prefix of `.artreplay` containers (§4).
 pub const REPLAY_MAGIC: [u8; 4] = *b"ARRP";
 /// Current `.artreplay` container format version (§4).
-pub const REPLAY_FILE_FORMAT: u16 = 3;
-const NAMED_FORMAT: u16 = 2;
+pub const REPLAY_FILE_FORMAT: u16 = 2;
 const UNNAMED_FORMAT: u16 = 1;
-/// Required flags word for every supported format (§4–§5: non-zero flags are rejected).
+/// Required flags word for both supported formats (§4–§5: non-zero flags are rejected).
 pub const REPLAY_FILE_FLAGS: u16 = 0;
 /// Header size in bytes: `magic(4) + format(2) + flags(2) + body_len(4)`.
 pub const REPLAY_HEADER_LEN: usize = 12;
@@ -83,25 +82,6 @@ pub const MAX_REPLAY_TICKS: u32 = 432_000;
 pub const MAX_LOG_ENTRIES: usize = 200_000;
 /// Maximum RLE runs inside a single `LogEntry::Input`.
 pub const MAX_FRAME_RUNS_PER_ENTRY: usize = 4_096;
-
-/// Whether a live (`Bundle`) log's bundles follow one another with no tick gap: the first starts
-/// at tick 0 and each next begins exactly `BUNDLE_TICKS` later, as the sequencer always writes
-/// them. A real recording is always contiguous (a seat leaving is a `ctl` inside a bundle, not a
-/// skipped tick; a reload replays from the Start). A gap, or a first tick far ahead, would let a
-/// replay driver — which ignores `first_tick` and plays sequentially — show a match that never
-/// happened, so an import must refuse it. Logs with no `Bundle` (Turn-Based) are trivially true.
-pub fn live_bundles_contiguous(log: &[LogEntry]) -> bool {
-    let mut next: u32 = 0;
-    for entry in log {
-        if let LogEntry::Bundle { first_tick, .. } = entry {
-            if *first_tick != next {
-                return false;
-            }
-            next = next.saturating_add(crate::BUNDLE_TICKS);
-        }
-    }
-    true
-}
 /// Maximum recorded `TurnHash` entries in a replay.
 pub const MAX_TURN_HASHES: usize = 10_000;
 /// Maximum embedded blobs in one replay (at most 1 level + 1 skin per seat).
@@ -412,7 +392,7 @@ where
         return Err(ReplayFileError::BadMagic(magic));
     }
     let format = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(format, UNNAMED_FORMAT | NAMED_FORMAT | REPLAY_FILE_FORMAT) {
+    if !matches!(format, UNNAMED_FORMAT | REPLAY_FILE_FORMAT) {
         return Err(ReplayFileError::UnsupportedFormat(format));
     }
     let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
@@ -500,7 +480,6 @@ fn decode_budgeted_body(
             meter.charge(file.upgrade_cost())?;
             Ok(file.upgrade())
         }),
-        NAMED_FORMAT => legacy::NamedFile::deserialize(reader).map(legacy::NamedFile::upgrade),
         REPLAY_FILE_FORMAT => ReplayFile::deserialize(reader),
         _ => return Err(ReplayFileError::UnsupportedFormat(format)),
     };
@@ -1187,10 +1166,10 @@ mod tests {
 
         // 4. Unsupported format version
         let mut bad_ver = bytes.clone();
-        bad_ver[4..6].copy_from_slice(&4u16.to_le_bytes());
+        bad_ver[4..6].copy_from_slice(&3u16.to_le_bytes());
         assert_eq!(
             decode_replay_file(&bad_ver, &mut ok_blob),
-            Err(ReplayFileError::UnsupportedFormat(4))
+            Err(ReplayFileError::UnsupportedFormat(3))
         );
 
         // 5. Non-zero flags

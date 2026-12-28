@@ -24,7 +24,6 @@
 
 pub mod action;
 pub mod aim;
-mod attention;
 pub mod bot;
 pub mod control;
 pub mod events;
@@ -32,10 +31,8 @@ pub mod footwork;
 mod league;
 pub mod live;
 pub mod obs;
-mod stride;
 pub(crate) mod terrain;
 pub mod think;
-mod way;
 pub mod world;
 
 pub use action::{ActionError, Retreat, Step, TurnPlan};
@@ -43,7 +40,7 @@ pub use aim::ShotParams;
 pub use bot::{Bot, BotKind};
 pub use control::{Controller, Rehearsal, StepReport, rehearse};
 pub use events::EventLog;
-pub use league::{JobMiss, JobTrial, LeaguePilot, LeagueStrategy, Thought, league_entries};
+pub use league::{LeaguePilot, LeagueStrategy, league_entries};
 pub use live::LiveBot;
 pub use obs::{Detail, Observation};
 pub use think::Mind;

@@ -1,6 +1,6 @@
 //! Each book stores one seven-ink palette. Editing an icon must leave the
 //! pixels *and the colours they point at* intact on every other icon.
-use super::{ItemKind, ItemLook, UiModel};
+use super::{BookSel, ItemKind, ItemLook, ItemLooks, UiModel};
 use content::pixel::{
     CURATED_PALETTE, CUSTOM_SLOT_START, CUSTOM_SLOTS, CustomPalette, MAX_PIXEL_INDEX,
 };
@@ -87,9 +87,37 @@ impl Plan {
 
 impl UiModel {
     fn hidden_inks(&self, book: usize, slot: usize) -> u8 {
-        match self.books_on_desk().entries.get(book) {
-            Some(e) if e.newer_art & (1 << slot) != 0 => e.newer_inks[slot],
-            _ => 0,
+        if self.newer_art[book] & (1 << slot) != 0 {
+            self.newer_inks[book * sim::SLOTS + slot]
+        } else {
+            0
+        }
+    }
+
+    /// A staged imported book or a copied preset can retain a hidden item
+    /// where it supplies a slot default. Its colours must survive too.
+    pub(in crate::model) fn stage_item_art(&mut self, book: usize, mut looks: ItemLooks) {
+        let mut locked = 0;
+        let mut used = 0;
+        for (i, item) in looks.items.iter().enumerate() {
+            if *item == ItemLook::template(ItemKind::SLOT_DEFAULTS[i]) {
+                locked |= self.hidden_inks(book, i);
+            }
+            used |= item_inks(item);
+        }
+        let plan = Plan::fit(self.item_looks[book].custom, locked, looks.custom, used);
+        self.forge.staged_looks[book] = plan.map(|plan| {
+            for item in &mut looks.items {
+                plan.apply(item);
+            }
+            looks.custom = plan.palette;
+            looks
+        });
+        if self.forge.staged_looks[book].is_none() {
+            self.toast(
+                crate::ids::TOAST_PROFILE_NOTICE,
+                "Spells only. Newer icons need some of the seven inks.",
+            );
         }
     }
 
@@ -98,7 +126,7 @@ impl UiModel {
     pub(super) fn anvil_plan(&self) -> Option<Plan> {
         let a = &self.anvil;
         let book = self.looks_for_book(a.book_sel);
-        let palette = book.custom;
+        let mut palette = book.custom;
         let mut pinned = 0;
         let mut hidden = 0;
         for (i, item) in book.items.iter().enumerate() {
@@ -108,8 +136,21 @@ impl UiModel {
                 pinned |= item_inks(item);
                 *item == ItemLook::template(ItemKind::SLOT_DEFAULTS[i])
             };
-            if is_default {
-                hidden |= self.hidden_inks(a.book_sel, i);
+            if is_default && let BookSel::Custom(b) = a.book_sel {
+                hidden |= self.hidden_inks(usize::from(b).min(2), i);
+            }
+        }
+        if let BookSel::Custom(b) = a.book_sel {
+            let original = &self.item_looks[usize::from(b).min(2)].custom;
+            for (i, rgb) in palette.iter_mut().enumerate() {
+                if hidden & (1 << i) != 0 {
+                    // A staged repaint may have reused an ink from a hidden
+                    // slot. Reverting it must never change a sibling's colour.
+                    if pinned & (1 << i) != 0 && *rgb != original[i] {
+                        return None;
+                    }
+                    *rgb = original[i];
+                }
             }
         }
         Plan::fit(palette, pinned | hidden, a.custom, used_inks(&a.pixels))

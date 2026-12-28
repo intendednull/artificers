@@ -138,7 +138,6 @@ fn flood_level(t: &Tables, w: u16, h: u16, seed: u64, seat_count: usize) -> Leve
         }
     }
     Level {
-        piece_set: None,
         w,
         h,
         cells,

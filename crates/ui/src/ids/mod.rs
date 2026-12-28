@@ -377,7 +377,7 @@ mod tests {
             "btn.wardrobe.cancel",
             "btn.wardrobe.save_back",
             "screen.spellcraft",
-            "tab.craft.book.0",
+            "tab.craft.preset.0",
             "canvas.craft.testbox",
             "btn.hud.spell.0",
             "btn.hud.spell.6",

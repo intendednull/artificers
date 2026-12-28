@@ -6,7 +6,6 @@
 //! red when nothing within snap range is. The selection click never casts: casting needs a
 //! standing Artificer, and the press is spent by the time the Artificer stands.
 
-use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 
 use crate::camera::CameraRig;
@@ -16,7 +15,7 @@ use crate::pointer::Pointer;
 
 /// A camera reading: centre, pixels per cell, viewport.
 type CameraView = (Vec2, f32, Vec2);
-/// Registered clicks or taps. The game bridge reports actual send attempts separately.
+/// Picks sent: count, last screen point, last cell.
 type PicksSent = (u32, Option<Vec2>, Option<(u16, u16)>);
 
 thread_local! {
@@ -26,7 +25,7 @@ thread_local! {
 }
 
 thread_local! {
-    /// Picks this tab has registered, for the game bridge: `(count, last screen point, last cell)`.
+    /// Picks this tab has sent, for the game bridge: `(count, last screen point, last cell)`.
     static PICKS_SENT: std::cell::Cell<PicksSent> =
         const { std::cell::Cell::new((0, None, None)) };
 }
@@ -41,7 +40,7 @@ pub(crate) fn refused_box() -> Option<Rect> {
     REFUSED_AT.with(std::cell::Cell::get)
 }
 
-/// Picks this tab has registered (see [`PICKS_SENT`]).
+/// Picks this tab has sent (see [`PICKS_SENT`]).
 pub(crate) fn picks_sent() -> PicksSent {
     PICKS_SENT.with(std::cell::Cell::get)
 }
@@ -63,10 +62,7 @@ impl Plugin for RespawnPickPlugin {
         app.add_systems(
             Update,
             (
-                (watch_idle, pick)
-                    .chain()
-                    .after(GameSet::Input)
-                    .before(GameSet::Tick),
+                pick.after(GameSet::Input).before(GameSet::Tick),
                 say_refused.after(GameSet::Tick),
             ),
         );
@@ -198,43 +194,6 @@ fn ghost_centre(feet: (u16, u16)) -> Vec2 {
     )
 }
 
-/// Whether the player did anything this frame. A key that stays down counts for as long as it is
-/// held, and so do a finger and a mouse button. The game knows no gamepads.
-fn did_anything(
-    keys: &ButtonInput<KeyCode>,
-    mouse: &ButtonInput<MouseButton>,
-    scrolled: bool,
-    moved: bool,
-    touches: &Touches,
-) -> bool {
-    keys.get_pressed().next().is_some()
-        || keys.get_just_released().next().is_some()
-        || mouse.get_pressed().next().is_some()
-        || mouse.get_just_released().next().is_some()
-        || scrolled
-        || moved
-        || touches.iter().next().is_some()
-        || touches.any_just_released()
-}
-
-/// Tells the match on every drawn frame whether its player is doing anything. Knocked out, whoever
-/// isn't gets dropped in.
-fn watch_idle(
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    scroll: Res<AccumulatedMouseScroll>,
-    touches: Res<Touches>,
-    pointer: Res<Pointer>,
-    mut last: Local<Option<Vec2>>,
-    // Reads `crate::play`'s thread-local match.
-    _main: bevy::ecs::system::NonSendMarker,
-) {
-    let moved = pointer.mouse.pos != *last;
-    *last = pointer.mouse.pos;
-    let acted = did_anything(&keys, &mouse, scroll.delta != Vec2::ZERO, moved, &touches);
-    crate::play::with_net(|n| n.watch_idle(acted));
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pick(
     mut commands: Commands,
@@ -283,19 +242,12 @@ pub(crate) fn pick(
     } else {
         pointer.mouse.pos
     };
-    // While the page is about to drop in a player who does nothing, it marks that place instead.
-    let desktop =
-        crate::ui_view::core::with(|c| c.shell.model.layout() != ui::LayoutMode::CompactTouch);
-    let place = desktop
-        .then(|| crate::play::with_net(|n| n.drop_place()).flatten())
-        .flatten();
-    let aimed = aim.filter(|_| place.is_none()).and_then(to_cell);
-    let aimed = aimed.map(|(x, y)| {
+    let snap = aim.and_then(to_cell).map(|(x, y)| {
         let snapped =
             crate::play::with_net(|n| n.sim().and_then(|s| s.respawn_snap(me, x, y))).flatten();
         (snapped.unwrap_or((x, y)), snapped.is_some())
     });
-    let Some((feet, valid)) = place.map(|p| (p, true)).or(aimed) else {
+    let Some((feet, valid)) = snap else {
         for (_, _, mut vis) in &mut ghost {
             *vis = Visibility::Hidden;
         }
@@ -325,60 +277,6 @@ pub(crate) fn pick(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Every way of doing something counts, and a held key goes on counting without a new press.
-    #[test]
-    fn keys_buttons_the_wheel_the_pointer_and_fingers_all_count_as_doing_something() {
-        let (mut keys, mut mouse) = (ButtonInput::default(), ButtonInput::default());
-        let none = Touches::default();
-        assert!(!did_anything(&keys, &mouse, false, false, &none));
-        assert!(did_anything(&keys, &mouse, true, false, &none), "the wheel");
-        assert!(did_anything(&keys, &mouse, false, true, &none), "moved");
-        keys.press(KeyCode::KeyD);
-        assert!(did_anything(&keys, &mouse, false, false, &none), "pressed");
-        keys.clear();
-        assert!(did_anything(&keys, &mouse, false, false, &none), "held");
-        keys.release(KeyCode::KeyD);
-        assert!(did_anything(&keys, &mouse, false, false, &none), "let go");
-        keys.clear();
-        assert!(!did_anything(&keys, &mouse, false, false, &none));
-        mouse.press(MouseButton::Left);
-        mouse.clear();
-        assert!(
-            did_anything(&keys, &mouse, false, false, &none),
-            "a button held"
-        );
-
-        // A finger, from the moment it lands until it lifts.
-        let mut app = App::new();
-        app.add_plugins(bevy::input::InputPlugin);
-        let window = app.world_mut().spawn_empty().id();
-        let mut finger = |phase: Option<bevy::input::touch::TouchPhase>| {
-            if let Some(phase) = phase {
-                app.world_mut()
-                    .write_message(bevy::input::touch::TouchInput {
-                        phase,
-                        position: Vec2::new(100., 100.),
-                        window,
-                        force: None,
-                        id: 1,
-                    });
-            }
-            app.update();
-            let idle = (ButtonInput::default(), ButtonInput::default());
-            did_anything(
-                &idle.0,
-                &idle.1,
-                false,
-                false,
-                app.world().resource::<Touches>(),
-            )
-        };
-        use bevy::input::touch::TouchPhase::{Ended, Started};
-        assert!(!finger(None));
-        assert!(finger(Some(Started)) && finger(None) && finger(Some(Ended)));
-        assert!(!finger(None));
-    }
 
     #[test]
     fn ghost_sits_on_the_feet_like_the_sim_placement() {

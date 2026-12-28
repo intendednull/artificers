@@ -74,7 +74,6 @@ fn damage_label(
         ),
         DamageCause::Tide => "lava tide".into(),
         DamageCause::Fall => "fall".into(),
-        DamageCause::Crush => "crushed by falling scenery".into(),
         DamageCause::Slam => "slammed into a wall".into(),
     };
     format!("{kind:?} ({why})")
@@ -462,15 +461,6 @@ impl EventLog {
                     at.y
                 ));
             }
-            SimEvent::LifeTaken {
-                artificer, from, ..
-            } => {
-                self.line(format!(
-                    "T{t} {} took a life from {}",
-                    artificer_label(artificer),
-                    artificer_label(from)
-                ));
-            }
             SimEvent::SuddenDeath { round } => {
                 self.line(format!("T{t} sudden death begins (round {round})"));
             }
@@ -487,7 +477,6 @@ impl EventLog {
             | SimEvent::Footstep { .. }
             | SimEvent::Landed { .. }
             | SimEvent::Stamp { .. }
-            | SimEvent::SupportLost { .. }
             | SimEvent::Respawned { .. } => {}
         }
     }
@@ -519,7 +508,6 @@ mod tests {
                     at,
                     cause: DamageCause::Hit,
                     by: Some(SeatId(0)),
-                    ticked: false,
                 },
                 SimEvent::Impact {
                     body: BodyId(3),
@@ -545,7 +533,6 @@ mod tests {
                     at,
                     cause: DamageCause::Fall,
                     by: None,
-                    ticked: false,
                 },
             ],
         );
@@ -601,7 +588,6 @@ mod tests {
                     at: Px { x: 400, y: 122 },
                     cause: DamageCause::Status { stain: 2 },
                     by: None,
-                    ticked: false,
                 },
                 SimEvent::PhaseChanged {
                     phase: TurnPhase::TurnIntro,
@@ -648,7 +634,6 @@ mod tests {
                     at: Px { x: 366, y: 116 },
                     cause: DamageCause::Arc,
                     by: Some(SeatId(0)),
-                    ticked: false,
                 },
                 SimEvent::Impact {
                     body: BodyId(1),
@@ -745,7 +730,6 @@ mod tests {
                     at: Px { x: 340, y: 124 },
                     cause: DamageCause::Blast,
                     by: Some(SeatId(0)),
-                    ticked: false,
                 },
                 SimEvent::Explosion {
                     at: Px { x: 330, y: 124 },
@@ -758,7 +742,6 @@ mod tests {
                     at: Px { x: 340, y: 124 },
                     cause: DamageCause::Blast,
                     by: Some(SeatId(0)),
-                    ticked: false,
                 },
                 SimEvent::Explosion {
                     at: Px { x: 330, y: 125 },
@@ -790,7 +773,6 @@ mod tests {
                     at: Px { x: 340, y: 124 },
                     cause: DamageCause::Blast,
                     by: None,
-                    ticked: false,
                 },
                 SimEvent::Explosion {
                     at: Px { x: 333, y: 127 },

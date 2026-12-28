@@ -152,12 +152,12 @@ pub(super) fn clean_label(text: &str) -> String {
 
 /// Suffix the incoming book, including drafts of unsaved books. Reserve
 /// space for the complete suffix before cutting the stem at a scalar boundary.
-pub(super) fn import_label(name: &str, presets: &[Spellbook], list: &Codex) -> String {
+pub(super) fn import_label(name: &str, presets: &[Spellbook], customs: &[Spellbook]) -> String {
     let taken = |candidate: &str| {
         let lower = candidate.trim().to_lowercase();
         presets
             .iter()
-            .chain(list.entries.iter().map(|e| &e.book))
+            .chain(customs)
             .any(|b| b.name.trim().to_lowercase() == lower)
     };
     if !taken(name) {
@@ -186,7 +186,7 @@ pub(super) fn import_label(name: &str, presets: &[Spellbook], list: &Codex) -> S
 
 impl UiModel {
     pub(in crate::model) fn forge_rename_spell(&mut self, text: &str) {
-        if self.forge.trial.is_some() {
+        if !matches!(self.forge.sel, BookSel::Custom(_)) || self.forge.trial.is_some() {
             return;
         }
         let mut label = clean_label(text);
@@ -199,14 +199,24 @@ impl UiModel {
         }
     }
 
-    pub(super) fn spell_title_editor(&self, book: &Spellbook) -> UiNode {
+    pub(super) fn spell_title_editor(&self, book: &Spellbook, editable: bool) -> UiNode {
         let slot = self.forge.spell;
         let custom = &book.spell_names[usize::from(slot)];
-        let help =
-            "Name this spell with up to 20 characters. Clear the field to use an automatic name.";
+        let help = if editable {
+            "Name this spell with up to 20 characters. Clear the field to use an automatic name."
+        } else {
+            "Starter spell. Edit a recipe to make a copy and name it."
+        };
         let title = self.cat.display_spell_name(book, slot);
-        let mode = if custom.is_empty() { "Auto" } else { "Custom" };
+        let mode = if !editable {
+            "Starter"
+        } else if custom.is_empty() {
+            "Auto"
+        } else {
+            "Custom"
+        };
         UiNode::new(Role::TextInput, format!("Spell {} · {mode}", slot + 1))
+            .on(editable)
             .val(custom.clone())
             .tip_full(title, help, [mode], std::iter::empty::<&str>())
     }
@@ -301,7 +311,7 @@ mod tests {
         }
         assert_eq!(cat.display_spell_name(&cat.presets[0], 1), "Stone Screen");
         assert_eq!(cat.display_spell_name(&cat.presets[3], 0), "Stone Brush");
-        let mut user = cat.fresh_book();
+        let mut user = cat.fresh_book(1);
         assert_eq!(cat.display_spell_name(&user, 3), "Stone Brush");
         assert!(cat.breach_hint(&user.spells[0], "Breach").is_none());
         assert!(
@@ -324,15 +334,9 @@ mod tests {
     fn a_copy_of_an_old_ready_made_book_keeps_its_recipes_and_its_titles() {
         let m = super::super::tests::workshop();
         let mut cat = (*m.cat).clone();
-        let current = content::starter::books(&cat.tables).unwrap();
-        for (b, names) in &current {
-            cat.spell_names.extend(
-                b.spells
-                    .iter()
-                    .chain(&b.ultimates)
-                    .cloned()
-                    .zip(names.iter().cloned()),
-            );
+        for (b, names) in content::starter::books(&cat.tables).unwrap() {
+            cat.spell_names
+                .extend(b.spells.iter().chain(&b.ultimates).cloned().zip(names));
         }
         let without = cat.clone();
         let cat = cat.with_former_names().unwrap();
@@ -364,9 +368,8 @@ mod tests {
                 assert_eq!(titles(&cat, &loaded)[0], titles(&without, &loaded)[0]);
                 assert_eq!(titles(&cat, &loaded)[1..], names[1..]);
             }
-            // Replacing a spell may change its title only in the new book.
-            let (_, fresh) = current.iter().find(|(b, _)| b.name == now.name).unwrap();
-            assert_eq!(titles(&cat, now), fresh.as_slice());
+            // The books on offer are the new ones, and are still called what they were.
+            assert_eq!(titles(&cat, now), names.as_slice());
         }
     }
 
@@ -404,17 +407,13 @@ mod tests {
         type_name(&mut m, "");
         assert_eq!(title(&m), "Warp Ball");
         click(&mut m, ids::BTN_CRAFT_SAVE_BACK.id());
-        assert_eq!(m.lab_book().spell_names[6], label);
-        assert!(m.lab_book().spell_names[0].is_empty());
+        assert_eq!(m.custom_books()[0].spell_names[6], label);
+        assert!(m.custom_books()[0].spell_names[0].is_empty());
         click(&mut m, ids::STATION_HUB_CRAFTING.id());
-        click(&mut m, ids::TAB_CRAFT_BOOK.at(0).unwrap());
-        assert!(m.codex.entries[0].handle.is_none());
+        click(&mut m, ids::TAB_CRAFT_PRESET.at(0).unwrap());
+        assert!(!m.view().nodes[&editor].enabled);
         type_name(&mut m, "Secret");
-        assert_eq!(
-            title(&m),
-            "Secret",
-            "a ready-made book is the player's to change"
-        );
+        assert_ne!(title(&m), "Secret");
     }
 
     #[test]
@@ -477,7 +476,7 @@ mod tests {
     #[test]
     fn imported_names_reserve_space_for_suffixes_and_preserve_all_spell_titles() {
         let mut m = super::super::tests::workshop();
-        let mut incoming = m.cat.fresh_book();
+        let mut incoming = m.cat.fresh_book(0);
         incoming.name = "Ignis".into();
         incoming.spell_names[0] = "Homeward".into();
         incoming.spell_names[6] = "Tidefall".into();
@@ -488,12 +487,13 @@ mod tests {
         m.forge_import(&code).unwrap();
         assert_eq!(m.active_book().name, "Ignis (2)");
         assert_eq!(m.active_book().spell_names, incoming.spell_names);
+        click(&mut m, ids::TAB_CRAFT_CUSTOM.at(1).unwrap());
         m.forge_import(&code).unwrap();
         assert_eq!(m.active_book().name, "Ignis (3)");
         let long = "é".repeat(BOOK_NAME_MAX);
         incoming.name = long.clone();
         assert_eq!(
-            import_label(&long, &[incoming], &m.codex),
+            import_label(&long, &[], &[incoming]),
             format!("{} (2)", "é".repeat(16))
         );
     }

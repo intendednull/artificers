@@ -402,17 +402,17 @@ fn tactical_escapes_burning_wood_underfoot() {
     let plan = bot.plan(&sim, &info);
     assert_eq!(plan, bot.plan(&sim, &info));
 
-    // Before the cast nothing burns, so leaving with the retreat is as good.
-    let moves = plan.steps.iter().any(|s| match s {
-        Step::Walk { .. } | Step::MoveTo { .. } | Step::Hover { .. } | Step::Swift { .. } => true,
-        Step::Cast { retreat, .. } => *retreat != agent::Retreat::Stay,
-        _ => false,
+    let moved_before_cast = plan.steps.iter().any(|s| {
+        matches!(
+            s,
+            Step::Walk { .. } | Step::MoveTo { .. } | Step::Hover { .. } | Step::Swift { .. }
+        )
     });
     execute_plan(&mut sim, &info, SeatId(0), &plan);
     let end_me = sim.artificers()[0];
 
     assert!(
-        moves && (end_me.pos.x - start_me.pos.x).abs() >= 14,
+        moved_before_cast && (end_me.pos.x - start_me.pos.x).abs() >= 14,
         "Tactical should move off burning wood: start={:?}, end={:?}, plan={plan:?}",
         start_me.pos,
         end_me.pos
@@ -782,7 +782,7 @@ fn tactical_cast_stroke_paints_gunpowder_fuse_and_hazard_dam() {
         custom_book.clone(),
         custom_book,
         config.clone(),
-        80, // W1 begins: the embers would be ash after another's turn
+        79,
     );
     let bot = Bot::new(BotKind::Tactical, SeatId(0));
     let plan_a = bot.plan(&sim_a, &info_a);

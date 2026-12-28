@@ -103,7 +103,6 @@ fn config(hp: u16, action: u32) -> MatchConfig {
 /// A flat level (bedrock floor on the last row) with the given spawns (feet positions).
 fn level(spawns: Vec<(u16, u16)>) -> Level {
     Level {
-        piece_set: None,
         spawns,
         ..Level::flat(W, H)
     }
@@ -240,7 +239,6 @@ fn walk_off_a_ledge_takes_fall_damage() {
         at: w.pos,
         cause: DamageCause::Fall,
         by: None,
-        ticked: false
     }));
     assert_eq!(w.hp, 100);
     assert!(
@@ -468,7 +466,6 @@ fn a_bomb_kills_an_artificer_and_the_match_is_won() {
         at: sim::Px { x: 140, y: 280 },
         cause: DamageCause::Hit,
         by: Some(SeatId(0)),
-        ticked: false
     }));
     // The bomb's blast is credited to its caster too (P2b attribution).
     assert!(ev.iter().any(|e| matches!(
@@ -1105,6 +1102,493 @@ fn projectiles_despawn_off_the_side_edges() {
     assert!(!ev.iter().any(|e| matches!(e, SimEvent::Impact { .. })));
 }
 
+/// QA2 N2: a artificer whose own turn-start Burning tick takes it to 0 HP is knocked out before
+/// the turn is handed to it: no `Input` is ever asked of its seat, and with one team left the
+/// match is won at once (it used to get an Action phase at 0 HP and the match ended only after
+/// that turn).
+#[test]
+fn a_turn_start_status_ko_is_resolved_before_the_turn_is_handed_over() {
+    let mut t = (*tables()).clone();
+    t.statuses = vec![sim::tables::StatusProps {
+        kind: StatusKind::Burning,
+        threshold: 40,
+        duration_turns: 2,
+        modifiers: vec![sim::tables::StatusMod::StartOfTurnDamage(10)],
+    }];
+    // Let Water apply a Burning stain (no contact damage) so seat 0 arrives at 10 HP with
+    // Burning active, ready to be KO'd by the start-of-turn Burn tick on its next turn.
+    t.materials[usize::from(WATER.0)].stain = Some(StainProps {
+        kind: StatusKind::Burning,
+        rate: 100,
+    });
+    let mut lvl = level(vec![(100, 286), (400, 286)]);
+    // A small puddle just to the right of seat 0.
+    for x in 108..116usize {
+        lvl.cells[285 * usize::from(lvl.w) + x] = WATER;
+    }
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        artificers: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(10, 60),
+        level: lvl,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    settle(&mut sim);
+    // Walk right into the puddle to gain Burning stain, then pass.
+    run(
+        &mut sim,
+        20,
+        |_| press(buttons::RIGHT),
+        |s, _| wiz(s, 0).stains[StatusKind::Burning as usize] == 100,
+    );
+    assert_eq!(wiz(&sim, 0).hp, 10);
+    assert_eq!(wiz(&sim, 0).stains[StatusKind::Burning as usize], 100);
+    run(&mut sim, 1, |_| act(Act::EndTurn, 0), |_, _| true);
+    // Seat 1 times out; seat 0's turn starts with a 10 Burn tick: KO, and team 1 has won.
+    let stained_turn = sim.turn().turn;
+    let mut asked_dead_seat = false;
+    let ev = run(
+        &mut sim,
+        5000,
+        |s| {
+            asked_dead_seat |=
+                s.turn().active_seat == Some(SeatId(0)) && s.turn().turn > stained_turn;
+            TickInput::default()
+        },
+        |_, _| false,
+    );
+    assert!(!asked_dead_seat, "the KO'd wizard's seat was asked to act");
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        SimEvent::Damage {
+            artificer: ArtificerId(0),
+            amount: 10,
+            kind: DamageKind::Burn,
+            cause: DamageCause::Status { .. },
+            by: None,
+            ..
+        }
+    )));
+    let ko = ev
+        .iter()
+        .position(|e| {
+            matches!(
+                e,
+                SimEvent::Knockout {
+                    artificer: ArtificerId(0),
+                    ..
+                }
+            )
+        })
+        .expect("knocked out");
+    let won = ev
+        .iter()
+        .position(|e| {
+            *e == SimEvent::MatchEnded {
+                outcome: Outcome::Win(TeamId(1)),
+            }
+        })
+        .expect("team 1 wins");
+    assert!(ko < won);
+    assert!(
+        !ev[ko..].iter().any(|e| matches!(
+            e,
+            SimEvent::TurnBegan { .. } | SimEvent::PhaseChanged { .. }
+        )),
+        "nothing more happens after the KO: {:?}",
+        &ev[ko..]
+    );
+    assert_eq!(sim.needs(), Needs::Finished(Outcome::Win(TeamId(1))));
+}
+
+/// P3b (Neon's F6/N4 ruling): contact damage from a material with a `turn_cap` stops at the cap
+/// for the rest of the turn and starts again at the next turn start; uncapped contact damage
+/// (Lava) is not limited.
+#[test]
+fn capped_contact_damage_stops_at_the_cap_each_turn() {
+    const HOT: MatId = MatId(1); // Bedrock, made a capped 6 HP/s hot plate
+    const LAVA: MatId = MatId(2); // Stone, an uncapped 6 HP/s one
+    let mut t = (*tables()).clone();
+    t.materials[usize::from(HOT.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 6,
+        kind: DamageKind::Burn,
+        turn_cap: Some(20),
+    });
+    t.materials[usize::from(LAVA.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 6,
+        kind: DamageKind::Burn,
+        turn_cap: None,
+    });
+    let mut lv = level(vec![(100, 286), (400, 286)]);
+    // Artificer 1 stands on uncapped Stone instead of the (capped) bedrock floor.
+    set(&mut lv, 380, 287, 420, 287, LAVA);
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        artificers: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(120, 300),
+        level: lv,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    // Seat 0's whole turn (5 s Action, timed out; 20 HP takes 3.3 s): capped at 20; the
+    // uncapped one keeps going.
+    run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(1)),
+    );
+    assert_eq!(wiz(&sim, 0).hp, 100, "capped at 20 for the turn");
+    assert!(wiz(&sim, 1).hp < 120 - 25, "uncapped: {}", wiz(&sim, 1).hp);
+    // A new turn resets the counter: another 20, then nothing more.
+    run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(0)),
+    );
+    assert!(wiz(&sim, 1).alive);
+    assert_eq!(wiz(&sim, 0).hp, 80, "20 more in seat 1's turn");
+}
+
+/// SIM 37: everything a player stands in, and Burning as their turn begins, takes at most
+/// `LINGER_LIMIT` from them until their own turn has ended, however many rivals play first, and a save partway remembers what it took.
+/// In a Live Trial there is no such limit.
+#[test]
+fn lingering_damage_is_limited_until_your_own_turn_ends() {
+    const HOT: MatId = MatId(2); // Stone, burning at 60 a second
+    let mut t = (*tables()).clone();
+    t.materials[usize::from(HOT.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 60,
+        kind: DamageKind::Burn,
+        turn_cap: None,
+    });
+    // It also sets them Burning, which hurts again as their own turn begins.
+    t.materials[usize::from(HOT.0)].stain = Some(StainProps {
+        kind: StatusKind::Burning,
+        rate: 25,
+    });
+    t.statuses = vec![sim::tables::StatusProps {
+        kind: StatusKind::Burning,
+        threshold: 40,
+        duration_turns: 2,
+        modifiers: vec![sim::tables::StatusMod::StartOfTurnDamage(10)],
+    }];
+    let t = Arc::new(t);
+    let mut lv = level(vec![(60, 286), (180, 286), (300, 286), (440, 286)]);
+    set(&mut lv, 420, 287, 460, 287, HOT);
+    let init = |mode| MatchInit {
+        seed: SEED,
+        config: MatchConfig {
+            mode,
+            ..config(500, 300)
+        },
+        level: lv.clone(),
+        seats: (0..4)
+            .map(|team| SeatInit {
+                team: TeamId(team),
+                artificers: 1,
+                spellbook: book(),
+                tombstone: TombstoneMask::SOLID,
+            })
+            .collect(),
+    };
+    let limit = sim::LINGER_LIMIT;
+    let mut sim = Sim::new(t.clone(), &init(sim::MatchMode::FreeForAll)).expect("valid init");
+    let lost = |s: &Sim| 500 - wiz(s, 3).hp;
+    let pass = |_: &Sim| TickInput::default();
+    // Partway through the first rival's turn, save and carry on from the copy.
+    run(&mut sim, 60, pass, |_, _| false);
+    assert!((30..limit).contains(&lost(&sim)), "{}", lost(&sim));
+    let mut saved = Sim::restore(t.clone(), &sim.snapshot()).expect("a good save");
+    // Three rivals' turns and the player's own: one limit for all of it.
+    for s in [&mut sim, &mut saved] {
+        run(s, 9000, pass, |s, _| {
+            s.turn().active_seat == Some(SeatId(3))
+        });
+        assert_eq!(lost(s), limit, "after three rivals");
+        run(s, 9000, pass, |s, _| {
+            s.turn().active_seat != Some(SeatId(3))
+        });
+        assert_eq!(lost(s), limit, "through their own turn");
+        // Then it starts again.
+        run(s, 90, pass, |_, _| false);
+        assert!(lost(s) > limit);
+        run(s, 9000, pass, |s, _| {
+            s.turn().active_seat == Some(SeatId(3))
+        });
+        assert_eq!(lost(s), 2 * limit);
+    }
+    assert_eq!(sim.state_hash(), saved.state_hash());
+
+    // Live: no limit, before a fall or after the new life starts in the same place.
+    let mut live = Sim::new(t, &init(sim::MatchMode::Live)).expect("valid init");
+    let mut taken = 0;
+    let mut lives = vec![];
+    let mut events = vec![];
+    for _ in 0..3_000 {
+        events.clear();
+        live.tick_multi(&[TickInput::default(); 4], &mut events);
+        for e in &events {
+            match e {
+                SimEvent::Damage {
+                    artificer: ArtificerId(3),
+                    amount,
+                    ..
+                } => taken += amount,
+                SimEvent::Respawned {
+                    artificer: ArtificerId(3),
+                    ..
+                } => lives.push(std::mem::take(&mut taken)),
+                _ => {}
+            }
+        }
+    }
+    assert!(lives.iter().any(|n| *n > limit), "{lives:?}");
+    Sim::restore(live.tables().clone(), &live.snapshot()).expect("a good save");
+}
+
+/// P3c (Fable's review of `contact_artificers`): a capped hazard whose per-turn cap is spent no
+/// longer hides an uncapped one touched at the same time. Artificer 0 stands across a capped
+/// 6 HP/s plate (Ember-like) and an uncapped 4 HP/s one (Acid-like): after 20 from the capped
+/// plate, the uncapped one keeps hurting it.
+#[test]
+fn a_spent_contact_cap_does_not_hide_an_uncapped_hazard() {
+    const EMBER: MatId = MatId(1); // Bedrock, made a capped 6 HP/s plate
+    const ACID: MatId = MatId(2); // Stone, made an uncapped 4 HP/s plate
+    let mut t = (*tables()).clone();
+    t.materials[usize::from(EMBER.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 6,
+        kind: DamageKind::Burn,
+        turn_cap: Some(20),
+    });
+    t.materials[usize::from(ACID.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 4,
+        kind: DamageKind::Corrode,
+        turn_cap: None,
+    });
+    let mut lv = level(vec![(100, 286), (400, 286)]);
+    // Artificer 0's feet span x 96..=103: the left half on Ember (the floor), the right on Acid.
+    set(&mut lv, 100, 287, 110, 287, ACID);
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        artificers: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(120, 300),
+        level: lv,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    // Seat 0's whole turn (5 s Action, timed out). Ember alone would stop at 20 after 3.3 s;
+    // Acid's 4 HP/s keeps going for the rest of it.
+    let ev = run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(1)),
+    );
+    let by = |want: DamageKind| -> u32 {
+        ev.iter()
+            .filter_map(|e| match *e {
+                SimEvent::Damage {
+                    artificer: ArtificerId(0),
+                    amount,
+                    kind,
+                    ..
+                } if kind == want => Some(u32::from(amount)),
+                _ => None,
+            })
+            .sum()
+    };
+    assert_eq!(
+        by(DamageKind::Burn),
+        20,
+        "the capped plate stops at its cap"
+    );
+    assert!(
+        by(DamageKind::Corrode) >= 4,
+        "the uncapped plate keeps hurting once the cap is spent: {} Corrode, {} HP",
+        by(DamageKind::Corrode),
+        wiz(&sim, 0).hp
+    );
+}
+
+/// P3c (Fable's review): contact damage is scaled by statuses per second, not per tick. Each
+/// tick deals 0 or 1 HP, so scaling that integer made a Wet artificer (−50% Burn) immune to every
+/// Burn contact. A Wet artificer in a 15 HP/s Burn pool loses about 7 HP/s; an Oiled one (+100%)
+/// about 30 HP/s.
+#[test]
+fn wet_halves_and_oiled_doubles_contact_burn() {
+    const WET_LAVA: MatId = MatId(2); // Stone: 15 HP/s Burn that also keeps a Wet coat on
+    const OILY_LAVA: MatId = MatId(3); // Dirt: 15 HP/s Burn that keeps an Oiled coat on
+    let mut t = (*tables()).clone();
+    let pct = |kind, pct| sim::tables::StatusMod::DamageTakenPct { kind, pct };
+    t.statuses = vec![
+        sim::tables::StatusProps {
+            kind: StatusKind::Wet,
+            threshold: 30,
+            duration_turns: 2,
+            modifiers: vec![pct(DamageKind::Burn, -50), pct(DamageKind::Shock, 100)],
+        },
+        sim::tables::StatusProps {
+            kind: StatusKind::Oiled,
+            threshold: 30,
+            duration_turns: 3,
+            modifiers: vec![pct(DamageKind::Burn, 100)],
+        },
+    ];
+    let lava = Some(sim::tables::ContactDamage {
+        hp_per_second: 15,
+        kind: DamageKind::Burn,
+        turn_cap: None,
+    });
+    t.materials[usize::from(WET_LAVA.0)].contact_damage = lava;
+    t.materials[usize::from(WET_LAVA.0)].stain = Some(StainProps {
+        kind: StatusKind::Wet,
+        rate: 10,
+    });
+    t.materials[usize::from(OILY_LAVA.0)].contact_damage = lava;
+    t.materials[usize::from(OILY_LAVA.0)].stain = Some(StainProps {
+        kind: StatusKind::Oiled,
+        rate: 10,
+    });
+    let mut lv = level(vec![(100, 286), (400, 286)]);
+    set(&mut lv, 80, 287, 120, 287, WET_LAVA);
+    set(&mut lv, 380, 287, 420, 287, OILY_LAVA);
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        artificers: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(200, 300),
+        level: lv,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    // Two seconds standing still.
+    let mut n = 0;
+    run(
+        &mut sim,
+        120,
+        |_| TickInput::default(),
+        |_, _| {
+            n += 1;
+            n >= 120
+        },
+    );
+    let wet = 200 - wiz(&sim, 0).hp;
+    let oiled = 200 - wiz(&sim, 1).hp;
+    assert!((13..=17).contains(&wet), "Wet: ~7 HP/s, lost {wet} in 2 s");
+    assert!(
+        (56..=61).contains(&oiled),
+        "Oiled: ~30 HP/s, lost {oiled} in 2 s"
+    );
+}
+
+/// P3c (Neon's ruling): when the rotation's artificer on a multi-artificer seat is knocked out by its
+/// own turn-start status damage, the seat's next living artificer takes the turn; the seat is not
+/// skipped. Seat 0 has artificers 0 and 1; artificer 1 stands on a plate that sets it Burning (10 at
+/// turn start, 10 HP). Seat 0's second turn rotates to artificer 1, which burns out, so artificer 0
+/// is asked to act in that same turn.
+#[test]
+fn a_turn_start_ko_hands_the_turn_to_the_seats_next_artificer() {
+    const EMBERS: MatId = MatId(2); // Stone: sets Burning, deals no contact damage
+    let mut t = (*tables()).clone();
+    t.statuses = vec![sim::tables::StatusProps {
+        kind: StatusKind::Burning,
+        threshold: 40,
+        duration_turns: 2,
+        modifiers: vec![sim::tables::StatusMod::StartOfTurnDamage(10)],
+    }];
+    t.materials[usize::from(EMBERS.0)].stain = Some(StainProps {
+        kind: StatusKind::Burning,
+        rate: 25,
+    });
+    let mut lv = level(vec![(100, 286), (250, 286), (400, 286)]);
+    set(&mut lv, 240, 287, 260, 287, EMBERS);
+    let seat = |team, artificers| SeatInit {
+        team: TeamId(team),
+        artificers,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+    let init = MatchInit {
+        seed: SEED,
+        config: config(10, 60),
+        level: lv,
+        seats: vec![seat(0, 2), seat(1, 1)],
+    };
+    let mut sim = Sim::new(Arc::new(t), &init).expect("valid init");
+    let action = |seat: u8| {
+        move |s: &Sim, _: &[SimEvent]| {
+            s.turn().active_seat == Some(SeatId(seat)) && s.turn().phase == TurnPhase::Action
+        }
+    };
+    // Seat 0's first turn (artificer 0), then seat 1's, both timed out.
+    run(&mut sim, 3000, |_| TickInput::default(), action(0));
+    assert_eq!(sim.turn().active_artificer, Some(ArtificerId(0)));
+    run(&mut sim, 3000, |_| TickInput::default(), action(1));
+    // Up to the next turn handed over, whoever's it is.
+    let mut ev = run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |_, e| e.iter().any(|e| matches!(e, SimEvent::TurnBegan { .. })),
+    );
+    ev.extend(run(
+        &mut sim,
+        3000,
+        |_| TickInput::default(),
+        |s, _| s.turn().phase == TurnPhase::Action,
+    ));
+    assert!(!wiz(&sim, 1).alive, "wizard 1 burned out at its turn start");
+    assert!(
+        ev.iter().any(|e| matches!(
+            e,
+            SimEvent::Knockout {
+                artificer: ArtificerId(1),
+                ..
+            }
+        )),
+        "{ev:?}"
+    );
+    assert!(
+        ev.contains(&SimEvent::TurnBegan {
+            seat: SeatId(0),
+            artificer: ArtificerId(0),
+        }),
+        "{ev:?}"
+    );
+    assert_eq!(
+        sim.turn().active_seat,
+        Some(SeatId(0)),
+        "seat 0 is not skipped"
+    );
+    assert_eq!(sim.turn().active_artificer, Some(ArtificerId(0)));
+    assert_eq!(sim.turn().phase, TurnPhase::Action);
+    assert!(sim.needs() != Needs::Finished(Outcome::Win(TeamId(1))));
+    // The turn counts once: seat 0, seat 1, seat 0 again.
+    assert_eq!(sim.turn().turn, 2);
+}
+
 /// Q4-1: in non-Sandbox matches, spells with base `spell_cooldown(pts) >= 3` start on `cd 1` for
 /// both seats (ready on each artificer's second turn); all other spells start on `cd 0`. Sandbox
 /// starts every spell on `cd 0`.
@@ -1222,6 +1706,96 @@ fn q4_1_heavy_spells_start_on_cd_1_in_matches_and_0_in_sandbox() {
     );
 }
 
+/// Q4-6: a non-active artificer KO'd by world damage during `TurnIntro` or early `Action` ends the
+/// decided match promptly so the survivor never plays a dead turn.
+#[test]
+fn q4_6_non_active_ko_in_intro_or_action_ends_decided_match_promptly() {
+    const LAVA: MatId = MatId(2); // Stone repurposed as a 60 HP/s hot floor
+    let mut t = (*tables()).clone();
+    t.materials[usize::from(LAVA.0)].contact_damage = Some(sim::tables::ContactDamage {
+        hp_per_second: 60,
+        kind: DamageKind::Burn,
+        turn_cap: None,
+    });
+    let t = Arc::new(t);
+    let seat = |team| SeatInit {
+        team: TeamId(team),
+        artificers: 1,
+        spellbook: book(),
+        tombstone: TombstoneMask::SOLID,
+    };
+
+    // Case 1: non-active artificer 0 dies during Turn 2's TurnIntro (seat 1's turn).
+    // Artificer 0 spawns on LAVA (60 HP/s = 1 HP/tick) with 140 HP: Turn 1 has 60 intro + 1 action +
+    // 60 resolve = 121 ticks (19 HP left when Turn 2 TurnIntro begins), so artificer 0 hits 0 HP on
+    // tick 19 of Turn 2's TurnIntro — seat 1 must NEVER be asked for Action input.
+    let mut lv1 = level(vec![(100, 286), (400, 286)]);
+    set(&mut lv1, 90, 287, 110, 287, LAVA);
+    let init1 = MatchInit {
+        seed: SEED,
+        config: config(140, 600),
+        level: lv1,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim1 = Sim::new(t.clone(), &init1).expect("init");
+    settle(&mut sim1);
+    assert_eq!(sim1.turn().active_seat, Some(SeatId(0)));
+    // Seat 0 passes immediately on Turn 1.
+    run(&mut sim1, 1, |_| act(Act::EndTurn, 0), |_, _| true);
+    let mut asked_seat1 = false;
+    let ev1 = run(
+        &mut sim1,
+        500,
+        |s| {
+            if s.turn().active_seat == Some(SeatId(1)) {
+                asked_seat1 = true;
+            }
+            TickInput::default()
+        },
+        |_, _| false,
+    );
+    assert!(!asked_seat1, "seat 1 must never play a dead turn");
+    assert_eq!(sim1.needs(), Needs::Finished(Outcome::Win(TeamId(1))));
+    assert!(ev1.contains(&SimEvent::MatchEnded {
+        outcome: Outcome::Win(TeamId(1))
+    }));
+    // Aborted Turn 2 rolled back so turn count matches the 1 TurnResolve hash.
+    assert_eq!(sim1.turn().turn, 0);
+
+    // Case 2: non-active artificer 0 dies during early Action of Turn 2 (seat 1's turn).
+    // With 190 HP: 121 + 60 = 181 ticks of damage by Turn 2 Action start (9 HP left); artificer 0
+    // hits 0 HP 9 ticks into seat 1's Action -> Action ends into TurnResolve immediately instead
+    // of running the 600-tick Action timer.
+    let mut lv2 = level(vec![(100, 286), (400, 286)]);
+    set(&mut lv2, 90, 287, 110, 287, LAVA);
+    let init2 = MatchInit {
+        seed: SEED,
+        config: config(190, 600),
+        level: lv2,
+        seats: vec![seat(0), seat(1)],
+    };
+    let mut sim2 = Sim::new(t, &init2).expect("init");
+    settle(&mut sim2);
+    run(&mut sim2, 1, |_| act(Act::EndTurn, 0), |_, _| true);
+    run(
+        &mut sim2,
+        500,
+        |_| TickInput::default(),
+        |s, _| s.turn().active_seat == Some(SeatId(1)) && s.turn().phase == TurnPhase::Action,
+    );
+    let action_start_tick = sim2.tick_count();
+    let ev2 = run(&mut sim2, 500, |_| TickInput::default(), |_, _| false);
+    assert_eq!(sim2.needs(), Needs::Finished(Outcome::Win(TeamId(1))));
+    assert!(ev2.contains(&SimEvent::MatchEnded {
+        outcome: Outcome::Win(TeamId(1))
+    }));
+    let elapsed = sim2.tick_count() - action_start_tick;
+    assert!(
+        elapsed < 100,
+        "decided Action should end in ~9 + 60 ticks, not wait for 600-tick timer (took {elapsed})"
+    );
+}
+
 /// Q4-8: falling powder grains (e.g. Ember from burning wood) passing through a grounded artificer's
 /// hitbox must never trigger `unstick` to teleport the artificer upward; settled powder at the feet
 /// still lifts gently within `STEP_UP`.
@@ -1277,317 +1851,4 @@ fn q4_8_falling_powder_does_not_levitate_grounded_artificer() {
         "falling powder must not lift wizard upward (start y={start_y}, min y={min_y})"
     );
     assert!(wiz(&sim, 0).grounded, "wizard stays grounded");
-}
-
-/// Tables in which standing on each of `plates` hurts, and `coat` keeps a status on.
-fn plates(plates: &[(MatId, DamageKind, u16, Option<StatusKind>)]) -> Tables {
-    let mut t = (*tables()).clone();
-    for &(mat, kind, per_tick, coat) in plates {
-        let m = &mut t.materials[usize::from(mat.0)];
-        m.contact_damage = Some(sim::tables::ContactDamage { per_tick, kind });
-        m.stain = coat.map(|kind| StainProps { kind, rate: 100 });
-    }
-    t
-}
-
-fn seats(t: Tables, level: Level, cfg: MatchConfig, n: u8) -> Sim {
-    let seat = |team| SeatInit {
-        team: TeamId(team),
-        artificers: 1,
-        spellbook: book(),
-        tombstone: TombstoneMask::SOLID,
-    };
-    let init = MatchInit {
-        seed: SEED,
-        config: cfg,
-        level,
-        seats: (0..n).map(seat).collect(),
-    };
-    Sim::new(Arc::new(t), &init).expect("valid init")
-}
-
-/// Whoever's turn it is waits `think` ticks and passes; then on to the next `Action`.
-fn think_and_pass(sim: &mut Sim, think: u32) -> Vec<SimEvent> {
-    let mut ev = run(sim, think, |_| TickInput::default(), |_, _| false);
-    ev.extend(run(sim, 1, |_| act(Act::EndTurn, 0), |_, _| true));
-    let next = |s: &Sim, _: &[SimEvent]| s.turn().phase == TurnPhase::Action;
-    ev.extend(run(sim, 3_000, |_| TickInput::default(), next));
-    ev
-}
-
-const PLATE: MatId = MatId(2);
-const OTHER_PLATE: MatId = MatId(3);
-
-/// The world hurts on ten ticks in every turn, also after a pass, and never while somebody thinks.
-#[test]
-fn a_turn_has_the_same_ticks_of_damage_however_long_you_think() {
-    for think in [0, 7, 100, 550] {
-        let mut lv = level(vec![(100, 286), (400, 286)]);
-        set(&mut lv, 0, 287, 511, 287, PLATE);
-        let t = plates(&[(PLATE, DamageKind::Burn, 3, None)]);
-        let mut sim = seats(t, lv, config(200, 600), 2);
-        settle(&mut sim);
-        assert_eq!(
-            (wiz(&sim, 0).hp, wiz(&sim, 1).hp),
-            (200, 200),
-            "nothing before the first pass"
-        );
-        for turn in 1..=3 {
-            think_and_pass(&mut sim, think);
-            for id in [0, 1] {
-                assert_eq!(
-                    wiz(&sim, id).hp,
-                    200 - 30 * turn,
-                    "player {id}, {think} ticks of thought"
-                );
-            }
-        }
-    }
-}
-
-/// While the world stands, only the player who moves feels what they touch.
-#[test]
-fn walking_through_a_hazard_while_aiming_hurts_and_standing_does_not() {
-    let mut lv = level(vec![(100, 286), (400, 286)]);
-    set(&mut lv, 0, 287, 511, 287, PLATE);
-    let t = plates(&[(PLATE, DamageKind::Burn, 3, None)]);
-    let mut sim = seats(t, lv, config(200, 600), 2);
-    settle(&mut sim);
-    run(&mut sim, 200, |_| TickInput::default(), |_, _| false);
-    assert_eq!(wiz(&sim, 0).hp, 200);
-    let x = wiz(&sim, 0).pos.x;
-    run(&mut sim, 60, |_| press(buttons::RIGHT), |_, _| false);
-    assert!(wiz(&sim, 0).pos.x > x + 10);
-    let lost = 200 - wiz(&sim, 0).hp;
-    assert!(
-        [6, 9].contains(&lost),
-        "a second is two ticks, or three with a border more: {lost}"
-    );
-    assert_eq!(wiz(&sim, 1).hp, 200, "the other one only stood there");
-}
-
-/// Two kinds of damage add up, two hazards of one kind do not; and a coat changes each kind.
-#[test]
-fn kinds_add_up_and_coats_scale_them() {
-    use DamageKind::{Burn, Corrode};
-    let lost = |second: DamageKind, coat: Option<StatusKind>| {
-        let mut lv = level(vec![(100, 286), (400, 286)]);
-        // The feet of player 0 span x 96..=103.
-        set(&mut lv, 90, 287, 99, 287, PLATE);
-        set(&mut lv, 100, 287, 110, 287, OTHER_PLATE);
-        let mut t = plates(&[(PLATE, Burn, 4, coat), (OTHER_PLATE, second, 3, None)]);
-        let row = |kind, pct| sim::tables::StatusProps {
-            kind,
-            threshold: 30,
-            duration_turns: 2,
-            modifiers: vec![sim::tables::StatusMod::DamageTakenPct { kind: Burn, pct }],
-        };
-        t.statuses = vec![row(StatusKind::Wet, -50), row(StatusKind::Oiled, 100)];
-        let mut sim = seats(t, lv, config(400, 60), 2);
-        settle(&mut sim);
-        think_and_pass(&mut sim, 0);
-        400 - wiz(&sim, 0).hp
-    };
-    assert_eq!(lost(Burn, None), 40);
-    assert_eq!(lost(Corrode, None), 70);
-    assert_eq!(lost(Corrode, Some(StatusKind::Wet)), 50);
-    assert_eq!(lost(Corrode, Some(StatusKind::Oiled)), 110);
-}
-
-/// A status hurts through its victim's own turn, so four players' fires burn no longer than two players'. One that
-/// takes the last health there ends the match without another turn.
-#[test]
-fn a_status_hurts_in_its_victim_s_own_turn_only() {
-    let start = |players: u8, hp: u16| {
-        let spawns = vec![(60, 286), (180, 286), (300, 286), (440, 286)];
-        // Whoever begins stands on it.
-        let me = sim::first_seat(SEED, players).0;
-        let x = spawns[usize::from(me)].0;
-        let mut lv = level(spawns);
-        set(&mut lv, x - 10, 287, x + 10, 287, PLATE);
-        let mut t = plates(&[(PLATE, DamageKind::Burn, 0, Some(StatusKind::Burning))]);
-        t.statuses = vec![sim::tables::StatusProps {
-            kind: StatusKind::Burning,
-            threshold: 40,
-            duration_turns: 2,
-            modifiers: vec![sim::tables::StatusMod::DamagePerTick(1)],
-        }];
-        let mut sim = seats(t, lv, config(hp, 60), players);
-        to_action(&mut sim);
-        assert_eq!(sim.turn().active_seat, Some(SeatId(me)));
-        (sim, me)
-    };
-    for players in [2, 4] {
-        let (mut sim, me) = start(players, 100);
-        think_and_pass(&mut sim, 0);
-        assert_eq!(
-            wiz(&sim, me).hp,
-            90,
-            "caught fire as their turn's clock began"
-        );
-        for _ in 1..players {
-            think_and_pass(&mut sim, 0);
-        }
-        assert_eq!(wiz(&sim, me).hp, 90, "not in the others' turns");
-        think_and_pass(&mut sim, 0);
-        assert_eq!(wiz(&sim, me).hp, 80, "{players} players");
-    }
-    let (mut sim, me) = start(2, 10);
-    for _ in 0..3 {
-        think_and_pass(&mut sim, 0);
-    }
-    assert_eq!(sim.needs(), Needs::Finished(Outcome::Win(TeamId(1 - me))));
-}
-
-/// A save in the middle of a damage tick, and of a turn, goes on exactly the same.
-#[test]
-fn a_save_within_a_damage_tick_goes_on_the_same() {
-    let mut lv = level(vec![(100, 286), (400, 286)]);
-    set(&mut lv, 0, 287, 511, 287, PLATE);
-    let t = plates(&[(PLATE, DamageKind::Burn, 3, None)]);
-    let mut sim = seats(t, lv, config(200, 600), 2);
-    settle(&mut sim);
-    run(&mut sim, 1, |_| cast(0, 100, 0x2000), |_, _| true);
-    for _ in 0..12 {
-        run(&mut sim, 29, |_| TickInput::default(), |_, _| false);
-        let mut again = Sim::restore(sim.tables().clone(), &sim.snapshot()).expect("a good save");
-        let mut first = sim.clone();
-        for s in [&mut first, &mut again] {
-            run(s, 90, |_| TickInput::default(), |_, _| false);
-        }
-        assert_eq!(first.state_hash(), again.state_hash());
-        assert_eq!(wiz(&first, 1).hp, wiz(&again, 1).hp);
-    }
-}
-
-/// Q4-6: a knockout by the world that decides the match ends it without another turn, and without playing out the
-/// world's time.
-#[test]
-fn a_knockout_that_decides_the_match_ends_it_promptly() {
-    let mut lv = level(vec![(100, 286), (400, 286)]);
-    set(&mut lv, 90, 287, 110, 287, PLATE);
-    let t = plates(&[(PLATE, DamageKind::Burn, 40, None)]);
-    let mut sim = seats(t, lv, config(120, 600), 2);
-    settle(&mut sim);
-    let ev = run(&mut sim, 1, |_| act(Act::EndTurn, 0), |_, _| true);
-    assert!(!ev.is_empty());
-    let mut ticks = 0;
-    let ev = run(
-        &mut sim,
-        1_000,
-        |_| TickInput::default(),
-        |_, _| {
-            ticks += 1;
-            false
-        },
-    );
-    assert!(ev.contains(&SimEvent::MatchEnded {
-        outcome: Outcome::Win(TeamId(1))
-    }));
-    assert!(!ev.iter().any(|e| matches!(e, SimEvent::TurnBegan { .. })));
-    assert!(ticks <= 65, "the third tick of damage knocks out: {ticks}");
-}
-
-/// `TickStats::damage_tick` marks the first tick of each damage tick of the world and nothing else, and what the
-/// `Damage` events say adds up to the health lost, also when a stronger hit follows a weaker one within a tick.
-#[test]
-fn stats_mark_each_damage_tick_and_events_add_up() {
-    let floor = || {
-        let mut lv = level(vec![(100, 286), (400, 286)]);
-        set(&mut lv, 0, 287, 109, 287, PLATE);
-        set(&mut lv, 110, 287, 511, 287, OTHER_PLATE);
-        lv
-    };
-    let hot = || {
-        plates(&[
-            (PLATE, DamageKind::Burn, 3, None),
-            (OTHER_PLATE, DamageKind::Burn, 8, None),
-        ])
-    };
-    let taken = |out: &[SimEvent], sum: &mut [u16; 2], more: &mut u32| {
-        for e in out {
-            if let SimEvent::Damage {
-                artificer, amount, ..
-            } = *e
-            {
-                sum[usize::from(artificer.0)] += amount;
-                *more += u32::from(amount == 5);
-            }
-        }
-    };
-    let (mut sum, mut more) = ([0; 2], 0);
-    // In turns: standing, walking on hot ground and a cast at every place within a tick of the walk.
-    let mut sim = seats(hot(), floor(), config(5_000, 600), 2);
-    let (mut ran, mut marks, mut stood) = (0u32, 0, 0);
-    for tick in 0..6_000u32 {
-        let phase = sim.turn();
-        let input = match (sim.needs(), phase.phase) {
-            (Needs::Input(_), TurnPhase::Action)
-                if phase.ticks_in_phase == 100 + 7 * phase.turn =>
-            {
-                act(Act::EndTurn, 0)
-            }
-            (Needs::Input(_), TurnPhase::Action) => press(if (tick / 50).is_multiple_of(2) {
-                buttons::RIGHT
-            } else {
-                buttons::LEFT
-            }),
-            _ => TickInput::default(),
-        };
-        let stood_before = sim.world_stands();
-        let mut out = vec![];
-        sim.tick(input, &mut out);
-        let runs = !stood_before || !sim.world_stands();
-        if stood_before && runs {
-            ran = 0;
-        }
-        let first = runs && ran.is_multiple_of(sim::DAMAGE_TICK);
-        assert_eq!(sim.stats().damage_tick, first, "tick {tick}: {phase:?}");
-        ran += u32::from(runs);
-        marks += u32::from(first);
-        stood += u32::from(!runs);
-        taken(&out, &mut sum, &mut more);
-        for id in [0, 1] {
-            assert_eq!(
-                5_000 - wiz(&sim, id).hp,
-                sum[usize::from(id)],
-                "tick {tick}"
-            );
-        }
-    }
-    assert!(marks >= 10 * sim.turn().turn && stood > 1_000);
-    assert!(
-        sum.iter().all(|n| *n > 0) && more > 0,
-        "{sum:?}, {more} differences"
-    );
-
-    // In Live, past the spawn shields.
-    let live = MatchConfig {
-        mode: MatchMode::Live,
-        ..config(5_000, 600)
-    };
-    let mut sim = seats(hot(), floor(), live, 2);
-    (sum, more) = ([0; 2], 0);
-    for tick in 0..1_200u32 {
-        let walk = press(if (tick / 50).is_multiple_of(2) {
-            buttons::RIGHT
-        } else {
-            buttons::LEFT
-        });
-        let mut out = vec![];
-        sim.tick_multi(&[walk; 2], &mut out);
-        assert_eq!(
-            sim.stats().damage_tick,
-            tick.is_multiple_of(sim::DAMAGE_TICK)
-        );
-        taken(&out, &mut sum, &mut more);
-        for id in [0, 1] {
-            assert_eq!(
-                5_000 - wiz(&sim, id).hp,
-                sum[usize::from(id)],
-                "tick {tick}"
-            );
-        }
-    }
-    assert!(more > 0, "{sum:?}");
 }

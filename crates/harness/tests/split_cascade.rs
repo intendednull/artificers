@@ -64,7 +64,7 @@ fn a_chain_of_releases_that_pours_a_lake_of_oil() {
             explosions: 6,
             chunks: 69_599,
             cells: 71_018_496,
-            snapshot: 81_609,
+            snapshot: 68_754,
         },
     );
 }
@@ -109,7 +109,7 @@ fn exploding_jets_that_split_and_buy_their_range_back() {
             explosions: 754,
             chunks: 57_917,
             cells: 58_574_848,
-            snapshot: 82_055,
+            snapshot: 70_404,
         },
     );
 }

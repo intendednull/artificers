@@ -194,8 +194,7 @@ an item that old readers keep untouched, such as a new item template `kind`
 | 3 | active title | `FeatId` as `u16` LE; 0 = none |
 | 4 | default spellbook | item id, 16 bytes |
 | 5 | equipped skin | item id, 16 bytes |
-| 6 | the player's list of spellbooks | `content::profile::CodexLayout`: format byte 1, then the places in order (item id, or the name of an unchanged ready-made book), the ready-made books the player removed, and the equipped book. A live spellbook that it doesn't mention follows at the end of the list. An older build keeps the field unread. In a merge it is not one value: the order, the removed ready-made books and the equipped book are compared with the base each on their own, and places follow their book by the merge's report if a conflict gives it a new id. A build that cannot read a newer form leaves it untouched |
-| 7+ | unassigned | Keys are permanent once a build writes them. A new key is added to this table, with Fable's approval of its semantics, before any code uses it. §6 claims none. A field holds one value for the whole profile; data that belongs to a creation goes in that item (§1) |
+| 6+ | unassigned | Keys are permanent once a build writes them. A new key is added to this table, with Fable's approval of its semantics, before any code uses it. §6 claims none. A field holds one value for the whole profile; data that belongs to a creation goes in that item (§1) |
 
 ### 2.4 Synced and device-local settings
 
@@ -310,7 +309,6 @@ Then, over the merged set:
 - **Duplicates:** two live items of the same kind with identical bytes, name and `provenance` but different ids
   collapse: the smaller id survives and the other becomes a tombstone. (Two devices that made the
   same conflict copy converge this way.)
-  Two that one side holds together are kept, because the player made both.
 - **Slots:** if several live items of one kind claim the same slot, the latest `updated` keeps it
   and the others become `slot: None`. They stay in the library.
 - **Tombstones** older than 180 days are dropped at encode time. A device offline for longer may
@@ -331,11 +329,7 @@ earliest `earned_ms`.
 **Caps:** merge never drops a live item to fit a cap. If the result exceeds §1 the profile is
 **over quota**: it stays complete in memory and in the browser store, export and cloud upload are
 refused with a clear message, and the player trims or exports single items. Import skips and
-reports the items that would exceed a cap. Creations that this profile never had come before those that the player
-deleted here, so merging a file again after making room brings what was missing.
-A backup that one file cannot hold is exported in several, each a complete profile file. Each takes its own press and has
-its own result. Every part carries field 6, and the list keeps the place of a book that the profile has never had, so the
-order in which they are restored doesn't matter.
+reports the items that would exceed a cap.
 
 `merge` is pure and deterministic apart from `new_id`. Tests: every row of the table; commutativity
 up to conflict-copy ids (`merge(a,b)` and `merge(b,a)` hold the same contents); idempotence
@@ -350,8 +344,8 @@ Today the client builds its shell on `MemStorage`; creations are lost on reload.
 
 - **Working copy in memory.** A new `ui::shell::ProfileStorage` implements the existing `Storage`
   trait over an in-memory `Profile`, mapping the model's keys to the profile: `settings` ↔ field 2
-  plus `DeviceSettings`, `skin` ↔ the skin item named by field 5, `codex` ↔ all spellbook items in the
-  order of field 6, `map.N` ↔ the map item with `slot: Some(N)`. The model keeps working unchanged
+  plus `DeviceSettings`, `skin` ↔ the skin item named by field 5, `book.N` ↔ the spellbook item with
+  `slot: Some(N)`, `map.N` ↔ the map item with `slot: Some(N)`. The model keeps working unchanged
   until Neon's UI in §6 lands.
 - **Store:** IndexedDB, database `artificers`, object store `kv`, keys `profile.v1` (the encoded
   profile as bytes) and `profile.rev` (a counter). One small JS module does the reads and writes

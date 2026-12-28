@@ -72,8 +72,6 @@ step "tests (headless crates)"
 cargo nextest run "${HEADLESS[@]}"
 # The league runner and the other harness examples have tests of their own.
 cargo nextest run -p harness --examples
-# The lobby's aiming tips, fired from the maps' starting places: whoever moves one needs new tips.
-cargo nextest run -p ui --example opening_tips
 cargo test --doc "${HEADLESS[@]}"
 # WsNative wss:// (rustls) only builds with the feature; the relay never enables it.
 cargo nextest run -p net --features wss
@@ -130,10 +128,10 @@ for f in tests/replays/*.json; do
   echo "$f: $(wc -l <<<"$native") samples identical, final $(tail -1 <<<"$native")"
 done
 
-step "league scripts: briefs, checker, handout, result labels and the standing books"
+step "league scripts: briefs, checker, handout and result labels"
 # Only links the example: the step above has already built its crates.
 cargo build -q -p harness --example league
-LEAGUE_RUNNER=$(realpath "$tgt/debug/examples/league") node --test scripts/test-league-pilots.mjs scripts/test-league-logs.mjs scripts/test-simulations.mjs scripts/test-trial-counts.mjs
+LEAGUE_RUNNER=$(realpath "$tgt/debug/examples/league") node --test scripts/test-league-pilots.mjs scripts/test-league-logs.mjs
 
 step "Live Trial: a draining map ends with no inputs on native and WASI"
 # Let all four seats rely on fallback placement. On this map lava can

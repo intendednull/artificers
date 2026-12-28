@@ -6,7 +6,6 @@ const areas = new Map(Object.entries({
   lab:'Lab', spellcraft:'Spellcraft', wardrobe:'Wardrobe', canvas:'World Canvas',
   lobby:'Lobby', match:'Match', practice:'Practice', results:'Match results', replay:'Replay',
 }));
-const plays = ['turns', 'live_standard', 'live_leader'];
 const kinds = {
   bug:['What happened?', 'What were you doing? What did you expect?'],
   idea:['What would you change?', 'How would it make the game better?'],
@@ -159,14 +158,10 @@ if (embedded) {
     if(event.origin !== location.origin || event.source !== window.parent) return;
     if(event.data === 'feedback-cancel') {close();return;}
     if(context || event.data?.type !== 'feedback-game') return;
-    const {area, layout, build, paused, play, playName} = event.data;
+    const {area, layout, build, paused} = event.data;
     if (!areas.has(area) || !['touch','desktop'].includes(layout)) return;
     context = {area,layout};
     const parts=[areas.get(area),layout==='touch'?'Touch':'Desktop'];
-    if(plays.includes(play)) {
-      context.play = play;
-      parts.splice(1, 0, String(playName).slice(0, 40));
-    }
     if(typeof build==='string' && /^[0-9a-f]{6,16}$/.test(build)) {
       context.build = build;
       parts.push('Build ' + build);

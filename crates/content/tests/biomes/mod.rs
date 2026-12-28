@@ -208,16 +208,9 @@ pub(super) fn sunken_orchard() -> LevelData {
             c.oval(x + j * r / 2, y - 26, r / 3, 28, DIRT);
         }
         c.oval(x, y - 32, r / 2, 39, DIRT);
-        // Lift the outside fruit clear of both boughs. Keep the old crown,
-        // roots and spawn platforms, with a narrower visible stem.
-        let (cx, cy, half) = if x == 36 {
-            (38, 255, 2)
-        } else {
-            (x, y + 48, 4)
-        };
-        c.rect(cx - half, y + 5, cx + half + 1, cy, WOOD);
-        c.oval(cx, cy, 16, 16, CRYSTAL);
-        c.oval(cx, cy, 12, 12, if x == 142 { OIL } else { WATER });
+        c.rect(x - 4, y + 5, x + 5, y + 48, WOOD);
+        c.oval(x, y + 48, 16, 16, CRYSTAL);
+        c.oval(x, y + 48, 12, 12, if x == 142 { OIL } else { WATER });
     }
     for y in 161i32..495 {
         let x = 146 + ((y - 161) % 124 - 62).abs() / 3;

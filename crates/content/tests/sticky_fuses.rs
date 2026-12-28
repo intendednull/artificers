@@ -82,8 +82,8 @@ fn launches(events: &[SimEvent]) -> usize {
 
 #[test]
 fn charges_cast_on_consecutive_turns_can_release_on_the_same_tick() {
-    // A 16.5-second charge, then two turns later a 6.5-second one: ten seconds of the world's time, which stands
-    // while the players aim. The opponent passes. This uses ordinary duel timing throughout.
+    // A 16.5-second charge, then a 6.5-second charge ten seconds later.
+    // The opponent passes. This uses ordinary duel timing throughout.
     let mut world = with_second_spell(
         "ball straight sticky duration_up duration_up duration_up timed_fuse line",
         Some("ball straight sticky duration_up timed_fuse line"),
@@ -93,17 +93,12 @@ fn charges_cast_on_consecutive_turns_can_release_on_the_same_tick() {
     );
     let mut back: Option<Sim> = None;
     let mut out = vec![];
-    let mut second = None;
-    let mut released = vec![];
-    for tick in 1..=2_000 {
-        let aims = |seat| {
-            world.turn().phase == TurnPhase::Action
-                && world.needs() == sim::Needs::Input(SeatId(seat))
-        };
+    for tick in 1..=1000 {
         let input = if tick == 1 {
             launch()
-        } else if second.is_none() && world.turn().turn == 2 && aims(0) {
-            second = Some(tick);
+        } else if tick == 601 {
+            assert_eq!(world.needs(), sim::Needs::Input(SeatId(0)));
+            assert_eq!(world.turn().turn, 2);
             TickInput {
                 aim: 4096,
                 act: Some(Act::Cast {
@@ -112,7 +107,9 @@ fn charges_cast_on_consecutive_turns_can_release_on_the_same_tick() {
                 }),
                 ..Default::default()
             }
-        } else if aims(1) {
+        } else if world.turn().phase == TurnPhase::Action
+            && world.needs() == sim::Needs::Input(SeatId(1))
+        {
             TickInput {
                 act: Some(Act::EndTurn),
                 ..Default::default()
@@ -122,31 +119,29 @@ fn charges_cast_on_consecutive_turns_can_release_on_the_same_tick() {
         };
         out.clear();
         world.tick(input, &mut out);
-        match launches(&out) {
-            0 => {}
-            n => released.push((tick, n)),
-        }
+        assert_eq!(
+            launches(&out),
+            match tick {
+                1 | 601 => 1,
+                990 => 2,
+                _ => 0,
+            },
+            "tick {tick}"
+        );
         if let Some(copy) = &mut back {
             let mut other = vec![];
             copy.tick(input, &mut other);
             assert_eq!(out, other);
             assert_eq!(world.state_hash(), copy.state_hash(), "tick {tick}");
         }
-        // Three seconds into the second one, both have landed.
-        if second.is_some_and(|t| tick == t + 180) {
+        if tick == 900 {
             let charges: Vec<_> = world.pending_fuses().collect();
             assert_eq!(charges.len(), 2);
             assert_ne!(charges[0].0, charges[1].0);
-            assert_eq!(charges[0].1, charges[1].1);
+            assert_eq!((charges[0].1, charges[1].1), (90, 90));
             back = Some(Sim::restore(world.tables().clone(), &world.snapshot()).unwrap());
         }
     }
-    let second = second.expect("the second cast");
-    assert!(back.is_some());
-    assert!(
-        matches!(released[..], [(1, 1), (t, 1), (_, 2)] if t == second),
-        "{released:?}"
-    );
     assert!(world.pending_fuses().next().is_none());
 }
 
@@ -165,18 +160,16 @@ fn staggered_landings_release_together_across_turns_and_restore() {
     // Two charges share the ten seconds that Duration bought. The delay of the Fuse itself is flight
     // time, which shrinks with the square root, so that both still go off at half the distance.
     let mut handover = None;
-    let (mut age, mut released) = (0u16, None);
-    for elapsed in 1..=2_000u16 {
+    for elapsed in 1..=364u16 {
         events.clear();
-        // At rest the charges wait while the world stands.
-        let runs = elapsed == 1 || !sim.world_stands();
-        let input = if elapsed == 1 {
-            launch()
-        } else {
-            TickInput::default()
-        };
-        sim.tick(input, &mut events);
-        age += u16::from(runs);
+        sim.tick(
+            if elapsed == 1 {
+                launch()
+            } else {
+                TickInput::default()
+            },
+            &mut events,
+        );
         if sim.turn().turn > 0 {
             handover.get_or_insert(elapsed);
         }
@@ -187,7 +180,7 @@ fn staggered_landings_release_together_across_turns_and_restore() {
             assert_eq!(sim.state_hash(), back.state_hash(), "tick {elapsed}");
         }
         let charges = sim.pending_fuses().collect::<Vec<_>>();
-        if age < 363 {
+        if elapsed < 363 {
             assert_eq!(charges.len(), 2);
             for (i, tip) in sim.body_adornments().enumerate() {
                 if tip.contact.is_some() {
@@ -195,25 +188,20 @@ fn staggered_landings_release_together_across_turns_and_restore() {
                 }
             }
             for (_, left, total) in charges {
-                assert_eq!((left, total), (363 - age, 363));
+                assert_eq!((left, total), (363 - elapsed, 363));
             }
         } else {
             assert!(charges.is_empty());
         }
-        if age == 330 && back.is_none() {
+        if elapsed == 613 {
             back = Some(Sim::restore(sim.tables().clone(), &sim.snapshot()).unwrap());
-        }
-        let release = age == 363 && released.is_none();
-        if release {
-            released = Some(elapsed);
         }
         assert_eq!(
             launches(&events),
-            if elapsed == 1 || release { 2 } else { 0 },
+            if elapsed == 1 || elapsed == 363 { 2 } else { 0 },
             "tick {elapsed}"
         );
     }
-    assert!(released.is_some_and(|t| t > 363), "in the next turn");
     assert!(landed.iter().all(Option::is_some));
     assert_ne!(
         landed[0], landed[1],

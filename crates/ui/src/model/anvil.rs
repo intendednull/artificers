@@ -11,7 +11,8 @@
 //! - Standalone item-art share code (`artificer-spec.md` §12 prefix family): `ari1.<lowercase hex>`
 //!   wrapping `[ITEM_ART_FORMAT = 1] ++ postcard(ItemArt)`. Legacy `bs*` codes (including `bsi1.`)
 //!   are rejected cleanly as [`ItemArtCodeError::OldCode`].
-//! - Icons are saved with their book in the player's list ([`crate::codex`]).
+//! - Per-custom-book persistence: stored as `Items-1-codec` Format 1 cosmetic looks blobs
+//!   (`encode_looks_blob` / `decode_looks_blob`) under storage keys `looks.0`..`looks.2`.
 
 use content::items::{
     ITEM_HEIGHT, ITEM_MIN_OPAQUE, ITEM_PIXEL_COUNT, ITEM_WIDTH, ItemKind, ItemLook, ItemLooks,
@@ -28,6 +29,7 @@ mod inks;
 pub use inks::used_inks;
 pub(super) use inks::used_palette;
 
+use super::forge::BookSel;
 use super::{DocKind, Modal, NodeExt, UiModel, View};
 use crate::ids::{self, QaId};
 use crate::{CanvasOp, PaintedCell, Role, UiEffect, UiNode};
@@ -178,8 +180,7 @@ pub struct AnvilState {
     pub hex: String,
     pub mirror_x: bool,
     pub slot: u8,
-    /// Index of the book in the draft.
-    pub book_sel: usize,
+    pub book_sel: BookSel,
     pub preset: Option<&'static str>,
     pub rev: u32,
     undo: Vec<AnvilSnapshot>,
@@ -202,7 +203,7 @@ impl Default for AnvilState {
             hex: fmt_hex(custom[0]),
             mirror_x: false,
             slot: 0,
-            book_sel: 0,
+            book_sel: BookSel::Custom(0),
             preset: None,
             rev: 0,
             undo: Vec::new(),
@@ -215,7 +216,7 @@ impl Default for AnvilState {
 
 impl AnvilState {
     /// Creates an editor session loaded from `look` and `custom`.
-    pub fn from_slot(book_sel: usize, slot: u8, looks: &ItemLooks) -> Self {
+    pub fn from_slot(book_sel: BookSel, slot: u8, looks: &ItemLooks) -> Self {
         let clamped_slot = slot.min((sim::SLOTS - 1) as u8);
         let look = &looks.items[usize::from(clamped_slot)];
         let kind = look
@@ -913,14 +914,22 @@ impl UiModel {
         &self.anvil
     }
 
-    /// Active [`ItemLooks`] of the book at `sel`, in the draft while the editor is open.
-    pub fn looks_for_book(&self, sel: usize) -> &ItemLooks {
-        static PLAIN: std::sync::LazyLock<ItemLooks> =
-            std::sync::LazyLock::new(ItemLooks::default_templates);
-        self.books_on_desk()
-            .entries
-            .get(sel)
-            .map_or(&PLAIN, |e| &e.looks)
+    /// Saved crafted-item looks for custom spellbook slots `0..3`.
+    pub fn custom_item_looks(&self) -> &[ItemLooks; 3] {
+        &self.item_looks
+    }
+
+    /// Active [`ItemLooks`] for `sel` (custom or preset preview looks).
+    pub fn looks_for_book(&self, sel: BookSel) -> &ItemLooks {
+        match sel {
+            BookSel::Custom(i) => {
+                let i = usize::from(i).min(2);
+                self.forge.staged_looks[i]
+                    .as_ref()
+                    .unwrap_or(&self.item_looks[i])
+            }
+            BookSel::Preset(i) => &self.preset_looks[usize::from(i).min(5)],
+        }
     }
 
     /// Cosmetics stay local to this editor or the book actually equipped by
@@ -944,8 +953,10 @@ impl UiModel {
                     .as_ref()?;
                 if book == self.forge_preview().0 {
                     active
+                } else if let Some(i) = self.books.iter().position(|b| b == book) {
+                    BookSel::Custom(i as u8)
                 } else {
-                    self.codex.entries.iter().position(|e| &e.book == book)?
+                    BookSel::Preset(self.cat.presets.iter().position(|b| b == book)? as u8)
                 }
             }
             _ => return None,
@@ -954,10 +965,15 @@ impl UiModel {
         (!looks.is_default()).then_some(looks)
     }
 
-    pub(super) fn newer_icon(&self, sel: usize, slot: u8) -> bool {
+    pub(super) fn newer_icon(&self, sel: BookSel, slot: u8) -> bool {
+        let BookSel::Custom(i) = sel else {
+            return false;
+        };
         slot < sim::SLOTS as u8
-            && (self.books_on_desk().entries.get(sel))
-                .is_some_and(|e| e.newer_art & (1 << slot) != 0)
+            && self
+                .newer_art
+                .get(usize::from(i))
+                .is_some_and(|mask| mask & (1 << slot) != 0)
     }
 
     /// Entry button on `screen.spellcraft` (`btn.craft.paint_item`).
@@ -1198,16 +1214,35 @@ impl UiModel {
             }
         };
         plan.apply(&mut look);
+        let mut effects = Vec::new();
         self.forge.item_changed();
-        let book = self.anvil.book_sel;
-        let mut looks = self.looks_for_book(book).clone();
-        let mut newer = (self.books_on_desk().entries.get(book)).map_or(0, |e| e.newer_art);
-        looks.custom = plan.palette;
-        if look != ItemLook::template(ItemKind::SLOT_DEFAULTS[slot]) {
-            newer &= !(1 << slot);
+        match self.anvil.book_sel {
+            BookSel::Custom(i) => {
+                let idx = usize::from(i).min(2);
+                if let Some(draft) = &mut self.forge.staged_looks[idx] {
+                    draft.custom = plan.palette;
+                    draft.items[slot] = look;
+                    self.close(Modal::Anvil);
+                    return effects;
+                }
+                self.item_looks[idx].custom = plan.palette;
+                if look != ItemLook::template(ItemKind::SLOT_DEFAULTS[slot]) {
+                    self.newer_art[idx] &= !(1 << slot);
+                }
+                self.item_looks[idx].items[slot] = look;
+                if let Ok(bytes) = self.item_looks[idx].to_blob() {
+                    effects.push(UiEffect::Storage(crate::StorageOp::Save {
+                        key: format!("{}{idx}", super::keys::LOOKS_PREFIX),
+                        bytes,
+                    }));
+                }
+            }
+            BookSel::Preset(i) => {
+                let idx = usize::from(i).min(5);
+                self.preset_looks[idx].custom = plan.palette;
+                self.preset_looks[idx].items[slot] = look;
+            }
         }
-        looks.items[slot] = look;
-        let effects = self.set_icons(book, looks, newer);
         self.close(Modal::Anvil);
         effects
     }
@@ -1378,10 +1413,14 @@ impl UiModel {
                         "Replace newer art".into()
                     }
                 } else {
-                    if self.icon_saves_now(a.book_sel) {
-                        format!("Save {} Icon", slot_display_name(a.slot))
-                    } else {
-                        "Apply to draft".to_owned()
+                    match a.book_sel {
+                        BookSel::Preset(_) => "Use on preset".to_owned(),
+                        BookSel::Custom(i)
+                            if self.forge.staged_looks[usize::from(i).min(2)].is_some() =>
+                        {
+                            "Apply to draft".to_owned()
+                        }
+                        _ => format!("Save {} Icon", slot_display_name(a.slot)),
                     }
                 },
             ),
@@ -1605,28 +1644,26 @@ mod tests {
             assert!(exposed.custom[1..].iter().all(|c| *c == [0; 3]));
             sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
         }
-        sh.act(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
         let mut again = HeadlessShell::stub();
         again.storage = sh.storage;
         again.boot();
-        let looks = &again.model.codex.entries[0].looks;
+        let looks = &again.model.custom_item_looks()[0];
         assert_eq!(looks.resolve_pixel(0, 3, 6), Some([0; 3]));
         assert_eq!(looks.resolve_pixel(1, 3, 6), Some(blue));
         let mut black = looks.clone();
         black.custom = [[0; 3]; CUSTOM_SLOTS];
-        let paint = AnvilState::from_slot(0, 0, &black);
+        let paint = AnvilState::from_slot(BookSel::Custom(0), 0, &black);
         assert_eq!(paint.custom[0], [0; 3]);
     }
 
     #[test]
     fn no_free_ink_keeps_the_draft_exportable_with_no_write() {
         let mut sh = HeadlessShell::stub();
-        let mut old = ItemLooks::default_templates();
-        old.custom = DEFAULT_CUSTOM_PALETTE;
-        old.items[1].pixels = Some((0..256).map(|i| 25 + (i % 7) as u8).collect());
-        let book = sh.model.cat.presets[0].clone();
-        sh.model.load_books(vec![(book, old.clone())]);
         sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+        let looks = &mut sh.model.item_looks[0];
+        looks.custom = DEFAULT_CUSTOM_PALETTE;
+        looks.items[1].pixels = Some((0..256).map(|i| 25 + (i % 7) as u8).collect());
+        let old = looks.clone();
         sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
         sh.model
             .anvil
@@ -1641,8 +1678,8 @@ mod tests {
         assert!(snap.nodes[&ids::BTN_ANVIL_EXPORT.id()].enabled);
         sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
         assert_eq!(sh.snapshot().open_modals, [ids::MODAL_ANVIL.id()]);
-        assert_eq!(sh.model.lab_looks(), &old);
-        assert!(!sh.storage.0.contains_key("codex"));
+        assert_eq!(sh.model.item_looks[0], old);
+        assert!(!sh.storage.0.contains_key("looks.0"));
         sh.act(UiAction::Click(ids::BTN_ANVIL_UNDO.id()));
         assert!(
             sh.snapshot().nodes[&ids::BADGE_ANVIL_VALIDATOR.id()]
@@ -1656,13 +1693,14 @@ mod tests {
         let mut sh = HeadlessShell::stub();
         let original = [123, 18, 245];
         let changed = [12, 77, 129];
-        let mut looks = ItemLooks::default_templates();
-        looks.custom[0] = original;
-        let book = sh.model.cat.presets[0].clone();
-        sh.model.load_books(vec![(book, looks)]);
-        let mine = sh.model.forge.sel;
-        sh.model.codex.entries[mine].newer_art = 1 << 6;
-        sh.model.codex.entries[mine].newer_inks[6] = 1;
+        sh.model.item_looks[0].custom[0] = original;
+        sh.model.newer_art[0] = 1 << 6;
+        let mut pins = vec![0; 3 * sim::SLOTS];
+        pins[6] = 1;
+        sh.act(UiAction::Loaded {
+            key: super::super::keys::NEWER_INKS.into(),
+            bytes: Some(pins),
+        });
         sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
         sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
         sh.act(UiAction::Type {
@@ -1674,33 +1712,32 @@ mod tests {
             op: CanvasOp::ClickAt { x: 1, y: 1 },
         });
         sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
-        let saved = sh.model.lab_looks();
+        let saved = &sh.model.custom_item_looks()[0];
         assert_eq!(saved.custom[0], original);
         assert_eq!(saved.resolve_pixel(0, 1, 1), Some(changed));
         let mut looks = ItemLooks::default_templates();
         looks.custom[0] = changed;
         looks.items[3].pixels = Some(vec![25; ITEM_PIXEL_COUNT]);
-        let doc = SpellbookDoc::with_looks(sh.model.lab_book().clone(), looks);
+        let doc = SpellbookDoc::with_looks(sh.model.custom_books()[0].clone(), looks);
         let code = encode_spellbook_doc_code(&doc).unwrap();
         sh.model.forge_import(&code).unwrap();
         sh.act(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
-        // The pasted book is another one, with its own inks.
-        assert_eq!(sh.model.lab_looks().resolve_pixel(3, 1, 1), Some(changed));
-        assert_eq!(sh.model.codex.entries[mine].looks.custom[0], original);
-        assert!(sh.model.newer_icon(mine, 6));
+        let saved = &sh.model.custom_item_looks()[0];
+        assert_eq!(saved.custom[0], original);
+        assert_eq!(saved.resolve_pixel(3, 1, 1), Some(changed));
+        assert!(sh.model.newer_icon(BookSel::Custom(0), 6));
     }
 
     #[test]
     fn newer_template_is_marked_only_on_its_slot_until_repainted() {
         let mut sh = HeadlessShell::stub();
-        let book = sh.model.cat.presets[0].clone();
-        sh.model
-            .load_books(vec![(book, ItemLooks::default_templates())]);
-        let mine = sh.model.forge.sel;
-        sh.model.codex.entries[mine].newer_art = 2;
+        sh.act(UiAction::Loaded {
+            key: crate::model::keys::NEWER_ART.into(),
+            bytes: Some(vec![2, 0, 0]),
+        });
         sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        assert!(!sh.model.newer_icon(mine, 0));
-        assert!(!sh.model.newer_icon(mine + 1, 1));
+        assert!(!sh.model.newer_icon(BookSel::Custom(0), 0));
+        assert!(!sh.model.newer_icon(BookSel::Preset(0), 1));
         sh.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(1).unwrap()));
         assert_eq!(
             sh.snapshot().nodes[&ids::BTN_CRAFT_PAINT_ITEM.id()]
@@ -1719,7 +1756,7 @@ mod tests {
             "Keep newer art"
         );
         sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
-        assert!(sh.model.newer_icon(mine, 1));
+        assert!(sh.model.newer_icon(BookSel::Custom(0), 1));
         sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
         sh.act(UiAction::Select {
             id: ids::SELECT_ANVIL_TEMPLATE.id(),
@@ -1730,7 +1767,7 @@ mod tests {
             "Replace newer art"
         );
         sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
-        assert!(!sh.model.newer_icon(mine, 1));
+        assert!(!sh.model.newer_icon(BookSel::Custom(0), 1));
     }
 
     #[test]
@@ -1769,8 +1806,8 @@ mod tests {
         );
         assert_eq!(before, sh.model.anvil.snapshot());
         sh.act(UiAction::Click(ids::BTN_ANVIL_CANCEL.id()));
-        assert!(sh.model.lab_looks().is_default());
-        assert!(!sh.storage.0.contains_key("codex"));
+        assert!(sh.model.custom_item_looks()[0].is_default());
+        assert!(!sh.storage.0.contains_key("looks.0"));
         sh.act(UiAction::Click(ids::BTN_CRAFT_PAINT_ITEM.id()));
         assert!(sh.snapshot().nodes[&ids::TAB_ANVIL_PALETTE.id()].selected);
         assert!(!sh.model.anvil.can_undo());
@@ -1848,24 +1885,21 @@ mod tests {
         assert_eq!(sh.snapshot().open_modals, vec![ids::MODAL_ANVIL.id()]);
         assert_eq!(sh.model.anvil_state().get(1, 1), Some(25));
 
-        // The icon of a ready-made book makes it the player's own, so it waits for Save.
+        // Save icon -> closes modal and persists `looks.0`.
         sh.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
         assert!(sh.snapshot().open_modals.is_empty());
-        assert!(!sh.storage.0.contains_key("codex"));
-        sh.act(UiAction::Click(ids::BTN_CRAFT_SAVE_BACK.id()));
-        assert!(sh.storage.0.contains_key("codex"));
-        // From then on an icon is saved at once.
-        sh.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-        assert!(sh.model.icon_saves_now(0));
+        assert!(sh.storage.0.contains_key("looks.0"));
         assert_eq!(
-            sh.model.lab_looks().resolve_pixel(0, 1, 1),
+            sh.model.custom_item_looks()[0].resolve_pixel(0, 1, 1),
             Some([0x12, 0xAB, 0x34])
         );
 
         // Verify full Format 3 SpellbookDoc (`arb3.`) round-trip with saved ItemLooks!
         let cat = Arc::new(Catalog::stub());
-        let doc =
-            SpellbookDoc::with_looks(sh.model.lab_book().clone(), sh.model.lab_looks().clone());
+        let doc = SpellbookDoc::with_looks(
+            sh.model.custom_books()[0].clone(),
+            sh.model.custom_item_looks()[0].clone(),
+        );
         let arb3 = encode_spellbook_doc_code(&doc).expect("encodes arb3");
         assert!(arb3.starts_with("arb3."));
         let decoded = decode_spellbook_doc_code(&arb3, &cat.tables).expect("decodes arb3");
@@ -1879,12 +1913,18 @@ mod tests {
         .unwrap();
         assert_eq!(look.effective_pixels().unwrap().len(), 256);
 
-        // Verify reload restores the persisted icons.
+        // Verify reload restores persisted `looks.0`.
         let mut reloaded = HeadlessShell::stub();
         reloaded.storage = sh.storage.clone();
         reloaded.boot();
-        assert_eq!(*reloaded.model.lab_looks(), *sh.model.lab_looks());
-        assert_ne!(*reloaded.model.lab_looks(), ItemLooks::default_templates());
+        assert_eq!(
+            reloaded.model.custom_item_looks()[0],
+            sh.model.custom_item_looks()[0]
+        );
+        assert_ne!(
+            reloaded.model.custom_item_looks()[0],
+            ItemLooks::default_templates()
+        );
     }
 
     #[test]

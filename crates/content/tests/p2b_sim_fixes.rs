@@ -222,10 +222,7 @@ fn m1_pocket_tide_frees_a_sealed_artificer() {
         .sum();
     eprintln!("freed in round {round} at {p:?} with {hp} HP; tide damage {tide}");
     assert!(sim.artificers()[0].alive);
-    assert!(
-        tide <= 15,
-        "one tick of the tide at most: {tide} before the rescue"
-    );
+    assert!(tide <= 12, "tide burned {tide} before the rescue");
 }
 
 // ------------------------------------------------------------------------ range (Neon's ruling B)

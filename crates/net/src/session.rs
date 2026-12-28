@@ -202,9 +202,6 @@ pub enum SessionState {
 /// Everything the UI model reacts to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionEvent {
-    WatchTicket(proto::WatchTicket),
-    WatchChallenge([u8; 16]),
-    Watchers(Vec<String>),
     Welcome {
         conn: ConnId,
         seat: Option<SeatId>,
@@ -222,8 +219,6 @@ pub enum SessionEvent {
     },
     /// No-contest, or this client was the dissenter (tech §4.3).
     Desync(Turn),
-    /// Quorum result for a player who could not finish replaying the room.
-    MatchEnded(proto::Outcome),
     /// The relay is shutting down; this room runs to completion.
     Draining,
     Reconnecting,
@@ -367,7 +362,6 @@ impl BlobStore {
 pub struct NotConnected;
 
 pub struct Session<T, S, F> {
-    log_end: Seq,
     cfg: SessionConfig,
     connect: Box<dyn FnMut() -> T>,
     factory: F,
@@ -414,10 +408,6 @@ pub struct Session<T, S, F> {
     retry_at: u64,
     /// The server sent a fatal error; the close that follows is final.
     fatal: Option<ErrorCode>,
-    watching: bool,
-    complete_trial: bool,
-    waiting_party: bool,
-    challenge: Option<[u8; 16]>,
     desync: Option<Turn>,
     /// Claim tokens of `LLM Harness Slot` seats (admin only), one per seat.
     claims: Vec<(SeatId, SeatToken)>,
@@ -443,7 +433,6 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     pub fn new(cfg: SessionConfig, connect: Box<dyn FnMut() -> T>, factory: F) -> Self {
         let token = cfg.token.clone();
         Session {
-            log_end: 0,
             cfg,
             connect,
             factory,
@@ -476,10 +465,6 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             attempts: 0,
             retry_at: 0,
             fatal: None,
-            watching: false,
-            complete_trial: false,
-            waiting_party: false,
-            challenge: None,
             desync: None,
             claims: Vec::new(),
             conceded: Vec::new(),
@@ -501,15 +486,6 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     }
     pub fn lobby(&self) -> Option<&LobbyState> {
         self.lobby.as_ref()
-    }
-    /// First entry beyond the history advertised by the last Welcome.
-    /// A page can drain one portion while the next is still on the way.
-    pub fn welcome_log_end(&self) -> Seq {
-        self.log_end
-    }
-    /// Time of the last incoming frame on this connection, on the pump clock.
-    pub fn last_heard_ms(&self) -> u64 {
-        self.last_heard
     }
     pub fn conn(&self) -> Option<ConnId> {
         self.conn
@@ -894,9 +870,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             // leave grace; past `dead_ms` it only shows `Reconnecting` (ICE may recover).
             // Before the first `Welcome`, bound each connect attempt so a stalled cold-start
             // handshake retries inside the UI's join timeout.
-            let limit = if self.watching && !self.welcomed && self.challenge.is_some() {
-                9000
-            } else if p2p {
+            let limit = if p2p {
                 P2P_LEAVE_GRACE_MS
             } else if initial {
                 self.cfg.dead_ms.min(INITIAL_CONNECT_DEAD_MS)
@@ -988,12 +962,6 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     }
 
     fn flush_at(&mut self, now: u64) {
-        if self.watching {
-            if let Some(ls) = &mut self.ls {
-                ls.drain_outgoing(&mut Vec::new());
-            }
-            return;
-        }
         if !self.welcomed {
             return;
         }
@@ -1169,13 +1137,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     }
 
     fn send_at(&mut self, now: u64, msg: &ClientMsg) -> Result<(), NotConnected> {
-        if self.watching {
-            if !(matches!(msg, ClientMsg::WatchProof { .. }) && self.hello_sent
-                || self.welcomed && matches!(msg, ClientMsg::Ping))
-            {
-                return Err(NotConnected);
-            }
-        } else if !self.welcomed {
+        if !self.welcomed {
             return Err(NotConnected);
         }
         let Some(t) = &mut self.t else {
@@ -1209,81 +1171,6 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         }
     }
 
-    /// Select the proof handshake before the first pump.
-    pub fn watch(&mut self) {
-        if !self.hello_sent && self.conn.is_none() && self.cfg.kind == TransportKind::Relay {
-            self.watching = true;
-            self.cfg.role = Role::Spectator;
-            self.cfg.token = None;
-            self.token = None;
-            self.cfg.give_up_ms = 60_000;
-            self.cfg.backoff_ms = vec![2_000, 4_000, 8_000];
-        }
-    }
-    pub fn watch_challenge(&self) -> Option<[u8; 16]> {
-        self.challenge
-    }
-    pub fn watch_busy(&mut self) {
-        if self.watching && !self.welcomed && self.challenge.is_some() {
-            self.waiting_party = true;
-        }
-    }
-    pub fn watch_room(&self) -> &RoomCode {
-        &self.cfg.room
-    }
-    /// A trial that ended while its viewer was replaying. Never run past
-    /// the last three seconds at catch-up speed, even on a long frame.
-    pub fn closing_trial(&self, buffered: u32, elapsed: u32) -> Option<(u32, bool)> {
-        if !self.complete_trial {
-            return None;
-        }
-        let fast = buffered.saturating_sub(3 * 60);
-        Some(if fast > 0 {
-            (fast, true)
-        } else {
-            (buffered.min(elapsed), false)
-        })
-    }
-
-    /// Seconds of already public history still to simulate. Include portions
-    /// advertised by Welcome that have not arrived yet.
-    pub fn watch_backlog(&self) -> Option<u32> {
-        let ls = self.ls.as_ref()?;
-        if !self.watching || !ls.is_live() {
-            return None;
-        }
-        let remaining = self
-            .log_end
-            .max(ls.next_seq())
-            .saturating_sub(1)
-            .saturating_mul(proto::BUNDLE_TICKS)
-            .saturating_sub(ls.sim().tick_count());
-        if self.complete_trial && remaining <= 180 {
-            return None;
-        }
-        (remaining > 12).then(|| remaining.div_ceil(60))
-    }
-    pub fn watching(&self) -> bool {
-        self.watching
-    }
-    pub fn want_watch_ticket(&mut self) -> Result<(), NotConnected> {
-        self.send(&ClientMsg::WantWatchTicket)
-    }
-    pub fn answer_watch(
-        &mut self,
-        room: &RoomCode,
-        nonce: [u8; 16],
-        member: proto::MemberId,
-        name: String,
-        mac: proto::WatchMac,
-    ) {
-        if self.watching && room == &self.cfg.room && self.challenge == Some(nonce) {
-            self.challenge = None;
-            self.waiting_party = false;
-            let _ = self.send(&ClientMsg::WatchProof { member, name, mac });
-        }
-    }
-
     fn hello(&mut self, now: u64) {
         if self.hello_sent {
             return;
@@ -1297,27 +1184,17 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             }
             None => None,
         };
-        self.challenge = None;
-        let msg = if self.watching {
-            ClientMsg::Watch {
-                proto: PROTO_VERSION,
-                sim_id: self.cfg.sim_id,
-                room: self.cfg.room.clone(),
-                resume_seq,
-            }
-        } else {
-            ClientMsg::Hello {
-                proto: PROTO_VERSION,
-                sim_id: self.cfg.sim_id,
-                room: self.cfg.room.clone(),
-                token: match self.cfg.role {
-                    Role::Player => self.token.clone(),
-                    Role::Spectator => None,
-                },
-                name: self.cfg.name.clone(),
-                role: self.cfg.role,
-                resume_seq,
-            }
+        let msg = ClientMsg::Hello {
+            proto: PROTO_VERSION,
+            sim_id: self.cfg.sim_id,
+            room: self.cfg.room.clone(),
+            token: match self.cfg.role {
+                Role::Player => self.token.clone(),
+                Role::Spectator => None,
+            },
+            name: self.cfg.name.clone(),
+            role: self.cfg.role,
+            resume_seq,
         };
         if let Some(t) = &mut self.t
             && t.send(&encode(&msg)).is_err()
@@ -1342,10 +1219,6 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
         let welcomed_at = self.welcomed_at.take();
         self.welcomed = false;
         self.hello_sent = false;
-        if self.watching && self.ls.as_ref().is_some_and(|ls| ls.outcome().is_some()) {
-            self.state = SessionState::Ended;
-            return;
-        }
         if let Some(code) = self.fatal {
             return self.fail(Failure::Refused(code));
         }
@@ -1378,12 +1251,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             }
         }
         let initial = self.conn.is_none();
-        if initial && std::mem::take(&mut self.waiting_party) {
-            self.challenge = None;
-            self.retry_at = now;
-            return;
-        }
-        let give_up = if initial && !self.watching {
+        let give_up = if initial {
             self.cfg.give_up_ms.min(INITIAL_JOIN_GIVE_UP_MS)
         } else {
             self.cfg.give_up_ms
@@ -1433,42 +1301,13 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
 
     fn receive(&mut self, now: u64, msg: ServerMsg) {
         match msg {
-            ServerMsg::WatchChallenge { nonce } => {
-                if self.watching {
-                    self.challenge = Some(nonce);
-                    self.events.push(SessionEvent::WatchChallenge(nonce));
-                }
-            }
-            ServerMsg::WatchTicket(key) => self.events.push(SessionEvent::WatchTicket(key)),
-            ServerMsg::Watchers(names) => {
-                if names.len() <= usize::from(proto::MAX_SPECTATORS)
-                    && names.iter().all(|n| proto::valid_party_name(n))
-                {
-                    self.events.push(SessionEvent::Watchers(names));
-                }
-            }
             ServerMsg::Welcome {
                 conn,
                 seat,
                 token,
                 lobby,
                 log_from,
-                log_end,
             } => {
-                self.log_end = log_end;
-                // A running trial always has Start (or a nonzero cursor).
-                // A seated return to a started trial with no log is the split
-                // ending. Discard any partial replay before handling Desync.
-                if seat.is_some()
-                    && lobby.started
-                    && lobby.config.mode == proto::MatchMode::Live
-                    && log_end == 0
-                {
-                    self.ls = None;
-                }
-                if let Some(ls) = &mut self.ls {
-                    ls.set_log_end(log_end);
-                }
                 let reconnected = self.conn.is_some();
                 // Beyond the replay ring, Welcome advertises a new log cursor before
                 // the blobs and SnapshotPending arrive. A separate poll in that gap
@@ -1506,20 +1345,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 });
                 self.set_lobby(lobby);
             }
-            ServerMsg::LobbyState(l) => {
-                if self.watching
-                    && self.ls.as_ref().is_some_and(|ls| ls.is_live())
-                    && self.lobby.as_ref() == Some(&l)
-                {
-                    // A delayed Live viewer receives no intermediate roster
-                    // updates. The terminal one means all inputs are local.
-                    self.complete_trial = true;
-                    self.challenge = None;
-                    self.leave();
-                } else {
-                    self.set_lobby(l)
-                }
-            }
+            ServerMsg::LobbyState(l) => self.set_lobby(l),
             ServerMsg::Blob {
                 hash,
                 offset,
@@ -1548,12 +1374,6 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             ServerMsg::Ephemeral { from, bytes } => {
                 self.events.push(SessionEvent::Ephemeral { from, bytes })
             }
-            ServerMsg::MatchEnded { outcome } => {
-                // This can precede Welcome on a reload. Discard any partial
-                // transfer and stop reconnecting even if the close arrives later.
-                self.leave();
-                self.events.push(SessionEvent::MatchEnded(outcome));
-            }
             ServerMsg::Desync { turn } => {
                 self.desync = Some(turn);
                 if let Some(ls) = &mut self.ls {
@@ -1569,19 +1389,11 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 }
             }
             ServerMsg::Error { code } => {
-                if self.watching && code == ErrorCode::RateLimited && !self.welcomed {
-                    self.waiting_party = false;
-                    if self.attempts >= 3 {
-                        self.fatal = Some(code);
-                    }
-                    return;
-                }
                 self.events.push(SessionEvent::Error(code));
                 if code == ErrorCode::RateLimited {
                     self.refused(now);
                 }
-                if is_fatal(code, self.welcomed) || self.watching && code == ErrorCode::CannotWatch
-                {
+                if is_fatal(code, self.welcomed) {
                     self.fatal = Some(code);
                 } else if self.leaving_after_concede.is_some() {
                     self.leave();
@@ -1845,9 +1657,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                         Role::Spectator => Vec::new(),
                     };
                     let was_started = self.epoch > 0;
-                    let mut ls = Lockstep::new(sim, seq, local);
-                    ls.set_log_end(self.log_end);
-                    self.ls = Some(ls);
+                    self.ls = Some(Lockstep::new(sim, seq, local));
                     self.epoch = epoch;
                     self.awaiting_snapshot = false;
                     self.incoming_snapshot = None;
@@ -1886,9 +1696,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                             Role::Player => self.owned_seats(),
                             Role::Spectator => Vec::new(),
                         };
-                        let mut ls = Lockstep::new(sim, seq, local);
-                        ls.set_log_end(self.log_end);
-                        self.ls = Some(ls);
+                        self.ls = Some(Lockstep::new(sim, seq, local));
                         self.state = SessionState::Playing;
                         self.events.push(SessionEvent::Started);
                     }
@@ -2014,86 +1822,6 @@ mod tests {
             host.pump(*now);
             for c in clients.iter_mut() {
                 c.pump(*now);
-            }
-        }
-    }
-
-    #[test]
-    fn trial_ending_while_paging_distinguishes_a_split_from_a_minority() {
-        for majority in [false, true] {
-            let (mut host, pending) = make_world();
-            let mut now = 0;
-            let mut a = join_player(&pending, "Ada");
-            let mut b = join_player(&pending, "Bo");
-            let mut c = join_player(&pending, "Cy");
-            let mut page = join_player(&pending, "Back");
-            let mut players = vec![&mut a, &mut b];
-            if majority {
-                players.push(&mut c);
-            }
-            players.push(&mut page);
-            pump_all(&mut host, &pending, &mut players, &mut now, 4);
-            players[0].set_level(vec![1, 2, 3]).unwrap();
-            let mut config = proto::MatchConfig::duel();
-            config.mode = proto::MatchMode::Live;
-            players[0].lobby_op(LobbyOp::SetConfig(config)).unwrap();
-            pump_all(&mut host, &pending, &mut players, &mut now, 6);
-            for p in &mut players {
-                p.lobby_op(LobbyOp::SetReady(true)).unwrap();
-            }
-            pump_all(&mut host, &pending, &mut players, &mut now, 4);
-            players[0].lobby_op(LobbyOp::Start).unwrap();
-            pump_all(&mut host, &pending, &mut players, &mut now, 240);
-            let back = players.pop().unwrap();
-            let token = back.token().cloned().unwrap();
-            *back = join_with_token(&pending, "Back", token);
-            pump_all(&mut host, &pending, &mut [back], &mut now, 2);
-            let received = back.lockstep().unwrap().next_seq();
-            assert!(received > 0 && received < back.welcome_log_end());
-
-            let win = proto::Outcome::Win(players[0].lobby().unwrap().seats[0].team);
-            let tick = proto::LIVE_HASH_INTERVAL_TICKS;
-            // Even with identical hashes a draw and a win disagree.
-            for (i, p) in players.iter_mut().enumerate() {
-                p.send(&ClientMsg::LiveHash(proto::LiveHash {
-                    tick,
-                    hash: 17,
-                    ended: true,
-                    outcome: Some(if i == 1 { proto::Outcome::Draw } else { win }),
-                    tally: None,
-                }))
-                .unwrap();
-            }
-            pump_all(&mut host, &pending, &mut [back], &mut now, 12);
-            players[1].pump(now);
-            let events = back.drain_events();
-            assert_eq!(back.state(), &SessionState::Ended);
-            if majority {
-                assert_eq!(host.room().phase(), RoomPhase::Over);
-                assert!(events.contains(&SessionEvent::MatchEnded(win)));
-                assert!(!events.contains(&SessionEvent::Desync(tick)));
-                assert!(
-                    players[1]
-                        .drain_events()
-                        .contains(&SessionEvent::Desync(tick))
-                );
-                assert!(players[1].lockstep().is_some());
-            } else {
-                assert_eq!(host.room().phase(), RoomPhase::Desynced { turn: tick });
-                assert!(events.contains(&SessionEvent::Reconnected));
-                assert_eq!(
-                    events
-                        .iter()
-                        .filter(|e| **e == SessionEvent::Desync(tick))
-                        .count(),
-                    1
-                );
-                assert!(
-                    !events
-                        .iter()
-                        .any(|e| matches!(e, SessionEvent::MatchEnded(_)))
-                );
-                assert!(back.lockstep().is_none());
             }
         }
     }

@@ -251,7 +251,6 @@ fn long_burn_and_sizzle_crossfade_to_sustained_bed_and_fade_out() {
                 at: Px { x: 220, y: 144 },
                 cause: DamageCause::Contact { mat: MatId(1) },
                 by: None,
-                ticked: false,
             },
             SimEvent::Damage {
                 artificer: ArtificerId(1),
@@ -260,7 +259,6 @@ fn long_burn_and_sizzle_crossfade_to_sustained_bed_and_fade_out() {
                 at: Px { x: 300, y: 144 },
                 cause: DamageCause::Contact { mat: MatId(2) },
                 by: None,
-                ticked: false,
             },
         ];
 
@@ -400,7 +398,6 @@ fn match_end_and_screen_change_silence_all_sfx_within_one_second() {
                     at: Px { x: 256, y: 144 },
                     cause: DamageCause::Contact { mat: MatId(1) },
                     by: None,
-                    ticked: false,
                 },
                 SimEvent::Impact {
                     body: BodyId(t),
@@ -849,41 +846,4 @@ fn five_buses_isolate_music_ambience_sfx_and_ui() {
         music_peak > 1e-3,
         "Bus::Music must remain audible when Bus::Ambience is 0 (peak={music_peak})"
     );
-}
-
-#[test]
-fn a_cloud_discharge_sounds_once_across_a_fork_and_respects_pause() {
-    let (_, mut d) = shipped();
-    let mut b = NullBackend::default();
-    let at = Px { x: 250, y: 144 };
-    d.set_sim_active(true);
-    d.frame(VIEW);
-    for _ in 0..6 {
-        d.cloud_discharge(at);
-    }
-    d.drain(&mut b);
-    assert_eq!(b.count("cloud_discharge"), 1);
-    d.set_sim_active(false);
-    for _ in 0..40 {
-        d.frame(VIEW);
-    }
-    d.cloud_discharge(at);
-    d.drain(&mut b);
-    assert_eq!(b.count("cloud_discharge"), 1);
-}
-
-#[test]
-fn supports_lost_together_give_one_immediate_creak() {
-    let (_, mut d) = shipped();
-    let mut b = NullBackend::default();
-    let cue = SimEvent::SupportLost {
-        bell: true,
-        at: Px { x: 200, y: 120 },
-        mat: MatId(4),
-    };
-    d.frame(VIEW);
-    d.sim_tick(&TickStats::default(), &[cue.clone(), cue]);
-    d.drain(&mut b);
-    assert_eq!(plays_of(&b.log, "support_creak").len(), 1);
-    assert_eq!(plays_of(&b.log, "foundry_bell").len(), 1);
 }

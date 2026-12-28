@@ -145,7 +145,7 @@ fn main() {
     let set = content::load(&files).unwrap();
     let t = Arc::new(content::compile(&set).unwrap());
     // Apply current Attack hints to the workshop roster. Zephyr teaches
-    // Gas, Mist and Bolt instead of a third-key attack. Preserve the historical
+    // Gas and Mist instead of a third-key attack. Preserve the historical
     // comparisons for the earlier non-lobby studies.
     let books = if lobby {
         content::starter::books(&t)

@@ -83,14 +83,12 @@ mod tests {
             chunk_dirty,
             render_dirty,
             cur,
-            awake,
+            woken,
             cur_woken,
             cur_slot,
             whole_rects,
             #[cfg(debug_assertions)]
             wakes,
-            #[cfg(debug_assertions)]
-            check_unwoken,
             scan,
             liquid_falls,
             flood,
@@ -99,8 +97,6 @@ mod tests {
             line_flashes,
             ball_traces,
             warps,
-            discharges,
-            stands,
             emissions_left,
             #[cfg(feature = "profile")]
                 prof_clock: _,
@@ -121,14 +117,12 @@ mod tests {
         assert_eq!(*chunk_dirty, after.chunk_dirty);
         assert_eq!(*render_dirty, after.render_dirty);
         assert_eq!(*emissions_left, after.emissions_left);
-        assert_eq!(*stands, after.stands);
-        assert_eq!(*discharges, after.discharges);
-        assert_eq!(*awake, after.awake);
+        assert_eq!(*woken, after.woken);
         assert_eq!(*cur_woken, after.cur_woken);
         assert_eq!(*cur_slot, after.cur_slot);
         assert_eq!(*whole_rects, after.whole_rects);
         #[cfg(debug_assertions)]
-        assert_eq!((*wakes, *check_unwoken), (after.wakes, after.check_unwoken));
+        assert_eq!(*wakes, after.wakes);
         assert_eq!(*flood, after.flood);
         assert_eq!(*flood_seen, after.flood_seen);
         assert_eq!(*liquid_falls, after.liquid_falls);

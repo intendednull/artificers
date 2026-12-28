@@ -33,13 +33,10 @@ use subtle::ConstantTimeEq;
 
 use crate::{ConnId, ImportError, MAX_MSG, RateLimit, RoomCode, decode, encode};
 
-mod watching;
-pub use watching::{LiveWatch, WatchOffer};
-use watching::{MemberWatch, Watching};
-/// Party wire protocol version, checked on join and handoff.
-pub const PARTY_PROTO_VERSION: u16 = 3;
+/// Party wire protocol version. Checked in [`PartyClientMsg::Hello`] and [`PartyCore::import`].
+pub const PARTY_PROTO_VERSION: u16 = 1;
 /// Handoff format version carried in [`PartyCore::export`].
-pub const PARTY_HANDOFF_VERSION: u16 = 3;
+pub const PARTY_HANDOFF_VERSION: u16 = 1;
 /// Fixed magic prefix of [`PartyCore::export`] payloads.
 const PARTY_HANDOFF_MAGIC: [u8; 4] = *b"ARPH";
 /// Header length: magic (4) + handoff version (2) + party proto version (2).
@@ -267,8 +264,6 @@ pub enum Presence {
     InMatch,
     /// Disconnected / hidden-tab idle. Strictly connection-derived; clients cannot set this.
     Away,
-    Watching,
-    ReadingSummary,
 }
 
 impl Presence {
@@ -281,11 +276,7 @@ impl Presence {
     /// `true` if a client is allowed to report this presence value.
     pub fn is_client_settable(self) -> bool {
         match self {
-            Presence::InLab
-            | Presence::InPractice
-            | Presence::InMatch
-            | Presence::Watching
-            | Presence::ReadingSummary => true,
+            Presence::InLab | Presence::InPractice | Presence::InMatch => true,
             Presence::AtStation(id) => id <= Self::MAX_STATION_ID,
             Presence::Away => false,
         }
@@ -326,9 +317,6 @@ pub struct PartyState {
     pub practice: Option<RoomCode>,
     /// Active match room code (Match Setup or playing), if any.
     pub game: Option<RoomCode>,
-    pub watchable: bool,
-    /// Whether a fresh Live Trial replay is still worth starting. Existing viewers renew throughout.
-    pub live_watch: Option<LiveWatch>,
 }
 
 /// Client → party host (hub-spec §4). **Variant order is the wire tag.**
@@ -360,10 +348,7 @@ pub enum PartyClientMsg {
         replacing: Option<RoomCode>,
     },
     /// Clear an activity slot if its stored code still equals `room`.
-    ClearActivity {
-        kind: ActivityKind,
-        room: RoomCode,
-    },
+    ClearActivity { kind: ActivityKind, room: RoomCode },
     /// Leader only: remove a member, invalidate their token, and rotate the party code & secret.
     Kick(MemberId),
     /// Leader only: open or close the party to new invite-link joiners.
@@ -374,14 +359,6 @@ pub enum PartyClientMsg {
     TransferLeader(MemberId),
     /// Keepalive / RTT probe.
     Ping,
-    OfferWatch {
-        room: RoomCode,
-        ticket: crate::WatchTicket,
-    },
-    SignWatch {
-        room: RoomCode,
-        nonce: [u8; 16],
-    },
 }
 
 /// Party host → client (hub-spec §4). **Variant order is the wire tag.**
@@ -417,13 +394,6 @@ pub enum PartyServerMsg {
     Error { code: PartyErrorCode },
     /// Reply to [`PartyClientMsg::Ping`].
     Pong,
-    WatchProof {
-        room: RoomCode,
-        nonce: [u8; 16],
-        member: MemberId,
-        name: String,
-        mac: crate::WatchMac,
-    },
 }
 
 /// Error codes emitted by [`PartyCore`] and the relay party endpoints.
@@ -440,7 +410,6 @@ pub enum PartyErrorCode {
     RateLimited,
     Malformed,
     CannotKickSelf,
-    CannotWatch,
 }
 
 /// Checks a party frame against [`PARTY_MAX_MSG`] (4 KiB) before decoding.
@@ -574,31 +543,17 @@ struct Conn {
 
 #[derive(Clone, Debug)]
 struct MemberSlot {
-    watch: MemberWatch,
-    sign_credit: u64,
-    sign_at: u64,
     id: MemberId,
     name: String,
     token: MemberToken,
     presence: Presence,
-    pending_presence: Option<(u64, Presence)>,
     conn: Option<ConnId>,
     gone_since: Option<u64>,
 }
 
-impl MemberSlot {
-    // Milliseconds of credit, four signatures at most. Keep this on the
-    // member across socket replacements and machine migrations.
-    fn credit(&self, now: u64) -> u64 {
-        self.sign_credit
-            .saturating_add(now.saturating_sub(self.sign_at))
-            .min(20_000)
-    }
-}
 /// Serialised party handoff payload (private 6PN `/internal/adopt` ONLY — contains secrets).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PartyHandoff {
-    watch: Watching,
     pub code: PartyCode,
     pub secret: PartySecret,
     /// Up to [`MAX_RETIRED_CODES`] recently rotated codes kept as aliases for offline members.
@@ -616,8 +571,6 @@ pub struct PartyHandoff {
 /// One member inside [`PartyHandoff`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HandoffMember {
-    watch: MemberWatch,
-    sign_credit: u64,
     pub id: MemberId,
     pub name: String,
     pub token: MemberToken,
@@ -628,7 +581,6 @@ pub struct HandoffMember {
 /// Pure, deterministic state machine for one party (hub-spec §4).
 #[derive(Clone, Debug)]
 pub struct PartyCore {
-    watch: Watching,
     cfg: PartyConfig,
     /// Helloed connections, ascending by [`ConnId`].
     conns: Vec<Conn>,
@@ -661,7 +613,6 @@ impl PartyCore {
             lab: None,
             practice: None,
             game: None,
-            watch: Watching::default(),
         }
     }
 
@@ -705,8 +656,6 @@ impl PartyCore {
             lab: self.lab.clone(),
             practice: self.practice.clone(),
             game: self.game.clone(),
-            watchable: self.watchable(),
-            live_watch: self.live_watch(),
         }
     }
 
@@ -737,8 +686,6 @@ impl PartyCore {
             .members
             .iter()
             .map(|m| HandoffMember {
-                watch: m.watch.clone(),
-                sign_credit: m.credit(now),
                 id: m.id,
                 name: m.name.clone(),
                 token: m.token.clone(),
@@ -750,7 +697,6 @@ impl PartyCore {
             })
             .collect();
         let body = PartyHandoff {
-            watch: self.watch.export(now),
             code: self.cfg.code.clone(),
             secret: self.cfg.secret.clone(),
             retired_codes: self.retired_codes.clone(),
@@ -843,22 +789,15 @@ impl PartyCore {
             }
         }
 
-        if !body.watch.valid(&body) {
-            return Err(ImportError::Malformed);
-        }
         cfg.secret = body.secret;
         let members = body
             .members
             .into_iter()
             .map(|m| MemberSlot {
-                watch: m.watch,
-                sign_credit: m.sign_credit.min(20_000),
-                sign_at: now,
                 id: m.id,
                 name: m.name,
                 token: m.token,
                 presence: Presence::Away,
-                pending_presence: None,
                 conn: None,
                 gone_since: Some(now.saturating_sub(m.gone_elapsed_ms)),
             })
@@ -876,7 +815,6 @@ impl PartyCore {
             lab: body.lab,
             practice: body.practice,
             game: body.game,
-            watch: body.watch.imported(now),
         })
     }
 
@@ -963,27 +901,11 @@ impl PartyCore {
                         self.conns[ci].presence_bucket.limited = true;
                         send_err(&mut out, from, PartyErrorCode::RateLimited);
                     }
-                } else {
-                    let live = self.live_watch().is_some();
-                    if let Some(m) = self.member_mut(member_id) {
-                        // Returning to the Lab straight from the summary must
-                        // neither announce the end nor restart the wait.
-                        if presence != Presence::InMatch
-                            && m.presence == Presence::InMatch
-                            && (live || m.pending_presence.is_some())
-                        {
-                            let pending = m
-                                .pending_presence
-                                .get_or_insert((now.saturating_add(5000), presence));
-                            pending.1 = presence;
-                        } else {
-                            m.pending_presence = None;
-                            if m.presence != presence {
-                                m.presence = presence;
-                                self.broadcast_state(&mut out);
-                            }
-                        }
-                    }
+                } else if let Some(m) = self.member_mut(member_id)
+                    && m.presence != presence
+                {
+                    m.presence = presence;
+                    self.broadcast_state(&mut out);
                 }
             }
             PartyClientMsg::AnnounceActivity {
@@ -994,7 +916,7 @@ impl PartyCore {
                 self.announce_activity(from, member_id, kind, room, replacing, &mut out);
             }
             PartyClientMsg::ClearActivity { kind, room } => {
-                self.clear_activity(now, from, member_id, kind, room, &mut out);
+                self.clear_activity(from, member_id, kind, room, &mut out);
             }
             PartyClientMsg::Kick(target) => {
                 self.kick(from, member_id, target, fresh, &mut out);
@@ -1031,15 +953,6 @@ impl PartyCore {
                     send_err(&mut out, from, PartyErrorCode::Malformed);
                 }
             }
-            PartyClientMsg::OfferWatch { room, ticket } => {
-                if let Err(code) = self.offer(now, ci, room, ticket, fresh) {
-                    send_err(&mut out, from, code);
-                }
-            }
-            PartyClientMsg::SignWatch { room, nonce } => match self.sign(now, from, room, nonce) {
-                Ok(proof) => out.push(PartyOut::Send(from, proof)),
-                Err(code) => send_err(&mut out, from, code),
-            },
             PartyClientMsg::Ping => {
                 out.push(PartyOut::Send(from, PartyServerMsg::Pong));
             }
@@ -1068,27 +981,7 @@ impl PartyCore {
             out.push(PartyOut::Close(id));
             self.drop_conn(last_heard, id, &mut out);
         }
-        let mut changed = self.advance_live_watch(now);
-        if self
-            .watch
-            .clear_at
-            .is_some_and(|at| self.watch.time(now) >= at)
-        {
-            self.watch.clear_at = None;
-            self.game = None;
-            self.clear_offers();
-            changed = true;
-        }
-        for member in &mut self.members {
-            if let Some((at, presence)) = member.pending_presence
-                && now >= at
-            {
-                member.pending_presence = None;
-                member.presence = presence;
-                changed = true;
-            }
-        }
-        if self.maybe_migrate_leader(now) || changed {
+        if self.maybe_migrate_leader(now) {
             self.broadcast_state(&mut out);
         }
         out
@@ -1184,7 +1077,7 @@ impl PartyCore {
                 } else if secret_valid {
                     // Returning member after cold revival (old token invalidated, secret proves
                     // membership; hub-spec §4.5).
-                    match self.allocate_member(now, from, name, fresh) {
+                    match self.allocate_member(from, name, fresh) {
                         Ok(id) => id,
                         Err(e) => return refuse(out, e),
                     }
@@ -1196,7 +1089,7 @@ impl PartyCore {
                 if !secret_valid && !self.open {
                     return refuse(out, PartyErrorCode::PartyClosed);
                 }
-                match self.allocate_member(now, from, name, fresh) {
+                match self.allocate_member(from, name, fresh) {
                     Ok(id) => id,
                     Err(e) => return refuse(out, e),
                 }
@@ -1251,7 +1144,6 @@ impl PartyCore {
         self.members[idx].conn = Some(from);
         self.members[idx].gone_since = None;
         self.members[idx].presence = Presence::InLab;
-        self.members[idx].pending_presence = None;
         self.members[idx].name = name;
         if let Some(old) = old_conn
             && old != from
@@ -1268,7 +1160,6 @@ impl PartyCore {
     /// Recycles unused `MemberId`s cleanly across `u16` wraparound (L4).
     fn allocate_member(
         &mut self,
-        now: u64,
         conn: ConnId,
         name: String,
         fresh: [u8; 16],
@@ -1290,14 +1181,10 @@ impl PartyCore {
         }
         let id = self.next_unused_member_id();
         self.members.push(MemberSlot {
-            watch: MemberWatch::at(self.watch.time(now)),
-            sign_credit: 20_000,
-            sign_at: 0,
             id,
             name,
             token: MemberToken(fresh),
             presence: Presence::InLab,
-            pending_presence: None,
             conn: Some(conn),
             gone_since: None,
         });
@@ -1344,7 +1231,6 @@ impl PartyCore {
         {
             m.conn = None;
             m.presence = Presence::Away;
-            m.pending_presence = None;
             m.gone_since = Some(gone_at);
             self.broadcast_state(out);
         }
@@ -1477,7 +1363,6 @@ impl PartyCore {
             ActivityKind::Game => &mut self.game,
         };
 
-        let changed = slot.as_ref() != Some(&room);
         let accepted = match slot {
             None => {
                 *slot = Some(room.clone());
@@ -1500,24 +1385,12 @@ impl PartyCore {
             },
         ));
         if accepted {
-            if changed && kind == ActivityKind::Game {
-                self.watch.clear_at = None;
-                // A new room is already public. Its guests need the current
-                // lobby presence even if the previous result was still held.
-                for m in &mut self.members {
-                    if let Some((_, presence)) = m.pending_presence.take() {
-                        m.presence = presence;
-                    }
-                }
-                self.clear_offers();
-            }
             self.broadcast_state(out);
         }
     }
 
     fn clear_activity(
         &mut self,
-        now: u64,
         from: ConnId,
         member_id: MemberId,
         kind: ActivityKind,
@@ -1530,14 +1403,6 @@ impl PartyCore {
         let Some(room) = normalize_activity_room_code(&room.0) else {
             return send_err(out, from, PartyErrorCode::Malformed);
         };
-        if kind == ActivityKind::Game
-            && self.live_watch().is_some()
-            && self.game.as_ref() == Some(&room)
-        {
-            let at = self.watch.time(now).saturating_add(5000);
-            self.watch.clear_at.get_or_insert(at);
-            return;
-        }
         let slot = match kind {
             ActivityKind::Lab => &mut self.lab,
             ActivityKind::Practice => &mut self.practice,
@@ -1545,9 +1410,6 @@ impl PartyCore {
         };
         if slot.as_ref() == Some(&room) {
             *slot = None;
-            if kind == ActivityKind::Game {
-                self.clear_offers();
-            }
             self.broadcast_state(out);
         }
     }
@@ -2300,116 +2162,6 @@ mod tests {
     }
 
     #[test]
-    fn the_party_signs_only_for_its_own_running_match() {
-        use PartyClientMsg::*;
-        let mut p = new_party(1);
-        let code = p.code().clone();
-        let (a, b) = (ConnId(1), ConnId(2));
-        p.handle(0, a, hello(&code, "Ada"), fresh(1));
-        p.handle(0, b, hello(&code, "Bo"), fresh(2));
-        let room = RoomCode("AAA234".into());
-        let other = RoomCode("BBB234".into());
-        let key = crate::watch::WatchSeed(fresh(5)).for_room(&room);
-        let offer = OfferWatch {
-            room: room.clone(),
-            ticket: crate::WatchTicket([73; 16]),
-        };
-        let sign = SignWatch {
-            room: room.clone(),
-            nonce: [5; 16],
-        };
-        let announce = AnnounceActivity {
-            kind: ActivityKind::Game,
-            room: room.clone(),
-            replacing: None,
-        };
-        let signed = |out: Vec<PartyOut>| {
-            out == [PartyOut::Send(
-                b,
-                PartyServerMsg::WatchProof {
-                    room: room.clone(),
-                    nonce: [5; 16],
-                    member: MemberId(2),
-                    name: "Bo".into(),
-                    mac: key.sign(&room, [5; 16], MemberId(2), "Bo").unwrap(),
-                },
-            )]
-        };
-        p.handle(0, a, announce.clone(), fresh(3));
-        p.handle(0, b, announce, fresh(4));
-        p.handle(0, b, offer.clone(), fresh(5));
-        assert!(!p.state().watchable);
-        p.handle(0, a, offer, fresh(6));
-        let call = p.next_watch_offer(0).unwrap();
-        assert_eq!(call.key, key);
-        p.watch_result(&call, 200);
-        assert!(p.state().watchable);
-        assert!(!encode(&p.state()).windows(16).any(|w| w == key.0));
-        assert!(!format!("{p:?}").contains("73, 73, 73"));
-        let invalid = |out: Vec<PartyOut>| {
-            out.iter()
-                .all(|o| !matches!(o, PartyOut::Send(_, PartyServerMsg::WatchProof { .. })))
-        };
-        // A proof delivered even to the correct member is a failure on a refused request.
-        assert!(!invalid(vec![PartyOut::Send(
-            b,
-            PartyServerMsg::WatchProof {
-                room: other.clone(),
-                nonce: [5; 16],
-                member: MemberId(2),
-                name: "Bo".into(),
-                mac: crate::WatchMac([0; 32])
-            }
-        )]));
-        assert!(invalid(p.handle(
-            0,
-            b,
-            SignWatch {
-                room: other.clone(),
-                nonce: [5; 16]
-            },
-            fresh(7)
-        )));
-        assert!(invalid(p.handle(0, ConnId(3), sign.clone(), fresh(8))));
-        for _ in 0..4 {
-            assert!(signed(p.handle(0, b, sign.clone(), fresh(9))));
-        }
-        assert!(invalid(p.handle(4999, b, sign.clone(), fresh(9))));
-        assert!(signed(p.handle(5000, b, sign.clone(), fresh(9))));
-        let mut bytes = p.export(5000);
-        let adopted = PartyCore::import(p.cfg.clone(), &bytes, 0).unwrap();
-        assert!(adopted.state().watchable);
-        bytes[4..6].copy_from_slice(&1u16.to_le_bytes());
-        assert!(matches!(
-            PartyCore::import(p.cfg.clone(), &bytes, 0),
-            Err(ImportError::VersionMismatch)
-        ));
-        let mut replaced = p.clone();
-        replaced.handle(
-            5000,
-            a,
-            AnnounceActivity {
-                kind: ActivityKind::Game,
-                room: other,
-                replacing: Some(room.clone()),
-            },
-            fresh(10),
-        );
-        assert!(!replaced.state().watchable);
-        p.handle(
-            5000,
-            a,
-            ClearActivity {
-                kind: ActivityKind::Game,
-                room: room.clone(),
-            },
-            fresh(10),
-        );
-        assert!(!p.state().watchable);
-        assert!(invalid(p.handle(10000, b, sign, fresh(9))));
-    }
-
-    #[test]
     fn fuzz_arbitrary_and_oversized_frames_never_panic() {
         let mut p = new_party(8);
         let code = p.code().clone();
@@ -2434,18 +2186,7 @@ mod tests {
         };
         for i in 0..2000u64 {
             let len = (next_u64() % 128) as usize;
-            let room = RoomCode("AAA234".into());
-            let mut buf = match i % 3 {
-                0 => encode(&PartyClientMsg::SignWatch {
-                    room,
-                    nonce: fresh(1),
-                }),
-                1 => encode(&PartyClientMsg::OfferWatch {
-                    room,
-                    ticket: crate::WatchTicket(fresh(2)),
-                }),
-                _ => Vec::with_capacity(len),
-            };
+            let mut buf = Vec::with_capacity(len);
             for _ in 0..len {
                 buf.push((next_u64() & 0xff) as u8);
             }

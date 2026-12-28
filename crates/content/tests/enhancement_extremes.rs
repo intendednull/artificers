@@ -259,7 +259,7 @@ fn endurance(mode: MatchMode, well: bool) {
     for i in 0..if mode == MatchMode::Live {
         22_000
     } else {
-        8_000
+        2_000
     } {
         let turn = s.turn();
         if turn.outcome.is_some() {
@@ -458,7 +458,7 @@ fn burn_with_effect(mode: MatchMode, effect: TideLoad, enabled: bool) {
             },
             act: if !acting {
                 None
-            } else if !cast && (live || cleansed) {
+            } else if !cast {
                 Some(Act::Cast { slot: 0, power: 90 })
             } else {
                 Some(Act::Swift { power: 100 })

@@ -17,48 +17,6 @@ pub struct MatchConfig {
     pub wind: WindPreset,
     /// A match ends (as a draw if undecided) after this many full rounds (INV-7).
     pub round_limit: u16,
-    /// Which rules a Live Trial plays. Every other mode ignores it, so a lobby can keep it while its
-    /// play style changes back and forth.
-    #[serde(default)]
-    pub live_rules: LiveRules,
-}
-
-/// The rules of a Live Trial, chosen in the lobby. What a set of rules means (lives, the crown) is asked of
-/// it here, never stored beside it. A new one goes at the end: the order is on the wire.
-/// Its name for players stands in the `ui` crate.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum LiveRules {
-    /// The last one standing wins. The default.
-    #[default]
-    Standard,
-    /// With three or more seats, whoever knocks out the leader takes one of their lives.
-    Leader,
-}
-
-impl LiveRules {
-    /// In the order of the lobby.
-    pub const ALL: [LiveRules; 2] = [LiveRules::Standard, LiveRules::Leader];
-
-    /// Lives of each Artificer at the start, which is also the most it can have.
-    pub const fn lives(self) -> u8 {
-        match self {
-            LiveRules::Standard => 4,
-            LiveRules::Leader => 3,
-        }
-    }
-
-    /// Whether the leader has a life to lose to whoever knocks them out ([`crate::Sim::live_leads`]).
-    pub const fn steals(self) -> bool {
-        matches!(self, LiveRules::Leader)
-    }
-
-    /// For counts, logs and reports: never shown to players and never changed.
-    pub const fn key(self) -> &'static str {
-        match self {
-            LiveRules::Standard => "standard",
-            LiveRules::Leader => "leader",
-        }
-    }
 }
 
 /// Mode of play. `Sandbox` replaces the turn machine with a single always-interactive phase and
@@ -197,7 +155,6 @@ impl MatchConfig {
             gravity: GravityPreset::Normal,
             wind: WindPreset::Gusty,
             round_limit: 30,
-            live_rules: LiveRules::Standard,
         }
     }
 }

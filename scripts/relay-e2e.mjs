@@ -20,7 +20,7 @@
 // on 2026-12-22, and keeps both offline for a second to show what the players see.
 //
 // Enter the Simulator with real clicks. Lobby and gameplay commands use the test bridge.
-import { knockOutSelf, livePicker, PICKING, respawnWindow, verifyRejoinPick } from './live-pick.mjs';
+import { knockOutSelf, livePicker, respawnWindow, verifyRejoinPick } from './live-pick.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { selectSharedArena, checkSharedArena } from './arena-e2e.mjs';
@@ -396,7 +396,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           const rejoin = p === guest && dropped && !rejoinPlacement;
           await picker.step(p, s, st, rejoin ? 'after rejoin' : '');
           if (rejoin) {
-            log(`guest: verifying pick at tick ${st.tick}, down=${st.respawn?.down}, open=${st.respawn?.open}, catchup=${st.catching_up}, syncing=${st.respawn?.syncing}, prompt=${PICKING.test(val(s, "hud.banner.turn") ?? "")}, spots=${st.respawn?.spots?.length}, sent=${st.respawn?.sent?.count}, cell=${st.respawn?.sent?.cell}, host=${hostTick}, echo=${st.respawn?.input_delay_ms}`);
+            log(`guest: verifying pick at tick ${st.tick}, down=${st.respawn?.down}, open=${st.respawn?.open}, catchup=${st.catching_up}, syncing=${st.respawn?.syncing}, prompt=${val(s, "hud.banner.turn")?.startsWith("Choose respawn")}, spots=${st.respawn?.spots?.length}, sent=${st.respawn?.sent?.count}, cell=${st.respawn?.sent?.cell}, host=${hostTick}, echo=${st.respawn?.input_delay_ms}`);
             const clicked = picker.picks.find(k => k.label === 'after rejoin' && k.page === guest.name);
             rejoinPlacement = verifyRejoinPick(rejoinWindow, st, clicked);
             if (rejoinPlacement)

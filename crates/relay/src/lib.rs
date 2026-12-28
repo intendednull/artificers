@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
-use axum::body::{Body, Bytes};
+use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::Next;
@@ -34,7 +34,7 @@ use proto::{
     encode, normalize_party_code, party_code_log_id, verify_party_secret,
 };
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 pub mod chan;
@@ -43,10 +43,8 @@ mod feedback;
 pub mod idle;
 pub mod parties;
 pub mod rooms;
-mod shares;
 pub mod siblings;
 pub mod statics;
-pub mod trials;
 
 use idle::Activity;
 use parties::{
@@ -63,8 +61,6 @@ pub const DEFAULT_MAX_ROOMS: usize = 300;
 const CODE_DRAWS: usize = 8;
 /// Largest accepted `/internal/adopt` payload (covers `MAX_ROOM_BLOB_BYTES` 8 MiB + log + overhead).
 const MAX_ADOPT_BODY: usize = 12 * 1024 * 1024;
-/// Time limit for reading an incoming `/internal/adopt` body.
-const ADOPT_BODY_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -123,9 +119,7 @@ impl Config {
 }
 
 struct App {
-    room_limiter: PartyLimiter,
     rooms: Arc<Rooms>,
-    handoff_in: Arc<Semaphore>,
     owners: Owners,
     parties: Arc<Parties>,
     party_owners: Arc<PartyOwners>,
@@ -168,28 +162,13 @@ impl Relay {
             Arc::clone(&party_owners),
             cfg.machine_id.clone(),
         )?;
-        parties.attach_rooms(rooms.clone());
         let party_limiter = Arc::new(PartyLimiter::new(PartyRateLimits::default()));
         // Only trust `Fly-Client-IP` when deployed behind Fly Proxy (`FLY_APP_NAME` set).
         let trust_fly_client_ip = std::env::var("FLY_APP_NAME")
             .ok()
             .is_some_and(|v| !v.is_empty());
-        let room_limiter = PartyLimiter::new(PartyRateLimits {
-            create_per_window: 64,
-            ..PartyRateLimits::default()
-        });
-        room_limiter.set_concurrent_limits(PartyConcurrentLimits {
-            parties_per_v4: 48,
-            parties_per_v6_64: 48,
-            parties_per_v6_56: 96,
-            sockets_per_v4: 128,
-            sockets_per_v6_64: 128,
-            sockets_per_v6_56: 256,
-        });
         let app = Arc::new(App {
-            room_limiter,
             rooms: Arc::clone(&rooms),
-            handoff_in: Arc::new(Semaphore::new(rooms::HANDOFF_BUDGET_BYTES)),
             owners: Owners::new(cfg.siblings.clone()),
             parties: Arc::clone(&parties),
             party_owners,
@@ -221,10 +200,6 @@ impl Relay {
         // Private 6PN listener ONLY: `/internal/owns` and `/internal/adopt` (contains seat/party tokens).
         let internal = Router::new()
             .route("/internal/owns", get(owns))
-            .route(
-                "/internal/watch-key",
-                post(register_watch).layer(DefaultBodyLimit::max(32)),
-            )
             .route(
                 "/internal/adopt",
                 post(adopt).layer(DefaultBodyLimit::max(MAX_ADOPT_BODY)),
@@ -337,19 +312,6 @@ impl Relay {
         self.rooms.set_open_session_empty_ttl_ms(ms);
     }
 
-    /// Advance the room pump clock for socket tests without sleeping for minutes.
-    #[doc(hidden)]
-    pub fn advance_party_for_test(&self, ms: u64) {
-        self.parties
-            .clock_offset_ms
-            .fetch_add(ms, Ordering::Relaxed);
-    }
-    #[doc(hidden)]
-    pub fn advance_rooms_for_test(&self, ms: u64) {
-        self.rooms
-            .clock_offset_ms
-            .fetch_add(ms, std::sync::atomic::Ordering::Relaxed);
-    }
     /// Overrides Live / Open-Session timing thresholds for fast integration tests.
     pub fn set_live_timings(
         &self,
@@ -465,14 +427,13 @@ async fn count_answer(State(app): State<Arc<App>>, req: Request, next: Next) -> 
 
 async fn healthz(State(app): State<Arc<App>>) -> String {
     format!(
-        "ok rooms={} playing={} parties={} sockets={} idle_s={} draining={} {}\n",
+        "ok rooms={} playing={} parties={} sockets={} idle_s={} draining={}\n",
         app.rooms.count(),
         app.rooms.playing(),
         app.parties.count(),
         app.activity.sockets.get(),
         app.activity.idle().as_secs(),
-        app.rooms.draining(),
-        app.rooms.trials
+        app.rooms.draining()
     )
 }
 
@@ -491,19 +452,7 @@ fn format_join_log(machine: &str, outcome: &str, via_replay: bool, target: Optio
 }
 
 /// `POST /api/rooms`: creates a room on this Machine. `201 {"room":"XXXXXX"}`.
-async fn create_room(
-    State(app): State<Arc<App>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-) -> Response {
-    let ip = client_ip(&app, &headers, peer);
-    if !app.room_limiter.allow_create(ip) {
-        return StatusCode::TOO_MANY_REQUESTS.into_response();
-    }
-    let Some(slot) = app.room_limiter.acquire_party_slot(ip) else {
-        return StatusCode::TOO_MANY_REQUESTS.into_response();
-    };
-    let slot = Arc::new(slot);
+async fn create_room(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     if app.rooms.draining() || app.rooms.count() >= app.max_rooms {
         if was_replayed(&headers) {
             return (StatusCode::SERVICE_UNAVAILABLE, "no capacity").into_response();
@@ -519,10 +468,7 @@ async fn create_room(
         if app.rooms.owns(&code) || app.owners.find(&code).await.is_some() {
             continue;
         }
-        if app
-            .rooms
-            .create_with_slot(&code, Some(Arc::clone(&slot)), Some(ip), app.max_rooms)
-        {
+        if app.rooms.create(&code) {
             println!("relay: room machine={} created", app.machine_id);
             let mut res = (StatusCode::CREATED, format!("{{\"room\":\"{code}\"}}")).into_response();
             res.headers_mut().insert(
@@ -547,15 +493,6 @@ async fn ws(
     {
         return ws_party(State(app), ConnectInfo(peer), upgrade, req).await;
     }
-    let ip = client_ip(&app, req.headers(), peer);
-    static ROOM_SOCKETS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1500);
-    let Ok(machine_slot) = ROOM_SOCKETS.try_acquire() else {
-        return StatusCode::TOO_MANY_REQUESTS.into_response();
-    };
-    let Some(slot) = app.room_limiter.acquire_socket_slot(ip) else {
-        println!("relay: room socket outcome=busy");
-        return StatusCode::TOO_MANY_REQUESTS.into_response();
-    };
     let replayed = was_replayed(req.headers());
     let code = query_param(req.uri().query(), "room").and_then(normalize_code);
     if let Some(code) = &code
@@ -579,8 +516,6 @@ async fn ws(
     }
     let max = net::ws_config();
     let upgrade = upgrade
-        .read_buffer_size(4096)
-        .write_buffer_size(0)
         .max_message_size(max.max_message_size.unwrap_or(1 << 17))
         .max_frame_size(max.max_frame_size.unwrap_or(1 << 17));
     let rooms = Arc::clone(&app.rooms);
@@ -588,8 +523,7 @@ async fn ws(
     let open = app.activity.sockets.open();
     upgrade.on_upgrade(move |mut socket| async move {
         let _open = open;
-        let _slot = (slot, machine_slot);
-        match code.as_deref().and_then(|c| rooms.join_for(c, Some(ip))) {
+        match code.as_deref().and_then(|c| rooms.join(c)) {
             Some(ends) => {
                 ends.run_with_hook(socket, |msg| match msg {
                     ServerMsg::Welcome { .. } => {
@@ -908,12 +842,9 @@ async fn ws_party(
         );
         return replay(&format!("instance={}", owner.id));
     }
-    // Cap WS buffers and frame size tightly for party sockets (4 KiB protocol cap; allow 16 KiB
-    // wire frame so `PartyCore` can reply with `PartyErrorCode::TooLarge` cleanly on slightly
-    // oversized frames).
+    // Cap WS frame size tightly for party sockets (4 KiB protocol cap; allow 16 KiB wire frame so
+    // `PartyCore` can reply with `PartyErrorCode::TooLarge` cleanly on slightly oversized frames).
     let upgrade = upgrade
-        .read_buffer_size(4096)
-        .write_buffer_size(0)
         .max_message_size((PARTY_MAX_MSG as usize) * 4)
         .max_frame_size((PARTY_MAX_MSG as usize) * 4);
     let app_bg = Arc::clone(&app);
@@ -925,7 +856,7 @@ async fn ws_party(
         let auth_blocked = app_bg.party_limiter.is_auth_blocked(ip);
         let hello_timeout = app_bg.parties.hello_timeout();
 
-        if let Some(ends) = code_str.and_then(|c| app_bg.parties.join_for(c, Some(ip))) {
+        if let Some(ends) = code_str.and_then(|c| app_bg.parties.join(c)) {
             // L3: If this IP/64 hit the auth-failure throttle, only allow valid-token reconnects
             // through (so shared NAT members are never locked out), and mask any failure as
             // `RateLimited` so attackers get zero existence oracle.
@@ -996,8 +927,7 @@ async fn ws_party(
                 secret,
                 raw,
             } => {
-                let (ends, created_instance) = if let Some(ends) =
-                    app_bg.parties.join_for(&norm_code.0, Some(ip))
+                let (ends, created_instance) = if let Some(ends) = app_bg.parties.join(&norm_code.0)
                 {
                     (ends, None)
                 } else {
@@ -1026,12 +956,11 @@ async fn ws_party(
                         }
                         return;
                     }
-                    let Some((_, ends, inst)) = app_bg.parties.revive_and_join_for(
-                        secret,
-                        app_bg.max_rooms,
-                        slot_guard,
-                        Some(ip),
-                    ) else {
+                    let Some((_, ends, inst)) =
+                        app_bg
+                            .parties
+                            .revive_and_join(secret, app_bg.max_rooms, slot_guard)
+                    else {
                         send_party_error_and_close(socket, PartyErrorCode::PartyNotFound).await;
                         return;
                     };
@@ -1126,38 +1055,8 @@ async fn ws_party(
     })
 }
 
-/// Install a room key on the private listener. The request body is never logged.
-async fn register_watch(
-    State(app): State<Arc<App>>,
-    uri: Uri,
-    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
-) -> Response {
-    let Some(code) = query_param(uri.query(), "room").and_then(normalize_code) else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    let Ok(bytes) = body else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    if bytes.len() != 32 {
-        return StatusCode::BAD_REQUEST.into_response();
-    }
-    let mut ticket = [0; 16];
-    let mut key = [0; 16];
-    ticket.copy_from_slice(&bytes[..16]);
-    key.copy_from_slice(&bytes[16..]);
-    let (status, age) = app
-        .rooms
-        .register(&code, proto::WatchTicket(ticket), proto::WatchKey(key))
-        .await;
-    // Older party servers only accept 200, and cannot advertise Live safely.
-    if let Some(age) = age {
-        return (StatusCode::ACCEPTED, [("x-trial-age-ms", age.to_string())]).into_response();
-    }
-    StatusCode::from_u16(status)
-        .unwrap_or(StatusCode::SERVICE_UNAVAILABLE)
-        .into_response()
-}
-/// Private room and party ownership lookup. Returns the owning machine id or 404.
+/// `GET /internal/owns?room=<code>` or `GET /internal/owns?party=<code>` (private listener):
+/// `200 <machine id>` (plus `x-party-owner-state` header for parties, R3) or `404`.
 async fn owns(State(app): State<Arc<App>>, req: Request) -> Response {
     let q = req.uri().query();
     if let Some(code) = query_param(q, "room").and_then(normalize_code) {
@@ -1185,36 +1084,12 @@ async fn owns(State(app): State<Arc<App>>, req: Request) -> Response {
 /// `POST /internal/adopt?room=<code>` or `POST /internal/adopt?party=<code>` (private listener
 /// ONLY): adopts an exported room or party from a draining sibling (tech §4.5, hub-spec §4.1).
 /// Registers before answering `200`. Never logs `body` (contains seat/member tokens & secrets).
-async fn adopt(State(app): State<Arc<App>>, uri: Uri, headers: HeaderMap, body: Body) -> Response {
+async fn adopt(State(app): State<Arc<App>>, uri: Uri, body: Bytes) -> Response {
     if query_param(uri.query(), "room").is_none() && query_param(uri.query(), "party").is_some() {
-        let bytes = match tokio::time::timeout(
-            ADOPT_BODY_READ_TIMEOUT,
-            axum::body::to_bytes(body, MAX_PARTY_ADOPT_BODY),
-        )
-        .await
-        {
-            Ok(Ok(b)) => b,
-            Ok(Err(_)) => {
-                return (StatusCode::PAYLOAD_TOO_LARGE, "party handoff too large").into_response();
-            }
-            Err(_) => {
-                return (StatusCode::REQUEST_TIMEOUT, "handoff body timed out").into_response();
-            }
-        };
-        return adopt_party(app, uri, bytes);
+        return adopt_party(app, uri, body);
     }
     let Some(code) = query_param(uri.query(), "room").and_then(normalize_code) else {
         return (StatusCode::BAD_REQUEST, "bad room code").into_response();
-    };
-    let declared_len: usize = match headers.get(header::CONTENT_LENGTH) {
-        Some(v) => match v.to_str().ok().and_then(|s| s.trim().parse::<usize>().ok()) {
-            Some(n) if n <= MAX_ADOPT_BODY => n,
-            Some(_) => {
-                return (StatusCode::PAYLOAD_TOO_LARGE, "handoff too large").into_response();
-            }
-            None => return (StatusCode::BAD_REQUEST, "bad content-length").into_response(),
-        },
-        None => MAX_ADOPT_BODY,
     };
     if app.rooms.draining() {
         println!(
@@ -1230,28 +1105,6 @@ async fn adopt(State(app): State<Arc<App>>, uri: Uri, headers: HeaderMap, body: 
         );
         return (StatusCode::SERVICE_UNAVAILABLE, "at capacity").into_response();
     }
-    let weight = declared_len.clamp(rooms::MIN_HANDOFF_BYTES, rooms::HANDOFF_BUDGET_BYTES) as u32;
-    let Ok(_permit) = app.handoff_in.try_acquire_many(weight) else {
-        println!(
-            "relay: handoff machine={} outcome=refused(busy)",
-            app.machine_id
-        );
-        return (StatusCode::TOO_MANY_REQUESTS, "handoff busy").into_response();
-    };
-    let body = match tokio::time::timeout(
-        ADOPT_BODY_READ_TIMEOUT,
-        axum::body::to_bytes(body, declared_len.min(MAX_ADOPT_BODY)),
-    )
-    .await
-    {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(_)) => {
-            return (StatusCode::PAYLOAD_TOO_LARGE, "handoff too large").into_response();
-        }
-        Err(_) => {
-            return (StatusCode::REQUEST_TIMEOUT, "handoff body timed out").into_response();
-        }
-    };
     let cfg = app.rooms.room_config(code.clone());
     let now = app.rooms.clock.now();
     let room = match RoomCore::import(cfg, &body, now) {
@@ -1271,7 +1124,6 @@ async fn adopt(State(app): State<Arc<App>>, uri: Uri, headers: HeaderMap, body: 
             return (StatusCode::BAD_REQUEST, "malformed").into_response();
         }
     };
-    drop(body);
     match app.rooms.adopt(&code, room, app.max_rooms) {
         Ok(()) => {
             println!("relay: handoff machine={} outcome=adopted", app.machine_id);

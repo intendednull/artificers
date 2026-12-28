@@ -14,7 +14,6 @@
 //! The snapshot, action and effect types and the [`ids`] registry are the contract.
 
 pub mod catalog;
-pub mod codex;
 pub mod docs;
 pub mod ids;
 pub mod keys;
@@ -62,8 +61,8 @@ pub mod walk;
 pub use catalog::Catalog;
 pub use keys::{KeyAction, KeyBinds, KeyContext};
 pub use model::{
-    CastSelection, Hazard, RuneMenu, RuneOption, UiModel, lasting_damage, variant_name,
-    workshop_card, workshop_card_id, workshop_warnings,
+    CastSelection, RuneMenu, RuneOption, UiModel, variant_name, workshop_card, workshop_card_id,
+    workshop_warnings,
 };
 
 use std::collections::BTreeMap;
@@ -313,16 +312,9 @@ pub struct Rect {
 /// Vec<UiEffect>`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UiAction {
-    ContinuingMatch(Box<PostMatchFacts>),
-    Watchers(Vec<String>),
-    ResumeWatch,
-    CameraFree(bool),
     // --- Input, addressed by QA id (UA §3.1 semantic actions).
     Click(QaId),
     Hover(QaId),
-    /// A tap or a click opened the explanation of a rune in the library, or it closed again. While it is
-    /// open it offers Add.
-    Inspect(Option<QaId>),
     /// Replace the text of an input.
     Type {
         id: QaId,
@@ -391,8 +383,6 @@ pub enum UiAction {
     /// The match is over (sim `Needs::Finished`, a resolved concede, or no-contest): opens
     /// `modal.post_match`.
     MatchOver(Box<PostMatchFacts>),
-    /// A reload got the agreed result without a complete match history.
-    TrialEnded(sim::Outcome),
     /// A read-out for a canvas node (testbox state hash, live-physics cell counts …), shown as
     /// the node's `value` so suites can assert on it.
     CanvasReadout {
@@ -424,9 +414,6 @@ pub enum UiAction {
     ReplayFacts(Box<ReplayFacts>),
     /// Exported shareable replay code (`arrp1.<base64url>`).
     ReplayExported(String),
-    /// The replay is too long to save or share within the game's own import budget; open the
-    /// share window to explain. Watch Replay still works.
-    ReplayTooLongToShare,
     ReplayDownloadStarted,
     /// Importing a replay share code failed validation (`err.import.invalid_replay`).
     ReplayImportFailed(String),
@@ -434,10 +421,6 @@ pub enum UiAction {
     Party(PartyUiEvent),
     /// Bounded recipe fragment. Opens a read-only comparison from an idle title.
     TrySpell(String),
-    /// The room declined a stored seat before Welcome because play is too far along.
-    LateReturn,
-    /// A returning player missed the end of a split Live Trial.
-    TrialUnconfirmed(proto::RoomCode),
 }
 
 /// Connection lifecycle of the global persistent party socket, surfaced in the Party Banner/Panel.
@@ -547,9 +530,6 @@ pub enum TransportState {
 /// them into `hud.*` nodes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HudFacts {
-    /// Practice tools show the state of the arena, including another player's changes.
-    #[serde(default)]
-    pub walking_dummies: bool,
     pub phase: Option<sim::TurnPhase>,
     pub turn: u32,
     pub round: u16,
@@ -588,9 +568,6 @@ pub struct HudFacts {
 /// The model shows them as seconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HudLive {
-    /// Percent of the known Live Trial backlog already played, for a player or viewer.
-    #[serde(default)]
-    pub catch_up_percent: Option<u8>,
     /// Cooldown left per spell slot `0..=6` (0 = ready).
     pub slot_ticks: [u16; sim::SLOTS],
     /// Swift utility cooldown left.
@@ -604,10 +581,6 @@ pub struct HudLive {
     /// Ticks until the local Artificer is placed by the fallback, while it is down. Its seat may
     /// pick a spot while this is at most `sim::RESPAWN_PICK_TICKS`.
     pub down_ticks: Option<u16>,
-    /// The player has done nothing since the knockout: ticks until the page drops them in, 0 while
-    /// that is on its way.
-    #[serde(default)]
-    pub dropping_in: Option<u16>,
     /// Remaining spawn shield.
     pub shield_ticks: u16,
     /// Lives left for the local Artificer (0 = eliminated).
@@ -656,9 +629,6 @@ pub struct HudArtificer {
     /// Knocked out with a life left and waiting to be placed (Live Trial).
     #[serde(default)]
     pub down: bool,
-    /// In the lead of a Live Trial: whoever knocks them out takes a life ([`sim::Sim::live_leads`]).
-    #[serde(default)]
-    pub leads: bool,
 }
 
 /// Side effects, executed by the shell (browser: real services; headless: in-memory storage,
@@ -666,10 +636,6 @@ pub struct HudArtificer {
 /// [`UiAction`]s.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UiEffect {
-    WatchRoom {
-        code: proto::RoomCode,
-        name: String,
-    },
     CreateRoom {
         name: String,
         mode: sim::MatchMode,
@@ -784,7 +750,6 @@ pub enum SandboxOp {
     PaintMaterial(sim::MatId),
     SpawnDummy,
     Reset,
-    WalkDummies(bool),
 }
 
 /// Spellforge testbox requests.
@@ -816,11 +781,8 @@ pub struct PaintedCell {
 /// Match summary for `modal.post_match` (UA §3.9 C).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PostMatchFacts {
-    /// `None` = no contest (desync), or the player gave up and the others play on.
+    /// `None` = no contest (desync).
     pub outcome: Option<sim::Outcome>,
-    /// The player gave up while the match goes on without them.
-    #[serde(default)]
-    pub gave_up: bool,
     /// One row per artificer.
     pub rows: Vec<PostMatchRow>,
     /// Award card text, if any (`badge.post.highlight`).
@@ -831,13 +793,6 @@ pub struct PostMatchFacts {
     /// Whether a recorded deterministic replay is available to watch or export.
     #[serde(default)]
     pub has_replay: bool,
-}
-
-/// The part of a cast-log reading that came from indirect effects.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CastIndirect {
-    pub others: u32,
-    pub caster: u32,
 }
 
 /// One entry in the match / replay Cast Log (`replays-and-inspect-spec.md` §2).
@@ -851,25 +806,11 @@ pub struct CastLogEntry {
     pub slot: u8,
     pub spell_name: String,
     pub rune_chain: String,
-    /// All damage events attributed to the caster during this entry.
     pub damage: u32,
-    /// The part of `damage` that hit the casting Artificer.
-    #[serde(default)]
-    pub self_damage: u32,
-    /// The part of `self_damage` by a falling piece that the caster brought down on themselves.
-    #[serde(default)]
-    pub crushed_self: u32,
-    /// Older entries carry totals without a breakdown.
-    #[serde(default)]
-    pub indirect: Option<CastIndirect>,
     pub chain: u16,
     pub knockouts: u8,
     pub is_ultimate: bool,
     pub is_local: bool,
-    /// In a summary-only replay, `spell_name` holds the recorded description.
-    /// Keep damage, chains and knockouts for filtering, without restating them.
-    #[serde(default)]
-    pub is_archived: bool,
 }
 
 impl CastLogEntry {
@@ -878,65 +819,14 @@ impl CastLogEntry {
         self.knockouts > 0 || self.is_ultimate || self.chain >= 3
     }
 
-    /// One line for the summary, replay viewer and shared highlights.
-    /// Several local players can be reading the same screen.
+    /// Formats a crisp single-line summary for Post-Match and Replay Viewer panels.
     pub fn format_line(&self) -> String {
-        let time = crate::model::format_tick_mmss(self.tick);
-        if self.is_archived && !self.spell_name.is_empty() {
-            // The client saved a whole line. Older recorders supplied just
-            // the description, often including damage and KO counts.
-            let prefix = format!("{time} · {} · ", self.caster);
-            return if self.spell_name.starts_with(&prefix) {
-                self.spell_name.clone()
-            } else {
-                prefix + &self.spell_name
-            };
-        }
-        let chain_part = if self.rune_chain.is_empty() {
-            String::new()
-        } else {
-            format!(" [{}]", self.rune_chain)
-        };
-        format!(
-            "{time} · {} · {}{}{}",
-            self.caster,
-            self.spell_name,
-            chain_part,
-            self.result_suffix()
-        )
-    }
-
-    /// Keep the numbers together even on a short line in the phone's log.
-    pub fn result_suffix(&self) -> String {
-        fn amounts(total: u32, indirect: u32) -> String {
-            let indirect = indirect.min(total);
-            match (total - indirect, indirect) {
-                (direct, 0) => format!("{direct} direct"),
-                (0, indirect) => format!("{indirect} indirect"),
-                (direct, indirect) => format!("{direct} direct + {indirect} indirect"),
-            }
-        }
         let mut tags = Vec::new();
         if self.is_ultimate {
             tags.push("ULT".to_owned());
         }
-        let other = self.damage.saturating_sub(self.self_damage);
-        if other > 0 {
-            tags.push(match self.indirect {
-                Some(i) => amounts(other, i.others),
-                None => format!("{other} dmg"),
-            });
-        }
-        let own = self.self_damage.saturating_sub(self.crushed_self);
-        if own > 0 {
-            let own = match self.indirect {
-                Some(i) => amounts(own, i.caster.saturating_sub(self.crushed_self)),
-                None => own.to_string(),
-            };
-            tags.push(format!("self-hit: {own}"));
-        }
-        if self.crushed_self > 0 {
-            tags.push(format!("crushed themselves: {}", self.crushed_self));
+        if self.damage > 0 {
+            tags.push(format!("{} dmg", self.damage));
         }
         if self.chain >= 3 {
             tags.push(format!("{} blasts", self.chain));
@@ -944,11 +834,24 @@ impl CastLogEntry {
         if self.knockouts > 0 {
             tags.push(format!("{} KO", self.knockouts));
         }
-        if tags.is_empty() {
+        let chain_part = if self.rune_chain.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", self.rune_chain)
+        };
+        let suffix = if tags.is_empty() {
             String::new()
         } else {
             format!(" — {}", tags.join(" · "))
-        }
+        };
+        format!(
+            "{} · {} · {}{}{}",
+            crate::model::format_tick_mmss(self.tick),
+            self.caster,
+            self.spell_name,
+            chain_part,
+            suffix
+        )
     }
 }
 
@@ -1110,20 +1013,10 @@ pub struct PostMatchRow {
     pub team: sim::TeamId,
     pub survived_ticks: u32,
     pub damage_dealt: u32,
-    /// Indirect credit can include ownerless hazards, falls and ring-outs.
+    /// Environmental and chain-reaction damage dealt.
     pub env_damage: u32,
     pub self_damage: u32,
     pub kos: u8,
-    /// Lives stolen from a leader in a Live Trial.
-    #[serde(default)]
-    pub stolen: u8,
-}
-
-impl PostMatchRow {
-    /// The scorecard counts damage to others. Self-damage has its own column.
-    pub fn total_damage(&self) -> u32 {
-        self.damage_dealt.saturating_add(self.env_damage)
-    }
 }
 
 /// Persistence: `localStorage`/IndexedDB on the web, a directory natively, a map in tests.

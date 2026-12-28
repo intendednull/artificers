@@ -63,9 +63,6 @@ pub const ADOPT_TIMEOUT: Duration = Duration::from_secs(5);
 pub enum AdoptOutcome {
     /// A sibling adopted and registered the room before answering `200`.
     Adopted,
-    /// At least one sibling answered `429 Too Many Requests` before reading the body, and none
-    /// adopted; the sender keeps the room and retries after a short pause.
-    Busy,
     /// No sibling was available, or every sibling refused cleanly without adopting.
     Refused,
     /// Request bytes were sent to a sibling, then timed out or broke before a status arrived.
@@ -113,23 +110,14 @@ impl Siblings {
             return AdoptOutcome::Refused;
         }
         let path = format!("/internal/adopt?room={code}");
-        let mut saw_busy = false;
         for addr in addrs {
             match post_adopt(addr, &path, body, timeout).await {
                 AdoptOutcome::Adopted => return AdoptOutcome::Adopted,
                 AdoptOutcome::Ambiguous => return AdoptOutcome::Ambiguous,
-                AdoptOutcome::Busy => {
-                    saw_busy = true;
-                    continue;
-                }
                 AdoptOutcome::Refused => continue,
             }
         }
-        if saw_busy {
-            AdoptOutcome::Busy
-        } else {
-            AdoptOutcome::Refused
-        }
+        AdoptOutcome::Refused
     }
 }
 
@@ -263,38 +251,6 @@ impl Owners {
         }
     }
 
-    /// Confirm ownership before sending the ticket and room key.
-    pub(crate) async fn register_watch(
-        &self,
-        offer: &proto::WatchOffer,
-    ) -> crate::rooms::WatchReply {
-        let code = &offer.room.0;
-        let Some(owner) = self.find(code).await else {
-            return (404, None);
-        };
-        let Some((_, addr)) = self.cached(code).filter(|(id, _)| *id == owner) else {
-            return (503, None);
-        };
-        let Ok(mut stream) = TcpStream::connect(addr).await else {
-            return (503, None);
-        };
-        let head = format!(
-            "POST /internal/watch-key?room={code} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: 32\r\n\r\n"
-        );
-        if stream.write_all(head.as_bytes()).await.is_err()
-            || stream.write_all(&offer.ticket.0).await.is_err()
-            || stream.write_all(&offer.key.0).await.is_err()
-        {
-            return (503, None);
-        }
-        read_watch_reply(
-            &mut stream,
-            tokio::time::Instant::now() + Duration::from_millis(1500),
-        )
-        .await
-        .unwrap_or((503, None))
-    }
-
     /// Single-pass lookup (fast path for room-code collision checks during `POST /api/rooms`).
     pub async fn find(&self, code: &str) -> Option<String> {
         self.find_once(code).await.owner
@@ -395,73 +351,23 @@ async fn post_adopt(addr: SocketAddr, path: &str, body: &[u8], timeout: Duration
         "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let (mut rd, mut wr) = s.split();
-    let mut read_fut = std::pin::pin!(read_http_status(&mut rd, deadline));
-    let write_fut = async {
-        wr.write_all(head.as_bytes()).await?;
-        wr.write_all(body).await?;
-        wr.flush().await
-    };
-    // Read concurrently with writing so an immediate 429/503/413 reply is observed before a large
-    // body write hits a peer close/RST.
-    tokio::select! {
-        biased;
-        early = &mut read_fut => match early {
-            Some(429) => AdoptOutcome::Busy,
-            Some(code) if code != 200 => AdoptOutcome::Refused,
-            _ => AdoptOutcome::Ambiguous,
-        },
-        write_res = tokio::time::timeout_at(deadline, write_fut) => {
-            let status = read_fut.await;
-            match (write_res, status) {
-                (Ok(Ok(())), Some(200)) => AdoptOutcome::Adopted,
-                (_, Some(429)) => AdoptOutcome::Busy,
-                (_, Some(code)) if code != 200 => AdoptOutcome::Refused,
-                _ => AdoptOutcome::Ambiguous,
-            }
-        }
+    let write_res = tokio::time::timeout_at(deadline, async {
+        s.write_all(head.as_bytes()).await?;
+        s.write_all(body).await?;
+        s.flush().await
+    })
+    .await;
+    // Even if writing stopped early (e.g. sibling rejected with 503/413 and closed), try to read
+    // the status line so an explicit refusal is not mistaken for an ambiguous timeout.
+    let status = read_http_status(&mut s, deadline).await;
+    match (write_res, status) {
+        (Ok(Ok(())), Some(200)) => AdoptOutcome::Adopted,
+        (_, Some(code)) if code != 200 => AdoptOutcome::Refused,
+        _ => AdoptOutcome::Ambiguous,
     }
 }
 
-async fn read_watch_reply(
-    s: &mut TcpStream,
-    deadline: tokio::time::Instant,
-) -> Option<crate::rooms::WatchReply> {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 512];
-    loop {
-        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            let line = std::str::from_utf8(&buf[..end]).ok()?;
-            let status = line.split_whitespace().nth(1)?.parse().ok()?;
-            if status != 202 {
-                return Some((status, None));
-            }
-            let age = line.lines().find_map(|h| {
-                let (k, v) = h.split_once(':')?;
-                k.eq_ignore_ascii_case("x-trial-age-ms")
-                    .then(|| v.trim().parse().ok())
-                    .flatten()
-            })?;
-            return Some((200, Some(age)));
-        }
-        if buf.len() > MAX_RESPONSE {
-            return None;
-        }
-        let n = tokio::time::timeout_at(deadline, s.read(&mut chunk))
-            .await
-            .ok()?
-            .ok()?;
-        if n == 0 {
-            return None;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    }
-}
-
-async fn read_http_status<R: tokio::io::AsyncRead + Unpin>(
-    s: &mut R,
-    deadline: tokio::time::Instant,
-) -> Option<u16> {
+async fn read_http_status(s: &mut TcpStream, deadline: tokio::time::Instant) -> Option<u16> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 512];
     loop {

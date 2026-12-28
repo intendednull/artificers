@@ -67,7 +67,6 @@ pub fn compile(set: &ContentSet) -> Result<Tables, Vec<ContentError>> {
         crate::elements::field_rules(set, &materials, &modules).map_err(|e| vec![e])?;
     let mut tables = Tables {
         content_hash: 0,
-        piece_sets: Vec::new(),
         materials,
         reactions,
         statuses,
@@ -114,7 +113,6 @@ pub fn compile(set: &ContentSet) -> Result<Tables, Vec<ContentError>> {
             .find_map(|(book, _)| (book.name == *name).then_some(book))
             .ok_or_else(|| invalid("missing default workshop book".into()))?;
     }
-    tables.piece_sets = crate::pieces::compile(&tables)?;
     tables.content_hash = tables.compute_content_hash();
     Ok(tables)
 }
@@ -504,8 +502,9 @@ impl Ctx {
                     rate: s.rate,
                 }),
                 contact_damage: m.contact_damage.map(|d| ContactDamage {
-                    per_tick: d.per_tick,
+                    hp_per_second: d.hp_per_second,
                     kind: d.kind,
+                    turn_cap: d.turn_cap,
                 }),
                 rubble,
                 burn,
@@ -1005,14 +1004,14 @@ impl Ctx {
                     rise_px,
                     mat,
                     warning_rounds,
-                    per_tick,
+                    hp_per_second,
                 } => self
                     .mat(F, "LavaTide", mat)
                     .map(|mat| CalamityProps::LavaTide {
                         rise_px: *rise_px,
                         mat,
                         warning_rounds: *warning_rounds,
-                        per_tick: *per_tick,
+                        hp_per_second: *hp_per_second,
                     }),
             };
             let Some(props) = props else { continue };

@@ -737,10 +737,10 @@ fn live1_hover_recharge_grounded_and_airborne() {
 }
 
 #[test]
-fn live1_fire_and_burning_share_each_damage_tick() {
+fn live1_status_dot_and_contact_cap_every_120_ticks() {
     let t = tables();
     let mut lv = flat_arena(&t, 512, 288, vec![(120, 257), (380, 257)]);
-    // Put a Burning Wood / Fire bed under seat 0 so it takes contact damage and the Burning status.
+    // Put a Burning Wood / Fire bed under seat 0 so it takes contact damage (capped 20/120t) + Burning DoT.
     let wood = mat(&t, "Wood");
     let fire = mat(&t, "Fire");
     for x in 110usize..130 {
@@ -762,9 +762,8 @@ fn live1_fire_and_burning_share_each_damage_tick() {
         ],
     };
     let mut sim = Sim::new(t, &init).expect("live sim");
-    // Four ticks of damage in two seconds, however many flames and whatever the status adds.
-    let burning = sim::tables::StatusKind::Burning as usize;
-    let mut ticks = [0u16; 4];
+    let mut contact_w1 = 0u16;
+    let mut status_at_120 = false;
     let mut ev = Vec::new();
     for tick in 0..120 {
         ev.clear();
@@ -773,17 +772,26 @@ fn live1_fire_and_burning_share_each_damage_tick() {
             if let SimEvent::Damage {
                 artificer: ArtificerId(0),
                 amount,
-                kind: sim::DamageKind::Burn,
+                cause,
                 ..
             } = *e
             {
-                ticks[tick / sim::DAMAGE_TICK as usize] += amount;
+                match cause {
+                    sim::DamageCause::Contact { .. } => contact_w1 += amount,
+                    sim::DamageCause::Status { .. } => {
+                        assert_eq!(tick, 119, "status DoT fires on 120th tick (index 119)");
+                        status_at_120 = true;
+                    }
+                    _ => {}
+                }
             }
         }
     }
-    assert!(sim.artificers()[0].stains[burning] > 0);
-    assert!(ticks.iter().all(|&n| n <= 3), "Fire's 3 at most: {ticks:?}");
-    assert!(ticks.iter().sum::<u16>() >= 6, "{ticks:?}");
+    assert!(
+        contact_w1 <= 20,
+        "contact cap <= 20 in first 120-tick window, got {contact_w1}"
+    );
+    assert!(status_at_120, "status DoT fired at tick 120");
 }
 
 #[test]
@@ -3177,7 +3185,7 @@ fn live1_lab1_inv2_determinism_trail() {
 
     let a = run_all();
     let b = run_all();
-    assert_eq!(SIM_VERSION, 46);
+    assert_eq!(SIM_VERSION, 42);
     assert_eq!(a, b, "INV-1: repeat runs must match");
     let line: Vec<String> = a.iter().map(|(k, h)| format!("{k}={h:016x}")).collect();
     eprintln!("INV2_TRAIL: sim_version={SIM_VERSION} {}", line.join(" "));

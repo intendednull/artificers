@@ -41,7 +41,7 @@
     {"note": "A click casts at once, without charging. The cast spell's dock key then counts seconds."},
     {"do": "click", "id": "btn.hud.spell.3"},
     {"do": "canvas", "id": "canvas.hud.world", "op": "click_at", "x": 300, "y": 100},
-    {"wait": {"until": {"node": "btn.hud.spell.3", "value_contains": " second"}, "timeout_ms": 3000}},
+    {"wait": {"until": {"node": "btn.hud.spell.3", "value_contains": "s"}, "timeout_ms": 3000}},
     {"do": "tick", "ms": 1500},
     {"do": "canvas", "id": "canvas.hud.world", "op": "click_at", "x": 420, "y": 90},
     {"do": "tick", "ms": 6000},

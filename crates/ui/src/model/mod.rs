@@ -17,12 +17,10 @@ mod comparison;
 mod forge;
 mod hub;
 mod hud;
-pub mod live_mode;
 mod lobby;
 pub mod party;
 mod profile;
 mod replay;
-pub mod status;
 mod wardrobe;
 mod welcome;
 pub use welcome::usable_name;
@@ -32,7 +30,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::catalog::Catalog;
-use crate::codex::Codex;
 use crate::docs::{self, Settings, SkinDoc};
 use crate::ids::{self, FamilyId, FixedId, QaId};
 use crate::keys::{
@@ -44,14 +41,13 @@ pub use anvil::{
     AnvilState, AnvilTool, ItemArt, ItemArtCodeError, decode_item_art_code, encode_item_art_code,
 };
 pub use canvas::{CanvasState, CanvasTool, LevelLinePreview};
-pub use comparison::{Hazard, lasting as lasting_damage};
 pub use forge::{
-    Combo, ForgeState, Ingredient, RuneMenu, RuneOption, spell_pair_hint, variant_name,
-    workshop_card, workshop_card_id, workshop_warnings,
+    Combo, ForgeState, Ingredient, RuneMenu, RuneOption, variant_name, workshop_card,
+    workshop_card_id, workshop_warnings,
 };
-pub use hud::{CastSelection, DockCooldowns, HudState};
+pub use hud::{CastSelection, HudState};
+pub use lobby::OpeningMove;
 pub use lobby::RoomState;
-pub use lobby::{OpeningMove, READY_MADE_TAG};
 pub use party::{FollowPrompt, PartyUiState};
 pub use replay::{
     MAX_CAST_LOG_ENTRIES, ReplayState, format_cast_log_panel, format_tick_mmss,
@@ -72,8 +68,14 @@ pub mod keys {
     pub const AUDIO: &str = "audio";
     /// Device-local visuals & accessibility preferences (`artificers.visuals.v1`); never synced in profiles.
     pub const VISUALS: &str = "visuals";
-    /// The whole list of spellbooks with their icons ([`crate::codex::Wire`]).
-    pub const CODEX: &str = "codex";
+    /// `book.0` … `book.2`: custom spellbook slots.
+    pub const BOOK_PREFIX: &str = "book.";
+    /// `looks.0` … `looks.2`: custom crafted-item looks blobs (`items-spec.md` §4).
+    pub const LOOKS_PREFIX: &str = "looks.";
+    /// A local display mask derived from validated books, never a profile field.
+    pub const NEWER_ART: &str = "newer_art";
+    /// Per-icon ink usage for hidden artwork. In-memory only, like NEWER_ART.
+    pub const NEWER_INKS: &str = "newer_inks";
     /// `map.0` …: saved World Canvas maps.
     pub const MAP_PREFIX: &str = "map.";
     pub const SKIN: &str = "skin";
@@ -133,7 +135,6 @@ pub enum Modal {
     HubSimulator,
     HubMenu,
     Welcome,
-    Codex,
 }
 
 impl Modal {
@@ -159,7 +160,6 @@ impl Modal {
             Modal::HubSimulator => ids::MODAL_HUB_SIMULATOR,
             Modal::HubMenu => ids::MODAL_HUB_MENU,
             Modal::Welcome => ids::MODAL_WELCOME,
-            Modal::Codex => ids::MODAL_CODEX,
         }
     }
 
@@ -185,7 +185,6 @@ impl Modal {
             Modal::CanvasSize => ids::BTN_CANVAS_SIZE_CANCEL,
             Modal::HubSimulator | Modal::HubMenu => ids::BTN_HUB_BACK,
             Modal::Welcome => ids::BTN_WELCOME_SOLO,
-            Modal::Codex => ids::BTN_CODEX_CLOSE,
         }
     }
 }
@@ -261,17 +260,20 @@ pub struct UiModel {
     replay: ReplayState,
     /// Text of `readout.share.code` while `modal.share_code` is open.
     share: String,
-    /// `modal.share_code` opened to explain that a replay is too long to save or share (the
-    /// game won't offer a file or code it couldn't re-open); Watch Replay still works.
-    share_too_long: bool,
     /// `modal.import_code`: the document kind and the pasted text.
     import: (DocKind, String),
     /// Where an editor returns on save/discard.
     return_to: Screen,
-    /// The player's saved spellbooks (persisted).
-    codex: Codex,
+    /// Custom spellbook slots (persisted).
+    books: [sim::Spellbook; 3],
+    /// Custom crafted-item looks per custom spellbook slot (persisted via `looks.0..2`).
+    item_looks: [content::items::ItemLooks; 3],
     lab_reset: u64,
     feedback_active: bool,
+    newer_art: [u8; 3],
+    newer_inks: [u8; 3 * sim::SLOTS],
+    /// Per-preset session item looks preview (not persisted).
+    preset_looks: [content::items::ItemLooks; 6],
     /// Saved World Canvas maps (persisted).
     maps: Vec<docs::LevelDoc>,
     /// Index into `self.maps` of the most recently saved/selected custom map, auto-equipped when
@@ -293,7 +295,11 @@ impl UiModel {
     /// A fresh model on the title screen. `profile_seed` picks the default display name
     /// (`Artificer-XXXX`); the shell passes something stable per install.
     pub fn new(cat: Arc<Catalog>, profile_seed: u32) -> UiModel {
-        let codex = Codex::fresh(&cat);
+        let books = core::array::from_fn(|i| cat.fresh_book(i));
+        let mut forge = ForgeState::default();
+        if cat.module("ball").is_some() && !cat.presets.is_empty() {
+            forge.sel = forge::BookSel::Preset(0);
+        }
         let skin = cat
             .skins
             .first()
@@ -320,19 +326,22 @@ impl UiModel {
             hovered: None,
             lobby: lobby::LobbyForms::default(),
             room: None,
-            forge: ForgeState::default(),
+            forge,
             anvil: AnvilState::default(),
             canvas: CanvasState::new(),
             wardrobe: WardrobeState::new(skin.clone()),
             hud: HudState::default(),
             replay: ReplayState::default(),
             share: String::new(),
-            share_too_long: false,
             import: (DocKind::Spellbook, String::new()),
             return_to: Screen::Title,
-            codex,
+            books,
             lab_reset: 0,
             feedback_active: false,
+            newer_art: [0; 3],
+            newer_inks: [u8::MAX; 3 * sim::SLOTS],
+            item_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
+            preset_looks: core::array::from_fn(|_| content::items::ItemLooks::default_templates()),
             maps: Vec::new(),
             preferred_map: None,
             skin,
@@ -360,8 +369,11 @@ impl UiModel {
             keys::KEYBINDS.to_owned(),
             keys::SKIN.to_owned(),
             keys::PORTABLE_SETTINGS.to_owned(),
-            keys::CODEX.to_owned(),
+            keys::NEWER_ART.to_owned(),
+            keys::NEWER_INKS.to_owned(),
         ];
+        keys.extend((0..3).map(|i| format!("{}{i}", keys::BOOK_PREFIX)));
+        keys.extend((0..3).map(|i| format!("{}{i}", keys::LOOKS_PREFIX)));
         keys.extend((0..8).map(|i| format!("{}{i}", keys::MAP_PREFIX)));
         keys.into_iter()
             .map(|key| UiEffect::Storage(crate::StorageOp::Load { key }))
@@ -453,9 +465,8 @@ impl UiModel {
     pub fn skin_doc(&self) -> &SkinDoc {
         &self.wardrobe.doc
     }
-    /// The saved list of spellbooks, without an unsaved draft.
-    pub fn codex(&self) -> &Codex {
-        &self.codex
+    pub fn custom_books(&self) -> &[sim::Spellbook; 3] {
+        &self.books
     }
     pub fn saved_maps(&self) -> &[docs::LevelDoc] {
         &self.maps
@@ -600,12 +611,6 @@ impl UiModel {
                 }
                 Vec::new()
             }
-            UiAction::Inspect(id) => {
-                self.forge.asked = id.filter(|id| {
-                    id.as_str().starts_with("card.craft.rune.") && self.actionable(id)
-                });
-                Vec::new()
-            }
             UiAction::Type { id, text } => {
                 match self.visible_node(&id) {
                     Some(n) if n.enabled && n.role == Role::TextInput => self.type_text(&id, text),
@@ -626,10 +631,6 @@ impl UiModel {
                 } else {
                     Vec::new()
                 }
-            }
-            // Closes the explanation first, before it leaves the Workshop.
-            UiAction::Key(key) if key == "Escape" && self.forge.asked.take().is_some() => {
-                Vec::new()
             }
             UiAction::Key(key) => self.key(&key),
             UiAction::Drag { from, to } => {
@@ -669,15 +670,6 @@ impl UiModel {
                 }
                 out
             }
-            UiAction::CameraFree(free) => {
-                self.hud.free = free;
-                Vec::new()
-            }
-            UiAction::ResumeWatch => self.watch_party_game(),
-            UiAction::Watchers(names) => {
-                self.hud.watchers = names;
-                Vec::new()
-            }
             UiAction::JoinFailed(code) => self.join_failed(code),
             UiAction::MatchBuildFailed(why) => {
                 self.pending = None;
@@ -687,19 +679,6 @@ impl UiModel {
                     &format!("The match could not start: {why}"),
                 );
                 out
-            }
-            UiAction::TrialUnconfirmed(room) => {
-                let out = self.go_title();
-                self.party.trial_ended(room);
-                self.toast(
-                    ids::TOAST_LOBBY_UNCONFIRMED,
-                    "This match couldn't be confirmed and ended without a result.",
-                );
-                out
-            }
-            UiAction::LateReturn => {
-                self.late_return_notice();
-                Vec::new()
             }
             UiAction::RoomReplacedInAnotherTab => {
                 self.pending = None;
@@ -741,31 +720,7 @@ impl UiModel {
                 self.hud_facts_updated();
                 Vec::new()
             }
-            UiAction::ContinuingMatch(facts) => {
-                self.hud.continuing = true;
-                self.match_over(*facts)
-            }
-            UiAction::TrialEnded(outcome) => {
-                // The user may still be on the title screen when a saved
-                // seat returns. No players or scores can be inferred here.
-                let mut out = self.go_title();
-                self.screen = Screen::Match { sandbox: false };
-                self.hud.begin(false);
-                self.hud.result_only = true;
-                let facts = crate::PostMatchFacts {
-                    outcome: Some(outcome),
-                    gave_up: false,
-                    rows: Vec::new(),
-                    highlight: Some("The trial ended while you were reconnecting.".into()),
-                    cast_log: Vec::new(),
-                    has_replay: false,
-                };
-                self.replay_on_match_over(&facts);
-                out.extend(self.match_over(facts));
-                out
-            }
             UiAction::MatchOver(facts) => {
-                self.hud.continuing = false;
                 self.replay_on_match_over(&facts);
                 self.match_over(*facts)
             }
@@ -779,12 +734,6 @@ impl UiModel {
             }
             UiAction::ReplayExported(code) => {
                 self.replay_exported(code);
-                Vec::new()
-            }
-            UiAction::ReplayTooLongToShare => {
-                self.share.clear();
-                self.share_too_long = true;
-                self.open(Modal::ShareCode);
                 Vec::new()
             }
             UiAction::ReplayImportFailed(msg) => {
@@ -872,23 +821,11 @@ impl UiModel {
         }
         self.toasts.retain(|t| t.2 > 0);
         self.hud_tick(dt);
-        if let Some(room) = self.room.as_mut().filter(|r| r.map_due_ms > 0) {
-            room.map_due_ms = room.map_due_ms.saturating_sub(dt);
-            if room.map_due_ms == 0 {
-                self.bump_view();
-            }
-        }
         let mut out = self.party_tick(dt);
         if let Some((p, waited)) = self.pending {
             let waited = waited.saturating_add(dt);
             self.pending = Some((p, waited));
-            if waited
-                >= if self.party.watching.is_some() && p == Pending::Join {
-                    90_000
-                } else {
-                    PENDING_TIMEOUT_MS
-                }
-            {
+            if waited >= PENDING_TIMEOUT_MS {
                 out.extend(self.pending_timed_out(p));
             }
         }
@@ -902,9 +839,6 @@ impl UiModel {
         self.pending = None;
         match p {
             Pending::Create | Pending::QuickDuel | Pending::CraftDuel => self.create_failed(),
-            Pending::Join if self.party.watching.is_some() => {
-                self.join_failed(proto::ErrorCode::RateLimited)
-            }
             Pending::Join => self.join_failed(proto::ErrorCode::RoomNotFound),
             Pending::P2pInvite | Pending::P2pAnswer | Pending::P2pAccept => {
                 self.p2p_event(crate::P2pEvent::Failed(crate::P2pError::IceFailed))
@@ -945,22 +879,9 @@ impl UiModel {
         self.errs.retain(|k, _| !k.as_str().starts_with(prefix));
     }
 
-    fn late_return_notice(&mut self) {
-        self.toast(
-            ids::TOAST_LOBBY_LATE_RETURN,
-            "It's too late to rejoin this match.",
-        );
-    }
-
     fn toast(&mut self, id: FixedId, text: &str) {
         self.toasts.retain(|t| t.0 != id.id());
-        // Give someone landing back in the Lab time to read why.
-        let ms = if id == ids::TOAST_LOBBY_LATE_RETURN || id == ids::TOAST_LOBBY_UNCONFIRMED {
-            5000
-        } else {
-            TOAST_MS
-        };
-        self.toasts.push((id.id(), text.to_owned(), ms));
+        self.toasts.push((id.id(), text.to_owned(), TOAST_MS));
     }
 
     pub(super) fn copy_effect(
@@ -1038,7 +959,7 @@ impl UiModel {
         let mut out = Vec::new();
         let old_room = self.room.take();
         // Leaving also ends a local session with no room (the Alchemy Lab).
-        if old_room.is_some() || self.hud.active || self.party.watching.is_some() {
+        if old_room.is_some() || self.hud.active {
             out.push(UiEffect::LeaveRoom);
         }
         out.extend(self.party_on_room_left(old_room));
@@ -1106,7 +1027,6 @@ impl UiModel {
             }
             Some(Modal::Anvil) => return self.anvil_click(id),
             Some(Modal::Stamp) => return self.stamp_click(id),
-            Some(Modal::Codex) => return self.codex_click(id),
             Some(Modal::CanvasReplace) => return self.canvas_replace_click(id),
             Some(Modal::CanvasLibrary) => return self.canvas_library_click(id),
             Some(Modal::CanvasSize) => return self.canvas_size_click(id),
@@ -1233,8 +1153,7 @@ impl UiModel {
             }
             "input.welcome.name" => self.welcome_type(&text),
             "input.profile.display_name" => self.profile.edit(text),
-            "input.craft.book_name" | "input.codex.name" => self.forge_rename(text),
-            "input.codex.find" => self.find_books(&text),
+            "input.craft.book_name" => self.forge_rename(text),
             "input.craft.spell_name" => self.forge_rename_spell(&text),
             "input.canvas.name" => self.rename_canvas(text),
             "input.canvas.width" | "input.canvas.height" => self.type_canvas_size(id, text),
@@ -1287,7 +1206,6 @@ impl UiModel {
                 return self.lobby_select(id, option);
             }
             "select.combo.lesson" => self.choose_lesson(option),
-            "select.craft.more" => return self.pick_tool(option),
             s if s.starts_with("select.craft.") => return self.forge_select(option),
             s if s.starts_with("select.anvil.") => return self.anvil_select(id, option),
             s if s.starts_with("select.canvas.") || s.starts_with("slider.canvas.") => {
@@ -1367,8 +1285,7 @@ impl UiModel {
             return self.click(&id);
         }
         match self.key_target(key) {
-            // A tool behind More has no button to click, but its shortcut goes on working.
-            Some(id) if self.actionable(&id) || self.folded_tool_works(&id) => self.click(&id),
+            Some(id) if self.actionable(&id) => self.click(&id),
             Some(id) => {
                 self.disabled_cast_selection(&id);
                 Vec::new()
@@ -1435,7 +1352,6 @@ impl UiModel {
                     }
                 }
                 (Some(Modal::Anvil), k) => self.anvil_key(k),
-                (Some(Modal::Codex), k) => self.codex_key(k),
                 _ => None,
             };
         }
@@ -1491,11 +1407,10 @@ impl UiModel {
 
     fn loaded(&mut self, key: &str, bytes: Option<&[u8]>) {
         let Some(bytes) = bytes else { return };
-        if key == keys::CODEX {
-            if let Some((list, chosen)) = Codex::load(&self.cat, bytes) {
-                self.codex = list;
-                self.forge.load_choice(chosen);
-            }
+        if key == keys::NEWER_ART {
+            self.newer_art = bytes.try_into().unwrap_or_default();
+        } else if key == keys::NEWER_INKS {
+            self.newer_inks = bytes.try_into().unwrap_or([u8::MAX; 3 * sim::SLOTS]);
         } else if key == keys::PORTABLE_SETTINGS {
             if let Some(s) = content::profile::SyncedSettings::from_bytes(bytes) {
                 // Only the seven declared settings can ever come from an imported file.
@@ -1544,6 +1459,25 @@ impl UiModel {
             if let Some(s) = SkinDoc::from_bytes(bytes) {
                 self.skin = s.clone();
                 self.wardrobe = WardrobeState::new(s);
+            }
+        } else if let Some(i) = key.strip_prefix(keys::BOOK_PREFIX) {
+            // Convert only the in-memory draft. Even a successful upgrade
+            // is persisted only after an explicit edit and save.
+            if let (Ok(i), Ok(mut b)) = (i.parse::<usize>(), proto::decode::<sim::Spellbook>(bytes))
+                && let Some(slot) = self.books.get_mut(i)
+                && content::upgrade_workshop_book(&self.cat.tables, &mut b).is_ok()
+            {
+                *slot = b;
+                if self.cat.module("ball").is_some() && self.screen == Screen::Title {
+                    self.forge.restore_codex(i as u8);
+                }
+            }
+        } else if let Some(i) = key.strip_prefix(keys::LOOKS_PREFIX) {
+            if let (Ok(i), Ok(looks)) =
+                (i.parse::<usize>(), content::items::decode_looks_blob(bytes))
+                && let Some(slot) = self.item_looks.get_mut(i)
+            {
+                *slot = looks;
             }
         } else if let Some(i) = key.strip_prefix(keys::MAP_PREFIX)
             && let (Ok(i), Some(d)) = (i.parse::<usize>(), docs::LevelDoc::from_bytes(bytes))
@@ -1781,13 +1715,7 @@ impl UiModel {
     }
 
     fn open_import(&mut self, kind: DocKind) {
-        // A code that found the list of books full waits here until there is room.
-        let text = if kind == DocKind::Spellbook {
-            std::mem::take(&mut self.forge.waiting_code)
-        } else {
-            String::new()
-        };
-        self.import = (kind, text);
+        self.import = (kind, String::new());
         self.open(Modal::ImportCode);
     }
 
@@ -1807,7 +1735,6 @@ impl UiModel {
             "btn.share.close" => {
                 self.close(Modal::ShareCode);
                 self.share.clear();
-                self.share_too_long = false;
                 Vec::new()
             }
             _ => Vec::new(),
@@ -1849,10 +1776,6 @@ impl UiModel {
                             ids::ERR_IMPORT_INVALID_SPELLBOOK,
                             "Invalid spellbook. Check the code and runes.",
                         ),
-                        docs::BookCodeError::Full => {
-                            self.forge.waiting_code = text.clone();
-                            (ids::ERR_IMPORT_INVALID_SPELLBOOK, forge::IMPORT_FULL)
-                        }
                     }),
                     DocKind::Level => self.canvas_import(&text).then_some(()).ok_or((
                         ids::ERR_CANVAS_IMPORT_FAILED,
@@ -2017,6 +1940,9 @@ impl UiModel {
                     Modal::Anvil if self.newer_icon(self.anvil.book_sel, self.anvil.slot) => {
                         "Item Anvil · Newer art hidden. Repainting replaces it."
                     }
+                    Modal::Anvil if matches!(self.anvil.book_sel, forge::BookSel::Preset(_)) => {
+                        "Preset art · Export the book to keep this icon"
+                    }
                     Modal::Anvil if self.layout == crate::LayoutMode::CompactTouch => {
                         "Item Anvil · 16×16"
                     }
@@ -2053,7 +1979,6 @@ impl UiModel {
                     Modal::Party => self.view_party_modal(&mut v),
                     Modal::Anvil => self.view_anvil(&mut v),
                     Modal::Stamp => self.view_stamp(&mut v),
-                    Modal::Codex => self.view_codex(&mut v),
                     Modal::CanvasReplace => self.view_canvas_replace(&mut v),
                     Modal::CanvasLibrary => self.view_canvas_library(&mut v),
                     Modal::CanvasSize => self.view_canvas_size(&mut v),
@@ -2094,7 +2019,6 @@ impl UiModel {
     pub fn set_layout(&mut self, layout: crate::LayoutMode) {
         self.layout = layout;
         self.holds = 0;
-        self.fit_rail();
         self.bump_view();
     }
 
@@ -2184,7 +2108,7 @@ impl UiModel {
             UiNode::new(Role::Readout, self.profile_name.clone()).val(format!(
                 "{} · {} · v{}",
                 self.profile_name,
-                self.lab_book().name,
+                self.books[0].name,
                 env!("CARGO_PKG_VERSION")
             ))
         };
@@ -2341,54 +2265,35 @@ impl UiModel {
     }
 
     fn view_share(&self, v: &mut View) {
-        if self.share_too_long {
-            v.put(
-                ids::READOUT_SHARE_CODE,
-                UiNode::new(Role::Readout, "Too long to save").val(
-                    "This match is too long to save as a file or share by code. You can still \
-                     watch the replay right after the match.",
-                ),
-            );
-            v.put(ids::BTN_SHARE_CLOSE, UiNode::new(Role::Button, "Close"));
-            return;
-        }
         let replay = self.share.starts_with("arrp1.");
-        // A Live Trial code is hundreds of KiB — fine within the limit, but too long for most
-        // chats. When the code is long, recommend the file, which shares the same match more
-        // easily and plays back identically.
-        let long_code = replay && self.share.len() > 16 * 1024;
-        let (label, code) =
-            if replay {
-                if self.replay.allow_files {
-                    v.put(
+        let (label, code) = if replay {
+            if self.replay.allow_files {
+                v.put(
                     ids::BTN_SHARE_REPLAY_FILE,
-                    UiNode::new(Role::Button, "Save .artreplay").sel(long_code).tip(
-                        "A file shares this match more easily than a very long code, and plays \
-                         back the same.",
-                    ),
+                    UiNode::new(Role::Button, "Save .artreplay"),
                 );
-                }
-                // A full replay can be several MiB. Only the copy action needs the
-                // entire code. Leave the snapshot and line layout small.
-                let excerpt: String = self.share.chars().take(40).collect();
-                (
-                    "Includes player names, builds, artwork and the arena",
-                    format!("{excerpt}… ({} characters)", self.share.len()),
-                )
-            } else if self.share.starts_with("arl1.") {
-                (
-                    "Includes the map name, terrain, spawns and settings",
-                    self.share.clone(),
-                )
-            } else if self.share.starts_with("ari1.") {
-                ("One icon and the colors it uses", self.share.clone())
-            } else if self.share.starts_with("arb4.") {
-                ("Spellbook with custom spell names", self.share.clone())
-            } else if self.share.starts_with("arb3.") {
-                ("Spellbook with item artwork", self.share.clone())
-            } else {
-                ("Share Code", self.share.clone())
-            };
+            }
+            // A full replay can be several MiB. Only the copy action needs the
+            // entire code. Leave the snapshot and line layout small.
+            let excerpt: String = self.share.chars().take(40).collect();
+            (
+                "Includes player names, builds, artwork and the arena",
+                format!("{excerpt}… ({} characters)", self.share.len()),
+            )
+        } else if self.share.starts_with("arl1.") {
+            (
+                "Includes the map name, terrain, spawns and settings",
+                self.share.clone(),
+            )
+        } else if self.share.starts_with("ari1.") {
+            ("One icon and the colors it uses", self.share.clone())
+        } else if self.share.starts_with("arb4.") {
+            ("Spellbook with custom spell names", self.share.clone())
+        } else if self.share.starts_with("arb3.") {
+            ("Spellbook with item artwork", self.share.clone())
+        } else {
+            ("Share Code", self.share.clone())
+        };
         v.put(
             ids::READOUT_SHARE_CODE,
             UiNode::new(Role::Readout, label).val(code),
@@ -2518,7 +2423,6 @@ fn modal_label(m: Modal) -> &'static str {
         Modal::Party => "Party",
         Modal::Anvil => "Item Anvil — 16×16 Painter",
         Modal::Stamp => "Terrain shape",
-        Modal::Codex => "My books",
         Modal::CanvasReplace => "All eight map slots are full",
         Modal::CanvasLibrary => "Maps",
         Modal::CanvasSize => "Map size",
@@ -2648,11 +2552,11 @@ mod tests {
         };
         let load = |book: &Spellbook| {
             let mut model = UiModel::new(cat.clone(), 42);
-            model.load_books(vec![(
-                book.clone(),
-                content::ItemLooks::default_templates(),
-            )]);
-            model.lab_book().clone()
+            model.update(UiAction::Loaded {
+                key: format!("{}0", keys::BOOK_PREFIX),
+                bytes: Some(proto::encode(book)),
+            });
+            model.custom_books()[0].clone()
         };
         assert_eq!(load(&book), book);
         book.ultimates[1].0[0].module = cat.module("apex_nova").unwrap();
@@ -2661,10 +2565,8 @@ mod tests {
             vec![sim::SpellbookError::MissingDelivery { slot: 6 }]
         );
         let fallback = load(&book);
-        assert_eq!(
-            fallback, cat.presets[0],
-            "the bad one stays stored, out of the list"
-        );
+        assert_eq!(fallback.spells, cat.tables.default_spellbook.spells);
+        assert_eq!(fallback.ultimates, cat.tables.default_spellbook.ultimates);
         assert!(sim::validate_spellbook(&cat.tables, &fallback).is_ok());
     }
 
@@ -3020,7 +2922,6 @@ mod tests {
                 is_active: true,
                 lives: None,
                 down: false,
-                leads: false,
             }],
             ..crate::HudFacts::default()
         })));

@@ -34,8 +34,6 @@ It runs the desktop and phone suites in independent parts, and the scripted ones
 party connected (`ui-walk.mjs --in-party`), whose controls take more room. It passes only when
 every suite and extra check reported a pass, with no layout finding and no console error. A suite
 that didn't run or was cut off is a failure and is named. A new `suite_*.json` joins by itself.
-A suite for phones belongs in `tests/ui/mobile/`, or in `tests/ui/mobile/real/` when it needs the real game:
-only those run on a phone's screen. `scripts/test-full-suites.mjs` finds one in the wrong place.
 Each page draws with four threads (`--threads`): with one, checks in real time run too slowly to
 mean anything. On one 16-core machine it takes about 23 minutes, on two about 15. A failure needs its
 reason before a rerun.
@@ -87,7 +85,6 @@ Each step has exactly one of `do`, `wait`, `expect`, or only a `note`. Any step 
 | :--- | :--- |
 | `{"do": "click", "id": …}` | The node must be visible and enabled. |
 | `{"do": "hover", "id": …}` | The node must be visible. |
-| `{"do": "ask", "id": "card.craft.rune.…"}` | One tap or click on a card of the library: explains it and offers Add. A `click` on a card is the pair that adds it. |
 | `{"do": "type", "id": …, "text": …}` | Replaces the input's text. |
 | `{"do": "select", "id": …, "option": …}` | Selects and sliders; the option must exist and be enabled. Slider options are numbers as text. |
 | `{"do": "key", "key": …}` | DOM `KeyboardEvent.code` (`Escape`, `Enter`, `KeyQ`, `Digit1`, `Space`, `Comma`, `BracketRight`); modifiers as `Ctrl+KeyZ`, `Shift+KeyR`. |
