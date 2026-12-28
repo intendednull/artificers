@@ -33,30 +33,53 @@ const PAGES: &[Pages] = &[
 
 /// What is wrong with these versions, and what to do.
 fn problem(rows: &[Pages], protocol: u16, sim_version: u32, content: u64) -> Option<String> {
-    let last = rows.last()?;
+    let Some((last, earlier)) = rows.split_last() else {
+        return Some("PAGES is empty.".into());
+    };
     if !rows.is_sorted_by(|a, b| a.protocol < b.protocol) {
         return Some(
             "Two rows of PAGES share a protocol number, or stand in the wrong order.".into(),
         );
     }
-    let row = format!("protocol {protocol}, SIM {sim_version}, content {content:#018x}");
-    let same_sim = (last.sim_version, last.content) == (sim_version, content);
-    if last.protocol == protocol && !same_sim {
-        return Some(if last.release.is_empty() {
-            format!(
-                "The simulation or its content changed. Write into the last row of PAGES: {row}."
-            )
-        } else {
-            format!(
-                "The simulation or its content changed, but PROTO_VERSION is still {protocol}, as in {}. \
-                 An old page could make a room that nobody with the new one can join. Raise PROTO_VERSION \
-                 and add a row to PAGES with the new number, SIM {sim_version}, content {content:#018x}.",
-                last.release
-            )
-        });
+    if let Some(row) = earlier.iter().find(|r| r.release.is_empty()) {
+        return Some(format!(
+            "Protocol {} has a newer row after it in PAGES. Write the release it came out with into its row, \
+             or take the row out if it never came out.",
+            row.protocol
+        ));
     }
-    (last.protocol != protocol)
-        .then(|| format!("PROTO_VERSION changed. Add a row to PAGES: {row}, release \"\"."))
+    if protocol < last.protocol {
+        return Some(format!(
+            "PROTO_VERSION went back from {} to {protocol}. Set it to {} again.",
+            last.protocol, last.protocol
+        ));
+    }
+    let row = |protocol| {
+        format!("protocol {protocol}, release \"\", SIM {sim_version}, content {content:#018x}")
+    };
+    if protocol > last.protocol {
+        return Some(format!(
+            "PROTO_VERSION changed. Add a row to PAGES: {}.",
+            row(protocol)
+        ));
+    }
+    if (last.sim_version, last.content) == (sim_version, content) {
+        return None;
+    }
+    Some(if last.release.is_empty() {
+        format!(
+            "The simulation or its content changed. Write into the last row of PAGES: {}.",
+            row(protocol)
+        )
+    } else {
+        format!(
+            "The simulation or its content changed, but PROTO_VERSION is still {protocol}, as in {}. An old \
+             page could make a room that nobody with the new one can join. Raise PROTO_VERSION and add a row \
+             to PAGES: {}. The release's name comes in when it is out.",
+            last.release,
+            row(protocol + 1)
+        )
+    })
 }
 
 #[test]
@@ -105,4 +128,12 @@ fn a_forgotten_protocol_number_is_noticed() {
         ..coming
     };
     assert!(says(&[released, hidden], 7, 4, 6).contains("share a protocol number"));
+    // A release nobody named, a number that went back, and no rows at all.
+    let next = Pages {
+        protocol: 9,
+        ..coming
+    };
+    assert!(says(&[released, coming, next], 9, 4, 6).contains("Protocol 8 has a newer row"));
+    assert!(says(&[released, coming], 7, 3, 5).contains("went back from 8 to 7"));
+    assert!(!says(&[], 7, 3, 5).is_empty());
 }
