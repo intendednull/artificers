@@ -99,9 +99,11 @@ export async function walkArenas({ui, send, evaluate, runStep, synced, touchDisp
         }
         await synced();
         await send('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, x: at.x, y: at.y});
+        // The cast happens in the next tick, where the mouse is then.
+        await synced(); await advance(2); await synced();
         await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: W / 2, y: 12});
       } else await touchDispatch('touchEnd', [finger]);
-      for (let n = 0; n < 24; n++) { await advance(n < 12 ? 3 : 12); await synced(); await shot(id + '-cut-' + String(n).padStart(2, '0')); }
+      for (let n = 0; n < 24; n++) { await advance(n < 16 ? 2 : 8); await synced(); await shot(id + '-cut-' + String(n).padStart(2, '0')); }
     }
     await hit('btn.hud.pause');
     await hit('btn.pause.forfeit');
