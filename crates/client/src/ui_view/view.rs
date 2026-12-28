@@ -233,14 +233,18 @@ impl BuildCtx<'_> {
 
     /// Usable inner viewport dimensions (CSS px minus safe-area insets in `CompactTouch`).
     pub(super) fn usable_viewport(&self) -> Vec2 {
-        if self.compact() {
-            Vec2::new(
-                (self.viewport.x - self.safe_area.left - self.safe_area.right).max(320.0),
-                (self.viewport.y - self.safe_area.top - self.safe_area.bottom).max(240.0),
-            )
-        } else {
-            super::DESIGN
-        }
+        usable_viewport(self.layout, self.viewport, self.safe_area)
+    }
+}
+
+fn usable_viewport(layout: LayoutMode, viewport: Vec2, safe: SafeAreaInsets) -> Vec2 {
+    if layout == LayoutMode::CompactTouch {
+        Vec2::new(
+            (viewport.x - safe.left - safe.right).max(320.0),
+            (viewport.y - safe.top - safe.bottom).max(240.0),
+        )
+    } else {
+        super::DESIGN
     }
 }
 
@@ -326,6 +330,10 @@ pub fn structure_key(
             u8::from(sudden_death),
             u8::from(hud.full_tide),
         );
+        let usable = usable_viewport(snap.layout, viewport, safe_area);
+        if let Some(fit) = top_pill_fit(snap, hud, usable.x, match_over) {
+            let _ = write!(k, "|tp:{}:{}", fit.parts, fit.first_px);
+        }
         for w in &hud.artificers {
             let low = w.hp.saturating_mul(4) <= max_hp;
             let dead = w.hp == 0;
@@ -1086,6 +1094,13 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                     rnode.align_items = AlignItems::Center;
                     rnode.justify_content = JustifyContent::Center;
                 }
+                if is_match
+                    && r.name == "top"
+                    && snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id())
+                {
+                    // Only Feedback stands at the right of a viewer: Pause is a player's.
+                    rnode.right = Val::Px(TOP_PILL_RIGHT_WATCHING);
+                }
                 if is_forge && r.name == "top" && ctx.usable_viewport().x < 780. {
                     // Keep the 44px controls clear of landscape screen cutouts.
                     rnode.column_gap = Val::Px(2.);
@@ -1543,8 +1558,8 @@ fn configure_compact_region(screen: &str, region: &str, rnode: &mut Node) -> boo
             rnode.row_gap = Val::Px(2.0);
         }
         ("screen.match_hud", "top") => {
-            rnode.left = Val::Px(160.0);
-            rnode.right = Val::Px(156.0);
+            rnode.left = Val::Px(TOP_PILL_LEFT);
+            rnode.right = Val::Px(TOP_PILL_RIGHT);
             rnode.top = Val::Px(6.0);
             rnode.width = Val::Auto;
             rnode.height = Val::Auto;
@@ -4241,6 +4256,87 @@ fn spawn_pill_divider(p: &mut ChildSpawnerCommands, t: &Theme) {
     ));
 }
 
+/// Beside a phone's top bar: the player list, then Feedback and Pause. A viewer has no Pause.
+const TOP_PILL_LEFT: f32 = 160.;
+const TOP_PILL_RIGHT: f32 = 156.;
+const TOP_PILL_RIGHT_WATCHING: f32 = 88.;
+const TOP_PILL_TIGHT_GAP: f32 = 4.;
+const TOP_PILL_TIGHT_PADDING: f32 = 6.;
+
+/// What stands on the one line of a Live Trial's top bar on a phone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TopPillFit {
+    /// How many of the clock, the wind and the lives fit beside the first text. They give way from the back: the
+    /// player list shows the lives too.
+    parts: usize,
+    /// Size of the first text.
+    first_px: f32,
+}
+
+/// `None` where the bar isn't fitted: on a desktop, in turns and in practice. The fit belongs to the structure key,
+/// because most of these texts change without a rebuild. Digits count as a 0, the widest in this font, so that a
+/// running number doesn't make a part come and go.
+fn top_pill_fit(
+    snap: &UiSnapshot,
+    hud: &ui::HudFacts,
+    usable_width: f32,
+    match_over: bool,
+) -> Option<TopPillFit> {
+    let live = hud.live?;
+    if snap.layout != LayoutMode::CompactTouch {
+        return None;
+    }
+    // Layout rounds each text up to a whole pixel.
+    let wide = |text: &str, px: f32| {
+        let widest: String = (text.chars())
+            .map(|c| if c.is_ascii_digit() { '0' } else { c })
+            .collect();
+        (casting::name_width(&widest) * px / 11.).ceil()
+    };
+    let text = |id: ui::ids::FixedId| {
+        let id = id.id();
+        snap.nodes.get(&id).map(|n| value_text(&id, n))
+    };
+    let border = if hud.catching_up {
+        1.5
+    } else if hud.full_tide {
+        2.
+    } else {
+        1.
+    };
+    let right = if snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id()) {
+        TOP_PILL_RIGHT_WATCHING
+    } else {
+        TOP_PILL_RIGHT
+    };
+    let mut left = usable_width - TOP_PILL_LEFT - right - 2. * (border + TOP_PILL_TIGHT_PADDING);
+    let (first, px) = if live.catch_up_percent.is_some() {
+        ("Catching up 100%".to_owned(), 14.)
+    } else {
+        (text(ui::ids::HUD_BANNER_TURN).unwrap_or_default(), 12.)
+    };
+    let first_px = if wide(&first, px) <= left { px } else { 11. };
+    left -= wide(&first, first_px);
+    let gap = TOP_PILL_TIGHT_GAP;
+    let divider = gap + 1. + gap;
+    let clock = text(ui::ids::HUD_TIMER_TURN)
+        .filter(|clock| !hud.catching_up && (!match_over || clock == "∞"))
+        .map_or(0., |clock| gap + wide("·", 12.) + gap + wide(&clock, 12.));
+    let wind = text(ui::ids::HUD_WIND_VANE).map_or(0., |wind| {
+        let arrow = if hud.wind_pct == 0 { 0. } else { 11. + 3. };
+        divider + arrow + wide(&wind, 12.)
+    });
+    let lives = text(ui::ids::HUD_ROUND_COUNTER).map_or(0., |lives| divider + wide(&lives, 12.));
+    let parts = [clock, wind, lives]
+        .iter()
+        .take_while(|&need| {
+            left -= need;
+            left >= 0.
+        })
+        .count();
+    Some(TopPillFit { parts, first_px })
+}
+
 /// Match HUD single top-center turn pill (U2 §3):
 /// Normal: `YOUR TURN · 18s | Rd 2 | ← 0.4` (or `· Calm`).
 /// Retreat: amber border & tint, `Retreat! 2.4s | Rd 2 | ← 0.4` + slim 3 px amber countdown bar.
@@ -4293,6 +4389,11 @@ fn spawn_hud_top_pill(
     };
 
     let compact = ctx.compact();
+    // Mode, countdown, lives and wind of a Live Trial share one line between the player list and
+    // Feedback, also on the smallest phone.
+    let tight = compact && ctx.hud.live.is_some();
+    let fit = top_pill_fit(snap, ctx.hud, ctx.usable_viewport().x, ctx.match_over);
+    let shown = fit.map_or(3, |f| f.parts);
     let hdr_font = if compact {
         t.header_font_px(20.0)
     } else {
@@ -4323,9 +4424,16 @@ fn spawn_hud_top_pill(
         pill.spawn(Node {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            column_gap: Val::Px(if compact { 6.0 } else { 10.0 }),
+            column_gap: Val::Px(match (compact, tight) {
+                (true, true) => TOP_PILL_TIGHT_GAP,
+                (true, _) => 6.0,
+                _ => 10.0,
+            }),
             padding: if compact {
-                UiRect::axes(Val::Px(10.0), Val::Px(3.0))
+                UiRect::axes(
+                    Val::Px(if tight { TOP_PILL_TIGHT_PADDING } else { 10.0 }),
+                    Val::Px(3.0),
+                )
             } else {
                 UiRect::axes(Val::Px(14.0), Val::Px(5.0))
             },
@@ -4424,7 +4532,9 @@ fn spawn_hud_top_pill(
                                 Text::new(value_text(banner_id, banner_node)),
                                 // The heading's old figures are too hard to read in a number that
                                 // runs: "3%" looked like "y%".
-                                if counts {
+                                if let Some(fit) = fit {
+                                    t.body_font_px(fit.first_px)
+                                } else if counts {
                                     t.body_font_px(if compact { 14.0 } else { 18.0 })
                                 } else {
                                     hdr_font.clone()
@@ -4483,7 +4593,7 @@ fn spawn_hud_top_pill(
                 {
                     let timer_raw = timer_node.value.as_deref().unwrap_or("");
                     let hide_timer = ctx.match_over && timer_raw != "∞";
-                    if !hide_timer {
+                    if !hide_timer && shown > 0 {
                         let timer_low = hud_timer_low(ctx.hud, ctx.match_over) && timer_raw != "∞";
                         row.spawn((
                             Text::new("·"),
@@ -4515,7 +4625,9 @@ fn spawn_hud_top_pill(
                 }
             }
 
-            if let Some((rd_id, rd_node)) = find("hud.round.counter") {
+            if let Some((rd_id, rd_node)) = find("hud.round.counter")
+                && shown > 2
+            {
                 spawn_pill_divider(row, t);
                 let mut e = row.spawn(Node::default());
                 if let Some(layer) = live {
@@ -4551,7 +4663,9 @@ fn spawn_hud_top_pill(
                 }
             }
 
-            if let Some((wind_id, wind_node)) = find("hud.wind.vane") {
+            if let Some((wind_id, wind_node)) = find("hud.wind.vane")
+                && shown > 1
+            {
                 spawn_pill_divider(row, t);
                 let (sign, mag_text) = compact_wind(wind_node.value.as_deref().unwrap_or(""));
                 let mut e = row.spawn(Node {

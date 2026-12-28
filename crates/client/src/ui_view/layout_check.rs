@@ -812,6 +812,213 @@ fn a_phones_network_readout_never_covers_the_rest_of_a_live_trial_hud() {
     );
 }
 
+/// "Dropping you in · 1s · tap to choose" broke "Lava in 0:46" and "1 life" in two on the smallest phone.
+/// The moments follow each other in one running page, because most of these texts change without a rebuild.
+#[test]
+fn the_top_bar_of_a_live_trial_stays_on_one_line() {
+    let sizes = [
+        (640., 360.),
+        (667., 375.),
+        (740., 360.),
+        (800., 360.),
+        (844., 390.),
+        (932., 430.),
+    ];
+    let mut screens: Vec<_> = (sizes.iter())
+        .flat_map(|&(w, h)| {
+            [0., 44., 59.].map(|side| (Vec2::new(w, h), side, LayoutMode::CompactTouch))
+        })
+        .collect();
+    screens.push((Vec2::new(1280., 720.), 0., LayoutMode::Desktop));
+    let playing = HudLive {
+        lives: 3,
+        sudden_death_in: Some(142 * sim::TICKS_PER_SECOND),
+        ..Default::default()
+    };
+    let lava = |seconds: u32| HudLive {
+        sudden_death_in: Some(seconds * sim::TICKS_PER_SECOND),
+        ..playing
+    };
+    let down = |down_ticks, dropping_in| HudLive {
+        down_ticks: Some(down_ticks),
+        dropping_in,
+        ..playing
+    };
+    let syncing = HudLive {
+        syncing: true,
+        ..playing
+    };
+    let catching = |percent| HudLive {
+        catch_up_percent: Some(percent),
+        ..syncing
+    };
+    let picks = sim::RESPAWN_PICK_TICKS;
+    // Live facts, the final tide, wind.
+    let watched = [
+        (catching(0), false, -88),
+        (catching(99), false, -88),
+        (catching(100), false, -88),
+        (syncing, false, -88),
+        (lava(600), false, -88),
+        (lava(71), false, 11),
+        (lava(600), false, 0),
+        (playing, true, 100),
+    ];
+    let played = [
+        (
+            HudLive {
+                shield_ticks: 60,
+                ..lava(600)
+            },
+            false,
+            -88,
+        ),
+        (
+            HudLive {
+                sudden_death_in: None,
+                sudden_death: true,
+                ..playing
+            },
+            false,
+            -88,
+        ),
+        (
+            HudLive {
+                lives: 0,
+                ..playing
+            },
+            false,
+            -88,
+        ),
+        (down(picks + 60, None), false, -88),
+        (down(picks, None), false, -88),
+        (down(picks, None), true, -88),
+        (
+            HudLive {
+                syncing: true,
+                ..down(picks, None)
+            },
+            false,
+            -88,
+        ),
+        (down(400, Some(180)), false, -88),
+        (down(400, Some(180)), true, -88),
+        (down(300, Some(0)), false, -88),
+        (playing, false, -88),
+    ];
+    let mut faults = Vec::new();
+    for (size, side, layout) in screens {
+        let safe = SafeAreaInsets {
+            top: 0.,
+            right: side,
+            bottom: if side > 0. { 16. } else { 0. },
+            left: side,
+        };
+        for seat in [Some(sim::SeatId(0)), None] {
+            let mut c = core::Core::with_mode(Mode::Real);
+            crate::play::tests::quick_duel(&mut c, 0);
+            c.manual_clock = true;
+            c.layout_override = Some(layout);
+            let m = &mut c.shell.model;
+            let mut lobby = Box::new(m.room().unwrap().lobby.clone());
+            lobby.config.mode = sim::MatchMode::Live;
+            m.update(UiAction::RoomJoined { lobby, seat });
+            let start = m.hud_facts().clone();
+            core::with(|core| *core = c);
+            let mut app = phone(size, safe);
+            // Nobody asks a viewer for a place.
+            let own = if seat.is_some() { &played[..] } else { &[] };
+            for &(live, full_tide, wind_pct) in watched.iter().chain(own) {
+                let mut facts = Box::new(start.clone());
+                facts.phase = Some(sim::TurnPhase::Sandbox);
+                facts.active_seat = Some(sim::SeatId(0));
+                facts.wind_pct = wind_pct;
+                facts.full_tide = full_tide;
+                facts.live = Some(live);
+                core::with(|c| c.shell.model.update(UiAction::HudFacts(facts)));
+                for _ in 0..4 {
+                    app.update();
+                }
+                let (snap, bounds) = core::with(|c| (c.shell.snapshot_arc(), c.bounds.clone()));
+                // In the order in which they stay.
+                let parts = [
+                    ids::HUD_BANNER_TURN,
+                    ids::HUD_TIMER_TURN,
+                    ids::HUD_WIND_VANE,
+                    ids::HUD_ROUND_COUNTER,
+                ]
+                .map(|id| id.id());
+                let parts: Vec<_> = (parts.iter())
+                    .filter(|id| snap.nodes.contains_key(*id))
+                    .collect();
+                let text = |id: &QaId| snap.nodes[id].value.clone().unwrap_or_default();
+                let who = if seat.is_some() { "player" } else { "viewer" };
+                let what = format!(
+                    "{size} cutouts {side} {who} {:?}",
+                    parts.iter().map(|id| text(id)).collect::<Vec<_>>()
+                );
+                let shown: Vec<_> = (parts.iter())
+                    .filter_map(|id| bounds.get(*id).map(|b| (*id, *b)))
+                    .collect();
+                assert!(!shown.is_empty(), "{what}");
+                if shown.iter().zip(&parts).any(|((id, _), part)| id != part) {
+                    faults.push(format!("{what} shows {shown:?}"));
+                }
+                let right = shown.iter().map(|(_, b)| b.x + b.w).max().unwrap() as f32;
+                let left = shown.iter().map(|(_, b)| b.x).min().unwrap() as f32;
+                let beside = 160. + if seat.is_some() { 156. } else { 88. };
+                let edges = if full_tide { 16. } else { 14. };
+                let free = size.x - 2. * side - beside - (right - left) - edges;
+                if layout == LayoutMode::Desktop {
+                    if shown.len() < parts.len() {
+                        faults.push(format!("{what} hides something on a desktop"));
+                    }
+                } else if free < 0. {
+                    faults.push(format!("{what} is {free} too wide"));
+                } else if let Some(next) = parts.get(shown.len()) {
+                    // Nothing gives way without need. These are generous widths of the first one missing.
+                    let need = match text(next).as_str() {
+                        "LAVA" => 45.,
+                        "SD" => 85.,
+                        "—" => 25.,
+                        clock if clock.contains(':') => 90.,
+                        _ => 52.,
+                    };
+                    if free > need {
+                        faults.push(format!("{what} has {free} free and hides {next:?}"));
+                    }
+                }
+                let mut texts = app
+                    .world_mut()
+                    .query::<(&Text, &bevy::text::TextLayoutInfo, &Bind)>();
+                for (text, info, bind) in texts.iter(app.world()) {
+                    if shown.iter().any(|(id, _)| **id == bind.id)
+                        && info.glyphs.iter().any(|g| g.line_index > 0)
+                    {
+                        faults.push(format!("{what} breaks {:?}", text.0));
+                    }
+                }
+                for (id, b) in &shown {
+                    for (other, o) in &bounds {
+                        let list = other.as_str().starts_with("hud.artificer.");
+                        let button =
+                            [ids::BTN_FEEDBACK_OPEN.id(), ids::BTN_HUD_PAUSE.id()].contains(other);
+                        if (list || button) && overlap(*b, *o) {
+                            faults.push(format!("{what}: {id:?} {b:?} lies on {other:?} {o:?}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        faults.is_empty(),
+        "{} faults:\n{}",
+        faults.len(),
+        faults.join("\n")
+    );
+}
+
 /// On phones the plate took two lines and covered the upper middle of the arena.
 #[test]
 fn a_phones_sudden_death_plate_is_one_line_above_the_middle() {
