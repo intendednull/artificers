@@ -16,7 +16,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **The host of a direct connection reads that a guest has another version,** and that both should reload. It had said "Could not connect".
 - **Errors in Create Room and Join Room can be read on small phones.** At 640x360 only a thin strip of them showed above the buttons.
   On a desktop, long errors in the windows for a direct connection and for codes wrap instead of running out of the frame.
-- **After giving up in turns, a reloaded page says so at once.** It had played the whole match past the player first, with the spell bar. Until it has caught up it says "You gave up", then that the match goes on, with the numbers, or the real result. The cast log comes with the result; before, it said that nobody had cast.
+- **After giving up in turns, a reloaded page says so at once.** It had played the whole match past the player first, with the spell bar. Until it has caught up it says "You gave up", then that the match goes on, with the numbers, or the real result. The cast log, Replay and Export come with the result; before, the log said that nobody had cast, and the buttons could belong to the match before.
 - **The line round an aimed piece follows the cells that are left,** instead of the shape it had at the start.
 - **For developers:** a map of one's own is now played from one room into the next, and to whoever takes the lobby over with its bot after the host has left (`crates/client/src/relay_e2e.rs`). Both already worked.
 
@@ -855,6 +855,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **On the smallest phone the error about an unreachable server can cover "Host Serverless P2P"** (2026-12-28), which it recommends, until one scrolls: when the name is missing too, or with 59 px cutouts.
 - **The relay doesn't know the current `sim_id`** (2026-12-28, by reading). The first page fixes it for a room, so an old page could make one that nobody with the new page can join. A raised `PROTO_VERSION` prevents that, and a test asks for it (`crates/harness/tests/versions.rs`).
   Cleaner: the relay gets the number with its build and refuses old pages itself. It doesn't depend on the simulation today, so the number would have to come with the deployment.
 - **In Crown Hunt nothing says which cast stole a life or when the lead changed** (2026-12-28), neither the cast log nor the end of a trial. In a trial with six seats somebody who did nothing won.
