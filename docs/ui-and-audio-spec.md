@@ -370,15 +370,15 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `btn.craft.rail_combos` | Button | — | Try combos | The same examples, beside the hint in the spell row, while a spell has only its first piece |
 | `readout.combo.rule`, `btn.combo.prev`, `btn.combo.next` | Readout and buttons | — | Compare two casts | Both use the same launch settings. Personal comparisons also keep the same ingredients. |
 | `select.combo.lesson` | Select | — | Jump to a lesson | The title opens all authored examples. Shared and personal comparisons stay on their own rails. |
-| `btn.combo.mine` | Button | — | My spell / Examples | Keep A fixed and cycle alternative orders in B. Needs a shot and at least two different runes. |
-| `btn.combo.a`, `btn.combo.b` | Buttons | — | Both recipes show their glyphs, price, wait, peak hit and any sustained damage, including the combined rate | Each tap fires that row in a fresh practice cavern |
-| `btn.combo.use`, `btn.combo.back` | Buttons | Esc goes back | Adopt one spell or leave the draft untouched | Undo combo restores the prior recipe before another edit |
+| `btn.combo.mine` | Button | — | My spell / Examples | An edited spell starts beside the version from before the edit: **Saved** (or **Ready-made**) in A, **Editing** in B, and B stays with **Keep editing B**. Then keep A fixed and cycle other orders of the same runes in B. Leave out orders that are the same cast. Needs a changed spell, or a shot with an order that casts differently. |
+| `btn.combo.a`, `btn.combo.b` | Buttons | — | Both recipes show their glyphs, price, wait, hits and any sustained damage, including the combined rate. If one throws harder than a plain Ball, both say how fast, as far as there is a number | Each tap fires that row in a fresh practice cavern |
+| `btn.combo.use`, `btn.combo.back` | Buttons | Esc goes back | Adopt one spell or leave the draft untouched | Undo combo restores the prior recipe before another edit. On a phone without room for “Use B in New book · Spell 1” the book’s name shortens to three letters at least and then goes: “Use B in Spell 1”. The explanation keeps the place. In a row that is tighter still, the number of friends online goes first, then the title |
 | `card.craft.rune.<id>` | Draggable/Click | — | Tap to place it behind the selected rune, or at the end without one; a trigger or a further emitter goes behind everything that belongs to that emitter. Drag to an exact position. The card shows what it costs now (**2+5 pts** for a second emitter), its explanation what it does to the wait (**Then every 3rd turn**). Active Apex runes raise the spell’s weight to at least 9 in any tab | Cards are disabled only when all five spaces are full |
 | `select.craft.more` | Select | — | **More**, only on a phone with less than 650 px between its cutouts: Combos, Export and Import, and below 551 px also Reset. Their own buttons are gone then, so that Back and Save stay on the screen | — |
 | `select.craft.mat_param` | Sub-Picker | — | Selects bound material for parameterized Runes (`flask`, `material_brush`, `material_trail`, `brimstone_wake`, `alchemical_deluge`, `transmute`) | — |
 | `meter.craft.spell_budget` | Meter | — | **Weight** shows effective weight as a number. Inspect for rune contributions and the Apex minimum | No weight limit |
 | `meter.craft.book_budget` | Meter | — | **Slots** shows occupied spaces on this rail as `n / 5` | Idle runes still occupy space |
-| `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Every turn**, **Every 2nd turn**, **Every 7th turn**, then the Live Trial clock. Below it stand the hit, a blast if there is one, and the strongest source per damage type across all active stages. Name the damage kinds and give a combined rate for two or more kinds that can hurt one player continuously at once. Heavy mists share one channel, so separate their rates with a dot and omit the sum. Ignition and lightning cast through a cloud are separate hits. Pair the open spell’s signs with “Damage types add up. Mix them to hit harder.” When two different shortcuts in the draft make and discharge charged mist, replace that advice on both cards with a short Live tip. Keep the tip on both tabs. An idle rune’s explanation takes priority on the open card. | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
+| `readout.craft.spell_stats` | Readout | — | Label summarizes the cast. Value reads **Every turn**, **Every 2nd turn**, **Every 7th turn**, then the Live Trial clock. Below it stand the hit, a blast if there is one, and the strongest source per damage type across all active stages. With several emitters say who hits, the two strongest in the order of the cast: “Ball hits 14 · Water hits 5”. Emitters of one name are counted (“1st Ball”). A hit that throws harder than a plain Ball says how fast at best: “Throws up to 450 px/s”, with “(limit)” at 720. The explanation compares it with walking and, for lightning, says that a Wet player flies half again as fast. Fields, plumes and waiting mines have no such number, also beside a spell that has one. On a phone a line that is too long loses first the second hit, then the extent. Name the damage kinds and give a combined rate for two or more kinds that can hurt one player continuously at once. Heavy mists share one channel, so separate their rates with a dot and omit the sum. Ignition and lightning cast through a cloud are separate hits. Pair the open spell’s signs with “Damage types add up. Mix them to hit harder.” When two different shortcuts in the draft make and discharge charged mist, replace that advice on both cards with a short Live tip. Keep the tip on both tabs. An idle rune’s explanation takes priority on the open card. | A spell needs a shot. Show `err.craft.missing_delivery` or `err.craft.bad_order` for invalid rails |
 | `canvas.craft.testbox` | Interactive Sim | Click to fire | Live `160 × 120` micro-sandbox (plus `128 × 96` Artificer Anvil & Magic Hammer reaction scene) | Disabled when active spell has validation errors |
 | `btn.craft.testbox_reset` | Button | — | Resets the testbox arena cleanly | — |
 | `btn.craft.export` | Button | — | Opens `modal.share_code` with `arb2.<hex>` (or `arb3.<hex>` once painted items land) | Blocked if Spellbook invalid |
@@ -387,6 +387,12 @@ The [seven-spell workshop](rune-redesign.md) puts starter and custom books on th
 | `btn.craft.duel` | Save + Duel | — | Saves the draft, equips the open book and opens a local lobby against a bot | Only from the title screen. The player still chooses the arena and marks Ready |
 | `btn.craft.cancel` | Button | `Esc` | Back returns to the previous screen without equipping a book | Unsaved changes prompt for confirmation |
 | `btn.craft.save_back` | Button | — | Saves the list, equips the open book (firing `anvil_strike`) and returns to Lobby or Title. The Lab, the lobby and the Workshop always agree on the equipped book, also after a reload | Invalid unsaved state → `modal.confirm_discard` |
+
+**Workshop preview.** Under the cavern, show how much health the dummy has lost since the last
+accepted cast. Count later burns and pools, including pools left by earlier shots. Repeated shots
+keep their terrain. Editing the spell, pressing Reset or switching comparisons gives a fresh
+cavern. Give an untriggered trap a waiting message. If the preview settles with no damage,
+say so. Keep the result visible beside a phone’s budget notice.
 
 #### The list of books (`modal.codex`, titled "My books")
 
@@ -522,7 +528,7 @@ On phones the compact lobby identifies each seat by number. With five or six pla
 - While the world waits during turn-based aiming, the local active player sees each contact hazard’s sign beneath the boots. Two pale strokes over a broken bronze line match a paused fuse. Taking a step replaces them with a short wake in the hazard’s colour. Only an actual hit shows a number.
 - Use the same [seven-pixel signs](../crates/client/src/damage.rs) on the rail, spell cards, status badges and damaging clouds in the preview. Blast is a gold burst, Burn an orange flame, Corrode green drops eating through a ledge, Shock a cyan bolt and Choke a violet cloud. Shape carries the distinction when hues converge.
 - `hud.artificer.<idx>.lives`: Diamond pips in seat color (hidden when `lives == 1`; compacted to `◆×N` on `CompactTouch` or `6` lives).
-- Experiment, off by default (`sim::LEADER_RULE`): a crown before the name of a Live Trial's leader, and a 9×6 one over the head, above the team sigil. `hud.artificer.<idx>.lives` is `selected` then. A taken life flies in 0.7 s from where the leader fell to over the scorer's head, from one seat colour to the other, followed by `Stole a life` for 1.3 s.
+- By the leader rules of a Live Trial: a crown before the name of whoever is ahead, and a 9×6 one over the head, above the team sigil. `hud.artificer.<idx>.lives` is `selected` then. A taken life flies in 0.7 s from where the leader fell to over the scorer's head, from one seat colour to the other, followed by `Stole a life` for 1.6 s, at least 17 px high.
 - `hud.artificer.<idx>.stain`: Single dominant stain icon (`Wet`, `Oiled`, `Burning`, `Corroding`, `Slimed`, `Choking`, `Chilled`, `Shocked`, `Cursed Toad`).
 - `hud.artificer.<idx>.danger`: Pulsing vermilion `!` pip when next to hot terrain (`≤ 8 px`) or at `≤ 25%` HP.
 - **My side in a team match:** every teammate wears a cream shield with a dark outline over the head, 9×10 cells, instead of the small diamond, and the
@@ -593,7 +599,19 @@ say “Almost over · you join the next one”. The summary presence reads
 “Reading the summary”.
 
 #### C. `modal.post_match` (Match Summary & Cast Log)
-- `readout.post.winner` (`"<Name> Prevails!"` or `"Mutual Annihilation — Draw"`, plus local earned Runic Feat title/notification), `list.post.stats` (per-Artificer survival, total damage, chain-reaction damage, self-damage, KOs), `badge.post.highlight`, `panel.post.cast_log` (`All | Highlights | Me`), `btn.post.rematch`, `btn.post.main_menu` (`Exit Simulator` / `Main Menu`).
+- `readout.post.winner` (`"<Name> Prevails!"` or `"Mutual Annihilation — Draw"`, plus local earned Runic Feat title/notification), `list.post.stats` (damage to others including the indirect share, self-damage, KOs and survival), `badge.post.highlight`, `panel.post.cast_log` (`All | Highlights | Me`), `btn.post.rematch`, `btn.post.main_menu` (`Exit Simulator` / `Main Menu`).
+
+Always show total damage and survival. Omit zero indirect damage, self-damage and KOs. The total
+matches Heaviest Hand. Hover over the scores or hold a row on a phone to learn what
+counts as indirect. That share can include hazards, falls, ring-outs and the rising tide in turns.
+The score can assign ownerless damage to the active seat or a previous attacker. A cast that hits
+its caster labels that amount separately as a self-hit for every viewer.
+
+The cast log splits its amounts by the scorecard’s rule: “2 direct + 4 indirect · self-hit: 10 direct”. Hits, blasts
+and lightning are direct, what an owned cloud or status does later is indirect. It assigns nothing new: the explanation
+says that pools and burning can count in the summary although no single cast is known. Where a line is too long, the
+runes go first and then both names shorten, never the numbers. On the desktop the explanation opens beside the log and
+leaves the buttons free.
 
 #### D. Shared Editor Modals (`modal.share_code`, `modal.import_code`, `modal.confirm_discard`)
 - `readout.share.code`, `btn.share.copy` (`toast.share.copied`), `btn.share.close`; `input.import.code`, `btn.import.paste`, `btn.import.confirm`, `btn.import.cancel`; `btn.discard.confirm`, `btn.discard.cancel`. Legacy `bs*` share codes produce `err.import.old_spellbook` (or kind equivalent).

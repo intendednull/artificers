@@ -96,8 +96,31 @@ pub(super) fn small_tag(p: &mut ChildSpawnerCommands, t: &Theme, tag: &str) {
     ));
 }
 
-/// A name for the phone's 44 px tabs: up to three short lines, with the number of a copy.
-pub(super) fn short_name(name: &str) -> String {
+/// Between the frames of a phone's 44 px tab.
+const TAB_ROOM: f32 = 40.;
+
+/// A name for the phone's 44 px tabs with its size: the largest that fits, and where even the smallest doesn't, as
+/// for "mmmmmmm", an ellipsis in each word that is too wide.
+pub(super) fn tab_name(name: &str) -> (String, f32) {
+    let short = short_name(name);
+    let widest = (short.lines().map(casting::name_width)).fold(0., f32::max);
+    // The widths are those at 11 px.
+    let fits = |px: f32| widest * px / 11. <= TAB_ROOM;
+    if !short.contains('\n') {
+        for px in [12., 11.] {
+            if fits(px) {
+                return (short, px);
+            }
+        }
+    }
+    let lines: Vec<_> = (short.lines())
+        .map(|w| casting::clip(w, TAB_ROOM * 11. / 10.))
+        .collect();
+    (lines.join("\n"), 10.)
+}
+
+/// Up to three short lines, with the number of a copy.
+fn short_name(name: &str) -> String {
     let words: Vec<_> = name
         .split_whitespace()
         .map(|w| truncate_chars(w, 7))
@@ -504,6 +527,15 @@ mod tests {
         assert_eq!(short_name("New book (57)"), "New\nbook\n(57)");
         assert_eq!(short_name("A long old name (3)"), "A\nlong\n(3)");
         assert_eq!(short_name("Nightbird").chars().count(), 7);
+        assert_eq!(tab_name("Ignis"), ("Ignis".into(), 12.));
+        assert_eq!(tab_name("New book (57)"), ("New\nbook\n(57)".into(), 10.));
+        let (wide, px) = tab_name("WWWWWWW mmmmmm (3)");
+        let mut lines = wide.lines();
+        assert!(
+            lines.all(|l| casting::name_width(l) * px / 11. <= TAB_ROOM),
+            "{wide}"
+        );
+        assert!(wide.ends_with("(3)") && wide.contains('…'), "{wide}");
     }
 
     #[test]

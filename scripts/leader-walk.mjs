@@ -1,4 +1,3 @@
-// Needs a build with `sim::LEADER_RULE` on: an experiment, off by default.
 // The leader of a Live Trial (`ui-walk.mjs --leader`, with --mobile for a phone): a real local trial of an idle player
 // and three bots. On every look the crowns on the health cards must match the lives beside them. The first crown and
 // every life that changes hands are filmed, the flight and the words over the scorer included.
@@ -21,7 +20,7 @@ export async function walkLeader({ui, send, evaluate, runStep, synced, W, H, sho
     {do: 'click', id: 'station.hub.simulator'},
     {do: 'click', id: 'btn.title.quick_duel'},
     {wait: {settled: true}},
-    {do: 'select', id: 'select.lobby.play_style', option: 'Live Trial'},
+    'choose',
     {wait: {settled: true}},
     {do: 'click', id: 'btn.lobby.add_bot'},
     {wait: {settled: true}},
@@ -31,24 +30,33 @@ export async function walkLeader({ui, send, evaluate, runStep, synced, W, H, sho
     {do: 'click', id: 'btn.lobby.start_match'},
     {wait: {settled: true}},
     {expect: {screen: 'screen.match_hud', modals: []}},
-  ]) await runStep(step);
+  ]) {
+    if (step !== 'choose') { await runStep(step); continue; }
+    // The last of the play styles, whatever it is called.
+    const option = (await ui('options', 'select.lobby.play_style')).at(-1).label;
+    log(`play style ${option}`);
+    await runStep({do: 'select', id: 'select.lobby.play_style', option});
+  }
   const look = async () => {
     const {nodes} = await ui('snapshot');
     const cards = SEATS.map((i) => nodes[`hud.artificer.${i}.lives`]);
     if (cards.some((c) => !c)) return null;
     const lives = cards.map((c) => (c.value === 'Out' ? 0 : [...c.value].length));
     const most = Math.max(...lives);
-    const due = lives.map((n) => n === most && lives.some((m) => m > 0 && m < most));
+    const ahead = lives.filter((n) => n === most).length, still = lives.filter((n) => n > 0).length;
+    const due = lives.map((n) => n === most && ahead * 2 <= still && lives.some((m) => m > 0 && m < most));
     assert.deepEqual(cards.map((c) => !!c.selected), due, `crowns for lives ${lives}`);
-    return lives;
+    assert(lives.every((n) => n <= 3), `three lives at most: ${lives}`);
+    return {lives, crowned: due.some(Boolean)};
   };
   let before = null, crown = false, taken = 0;
   for (let ms = 0; ms < 300_000 && taken < TAKEN; ms += 100) {
     await ui('cmd', {advance: 100});
-    const lives = await look();
-    if (!lives) break; // the trial is over
+    const seen = await look();
+    if (!seen) break; // the trial is over
+    const {lives, crowned} = seen;
     const got = before && lives.findIndex((n, i) => n > before[i]);
-    if (!crown && lives.some((n) => n < 4)) {
+    if (!crown && crowned) {
       crown = true;
       log(`first crown at ${ms / 1000} s, lives ${lives}`);
       await shot('crown');
@@ -64,7 +72,7 @@ export async function walkLeader({ui, send, evaluate, runStep, synced, W, H, sho
         await ui('cmd', {advance: 100});
         ms += 100;
       }
-      before = await look();
+      before = (await look())?.lives;
       if (!before) break;
       continue;
     }

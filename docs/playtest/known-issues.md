@@ -12,6 +12,14 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**Replay highlights.** Opening an older replay could repeat the time and caster before a recorded
+line and append a second damage total in the log. Check both complete lines and short descriptions.
+
+**What did my spell do?** A blast followed by a pool used to show only the last small tick in the
+Workshop. Check the whole loss on a phone, then fire again into the same cavern. In the summary,
+check the indirect share against Heaviest Hand. On desktop the explanation must leave the winner
+visible. A self-hit in the log must read correctly even on a shared screen.
+
 **Cooldowns and two-line names.** Steam Engine used to stay bright after a Live cast. Check its
 hourglass, the seconds left, and the gap between the second line and the corner trim in both modes.
 
@@ -82,6 +90,7 @@ network readout covered the watcher count. Keep the `watching_on_a_phone_*` layo
 - **Draw calls for figures.** Switching from a letter texture to a separate number sheet and back added roughly 50 calls per frame. Check `digits_review_shared_pages_in_every_face_density_and_world` and compare `frames[][3]` in `match-1.json` from `scripts/perf-match.mjs --style live --size 800x360 --slow 4 --profile 0 --max 150` with six seats.
 - **Confusable figures.** At 11 px the old 2 and 8 differed by two pixels. Keep the diagonal on 2, the open shoulder on 5, the two counters on 8 and distinct strokes in S5. Check `figures_keep_their_identity_at_every_raster_size` and the 35-spell phone layout test.
 - **Numbers in a phone's heading.** The narrowest figures stretched over 20 px of the heading face made "Live Trial · 5 s behind" unreadable. Check `a_number_in_a_phones_heading_keeps_the_shape_of_the_heading`.
+- **Text wider than its button on narrow phones.** Check `the_workshops_buttons_hold_their_own_text_on_every_phone`, which measures the words, signs and frames of the top row, the filters and the books on 20 sizes.
 - **Phone cast figures.** A long Line at 667×375 lost the price and part of Reach above the shortcuts. Check that the plate shares the row with Power and drops only whole trailing facts in `phone_cast_line_keeps_whole_facts_beside_power`.
 - **Phone respawn.** Check that the spell dock, aim row and movement ring clear the way while down. A tap through a player card or the Feedback pill must reach the arena without opening a menu or casting.
 - **Resuming while down.** The first relay walk treated the next observed pick as a successful rejoin even if the original timer had elapsed. Check the simulation’s placement event against the deadline at the drop. A fast HUD change alone cannot tell a click from a fallback. Try a five-second outage on Sunken Orchard both with and without a browser network-return signal. If the guest is behind, its displayed time can exceed the remaining time on the host. An input that arrives late must not replace the automatic landing.

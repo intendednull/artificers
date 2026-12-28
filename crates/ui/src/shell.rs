@@ -862,8 +862,11 @@ impl ScriptedSim {
                 spell_name: format!("Spell {}", u16::from(wand) + 1),
                 rune_chain: "Spark Bolt".into(),
                 damage: 12,
+                self_damage: 0,
+                indirect: Some(Default::default()),
                 chain: 1,
                 knockouts: 0,
+                is_archived: false,
                 is_ultimate: false, // The scripted service always casts one unmodified spark bolt.
                 is_local: self.local == Some(SeatId(seat)),
             },

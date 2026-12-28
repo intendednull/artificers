@@ -36,12 +36,12 @@ pub fn show(model: &mut ui::UiModel) {
 
 /// The key a report keeps, and the words its writer reads before sending it.
 fn play(config: &sim::MatchConfig) -> (&'static str, &'static str) {
-    match (config.mode, config.live_rules) {
-        (sim::MatchMode::Live, sim::LiveRules::Standard) => ("live_standard", "Live Trial"),
-        (sim::MatchMode::Live, sim::LiveRules::Leader) => ("live_leader", LEADER_NAME),
-        _ => ("turns", "Turn-Based"),
-    }
+    let Some(mode) = ui::model::live_mode::LiveMode::of(config) else {
+        return ("turns", "Turn-Based");
+    };
+    let key = match config.live_rules {
+        sim::LiveRules::Standard => "live_standard",
+        sim::LiveRules::Leader => "live_leader",
+    };
+    (key, mode.name())
 }
-
-/// Stands in until the lobby's own name for these rules is on this branch.
-const LEADER_NAME: &str = "Live Trial, second mode";

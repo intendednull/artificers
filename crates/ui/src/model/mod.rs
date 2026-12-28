@@ -17,10 +17,12 @@ mod comparison;
 mod forge;
 mod hub;
 mod hud;
+pub mod live_mode;
 mod lobby;
 pub mod party;
 mod profile;
 mod replay;
+pub mod status;
 mod wardrobe;
 mod welcome;
 pub use welcome::usable_name;
@@ -682,6 +684,10 @@ impl UiModel {
                 );
                 out
             }
+            UiAction::LateReturn => {
+                self.late_return_notice();
+                Vec::new()
+            }
             UiAction::RoomReplacedInAnotherTab => {
                 self.pending = None;
                 let out = self.go_title();
@@ -914,9 +920,22 @@ impl UiModel {
         self.errs.retain(|k, _| !k.as_str().starts_with(prefix));
     }
 
+    fn late_return_notice(&mut self) {
+        self.toast(
+            ids::TOAST_LOBBY_LATE_RETURN,
+            "It's too late to rejoin this match.",
+        );
+    }
+
     fn toast(&mut self, id: FixedId, text: &str) {
         self.toasts.retain(|t| t.0 != id.id());
-        self.toasts.push((id.id(), text.to_owned(), TOAST_MS));
+        // Give someone landing back in the Lab time to read why.
+        let ms = if id == ids::TOAST_LOBBY_LATE_RETURN {
+            5000
+        } else {
+            TOAST_MS
+        };
+        self.toasts.push((id.id(), text.to_owned(), ms));
     }
 
     pub(super) fn copy_effect(

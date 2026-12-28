@@ -16,7 +16,7 @@ use crate::pointer::Pointer;
 
 /// A camera reading: centre, pixels per cell, viewport.
 type CameraView = (Vec2, f32, Vec2);
-/// Picks sent: count, last screen point, last cell.
+/// Registered clicks or taps. The game bridge reports actual send attempts separately.
 type PicksSent = (u32, Option<Vec2>, Option<(u16, u16)>);
 
 thread_local! {
@@ -26,7 +26,7 @@ thread_local! {
 }
 
 thread_local! {
-    /// Picks this tab has sent, for the game bridge: `(count, last screen point, last cell)`.
+    /// Picks this tab has registered, for the game bridge: `(count, last screen point, last cell)`.
     static PICKS_SENT: std::cell::Cell<PicksSent> =
         const { std::cell::Cell::new((0, None, None)) };
 }
@@ -41,7 +41,7 @@ pub(crate) fn refused_box() -> Option<Rect> {
     REFUSED_AT.with(std::cell::Cell::get)
 }
 
-/// Picks this tab has sent (see [`PICKS_SENT`]).
+/// Picks this tab has registered (see [`PICKS_SENT`]).
 pub(crate) fn picks_sent() -> PicksSent {
     PICKS_SENT.with(std::cell::Cell::get)
 }

@@ -431,6 +431,8 @@ pub enum UiAction {
     Party(PartyUiEvent),
     /// Bounded recipe fragment. Opens a read-only comparison from an idle title.
     TrySpell(String),
+    /// The room declined a stored seat before Welcome because play is too far along.
+    LateReturn,
 }
 
 /// Connection lifecycle of the global persistent party socket, surfaced in the Party Banner/Panel.
@@ -581,9 +583,9 @@ pub struct HudFacts {
 /// The model shows them as seconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HudLive {
-    /// Seconds of delayed history left for a late viewer to play.
+    /// Percent of the known Live Trial backlog already played, for a player or viewer.
     #[serde(default)]
-    pub watch_remaining: Option<u32>,
+    pub catch_up_percent: Option<u8>,
     /// Cooldown left per spell slot `0..=6` (0 = ready).
     pub slot_ticks: [u16; sim::SLOTS],
     /// Swift utility cooldown left.
@@ -826,6 +828,13 @@ pub struct PostMatchFacts {
     pub has_replay: bool,
 }
 
+/// The part of a cast-log reading that came from indirect effects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CastIndirect {
+    pub others: u32,
+    pub caster: u32,
+}
+
 /// One entry in the match / replay Cast Log (`replays-and-inspect-spec.md` §2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CastLogEntry {
@@ -837,11 +846,22 @@ pub struct CastLogEntry {
     pub slot: u8,
     pub spell_name: String,
     pub rune_chain: String,
+    /// All damage events attributed to the caster during this entry.
     pub damage: u32,
+    /// The part of `damage` that hit the casting Artificer.
+    #[serde(default)]
+    pub self_damage: u32,
+    /// Older entries carry totals without a breakdown.
+    #[serde(default)]
+    pub indirect: Option<CastIndirect>,
     pub chain: u16,
     pub knockouts: u8,
     pub is_ultimate: bool,
     pub is_local: bool,
+    /// In a summary-only replay, `spell_name` holds the recorded description.
+    /// Keep damage, chains and knockouts for filtering, without restating them.
+    #[serde(default)]
+    pub is_archived: bool,
 }
 
 impl CastLogEntry {
@@ -850,14 +870,61 @@ impl CastLogEntry {
         self.knockouts > 0 || self.is_ultimate || self.chain >= 3
     }
 
-    /// Formats a crisp single-line summary for Post-Match and Replay Viewer panels.
+    /// One line for the summary, replay viewer and shared highlights.
+    /// Several local players can be reading the same screen.
     pub fn format_line(&self) -> String {
+        let time = crate::model::format_tick_mmss(self.tick);
+        if self.is_archived && !self.spell_name.is_empty() {
+            // The client saved a whole line. Older recorders supplied just
+            // the description, often including damage and KO counts.
+            let prefix = format!("{time} · {} · ", self.caster);
+            return if self.spell_name.starts_with(&prefix) {
+                self.spell_name.clone()
+            } else {
+                prefix + &self.spell_name
+            };
+        }
+        let chain_part = if self.rune_chain.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", self.rune_chain)
+        };
+        format!(
+            "{time} · {} · {}{}{}",
+            self.caster,
+            self.spell_name,
+            chain_part,
+            self.result_suffix()
+        )
+    }
+
+    /// Keep the numbers together even on a short line in the phone's log.
+    pub fn result_suffix(&self) -> String {
+        fn amounts(total: u32, indirect: u32) -> String {
+            let indirect = indirect.min(total);
+            match (total - indirect, indirect) {
+                (direct, 0) => format!("{direct} direct"),
+                (0, indirect) => format!("{indirect} indirect"),
+                (direct, indirect) => format!("{direct} direct + {indirect} indirect"),
+            }
+        }
         let mut tags = Vec::new();
         if self.is_ultimate {
             tags.push("ULT".to_owned());
         }
-        if self.damage > 0 {
-            tags.push(format!("{} dmg", self.damage));
+        let other = self.damage.saturating_sub(self.self_damage);
+        if other > 0 {
+            tags.push(match self.indirect {
+                Some(i) => amounts(other, i.others),
+                None => format!("{other} dmg"),
+            });
+        }
+        if self.self_damage > 0 {
+            let own = match self.indirect {
+                Some(i) => amounts(self.self_damage, i.caster),
+                None => self.self_damage.to_string(),
+            };
+            tags.push(format!("self-hit: {own}"));
         }
         if self.chain >= 3 {
             tags.push(format!("{} blasts", self.chain));
@@ -865,24 +932,11 @@ impl CastLogEntry {
         if self.knockouts > 0 {
             tags.push(format!("{} KO", self.knockouts));
         }
-        let chain_part = if self.rune_chain.is_empty() {
-            String::new()
-        } else {
-            format!(" [{}]", self.rune_chain)
-        };
-        let suffix = if tags.is_empty() {
+        if tags.is_empty() {
             String::new()
         } else {
             format!(" — {}", tags.join(" · "))
-        };
-        format!(
-            "{} · {} · {}{}{}",
-            crate::model::format_tick_mmss(self.tick),
-            self.caster,
-            self.spell_name,
-            chain_part,
-            suffix
-        )
+        }
     }
 }
 
@@ -1044,10 +1098,17 @@ pub struct PostMatchRow {
     pub team: sim::TeamId,
     pub survived_ticks: u32,
     pub damage_dealt: u32,
-    /// Environmental and chain-reaction damage dealt.
+    /// Indirect credit can include ownerless hazards, falls and ring-outs.
     pub env_damage: u32,
     pub self_damage: u32,
     pub kos: u8,
+}
+
+impl PostMatchRow {
+    /// The scorecard counts damage to others. Self-damage has its own column.
+    pub fn total_damage(&self) -> u32 {
+        self.damage_dealt.saturating_add(self.env_damage)
+    }
 }
 
 /// Persistence: `localStorage`/IndexedDB on the web, a directory natively, a map in tests.

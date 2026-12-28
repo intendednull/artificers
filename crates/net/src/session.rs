@@ -502,6 +502,15 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     pub fn lobby(&self) -> Option<&LobbyState> {
         self.lobby.as_ref()
     }
+    /// First entry beyond the history advertised by the last Welcome.
+    /// A page can drain one portion while the next is still on the way.
+    pub fn welcome_log_end(&self) -> Seq {
+        self.log_end
+    }
+    /// Time of the last incoming frame on this connection, on the pump clock.
+    pub fn last_heard_ms(&self) -> u64 {
+        self.last_heard
+    }
     pub fn conn(&self) -> Option<ConnId> {
         self.conn
     }

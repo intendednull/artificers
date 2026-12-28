@@ -107,7 +107,7 @@
     {"do": "click", "id": "btn.wardrobe.cancel"},
     {"expect": {"screen": "screen.title", "modals": []}},
 
-    {"note": "Leave Party, paste code, join 2-member scripted party (with Hecate Crafting + room 234567)."},
+    {"note": "Leave Party, paste code, join 2-member scripted party (with Hecate at the Anvil + room 234567)."},
     {"do": "click", "id": "station.hub.simulator"},
     {"expect": {"modals": ["modal.hub_simulator"], "node": "btn.party.open", "enabled": true, "selected": true}},
     {"do": "click", "id": "btn.party.open"},
@@ -121,7 +121,7 @@
     {"expect": {"screen": "screen.title", "modals": []}},
     {"do": "click", "id": "station.hub.simulator"},
     {"do": "click", "id": "btn.party.open"},
-    {"expect": {"node": "list.party.members", "value_contains": "Hecate [Crafting]"}},
+    {"expect": {"node": "list.party.members", "value_contains": "Hecate [Anvil]"}},
     {"expect": {"nodes": ["btn.party.kick.1", "btn.party.promote.1"]}},
 
     {"note": "Kick rotates party code & shows toast.party.notice."},

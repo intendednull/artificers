@@ -1348,8 +1348,8 @@ fn a_number_in_a_phones_heading_keeps_the_shape_of_the_heading() {
     for px in [16., 18., 20.] {
         for text in [
             "Live Trial · 5 s behind",
-            "Catching up · 18 s left",
-            "Catching up · 58 s left",
+            "Catching up 0%",
+            "Catching up 99%",
         ] {
             app.world_mut().spawn((
                 Text::new(text),

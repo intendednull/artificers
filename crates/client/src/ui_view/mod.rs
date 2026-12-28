@@ -559,6 +559,13 @@ fn sync(
             c.open_select_idx = None;
             c.scroll_offsets.remove("dropdown");
         }
+        if c.shell.model.combo().is_some() {
+            // The page itself: a dialog on top has none of the row's buttons, and the page stays visible behind it.
+            let page = c.shell.model.view_screen_arc();
+            let compact = page.layout == ui::LayoutMode::CompactTouch;
+            let row = compact.then(|| view::combos::TopRow::plan(&page, usable.max(320.)));
+            (c.shell.model).fit_use_label(|s| row.as_ref().is_none_or(|r| r.fits(s)));
+        }
         let snap = c.shell.snapshot_arc();
         if let Some(index) = c.reveal_book.take() {
             view::books::reveal(
@@ -593,7 +600,7 @@ fn sync(
                         .update(&c.shell.model, op, dt, &theme, &mut images);
                 testbox_override = Some((
                     ui::ids::CANVAS_CRAFT_TESTBOX.id(),
-                    "Practice".to_owned(),
+                    canvases.testbox.target(),
                     canvases.testbox.status().to_owned(),
                 ));
             }
@@ -656,6 +663,9 @@ fn sync(
         let my_turn = model.my_turn();
         let local_seat = model.hud_seat();
         let max_hp = model.room().map_or(120, |r| r.lobby.config.hp).max(1);
+        let max_lives = (model.room()).map_or(sim::LIVE_TRIAL_LIVES, |r| {
+            ui::model::live_mode::lives(&r.lobby.config)
+        });
         let retreat_ticks = model
             .room()
             .map_or(180, |r| r.lobby.config.phase_ticks.retreat)
@@ -675,6 +685,7 @@ fn sync(
             state: model.party(),
             me: model.party_member_id(),
             follow_remaining_ms: model.party_follow_remaining_ms(),
+            practice_friend: model.practice_friend(),
         };
         let behind_ptr = behind
             .as_ref()
@@ -861,7 +872,9 @@ fn sync(
             options: &options,
             hud,
             waits: model.dock_cooldowns(),
+            replay: model.replay_state(),
             max_hp,
+            max_lives,
             retreat_ticks,
             my_turn,
             local_seat,
@@ -1337,7 +1350,24 @@ fn measure(
                 && snap.nodes.get(&tag.0).is_some_and(|n| n.tooltip.is_some())
             {
                 let r = logical(rect_of(node, xf));
-                if !clipped_out(e, r) {
+                // The score table can be taller than the phone's scroll
+                // area. Its visible rows still explain indirect damage.
+                let r = if tag.0 == ui::ids::LIST_POST_STATS.id()
+                    || tag.0 == ui::ids::PANEL_POST_CAST_LOG.id()
+                    || tag.0 == ui::ids::LIST_PARTY_MEMBERS.id()
+                        && layer == Some(&view::LAYER_MODAL)
+                {
+                    scroll_list
+                        .0
+                        .iter()
+                        .find(|s| s.key == "modal.body")
+                        .map_or(r, |s| r.intersect(s.rect))
+                } else if clipped_out(e, r) {
+                    continue;
+                } else {
+                    r
+                };
+                if !r.is_empty() {
                     tip_list.push((r, layer.map_or(1, |l| l.0), tag.0.clone()));
                 }
             }
