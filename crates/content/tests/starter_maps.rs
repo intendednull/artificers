@@ -267,7 +267,17 @@ fn drowned_apothecary() -> LevelData {
     c.rect(92, 128, 186, 132, WOOD);
     c.rect(92, 132, 98, 136, STONE);
     c.rect(178, 132, 186, 136, STONE);
-    c.fill_air(110, 12, 112, 128, METAL);
+    for y in 8..128 {
+        // Links five rows long, with a bar of four between them.
+        match (127 - y) % 9 {
+            0 | 4 => c.fill_air(110, y, 113, y + 1, METAL),
+            1..4 => {
+                c.fill_air(110, y, 111, y + 1, METAL);
+                c.fill_air(112, y, 113, y + 1, METAL);
+            }
+            _ => c.fill_air(111, y, 112, y + 1, METAL),
+        }
+    }
     // Cover on the lower shelf: a slim stone bookcase.
     c.rect(164, 120, 170, 128, STONE);
     c.flask(104, 127, ACID);
