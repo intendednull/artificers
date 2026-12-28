@@ -776,6 +776,8 @@ pub enum P2pError {
     InvalidAnswer,
     /// `err.p2p.ice_failed`.
     IceFailed,
+    /// `err.p2p.ice_failed` too: one of the two pages is older. Nobody knows which.
+    OtherVersion,
 }
 
 /// Alchemy Lab controls.

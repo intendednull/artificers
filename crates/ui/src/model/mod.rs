@@ -296,6 +296,13 @@ pub(crate) const OUTDATED: &str = if cfg!(target_arch = "wasm32") {
     "This version is out of date. Update the game to play online."
 };
 
+/// The same between two players without a server: either of them can have the older page.
+pub(crate) const OTHER_VERSION: &str = if cfg!(target_arch = "wasm32") {
+    "You and the host have different versions. Both of you should reload the page and try again."
+} else {
+    "You and the host have different versions. Both of you should update the game and try again."
+};
+
 impl UiModel {
     /// A fresh model on the title screen. `profile_seed` picks the default display name
     /// (`Artificer-XXXX`); the shell passes something stable per install.

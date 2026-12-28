@@ -867,6 +867,7 @@ impl UiModel {
                         ids::ERR_P2P_ICE_FAILED,
                         "Could not connect (NAT/ICE timeout). Try again",
                     ),
+                    P2pError::OtherVersion => (ids::ERR_P2P_ICE_FAILED, super::OTHER_VERSION),
                 };
                 if !matches!(self.modals.last(), Some(Modal::P2pHost | Modal::P2pJoin)) {
                     // Keep the error visible: reopen the helper that owns it.
@@ -2728,6 +2729,14 @@ mod tests {
         m.update(UiAction::Outdated);
         assert_eq!(said(&m, &toast).as_deref(), Some(OUTDATED));
         assert!(m.view().open_modals.is_empty());
+
+        // Joining a player directly: theirs can be the older page.
+        let mut m = fresh();
+        m.open(crate::model::Modal::P2pJoin);
+        m.update(UiAction::P2p(P2pEvent::Failed(P2pError::OtherVersion)));
+        let error = ids::ERR_P2P_ICE_FAILED.id();
+        let told = said(&m, &error);
+        assert_eq!(told.as_deref(), Some(crate::model::OTHER_VERSION));
 
         // Joining by code.
         let mut m = fresh();
