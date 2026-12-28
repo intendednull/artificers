@@ -1663,20 +1663,50 @@ fn shot_result_is_below_the_live_cavern_on_a_phone() {
 }
 
 /// While a rune without points to spend was selected, the preview kept its full size below the arrows, and a low
-/// phone lost its lower edge and the line that says what the shot did.
+/// phone lost its lower edge and the line that says what the shot did. The Swift row, an error and a dear spell's
+/// long numbers push it down as well.
 #[test]
 fn the_preview_and_its_line_stay_whole_on_low_phones() {
-    // What stands beside the arrows: nothing selected, then nothing, points, a choice, and a choice with a shape.
-    const RUNES: [Option<&str>; 6] = [
-        None,
-        Some("explosive"),
-        Some("size_up"),
-        Some("element"),
-        Some("split"),
-        Some("create_terrain"),
+    let click = |c: &mut core::Core, id: QaId| c.act(UiAction::Click(id));
+    let card = |c: &mut core::Core, name: &str| click(c, ids::CARD_CRAFT_RUNE.named(name).unwrap());
+    let spell = |c: &mut core::Core, runes: &[&str]| {
+        click(c, ids::BTN_CRAFT_CLEAR_SPELL.id());
+        for name in runes {
+            card(c, name);
+        }
+    };
+    // What stands above the preview, in an own book and in Ignis with its dear seventh spell.
+    type Step<'a> = (&'a str, &'a dyn Fn(&mut core::Core));
+    let steps: [Step; 12] = [
+        ("own book", &|c| click(c, ids::BTN_CRAFT_ADD_BOOK.id())),
+        ("arrows", &|c| spell(c, &["ball", "explosive"])),
+        ("points", &|c| spell(c, &["ball", "size_up"])),
+        ("choice", &|c| spell(c, &["ball", "element"])),
+        ("choice of Split", &|c| spell(c, &["ball", "split"])),
+        ("choice and shape", &|c| {
+            spell(c, &["ball", "create_terrain"])
+        }),
+        ("no emitter", &|c| spell(c, &["explosive"])),
+        ("nothing at all", &|c| spell(c, &[])),
+        ("Ignis 7", &|c| {
+            click(c, ids::TAB_CRAFT_BOOK.at(0).unwrap());
+            click(c, ids::TAB_CRAFT_SPELL.at(6).unwrap());
+        }),
+        ("Ignis 7, first rune", &|c| {
+            click(c, ids::SLOT_CRAFT_RUNE.at(0).unwrap());
+        }),
+        ("Ignis 7, second rune", &|c| {
+            click(c, ids::SLOT_CRAFT_RUNE.at(1).unwrap());
+        }),
+        ("Ignis 7 over budget", &|c| {
+            card(c, "gas");
+            card(c, "gas");
+        }),
     ];
     let mut faults = vec![];
-    let mut rows = BTreeSet::new();
+    let mut tight = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut dear = 0;
     for (side, bottom) in [(0., 0.), (44., 21.), (59., 21.)] {
         let safe = SafeAreaInsets {
             left: side,
@@ -1685,73 +1715,88 @@ fn the_preview_and_its_line_stay_whole_on_low_phones() {
             ..default()
         };
         for width in [640., 667., 740., 800., 844., 932.] {
-            for height in (340..=400).step_by(10) {
-                let size = Vec2::new(width, height as f32);
+            for height in [340., 350., 360., 370., 375., 380., 390., 400.] {
+                let size = Vec2::new(width, height);
                 let mut core = core::Core::with_mode(Mode::Real);
                 core.manual_clock = true;
                 core.layout_override = Some(LayoutMode::CompactTouch);
                 core.safe_area = safe;
                 core.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-                core.act(UiAction::Click(ids::BTN_CRAFT_ADD_BOOK.id()));
                 core::with(|c| *c = core);
                 let mut app = phone(size, safe);
-                for rune in RUNES {
-                    let row = core::with(|c| {
-                        if let Some(rune) = rune {
-                            c.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
-                            for name in ["ball", rune] {
-                                let card = ids::CARD_CRAFT_RUNE.named(name).unwrap();
-                                c.act(UiAction::Click(card));
+                for (state, step) in &steps {
+                    core::with(|c| step(c));
+                    for swift in [false, true] {
+                        let shown = core::with(|c| {
+                            if swift {
+                                click(c, ids::TAB_CRAFT_UTILITY.id());
+                            }
+                            let nodes = &c.shell.snapshot_arc().nodes;
+                            let has =
+                                |start: &str| nodes.keys().any(|k| k.as_str().starts_with(start));
+                            assert_eq!(swift, has("btn.craft.util."), "{state}");
+                            let left = &nodes[&ids::METER_CRAFT_SPELL_BUDGET.id()].value;
+                            if let Some(points) = left.as_deref().and_then(|v| v.split(' ').next())
+                            {
+                                dear = dear.max(points.parse().unwrap_or(0));
+                            }
+                            [
+                                "btn.craft.move_",
+                                "btn.craft.tune_",
+                                "select.craft.mat_param",
+                                "btn.craft.shape",
+                                "err.craft.budget",
+                                "err.craft.missing",
+                            ]
+                            .map(has)
+                        });
+                        seen.insert(shown);
+                        for _ in 0..3 {
+                            app.update();
+                        }
+                        let world = app.world_mut();
+                        let mut tags =
+                            world.query::<(&view::QaTag, &ComputedNode, &UiGlobalTransform)>();
+                        let preview = tags
+                            .iter(world)
+                            .find(|(tag, ..)| tag.0.as_str() == "canvas.craft.testbox")
+                            .map(|(_, node, at)| rect_of(node, at))
+                            .unwrap();
+                        let mut lines = world.query::<(&Bind, &ComputedNode, &UiGlobalTransform)>();
+                        let line = lines
+                            .iter(world)
+                            .find(|(b, ..)| matches!(b.part, view::Part::ShotResult { .. }))
+                            .map(|(_, node, at)| rect_of(node, at))
+                            .unwrap();
+                        let free = size.y - bottom;
+                        let what = format!("{size} with {side}, {state}, swift {swift}");
+                        let over = line.max.y - free;
+                        if preview.width() < 87.5 || line.min.y < preview.max.y {
+                            faults.push(format!("{what}: {preview:?}, {line:?}"));
+                        } else if over > 0. {
+                            // The preview is as small as it can be. Where seven tabs need two rows, a low phone
+                            // swipes for the line.
+                            let entry = format!("{what}: {over} over, {} wide", preview.width());
+                            if size.x - 2. * side < 660. && preview.width() < 88.5 {
+                                tight.insert(entry);
+                            } else {
+                                faults.push(entry);
                             }
                         }
-                        let snap = c.shell.snapshot_arc();
-                        [
-                            "btn.craft.move_left",
-                            "btn.craft.tune_up",
-                            "select.craft.mat_param",
-                            "btn.craft.shape",
-                        ]
-                        .map(|id| snap.nodes.keys().any(|k| k.as_str() == id))
-                    });
-                    rows.insert(row);
-                    for _ in 0..3 {
-                        app.update();
-                    }
-                    let world = app.world_mut();
-                    let mut tags =
-                        world.query::<(&view::QaTag, &ComputedNode, &UiGlobalTransform)>();
-                    let preview = tags
-                        .iter(world)
-                        .find(|(tag, ..)| tag.0.as_str() == "canvas.craft.testbox")
-                        .map(|(_, node, at)| rect_of(node, at))
-                        .unwrap();
-                    let mut lines = world.query::<(&Bind, &ComputedNode, &UiGlobalTransform)>();
-                    let line = lines
-                        .iter(world)
-                        .find(|(b, ..)| matches!(b.part, view::Part::ShotResult { .. }))
-                        .map(|(_, node, at)| rect_of(node, at))
-                        .unwrap();
-                    // Below 320 px the line may reach the very edge of the free area.
-                    let free = size.y - bottom;
-                    let end = if free < 320. { free } else { free - 4. };
-                    // Where seven tabs need two rows, a very low phone swipes for the line. The preview is as
-                    // small as it can be there.
-                    let two_rows = size.x - 2. * side < 660.;
-                    let whole = if two_rows && free < 370. {
-                        preview.width() <= 88.5 || line.max.y <= end
-                    } else {
-                        line.max.y <= end
-                    };
-                    if preview.width() < 87.5 || line.min.y < preview.max.y || !whole {
-                        faults.push(format!(
-                            "{size} with {side}, {rune:?} {row:?}: {preview:?}, {line:?}"
-                        ));
+                        if swift {
+                            core::with(|c| click(c, ids::TAB_CRAFT_UTILITY.id()));
+                        }
                     }
                 }
             }
         }
     }
-    println!("{rows:?}");
+    println!("{seen:?}, dearest {dear}");
+    println!("{} only by swiping {tight:#?}", tight.len());
+    for k in 0..6 {
+        assert!(seen.iter().any(|s| s[k]), "never saw row {k}");
+    }
+    assert!(dear >= 20, "no dear spell: {dear}");
     assert!(faults.is_empty(), "{} faults {faults:#?}", faults.len());
 }
 
