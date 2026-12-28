@@ -120,6 +120,8 @@ pub struct GasFeed {
     pub last_logged_tick: u32,
     /// The count of warm-up frames that remain (refer to [`WARMUP_FRAMES`]).
     pub warmup: u32,
+    /// Real gas was uploaded. The textures keep it after the gas has gone.
+    pub filled: bool,
 }
 
 #[derive(Resource, Default)]
@@ -289,8 +291,7 @@ fn sync_gas_overlay(
         WorldSource::Synthetic { .. } => None,
     };
 
-    let (want_vis, want_active) = overlay_state(snap.is_some(), feed.warmup);
-    feed.warmup = feed.warmup.saturating_sub(1);
+    let (want_vis, want_active) = feed.overlay(snap.is_some());
     if let Some(e) = feed.mesh_entity
         && let Ok(mut v) = vis_q.get_mut(e)
         && *v != want_vis
@@ -340,6 +341,18 @@ fn sync_gas_overlay(
 }
 
 impl GasFeed {
+    /// [`overlay_state`] for this frame. The warm-up draws what the textures hold, so
+    /// it ends with the first real gas: the shader is compiled then, and the gas must
+    /// not stay on the screen when it has gone from the world.
+    fn overlay(&mut self, has_gas: bool) -> (Visibility, f32) {
+        if self.filled {
+            self.warmup = 0;
+        }
+        let state = overlay_state(has_gas, self.warmup);
+        self.warmup = self.warmup.saturating_sub(1);
+        state
+    }
+
     fn pack(&mut self, snap: &sim::GasSnapshot, tables: &sim::Tables) {
         let looks = flavor::Flavor::layers(tables, snap);
         let n = usize::from(snap.w) * usize::from(snap.h);
@@ -402,6 +415,7 @@ fn extract_gas(
     upload.vel_bytes.clear();
     upload.vel_bytes.extend_from_slice(&feed.vel_bytes);
     feed.dirty = false;
+    feed.filled = true;
 }
 
 fn write_gas(
@@ -468,29 +482,79 @@ mod tests {
         );
     }
 
+    /// Gas can come and go while the warm-up still counts: on joining a match, in a
+    /// replay, or early in the Lab. The textures keep it, so nothing may draw them then.
+    #[test]
+    fn gas_that_has_gone_is_not_drawn_by_the_warm_up() {
+        for (pause, map) in [(1, (512, 288)), (2 * WARMUP_FRAMES, (768, 432))] {
+            let mut app = App::new();
+            app.insert_resource(Config::defaults())
+                .insert_resource(crate::scene::GameData::load().unwrap())
+                .insert_resource(GasWorldRefs {
+                    cells: Handle::default(),
+                    lut: Handle::default(),
+                })
+                .init_resource::<Assets<Image>>()
+                .init_resource::<Assets<Mesh>>()
+                .init_resource::<Assets<GasMaterial>>()
+                .init_resource::<GasFeed>()
+                .add_systems(Update, sync_gas_overlay);
+            // One frame of a match: is the overlay drawn, and with which switch?
+            let mut frame = |size, gas: Option<u32>, uploaded: bool| {
+                app.insert_resource(WorldSource::Match(Box::new(crate::scene::MatchView {
+                    size,
+                    gas: gas.map(|tick| sim::GasSnapshot {
+                        tick,
+                        ..empty_gas()
+                    }),
+                    ..default()
+                })));
+                app.update();
+                let world = app.world_mut();
+                // What `extract_gas` does once the textures exist.
+                let mut feed = world.resource_mut::<GasFeed>();
+                if uploaded && feed.dirty && feed.active {
+                    (feed.dirty, feed.filled) = (false, true);
+                }
+                let (e, m) = (feed.mesh_entity.unwrap(), feed.mat_handle.clone().unwrap());
+                let on = *world.get::<Visibility>(e).unwrap() == Visibility::Inherited;
+                let material = world.resource::<Assets<GasMaterial>>().get(&m).unwrap();
+                (on, material.params.extra.y)
+            };
+            let small = (512, 288);
+            frame(small, None, true);
+            assert_eq!(frame(small, None, true), (true, 1.0), "the warm-up");
+            // The same tick again and again: a pause, or a match that waits.
+            for _ in 0..pause {
+                assert_eq!(frame(small, Some(7), true), (true, 1.0));
+            }
+            for _ in 0..WARMUP_FRAMES {
+                assert_eq!(frame(map, None, true), (false, 0.0), "pause {pause}");
+            }
+            assert_eq!(frame(map, Some(9), true), (true, 1.0));
+        }
+        // Gas that went before its upload has left the textures empty: the warm-up goes on.
+        let mut feed = GasFeed {
+            warmup: WARMUP_FRAMES,
+            ..default()
+        };
+        feed.overlay(true);
+        for _ in 1..WARMUP_FRAMES {
+            assert_eq!(feed.overlay(false), (Visibility::Inherited, 1.0));
+        }
+        assert_eq!(feed.overlay(false), (Visibility::Hidden, 0.0));
+    }
+
     /// The first frames draw these textures, so what they hold must be what a world
     /// without gas and wind uploads.
     #[test]
     fn the_textures_of_the_first_frames_hold_neither_gas_nor_wind() {
         let n = usize::from(GAS_W) * usize::from(GAS_H);
         let mut feed = GasFeed::default();
-        let still = sim::GasSnapshot {
-            w: GAS_W,
-            h: GAS_H,
-            tick: 0,
-            vx: vec![0; n],
-            vy: vec![0; n],
-            flavor: vec![0; n],
-            mist: Vec::new(),
-            neutral: vec![0; n],
-            miasma: vec![0; n],
-            brine: vec![0; n],
-            ether: vec![0; n],
-            steam: vec![0; n],
-            flame: vec![0; n],
-            gust: vec![0; n],
-        };
-        feed.pack(&still, &crate::scene::GameData::load().unwrap().tables);
+        feed.pack(
+            &empty_gas(),
+            &crate::scene::GameData::load().unwrap().tables,
+        );
         for (texel, format, uploaded) in [
             (&[0; 4][..], TextureFormat::Rgba8Unorm, &feed.dens_bytes),
             (&NO_WIND[..], TextureFormat::Rgba8Unorm, &feed.vel_bytes),
@@ -950,7 +1014,7 @@ mod tests {
         assert_eq!(feed.neutral_bytes[2], 0);
         assert_eq!(&feed.dens_bytes[4..8], &[255, 127, 63, 0]);
         assert_eq!(&feed.vel_bytes[6..8], &[31, 15]);
-        let image = empty_gas_image(0, TextureFormat::Rg8Unorm);
+        let image = empty_gas_image(&[0; 2], TextureFormat::Rg8Unorm);
         assert_eq!(image.data.unwrap().len(), n * 2);
     }
 }
