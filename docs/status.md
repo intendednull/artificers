@@ -9,6 +9,29 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**On top of v0.46.0 in the browser and on the server** (same `sim_id` and protocol, so no tag; desktop gets it with the next version):
+
+- **Ropes that can be cut look like rope.** What holds 32 of the 48 hanging pieces is drawn as pale twisted hemp with loose fibres. In the Foundry it had been a few dark brown pixels between gold links. Beams, posts, metal, loose wood and what players build keep their look, and a rope still burns, breaks and falls as before.
+- **A hanging piece answers to the aim.** When a player's own aim touches a rope or something else soft that holds a piece up, light runs along it once and a thin pale line shows what hangs there. It appears only after the player has moved the aim, pulled or charged in that turn, and nobody else sees it.
+  It doesn't say that the spell is strong enough. The two lower oil vials on Gallows Bridges don't answer: they hang from metal.
+- **Whoever gives up online hears how the match ends, in a Live Trial too.** The summary says "You gave up · the match goes on" and offers Keep watching, and the real result follows. Before, a Live Trial left the room at once, and that line stayed for good.
+  Reloading the page brings them back as themselves, only to watch. Before, they came back without a seat, or in a bot's with the controls of a player. The summary counts their time up to the moment they left. A match outside the relay is still left at once: "You gave up before the end".
+- **An outdated page says "This page is out of date. Reload it to play online."** whatever the player was doing: making a room, joining by code, coming back to a seat, in a party, in a lobby or in a match. Making a room had blamed the connection, and coming back had said nothing. It keeps the place in the lobby or match until the reload, also in a party.
+  On a direct connection, whoever joins reads that the versions differ and that both should reload; the host does not yet (backlog).
+- **Errors of a direct connection can be seen on phones.** They began 79 px below the visible part of the window at 640x360, "Could not connect" too. Now they stand above the buttons and never scroll away.
+- **Gust Wave leaves the seventh spell free** on the smallest phones with cutouts: every spell keeps 44 px at 640x360.
+- **"Stole a life" stays clear of the display** while the camera zooms and while a card is rebuilt.
+- **A room sends its state only when something in it has changed.**
+- **For developers:** a release with a new simulation or new content must raise the protocol number; a test asks for it (`crates/harness/tests/versions.rs`).
+- **Cost of the ropes and the glint:** 0.3 to 0.9 ms more per picture, of about 31 ms, at 640x360 in Chromium slowed down to a sixth, old and new page in turns on one runner. The world stood still, without a fight.
+- **Checks:** every part was reviewed by Gemini 4 Neon, the relay's part of giving up also by a second Opus reader. The tests for giving up, for outdated pages and for a lost seat fail without their fixes. The first version of this update was not released, because the play-through found that an outdated page in a party forgot its seat.
+  The full release checks passed on `409a7fc9` (run 52320495021), all eleven browser suites included, and a play-through of all parts found nothing to stop it. Not tested: real phones and other browsers than Chromium, a host who leaves the lobby while somebody takes over, and New Room with a map of one's own.
+
+**On top of v0.46.0 on the server** (same `sim_id` and protocol, so no tag):
+
+- **The host role stays put when everybody has given up.** A host who gave up but is still connected keeps the role and goes on driving the bots; once they leave, it moves to somebody who is still there. A player still in play comes first, as before (`crates/proto/tests/host_role.rs`).
+- **Checks:** every step of the release checks passed on `32a969ee`, all eleven browser suites included. Reviewed by Gemini 4 Neon.
+
 **v0.46.0 (SIM 46, protocol 11)** was released on 2026-12-28: a second way to play a Live Trial, and softer links for what hangs. The rules are in [the design](creative-design.md), sections 1 and 2.5.
 
 - **A second way to play a Live Trial, chosen by the host** (working name "Crown Hunt"; the name stands in one place, `WORDS` in `crates/ui/src/model/live_mode.rs`). Everybody has three lives. With three or more players, whoever is ahead wears a crown, and a rival with fewer lives
@@ -821,12 +844,16 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **"Stole a life" can slip behind the display for a moment** (2026-12-28) when a card is rebuilt or somebody zooms out while it stands there. The next picture is fine.
+- **The relay doesn't know the current `sim_id`** (2026-12-28, by reading). The first page fixes it for a room, so an old page could make one that nobody with the new page can join. A raised `PROTO_VERSION` prevents that, and a test asks for it (`crates/harness/tests/versions.rs`).
+  Cleaner: the relay gets the number with its build and refuses old pages itself. It doesn't depend on the simulation today, so the number would have to come with the deployment.
+- **"This page is out of date" should stay until the page is reloaded** (2026-12-28, seen in a browser), in the Lab too, with a Reload button if that is simple. It goes after about five seconds, and the Lab may still offer Watch.
+- **A reload after giving up in turns shows the spell bar and "Catching up…" for some seconds** (2026-12-28, seen in a browser) before the summary returns.
+- **The host of a direct connection isn't told about different versions** (2026-12-28, seen in a browser). The guest reads that both should reload; the host reads "Could not connect (NAT/ICE timeout). Try again". The host's page would have to learn why its room refused the guest.
 - **In Crown Hunt nothing says which cast stole a life or when the lead changed** (2026-12-28), neither the cast log nor the end of a trial. In a trial with six seats somebody who did nothing won.
 - **Wood put in place of a cut rope looks like rope to somebody who joins later** (2026-12-28). The page draws what holds a hanging piece as hemp, and it knows about a cut only if it saw it. A page that joins, reloads or jumps ahead in a replay sees wood where the map has rope and draws hemp, though cutting it may bring nothing down. The simulation knows which support cells are left after a fall (`ropes` in `sim/rig.rs`), but shows them to nobody.
 - **The knockouts and stolen lives in the anonymous counts come from one player's page and can be faked** (2026-12-28). They are fine for trends, not as proof.
-- **Gust Wave covers part of the seventh spell on the smallest phones with cutouts** (2026-12-28). At 640x360 with 59 px on both sides it lies over 18 of the button's 44 px.
-- **Whoever gave up in a Live Trial still reads "the match goes on"** minutes after the trial has ended (2026-12-28).
+- **The lobby's map box can stand 6 px past its frame at 640x360 with cutouts** (2026-12-28), when "The Drowned Apothecary" is written out beside a long name for the second Live mode.
+  Everything stays readable. Look again once that mode has its final name, and fix it only if it still sticks out.
 - **The mist's warm-up fits only maps 512 wide** (2026-12-27, measured). It runs behind the Lab, 512x288. Software drawing compiles the mist's shader again for a texture whose width isn't a power of two, so a page stops once at its first mist on the two maps of 768x432:
   1.1 s on the Foundry and Cinder Rail, 0.05 s on Gallows Bridges. If somebody wants it: empty the three gas textures and warm up again while a match with another size loads (`gas_render.rs`). Drawing the empty mist with its switch on (`51f43a34`) doesn't help and wasn't merged. Not tested: phones, other cards, the desktop client.
 - **Jumping back in a replay can show a knockout early** (2026-12-27, by reading). The cast log filters its rows by the time of the cast, not of the knockout, so an earlier cast already carries the final count.

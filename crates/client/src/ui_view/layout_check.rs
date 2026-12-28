@@ -431,6 +431,83 @@ fn the_words_of_a_stolen_life_fit_their_plate() {
     }
 }
 
+/// Two players with different versions both have to act, so the line that says so must be read whole, without
+/// scrolling, in the window that joins a player directly.
+#[test]
+fn different_versions_can_be_read_whole_on_the_smallest_phone() {
+    use bevy::text::TextLayoutInfo;
+    use bevy::ui::UiGlobalTransform;
+    let safe = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        bottom: 16.,
+        ..default()
+    };
+    for size in [Vec2::new(640., 360.), Vec2::new(667., 375.)] {
+        let mut c = core::Core::with_mode(Mode::Stub);
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        c.safe_area = safe;
+        // The window opens by itself, and has the answer the host has just accepted.
+        for event in [
+            ui::P2pEvent::Answer("A".repeat(600)),
+            ui::P2pEvent::Failed(ui::P2pError::OtherVersion),
+        ] {
+            c.shell.model.update(UiAction::P2p(event));
+        }
+        core::with(|core| *core = c);
+        let mut app = phone(size, safe);
+        for _ in 0..4 {
+            app.update();
+        }
+        let rect = |node: &ComputedNode, at: &UiGlobalTransform| {
+            Rect::from_center_size(at.translation, node.size())
+        };
+        let mut clips =
+            (app.world_mut()).query::<(&ScrollClip, &ComputedNode, &UiGlobalTransform)>();
+        let body = (clips.iter(app.world()))
+            .find(|(clip, ..)| clip.0 == "modal.body")
+            .map(|(_, node, at)| rect(node, at))
+            .expect("the window's body");
+        let mut texts =
+            (app.world_mut())
+                .query::<(&Text, &ComputedNode, &UiGlobalTransform, &TextLayoutInfo)>();
+        let (line, info) = (texts.iter(app.world()))
+            .find(|(text, ..)| text.contains("different versions"))
+            .map(|(_, node, at, info)| (rect(node, at), info))
+            .expect("the line");
+        let whole = info.size.x <= line.width() + 1. && info.size.y <= line.height() + 1.;
+        assert!(whole, "{size} {line:?} is cut, {:?}", info.size);
+        let mut tags = (app.world_mut()).query::<(&QaTag, &ComputedNode, &UiGlobalTransform)>();
+        let of = |id: ui::ids::FixedId| {
+            (tags.iter(app.world()))
+                .find(|(tag, ..)| tag.0 == id.id())
+                .map(|(_, node, at)| rect(node, at))
+                .unwrap_or_else(|| panic!("{size} no {id:?}"))
+        };
+        let [window, cancel] = [ids::MODAL_P2P_JOIN, ids::BTN_P2P_CANCEL].map(of);
+        assert!(
+            window.contains(line.min) && window.contains(line.max),
+            "{size} {line:?} outside {window:?}"
+        );
+        assert!(
+            window.min.y >= 0. && window.max.y <= size.y,
+            "{size} {window:?}"
+        );
+        // Between the codes, which still show a row to touch, and the button.
+        assert!(body.max.y <= line.min.y, "{size} {line:?} over {body:?}");
+        assert!(
+            line.max.y <= cancel.min.y,
+            "{size} {line:?} over {cancel:?}"
+        );
+        assert!(
+            cancel.max.y <= window.max.y,
+            "{size} {cancel:?} in {window:?}"
+        );
+        assert!(body.height() >= 44., "{size} {body:?}");
+    }
+}
+
 /// The longest row a Live Trial can reasonably end with.
 #[test]
 fn a_stolen_life_fits_the_summary_row_on_the_smallest_phone() {
@@ -1620,6 +1697,9 @@ fn a_live_wait_and_a_turn_wait_share_the_cooling_frame_and_clock() {
     for (width, height, side, layout) in [
         (667., 375., 0., LayoutMode::CompactTouch),
         (667., 375., 44., LayoutMode::CompactTouch),
+        (640., 360., 59., LayoutMode::CompactTouch),
+        (568., 320., 44., LayoutMode::CompactTouch),
+        (568., 320., 59., LayoutMode::CompactTouch),
         (844., 390., 0., LayoutMode::CompactTouch),
         (1280., 720., 0., LayoutMode::Desktop),
     ] {
@@ -3653,4 +3733,129 @@ fn workshop_review_custom_names_and_split_prices() {
     faults.sort();
     faults.dedup();
     assert!(faults.is_empty(), "{} faults {faults:#?}", faults.len());
+}
+
+/// At 640 × 360 with 59 px cutouts Swift lay over 18 px of the seventh spell.
+#[test]
+fn the_match_buttons_stay_apart_on_every_phone() {
+    let sizes = [
+        (568., 320.),
+        (640., 360.),
+        (667., 375.),
+        (740., 360.),
+        (800., 360.),
+        (812., 375.),
+        (844., 390.),
+        (852., 393.),
+        (915., 412.),
+        (932., 430.),
+    ];
+    let mut faults = Vec::new();
+    for controls in [
+        ui::TouchControlMode::Joystick,
+        ui::TouchControlMode::Buttons,
+    ] {
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        c.shell.model.set_touch_controls(controls);
+        let base = c.shell.model.hud_facts().clone();
+        core::with(|core| *core = c);
+        for (w, h) in sizes {
+            for side in [0., 44., 59.] {
+                let size = Vec2::new(w, h);
+                let safe = SafeAreaInsets {
+                    top: 0.,
+                    right: side,
+                    bottom: if side > 0. { 21. } else { 0. },
+                    left: side,
+                };
+                core::with(|c| {
+                    c.safe_area = safe;
+                    c.synced = false;
+                });
+                let mut app = phone(size, safe);
+                for live in [false, true] {
+                    let mut facts = base.clone();
+                    facts.phase = Some(sim::TurnPhase::Action);
+                    if live {
+                        facts.phase = Some(sim::TurnPhase::Sandbox);
+                        facts.live = Some(HudLive {
+                            lives: 3,
+                            ..default()
+                        });
+                    }
+                    core::with(|c| c.shell.model.update(UiAction::HudFacts(Box::new(facts))));
+                    for _ in 0..3 {
+                        app.update();
+                    }
+                    let bounds = core::with(|c| c.bounds.clone());
+                    let at = format!("{w}x{h} cut {side} {controls:?} live {live}");
+                    let buttons: Vec<_> = (bounds.iter())
+                        .filter(|(id, _)| {
+                            let id = id.as_str();
+                            id.starts_with("btn.hud.spell.")
+                                || id.starts_with("hold.hud.touch.")
+                                || id == ids::BTN_HUD_TOUCH_PASS.id().as_str()
+                                || id == ids::BTN_HUD_UTILITY.id().as_str()
+                        })
+                        .collect();
+                    let spells = (buttons.iter())
+                        .filter(|(id, _)| id.as_str().starts_with("btn.hud.spell."))
+                        .count();
+                    assert_eq!(spells, sim::SLOTS, "{at}");
+                    assert!(bounds.contains_key(&ids::BTN_HUD_UTILITY.id()), "{at}");
+                    let pad = (buttons.iter())
+                        .filter(|(id, _)| id.as_str().starts_with("hold."))
+                        .count();
+                    let by_buttons = controls == ui::TouchControlMode::Buttons;
+                    assert_eq!(pad, if by_buttons { 3 } else { 0 }, "{at}");
+                    let usable = w - 2. * side;
+                    // The narrowest phones with cutouts have no room for seven full targets.
+                    let least = if usable >= 522. {
+                        44
+                    } else if usable >= 480. {
+                        38
+                    } else {
+                        33
+                    };
+                    let ring = crate::pointer::joystick_rest_center(size, safe).x
+                        + crate::pointer::JOYSTICK_RADIUS_PX;
+                    for (i, (id, a)) in buttons.iter().enumerate() {
+                        let spell = id.as_str().starts_with("btn.hud.spell.");
+                        if a.w < if spell { least } else { 44 } || a.h < 44 {
+                            faults.push(format!("{at}: {id} is small: {a:?}"));
+                        }
+                        if (a.x as f32) < safe.left
+                            || (a.x + a.w) as f32 > w - safe.right
+                            || a.y < 0
+                            || (a.y + a.h) as f32 > h - safe.bottom
+                        {
+                            faults.push(format!("{at}: {id} leaves the safe area: {a:?}"));
+                        }
+                        if spell && !by_buttons && (a.x as f32) < ring {
+                            faults.push(format!("{at}: {id} over the stick: {a:?}"));
+                        }
+                        for (other, b) in &buttons[..i] {
+                            if overlap(**a, **b) {
+                                faults.push(format!("{at}: {id} {a:?} over {other} {b:?}"));
+                            }
+                        }
+                    }
+                    // What fitted before keeps its place.
+                    let swift = bounds[&ids::BTN_HUD_UTILITY.id()];
+                    if swift.w != if usable >= 546. { 84 } else { 72 } {
+                        faults.push(format!("{at}: Swift is {} px wide", swift.w));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        faults.is_empty(),
+        "{} faults, first:\n{}",
+        faults.len(),
+        faults[..faults.len().min(12)].join("\n")
+    );
 }

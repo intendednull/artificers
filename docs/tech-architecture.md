@@ -110,7 +110,7 @@ The cost is real but one-time and enforceable by lints and CI (§5.5). The benef
 6. **No ambient inputs.** No wall clock, OS randomness, threads, locale or environment.
 7. **The sim never panics on input.** Illegal inputs are ignored and reported as events.
 8. **Canonical serialisation.** Snapshots are `postcard` with a fixed field order; `restore(snapshot(s))` hashes identically to `s`.
-9. **Versioning.** `SIM_VERSION` is bumped on any behaviour change. `sim_id = hash(SIM_VERSION, content_hash)` gates rooms and replays.
+9. **Versioning.** `SIM_VERSION` is bumped on any behaviour change. `sim_id = hash(SIM_VERSION, content_hash)` gates rooms and replays. A release that changes `sim_id`, by its content alone too, also raises `PROTO_VERSION`, the only number by which the relay itself refuses an old page (`crates/harness/tests/versions.rs`).
 
 ### 2.3 State model
 

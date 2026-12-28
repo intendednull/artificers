@@ -252,7 +252,7 @@ fn party_error_message(code: PartyErrorCode) -> &'static str {
         PartyErrorCode::NotLeader => "Only the party leader can do that",
         PartyErrorCode::BadToken => "Party session expired — rejoin by code",
         PartyErrorCode::BadRevivalProof => "Invalid party invite credentials",
-        PartyErrorCode::VersionMismatch => "Client version mismatch with party relay",
+        PartyErrorCode::VersionMismatch => super::OUTDATED,
         PartyErrorCode::RateLimited => "Too many party requests — wait a moment",
         PartyErrorCode::TooLarge | PartyErrorCode::Malformed => "Invalid party request",
         PartyErrorCode::CannotWatch => "You can’t watch this match",

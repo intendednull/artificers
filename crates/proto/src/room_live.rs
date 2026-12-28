@@ -735,7 +735,10 @@ impl RoomCore {
                             return refuse(out, ErrorCode::RoomFull);
                         }
                         for s in &mut self.seats {
-                            if s.token.as_ref() == Some(&tok) && !s.out {
+                            // A player who is out of the trial still comes back as themselves, to
+                            // watch it to the end. Their bots that are out have nothing left to do.
+                            let returns = !s.out || !open_session && s.s.kind == SeatKind::Human;
+                            if s.token.as_ref() == Some(&tok) && returns {
                                 s.s.owner = Some(from);
                                 s.gone_since = None;
                             }
@@ -787,16 +790,18 @@ impl RoomCore {
         self.conns.insert(pos, conn);
         self.fix_admin();
 
-        let seat = self.owned(from).next();
+        let seat = self.welcome_seat(from);
         let out_token = self.conns[pos].token.clone();
         let log_from = if needs_snapshot { next_seq } else { want_from };
+        let (n, lobby) = self.numbered_lobby();
+        self.conns[pos].lobby = n;
         out.push(Out::Send(
             from,
             ServerMsg::Welcome {
                 conn: from,
                 seat,
                 token: out_token,
-                lobby: self.lobby(),
+                lobby,
                 log_from,
                 log_end: next_seq,
             },
@@ -858,7 +863,8 @@ impl RoomCore {
         if !open_session && self.conns.iter().any(|c| c.delayed) {
             out.push(Out::Send(from, self.watchers()));
         }
-        self.broadcast_lobby_except(from, out);
+        // `from` has it from its `Welcome`.
+        self.broadcast_lobby(out);
     }
 
     /// Emits up to `budget` queued live-log replay entries for `conn` in strict `Seq` order.

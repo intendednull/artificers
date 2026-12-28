@@ -317,7 +317,7 @@ a spell or outfit never equips an unsaved draft.
 | `modal.lobby_join` | `btn.join.cancel` | Button (`Esc`) | Closes modal → `screen.title` | — |
 
 #### B. `modal.p2p_host` & `modal.p2p_join` (Web-Only WebRTC Fallback; Codes `arp1-invite-…` / `arp1-answer-…`)
-Carries amber privacy subtitle (`"Share P2P codes only with people you trust — codes and direct play reveal your IP address."`), plus on `CompactTouch` an amber hint noting Relay is recommended on phones. Uses `btn.p2p.generate_invite`, `readout.p2p.invite_link`, `btn.p2p.copy_invite` (`toast.p2p.invite_copied`), `input.p2p.answer_code`, `btn.p2p.paste_answer`, `btn.p2p.accept_answer`, `btn.p2p.close`, `input.p2p.invite_code`, `btn.p2p.paste_invite`, `btn.p2p.generate_answer`, `readout.p2p.answer_code`, `btn.p2p.copy_answer` (`toast.p2p.answer_copied`), `badge.p2p.handshake_state`, `btn.p2p.cancel`, and errors `err.p2p.invalid_invite`, `err.p2p.invalid_answer`, `err.p2p.ice_failed`.
+Carries amber privacy subtitle (`"Share P2P codes only with people you trust — codes and direct play reveal your IP address."`), plus on `CompactTouch` an amber hint noting Relay is recommended on phones. Uses `btn.p2p.generate_invite`, `readout.p2p.invite_link`, `btn.p2p.copy_invite` (`toast.p2p.invite_copied`), `input.p2p.answer_code`, `btn.p2p.paste_answer`, `btn.p2p.accept_answer`, `btn.p2p.close`, `input.p2p.invite_code`, `btn.p2p.paste_invite`, `btn.p2p.generate_answer`, `readout.p2p.answer_code`, `btn.p2p.copy_answer` (`toast.p2p.answer_copied`), `badge.p2p.handshake_state`, `btn.p2p.cancel`, and errors `err.p2p.invalid_invite`, `err.p2p.invalid_answer`, `err.p2p.ice_failed`. On phones an error stands between the codes and the buttons and never scrolls away.
 
 #### C. `screen.lobby_room` (Pre-Match Staging Room)
 | Semantic ID | Role | Action / Transition | Edge / Error State |
@@ -562,6 +562,7 @@ Designed for phone landscape (`844×390` iOS, `800×360` Android) without touchi
   - **Open-Arena Pull-Back Slingshot Aim:** Single finger on `canvas.hud.world` pulls back to aim forward (`16 px` cancel deadzone; `16..=120 px` maps `5–100%` power), draws forward dotted trajectory arc & above-Artificer power readout (zero finger occlusion), shows **`btn.hud.touch.cancel_cast`** (`× Cancel`), and aborts cleanly into **2-Finger Pinch-Zoom & Pan** if a second finger touches down.
   - **Bottom-Center `5+2` Spell Bar:** All seven pills on one bar (`5 × 64 + 2 × 68 = 486 px`, every target `≥ 44×44` px; on narrow phones the 2 Ultimates stack cleanly above Swift) — short spell names without desktop key prefixes, element color stripe, and an hourglass with a turn count or seconds in Live.
   - **Bottom-Right Action Cluster:** **`btn.hud.utility`** (`Swift`, `84×50` px) + **`btn.hud.touch.pass`** (`Pass` → `Pass?` 2-tap `1.8 s` safety confirm, `84×44` px).
+    With less than 546 px between the cutouts both are 72 px wide and the gaps in the spell row shrink, so that all seven spells stay clear of Swift. They keep 44 px down to 522 px (640×360 with 59 px cutouts); on 568×320 with cutouts of 44 or 59 px they are 38 or 33 px wide and 50 px high.
   - **Tap-to-Inspect Everywhere:** No interaction depends on pointer hover.
 
 ---
@@ -588,8 +589,12 @@ The watching HUD keeps the roster, current turn and clock. It omits the dock, Sw
 aim guides and cooldowns. Drag or use the arrow keys to release the camera, then use
 `btn.hud.follow` to follow again. `btn.hud.leave` returns to the Lab. Everyone sees
 `btn.hud.watchers` with a count and plain-text names on inspection or tap.
-After forfeiting a continuing relay match, Keep watching retains the player socket. At the result,
-Join Room takes the viewer to the next party match.
+After forfeiting a continuing relay match, in turns or live, the page keeps the player socket. The summary says
+"You gave up · the match goes on" and offers Keep watching. The real result replaces it at the end, and
+Join Room takes the viewer to the next party match. A local or P2P match is left at once: its summary says
+"You gave up before the end". Reloading the page brings a player who gave up back
+to that summary, to watch as themselves. Somebody whose seat was given up because they were away too long
+comes back to "Watching · <mode>" without a summary.
 
 Live Trials show “Live Trial · 5 s behind” and the delayed clock, lives and knockouts.
 During catch-up the heading reports seconds of history left. A viewer never sees a respawn

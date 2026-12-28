@@ -156,6 +156,8 @@ struct Handle {
     _slot: Option<Arc<crate::parties::SlotGuard>>,
     joins: mpsc::Sender<ChanTransport>,
     wake: Arc<Notify>,
+    /// A socket has written something and has space again.
+    written: Arc<Notify>,
     /// The room is mid-match (draining waits for these if handoff falls back).
     playing: Arc<AtomicBool>,
     /// True while a drain handoff for this room has not yet completed or fallen back.
@@ -173,6 +175,7 @@ struct Spawn {
     origin: Option<proto::history::Origin>,
     joins: mpsc::Receiver<ChanTransport>,
     wake: Arc<Notify>,
+    written: Arc<Notify>,
     playing: Arc<AtomicBool>,
     handoff_pending: Arc<AtomicBool>,
 }
@@ -363,6 +366,7 @@ impl Rooms {
         let (joins_tx, joins_rx) = mpsc::channel(32);
         let (register, registration) = mpsc::channel(8);
         let wake = Arc::new(Notify::new());
+        let written = Arc::new(Notify::new());
         let playing = Arc::new(AtomicBool::new(false));
         let handoff_pending = Arc::new(AtomicBool::new(false));
         let spawn = Spawn {
@@ -374,6 +378,7 @@ impl Rooms {
             joins: joins_rx,
             registration,
             wake: Arc::clone(&wake),
+            written: Arc::clone(&written),
             playing: Arc::clone(&playing),
             handoff_pending: Arc::clone(&handoff_pending),
         };
@@ -387,6 +392,7 @@ impl Rooms {
                 joins: joins_tx,
                 registration: register,
                 wake,
+                written,
                 playing,
                 handoff_pending,
             },
@@ -424,6 +430,7 @@ impl Rooms {
         let (joins_tx, joins_rx) = mpsc::channel(32);
         let (register, registration) = mpsc::channel(8);
         let wake = Arc::new(Notify::new());
+        let written = Arc::new(Notify::new());
         let playing = Arc::new(AtomicBool::new(is_playing));
         let handoff_pending = Arc::new(AtomicBool::new(false));
         let spawn = Spawn {
@@ -435,6 +442,7 @@ impl Rooms {
             joins: joins_rx,
             registration,
             wake: Arc::clone(&wake),
+            written: Arc::clone(&written),
             playing: Arc::clone(&playing),
             handoff_pending: Arc::clone(&handoff_pending),
         };
@@ -448,6 +456,7 @@ impl Rooms {
                 joins: joins_tx,
                 registration: register,
                 wake,
+                written,
                 playing,
                 handoff_pending,
             },
@@ -485,7 +494,11 @@ impl Rooms {
     pub(crate) fn join_for(&self, code: &str, ip: Option<std::net::IpAddr>) -> Option<SocketEnds> {
         let map = self.lock();
         let h = map.get(code)?;
-        let (t, ends) = crate::chan::channel_for(Arc::clone(&h.wake), self.accounts.shares(ip));
+        let (t, ends) = crate::chan::channel_for(
+            Arc::clone(&h.wake),
+            Arc::clone(&h.written),
+            self.accounts.shares(ip),
+        );
         // A busy handoff closes the new socket without a final refusal.
         // The session then retries against the current owner.
         if let Err(mpsc::error::TrySendError::Closed(_)) = h.joins.try_send(t) {
@@ -612,6 +625,21 @@ fn history_origin(ip: std::net::IpAddr) -> proto::history::Origin {
     }
 }
 
+/// What a room may store for the moment: files, and snapshots for whoever joins late.
+fn reserve(
+    host: &RoomHost<ChanTransport>,
+    files: &mut Files,
+    snapshots: &mut Files,
+) -> (usize, usize) {
+    let file_limit = files.reserve(proto::room::MAX_ROOM_BLOB_BYTES);
+    let snapshot_limit = if host.room().is_live() {
+        snapshots.reserve(proto::MAX_SNAPSHOT_COMPRESSED_BYTES)
+    } else {
+        0
+    };
+    (file_limit, snapshot_limit)
+}
+
 async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
     let Spawn {
         mut files,
@@ -622,6 +650,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         origin,
         mut joins,
         wake,
+        written,
         playing,
         handoff_pending,
     } = s;
@@ -642,27 +671,45 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
             Some(ms) => Duration::from_millis(ms.max(1)).min(TICK),
             None => TICK,
         };
-        tokio::select! {
-            j = joins.recv() => {
-                if let Some(t) = j {
-                    host.accept(t);
-                }
-            }
-            Some((ticket,key,reply))=registration.recv()=>{
-                let result=if rooms.draining(){503}else{host.set_watch_key(&ticket,key)};
-                let now=rooms.clock.now().saturating_add(rooms.clock_offset_ms.load(Ordering::Relaxed));
-                let reply_value=if result!=200 { (result,None) } else {
-                    match host.room().phase() {
-                        RoomPhase::Live{open_session:false,..} => (200,host.room().live_watch_age(now)),
-                        RoomPhase::Playing{..} => (200,None),
-                        RoomPhase::Lobby => (425,None),
-                        _ => (409,None),
+        let due = tokio::time::Instant::now() + sleep_dur;
+        loop {
+            tokio::select! {
+                j = joins.recv() => {
+                    if let Some(t) = j {
+                        host.accept(t);
                     }
-                };
-                let _=reply.send(reply_value);
+                }
+                Some((ticket,key,reply))=registration.recv()=>{
+                    let result=if rooms.draining(){503}else{host.set_watch_key(&ticket,key)};
+                    let now=rooms.clock.now().saturating_add(rooms.clock_offset_ms.load(Ordering::Relaxed));
+                    let reply_value=if result!=200 { (result,None) } else {
+                        match host.room().phase() {
+                            RoomPhase::Live{open_session:false,..} => (200,host.room().live_watch_age(now)),
+                            RoomPhase::Playing{..} => (200,None),
+                            RoomPhase::Lobby => (425,None),
+                            _ => (409,None),
+                        }
+                    };
+                    let _=reply.send(reply_value);
+                }
+                _ = wake.notified() => {}
+                // Written frames only make space for what waits. A whole pass could write the next
+                // one, and wake itself with it. `due` stays, so they can't hold up a pass either.
+                _ = written.notified() => {
+                    let now = rooms
+                        .clock
+                        .now()
+                        .saturating_add(rooms.clock_offset_ms.load(Ordering::Relaxed));
+                    let (file_limit, snapshot_limit) =
+                        reserve(&host, &mut files, &mut snapshots);
+                    host.deliver_waiting(now, file_limit, snapshot_limit);
+                    files.release_to(host.room().file_bytes());
+                    snapshots.release_to(host.room().snapshot_bytes());
+                    continue;
+                }
+                _ = tokio::time::sleep_until(due) => {}
             }
-            _ = wake.notified() => {}
-            _ = tokio::time::sleep(sleep_dur) => {}
+            break;
         }
         while let Ok(t) = joins.try_recv() {
             host.accept(t);
@@ -680,15 +727,8 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
             host.set_draining(now);
         }
         // No await between taking the available allowance and returning the unused part.
-        host.pump_with_limits(
-            now,
-            files.reserve(proto::room::MAX_ROOM_BLOB_BYTES),
-            if host.room().is_live() {
-                snapshots.reserve(proto::MAX_SNAPSHOT_COMPRESSED_BYTES)
-            } else {
-                0
-            },
-        );
+        let (file_limit, snapshot_limit) = reserve(&host, &mut files, &mut snapshots);
+        host.pump_with_limits(now, file_limit, snapshot_limit);
         files.release_to(host.room().file_bytes());
         snapshots.release_to(host.room().snapshot_bytes());
         if let Some(trial) = host.take_finished_trial() {
@@ -818,6 +858,89 @@ mod tests {
         assert_eq!(normalize_code("ABCDE"), None);
         assert_eq!(normalize_code("ABCDEFG"), None);
         assert_eq!(normalize_code("ÄBCDEF"), None);
+    }
+
+    /// Whenever the socket has written something, the next portion follows at once. No time passes here for
+    /// the room's clock to bring it: the task only gets its turn.
+    #[test]
+    fn the_next_portion_follows_as_soon_as_the_last_is_written() {
+        const FILES: u8 = 4;
+        const SIZE: usize = 1 << 20;
+        let hello = proto::ClientMsg::Hello {
+            proto: proto::PROTO_VERSION,
+            sim_id: 1,
+            room: proto::RoomCode("ABC123".into()),
+            token: None,
+            name: "Ada".into(),
+            role: proto::Role::Player,
+            resume_seq: None,
+        };
+        let rooms = Rooms::start(
+            Entropy::open().unwrap(),
+            Clock::new(),
+            Siblings::None,
+            "m-test".into(),
+        )
+        .unwrap();
+        let mut room = RoomCore::new(rooms.room_config("ABC123".into()));
+        let host = proto::ConnId(1);
+        room.handle(0, host, hello.clone(), [1; 16]);
+        for i in 0..FILES {
+            let bytes = vec![i; SIZE];
+            let hash = proto::BlobHash::of(&bytes);
+            for (n, piece) in bytes.chunks(proto::room::BLOB_CHUNK).enumerate() {
+                let piece = proto::ClientMsg::Blob {
+                    hash,
+                    offset: (n * proto::room::BLOB_CHUNK) as u32,
+                    bytes: piece.to_vec(),
+                };
+                room.handle(0, host, piece, [0; 16]);
+            }
+        }
+        let total = usize::from(FILES) * SIZE;
+        assert_eq!(room.file_bytes(), total);
+        let (wake, written) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let (joins_tx, joins) = mpsc::channel(1);
+        let (_register, registration) = mpsc::channel(1);
+        let spawn = Spawn {
+            code: "ABC123".into(),
+            adopted: Some(room),
+            origin: None,
+            files: rooms.accounts.files(None),
+            snapshots: rooms.accounts.snapshots(None),
+            joins,
+            registration,
+            wake: Arc::clone(&wake),
+            written: Arc::clone(&written),
+            playing: Arc::default(),
+            handoff_pending: Arc::default(),
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&rt, async {
+            tokio::task::spawn_local(room_task(Arc::clone(&rooms), spawn));
+            let (t, socket) = crate::chan::channel_for(wake, written, Default::default());
+            assert!(joins_tx.send(t).await.is_ok());
+            let hello = net::TransportEvent::Message(proto::encode(&hello));
+            assert!(socket.deliver(hello).await);
+            let (mut got, mut portions) = (0, 0);
+            while got < total {
+                for _ in 0..20 {
+                    tokio::task::yield_now().await;
+                }
+                let frames = socket.write_all();
+                assert!(!frames.is_empty(), "{got} bytes, then nothing");
+                portions += 1;
+                for f in frames {
+                    if let Ok(proto::ServerMsg::Blob { bytes, .. }) = proto::decode_server(&f) {
+                        got += bytes.len();
+                    }
+                }
+            }
+            assert!(portions > 5, "{portions} portions");
+        });
     }
 
     /// A room or party asked for in the very moment the relay closes: either it exists and the
@@ -1107,6 +1230,7 @@ mod waiting_tests {
                 joins: tx,
                 registration: mpsc::channel(1).0,
                 wake: Arc::default(),
+                written: Arc::default(),
                 playing: Arc::default(),
                 handoff_pending: Arc::default(),
             },

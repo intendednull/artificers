@@ -10,6 +10,8 @@ use crate::{Transport, TransportEvent};
 
 /// Messages read per connection per pump, so one chatty peer cannot starve the others.
 const READS_PER_PUMP: usize = 256;
+/// Shared space that viewers leave to players.
+const VIEWER_RESERVE: usize = 512 << 10;
 
 fn fullest(waiting: &[(ConnId, Option<usize>)]) -> Option<ConnId> {
     let mut most = 0;
@@ -220,7 +222,18 @@ impl<T: Transport> RoomHost<T> {
         self.page(now, players, 0);
         let tick_outs = self.room.tick(now);
         self.deliver(now, tick_outs);
-        self.page(now, viewers, 512 << 10);
+        self.page(now, viewers, VIEWER_RESERVE);
+    }
+
+    /// Sends more of the files, snapshots and history that wait for space, and nothing else: for when
+    /// a transport has written something. [`Self::pump_with_limits`] does this as well.
+    pub fn deliver_waiting(&mut self, now: u64, file_limit: usize, snapshot_limit: usize) {
+        self.room.pace_delivery(file_limit);
+        self.room.set_snapshot_limit(snapshot_limit);
+        let (viewers, players): (Vec<_>, Vec<_>) =
+            (self.conns.iter().map(|(id, _)| *id)).partition(|&id| self.room.delayed_viewer(id));
+        self.page(now, players, 0);
+        self.page(now, viewers, VIEWER_RESERVE);
     }
 
     fn page(&mut self, now: u64, ids: Vec<ConnId>, reserve: usize) {

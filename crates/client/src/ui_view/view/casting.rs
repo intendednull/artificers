@@ -131,6 +131,70 @@ pub(super) fn countdown(
     ));
 }
 
+/// The bottom row of a phone's match screen in CSS px: the seven spells between the stick and Swift.
+/// `left` and `right` are the row's distances from the usable edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PhoneBar {
+    pub left: f32,
+    pub right: f32,
+    /// Width of Swift, and of Pass above it.
+    pub action: f32,
+    pad: f32,
+    gap: f32,
+    slot: f32,
+}
+
+impl PhoneBar {
+    const WIDE: f32 = 84.;
+    const NARROW: f32 = 72.;
+
+    /// The usual row needs 324 px for seven full targets. Where a small phone with cutouts has less,
+    /// Swift and the gaps give way first. At 640 px with 59 px cutouts that keeps 44 px for every spell.
+    /// Only below 522 usable px do the spells get narrower than that.
+    pub fn plan(usable: f32) -> Self {
+        let (left, right) = (124., 98.);
+        let width = usable - left - right;
+        if width >= 4. + 7. * ui::MIN_TOUCH_TARGET as f32 + 6. * 2. {
+            return Self {
+                left,
+                right,
+                action: Self::WIDE,
+                pad: 4.,
+                gap: 2.,
+                slot: ((width.min(580.) - 20.) / 7.).max(ui::MIN_TOUCH_TARGET as f32),
+            };
+        }
+        // The movement buttons end at 118 px, and Swift stands 8 px from the edge.
+        let (left, right) = (120., 8. + Self::NARROW + 2.);
+        let (pad, gap) = (3., 1.);
+        Self {
+            left,
+            right,
+            action: Self::NARROW,
+            pad,
+            gap,
+            slot: (usable - left - right - 2. * pad - 6. * gap) / 7.,
+        }
+    }
+
+    pub fn action_padding(self) -> f32 {
+        if self.action < Self::WIDE { 1. } else { 4. }
+    }
+
+    /// Size of Swift's name.
+    pub fn swift_px(self, name: &str) -> f32 {
+        if self.action >= Self::WIDE {
+            return if name.len() >= 10 { 11.5 } else { 13. };
+        }
+        // Between the 2 px borders of a ready button.
+        let room = self.action - 2. * (2. + self.action_padding());
+        [13., 11.5]
+            .into_iter()
+            .find(|px| (name_width(name) * px / 11.).ceil() <= room)
+            .unwrap_or(11.)
+    }
+}
+
 pub(super) fn dock(
     parent: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -140,13 +204,14 @@ pub(super) fn dock(
 ) {
     let compact = ctx.compact();
     let t = ctx.theme;
-    let width = (ctx.usable_viewport().x - if compact { 222. } else { 32. })
-        .clamp(320., if compact { 580. } else { 1188. });
+    let usable = ctx.usable_viewport().x;
+    let bar = PhoneBar::plan(usable);
     let slot_w = if compact {
-        (width - 20.) / 7.
+        bar.slot
     } else {
-        (width - 77.) / 8.
+        ((usable - 32.).clamp(320., 1188.) - 77.) / 8.
     };
+    let least = ui::MIN_TOUCH_TARGET as f32;
     let phone = compact.then(|| {
         let mut labels = [""; sim::SLOTS];
         for (_, id, button) in items {
@@ -160,7 +225,7 @@ pub(super) fn dock(
             }
         }
         // The title has 96% of the width between the two 1 px borders.
-        let room = ((slot_w.max(ui::MIN_TOUCH_TARGET as f32).floor() - 2.) * 0.96).floor();
+        let room = ((slot_w.floor() - 2.) * 0.96).floor();
         names::shortcuts(labels, ctx.custom_titles, room)
     });
     let alpha = if dim { 0.68 } else { 1. };
@@ -172,10 +237,10 @@ pub(super) fn dock(
                 max_width: Val::Px(if compact { 580. } else { 1188. }),
                 align_items: AlignItems::Center,
                 padding: UiRect::axes(
-                    Val::Px(if compact { 4. } else { 12. }),
+                    Val::Px(if compact { bar.pad } else { 12. }),
                     Val::Px(if compact { 3. } else { 5. }),
                 ),
-                column_gap: Val::Px(if compact { 2. } else { 4. }),
+                column_gap: Val::Px(if compact { bar.gap } else { 4. }),
                 ..default()
             },
             metal
@@ -242,7 +307,7 @@ pub(super) fn dock(
                     Node {
                         flex_grow: if utility { 0.92 } else { 1. },
                         flex_basis: Val::Px(0.),
-                        min_width: Val::Px(ui::MIN_TOUCH_TARGET as f32),
+                        min_width: Val::Px(if compact { least.min(slot_w) } else { least }),
                         height: Val::Px(if compact { 50. } else { 56. }),
                         margin: UiRect::left(Val::Px(if utility { 7. } else { 0. })),
                         border: UiRect::all(Val::Px(1.)),
@@ -337,44 +402,53 @@ pub(super) fn dock(
                         ..default()
                     })
                     .with_children(|row| {
+                        let waiting =
+                            (compact && cooling).then(|| short_wait(wait, ctx.waits.live));
+                        // Narrower than a full target, the hourglass and the seconds go first.
+                        // The name below still tells the spell.
+                        let bare = tight
+                            && waiting.as_deref().is_some_and(|text| {
+                                13. + 1. + 7. + 1. + name_width(text).ceil() > slot_w - 2.
+                            });
                         let custom = index.and_then(|i| ctx.anvil_textures.item(i));
                         let regular = index
                             .and_then(|i| ctx.spell_icons.get(i))
                             .and_then(|i| i.as_ref());
-                        row.spawn((
-                            Node {
-                                width: Val::Px(socket_size),
-                                height: Val::Px(socket_size),
-                                align_items: AlignItems::Center,
-                                justify_content: JustifyContent::Center,
-                                ..default()
-                            },
-                            ImageNode::new(metal.socket.clone())
-                                .with_color(Color::WHITE.with_alpha(icon_alpha)),
-                        ))
-                        .with_children(|ring| {
-                            if utility {
-                                small_image(
-                                    ring,
-                                    &t.swift,
-                                    21.,
-                                    16.,
-                                    t.cyan.with_alpha(icon_alpha),
-                                );
-                            } else if let Some(icon) = custom {
-                                item_image(ring, icon, icon_size, icon_alpha);
-                            } else if let Some(icon) = regular {
-                                small_image(
-                                    ring,
-                                    icon,
-                                    icon_size,
-                                    icon_size,
-                                    Color::WHITE.with_alpha(icon_alpha),
-                                );
-                            }
-                        });
-                        if compact && cooling {
-                            let text = short_wait(wait, ctx.waits.live);
+                        if !bare {
+                            row.spawn((
+                                Node {
+                                    width: Val::Px(socket_size),
+                                    height: Val::Px(socket_size),
+                                    align_items: AlignItems::Center,
+                                    justify_content: JustifyContent::Center,
+                                    ..default()
+                                },
+                                ImageNode::new(metal.socket.clone())
+                                    .with_color(Color::WHITE.with_alpha(icon_alpha)),
+                            ))
+                            .with_children(|ring| {
+                                if utility {
+                                    small_image(
+                                        ring,
+                                        &t.swift,
+                                        21.,
+                                        16.,
+                                        t.cyan.with_alpha(icon_alpha),
+                                    );
+                                } else if let Some(icon) = custom {
+                                    item_image(ring, icon, icon_size, icon_alpha);
+                                } else if let Some(icon) = regular {
+                                    small_image(
+                                        ring,
+                                        icon,
+                                        icon_size,
+                                        icon_size,
+                                        Color::WHITE.with_alpha(icon_alpha),
+                                    );
+                                }
+                            });
+                        }
+                        if let Some(text) = waiting {
                             countdown(row, t, &text, if tight { 11. } else { 13. }, alpha);
                         }
                     });
@@ -565,6 +639,30 @@ pub(super) fn gauges(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phones_bar_only_changes_where_seven_full_targets_do_not_fit() {
+        let full = ui::MIN_TOUCH_TARGET as f32;
+        for usable in 320..1000 {
+            let bar = PhoneBar::plan(usable as f32);
+            let wide = usable >= 546;
+            assert_eq!(bar.action == 84., wide, "{usable}: {bar:?}");
+            assert_eq!((bar.left, bar.right) == (124., 98.), wide, "{usable}");
+            assert_eq!(bar.slot >= full, usable >= 522, "{usable}: {bar:?}");
+            assert!(bar.action >= full);
+        }
+        assert_eq!(PhoneBar::plan(640. - 2. * 59.).slot, full);
+        let small = PhoneBar::plan(522.);
+        for u in &crate::play::real_catalog().tables.utilities {
+            let name = match ui::human_id(&u.id).as_str() {
+                "Vine Grapple" => "Grapple".to_owned(),
+                "Cleanse Splash" => "Cleanse".to_owned(),
+                other => other.to_owned(),
+            };
+            let px = small.swift_px(&name);
+            assert!(name_width(&name) * px / 11. <= 66., "{name} at {px}");
+        }
+    }
     #[test]
     fn narrow_names_keep_the_part_that_distinguishes_two_spells() {
         assert_eq!(

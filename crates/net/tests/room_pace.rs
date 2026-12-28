@@ -257,3 +257,100 @@ fn moves_during_the_files_arrive_once_and_in_order() {
         assert_eq!(files, 900 * 1024);
     }
 }
+
+fn received(f: &Fake) -> (usize, usize) {
+    f.heard().iter().fold((0, 0), |(files, snap), m| match m {
+        ServerMsg::Blob { bytes, .. } => (files + bytes.len(), snap),
+        ServerMsg::SnapshotChunk { bytes, .. } => (files, snap + bytes.len()),
+        _ => (files, snap),
+    })
+}
+
+/// Space for one portion at a time: the rest follows as soon as something was written, with no pass of the
+/// room and no time in between.
+#[test]
+fn written_frames_bring_the_rest_of_the_files_and_the_history() {
+    const MAP: usize = 900 * 1024;
+    let mut t = table(MAP, 400);
+    let f = t.back(0, 200 * 1024);
+    t.host.pump(t.now);
+    let first = received(&f).0;
+    assert!(first > 0 && first < MAP / 2, "{first}");
+    for _ in 0..100 {
+        t.host.deliver_waiting(t.now, MUCH, 0);
+    }
+    assert_eq!(received(&f).0, MAP);
+    assert_eq!(f.logs(), (0..401).collect::<Vec<_>>());
+    // With nothing left to send, writing changes nothing.
+    let heard = f.heard().len();
+    t.host.deliver_waiting(t.now, MUCH, 0);
+    assert_eq!(f.heard().len(), heard);
+}
+
+#[test]
+fn written_frames_bring_the_rest_of_a_snapshot() {
+    let mut cfg = RoomConfig::new(code(), RoomKind::Relay);
+    cfg.fast_forward_max_ticks = 0;
+    let mut host = RoomHost::new(cfg, Box::new(|| [5; 16]));
+    let donor = Fake::new(MUCH);
+    host.accept(donor.clone()).unwrap();
+    donor.say(&hello(None));
+    let map = vec![7u8; 1000];
+    let level = BlobHash::of(&map);
+    donor.say(&ClientMsg::Blob {
+        hash: level,
+        offset: 0,
+        bytes: map,
+    });
+    let config = MatchConfig {
+        mode: MatchMode::Sandbox,
+        ..MatchConfig::duel()
+    };
+    for op in [
+        LobbyOp::SetConfig(config),
+        LobbyOp::SetLevel(level),
+        LobbyOp::BlobOk(level),
+        LobbyOp::StartOpenSession,
+    ] {
+        donor.say(&ClientMsg::Lobby(op));
+    }
+    host.pump(1);
+    assert!(host.room().is_open_session());
+    let guest = Fake::new(200 * 1024);
+    host.accept(guest.clone()).unwrap();
+    guest.say(&hello(None));
+    let mut now = 1;
+    let wanted = |f: &Fake| {
+        f.heard().into_iter().find_map(|m| match m {
+            ServerMsg::SnapshotWanted { transfer_id, tick } => Some((transfer_id, tick)),
+            _ => None,
+        })
+    };
+    // Until the session has reached the tick that the snapshot is of.
+    while now < 3_000 {
+        now += 50;
+        host.pump(now);
+    }
+    let (transfer_id, tick) = wanted(&donor).expect("the donor is asked");
+    let data = vec![4u8; MAX_SNAPSHOT_COMPRESSED_BYTES];
+    donor.say(&ClientMsg::SnapshotBegin {
+        transfer_id,
+        tick,
+        total_len: data.len() as u32,
+        hash: BlobHash::of(&data),
+    });
+    for (i, piece) in data.chunks(SNAPSHOT_CHUNK_BYTES).enumerate() {
+        donor.say(&ClientMsg::SnapshotChunk {
+            transfer_id,
+            offset: (i * SNAPSHOT_CHUNK_BYTES) as u32,
+            bytes: piece.to_vec(),
+        });
+    }
+    host.pump(now);
+    let start = received(&guest).1;
+    assert!(start < data.len(), "{start}");
+    for _ in 0..100 {
+        host.deliver_waiting(now, MUCH, MUCH);
+    }
+    assert_eq!(received(&guest).1, data.len());
+}

@@ -279,6 +279,8 @@ pub(crate) struct Conn {
     /// One completed outfit waiting for EnterSeat. An unannounced upload never
     /// enters shared history and never generates traffic to other connections.
     pub(crate) staged_skin: Option<(BlobHash, Vec<u8>)>,
+    /// Which of [`RoomCore::told`] this connection has, from its `Welcome` or since. 0: none.
+    pub(crate) lobby: u64,
 }
 
 impl Conn {
@@ -385,6 +387,8 @@ pub struct RoomCore {
     /// Every recorded desync: `(turn, connection)`.
     pub(crate) desyncs: Vec<(Turn, ConnId)>,
     finished_trial: Option<TrialReport>,
+    /// The last lobby state that anybody was sent, and its number. Delayed viewers have one of their own.
+    told: (u64, Option<LobbyState>),
 }
 
 impl RoomCore {
@@ -415,6 +419,7 @@ impl RoomCore {
             blob_bytes: 0,
             desyncs: Vec::new(),
             finished_trial: None,
+            told: (0, None),
         }
     }
 
@@ -732,6 +737,7 @@ impl RoomCore {
             blob_bytes: total_blob_bytes,
             desyncs: Vec::new(),
             finished_trial: None,
+            told: (0, None),
         })
     }
 
@@ -1355,6 +1361,7 @@ impl RoomCore {
             rejected_donors: Vec::new(),
             uploads: Vec::new(),
             staged_skin: None,
+            lobby: 0,
         }
     }
     fn hello(
@@ -1521,13 +1528,15 @@ impl RoomCore {
         resume_seq: Option<Seq>,
         out: &mut Vec<Out>,
     ) {
-        let seat = self.owned(from).next();
+        let seat = self.welcome_seat(from);
         let token = self.conns[pos].token.clone();
         let delayed = self.conns[pos].delayed;
         let lobby = if delayed {
             self.viewer_setup()
         } else {
-            self.lobby()
+            let (n, lobby) = self.numbered_lobby();
+            self.conns[pos].lobby = n;
+            lobby
         };
         let log_end = if delayed {
             self.delay.cutoff(now)
@@ -1587,7 +1596,8 @@ impl RoomCore {
             }
         }
         if self.conns[pos].watcher.is_none() {
-            self.broadcast_lobby_except(from, out);
+            // `from` has it from its `Welcome`.
+            self.broadcast_lobby(out);
         }
     }
 
@@ -1649,31 +1659,36 @@ impl RoomCore {
         self.broadcast_lobby(out);
     }
 
-    /// Relay rooms: if the admin seat has no owner or is out of the match, the lowest-indexed
-    /// connected human seat (preferring one still in play) becomes admin, and built-in bot seats
-    /// (`Easy` / `Tactical`) move to the new admin's connection. Returns `true` if `admin` or any
-    /// bot seat's owner changed.
+    /// Relay rooms: if the admin seat has no connected owner or is out of the match, the
+    /// lowest-indexed connected human seat still in play becomes admin. With nobody left in play, a
+    /// connected admin stays, and any other connected human only follows one who is gone. Built-in
+    /// bot seats (`Easy` / `Tactical`) go to the admin's connection. Returns `true` if `admin` or
+    /// any bot seat's owner changed.
     pub(crate) fn migrate_admin(&mut self, deadline_now: Option<u64>) -> bool {
-        let cur_admin = self.seats.get(usize::from(self.admin.0));
-        let cur_owner = cur_admin.and_then(|s| s.s.owner);
-        let cur_out = cur_admin.is_some_and(|s| s.out);
+        let conns = &self.conns;
+        // A seat can still name a connection that has been replaced.
+        let owner_here = |s: &Seat| {
+            let here = |id: &ConnId| conns.binary_search_by_key(id, |c| c.id).is_ok();
+            s.s.owner.filter(here)
+        };
+        let human_here = |s: &Seat| owner_here(s).is_some() && s.s.kind == SeatKind::Human;
+        let admin = usize::from(self.admin.0);
+        let cur_owner = self.seats.get(admin).and_then(owner_here);
+        let cur_out = self.seats.get(admin).is_some_and(|s| s.out);
         if cur_owner.is_some() && !cur_out {
             return false;
         }
         let next = self
             .seats
             .iter()
-            .position(|s| s.s.owner.is_some() && !s.out && s.s.kind == SeatKind::Human)
-            .or_else(|| {
-                self.seats.iter().position(|s| {
-                    s.s.owner.is_some() && s.s.owner != cur_owner && s.s.kind == SeatKind::Human
-                })
-            });
+            .position(|s| human_here(s) && !s.out)
+            .or(cur_owner.map(|_| admin))
+            .or_else(|| self.seats.iter().position(human_here));
         let Some(i) = next else {
             return false;
         };
         let new_admin = SeatId(i as u8); // < MAX_SEATS
-        let (owner, token) = (self.seats[i].s.owner, self.seats[i].token.clone());
+        let (owner, token) = (owner_here(&self.seats[i]), self.seats[i].token.clone());
         let mut changed = self.admin != new_admin;
         self.admin = new_admin;
         let active_seat = match &self.phase {
@@ -1682,8 +1697,8 @@ impl RoomCore {
         };
         let mut active_migrated = false;
         for (idx, s) in self.seats.iter_mut().enumerate() {
-            let owned_by_old_or_none =
-                s.s.owner.is_none() || (cur_owner.is_some() && s.s.owner == cur_owner);
+            let driver = owner_here(s);
+            let owned_by_old_or_none = driver.is_none() || driver == cur_owner;
             if matches!(s.s.kind, SeatKind::Bot(BotKind::Easy | BotKind::Tactical))
                 && owned_by_old_or_none
                 && s.s.owner != owner
@@ -1754,9 +1769,9 @@ impl RoomCore {
     }
 
     /// Refuses a message about a seat of one's own; while rows move it is only out of date.
-    fn not_your_seat(&self, from: ConnId, seat: SeatId, out: &mut Vec<Out>) {
+    fn not_your_seat(&mut self, from: ConnId, seat: SeatId, out: &mut Vec<Out>) {
         if self.row_just_moved(from, seat) {
-            out.push(Out::Send(from, ServerMsg::LobbyState(self.lobby())));
+            self.answer_with_lobby(from, out);
         } else {
             err(out, from, ErrorCode::NotAdmin);
         }
@@ -1906,12 +1921,26 @@ impl RoomCore {
         }
     }
 
-    pub(crate) fn owned(&self, conn: ConnId) -> impl Iterator<Item = SeatId> + '_ {
+    pub(crate) fn owned(&self, conn: ConnId) -> impl Iterator<Item = SeatId> + Clone + '_ {
         self.seats
             .iter()
             .enumerate()
             .filter(move |(_, s)| s.s.owner == Some(conn))
             .map(|(i, _)| SeatId(i as u8)) // < MAX_SEATS
+    }
+
+    /// The seat a connection is told is its own. A page can hold several players, some of them out of the
+    /// match, and drive bots in earlier seats.
+    pub(crate) fn welcome_seat(&self, conn: ConnId) -> Option<SeatId> {
+        let seat = |s: &SeatId| &self.seats[usize::from(s.0)];
+        let mut players = self
+            .owned(conn)
+            .filter(|s| seat(s).s.kind == SeatKind::Human);
+        let first = players.clone().next();
+        players
+            .find(|s| !seat(s).out)
+            .or(first)
+            .or_else(|| self.owned(conn).next())
     }
 
     pub(crate) fn owns(&self, conn: ConnId, seat: SeatId) -> bool {
@@ -1933,17 +1962,34 @@ impl RoomCore {
         }
     }
 
-    pub(crate) fn broadcast_lobby(&self, out: &mut Vec<Out>) {
-        self.broadcast(&ServerMsg::LobbyState(self.lobby()), out);
+    /// The lobby state as it is now. It has a new number if it differs from the last one.
+    pub(crate) fn numbered_lobby(&mut self) -> (u64, LobbyState) {
+        let lobby = self.lobby();
+        if self.told.1.as_ref() != Some(&lobby) {
+            self.told = (self.told.0 + 1, Some(lobby.clone()));
+        }
+        (self.told.0, lobby)
     }
 
-    pub(crate) fn broadcast_lobby_except(&self, except: ConnId, out: &mut Vec<Out>) {
-        let msg = ServerMsg::LobbyState(self.lobby());
-        for c in &self.conns {
-            if c.id != except && !c.delayed {
-                out.push(Out::Send(c.id, msg.clone()));
+    /// The lobby state, to everybody who doesn't have it yet. Delayed viewers get theirs in
+    /// [`Self::page_delayed`], where the same one again means that the trial is over.
+    pub(crate) fn broadcast_lobby(&mut self, out: &mut Vec<Out>) {
+        let (n, lobby) = self.numbered_lobby();
+        for c in &mut self.conns {
+            if !c.delayed && c.lobby != n {
+                c.lobby = n;
+                out.push(Out::Send(c.id, ServerMsg::LobbyState(lobby.clone())));
             }
         }
+    }
+
+    /// The answer to a press that came too late. It goes out even if nothing in it is new.
+    fn answer_with_lobby(&mut self, to: ConnId, out: &mut Vec<Out>) {
+        let (n, lobby) = self.numbered_lobby();
+        if let Some(i) = self.conn_index(to) {
+            self.conns[i].lobby = n;
+        }
+        out.push(Out::Send(to, ServerMsg::LobbyState(lobby)));
     }
 
     fn append(&mut self, entry: LogEntry, out: &mut Vec<Out>) {
@@ -2046,7 +2092,7 @@ impl RoomCore {
             }
             LobbyOp::SetTeam { seat, team } => {
                 if self.row_just_moved(from, seat) {
-                    out.push(Out::Send(from, ServerMsg::LobbyState(self.lobby())));
+                    self.answer_with_lobby(from, out);
                     return;
                 }
                 let Some(s) = self.seats.get_mut(usize::from(seat.0)) else {
@@ -2143,7 +2189,7 @@ impl RoomCore {
                     return err(out, from, ErrorCode::NotAdmin);
                 }
                 if self.row_just_moved(from, seat) {
-                    out.push(Out::Send(from, ServerMsg::LobbyState(self.lobby())));
+                    self.answer_with_lobby(from, out);
                     return;
                 }
                 let removed = self.remove_lobby_seat(i, now, Some(from));

@@ -1079,6 +1079,17 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             let mut scrollable = false;
             if compact {
                 scrollable = configure_compact_region(screen_str, r.name, &mut rnode);
+                if is_match {
+                    let bar = casting::PhoneBar::plan(ctx.usable_viewport().x);
+                    match r.name {
+                        "dock" => {
+                            rnode.left = Val::Px(bar.left);
+                            rnode.right = Val::Px(bar.right);
+                        }
+                        "actions" => rnode.width = Val::Px(bar.action),
+                        _ => {}
+                    }
+                }
                 if is_match
                     && r.name == "watch"
                     && snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id())
@@ -3979,6 +3990,7 @@ fn spawn_spell_caption(rg: &mut ChildSpawnerCommands, ctx: &BuildCtx, spell: &Ui
 }
 
 /// CompactTouch bottom-right `Pass` (`84×44`, 2-tap confirm) + `Swift` (`84×50`) cluster (§3.6).
+/// Both are narrower where the spells need the room ([`casting::PhoneBar`]).
 fn spawn_hud_actions_compact(
     rg: &mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -3987,6 +3999,7 @@ fn spawn_hud_actions_compact(
     live: Option<Layer>,
 ) {
     let t = ctx.theme;
+    let bar = casting::PhoneBar::plan(ctx.usable_viewport().x);
     let find = |wanted: &str| {
         items
             .iter()
@@ -4015,7 +4028,7 @@ fn spawn_hud_actions_compact(
         };
         let mut e = rg.spawn((
             Node {
-                width: Val::Px(84.0),
+                width: Val::Px(bar.action),
                 height: Val::Px(44.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
@@ -4076,12 +4089,12 @@ fn spawn_hud_actions_compact(
             .with_color(Color::WHITE.with_alpha(alpha));
         let mut e = rg.spawn((
             Node {
-                width: Val::Px(84.0),
+                width: Val::Px(bar.action),
                 height: Val::Px(50.0),
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                padding: UiRect::axes(Val::Px(bar.action_padding()), Val::Px(2.0)),
                 border: UiRect::all(Val::Px(if ready { 2.0 } else { 1.0 })),
                 ..default()
             },
@@ -4111,7 +4124,7 @@ fn spawn_hud_actions_compact(
             b.spawn((
                 Text::new(short),
                 TextLayout::no_wrap(),
-                t.body_font_px(if short.len() >= 10 { 11.5 } else { 13. }),
+                t.body_font_px(bar.swift_px(short)),
                 TextColor(if ready {
                     t.parchment
                 } else {
@@ -5891,10 +5904,13 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                 continue;
             }
             let pl = layout::place_modal(id);
-            buckets
-                .entry(pl.region)
-                .or_default()
-                .push((pl.order, id, n));
+            // The codes fill a phone's window. What went wrong stands above its buttons and never scrolls away.
+            let region = if compact && s.starts_with("err.p2p.") {
+                "alert"
+            } else {
+                pl.region
+            };
+            buckets.entry(region).or_default().push((pl.order, id, n));
         }
         for v in buckets.values_mut() {
             v.sort_by(|a, b| {
@@ -6008,6 +6024,7 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                 for (name, dir) in [
                     ("tabs", FlexDirection::Row),
                     ("body", FlexDirection::Column),
+                    ("alert", FlexDirection::Column),
                     ("footer", FlexDirection::Row),
                 ] {
                     let Some(items) = buckets.get(name) else {
@@ -6044,7 +6061,10 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         } else {
                             8.0
                         }),
-                        flex_wrap: if settings_footer || (scrolls && !wrap_row_body) {
+                        flex_wrap: if settings_footer
+                            || name == "alert"
+                            || (scrolls && !wrap_row_body)
+                        {
                             FlexWrap::NoWrap
                         } else {
                             FlexWrap::Wrap

@@ -776,7 +776,8 @@ fn party_channel(
     hello_timeout: Duration,
     shares: Shares,
 ) -> (PartyChanTransport, PartySocketEnds) {
-    let (t, ends) = channel_with_limits(wake, shares, party_limits(hello_timeout));
+    let (t, ends) =
+        channel_with_limits(Arc::clone(&wake), wake, shares, party_limits(hello_timeout));
     (t, PartySocketEnds(ends))
 }
 

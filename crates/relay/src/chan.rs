@@ -156,15 +156,22 @@ pub struct SocketEnds {
     out: Arc<Output>,
     // Declared after `inbound` so the channel closes before the host is woken.
     wake: WakeOnDrop,
+    /// There is space again for what waits. The host's own writing must not count as news for it.
+    written: Arc<Notify>,
 }
 pub fn channel(wake: Arc<Notify>) -> (ChanTransport, SocketEnds) {
-    channel_for(wake, Shares::default())
+    channel_for(wake, Arc::default(), Shares::default())
 }
-pub(crate) fn channel_for(wake: Arc<Notify>, shares: Shares) -> (ChanTransport, SocketEnds) {
-    channel_with_limits(wake, shares, ROOM_LIMITS)
+pub(crate) fn channel_for(
+    wake: Arc<Notify>,
+    written: Arc<Notify>,
+    shares: Shares,
+) -> (ChanTransport, SocketEnds) {
+    channel_with_limits(wake, written, shares, ROOM_LIMITS)
 }
 pub(crate) fn channel_with_limits(
     wake: Arc<Notify>,
+    written: Arc<Notify>,
     shares: Shares,
     limits: Limits,
 ) -> (ChanTransport, SocketEnds) {
@@ -191,6 +198,7 @@ pub(crate) fn channel_with_limits(
             in_control: Arc::new(Semaphore::new(limits.in_control)),
             out,
             wake: WakeOnDrop(wake),
+            written,
         },
     )
 }
@@ -270,7 +278,17 @@ impl Transport for ChanTransport {
     }
 }
 impl SocketEnds {
-    async fn deliver(&self, ev: TransportEvent) -> bool {
+    /// Plays the socket in a test: writes everything that waits, says so and returns it.
+    #[cfg(test)]
+    pub(crate) fn write_all(&self) -> Vec<Vec<u8>> {
+        let frames = std::mem::take(&mut self.out.lock().frames);
+        let written: Vec<_> = frames.into_iter().map(|f| f.value).collect();
+        if !written.is_empty() {
+            self.written.notify_one();
+        }
+        written
+    }
+    pub(crate) async fn deliver(&self, ev: TransportEvent) -> bool {
         let len = match &ev {
             TransportEvent::Message(bytes) => bytes.len(),
             _ => 0,
@@ -387,7 +405,7 @@ impl SocketEnds {
                         let result=tokio::time::timeout(WRITE_TIMEOUT,ws.send(Message::Binary(value.into()))).await;
                         drop((_local,_pool,_address,_control));
                         if !matches!(result,Ok(Ok(()))){return;}
-                        if large || self.out.lock().frames.len()==self.out.limits.queue/8{self.wake.0.notify_one();}
+                        if large || self.out.lock().frames.len()==self.out.limits.queue/8{self.written.notify_one();}
                     }
                     None=>return close_gracefully(ws).await,
                 }
@@ -490,7 +508,8 @@ mod tests {
     #[test]
     fn party_capacity_accounts_for_pending_bytes() {
         let (mut t, _s) = channel_with_limits(
-            Arc::new(Notify::new()),
+            Arc::default(),
+            Arc::default(),
             Shares::default(),
             party_limits(FIRST_MESSAGE_TIMEOUT),
         );
@@ -638,6 +657,53 @@ mod socket_tests {
     }
 
     #[test]
+    fn a_written_frame_is_no_news_for_the_room() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (wake, written) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let (mut t, ends) = channel_for(Arc::clone(&wake), Arc::clone(&written), Shares::default());
+        let ends = Arc::new(Mutex::new(Some(ends)));
+        let app = Router::new().route(
+            "/",
+            get(move |upgrade: WebSocketUpgrade| {
+                let ends = ends.lock().unwrap().take().unwrap();
+                async move { upgrade.on_upgrade(move |ws| ends.run(ws)) }
+            }),
+        );
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = runtime.spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let mut peer = net::WsNative::connect(&format!("ws://{addr}/"));
+        let hears = |n: &Notify, ms| {
+            let soon = Duration::from_millis(ms);
+            let heard = runtime.block_on(async { tokio::time::timeout(soon, n.notified()).await });
+            heard.is_ok()
+        };
+        assert!(hears(&wake, 5_000), "the connection opens");
+        // A small one, then large ones.
+        for len in [100, 4096, 60 * 1024] {
+            t.send(&vec![1; len]).unwrap();
+            let end = Instant::now() + Duration::from_secs(5);
+            while !matches!(peer.poll(), Some(TransportEvent::Message(b)) if b.len() == len) {
+                assert!(Instant::now() < end, "{len} bytes");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(hears(&written, 200), len >= 4096, "{len} bytes");
+        }
+        assert!(!hears(&wake, 50), "only what the other end says counts");
+        peer.send(&[1]).unwrap();
+        assert!(hears(&wake, 5_000));
+        server.abort();
+    }
+
+    #[test]
     fn room_capacity_inbound_backpressure_ends_when_polled() {
         tokio::runtime::Builder::new_current_thread()
             .enable_time()
@@ -732,7 +798,7 @@ mod share_tests {
         )
     }
     fn connect(h: &mut RoomHost<ChanTransport>, accounts: &Accounts, ip: IpAddr) -> SocketEnds {
-        let (t, s) = channel_for(Arc::default(), accounts.shares(Some(ip)));
+        let (t, s) = channel_for(Arc::default(), Arc::default(), accounts.shares(Some(ip)));
         h.accept(t).unwrap();
         s
     }
@@ -989,6 +1055,7 @@ mod usage_tests {
         let mut party: Vec<_> = (0..1000)
             .map(|_| {
                 channel_with_limits(
+                    Arc::default(),
                     Arc::default(),
                     Shares::default(),
                     party_limits(FIRST_MESSAGE_TIMEOUT),
