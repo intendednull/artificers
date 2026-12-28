@@ -5908,7 +5908,7 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
             // What went wrong stands above the window's buttons. The fields fill a phone's window, so there it
             // never scrolls away. On a desktop it wraps instead of widening every field with it.
             let above_buttons = ["err.p2p.", "err.create.", "err.join."];
-            let region = if above_buttons.iter().any(|e| s.starts_with(e)) {
+            let region = if compact && above_buttons.iter().any(|e| s.starts_with(e)) {
                 "alert"
             } else {
                 pl.region
