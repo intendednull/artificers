@@ -7994,6 +7994,65 @@ pub(crate) mod tests {
         assert!(build_failure_reason("resolve: BadBlob").contains("failed to load"));
     }
 
+    /// The running match, the room and the HUD all have to agree, on the second rematch as well.
+    #[test]
+    fn a_local_rematch_keeps_the_way_a_live_trial_is_played() {
+        use ui::model::live_mode::{LiveMode, WORDS, lives};
+        for w in &WORDS {
+            let mut c = Core::with_mode(Mode::Real);
+            click(&mut c, "station.hub.simulator");
+            click(&mut c, "btn.title.quick_duel");
+            c.tick(16);
+            c.act(UiAction::Select {
+                id: QaId::parse("select.lobby.play_style").unwrap(),
+                option: w.name.into(),
+            });
+            click(&mut c, "btn.lobby.toggle_ready");
+            click(&mut c, "btn.lobby.start_match");
+            c.tick(16);
+            let mut seeds = Vec::new();
+            for round in 0..3 {
+                let what = format!("{} match {round}", w.name);
+                assert_eq!(screen(&c), "screen.match_hud", "{what}");
+                let (config, seed) = with_net(|n| {
+                    let init = n.init.borrow();
+                    init.as_ref().map(|i| (i.config.clone(), i.seed))
+                })
+                .flatten()
+                .expect("a running match");
+                assert_eq!(LiveMode::of(&config), Some(w.mode), "{what}");
+                let room = &c.shell.model.room().expect("the room").lobby.config;
+                assert_eq!(LiveMode::of(room), Some(w.mode), "{what}");
+                let each: Vec<_> = with_net(|n| {
+                    let sim = n.sim().expect("a world");
+                    let all = sim.artificers();
+                    all.iter()
+                        .map(|a| sim.live_life(a.id).unwrap().lives)
+                        .collect()
+                })
+                .unwrap();
+                assert_eq!(each, vec![lives(&config); 2], "{what}");
+                let shown = val(&c, "hud.round.counter");
+                assert_eq!(shown, Some(format!("{} lives", lives(&config))), "{what}");
+                seeds.push(seed);
+
+                click(&mut c, "btn.hud.pause");
+                click(&mut c, "btn.pause.forfeit");
+                click(&mut c, "btn.forfeit.confirm");
+                for _ in 0..200 {
+                    c.tick(16);
+                    if modals(&c).iter().any(|m| m == "modal.post_match") {
+                        break;
+                    }
+                }
+                click(&mut c, "btn.post.rematch");
+                c.tick(16);
+            }
+            seeds.dedup();
+            assert_eq!(seeds.len(), 3, "every match is a new one");
+        }
+    }
+
     #[test]
     fn local_quick_duel_rematch_starts_fresh_match_in_one_click() {
         // MF-P1-3 regression: Quick Duel with custom rules (Unlimited timer) & non-default map
