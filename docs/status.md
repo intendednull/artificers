@@ -25,7 +25,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **For developers:** a release with a new simulation or new content must raise the protocol number; a test asks for it (`crates/harness/tests/versions.rs`).
 - **Cost of the ropes and the glint:** 0.3 to 0.9 ms more per picture, of about 31 ms, at 640x360 in Chromium slowed down to a sixth, old and new page in turns on one runner. The world stood still, without a fight.
 - **Checks:** every part was reviewed by Gemini 4 Neon, the relay's part of giving up also by a second Opus reader. The tests for giving up, for outdated pages and for a lost seat fail without their fixes. The first version of this update was not released, because the play-through found that an outdated page in a party forgot its seat.
-  The full checks and a play-through run on all parts together; a later docs commit gives the results. Not tested: real phones and other browsers than Chromium.
+  The full release checks passed on `409a7fc9` (run 52320495021), all eleven browser suites included. The same commit was played in Chromium on desktop and at 640x360: ropes and glint on seven maps, a map download and joining late, a match in turns, a Live Trial, and an outdated page in a lobby and a match, with and without a party.
+  Not tested: real phones, other browsers than Chromium, a host who leaves the lobby while somebody takes over, and New Room with a map of one's own. Later commits add docs only.
 
 **On top of v0.46.0 on the server** (same `sim_id` and protocol, so no tag):
 
@@ -850,6 +851,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **A reload after giving up in turns shows the spell bar and "Catching up…" for some seconds** (2026-12-28, seen in a browser) before the summary returns.
 - **The host of a direct connection isn't told about different versions** (2026-12-28, seen in a browser). The guest reads that both should reload; the host reads "Could not connect (NAT/ICE timeout). Try again". The host's page would have to learn why its room refused the guest.
 - **In Crown Hunt nothing says which cast stole a life or when the lead changed** (2026-12-28), neither the cast log nor the end of a trial. In a trial with six seats somebody who did nothing won.
+- **The thin line round a damaged piece follows its original shape** (2026-12-28, seen in a browser). When the aim touches the rope of a piece that is already partly destroyed, the line still runs round the missing part. `outline` in `crates/client/src/ropes/glint.rs` would have to look at the cells that are left.
 - **Wood put in place of a cut rope looks like rope to somebody who joins later** (2026-12-28). The page draws what holds a hanging piece as hemp, and it knows about a cut only if it saw it. A page that joins, reloads or jumps ahead in a replay sees wood where the map has rope and draws hemp, though cutting it may bring nothing down. The simulation knows which support cells are left after a fall (`ropes` in `sim/rig.rs`), but shows them to nobody.
 - **The knockouts and stolen lives in the anonymous counts come from one player's page and can be faked** (2026-12-28). They are fine for trends, not as proof.
 - **The lobby's map box can stand 6 px past its frame at 640x360 with cutouts** (2026-12-28), when "The Drowned Apothecary" is written out beside a long name for the second Live mode.
