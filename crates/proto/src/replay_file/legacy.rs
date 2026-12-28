@@ -1,10 +1,98 @@
-//! ARRP 1 predates spell titles. Decode its exact layout once, including
-//! seats embedded inside control messages. No retry on malformed input.
+//! ARRP 1 predates spell titles, ARRP 2 the choice of Live Trial rules. Decode
+//! their exact layouts once, for ARRP 1 including seats embedded inside control
+//! messages. No retry on malformed input.
 use super::*;
 use sim::{
     MatchStart, STANDARD_SLOTS, SeatStart, SpellRef, TombstoneMask, ULTIMATE_SLOTS, UtilityId,
     init::repair_legacy_text,
 };
+
+/// [`MatchConfig`] up to ARRP 2. Every Live Trial then played the standard rules.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
+struct Config {
+    mode: MatchMode,
+    hp: u16,
+    phase_ticks: sim::PhaseTicks,
+    sudden_death: sim::SuddenDeath,
+    gravity: sim::GravityPreset,
+    wind: sim::WindPreset,
+    round_limit: u16,
+}
+
+impl Config {
+    fn upgrade(self) -> MatchConfig {
+        MatchConfig {
+            mode: self.mode,
+            hp: self.hp,
+            phase_ticks: self.phase_ticks,
+            sudden_death: self.sudden_death,
+            gravity: self.gravity,
+            wind: self.wind,
+            round_limit: self.round_limit,
+            live_rules: sim::LiveRules::Standard,
+        }
+    }
+}
+
+/// ARRP 2: today's layout but for the match config. Starts inside the log are
+/// illegal in every format, so only the one at the head needs the old layout.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
+pub(super) struct NamedFile {
+    sim_version: u32,
+    content_hash: u64,
+    summary: ReplaySummary,
+    replay: NamedReplay,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
+struct NamedReplay {
+    sim_id: u64,
+    start: NamedStart,
+    blobs: Vec<(BlobHash, Vec<u8>)>,
+    log: Vec<LogEntry>,
+    turn_hashes: Vec<crate::TurnHash>,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
+struct NamedStart {
+    seed: u64,
+    config: Config,
+    level: BlobHash,
+    seats: Vec<SeatStart>,
+}
+
+impl NamedFile {
+    pub(super) fn upgrade(self) -> ReplayFile {
+        let NamedReplay {
+            sim_id,
+            start,
+            blobs,
+            log,
+            turn_hashes,
+        } = self.replay;
+        ReplayFile {
+            sim_version: self.sim_version,
+            content_hash: self.content_hash,
+            summary: self.summary,
+            replay: Replay {
+                sim_id,
+                start: MatchStart {
+                    seed: start.seed,
+                    config: start.config.upgrade(),
+                    level: start.level,
+                    seats: start.seats,
+                },
+                blobs,
+                log,
+                turn_hashes,
+            },
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(Serialize))]
@@ -29,7 +117,7 @@ struct OldReplay {
 #[cfg_attr(test, derive(Serialize))]
 struct Start {
     seed: u64,
-    config: MatchConfig,
+    config: Config,
     level: BlobHash,
     seats: Vec<UnnamedSeat>,
 }
@@ -126,7 +214,7 @@ impl Start {
             .collect();
         MatchStart {
             seed: self.seed,
-            config: self.config,
+            config: self.config.upgrade(),
             level: self.level,
             seats,
         }
@@ -264,5 +352,37 @@ mod tests {
         assert!(!start.spellbook.has_spell_names());
         assert_eq!(*at, Some((15, 20)));
         validate_replay_structure(&upgraded).unwrap();
+    }
+
+    /// A replay saved before the choice of Live Trial rules opens with everything in it.
+    #[test]
+    fn a_named_replay_without_live_rules_keeps_everything_else() {
+        let bytes =
+            include_bytes!("../../../../tests/replays/legacy/sim41-crystal-conduit.artreplay");
+        assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), NAMED_FORMAT);
+        let body = &bytes[REPLAY_HEADER_LEN..bytes.len() - REPLAY_TRAILER_LEN];
+        let old: NamedFile = postcard::from_bytes(body).unwrap();
+        assert_eq!(
+            postcard::to_allocvec(&old).unwrap(),
+            body,
+            "the exact layout"
+        );
+        let (entries, seats) = (old.replay.log.len(), old.replay.start.seats.len());
+        let file = decode_budgeted_body(NAMED_FORMAT, body, MAX_REPLAY_DECODE_BYTES).unwrap();
+        assert_eq!(
+            file.replay.start.config.live_rules,
+            sim::LiveRules::Standard
+        );
+        assert_eq!(
+            (file.replay.log.len(), file.replay.start.seats.len()),
+            (entries, seats)
+        );
+        validate_replay_structure(&file).unwrap();
+        // What it is saved as now holds the same match.
+        let again = encode_replay_file(&file).unwrap();
+        assert_eq!(u16::from_le_bytes([again[4], again[5]]), REPLAY_FILE_FORMAT);
+        let body = &again[REPLAY_HEADER_LEN..again.len() - REPLAY_TRAILER_LEN];
+        let read = decode_budgeted_body(REPLAY_FILE_FORMAT, body, MAX_REPLAY_DECODE_BYTES);
+        assert_eq!(read, Ok(file));
     }
 }

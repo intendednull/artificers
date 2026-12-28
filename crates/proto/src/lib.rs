@@ -46,8 +46,8 @@ pub use room::{
 /// Seat ids and wire-embedded sim input/config types re-exported so `net`, `relay` and tools can
 /// construct and inspect wire messages without depending directly on `sim` (tech §1).
 pub use sim::{
-    Act, BlobHash, MatId, MatchConfig, MatchMode, MatchStart, Outcome, SandboxOp, SeatId,
-    SeatStart, Spellbook, TeamId, TickInput, TombstoneMask, buttons,
+    Act, BlobHash, LiveRules, MatId, MatchConfig, MatchMode, MatchStart, Outcome, SandboxOp,
+    SeatId, SeatStart, Spellbook, TeamId, TickInput, TombstoneMask, buttons,
 };
 
 /// Bumped on any wire-format change. `Hello` carries it.
