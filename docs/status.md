@@ -819,6 +819,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **In Crown Hunt nothing says which cast stole a life or when the lead changed** (2026-12-28), neither the cast log nor the end of a trial. In a trial with six seats somebody who did nothing won.
+- **Nothing tells a new player that a rope can be cut** (2026-12-28). In the Foundry it is a few brown pixels between gold links.
+- **The knockouts and stolen lives in the anonymous counts come from one player's page and can be faked** (2026-12-28). They are fine for trends, not as proof.
 - **Gust Wave covers part of the seventh spell on the smallest phones with cutouts** (2026-12-28). At 640x360 with 59 px on both sides it lies over 18 of the button's 44 px.
 - **Whoever gave up in a Live Trial still reads "the match goes on"** minutes after the trial has ended (2026-12-28).
 - **The mist's warm-up fits only maps 512 wide** (2026-12-27, measured). It runs behind the Lab, 512x288. Software drawing compiles the mist's shader again for a texture whose width isn't a power of two, so a page stops once at its first mist on the two maps of 768x432:
