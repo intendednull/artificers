@@ -8,7 +8,12 @@ export RELAY_BIN=$PWD/out/relay RELAY_STATIC_DIR=$PWD/out/dist ARTIFICERS_NO_AUD
 "${XVFB:-Xvfb}" :88 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & display=$!
 sleep 2
 first=(--seat "host=$out/host@1280x720"); [[ $story != visit ]] || { first=(); export RELAY_ORIGIN=https://artificers.fly.dev; }   # the live page, once
-more=(); [[ $story != watch && $story != halfhour && $story != look2 && $story != look3 && $story != livewatch && $story != scout2 && $story != second* && $story != third* && $story != fourth* ]] || more=(--seat "theo=$out/theo@1280x720" --seat "ada=$out/ada@390x844" --cold theo --cold ada)
+more=(); [[ $story != watch && $story != halfhour && $story != look2 && $story != look3 && $story != livewatch && $story != scout2 && $story != second* && $story != third* && $story != fourth* && $story != v45* ]] || more=(--seat "theo=$out/theo@1280x720" --seat "ada=$out/ada@390x844" --cold theo --cold ada)
+if [[ $story == v45old ]]; then   # the old server and the old page first
+  export OUT45=$PWD/out45 RELAY_ORIGIN=http://127.0.0.1:18080; mkdir -p out45; ln -sfn ../out out45/new; ln -sfn ../old out45/old; chmod +x old/relay
+  RELAY_ADDR=127.0.0.1:18080 RELAY_INTERNAL_ADDR=127.0.0.1:18090 RELAY_MACHINE_ID=m-a RELAY_STATIC_DIR=$PWD/old/dist old/relay & echo $! > out45/relay.pid
+  first=(--seat "host=$out/host@1280x720" --cold host)
+fi
 node scripts/qa-seat.mjs "${first[@]}" --seat "nina=$out/nina@360x800" --cold nina "${more[@]}" >"$out/seats.log" 2>&1 & seats=$!
 trap 'kill $seats $display 2>/dev/null || true' EXIT
 for _ in $(seq 150); do grep -q 'qa-seat: ready' "$out/seats.log" && break; kill -0 $seats || { cat "$out/seats.log"; exit 1; }; sleep 2; done

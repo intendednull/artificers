@@ -892,6 +892,15 @@ class QaSeat {
     if (!match) {
       throw new Error(`select ${id} has no option ${JSON.stringify(optionLabel)} (options: ${opts.map((o) => o.label).join(', ')})`);
     }
+    if (id === 'select.lobby.map') {   // the pages of the map picker, turned as a player does
+      const index = opts.findIndex(o => o.label === match.label);
+      for (let k = 0; k < 12 && !match.rect; k++) {
+        const v = await this.view(), c = v.arena_picker?.controls?.[index < v.arena_picker.start ? 'Prev' : 'Next'];
+        if (!c) break;
+        await this.pointerClick(centerOf(c)); await sleep(120);
+        match = (await this.options(id))[index];
+      }
+    }
     if (!match.enabled) throw new Error(`select ${id} option ${JSON.stringify(match.label)} is disabled`);
     if (!match.rect) throw new Error(`select ${id} option ${JSON.stringify(match.label)} has no on-screen rect`);
     await this.pointerClick(centerOf(match.rect));
