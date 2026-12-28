@@ -136,6 +136,53 @@ pub enum Modal {
     Codex,
 }
 
+/// What shows a message, and hides it when it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owner {
+    Screen(Screen),
+    Modal(Modal),
+}
+
+/// How long an error may be, in characters. The layout tests draw one of this length wherever it belongs, so a
+/// longer one has not been seen to fit.
+pub fn message_limit(id: &str) -> usize {
+    match id {
+        "err.lobby.cannot_start" => 112,
+        "err.controls.conflict" => 120,
+        _ if id.starts_with("err.p2p.") || id.starts_with("err.import.") => 96,
+        _ if id.starts_with("err.craft.") => 72,
+        _ => 80,
+    }
+}
+
+/// Where an error belongs. One that belongs nowhere is never seen, and the layout tests say so.
+fn message_owners(id: &str) -> &'static [Owner] {
+    use Owner::{Modal as M, Screen as S};
+    match id {
+        "err.canvas.import_failed" | "err.wardrobe.import_failed" | "err.anvil.import_failed" => {
+            return &[M(Modal::ImportCode)];
+        }
+        "err.canvas.dimensions" => {
+            return &[M(Modal::CanvasSize)];
+        }
+        _ => {}
+    }
+    match id.split('.').nth(1).unwrap_or("") {
+        "create" => &[M(Modal::LobbyCreate)],
+        "join" => &[M(Modal::LobbyJoin)],
+        "p2p" => &[M(Modal::P2pHost), M(Modal::P2pJoin)],
+        "import" => &[M(Modal::ImportCode)],
+        "lobby" => &[S(Screen::LobbyRoom)],
+        "canvas" => &[S(Screen::WorldCanvas)],
+        "wardrobe" => &[S(Screen::PixelWardrobe)],
+        "anvil" => &[M(Modal::Anvil)],
+        "craft" => &[S(Screen::Spellcraft)],
+        "party" => &[M(Modal::Party)],
+        "controls" => &[M(Modal::Settings)],
+        _ => &[],
+    }
+}
+
 impl Modal {
     pub fn id(self) -> FixedId {
         match self {
@@ -246,6 +293,8 @@ pub struct UiModel {
     profile: profile::Panel,
     visit: welcome::Visit,
     toasts: Vec<(QaId, String, u32)>,
+    /// A message that a layout test asked for ([`UiModel::stage_message`]).
+    staged: Option<(QaId, String)>,
     /// The server speaks another version than this page. The Lab says so until the page is reloaded.
     outdated: bool,
     /// It refused this page for a room, so no relay room is offered until then.
@@ -340,6 +389,7 @@ impl UiModel {
             visit: Default::default(),
             profile_name: format!("Artificer-{:04}", profile_seed % 10_000),
             toasts: Vec::new(),
+            staged: None,
             outdated: false,
             rooms_refused: false,
             can_reload: cfg!(target_arch = "wasm32"),
@@ -448,8 +498,15 @@ impl UiModel {
         if notices.is_empty() {
             self.errs.remove(&ids::ERR_CONTROLS_CONFLICT.id());
         } else {
-            self.errs
-                .insert(ids::ERR_CONTROLS_CONFLICT.id(), notices.join("; "));
+            // The table shows every key as it is now. The first line says why, the rest is a number.
+            let more = match notices.len() - 1 {
+                0 => String::new(),
+                n => format!(" · {n} more"),
+            };
+            self.errs.insert(
+                ids::ERR_CONTROLS_CONFLICT.id(),
+                format!("{}{more}", notices[0]),
+            );
         }
     }
     /// Tolerantly loads persisted `artificers.audio.v1` JSON into the active audio settings.
@@ -2145,6 +2202,25 @@ impl UiModel {
                 v.put(id.clone(), err_node(msg));
             }
         }
+        if let Some((id, msg)) = &self.staged
+            && !msg.is_empty()
+        {
+            v.put(id.clone(), err_node(msg));
+        }
+        #[cfg(debug_assertions)]
+        for (id, n) in v
+            .nodes
+            .iter()
+            .filter(|(id, _)| id.as_str().starts_with("err."))
+        {
+            let long = n.label.chars().count();
+            let most = message_limit(id.as_str());
+            debug_assert!(
+                long <= most,
+                "{id:?} has {long} characters, at most {most}: {}",
+                n.label
+            );
+        }
         UiSnapshot {
             active_screen: self.screen.id().id(),
             open_modals: if modal.is_some() {
@@ -2200,36 +2276,43 @@ impl UiModel {
     }
 
     fn err_owner_visible(&self, id: &QaId, v: &View) -> bool {
-        let owner = match id.as_str().split('.').nth(1).unwrap_or("") {
-            "create" => ids::MODAL_LOBBY_CREATE,
-            "join" => ids::MODAL_LOBBY_JOIN,
-            "p2p" => {
-                return v.nodes.contains_key(&ids::MODAL_P2P_HOST.id())
-                    || v.nodes.contains_key(&ids::MODAL_P2P_JOIN.id());
-            }
-            "import" => ids::MODAL_IMPORT_CODE,
-            "lobby" => ids::SCREEN_LOBBY_ROOM,
-            "canvas" if id.as_str() == "err.canvas.import_failed" => ids::MODAL_IMPORT_CODE,
-            "canvas" => ids::SCREEN_WORLD_CANVAS,
-            "wardrobe" if id.as_str() == "err.wardrobe.import_failed" => ids::MODAL_IMPORT_CODE,
-            "wardrobe" => ids::SCREEN_PIXEL_WARDROBE,
-            "anvil" if id.as_str() == "err.anvil.import_failed" => ids::MODAL_IMPORT_CODE,
-            "anvil" => ids::MODAL_ANVIL,
-            "craft" => ids::SCREEN_SPELLCRAFT,
-            "party" => ids::MODAL_PARTY,
-            "controls" => {
-                return self.settings_tab == 3
-                    && self.layout == crate::LayoutMode::Desktop
-                    && v.nodes.contains_key(&ids::MODAL_SETTINGS.id());
-            }
-            _ => return false,
-        };
-        // Screen-owned errors only show when no modal covers the screen.
-        if owner.0.starts_with("screen.") {
-            self.modals.is_empty() && self.screen.id() == owner
-        } else {
-            v.nodes.contains_key(&owner.id())
+        // The rebind table is on desktops only.
+        if *id == ids::ERR_CONTROLS_CONFLICT.id()
+            && (self.settings_tab != 3 || self.layout != crate::LayoutMode::Desktop)
+        {
+            return false;
         }
+        message_owners(id.as_str()).iter().any(|owner| match owner {
+            // Screen-owned errors only show when no modal covers the screen.
+            Owner::Screen(screen) => self.modals.is_empty() && self.screen == *screen,
+            Owner::Modal(modal) => v.nodes.contains_key(&modal.id().id()),
+        })
+    }
+
+    /// For the layout tests: goes to the `nth` place where the error `id` belongs and shows `text` there, as if
+    /// it had happened. `false` if there is no such place. The room of a lobby must exist already.
+    pub fn stage_message(&mut self, id: &QaId, nth: usize, text: &str) -> bool {
+        self.bump_view();
+        self.staged = None;
+        let Some(owner) = message_owners(id.as_str()).get(nth) else {
+            return false;
+        };
+        self.modals.clear();
+        self.toasts.clear();
+        match *owner {
+            Owner::Screen(screen) => self.screen = screen,
+            Owner::Modal(modal) => {
+                self.screen = match modal {
+                    Modal::Anvil => Screen::Spellcraft,
+                    Modal::CanvasSize => Screen::WorldCanvas,
+                    _ => Screen::Title,
+                };
+                self.settings_tab = if modal == Modal::Settings { 3 } else { 0 };
+                self.modals.push(modal);
+            }
+        }
+        self.staged = Some((id.clone(), text.to_owned()));
+        true
     }
 
     fn view_title(&self, v: &mut View) {

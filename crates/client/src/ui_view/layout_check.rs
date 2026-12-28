@@ -739,6 +739,146 @@ fn errors_stand_whole_inside_their_window() {
     }
 }
 
+/// Every error in the registry, wherever it belongs, as long as it may be: it wraps inside the screen and its
+/// window, nothing cuts it, it covers nothing that can be used, and nothing changes its width for it. A new
+/// error or window needs no test of its own. Whatever is wrong is listed at once.
+#[test]
+fn every_error_fits_wherever_it_belongs() {
+    use bevy::text::TextLayoutInfo;
+    use bevy::ui::{CalculatedClip, UiGlobalTransform};
+    let words = "This is what went wrong and what the player can do about it now, in plain words. ";
+    let cases = [
+        (Vec2::new(640., 360.), 0., LayoutMode::CompactTouch),
+        (Vec2::new(640., 360.), 59., LayoutMode::CompactTouch),
+        (Vec2::new(667., 375.), 44., LayoutMode::CompactTouch),
+        (Vec2::new(1280., 720.), 0., LayoutMode::Desktop),
+    ];
+    let mut wrong = BTreeSet::new();
+    let mut drawn = 0;
+    let errors = (ids::FIXED.iter()).filter(|id| id.0.starts_with("err."));
+    for id in errors.map(|id| id.id()) {
+        let most = ui::model::message_limit(id.as_str());
+        let text: String = words.chars().cycle().take(most).collect();
+        let text = text.trim_end().to_owned();
+        for (size, side, layout) in cases {
+            let phone_size = layout == LayoutMode::CompactTouch;
+            // The keys are set at a desk.
+            if phone_size && id == ids::ERR_CONTROLS_CONFLICT.id() {
+                continue;
+            }
+            let safe = SafeAreaInsets {
+                left: side,
+                right: side,
+                bottom: if side > 0. { 16. } else { 0. },
+                ..default()
+            };
+            let mut places = 0;
+            while places < 4 {
+                let draw = |text: &str| {
+                    let mut c = core::Core::with_mode(Mode::Stub);
+                    c.manual_clock = true;
+                    c.layout_override = Some(layout);
+                    c.safe_area = safe;
+                    let store = &mut c.shell.storage;
+                    ui::shell::Storage::save(store, ui::model::keys::DISPLAY_NAME, b"Ada");
+                    // A lobby to come back to, for what belongs there.
+                    for click in [ids::STATION_HUB_SIMULATOR, ids::BTN_TITLE_QUICK_DUEL] {
+                        c.shell.act(UiAction::Click(click.id()));
+                    }
+                    c.shell.model.set_layout(layout);
+                    let there = c.shell.model.stage_message(&id, places, text);
+                    let snap = c.shell.snapshot();
+                    let place = snap.open_modals.last().unwrap_or(&snap.active_screen);
+                    let place = place.as_str().to_owned();
+                    core::with(|core| *core = c);
+                    let mut app = phone(size, safe);
+                    for _ in 0..4 {
+                        app.update();
+                    }
+                    let bounds = core::with(|c| c.bounds.clone());
+                    there.then_some((app, bounds, place))
+                };
+                let Some((_, before, _)) = draw("") else {
+                    break;
+                };
+                let (mut app, bounds, place) = draw(&text).expect("the same place");
+                places += 1;
+                drawn += 1;
+                let mut say = |what: String| {
+                    wrong.insert(format!(
+                        "{} in {place} {size} cut {side}: {what}",
+                        id.as_str()
+                    ));
+                };
+                let mut texts = (app.world_mut()).query::<(
+                    &Text,
+                    &ComputedNode,
+                    &UiGlobalTransform,
+                    &TextLayoutInfo,
+                    Option<&CalculatedClip>,
+                )>();
+                let found = (texts.iter(app.world()))
+                    .find(|(t, ..)| t.0.trim_end() == text)
+                    .map(|(_, node, at, info, clip)| {
+                        let field = Rect::from_center_size(at.translation, node.size());
+                        (field, info.size, clip.map(|c| c.clip))
+                    });
+                let Some((field, words, clip)) = found else {
+                    say("not to be read".into());
+                    continue;
+                };
+                // A line's last space may stand past the field.
+                let text = Rect::from_corners(
+                    field.min,
+                    field.min + Vec2::new(words.x.min(field.width()), words.y),
+                );
+                if words.y > field.height() + 1. || words.x > field.width() + 8. {
+                    say(format!("{words:?} in a field of {:?}", field.size()));
+                }
+                let screen = Rect::new(side, 0., size.x - side, size.y);
+                let seen = clip.map_or(screen, |c| c.intersect(screen)).inflate(1.);
+                if !(seen.contains(text.min) && seen.contains(text.max)) {
+                    say(format!("{text:?} is seen only in {seen:?}"));
+                }
+                let line = ui::Rect {
+                    x: text.min.x as i32,
+                    y: text.min.y as i32,
+                    w: text.width() as i32,
+                    h: text.height() as i32,
+                };
+                let parts = [
+                    "btn.", "input.", "select.", "tab.", "toggle.", "slider.", "tool.",
+                ];
+                for (other, b) in &bounds {
+                    let s = other.as_str();
+                    if !parts.iter().any(|p| s.starts_with(p)) || b.w <= 0 || b.h <= 0 {
+                        continue;
+                    }
+                    if overlap(line, *b) {
+                        say(format!("{line:?} over {s} {b:?}"));
+                    }
+                    if let Some(was) = before.get(other)
+                        && (was.w - b.w).abs() > 1
+                    {
+                        say(format!("{s} was {} wide, is {}", was.w, b.w));
+                    }
+                }
+            }
+            if places == 0 {
+                wrong.insert(format!("{} belongs nowhere", id.as_str()));
+            }
+        }
+    }
+    println!("{drawn} drawn");
+    let list: Vec<_> = wrong.iter().map(String::as_str).collect();
+    assert!(
+        list.is_empty(),
+        "{} faults:\n{}",
+        list.len(),
+        list.join("\n")
+    );
+}
+
 /// The longest row a Live Trial can reasonably end with.
 #[test]
 fn a_stolen_life_fits_the_summary_row_on_the_smallest_phone() {
