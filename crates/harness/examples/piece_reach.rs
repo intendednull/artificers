@@ -29,10 +29,11 @@ struct Support {
 
 struct Piece {
     name: String,
-    at: (i32, i32),
-    size: (i32, i32),
     supports: Vec<Support>,
     held_by: String,
+    /// The cells of the support strips, and of the piece itself.
+    strips: BTreeSet<(i32, i32)>,
+    body: BTreeSet<(i32, i32)>,
 }
 
 fn pieces(id: &str, width: i32) -> Vec<Piece> {
@@ -51,19 +52,30 @@ fn pieces(id: &str, width: i32) -> Vec<Piece> {
             rows.iter().map(String::len).max().unwrap() as i32,
             rows.len() as i32,
         );
-        ((at(0), at(1)), size, rows.concat())
+        let cells: Vec<_> = (rows.iter().enumerate())
+            .flat_map(|(y, r)| {
+                let (x0, y) = (at(0), at(1) + y as i32);
+                let solid = r.char_indices().filter(|(_, g)| *g != '.');
+                solid
+                    .map(move |(x, _)| (x0 + x as i32, y))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        ((at(0), at(1)), size, rows.concat(), cells)
     };
     (file["pieces"].as_array().unwrap().iter())
         .filter_map(|p| {
-            let (at, size, _) = strip(&p["mask"]);
+            let (at, _, _, body) = strip(&p["mask"]);
             // The maps are symmetric. The left side stands for both.
             if at.0 > width / 2 {
                 return None;
             }
             let mut held_by = BTreeSet::new();
+            let mut strips = BTreeSet::new();
             let supports = (p["supports"].as_array().unwrap().iter())
                 .map(|s| {
-                    let (a, z, glyphs) = strip(s);
+                    let (a, z, glyphs, cells) = strip(s);
+                    strips.extend(cells);
                     held_by.extend(glyphs.chars().filter(|g| *g != '.'));
                     let middle = (a.0 + z.0 / 2, a.1 + z.1 / 2);
                     let (joint, upright) = match s["anchor"].as_str() {
@@ -82,33 +94,41 @@ fn pieces(id: &str, width: i32) -> Vec<Piece> {
                 .collect();
             Some(Piece {
                 name: p["name"].as_str().unwrap().into(),
-                at,
-                size,
                 supports,
                 held_by: held_by.into_iter().collect(),
+                strips,
+                body: body.into_iter().collect(),
             })
         })
         .collect()
 }
 
 impl Piece {
-    /// Is this the piece that has just lost its hold?
-    fn fell(&self, events: &[SimEvent]) -> bool {
-        events.iter().any(|e| {
+    /// Has just this piece lost its hold, and where: at a support, or because its body broke loose?
+    /// Boxes overlap in the Foundry, so only its own cells count.
+    fn fell(&self, events: &[SimEvent]) -> Option<&'static str> {
+        events.iter().find_map(|e| {
             let SimEvent::SupportLost { at, .. } = e else {
-                return false;
+                return None;
             };
-            let near = |x: i32, y: i32, w: i32, h: i32| {
-                (x - 6..=x + w + 6).contains(&at.x) && (y - 6..=y + h + 6).contains(&at.y)
-            };
-            near(self.at.0, self.at.1, self.size.0, self.size.1)
-                || (self.supports.iter()).any(|s| near(s.middle.0 - 4, s.middle.1 - 24, 8, 48))
+            let at = (at.x, at.y);
+            if self.strips.contains(&at) {
+                Some("support")
+            } else {
+                self.body.contains(&at).then_some("body")
+            }
         })
     }
 }
 
-/// Ticks on, and says whether the piece came loose meanwhile.
-fn run(s: &mut Sim, first: Option<Act>, aim: u16, ticks: usize, piece: &Piece) -> bool {
+/// Ticks on, and says how the piece came loose meanwhile.
+fn run(
+    s: &mut Sim,
+    first: Option<Act>,
+    aim: u16,
+    ticks: usize,
+    piece: &Piece,
+) -> Option<&'static str> {
     let mut act = first;
     for _ in 0..ticks {
         let mut events = vec![];
@@ -118,11 +138,12 @@ fn run(s: &mut Sim, first: Option<Act>, aim: u16, ticks: usize, piece: &Piece) -
             ..Default::default()
         };
         s.tick(frame, &mut events);
-        if piece.fell(&events) {
-            return true;
+        let fell = piece.fell(&events);
+        if fell.is_some() {
+            return fell;
         }
     }
-    false
+    None
 }
 
 fn look(id: &str) {
@@ -182,7 +203,7 @@ fn look(id: &str) {
             }
         }
         // The fewest casts for each spell, and from where.
-        let mut best = BTreeMap::<(usize, usize), (usize, (u16, u16))>::new();
+        let mut best = BTreeMap::<(usize, usize), (usize, (u16, u16), &str)>::new();
         let mut stood = BTreeSet::new();
         for (b, (book, _)) in books.iter().enumerate() {
             for place in &places {
@@ -228,8 +249,8 @@ fn look(id: &str) {
                                     stroke: Stroke::from_slice(&ends).unwrap(),
                                 }
                             };
-                            if run(&mut sim, Some(act), aim, 240, &piece) {
-                                best.insert((b, slot), (n, *place));
+                            if let Some(how) = run(&mut sim, Some(act), aim, 240, &piece) {
+                                best.insert((b, slot), (n, *place, how));
                                 break;
                             }
                         }
@@ -247,10 +268,10 @@ fn look(id: &str) {
             with.len(),
             best.len()
         );
-        for ((b, slot), (n, place)) in &best {
+        for ((b, slot), (n, place, how)) in &best {
             let (book, names) = &books[*b];
             println!(
-                "REACH {id} | {} | . {} {}: {n} from {place:?}",
+                "REACH {id} | {} | . {} {}: {n} casts, by its {how}, from {place:?}",
                 piece.name, book.name, names[*slot]
             );
         }
@@ -268,7 +289,7 @@ fn look(id: &str) {
                     }
                 }
             }
-            let after = (1..=60).find(|_| run(&mut sim, None, 0, 60, &piece));
+            let after = (1..=60).find(|_| run(&mut sim, None, 0, 60, &piece).is_some());
             let says = after.map_or("still hangs after a minute".into(), |s| {
                 format!("falls within {s} s")
             });
