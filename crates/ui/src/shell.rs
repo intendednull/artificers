@@ -1021,6 +1021,7 @@ impl SimService for ScriptedSim {
                 env_damage: 0,
                 self_damage: 0,
                 kos: 0,
+                stolen: 0,
             })
             .collect();
         let total_ticks = self.total_ticks.max(600);

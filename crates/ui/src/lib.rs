@@ -1104,6 +1104,9 @@ pub struct PostMatchRow {
     pub env_damage: u32,
     pub self_damage: u32,
     pub kos: u8,
+    /// Lives stolen from a leader in a Live Trial.
+    #[serde(default)]
+    pub stolen: u8,
 }
 
 impl PostMatchRow {

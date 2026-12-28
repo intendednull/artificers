@@ -25,6 +25,7 @@
 //! the scripted suites A–F, and to `Mode::Real` for the real-match suite.
 
 mod catch_up;
+pub(crate) mod credit;
 pub(crate) mod live;
 pub(crate) mod practice;
 mod predict;
@@ -694,6 +695,7 @@ impl RoomSim {
             live: live::is_live_trial(&world),
             full_tide: world.full_lava_tide(),
             tide_fatal: 0,
+            credit: credit::LiveCredit::default(),
         };
         let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
         Self {
@@ -792,9 +794,7 @@ impl proto::LockstepSim for RoomSim {
             }
         }
         // Only this tick's events enter the cast log and scorecard.
-        self.score.turn_seat = None;
         self.record_tick(&out[first..], None);
-        self.score.turn_seat = None;
         if first < out.len() {
             live::settle_lives(&mut self.score, &self.world, &out[first..]);
         }
@@ -1050,6 +1050,8 @@ struct Scorecard {
     // One bit per Artificer. In a turn match the KO can arrive many
     // ticks after the lethal pulse, in a different call to record_tick.
     tide_fatal: u16,
+    /// Who gets a knockout in a Live Trial. Turns go by `turn_seat` and `last_by` instead.
+    credit: credit::LiveCredit,
 }
 
 /// Result of applying one tick's `SimEvent`s to match stats and turn tracking.
@@ -1132,6 +1134,13 @@ fn apply_match_events(
             0
         }
     };
+    if m.live {
+        let teams = &m.teams;
+        m.credit.note(ev, tick, |by, victim| {
+            let by = usize::from(by.0);
+            by < n_seats && seat_of(victim).is_some_and(|v| credited_opponent(teams, by, v))
+        });
+    }
     for e in ev {
         match *e {
             SimEvent::TurnBegan { seat, .. } => {
@@ -1181,6 +1190,14 @@ fn apply_match_events(
                     // cast on the same tick does not make it that player's.
                     continue;
                 }
+                if m.live && by.is_none() {
+                    // What the simulation gives no owner goes to whoever a knockout would go to
+                    // now, else to nobody. A cast by a bystander says nothing about it.
+                    if let Some((b, _)) = m.credit.rival(artificer, tick) {
+                        m.stats[usize::from(b.0)].env += u32::from(credited);
+                    }
+                    continue;
+                }
                 let victim = seat_of(artificer);
                 let explicit_by = by.map(|s| usize::from(s.0)).filter(|&b| b < m.stats.len());
                 let active = m
@@ -1226,11 +1243,37 @@ fn apply_match_events(
                         if let Some(v) = victim {
                             m.stats[v].last_by = Some(b);
                         }
-                    } else if let Some(v) = victim
-                        && !m.live
-                    {
+                    } else if let Some(v) = victim {
                         m.stats[v].self_dmg += dmg;
                     }
+                }
+            }
+            SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. }
+                if m.live =>
+            {
+                let left = u32::from(take_hp(&mut m.artificer_hp, artificer));
+                // Only a fall out of the arena takes health nobody has counted yet.
+                let lost = if matches!(e, SimEvent::RingOut { .. }) {
+                    left
+                } else {
+                    0
+                };
+                m.tide_fatal &= !1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                let killer = m.credit.take(artificer, tick);
+                if let Some(v) = seat_of(artificer) {
+                    m.stats[v].out_at.get_or_insert(tick);
+                    if let Some((by, _)) = killer {
+                        let by = &mut m.stats[usize::from(by.0)];
+                        by.env += lost;
+                        by.kos = by.kos.saturating_add(1);
+                    } else {
+                        m.stats[v].self_dmg += lost;
+                    }
+                }
+            }
+            SimEvent::LifeTaken { artificer, .. } => {
+                if let Some(s) = seat_of(artificer) {
+                    m.stats[s].stolen = m.stats[s].stolen.saturating_add(1);
                 }
             }
             SimEvent::Knockout { artificer, .. } => {
@@ -1297,6 +1340,8 @@ struct RowStats {
     env: u32,
     self_dmg: u32,
     kos: u8,
+    /// Lives taken from a leader ([`SimEvent::LifeTaken`]).
+    stolen: u8,
     out_at: Option<u32>,
     /// The seat that last damaged this one (`SimEvent::Damage::by`), credited with its KO.
     last_by: Option<usize>,
@@ -3076,6 +3121,7 @@ impl Net {
                     env_damage: s.env,
                     self_damage: s.self_dmg,
                     kos: s.kos,
+                    stolen: s.stolen,
                 }
             })
             .collect();
@@ -5190,6 +5236,7 @@ pub(crate) mod tests {
             env_damage: 0,
             self_damage,
             kos: 0,
+            stolen: 0,
         };
         let h = |rows: &[PostMatchRow]| highlight(rows, &[]);
         assert_eq!(
@@ -5216,6 +5263,7 @@ pub(crate) mod tests {
             env_damage: 0,
             self_damage: 0,
             kos: 0,
+            stolen: 0,
         }];
         let cast = |chain, name: &str| ui::CastLogEntry {
             tick: 487,
@@ -9404,6 +9452,7 @@ pub(crate) mod tests {
             live: false,
             full_tide: false,
             tide_fatal: 0,
+            credit: credit::LiveCredit::default(),
         }
     }
 
@@ -9421,9 +9470,189 @@ pub(crate) mod tests {
                     env_damage: s.env,
                     self_damage: s.self_dmg,
                     kos: s.kos,
+                    stolen: s.stolen,
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn a_live_crush_credits_the_same_rival_as_the_stolen_life() {
+        let mut score = test_match(&["Leader", "Rival", "Bystander"], 15);
+        score.live = true;
+        score.turn_seat = None;
+        let owners = [Some(0), Some(1), Some(2)];
+        let at = sim::Px { x: 100, y: 100 };
+        let victim = ArtificerId(0);
+        apply_match_events(
+            &mut score,
+            &[SimEvent::Damage {
+                artificer: victim,
+                amount: 1,
+                kind: sim::DamageKind::Impact,
+                at,
+                cause: sim::DamageCause::Hit,
+                by: Some(SeatId(1)),
+                ticked: false,
+            }],
+            &owners,
+            None,
+            90,
+        );
+        score.turn_seat = None;
+        apply_match_events(
+            &mut score,
+            &[
+                SimEvent::Cast {
+                    artificer: ArtificerId(2),
+                    slot: 0,
+                    aim: 0,
+                    power: 80,
+                },
+                SimEvent::Damage {
+                    artificer: victim,
+                    amount: 20,
+                    kind: sim::DamageKind::Impact,
+                    at,
+                    cause: sim::DamageCause::Crush,
+                    by: None,
+                    ticked: false,
+                },
+                SimEvent::Knockout {
+                    artificer: victim,
+                    at,
+                },
+                SimEvent::LifeTaken {
+                    artificer: ArtificerId(1),
+                    from: victim,
+                    at,
+                },
+            ],
+            &owners,
+            None,
+            100,
+        );
+        assert_eq!((score.stats[1].kos, score.stats[2].kos), (1, 0));
+    }
+
+    /// Whole matches of bots, in both Live modes: the summary, the cast log and the simulation must
+    /// name the same player for every knockout and every stolen life.
+    #[test]
+    fn summary_cast_log_and_rules_agree_on_every_live_knockout() {
+        let data = crate::scene::GameData::load().unwrap();
+        let (mut knockouts, mut stolen) = (0, 0);
+        for (rules, seed) in [
+            (sim::LiveRules::Leader, 1),
+            (sim::LiveRules::Leader, 2),
+            (sim::LiveRules::Leader, 3),
+            (sim::LiveRules::Standard, 4),
+        ] {
+            let mut init = MatchInit::duel(seed, &data.tables);
+            init.config.mode = MatchMode::Live;
+            init.config.live_rules = rules;
+            init.config.hp = 40;
+            init.seats[1].team = sim::TeamId(1);
+            let mut third = init.seats[0].clone();
+            third.team = sim::TeamId(2);
+            init.seats.push(third);
+            init.level.spawns.push((384, 200));
+            let info = agent::MatchInfo::from_init(&init);
+            let world = Sim::new(data.tables.clone(), &init).unwrap();
+            let mut room = RoomSim::new(world, &init);
+            let mut bots: Vec<_> = (0..3)
+                .map(|i| agent::LiveBot::new(agent::BotKind::Tactical, SeatId(i)))
+                .collect();
+            let mut rule = credit::LiveCredit::default();
+            let mut kos = [0u8; 3];
+            let mut lives = [0u8; 3];
+            let mut events = Vec::new();
+            while !matches!(room.world.needs(), Needs::Finished(_)) {
+                let inputs: Vec<_> = bots.iter_mut().map(|b| b.input(&room, &info)).collect();
+                events.clear();
+                proto::LockstepSim::tick_multi(&mut room, &inputs, &mut events);
+                let tick = room.world.tick_count();
+                // Everybody stands alone here, and an Artificer has its seat's number.
+                rule.note(&events, tick, |by, victim| by.0 != victim.0);
+                let mut credited = Vec::new();
+                for e in &events {
+                    match *e {
+                        SimEvent::Knockout { artificer, .. }
+                        | SimEvent::RingOut { artificer, .. } => {
+                            if let Some((by, _)) = rule.take(artificer, tick) {
+                                kos[usize::from(by.0)] += 1;
+                                credited.push((by.0, artificer));
+                            }
+                        }
+                        SimEvent::LifeTaken {
+                            artificer, from, ..
+                        } => {
+                            assert!(credited.contains(&(artificer.0, from)), "tick {tick}");
+                            lives[usize::from(artificer.0)] += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let stats = &room.score.stats;
+            assert_eq!([0, 1, 2].map(|i| stats[i].kos), kos, "{rules:?} {seed}");
+            assert_eq!([0, 1, 2].map(|i| stats[i].stolen), lives);
+            let log = room.casts.snapshot(&data.tables);
+            assert!(log.is_sorted_by_key(|e| e.tick));
+            for seat in 0..3u8 {
+                let mine = log.iter().filter(|e| e.seat == SeatId(seat));
+                let in_log: u32 = mine.map(|e| u32::from(e.knockouts)).sum();
+                assert_eq!(in_log, u32::from(kos[usize::from(seat)]), "log of {seat}");
+            }
+            knockouts += kos.iter().map(|&k| u32::from(k)).sum::<u32>();
+            stolen += lives.iter().map(|&k| u32::from(k)).sum::<u32>();
+        }
+        println!("{knockouts} knockouts, {stolen} lives stolen");
+        assert!(knockouts >= 8 && stolen >= 1, "{knockouts} {stolen}");
+    }
+
+    #[test]
+    fn a_live_claim_lasts_five_seconds_and_one_life() {
+        let at = sim::Px { x: 1, y: 1 };
+        let victim = ArtificerId(0);
+        let hit = |by, amount| SimEvent::Damage {
+            artificer: victim,
+            amount,
+            kind: sim::DamageKind::Impact,
+            at,
+            cause: sim::DamageCause::Hit,
+            by: Some(SeatId(by)),
+            ticked: false,
+        };
+        let out = SimEvent::RingOut {
+            artificer: victim,
+            at,
+        };
+        let owners = [Some(0), Some(1), Some(2)];
+        let kos = |ticks: &[(u32, SimEvent)]| {
+            let mut m = test_match(&["Leader", "Rival", "Other"], 100);
+            m.live = true;
+            m.turn_seat = None;
+            for (tick, e) in ticks {
+                apply_match_events(&mut m, std::slice::from_ref(e), &owners, None, *tick);
+            }
+            [0, 1, 2].map(|i| m.stats[i].kos)
+        };
+        let last = sim::KNOCKOUT_CREDIT_TICKS;
+        assert_eq!(kos(&[(10, hit(1, 5)), (10 + last, out.clone())]), [0, 1, 0]);
+        assert_eq!(kos(&[(10, hit(1, 5)), (11 + last, out.clone())]), [0, 0, 0]);
+        // The last rival counts. A hit on oneself or one that did nothing changes nothing.
+        let hits = [
+            (10, hit(1, 5)),
+            (20, hit(2, 5)),
+            (30, hit(0, 5)),
+            (40, hit(1, 0)),
+        ];
+        assert_eq!(kos(&[&hits[..], &[(50, out.clone())]].concat()), [0, 0, 1]);
+        // The next life starts without a claim.
+        assert_eq!(
+            kos(&[(10, hit(1, 5)), (20, out.clone()), (30, out)]),
+            [0, 1, 0]
+        );
     }
 
     #[test]
