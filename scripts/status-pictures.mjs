@@ -39,9 +39,12 @@ export async function statusPictures({ me, others, hit, until, openParty, enterP
   await picture('staged-party-long-names');
   await stage(8, all);
   await picture('staged-party-8');
+  // The walk's own check wants every control in view.
+  await stage(2, ['InPractice']);
+  await frames(me, 10);
   await hit(me, 'btn.party.close');
   if (!(await me.snap()).open_modals.length) await hit(me, 'station.hub.simulator');
-  await stage(8, all);
+  await stage(4, ['InPractice', 'Watching', 'ReadingSummary']);
   await picture('staged-simulator');
   await hit(me, 'btn.hub.back');
   await stage(8, all, true);
