@@ -36,6 +36,8 @@ const MOBILE_MOVE_SLOP_PX: f32 = 14.0;
 
 const CARD_MAX_W: f32 = 324.0;
 const EDGE_MARGIN: f32 = 8.0;
+/// What `replay::spawn_cast_log_panel` keeps free at the right of the match summary's cast log on a desktop.
+pub(super) const LOG_MARGIN: f32 = 48.;
 const ANCHOR_GAP: f32 = 8.0;
 
 /// Keeps text rendered in Bevy's built-in `FiraMono-subset.ttf` strictly inside ASCII glyphs
@@ -551,10 +553,16 @@ pub fn clamp_desktop_pos(id: &QaId, anchor: Rect, card_size: Vec2, viewport: Vec
     let max_x = (viewport.x - card_size.x - EDGE_MARGIN).max(EDGE_MARGIN);
     let max_y = (viewport.y - card_size.y - EDGE_MARGIN).max(EDGE_MARGIN);
 
+    // Below the cast log are the buttons and above it the scores. Beside it the card may lie over the
+    // last few pixels of the log, which no line reaches.
+    let right = anchor.max.x + ANCHOR_GAP;
+    if *id == ui::ids::PANEL_POST_CAST_LOG.id() && right - max_x <= LOG_MARGIN {
+        let y = anchor.max.y - card_size.y;
+        return Vec2::new(right.min(max_x), y.clamp(EDGE_MARGIN, max_y));
+    }
     // Above the scores are the winner and title. Open beside the table
     // if there is room, otherwise below its right edge.
     if *id == ui::ids::LIST_POST_STATS.id() {
-        let right = anchor.max.x + ANCHOR_GAP;
         let y = if right <= max_x {
             anchor.min.y
         } else {
@@ -825,6 +833,14 @@ mod tests {
             assert!(p.y >= scores.min.y);
             assert!(p.x >= scores.max.x || p.y >= scores.max.y);
             assert!(p.x + card.x <= vp.x - EDGE_MARGIN && p.y + card.y <= vp.y - EDGE_MARGIN);
+            // The log's card ends where the log does, so the buttons below stay free.
+            let log = Rect::new(300., 402., 980., 519.);
+            let p = clamp_desktop_pos(&ui::ids::PANEL_POST_CAST_LOG.id(), log, card, vp);
+            assert!(
+                p.x >= log.max.x - LOG_MARGIN && p.y + card.y <= log.max.y,
+                "{p:?}"
+            );
+            assert!(p.x + card.x <= vp.x - EDGE_MARGIN);
         }
     }
 

@@ -220,6 +220,89 @@ fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
     }
 }
 
+#[test]
+fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
+    let spell = "W".repeat(sim::Spellbook::NAME_MAX);
+    let cast = ui::CastLogEntry {
+        tick: 58 * sim::TICKS_PER_SECOND,
+        round: 1,
+        turn: 1,
+        seat: sim::SeatId(0),
+        slot: 0,
+        caster: "M".repeat(16),
+        spell_name: spell.clone(),
+        rune_chain: "Power · ".repeat(24),
+        damage: 20,
+        self_damage: 14,
+        indirect: Some(ui::CastIndirect {
+            others: 4,
+            caster: 4,
+        }),
+        chain: 3,
+        knockouts: 1,
+        is_archived: false,
+        is_ultimate: false,
+        is_local: true,
+    };
+    for side in [0., 44.] {
+        let safe = SafeAreaInsets {
+            left: side,
+            right: side,
+            ..default()
+        };
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        c.safe_area = safe;
+        c.manual_clock = true;
+        c.shell
+            .model
+            .update(UiAction::MatchOver(Box::new(ui::PostMatchFacts {
+                outcome: Some(sim::Outcome::Draw),
+                rows: vec![],
+                highlight: None,
+                cast_log: vec![cast.clone()],
+                has_replay: false,
+                gave_up: false,
+            })));
+        let snap = c.shell.snapshot_arc();
+        let panel = &snap.nodes[&ids::PANEL_POST_CAST_LOG.id()];
+        assert!(panel.value.as_deref().unwrap().contains(&spell));
+        assert!(
+            panel
+                .tooltip
+                .as_ref()
+                .unwrap()
+                .summary
+                .contains("Pools and burning")
+        );
+        core::with(|core| *core = c);
+        let mut app = phone(Vec2::new(667., 375.), safe);
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut texts = world.query::<(&Text, &bevy::text::TextLayoutInfo, &ChildOf)>();
+        let (line, info, parent) = texts
+            .iter(world)
+            .find(|(s, ..)| s.contains("self-hit"))
+            .unwrap();
+        assert!(line.contains('…') && !line.contains(&spell));
+        assert!(
+            line.ends_with(
+                "2 direct + 4 indirect · self-hit: 10 direct + 4 indirect · 3 blasts · 1 KO"
+            ),
+            "{line:?}"
+        );
+        let width = world.get::<ComputedNode>(parent.parent()).unwrap().size.x - 12.;
+        assert!(
+            info.size.x <= width && info.glyphs.iter().all(|g| g.line_index == 0),
+            "{line:?} {:?} in {width}",
+            info.size
+        );
+    }
+}
+
 /// The old centered label lost both the price and half the range at 667.
 #[test]
 fn phone_cast_line_keeps_whole_facts_beside_power() {

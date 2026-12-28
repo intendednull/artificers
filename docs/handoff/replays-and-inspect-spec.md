@@ -37,6 +37,8 @@ nothing adds to the profile format beyond `Provenance::Player` (profiles-spec §
   particular spell. The log does not assign ownerless damage by the scorecard’s indirect rules.
 - The UI records how much of that damage struck the casting Artificer. A mixed hit shows that
   amount separately from damage to others. Older summaries without victim data keep their total.
+- Both amounts are split into direct and indirect by cause, with the scorecard’s own function
+  (`play::direct_hit`). An entry without that breakdown shows its total as “24 dmg”.
 - **Bounded:** 4 096 lines (about 64 bytes each). When full, the oldest ordinary lines are
   dropped and highlights are always kept. A highlight is a knockout, an Ultimate cast or a chain
   of 3 or more.

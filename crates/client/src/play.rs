@@ -1097,6 +1097,15 @@ fn credited_opponent(teams: &[sim::TeamId], by: usize, victim: usize) -> bool {
         }
 }
 
+/// Both score and cast log classify hits with a known owner by cause.
+/// A discharge is an Arc even when it uses the world's damage clock.
+pub(crate) fn direct_hit(cause: sim::DamageCause) -> bool {
+    matches!(
+        cause,
+        sim::DamageCause::Hit | sim::DamageCause::Blast | sim::DamageCause::Arc
+    )
+}
+
 /// Applies one tick's `SimEvent`s to `Match` combat stats (`dealt`, `env`, `self_dmg`, `kos`,
 /// `out_at`) and turn-attribution state (`turn_seat`, `turn_cast`, `artificer_hp`).
 fn apply_match_events(
@@ -1181,10 +1190,6 @@ fn apply_match_events(
                 let last_attacker = victim
                     .and_then(|v| m.stats[v].last_by)
                     .filter(|&b| b < m.stats.len());
-                let is_env_cause = !matches!(
-                    cause,
-                    sim::DamageCause::Hit | sim::DamageCause::Blast | sim::DamageCause::Arc
-                );
                 let dmg = u32::from(credited);
                 if let Some(b) = explicit_by {
                     if victim == Some(b) {
@@ -1193,7 +1198,7 @@ fn apply_match_events(
                         if let Some(v) = victim {
                             m.stats[v].last_by = Some(b);
                         }
-                        if is_env_cause {
+                        if !direct_hit(cause) {
                             m.stats[b].env += dmg;
                         } else {
                             m.stats[b].dealt += dmg;
@@ -5170,6 +5175,7 @@ pub(crate) mod tests {
             self_damage: 0,
             chain,
             knockouts: 0,
+            indirect: Some(Default::default()),
             is_archived: false,
             is_ultimate: false,
             is_local: true,
