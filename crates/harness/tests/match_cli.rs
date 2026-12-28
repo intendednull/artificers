@@ -518,7 +518,9 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
         assert_eq!(code, 0, "{out}");
         let live = harness::matchdir::Live::load(&dir).expect("loads match");
         let lines = live.events.since(0);
-        let burned = lines.iter().any(|l| l.contains("(Burning status)"));
+        // T3 is W1's next turn. A dip in the water puts the fire out before it.
+        let burning = |l: &String| l.starts_with("T3 ") && l.contains("(Burning status)");
+        let burned = lines.iter().any(burning);
         if !burned {
             println!("{slot} at {aim}: {}", lines.join("\n"));
         }
@@ -535,6 +537,15 @@ fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
         (1, 330, 0.4),
         (3, 330, 0.4),
         (3, 60, 0.2),
+        (5, 45, 0.4),
+        (5, 90, 0.4),
+        (5, 180, 0.4),
+        (5, 240, 0.4),
+        (4, 0, 1.0),
+        (4, 180, 1.0),
+        (1, 180, 0.4),
+        (1, 90, 0.2),
+        (1, 270, 0.2),
     ];
     let lines = shots
         .iter()
