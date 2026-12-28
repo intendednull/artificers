@@ -15,7 +15,7 @@ def judge(tag):
     log=js(nina,'window.__bar') or []; words={}
     for e in log:
         n={k:(v[0],rect(v[1])) for k,v in e['n'].items()}; b=n.get('hud.banner.turn')
-        if not b or 'match_hud' not in str(e['screen']): continue
+        if not b: continue
         kind=''.join(c for c in b[0] if not c.isdigit()); bad=[]; T=[(k,r) for k,(_,r) in n.items() if r[1]<60 and not k.startswith(('toast','hud.toast'))]
         for i,(k,(x,y,w,h)) in enumerate(T):
             if x<e['cut']-1 or x+w>e['w']-e['cut']+1: bad.append(f'{k} outside {[x,y,w,h]}')
