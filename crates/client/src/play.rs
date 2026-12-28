@@ -8542,11 +8542,7 @@ pub(crate) mod tests {
         }
         // The room of a finished trial sends no history, so the result comes at once.
         let only_result = mode == MatchMode::Live && end == End::BeforeTheReload;
-        assert_eq!(
-            before.first().is_none(),
-            only_result,
-            "{at}: {before:?} {last}"
-        );
+        assert_eq!(before.is_empty(), only_result, "{at}: {before:?} {last}");
         if end == End::BeforeTheReload {
             assert!(
                 !before.iter().any(|b| b.contains("goes on")),
