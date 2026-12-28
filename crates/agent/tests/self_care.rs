@@ -431,10 +431,13 @@ fn easy_stays_beatable_and_still_blunders() {
     let script = LeagueStrategy::from_json(&serde_json::json!({"near": 0, "lift": 4, "power": 74,
         "close": [1,2,3,4,5,6,7], "far": [1,2,3,4,5,6,7]}))
     .unwrap();
+    let orchard = levels.iter().position(|(id, _)| *id == "sunken_orchard").unwrap();
+    let old = content::builtin::former_levels().unwrap().into_iter().find(|(id, _)| *id == "sunken_orchard").unwrap().1;
     let duel = |n: usize| {
         let (_, level) = &levels[n % levels.len()];
         let mut init = MatchInit::duel(700 + n as u64, &t);
-        init.level = level.to_sim();
+        init.level = if n % levels.len() == orchard { old.to_sim() } else { level.to_sim() };
+        init.level.piece_set = None;
         init.config.gravity = level.meta.gravity().unwrap();
         init.config.wind = level.meta.wind();
         let easy = n % 2;
