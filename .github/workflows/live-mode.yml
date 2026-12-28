@@ -128,11 +128,6 @@ jobs:
           args=(--size "$SIZE")
           if [[ $SIZE != 1280x720 ]]; then args+=(--mobile --safe-area 0,44,16,44); fi
           LIVE_MODE_PICTURES=pictures nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --shared-lab --meet "${args[@]}"
-          leader=()
-          if [[ $SIZE != 1280x720 ]]; then leader=("${args[@]}"); fi
-          nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --leader --shots pictures "${leader[@]}" | tee pictures/leader.log
-          export LIVE_MODE='Crown Hunt'
-          nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --watching --live --shots pictures "${args[@]}" | tee pictures/walk.log
       - name: Keep the views
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
