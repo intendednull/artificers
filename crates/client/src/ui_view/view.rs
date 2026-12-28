@@ -5905,8 +5905,9 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                 continue;
             }
             let pl = layout::place_modal(id);
-            // The codes fill a phone's window. What went wrong stands above its buttons and never scrolls away.
-            let region = if compact && s.starts_with("err.p2p.") {
+            // The fields fill a phone's window. What went wrong stands above its buttons and never scrolls away.
+            let above_buttons = ["err.p2p.", "err.create.", "err.join."];
+            let region = if compact && above_buttons.iter().any(|e| s.starts_with(e)) {
                 "alert"
             } else {
                 pl.region
