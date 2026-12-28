@@ -149,6 +149,8 @@ pub fn message_limit(id: &str) -> usize {
     match id {
         "err.lobby.cannot_start" => 112,
         "err.controls.conflict" => 120,
+        // Eight names.
+        "toast.party.notice" => 152,
         _ if id.starts_with("toast.") => 112,
         _ if id.starts_with("err.import.") => 124,
         _ if id.starts_with("err.p2p.") || id.starts_with("err.canvas.") => 96,
@@ -157,6 +159,16 @@ pub fn message_limit(id: &str) -> usize {
         "err.anvil.too_transparent" => 44,
         _ => 80,
     }
+}
+
+/// A text from outside, such as a browser's own words, can be of any length. This is what fits of it.
+fn fitted(id: FixedId, text: &str) -> String {
+    let most = message_limit(id.0);
+    if text.chars().count() <= most {
+        return text.to_owned();
+    }
+    let start: String = text.chars().take(most - 1).collect();
+    format!("{}…", start.trim_end())
 }
 
 /// Where an error belongs, or where a notice is most likely. One that belongs nowhere is never seen, and the layout tests say so.
@@ -1032,7 +1044,7 @@ impl UiModel {
 
     /// Records a rejection: shows `err` with `msg` and remembers it for UI-3.
     fn reject(&mut self, err: FixedId, msg: impl Into<String>) {
-        self.errs.insert(err.id(), msg.into());
+        self.errs.insert(err.id(), fitted(err, &msg.into()));
         self.last_rejection = Some(err.id());
     }
 
@@ -1089,7 +1101,7 @@ impl UiModel {
             ids::TOAST_LOBBY_OUTDATED,
         ];
         let ms = if long.contains(&id) { 5000 } else { TOAST_MS };
-        self.toasts.push((id.id(), text.to_owned(), ms));
+        self.toasts.push((id.id(), fitted(id, text), ms));
     }
 
     pub(super) fn copy_effect(
