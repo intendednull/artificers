@@ -1377,7 +1377,7 @@ if (opt.arenas) {
   try {
     const {walkArenas} = await import('./arena-e2e.mjs');
     const count = await walkArenas({
-      ui, send, evaluate, runStep, synced, click, center, press, touchPath, checkLayout,
+      ui, send, evaluate, runStep, synced, click, center, press, touchPath, checkLayout, touchDispatch,
       mobile, W, H, safeArea: reportedSafeArea, shotDir,
     });
     console.log('pass Arena picker (' + count + ' starter previews, 4 matches, back to Lab and saved map)');
