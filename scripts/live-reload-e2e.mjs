@@ -88,6 +88,9 @@ export async function splitReturn({guest, host, phase, reload, shot, until, requ
   await frames(guest, 3);
   await shot(guest, 'live-unconfirmed');
   await until('notice clears', async () => !(await guest.snap()).nodes[id], 8000);
+  const settled = await guest.snap();
+  requireState(settled.active_screen === 'screen.title' && !settled.open_modals.length,
+    'Unexpected prompt after the split notice');
   await reload([guest]);
   await frames(guest, 5);
   requireState(!(await guest.snap()).nodes[id] && !(await guest.game()).live, 'Repeated the split ending');
