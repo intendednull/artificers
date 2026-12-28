@@ -1025,6 +1025,8 @@ pub struct Match {
     /// Local seat that initiated a continuing-match `concede_and_leave` (Q5-1).
     leaving_concede: Option<SeatId>,
     offered_watch: bool,
+    /// The same before a reloaded page has caught up: that they gave up, without numbers.
+    told_gave_up: bool,
     /// Sudden Death was announced. The lava of a Live Trial rises every three seconds, and each step
     /// is an event of its own.
     sudden_death_told: bool,
@@ -1644,6 +1646,7 @@ impl Net {
             over_sent: false,
             leaving_concede: None,
             offered_watch: false,
+            told_gave_up: false,
             sudden_death_told: false,
             live_bots: vec![None],
             live_units: 0,
@@ -2441,6 +2444,7 @@ impl Net {
             over_sent: false,
             leaving_concede: None,
             offered_watch: false,
+            told_gave_up: false,
             sudden_death_told: false,
             live_bots,
             live_units: 0,
@@ -5032,13 +5036,22 @@ impl SimService for ClientSim {
             {
                 // Stay subscribed on the player socket. This is a provisional
                 // summary only. The real result and replay still arrive later.
-                // A reloaded page first catches up: the match may be over by then.
-                if n.m.as_ref().is_some_and(|m| !m.offered_watch)
-                    && !n.catching_up()
+                // A reloaded page has the numbers once it has caught up. A long match in turns takes
+                // seconds, so it says before what it knows. A Live Trial may be over by then.
+                let behind = n.catching_up();
+                let due = |m: &Match| !m.offered_watch && !(behind && m.told_gave_up);
+                if n.m.as_ref().is_some_and(due)
+                    && !(behind && n.is_live_match())
                     && let Some(mut p) = n.post_match()
                 {
                     if let Some(m) = &mut n.m {
-                        m.offered_watch = true;
+                        m.offered_watch = !behind;
+                        m.told_gave_up = true;
+                    }
+                    if behind {
+                        p.rows.clear();
+                        p.cast_log.clear();
+                        p.highlight = Some("Catching up...".into());
                     }
                     p.has_replay = false;
                     p.gave_up = true;
@@ -8314,6 +8327,110 @@ pub(crate) mod tests {
         assert!(c.shell.model.watching());
         assert_eq!(val(&c, "hud.banner.turn").unwrap(), "Watching · Live Trial");
         assert_eq!(with_net(|n| n.local_pick().is_none()), Some(true));
+        NET.with(|n| *n.borrow_mut() = None);
+    }
+
+    /// After giving up in turns, a reloaded page showed the match rushing by with the spell bar, for seconds in
+    /// a long match, before it said again that they had given up.
+    #[test]
+    fn a_reload_after_giving_up_in_turns_says_so_at_once() {
+        let code = "QUITTU";
+        let mut room = RoomHost::new(
+            RoomConfig::new(RoomCode(code.into()), RoomKind::Relay),
+            same_every_run(code),
+        );
+        let mut pages =
+            ["Morgana", "Hecate", "Circe"].map(|n| connect_relay_peer(&mut room, code, n));
+        let mut now = wall_ms();
+        let mut run = |room: &mut RoomHost<Loopback>, pages: &mut [Net], frames: u32| {
+            for _ in 0..frames {
+                now += 16;
+                room.pump(now);
+                for n in pages.iter_mut() {
+                    if n.m.is_none() && n.session.lockstep().is_some() {
+                        n.begin_match();
+                    }
+                    n.step(16, &mut HumanFrame::default());
+                    n.records.clear();
+                }
+            }
+        };
+        run(&mut room, &mut pages, 10);
+        let (_, blob) = level_table().first().expect("starter level").clone();
+        pages[0].session.set_level(blob).unwrap();
+        let mut cfg = pages[0].session.lobby().unwrap().config.clone();
+        cfg.mode = MatchMode::FreeForAll;
+        pages[0].session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
+        run(&mut room, &mut pages, 20);
+        for n in &mut pages {
+            n.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        }
+        run(&mut room, &mut pages, 20);
+        pages[0].session.lobby_op(LobbyOp::Start).unwrap();
+        // Far more than a page catches up with in one picture.
+        run(&mut room, &mut pages, 1_500);
+        let [_, _, circe] = &mut pages;
+        circe.session.concede(SeatId(2)).unwrap();
+        run(&mut room, &mut pages, 40);
+        let [mut morgana, mut hecate, circe] = pages;
+        assert!(circe.should_leave_after_concede(), "the others play on");
+        let token = circe.session.token().cloned().unwrap();
+        drop(circe);
+
+        let (page, room_end) = Loopback::pair();
+        assert!(room.accept(room_end).is_some());
+        let reloaded = Net::new_with_token(
+            Link::Remote,
+            code,
+            "Circe",
+            TransportKind::Relay,
+            Some(token),
+            once_transport(AnyTransport(Box::new(page))),
+        );
+        let mut c = Core::with_mode(Mode::Real);
+        NET.with(|n| *n.borrow_mut() = Some(reloaded));
+        c.shell.rooms.local = true;
+        c.shell.rooms.online = Some(OnlineRoom {
+            kind: OnlineKind::Relay,
+            phase: OnlinePhase::Rejoining,
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+        let summary = |c: &Core| modals(c).iter().any(|m| m == "modal.post_match");
+        let table = |c: &Core| val(c, "list.post.stats");
+        let behind = || with_net(|n| n.catching_up()) == Some(true);
+        let mut frame = |c: &mut Core| {
+            now += 16;
+            room.pump(now);
+            for n in [&mut morgana, &mut hecate] {
+                n.step(16, &mut HumanFrame::default());
+                n.records.clear();
+            }
+            c.tick(16);
+        };
+        let mut frames = 0;
+        while !summary(&c) {
+            frames += 1;
+            assert!(frames < 200, "the reloaded page says nothing");
+            frame(&mut c);
+        }
+        assert!(behind(), "said only after {frames} pictures");
+        let winner = |c: &Core| val(c, "readout.post.winner").unwrap();
+        assert_eq!(winner(&c), "You gave up · the match goes on");
+        assert_eq!(table(&c), None, "numbers from the middle of the match");
+        for _ in 0..600 {
+            frame(&mut c);
+            if !behind() {
+                break;
+            }
+        }
+        frame(&mut c);
+        assert!(summary(&c));
+        assert_eq!(winner(&c), "You gave up · the match goes on");
+        assert!(table(&c).unwrap().contains("Circe"), "{:?}", table(&c));
         NET.with(|n| *n.borrow_mut() = None);
     }
 
