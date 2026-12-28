@@ -759,18 +759,11 @@ fn a_falling_lamp_does_not_hold_the_bell() {
     }
 }
 
-/// Seen in play: the upper shelf sinks onto somebody at the bottom of the lake and does no harm.
+/// Seen in play: the upper shelf sinks onto somebody at the bottom of the lake and does no harm. Is that its ash?
 #[test]
 fn shelf_on_somebody_in_the_lake() {
     let mut said = String::new();
-    for (live, x, left) in [
-        (false, 60u16, 46u16),
-        (false, 60, 55),
-        (false, 60, 57),
-        (false, 75, 46),
-        (false, 90, 55),
-    ] {
-        let _ = live;
+    for (case, x) in [("as it is", 60u16), ("way free", 60), ("way free", 75), ("way free", 95), ("ends cut", 75)] {
         let mut s = world(SHELF);
         s.tick(
             TickInput {
@@ -779,37 +772,36 @@ fn shelf_on_somebody_in_the_lake() {
             },
             &mut vec![],
         );
-        for _ in 0..60 {
+        if case == "way free" {
+            cut(&mut s, 84, 80, 100, 50); // the lower shelf
+            cut(&mut s, 44, 72, 14, 185); // the shore
+        }
+        for _ in 0..90 {
             tick(&mut s);
         }
-        if left > 46 {
-            cut(&mut s, 46, 50, left - 46, 22);
+        let before = s.artificers()[1].hp;
+        if case == "ends cut" {
+            cut(&mut s, 92, 50, 12, 22);
+            cut(&mut s, 46, 50, 4, 22);
+            cut(&mut s, 52, 50, 3, 12); // the rope still holds the plank at 50 and 51
         }
         cut(&mut s, 50, 30, 2, 3);
-        said += &format!("\n== x {x}, plank from {left}:");
-        let mut last = (0, 0, 0);
-        for t in 0..240 {
+        said += &format!("\n== {case}, dummy at {x}, hp {before}:");
+        let mut last = None;
+        for t in 0..260 {
             for e in tick(&mut s) {
                 if let SimEvent::Damage { artificer, amount, cause, .. } = e {
                     said += &format!(" [t{t} W{} -{amount} {cause:?}]", artificer.0 + 1);
                 }
             }
-            if let Some(f) = s.falling_pieces().next() {
-                last = (f.0, f.1, f.2);
-                if t % 20 == 0 {
-                    said += &format!(" t{t}:{last:?}");
-                }
+            let now = s.falling_pieces().next();
+            if last.is_some() && now.is_none() {
+                said += &format!(" t{t}: the fall ends, last at {last:?}");
             }
+            last = now;
         }
         let a = &s.artificers()[1];
-        said += &format!(" last {last:?} counts {:?} dummy at {:?} hp {}", s.piece_counts(), a.pos, a.hp);
-        let w = usize::from(s.size().0);
-        for y in 236..276 {
-            let row: Vec<_> = (50..110).map(|i| s.cells()[y * w + i].mat.0).collect();
-            if y % 4 == 0 {
-                said += &format!("\n{y} {row:?}");
-            }
-        }
+        said += &format!(" at the end: pieces {:?}, dummy at {:?} hp {}", s.piece_counts(), a.pos, a.hp);
     }
     panic!("{said}");
 }
