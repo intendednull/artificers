@@ -11,6 +11,11 @@ use serde_json::{Value, json};
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub const STORAGE_KEY: &str = "artificers.seat.v1";
 
+/// Holds the token of a seat whose player gave up the match. After a reload the page then says so before the
+/// log has told it.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+const GAVE_UP_KEY: &str = "artificers.seat.gave_up.v1";
+
 /// Serialises `{room, token, origin}` for storage.
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 pub fn format_record(room: &str, token: &SeatToken, origin: &str) -> String {
@@ -69,7 +74,7 @@ pub fn parse_record(raw: &str, expected_origin: &str) -> ParseResult {
 mod web {
     use proto::SeatToken;
 
-    use super::{ParseResult, STORAGE_KEY, format_record, parse_record};
+    use super::{GAVE_UP_KEY, ParseResult, STORAGE_KEY, format_record, parse_record};
 
     fn storage_and_origin() -> Option<(web_sys::Storage, String)> {
         let win = web_sys::window()?;
@@ -104,12 +109,25 @@ mod web {
     pub fn clear() {
         if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
             let _ = storage.remove_item(STORAGE_KEY);
+            let _ = storage.remove_item(GAVE_UP_KEY);
         }
+    }
+
+    pub fn mark_gave_up(token: &SeatToken) {
+        if let Some((storage, _)) = storage_and_origin() {
+            let _ = storage.set_item(GAVE_UP_KEY, &token.to_hex());
+        }
+    }
+
+    pub fn gave_up(token: &SeatToken) -> bool {
+        storage_and_origin()
+            .and_then(|(storage, _)| storage.get_item(GAVE_UP_KEY).ok()?)
+            .is_some_and(|noted| noted == token.to_hex())
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use web::{clear, load, save};
+pub use web::{clear, gave_up, load, mark_gave_up, save};
 
 /// Whether a valid stored relay seat record exists for this page origin (never exposes the token).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -129,6 +147,14 @@ pub fn load() -> Option<(String, SeatToken)> {
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub fn clear() {}
 
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+pub fn mark_gave_up(_token: &SeatToken) {}
+
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+pub fn gave_up(_token: &SeatToken) -> bool {
+    false
+}
+
 /// What a browser would remember, for the tests.
 #[cfg(all(not(target_arch = "wasm32"), test))]
 mod memory {
@@ -138,6 +164,7 @@ mod memory {
 
     thread_local! {
         static SEAT: RefCell<Option<(String, SeatToken)>> = const { RefCell::new(None) };
+        static GAVE_UP: RefCell<Option<SeatToken>> = const { RefCell::new(None) };
     }
 
     pub fn save(room: &str, token: &SeatToken) {
@@ -150,11 +177,20 @@ mod memory {
 
     pub fn clear() {
         SEAT.set(None);
+        GAVE_UP.set(None);
+    }
+
+    pub fn mark_gave_up(token: &SeatToken) {
+        GAVE_UP.set(Some(token.clone()));
+    }
+
+    pub fn gave_up(token: &SeatToken) -> bool {
+        GAVE_UP.with_borrow(|noted| noted.as_ref() == Some(token))
     }
 }
 
 #[cfg(all(not(target_arch = "wasm32"), test))]
-pub use memory::{clear, load, save};
+pub use memory::{clear, gave_up, load, mark_gave_up, save};
 
 #[cfg(test)]
 mod tests {

@@ -593,7 +593,8 @@ After forfeiting a continuing relay match, in turns or live, the page keeps the 
 "You gave up · the match goes on" and offers Keep watching. The real result replaces it at the end, and
 Join Room takes the viewer to the next party match. A local or P2P match is left at once: its summary says
 "You gave up before the end". Reloading the page brings a player who gave up back
-to that summary, to watch as themselves. Somebody whose seat was given up because they were away too long
+to that summary, to watch as themselves. The page notes it with the stored seat
+(`artificers.seat.gave_up.v1`), so it says "You gave up" from the first picture, and the rest once it has caught up. Somebody whose seat was given up because they were away too long
 comes back to "Watching · <mode>" without a summary.
 
 Live Trials show “Live Trial · 5 s behind” and the delayed clock, lives and knockouts.
