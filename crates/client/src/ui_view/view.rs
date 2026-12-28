@@ -4309,9 +4309,17 @@ fn spawn_hud_top_pill(
                                 },
                             ));
                         } else if is_sandbox {
+                            let counts =
+                                (ctx.hud.live).is_some_and(|l| l.catch_up_percent.is_some());
                             c.spawn((
                                 Text::new(value_text(banner_id, banner_node)),
-                                hdr_font.clone(),
+                                // The heading's old figures are too hard to read in a number that
+                                // runs: "3%" looked like "y%".
+                                if counts {
+                                    t.body_font_px(if compact { 14.0 } else { 18.0 })
+                                } else {
+                                    hdr_font.clone()
+                                },
                                 TextColor(t.brass_bright),
                                 Bind {
                                     id: banner_id.clone(),

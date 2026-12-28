@@ -434,6 +434,13 @@ fn feedback_stays_while_a_viewer_catches_up() {
         for _ in 0..3 {
             app.update();
         }
+        // A running number stands in plain figures, not in the heading's old ones.
+        let plain = app.world().resource::<Theme>().body_font_px(18.).font;
+        let mut texts = app.world_mut().query::<(&Text, &TextFont)>();
+        let shown = texts
+            .iter(app.world())
+            .find(|(t, _)| t.0 == "Catching up 35%");
+        assert!(shown.is_some_and(|(_, font)| font.font == plain), "{size}");
         core::with(|c| {
             let banner = &c.shell.snapshot_arc().nodes[&ids::HUD_BANNER_TURN.id()];
             assert_eq!(banner.value.as_deref(), Some("Catching up 35%"));
