@@ -166,6 +166,18 @@ const MODES: &[&str] = &[
     WORDS[1].name,
 ];
 const VISIBILITY: &[&str] = &["Private (Code Only)", "Public Room"];
+/// The entry of [`MODES`] that a room with `config` plays.
+fn create_mode_of(config: &sim::MatchConfig) -> u8 {
+    if let Some(live) = LiveMode::of(config) {
+        let at = MODES.iter().position(|m| *m == live.name());
+        return at.unwrap_or(0) as u8;
+    }
+    match config.mode {
+        sim::MatchMode::Squad => 1,
+        sim::MatchMode::FreeForAll => 2,
+        _ => 0,
+    }
+}
 /// `select.lobby.play_style` (`live-and-wego-spec.md` §0). Simultaneous joins when it is built.
 const PLAY_STYLES: &[&str] = &["Turn-Based", WORDS[0].name, WORDS[1].name];
 
@@ -479,7 +491,12 @@ impl UiModel {
     pub(super) fn lobby_select(&mut self, id: &QaId, option: &str) -> Vec<UiEffect> {
         let pos = |opts: &[&str]| opts.iter().position(|o| *o == option).unwrap_or(0);
         if id.as_str() == "select.create.mode" {
-            self.lobby.create_mode = pos(MODES) as u8;
+            let chosen = pos(MODES) as u8;
+            if chosen != self.lobby.create_mode {
+                // A new choice, not the last match's rules once more.
+                self.lobby.next_setup = None;
+            }
+            self.lobby.create_mode = chosen;
             self.lobby.mode_chosen = true;
             return Vec::new();
         }
@@ -714,6 +731,10 @@ impl UiModel {
         self.lobby.creating = None;
         if self.lobby.create_name.is_empty() {
             self.lobby.create_name = self.profile_name.clone();
+        }
+        // `New Room` after a match never went through this window: show what is still to be sent.
+        if let Some((config, _)) = &self.lobby.next_setup {
+            self.lobby.create_mode = create_mode_of(config);
         }
         self.open(Modal::LobbyCreate);
         self.reject(
@@ -2553,34 +2574,121 @@ mod tests {
         }
     }
 
+    /// A match in `mode` ends, and the player asks for a new room.
+    fn after_a_match_in(mode: LiveMode) -> (UiModel, Vec<UiEffect>) {
+        let (mut m, _) = created("Quick Duel (1v1)");
+        let mut lobby = two_player_lobby();
+        mode.set(&mut lobby.config);
+        lobby.config.hp = 77;
+        m.update(UiAction::LobbyChanged(Box::new(lobby)));
+        m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
+            outcome: Some(sim::Outcome::Draw),
+            rows: vec![],
+            highlight: None,
+            cast_log: vec![],
+            has_replay: false,
+            gave_up: false,
+        })));
+        let out = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+        (m, out)
+    }
+
+    /// The new room opens. What is it asked to play?
+    fn opened(m: &mut UiModel) -> Option<sim::MatchConfig> {
+        let mut fresh = two_player_lobby();
+        fresh.started = false;
+        let out = m.update(UiAction::RoomJoined {
+            lobby: Box::new(fresh),
+            seat: Some(SeatId(0)),
+        });
+        asked_config(&out).cloned()
+    }
+
+    #[test]
+    fn a_choice_after_a_failed_new_room_replaces_the_last_match() {
+        for (last, now) in [
+            (LiveMode::Crown, LiveMode::Standing),
+            (LiveMode::Standing, LiveMode::Crown),
+        ] {
+            let (mut m, _) = after_a_match_in(last);
+            m.update(UiAction::CreateFailed);
+            let select = ids::SELECT_CREATE_MODE.id();
+            // The window shows what is still waiting to be sent.
+            assert_eq!(m.view().nodes[&select].value.as_deref(), Some(last.name()));
+            m.update(UiAction::Select {
+                id: select.clone(),
+                option: now.name().into(),
+            });
+            assert_eq!(m.view().nodes[&select].value.as_deref(), Some(now.name()));
+            let out = m.update(UiAction::Click(ids::BTN_CREATE_RETRY.id()));
+            let live = |e: &UiEffect| {
+                matches!(
+                    e,
+                    UiEffect::CreateRoom {
+                        mode: sim::MatchMode::Live,
+                        ..
+                    }
+                )
+            };
+            assert!(out.iter().any(live), "{out:?}");
+            // `CreateRoom` alone makes today's Live Trial.
+            let asked = opened(&mut m);
+            let got = asked
+                .as_ref()
+                .map_or(Some(LiveMode::Standing), LiveMode::of);
+            assert_eq!(got, Some(now));
+            assert!(asked.is_none_or(|c| c.hp != 77), "the old rules came along");
+        }
+    }
+
+    #[test]
+    fn a_choice_of_turns_after_a_failed_new_room_counts_too() {
+        let (mut m, _) = after_a_match_in(LiveMode::Crown);
+        m.update(UiAction::CreateFailed);
+        m.update(UiAction::Select {
+            id: ids::SELECT_CREATE_MODE.id(),
+            option: "Arcane Party (FFA)".into(),
+        });
+        let out = m.update(UiAction::Click(ids::BTN_CREATE_RETRY.id()));
+        assert!(out.iter().any(|e| matches!(
+            e,
+            UiEffect::CreateRoom {
+                mode: sim::MatchMode::FreeForAll,
+                ..
+            }
+        )));
+        assert!(opened(&mut m).is_none_or(|c| LiveMode::of(&c).is_none()));
+    }
+
+    #[test]
+    fn a_plain_retry_still_plays_by_the_last_match() {
+        for w in &WORDS {
+            for same_again in [false, true] {
+                let (mut m, _) = after_a_match_in(w.mode);
+                m.update(UiAction::CreateFailed);
+                if same_again {
+                    m.update(UiAction::Select {
+                        id: ids::SELECT_CREATE_MODE.id(),
+                        option: w.name.into(),
+                    });
+                }
+                m.update(UiAction::Click(ids::BTN_CREATE_RETRY.id()));
+                let config = opened(&mut m).expect("the rules go along");
+                assert_eq!((LiveMode::of(&config), config.hp), (Some(w.mode), 77));
+            }
+        }
+    }
+
     #[test]
     fn a_new_room_after_a_match_keeps_the_live_mode() {
         for w in &WORDS {
-            let (mut m, _) = created("Quick Duel (1v1)");
-            let mut lobby = two_player_lobby();
-            w.mode.set(&mut lobby.config);
-            m.update(UiAction::LobbyChanged(Box::new(lobby)));
-            m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
-                outcome: Some(sim::Outcome::Draw),
-                rows: vec![],
-                highlight: None,
-                cast_log: vec![],
-                has_replay: false,
-                gave_up: false,
-            })));
-            let out = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
+            let (mut m, out) = after_a_match_in(w.mode);
             assert!(
                 out.iter().any(|e| matches!(e, UiEffect::CreateRoom { .. })),
                 "{out:?}"
             );
-            let mut fresh = two_player_lobby();
-            fresh.started = false;
-            let out = m.update(UiAction::RoomJoined {
-                lobby: Box::new(fresh),
-                seat: Some(SeatId(0)),
-            });
-            let config = asked_config(&out).expect("the rules go along");
-            assert_eq!(LiveMode::of(config), Some(w.mode), "{}", w.name);
+            let config = opened(&mut m).expect("the rules go along");
+            assert_eq!(LiveMode::of(&config), Some(w.mode), "{}", w.name);
         }
     }
 
