@@ -598,6 +598,17 @@ fn errors_stand_whole_inside_their_window() {
             ids::MODAL_LOBBY_CREATE,
             ids::BTN_CREATE_CANCEL,
             create(),
+            vec![
+                UiAction::CreateFailed,
+                typ(ids::INPUT_CREATE_PLAYER_NAME, ""),
+                click(ids::BTN_CREATE_CONFIRM),
+            ],
+            vec!["Could not reach the relay", "Enter a display name"],
+        ),
+        (
+            ids::MODAL_LOBBY_CREATE,
+            ids::BTN_CREATE_CANCEL,
+            create(),
             vec![UiAction::Outdated],
             vec!["is out of date"],
         ),
@@ -716,6 +727,13 @@ fn errors_stand_whole_inside_their_window() {
             if let Some(body) = body {
                 assert!(body.height() >= 44., "{at} no field to touch: {body:?}");
             }
+            // What the message recommends instead is there without scrolling.
+            if let Some(body) = body
+                && let Some(host) = named.get(&ids::BTN_CREATE_P2P_HOST.id())
+            {
+                let there = frame.contains(host.min) && frame.contains(host.max);
+                assert!(there && host.min.y >= body.max.y, "{at} {host:?} {body:?}");
+            }
             let mut texts =
                 (app.world_mut())
                     .query::<(&Text, &ComputedNode, &UiGlobalTransform, &TextLayoutInfo)>();
@@ -739,11 +757,11 @@ fn errors_stand_whole_inside_their_window() {
     }
 }
 
-/// Every error in the registry, wherever it belongs, as long as it may be: it wraps inside the screen and its
-/// window, nothing cuts it, it covers nothing that can be used, and nothing changes its width for it. A new
-/// error or window needs no test of its own. Whatever is wrong is listed at once.
+/// Every error and notice in the registry, wherever it belongs, as long as it may be: it wraps inside the screen and its
+/// window, nothing cuts it, it covers nothing that can be used, and nothing changes its width for it. Only
+/// a notice may lie over something, for the seconds it stays. A new error or window needs no test of its own. Whatever is wrong is listed at once.
 #[test]
-fn every_error_fits_wherever_it_belongs() {
+fn every_message_fits_wherever_it_belongs() {
     use bevy::text::TextLayoutInfo;
     use bevy::ui::{CalculatedClip, UiGlobalTransform};
     let words = "This is what went wrong and what the player can do about it now, in plain words. ";
@@ -758,8 +776,13 @@ fn every_error_fits_wherever_it_belongs() {
     let families = ids::FAMILIES.iter().flat_map(|family| family.all());
     let errors = (ids::FIXED.iter().map(|id| id.id()))
         .chain(families)
-        .filter(|id| id.as_str().starts_with("err."));
+        .filter(|id| {
+            ["err.", "toast."]
+                .iter()
+                .any(|kind| id.as_str().starts_with(kind))
+        });
     for id in errors {
+        let notice = id.as_str().starts_with("toast.");
         let most = ui::model::message_limit(id.as_str());
         let text: String = words.chars().cycle().take(most).collect();
         let text = text.trim_end().to_owned();
@@ -819,10 +842,14 @@ fn every_error_fits_wherever_it_belongs() {
                     &UiGlobalTransform,
                     &TextLayoutInfo,
                     Option<&CalculatedClip>,
+                    Option<&QaTag>,
                 )>();
+                // Where there is no room for the whole sentence, the window has a short one of its own.
                 let found = (texts.iter(app.world()))
-                    .find(|(t, ..)| t.0.trim_end() == text)
-                    .map(|(_, node, at, info, clip)| {
+                    .find(|(t, .., tag)| {
+                        t.0.trim_end() == text || tag.is_some_and(|tag| tag.0 == id)
+                    })
+                    .map(|(_, node, at, info, clip, _)| {
                         let field = Rect::from_center_size(at.translation, node.size());
                         (field, info.size, clip.cloned())
                     });
@@ -862,7 +889,7 @@ fn every_error_fits_wherever_it_belongs() {
                     if !parts.iter().any(|p| s.starts_with(p)) || b.w <= 0 || b.h <= 0 {
                         continue;
                     }
-                    if overlap(line, *b) {
+                    if !notice && overlap(line, *b) {
                         say(format!("{line:?} over {s} {b:?}"));
                     }
                     if let Some(was) = before.get(other)

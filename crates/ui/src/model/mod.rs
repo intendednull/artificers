@@ -143,20 +143,23 @@ enum Owner {
     Modal(Modal),
 }
 
-/// How long an error may be, in characters. The layout tests draw one of this length wherever it belongs, so a
+/// How long an error or a notice may be, in characters. The layout tests draw one of this length wherever it belongs, so a
 /// longer one has not been seen to fit.
 pub fn message_limit(id: &str) -> usize {
     match id {
         "err.lobby.cannot_start" => 112,
         "err.controls.conflict" => 120,
+        _ if id.starts_with("toast.") => 112,
         _ if id.starts_with("err.import.") => 124,
         _ if id.starts_with("err.p2p.") || id.starts_with("err.canvas.") => 96,
         _ if id.starts_with("err.craft.") => 72,
+        "err.wardrobe.too_transparent" => 68,
+        "err.anvil.too_transparent" => 44,
         _ => 80,
     }
 }
 
-/// Where an error belongs. One that belongs nowhere is never seen, and the layout tests say so.
+/// Where an error belongs, or where a notice is most likely. One that belongs nowhere is never seen, and the layout tests say so.
 fn message_owners(id: &str) -> &'static [Owner] {
     use Owner::{Modal as M, Screen as S};
     match id {
@@ -167,6 +170,14 @@ fn message_owners(id: &str) -> &'static [Owner] {
             return &[M(Modal::CanvasSize)];
         }
         _ => {}
+    }
+    if id.starts_with("toast.") {
+        return &[
+            S(Screen::Title),
+            S(Screen::LobbyRoom),
+            S(Screen::Spellcraft),
+            M(Modal::Party),
+        ];
     }
     match id.split('.').nth(1).unwrap_or("") {
         "create" => &[M(Modal::LobbyCreate)],
@@ -2205,15 +2216,16 @@ impl UiModel {
         }
         if let Some((id, msg)) = &self.staged
             && !msg.is_empty()
+            && self.err_owner_visible(id, &v)
         {
             v.put(id.clone(), err_node(msg));
         }
         #[cfg(debug_assertions)]
-        for (id, n) in v
-            .nodes
-            .iter()
-            .filter(|(id, _)| id.as_str().starts_with("err."))
-        {
+        for (id, n) in v.nodes.iter().filter(|(id, _)| {
+            ["err.", "toast."]
+                .iter()
+                .any(|kind| id.as_str().starts_with(kind))
+        }) {
             let long = n.label.chars().count();
             let most = message_limit(id.as_str());
             debug_assert!(
@@ -2290,7 +2302,7 @@ impl UiModel {
         })
     }
 
-    /// For the layout tests: goes to the `nth` place where the error `id` belongs and shows `text` there, as if
+    /// For the layout tests: goes to the `nth` place where the error or notice `id` belongs and shows `text` there, as if
     /// it had happened. `false` if there is no such place. The room of a lobby must exist already.
     pub fn stage_message(&mut self, id: &QaId, nth: usize, text: &str) -> bool {
         self.bump_view();
@@ -2301,7 +2313,22 @@ impl UiModel {
         self.modals.clear();
         self.toasts.clear();
         match *owner {
-            Owner::Screen(screen) => self.screen = screen,
+            Owner::Screen(screen) => {
+                self.screen = screen;
+                // A phone's editors begin with a page of their own, and list a map's issues on request.
+                if self.layout == crate::LayoutMode::CompactTouch {
+                    match screen {
+                        Screen::WorldCanvas => {
+                            self.update(UiAction::Click(ids::BTN_CANVAS_EDIT.id()));
+                            self.canvas.expanded = true;
+                        }
+                        Screen::PixelWardrobe => {
+                            self.update(UiAction::Click(ids::BTN_WARDROBE_EDIT.id()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
             Owner::Modal(modal) => {
                 self.screen = match modal {
                     Modal::Anvil => Screen::Spellcraft,
@@ -2319,7 +2346,11 @@ impl UiModel {
                 }
             }
         }
-        self.staged = Some((id.clone(), text.to_owned()));
+        if !id.as_str().starts_with("toast.") {
+            self.staged = Some((id.clone(), text.to_owned()));
+        } else if !text.is_empty() {
+            self.toasts.push((id.clone(), text.to_owned(), TOAST_MS));
+        }
         true
     }
 

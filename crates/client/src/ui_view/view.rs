@@ -5895,6 +5895,9 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
             .and_then(|n| n.value.as_deref())
             .filter(|s| !s.is_empty());
         let mut buckets: BTreeMap<&'static str, Vec<(usize, &QaId, &UiNode)>> = BTreeMap::new();
+        // Without a server the way to a room is to host it oneself. On a phone that button would be scrolled away
+        // just when the message recommends it.
+        let instead = compact && (snap.nodes).contains_key(&ui::ids::ERR_CREATE_SERVER_FAILED.id());
         for (id, n) in &snap.nodes {
             let s = id.as_str();
             if s.starts_with("screen.")
@@ -5908,13 +5911,16 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
             // What went wrong stands above the window's buttons. The fields fill a phone's window, so there it
             // never scrolls away. On a desktop it wraps instead of widening every field with it.
             let importing = modal == &ui::ids::MODAL_IMPORT_CODE.id() && s.starts_with("err.");
-            let entering = ["err.p2p.", "err.create.", "err.join."];
+            let entering = ["err.p2p.", "err.create.", "err.join.", "err.party."];
             let region = if importing || entering.iter().any(|e| s.starts_with(e)) {
                 "alert"
+            } else if instead && *id == ui::ids::BTN_CREATE_P2P_HOST.id() {
+                "footer"
             } else {
                 pl.region
             };
-            buckets.entry(region).or_default().push((pl.order, id, n));
+            let order = if region == pl.region { pl.order } else { 0 };
+            buckets.entry(region).or_default().push((order, id, n));
         }
         for v in buckets.values_mut() {
             v.sort_by(|a, b| {
