@@ -411,7 +411,7 @@ fn time_ropes_and_glint() {
         };
         let mut out = Vec::new();
         let mut glint = Glint::default();
-        let mut time = |f: &mut dyn FnMut()| {
+        let time = |f: &mut dyn FnMut()| {
             let mut runs: Vec<f64> = (0..9)
                 .map(|_| {
                     let t = std::time::Instant::now();
