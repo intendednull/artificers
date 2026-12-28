@@ -779,6 +779,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **The cast log can miss all indirect damage on phones** (2026-12-27). In a real match all 106 points of damage dealt to others were indirect (pools, burning) and none of it reached the log; the explanation for why is correct but wasn't seen on the phone screen it was tested on. Worth a second look at where that explanation shows up on a phone.
+- **Try combos at 568x320 (very low screens): the price line of both cards spills slightly over the bottom edge** (2026-12-27). Cosmetic, outside the phone sizes we usually check.
+- **In the Lab, the "Tap · Runic Anvil" prompt can cover part of a friend's name** standing right next to it (2026-12-27). Cosmetic.
 - **A viewer's "Live Trial · 5 s behind" can wrap onto two lines** beside the lava countdown at 667 px wide (2026-12-27). Cosmetic, doesn't hide anything.
 - **A turned-away player can linger on others' screens** (2026-12-27). About 10 s after Ada's too-late return was refused, Nina's screen still showed Ada with full health and lives. Not checked how long it lasts, or whether it is new.
 - **Restore a Live Trial after its start has gone** (deferred). Keep replay first. A returning player missing history would need a verified snapshot.
