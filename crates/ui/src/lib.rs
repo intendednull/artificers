@@ -840,6 +840,9 @@ pub struct PostMatchFacts {
     /// Whether a recorded deterministic replay is available to watch or export.
     #[serde(default)]
     pub has_replay: bool,
+    /// How the match was decided, in one line.
+    #[serde(default)]
+    pub why: Option<String>,
 }
 
 /// The part of a cast-log reading that came from indirect effects.
@@ -879,6 +882,9 @@ pub struct CastLogEntry {
     /// Keep damage, chains and knockouts for filtering, without restating them.
     #[serde(default)]
     pub is_archived: bool,
+    /// Staged for the pictures: what it says about a stolen life.
+    #[serde(default)]
+    pub stolen: Option<String>,
 }
 
 impl CastLogEntry {
@@ -953,6 +959,7 @@ impl CastLogEntry {
         if self.knockouts > 0 {
             tags.push(format!("{} KO", self.knockouts));
         }
+        tags.extend(self.stolen.clone());
         if tags.is_empty() {
             String::new()
         } else {

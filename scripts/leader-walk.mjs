@@ -1,83 +1,68 @@
-// The leader of a Live Trial (`ui-walk.mjs --leader`, with --mobile for a phone): a real local trial of an idle player
-// and three bots. On every look the crowns on the health cards must match the lives beside them. The first crown and
-// every life that changes hands are filmed, the flight and the words over the scorer included.
-import assert from 'node:assert/strict';
+// Pictures only: the result window with staged results. Not to be merged.
 import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-
-const SEATS = [0, 1, 2, 3];
-const TAKEN = 2; // lives to film
-
-export async function walkLeader({ui, send, evaluate, runStep, synced, W, H, shotDir, log}) {
+const T = 60;
+const row = (name, team, s, dealt, env, self, kos, stolen) =>
+  ({name, team, survived_ticks: s * T, damage_dealt: dealt, env_damage: env, self_damage: self, kos, stolen});
+const cast = (s, seat, caster, spell_name, damage, ko = 0, stolen = null) =>
+  ({tick: s * T, round: 1, turn: 0, seat, caster, slot: 0, spell_name, rune_chain: '', damage, self_damage: 0,
+    indirect: {others: 0, caster: 0}, chain: 0, knockouts: ko, is_ultimate: false, is_local: seat === 0, stolen});
+const LOG = {A: (v) => `stole a life from ${v}`, B: (v) => `stole ${v}'s life`, C: (v) => `took a life off ${v}`};
+const fight = (why, log, [a, b, c, d] = ['Theo', 'Nina', 'Easy Bot', 'Tactical Bot'], spell = 'Drill Bit') => ({
+  outcome: {Win: 0}, why, highlight: `Heaviest Hand: ${a} · 311 damage`, has_replay: true,
+  rows: [row(a, 0, 92, 241, 70, 24, 4, 2), row(b, 1, 78, 180, 41, 0, 3, 1), row(c, 2, 92, 96, 33, 40, 1, 0), row(d, 3, 85, 154, 60, 12, 2, 0)],
+  cast_log: [cast(31, 1, b, 'Firebomb', 27, 1), cast(44, 0, a, 'Storm Dart', 32, 1, log(d)), cast(58, 3, d, 'Shock Fog', 20),
+    cast(61, 1, b, 'Ice Rampart', 26, 1, log(d)), cast(72, 0, a, spell, 26, 1, log(b)), cast(85, 0, a, 'Caldera', 40, 1), cast(92, 0, a, spell, 26, 1)],
+});
+// The rows of the match from the play-through that somebody won with 0 damage.
+const idle = (why) => ({
+  outcome: {Win: 0}, why, highlight: 'Heaviest Hand: Tactical Bot · 483 damage', has_replay: true, cast_log: [],
+  rows: [row('Mara', 0, 119, 0, 0, 0, 0, 0), row('Nina', 1, 102, 0, 0, 0, 0, 0), row('Easy Bot', 2, 119, 227, 143, 94, 5, 2),
+    row('Tactical Bot', 3, 112, 140, 343, 184, 7, 3), row('Easy Bot', 4, 104, 189, 250, 39, 6, 2), row('Tactical Bot', 5, 103, 153, 90, 12, 0, 0)],
+});
+const long = ['Grandmaster Wisp', 'Wilhelmina Moore', 'Bartholomew West', 'Tactical Bot'], spell = 'Thunderhead Cascade Mk 2';
+const A = (t, who, last, s) => `${t} · ${who} knocked out ${last} with ${s}. Nobody else was left.`;
+const B = (who, from, t) => `Turning Point: ${who} stole a life from ${from} at ${t} and led from then on`;
+const C = (who, t, last, s) => `${who} stole 2 lives, led from ${t} and finished ${last} with ${s}`;
+const SHOTS = {
+  'now-fight': fight(null, () => null), 'now-idle': idle(null),
+  'A-fight': fight(A('1:32', 'Theo', 'Easy Bot', 'Drill Bit'), LOG.A),
+  'B-fight': fight(B('Theo', 'Nina', '1:12'), LOG.B),
+  'C-fight': fight(C('Theo', '1:12', 'Easy Bot', 'Drill Bit'), LOG.C),
+  'A-idle': idle("1:59 · Easy Bot fell last, by nobody's hand. Mara hit nobody and is still standing."),
+  'B-idle': idle('The Art of Waiting: Mara hit nobody, lost two lives and outlasted five rivals'),
+  'C-idle': idle('Mara hit nobody. The others saw to each other, and the last one fell at 1:59.'),
+  'A-long': fight(A('1:32', long[0], long[2], spell), LOG.A, long, spell),
+  'B-long': fight(B(long[0], long[1], '1:12'), LOG.B, long, spell),
+  'C-long': fight(C(long[0], '1:12', long[2], spell), LOG.C, long, spell),
+};
+export async function walkLeader({ui, send, runStep, synced, W, H, shotDir, log}) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const shot = async (name) => {
-    if (!shotDir) return;
-    await synced();
     const {data} = await send('Page.captureScreenshot', {format: 'png'});
     await mkdir(shotDir, {recursive: true});
-    await writeFile(join(shotDir, `leader-${name}-${W}x${H}.png`), Buffer.from(data, 'base64'));
+    await writeFile(join(shotDir, `${name}-${W}x${H}.png`), Buffer.from(data, 'base64'));
   };
   for (const step of [
-    {do: 'click', id: 'station.hub.simulator'},
-    {do: 'click', id: 'btn.title.quick_duel'},
-    {wait: {settled: true}},
-    'choose',
-    {wait: {settled: true}},
-    {do: 'click', id: 'btn.lobby.add_bot'},
-    {wait: {settled: true}},
-    {do: 'click', id: 'btn.lobby.add_bot'},
-    {wait: {settled: true}},
-    {do: 'click', id: 'btn.lobby.toggle_ready'},
-    {do: 'click', id: 'btn.lobby.start_match'},
-    {wait: {settled: true}},
+    {do: 'click', id: 'station.hub.simulator'}, {do: 'click', id: 'btn.title.quick_duel'}, {wait: {settled: true}},
+    {do: 'click', id: 'btn.lobby.toggle_ready'}, {do: 'click', id: 'btn.lobby.start_match'}, {wait: {settled: true}},
     {expect: {screen: 'screen.match_hud', modals: []}},
-  ]) {
-    if (step !== 'choose') { await runStep(step); continue; }
-    // The last of the play styles, whatever it is called.
-    const option = (await ui('options', 'select.lobby.play_style')).at(-1).label;
-    log(`play style ${option}`);
-    await runStep({do: 'select', id: 'select.lobby.play_style', option});
-  }
-  const look = async () => {
-    const {nodes} = await ui('snapshot');
-    const cards = SEATS.map((i) => nodes[`hud.artificer.${i}.lives`]);
-    if (cards.some((c) => !c)) return null;
-    const lives = cards.map((c) => (c.value === 'Out' ? 0 : [...c.value].length));
-    const most = Math.max(...lives);
-    const ahead = lives.filter((n) => n === most).length, still = lives.filter((n) => n > 0).length;
-    const due = lives.map((n) => n === most && ahead * 2 <= still && lives.some((m) => m > 0 && m < most));
-    assert.deepEqual(cards.map((c) => !!c.selected), due, `crowns for lives ${lives}`);
-    assert(lives.every((n) => n <= 3), `three lives at most: ${lives}`);
-    return {lives, crowned: due.some(Boolean)};
-  };
-  let before = null, crown = false, taken = 0;
-  for (let ms = 0; ms < 300_000 && taken < TAKEN; ms += 100) {
-    await ui('cmd', {advance: 100});
-    const seen = await look();
-    if (!seen) break; // the trial is over
-    const {lives, crowned} = seen;
-    const got = before && lives.findIndex((n, i) => n > before[i]);
-    if (!crown && crowned) {
-      crown = true;
-      log(`first crown at ${ms / 1000} s, lives ${lives}`);
-      await shot('crown');
-    }
-    if (before && got >= 0) {
-      const lost = lives.findIndex((n, i) => n < before[i] && before[i] === Math.max(...before));
-      // Several can fall between two looks, so only what always holds.
-      assert(lost >= 0 && before[got] < before[lost], `${before} -> ${lives}`);
-      taken++;
-      log(`seat ${got} took a life from seat ${lost} at ${ms / 1000} s: ${before} -> ${lives}`);
-      for (let k = 0; k < 14; k++) {
-        await shot(`taken-${taken}-${String(k).padStart(2, '0')}`);
-        await ui('cmd', {advance: 100});
-        ms += 100;
+  ]) await runStep(step);
+  let n = 0;
+  for (const [name, facts] of Object.entries(SHOTS)) {
+    const said = await ui('act', {MatchOver: facts});
+    await synced(); await sleep(700);
+    const snap = await ui('snapshot');
+    if (snap.open_modals.at(-1) !== 'modal.post_match') throw Error(`${name}: ${JSON.stringify(said)}`);
+    log(`${name}: ${snap.nodes['readout.post.why']?.value ?? '-'} | ${JSON.stringify(snap.nodes['readout.post.why']?.rect ?? null)}`);
+    await shot(name); n++;
+    if (W < 1000 && !name.endsWith('idle')) {
+      for (let i = 0; i < 8; i++) {
+        await send('Input.dispatchMouseEvent', {type: 'mouseWheel', x: W / 2, y: H * 0.45, deltaX: 0, deltaY: 120});
+        await sleep(120);
       }
-      before = (await look())?.lives;
-      if (!before) break;
-      continue;
+      await synced(); await sleep(300); await shot(name + '-log');
     }
-    before = lives;
   }
-  assert(crown && taken > 0, `crown ${crown}, ${taken} lives taken`);
-  return taken;
+  return n;
 }

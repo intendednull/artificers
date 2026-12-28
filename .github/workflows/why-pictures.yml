@@ -1,0 +1,75 @@
+name: Why pictures
+# Pictures of staged result windows. Throwaway, only on this branch, not to be merged.
+on:
+  push:
+    branches: [wip/why-pictures]
+permissions:
+  contents: read
+concurrency:
+  group: why-pictures
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Web build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - name: Build the page
+        shell: bash
+        env:
+          CARGO_INCREMENTAL: '0'
+          TRUNK_SKIP_VERSION_CHECK: 'true'
+        run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web
+          path: out
+          retention-days: 1
+  pictures:
+    name: Pictures ${{ matrix.v.dir }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [{dir: phone, args: --mobile --size 667x375}, {dir: desktop, args: --size 1280x720}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+      - name: Take them
+        shell: bash
+        env:
+          ARTIFICERS_NO_AUDIO: '1'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '4'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':92'
+          ARGS: ${{ matrix.v.args }}
+        run: |
+          mkdir -p shots
+          "$XVFB" :92 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 &
+          sleep 2
+          # shellcheck disable=SC2086
+          timeout 20m nix develop .#browser --command node scripts/ui-walk.mjs --leader $ARGS --dist out/dist --shots shots 2>&1 | tee shots/log.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shots-${{ matrix.v.dir }}
+          path: shots
+          retention-days: 3

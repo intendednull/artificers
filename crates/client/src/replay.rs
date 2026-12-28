@@ -757,6 +757,7 @@ impl CastLogRecorder {
             knockouts: p.knockouts,
             crushed_self: p.crushed_self,
             is_archived: false,
+            stolen: None,
             is_ultimate: earned_gold(tables, book, p.slot),
             is_local: self.local_seats.contains(&p.seat),
         }
@@ -1061,6 +1062,7 @@ impl ActiveReplay {
                         chain: h.chain,
                         knockouts: h.knockouts,
                         is_archived: true,
+                        stolen: None,
                         is_ultimate: gold,
                         is_local: false,
                         crushed_self: 0,
@@ -2571,6 +2573,7 @@ mod tests {
             chain: h.chain,
             knockouts: h.knockouts,
             is_archived: false,
+            stolen: None,
             is_ultimate: true,
             is_local: false,
             crushed_self: 0,

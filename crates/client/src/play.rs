@@ -3197,6 +3197,7 @@ impl Net {
         let highlight = Some(highlight(&rows, &cast_log));
         Some(PostMatchFacts {
             gave_up: false,
+            why: None,
             outcome,
             rows,
             highlight,
@@ -4292,6 +4293,7 @@ impl ClientRooms {
 fn still_catching_up() -> PostMatchFacts {
     PostMatchFacts {
         gave_up: true,
+        why: None,
         outcome: None,
         rows: Vec::new(),
         highlight: Some("Catching up...".into()),
@@ -5456,6 +5458,7 @@ pub(crate) mod tests {
             knockouts: 0,
             indirect: Some(Default::default()),
             is_archived: false,
+            stolen: None,
             is_ultimate: false,
             is_local: true,
             crushed_self: 0,

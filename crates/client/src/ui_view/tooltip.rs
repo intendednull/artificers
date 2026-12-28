@@ -1052,6 +1052,7 @@ mod tests {
                 cast_log: vec![],
                 has_replay: false,
                 gave_up: false,
+                why: None,
             };
             let over = ui::UiAction::MatchOver(Box::new(facts));
             c.shell.model.update(over);

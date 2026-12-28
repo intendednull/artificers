@@ -2695,6 +2695,7 @@ mod tests {
             cast_log: vec![],
             has_replay: false,
             gave_up: false,
+            why: None,
         })));
         let out = m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
         (m, out)

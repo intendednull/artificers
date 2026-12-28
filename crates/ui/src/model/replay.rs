@@ -613,6 +613,7 @@ mod tests {
             chain,
             knockouts: kos,
             is_archived: false,
+            stolen: None,
             is_ultimate: ult,
             is_local: seat == 0,
             crushed_self: 0,
@@ -656,6 +657,7 @@ mod tests {
             .collect();
         let facts = PostMatchFacts {
             gave_up: false,
+            why: None,
             outcome: Some(sim::Outcome::Win(sim::TeamId(0))),
             rows: vec![],
             highlight: None,

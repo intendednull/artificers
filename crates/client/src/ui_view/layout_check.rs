@@ -339,6 +339,7 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
         chain: 3,
         knockouts: 1,
         is_archived: false,
+        stolen: None,
         is_ultimate: false,
         is_local: true,
         crushed_self: 0,
@@ -363,6 +364,7 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
                 cast_log: vec![cast.clone()],
                 has_replay: false,
                 gave_up: false,
+                why: None,
             })));
         let snap = c.shell.snapshot_arc();
         let panel = &snap.nodes[&ids::PANEL_POST_CAST_LOG.id()];
@@ -445,6 +447,7 @@ fn a_cast_that_crushed_its_caster_stays_whole_in_a_phones_cast_log() {
         chain: 12,
         knockouts: 2,
         is_archived: false,
+        stolen: None,
         is_ultimate: true,
         is_local: true,
     };
@@ -483,6 +486,7 @@ fn a_cast_that_crushed_its_caster_stays_whole_in_a_phones_cast_log() {
                 cast_log: vec![cast],
                 has_replay: false,
                 gave_up: false,
+                why: None,
             })));
         core::with(|core| *core = c);
         let mut app = phone(Vec2::new(667., 375.), safe);
@@ -771,6 +775,7 @@ fn a_stolen_life_fits_the_summary_row_on_the_smallest_phone() {
             cast_log: vec![],
             has_replay: false,
             gave_up: false,
+            why: None,
         })));
     core::with(|core| *core = c);
     let mut app = phone(Vec2::new(667., 375.), safe);

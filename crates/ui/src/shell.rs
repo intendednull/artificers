@@ -867,6 +867,7 @@ impl ScriptedSim {
                 chain: 1,
                 knockouts: 0,
                 is_archived: false,
+                stolen: None,
                 is_ultimate: false, // The scripted service always casts one unmodified spark bolt.
                 is_local: self.local == Some(SeatId(seat)),
                 crushed_self: 0,
@@ -1049,6 +1050,7 @@ impl SimService for ScriptedSim {
         });
         vec![UiAction::MatchOver(Box::new(PostMatchFacts {
             gave_up: false,
+            why: None,
             outcome: Some(winner.map_or(Outcome::Draw, Outcome::Win)),
             rows,
             highlight: Some("Graceful Exit: conceded with dignity".into()),

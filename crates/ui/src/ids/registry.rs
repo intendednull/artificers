@@ -360,6 +360,7 @@ pub const ERR_CONTROLS_CONFLICT: FixedId = FixedId("err.controls.conflict");
 pub const READOUT_SETTINGS_CREDITS: FixedId = FixedId("readout.settings.credits");
 pub const BTN_SETTINGS_CLOSE: FixedId = FixedId("btn.settings.close");
 pub const READOUT_POST_WINNER: FixedId = FixedId("readout.post.winner");
+pub const READOUT_POST_WHY: FixedId = FixedId("readout.post.why");
 pub const LIST_POST_STATS: FixedId = FixedId("list.post.stats");
 pub const BADGE_POST_HIGHLIGHT: FixedId = FixedId("badge.post.highlight");
 pub const PANEL_POST_CAST_LOG: FixedId = FixedId("panel.post.cast_log");
@@ -1036,6 +1037,7 @@ pub const FIXED: &[FixedId] = &[
     READOUT_SETTINGS_CREDITS,
     BTN_SETTINGS_CLOSE,
     READOUT_POST_WINNER,
+    READOUT_POST_WHY,
     LIST_POST_STATS,
     BADGE_POST_HIGHLIGHT,
     PANEL_POST_CAST_LOG,

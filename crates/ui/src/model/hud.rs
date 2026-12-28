@@ -1668,6 +1668,12 @@ impl UiModel {
                     ids::READOUT_POST_WINNER,
                     UiNode::new(Role::Readout, label).val(winner),
                 );
+                if let Some(why) = post.and_then(|p| p.why.clone()) {
+                    v.put(
+                        ids::READOUT_POST_WHY,
+                        UiNode::new(Role::Readout, "").val(why),
+                    );
+                }
                 let rows = post.map_or(0, |p| p.rows.len());
                 if h.result_only
                     && let Some(result) = post
@@ -2109,6 +2115,7 @@ pub(super) mod tests {
         });
         m.update(UiAction::ContinuingMatch(Box::new(crate::PostMatchFacts {
             gave_up: false,
+            why: None,
             outcome: None,
             rows: vec![],
             highlight: None,
@@ -2163,6 +2170,7 @@ pub(super) mod tests {
             let facts = |rows| {
                 UiAction::ContinuingMatch(Box::new(crate::PostMatchFacts {
                     gave_up: true,
+                    why: None,
                     outcome: None,
                     rows,
                     highlight: None,
@@ -3155,6 +3163,7 @@ pub(super) mod tests {
         m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
             outcome: Some(sim::Outcome::Win(TeamId(0))),
             gave_up: false,
+            why: None,
             rows: vec![crate::PostMatchRow {
                 name: "Ash".into(),
                 team: TeamId(0),
@@ -3188,6 +3197,7 @@ pub(super) mod tests {
         let post = |outcome: Option<Outcome>, highlight: Option<&str>| PostMatchFacts {
             cast_log: Vec::new(),
             gave_up: false,
+            why: None,
             has_replay: false,
             outcome,
             rows: Vec::new(),
@@ -3254,6 +3264,7 @@ pub(super) mod tests {
         });
         m.update(UiAction::MatchOver(Box::new(PostMatchFacts {
             gave_up: true,
+            why: None,
             ..post(None, None)
         })));
         let snap = m.view();
@@ -3569,6 +3580,7 @@ pub(super) mod tests {
             Box::new(crate::PostMatchFacts {
                 cast_log: Vec::new(),
                 gave_up: false,
+                why: None,
                 has_replay: false,
                 outcome: Some(sim::Outcome::Win(TeamId(0))),
                 rows: vec![crate::PostMatchRow {
@@ -3720,6 +3732,7 @@ pub(super) mod tests {
         let _ = m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
             cast_log: Vec::new(),
             gave_up: false,
+            why: None,
             has_replay: false,
             outcome: Some(sim::Outcome::Win(TeamId(0))),
             rows: Vec::new(),

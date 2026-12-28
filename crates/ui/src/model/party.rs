@@ -2604,6 +2604,7 @@ mod tests {
             let facts = crate::PostMatchFacts {
                 cast_log: Vec::new(),
                 gave_up: false,
+                why: None,
                 has_replay: false,
                 outcome: decided.then_some(sim::Outcome::Draw),
                 rows: Vec::new(),

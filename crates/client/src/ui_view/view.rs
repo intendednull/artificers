@@ -6254,6 +6254,21 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                                     });
                                     continue;
                                 }
+                                if id.as_str() == "readout.post.why" {
+                                    b.spawn((
+                                        QaTag((*id).clone()),
+                                        Text::new(n.value.clone().unwrap_or_default()),
+                                        t.body_font_px(if compact { 13.0 } else { 16.0 }),
+                                        TextColor(t.brass_bright),
+                                        LAYER_MODAL,
+                                        Node {
+                                            max_width: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
+                                            ..default()
+                                        },
+                                    ));
+                                    continue;
+                                }
                                 widget(b, ctx, id, n, Some(LAYER_MODAL));
                             }
                         } else {
@@ -9187,6 +9202,7 @@ mod tests {
             chain: 1,
             knockouts: 0,
             is_archived: false,
+            stolen: None,
             is_ultimate: false,
             is_local: true,
             crushed_self: 0,

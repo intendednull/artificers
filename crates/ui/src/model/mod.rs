@@ -782,6 +782,7 @@ impl UiModel {
                 let facts = crate::PostMatchFacts {
                     outcome: Some(outcome),
                     gave_up: false,
+                    why: None,
                     rows: Vec::new(),
                     highlight: Some("The trial ended while you were reconnecting.".into()),
                     cast_log: Vec::new(),
