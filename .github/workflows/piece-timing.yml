@@ -1,0 +1,45 @@
+name: Suspended structures · timing
+
+# Only for its own branch: six seats at quarter CPU speed in Chromium, several times on two runners.
+on:
+  push:
+    branches: [wip/piece-timing]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+
+jobs:
+  timing:
+    name: Runner ${{ matrix.n }}
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - name: Four measurements of all twelve maps
+        shell: bash
+        env:
+          DISPLAY: ':73'
+        run: |
+          set -euo pipefail
+          nix develop .#headless --command cargo build -q --release --target wasm32-wasip1 -p harness --example piece_cost
+          w=target/wasm32-wasip1/release/examples/piece_cost.wasm
+          grep -m1 'model name' /proc/cpuinfo
+          "$XVFB" :73 -screen 0 1024x768x24 -nolisten tcp &
+          sleep 2
+          for k in 1 2; do uptime; nix develop .#browser --command node scripts/piece-cost.mjs $w $w; done
+          uptime

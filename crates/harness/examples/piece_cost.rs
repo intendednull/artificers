@@ -156,6 +156,7 @@ fn main() {
         // The same tick in every pass does the same work, so its median leaves out what the
         // computer did meanwhile.
         let mut by_tick = vec![Vec::new(); 240];
+        let mut long = Vec::new();
         let mut hash = None;
         let mut sizes = (0, 0);
         for pass in 0..10 {
@@ -169,6 +170,9 @@ fn main() {
                 if pass >= 2 {
                     times.push(ns);
                     by_tick[tick].push(ns);
+                    if ns > 8_000_000 {
+                        long.push((ns / 10_000, pass, tick));
+                    }
                     peak = peak.max((ns, tick));
                 }
                 if pass == 0 && [1, 24, 60, 120, 239].contains(&tick) {
@@ -193,6 +197,7 @@ fn main() {
             .max()
             .unwrap();
         println!("steady {id} slowest={steady} at={steady_at}");
+        println!("long {id} {long:?} of {}", times.len());
         times.sort_unstable();
         peaks.sort_unstable();
         let (slowest, at) = *peaks.last().unwrap();
