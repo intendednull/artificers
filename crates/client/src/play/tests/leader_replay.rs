@@ -1,7 +1,7 @@
 //! A trial by the leader's rules, saved as a file and opened again: the recorder, the file and the
 //! viewer must agree with the match that was played.
 use super::*;
-use proto::LogEntry;
+use proto::{Lockstep, LogEntry};
 
 const HP: u16 = 60;
 /// Bots end a trial long before this.
