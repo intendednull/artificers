@@ -242,7 +242,7 @@ fn a_replaced_connection_does_not_hold_on_to_the_role() {
 /// The host gave up last and reloads: the role and the bots stay with them. Both go to a player who gave up
 /// earlier once that page leaves too.
 #[test]
-fn a_host_who_gave_up_takes_bots_that_lost_their_driver() {
+fn a_host_who_gave_up_keeps_the_role_through_a_reload() {
     let mut room = started(MatchMode::Live, 3, 0, 1);
     for (conn, seat) in [(1, 0), (3, 2), (2, 1)] {
         give_up(&mut room, 100, conn, seat);
@@ -254,6 +254,47 @@ fn a_host_who_gave_up_takes_bots_that_lost_their_driver() {
     room.closed(400, ConnId(4));
     assert_eq!(role(&room), (0, vec![Some(1)]));
     all_quiet(&mut room, 400, &[1]);
+}
+
+/// The host left one of their two seats in the lobby: the role moved on, and the bots stayed with their
+/// page.
+#[test]
+fn a_host_who_gave_up_takes_bots_that_lost_their_driver() {
+    for mode in [MatchMode::FreeForAll, MatchMode::Live] {
+        let mut room = RoomCore::new(config());
+        hello(&mut room, 0, ConnId(1), "P1", None);
+        hello(&mut room, 0, ConnId(2), "P2", None);
+        let lobby = |room: &mut RoomCore, conn, op| {
+            room.handle(1, ConnId(conn), ClientMsg::Lobby(op), [9; 16]);
+        };
+        let config = MatchConfig {
+            mode,
+            ..MatchConfig::duel()
+        };
+        for op in [
+            LobbyOp::SetConfig(config),
+            LobbyOp::AddLocalSeat,
+            LobbyOp::AddBot(BotKind::Easy),
+            LobbyOp::SetLevel(LEVEL),
+        ] {
+            lobby(&mut room, 1, op);
+        }
+        room.handle(2, ConnId(1), ClientMsg::LeaveSeat(SeatId(0)), [9; 16]);
+        assert_eq!(role(&room), (0, vec![Some(1)]));
+        for conn in [1, 2] {
+            lobby(&mut room, conn, LobbyOp::BlobOk(LEVEL));
+            lobby(&mut room, conn, LobbyOp::SetReady(true));
+        }
+        lobby(&mut room, 2, LobbyOp::Start);
+        assert!(room.lobby().started);
+        give_up(&mut room, 100, 1, 1);
+        give_up(&mut room, 200, 2, 0);
+        assert_eq!(role(&room), (0, vec![Some(1)]));
+        let now = all_quiet(&mut room, 200, &[1, 2]);
+        room.closed(now, ConnId(1));
+        assert_eq!(role(&room), (0, vec![Some(2)]));
+        all_quiet(&mut room, now, &[2]);
+    }
 }
 
 #[test]
