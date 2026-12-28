@@ -15,6 +15,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   and saved or shared only if the game's own import would accept it; a match too long for that can still be watched on the spot.
 - **On a phone the cast log says "Hold for details".** The explanation stays under the finger, and then long enough to read.
 - **The top bar of a Live Trial stays on one line on phones,** also while somebody chooses a respawn place, catches up or watches. It measures its texts with the font's own widths and leaves out lives, wind and clock, in that order, when they don't fit.
+- **Checks:** the full release checks passed on `672a392d` (run 52248091612): all eleven browser suites, the client and headless tests, lints, licences and the web build. Gemini 4 Neon reviewed the bar and found two faults, both fixed.
 
 **v0.45.0 (SIM 45, protocol 10)** was released on 2026-12-27: what hangs can fall, dummies that walk, and the result after a dropped connection. The rules are in [the design](creative-design.md), section 2.5.
 
