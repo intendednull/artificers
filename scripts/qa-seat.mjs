@@ -1337,6 +1337,20 @@ class QaSeat {
         return;
       }
 
+      case 'trace_start':
+        await globalThis.__trace.start(cmd.categories);
+        return;
+      case 'trace_stop': {
+        const events = await globalThis.__trace.stop();
+        const {createWriteStream} = await import('node:fs'); const {createGzip} = await import('node:zlib');
+        const {once} = await import('node:events');
+        const zip = createGzip(); const out = createWriteStream(join(this.dir, `${cmd.name}.json.gz`)); zip.pipe(out);
+        zip.write('[\n'); let k = 0;
+        for (const e of events) if (!zip.write((k++ ? ',\n' : '') + JSON.stringify(e))) await once(zip, 'drain');
+        zip.end('\n]\n'); await once(out, 'finish');
+        return;
+      }
+
       case 'eval':
         // For a cable that is pulled, and nothing a player couldn't suffer. `onload` stays for the pages after this one.
         if (cmd.onload) await this.send('Page.addScriptToEvaluateOnNewDocument', {source: cmd.js}, this.sid);
@@ -1633,6 +1647,12 @@ async function runMain() {
   });
 
   let nextId = 1;
+  // A recording of what the whole browser does: started and stopped by a seat.
+  const traced = []; let traceDone = null;
+  globalThis.__trace = {
+    start: (categories) => { traced.length = 0; return send('Tracing.start', {traceConfig: {recordMode: 'recordAsMuchAsPossible', includedCategories: categories}, transferMode: 'ReportEvents'}); },
+    stop: async () => { const done = new Promise((r) => { traceDone = r; }); await send('Tracing.end'); await Promise.race([done, sleep(60000)]); return traced; },
+  };
   const pending = new Map();
   const seatsBySid = new Map();
 
@@ -1643,6 +1663,8 @@ async function runMain() {
       pending.delete(msg.id);
       return;
     }
+    if (msg.method === 'Tracing.dataCollected') { for (const e of msg.params.value) traced.push(e); return; }
+    if (msg.method === 'Tracing.tracingComplete') { traceDone?.(); return; }
     const seat = msg.sessionId ? seatsBySid.get(msg.sessionId) : null;
     if (msg.method === 'Runtime.consoleAPICalled') {
       const text = msg.params.args.map((a) => a.value ?? a.description ?? '').join(' ').replace(/%c/g, '');
