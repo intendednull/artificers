@@ -4,9 +4,9 @@
 //! The words stand on a dark plate framed in the scorer's colour. The plate keeps clear of the display, the thumb
 //! stick, a cutout and other plates. Damage numbers keep clear of the plate.
 use super::*;
-use crate::respawn_pick::{clear_of, hud_panels, on_screen};
+use crate::respawn_pick::{clear_of, on_screen};
 use crate::shell::SafeAreaInsets;
-use crate::ui_view::{joystick, roster};
+use crate::ui_view::roster::frames;
 use bevy::ui::{ComputedNode, UiGlobalTransform};
 
 const FLIGHT_S: f32 = 0.7;
@@ -44,34 +44,41 @@ struct Words {
     stand: Rect,
 }
 
-/// Everything of the display that a plate must not run under.
+/// What the page draws over the arena. A plate must not run under any of it.
 #[derive(bevy::ecs::system::SystemParam)]
+#[allow(clippy::type_complexity)]
 pub(super) struct Display<'w, 's> {
-    frames: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), With<roster::Frame>>,
-    stick: Query<
+    nodes: Query<
         'w,
         's,
         (
             &'static ComputedNode,
             &'static UiGlobalTransform,
             &'static InheritedVisibility,
+            Option<&'static BackgroundColor>,
+            Has<Text>,
+            Has<ImageNode>,
         ),
-        With<joystick::Ring>,
     >,
     window: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
     safe: Option<Res<'w, SafeAreaInsets>>,
-    // The display's bounds and the cast hint live on the main thread.
+    // The cast hint lives on the main thread.
     _main: bevy::ecs::system::NonSendMarker,
 }
 
 impl Display<'_, '_> {
-    /// In window pixels.
+    /// In window pixels. The QA bounds know only controls and numbers, not the boxes around them.
     fn panels(&self, view: Vec2) -> Vec<Rect> {
         let scale = self.window.single().map_or(1.0, Window::scale_factor);
-        let mut all = hud_panels();
-        all.extend(roster::frames(self.frames.iter(), scale));
-        let ring = self.stick.iter().filter(|(.., shown)| shown.get());
-        all.extend(roster::frames(ring.map(|(n, xf, _)| (n, xf)), scale));
+        let drawn = self
+            .nodes
+            .iter()
+            .filter(|(_, _, shown, ground, text, image)| {
+                shown.get() && (*text || *image || ground.is_some_and(|c| c.0.alpha() > 0.05))
+            });
+        let mut all = frames(drawn.map(|(n, xf, ..)| (n, xf)), scale);
+        // The ornament around the whole screen.
+        all.retain(|r| r.width() < view.x * 0.9 || r.height() < view.y * 0.9);
         all.extend(crate::cast_hint::said().map(|(_, r)| r));
         let safe = self.safe.as_ref().map_or_else(default, |s| **s);
         all.extend([
@@ -80,9 +87,22 @@ impl Display<'_, '_> {
             Rect::new(0.0, 0.0, view.x, safe.top),
             Rect::new(0.0, view.y - safe.bottom, view.x, view.y),
         ]);
-        all.retain(|r| r.width() > 0.0 && r.height() > 0.0);
-        all
+        outermost(all)
     }
+}
+
+/// Without what lies within another one: a box counts, not each letter and icon on it.
+fn outermost(mut all: Vec<Rect>) -> Vec<Rect> {
+    all.retain(|r| r.width() > 0.0 && r.height() > 0.0);
+    all.sort_by(|a, b| (b.width() * b.height()).total_cmp(&(a.width() * a.height())));
+    let mut kept: Vec<Rect> = Vec::new();
+    for r in all {
+        let within = |k: &Rect| k.contains(r.min) && k.contains(r.max);
+        if !kept.iter().any(within) {
+            kept.push(r);
+        }
+    }
+    kept
 }
 
 /// The crown over a leader's head, 9 by 6 cells.
@@ -355,6 +375,13 @@ mod tests {
     fn the_words_are_never_smaller_than_a_phone_can_show() {
         assert_eq!(letters(1.0), LEAST_PX);
         assert_eq!(letters(4.0), 28.0);
+    }
+
+    #[test]
+    fn a_box_stands_for_all_that_lies_on_it() {
+        let (bar, text) = (Rect::new(10., 0., 90., 20.), Rect::new(20., 4., 60., 16.));
+        let (beside, none) = (Rect::new(80., 10., 120., 30.), Rect::new(5., 5., 5., 9.));
+        assert_eq!(outermost(vec![text, none, beside, bar, bar]), [bar, beside]);
     }
 
     #[test]
