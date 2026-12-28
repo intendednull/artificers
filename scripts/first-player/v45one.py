@@ -22,7 +22,7 @@ mara.send(op='eval',onload=True,js=GL)
 def shaders(what,since=0):
     """Which programs were compiled and drawn when, and which calls took long. Times are the page's own clock."""
     g=js(mara,'window.__gl') or {}; P=g.get('programs',[]); tell('host',f'{WAY}: shaders {what}',at=round(now(mara) or 0),programs=len(P),visible=g.get('seen'),first_draw_of_anything=min((p['first_draw'] for p in P if p['first_draw'] is not None),default=None),pictures_before_the_mist=sum(1 for t in g.get('pictures',[]) if t<min((p['first_draw'] for p in P if 'Gas' in p['name'] and p['first_draw'] is not None),default=0)),mist=[p for p in P if 'Gas' in p['name']],late=[p for p in P if (p['linked'] or 0)>=since or (p['first_draw'] or 0)>=since][:14] if since else None,slow=[x for x in g.get('slow',[]) if x[1]>=since][-30:])
-CUTS=['brush-Stone.dig'+'.range_up'*12,'ball.on_impact.gas','ball.explosive.size_up.size_up']; own_book(mara,CUTS)
+CUTS=['brush-Stone.dig'+'.range_up'*12,('gas' if WAY=='mistfirst' else 'ball.on_impact.gas'),'ball.explosive.size_up.size_up']; own_book(mara,CUTS)
 mara.send(op='open',path='/'+QUERY); mara.send(op='wait',ms=2500); shaders('in the Lab'); mara.shot('lab'); mara.click('station.hub.simulator','btn.title.quick_duel'); mara.until(lambda h,u:'lobby_room' in h['screen'],30); choose(mara,'select.lobby.map','The Belltower Foundry'); start(mara); js(mara,FRAMES); mara.send(op='wait',ms=3000); shaders('when the match has begun')
 def stroke(p,a,b):
     p.send(op='click',id='btn.hud.spell.0'); q=None
@@ -42,6 +42,6 @@ def recorded(what,do,seconds=9):
     except Exception as e: tell('host','cannot read the trace: '+repr(e)[:200])
 mara.my_turn(60) or mara.problem('no turn')
 if WAY=='mistfirst':
-    me=mine(mara)['pos']; recorded('the first mist',shoot(mara,1,(me[0]-60,me[1]-20)) or dict(op='wait',ms=50)); mara.my_turn(90)
+    me=mine(mara)['pos']; recorded('the first mist',shoot(mara,1,(me[0]+70,me[1]-30)) or dict(op='wait',ms=50)); mara.shot('after-the-first-mist'); mara.my_turn(90)
 mara.until(lambda h,u:(u.get('btn.hud.spell.0') or {}).get('value')=='ready',30); recorded('the first fall',stroke(mara,(374,128),(396,128))); mara.shot('after-the-fall')
 mara.my_turn(90); me=(mine(mara) or {}).get('pos'); me and WAY!='mistfirst' and recorded('a mist after the fall',shoot(mara,1,(me[0]-60,me[1]-20)) or dict(op='wait',ms=50)); done(mara)
