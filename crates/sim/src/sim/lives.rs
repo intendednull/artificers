@@ -148,14 +148,25 @@ impl Sim {
     }
 
     /// `fresh` were knocked out this tick and have lost the life. Whoever led before the tick gives it to the
-    /// rival who gets the credit, if that one has fewer lives and is still in the match.
+    /// rival who gets the credit, if that one had fewer lives then and is still in the match. Who leads and who
+    /// has fewer is asked of the lives before the tick, for everybody: two leaders who knock each other out
+    /// were level when they did, so neither takes anything.
     fn take_leaders_lives(&mut self, fresh: &[u8], out: &mut Vec<SimEvent>) {
         if !self.leader_rule() {
             return;
         }
-        let before = |w: &Artificer| self.live_lives_in_play(w) + u8::from(fresh.contains(&w.id));
+        let before: Vec<(u8, u8)> = (self.state.artificers.iter())
+            .map(|w| {
+                (
+                    w.id,
+                    self.live_lives_in_play(w) + u8::from(fresh.contains(&w.id)),
+                )
+            })
+            .collect();
+        let before = |id: u8| before.iter().find(|b| b.0 == id).map_or(0, |b| b.1);
         let mut led: Vec<u8> = fresh.to_vec();
-        led.retain(|&id| self.leads(id, before));
+        led.retain(|&id| self.leads(id, |w| before(w.id)));
+        let cap = self.state.config.live_rules.lives();
         for &id in fresh {
             let Some(i) = self.artificer_index(id) else {
                 continue;
@@ -167,7 +178,6 @@ impl Sim {
             let Some(victim) = live.actors.get_mut(usize::from(id)) else {
                 continue;
             };
-            let had = victim.lives + 1;
             let Some((seat, tick)) = victim.hurt.take() else {
                 continue;
             };
@@ -176,8 +186,9 @@ impl Sim {
             }
             let scorer = self.state.artificers.iter().filter(|w| w.seat == seat);
             let scorer = scorer
-                .map(|w| (self.live_lives_in_play(w), w.id))
-                .filter(|&(lives, _)| (1..had).contains(&lives))
+                .filter(|w| (1..cap).contains(&self.live_lives_in_play(w)))
+                .map(|w| (before(w.id), w.id))
+                .filter(|&(lives, _)| lives < before(id))
                 .min();
             if let Some((_, scorer)) = scorer
                 && let Some(live) = &mut self.state.live
@@ -1023,6 +1034,40 @@ mod tests {
         // Two of three are ahead: nobody wears a crown, and nothing is taken.
         assert_eq!(knocked(&[3, 2, 3], 2, 1), (vec![3, 2, 2], vec![]));
         assert_eq!(knocked(&[2, 0, 1], 0, 1).1, vec![], "nobody comes back");
+    }
+
+    /// Everybody in `falls` as (victim, by) goes down on the same tick.
+    fn at_once(lives_before: &[u8], falls: &[(u8, u8)]) -> (Vec<u8>, Vec<(u8, u8)>) {
+        let mut sim = trial(lives_before);
+        let mut out = Vec::new();
+        for &(victim, by) in falls {
+            hit(&mut sim, victim, by);
+        }
+        for &(victim, _) in falls {
+            knock_out(&mut sim, victim);
+        }
+        step_all(&mut sim, &mut out);
+        (lives(&sim), taken(&out))
+    }
+
+    #[test]
+    fn who_falls_on_the_same_tick_is_judged_by_the_lives_before_it() {
+        // Two leaders knock each other out: they were level.
+        let level = at_once(&[3, 3, 2, 1], &[(0, 1), (1, 0)]);
+        assert_eq!(level, (vec![2, 2, 2, 1], vec![]));
+        // One behind and the leader: only the one behind takes a life, whoever comes first.
+        let trade = at_once(&[3, 2, 1, 1], &[(0, 1), (1, 0)]);
+        assert_eq!(trade, (vec![2, 2, 1, 1], vec![(1, 0)]));
+        let trade = at_once(&[2, 3, 1, 1], &[(0, 1), (1, 0)]);
+        assert_eq!(trade, (vec![2, 2, 1, 1], vec![(0, 1)]));
+        // On the last life the scorer is out, whatever they took with them.
+        let last = at_once(&[3, 1, 2, 2], &[(0, 1), (1, 0)]);
+        assert_eq!(last, (vec![2, 0, 2, 2], vec![]));
+        // Both leaders at once, by the same rival: two lives, and never more than one starts with.
+        let both = at_once(&[3, 3, 1, 1], &[(0, 2), (1, 2)]);
+        assert_eq!(both, (vec![2, 2, 3, 1], vec![(2, 0), (2, 1)]));
+        let full = at_once(&[3, 3, 2, 1], &[(0, 2), (1, 2)]);
+        assert_eq!(full, (vec![2, 2, 3, 1], vec![(2, 0)]));
     }
 
     #[test]

@@ -1314,7 +1314,7 @@ impl RoomCore {
                         l.pending_split_restart = true;
                     }
                 } else {
-                    self.count_trial(None, None);
+                    self.count_trial(tick, None, None);
                     self.disconnect_syncing(None, out);
                     self.freeze_delayed(now);
                     self.phase = Phase::Desynced(tick);
@@ -1403,7 +1403,7 @@ impl RoomCore {
             ));
         }
         if let Some(result) = outcome {
-            self.count_trial(Some(result), tally);
+            self.count_trial(tick, Some(result), tally);
             self.disconnect_syncing(Some(result), out);
             self.freeze_delayed(now);
             self.phase = Phase::Over(Some(result));
@@ -3212,6 +3212,8 @@ mod portion_tests {
             assert_eq!(r.take_finished_trial(), None);
             let gone = r.abandoned_trial().unwrap();
             assert_eq!((gone.end, gone.seconds), (TrialEnd::Abandoned, 2));
+            // The votes on tick 120 come a second late, and the trial is no longer for it.
+            r.tick(3_100);
             let win = sim::Outcome::Win(r.lobby().seats[winner].team);
             let tally = LiveTally {
                 knockouts: 9,
@@ -3225,7 +3227,7 @@ mod portion_tests {
                     tally: Some(tally),
                     ..vote
                 });
-                r.handle(2_110, ConnId(i), vote, [0; 16]);
+                r.handle(3_110, ConnId(i), vote, [0; 16]);
             }
             let report = r.take_finished_trial().expect("one report");
             let who = [TrialWinner::Player, TrialWinner::Idle][winner];
