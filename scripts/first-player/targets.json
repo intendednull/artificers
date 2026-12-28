@@ -1,33 +1,12 @@
 [
  {
-  "story": "v45sure",
+  "story": "v45stall",
   "run": 52220673107,
   "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
  },
  {
-  "story": "v45crush",
-  "run": 52220673107,
-  "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
- },
- {
-  "story": "v45old",
-  "run": 52220673107,
-  "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3",
-  "old": 52200803874
- },
- {
-  "story": "v45trap",
-  "run": 52220673107,
-  "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
- },
- {
-  "story": "v45lamps",
-  "run": 52220673107,
-  "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
- },
- {
-  "story": "v45bell",
-  "run": 52220673107,
-  "commit": "83f1fb6e717f40ca34414563af6fd56198cfe3b3"
+  "story": "v45stallold",
+  "run": 52200803874,
+  "commit": "8b93100089f3da08015b497ee3f604a87020c2ba"
  }
 ]
