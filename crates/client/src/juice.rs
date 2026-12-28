@@ -790,6 +790,7 @@ impl Plugin for JuicePlugin {
         if !(fx.juice || fx.shake > 0.0 || fx.hitstop || fx.light) {
             return;
         }
+        app.add_systems(Update, stage.after(GameSet::Actors).before(GameSet::Camera));
         app.add_systems(Startup, setup).add_systems(
             Update,
             (
@@ -804,6 +805,60 @@ impl Plugin for JuicePlugin {
                 .chain()
                 .in_set(GameSet::Sprites),
         );
+    }
+}
+
+/// Pictures only: the two moments of the filmed match, over and over.
+fn stage(
+    time: Res<Time<Real>>,
+    source: Res<WorldSource>,
+    mut actors: ResMut<Actors>,
+    mut clock: ResMut<SimClock>,
+    mut at: Local<f32>,
+) {
+    if !matches!(*source, WorldSource::Match(_)) || actors.artificers.len() != 6 {
+        return;
+    }
+    let before = *at;
+    *at += time.delta_secs().min(0.2);
+    let (w, h) = (i32::from(actors.size.0), i32::from(actors.size.1));
+    let low = (*at / 5.0) as u32 % 2 == 1;
+    let (scorer, victim, spot) = if low {
+        (3, 2, (w / 2, h - 18))
+    } else {
+        (2, 3, (w - 60, h * 2 / 3))
+    };
+    for (i, dx) in [(scorer, 0), (victim, 13)] {
+        let a = &mut actors.artificers[i];
+        a.alive = true;
+        a.hp = a.hp.max(60);
+        a.pos = Px { x: spot.0 + dx, y: spot.1 };
+    }
+    let ids = [scorer, victim].map(|i| actors.artificers[i].id);
+    let seat = actors.artificers[scorer].seat;
+    let fell = Px { x: spot.0 + 13, y: spot.1 };
+    for (moment, steals) in [(0.5, true), (1.6, false)] {
+        let (a, b) = (before % 5.0, *at % 5.0);
+        if !(a < moment && b >= moment) {
+            continue;
+        }
+        let mut now = vec![
+            SimEvent::Damage {
+                artificer: ids[1],
+                amount: 14,
+                kind: DamageKind::Impact,
+                at: fell,
+                cause: sim::DamageCause::Hit,
+                by: seat,
+                ticked: false,
+            },
+            SimEvent::Knockout { artificer: ids[1], at: fell },
+        ];
+        if steals {
+            now.push(SimEvent::LifeTaken { artificer: ids[0], from: ids[1], at: fell });
+        }
+        clock.frame_events.extend(now.clone());
+        clock.frame_ticks.push((sim::TickStats::default(), now));
     }
 }
 
