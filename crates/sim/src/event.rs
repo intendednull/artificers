@@ -219,6 +219,13 @@ pub enum SimEvent {
         at: Px,
         fallback: bool,
     },
+    /// Live Trial: `artificer` knocked out the leader and has their life now ([`crate::Sim::live_leads`]).
+    /// Follows the `Knockout` or `RingOut` of `from`, who fell at `at`.
+    LifeTaken {
+        artificer: ArtificerId,
+        from: ArtificerId,
+        at: Px,
+    },
 }
 
 /// A continuous-activity audio class. Indexes [`TickStats::classes`]; the names live in

@@ -1528,6 +1528,7 @@ mod tests {
             is_active: false,
             lives: None,
             down: false,
+            leads: false,
         };
         let facts = |mine: &[u16]| ui::HudFacts {
             artificers: mine

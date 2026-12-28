@@ -72,8 +72,8 @@ use gas::GasField;
 pub use gas::{CHARGED_MIST, CLOUD_DAMAGE, FOG_LIGHTNING, GAS_DENS_MAX, GAS_H, GAS_W, GasSnapshot};
 pub use live::{LIVE_CELL_BUDGET, live_spell_cd_ticks, live_swift_cd as live_swift_cd_ticks};
 pub use lives::{
-    DOWN_TICKS, DOWN_TOTAL_TICKS, LIVE_TRIAL_LIVES, LiveLife, RESPAWN_PICK_TICKS,
-    SPAWN_SHIELD_TICKS,
+    DOWN_TICKS, DOWN_TOTAL_TICKS, KNOCKOUT_CREDIT_TICKS, LEADER_SEATS, LIVE_TRIAL_LIVES, LiveLife,
+    RESPAWN_PICK_TICKS, SPAWN_SHIELD_TICKS,
 };
 pub use predict::{MAX_PREDICT_TICKS, PredictedWalk};
 pub use respawn::RespawnSpot;

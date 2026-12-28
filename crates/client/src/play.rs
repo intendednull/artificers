@@ -2970,6 +2970,7 @@ impl Net {
                     is_active: t.active_artificer == Some(w.id),
                     lives: sim.live_life(w.id).map(|l| l.lives),
                     down: sim.live_life(w.id).is_some_and(|l| l.down > 0),
+                    leads: sim.live_leads(w.id),
                 })
                 .collect(),
             spell_cooldowns: dock_artificer.map_or([0; sim::SLOTS], |w| w.cooldowns),

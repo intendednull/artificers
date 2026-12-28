@@ -907,6 +907,7 @@ impl SimService for ScriptedSim {
                     is_active: i == 0,
                     lives: None,
                     down: false,
+                    leads: false,
                 })
                 .collect(),
             ..HudFacts::default()
@@ -955,6 +956,7 @@ impl SimService for ScriptedSim {
                 is_active: true,
                 lives: None,
                 down: false,
+                leads: false,
             }],
             ..HudFacts::default()
         };

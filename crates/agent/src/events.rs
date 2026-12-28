@@ -461,6 +461,15 @@ impl EventLog {
                     at.y
                 ));
             }
+            SimEvent::LifeTaken {
+                artificer, from, ..
+            } => {
+                self.line(format!(
+                    "T{t} {} took a life from {}",
+                    artificer_label(artificer),
+                    artificer_label(from)
+                ));
+            }
             SimEvent::SuddenDeath { round } => {
                 self.line(format!("T{t} sudden death begins (round {round})"));
             }

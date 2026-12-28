@@ -1440,7 +1440,9 @@ impl UiModel {
                     ids::HUD_ARTIFICER_LIVES,
                     i,
                     UiNode::new(Role::Hud, if wz.down { "Down" } else { "Lives" })
-                        .val(if lives == 0 { "Out".to_owned() } else { pips }),
+                        .val(if lives == 0 { "Out".to_owned() } else { pips })
+                        // The crown.
+                        .sel(wz.leads),
                 );
             }
             if wz.danger {
@@ -2246,6 +2248,7 @@ mod tests {
                     is_active: false,
                     lives: None,
                     down: false,
+                    leads: false,
                 },
                 HudArtificer {
                     id: ArtificerId(1),
@@ -2260,6 +2263,7 @@ mod tests {
                     is_active: true,
                     lives: None,
                     down: false,
+                    leads: false,
                 },
             ],
             ..HudFacts::default()
@@ -2529,6 +2533,7 @@ mod tests {
                 is_active: true,
                 lives: None,
                 down: false,
+                leads: false,
             }],
             ..HudFacts::default()
         })));
@@ -3162,6 +3167,7 @@ mod tests {
                 is_active: true,
                 lives: None,
                 down: false,
+                leads: false,
             }],
             ..HudFacts::default()
         };
@@ -3207,6 +3213,7 @@ mod tests {
                 is_active: true,
                 lives: None,
                 down: false,
+                leads: false,
             }],
             ..HudFacts::default()
         })));
@@ -3447,6 +3454,7 @@ mod tests {
                     is_active: true,
                     lives: None,
                     down: false,
+                    leads: false,
                 },
                 HudArtificer {
                     id: ArtificerId(1),
@@ -3461,6 +3469,7 @@ mod tests {
                     is_active: false,
                     lives: None,
                     down: false,
+                    leads: false,
                 },
             ],
             ..HudFacts::default()

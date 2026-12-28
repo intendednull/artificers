@@ -575,7 +575,10 @@ fn validate_live_state(live: &LiveState, s: &State, chunks: usize) -> Result<(),
             || a.invuln > MAX_INVULN_TICKS
             || a.lives > super::lives::LIVE_TRIAL_LIVES
             || a.down > super::lives::DOWN_TOTAL_TICKS
-            || (live.kind != LiveKind::LiveTrial && (a.lives != 0 || a.down != 0))
+            || (live.kind != LiveKind::LiveTrial
+                && (a.lives != 0 || a.down != 0 || a.hurt.is_some()))
+            || a.hurt
+                .is_some_and(|(seat, tick)| seat >= s.seats || tick > s.tick)
         {
             return Err(RestoreError::Malformed);
         }

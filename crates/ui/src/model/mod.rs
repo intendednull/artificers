@@ -2956,6 +2956,7 @@ mod tests {
                 is_active: true,
                 lives: None,
                 down: false,
+                leads: false,
             }],
             ..crate::HudFacts::default()
         })));

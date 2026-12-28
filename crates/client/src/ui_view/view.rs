@@ -325,7 +325,7 @@ pub fn structure_key(
             let dead = w.hp == 0;
             let _ = write!(
                 k,
-                "|w{}:{}:{:?}:{}{}{}{}",
+                "|w{}:{}:{:?}:{}{}{}{}{}",
                 w.id.0,
                 w.team.0,
                 w.seat.map(|s| s.0),
@@ -333,6 +333,7 @@ pub fn structure_key(
                 u8::from(w.is_active),
                 u8::from(low),
                 u8::from(dead),
+                u8::from(w.leads),
             );
         }
     }
@@ -4903,6 +4904,7 @@ fn spawn_artificer_row(
             is_active,
             ally,
             lives: wz.and_then(|w| w.lives),
+            leads: wz.is_some_and(|w| w.leads),
         };
         let find = |end: &str| {
             items
@@ -4990,6 +4992,9 @@ fn spawn_artificer_row(
                     },
                     ImageNode::new(t.active_arrow.clone()).with_color(pc),
                 ));
+            }
+            if wz.is_some_and(|w| w.leads) {
+                super::party::spawn_leader_crown(top, t, compact);
             }
             if ally {
                 top.spawn((
@@ -5241,6 +5246,7 @@ struct SlimRow {
     is_active: bool,
     ally: bool,
     lives: Option<u8>,
+    leads: bool,
 }
 
 impl SlimRow {
@@ -5306,6 +5312,9 @@ impl SlimRow {
                 ));
             }
             row.spawn(fixed(54.0)).with_children(|c| {
+                if self.leads {
+                    super::party::spawn_leader_crown(c, t, true);
+                }
                 if self.ally {
                     c.spawn((
                         Node {
@@ -8598,6 +8607,7 @@ mod tests {
                 is_active: false,
                 lives: None,
                 down: false,
+                leads: false,
             };
             let artificers = teams.into_iter().enumerate().map(one).collect();
             let hud = ui::HudFacts {

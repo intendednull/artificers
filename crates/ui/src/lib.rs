@@ -649,6 +649,9 @@ pub struct HudArtificer {
     /// Knocked out with a life left and waiting to be placed (Live Trial).
     #[serde(default)]
     pub down: bool,
+    /// In the lead of a Live Trial: whoever knocks them out takes a life ([`sim::Sim::live_leads`]).
+    #[serde(default)]
+    pub leads: bool,
 }
 
 /// Side effects, executed by the shell (browser: real services; headless: in-memory storage,

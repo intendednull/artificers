@@ -270,6 +270,7 @@ struct SpriteArt {
     painted: Vec<Option<PaintedArt>>,
     tip: Handle<Image>,
     pip: Handle<Image>,
+    crown: Handle<Image>,
     ally: Handle<Image>,
     eye_pair: Handle<Image>,
     /// 29×29 soft radial lantern glow (`radius 14 px`) beneath the active artificer's boots.
@@ -348,6 +349,8 @@ struct ArtificerAnim {
 #[derive(Component)]
 struct TeamPip;
 #[derive(Component)]
+struct Crown(ArtificerId);
+#[derive(Component)]
 struct Footlight;
 #[derive(Component)]
 struct EyeOverlay;
@@ -382,7 +385,9 @@ impl Plugin for SpritePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, make_art).add_systems(
             Update,
-            (sync_artificers, sync_projectiles).in_set(GameSet::Sprites),
+            (sync_artificers, show_crowns, sync_projectiles)
+                .chain()
+                .in_set(GameSet::Sprites),
         );
     }
 }
@@ -943,6 +948,20 @@ fn staff_image() -> Image {
     image(10, 1, px)
 }
 
+/// The crown of a Live Trial's leader, over the team sigil.
+fn crown_image() -> Image {
+    let mut px = Vec::with_capacity(9 * 6 * 4);
+    for c in crate::juice::leader::CROWN.into_iter().flatten() {
+        px.extend_from_slice(match c {
+            b'i' => &[9, 10, 15, 255],
+            b'g' => &[255, 214, 92, 255],
+            b'b' => &[190, 128, 48, 255],
+            _ => &[0, 0, 0, 0],
+        });
+    }
+    image(9, 6, px)
+}
+
 /// Builds the `5×5` team diamond sigil (`3×3` white diamond inside `1 px #090A0F` ink outline).
 fn pip_image() -> Image {
     let ink = rgba("#090A0F");
@@ -1013,6 +1032,19 @@ fn shield_lift(w: &ArtificerView, local: Option<sim::SeatId>, all: &[ArtificerVi
             && ((o.pos.y - w.pos.y).abs() as f32) < SHIELD_ROOM
     };
     all.iter().filter(below).count() as f32 * (2.0 * SHIELD_HALF + 1.0)
+}
+
+fn show_crowns(actors: Res<Actors>, mut crowns: Query<(&Crown, &mut Visibility)>) {
+    for (crown, mut vis) in &mut crowns {
+        let want = if actors.leaders.contains(&crown.0) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != want {
+            *vis = want;
+        }
+    }
 }
 
 /// How far "YOU" over the player `me` moves up, to stand on the shields that would cover it.
@@ -1230,6 +1262,7 @@ fn make_art(
         painted: Vec::new(),
         tip: images.add(image(2, 2, [255u8; 4].repeat(4))),
         pip: images.add(pip_image()),
+        crown: images.add(crown_image()),
         ally: images.add(ally_shield_image()),
         eye_pair: images.add(eye_pair_image()),
         footlight: images.add(footlight_image()),
@@ -1517,6 +1550,13 @@ fn sync_artificers(
                         ..default()
                     },
                     Transform::from_xyz(0.5, 14.5, 0.2),
+                ));
+                // Over the sigil, under "YOU".
+                p.spawn((
+                    Crown(w.id),
+                    Sprite::from_image(art.crown.clone()),
+                    Transform::from_xyz(0.5, 20.0, 0.21),
+                    Visibility::Hidden,
                 ));
                 // Dynamic eye tint overlay (hidden when neutral so base archetype eyes show).
                 p.spawn((

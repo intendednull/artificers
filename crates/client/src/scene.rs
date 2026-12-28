@@ -133,6 +133,7 @@ pub struct MatchView {
     traces: Vec<sim::view::BallTrace>,
     pub(crate) tick: u32,
     pub(crate) discharges: Vec<sim::view::Discharge>,
+    leaders: Vec<sim::ArtificerId>,
     warps: Vec<(sim::Px, sim::view::WarpLanding, u8)>,
     grapples: Vec<(sim::Px, sim::Px)>,
     // Replace on each sync, including rollback, reconnect and replay seeks.
@@ -147,6 +148,11 @@ pub struct MatchView {
     pub local_seat: Option<SeatId>,
     /// Active coarse-grid gas fluid snapshot, if any (`None` when idle).
     pub gas: Option<sim::GasSnapshot>,
+}
+
+fn find_leaders(sim: &Sim, all: &[ArtificerView], out: &mut Vec<sim::ArtificerId>) {
+    out.clear();
+    out.extend(all.iter().map(|w| w.id).filter(|id| sim.live_leads(*id)));
 }
 
 impl MatchView {
@@ -178,6 +184,7 @@ impl MatchView {
 
     pub fn refresh_actors(&mut self, sim: &Sim) {
         self.artificers = sim.artificers();
+        find_leaders(sim, &self.artificers, &mut self.leaders);
         self.bodies = sim.bodies();
         self.body_materials.clear();
         self.body_materials.extend(sim.body_materials());
@@ -245,6 +252,7 @@ impl MatchView {
             }
         }
         self.artificers = sim.artificers();
+        find_leaders(sim, &self.artificers, &mut self.leaders);
         self.bodies = sim.bodies();
         self.body_materials.clear();
         self.body_materials.extend(sim.body_materials());
@@ -466,6 +474,14 @@ impl WorldSource {
             WorldSource::Sim { sim, .. } => sim.full_lava_tide(),
             WorldSource::Match(m) => m.full_tide,
             WorldSource::Synthetic { .. } => false,
+        }
+    }
+
+    pub fn leaders(&self, out: &mut Vec<sim::ArtificerId>) {
+        match self {
+            WorldSource::Sim { sim, .. } => find_leaders(sim, &sim.artificers(), out),
+            WorldSource::Match(m) => out.clone_from(&m.leaders),
+            WorldSource::Synthetic { .. } => out.clear(),
         }
     }
 

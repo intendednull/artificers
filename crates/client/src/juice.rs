@@ -25,6 +25,7 @@
 mod damage;
 mod footing;
 mod hover;
+pub(crate) mod leader;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
@@ -483,6 +484,8 @@ struct Juice {
     you_chevron: Handle<Image>,
     /// Live `▼ YOU` markers above living local artificer(s).
     you_markers: Vec<YouMarker>,
+    /// Lives on their way from a leader to whoever took them.
+    taken: Vec<leader::Taken>,
     /// Last seen `Actors::match_generation` (for tick-0 concentric ring pulse).
     last_match_gen: u64,
     /// Procedural `36×36` pixel ring (radius 16 CSS px) for the slingshot cancel deadzone (§3.3).
@@ -497,6 +500,7 @@ impl Juice {
     /// change. Keep the pools' capacity, fonts, input widgets and settings.
     fn clear_world_effects(&mut self, mut remove: impl FnMut(Entity)) {
         self.damage.clear(&mut remove);
+        self.drop_taken_lives(&mut remove);
         for f in self.floaters.drain(..) {
             remove(f.root);
         }
@@ -788,7 +792,15 @@ impl Plugin for JuicePlugin {
         }
         app.add_systems(Startup, setup).add_systems(
             Update,
-            (events, hover::track, simulate, damage::draw, aim_arc, shake)
+            (
+                events,
+                hover::track,
+                simulate,
+                damage::draw,
+                leader::track,
+                aim_arc,
+                shake,
+            )
                 .chain()
                 .in_set(GameSet::Sprites),
         );
@@ -883,6 +895,7 @@ fn setup(
         font_ppc: 0.0,
         you_chevron: images.add(you_chevron_image()),
         you_markers: Vec::new(),
+        taken: Vec::new(),
         last_match_gen: 0,
         slingshot_ring_img: images.add(slingshot_ring_image()),
         slingshot_ring: None,
@@ -4506,6 +4519,7 @@ mod tests {
             font_ppc: 0.0,
             you_chevron: Handle::default(),
             you_markers: Vec::new(),
+            taken: Vec::new(),
             last_match_gen: 0,
             slingshot_ring_img: Handle::default(),
             slingshot_ring: None,
@@ -5012,6 +5026,7 @@ mod tests {
             font_ppc: 0.0,
             you_chevron: Handle::default(),
             you_markers: Vec::new(),
+            taken: Vec::new(),
             last_match_gen: 0,
             slingshot_ring_img: Handle::default(),
             slingshot_ring: None,
@@ -5170,6 +5185,7 @@ mod tests {
             font_ppc: 0.0,
             you_chevron: Handle::default(),
             you_markers: Vec::new(),
+            taken: Vec::new(),
             last_match_gen: 0,
             slingshot_ring_img: Handle::default(),
             slingshot_ring: None,
@@ -5318,6 +5334,7 @@ mod tests {
             font_ppc: 0.0,
             you_chevron: Handle::default(),
             you_markers: Vec::new(),
+            taken: Vec::new(),
             last_match_gen: 0,
             slingshot_ring_img: Handle::default(),
             slingshot_ring: None,
