@@ -826,7 +826,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **Nothing tells a new player that a rope can be cut** (2026-12-28). In the Foundry it is a few brown pixels between gold links.
 - **The knockouts and stolen lives in the anonymous counts come from one player's page and can be faked** (2026-12-28). They are fine for trends, not as proof.
 - **Gust Wave covers part of the seventh spell on the smallest phones with cutouts** (2026-12-28). At 640x360 with 59 px on both sides it lies over 18 of the button's 44 px.
-- **Whoever gave up in a Live Trial still reads "the match goes on"** minutes after the trial has ended (2026-12-28).
+- **The lobby's map box can stand 6 px past its frame at 640x360 with cutouts** (2026-12-28), when "The Drowned Apothecary" is written out beside a long name for the second Live mode.
+  Everything stays readable. Look again once that mode has its final name, and fix it only if it still sticks out.
 - **The mist's warm-up fits only maps 512 wide** (2026-12-27, measured). It runs behind the Lab, 512x288. Software drawing compiles the mist's shader again for a texture whose width isn't a power of two, so a page stops once at its first mist on the two maps of 768x432:
   1.1 s on the Foundry and Cinder Rail, 0.05 s on Gallows Bridges. If somebody wants it: empty the three gas textures and warm up again while a match with another size loads (`gas_render.rs`). Drawing the empty mist with its switch on (`51f43a34`) doesn't help and wasn't merged. Not tested: phones, other cards, the desktop client.
 - **Jumping back in a replay can show a knockout early** (2026-12-27, by reading). The cast log filters its rows by the time of the cast, not of the knockout, so an earlier cast already carries the final count.

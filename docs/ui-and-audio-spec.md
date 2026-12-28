@@ -589,8 +589,12 @@ The watching HUD keeps the roster, current turn and clock. It omits the dock, Sw
 aim guides and cooldowns. Drag or use the arrow keys to release the camera, then use
 `btn.hud.follow` to follow again. `btn.hud.leave` returns to the Lab. Everyone sees
 `btn.hud.watchers` with a count and plain-text names on inspection or tap.
-After forfeiting a continuing relay match, Keep watching retains the player socket. At the result,
-Join Room takes the viewer to the next party match.
+After forfeiting a continuing relay match, in turns or live, the page keeps the player socket. The summary says
+"You gave up · the match goes on" and offers Keep watching. The real result replaces it at the end, and
+Join Room takes the viewer to the next party match. A local or P2P match is left at once: its summary says
+"You gave up before the end". Reloading the page brings a player who gave up back
+to that summary, to watch as themselves. Somebody whose seat was given up because they were away too long
+comes back to "Watching · <mode>" without a summary.
 
 Live Trials show “Live Trial · 5 s behind” and the delayed clock, lives and knockouts.
 During catch-up the heading reports seconds of history left. A viewer never sees a respawn
