@@ -218,7 +218,10 @@ Vial, Volta, Zephyr).
   to change one checkpoint on the local socket, miss the ending and check the notice on
   return. Both accept `--mobile --size 800x360 --safe-area 0,44,16,44`.
   The `live_trial_` tests in `proto/tests/live2_lab2.rs` compare refusal with an ordinary
-  disconnect and cover private delivery after a split. Client tests check the lives readout
+  disconnect and cover private delivery after a split. The net test
+  `trial_ending_while_paging_distinguishes_a_split_from_a_minority` covers a reload
+  partway through the log. The viewer test in `proto/tests/watching.rs` checks the delay.
+  Client tests check the lives readout
   during continued play and the return through a loopback relay.
   Relay tests cover cross-machine timing and six players with eight viewers. See
   [Live replay cost](../perf/2026-12-27-live-watch.md). Physical phones remain uncovered.
