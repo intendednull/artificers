@@ -8438,9 +8438,9 @@ pub(crate) mod tests {
         }
         run(&mut room, &mut pages, 20);
         pages[0].session.lobby_op(LobbyOp::Start).unwrap();
-        // More than a page catches up with in three pictures. After ten seconds without a word the room
-        // lets go of a page, and nobody plays here.
-        run(&mut room, &mut pages, 480);
+        // More than a page catches up with in one picture. After ten seconds without a word the room lets
+        // go of a page, and nobody plays here.
+        run(&mut room, &mut pages, 260);
         let [_, _, circe] = &mut pages;
         circe.session.concede(SeatId(2)).unwrap();
         run(&mut room, &mut pages, 40);
@@ -8454,7 +8454,11 @@ pub(crate) mod tests {
 
         if end == End::BeforeTheReload {
             hecate.session.concede(SeatId(1)).unwrap();
-            for _ in 0..40 {
+            // A match in turns first settles the turn.
+            for _ in 0..300 {
+                if morgana.finished() {
+                    break;
+                }
                 now += 16;
                 room.pump(now);
                 for n in [&mut morgana, &mut hecate] {
