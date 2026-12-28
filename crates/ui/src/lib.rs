@@ -436,6 +436,8 @@ pub enum UiAction {
     TrySpell(String),
     /// The room declined a stored seat before Welcome because play is too far along.
     LateReturn,
+    /// The server speaks another version than this page, which was making a room or coming back to one.
+    Outdated,
     /// A returning player missed the end of a split Live Trial.
     TrialUnconfirmed(proto::RoomCode),
 }

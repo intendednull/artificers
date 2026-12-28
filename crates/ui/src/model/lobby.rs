@@ -784,10 +784,7 @@ impl UiModel {
             let (err, msg) = match code {
                 E::RoomFull => (ids::ERR_JOIN_ROOM_FULL, "That room is full"),
                 E::InProgress => (ids::ERR_JOIN_IN_PROGRESS, "That match already started"),
-                E::VersionMismatch => (
-                    ids::ERR_JOIN_NOT_FOUND,
-                    "That room runs a different version: reload",
-                ),
+                E::VersionMismatch => (ids::ERR_JOIN_NOT_FOUND, super::OUTDATED),
                 _ => (ids::ERR_JOIN_NOT_FOUND, "No room with that code"),
             };
             self.open(Modal::LobbyJoin);
@@ -801,6 +798,7 @@ impl UiModel {
                     | E::InProgress
                     | E::TooLarge
                     | E::RateLimited
+                    | E::VersionMismatch
             )
         {
             // The room is lost to us (kicked: our token holds no seat; the P2P host left; the
@@ -828,7 +826,11 @@ impl UiModel {
                 "Lost the room: it closed or the relay is unreachable"
             };
             let out = self.go_title();
-            self.toast(ids::TOAST_LOBBY_HOST_LEFT, msg);
+            if code == E::VersionMismatch {
+                self.toast(ids::TOAST_LOBBY_OUTDATED, super::OUTDATED);
+            } else {
+                self.toast(ids::TOAST_LOBBY_HOST_LEFT, msg);
+            }
             return out;
         } else if self.room.is_some() || was_starting {
             let msg = match code {
@@ -2693,6 +2695,53 @@ mod tests {
             seat: Some(SeatId(0)),
         });
         asked_config(&out).cloned()
+    }
+
+    /// Only joining by code said so. Making a room blamed the connection, coming back to one said nothing, and
+    /// a match under way stood still.
+    #[test]
+    fn an_outdated_page_says_so_on_every_way_into_a_room() {
+        use crate::model::OUTDATED;
+        let toast = ids::TOAST_LOBBY_OUTDATED.id();
+        let fresh = || UiModel::new(Arc::new(Catalog::stub()), 1);
+        let said = |m: &UiModel, id: &crate::QaId| {
+            let node = m.view().nodes.get(id).cloned();
+            node.and_then(|n| n.error_text.or(n.value).or(Some(n.label)))
+        };
+
+        // Making a room: in its own window, where a retry stays possible.
+        let mut m = fresh();
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+        m.update(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
+        m.update(UiAction::Click(ids::BTN_CREATE_CONFIRM.id()));
+        m.update(UiAction::Outdated);
+        assert_eq!(
+            m.view().open_modals.last(),
+            Some(&ids::MODAL_LOBBY_CREATE.id())
+        );
+        let error = ids::ERR_CREATE_SERVER_FAILED.id();
+        assert_eq!(said(&m, &error).as_deref(), Some(OUTDATED));
+        assert!(!m.view().nodes.contains_key(&toast));
+
+        // Coming back to a stored seat: no window is open.
+        let mut m = fresh();
+        m.update(UiAction::Outdated);
+        assert_eq!(said(&m, &toast).as_deref(), Some(OUTDATED));
+        assert!(m.view().open_modals.is_empty());
+
+        // The server changes while the player is in a lobby or a match.
+        for started in [false, true] {
+            let mut m = fresh();
+            let mut lobby = two_player_lobby();
+            lobby.started = started;
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(lobby),
+                seat: Some(SeatId(0)),
+            });
+            m.update(UiAction::JoinFailed(proto::ErrorCode::VersionMismatch));
+            assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id(), "{started}");
+            assert_eq!(said(&m, &toast).as_deref(), Some(OUTDATED), "{started}");
+        }
     }
 
     #[test]
