@@ -185,25 +185,52 @@ const FORMER_SPAWNS: [(&str, &[[u16; 2]]); 7] = [
     ),
 ];
 
+/// Shipped levels as they were before their cells changed: until SIM 44 (`_v44`) and SIM 45.
+const FORMER_LEVELS: [(&str, &[u8]); 6] = [
+    (
+        "sunken_orchard",
+        include_bytes!("../../../content/levels/sunken_orchard_v44.png"),
+    ),
+    (
+        "belltower_foundry",
+        include_bytes!("../../../content/levels/belltower_foundry_v45.png"),
+    ),
+    (
+        "drowned_apothecary",
+        include_bytes!("../../../content/levels/drowned_apothecary_v45.png"),
+    ),
+    (
+        "frozen_reliquary",
+        include_bytes!("../../../content/levels/frozen_reliquary_v45.png"),
+    ),
+    (
+        "obsidian_spire",
+        include_bytes!("../../../content/levels/obsidian_spire_v45.png"),
+    ),
+    (
+        "volcanic_forge",
+        include_bytes!("../../../content/levels/volcanic_forge_v45.png"),
+    ),
+];
+
 /// Earlier versions of shipped levels, for replays recorded on them.
 pub fn former_levels()
 -> Result<Vec<(&'static str, crate::LevelData)>, crate::level::LevelCodecError> {
     let mut former: Vec<_> = FORMER_SPAWNS
         .iter()
         .filter_map(|&(id, spawns)| {
-            let (_, png) = LEVELS.iter().find(|(name, _)| *name == id)?;
+            // The cells of that time, where a map has changed since.
+            let mut maps = FORMER_LEVELS.iter().chain(&LEVELS);
+            let (_, png) = maps.find(|(name, _)| *name == id)?;
             Some(crate::LevelData::from_png(png).map(|mut level| {
                 level.meta.spawns = spawns.to_vec();
                 (id, level)
             }))
         })
         .collect::<Result<_, _>>()?;
-    former.push((
-        "sunken_orchard",
-        crate::LevelData::from_png(include_bytes!(
-            "../../../content/levels/sunken_orchard_v44.png"
-        ))?,
-    ));
+    for &(id, png) in &FORMER_LEVELS {
+        former.push((id, crate::LevelData::from_png(png)?));
+    }
     Ok(former)
 }
 
