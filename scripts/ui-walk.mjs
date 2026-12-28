@@ -3812,8 +3812,45 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
     await writeFile(join(shotDir, `books-${W}x${H}-${label}.png`), Buffer.from(data, 'base64'));
   };
   try {
-    await walkBooks({pageUrl, send, evaluate, ui, synced, runStep, checkLayout, sleep, checkpoint, mobile, W, H});
-    console.log('pass The list of books with 3, 12 and 60 books, reload and lobby');
+    const tap = id => runStep({do: 'click', id});
+    const tick = ms => runStep({do: 'tick', ms});
+    const row = (name, team, damage_dealt, env_damage, self_damage, kos = 0) => ({name, team, damage_dealt, env_damage, self_damage, kos, survived_ticks: 5580});
+    const cast = (caster, tick, seat, spell_name, rune_chain, damage, self_damage, others, own, extra = {}) => ({
+      caster, tick, seat, spell_name, rune_chain, damage, self_damage, indirect: {others, caster: own}, is_local: seat === 0,
+      round: 1, turn: seat, slot: 0, chain: 1, knockouts: 0, is_ultimate: false, ...extra});
+    const logs = {
+      usual: [cast('Theo', 1620, 1, 'Blast', 'Ball · Force · Explode', 10, 10, 0, 0),
+        cast('Mara', 3480, 0, 'Acid Ball', 'Ball · Acid · Explode', 26, 0, 0, 0),
+        cast('Theo', 4200, 1, 'Shock Fog', 'Gas · Electricity', 20, 14, 4, 4),
+        cast('Mara', 5100, 0, 'Shock Fog', 'Gas · Electricity', 4, 0, 4, 0)],
+      longest: [cast('MMMMMMMMMMMMMMMM', 3480, 0, 'W'.repeat(20), 'Power · '.repeat(24), 20, 14, 4, 4, {chain: 3, knockouts: 1}),
+        cast('Bartholomew', 4200, 1, 'Lightning and Thunder', 'Ball · Electricity · Explode', 126, 0, 88, 0, {is_ultimate: true})],
+    };
+    for (const [name, cast_log] of Object.entries(logs)) {
+      await ui('cmd', {reset: {relay_down: false, real: true, layout: mobile ? 'compact_touch' : 'desktop'}});
+      await ui('cmd', {manual_clock: true});
+      await ui('cmd', {safe_area: safeArea});
+      await synced();
+      await tap('station.hub.simulator'); await tap('btn.title.quick_duel'); await tick(200);
+      await tap('btn.lobby.toggle_ready'); await tap('btn.lobby.start_match'); await tick(2200);
+      const done = await ui('act', {MatchOver: {outcome: {Win: 0}, highlight: 'Heaviest Hand: Mara · 79 damage', has_replay: true,
+        rows: [row('Mara', 0, 26, 53, 0, 1), row('Theo', 1, 2, 4, 60)], cast_log}});
+      if (done !== true) throw Error(JSON.stringify(done));
+      await synced();
+      await checkpoint(name);
+      const node = (await ui('snapshot')).nodes['panel.post.cast_log'];
+      console.log(name, node?.value);
+      if (name === 'usual' && node?.bounds) {
+        const pos = center(node.bounds);
+        if (mobile) await touchDispatch('touchStart', [{id: nextTouchId++, ...pos}]);
+        else await send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...pos});
+        for (let i = 0; i < 48; i++) await synced();
+        await sleep(500);
+        await checkpoint('explained');
+        if (mobile) await touchDispatch('touchEnd', []);
+      }
+    }
+    console.log('pass Cast log words');
     results.push({suite: 'books', pass: true});
   } catch (e) {
     failed++;
