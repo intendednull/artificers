@@ -211,7 +211,12 @@ pub fn spawn_cast_log_panel<'a>(
     let width = match (is_post, compact) {
         (true, _) => {
             super::layout::modal_width_for("modal.post_match", ctx.layout, ctx.usable_viewport().x)
-                - if compact { 36. } else { 58. }
+                - if compact {
+                    36.
+                } else {
+                    // Its explanation opens over the right end.
+                    30. + super::tooltip::LOG_MARGIN
+                }
         }
         (false, true) => 260. - 26.,
         (false, false) => ctx.usable_viewport().x * 0.30 - 40.,

@@ -228,6 +228,7 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
         round: 1,
         turn: 1,
         seat: sim::SeatId(0),
+        slot: 0,
         caster: "M".repeat(16),
         spell_name: spell.clone(),
         rune_chain: "Power · ".repeat(24),

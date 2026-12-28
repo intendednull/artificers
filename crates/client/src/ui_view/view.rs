@@ -3742,8 +3742,11 @@ pub(super) fn fit_cast(entry: &ui::CastLogEntry, full: &str, room: f32) -> Strin
     // In the replay sidebar a mixed hit can need a row of its own.
     let split = free < 54.;
     let budget = if split { names } else { free };
-    let reserve = name_width(&entry.spell_name).min(30.);
-    let caster = clip(&entry.caster, budget - reserve);
+    // Each name gets half, and what the other doesn't need.
+    let caster = clip(
+        &entry.caster,
+        (budget - name_width(&entry.spell_name)).max(budget / 2.),
+    );
     let spell = clip(&entry.spell_name, budget - name_width(&caster));
     if split {
         format!(

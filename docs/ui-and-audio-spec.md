@@ -609,7 +609,8 @@ its caster labels that amount separately as a self-hit for every viewer.
 The cast log splits its amounts by the scorecard’s rule: “2 direct + 4 indirect · self-hit: 10 direct”. Hits, blasts
 and lightning are direct, what an owned cloud or status does later is indirect. It assigns nothing new: the explanation
 says that pools and burning can count in the summary although no single cast is known. Where a line is too long, the
-runes go first and then the names shorten, never the numbers.
+runes go first and then both names shorten, never the numbers. On the desktop the explanation opens beside the log and
+leaves the buttons free.
 
 #### D. Shared Editor Modals (`modal.share_code`, `modal.import_code`, `modal.confirm_discard`)
 - `readout.share.code`, `btn.share.copy` (`toast.share.copied`), `btn.share.close`; `input.import.code`, `btn.import.paste`, `btn.import.confirm`, `btn.import.cancel`; `btn.discard.confirm`, `btn.discard.cancel`. Legacy `bs*` share codes produce `err.import.old_spellbook` (or kind equivalent).
