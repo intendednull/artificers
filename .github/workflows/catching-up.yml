@@ -1,10 +1,11 @@
 name: Catch-up progress on two screens
 on:
   push:
-    branches: [wip/catching-up-progress]
+    branches: [wip/catch-up-plain]
 permissions:
   contents: read
 
+concurrency: {group: catch-up-plain, cancel-in-progress: true}
 env:
   CARGO_TERM_COLOR: always
   # No debug information: half the disk, and nobody opens a debugger here.
