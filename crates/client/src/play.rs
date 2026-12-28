@@ -9628,21 +9628,14 @@ pub(crate) mod tests {
             config.mode = MatchMode::Live;
             config.gravity = level.meta.gravity().unwrap();
             config.wind = level.meta.wind();
-            let blob = level.to_blob().unwrap();
-            let start = proto::MatchStart {
-                seed,
-                config,
-                level: BlobHash::of(&blob),
-                seats: (0..n)
-                    .map(|i| proto::SeatStart {
-                        team: sim::TeamId(i as u8),
-                        spellbook: books[(seed as usize + i * 2) % books.len()].0.clone(),
-                        skin: None,
-                    })
-                    .collect(),
-            };
-            let mut blobs = content::Blobs::new();
-            blobs.insert(start.level, blob);
+            let seats: Vec<_> = (0..n)
+                .map(|i| content::LocalSeat {
+                    team: sim::TeamId(i as u8),
+                    skin: None,
+                    spellbook: books[(seed as usize + i * 2) % books.len()].0.clone(),
+                })
+                .collect();
+            let (start, blobs) = content::local_start(seed + 1000, config, level, &seats).unwrap();
             let init = content::resolve(&start, &blobs, &t).unwrap();
             let info = agent::MatchInfo::from_init(&init);
             let mut room = RoomSim::new(Sim::new(t.clone(), &init).unwrap(), &init);
