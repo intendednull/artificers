@@ -8507,6 +8507,8 @@ fn toast<'a>(
     };
     let mut e = p.spawn((
         Node {
+            // A long one wraps instead of leaving the screen on both sides.
+            max_width: Val::Percent(100.0),
             padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
             border: UiRect::all(Val::Px(1.0)),
             ..default()
