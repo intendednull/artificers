@@ -430,7 +430,6 @@ pub(super) fn hud_live(
         syncing: false,
         input_delay_ms: None,
         stutters_10s: 0,
-        left: false,
     })
 }
 
@@ -452,7 +451,6 @@ pub(super) fn settle_lives(score: &mut super::Scorecard, sim: &Sim, events: &[si
         if let (Some(seat), Some(life)) = (w.seat, sim.live_life(w.id))
             && life.lives > 0
             && let Some(row) = score.stats.get_mut(usize::from(seat.0))
-            && !row.left
         {
             row.out_at = None;
         }
@@ -825,8 +823,7 @@ impl Net {
             } else {
                 // One keyboard drives one Artificer. An early pick has
                 // already consumed its action, independently of bot seats.
-                // The room ignores a seat that gave up, and counts its input against the connection.
-                if Some(seat) != me || Some(seat) == picked || self.left_trial(seat) {
+                if Some(seat) != me || Some(seat) == picked {
                     continue;
                 }
                 TickInput {
@@ -988,24 +985,12 @@ impl Net {
         self.idle_drop.place.map(|(_, place)| place)
     }
 
-    /// This seat gave up its Live Trial, or its player was away too long. A reloaded page learns it from
-    /// the log.
-    pub(crate) fn left_trial(&self, seat: SeatId) -> bool {
-        self.is_live_match()
-            && (self.session.has_conceded(seat)
-                || (self.session.lockstep()).is_some_and(|ls| ls.seat_removed(seat)))
-    }
-
     /// The local player's down Artificer while its Live Trial respawn pick window is open.
     pub(crate) fn local_pick(&self) -> Option<sim::ArtificerId> {
         if !self.is_live_match() || self.catching_up() {
             return None;
         }
         let seat = self.local_human_seat()?;
-        // Whoever gave up while they were down doesn't come back.
-        if self.left_trial(seat) {
-            return None;
-        }
         let sim = self.sim()?;
         sim.artificers()
             .iter()

@@ -1831,18 +1831,10 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
     }
 
     fn log(&mut self, now: u64, seq: Seq, entry: LogEntry) {
-        // A Live Trial packs it into its bundles.
-        let ctl = match &entry {
-            LogEntry::Ctl(ctl) => std::slice::from_ref(ctl),
-            LogEntry::Bundle { ctl, .. } => ctl,
-            _ => &[],
+        let conceded_seat = match &entry {
+            LogEntry::Ctl(proto::Ctl::Concede(seat)) => Some(*seat),
+            _ => None,
         };
-        let conceded: Vec<SeatId> = (ctl.iter())
-            .filter_map(|ctl| match ctl {
-                proto::Ctl::Concede(seat) => Some(*seat),
-                _ => None,
-            })
-            .collect();
         if let LogEntry::OpenStart { epoch, start } = entry {
             self.cancel_open_donation();
             self.open_tail = None;
@@ -1920,7 +1912,7 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
             self.drop_transport(now);
             return;
         }
-        for seat in conceded {
+        if let Some(seat) = conceded_seat {
             if !self.conceded.contains(&seat) {
                 self.conceded.push(seat);
             }

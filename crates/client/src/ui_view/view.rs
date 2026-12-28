@@ -5891,10 +5891,13 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                 continue;
             }
             let pl = layout::place_modal(id);
-            buckets
-                .entry(pl.region)
-                .or_default()
-                .push((pl.order, id, n));
+            // The codes fill a phone's window. What went wrong stands above its buttons and never scrolls away.
+            let region = if compact && s.starts_with("err.p2p.") {
+                "alert"
+            } else {
+                pl.region
+            };
+            buckets.entry(region).or_default().push((pl.order, id, n));
         }
         for v in buckets.values_mut() {
             v.sort_by(|a, b| {
@@ -6008,6 +6011,7 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                 for (name, dir) in [
                     ("tabs", FlexDirection::Row),
                     ("body", FlexDirection::Column),
+                    ("alert", FlexDirection::Column),
                     ("footer", FlexDirection::Row),
                 ] {
                     let Some(items) = buckets.get(name) else {
@@ -6044,7 +6048,10 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                         } else {
                             8.0
                         }),
-                        flex_wrap: if settings_footer || (scrolls && !wrap_row_body) {
+                        flex_wrap: if settings_footer
+                            || name == "alert"
+                            || (scrolls && !wrap_row_body)
+                        {
                             FlexWrap::NoWrap
                         } else {
                             FlexWrap::Wrap

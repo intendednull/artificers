@@ -1098,9 +1098,6 @@ impl UiModel {
                 None => "Waiting for the 5 s delay…".into(),
                 Some(_) => format!("{} · 5 s behind", self.live_name()),
             }
-        } else if watching && f.live.is_some() {
-            // They gave up and stay to the end. Nobody has a turn.
-            format!("Watching · {}", self.live_name())
         } else if watching {
             let name = f
                 .active_seat
@@ -1190,7 +1187,7 @@ impl UiModel {
                 )),
             );
         }
-        if !(watching && f.live.is_some() || live_viewer) {
+        if !live_viewer {
             v.put(
                 ids::HUD_ROUND_COUNTER,
                 match f.live {
@@ -1637,10 +1634,8 @@ impl UiModel {
                         }
                     }
                     Some(sim::Outcome::Draw) => "Mutual Annihilation — Draw".to_owned(),
-                    // Nobody has won yet, and the others are still at it. The result follows.
-                    None if gave_up && h.continuing => "You gave up · the match goes on".to_owned(),
-                    // This page has left the room and hears no more of it.
-                    None if gave_up => "You gave up before the end".to_owned(),
+                    // Nobody has won yet, and the others are still at it.
+                    None if gave_up => "You gave up · the match goes on".to_owned(),
                     None => "No Contest".to_owned(),
                 };
                 let label = if gave_up { "" } else { "Winner" };
@@ -2104,29 +2099,6 @@ pub(super) mod tests {
         assert!(m.watching());
         assert_eq!(m.room().unwrap().seat, Some(SeatId(0)));
         assert!(m.view().nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
-    }
-
-    /// Whoever is out of a Live Trial for good watches it in real time, also after a reload, and has no
-    /// controls. They are not one of the viewers who see it five seconds later.
-    #[test]
-    fn a_player_who_left_the_trial_only_watches() {
-        for left in [false, true] {
-            let mut m = local_action_model();
-            m.room.as_mut().unwrap().kind = crate::model::lobby::RoomKind::Relay;
-            m.hud.facts.live = Some(crate::HudLive {
-                lives: 3,
-                left,
-                ..Default::default()
-            });
-            assert_eq!(m.watching(), left);
-            assert_eq!(m.my_turn(), !left);
-            let nodes = m.view().nodes;
-            let bar = nodes[&ids::HUD_BANNER_TURN.id()].value.clone().unwrap();
-            assert_eq!(bar.starts_with("Watching · "), left, "{bar}");
-            assert!(!bar.contains("behind"), "{bar}");
-            assert_eq!(nodes.contains_key(&ids::HUD_ROUND_COUNTER.id()), !left);
-            assert_eq!(nodes.contains_key(&ids::BTN_HUD_LEAVE.id()), left);
-        }
     }
 
     /// Players, viewers and whoever came back mid-match have the room's settings, and so its name.
@@ -3192,7 +3164,7 @@ pub(super) mod tests {
         let winner = &snap.nodes[&ids::READOUT_POST_WINNER.id()];
         assert_eq!(
             (winner.label.as_str(), winner.value.as_deref()),
-            ("", Some("You gave up before the end"))
+            ("", Some("You gave up · the match goes on"))
         );
         assert!(!snap.nodes[&ids::BTN_POST_REMATCH.id()].enabled);
         assert_eq!(

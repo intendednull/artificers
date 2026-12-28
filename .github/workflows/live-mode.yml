@@ -1,11 +1,11 @@
 name: Choosing a Live mode
 on:
   push:
-    branches: [wip/gave-up-old-behaviour]
+    branches: [wip/seat-old-behaviour]
 permissions:
   contents: read
 
-concurrency: {group: gave-up-old, cancel-in-progress: true}
+concurrency: {group: seat-old, cancel-in-progress: true}
 env:
   CARGO_TERM_COLOR: always
   # No debug information: half the disk, and nobody opens a debugger here.
@@ -37,7 +37,7 @@ jobs:
           save-if: false
       - name: The new tests on the old behaviour
         shell: bash
-        run: nix develop --command cargo nextest run -p client -p ui -p proto --no-fail-fast -E 'test(/a_reload_after_giving_up|a_shared_page|whoever_is_out_of|a_player_who_left/)'
+        run: nix develop --command cargo nextest run -p client -E 'test(a_page_refused_for_its_version)'
 
   web:
     name: Web build and size

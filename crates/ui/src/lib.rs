@@ -436,6 +436,8 @@ pub enum UiAction {
     TrySpell(String),
     /// The room declined a stored seat before Welcome because play is too far along.
     LateReturn,
+    /// The server speaks another version than this page, which was making a room or coming back to one.
+    Outdated,
     /// A returning player missed the end of a split Live Trial.
     TrialUnconfirmed(proto::RoomCode),
 }
@@ -620,9 +622,6 @@ pub struct HudLive {
     pub input_delay_ms: Option<u16>,
     /// Gaps over 100 ms between logged bundles in the last 10 s (the network's stutters).
     pub stutters_10s: u8,
-    /// The local player gave up or was away too long: out of the trial, and only watching.
-    #[serde(default)]
-    pub left: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -777,6 +776,8 @@ pub enum P2pError {
     InvalidAnswer,
     /// `err.p2p.ice_failed`.
     IceFailed,
+    /// `err.p2p.ice_failed` too: one of the two pages is older. Nobody knows which.
+    OtherVersion,
 }
 
 /// Alchemy Lab controls.
@@ -821,7 +822,7 @@ pub struct PaintedCell {
 pub struct PostMatchFacts {
     /// `None` = no contest (desync), or the player gave up and the others play on.
     pub outcome: Option<sim::Outcome>,
-    /// The player gave up while others were still playing.
+    /// The player gave up while the match goes on without them.
     #[serde(default)]
     pub gave_up: bool,
     /// One row per artificer.

@@ -1521,7 +1521,7 @@ impl RoomCore {
         resume_seq: Option<Seq>,
         out: &mut Vec<Out>,
     ) {
-        let seat = self.welcome_seat(from);
+        let seat = self.owned(from).next();
         let token = self.conns[pos].token.clone();
         let delayed = self.conns[pos].delayed;
         let lobby = if delayed {
@@ -1906,18 +1906,12 @@ impl RoomCore {
         }
     }
 
-    pub(crate) fn owned(&self, conn: ConnId) -> impl Iterator<Item = SeatId> + Clone + '_ {
+    pub(crate) fn owned(&self, conn: ConnId) -> impl Iterator<Item = SeatId> + '_ {
         self.seats
             .iter()
             .enumerate()
             .filter(move |(_, s)| s.s.owner == Some(conn))
             .map(|(i, _)| SeatId(i as u8)) // < MAX_SEATS
-    }
-
-    /// The seat a connection is told is its own. A page can hold several players, some of them out of the
-    /// match, and drive bots in earlier seats.
-    pub(crate) fn welcome_seat(&self, conn: ConnId) -> Option<SeatId> {
-        self.owned(conn).next()
     }
 
     pub(crate) fn owns(&self, conn: ConnId, seat: SeatId) -> bool {

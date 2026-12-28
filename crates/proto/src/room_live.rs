@@ -735,10 +735,7 @@ impl RoomCore {
                             return refuse(out, ErrorCode::RoomFull);
                         }
                         for s in &mut self.seats {
-                            // A player who is out of the trial still comes back as themselves, to
-                            // watch it to the end. Their bots that are out have nothing left to do.
-                            let returns = !s.out;
-                            if s.token.as_ref() == Some(&tok) && returns {
+                            if s.token.as_ref() == Some(&tok) && !s.out {
                                 s.s.owner = Some(from);
                                 s.gone_since = None;
                             }
@@ -790,7 +787,7 @@ impl RoomCore {
         self.conns.insert(pos, conn);
         self.fix_admin();
 
-        let seat = self.welcome_seat(from);
+        let seat = self.owned(from).next();
         let out_token = self.conns[pos].token.clone();
         let log_from = if needs_snapshot { next_seq } else { want_from };
         out.push(Out::Send(

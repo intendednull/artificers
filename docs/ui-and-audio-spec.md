@@ -317,7 +317,7 @@ a spell or outfit never equips an unsaved draft.
 | `modal.lobby_join` | `btn.join.cancel` | Button (`Esc`) | Closes modal → `screen.title` | — |
 
 #### B. `modal.p2p_host` & `modal.p2p_join` (Web-Only WebRTC Fallback; Codes `arp1-invite-…` / `arp1-answer-…`)
-Carries amber privacy subtitle (`"Share P2P codes only with people you trust — codes and direct play reveal your IP address."`), plus on `CompactTouch` an amber hint noting Relay is recommended on phones. Uses `btn.p2p.generate_invite`, `readout.p2p.invite_link`, `btn.p2p.copy_invite` (`toast.p2p.invite_copied`), `input.p2p.answer_code`, `btn.p2p.paste_answer`, `btn.p2p.accept_answer`, `btn.p2p.close`, `input.p2p.invite_code`, `btn.p2p.paste_invite`, `btn.p2p.generate_answer`, `readout.p2p.answer_code`, `btn.p2p.copy_answer` (`toast.p2p.answer_copied`), `badge.p2p.handshake_state`, `btn.p2p.cancel`, and errors `err.p2p.invalid_invite`, `err.p2p.invalid_answer`, `err.p2p.ice_failed`.
+Carries amber privacy subtitle (`"Share P2P codes only with people you trust — codes and direct play reveal your IP address."`), plus on `CompactTouch` an amber hint noting Relay is recommended on phones. Uses `btn.p2p.generate_invite`, `readout.p2p.invite_link`, `btn.p2p.copy_invite` (`toast.p2p.invite_copied`), `input.p2p.answer_code`, `btn.p2p.paste_answer`, `btn.p2p.accept_answer`, `btn.p2p.close`, `input.p2p.invite_code`, `btn.p2p.paste_invite`, `btn.p2p.generate_answer`, `readout.p2p.answer_code`, `btn.p2p.copy_answer` (`toast.p2p.answer_copied`), `badge.p2p.handshake_state`, `btn.p2p.cancel`, and errors `err.p2p.invalid_invite`, `err.p2p.invalid_answer`, `err.p2p.ice_failed`. On phones an error stands between the codes and the buttons and never scrolls away.
 
 #### C. `screen.lobby_room` (Pre-Match Staging Room)
 | Semantic ID | Role | Action / Transition | Edge / Error State |
@@ -588,12 +588,8 @@ The watching HUD keeps the roster, current turn and clock. It omits the dock, Sw
 aim guides and cooldowns. Drag or use the arrow keys to release the camera, then use
 `btn.hud.follow` to follow again. `btn.hud.leave` returns to the Lab. Everyone sees
 `btn.hud.watchers` with a count and plain-text names on inspection or tap.
-After forfeiting a continuing relay match, in turns or live, the page keeps the player socket. The summary says
-"You gave up · the match goes on" and offers Keep watching. The real result replaces it at the end, and
-Join Room takes the viewer to the next party match. A local or P2P match is left at once: its summary says
-"You gave up before the end". Reloading the page brings a player who gave up back
-to that summary, to watch as themselves. Somebody whose seat was given up because they were away too long
-comes back to "Watching · <mode>" without a summary.
+After forfeiting a continuing relay match, Keep watching retains the player socket. At the result,
+Join Room takes the viewer to the next party match.
 
 Live Trials show “Live Trial · 5 s behind” and the delayed clock, lives and knockouts.
 During catch-up the heading reports seconds of history left. A viewer never sees a respawn
