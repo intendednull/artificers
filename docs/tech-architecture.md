@@ -431,6 +431,10 @@ See [sizes and replay timing](perf/2026-12-27-live-watch.md).
 
 ### 4.4 Wire protocol
 
+Room protocol 11 appends `live_rules` to the match config: the Live Trial mode, chosen by the
+host. The last Live Trial hash also carries a tally of knockouts and stolen lives, exactly
+beside an outcome. The tally is no part of the vote; the relay only counts it, without names.
+
 Room protocol 10 appends `WalkDummies(bool)` to `SandboxOp`. It travels in the usual logged
 seat inputs. Both the Practice switch and each dummy's facing are in the state hash and
 snapshot. The separate party protocol stays at 3.

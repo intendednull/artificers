@@ -2995,33 +2995,37 @@ impl Net {
             active_artificer: t.active_artificer,
             artificers: artificers
                 .iter()
-                .map(|w| HudArtificer {
-                    id: w.id,
-                    team: w.team,
-                    hp: if w.alive { w.hp } else { 0 },
-                    hover: self
-                        .own_walk()
-                        .filter(|(id, _)| *id == w.id)
-                        .map_or(w.hover, |(_, walk)| walk.hover),
-                    stain: top_stain(&w.stains),
-                    danger: !catching_up && agent::world::danger(sim, w).is_some(),
-                    name: w
-                        .seat
-                        .and_then(|s| names.get(usize::from(s.0)))
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            if is_sandbox {
-                                "Dummy".to_owned()
-                            } else {
-                                String::new()
-                            }
-                        }),
-                    seat: w.seat,
-                    is_local: local_seat.is_some() && w.seat == local_seat,
-                    is_active: t.active_artificer == Some(w.id),
-                    lives: sim.live_life(w.id).map(|l| l.lives),
-                    down: sim.live_life(w.id).is_some_and(|l| l.down > 0),
-                    leads: sim.live_leads(w.id),
+                .map(|w| {
+                    let life = self.displayed_life(sim, w);
+                    HudArtificer {
+                        id: w.id,
+                        team: w.team,
+                        hp: if w.alive { w.hp } else { 0 },
+                        hover: self
+                            .own_walk()
+                            .filter(|(id, _)| *id == w.id)
+                            .map_or(w.hover, |(_, walk)| walk.hover),
+                        stain: top_stain(&w.stains),
+                        danger: !catching_up && agent::world::danger(sim, w).is_some(),
+                        name: w
+                            .seat
+                            .and_then(|s| names.get(usize::from(s.0)))
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                if is_sandbox {
+                                    "Dummy".to_owned()
+                                } else {
+                                    String::new()
+                                }
+                            }),
+                        seat: w.seat,
+                        is_local: local_seat.is_some() && w.seat == local_seat,
+                        is_active: t.active_artificer == Some(w.id),
+                        lives: life.map(|l| l.lives),
+                        down: life.is_some_and(|l| l.down > 0),
+                        // A player who is out of the room wears no crown either.
+                        leads: life.is_some_and(|l| l.lives > 0) && sim.live_leads(w.id),
+                    }
                 })
                 .collect(),
             spell_cooldowns: dock_artificer.map_or([0; sim::SLOTS], |w| w.cooldowns),
@@ -3342,7 +3346,7 @@ impl Net {
             "live_hash": self.session.lockstep().and_then(|l| l.live_hash_trail().last()).map(|h| format!("{}:{:016x}", h.tick, h.hash)),
             "live_hashes": self.session.lockstep().map_or(0, |l| l.live_hash_trail().len()),
             "full_tide": sim.full_lava_tide(),
-            "lives": sim.artificers().iter().map(|w| sim.live_life(w.id).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
+            "lives": sim.artificers().iter().map(|w| self.displayed_life(sim, w).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
             "respawn": self.bridge_respawn(),
             "predict": self.bridge_predict(),
         });
@@ -3969,6 +3973,19 @@ impl ClientRooms {
                         return vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))];
                     }
                     return self.relay_refused(create.is_some(), ErrorCode::RoomNotFound);
+                }
+                // A returning page after a trial split receives Welcome and
+                // Desync, but no Start. In-play desyncs have their own ending.
+                (OnlinePhase::InRoom, SessionEvent::Desync(_)) => {
+                    if let Some(lobby) = &self.lobby
+                        && lobby.config.mode == MatchMode::Live
+                        && with_net(|n| !n.session.watching() && n.session.lockstep().is_none())
+                            == Some(true)
+                    {
+                        let room = lobby.room.clone();
+                        self.close_room();
+                        return vec![UiAction::TrialUnconfirmed(room)];
+                    }
                 }
                 (OnlinePhase::InRoom, SessionEvent::Error(code)) => {
                     r.waiting_since = None;
@@ -4713,6 +4730,7 @@ impl SimService for ClientSim {
 
     fn sandbox_op(&mut self, op: UiSandboxOp) {
         if !self.real {
+            self.stub.sandbox_op(op);
             return;
         }
         with_net(|n| n.sandbox_op(op));
@@ -5793,6 +5811,21 @@ pub(crate) mod tests {
             }
         }
         panic!("control never passed: {seen:?} {}", state());
+    }
+
+    /// Suites F and G run on the scripted game: the page has to hand it the Practice tools too.
+    #[test]
+    fn the_scripted_practice_answers_the_walk_switch() {
+        let mut c = Core::with_mode(Mode::Stub);
+        let walk = QaId::parse("toggle.sandbox.walk_dummies").unwrap();
+        let on = |c: &Core| c.shell.snapshot().nodes[&walk].selected;
+        click(&mut c, "station.hub.simulator");
+        click(&mut c, "btn.title.sandbox");
+        assert!(!on(&c));
+        click(&mut c, "toggle.sandbox.walk_dummies");
+        assert!(on(&c));
+        click(&mut c, "btn.sandbox.reset");
+        assert!(!on(&c));
     }
 
     #[test]
@@ -7994,6 +8027,65 @@ pub(crate) mod tests {
         assert!(build_failure_reason("resolve: BadBlob").contains("failed to load"));
     }
 
+    /// The running match, the room and the HUD all have to agree, on the second rematch as well.
+    #[test]
+    fn a_local_rematch_keeps_the_way_a_live_trial_is_played() {
+        use ui::model::live_mode::{LiveMode, WORDS, lives};
+        for w in &WORDS {
+            let mut c = Core::with_mode(Mode::Real);
+            click(&mut c, "station.hub.simulator");
+            click(&mut c, "btn.title.quick_duel");
+            c.tick(16);
+            c.act(UiAction::Select {
+                id: QaId::parse("select.lobby.play_style").unwrap(),
+                option: w.name.into(),
+            });
+            click(&mut c, "btn.lobby.toggle_ready");
+            click(&mut c, "btn.lobby.start_match");
+            c.tick(16);
+            let mut seeds = Vec::new();
+            for round in 0..3 {
+                let what = format!("{} match {round}", w.name);
+                assert_eq!(screen(&c), "screen.match_hud", "{what}");
+                let (config, seed) = with_net(|n| {
+                    let init = n.init.borrow();
+                    init.as_ref().map(|i| (i.config.clone(), i.seed))
+                })
+                .flatten()
+                .expect("a running match");
+                assert_eq!(LiveMode::of(&config), Some(w.mode), "{what}");
+                let room = &c.shell.model.room().expect("the room").lobby.config;
+                assert_eq!(LiveMode::of(room), Some(w.mode), "{what}");
+                let each: Vec<_> = with_net(|n| {
+                    let sim = n.sim().expect("a world");
+                    let all = sim.artificers();
+                    all.iter()
+                        .map(|a| sim.live_life(a.id).unwrap().lives)
+                        .collect()
+                })
+                .unwrap();
+                assert_eq!(each, vec![lives(&config); 2], "{what}");
+                let shown = val(&c, "hud.round.counter");
+                assert_eq!(shown, Some(format!("{} lives", lives(&config))), "{what}");
+                seeds.push(seed);
+
+                click(&mut c, "btn.hud.pause");
+                click(&mut c, "btn.pause.forfeit");
+                click(&mut c, "btn.forfeit.confirm");
+                for _ in 0..200 {
+                    c.tick(16);
+                    if modals(&c).iter().any(|m| m == "modal.post_match") {
+                        break;
+                    }
+                }
+                click(&mut c, "btn.post.rematch");
+                c.tick(16);
+            }
+            seeds.dedup();
+            assert_eq!(seeds.len(), 3, "every match is a new one");
+        }
+    }
+
     #[test]
     fn local_quick_duel_rematch_starts_fresh_match_in_one_click() {
         // MF-P1-3 regression: Quick Duel with custom rules (Unlimited timer) & non-default map
@@ -9009,6 +9101,94 @@ pub(crate) mod tests {
             .map(|w| w.hp)
             .collect();
         assert_eq!(reloaded_hps, host_hps);
+    }
+
+    #[test]
+    fn live_trial_departure_shows_out_while_others_play() {
+        let (mut room, mut host, mut guest) = live_trial_room("EXIT01");
+        let mut input = HumanFrame::default();
+        let seat = SeatId(1);
+        guest.session.concede(seat).unwrap();
+        let base = wall_ms();
+        for frame in 1..=30 {
+            room.pump(base + frame * 16);
+            host.step(16, &mut input);
+        }
+        assert!(!host.finished());
+        let facts = host.facts(&input).unwrap();
+        let player = facts
+            .artificers
+            .iter()
+            .find(|w| w.seat == Some(seat))
+            .unwrap();
+        assert_eq!((player.hp, player.lives, player.down), (0, Some(0), false));
+        assert_eq!(host.state_json()["lives"][1], 0);
+    }
+
+    #[test]
+    fn live_trial_return_after_a_split_explains_the_ending_once() {
+        let mut c = Core::with_mode(Mode::Real);
+        let (host, a, b) = live_trial_room_with("SPLIT1", None, &[], None);
+        let mut room = host.room().clone();
+        let now = wall_ms() + 2100;
+        room.tick(now);
+        let tick = proto::LIVE_HASH_INTERVAL_TICKS;
+        for (peer, hash) in [(&a, 1), (&b, 2)] {
+            let vote = proto::LiveHash {
+                tick,
+                hash,
+                ended: false,
+                outcome: None,
+                tally: None,
+            };
+            room.handle(
+                now,
+                peer.me().unwrap(),
+                proto::ClientMsg::LiveHash(vote),
+                [0; 16],
+            );
+        }
+        assert_eq!(room.phase(), proto::RoomPhase::Desynced { turn: tick });
+        for peer in [&a, &b] {
+            room.closed(now, peer.me().unwrap());
+        }
+        let mut relay = RoomHost::from_room(room, entropy());
+        let (page, socket) = Loopback::pair();
+        relay.accept(socket).unwrap();
+        let net = Net::new_with_token(
+            Link::Remote,
+            "SPLIT1",
+            "Hecate",
+            TransportKind::Relay,
+            b.session.token().cloned(),
+            once_transport(AnyTransport(Box::new(page))),
+        );
+        c.shell.rooms.install_net(net);
+        c.shell.rooms.local = true;
+        c.shell.rooms.online = Some(OnlineRoom {
+            kind: OnlineKind::Relay,
+            phase: OnlinePhase::Rejoining,
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+        for _ in 0..12 {
+            relay.pump(now);
+            c.tick(16);
+        }
+        assert_eq!(screen(&c), "screen.title");
+        let notice = ui::ids::TOAST_LOBBY_UNCONFIRMED.id();
+        assert_eq!(
+            c.shell.snapshot().nodes[&notice].label,
+            "This match couldn't be confirmed and ended without a result."
+        );
+        assert!(c.shell.rooms.online.is_none());
+        for _ in 0..320 {
+            c.tick(16);
+        }
+        assert!(!c.shell.snapshot().nodes.contains_key(&notice));
     }
 
     #[test]

@@ -188,7 +188,7 @@ const FORMER_SPAWNS: [(&str, &[[u16; 2]]); 7] = [
 /// Earlier versions of shipped levels, for replays recorded on them.
 pub fn former_levels()
 -> Result<Vec<(&'static str, crate::LevelData)>, crate::level::LevelCodecError> {
-    FORMER_SPAWNS
+    let mut former: Vec<_> = FORMER_SPAWNS
         .iter()
         .filter_map(|&(id, spawns)| {
             let (_, png) = LEVELS.iter().find(|(name, _)| *name == id)?;
@@ -197,7 +197,14 @@ pub fn former_levels()
                 (id, level)
             }))
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    former.push((
+        "sunken_orchard",
+        crate::LevelData::from_png(include_bytes!(
+            "../../../content/levels/sunken_orchard_v44.png"
+        ))?,
+    ));
+    Ok(former)
 }
 
 /// The shipped starter levels, decoded, in [`LEVELS`] order.

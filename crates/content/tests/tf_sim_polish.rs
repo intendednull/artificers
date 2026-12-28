@@ -923,6 +923,7 @@ fn shipped_level_with_spawns(id: &str, spawns: Vec<(u16, u16)>) -> Level {
         .find(|(k, _)| *k == id)
         .unwrap_or_else(|| panic!("missing builtin level {id}"));
     Level {
+        piece_set: None,
         w: data.w,
         h: data.h,
         cells: data.cells,

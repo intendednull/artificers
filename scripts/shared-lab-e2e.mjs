@@ -546,6 +546,8 @@ export async function runSharedLab({
       return a?.status === 'stepped_out' && a.casts > alone[0].casts && b?.casts > alone[1].casts;
     });
     const walk = 'toggle.sandbox.walk_dummies';
+    // The switch alone proves little: the dummies have to walk, on both pages, and to stop again.
+    const places = () => Promise.all(group.map(async p => (await p.shared())?.dummy_x ?? []));
     await hit(peer, walk);
     await until('peer started the Practice walkers', async () => (await peer.snap()).nodes[walk]?.selected);
     await hit(peer, 'btn.sandbox.spawn_dummy');
@@ -555,6 +557,14 @@ export async function runSharedLab({
         a.epoch === baseline.epoch && b.epoch === baseline.epoch && a.peers === 1 && b.peers === 1 &&
         b.dummy_count > alone[1].dummy_count && a.dummy_count === b.dummy_count && [a, b];
     });
+    const before = await places();
+    requireState(before.every(xs => xs.length), 'No dummy in Practice');
+    const walked = await until('dummies walking on both pages', async () => {
+      const now = await places();
+      const far = now.map((xs, i) => Math.max(...xs.map((x, k) => Math.abs(x - (before[i][k] ?? x)))));
+      return far.every(d => d >= 10) && far;
+    });
+    log(`dummies walked ${walked.join(' and ')} px on the two pages`);
     const active = await checkpoint(group, 'practice', changed);
     const draft = await editor.snap();
     requireState(draft.active_screen === 'screen.spellcraft' && draft.nodes['input.craft.book_name']?.value === 'starfall',
@@ -564,6 +574,12 @@ export async function runSharedLab({
     await until('walker setting on return from editing', async () => (await editor.snap()).nodes[walk]?.selected);
     await hit(editor, walk);
     await until('peer saw the walker stop', async () => (await peer.snap()).nodes[walk]?.selected === false);
+    await until('dummies standing still on both pages', async () => {
+      const [ticks, was] = [await Promise.all(group.map(p => p.shared())), await places()];
+      await until('half a second of Practice', async () => (await Promise.all(group.map(p => p.shared())))
+        .every((s, i) => s?.tick >= ticks[i].tick + 30));
+      return JSON.stringify(await places()) === JSON.stringify(was);
+    });
     await stepOut();
     requireState((await editor.snap()).nodes['input.craft.book_name']?.value === 'starfall',
       'Saved book did not reopen in Practice');

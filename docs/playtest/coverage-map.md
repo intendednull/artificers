@@ -137,7 +137,7 @@ Vial, Volta, Zephyr).
 | Touch Wardrobe | Mobile suites W and G, desktop E and H, and UI model tests | Explicit entry, colour and seven custom swatches, four layers, pose, history, rejection and repair, export, stored skin and discard. The client lead owns automated device input coverage. |
 | Damaged profiles and newer art | Profile tests, A/E/G, Anvil tests and `ui-walk.mjs --profile` | Denied reads never enable recovery. Original bytes must round-trip. R1 covers newer headers, both differing stamp fields and same-build corruption. Recheck a late tab write between recovery taps and the per-slot notice for unsupported artwork. |
 | Live Trial ends during a reload | `a_trial_ending_during_reload_reaches_the_socket_without_a_world`, `snapshot_portions_end_on_epoch_or_match_change`, `live_quorum_requires_the_same_result_and_rejects_inconsistent_votes`, `a_reload_can_show_the_live_result_without_a_roster_or_replay` | Withhold log pages on the returning socket while real sessions finish. Check quorum, snapshot release, terminal message, reconnect after handoff and result-only summary. |
-| Walking dummies | `content --test walking_dummies`, client Practice and hub session tests, `ui-walk.mjs --hub` and `--shared-lab` | Check walking speed, a mine, acid, a wall, a drop and an abyss. Verify the switch on phones, after editing, with six seats, on snapshot join and after reset. |
+| Walking dummies | `content --test walking_dummies`, client Practice and hub session tests, `ui-walk.mjs --hub` and `--shared-lab`. Suites F and G press the switch of the scripted game only | Check walking speed, a mine, acid, a wall, a drop and an abyss. Verify the switch on phones, after editing, with six seats, on snapshot join and after reset. |
 | Workshop traps | Client tests in `ui_view::testbox::trap` | Walk a real dummy into an armed mine. Interrupt the walk with a second cast, leave unreachable mines armed and keep the dummy still for ordinary shots and expiry triggers. |
 | Practice art | client testbox stage and live image tests | Saved costume changes the image without another cast or hash change. Positive and negative vertical aim point the Focus correctly. Six shape masks stay distinct when colour is removed. |
 | Spellcraft with a Party | H, client layout tests, UI-8 | Keep Save & Back and Save + Duel accessible at 1280 × 720. Copy Invite remains accessible while a draft is open. |
@@ -213,6 +213,16 @@ Vial, Volta, Zephyr).
   `a_watch_press_survives_only_the_timeout_of_its_own_room` covers the last second,
   a held press, stale offers and the switch to Almost over.
   The friends and friends-phone release walks also run it in fresh profiles.
+  With the same command, set `LIVE_RELOAD_LATE=1` to wait out the history and check the
+  host sees the guest out within two seconds of refusal. Set `LIVE_RELOAD_SPLIT=1` instead
+  to change one checkpoint on the local socket, miss the ending and check the notice on
+  return. Both accept `--mobile --size 800x360 --safe-area 0,44,16,44`.
+  The `live_trial_` tests in `proto/tests/live2_lab2.rs` compare refusal with an ordinary
+  disconnect and cover private delivery after a split. The net test
+  `trial_ending_while_paging_distinguishes_a_split_from_a_minority` covers a reload
+  partway through the log. The viewer test in `proto/tests/watching.rs` checks the delay.
+  Client tests check the lives readout
+  during continued play and the return through a loopback relay.
   Relay tests cover cross-machine timing and six players with eight viewers. See
   [Live replay cost](../perf/2026-12-27-live-watch.md). Physical phones remain uncovered.
 

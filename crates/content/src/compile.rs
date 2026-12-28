@@ -67,6 +67,7 @@ pub fn compile(set: &ContentSet) -> Result<Tables, Vec<ContentError>> {
         crate::elements::field_rules(set, &materials, &modules).map_err(|e| vec![e])?;
     let mut tables = Tables {
         content_hash: 0,
+        piece_sets: Vec::new(),
         materials,
         reactions,
         statuses,
@@ -113,6 +114,7 @@ pub fn compile(set: &ContentSet) -> Result<Tables, Vec<ContentError>> {
             .find_map(|(book, _)| (book.name == *name).then_some(book))
             .ok_or_else(|| invalid("missing default workshop book".into()))?;
     }
+    tables.piece_sets = crate::pieces::compile(&tables)?;
     tables.content_hash = tables.compute_content_hash();
     Ok(tables)
 }

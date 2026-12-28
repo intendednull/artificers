@@ -56,6 +56,7 @@ fn level(t: &Tables, slab: bool, wall_x: u16) -> Level {
         }
     }
     Level {
+        piece_set: None,
         w: W,
         h: H,
         cells,
