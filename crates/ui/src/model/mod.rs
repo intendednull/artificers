@@ -17,6 +17,7 @@ mod comparison;
 mod forge;
 mod hub;
 mod hud;
+pub mod live_mode;
 mod lobby;
 pub mod party;
 mod profile;

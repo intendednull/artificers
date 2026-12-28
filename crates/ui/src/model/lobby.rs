@@ -3,6 +3,7 @@
 use proto::{BotKind, LevelAck, LobbyOp, LobbyState, SeatKind};
 use sim::{Calamity, SeatId, TeamId};
 
+use super::live_mode::{LiveMode, WORDS, note};
 use super::{Modal, NodeExt, Pending, Screen, UiModel, View, opt};
 use crate::ids::{self, QaId};
 use crate::{P2pError, P2pEvent, P2pOp, Role, RoomTransport, TransportState, UiEffect, UiNode};
@@ -161,10 +162,12 @@ const MODES: &[&str] = &[
     "Quick Duel (1v1)",
     "Squad Skirmish (2v2)",
     "Arcane Party (FFA)",
+    WORDS[0].name,
+    WORDS[1].name,
 ];
 const VISIBILITY: &[&str] = &["Private (Code Only)", "Public Room"];
 /// `select.lobby.play_style` (`live-and-wego-spec.md` §0). Simultaneous joins when it is built.
-const PLAY_STYLES: &[&str] = &["Turn-Based", "Live Trial"];
+const PLAY_STYLES: &[&str] = &["Turn-Based", WORDS[0].name, WORDS[1].name];
 
 /// The turn-based mode a room returns to when it leaves Live Trial: seats sharing a team are a
 /// Squad, two seats a Duel, otherwise a free-for-all.
@@ -271,7 +274,10 @@ fn rules_summary(c: &sim::MatchConfig) -> String {
         } else {
             "Sudden Death Off"
         };
-        return format!("Real time · {} lives · {sd}", sim::LIVE_TRIAL_LIVES);
+        return match LiveMode::of(c) {
+            Some(LiveMode::Crown) => format!("3 lives · take the leader's · {sd}"),
+            _ => format!("Real time · {} lives · {sd}", sim::LIVE_TRIAL_LIVES),
+        };
     }
     let turn = match c.phase_ticks.action {
         Some(t) => format!("{}s turn", t / sim::TICKS_PER_SECOND),
@@ -493,13 +499,13 @@ impl UiModel {
         let mut config = room.lobby.config.clone();
         match id.as_str() {
             "select.lobby.play_style" => {
-                config.mode = if pos(PLAY_STYLES) == 1 {
-                    sim::MatchMode::Live
+                if let Some(mode) = LiveMode::by_name(option) {
+                    mode.set(&mut config);
                 } else if config.mode == sim::MatchMode::Live {
-                    turn_based_mode(&room.lobby.seats)
+                    config.mode = turn_based_mode(&room.lobby.seats);
                 } else {
                     return Vec::new();
-                };
+                }
             }
             "select.lobby.turn_timer" => config.phase_ticks.action = TURN_TICKS[pos(TURN_TIMERS)],
             "select.lobby.retreat_timer" => {
@@ -682,16 +688,21 @@ impl UiModel {
         self.errs.remove(&ids::ERR_CREATE_SERVER_FAILED.id());
         self.lobby.creating = Some(transport);
         self.set_pending(Pending::Create);
-        let mode = match self.lobby.create_mode {
-            1 => sim::MatchMode::Squad,
-            2 => sim::MatchMode::FreeForAll,
-            _ => sim::MatchMode::Duel,
-        };
+        let mode = self.create_match_mode();
         vec![UiEffect::CreateRoom {
             name,
             mode,
             transport,
         }]
+    }
+
+    fn create_match_mode(&self) -> sim::MatchMode {
+        match self.lobby.create_mode {
+            1 => sim::MatchMode::Squad,
+            2 => sim::MatchMode::FreeForAll,
+            3 | 4 => sim::MatchMode::Live,
+            _ => sim::MatchMode::Duel,
+        }
     }
 
     pub(super) fn create_failed(&mut self) -> Vec<UiEffect> {
@@ -938,11 +949,7 @@ impl UiModel {
             out.push(UiEffect::Lobby(LobbyOp::SetLevel(hash)));
             let mut cfg = lobby.config.clone();
             if kind == RoomKind::Relay && pending == Some(Pending::Create) {
-                cfg.mode = match self.lobby.create_mode {
-                    1 => sim::MatchMode::Squad,
-                    2 => sim::MatchMode::FreeForAll,
-                    _ => sim::MatchMode::Duel,
-                };
+                cfg.mode = self.create_match_mode();
             }
             let grav = doc.gravity_preset();
             let wind = doc.wind_preset();
@@ -1530,17 +1537,13 @@ impl UiModel {
             );
         }
         let live = c.mode == sim::MatchMode::Live;
+        let style = LiveMode::of(c).map_or(PLAY_STYLES[0], LiveMode::name);
         v.put(
             ids::SELECT_LOBBY_PLAY_STYLE,
             UiNode::new(Role::Select, "Play Style")
                 .on(admin)
-                .val(PLAY_STYLES[usize::from(live)])
-                .tip(if live {
-                    "Live Trial: no turns. Everyone moves, aims and casts at once; cooldowns count \
-                     seconds; 4 lives each; last Artificer standing."
-                } else {
-                    "Turn-Based: one Artificer acts at a time, then a short retreat."
-                }),
+                .val(style)
+                .tip(note("select.lobby.play_style", style).unwrap_or_default()),
         );
         v.put(
             ids::BTN_LOBBY_TOGGLE_RULES,
@@ -1669,6 +1672,12 @@ impl UiModel {
                 v.put(
                     ids::SELECT_CREATE_MODE,
                     UiNode::new(Role::Select, "Mode").val(opt(MODES, f.create_mode)),
+                );
+                let mode = MODES[usize::from(f.create_mode).min(MODES.len() - 1)];
+                v.put(
+                    ids::READOUT_CREATE_MODE,
+                    UiNode::new(Role::Readout, "About this mode")
+                        .val(note("select.create.mode", mode).unwrap_or_default()),
                 );
                 let busy = self.pending.is_some();
                 v.put(

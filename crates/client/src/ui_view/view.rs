@@ -22,6 +22,7 @@ pub(super) use lobby::LobbyGuide;
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use ui::model::live_mode::note;
 use ui::model::status::Status;
 use ui::{LayoutMode, QaId, Role, UiNode, UiSnapshot};
 
@@ -154,6 +155,8 @@ pub struct BuildCtx<'a> {
     pub waits: ui::model::DockCooldowns,
     pub replay: &'a ui::model::ReplayState,
     pub max_hp: u16,
+    /// Lives at the start of a Live Trial, by the rules of this room.
+    pub max_lives: u8,
     pub retreat_ticks: u32,
     pub my_turn: bool,
     pub local_seat: Option<sim::SeatId>,
@@ -5070,6 +5073,7 @@ fn spawn_artificer_row(
             is_active,
             ally,
             lives: wz.and_then(|w| w.lives),
+            max_lives: ctx.max_lives,
         };
         let find = |end: &str| {
             items
@@ -5219,7 +5223,7 @@ fn spawn_artificer_row(
                         e.insert((QaTag((*lives_id).clone()), layer));
                     }
                     e.with_children(|pips| {
-                        for k in 0..sim::LIVE_TRIAL_LIVES {
+                        for k in 0..ctx.max_lives {
                             pips.spawn((
                                 Node {
                                     width: Val::Px(pip),
@@ -5408,6 +5412,7 @@ struct SlimRow {
     is_active: bool,
     ally: bool,
     lives: Option<u8>,
+    max_lives: u8,
 }
 
 impl SlimRow {
@@ -5528,7 +5533,7 @@ impl SlimRow {
                     let mut e = c.spawn(fixed(18.0));
                     tag(&mut e, id);
                     e.with_children(|pips| {
-                        for k in 0..sim::LIVE_TRIAL_LIVES {
+                        for k in 0..self.max_lives {
                             pips.spawn((
                                 Node {
                                     height: Val::Px(3.0),
@@ -6493,7 +6498,10 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         let usable = ctx.usable_viewport();
         let origin = Vec2::new(ctx.safe_area.left, ctx.safe_area.top);
         let anchor = Rect::from_corners(raw_anchor.min - origin, raw_anchor.max - origin);
-        let cols: usize = if opts.len() > 16 && usable.x >= 560.0 {
+        let noted = opts.iter().any(|(o, _)| note(sel.as_str(), o).is_some());
+        let cols: usize = if noted {
+            1
+        } else if opts.len() > 16 && usable.x >= 560.0 {
             4
         } else if opts.len() > 10 {
             3
@@ -6502,7 +6510,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         } else {
             1
         };
-        let col_w = 136.0_f32;
+        let col_w = if noted { 400.0 } else { 136.0_f32 };
         let drop_w = (cols as f32 * col_w + 12.0).min(usable.x - 12.0);
         let rows = opts.len().div_ceil(cols);
         let est_h = (rows as f32 * 46.0 + 8.0).min(usable.y - 12.0);
@@ -6556,6 +6564,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                 let coming_soon =
                     sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
                 let tag = book_label(&label).1.map(str::to_owned);
+                let line = note(sel.as_str(), &label);
                 let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
                     compact_spellbook(&label)
                 } else if matches!(
@@ -6572,7 +6581,21 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                     Node {
                         width: Val::Percent(pct),
                         min_height: Val::Px(44.0),
-                        align_items: AlignItems::Center,
+                        align_items: if noted {
+                            AlignItems::FlexStart
+                        } else {
+                            AlignItems::Center
+                        },
+                        flex_direction: if noted {
+                            FlexDirection::Column
+                        } else {
+                            FlexDirection::Row
+                        },
+                        justify_content: if noted {
+                            JustifyContent::Center
+                        } else {
+                            JustifyContent::FlexStart
+                        },
                         padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
                         border: UiRect::all(Val::Px(1.0)),
                         ..default()
@@ -6600,6 +6623,9 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                             t.parchment
                         }),
                     ));
+                    if let Some(line) = line {
+                        row.spawn((Text::new(line), t.body_font_px(11.0), TextColor(t.ash)));
+                    }
                     if let Some(tag) = &tag {
                         books::small_tag(row, t, tag);
                     }
@@ -6643,6 +6669,7 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
         let coming_soon =
             sel.as_str() == "select.lobby.sudden_death" && is_coming_soon_calamity(&label);
         let tag = book_label(&label).1.map(str::to_owned);
+        let line = note(sel.as_str(), &label);
         let display = if sel.as_str().starts_with("select.lobby.spellbook.") {
             compact_spellbook(&label)
         } else if matches!(
@@ -6659,6 +6686,11 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
             Node {
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                 border: UiRect::all(Val::Px(1.0)),
+                flex_direction: if line.is_some() {
+                    FlexDirection::Column
+                } else {
+                    FlexDirection::Row
+                },
                 ..default()
             },
             BackgroundColor(if on { t.ink_border } else { Color::NONE }),
@@ -6684,6 +6716,14 @@ fn dropdown(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, sel: &QaId, node: O
                     t.parchment
                 }),
             ));
+            if let Some(line) = line {
+                row.spawn((
+                    Text::new(line),
+                    TextLayout::no_wrap(),
+                    t.body_font_px(13.0),
+                    TextColor(t.ash),
+                ));
+            }
             if let Some(tag) = &tag {
                 books::small_tag(row, t, tag);
             }

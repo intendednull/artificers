@@ -802,8 +802,8 @@ pub fn place_modal(id: &QaId) -> Placement {
         ("tabs", 0)
     } else if s == "readout.settings.credits" {
         ("footer", 0)
-    } else if s == "readout.settings.instant_movement" {
-        ("body", 2) // under its toggle
+    } else if s == "readout.settings.instant_movement" || s == "readout.create.mode" {
+        ("body", 2) // under its toggle or list
     } else if s == "btn.party.leave" {
         ("footer", 2) // after Close, never beside the button that plays
     } else if s == "btn.party.follow_cancel" {

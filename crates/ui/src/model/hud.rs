@@ -3,6 +3,7 @@
 
 use sim::{Act, MatchConfig, MatchMode, MatchStart, SeatStart, TeamId, TurnPhase};
 
+use super::live_mode::LiveMode;
 use super::{Modal, NodeExt, Pending, Screen, UiModel, View};
 use crate::ids::{self, QaId};
 use crate::keys::KeyAction;
@@ -535,6 +536,14 @@ impl UiModel {
             .is_some()
     }
 
+    /// What this room calls its Live Trial.
+    fn live_name(&self) -> &'static str {
+        (self.room.as_ref())
+            .and_then(|r| LiveMode::of(&r.lobby.config))
+            .unwrap_or(LiveMode::Standing)
+            .name()
+    }
+
     fn turn_banner(&self, phase: Option<TurnPhase>, mine: bool) -> String {
         if let Some(l) = self.hud.facts.live.filter(|_| !self.hud.sandbox) {
             if self.hud.facts.catching_up {
@@ -570,7 +579,7 @@ impl UiModel {
                 None if self.hud.facts.full_tide => "Final tide".into(),
                 None if !mine => "Watching".into(),
                 None if l.shield_ticks > 0 => "Shielded".into(),
-                None => "Live Trial".into(),
+                None => self.live_name().into(),
             };
         }
         if phase == Some(TurnPhase::Sandbox) {
@@ -1076,7 +1085,7 @@ impl UiModel {
         } else if live_viewer {
             match f.live {
                 None => "Waiting for the 5 s delay…".into(),
-                Some(_) => "Live Trial · 5 s behind".into(),
+                Some(_) => format!("{} · 5 s behind", self.live_name()),
             }
         } else if watching {
             let name = f
