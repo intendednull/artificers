@@ -613,6 +613,11 @@ impl<S: LockstepSim> Lockstep<S> {
         self.d.sim.is_live()
     }
 
+    /// True once this peer has applied SeatLeft or Concede, even during delayed replay.
+    pub fn seat_removed(&self, seat: SeatId) -> bool {
+        self.d.removed.contains(&seat)
+    }
+
     /// Refresh on each Welcome. Live streams have their own catch-up rules.
     pub fn set_log_end(&mut self, end: Seq) {
         self.log_end = if self.is_live() || self.d.sim.is_open_sandbox() {

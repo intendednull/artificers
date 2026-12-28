@@ -693,6 +693,9 @@ impl RoomCore {
                     if known {
                         // Check the cursor before taking over a working seat.
                         if !open_session && !in_ring {
+                            // This page discards its token on refusal. End the grace
+                            // only for its abandoned seats, never a working tab.
+                            self.retire_trial_seats(|s| s.token.as_ref() == Some(&tok));
                             return refuse(out, ErrorCode::InProgress);
                         }
                         // Close ALL existing connections holding this token (even if their seat
@@ -944,28 +947,10 @@ impl RoomCore {
                 self.leave_open_seat(now, s, out);
             }
         } else {
-            // Live Trial away-grace seat removal (same 120 s / 10 s rule as Turn-Based).
-            // `SeatLeft` is NEVER dropped.
-            let mut left = Vec::new();
-            for i in 0..self.seats.len() {
-                let s = &self.seats[i];
-                if !s.out
-                    && s.s.owner.is_none()
-                    && s.gone_since
-                        .is_some_and(|t| now.saturating_sub(t) >= self.cfg.away_grace_ms)
-                {
-                    self.seats[i].out = true;
-                    left.push(SeatId(i as u8));
-                }
-            }
-            if !left.is_empty()
-                && let Phase::Live(l) = &mut self.phase
-            {
-                for seat in left {
-                    l.queues[usize::from(seat.0)].reset();
-                    l.pending_ctl.push(Ctl::SeatLeft(seat));
-                }
-            }
+            let grace = self.cfg.away_grace_ms;
+            self.retire_trial_seats(|s| {
+                s.gone_since.is_some_and(|t| now.saturating_sub(t) >= grace)
+            });
         }
 
         // 1.5 Deferred open-session hash-split epoch restart once the 10 s cooldown expires.
@@ -1696,6 +1681,20 @@ impl RoomCore {
             out,
         );
         self.broadcast_lobby(out);
+    }
+
+    /// Commit the departure once, in the next canonical bundle.
+    fn retire_trial_seats(&mut self, retire: impl Fn(&Seat) -> bool) {
+        let Phase::Live(l) = &mut self.phase else {
+            return;
+        };
+        for (i, s) in self.seats.iter_mut().enumerate() {
+            if !s.out && s.s.owner.is_none() && retire(s) {
+                s.out = true;
+                l.queues[i].reset();
+                l.pending_ctl.push(Ctl::SeatLeft(SeatId(i as u8)));
+            }
+        }
     }
 
     // -----------------------------------------------------------------------------------------

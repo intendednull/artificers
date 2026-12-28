@@ -1527,6 +1527,14 @@ impl RoomCore {
             },
         ));
         let before = out.len();
+        // A split trial has no Start to replay. Repeat its terminal event
+        // privately for a returning player who missed the broadcast.
+        if let Phase::Desynced(turn) = self.phase
+            && self.config.mode == MatchMode::Live
+            && seat.is_some()
+        {
+            out.push(Out::Send(from, ServerMsg::Desync { turn }));
+        }
         if self.conns[pos].watcher.is_some() {
             self.broadcast(&self.watchers(), out);
         } else if self.cfg.kind == RoomKind::Relay {
