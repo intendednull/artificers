@@ -5905,9 +5905,11 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
                 continue;
             }
             let pl = layout::place_modal(id);
-            // The fields fill a phone's window. What went wrong stands above its buttons and never scrolls away.
-            let above_buttons = ["err.p2p.", "err.create.", "err.join."];
-            let region = if compact && above_buttons.iter().any(|e| s.starts_with(e)) {
+            // What went wrong stands above the window's buttons. The fields fill a phone's window, so there it
+            // never scrolls away. On a desktop it wraps instead of widening every field with it.
+            let importing = modal == &ui::ids::MODAL_IMPORT_CODE.id() && s.starts_with("err.");
+            let entering = ["err.p2p.", "err.create.", "err.join."];
+            let region = if importing || entering.iter().any(|e| s.starts_with(e)) {
                 "alert"
             } else {
                 pl.region
