@@ -7,10 +7,14 @@ use std::sync::Arc;
 
 use net::replay::{
     CastLogHighlight, IncompatibleReplay, KeyframeBudget, MAX_REPLAY_TICKS, OpenedReplay,
-    PlaybackSpeed, ReplayContentValidator, ReplayFile, ReplayFileError, ReplayPlayer,
-    ReplaySummary, SeatSummary, compute_sim_id, encode_replay_file, open_replay,
-    validate_replay_file, validate_replay_spellbooks,
+    PlaybackSpeed, ReplayContentValidator, ReplayFile, ReplayPlayer, ReplaySummary, SeatSummary,
+    compute_sim_id, encode_replay_file, open_replay, validate_replay_file,
+    validate_replay_spellbooks,
 };
+// The code encoder is now only exercised by tests; production builds the checked code from
+// `shareable_bytes`, so keep the helper and its error type out of the non-test build.
+#[cfg(test)]
+use net::replay::ReplayFileError;
 use proto::{BlobHash, LogEntry, MatchStart, Replay, TurnHash};
 use sim::{
     ArtificerId, Outcome, SIM_VERSION, SeatId, Sim, SimEvent, Spellbook, Tables, TickStats,
@@ -216,7 +220,9 @@ fn b64url_decode(input: &str) -> Option<Vec<u8>> {
 }
 
 /// Encodes a [`ReplayFile`] into a shareable `arrp1.<base64url>` code backed by `Replay-1-core`'s
-/// canonical `ARRP` container.
+/// canonical `ARRP` container. Test-only: production builds the code from [`shareable_bytes`], the
+/// round-trip-checked encoder.
+#[cfg(test)]
 pub fn encode_replay_code(file: &ReplayFile) -> Result<String, ReplayFileError> {
     let bytes = encode_replay_file(file)?;
     Ok(format!("{REPLAY_CODE_PREFIX}.{}", b64url_encode(&bytes)))
