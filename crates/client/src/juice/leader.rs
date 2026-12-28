@@ -38,6 +38,8 @@ struct Words {
     texts: [Entity; 5],
     /// The dark ground and the four sides of its frame.
     plate: [Entity; 5],
+    /// Half of the plate as it was drawn. It keeps that size when the camera zooms.
+    half: Vec2,
     /// How far they stand from their place over the head, to clear the display.
     aside: Vec2,
     /// What the plate covers, on the screen layer (centred, y up).
@@ -60,6 +62,10 @@ pub(super) struct Display<'w, 's> {
             Has<ImageNode>,
         ),
     >,
+    /// Spawned since the last look. A rebuilt display has no size until the layout has run.
+    fresh: Query<'w, 's, &'static ComputedNode, Added<ComputedNode>>,
+    /// The panels when all of them last had one.
+    known: Local<'s, Vec<Rect>>,
     window: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
     safe: Option<Res<'w, SafeAreaInsets>>,
     // The cast hint lives on the main thread.
@@ -68,7 +74,7 @@ pub(super) struct Display<'w, 's> {
 
 impl Display<'_, '_> {
     /// In window pixels. The QA bounds know only controls and numbers, not the boxes around them.
-    fn panels(&self, view: Vec2) -> Vec<Rect> {
+    fn panels(&mut self, view: Vec2) -> Vec<Rect> {
         let scale = self.window.single().map_or(1.0, Window::scale_factor);
         let drawn = self
             .nodes
@@ -87,7 +93,12 @@ impl Display<'_, '_> {
             Rect::new(0.0, 0.0, view.x, safe.top),
             Rect::new(0.0, view.y - safe.bottom, view.x, view.y),
         ]);
-        outermost(all)
+        if self.fresh.iter().any(ComputedNode::is_empty) {
+            all.extend_from_slice(&self.known);
+            return outermost(all);
+        }
+        *self.known = outermost(all);
+        self.known.clone()
     }
 }
 
@@ -210,7 +221,7 @@ pub(super) fn track(
     mut squares: Query<(&mut Sprite, &mut Transform, &mut Visibility), Without<Text2d>>,
     mut roots: Query<(&mut Transform, &mut Visibility), (Without<Sprite>, Without<Text2d>)>,
     mut inks: Query<&mut TextColor>,
-    display: Display,
+    mut display: Display,
 ) {
     let j = &mut *juice;
     if !cfg.fx.juice {
@@ -260,14 +271,15 @@ pub(super) fn track(
     let to_screen = |cell: Vec2| (cell_to_world(cell, actors.size) - rig.center) * rig.ppc;
     let dt = time.delta_secs().min(0.05);
     let font = j.body_font.clone();
-    let half = half_plate(ppc);
-    let limit = (rig.view * 0.5 - half - 2.0).max(Vec2::ZERO);
-    // Only while there is something to read.
-    let mut blocked = if j.taken.iter().any(|t| t.age + dt >= FLIGHT_S) {
-        on_screen(&display.panels(rig.view), rig.view, half + 2.0)
-    } else {
+    // From the flight on, so that they are known when the words appear.
+    let panels = if j.taken.is_empty() {
+        display.known.clear();
         Vec::new()
+    } else {
+        display.panels(rig.view)
     };
+    // Two lives can change hands at once.
+    let mut others: Vec<Rect> = Vec::new();
     j.taken.retain_mut(|t| {
         t.age += dt;
         let scorer = actors.artificers.iter().find(|w| w.id == t.to);
@@ -305,6 +317,7 @@ pub(super) fn track(
             }
             let (root, texts) =
                 spawn_text(&mut commands, WORDS, &font, letters(ppc), t.colors[1], 1.0);
+            let half = half_plate(ppc);
             let b = ppc.round().clamp(1.0, 3.0);
             // Four bars around the ground, not a box under it, which would shine through as they fade.
             let (inner, edge) = (half - b, half - b * 0.5);
@@ -337,6 +350,7 @@ pub(super) fn track(
                 root,
                 texts,
                 plate,
+                half,
                 aside: Vec2::ZERO,
                 stand: Rect::EMPTY,
             }
@@ -346,13 +360,19 @@ pub(super) fn track(
             commands.entity(words.root).despawn();
             return false;
         }
+        let half = words.half;
+        let limit = (rig.view * 0.5 - half - 2.0).max(Vec2::ZERO);
+        let mut blocked = on_screen(&panels, rig.view, half + 2.0);
+        blocked.extend(others.iter().map(|r| Rect {
+            min: r.min - half - 2.0,
+            max: r.max + half + 2.0,
+        }));
         let rise = (1.0 - left / WORDS_S) * 8.0;
         let want = to_screen(head - Vec2::new(0.0, rise)) + Vec2::Y * (half.y + 2.0);
         let at = stand(want, words.aside, limit, &blocked).round();
         words.aside = at - want.clamp(-limit, limit);
         words.stand = Rect::from_center_half_size(at, half);
-        // Two lives can change hands at once.
-        blocked.push(Rect::from_center_half_size(at, half * 2.0 + 2.0));
+        others.push(words.stand);
         if let Ok((mut tf, mut vis)) = roots.get_mut(words.root) {
             tf.translation = at.extend(Z_WORDS);
             *vis = Visibility::Inherited;

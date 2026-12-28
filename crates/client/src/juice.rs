@@ -5064,14 +5064,311 @@ mod tests {
         assert_eq!(world.query::<&Sprite>().iter(world).count(), 0);
     }
 
+    /// The plate is drawn once, so its place must go by the size it was drawn at when the camera zooms.
+    #[test]
+    fn a_plate_keeps_clear_when_the_camera_zooms() {
+        let view = Vec2::new(1280., 720.);
+        let cutout = 59.;
+        for (before, after) in [(3., 1.), (1., 3.)] {
+            let mut app = fx_app(GameData::load().unwrap(), Config::defaults(), view);
+            app.insert_resource(crate::shell::SafeAreaInsets {
+                left: cutout,
+                right: 0.,
+                top: 0.,
+                bottom: 0.,
+            });
+            let (sim, _) = crate::play::tests::a_four_player_fight();
+            let mut views = sim.artificers();
+            views[1].pos = sim::Px { x: 300, y: 120 };
+            views[3].pos = sim::Px { x: 306, y: 120 };
+            let lives = [(1, 0), (3, 2)].map(|(to, from)| SimEvent::LifeTaken {
+                artificer: views[to].id,
+                from: views[from].id,
+                at: sim::Px { x: 310, y: 120 },
+            });
+            app.world_mut().resource_mut::<Actors>().artificers = views;
+            app.world_mut().resource_mut::<SimClock>().frame_events = lives.to_vec();
+            let mut draw = Schedule::default();
+            draw.add_systems(leader::track);
+            let mut zoomed = 0;
+            for frame in 0..60 {
+                let ppc = if frame < 25 { before } else { after };
+                // The scorers stay in the upper left corner of the screen.
+                let corner = Vec2::new(view.x, -view.y) * 0.5 / ppc;
+                let world = app.world_mut();
+                let at = cell_to_world(Vec2::new(300., 120.), world.resource::<Actors>().size);
+                world.insert_resource(CameraRig::for_test(at + corner, ppc, view));
+                let step = std::time::Duration::from_millis(40);
+                world
+                    .resource_mut::<Time<Real>>()
+                    .update_with_duration(step);
+                draw.run(world);
+                world.resource_mut::<SimClock>().frame_events.clear();
+
+                let drawn = drawn_plates(world);
+                if drawn.is_empty() {
+                    continue;
+                }
+                let what = format!("{before} to {after}, frame {frame}: {drawn:?}");
+                assert_eq!(drawn.len(), 2, "{what}");
+                zoomed += usize::from(frame >= 25);
+                let room =
+                    Rect::from_corners(Vec2::new(cutout - view.x * 0.5, -view.y * 0.5), view * 0.5);
+                for r in &drawn {
+                    assert!(room.contains(r.min) && room.contains(r.max), "{what}");
+                }
+                assert!(drawn[0].intersect(drawn[1]).is_empty(), "{what}");
+                // The damage numbers make way for what is drawn.
+                let plates = world.resource::<Juice>().plates();
+                for r in &drawn {
+                    let near =
+                        |p: &Rect| p.min.distance(r.min) < 0.1 && p.max.distance(r.max) < 0.1;
+                    assert!(plates.iter().any(near), "{what}, said {plates:?}");
+                }
+            }
+            assert!(zoomed > 25, "{before} to {after}: read for {zoomed} frames");
+        }
+    }
+
+    /// The display of a Live Trial with six players, laid out, with the effects but without their systems, and
+    /// the body of one player.
+    fn match_page(
+        view: Vec2,
+        layout: ui::LayoutMode,
+        safe: crate::shell::SafeAreaInsets,
+        seat: Option<sim::SeatId>,
+    ) -> (App, sim::ArtificerView) {
+        use crate::ui_view::layout_check::phone;
+        use sim::SeatId;
+        use ui::UiAction;
+        let who = if seat.is_some() { "player" } else { "watcher" };
+        let mut c = crate::ui_view::core::Core::with_mode(crate::play::Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        for _ in 0..600 {
+            let there = |n: &mut crate::play::Net| n.sim().is_some();
+            if crate::play::with_net(there) == Some(true) {
+                break;
+            }
+            c.tick(16);
+        }
+        c.manual_clock = true;
+        c.layout_override = Some(layout);
+        c.safe_area = safe;
+        let m = &mut c.shell.model;
+        let lobby = Box::new(m.room().unwrap().lobby.clone());
+        m.update(UiAction::RoomJoined { lobby, seat });
+        m.update(UiAction::Watchers(vec!["Moonstone".into()]));
+        m.update(UiAction::Transport(ui::TransportState::Relay {
+            rtt_ms: 170,
+        }));
+        let mut facts = Box::new(m.hud_facts().clone());
+        facts.phase = Some(TurnPhase::Sandbox);
+        facts.live = Some(ui::HudLive {
+            lives: 2,
+            sudden_death: true,
+            input_delay_ms: Some(170),
+            ..Default::default()
+        });
+        facts.artificers = (0..6)
+            .map(|i| ui::HudArtificer {
+                id: ArtificerId(i),
+                team: sim::TeamId(i),
+                seat: Some(SeatId(i)),
+                is_local: seat == Some(SeatId(i)),
+                name: format!("P{} Tactical", i + 1),
+                lives: Some(2),
+                leads: i == 1,
+                hp: 100,
+                hover: 100,
+                stain: None,
+                danger: false,
+                is_active: false,
+                down: false,
+            })
+            .collect();
+        m.update(UiAction::HudFacts(facts));
+        let sim = crate::play::with_net(|n| n.sim().unwrap().clone()).unwrap();
+        crate::ui_view::core::with(|core| *core = c);
+        let body = sim.artificers()[0];
+        let mut app = phone(view, safe);
+        for _ in 0..4 {
+            app.update();
+        }
+        // In a second film they stood behind these two and the top bar.
+        crate::ui_view::core::with(|c| {
+            for id in [
+                ui::ids::BTN_HUD_WATCHERS,
+                ui::ids::HUD_NET_TRANSPORT,
+                ui::ids::HUD_TIMER_TURN,
+            ] {
+                let id = id.id();
+                assert!(c.bounds.contains_key(&id), "{who} {view}: no {id:?}");
+            }
+        });
+        add_fx(
+            &mut app,
+            GameData::load().unwrap(),
+            Config::defaults(),
+            view,
+        );
+        let ppc = (view / Vec2::new(512., 288.)).min_element();
+        app.insert_resource(CameraRig::for_test(Vec2::ZERO, ppc, view));
+        app.insert_resource(WorldSource::Sim {
+            sim: Box::new(sim),
+            spawns: vec![],
+            books: vec![],
+        });
+        (app, body)
+    }
+
+    /// Everything the page draws over the arena, whoever knows about it. Centred, y up.
+    fn drawn_panels(app: &mut App, view: Vec2) -> Vec<Rect> {
+        use bevy::ui::{ComputedNode, UiGlobalTransform};
+        let mut nodes = app.world_mut().query::<(
+            &ComputedNode,
+            &UiGlobalTransform,
+            &InheritedVisibility,
+            Option<&BackgroundColor>,
+            Has<Text>,
+            Has<ImageNode>,
+        )>();
+        (nodes.iter(app.world()))
+            .filter(|(n, _, shown, ground, text, image)| {
+                let ground = ground.is_some_and(|c| c.0.alpha() > 0.05);
+                shown.get() && !n.is_empty() && (ground || *text || *image)
+            })
+            .map(|(n, xf, ..)| Rect::from_center_size(xf.translation, n.size()))
+            // The frame around the whole screen.
+            .filter(|r| r.width() < view.x * 0.9 || r.height() < view.y * 0.9)
+            .map(|r| Rect {
+                min: Vec2::new(r.min.x - view.x / 2., view.y / 2. - r.max.y),
+                max: Vec2::new(r.max.x - view.x / 2., view.y / 2. - r.min.y),
+            })
+            .collect()
+    }
+
+    /// The plates of "Stole a life" on the screen, their frames included. Centred, y up.
+    fn drawn_plates(world: &mut World) -> Vec<Rect> {
+        let mut roots = world.query::<(&Transform, &Visibility, &Children)>();
+        let mut parts = world.query::<(&Sprite, &Transform)>();
+        let world = &*world;
+        // Hidden in the frame they are spawned in.
+        let shown = roots
+            .iter(world)
+            .filter(|(_, shown, _)| **shown != Visibility::Hidden);
+        shown
+            .filter_map(|(root, _, children)| {
+                let of_plate = children.iter().filter_map(|c| parts.get(world, c).ok());
+                of_plate
+                    .filter_map(|(s, tf)| {
+                        let at = (root.translation + tf.translation).truncate();
+                        Some(Rect::from_center_size(at, s.custom_size?))
+                    })
+                    .reduce(|a, b| a.union(b))
+            })
+            .collect()
+    }
+
+    /// A display is rebuilt when somebody falls, returns or catches fire, and has no size until the layout has
+    /// run. In a filmed match the plate went under "Power" and the top bar for that one picture.
+    #[test]
+    fn a_plate_keeps_clear_while_the_display_is_rebuilt() {
+        use bevy::app::MainScheduleOrder;
+        use bevy::ecs::schedule::ScheduleLabel;
+        use bevy::time::TimeUpdateStrategy;
+        use sim::SeatId;
+        use ui::{LayoutMode, UiAction};
+        /// As in the game: after the display is rebuilt, before it is laid out.
+        #[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
+        struct Effects;
+        // As the words appear, once alone, twice in a row.
+        const REBUILT: [usize; 6] = [17, 18, 19, 26, 34, 35];
+        let mut faults = Vec::new();
+        for (view, layout) in [
+            (Vec2::new(1280., 720.), LayoutMode::Desktop),
+            (Vec2::new(667., 375.), LayoutMode::CompactTouch),
+        ] {
+            for seat in [Some(SeatId(0)), None] {
+                let (mut app, body) = match_page(view, layout, default(), seat);
+                app.init_schedule(Effects);
+                app.world_mut()
+                    .resource_mut::<MainScheduleOrder>()
+                    .insert_after(Update, Effects);
+                app.add_systems(Effects, leader::track);
+                app.insert_resource(TimeUpdateStrategy::ManualDuration(
+                    std::time::Duration::from_millis(40),
+                ));
+                let nodes = |app: &mut App| {
+                    let world = app.world_mut();
+                    let mut all = world.query_filtered::<Entity, With<bevy::ui::ComputedNode>>();
+                    all.iter(world).collect::<std::collections::BTreeSet<_>>()
+                };
+                for (scene, x, y) in [
+                    ("top bar", 256, 14),
+                    ("low in the middle", 256, 268),
+                    ("players", 12, 40),
+                ] {
+                    let what = format!("{seat:?} {view}, {scene}");
+                    let pos = Px { x, y };
+                    app.world_mut().resource_mut::<Actors>().artificers = (0..2)
+                        .map(|i| sim::ArtificerView {
+                            id: ArtificerId(i),
+                            seat: Some(SeatId(i)),
+                            pos,
+                            ..body
+                        })
+                        .collect();
+                    app.world_mut().resource_mut::<SimClock>().frame_events =
+                        vec![SimEvent::LifeTaken {
+                            artificer: ArtificerId(0),
+                            from: ArtificerId(1),
+                            at: pos,
+                        }];
+                    let mut read = 0;
+                    for frame in 0..62 {
+                        let rebuilt = REBUILT.contains(&frame);
+                        if rebuilt {
+                            crate::ui_view::core::with(|c| {
+                                let m = &mut c.shell.model;
+                                let mut facts = Box::new(m.hud_facts().clone());
+                                let hp = &mut facts.artificers[3].hp;
+                                *hp = if *hp == 100 { 0 } else { 100 };
+                                m.update(UiAction::HudFacts(facts));
+                            });
+                        }
+                        let before = nodes(&mut app);
+                        app.update();
+                        app.world_mut()
+                            .resource_mut::<SimClock>()
+                            .frame_events
+                            .clear();
+                        let gone = before.difference(&nodes(&mut app)).count();
+                        assert_eq!(gone > 20, rebuilt, "{what}, frame {frame}: {gone} gone");
+                        let panels = drawn_panels(&mut app, view);
+                        for plate in drawn_plates(app.world_mut()) {
+                            read += 1;
+                            for p in &panels {
+                                let both = plate.intersect(*p);
+                                if both.width() > 0.5 && both.height() > 0.5 {
+                                    faults
+                                        .push(format!("{what}, frame {frame}: {p:?} on {plate:?}"));
+                                }
+                            }
+                        }
+                    }
+                    assert!((35..=45).contains(&read), "{what}: read for {read} frames");
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}: {faults:#?}", faults.len());
+    }
+
     /// In a filmed match a red "-14 KO!" ran through the words, and once they stood behind the spell bar. Here the
     /// real display is laid out for a player and a watcher, and whatever it draws must leave the words whole.
     #[test]
     fn stole_a_life_stands_whole_beside_the_display_and_every_number() {
-        use crate::ui_view::layout_check::phone;
-        use bevy::ui::{ComputedNode, UiGlobalTransform};
         use sim::SeatId;
-        use ui::{LayoutMode, UiAction};
+        use ui::LayoutMode;
         // Who scores and where the victims fall, in cells of the 512 by 288 arena.
         type Scene = (&'static str, &'static [((i32, i32), (i32, i32))]);
         const SCENES: [Scene; 11] = [
@@ -5109,106 +5406,11 @@ mod tests {
                         bottom: if side > 0. { 16. } else { 0. },
                         top: 0.,
                     };
-                    let mut c = crate::ui_view::core::Core::with_mode(crate::play::Mode::Real);
-                    crate::play::tests::quick_duel(&mut c, 0);
-                    for _ in 0..600 {
-                        let there = |n: &mut crate::play::Net| n.sim().is_some();
-                        if crate::play::with_net(there) == Some(true) {
-                            break;
-                        }
-                        c.tick(16);
-                    }
-                    c.manual_clock = true;
-                    c.layout_override = Some(layout);
-                    c.safe_area = safe;
-                    let m = &mut c.shell.model;
-                    let lobby = Box::new(m.room().unwrap().lobby.clone());
-                    m.update(UiAction::RoomJoined { lobby, seat });
-                    m.update(UiAction::Watchers(vec!["Moonstone".into()]));
-                    m.update(UiAction::Transport(ui::TransportState::Relay {
-                        rtt_ms: 170,
-                    }));
-                    let mut facts = Box::new(m.hud_facts().clone());
-                    facts.phase = Some(TurnPhase::Sandbox);
-                    facts.live = Some(ui::HudLive {
-                        lives: 2,
-                        sudden_death: true,
-                        input_delay_ms: Some(170),
-                        ..Default::default()
-                    });
-                    facts.artificers = (0..6)
-                        .map(|i| ui::HudArtificer {
-                            id: ArtificerId(i),
-                            team: sim::TeamId(i),
-                            seat: Some(SeatId(i)),
-                            is_local: seat == Some(SeatId(i)),
-                            name: format!("P{} Tactical", i + 1),
-                            lives: Some(2),
-                            leads: i == 1,
-                            hp: 100,
-                            hover: 100,
-                            stain: None,
-                            danger: false,
-                            is_active: false,
-                            down: false,
-                        })
-                        .collect();
-                    m.update(UiAction::HudFacts(facts));
-                    let sim = crate::play::with_net(|n| n.sim().unwrap().clone()).unwrap();
-                    let body = sim.artificers()[0];
-                    crate::ui_view::core::with(|core| *core = c);
-                    let mut app = phone(view, safe);
-                    for _ in 0..4 {
-                        app.update();
-                    }
-                    // In a second film they stood behind these two and the top bar.
-                    crate::ui_view::core::with(|c| {
-                        for id in [
-                            ui::ids::BTN_HUD_WATCHERS,
-                            ui::ids::HUD_NET_TRANSPORT,
-                            ui::ids::HUD_TIMER_TURN,
-                        ] {
-                            let id = id.id();
-                            assert!(c.bounds.contains_key(&id), "{who} {view}: no {id:?}");
-                        }
-                    });
-                    // Everything the page draws over the arena, whoever knows about it.
-                    let mut nodes = app.world_mut().query::<(
-                        &ComputedNode,
-                        &UiGlobalTransform,
-                        &InheritedVisibility,
-                        Option<&BackgroundColor>,
-                        Has<Text>,
-                        Has<ImageNode>,
-                    )>();
-                    let panels: Vec<Rect> = (nodes.iter(app.world()))
-                        .filter(|(n, _, shown, ground, text, image)| {
-                            let ground = ground.is_some_and(|c| c.0.alpha() > 0.05);
-                            shown.get() && !n.is_empty() && (ground || *text || *image)
-                        })
-                        .map(|(n, xf, ..)| Rect::from_center_size(xf.translation, n.size()))
-                        // The frame around the whole screen.
-                        .filter(|r| r.width() < view.x * 0.9 || r.height() < view.y * 0.9)
-                        .map(|r| Rect {
-                            min: Vec2::new(r.min.x - view.x / 2., view.y / 2. - r.max.y),
-                            max: Vec2::new(r.max.x - view.x / 2., view.y / 2. - r.min.y),
-                        })
-                        .collect();
+                    let (mut app, body) = match_page(view, layout, safe, seat);
+                    let panels = drawn_panels(&mut app, view);
                     assert!(panels.len() > 8, "{who} at {view}: {}", panels.len());
 
-                    add_fx(
-                        &mut app,
-                        GameData::load().unwrap(),
-                        Config::defaults(),
-                        view,
-                    );
-                    let ppc = (view / Vec2::new(512., 288.)).min_element();
-                    app.insert_resource(CameraRig::for_test(Vec2::ZERO, ppc, view));
-                    app.insert_resource(WorldSource::Sim {
-                        sim: Box::new(sim),
-                        spawns: vec![],
-                        books: vec![],
-                    });
+                    let ppc = app.world().resource::<CameraRig>().ppc;
                     let mut draw = Schedule::default();
                     draw.add_systems((events, leader::track, simulate, damage::draw).chain());
                     for (scene, lives) in SCENES {
