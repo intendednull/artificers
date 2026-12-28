@@ -1041,7 +1041,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             }
             let items = buckets.remove(r.name).unwrap_or_default();
             let is_header = sl.header.is_some_and(|(h, _)| h == r.name);
-            if items.is_empty() && !is_header {
+            // The corner with Pause also holds Feedback, which is no item of its own.
+            let corner = is_match && r.name == "pause";
+            if items.is_empty() && !is_header && !corner {
                 continue;
             }
             let dock_dim = is_match && r.name == "dock" && !ctx.my_turn;
