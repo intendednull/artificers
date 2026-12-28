@@ -11,6 +11,11 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.44.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **A respawn choice survives a dropped connection.** If the connection cuts right after you pick where to come back, the page now repeats that choice until it's answered, instead of losing it and dropping you in at a random spot after eight seconds.
+- **The match summary and cast log say exactly what they count:** "self-hit: 10" reads the same to everybody, zeros are left out, and the cast log splits damage into "direct" and "indirect," the same way the summary already does.
+- **A friend's status is one word with a small sign,** everywhere it appears: Lab, Anvil, Mirror, Match and the rest. A friend in Practice gets a "join in" button, so people actually find out Practice can be shared.
+- **"Catching up" shows how far along it is,** a percentage, for a returning player and for someone watching alike.
+- **The comparison button in Try combos stays inside its frame** on the narrowest phones, even behind an open dialog; the book's name shortens before anything else does.
 - **Reloading the page returns a player to a Live Trial,** as long as the room still has the trial's start, about its first three minutes: the page replays it (0.6 s for 170 s with six seats, without a picture).
   Before, only the first 30 s worked. Later than that needs a snapshot restore for Live Trials, as the Lab has (backlog).
 - **The relay's memory has a ceiling for everything it keeps:** 161 MiB resident with every pool full (256 MiB machine). Live history is kept in compact pages, 12 MiB for the server and 4 MiB for an address, and the
