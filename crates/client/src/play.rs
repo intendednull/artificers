@@ -9613,6 +9613,130 @@ pub(crate) mod tests {
         assert!(knockouts >= 8 && stolen >= 1, "{knockouts} {stolen}");
     }
 
+    fn probe_standard(part: u64) {
+        let t = real_catalog().tables.clone();
+        let books = content::starter::books(&t).unwrap();
+        let levels: Vec<_> = (content::builtin::levels().unwrap().into_iter())
+            .filter(|(_, l)| l.meta.spawns.len() >= 4)
+            .collect();
+        let n = 4usize;
+        let (mut all, mut same, mut wrong, mut extra, mut missing) = (0, 0, 0, 0, 0);
+        let (mut log_kos, mut log_off, mut trials) = (0u32, 0u32, 0);
+        for seed in (0..levels.len() as u64 * 2).filter(|s| s % 4 == part) {
+            let (_, level) = &levels[(seed % levels.len() as u64) as usize];
+            let mut config = sim::MatchConfig::duel();
+            config.mode = MatchMode::Live;
+            config.gravity = level.meta.gravity().unwrap();
+            config.wind = level.meta.wind();
+            let blob = level.to_blob().unwrap();
+            let start = proto::MatchStart {
+                seed,
+                config,
+                level: BlobHash::of(&blob),
+                seats: (0..n)
+                    .map(|i| proto::SeatStart {
+                        team: sim::TeamId(i as u8),
+                        spellbook: books[(seed as usize + i * 2) % books.len()].0.clone(),
+                        skin: None,
+                    })
+                    .collect(),
+            };
+            let mut blobs = content::Blobs::new();
+            blobs.insert(start.level, blob);
+            let init = content::resolve(&start, &blobs, &t).unwrap();
+            let info = agent::MatchInfo::from_init(&init);
+            let mut room = RoomSim::new(Sim::new(t.clone(), &init).unwrap(), &init);
+            let mut bots: Vec<_> = (0..n)
+                .map(|i| agent::LiveBot::new(agent::BotKind::Tactical, SeatId(i as u8)))
+                .collect();
+            let mut rule = credit::LiveCredit::default();
+            let mut events = Vec::new();
+            let mut true_kos = vec![0u32; n];
+            while !matches!(room.world.needs(), Needs::Finished(_)) {
+                let inputs: Vec<_> = bots.iter_mut().map(|b| b.input(&room, &info)).collect();
+                events.clear();
+                let before: Vec<i32> = room.score.stats.iter().map(|s| i32::from(s.kos)).collect();
+                proto::LockstepSim::tick_multi(&mut room, &inputs, &mut events);
+                let tick = room.world.tick_count();
+                rule.note(&events, tick, |by, victim| by.0 != victim.0);
+                let mut want = vec![0i32; n];
+                let mut falls = 0;
+                for e in &events {
+                    if let SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } = *e {
+                        falls += 1;
+                        if let Some((by, _)) = rule.take(artificer, tick) {
+                            want[usize::from(by.0)] += 1;
+                            true_kos[usize::from(by.0)] += 1;
+                        }
+                    }
+                }
+                if falls == 0 { continue; }
+                all += falls;
+                let got: Vec<i32> = (0..n).map(|i| i32::from(room.score.stats[i].kos) - before[i]).collect();
+                if got == want { same += falls }
+                else if want.iter().sum::<i32>() < got.iter().sum() { extra += falls }
+                else if want.iter().sum::<i32>() > got.iter().sum() { missing += falls }
+                else { wrong += falls }
+            }
+            let log = room.casts.snapshot(&t);
+            for i in 0..n {
+                let k: u32 = log.iter().filter(|e| usize::from(e.seat.0) == i).map(|e| u32::from(e.knockouts)).sum();
+                log_kos += k;
+                log_off += k.abs_diff(u32::from(room.score.stats[i].kos));
+            }
+            trials += 1;
+        }
+        println!("PROBE standard part {part}: {trials} trials, {all} knockouts: summary same as 5 s rule {same}, other player {wrong}, credited though nobody hurt them in 5 s {extra}, missing {missing}; cast log {log_kos} KOs, off from the summary by {log_off}");
+    }
+    #[test]
+    fn probe_standard_0() { probe_standard(0) }
+    #[test]
+    fn probe_standard_1() { probe_standard(1) }
+    #[test]
+    fn probe_standard_2() { probe_standard(2) }
+    #[test]
+    fn probe_standard_3() { probe_standard(3) }
+
+    #[test]
+    fn probe_turns() {
+        let t = real_catalog().tables.clone();
+        let mut init = MatchInit::duel(42, &t);
+        let mut third = init.seats[0].clone();
+        third.team = sim::TeamId(2);
+        init.seats.push(third);
+        init.level.spawns.push((384, 200));
+        let sim = Sim::new(t.clone(), &init).unwrap();
+        let at = sim::Px { x: 1, y: 1 };
+        let hurt = |who, by, amount, cause| SimEvent::Damage {
+            artificer: ArtificerId(who), amount, kind: sim::DamageKind::Impact, at, cause, by, ticked: false };
+        let crush = |who| vec![hurt(who, None, 120, sim::DamageCause::Crush), SimEvent::Knockout { artificer: ArtificerId(who), at }];
+        let begin = |who| vec![
+            SimEvent::PhaseChanged { phase: TurnPhase::TurnIntro, turn: u32::from(who), round: 1 },
+            SimEvent::TurnBegan { seat: SeatId(who), artificer: ArtificerId(who) }];
+        let cast = |who| vec![SimEvent::Cast { artificer: ArtificerId(who), slot: 0, aim: 0, power: 80 }];
+        let old_hit = vec![hurt(1, Some(SeatId(0)), 5, sim::DamageCause::Hit)];
+        for (what, ticks) in [
+            ("0 cuts it loose, falls on 1", vec![begin(0), cast(0), crush(1)]),
+            ("falls on 2 in 1's turn before 1 casts", vec![begin(0), cast(0), begin(1), crush(2)]),
+            ("1 drops it on themselves, 0 hit them a turn ago", vec![begin(0), cast(0), old_hit.clone(), begin(1), cast(1), crush(1)]),
+            ("falls on 1 in own turn before casting, 0 hit them a turn ago", vec![begin(0), cast(0), old_hit, begin(1), crush(1)]),
+            ("falls on 1 in own turn before casting, unhurt", vec![begin(0), cast(0), begin(1), crush(1)]),
+        ] {
+            let mut m = test_match(&["A", "B", "C"], 120);
+            let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
+            let mut log = crate::replay::CastLogRecorder::new(vec![], books, vec![]);
+            let mut active = 0;
+            for (i, ev) in ticks.iter().enumerate() {
+                for e in ev { if let SimEvent::TurnBegan { seat, .. } = e { active = usize::from(seat.0); } }
+                apply_match_events(&mut m, ev, &[Some(0), Some(1), Some(2)], Some(active), i as u32);
+                log.observe(&t, &sim, ev);
+            }
+            let s: Vec<_> = m.stats.iter().map(|s| (s.dealt, s.env, s.self_dmg, s.kos)).collect();
+            let l: Vec<_> = log.snapshot(&t).iter().map(|e| (e.seat.0, e.damage, e.knockouts)).collect();
+            println!("PROBE turns {what}: summary (direct, indirect, self, KOs) {s:?}; log (seat, damage, KOs) {l:?}");
+        }
+    }
+
     #[test]
     fn a_live_claim_lasts_five_seconds_and_one_life() {
         let at = sim::Px { x: 1, y: 1 };
