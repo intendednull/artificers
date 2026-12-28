@@ -1,0 +1,27 @@
+name: Zoom clippy
+# Clippy and format of one commit. Not to be merged.
+on:
+  push:
+    branches: [wip/zoom-clippy]
+permissions:
+  contents: read
+jobs:
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - name: Clippy and format
+        shell: bash
+        env:
+          CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          nix develop --command cargo fmt --all --check
+          nix develop --command cargo clippy -p client --all-targets -- -D warnings
