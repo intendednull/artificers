@@ -1715,7 +1715,10 @@ fn every_live_pair_hint_fits_on_one_line_with_cutouts() {
 #[test]
 fn the_top_row_of_try_combos_fits_every_phone() {
     let mut faults = vec![];
-    let mut seen = std::collections::BTreeSet::new();
+    let (mut seen, mut mine) = (
+        std::collections::BTreeSet::new(),
+        std::collections::BTreeSet::new(),
+    );
     let friends = proto::PartyState {
         code: proto::PartyCode("23456789ABCDE".into()),
         leader: proto::MemberId(1),
@@ -1751,15 +1754,9 @@ fn the_top_row_of_try_combos_fits_every_phone() {
                     ..default()
                 },
             );
-            // An example, the player's own spell, a shared one, and each of them for a book with a long, wide name.
-            for (stage, long) in [
-                (0, false),
-                (0, true),
-                (1, false),
-                (1, true),
-                (2, false),
-                (2, true),
-            ] {
+            // An example, the player's own spell, a shared one, and an empty shortcut. Each of them also for a book
+            // with a long, wide name, and with friends who join while the page is open.
+            for (stage, long) in (0..4).flat_map(|stage| [(stage, false), (stage, true)]) {
                 let mut core = core::Core::with_mode(Mode::Real);
                 core.manual_clock = true;
                 core.layout_override = Some(LayoutMode::CompactTouch);
@@ -1776,23 +1773,31 @@ fn the_top_row_of_try_combos_fits_every_phone() {
                     core.act(UiAction::TrySpell("#spell=1.ball.on_impact.gas".into()));
                 } else {
                     core.act(UiAction::Click(ids::TAB_CRAFT_SPELL.at(6).unwrap()));
+                    if stage == 3 {
+                        core.act(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+                    }
                     core.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
                 }
                 if stage == 1 {
                     core.act(UiAction::Click(ids::BTN_COMBO_MINE.id()));
                     core.act(UiAction::Click(ids::BTN_COMBO_NEXT.id()));
                 }
-                if long {
-                    // With friends, whose number needs room as well.
-                    core.act(UiAction::Party(ui::PartyUiEvent::Welcome {
-                        member_id: proto::MemberId(1),
-                        state: Box::new(friends.clone()),
-                    }));
-                }
                 core::with(|c| *c = core);
                 let mut app = phone(size, safe);
                 for _ in 0..3 {
                     app.update();
+                }
+                if long {
+                    // Their number needs room as well.
+                    core::with(|c| {
+                        c.act(UiAction::Party(ui::PartyUiEvent::Welcome {
+                            member_id: proto::MemberId(1),
+                            state: Box::new(friends.clone()),
+                        }));
+                    });
+                    for _ in 0..3 {
+                        app.update();
+                    }
                 }
                 let row = [
                     ids::BTN_COMBO_BACK,
@@ -1852,11 +1857,40 @@ fn the_top_row_of_try_combos_fits_every_phone() {
                     }
                     if *id == ids::BTN_COMBO_USE.id() {
                         seen.insert(words.join("|"));
+                    } else if *id == ids::BTN_COMBO_MINE.id() {
+                        mine.extend(words);
                     }
+                }
+                // Behind a dialog the page is still there, and its button keeps its place and its words.
+                let button = |app: &mut App| {
+                    let world = app.world_mut();
+                    let mut texts = world.query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
+                    let found = texts.iter(world).find(|(s, ..)| s.starts_with("Use "));
+                    found.map(|(s, node, at)| (s.0.clone(), rect_of(node, at)))
+                };
+                let before = button(&mut app);
+                core::with(|c| c.act(UiAction::Click(ids::BTN_PARTY_OPEN.id())));
+                for _ in 0..3 {
+                    app.update();
+                }
+                assert!(core::with(|c| !c
+                    .shell
+                    .snapshot_arc()
+                    .open_modals
+                    .is_empty()));
+                let behind = button(&mut app);
+                if before.is_none() || before != behind {
+                    faults.push(format!(
+                        "{what}: {before:?} becomes {behind:?} behind a dialog"
+                    ));
                 }
             }
         }
     }
+    assert!(
+        mine.contains("Need 2 runes") && mine.contains("Next book"),
+        "{mine:?}"
+    );
     let named = |s: &str| seen.iter().any(|w| w.contains(s));
     assert!(named("New book · Spell 1") && named("Ignis · Spell 7") && named("… · Spell 7"));
     assert!(named("in Spell 7") && named("in Spell 1"), "{seen:?}");
