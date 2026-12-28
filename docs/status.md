@@ -25,7 +25,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **For developers:** a release with a new simulation or new content must raise the protocol number; a test asks for it (`crates/harness/tests/versions.rs`).
 - **Cost of the ropes and the glint:** 0.3 to 0.9 ms more per picture, of about 31 ms, at 640x360 in Chromium slowed down to a sixth, old and new page in turns on one runner. The world stood still, without a fight.
 - **Checks:** every part was reviewed by Gemini 4 Neon, the relay's part of giving up also by a second Opus reader. The tests for giving up, for outdated pages and for a lost seat fail without their fixes. The first version of this update was not released, because the play-through found that an outdated page in a party forgot its seat.
-  The full release checks passed on `409a7fc9` (run 52320495021), all eleven browser suites included, and a play-through of all parts found nothing to stop it. Not tested: real phones and other browsers than Chromium.
+  The full release checks passed on `409a7fc9` (run 52320495021), all eleven browser suites included, and a play-through of all parts found nothing to stop it. Not tested: real phones and other browsers than Chromium, a host who leaves the lobby while somebody takes over, and New Room with a map of one's own.
 
 **On top of v0.46.0 on the server** (same `sim_id` and protocol, so no tag):
 
@@ -844,7 +844,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **The thin line round an aimed piece shows it as the map made it** (2026-12-28). When part of a bath is already gone, the line still runs round the missing wall.
 - **The relay doesn't know the current `sim_id`** (2026-12-28, by reading). The first page fixes it for a room, so an old page could make one that nobody with the new page can join. A raised `PROTO_VERSION` prevents that, and a test asks for it (`crates/harness/tests/versions.rs`).
   Cleaner: the relay gets the number with its build and refuses old pages itself. It doesn't depend on the simulation today, so the number would have to come with the deployment.
 - **"This page is out of date" should stay until the page is reloaded** (2026-12-28, seen in a browser), in the Lab too, with a Reload button if that is simple. It goes after about five seconds, and the Lab may still offer Watch.
