@@ -2729,6 +2729,40 @@ mod tests {
         assert_eq!(said(&m, &toast).as_deref(), Some(OUTDATED));
         assert!(m.view().open_modals.is_empty());
 
+        // Joining by code.
+        let mut m = fresh();
+        m.open(crate::model::Modal::LobbyJoin);
+        m.update(UiAction::JoinFailed(proto::ErrorCode::VersionMismatch));
+        let error = ids::ERR_JOIN_NOT_FOUND.id();
+        assert_eq!(said(&m, &error).as_deref(), Some(OUTDATED));
+
+        // A party, with its window open and without.
+        let refused = || {
+            let code = proto::PartyErrorCode::VersionMismatch;
+            UiAction::Party(crate::PartyUiEvent::Error(code))
+        };
+        let mut m = fresh();
+        m.update(refused());
+        let notice = ids::TOAST_PARTY_NOTICE.id();
+        assert_eq!(said(&m, &notice).as_deref(), Some(OUTDATED));
+        let mut m = fresh();
+        m.open(crate::model::Modal::Party);
+        m.update(refused());
+        let error = ids::ERR_PARTY_FAILED.id();
+        assert_eq!(said(&m, &error).as_deref(), Some(OUTDATED));
+
+        // Watching a party's match has a line of its own.
+        let mut m = fresh();
+        m.party.watching = Some(RoomCode("ABC234".into()));
+        m.update(UiAction::JoinFailed(proto::ErrorCode::VersionMismatch));
+        let shown = m.view().nodes;
+        let asks = |text: &str| text.contains("Reload") || text.contains("Update");
+        assert!(
+            shown
+                .values()
+                .any(|n| { asks(&n.label) || n.error_text.as_deref().is_some_and(asks) })
+        );
+
         // The server changes while the player is in a lobby or a match.
         for started in [false, true] {
             let mut m = fresh();
