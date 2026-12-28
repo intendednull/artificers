@@ -15,12 +15,12 @@ def roll(p,first=lambda:None):
         p.send(op='film',name=f'roll-{k:02d}',ms=12000,every=60,timeout_ms=60000,**({'do':do} if do else {})); k+=1
 def watch():
     ada.click('btn.craft.cancel'); ada.until(lambda h,u:'btn.party.watch' in u,30) or ada.problem('is not offered to watch'); ada.click('btn.party.watch'); ada.until(lambda h,u:'match_hud' in h['screen'],40) or ada.problem('sees no match')
-R=[Thread(target=roll,args=(nina,)),Thread(target=roll,args=(ada,watch))]; [t.start() for t in R]; reloaded=False
+R=[Thread(target=roll,args=(nina,)),Thread(target=roll,args=(ada,watch))]; [t.start() for t in R]; reloaded=DESK=bool(os.environ.get('DESK46')); K=0   # DESK46: the desktop is filmed too and does not reload
 while time.time()-T<400 and not over(mara):
     c=crown(mara)
     if c and not reloaded and 25<time.time()-T<150:
         before=cards(mara); tick_=mara.game().get('tick'); a=mara.send(op='film_loading',reload=True,name='reload',ms=2500,timeout_ms=90000); mara.until(lambda h,u:'match_hud' in h['screen'] and 'atching up' not in (u.get('hud.banner.turn') or {'value':''})['value'],40) or mara.problem('is not back after the reload'); after=cards(mara); t2=mara.game().get('tick'); mara.shot('after-the-reload'); reloaded=True; tell('host','RELOAD WITH A CROWN',tick=tick_,before=before,after_tick=t2,after=after,banner=(mara.nodes().get('hud.banner.turn') or {}).get('value'))
-    mara.send(op='wait',ms=700)
+    mara.send(op='film',name=f'roll-{K:02d}',ms=6000,every=100,timeout_ms=60000) if DESK else mara.send(op='wait',ms=700); K+=1
 mara.send(op='wait',ms=7000); end[0]=True; [t.join() for t in R]; reloaded or tell('host','no crown to reload with')
 H={p.name:[e for e in history(p) if e['cards']] for p in PAGES}; [tell(p.name,'LIVES THAT CHANGED HANDS',taken=taken(p)) for p in PAGES]
 def at_tick(h,t): return next((e['cards'] for e in reversed(h) if e['tick'] is not None and e['tick']<=t),None)
