@@ -600,7 +600,17 @@ impl Sim {
             let props = self.info(mat);
             frame |= props.phase == Phase::Solid;
             mass += u32::from(props.piece_weight);
-            if props.phase == Phase::Solid && (row == 0 || f.rows[row - 1] & bit == 0) {
+            // Someone can swim or stand in the contents, so only solids shut a side off.
+            let own = |up: bool| {
+                let (j, i) = if up {
+                    (row.checked_sub(1)?, k.checked_sub(usize::from(m.w))?)
+                } else {
+                    (row + 1, k + usize::from(m.w))
+                };
+                (f.rows.get(j)? & bit != 0).then(|| self.info(m.cells[i]).phase)
+            };
+            let (above, below_own) = (own(true), own(false));
+            if props.phase == Phase::Solid && above != Some(Phase::Solid) {
                 for (a, rider) in self.state.artificers.iter().zip(&mut riding) {
                     let (px, py) = a.px();
                     *rider |= a.standing()
@@ -610,10 +620,7 @@ impl Sim {
                         && (px..px + i32::from(ARTIFICER_W)).contains(&i32::from(x));
                 }
             }
-            if f.rows.get(row + 1).is_some_and(|r| r & bit != 0) {
-                continue;
-            }
-            if y + 1 < self.state.h {
+            if below_own.is_none() && y + 1 < self.state.h {
                 let below = self.state.cells[self.idx(x, y + 1)].mat;
                 // Loose ash, flying embers and shards pass through like any
                 // other loose grains. A settled pile can take the weight.
@@ -628,7 +635,7 @@ impl Sim {
                     _ => false,
                 };
             }
-            if props.phase == Phase::Solid {
+            if props.phase == Phase::Solid && below_own != Some(Phase::Solid) {
                 for (a, touch) in self.state.artificers.iter().zip(&mut hit) {
                     *touch |= a.standing() && a.contains(i32::from(x), i32::from(y + 1));
                 }
@@ -700,48 +707,182 @@ mod tests {
     const WOOD: MatId = MatId(4);
     const KEY: BlobHash = BlobHash(1);
 
-    // An eight-cell plank with a thin string, clear of other terrain.
-    fn stage() -> Sim {
+    const WATER: MatId = MatId(9);
+
+    // A piece at (240, 64) clear of other terrain, on one-cell strings above the given columns.
+    // `w` is its wooden frame, `~` water inside it, `i` a decoration of ice.
+    fn scene(rows: &[&str], strings: &[u16]) -> Sim {
         let mut t = Tables::phase1_stub();
         t.materials[4].rubble = Some(MatId(8));
+        t.materials[6].rubble = Some(MatId(8));
         let mut init = MatchInit::duel(4, &t);
         init.config.mode = MatchMode::Live;
-        init.level.cells[64 * 512 + 240..64 * 512 + 248].fill(WOOD);
-        init.level.cells[63 * 512 + 243] = WOOD;
-        let body = Mask {
-            x: 240,
-            y: 64,
-            w: 8,
-            h: 1,
-            cells: vec![WOOD; 8],
-        };
-        let support = Support {
-            strip: Mask {
-                x: 243,
-                y: 63,
-                w: 1,
-                h: 1,
-                cells: vec![WOOD],
-            },
-            anchor: Edge::Top,
-            joints: vec![(0, 3)],
-        };
+        let w = rows[0].len();
+        let cells: Vec<_> = rows
+            .iter()
+            .flat_map(|r| r.bytes())
+            .map(|c| match c {
+                b'w' => WOOD,
+                b'~' => WATER,
+                b'i' => MatId(6),
+                _ => MatId::AIR,
+            })
+            .collect();
+        for (i, &c) in cells.iter().enumerate() {
+            init.level.cells[(64 + i / w) * 512 + 240 + i % w] = c;
+        }
+        let supports = strings
+            .iter()
+            .map(|&x| {
+                init.level.cells[63 * 512 + 240 + usize::from(x)] = WOOD;
+                Support {
+                    strip: Mask {
+                        x: 240 + x,
+                        y: 63,
+                        w: 1,
+                        h: 1,
+                        cells: vec![WOOD],
+                    },
+                    anchor: Edge::Top,
+                    joints: vec![(0, x)],
+                }
+            })
+            .collect();
         t.piece_sets.push(Set {
             level: KEY,
             size: (512, 288),
             pieces: vec![Piece {
-                occupied: (0..8).collect(),
-                frame: vec![true; 8],
+                occupied: (0..cells.len() as u16)
+                    .filter(|&i| cells[usize::from(i)] != MatId::AIR)
+                    .collect(),
+                frame: cells.iter().map(|&c| c == WOOD).collect(),
                 bell: false,
-                body,
+                body: Mask {
+                    x: 240,
+                    y: 64,
+                    w: w as u16,
+                    h: rows.len() as u16,
+                    cells,
+                },
                 fragile: false,
-                supports: vec![support],
+                supports,
             }],
         });
         init.level.piece_set = Some(KEY);
-        let mut s = Sim::new(Arc::new(t), &init).unwrap();
+        Sim::new(Arc::new(t), &init).unwrap()
+    }
+
+    // An eight-cell plank whose string has just been cut.
+    fn stage() -> Sim {
+        let mut s = scene(&["wwwwwwww"], &[3]);
         s.paint_cell(243, 63, MatId::AIR);
         s
+    }
+
+    fn put_player(s: &mut Sim, x: i32, y: i32, grounded: bool) {
+        let a = &mut s.state.artificers[0];
+        (a.x, a.y, a.vx, a.vy, a.grounded) = (x * 256, y * 256, 0, 0, grounded);
+    }
+
+    fn crushed(events: &[SimEvent]) -> bool {
+        let by_piece = |e: &SimEvent| {
+            matches!(
+                e,
+                SimEvent::Damage {
+                    cause: DamageCause::Crush,
+                    ..
+                }
+            )
+        };
+        events.iter().any(by_piece)
+    }
+
+    #[test]
+    fn a_roof_over_its_own_water_crushes_who_swims_in_it() {
+        let water = "~~~~~~~~~~~~~~~~";
+        let mut s = scene(&["wwwwwwwwwwwwwwww", water, water, water], &[3]);
+        put_player(&mut s, 244, 65, false);
+        s.paint_cell(243, 63, MatId::AIR);
+        let mut events = Vec::new();
+        for _ in 0..20 {
+            s.step_pieces(&mut events);
+        }
+        assert!(crushed(&events));
+        assert!(s.state.artificers[0].hp < 120);
+        assert_eq!(s.piece_counts(), [0, 0, 1]);
+    }
+
+    #[test]
+    fn a_full_tub_carries_who_stands_on_its_floor() {
+        let mut rows = vec!["w~~~~~~~~~~~~~~w"; 16];
+        rows.push("wwwwwwwwwwwwwwww");
+        let mut s = scene(&rows, &[0]);
+        let feet = 64 + 16 - i32::from(ARTIFICER_H);
+        put_player(&mut s, 244, feet, true);
+        s.paint_cell(240, 63, MatId::AIR);
+        let mut events = Vec::new();
+        for _ in 0..20 {
+            s.step_pieces(&mut events);
+        }
+        let (_, _, floor) = s.falling_pieces().next().unwrap();
+        assert!(floor > 85, "{floor}");
+        let y = s.state.artificers[0].px().1;
+        assert_eq!(y + i32::from(ARTIFICER_H), i32::from(floor));
+        assert!(!crushed(&events));
+    }
+
+    #[test]
+    fn the_water_of_a_crumbled_part_does_not_join_the_fall() {
+        let mut s = scene(&["wwwwwwwwwwwwwwww", "...~~..........."], &[1]);
+        for x in [242, 245, 246] {
+            s.paint_cell(x, 64, MatId::AIR);
+        }
+        s.step_pieces(&mut Vec::new());
+        let Part::Falling(f) = &s.state.rig.as_ref().unwrap().parts[0] else {
+            panic!("the right part should fall")
+        };
+        assert_eq!(f.rows, [0b1111_1111_1000_0000, 0]);
+        assert_eq!(s.falling_pieces().next(), Some((247, 255, 64)));
+        assert_eq!(s.cells()[64 * 512 + 240].mat, WOOD, "held");
+        assert_ne!(s.cells()[64 * 512 + 243].mat, WOOD, "crumbled");
+    }
+
+    // What passes through a gap in a damaged piece is not its own, whatever it is made of.
+    #[test]
+    fn a_piece_does_not_take_a_passing_one_for_its_own() {
+        let mut s = scene(&["wwwwwwwwwwwwwwww"], &[1]);
+        let mut t = (*s.tables).clone();
+        let mut upper = t.piece_sets[0].pieces[0].clone();
+        upper.body.y = 50;
+        upper.supports[0].strip.y = 49;
+        t.piece_sets[0].pieces.push(upper);
+        s.tables = Arc::new(t);
+        let rig = s.state.rig.as_mut().unwrap();
+        rig.parts.push(Part::Held(0));
+        rig.stubs.push(Vec::new());
+        rig.ropes.push(Vec::new());
+        // Only the left end of the lower piece is left, so the upper one falls through its place,
+        // beside that end.
+        for x in 240..256 {
+            s.paint_cell(x, 64, if x < 243 { WOOD } else { MatId::AIR });
+            s.paint_cell(x, 50, if x < 244 { MatId::AIR } else { WOOD });
+        }
+        for _ in 0..40 {
+            s.step_pieces(&mut Vec::new());
+            let wood = |y: usize| {
+                let row = &s.cells()[y * 512 + 240..y * 512 + 256];
+                row.iter().filter(|c| c.mat == WOOD).count()
+            };
+            let (_, _, y) = s.falling_pieces().next().unwrap();
+            // Beside its own twelve: the lower piece's string, then its held end.
+            let beside = match y {
+                63 => 1,
+                64 => 3,
+                _ => 0,
+            };
+            assert_eq!(wood(usize::from(y)), 12 + beside);
+        }
+        assert_eq!(s.piece_counts(), [1, 1, 0]);
     }
 
     #[test]

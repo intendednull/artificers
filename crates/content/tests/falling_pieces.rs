@@ -657,3 +657,68 @@ fn a_falling_part_takes_only_its_own_contents() {
     assert_eq!(count_in(&s, 203..217, 44..47, &[4]), 42);
     assert_eq!(count_in(&s, 218..230, 33..47, &[4, 7]), 0);
 }
+
+#[test]
+fn a_clapper_does_not_outlast_the_whole_frame() {
+    let t = tables();
+    let mut s = world("belltower_foundry");
+    let key = s.piece_set().unwrap();
+    let set = t.piece_sets.iter().find(|set| set.level == key).unwrap();
+    let bell = set.pieces.iter().find(|p| p.bell).unwrap();
+    for (i, _) in bell.frame.iter().enumerate().filter(|(_, frame)| **frame) {
+        let (x, y) = bell.body.position(i);
+        s.paint_cell(x, y, MatId::AIR);
+    }
+    tick(&mut s);
+    assert_eq!(s.piece_counts(), [4, 0, 1]);
+    assert_ne!(s.cells()[170 * 768 + 384].mat, MatId(6));
+    let solid = |m: MatId| t.mat(m).unwrap().phase == Phase::Solid;
+    let left = bell.occupied.iter().filter(|&&i| {
+        let (x, y) = bell.body.position(usize::from(i));
+        solid(s.cells()[usize::from(y) * 768 + usize::from(x)].mat)
+    });
+    assert_eq!(left.count(), 0);
+}
+
+#[test]
+fn a_falling_bath_takes_along_who_stands_in_it() {
+    let mut s = world("acid_catacombs");
+    let floor = 46 + 22;
+    s.tick(
+        TickInput {
+            act: Some(Act::Sandbox(SandboxOp::SpawnDummy {
+                x: 80,
+                y: floor - 1,
+            })),
+            ..Default::default()
+        },
+        &mut vec![],
+    );
+    for _ in 0..5 {
+        tick(&mut s);
+    }
+    let start = s.artificers()[1].pos.y;
+    cut(&mut s, 66, 30, 2, 1);
+    cut(&mut s, 92, 30, 2, 1);
+    for _ in 0..30 {
+        let events = tick(&mut s);
+        let crush = |e: &SimEvent| {
+            matches!(
+                e,
+                SimEvent::Damage {
+                    cause: sim::DamageCause::Crush,
+                    ..
+                }
+            )
+        };
+        assert!(!events.iter().any(crush));
+        s.check_actors().unwrap();
+    }
+    let (_, _, bottom) = s.falling_pieces().next().unwrap();
+    let drop = i32::from(bottom) - (46 + 27);
+    let moved = i32::from(s.artificers()[1].pos.y) - i32::from(start);
+    assert!(
+        drop > 20 && (drop - moved).abs() <= 2,
+        "bath {drop}, player {moved}"
+    );
+}
