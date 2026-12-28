@@ -2951,8 +2951,10 @@ impl Net {
             .flatten()
             .map(|l| ui::HudLive {
                 dropping_in: self.dropping_in(),
-                syncing: self.live_sync.syncing() || self.session.watch_backlog().is_some(),
-                watch_remaining: self.session.watch_backlog(),
+                syncing: self.live_sync.syncing()
+                    || catching_up
+                    || self.session.watch_backlog().is_some(),
+                catch_up_percent: self.live_progress(catching_up),
                 input_delay_ms: self.input_echo.delay_ms(),
                 stutters_10s: self.input_echo.stutters_10s(),
                 ..l
@@ -10727,6 +10729,8 @@ pub(crate) mod tests {
             p.begin_match();
             p.step(16, &mut idle);
             assert!(p.replaying_history && p.records.is_empty());
+            let progress = p.live_progress(true).unwrap();
+            assert!(progress > 0 && progress < 100);
             pipe.borrow_mut().cut = Some([false; 2]);
             let (client, server, _) = NetemEnd::pair(link.clone(), 100);
             room.accept(server).unwrap();
@@ -10736,6 +10740,7 @@ pub(crate) mod tests {
             link.clock.set(t + 50);
             read(&mut room, p);
             assert!(p.replaying_history);
+            assert!(p.live_progress(true).unwrap().abs_diff(progress) <= 1);
         }
         assert_eq!(p.reconnects, 1);
         let mut shown = Show::default();
@@ -10749,6 +10754,7 @@ pub(crate) mod tests {
             }
         }
         assert!(!p.catching_up());
+        assert_eq!(p.live_progress(false), None);
         let short = gap <= catch_up::FREEZE_MS;
         assert_eq!(shown.casts, u32::from(short));
         assert_eq!(shown.damage, if short { truth.damage } else { 0 });

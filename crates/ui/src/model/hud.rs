@@ -1070,13 +1070,12 @@ impl UiModel {
                 .room
                 .as_ref()
                 .is_some_and(|r| r.seat.is_none() && r.lobby.config.mode == sim::MatchMode::Live);
-        let banner = if live_viewer {
+        let progress = f.live.and_then(|l| l.catch_up_percent);
+        let banner = if let Some(percent) = progress {
+            format!("Catching up {percent}%")
+        } else if live_viewer {
             match f.live {
                 None => "Waiting for the 5 s delay…".into(),
-                Some(l) if l.watch_remaining.is_some() => format!(
-                    "Catching up · {} s left",
-                    l.watch_remaining.unwrap_or_default()
-                ),
                 Some(_) => "Live Trial · 5 s behind".into(),
             }
         } else if watching {
@@ -1110,9 +1109,7 @@ impl UiModel {
                 v.put(ids::HUD_TOAST_CALLOUT, UiNode::new(Role::Toast, c.clone()));
             }
         }
-        let sync_banner = banner == "Catching up..."
-            || banner == "Syncing…"
-            || live_viewer && f.live.is_some_and(|l| l.watch_remaining.is_some());
+        let sync_banner = progress.is_some() || banner == "Catching up..." || banner == "Syncing…";
         v.put(
             ids::HUD_BANNER_TURN,
             UiNode::new(Role::Hud, "Turn")
@@ -2084,12 +2081,12 @@ mod tests {
         }
         for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
             m.set_layout(layout);
-            for remaining in [Some(14), Some(1), None] {
+            for percent in [Some(0), Some(40), Some(99), None] {
                 m.update(UiAction::HudFacts(Box::new(HudFacts {
                     phase: Some(TurnPhase::Sandbox),
                     active_seat: Some(SeatId(0)),
                     live: Some(crate::HudLive {
-                        watch_remaining: remaining,
+                        catch_up_percent: percent,
                         down_ticks: Some(60),
                         ..Default::default()
                     }),
@@ -2102,9 +2099,9 @@ mod tests {
                     .unwrap();
                 assert_eq!(
                     heading,
-                    remaining.map_or_else(
+                    percent.map_or_else(
                         || "Live Trial · 5 s behind".into(),
-                        |n| format!("Catching up · {n} s left")
+                        |n| format!("Catching up {n}%")
                     )
                 );
                 assert!(s.nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
@@ -2392,8 +2389,16 @@ mod tests {
             m.view().nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
             Some("Catching up...")
         );
+        m.hud.facts.live.as_mut().unwrap().catch_up_percent = Some(40);
+        let progress = m.view();
+        assert_eq!(
+            progress.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+            Some("Catching up 40%")
+        );
+        assert!(!progress.nodes.contains_key(&ids::HUD_NET_TRANSPORT.id()));
         m.hud.facts.catching_up = false;
         let live = m.hud.facts.live.as_mut().unwrap();
+        live.catch_up_percent = None;
         live.down_ticks = Some(400);
         live.syncing = false;
         live.input_delay_ms = Some(85);

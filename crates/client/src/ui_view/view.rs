@@ -342,11 +342,8 @@ pub fn structure_key(
             );
         }
     }
-    let catching_up = snap
-        .nodes
-        .get(&ui::ids::HUD_BANNER_TURN.id())
-        .and_then(|n| n.value.as_deref())
-        == Some("Catching up...");
+    let progress = hud.live.is_some_and(|l| l.catch_up_percent.is_some());
+    let catching_up = hud.catching_up || progress;
     for (id, n) in &snap.nodes {
         let _ = write!(
             k,
@@ -366,6 +363,11 @@ pub fn structure_key(
         ) && let Some(tip) = &n.tooltip
         {
             let _ = write!(k, "{:?}", tip.chips);
+        }
+        // Update the bound number in place instead of rebuilding the HUD every percent.
+        if progress && id.as_str() == "hud.banner.turn" {
+            k.push_str("=progress");
+            continue;
         }
         // Values that change the shape or styling of a widget, not just its text.
         // Skip `hud.phase` structural churn while catching up on historical ticks.
@@ -1041,7 +1043,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             }
             let items = buckets.remove(r.name).unwrap_or_default();
             let is_header = sl.header.is_some_and(|(h, _)| h == r.name);
-            if items.is_empty() && !is_header {
+            // The corner with Pause also holds Feedback, which is no item of its own.
+            let corner = is_match && r.name == "pause";
+            if items.is_empty() && !is_header && !corner {
                 continue;
             }
             let dock_dim = is_match && r.name == "dock" && !ctx.my_turn;
@@ -4327,9 +4331,17 @@ fn spawn_hud_top_pill(
                                 },
                             ));
                         } else if is_sandbox {
+                            let counts =
+                                (ctx.hud.live).is_some_and(|l| l.catch_up_percent.is_some());
                             c.spawn((
                                 Text::new(value_text(banner_id, banner_node)),
-                                hdr_font.clone(),
+                                // The heading's old figures are too hard to read in a number that
+                                // runs: "3%" looked like "y%".
+                                if counts {
+                                    t.body_font_px(if compact { 14.0 } else { 18.0 })
+                                } else {
+                                    hdr_font.clone()
+                                },
                                 TextColor(t.brass_bright),
                                 Bind {
                                     id: banner_id.clone(),

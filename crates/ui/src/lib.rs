@@ -578,9 +578,9 @@ pub struct HudFacts {
 /// The model shows them as seconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HudLive {
-    /// Seconds of delayed history left for a late viewer to play.
+    /// Percent of the known Live Trial backlog already played, for a player or viewer.
     #[serde(default)]
-    pub watch_remaining: Option<u32>,
+    pub catch_up_percent: Option<u8>,
     /// Cooldown left per spell slot `0..=6` (0 = ready).
     pub slot_ticks: [u16; sim::SLOTS],
     /// Swift utility cooldown left.

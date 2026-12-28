@@ -634,6 +634,54 @@ fn watching_on_a_phone_keeps_the_readout_and_controls_apart() {
     });
 }
 
+/// Nothing else stands in Feedback's corner while a viewer catches up, and the corner was left out.
+#[test]
+fn feedback_stays_while_a_viewer_catches_up() {
+    for (size, layout) in [
+        (Vec2::new(667., 375.), LayoutMode::CompactTouch),
+        (Vec2::new(1280., 720.), LayoutMode::Desktop),
+    ] {
+        let mut core = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut core, 0);
+        core.manual_clock = true;
+        core.layout_override = Some(layout);
+        let model = &mut core.shell.model;
+        let mut lobby = Box::new(model.room().unwrap().lobby.clone());
+        lobby.config.mode = sim::MatchMode::Live;
+        let mut facts = Box::new(model.hud_facts().clone());
+        facts.phase = Some(sim::TurnPhase::Sandbox);
+        facts.live = Some(HudLive {
+            catch_up_percent: Some(35),
+            syncing: true,
+            ..Default::default()
+        });
+        model.update(UiAction::RoomJoined { lobby, seat: None });
+        model.update(UiAction::HudFacts(facts));
+        model.update(UiAction::Transport(TransportState::Relay { rtt_ms: 68 }));
+        core::with(|c| *c = core);
+        let mut app = phone(size, SafeAreaInsets::default());
+        for _ in 0..3 {
+            app.update();
+        }
+        // A running number stands in plain figures, not in the heading's old ones.
+        let plain = app.world().resource::<Theme>().body_font_px(18.).font;
+        let mut texts = app.world_mut().query::<(&Text, &TextFont)>();
+        let shown = texts
+            .iter(app.world())
+            .find(|(t, _)| t.0 == "Catching up 35%");
+        assert!(shown.is_some_and(|(_, font)| font.font == plain), "{size}");
+        core::with(|c| {
+            let banner = &c.shell.snapshot_arc().nodes[&ids::HUD_BANNER_TURN.id()];
+            assert_eq!(banner.value.as_deref(), Some("Catching up 35%"));
+            assert!(!c.bounds.contains_key(&ids::HUD_NET_TRANSPORT.id()));
+            let feedback = c.bounds.get(&ids::BTN_FEEDBACK_OPEN.id());
+            let b = feedback.unwrap_or_else(|| panic!("no Feedback at {size}"));
+            assert!(b.w > 0 && b.x + b.w <= size.x as i32 && b.y >= 0);
+            assert!(!overlap(*b, c.bounds[&ids::HUD_BANNER_TURN.id()]));
+        });
+    }
+}
+
 /// At 800 × 360 the "Relay … stutters" line lay over the Live Trial clock.
 #[test]
 fn a_phones_network_readout_never_covers_the_rest_of_a_live_trial_hud() {
