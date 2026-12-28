@@ -823,11 +823,11 @@ fn stage(
     let before = *at;
     *at += time.delta_secs().min(0.2);
     let (w, h) = (i32::from(actors.size.0), i32::from(actors.size.1));
-    let low = (*at / 5.0) as u32 % 2 == 1;
-    let (scorer, victim, spot) = if low {
-        (3, 2, (w / 2, h - 18))
-    } else {
-        (2, 3, (w - 60, h * 2 / 3))
+    let (scorer, victim, spot) = match (*at / 5.0) as u32 % 4 {
+        0 => (2, 3, (w - 60, h * 2 / 3)),
+        1 => (3, 2, (w / 2, h - 18)),
+        2 => (3, 2, (w * 2 / 3, 20)),
+        _ => (4, 5, (w - 40, 50)),
     };
     for (i, dx) in [(scorer, 0), (victim, 13)] {
         let a = &mut actors.artificers[i];
@@ -5125,10 +5125,11 @@ mod tests {
     fn stole_a_life_stands_whole_beside_the_display_and_every_number() {
         use crate::ui_view::layout_check::phone;
         use bevy::ui::{ComputedNode, UiGlobalTransform};
+        use sim::SeatId;
         use ui::{LayoutMode, UiAction};
         // Who scores and where the victims fall, in cells of the 512 by 288 arena.
         type Scene = (&'static str, &'static [((i32, i32), (i32, i32))]);
-        const SCENES: [Scene; 9] = [
+        const SCENES: [Scene; 11] = [
             ("beside the victim", &[((300, 150), (312, 150))]),
             (
                 "two at once",
@@ -5144,9 +5145,11 @@ mod tests {
             ("top edge", &[((256, 14), (266, 14))]),
             ("lower left", &[((12, 270), (24, 270))]),
             ("upper right", &[((500, 20), (490, 20))]),
+            ("under the relay line", &[((452, 52), (440, 52))]),
+            ("top, off the middle", &[((330, 18), (342, 18))]),
         ];
         let mut faults = Vec::new();
-        let mut looks = 0;
+        let (mut looks, mut low) = (0, 0);
         for (view, layout) in [
             (Vec2::new(1280., 720.), LayoutMode::Desktop),
             (Vec2::new(667., 375.), LayoutMode::CompactTouch),
@@ -5163,6 +5166,13 @@ mod tests {
                     };
                     let mut c = crate::ui_view::core::Core::with_mode(crate::play::Mode::Real);
                     crate::play::tests::quick_duel(&mut c, 0);
+                    for _ in 0..600 {
+                        let there = |n: &mut crate::play::Net| n.sim().is_some();
+                        if crate::play::with_net(there) == Some(true) {
+                            break;
+                        }
+                        c.tick(16);
+                    }
                     c.manual_clock = true;
                     c.layout_override = Some(layout);
                     c.safe_area = safe;
@@ -5170,14 +5180,17 @@ mod tests {
                     let lobby = Box::new(m.room().unwrap().lobby.clone());
                     m.update(UiAction::RoomJoined { lobby, seat });
                     m.update(UiAction::Watchers(vec!["Moonstone".into()]));
+                    m.update(UiAction::Transport(ui::TransportState::Relay {
+                        rtt_ms: 170,
+                    }));
                     let mut facts = Box::new(m.hud_facts().clone());
                     facts.phase = Some(TurnPhase::Sandbox);
                     facts.live = Some(ui::HudLive {
                         lives: 2,
                         sudden_death: true,
+                        input_delay_ms: Some(170),
                         ..Default::default()
                     });
-                    let one = facts.artificers[0].clone();
                     facts.artificers = (0..6)
                         .map(|i| ui::HudArtificer {
                             id: ArtificerId(i),
@@ -5187,7 +5200,12 @@ mod tests {
                             name: format!("P{} Tactical", i + 1),
                             lives: Some(2),
                             leads: i == 1,
-                            ..one.clone()
+                            hp: 100,
+                            hover: 100,
+                            stain: None,
+                            danger: false,
+                            is_active: false,
+                            down: false,
                         })
                         .collect();
                     m.update(UiAction::HudFacts(facts));
@@ -5198,6 +5216,17 @@ mod tests {
                     for _ in 0..4 {
                         app.update();
                     }
+                    // In a second film they stood behind these two and the top bar.
+                    crate::ui_view::core::with(|c| {
+                        for id in [
+                            ui::ids::BTN_HUD_WATCHERS,
+                            ui::ids::HUD_NET_TRANSPORT,
+                            ui::ids::HUD_TIMER_TURN,
+                        ] {
+                            let id = id.id();
+                            assert!(c.bounds.contains_key(&id), "{who} {view}: no {id:?}");
+                        }
+                    });
                     // Everything the page draws over the arena, whoever knows about it.
                     let mut nodes = app.world_mut().query::<(
                         &ComputedNode,
@@ -5285,10 +5314,8 @@ mod tests {
                                 let world = app.world_mut();
                                 let mut clock = world.resource_mut::<SimClock>();
                                 clock.frame_events.clone_from(&now);
-                                let stats = sim::TickStats {
-                                    damage_tick: !now.is_empty(),
-                                    ..default()
-                                };
+                                let mut stats = sim::TickStats::default();
+                                stats.damage_tick = !now.is_empty();
                                 clock.frame_ticks = vec![(stats, now)];
                                 let step = std::time::Duration::from_millis(40);
                                 world
@@ -5326,9 +5353,12 @@ mod tests {
                                     );
                                     if text.0 == leader::WORDS {
                                         for c in children.iter() {
-                                            let plate = sprites.get(world, c).ok();
-                                            if let Some(s) = plate.and_then(|p| p.0.custom_size) {
-                                                r = r.union(Rect::from_center_size(at, s));
+                                            let Ok((part, tf, _)) = sprites.get(world, c) else {
+                                                continue;
+                                            };
+                                            if let Some(size) = part.custom_size {
+                                                let at = at + tf.translation.truncate();
+                                                r = r.union(Rect::from_center_size(at, size));
                                             }
                                         }
                                         words.push((r, tf.translation.z));
@@ -5354,15 +5384,18 @@ mod tests {
                                     let mut fault = |by: &str, o: Rect| {
                                         let both = r.intersect(o);
                                         if both.width() > 0.5 && both.height() > 0.5 {
-                                            faults.push(format!(
-                                                "{what}, {frame}: {by} {o:?} on {r:?}"
+                                            faults.push((
+                                                format!("{what}: {by}"),
+                                                format!("frame {frame}, {o:?} on {r:?}"),
                                             ));
                                         }
                                     };
                                     panels.iter().for_each(|&p| fault("panel", p));
                                     for &(n, below) in &numbers {
                                         fault("number", n);
-                                        assert!(z > below, "{what}: words under a number");
+                                        if z <= below {
+                                            low += 1;
+                                        }
                                     }
                                     for &(other, _) in &words[i + 1..] {
                                         fault("words", other);
@@ -5373,7 +5406,10 @@ mod tests {
                                         || r.min.y < -room.y + safe.bottom
                                         || r.max.y > room.y
                                     {
-                                        faults.push(format!("{what}, {frame}: cut off {r:?}"));
+                                        faults.push((
+                                            format!("{what}: cut off"),
+                                            format!("frame {frame}, {r:?}"),
+                                        ));
                                     }
                                     // Still at one of the scorers: no further than the bar is high.
                                     let near = lives.iter().map(|(at, _)| {
@@ -5383,29 +5419,35 @@ mod tests {
                                     });
                                     let near = near.min_by(f32::total_cmp).unwrap();
                                     if near > 150. {
-                                        faults.push(format!("{what}, {frame}: {near} px away"));
+                                        faults.push((
+                                            format!("{what}: far away"),
+                                            format!("frame {frame}, {near} px, {r:?}"),
+                                        ));
                                     }
                                 }
                             }
                             if read < 35 {
-                                faults.push(format!("{what}: only {read} frames"));
+                                faults
+                                    .push((format!("{what}: too short"), format!("{read} frames")));
                             }
                         }
                     }
                 }
             }
         }
-        println!("{looks} looks, {} faults", faults.len());
         let mut kinds = std::collections::BTreeMap::new();
-        for f in &faults {
-            let scene = f.rsplit_once(", ").map_or(f.as_str(), |s| s.0);
-            *kinds.entry(scene.to_owned()).or_insert(0) += 1;
+        for (kind, detail) in &faults {
+            kinds.entry(kind).or_insert((0, detail)).0 += 1;
         }
+        let list: Vec<_> = kinds
+            .iter()
+            .map(|(k, (n, d))| format!("{n} x {k}, {d}"))
+            .collect();
+        println!("{looks} looks, {} faults, {low} not on top", faults.len());
         assert!(
-            faults.is_empty(),
-            "{} faults: {kinds:#?}\nfirst:\n{}",
-            faults.len(),
-            faults[..faults.len().min(24)].join("\n")
+            faults.is_empty() && low == 0,
+            "{low} not on top\n{}",
+            list.join("\n")
         );
     }
 
