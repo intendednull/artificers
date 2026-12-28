@@ -1293,6 +1293,10 @@ class QaSeat {
             const slot = (await this.snapshot()).nodes?.[`btn.hud.spell.${[6, 5, 4, 2, 3, 0][k % 6]}`];
             if (slot?.bounds) await this.pointerClick(centerOf(slot.bounds));
             const [W, H] = r.view.size, x = W / 2 + (r.me[0] - r.map[0] / 2 - r.view.center[0]) * r.view.ppc, y = H / 2 - (r.map[1] / 2 - r.me[1] - 6 - r.view.center[1]) * r.view.ppc;
+            if (this.touch) {   // pull up to cast down
+              const cx = W * .5 + (k % 3 - 1) * 12, cy = H * .5;
+              await this.executeCommand({op: 'drag', from: [W * .5, cy], to: [cx, cy - 120], steps: 5, step_ms: 25, hold_end_ms: 120}); await sleep(100); continue;
+            }
             for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', {type, x, y,
               button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1}, this.sid);
           }
@@ -1312,7 +1316,7 @@ class QaSeat {
           if (r?.open && r.view && r.spots?.length && r.map[0] * r.view.ppc <= r.view.size[0] + 1) {
             const [W, H] = r.view.size;
             const all = r.spots.map(c => ({c, x: W / 2 + (c[0] - r.map[0] / 2 - r.view.center[0]) * r.view.ppc, y: H / 2 - (r.map[1] / 2 - c[1] - r.view.center[1]) * r.view.ppc}));
-            const free = all.filter(q => q.x > 330 && q.x < W - 200 && q.y > 120 && q.y < H - 150);
+            const free = all.filter(q => this.touch ? q.x > W * .3 && q.x < W * .75 && q.y > 90 && q.y < H - 110 : q.x > 330 && q.x < W - 200 && q.y > 120 && q.y < H - 150);
             if (free.length) { at = free[Math.floor(free.length / 2)]; spot = at.c; break; }
           }
           if (Date.now() - t0 > 15000) throw new Error('no choice was open: ' + JSON.stringify({...g, r: {...r, spots: r?.spots?.length}}).slice(0, 700));
@@ -1320,6 +1324,7 @@ class QaSeat {
         }
         const before = {tick: g.tick, down: g.r.down, count: g.r.sent.count, waited_ms: Date.now() - t0};
         if (cmd.pull) await this.evaluate('window.__pulled = true', this.sid);
+        if (this.touch) await this.pointerClick(at); else
         for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', {type, x: at.x, y: at.y,
           button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1}, this.sid);
         const t1 = Date.now(); let lost = null, last = '';
@@ -1339,14 +1344,14 @@ class QaSeat {
 
       case 'film_loading': {
         // What a player sees from the first moment on: pictures while the page loads, whatever state it is in.
-        const dir = join(this.dir, 'film', 'loading'); await mkdir(dir, {recursive: true});
+        const dir = join(this.dir, 'film', String(cmd.name ?? 'loading')); await mkdir(dir, {recursive: true});
         let going = true; const log = [], t0 = Date.now();
         const camera = (async () => { for (let n = 0; going && n < 400; n++) {
           const at = Date.now() - t0;
           try { const {data} = await Promise.race([this.send('Page.captureScreenshot', {format: 'jpeg', quality: 80}, this.sid), sleep(2500).then(() => { throw new Error('no picture'); })]); await writeFile(join(dir, `${String(n).padStart(3, '0')}.jpg`), Buffer.from(data, 'base64')); log.push({n, at}); } catch { /* between two pages */ }
           await sleep(40);
         } })();
-        await this.executeCommand({op: 'open', path: cmd.path}); await sleep(Number(cmd.ms ?? 3000)); going = false; await camera;
+        await this.executeCommand(cmd.reload ? {op: 'reload'} : {op: 'open', path: cmd.path}); await sleep(Number(cmd.ms ?? 3000)); going = false; await camera;
         await writeFile(join(dir, 'log.json'), JSON.stringify(log));
         return;
       }
