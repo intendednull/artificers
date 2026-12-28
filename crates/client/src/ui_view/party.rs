@@ -660,14 +660,6 @@ fn spawn_connected_party_body(
     {
         let join = (snap.nodes).get_key_value(&ui::ids::BTN_PARTY_JOIN_PRACTICE.id());
         let practice_friend = ctx.party.practice_friend;
-        // On a phone the name gives way, so that the status and the buttons stay whole.
-        let name = |name: &str| {
-            if compact {
-                crate::hub::short_name(name)
-            } else {
-                name.to_owned()
-            }
-        };
         // A full party fits a 720 px desktop without scrolling.
         let tight = compact || party.is_some_and(|p| p.members.len() > 6);
         body.spawn((
@@ -732,6 +724,7 @@ fn spawn_connected_party_body(
                             align_items: AlignItems::Center,
                             column_gap: Val::Px(7.0),
                             flex_shrink: 1.0,
+                            min_width: Val::Px(0.0),
                             ..default()
                         })
                         .with_children(|left| {
@@ -740,11 +733,17 @@ fn spawn_connected_party_body(
                             }
                             left.spawn((
                                 Text::new(if is_me {
-                                    format!("{} (You)", name(&m.name))
+                                    format!("{} (You)", m.name)
                                 } else {
-                                    name(&m.name)
+                                    m.name.clone()
                                 }),
                                 TextLayout::no_wrap(),
+                                // Where room is short the name gives way, never the status.
+                                Node {
+                                    min_width: Val::Px(0.0),
+                                    overflow: Overflow::clip(),
+                                    ..default()
+                                },
                                 t.body_font_px(if compact { 13.0 } else { 15.0 }),
                                 TextColor(if !m.online {
                                     t.ash
