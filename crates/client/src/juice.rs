@@ -822,11 +822,11 @@ fn stage(
     let before = *at;
     *at += time.delta_secs().min(0.2);
     let (w, h) = (i32::from(actors.size.0), i32::from(actors.size.1));
-    let low = (*at / 5.0) as u32 % 2 == 1;
-    let (scorer, victim, spot) = if low {
-        (3, 2, (w / 2, h - 18))
-    } else {
-        (2, 3, (w - 60, h * 2 / 3))
+    let (scorer, victim, spot) = match (*at / 5.0) as u32 % 4 {
+        0 => (2, 3, (w - 60, h * 2 / 3)),
+        1 => (3, 2, (w / 2, h - 18)),
+        2 => (3, 2, (w * 2 / 3, 20)),
+        _ => (4, 5, (w - 40, 50)),
     };
     for (i, dx) in [(scorer, 0), (victim, 13)] {
         let a = &mut actors.artificers[i];
