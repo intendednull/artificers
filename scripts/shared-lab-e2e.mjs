@@ -96,7 +96,8 @@ export async function runSharedLab({
     const error = Object.keys(s.nodes).find(id => id.startsWith('err.') && !(process.env.LIVE_MODE_PICTURES && id === 'err.create.server_failed'));
     const problem = error ?? issues.keys().next().value;
     const rect = problem?.startsWith('out:') && s.nodes[problem.slice(4)]?.bounds;
-    requireState(!problem, p.name + ' ' + s.active_screen + ' layout or UI error: ' + problem
+    if (problem && process.env.LIVE_MODE_PICTURES) console.log('layout:', s.active_screen, problem, ...problem.split(':').pop().split('|').map(k => JSON.stringify(s.nodes[k]?.bounds)));
+    requireState(!problem || process.env.LIVE_MODE_PICTURES, p.name + ' ' + s.active_screen + ' layout or UI error: ' + problem
       + (rect ? ' ' + JSON.stringify(rect) + ' at ' + p.width + 'x' + p.height : ''));
     layouts++;
   }
