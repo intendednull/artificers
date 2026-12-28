@@ -1070,4 +1070,88 @@ mod tests {
             assert!(!restores(&other), "case {i}");
         }
     }
+
+    #[test]
+    fn two_crushes_share_the_pre_tick_crowns_and_the_credit_window() {
+        use crate::{LiveRules, SeatId, TeamId};
+        let fixture = scene(&["wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"], &[3]);
+        let mut init = MatchInit::duel(4, &fixture.tables);
+        init.config.mode = MatchMode::Live;
+        init.level.piece_set = Some(KEY);
+        init.level.cells = fixture.cells().iter().map(|c| c.mat).collect();
+        for i in 2..4 {
+            let mut extra = init.seats[0].clone();
+            extra.team = TeamId(i);
+            init.seats.push(extra);
+            init.level.spawns.push((80 + u16::from(i) * 64, 180));
+        }
+        for (rules, age, before, after, steals) in [
+            (LiveRules::Leader, 300, [3, 3, 1, 1], [2, 2, 3, 1], 2),
+            (LiveRules::Leader, 301, [3, 3, 1, 1], [2, 2, 1, 1], 0),
+            (LiveRules::Leader, 30, [3, 3, 1, 3], [2, 2, 1, 3], 0),
+            (LiveRules::Standard, 30, [4, 4, 1, 1], [3, 3, 1, 1], 0),
+        ] {
+            init.config.live_rules = rules;
+            let mut s = Sim::new(fixture.tables.clone(), &init).unwrap();
+            let ids = [0, 1, 2, 3].map(ArtificerId);
+            let lives = |s: &Sim| ids.map(|id| s.live_life(id).unwrap().lives);
+            assert_eq!(lives(&s), [rules.lives(); 4]);
+            for (a, n) in s.state.live.as_mut().unwrap().actors.iter_mut().zip(before) {
+                a.lives = n;
+            }
+            for x in 236..276 {
+                s.paint_cell(x, 65 + ARTIFICER_H, MatId(1));
+            }
+            for (i, x) in [242, 258].into_iter().enumerate() {
+                let a = &mut s.state.artificers[i];
+                a.x = x * 256;
+                a.y = 65 * 256;
+                a.grounded = true;
+                a.fall_top = 65;
+                a.hp = 1;
+                let at = a.centre();
+                s.note_live_rivals(&[SimEvent::Damage {
+                    artificer: ids[i],
+                    amount: 1,
+                    kind: DamageKind::Impact,
+                    at,
+                    cause: DamageCause::Hit,
+                    by: Some(SeatId(2)),
+                    ticked: false,
+                }]);
+            }
+            let inputs = [TickInput::default(); 4];
+            for t in 0..age {
+                if t == age - 5 {
+                    s.paint_cell(243, 63, MatId::AIR);
+                }
+                s.tick_multi(&inputs, &mut vec![]);
+            }
+            assert_eq!(s.piece_counts(), [0, 1, 0]);
+            assert_eq!(lives(&s), before);
+            let mut resumed = Sim::restore(s.tables.clone(), &s.snapshot()).unwrap();
+            let mut original = vec![];
+            for world in [&mut s, &mut resumed] {
+                let crowned = rules == LiveRules::Leader && before[3] < 3;
+                assert_eq!(ids.map(|id| world.live_leads(id)), [crowned, crowned, false, false]);
+                let mut events = vec![];
+                world.tick_multi(&inputs, &mut events);
+                let crushed = events.iter().filter(|e| matches!(e, SimEvent::Damage {
+                    cause: DamageCause::Crush, by: None, ..
+                })).count();
+                assert_eq!(crushed, 2);
+                assert_eq!(lives(world), after);
+                let taken = events.iter().filter(|e| matches!(e, SimEvent::LifeTaken {
+                    artificer: ArtificerId(2), ..
+                })).count();
+                assert_eq!(taken, steals);
+                if original.is_empty() {
+                    original = events;
+                } else {
+                    assert_eq!(original, events);
+                }
+            }
+            assert_eq!(s.state_hash(), resumed.state_hash());
+        }
+    }
 }
