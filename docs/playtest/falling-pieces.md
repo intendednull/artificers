@@ -32,13 +32,21 @@ Run `cargo nextest run -p content --test falling_pieces` for the plateaus, hazar
 
 ## What it costs
 
-`scripts/piece-cost.mjs` compares two builds of the `piece_cost` example in Chromium at a quarter of the CPU speed: six seats in a Live Trial, standing still, every support of a map cut in the same tick, then 240 ticks, eight timed passes. It times the simulation only, not drawing or spells. The median over the passes for each tick, slowest tick of a map, measured on 27 December 2026 on a busy desktop:
+`scripts/piece-cost.mjs` compares two builds of the `piece_cost` example in Chromium at a quarter of the CPU speed: six seats in a Live Trial, standing still, every support of a map cut in the same tick, then 240 ticks, eight timed passes. It times the simulation only, not drawing or spells. The median over the passes for each tick, slowest tick of a map, range of three runs on 27 December 2026 on a busy desktop:
 
 | Map | Slowest tick |
 | :-- | --: |
-| The Belltower Foundry, bell and four lamps | 5.6 ms |
-| The Acid Catacombs, five baths | 4.1 ms |
-| Volcanic Forge | 3.0 ms |
-| the other nine | 0.8 to 2.1 ms |
+| The Belltower Foundry, bell and four lamps | 5.9 to 7.0 ms |
+| The Acid Catacombs, five baths | 5.2 to 5.3 ms |
+| Volcanic Forge | 3.5 to 3.9 ms |
+| the other nine | 0.6 to 2.5 ms |
 
-Before the pieces, no map took more than 0.7 ms after the same cuts. In a single pass a tick can take longer: up to 15 ms was seen once, in three runs, and did not come back at that tick. Pieces that hang cost up to 0.11 ms per tick. Loading takes about 0.1 to 0.2 s longer, once.
+Before the pieces, no map took more than 0.7 ms after the same cuts. In a single pass a tick can take much longer, up to 29 ms. In six measurements that happened most often in the Foundry and the Apothecary, but never twice at the same tick, and the same tick was short in the other passes. The computer was busy with other work; a quiet one has not been tried.
+
+| Average per tick | Before | With pieces |
+| :-- | --: | --: |
+| everything hangs | 0.03 to 0.19 ms | 0.03 to 0.45 ms |
+| every piece has a nick and leaks | 0.04 to 0.18 ms | 0.13 to 2.1 ms |
+| everything has fallen, rope ends left | up to 0.17 ms | 0.03 to 1.6 ms |
+
+The highest figures are the Foundry's. Loading takes about 0.1 to 0.2 s longer, once.
