@@ -279,8 +279,8 @@ pub(crate) struct Conn {
     /// One completed outfit waiting for EnterSeat. An unannounced upload never
     /// enters shared history and never generates traffic to other connections.
     pub(crate) staged_skin: Option<(BlobHash, Vec<u8>)>,
-    /// The lobby state this connection has, from its `Welcome` or since.
-    pub(crate) lobby: Option<BlobHash>,
+    /// Which of [`RoomCore::told`] this connection has, from its `Welcome` or since. 0: none.
+    pub(crate) lobby: u64,
 }
 
 impl Conn {
@@ -387,6 +387,8 @@ pub struct RoomCore {
     /// Every recorded desync: `(turn, connection)`.
     pub(crate) desyncs: Vec<(Turn, ConnId)>,
     finished_trial: Option<TrialReport>,
+    /// The last lobby state that anybody was sent, and its number. Delayed viewers have one of their own.
+    told: (u64, Option<LobbyState>),
 }
 
 impl RoomCore {
@@ -417,6 +419,7 @@ impl RoomCore {
             blob_bytes: 0,
             desyncs: Vec::new(),
             finished_trial: None,
+            told: (0, None),
         }
     }
 
@@ -734,6 +737,7 @@ impl RoomCore {
             blob_bytes: total_blob_bytes,
             desyncs: Vec::new(),
             finished_trial: None,
+            told: (0, None),
         })
     }
 
@@ -1357,7 +1361,7 @@ impl RoomCore {
             rejected_donors: Vec::new(),
             uploads: Vec::new(),
             staged_skin: None,
-            lobby: None,
+            lobby: 0,
         }
     }
     fn hello(
@@ -1530,8 +1534,8 @@ impl RoomCore {
         let lobby = if delayed {
             self.viewer_setup()
         } else {
-            let lobby = self.lobby();
-            self.conns[pos].lobby = Some(lobby_mark(&lobby));
+            let (n, lobby) = self.numbered_lobby();
+            self.conns[pos].lobby = n;
             lobby
         };
         let log_end = if delayed {
@@ -1944,14 +1948,22 @@ impl RoomCore {
         }
     }
 
+    /// The lobby state as it is now. It has a new number if it differs from the last one.
+    pub(crate) fn numbered_lobby(&mut self) -> (u64, LobbyState) {
+        let lobby = self.lobby();
+        if self.told.1.as_ref() != Some(&lobby) {
+            self.told = (self.told.0 + 1, Some(lobby.clone()));
+        }
+        (self.told.0, lobby)
+    }
+
     /// The lobby state, to everybody who doesn't have it yet. Delayed viewers get theirs in
     /// [`Self::page_delayed`], where the same one again means that the trial is over.
     pub(crate) fn broadcast_lobby(&mut self, out: &mut Vec<Out>) {
-        let lobby = self.lobby();
-        let mark = lobby_mark(&lobby);
+        let (n, lobby) = self.numbered_lobby();
         for c in &mut self.conns {
-            if !c.delayed && c.lobby != Some(mark) {
-                c.lobby = Some(mark);
+            if !c.delayed && c.lobby != n {
+                c.lobby = n;
                 out.push(Out::Send(c.id, ServerMsg::LobbyState(lobby.clone())));
             }
         }
@@ -1959,9 +1971,9 @@ impl RoomCore {
 
     /// The answer to a press that came too late. It goes out even if nothing in it is new.
     fn answer_with_lobby(&mut self, to: ConnId, out: &mut Vec<Out>) {
-        let lobby = self.lobby();
+        let (n, lobby) = self.numbered_lobby();
         if let Some(i) = self.conn_index(to) {
-            self.conns[i].lobby = Some(lobby_mark(&lobby));
+            self.conns[i].lobby = n;
         }
         out.push(Out::Send(to, ServerMsg::LobbyState(lobby)));
     }
@@ -2734,12 +2746,6 @@ impl RoomCore {
 
 pub(crate) fn err(out: &mut Vec<Out>, to: ConnId, code: ErrorCode) {
     out.push(Out::Send(to, ServerMsg::Error { code }));
-}
-
-/// Tells one lobby state from another. Players choose much of what is in it, so a weaker hash
-/// could be made to hide a change.
-pub(crate) fn lobby_mark(lobby: &LobbyState) -> BlobHash {
-    BlobHash::of(&encode(lobby))
 }
 
 fn valid_name(name: &str) -> bool {

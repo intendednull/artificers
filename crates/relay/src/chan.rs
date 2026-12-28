@@ -278,7 +278,17 @@ impl Transport for ChanTransport {
     }
 }
 impl SocketEnds {
-    async fn deliver(&self, ev: TransportEvent) -> bool {
+    /// Plays the socket in a test: writes everything that waits, says so and returns it.
+    #[cfg(test)]
+    pub(crate) fn write_all(&self) -> Vec<Vec<u8>> {
+        let frames = std::mem::take(&mut self.out.lock().frames);
+        let written: Vec<_> = frames.into_iter().map(|f| f.value).collect();
+        if !written.is_empty() {
+            self.written.notify_one();
+        }
+        written
+    }
+    pub(crate) async fn deliver(&self, ev: TransportEvent) -> bool {
         let len = match &ev {
             TransportEvent::Message(bytes) => bytes.len(),
             _ => 0,

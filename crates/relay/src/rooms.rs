@@ -860,6 +860,89 @@ mod tests {
         assert_eq!(normalize_code("ÄBCDEF"), None);
     }
 
+    /// Whenever the socket has written something, the next portion follows at once. No time passes here for
+    /// the room's clock to bring it: the task only gets its turn.
+    #[test]
+    fn the_next_portion_follows_as_soon_as_the_last_is_written() {
+        const FILES: u8 = 4;
+        const SIZE: usize = 1 << 20;
+        let hello = proto::ClientMsg::Hello {
+            proto: proto::PROTO_VERSION,
+            sim_id: 1,
+            room: proto::RoomCode("ABC123".into()),
+            token: None,
+            name: "Ada".into(),
+            role: proto::Role::Player,
+            resume_seq: None,
+        };
+        let rooms = Rooms::start(
+            Entropy::open().unwrap(),
+            Clock::new(),
+            Siblings::None,
+            "m-test".into(),
+        )
+        .unwrap();
+        let mut room = RoomCore::new(rooms.room_config("ABC123".into()));
+        let host = proto::ConnId(1);
+        room.handle(0, host, hello.clone(), [1; 16]);
+        for i in 0..FILES {
+            let bytes = vec![i; SIZE];
+            let hash = proto::BlobHash::of(&bytes);
+            for (n, piece) in bytes.chunks(proto::room::BLOB_CHUNK).enumerate() {
+                let piece = proto::ClientMsg::Blob {
+                    hash,
+                    offset: (n * proto::room::BLOB_CHUNK) as u32,
+                    bytes: piece.to_vec(),
+                };
+                room.handle(0, host, piece, [0; 16]);
+            }
+        }
+        let total = usize::from(FILES) * SIZE;
+        assert_eq!(room.file_bytes(), total);
+        let (wake, written) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let (joins_tx, joins) = mpsc::channel(1);
+        let (_register, registration) = mpsc::channel(1);
+        let spawn = Spawn {
+            code: "ABC123".into(),
+            adopted: Some(room),
+            origin: None,
+            files: rooms.accounts.files(None),
+            snapshots: rooms.accounts.snapshots(None),
+            joins,
+            registration,
+            wake: Arc::clone(&wake),
+            written: Arc::clone(&written),
+            playing: Arc::default(),
+            handoff_pending: Arc::default(),
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&rt, async {
+            tokio::task::spawn_local(room_task(Arc::clone(&rooms), spawn));
+            let (t, socket) = crate::chan::channel_for(wake, written, Default::default());
+            assert!(joins_tx.send(t).await.is_ok());
+            let hello = net::TransportEvent::Message(proto::encode(&hello));
+            assert!(socket.deliver(hello).await);
+            let (mut got, mut portions) = (0, 0);
+            while got < total {
+                for _ in 0..20 {
+                    tokio::task::yield_now().await;
+                }
+                let frames = socket.write_all();
+                assert!(!frames.is_empty(), "{got} bytes, then nothing");
+                portions += 1;
+                for f in frames {
+                    if let Ok(proto::ServerMsg::Blob { bytes, .. }) = proto::decode_server(&f) {
+                        got += bytes.len();
+                    }
+                }
+            }
+            assert!(portions > 5, "{portions} portions");
+        });
+    }
+
     /// A room or party asked for in the very moment the relay closes: either it exists and the
     /// relay stays, or the relay closes and it was refused.
     #[test]

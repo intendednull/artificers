@@ -16,8 +16,7 @@ use sim::{MatchMode, SeatId, SeatStart, TeamId, TickInput};
 
 use crate::history::{History, Packed};
 use crate::room::{
-    Conn, Out, Phase, Presence, RoomCore, Seat, empty_spellbook, err, lobby_mark, new_seat,
-    send_blob,
+    Conn, Out, Phase, Presence, RoomCore, Seat, empty_spellbook, err, new_seat, send_blob,
 };
 use crate::{
     BUNDLE_TICKS, BlobHash, ConnId, Ctl, ErrorCode, Frames, LIVE_HASH_INTERVAL_TICKS,
@@ -791,8 +790,8 @@ impl RoomCore {
         let seat = self.owned(from).next();
         let out_token = self.conns[pos].token.clone();
         let log_from = if needs_snapshot { next_seq } else { want_from };
-        let lobby = self.lobby();
-        self.conns[pos].lobby = Some(lobby_mark(&lobby));
+        let (n, lobby) = self.numbered_lobby();
+        self.conns[pos].lobby = n;
         out.push(Out::Send(
             from,
             ServerMsg::Welcome {
