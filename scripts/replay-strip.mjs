@@ -2,7 +2,7 @@
 // `--strip-from TICK`, `--strip-to TICK` and `--strip-every TICKS` (default 6) to choose the part.
 // Opens the file in the game's own viewer and saves one picture per step, for a film or a strip.
 import assert from 'node:assert/strict';
-import {mkdir, writeFile} from 'node:fs/promises';
+import {mkdir, writeFile, readFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 
 export async function filmReplay({file, from = 0, to = Infinity, every = 6, ui, send, runStep, synced, sleep, shotDir, log}) {
@@ -51,8 +51,38 @@ export async function filmReplay({file, from = 0, to = Infinity, every = 6, ui, 
   await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 640, y: 5});
   await synced();
   await mkdir(shotDir, {recursive: true});
+  const rows=(await readFile(file.replace('.artreplay','.txt'),'utf8')).split('\n');
+  const events=rows.filter(r=>r.startsWith('cue ')).map(row=>row.split(' ').slice(1).map(Number));
+  if(!events.length) throw Error('Missing support loss');
+  const span = file.includes('baths') ? 204 : 232;
+  const windows=[];
+  for (const [at] of events) {
+    if (!windows.length || at>windows.at(-1)[1]) windows.push([Math.max(0,at-82),at+span]);
+  }
+  const cues=[];
   let n = 0, over = 0;
+  let last=-100;
+  const width=file.includes('bell')?768:file.includes('baths')?512:1024;
+  to=windows.at(-1)[1];
+
   for (; tick <= to && n < 900; tick += every, n++) {
+    const window=windows.find(([a,b])=>tick>=a && tick<=b);
+    if (!window) {
+      const next=windows.find(([a])=>a>tick);
+      if(!next)break;
+      const jump=Math.min(6,Math.ceil((next[0]-tick)/every)*every);
+      await advance(jump);
+      tick+=jump-every;
+      n--;
+      continue;
+    }
+    for(const [at,x,bell] of events) {
+      if(at<tick||at>=tick+every||at-last<5) continue;
+      const pan=(x/width-0.5)*1.15;
+      last=at;
+      cues.push([n/30,'support_creak',pan,1.2]);
+      if(bell)cues.push([n/30,'foundry_bell',pan,0.95]);
+    }
     await synced();
     const {data} = await send('Page.captureScreenshot', {format: 'png'});
     await writeFile(join(shotDir, `f-${String(n).padStart(4, '0')}.png`), Buffer.from(data, 'base64'));
@@ -62,5 +92,9 @@ export async function filmReplay({file, from = 0, to = Infinity, every = 6, ui, 
   }
   log(`${n} pictures, ends at ${await status()}`);
   assert(n > 0, 'nothing filmed');
+  log('Cues '+JSON.stringify(cues));
+  const sound=await send('Runtime.evaluate',{expression:'window.__filmEffects('+JSON.stringify(cues)+','+n/30+')',awaitPromise:true,returnByValue:true});
+  if(sound.exceptionDetails)throw Error(sound.exceptionDetails.exception?.description);
+  await writeFile(join(shotDir,'sfx.pcm'),Buffer.from(sound.result.value,'base64'));
   return n;
 }

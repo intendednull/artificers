@@ -2007,3 +2007,40 @@ function teardown(node) {
     for (const s of node.sends) s.disconnect();
   } catch (e) {}
 }
+
+// Film branch only. Rebuild just the game's spot effects on a disconnected
+// offline graph. No speaker, microphone, media element or soundtrack.
+window.__filmEffects = async (cues, seconds) => {
+  const offline = new OfflineAudioContext(2, Math.ceil(48000 * seconds), 48000);
+  const previous = [ctx, bus.Sfx, noise, clicks];
+  try {
+    ctx = offline;
+    noise = {};
+    clicks = new Map();
+    const main = ctx.createGain();
+    main.gain.value = 0.86;
+    main.connect(ctx.destination);
+    bus.Sfx = {gain:main};
+    for (const [when,name,pan,gain] of cues) {
+      if (!patches[name]) throw Error('missing effect '+name);
+      const voice = build(patches[name],{gain,pan,bus:'Sfx',looping:false},when);
+      for (const s of voice.srcs) s.stop(when + lengthOf(patches[name]) + 0.1);
+    }
+  } finally {
+    [ctx, bus.Sfx, noise, clicks] = previous;
+  }
+  const rendered = await offline.startRendering();
+  const [left,right] = [rendered.getChannelData(0),rendered.getChannelData(1)];
+  const pcm=new Int16Array(left.length*2);
+  let peak=0;
+  for(let i=0;i<left.length;i++){
+    peak=Math.max(peak,Math.abs(left[i]),Math.abs(right[i]));
+    pcm[i*2]=Math.tanh(left[i])*30000;
+    pcm[i*2+1]=Math.tanh(right[i])*30000;
+  }
+  if(!(peak>0.01)) throw Error('silent '+peak);
+  let out='';
+  const u=new Uint8Array(pcm.buffer);
+  for(let i=0;i<u.length;i+=8192)out+=String.fromCharCode(...u.subarray(i,i+8192));
+  return btoa(out);
+};

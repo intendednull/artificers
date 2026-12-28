@@ -1,0 +1,151 @@
+name: Suspended structures · film and map gallery
+
+# Only for its own branch: a scripted duel on the new rules, filmed in the game's replay viewer.
+on:
+  push:
+    branches: [wip/astra-piece-pictures]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  duel:
+    name: Three real duels
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: headless
+      - shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p duel
+          nix develop .#headless --command rustc --version
+          nix develop .#headless --command cargo build --release -p harness --example falling_rig
+          for m in bell baths fruit; do
+            nix develop .#headless --command target/release/examples/falling_rig "$m" "duel/$m.artreplay" | tee "duel/$m.txt"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: duel
+          path: duel
+          retention-days: 3
+  web:
+    name: Page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: release-web
+          cmd-format: nix develop --command {0}
+          cache-on-failure: false
+          save-if: false
+      - run: nix develop --command trunk build --release --cargo-profile web --dist dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page
+          path: dist
+          retention-days: 3
+  film:
+    name: Record the bell, baths and orchard
+    needs: [duel, web]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: duel
+          path: in/duel
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: page
+          path: in/page
+      - name: Capture the game viewer with audio muted
+        shell: bash
+        env:
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '3'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':71'
+        run: |
+          set -euo pipefail
+          "$XVFB" :71 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 3; kill -0 $!
+          mkdir -p film shots
+          ff=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#ffmpeg.bin | head -1)/bin/ffmpeg
+          for m in bell baths fruit; do
+            nix develop .#browser --command node scripts/ui-walk.mjs --dist in/page --replay-strip "in/duel/$m.artreplay" --strip-every 2 --shots "shots/$m" | tee "film/$m.log"
+            dir=shots/$m
+            filters="scale=1280:720,setsar=1"
+            if [ "$m" = fruit ]; then filters="crop=384:216:32:210,scale=1280:720:flags=neighbor,setsar=1"; fi
+            if [ "$m" = bell ]; then filters="crop=768:432:256:76,scale=1280:720:flags=neighbor,setsar=1"; fi
+            "$ff" -v error -framerate 30 -i "$dir/f-%04d.png" -f s16le -ar 48000 -ac 2 -i "$dir/sfx.pcm" -vf "$filters" -pix_fmt yuv420p -crf 17 -c:a aac -b:a 160k -shortest "film/$m.mp4"
+            "$ff" -v error -i "film/$m.mp4" -vf "fps=3,scale=360:-2,tile=4x8" -frames:v 1 "film/$m.jpg"
+          done
+          printf "file 'bell.mp4'\nfile 'baths.mp4'\nfile 'fruit.mp4'\n" > film/order
+          "$ff" -v error -f concat -i film/order -c copy -movflags +faststart film/structures.mp4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: '!cancelled()'
+        with:
+          name: pieces-with-sound
+          path: film
+          retention-days: 3
+          if-no-files-found: warn
+
+  gallery:
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: page
+          path: in/page
+      - name: Walk the maps
+        env:
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '3'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':72'
+        run: |
+          "$XVFB" :72 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 3
+          nix develop .#browser --command node scripts/ui-walk.mjs --dist in/page --arenas --shots gallery
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: gallery
+          path: gallery
+          retention-days: 3
