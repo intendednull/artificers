@@ -1816,6 +1816,9 @@ mod tests {
         assert!(!shows(&sh, &line) && !shows(&sh, &reload));
 
         sh.act(UiAction::Outdated);
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+        assert!(!shows(&sh, &line), "nothing lies over a window");
+        sh.model.modals.clear();
         // The match her friends play, and then their next room with its countdown.
         for presence in [Presence::InMatch, Presence::AtStation(0)] {
             mira(&mut sh, presence, true, presence == Presence::InMatch);
