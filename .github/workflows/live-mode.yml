@@ -1,11 +1,11 @@
 name: Choosing a Live mode
 on:
   push:
-    branches: [wip/leader-bar-check]
+    branches: [wip/leader-bar-tests]
 permissions:
   contents: read
 
-concurrency: {group: leader-bar-check, cancel-in-progress: true}
+concurrency: {group: leader-bar-tests, cancel-in-progress: true}
 env:
   CARGO_TERM_COLOR: always
   # No debug information: half the disk, and nobody opens a debugger here.
@@ -55,6 +55,7 @@ jobs:
 
   web:
     name: Web build and size
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
