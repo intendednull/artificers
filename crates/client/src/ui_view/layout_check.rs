@@ -368,7 +368,10 @@ fn the_live_mode_stands_on_one_line_on_the_smallest_phone() {
             });
         }
         let mut c = core::Core::with_mode(Mode::Real);
-        crate::play::tests::quick_duel(&mut c, 0);
+        // The longest map name takes most of the row that the two share.
+        let maps = (c.shell.model).options(&ids::SELECT_LOBBY_MAP.id());
+        let longest = (0..maps.len()).max_by_key(|&i| maps[i].0.split(' ').map(str::len).max());
+        crate::play::tests::quick_duel(&mut c, longest.unwrap_or(0));
         c.manual_clock = true;
         c.layout_override = Some(LayoutMode::CompactTouch);
         let m = &mut c.shell.model;
@@ -385,6 +388,33 @@ fn the_live_mode_stands_on_one_line_on_the_smallest_phone() {
             app.update();
         }
         one_line(&mut app, &[w.name], "lobby");
+        // Neither over its arrow nor out of its frame.
+        let field = core::with(|c| c.bounds[&ids::SELECT_LOBBY_PLAY_STYLE.id()]);
+        let mut parts = app.world_mut().query::<(
+            &Text,
+            &bevy::text::TextLayoutInfo,
+            &bevy::ui::UiGlobalTransform,
+        )>();
+        let span = |x: f32, w: f32| (x - w / 2., x + w / 2.);
+        let inside: Vec<_> = (parts.iter(app.world()))
+            .filter(|(_, _, at)| {
+                let (x, y) = (at.translation.x as i32, at.translation.y as i32);
+                x > field.x && x < field.x + field.w && y > field.y && y < field.y + field.h
+            })
+            .map(|(t, info, at)| (t.0.clone(), span(at.translation.x, info.size.x)))
+            .collect();
+        let of = |want: &str| {
+            inside
+                .iter()
+                .find(|(t, _)| t == want)
+                .expect("in the field")
+                .1
+        };
+        assert!(of(w.name).1 <= of("v").0 + 0.5, "{inside:?} {field:?}");
+        assert!(
+            of("v").1 <= (field.x + field.w) as f32,
+            "{inside:?} {field:?}"
+        );
     }
 }
 

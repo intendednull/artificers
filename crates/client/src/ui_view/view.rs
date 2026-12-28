@@ -7819,7 +7819,12 @@ fn select<'a>(
             .with_children(|b| {
                 b.spawn((
                     Text::new(truncate_chars(&value_text(id, n), 16)),
-                    t.body_font_px(12.0),
+                    if narrow {
+                        TextLayout::no_wrap()
+                    } else {
+                        TextLayout::default()
+                    },
+                    t.body_font_px(if narrow { 11.0 } else { 12.0 }),
                     TextColor(text_color(t, n)),
                     Bind {
                         id: id.clone(),
