@@ -693,6 +693,11 @@ export async function runSharedLab({
     return at;
   }
   async function meetFriends() {
+    if (process.env.LIVE_MODE_PICTURES) {
+      const { liveModePictures } = await import('./live-mode-pictures.mjs');
+      const me = await open(mobile ? 'player' : 'host', undefined, { touch: mobile });
+      return liveModePictures({ me, hit, until, frames, gesture, mouse, dir: process.env.LIVE_MODE_PICTURES });
+    }
     phase('create a party');
     const host = await open('host');
     await openParty(host);
