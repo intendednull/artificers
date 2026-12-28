@@ -770,6 +770,8 @@ impl UiModel {
     }
 
     fn add_module(&mut self, module: u8, at: Option<usize>) {
+        // The new rune is selected, and its controls need the room of the Swift choices.
+        self.forge.util_open = false;
         let Some(props) = self.cat.tables.modules.get(usize::from(module)) else {
             return;
         };
@@ -881,6 +883,8 @@ impl UiModel {
         {
             self.forge.filter = i as u8;
         } else if let Some(i) = idx("slot.craft.rune.") {
+            // On a low phone the Swift choices stand where a rune's controls belong.
+            self.forge.util_open = false;
             if let Some(raw) = self.rail_groups().get(usize::from(i)).map(|g| g.start) {
                 if self.forge.slot.map(usize::from) == Some(raw) {
                     self.remove_rune(raw);
@@ -2593,6 +2597,29 @@ mod tests {
                 m.update(UiAction::Click(left.clone()));
             }
             assert_eq!(rail_names(&m), before);
+        }
+    }
+
+    #[test]
+    fn a_rune_that_is_selected_or_added_closes_the_swift_choices() {
+        let open = |m: &UiModel| {
+            let nodes = m.view().nodes;
+            let swift = nodes
+                .keys()
+                .any(|id| id.as_str().starts_with("btn.craft.util."));
+            (swift, nodes.contains_key(&ids::BTN_CRAFT_MOVE_LEFT.id()))
+        };
+        let mut m = workshop();
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        add_runes(&mut m, &["ball", "element"]);
+        for id in [
+            ids::SLOT_CRAFT_RUNE.at(0).unwrap(),
+            ids::CARD_CRAFT_RUNE.named("size_up").unwrap(),
+        ] {
+            m.update(UiAction::Click(ids::TAB_CRAFT_UTILITY.id()));
+            assert!(open(&m).0, "before {id}");
+            m.update(UiAction::Click(id.clone()));
+            assert_eq!(open(&m), (false, true), "after {id}");
         }
     }
 

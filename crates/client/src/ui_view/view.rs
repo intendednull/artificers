@@ -354,6 +354,14 @@ pub fn structure_key(
             u8::from(n.selected),
             u8::from(n.error_text.is_some())
         );
+        // A phone's Workshop measures these texts to find room for its preview.
+        if snap.layout == LayoutMode::CompactTouch {
+            if id.as_str().starts_with("err.craft.") {
+                let _ = write!(k, "={:?}", n.error_text);
+            } else if id.as_str().starts_with("meter.craft.") {
+                let _ = write!(k, "={:?}", n.value);
+            }
+        }
         // The points on the spell tabs come and go with the budget.
         if n.role == Role::Tab && n.value.is_some() {
             k.push('v');
@@ -2401,25 +2409,68 @@ fn spawn_forge_top_compact(
 // A line of 11 px type plus the gap above it.
 const SHOT_ROW: f32 = 16.;
 
+/// The smallest preview that still shows enough.
+const SMALLEST_CAVERN: f32 = 88.;
+
+/// Lines that `text` takes in a box of this width, at `px` high letters.
+fn text_lines(text: &str, px: f32, width: f32) -> f32 {
+    let (mut lines, mut used) = (1., 0.);
+    for word in text.split_inclusive(' ') {
+        let wide = |w: &str| casting::name_width(w) * px / 11.;
+        if used > 0. && used + wide(word.trim_end()) > width {
+            lines += 1.;
+            used = 0.;
+        }
+        used += wide(word);
+    }
+    lines
+}
+
+/// What the rows between the top of a phone's Workshop and its preview take, each with the gap below it: the
+/// spell tabs, the spell, the arrows, the Swift choices, the numbers and the errors.
+fn above_cavern(row: f32, arrows: bool, swift: bool, numbers: &[String], errors: &[&str]) -> f32 {
+    // One row of tabs, the spell and one line of numbers.
+    let mut height = 175.;
+    if spell_tab_width(row) * 7. > row {
+        height += 46.;
+    }
+    height += 47. * (f32::from(u8::from(arrows)) + f32::from(u8::from(swift)));
+    // The numbers stand side by side, each in a frame of 5 px, and all of them shrink alike.
+    let natural: Vec<f32> = (numbers.iter())
+        .map(|text| casting::name_width(text) * 12. / 11.)
+        .collect();
+    let gaps = numbers.len().saturating_sub(1) as f32 * 4. + numbers.len() as f32 * 10.;
+    let share = ((row - gaps) / natural.iter().sum::<f32>().max(1.)).min(1.);
+    let lines = (numbers.iter().zip(&natural))
+        .map(|(text, wide)| text_lines(text, 12., wide * share + 0.1))
+        .fold(1., f32::max);
+    height += (lines - 1.) * 14.4;
+    for text in errors {
+        // The seal, its gap, the padding and the edge stand beside the text.
+        height += text_lines(text, 12., row - 37.) * 14.4 + 2. + 3.;
+    }
+    height.ceil()
+}
+
 /// Reserve four 44px book buttons plus gaps, and keep the 4:3 practice
-/// target above the bottom inset even with a material picker beneath it.
-fn cavern_width(available: Vec2, material: bool, crowded: bool) -> f32 {
+/// target and its line above the bottom inset, below everything `above` it
+/// and even with a material picker beneath it.
+fn cavern_width(available: Vec2, above: f32, material: bool, crowded: bool) -> f32 {
     // Beside 104 px a phone with cutouts had three books in a row, and began a third row below the edge. A target
     // below 88 px would show too little, so the narrowest phones still swipe for the last books.
     let beside_books = (forge_row(available.x) - 5. - (4. * 44. + 3. * 3.)).floor();
-    let least = if beside_books < 88. {
+    let least = if beside_books < SMALLEST_CAVERN {
         104.
     } else {
         beside_books.min(104.)
     };
-    if crowded {
-        return least;
-    }
-    let room = available.y - 190.0 - SHOT_ROW - if material { 48.0 } else { 0.0 };
-    (available.x * 0.5 - 212.0)
-        .min(room * 4.0 / 3.0)
-        .clamp(least, 200.0)
-        .floor()
+    let room = available.y - above - 15. - SHOT_ROW - if material { 48. } else { 0. };
+    let wide = if crowded {
+        least
+    } else {
+        (available.x * 0.5 - 212.0).clamp(least, 200.0)
+    };
+    wide.min(room * 4.0 / 3.0).max(SMALLEST_CAVERN).floor()
 }
 
 /// Width of a rune on a phone and of the arrows beside them, and the gap between them.
@@ -2536,7 +2587,47 @@ fn spawn_forge_left_compact(
         .iter()
         .find(|(_, id, _)| id.as_str() == "select.craft.mat_param");
     let below_cavern = if controls.is_empty() { picker } else { None };
-    if !controls.is_empty() {
+    let over_budget = items
+        .iter()
+        .any(|(_, id, _)| **id == ui::ids::ERR_CRAFT_BUDGET.id());
+    let metrics: Vec<_> = items
+        .iter()
+        .filter(|(_, id, _)| {
+            // The note stands in the summary of the spell, and an error about the budget says itself how far
+            // over it the book is.
+            **id != ui::ids::READOUT_CRAFT_WAIT_NOTE.id()
+                && !(over_budget && **id == ui::ids::METER_CRAFT_BOOK_BUDGET.id())
+                && (id.as_str().starts_with("meter.craft.")
+                    || id.as_str().starts_with("readout.craft."))
+        })
+        .collect();
+    let errors: Vec<_> = items
+        .iter()
+        .filter(|(_, id, _)| id.as_str().starts_with("err."))
+        .collect();
+    let safe = ctx.safe_area;
+    let available = ctx.viewport - Vec2::new(safe.left + safe.right, safe.top + safe.bottom);
+    let number = |n: &UiNode| {
+        let value = n.value.as_deref().unwrap_or_default();
+        if n.role == Role::Meter {
+            format!("{}: {value}", n.label)
+        } else {
+            value.to_owned()
+        }
+    };
+    let numbers: Vec<_> = metrics.iter().map(|(_, _, n)| number(n)).collect();
+    let texts: Vec<_> = (errors.iter())
+        .map(|(_, _, n)| n.error_text.as_deref().unwrap_or(&n.label))
+        .collect();
+    let swift = items
+        .iter()
+        .any(|(_, id, _)| id.as_str().starts_with("btn.craft.util."));
+    let above = |arrows| above_cavern(forge_row(available.x), arrows, swift, &numbers, &texts);
+    // A choice of the Swift spell closes its row again. On a low phone it stands in place of the arrows meanwhile.
+    let least = SMALLEST_CAVERN * 0.75 + SHOT_ROW;
+    let arrows = !controls.is_empty() && !(swift && above(true) + least > available.y - 4.);
+    let above = above(arrows);
+    if arrows {
         rg.spawn(pocket::line()).with_children(|row| {
             if let Some((_, id, n)) = picker {
                 row.spawn(Node {
@@ -2626,15 +2717,6 @@ fn spawn_forge_left_compact(
     }
 
     // Row 4: Compact single-line metrics & stats.
-    let metrics: Vec<_> = items
-        .iter()
-        .filter(|(_, id, _)| {
-            // The note stands in the summary of the spell.
-            **id != ui::ids::READOUT_CRAFT_WAIT_NOTE.id()
-                && (id.as_str().starts_with("meter.craft.")
-                    || id.as_str().starts_with("readout.craft."))
-        })
-        .collect();
     if !metrics.is_empty() {
         rg.spawn(Node {
             width: Val::Percent(100.0),
@@ -2649,12 +2731,7 @@ fn spawn_forge_left_compact(
             for (_, id, n) in metrics {
                 let is_err = n.error_text.is_some();
                 let meter = n.role == Role::Meter;
-                let value = n.value.as_deref().unwrap_or_default();
-                let short = if meter {
-                    format!("{}: {value}", n.label)
-                } else {
-                    value.to_owned()
-                };
+                let short = number(n);
                 let mut e = row.spawn((
                     Node {
                         padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
@@ -2688,10 +2765,7 @@ fn spawn_forge_left_compact(
         });
     }
 
-    for (_, id, n) in items
-        .iter()
-        .filter(|(_, id, _)| id.as_str().starts_with("err."))
-    {
+    for (_, id, n) in errors {
         widget(rg, ctx, id, n, live);
     }
 
@@ -2707,15 +2781,13 @@ fn spawn_forge_left_compact(
     let testbox = items
         .iter()
         .find(|(_, id, _)| id.as_str() == "canvas.craft.testbox");
-    let safe = ctx.safe_area;
-    let available = ctx.viewport - Vec2::new(safe.left + safe.right, safe.top + safe.bottom);
     let crowded = items.iter().any(|(_, id, _)| {
         id.as_str().starts_with("err.")
             || id.as_str().starts_with("btn.craft.util.")
             || id.as_str().starts_with("btn.craft.tune_")
             || id.as_str() == "btn.craft.shape"
     });
-    let width = cavern_width(available, below_cavern.is_some(), crowded);
+    let width = cavern_width(available, above, below_cavern.is_some(), crowded);
 
     rg.spawn(Node {
         width: Val::Percent(100.0),
@@ -8117,8 +8189,8 @@ fn error<'a>(
         .replace("★ ", "")
         .replace('★', "");
     // Leave room for the result below the cavern even with the Move
-    // controls and two lines explaining the book budget on a small phone.
-    let budget = ctx.compact() && *id == ui::ids::ERR_CRAFT_BUDGET.id();
+    // controls and two lines explaining what is wrong on a small phone.
+    let budget = ctx.compact() && id.as_str().starts_with("err.craft.");
     let info_notice = is_controls_info_notice(id.as_str(), &text);
     let (bg, accent) = if info_notice {
         (t.amber.with_alpha(0.14), t.brass_bright)
@@ -8858,10 +8930,15 @@ mod tests {
 
     #[test]
     fn practice_cavern_uses_spare_phone_space_and_yields_to_errors() {
-        assert_eq!(cavern_width(Vec2::new(844., 390.), false, false), 200.);
-        assert_eq!(cavern_width(Vec2::new(800., 360.), false, false), 188.);
-        assert!(cavern_width(Vec2::new(800., 360.), true, false) <= 162.);
-        assert_eq!(cavern_width(Vec2::new(800., 360.), true, true), 104.);
+        let width = |x, y, above, material, crowded| {
+            cavern_width(Vec2::new(x, y), above, material, crowded)
+        };
+        assert_eq!(width(844., 390., 175., false, false), 200.);
+        assert_eq!(width(800., 360., 175., false, false), 188.);
+        assert!(width(800., 360., 175., true, false) <= 162.);
+        assert!(width(800., 360., 222., false, false) <= 162.);
+        assert_eq!(width(800., 360., 222., false, true), 104.);
+        assert_eq!(width(800., 360., 300., false, true), 88.);
     }
 
     #[test]

@@ -785,6 +785,10 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   Mark partial scores and cast history, and disable incomplete replay export. A failed transfer must never reset the match.
   Later, watchers could reuse a checkpoint after the relay holds its last byte for five seconds, with the same delay on metadata, tail and result.
   Require a security review and compare play with zero and eight watchers, including a room move and a return at match end.
+- **Keep 180 seconds of history** ([six-seat measurements](https://github.com/intendednull/artificers/actions/runs/52188830797), SIM 44, Rust 1.97.1). With both inputs changing in each bundle, 180 / 240 / 300 s cost 432 / 576 / 720 KiB.
+  That fits 28 / 21 / 17 trials per server and 9 / 7 / 5 per address. A 300 s handoff with a built-in map took 664–672 kB. Older servers refused longer histories.
+  In Chromium at quarter CPU speed, six Tactical seats with extra health and Sudden Death off took 9–16 / 18–27 / 25–37 s to replay 60 / 120 / 170 s, before drawing or networking.
+  Replaying 290 s took 43–58 s. Catching the moving match took 66–70 s on medium and large maps. The small match ended first. Keep Watch at 90 s on phones and 100 s on desktop.
 
 - **Two small things in the Workshop on a phone** (2026-12-27). While a book is being renamed, its button may show the old name until the text field loses focus (`structure_key` leaves out the labels of `tab.craft.book`; found by reading). At 667 px with cutouts, "Paint icon" begins below the edge and takes a swipe.
 - **Coming back after a Live Trial split** (2026-12-27). If the pages of a Live Trial disagree about the world, the room ends it as desynced, without an outcome. A player who returns then finds a lobby and no word about the ending.
