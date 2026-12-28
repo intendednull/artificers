@@ -3581,6 +3581,9 @@ pub struct ClientRooms {
     /// Keep `localStorage` seat token across the `LeaveRoom` effect triggered after another tab
     /// displaced this one, so the surviving tab does not lose its stored token.
     preserve_storage: bool,
+    /// The server refused this page for its version. Whatever it tries until the reload, on its own or with
+    /// the party, is refused too and must not cost the stored seat.
+    outdated: bool,
     name: String,
     /// Cached custom levels (`doc_hash` → canonical `LevelBlob`) for uploads and local rematches.
     custom_levels: Vec<CustomLevel>,
@@ -3671,6 +3674,7 @@ impl ClientRooms {
             lobby: None,
             rematch: None,
             preserve_storage: false,
+            outdated: false,
             name: String::new(),
             custom_levels: Vec::new(),
             received_level: None,
@@ -3817,7 +3821,9 @@ impl ClientRooms {
     /// Drops the current real room (and any pending P2P guest handshake) and clears stored seat
     /// credentials.
     fn close_room(&mut self) {
-        crate::seat_storage::clear();
+        if !self.outdated {
+            crate::seat_storage::clear();
+        }
         self.preserve_storage = false;
         if self.local {
             with_net(|n| n.session.leave_for_good());
@@ -3886,6 +3892,7 @@ impl ClientRooms {
 
     /// A relay handshake that ended before `Welcome`: the model's create or join error.
     fn relay_refused(&mut self, create: bool, code: ErrorCode) -> Vec<UiAction> {
+        self.outdated |= code == ErrorCode::VersionMismatch;
         self.close_room();
         if create && code == ErrorCode::VersionMismatch {
             vec![UiAction::Outdated]
@@ -4001,6 +4008,9 @@ impl ClientRooms {
                     SessionEvent::Welcome { seat, .. },
                 ) => {
                     let was_rejoining = matches!(r.phase, OnlinePhase::Rejoining);
+                    if r.kind == OnlineKind::Relay {
+                        self.outdated = false;
+                    }
                     let create = match r.phase {
                         OnlinePhase::Joining { create } => create,
                         _ => None,
@@ -4077,6 +4087,7 @@ impl ClientRooms {
                     OnlinePhase::Rejoining,
                     SessionEvent::Failed(Failure::Refused(ErrorCode::VersionMismatch)),
                 ) => {
+                    self.outdated = true;
                     self.close_room_keeping_storage();
                     return vec![UiAction::Outdated];
                 }
@@ -4169,6 +4180,7 @@ impl ClientRooms {
                         code @ (ErrorCode::RateLimited | ErrorCode::VersionMismatch),
                     )),
                 ) if r.kind == OnlineKind::Relay => {
+                    self.outdated |= code == ErrorCode::VersionMismatch;
                     self.close_room_keeping_storage();
                     self.preserve_storage = true;
                     out.push(UiAction::JoinFailed(code));
@@ -4219,7 +4231,8 @@ impl ClientRooms {
             }
             if !r.over && with_net(|n| n.m.as_ref().is_some_and(|m| m.over_sent)).unwrap_or(false) {
                 r.over = true;
-                if r.kind == OnlineKind::Relay {
+                let watched = with_net(|n| n.session.watching()).unwrap_or(false);
+                if r.kind == OnlineKind::Relay && !watched {
                     crate::seat_storage::clear();
                 }
             }
@@ -5005,7 +5018,10 @@ impl SimService for ClientSim {
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
                 }
-                crate::seat_storage::clear();
+                // A duel in this page, or one watched, has no stored seat to forget.
+                if n.transport_kind == TransportKind::Relay && !n.session.watching() {
+                    crate::seat_storage::clear();
+                }
             } else if not_sent
                 && n.should_leave_after_concede()
                 && n.transport_kind == TransportKind::Relay
@@ -5040,7 +5056,6 @@ impl SimService for ClientSim {
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
                 }
-                crate::seat_storage::clear();
             }
             out
         });
@@ -5218,6 +5233,7 @@ pub const GAME_BRIDGE: &str = "__artificers_game";
 #[cfg(test)]
 pub(crate) mod tests {
     mod leader_replay;
+    mod outdated_page;
     mod pick_delivery;
     use super::*;
     use crate::ui_view::core::Core;
@@ -10204,6 +10220,71 @@ pub(crate) mod tests {
             assert_eq!(screen(&c), "screen.title", "{way}");
             assert!(!c.shell.rooms.local, "{way}: the room is still open");
             NET.with(|n| *n.borrow_mut() = None);
+        }
+    }
+
+    /// An outdated page in a party is taken along right after its own refusal, and refused again. That second
+    /// time cost it the seat, and after the reload it sat in the lobby twice.
+    #[test]
+    fn a_page_refused_for_its_version_keeps_its_seat_until_the_reload() {
+        let stored = || crate::seat_storage::load().map(|(room, _)| room);
+        let enter = |c: &mut Core, phase| {
+            let mut host = RoomHost::new(
+                RoomConfig::new(RoomCode("OLDPG2".into()), RoomKind::Relay),
+                entropy(),
+            );
+            let net = connect_relay_peer(&mut host, "OLDPG2", "Aria");
+            NET.with(|n| *n.borrow_mut() = Some(net));
+            c.shell.rooms.local = true;
+            c.shell.rooms.online_room = Some("OLDPG2".into());
+            c.shell.rooms.online = Some(OnlineRoom {
+                kind: OnlineKind::Relay,
+                phase,
+                shown: None,
+                waiting_since: None,
+                last_change: 0,
+                tokens: Vec::new(),
+                over: false,
+            });
+            host
+        };
+        let welcome = |c: &mut Core, host: &mut RoomHost<Loopback>| {
+            for _ in 0..16 {
+                host.pump(wall_ms());
+                c.tick(16);
+            }
+            assert_eq!(screen(c), "screen.lobby_room");
+            assert_eq!(stored().as_deref(), Some("OLDPG2"));
+        };
+        let refuse = |c: &mut Core| {
+            let refused = Failure::Refused(ErrorCode::VersionMismatch);
+            with_net(|n| n.events.push(SessionEvent::Failed(refused)));
+            c.tick(16);
+            assert_eq!(stored().as_deref(), Some("OLDPG2"));
+        };
+        // Refused in the lobby, or on the way back to it.
+        for first in [OnlinePhase::InRoom, OnlinePhase::Rejoining] {
+            let mut c = Core::with_mode(Mode::Real);
+            let join = OnlinePhase::Joining { create: None };
+            let mut host = enter(&mut c, join);
+            welcome(&mut c, &mut host);
+            if first == OnlinePhase::Rejoining {
+                c.shell.rooms.close_room_keeping_storage();
+                host = enter(&mut c, first);
+            }
+            refuse(&mut c);
+            drop(host);
+            // Every join begins with this, and is refused as well.
+            c.shell.rooms.close_room();
+            assert_eq!(stored().as_deref(), Some("OLDPG2"), "{first:?}");
+            let _host = enter(&mut c, join);
+            refuse(&mut c);
+            // Once a server lets the page in, leaving a room forgets the seat as always.
+            c.shell.rooms.close_room();
+            let mut host = enter(&mut c, join);
+            welcome(&mut c, &mut host);
+            c.shell.rooms.close_room();
+            assert_eq!(stored(), None, "{first:?}");
         }
     }
 
