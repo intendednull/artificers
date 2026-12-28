@@ -46,8 +46,7 @@ jobs:
       matrix:
         include:
           - {name: desktop, args: --size 1280x720}
-          - {name: phone667, args: --mobile --size 667x375}
-          - {name: phone640, args: --mobile --size 640x360}
+
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

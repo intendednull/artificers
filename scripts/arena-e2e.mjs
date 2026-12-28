@@ -54,6 +54,8 @@ export async function walkArenas({ui, send, evaluate, runStep, synced, touchDisp
         await advance(12);
       }
       for (let n = 0; n < 10; n++) { await advance(4); await synced(); }
+      // The mouse has not moved in this turn: nothing may be lit.
+      await shot(id + '-rest');
       const {pieces} = JSON.parse(await readFile('content/levels/' + id + '.pieces.json', 'utf8'));
       const o = await evaluate(`window.__artificers_game.observe('brief')`);
       const me = (o.artificers ?? o.wizards).find(w => w.you).pos;
