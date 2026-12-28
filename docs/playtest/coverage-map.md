@@ -10,6 +10,8 @@ Vial, Volta, Zephyr).
 
 | Area | Covered by | Notes |
 | :--- | :--- | :--- |
+| Archived highlights | `an_archived_highlight_is_shown_once_in_both_views` | Check a full highlight with a self-hit and an older short description through the same incompatible replay. Both the summary and the log show each line once. |
+| Summary wording | `quiet_score_rows_keep_only_damage_and_survival`, `the_score_tip_leaves_the_winner_above_the_table_visible`, `a_cast_separates_hits_on_the_caster_from_hits_on_others` | Check zero scores, desktop hover placement and the same self-hit label for the caster and other viewers. |
 | What the spell did | `the_summary_counts_indirect_damage_once_and_explains_it`, `a_cast_separates_hits_on_the_caster_from_hits_on_others`, `a_log_without_victim_data_does_not_guess_a_self_hit` | Match the award total, keep self-hits separate, and leave old totals alone. |
 | Workshop shot | `preview_sums_the_blast_and_later_acid_then_counts_from_the_next_shot`, `a_live_trap_is_waiting_but_an_old_one_cannot_answer_for_a_new_shot`, `shot_result_is_below_the_live_cavern_on_a_phone` | Count actual dummy health lost after each shot. Cover a miss, a trap, recasting, and small phone captions. |
 | Dock cooldowns | `the_dock_names_the_actual_unit_and_honours_practice_settings`, `a_live_wait_and_a_turn_wait_share_the_cooling_frame_and_clock` | Compare the same cooling shortcut in turns and Live. Check the clock, frame, singular and plural waits, and 60 seconds on a phone with cutouts. |

@@ -128,6 +128,25 @@ impl HudState {
     }
 }
 
+/// Damage and survival anchor every row, even for a player who never cast.
+fn score_line(row: &crate::PostMatchRow) -> String {
+    use std::fmt::Write;
+    let mut line = format!("{}: {} damage", row.name, row.total_damage());
+    if row.env_damage > 0 {
+        let _ = write!(line, ", {} indirect", row.env_damage);
+    }
+    if row.self_damage > 0 {
+        let _ = write!(line, " · {} self-damage", row.self_damage);
+    }
+    if row.kos > 0 {
+        let unit = if row.kos == 1 { "KO" } else { "KOs" };
+        let _ = write!(line, " · {} {unit}", row.kos);
+    }
+    let seconds = row.survived_ticks / sim::TICKS_PER_SECOND;
+    let _ = write!(line, " · survived {seconds} s");
+    line
+}
+
 /// `ember_dart` becomes "Ember Dart".
 fn pretty_id(id: &str) -> String {
     crate::human_id(id)
@@ -1599,23 +1618,7 @@ impl UiModel {
                 );
                 let rows = post.map_or(0, |p| p.rows.len());
                 let table = post
-                    .map(|p| {
-                        p.rows
-                            .iter()
-                            .map(|r| {
-                                format!(
-                                    "{}: {} damage, {} indirect · {} self-damage · KOs {} · survived {}s",
-                                    r.name,
-                                    r.total_damage(),
-                                    r.env_damage,
-                                    r.self_damage,
-                                    r.kos,
-                                    r.survived_ticks / sim::TICKS_PER_SECOND
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join("; ")
-                    })
+                    .map(|p| p.rows.iter().map(score_line).collect::<Vec<_>>().join("; "))
                     .unwrap_or_default();
                 v.put(
                     ids::LIST_POST_STATS,
@@ -2936,6 +2939,32 @@ mod tests {
     }
 
     #[test]
+    fn quiet_score_rows_keep_only_damage_and_survival() {
+        let mut row = crate::PostMatchRow {
+            name: "Theo".into(),
+            team: TeamId(0),
+            survived_ticks: 93 * sim::TICKS_PER_SECOND,
+            damage_dealt: 0,
+            env_damage: 0,
+            self_damage: 60,
+            kos: 0,
+        };
+        assert_eq!(
+            super::score_line(&row),
+            "Theo: 0 damage · 60 self-damage · survived 93 s"
+        );
+        row.self_damage = 0;
+        row.survived_ticks = 0;
+        assert_eq!(super::score_line(&row), "Theo: 0 damage · survived 0 s");
+        row.env_damage = 8;
+        row.kos = 2;
+        assert_eq!(
+            super::score_line(&row),
+            "Theo: 8 damage, 8 indirect · 2 KOs · survived 0 s"
+        );
+    }
+
+    #[test]
     fn the_summary_counts_indirect_damage_once_and_explains_it() {
         let mut m = local_action_model();
         m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
@@ -2958,7 +2987,7 @@ mod tests {
         let stats = &snap.nodes[&ids::LIST_POST_STATS.id()];
         assert_eq!(
             stats.value.as_deref(),
-            Some("Ash: 79 damage, 53 indirect · 10 self-damage · KOs 1 · survived 2s")
+            Some("Ash: 79 damage, 53 indirect · 10 self-damage · 1 KO · survived 2 s")
         );
         let tip = stats.tooltip.as_ref().unwrap();
         assert!(tip.summary.contains("rising tide") && tip.summary.contains("last attacker"));

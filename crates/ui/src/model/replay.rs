@@ -548,6 +548,7 @@ mod tests {
             self_damage: 0,
             chain,
             knockouts: kos,
+            is_archived: false,
             is_ultimate: ult,
             is_local: seat == 0,
         }
@@ -558,6 +559,7 @@ mod tests {
         let entry = sample_entry(60, 0, false, 0, 1);
         let mut old = serde_json::to_value(&entry).unwrap();
         old.as_object_mut().unwrap().remove("self_damage");
+        old.as_object_mut().unwrap().remove("is_archived");
         let read: CastLogEntry = serde_json::from_value(old).unwrap();
         assert_eq!(read, entry);
         assert!(read.format_line().contains("24 dmg"));

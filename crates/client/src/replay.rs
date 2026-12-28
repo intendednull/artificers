@@ -578,6 +578,7 @@ impl CastLogRecorder {
             self_damage: p.self_damage,
             chain: p.chain,
             knockouts: p.knockouts,
+            is_archived: false,
             is_ultimate: earned_gold(tables, book, p.slot),
             is_local: self.local_seats.contains(&p.seat),
         }
@@ -698,7 +699,7 @@ pub fn build_replay_file(
             damage: c.damage,
             chain: c.chain,
             knockouts: c.knockouts,
-            detail: sanitize_text(&c.archive_line(), 128),
+            detail: sanitize_text(&c.format_line(), 128),
         })
         .collect();
 
@@ -870,6 +871,7 @@ impl ActiveReplay {
                         self_damage: 0,
                         chain: h.chain,
                         knockouts: h.knockouts,
+                        is_archived: true,
                         is_ultimate: gold,
                         is_local: false,
                     });
@@ -974,20 +976,10 @@ impl ActiveReplay {
             for seat in &report.seats {
                 let _ = writeln!(summary, "{} · {}", seat.name, seat.spellbook_name);
             }
-            if !report.cast_highlights.is_empty() {
+            if !facts.cast_log.is_empty() {
                 summary.push_str("\nRecorded highlights\n");
-                for h in &report.cast_highlights {
-                    let caster = self
-                        .log
-                        .seat_names
-                        .get(usize::from(h.seat.0))
-                        .map_or("Player", String::as_str);
-                    let _ = writeln!(
-                        summary,
-                        "{}  {caster} · {}",
-                        ui::model::format_tick_mmss(h.tick),
-                        h.detail
-                    );
+                for cast in &facts.cast_log {
+                    let _ = writeln!(summary, "{}", cast.format_line());
                 }
             }
         }
@@ -2079,7 +2071,7 @@ mod tests {
         );
         let row = &recorder.snapshot(&t)[0];
         assert_eq!((row.damage, row.self_damage), (50, 50));
-        assert!(row.format_line().contains("hit self: 50"));
+        assert!(row.format_line().contains("self-hit: 50"));
         assert!(!row.format_line().contains("dmg"));
         assert_eq!(row.spell_name, "Kindling");
         assert!(!row.is_ultimate && !row.is_local);
@@ -2136,7 +2128,7 @@ mod tests {
         );
         let own = log.snapshot(&t)[0].format_line();
         assert!(
-            own.contains("hit yourself: 10") && !own.contains(" dmg"),
+            own.contains("self-hit: 10") && !own.contains(" dmg"),
             "{own}"
         );
         log.observe(
@@ -2146,8 +2138,10 @@ mod tests {
         );
         let rows = log.snapshot(&t);
         assert_eq!((rows[0].damage, rows[0].self_damage), (27, 13));
-        assert!(rows[0].format_line().contains("14 dmg · hit yourself: 13"));
-        assert!(rows[0].archive_line().contains("hit self: 13"));
+        assert!(rows[0].format_line().contains("14 dmg · self-hit: 13"));
+        let mut spectator = rows[0].clone();
+        spectator.is_local = false;
+        assert_eq!(spectator.format_line(), rows[0].format_line());
         assert!(rows[1].format_line().ends_with("5 dmg"));
     }
 
@@ -2215,6 +2209,70 @@ mod tests {
             ],
         );
         assert_eq!(recorder.snapshot(&t).last().unwrap().knockouts, 1);
+    }
+
+    #[test]
+    fn an_archived_highlight_is_shown_once_in_both_views() {
+        let t = crate::play::real_catalog().tables.clone();
+        let mut file = decode_replay_bytes(
+            include_bytes!("../../../tests/replays/legacy/sim18-apothecary.artreplay"),
+            &t,
+        )
+        .unwrap();
+        // This archive carries short descriptions from the recorder. Replace
+        // just the first one with a complete line as saved by the client.
+        let report = &mut file.summary;
+        let h = &mut report.cast_highlights[0];
+        let caster = report
+            .seats
+            .iter()
+            .find(|s| s.seat == h.seat)
+            .unwrap()
+            .name
+            .clone();
+        let cast = CastLogEntry {
+            tick: h.tick,
+            round: h.round,
+            turn: 1,
+            seat: h.seat,
+            caster,
+            slot: h.slot,
+            spell_name: "Acid Ball".into(),
+            rune_chain: "Ball · Acid".into(),
+            damage: 27,
+            self_damage: 13,
+            chain: h.chain,
+            knockouts: h.knockouts,
+            is_archived: false,
+            is_ultimate: true,
+            is_local: false,
+        };
+        h.damage = cast.damage;
+        h.detail = cast.format_line();
+        let first = h.detail.clone();
+        let second = &report.cast_highlights[1];
+        let who = &report
+            .seats
+            .iter()
+            .find(|s| s.seat == second.seat)
+            .unwrap()
+            .name;
+        let short = format!(
+            "{} · {who} · {}",
+            ui::model::format_tick_mmss(second.tick),
+            second.detail
+        );
+        let viewer = ActiveReplay::open(file, t.clone(), 6, KeyframeBudget::Phone, &[]).unwrap();
+        let facts = viewer.opening_facts(&t);
+        let summary = facts
+            .archive_summary
+            .split_once("Recorded highlights\n")
+            .unwrap()
+            .1;
+        let log = ui::model::format_cast_log_panel(&facts.cast_log, ui::CastLogFilter::All, 24);
+        println!("Summary {summary:?}, log {log:?}");
+        assert_eq!(summary.trim_end(), format!("{first}\n{short}"));
+        assert_eq!(log, summary.trim_end());
     }
 
     #[test]

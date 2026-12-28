@@ -5170,6 +5170,7 @@ pub(crate) mod tests {
             self_damage: 0,
             chain,
             knockouts: 0,
+            is_archived: false,
             is_ultimate: false,
             is_local: true,
         };

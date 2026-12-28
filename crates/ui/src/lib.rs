@@ -839,6 +839,10 @@ pub struct CastLogEntry {
     pub knockouts: u8,
     pub is_ultimate: bool,
     pub is_local: bool,
+    /// In a summary-only replay, `spell_name` holds the recorded description.
+    /// Keep damage, chains and knockouts for filtering, without restating them.
+    #[serde(default)]
+    pub is_archived: bool,
 }
 
 impl CastLogEntry {
@@ -847,17 +851,20 @@ impl CastLogEntry {
         self.knockouts > 0 || self.is_ultimate || self.chain >= 3
     }
 
-    /// Formats a crisp single-line summary for Post-Match and Replay Viewer panels.
+    /// One line for the summary, replay viewer and shared highlights.
+    /// Several local players can be reading the same screen.
     pub fn format_line(&self) -> String {
-        self.line(self.is_local)
-    }
-
-    /// A saved highlight can be read by somebody other than the caster.
-    pub fn archive_line(&self) -> String {
-        self.line(false)
-    }
-
-    fn line(&self, local: bool) -> String {
+        let time = crate::model::format_tick_mmss(self.tick);
+        if self.is_archived && !self.spell_name.is_empty() {
+            // The client saved a whole line. Older recorders supplied just
+            // the description, often including damage and KO counts.
+            let prefix = format!("{time} · {} · ", self.caster);
+            return if self.spell_name.starts_with(&prefix) {
+                self.spell_name.clone()
+            } else {
+                prefix + &self.spell_name
+            };
+        }
         let mut tags = Vec::new();
         if self.is_ultimate {
             tags.push("ULT".to_owned());
@@ -867,8 +874,7 @@ impl CastLogEntry {
             tags.push(format!("{other} dmg"));
         }
         if self.self_damage > 0 {
-            let who = if local { "yourself" } else { "self" };
-            tags.push(format!("hit {who}: {}", self.self_damage));
+            tags.push(format!("self-hit: {}", self.self_damage));
         }
         if self.chain >= 3 {
             tags.push(format!("{} blasts", self.chain));
@@ -887,12 +893,8 @@ impl CastLogEntry {
             format!(" — {}", tags.join(" · "))
         };
         format!(
-            "{} · {} · {}{}{}",
-            crate::model::format_tick_mmss(self.tick),
-            self.caster,
-            self.spell_name,
-            chain_part,
-            suffix
+            "{time} · {} · {}{}{}",
+            self.caster, self.spell_name, chain_part, suffix
         )
     }
 }
