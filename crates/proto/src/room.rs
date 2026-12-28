@@ -1906,7 +1906,7 @@ impl RoomCore {
         }
     }
 
-    pub(crate) fn owned(&self, conn: ConnId) -> impl Iterator<Item = SeatId> + '_ {
+    pub(crate) fn owned(&self, conn: ConnId) -> impl Iterator<Item = SeatId> + Clone + '_ {
         self.seats
             .iter()
             .enumerate()
@@ -1914,10 +1914,17 @@ impl RoomCore {
             .map(|(i, _)| SeatId(i as u8)) // < MAX_SEATS
     }
 
-    /// The seat a connection is told is its own. A player can also drive bots, some in earlier seats.
+    /// The seat a connection is told is its own. A page can hold several players, some of them out of the
+    /// match, and drive bots in earlier seats.
     pub(crate) fn welcome_seat(&self, conn: ConnId) -> Option<SeatId> {
-        self.owned(conn)
-            .find(|s| self.seats[usize::from(s.0)].s.kind == SeatKind::Human)
+        let seat = |s: &SeatId| &self.seats[usize::from(s.0)];
+        let mut players = self
+            .owned(conn)
+            .filter(|s| seat(s).s.kind == SeatKind::Human);
+        let first = players.clone().next();
+        players
+            .find(|s| !seat(s).out)
+            .or(first)
             .or_else(|| self.owned(conn).next())
     }
 

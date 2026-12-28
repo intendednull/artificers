@@ -248,6 +248,46 @@ fn whoever_is_out_of_a_live_trial_returns_to_their_own_seat() {
     assert_eq!(seat, Some(SeatId(4)));
 }
 
+/// Two players share a page. After one gave up, the page comes back as the one who still plays.
+#[test]
+fn a_shared_page_returns_to_the_seat_still_in_play() {
+    let mut room = RoomCore::new(RoomConfig::new(code(), RoomKind::Relay));
+    let page = ConnId(1);
+    let level = BlobHash(0x1122_3344);
+    let mut live = MatchConfig::duel();
+    live.mode = MatchMode::Live;
+    room.handle(0, page, hello("Ada", Role::Player, None, None), [1; 16]);
+    for op in [
+        LobbyOp::SetConfig(live),
+        LobbyOp::AddLocalSeat,
+        LobbyOp::AddBot(BotKind::Easy),
+        LobbyOp::SetLevel(level),
+        LobbyOp::BlobOk(level),
+        LobbyOp::SetReady(true),
+        LobbyOp::Start,
+    ] {
+        room.handle(1, page, ClientMsg::Lobby(op), [9; 16]);
+    }
+    assert!(matches!(room.phase(), RoomPhase::Live { .. }));
+    let mut page = page;
+    // Nobody gave up, then the first player, then both.
+    for (gives_up, wanted) in [(None, 0), (Some(0), 1), (Some(1), 0)] {
+        let now = 100 * u64::from(page.0);
+        if let Some(seat) = gives_up {
+            room.handle(now, page, ClientMsg::Concede(SeatId(seat)), [9; 16]);
+        }
+        room.closed(now + 10, page);
+        page = ConnId(page.0 + 1);
+        let msg = hello("Ada", Role::Player, Some(proto::SeatToken([1; 16])), None);
+        let out = room.handle(now + 20, page, msg, [9; 16]);
+        let seat = out.iter().find_map(|o| match o {
+            Out::Send(_, ServerMsg::Welcome { seat, .. }) => Some(*seat),
+            _ => None,
+        });
+        assert_eq!(seat, Some(Some(SeatId(wanted))), "after {gives_up:?}");
+    }
+}
+
 #[test]
 fn live_trial_split_is_reported_to_each_returning_player_only() {
     let (mut room, a, b, _) = start_live_trial_room(RoomConfig::new(code(), RoomKind::Relay));

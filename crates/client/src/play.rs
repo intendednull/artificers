@@ -2488,7 +2488,8 @@ impl Net {
     }
 
     /// The local human seat this client currently speaks for: the active seat when it is one of
-    /// our owned human seats (hot-seat), else our first owned human seat (`None` for spectators).
+    /// our owned human seats (hot-seat), else our first owned human seat (`None` for spectators). One that
+    /// left its Live Trial speaks only when no other is left.
     pub fn local_human_seat(&self) -> Option<SeatId> {
         if let Some(sb) = &self.sandbox {
             return if sb.shared.world.active() {
@@ -2502,9 +2503,11 @@ impl Net {
             m.local.contains(&s) && m.kinds.get(usize::from(s.0)) == Some(&SeatKind::Human)
         };
         let active = self.sim().and_then(|s| s.turn().active_seat);
-        active
-            .filter(|&s| is_local_human(s))
-            .or_else(|| m.local.iter().copied().find(|&s| is_local_human(s)))
+        active.filter(|&s| is_local_human(s)).or_else(|| {
+            let mut ours = m.local.iter().copied().filter(|&s| is_local_human(s));
+            let first = ours.clone().next();
+            ours.find(|&s| !self.left_trial(s)).or(first)
+        })
     }
 
     /// `true` while replaying queued canonical log entries behind live (e.g. after a mid-match
@@ -4890,7 +4893,7 @@ impl SimService for ClientSim {
                 m.local
                     .iter()
                     .copied()
-                    .find(|s| m.kinds[usize::from(s.0)] == SeatKind::Human)
+                    .find(|&s| m.kinds[usize::from(s.0)] == SeatKind::Human && !n.left_trial(s))
             });
             if let Some(s) = seat {
                 if n.match_continues_after_concede(s) && n.transport_kind != TransportKind::Relay {
@@ -8266,6 +8269,63 @@ pub(crate) mod tests {
         assert!(c.shell.model.watching());
         assert_eq!(val(&c, "hud.banner.turn").unwrap(), "Watching · Live Trial");
         assert_eq!(with_net(|n| n.local_pick().is_none()), Some(true));
+        NET.with(|n| *n.borrow_mut() = None);
+    }
+
+    /// Two players share a page in a Live Trial. When the first gives up, the page speaks for the second,
+    /// and giving up again means the second.
+    #[test]
+    fn a_shared_page_goes_on_with_the_player_who_is_left() {
+        let code = "QUITTW";
+        let mut room = RoomHost::new(
+            RoomConfig::new(RoomCode(code.into()), RoomKind::Relay),
+            same_every_run(code),
+        );
+        let mut page = connect_relay_peer(&mut room, code, "Morgana");
+        pump_relay(&mut room, &mut [&mut page], 8);
+        let (_, blob) = level_table().first().expect("starter level").clone();
+        page.session.set_level(blob).unwrap();
+        let mut cfg = page.session.lobby().unwrap().config.clone();
+        cfg.mode = MatchMode::Live;
+        for op in [
+            LobbyOp::SetConfig(cfg),
+            LobbyOp::AddLocalSeat,
+            LobbyOp::AddBot(BotKind::Easy),
+            LobbyOp::AddBot(BotKind::Easy),
+        ] {
+            page.session.lobby_op(op).unwrap();
+        }
+        pump_relay(&mut room, &mut [&mut page], 16);
+        page.session.lobby_op(LobbyOp::SetReady(true)).unwrap();
+        pump_relay(&mut room, &mut [&mut page], 8);
+        page.session.lobby_op(LobbyOp::Start).unwrap();
+        pump_relay(&mut room, &mut [&mut page], 16);
+        page.begin_match();
+        assert!(page.is_live_match());
+        assert_eq!(page.local_human_seat(), Some(SeatId(0)));
+
+        let mut client = ClientSim {
+            real: true,
+            ..ClientSim::default()
+        };
+        NET.with(|n| *n.borrow_mut() = Some(page));
+        let mut now = wall_ms();
+        for (next, watches) in [(1, false), (0, true)] {
+            client.concede();
+            for _ in 0..40 {
+                now += 16;
+                room.pump(now);
+                with_net(|n| {
+                    n.step(16, &mut HumanFrame::default());
+                    n.records.clear();
+                });
+            }
+            with_net(|n| {
+                assert_eq!(n.local_human_seat(), Some(SeatId(next)));
+                assert_eq!(n.left_trial(SeatId(next)), watches);
+                assert_eq!(n.should_leave_after_concede(), watches);
+            });
+        }
         NET.with(|n| *n.borrow_mut() = None);
     }
 
