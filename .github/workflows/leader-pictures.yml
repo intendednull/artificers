@@ -1,0 +1,62 @@
+name: Leader pictures
+on:
+  push:
+    branches: [wip/leader-mode-pictures]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # No debug information: half the disk, and nobody opens a debugger here.
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  web:
+    name: Web build and size
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+          browser: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-web
+          cmd-format: nix develop --command {0}
+          cache-on-failure: true
+          save-if: false
+      - name: Build the page as it ships
+        shell: bash
+        run: nix develop --command trunk build --release --cargo-profile web --dist out/dist
+      - name: Crowns and taken lives on desktop and phone
+        shell: bash
+        env:
+          DISPLAY: ':87'
+          UI_WALK_MESA: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '3'
+        run: |
+          "$XVFB" :87 -screen 0 1600x1000x24 -nolisten tcp &
+          nix develop .#browser --command bash -c '
+            node scripts/ui-walk.mjs --leader --dist out/dist --shots pictures/desktop; a=$?
+            node scripts/ui-walk.mjs --leader --dist out/dist --shots pictures/phone --mobile --size 667x375 --safe-area 0,44,16,44; b=$?
+            node scripts/ui-walk.mjs --feedback --dist out/dist --shots pictures/feedback; c=$?
+            exit $((a + b + c))'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 1
