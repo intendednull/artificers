@@ -859,6 +859,9 @@ fn volcanic_forge() -> LevelData {
     // Suspended Lava Crucible by Metal chains; blasting its Crystal bottom drops a waterfall onto Lava!
     c.fill_air(168, 11, 171, 34, METAL);
     c.fill_air(203, 11, 206, 34, METAL);
+    // SIM 46: a stretch of rope in the chain, so that ordinary shots can cut it.
+    c.rect(168, 19, 171, 25, WOOD);
+    c.rect(203, 19, 206, 25, WOOD);
     c.rect(166, 34, 170, 62, METAL);
     c.rect(204, 34, 208, 62, METAL);
     c.rect(166, 58, 208, 62, STONE);
@@ -883,6 +886,7 @@ fn volcanic_forge() -> LevelData {
     // Central Overhead Water Quench Tank (x = 232..256 mirrored -> 232..280, y = 30..56).
     // Hung high from the foundry ceiling keystone so y = 62..188 stays wide open for duel arcs!
     c.fill_air(234, 11, 237, 30, METAL);
+    c.rect(234, 20, 237, 26, WOOD);
     c.rect(232, 30, 236, 56, METAL);
     c.rect(232, 52, 242, 56, STONE);
     c.rect(242, 52, 256, 56, CRYSTAL);
@@ -1006,6 +1010,9 @@ fn frozen_reliquary() -> LevelData {
     // Safely clear of Spawn 2 ([38, 77]), Spawn 0 ([116, 137]), and the Ice spire tip (x = 105)!
     c.fill_air(68, 74, 70, 96, METAL);
     c.fill_air(92, 72, 94, 96, METAL);
+    // SIM 46: a stretch of rope in the chain, so that ordinary shots can cut it.
+    c.rect(68, 84, 70, 90, WOOD);
+    c.rect(92, 84, 94, 90, WOOD);
     c.rect(64, 96, 70, 118, STONE);
     c.rect(92, 96, 98, 118, STONE);
     c.rect(64, 112, 98, 118, METAL);
@@ -1437,15 +1444,20 @@ fn obsidian_spire() -> LevelData {
     // Hanging Crystal & Oil Lanterns (all >= 32 px clear of every spawn for CT-9!).
     // Lantern 1: High Chasm Lantern suspended from the flying-buttress arch above the Crystal bridge!
     c.fill_air(159, 44, 161, 68, METAL);
+    // SIM 46: a stretch of rope in the chain, so that ordinary shots can cut it.
+    c.rect(159, 54, 161, 60, WOOD);
     c.flask(160, 78, OIL);
     // Lantern 2: Under-Bridge Lantern dangling directly above the Trench Trampoline!
     c.fill_air(173, 151, 175, 164, METAL);
+    c.rect(173, 155, 175, 161, WOOD);
     c.flask(174, 174, OIL);
     // Lantern 3: Lower Courtyard Lantern hung under the breakable mid-tower floor!
     c.fill_air(83, 152, 85, 164, METAL);
+    c.rect(83, 155, 85, 161, WOOD);
     c.flask(84, 174, OIL);
     // Lantern 4: High Forge Shaft Lantern suspended from the upper flying buttress over the Lava shaft!
     c.fill_air(214, 30, 216, 52, METAL);
+    c.rect(214, 40, 216, 46, WOOD);
     c.flask(215, 62, OIL);
 
     // Dramatic Central Molten Lava Forge Shaft (x = 212..256 mirrored -> 212..300).
