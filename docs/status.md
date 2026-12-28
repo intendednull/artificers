@@ -9,6 +9,14 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**For the next browser update** (`fix/messages-fit`, no change to `sim_id` or protocol):
+
+- **Errors in the party window stay in sight.** On the smallest phone with cutouts they stood below the visible part of the window. They now stand above its buttons.
+- **"Host Serverless P2P" stands beside Retry on phones when the server can't be reached,** because the message recommends it. One had to scroll to find it. If that button is ever not offered, no message recommends it (`offers_p2p_host`).
+- **On an outdated page the Lab's status says "Reload to share the Lab"** ("Update to share the Lab" on the desktop). It had said "Reload to join party" though the party was connected.
+- **Several key conflicts from saved keys show the first and how many more there are,** instead of all in one long line.
+- **For developers:** one test draws every error and every notice of the registry wherever it belongs, at the greatest length it may have (`message_limit`), at 640x360 with and without cutouts, 667x375 and 1280x720. A new one is covered by itself (`every_message_fits_wherever_it_belongs`).
+
 **The second browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
 - **An outdated page keeps saying so in the Lab, with a Reload button.** The line had gone after five seconds. It stands at the top left, where the party's countdown would be. Watch, that countdown and the party's room are not offered until the reload, and Create Room and Join say why they can't help.
@@ -857,8 +865,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
-- **On an outdated page, "Reload to join party" stands under the party's code** (2026-12-28, seen in a browser) while the party's window says "Connected". It is the status line of the shared Lab, whose room needs the new page; the party itself works.
-- **On the smallest phone the error about an unreachable server can cover "Host Serverless P2P"** (2026-12-28), which it recommends, until one scrolls: when the name is missing too, or with 59 px cutouts.
 - **The relay doesn't know the current `sim_id`** (2026-12-28, by reading). The first page fixes it for a room, so an old page could make one that nobody with the new page can join. A raised `PROTO_VERSION` prevents that, and a test asks for it (`crates/harness/tests/versions.rs`).
   Cleaner: the relay gets the number with its build and refuses old pages itself. It doesn't depend on the simulation today, so the number would have to come with the deployment.
 - **In Crown Hunt nothing says which cast stole a life or when the lead changed** (2026-12-28), neither the cast log nor the end of a trial. In a trial with six seats somebody who did nothing won.

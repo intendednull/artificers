@@ -744,7 +744,11 @@ impl UiModel {
         self.open(Modal::LobbyCreate);
         self.reject(
             ids::ERR_CREATE_SERVER_FAILED,
-            "Could not reach the relay. Retry, or host a serverless P2P room",
+            if self.offers_p2p_host {
+                "Could not reach the relay. Retry, or host a serverless P2P room"
+            } else {
+                "Could not reach the relay. Retry"
+            },
         );
         Vec::new()
     }
@@ -1756,10 +1760,12 @@ impl UiModel {
                         UiNode::new(Role::Button, "Retry").on(!busy),
                     );
                 }
-                v.put(
-                    ids::BTN_CREATE_P2P_HOST,
-                    UiNode::new(Role::Button, "Host Serverless P2P").on(!busy),
-                );
+                if self.offers_p2p_host {
+                    v.put(
+                        ids::BTN_CREATE_P2P_HOST,
+                        UiNode::new(Role::Button, "Host Serverless P2P").on(!busy),
+                    );
+                }
                 v.put(ids::BTN_CREATE_CANCEL, UiNode::new(Role::Button, "Cancel"));
             }
             Modal::LobbyJoin => {
@@ -2804,6 +2810,22 @@ mod tests {
             m.update(UiAction::JoinFailed(proto::ErrorCode::VersionMismatch));
             assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id(), "{started}");
             assert_eq!(said(&m, &toast).as_deref(), Some(OUTDATED), "{started}");
+        }
+    }
+
+    #[test]
+    fn a_message_recommends_hosting_only_where_the_button_is_offered() {
+        for offered in [true, false] {
+            let mut sh = HeadlessShell::stub();
+            sh.model.offers_p2p_host = offered;
+            sh.model.update(UiAction::CreateFailed);
+            let nodes = sh.snapshot().nodes;
+            assert!(nodes.contains_key(&ids::BTN_CREATE_RETRY.id()));
+            let button = nodes.contains_key(&ids::BTN_CREATE_P2P_HOST.id());
+            assert_eq!(button, offered);
+            let error = &nodes[&ids::ERR_CREATE_SERVER_FAILED.id()].label;
+            assert!(error.starts_with("Could not reach the relay. Retry"));
+            assert_eq!(error.contains("P2P"), offered, "{error}");
         }
     }
 
