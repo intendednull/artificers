@@ -95,6 +95,8 @@ export async function walkLeader({ui, send, evaluate, runStep, synced, W, H, sho
   for (let i = 0; i < 1200 && !/Verified|Finished|Incomplete|Different/.test((await bar()).value); i++) { await ui('cmd', {advance: 100}); await sleep(50); }
   log('REPLAY ' + JSON.stringify(await bar()));
   await sleep(600); await shot('replay-end');
+  await runStep({do: 'click', id: 'btn.replay.toggle_log'});
+  await sleep(600); await shot('replay-end-log');
   assert(crown && taken > 0, `crown ${crown}, ${taken} lives taken`);
   return taken;
 }
