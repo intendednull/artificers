@@ -9067,6 +9067,7 @@ mod tests {
             is_archived: false,
             is_ultimate: false,
             is_local: true,
+            crushed_self: 0,
         };
         // The room for a phone's lines in `replay::spawn_cast_log_panel`.
         let room = 260. - 26. - 5.;

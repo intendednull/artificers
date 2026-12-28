@@ -243,6 +243,7 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
         is_archived: false,
         is_ultimate: false,
         is_local: true,
+        crushed_self: 0,
     };
     for side in [0., 44.] {
         let safe = SafeAreaInsets {
@@ -301,6 +302,52 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
             info.size
         );
     }
+}
+
+/// The longest row a Live Trial can reasonably end with.
+#[test]
+fn a_stolen_life_fits_the_summary_row_on_the_smallest_phone() {
+    let safe = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    let mut c = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut c, 0);
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.safe_area = safe;
+    c.manual_clock = true;
+    let row = ui::PostMatchRow {
+        name: "M".repeat(16),
+        team: sim::TeamId(0),
+        survived_ticks: 188 * sim::TICKS_PER_SECOND,
+        damage_dealt: 888,
+        env_damage: 888,
+        self_damage: 888,
+        kos: 10,
+        stolen: 2,
+    };
+    c.shell
+        .model
+        .update(UiAction::MatchOver(Box::new(ui::PostMatchFacts {
+            outcome: Some(sim::Outcome::Draw),
+            rows: vec![row.clone(), row],
+            highlight: None,
+            cast_log: vec![],
+            has_replay: false,
+            gave_up: false,
+        })));
+    core::with(|core| *core = c);
+    let mut app = phone(Vec2::new(667., 375.), safe);
+    for _ in 0..3 {
+        app.update();
+    }
+    let mut texts = (app.world_mut()).query::<(&Text, &bevy::text::TextLayoutInfo)>();
+    let (line, info) = (texts.iter(app.world()))
+        .find(|(t, _)| t.contains("stole 2 lives"))
+        .expect("the row");
+    let whole = info.glyphs.iter().all(|g| g.line_index == 0);
+    assert!(whole, "{line:?} wraps, {:?}", info.size);
 }
 
 /// The top bar broke "Crown Hunt", "Lava in 1:12" and "3 lives" in two on the smallest phone, and a viewer's

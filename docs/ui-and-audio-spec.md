@@ -607,6 +607,18 @@ counts as indirect. That share can include hazards, falls, ring-outs and the ris
 The score can assign ownerless damage to the active seat or a previous attacker. A cast that hits
 its caster labels that amount separately as a self-hit for every viewer.
 
+In both Live modes the summary and the cast log give a knockout to the last rival who hurt the victim within five
+seconds, by the simulation’s own rule (`play/credit.rs`, `sim::KNOCKOUT_CREDIT_TICKS`), whatever finished them: a falling
+piece, the tide or a fall. Damage nobody owns goes to the same rival, except the tide’s, else to nobody. A bystander’s
+cast never counts. In the log the knockout stands with the cast that was running when that rival hit. A life stolen from
+a leader follows the KOs: “2 KOs · stole 1 life”.
+
+In turns a falling piece counts for the last cast, also when the turn changes during the fall: its damage as indirect,
+and the knockout. Whoever brings it down on themselves gets the self-damage, nobody gets the knockout, and the log says
+“crushed themselves: 120”. Before the first cast it counts for nobody. The simulation doesn’t know who cut a piece
+loose, so a rope that one player lit and that burns through after the next one’s cast counts for the latter: a known
+limit. A Swift spell has no line in the log, so there only the summary shows it.
+
 The cast log splits its amounts by the scorecard’s rule: “2 direct + 4 indirect · self-hit: 10 direct”. Hits, blasts
 and lightning are direct, what an owned cloud or status does later is indirect. It assigns nothing new: the explanation
 says that pools and burning can count in the summary although no single cast is known. Where a line is too long, the

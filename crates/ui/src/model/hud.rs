@@ -144,6 +144,10 @@ fn score_line(row: &crate::PostMatchRow) -> String {
         let unit = if row.kos == 1 { "KO" } else { "KOs" };
         let _ = write!(line, " · {} {unit}", row.kos);
     }
+    if row.stolen > 0 {
+        let unit = if row.stolen == 1 { "life" } else { "lives" };
+        let _ = write!(line, " · stole {} {unit}", row.stolen);
+    }
     let seconds = row.survived_ticks / sim::TICKS_PER_SECOND;
     let _ = write!(line, " · survived {seconds} s");
     line
@@ -3027,6 +3031,7 @@ pub(super) mod tests {
             env_damage: 0,
             self_damage: 60,
             kos: 0,
+            stolen: 0,
         };
         assert_eq!(
             super::score_line(&row),
@@ -3040,6 +3045,11 @@ pub(super) mod tests {
         assert_eq!(
             super::score_line(&row),
             "Theo: 8 damage, 8 indirect · 2 KOs · survived 0 s"
+        );
+        row.stolen = 1;
+        assert_eq!(
+            super::score_line(&row),
+            "Theo: 8 damage, 8 indirect · 2 KOs · stole 1 life · survived 0 s"
         );
     }
 
@@ -3057,6 +3067,7 @@ pub(super) mod tests {
                 env_damage: 53,
                 self_damage: 10,
                 kos: 1,
+                stolen: 0,
             }],
             highlight: None,
             cast_log: Vec::new(),
@@ -3472,6 +3483,7 @@ pub(super) mod tests {
                     env_damage: 0,
                     self_damage: 0,
                     kos: 1,
+                    stolen: 0,
                 }],
                 highlight: Some("Clean KO".into()),
             })
