@@ -48,6 +48,7 @@ mod relay_link;
 mod render_order;
 mod replay;
 mod respawn_pick;
+mod ropes;
 mod scene;
 mod seat_storage;
 #[cfg(test)]
@@ -108,6 +109,7 @@ fn main() {
         lifecycle::LifecyclePlugin,
         sprite_fix::SpriteQuadFixPlugin,
         (respawn_pick::RespawnPickPlugin, cast_hint::CastHintPlugin),
+        ropes::RopePlugin,
         early_input::EarlyInputPlugin,
     ))
     .run();
