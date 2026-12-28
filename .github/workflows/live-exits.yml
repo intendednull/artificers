@@ -1,0 +1,63 @@
+name: Trial return pictures
+
+# Pictures of trial return notices on the web build of a finished release check. Only on this branch.
+on:
+  push:
+    branches: [wip/split-45-pictures]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  pictures:
+    name: ${{ matrix.layout }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        layout: [desktop, phone]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: out
+          run-id: 52220673107
+          github-token: ${{ github.token }}
+      - name: Return after refusal or a split
+        shell: bash
+        env:
+          LAYOUT: ${{ matrix.layout }}
+          ARTIFICERS_NO_AUDIO: '1'
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '2'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':92'
+        run: |
+          chmod +x out/relay
+          export RELAY_BIN="$PWD/out/relay"
+          "$XVFB" :92 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 &
+          sleep 2
+          args=(--size 1280x720)
+          if [[ "$LAYOUT" == phone ]]; then args=(--mobile --size 800x360 --safe-area 0,44,16,44); fi
+          mkdir -p pictures
+          failed=0
+          for reason in SPLIT LATE; do
+            env "LIVE_RELOAD_${reason}=1" nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --watching --live "${args[@]}" --shots "pictures/$reason" 2>&1 | tee "pictures/$reason.log" || failed=1
+          done
+          exit "$failed"
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trial-${{ matrix.layout }}
+          path: pictures
+          retention-days: 1
