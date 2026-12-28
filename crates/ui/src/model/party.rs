@@ -802,6 +802,7 @@ impl UiModel {
         if self.screen != Screen::Title
             || self.pending().is_some()
             || self.party.conn != PartyConnStatus::Connected
+            || self.rooms_refused
         {
             return None;
         }
@@ -951,6 +952,7 @@ impl UiModel {
                     self.party.regroup = false;
                 }
                 self.party.conn = PartyConnStatus::Connected;
+                self.outdated = self.rooms_refused;
                 self.party.me = Some(member_id);
                 self.party.state = Some(*state);
                 self.party.code_input.clear();
@@ -1854,6 +1856,13 @@ mod tests {
             assert!(!nodes.contains_key(&reload), "{open:?}: only in the Lab");
             sh.model.close(open);
         }
+        // The desktop game has no page to reload, and can try again.
+        sh.model.can_reload = false;
+        sh.model.open(Modal::LobbyCreate);
+        assert!(sh.snapshot().nodes[&ids::BTN_CREATE_CONFIRM.id()].enabled);
+        sh.model.close(Modal::LobbyCreate);
+        assert!(shows(&sh, &line) && !shows(&sh, &reload));
+        sh.model.can_reload = true;
         sh.act(UiAction::Click(reload));
         assert_eq!(sh.effects.last(), Some(&UiEffect::ReloadPage));
 
@@ -1864,6 +1873,15 @@ mod tests {
             seat: Some(proto::SeatId(0)),
         });
         sh.model.go_title();
+        assert!(!shows(&sh, &line));
+
+        // The party's server alone was older for a moment.
+        let refused = PartyUiEvent::Error(PartyErrorCode::VersionMismatch);
+        sh.act(UiAction::Party(refused));
+        assert!(shows(&sh, &line));
+        let state = Box::new(sh.model.party().unwrap().clone());
+        let member_id = sh.model.party_member_id().unwrap();
+        sh.act(UiAction::Party(PartyUiEvent::Welcome { member_id, state }));
         assert!(!shows(&sh, &line));
     }
 

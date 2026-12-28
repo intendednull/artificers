@@ -759,13 +759,7 @@ impl UiModel {
             let msg = match code {
                 E::RoomFull => "8 friends are watching already. You join the next match.",
                 E::RateLimited => "Couldn't join. Try again.",
-                E::VersionMismatch => {
-                    if cfg!(target_arch = "wasm32") {
-                        "Reload to watch this match"
-                    } else {
-                        "Update to watch this match"
-                    }
-                }
+                E::VersionMismatch => super::OUTDATED,
                 E::InProgress => "That match is over",
                 E::RoomNotFound | E::CannotWatch if ended => "That match is over",
                 E::CannotWatch if self.almost_over() => "Almost over · you join the next one",
@@ -776,7 +770,10 @@ impl UiModel {
                 _ => "Connection lost",
             };
             let out = self.go_title();
-            self.toast(ids::TOAST_PARTY_NOTICE, msg);
+            // The Lab's own line says it, and stays.
+            if code != E::VersionMismatch {
+                self.toast(ids::TOAST_PARTY_NOTICE, msg);
+            }
             return out;
         }
         let was_joining = matches!(self.pending(), Some(Pending::Join));
@@ -1749,7 +1746,7 @@ impl UiModel {
                     ids::BTN_CREATE_CONFIRM,
                     UiNode::new(Role::Button, "Create Room").on(!busy && !self.must_reload()),
                 );
-                if self.rooms_refused {
+                if self.must_reload() {
                     v.put(
                         ids::ERR_CREATE_SERVER_FAILED,
                         super::err_node(super::OUTDATED),
@@ -1779,9 +1776,9 @@ impl UiModel {
                 v.put(
                     ids::BTN_JOIN_CONFIRM,
                     UiNode::new(Role::Button, "Join")
-                        .on(self.pending.is_none() && !self.rooms_refused),
+                        .on(self.pending.is_none() && !self.must_reload()),
                 );
-                if self.rooms_refused {
+                if self.must_reload() {
                     v.put(ids::ERR_JOIN_NOT_FOUND, super::err_node(super::OUTDATED));
                 }
                 v.put(
@@ -2777,17 +2774,11 @@ mod tests {
         let error = ids::ERR_PARTY_FAILED.id();
         assert_eq!(said(&m, &error).as_deref(), Some(OUTDATED));
 
-        // Watching a party's match has a line of its own.
+        // Watching a party's match.
         let mut m = fresh();
         m.party.watching = Some(RoomCode("ABC234".into()));
         m.update(UiAction::JoinFailed(proto::ErrorCode::VersionMismatch));
-        let shown = m.view().nodes;
-        let asks = |text: &str| text.contains("Reload") || text.contains("Update");
-        assert!(
-            shown
-                .values()
-                .any(|n| { asks(&n.label) || n.error_text.as_deref().is_some_and(asks) })
-        );
+        assert_eq!(said(&m, &toast).as_deref(), Some(OUTDATED));
 
         // The server changes while the player is in a lobby or a match.
         for started in [false, true] {
