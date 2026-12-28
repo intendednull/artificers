@@ -3770,7 +3770,11 @@ if (opt.replay || files.some(f => basename(f) === 'suite_f_real_match.json' || b
   const started = Date.now();
   const { replayRoundTrip } = await import('./replay-e2e.mjs');
   try {
-    await replayRoundTrip({ send, ui, synced, runStep, checkLayout, sleep, mobile, repo, fixtureDir: opt["replay-dir"] });
+    await replayRoundTrip({ send, ui, synced, runStep, checkLayout, sleep, mobile, repo, fixtureDir: opt["replay-dir"], shoot: async label => {
+      await mkdir(shotDir, {recursive: true});
+      const { data } = await send('Page.captureScreenshot', {format: 'png'});
+      await writeFile(join(shotDir, `replay-${label}.png`), Buffer.from(data, 'base64'));
+    } });
     console.log('pass Real replay download, file round trip, seek and old summary (' + ((Date.now()-started)/1000).toFixed(1) + 's)');
     results.push({ suite: 'replay_e2e', pass: true });
   } catch (e) {
@@ -3840,8 +3844,9 @@ if (opt.books || (!suitesOnly && files.some(f => ['suite_c_spellforge.json', 'su
       await checkpoint(name);
       const node = (await ui('snapshot')).nodes['panel.post.cast_log'];
       console.log(name, node?.value);
-      if (name === 'usual' && node?.bounds) {
-        const pos = center(node.bounds);
+      if (name === 'usual') {
+        // On a phone the list goes on below, so its box is not reported.
+        const pos = node?.bounds ? center(node.bounds) : {x: 300, y: 282};
         if (mobile) await touchDispatch('touchStart', [{id: nextTouchId++, ...pos}]);
         else await send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...pos});
         for (let i = 0; i < 48; i++) await synced();

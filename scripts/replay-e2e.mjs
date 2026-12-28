@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/pr
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
-export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, sleep, mobile, repo, fixtureDir }) {
+export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, sleep, mobile, repo, fixtureDir, shoot }) {
   const dir = await mkdtemp(join(tmpdir(), 'match-review-'));
   const assert = (condition, detail) => { if (!condition) throw new Error(detail); };
   const snap = async () => {
@@ -131,6 +131,9 @@ export async function replayRoundTrip({ send, ui, synced, runStep, checkLayout, 
     assert(status(result).includes('Verified'), 'A completed duel did not verify all turn hashes');
     const ended = await click('btn.replay.toggle_log');
     assert(ended.nodes['panel.replay.cast_log']?.value === log, 'Scorecard and replay disagree on casts');
+    await sleep(1200);
+    await shoot('log');
+    console.log('replay log', log);
     const builds = await click('btn.replay.builds');
     assert(builds.nodes['panel.replay.cast_log']?.value.includes(titleToFind), 'The build viewer lost the title');
     await click('btn.replay.exit');

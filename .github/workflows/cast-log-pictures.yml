@@ -28,8 +28,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - side: before
-            ref: ad20d41623f68d3745c1f7cedd73a463d2070624
           - side: after
             ref: ${{ github.sha }}
     steps:
@@ -67,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [before, after]
+        side: [after]
         view:
           - {name: 667, size: 667x375, flags: --mobile}
           - {name: 667-44, size: 667x375, flags: '--mobile --safe-area 0,44,0,44'}
