@@ -2,8 +2,8 @@
 import json,math,os,sys,time
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); from seatlib import Seat
 OUT=sys.argv[1]; T0=time.time(); LOG=open(OUT+'/story.jsonl','a')
-def tell(who,what,**more):
-    e=dict(at=round(time.time()-T0,1),who=who,what=what,**more); LOG.write(json.dumps(e)+'\n'); LOG.flush(); print(f"{e['at']:7.1f} {who}: {what} {json.dumps(more) if more else ''}"[:600],flush=True)
+def tell(who,what,/,**more):
+    more={(k+'_' if k in ('at','who','what') else k):v for k,v in more.items()}; e=dict(at=round(time.time()-T0,1),who=who,what=what,**more); LOG.write(json.dumps(e)+'\n'); LOG.flush(); print(f"{e['at']:7.1f} {who}: {what} {json.dumps(more) if more else ''}"[:600],flush=True)
 class Player(Seat):
     def __init__(s,name,touch=False): super().__init__(OUT+'/'+name,name); s.touch=touch; s.films=0; s.taps=0; s.lift=.25; s.lifts=[.45,.1,.6,.3]; s.problems=[]
     def look(s): s.send(op='look'); return s.ui()
