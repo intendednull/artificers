@@ -7,7 +7,6 @@ pub const MAX_PIECES: usize = 8;
 pub const MAX_MOVING_CELLS: usize = 6144;
 pub const MAX_SUPPORT_CELLS: usize = 1024;
 pub const MAX_SIDE: u16 = 128;
-pub const MAX_AREA: usize = MAX_SIDE as usize * MAX_SIDE as usize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Set {

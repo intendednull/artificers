@@ -1,7 +1,7 @@
 //! Small authored pieces. A moving bit marks a cell in the real grid.
 //! There is no second inventory to pour back into the level on landing.
 use super::{Sim, status};
-use crate::pieces::{MAX_AREA, MAX_PIECES, MAX_SUPPORT_CELLS, Mask, Piece, Support};
+use crate::pieces::{MAX_PIECES, MAX_SUPPORT_CELLS, Mask, Piece, Support};
 use crate::{
     ARTIFICER_H, ARTIFICER_W, BlobHash, DamageCause, DamageKind, InitError, Level, MatId, Phase,
     Px, SimEvent, Tables,
@@ -16,6 +16,9 @@ const SHORT_DROP: u16 = 10;
 pub(super) struct Rig {
     level: BlobHash,
     parts: Vec<Part>,
+    /// The surviving frame after a partial release, in original mask
+    /// indices. It can crumble but never deal a second crush.
+    stubs: Vec<Vec<u16>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,31 +42,46 @@ impl Rig {
         let Some(set) = t.piece_sets.iter().find(|s| s.level == self.level) else {
             return false;
         };
-        if set.size != size || self.parts.len() != set.pieces.len() || self.parts.len() > MAX_PIECES
+        if self.stubs.len() != self.parts.len()
+            || set.size != size
+            || self.parts.len() != set.pieces.len()
+            || self.parts.len() > MAX_PIECES
         {
             return false;
         }
-        self.parts.iter().zip(&set.pieces).all(|(part, p)| {
-            if let Part::Held(i) = part {
-                return usize::from(*i) < p.supports.len();
-            }
-            let Part::Falling(f) = part else { return true };
-            let m = &p.body;
-            f.speed <= TERMINAL
-                && f.speed > 0
-                && f.speed.is_multiple_of(ACCEL)
-                && f.drop <= size.1 - m.y - m.h
-                && f.rows.len() == usize::from(m.h)
-                && f.rows.iter().enumerate().all(|(j, &row)| {
-                    let allowed = m.cells[j * usize::from(m.w)..][..usize::from(m.w)]
+        self.parts
+            .iter()
+            .zip(&set.pieces)
+            .zip(&self.stubs)
+            .all(|((part, p), stub)| {
+                if !stub.windows(2).all(|w| w[0] < w[1])
+                    || !stub
                         .iter()
-                        .enumerate()
-                        .fold(0_u128, |bits, (i, &mat)| {
-                            bits | (u128::from(mat != MatId::AIR) << i)
-                        });
-                    row & !allowed == 0
-                })
-        })
+                        .all(|&i| p.frame.get(usize::from(i)) == Some(&true))
+                {
+                    return false;
+                }
+                if let Part::Held(i) = part {
+                    return stub.is_empty() && usize::from(*i) < p.supports.len();
+                }
+                let Part::Falling(f) = part else { return true };
+                let m = &p.body;
+                f.speed <= TERMINAL
+                    && f.speed > 0
+                    && f.speed.is_multiple_of(ACCEL)
+                    && f.drop < size.1 - m.y
+                    && f.rows.iter().any(|&r| r != 0)
+                    && f.rows.len() == usize::from(m.h)
+                    && f.rows.iter().enumerate().all(|(j, &row)| {
+                        let allowed = m.cells[j * usize::from(m.w)..][..usize::from(m.w)]
+                            .iter()
+                            .enumerate()
+                            .fold(0_u128, |bits, (i, &mat)| {
+                                bits | (u128::from(mat != MatId::AIR) << i)
+                            });
+                        row & !allowed == 0 && (row == 0 || j < usize::from(size.1 - m.y - f.drop))
+                    })
+            })
     }
 }
 
@@ -81,7 +99,7 @@ fn connected(
     m: &Mask,
     seen: &mut [bool],
     starts: impl IntoIterator<Item = usize>,
-    allowed: impl Fn(usize) -> bool,
+    mut allowed: impl FnMut(usize) -> bool,
 ) {
     let mut stack = Vec::new();
     for i in starts {
@@ -104,8 +122,8 @@ fn connected(
 }
 
 impl Support {
-    /// Mark every joint that still has an edge-connected path to this anchor.
-    fn roots(&self, sim: &Sim, body: &Mask, roots: &mut [bool]) -> bool {
+    /// Visit every joint that still has an edge-connected path to this anchor.
+    fn roots(&self, sim: &Sim, body: &Mask, mut visit: impl FnMut(usize)) -> bool {
         let m = &self.strip;
         let whole = m
             .cells
@@ -120,7 +138,7 @@ impl Support {
         let mut holds = false;
         for &(i, j) in &self.joints {
             if (whole || seen[usize::from(i)]) && intact(sim, body, usize::from(j)) {
-                roots[usize::from(j)] = true;
+                visit(usize::from(j));
                 holds = true;
             }
         }
@@ -129,65 +147,102 @@ impl Support {
 }
 
 impl Sim {
-    /// Keep everything still connected to a support. A piece gets one
-    /// heavy fall. Tiny splinters shed as rubble without spending it.
-    fn release_piece(&mut self, p: &Piece, previous: u8, out: &mut Vec<SimEvent>) -> Part {
-        let m = &p.body;
-        let mut roots = [false; MAX_AREA];
-        let mut held = None;
-        for (i, a) in p.supports.iter().enumerate() {
-            if a.roots(self, m, &mut roots) {
-                held = Some(i as u8);
-            }
+    fn held_frame(&self, p: &Piece, allowed: impl Fn(usize) -> bool) -> Vec<bool> {
+        let mut roots = Vec::new();
+        for a in &p.supports {
+            a.roots(self, &p.body, |i| roots.push(i));
         }
-        let mut fixed = [false; MAX_AREA];
-        let structural = |i: usize| p.frame[i];
+        let mut fixed = vec![false; p.body.cells.len()];
+        connected(&p.body, &mut fixed, roots, |i| {
+            p.frame[i] && allowed(i) && intact(self, &p.body, i)
+        });
+        fixed
+    }
+
+    fn crumble(&mut self, m: &Mask, i: usize) {
+        if let Some(rubble) = self.info(m.cells[i]).rubble {
+            let (x, y) = m.position(i);
+            self.paint_cell(x, y, rubble);
+        }
+    }
+
+    fn check_stub(&mut self, p: &Piece, stub: &mut Vec<u16>) {
+        let fixed = self.held_frame(p, |i| stub.binary_search(&(i as u16)).is_ok());
+        stub.retain(|&j| {
+            let i = usize::from(j);
+            if !fixed[i] && intact(self, &p.body, i) {
+                self.crumble(&p.body, i);
+            }
+            fixed[i]
+        });
+    }
+
+    /// The connected frame is known at load time. Only a damaged frame
+    /// needs a flood. A small chip does not spend the prop's heavy fall.
+    fn release_piece(
+        &mut self,
+        p: &Piece,
+        previous: u8,
+        stub: &mut Vec<u16>,
+        out: &mut Vec<SimEvent>,
+    ) -> Part {
+        let m = &p.body;
         let members = || p.occupied.iter().copied().map(usize::from);
+        let held = p.supports.iter().position(|a| a.roots(self, m, |_| {}));
+        let mut fixed = Vec::new();
         if let Some(support) = held {
-            // The whole frame was proved connected on load.
-            if members().all(|i| !structural(i) || intact(self, m, i)) {
-                return Part::Held(support);
+            if members().all(|i| !p.frame[i] || intact(self, m, i)) {
+                return Part::Held(support as u8);
             }
-            let joints = members().filter(|&i| roots[i]);
-            connected(m, &mut fixed, joints, |i| {
-                structural(i) && intact(self, m, i)
-            });
-            let mut detached =
-                members().filter(|&i| !fixed[i] && structural(i) && intact(self, m, i));
-            if detached.clone().next().is_none() {
-                return Part::Held(support);
-            }
-            if detached.clone().take(8).count() < 8 {
-                let fragments = detached.by_ref().collect::<Vec<_>>();
-                for i in fragments {
-                    let (x, y) = m.position(i);
-                    if let Some(rubble) = self.info(m.cells[i]).rubble {
-                        self.paint_cell(x, y, rubble);
-                    }
+            fixed = self.held_frame(p, |_| true);
+            let mut seen = fixed.clone();
+            let mut largest = vec![];
+            let minimum = p.frame.iter().filter(|&&v| v).count().div_ceil(4).max(8);
+            for i in members() {
+                if seen[i] || !p.frame[i] || !intact(self, m, i) {
+                    continue;
                 }
-                return Part::Held(support);
+                let mut group = vec![];
+                connected(m, &mut seen, [i], |j| {
+                    if p.frame[j] && intact(self, m, j) {
+                        group.push(j);
+                        true
+                    } else {
+                        false
+                    }
+                });
+                // Equal fragments keep the first one in row order.
+                if group.len() >= minimum && group.len() > largest.len() {
+                    std::mem::swap(&mut largest, &mut group);
+                }
+                for j in group {
+                    self.crumble(m, j);
+                }
             }
-            // Retain cargo inside a vessel that stayed attached. Contents
-            // don't supply a path back to a severed part of the frame.
+            if largest.is_empty() {
+                return Part::Held(support as u8);
+            }
+            stub.extend(members().filter(|&i| fixed[i]).map(|i| i as u16));
+            // Retain cargo beside anchored material. Liquid and enclosed
+            // decorations cannot bridge the gap between two severed halves.
             let near_fixed = members()
                 .filter(|&i| {
-                    !structural(i)
+                    !p.frame[i]
                         && m.neighbours(i)
                             .any(|(x, y)| m.at(x, y).is_some_and(|j| fixed[j]))
                 })
                 .collect::<Vec<_>>();
             connected(m, &mut fixed, near_fixed, |i| {
-                !structural(i) && intact(self, m, i)
+                !p.frame[i] && intact(self, m, i)
             });
         }
         let mut rows = vec![0; usize::from(m.h)];
         let mut first = None;
         for i in members() {
-            let mat = m.cells[i];
-            if !fixed[i] && intact(self, m, i) {
+            if !fixed.get(i).copied().unwrap_or(false) && intact(self, m, i) {
                 let (x, y) = m.position(i);
-                if structural(i) {
-                    first.get_or_insert((x, y, mat));
+                if p.frame[i] {
+                    first.get_or_insert((x, y, m.cells[i]));
                 }
                 rows[usize::from(y - m.y)] |= 1 << (x - m.x);
             }
@@ -234,6 +289,7 @@ impl Sim {
             self.state.rig = Some(Rig {
                 level: key,
                 parts: vec![Part::Held(0); set.pieces.len()],
+                stubs: vec![Vec::new(); set.pieces.len()],
             });
         }
         Ok(())
@@ -274,7 +330,13 @@ impl Sim {
             .filter_map(|(piece, part)| {
                 let Part::Falling(f) = part else { return None };
                 let m = &piece.body;
-                Some((m.x, m.x + m.w - 1, m.y + f.drop + m.h - 1))
+                let bits = f.rows.iter().fold(0u128, |mask, row| mask | row);
+                let bottom = f.rows.iter().rposition(|&row| row != 0)? as u16;
+                Some((
+                    m.x + bits.trailing_zeros() as u16,
+                    m.x + 127 - bits.leading_zeros() as u16,
+                    m.y + f.drop + bottom,
+                ))
             })
     }
 
@@ -293,10 +355,13 @@ impl Sim {
         for (i, (p, part)) in set.pieces.iter().zip(&mut rig.parts).enumerate() {
             let m = &p.body;
             if let Part::Held(previous) = *part {
-                *part = self.release_piece(p, previous, out);
+                *part = self.release_piece(p, previous, &mut rig.stubs[i], out);
+            } else if !rig.stubs[i].is_empty() {
+                self.check_stub(p, &mut rig.stubs[i]);
             }
             if let Part::Falling(f) = part {
-                order[count] = (std::cmp::Reverse(m.y + f.drop + m.h), i);
+                let last = f.rows.iter().rposition(|&row| row != 0).unwrap_or(0) as u16;
+                order[count] = (std::cmp::Reverse(m.y + f.drop + last), i);
                 count += 1;
             }
         }
@@ -321,9 +386,9 @@ impl Sim {
 
     fn lower_piece(&mut self, p: &Piece, f: &mut Fall, out: &mut Vec<SimEvent>) -> bool {
         let m = &p.body;
-        let top = m.y + f.drop;
         let floor = self.state.h - self.state.turn.tide;
-        let mut blocked = top + m.h >= floor;
+        let mut blocked = false;
+        let mut at_floor = false;
         let mut mass = 0u32;
         let mut frame = false;
         let mut hit = [false; super::turn::SANDBOX_MAX_ARTIFICERS];
@@ -344,6 +409,7 @@ impl Sim {
                 f.rows[row] &= !bit;
                 continue;
             }
+            at_floor |= y + 1 >= floor;
             let props = self.info(mat);
             frame |= props.phase == Phase::Solid;
             mass += u32::from(props.piece_weight);
@@ -402,8 +468,8 @@ impl Sim {
                 }
             }
         }
-        let land = blocked || crush;
-        let break_up = crush || p.fragile || f.drop > SHORT_DROP || top + m.h >= floor;
+        let land = blocked || crush || at_floor;
+        let break_up = crush || p.fragile || f.drop > SHORT_DROP || at_floor;
         for k in p.occupied.iter().rev().copied().map(usize::from) {
             let mat = m.cells[k];
             let (x, y) = m.position(k);

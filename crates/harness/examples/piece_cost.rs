@@ -24,8 +24,11 @@ fn cuts(json: &str) -> Vec<(u16, u16)> {
 }
 
 fn main() {
+    let clock = Instant::now();
     let (tables, books) = harness::play::content().unwrap();
+    println!("compile_ns {}", clock.elapsed().as_nanos());
     let levels = content::builtin::levels().unwrap();
+    println!("with_maps_ns {}", clock.elapsed().as_nanos());
     for &(id, definition) in CASES {
         let level = &levels.iter().find(|(name, _)| *name == id).unwrap().1;
         let mut init = MatchInit::duel(400, &tables);
@@ -67,6 +70,13 @@ fn main() {
             events.clear();
             base.tick_multi(&idle, &mut events);
         }
+        let mut rested = base.clone();
+        let idle_clock = Instant::now();
+        for _ in 0..240 {
+            events.clear();
+            rested.tick_multi(&idle, &mut events);
+        }
+        println!("idle {id} mean={}", idle_clock.elapsed().as_nanos() / 240);
         for &(x, y) in &remove {
             base.paint_cell(x, y, MatId::AIR);
         }
