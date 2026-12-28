@@ -2171,7 +2171,12 @@ pub(super) mod tests {
                 }))
             };
             let list = ids::LIST_POST_STATS.id();
+            // From the match before.
+            m.replay.has_latest_replay = true;
             m.update(facts(vec![]));
+            for id in [ids::BTN_POST_WATCH_REPLAY, ids::BTN_POST_EXPORT_REPLAY] {
+                assert!(!m.view().nodes[&id.id()].enabled, "{id:?}");
+            }
             assert!(!m.view().nodes.contains_key(&list));
             assert!(!m.view().nodes.contains_key(&ids::PANEL_POST_CAST_LOG.id()));
             if watches_on {
