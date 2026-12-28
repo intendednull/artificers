@@ -1,41 +1,11 @@
 [
  {
-  "story": "a47p2p",
+  "story": "a47party",
   "run": 52308114922,
   "commit": "aae5fd3bf3b8e63e51aa0f8333f9cbf999288abe"
  },
  {
-  "story": "a47in",
-  "run": 52308114922,
-  "commit": "aae5fd3bf3b8e63e51aa0f8333f9cbf999288abe"
- },
- {
-  "story": "a47seat",
-  "run": 52308114922,
-  "commit": "aae5fd3bf3b8e63e51aa0f8333f9cbf999288abe"
- },
- {
-  "story": "a47seatlive",
-  "run": 52308114922,
-  "commit": "aae5fd3bf3b8e63e51aa0f8333f9cbf999288abe"
- },
- {
-  "story": "a47give",
-  "run": 52308114922,
-  "commit": "aae5fd3bf3b8e63e51aa0f8333f9cbf999288abe"
- },
- {
-  "story": "a47givelive",
-  "run": 52308114922,
-  "commit": "aae5fd3bf3b8e63e51aa0f8333f9cbf999288abe"
- },
- {
-  "story": "a46steal3",
-  "run": 52308114922,
-  "commit": "aae5fd3bf3b8e63e51aa0f8333f9cbf999288abe"
- },
- {
-  "story": "a46steal4",
+  "story": "a47host",
   "run": 52308114922,
   "commit": "aae5fd3bf3b8e63e51aa0f8333f9cbf999288abe"
  }
