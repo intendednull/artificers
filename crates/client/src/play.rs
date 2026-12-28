@@ -3258,7 +3258,7 @@ impl Net {
         for w in sim.artificers() {
             // In a Live Trial somebody who is down comes back while they have a life left.
             let playing = (self.displayed_life(sim, &w)).map_or(w.alive, |life| life.lives > 0);
-            if !playing {
+            if !(playing && w.alive) {
                 continue;
             }
             if w.seat == Some(seat) || w.seat.is_some_and(|s| self.session.has_conceded(s)) {
@@ -4885,7 +4885,7 @@ impl SimService for ClientSim {
                     .find(|s| m.kinds[usize::from(s.0)] == SeatKind::Human)
             });
             if let Some(s) = seat {
-                if n.match_continues_after_concede(s) && n.transport_kind != TransportKind::Relay {
+                if n.match_continues_after_concede(s) && (n.transport_kind != TransportKind::Relay || n.is_live_match()) {
                     if let Some(m) = &mut n.m {
                         m.leaving_concede = Some(s);
                     }
@@ -4974,6 +4974,7 @@ impl SimService for ClientSim {
             } else if not_sent
                 && n.should_leave_after_concede()
                 && n.transport_kind == TransportKind::Relay
+                && !n.is_live_match()
             {
                 // Stay subscribed on the player socket. This is a provisional
                 // summary only. The real result and replay still arrive later.
