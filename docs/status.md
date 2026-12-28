@@ -9,6 +9,22 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**v0.45.0 (SIM 45, protocol 10)** is the next version: what hangs can fall, dummies that walk, and the result after a dropped connection. The rules are in [the design](creative-design.md), section 2.5.
+
+- **46 hanging pieces on twelve maps fall when their last support goes** ([rules, limits, checks and cost](playtest/falling-pieces.md)). Each is declared beside its map in `content/levels/<id>.pieces.json` and checked against it when the content is compiled. One connected part falls,
+  once, with its own contents; everything else without a hold crumbles. Moving cells stay in the ordinary grid, so shots, hazards, bots and hashes see them. A hit has the new cause `Crush`, no cap, and gives nobody credit. The outer fruits of the Orchard hang 12 px higher;
+  replays on the old map find it among the former levels.
+- **Metal chains hold against digging and explosions.** Of the pieces on metal, those in the Spire, the Reliquary, the Forge and the two lower vials on Gallows can be broken loose below the chain; the Foundry's four lamps need acid or Transmute. Softer links are planned for SIM 46.
+- **Practice dummies walk** when somebody switches it on, in a shared Lab for everyone. It turns at a wall and before an abyss, and walks down a drop it survives.
+- **Whoever reloads while a Live Trial ends learns the result:** hash votes carry the outcome, and the relay hands it on once enough players agree.
+- **One ending for everybody in a Live Trial.** A page that comes back too late frees its seat at once, and the others see that player as out. Somebody who returns after a split reads "This match couldn't be confirmed and ended without a result."; after a normal ending they get the result.
+  Tests cover a refusal among the last votes too (`crates/proto/tests/live_endings.rs`). A page that is still loading when the trial splits comes back by itself and reads the notice too; without a relay it still gets a room error.
+- **The Workshop on low phones:** preview and caption stay whole while a book is over budget, and picking a rune closes Swift's row.
+- **A relay test failed now and then** because it took the first of two players for the admin; it asks now.
+- **Easy's blunder check runs on the maps without pieces,** where its limits were set: 35 to itself in 100 turns, exactly the floor. With the pieces the same 72 duels give 32, with the same bot.
+- **Cost:** with everything on a map cut at once and six seats, the slowest tick at a quarter of the CPU speed takes 7 ms in the Foundry and 5.3 ms with five acid baths, typically. The simulation only, no real phone.
+- **Two reviews** (GPT-6.3 Astra and Gemini 4 Neon) raised nine points on earlier versions, all fixed, every fault with a test; both passed `655877bd`.
+
 **On top of v0.44.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
 - **A respawn choice survives a dropped connection.** If the connection cuts right after you pick where to come back, the page now repeats that choice until it's answered, instead of losing it and dropping you in at a random spot after eight seconds.
