@@ -260,12 +260,14 @@ fn drowned_apothecary() -> LevelData {
     c.rect(118, 204, 146, 272, STONE);
     c.rect(118, 202, 146, 204, DIRT);
 
-    // Lower shelf on stone brackets, hung from the ceiling by one outer Wood rope (P3b, N7:
-    // moved 16 px toward the centre; C4: Gunpowder Keg on the inner edge over the Oil basin).
+    // Lower shelf on stone brackets (P3b, N7: moved 16 px toward the centre; C4: Gunpowder Keg
+    // on the inner edge over the Oil basin). A duel can start here, so it never falls. Since
+    // SIM 46 it hangs from a plain Metal chain: rope means that a thing can be cut down. The
+    // chain runs clear of the upper shelf, which does fall.
     c.rect(92, 128, 186, 132, WOOD);
     c.rect(92, 132, 98, 136, STONE);
     c.rect(178, 132, 186, 136, STONE);
-    c.fill_air(94, 12, 96, 128, WOOD);
+    c.fill_air(110, 12, 112, 128, METAL);
     // Cover on the lower shelf: a slim stone bookcase.
     c.rect(164, 120, 170, 128, STONE);
     c.flask(104, 127, ACID);
@@ -277,8 +279,6 @@ fn drowned_apothecary() -> LevelData {
     c.rect(46, 66, 104, 70, WOOD);
     c.fill_air(50, 12, 52, 66, WOOD);
     c.flask(62, 65, OIL);
-    // Neon's spec put this flask at x 92, over the lower shelf's rope (x 94..96); 84 keeps the
-    // rope whole.
     c.flask(84, 65, ACID);
 
     // C4: Central hanging Wood chandelier shelf (mirrors to x 282..322) poised above the central

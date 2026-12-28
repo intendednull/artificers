@@ -186,7 +186,7 @@ const FORMER_SPAWNS: [(&str, &[[u16; 2]]); 7] = [
 ];
 
 /// Shipped levels as they were before their cells changed: until SIM 44 (`_v44`) and SIM 45.
-const FORMER_LEVELS: [(&str, &[u8]); 5] = [
+const FORMER_LEVELS: [(&str, &[u8]); 6] = [
     (
         "sunken_orchard",
         include_bytes!("../../../content/levels/sunken_orchard_v44.png"),
@@ -194,6 +194,10 @@ const FORMER_LEVELS: [(&str, &[u8]); 5] = [
     (
         "belltower_foundry",
         include_bytes!("../../../content/levels/belltower_foundry_v45.png"),
+    ),
+    (
+        "drowned_apothecary",
+        include_bytes!("../../../content/levels/drowned_apothecary_v45.png"),
     ),
     (
         "frozen_reliquary",
