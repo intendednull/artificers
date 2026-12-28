@@ -682,8 +682,9 @@ impl UiModel {
                 );
                 out
             }
-            UiAction::TrialUnconfirmed => {
+            UiAction::TrialUnconfirmed(room) => {
                 let out = self.go_title();
+                self.party.trial_ended(room);
                 self.toast(
                     ids::TOAST_LOBBY_UNCONFIRMED,
                     "This match couldn't be confirmed and ended without a result.",

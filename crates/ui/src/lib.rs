@@ -432,7 +432,7 @@ pub enum UiAction {
     /// The room declined a stored seat before Welcome because play is too far along.
     LateReturn,
     /// A returning player missed the end of a split Live Trial.
-    TrialUnconfirmed,
+    TrialUnconfirmed(proto::RoomCode),
 }
 
 /// Connection lifecycle of the global persistent party socket, surfaced in the Party Banner/Panel.
