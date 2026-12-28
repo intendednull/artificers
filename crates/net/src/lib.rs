@@ -15,6 +15,8 @@
 //! `Transport`, `Loopback`, `RoomHost`, `Session`, `WsNative` (native), `WsWeb`, `RtcWeb` and
 //! `P2pHost` (wasm32). The client does not use the P2P pieces yet.
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod guest_version;
 #[cfg(not(target_arch = "wasm32"))]
 mod http_native;
 mod loopback;

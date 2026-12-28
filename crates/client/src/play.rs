@@ -3986,6 +3986,10 @@ impl ClientRooms {
                 net::HostEvent::GuestConnected { id } => {
                     bevy::log::info!("p2p host: guest invite {id} connected");
                 }
+                net::HostEvent::GuestOtherVersion { id } => {
+                    bevy::log::warn!("p2p host: guest invite {id} has another version");
+                    out.push(UiAction::P2p(P2pEvent::Failed(P2pError::OtherVersion)));
+                }
                 net::HostEvent::GuestFailed { id, why } => {
                     bevy::log::warn!("p2p host: guest invite {id} failed: {why}");
                     out.push(UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed)));
