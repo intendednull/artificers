@@ -149,6 +149,7 @@ pub fn message_limit(id: &str) -> usize {
     match id {
         "err.lobby.cannot_start" => 112,
         "err.controls.conflict" => 120,
+        "err.canvas.safe_footing" => 104,
         // Eight names.
         "toast.party.notice" => 152,
         _ if id.starts_with("toast.") => 112,
@@ -162,8 +163,8 @@ pub fn message_limit(id: &str) -> usize {
 }
 
 /// A text from outside, such as a browser's own words, can be of any length. This is what fits of it.
-fn fitted(id: FixedId, text: &str) -> String {
-    let most = message_limit(id.0);
+fn fitted(id: &str, text: &str) -> String {
+    let most = message_limit(id);
     if text.chars().count() <= most {
         return text.to_owned();
     }
@@ -1044,7 +1045,7 @@ impl UiModel {
 
     /// Records a rejection: shows `err` with `msg` and remembers it for UI-3.
     fn reject(&mut self, err: FixedId, msg: impl Into<String>) {
-        self.errs.insert(err.id(), fitted(err, &msg.into()));
+        self.errs.insert(err.id(), fitted(err.0, &msg.into()));
         self.last_rejection = Some(err.id());
     }
 
@@ -1101,7 +1102,7 @@ impl UiModel {
             ids::TOAST_LOBBY_OUTDATED,
         ];
         let ms = if long.contains(&id) { 5000 } else { TOAST_MS };
-        self.toasts.push((id.id(), fitted(id, text), ms));
+        self.toasts.push((id.id(), fitted(id.0, text), ms));
     }
 
     pub(super) fn copy_effect(
@@ -2819,7 +2820,9 @@ impl View {
     }
 
     fn error(&mut self, id: impl Into<QaId>, msg: &str) {
-        self.nodes.insert(id.into(), err_node(msg));
+        let id = id.into();
+        let msg = fitted(id.as_str(), msg);
+        self.nodes.insert(id, err_node(&msg));
     }
 }
 
