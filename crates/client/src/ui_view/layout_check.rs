@@ -976,13 +976,14 @@ fn the_top_bar_of_a_live_trial_stays_on_one_line() {
                 } else if free < 0. {
                     faults.push(format!("{what} is {free} too wide"));
                 } else if let Some(next) = parts.get(shown.len()) {
-                    // Nothing gives way without need. These are generous widths of the first one missing.
+                    // Nothing gives way without need. These are generous widths of the first one missing. The bar keeps
+                    // room for its widest digits, so "3 lives" (54 px with its divider) may go with a little more free.
                     let need = match text(next).as_str() {
                         "LAVA" => 45.,
                         "SD" => 85.,
                         "—" => 25.,
                         clock if clock.contains(':') => 90.,
-                        _ => 52.,
+                        _ => 60.,
                     };
                     if free > need {
                         faults.push(format!("{what} has {free} free and hides {next:?}"));
