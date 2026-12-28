@@ -1,5 +1,5 @@
 //! TF-2 Agent, Proto & Headless Tactical Bot verification for `Act::CastStroke`, `OBS_VERSION`,
-//! `PROTO_VERSION` (6 at TF-2, now 10), and the `Geoclast` 4th starter book.
+//! `PROTO_VERSION` (6 at TF-2, now 11), and the `Geoclast` 4th starter book.
 
 use std::sync::Arc;
 
