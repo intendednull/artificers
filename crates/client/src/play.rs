@@ -2502,12 +2502,15 @@ impl Net {
         let is_local_human = |s: SeatId| {
             m.local.contains(&s) && m.kinds.get(usize::from(s.0)) == Some(&SeatKind::Human)
         };
+        // A Live Trial names its first seat as active from start to end.
         let active = self.sim().and_then(|s| s.turn().active_seat);
-        active.filter(|&s| is_local_human(s)).or_else(|| {
-            let mut ours = m.local.iter().copied().filter(|&s| is_local_human(s));
-            let first = ours.clone().next();
-            ours.find(|&s| !self.left_trial(s)).or(first)
-        })
+        active
+            .filter(|&s| is_local_human(s) && !self.left_trial(s))
+            .or_else(|| {
+                let mut ours = m.local.iter().copied().filter(|&s| is_local_human(s));
+                let first = ours.clone().next();
+                ours.find(|&s| !self.left_trial(s)).or(first)
+            })
     }
 
     /// `true` while replaying queued canonical log entries behind live (e.g. after a mid-match
@@ -4889,12 +4892,14 @@ impl SimService for ClientSim {
         with_net(|n| {
             let Some(m) = &n.m else { return };
             let active = n.sim().and_then(|s| s.turn().active_seat);
-            let seat = active.filter(|s| n.human_seat(*s)).or_else(|| {
-                m.local
-                    .iter()
-                    .copied()
-                    .find(|&s| m.kinds[usize::from(s.0)] == SeatKind::Human && !n.left_trial(s))
-            });
+            let seat = active
+                .filter(|&s| n.human_seat(s) && !n.left_trial(s))
+                .or_else(|| {
+                    m.local
+                        .iter()
+                        .copied()
+                        .find(|&s| m.kinds[usize::from(s.0)] == SeatKind::Human && !n.left_trial(s))
+                });
             if let Some(s) = seat {
                 if n.match_continues_after_concede(s) && n.transport_kind != TransportKind::Relay {
                     if let Some(m) = &mut n.m {
