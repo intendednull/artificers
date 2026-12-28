@@ -152,7 +152,7 @@ fn every_message_of_a_watcher_leaves_the_match_untouched() {
         Ephemeral(_) => Ephemeral(vec![1]),
         Ping => Ping,
         LiveInput { .. } => LiveInput { seat, frames },
-        LiveHash(_) => LiveHash(proto::LiveHash { tick: 0, hash: 1, ended: true, outcome: Some(sim::Outcome::Draw) }),
+        LiveHash(_) => LiveHash(proto::LiveHash { tick: 0, hash: 1, ended: true, outcome: Some(sim::Outcome::Draw), tally: None, }),
         EnterSeat { .. } => EnterSeat { start: Box::new(start.seats[0].clone()), at: None },
         LeaveSeat(_) => LeaveSeat(seat),
         SnapshotBegin { .. } => SnapshotBegin { transfer_id: 1, tick: 1, total_len: 1, hash },
@@ -619,6 +619,7 @@ fn a_live_result_drains_the_last_five_seconds() {
                 hash: 17,
                 ended: true,
                 outcome: Some(sim::Outcome::Draw),
+                tally: None,
             }),
             [0; 16],
         );
@@ -867,6 +868,7 @@ fn a_shorter_live_history_serves_recent_cursors_and_refuses_older_ones() {
                 hash: 1,
                 ended: true,
                 outcome: Some(sim::Outcome::Draw),
+                tally: None,
             }),
             [0; 16],
         );

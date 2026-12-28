@@ -5026,7 +5026,10 @@ mod tests {
         let (first, last) = (path[0], path[path.len() - 1]);
         assert!(first.y > -view.y / 2. && first.x < last.x, "{first} {last}");
         assert!((last.x - (300. - 256.) * 2.5).abs() < 60., "{last}");
-        assert!((25..=40).contains(&read), "readable for a second: {read}");
+        assert!(
+            (35..=45).contains(&read),
+            "readable for a second and a half: {read}"
+        );
         let world = app.world_mut();
         assert!(world.resource::<Juice>().taken.is_empty());
         assert_eq!(world.query::<&Text2d>().iter(world).count(), 0);

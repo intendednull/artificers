@@ -37,8 +37,8 @@ use std::collections::VecDeque;
 use sim::{Act, Needs, Outcome, SeatId, SeatStart, SimEvent, TickInput, TurnPhase};
 
 use crate::{
-    BUNDLE_TICKS, ClientMsg, Ctl, Frames, LIVE_HASH_INTERVAL_TICKS, LiveHash, LogEntry, MAX_SEATS,
-    Seq, Turn, TurnHash,
+    BUNDLE_TICKS, ClientMsg, Ctl, Frames, LIVE_HASH_INTERVAL_TICKS, LiveHash, LiveTally, LogEntry,
+    MAX_SEATS, Seq, Turn, TurnHash,
 };
 
 /// What [`Lockstep`] needs from a simulation. Implemented by [`sim::Sim`] and by test sims.
@@ -202,6 +202,8 @@ struct Driver<S> {
     hashes: Vec<TurnHash>,
     /// Every `LiveHash` this driver produced at 120-tick boundaries, in order.
     live_hashes: Vec<LiveHash>,
+    /// Of the Live Trial so far.
+    tally: LiveTally,
 }
 
 impl<S> Driver<S> {
@@ -257,6 +259,14 @@ impl<S: LockstepSim> Driver<S> {
     ) {
         scratch.clear();
         self.sim.tick_multi(inputs, scratch);
+        for e in scratch.iter() {
+            let n = match e {
+                SimEvent::Knockout { .. } | SimEvent::RingOut { .. } => &mut self.tally.knockouts,
+                SimEvent::LifeTaken { .. } => &mut self.tally.taken,
+                _ => continue,
+            };
+            *n = n.saturating_add(1);
+        }
         out.extend_from_slice(scratch);
         let tick = self.sim.tick_count();
         let outcome = match self.sim.needs() {
@@ -270,6 +280,7 @@ impl<S: LockstepSim> Driver<S> {
                 hash: self.sim.state_hash(),
                 ended: outcome.is_some(),
                 outcome,
+                tally: outcome.map(|_| self.tally),
             });
         }
     }
@@ -551,6 +562,7 @@ impl<S: LockstepSim> Lockstep<S> {
                 pending_hash: None,
                 hashes: Vec::new(),
                 live_hashes: Vec::new(),
+                tally: LiveTally::default(),
             },
             base_seq,
             log_end: 0,

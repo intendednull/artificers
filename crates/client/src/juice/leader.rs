@@ -3,7 +3,9 @@
 use super::*;
 
 const FLIGHT_S: f32 = 0.7;
-const WORDS_S: f32 = 1.3;
+const WORDS_S: f32 = 1.6;
+/// The words grow with the arena, but never below what one reads on a phone at arm's length.
+const LEAST_PX: f32 = 17.0;
 /// Cells above the body's centre: over the crown.
 const OVER_HEAD: f32 = 27.0;
 /// A page that catches up shows no more than these.
@@ -37,6 +39,11 @@ impl Juice {
             t.words.into_iter().for_each(|(root, _)| despawn(root));
         }
     }
+}
+
+/// Letters of the words, in logical pixels.
+fn letters(ppc: f32) -> f32 {
+    (7.0 * ppc).max(LEAST_PX).round()
 }
 
 /// Where the life is, in cells: up and over, faster towards the end.
@@ -119,7 +126,7 @@ pub(super) fn track(
         if t.age < FLIGHT_S {
             let k = t.age / FLIGHT_S;
             let at = to_screen(arc(t.from, head, k)).round();
-            let size = (4.0 * ppc).round();
+            let size = (4.0 * ppc).max(7.0).round();
             for (i, e) in t.square.into_iter().flatten().enumerate() {
                 let Ok((mut sprite, mut tf, mut vis)) = squares.get_mut(e) else {
                     continue; // spawned this frame
@@ -141,7 +148,14 @@ pub(super) fn track(
             for e in t.square.take().into_iter().flatten() {
                 commands.entity(e).despawn();
             }
-            spawn_text(&mut commands, WORDS, &font, 7.0 * ppc, t.colors[1], ppc)
+            spawn_text(
+                &mut commands,
+                WORDS,
+                &font,
+                letters(ppc),
+                t.colors[1],
+                ppc.max(1.5),
+            )
         });
         let left = FLIGHT_S + WORDS_S - t.age;
         if left <= 0.0 {
@@ -150,7 +164,8 @@ pub(super) fn track(
         }
         if let Ok((mut tf, mut vis)) = roots.get_mut(root) {
             let rise = (1.0 - left / WORDS_S) * 8.0;
-            let half = Vec2::new(26.0 * ppc, 6.0 * ppc);
+            // The whole line stays on the screen, whoever stands at its edge.
+            let half = Vec2::new(4.0 * letters(ppc), letters(ppc));
             let edge = (rig.view * 0.5 - half).max(Vec2::ZERO);
             let at = to_screen(head - Vec2::new(0.0, 6.0 + rise)).clamp(-edge, edge);
             tf.translation = at.round().extend(Z_TEXT);
@@ -175,6 +190,12 @@ mod tests {
         assert!(arc(from, to, 0.0).distance(from) < 0.01);
         assert!(arc(from, to, 1.0).distance(to) < 0.01);
         assert!(arc(from, to, 0.5).y < to.y, "over the heads on the way");
+    }
+
+    #[test]
+    fn the_words_are_never_smaller_than_a_phone_can_show() {
+        assert_eq!(letters(1.0), LEAST_PX);
+        assert_eq!(letters(4.0), 28.0);
     }
 
     #[test]
