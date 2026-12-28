@@ -478,12 +478,33 @@ fn different_versions_can_be_read_whole_on_the_smallest_phone() {
             .expect("the line");
         let whole = info.size.x <= line.width() + 1. && info.size.y <= line.height() + 1.;
         assert!(whole, "{size} {line:?} is cut, {:?}", info.size);
-        let inside = body.min.x <= line.min.x + 1.
-            && body.min.y <= line.min.y + 1.
-            && line.max.x <= body.max.x + 1.
-            && line.max.y <= body.max.y + 1.;
-        assert!(inside, "{size} {line:?} outside {body:?}");
-        assert!(body.max.y <= size.y, "{size} {body:?}");
+        let mut tags = (app.world_mut()).query::<(&QaTag, &ComputedNode, &UiGlobalTransform)>();
+        let of = |id: ui::ids::FixedId| {
+            (tags.iter(app.world()))
+                .find(|(tag, ..)| tag.0 == id.id())
+                .map(|(_, node, at)| rect(node, at))
+                .unwrap_or_else(|| panic!("{size} no {id:?}"))
+        };
+        let [window, cancel] = [ids::MODAL_P2P_JOIN, ids::BTN_P2P_CANCEL].map(of);
+        assert!(
+            window.contains(line.min) && window.contains(line.max),
+            "{size} {line:?} outside {window:?}"
+        );
+        assert!(
+            window.min.y >= 0. && window.max.y <= size.y,
+            "{size} {window:?}"
+        );
+        // Between the codes, which still show a row to touch, and the button.
+        assert!(body.max.y <= line.min.y, "{size} {line:?} over {body:?}");
+        assert!(
+            line.max.y <= cancel.min.y,
+            "{size} {line:?} over {cancel:?}"
+        );
+        assert!(
+            cancel.max.y <= window.max.y,
+            "{size} {cancel:?} in {window:?}"
+        );
+        assert!(body.height() >= 44., "{size} {body:?}");
     }
 }
 
