@@ -244,6 +244,7 @@ impl MatchView {
             self.shadow.copy_from_slice(cells);
             if replaced {
                 self.restores = self.restores.wrapping_add(1);
+                self.piece_set = sim.piece_set();
                 self.dirty.clear();
                 self.dirty.push(DirtyRect { x: 0, y: 0, w, h });
             }

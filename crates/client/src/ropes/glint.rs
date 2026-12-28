@@ -5,7 +5,7 @@
 //! whether the spell in hand is strong enough, so nothing of it looks like a target. Only the person
 //! who aims has a guide, so nobody else sees it.
 
-use sim::pieces::{Edge, Piece, Set, Support};
+use sim::pieces::{Edge, Mask, Piece, Set, Support};
 use sim::{Cell, MatId, Px};
 
 /// Where the player's own guide lies this frame, in cells. Empty without one.
@@ -115,8 +115,7 @@ impl Shown<'_> {
     /// Beside metal it can't.
     fn softens(&self, s: &Support, i: usize) -> bool {
         let m = &s.strip;
-        let (x, y) = m.position(i);
-        if m.cells[i] == MatId::AIR || self.mat(x, y) != Some(m.cells[i]) {
+        if !self.stands(m, i) {
             return false;
         }
         let (w, at) = (usize::from(m.w), i % usize::from(m.w));
@@ -126,6 +125,37 @@ impl Shown<'_> {
                 !(m.cells[at..].iter().step_by(w)).any(|c| *c == self.metal)
             }
         }
+    }
+
+    /// Whether cell `i` of the map's `m` is still what it was.
+    fn stands(&self, m: &Mask, i: usize) -> bool {
+        let (x, y) = m.position(i);
+        m.cells[i] != MatId::AIR && self.mat(x, y) == Some(m.cells[i])
+    }
+
+    /// Whether the support still joins the piece to its fixed end. What is left of one that was cut
+    /// holds nothing, though the piece may hang on by another.
+    fn carries(&self, p: &Piece, support: usize) -> bool {
+        let Support {
+            strip,
+            anchor,
+            joints,
+        } = &p.supports[support];
+        let mut seen = vec![false; strip.cells.len()];
+        let mut todo: Vec<usize> = (0..strip.cells.len())
+            .filter(|&i| strip.on_edge(i, *anchor))
+            .collect();
+        while let Some(i) = todo.pop() {
+            if !std::mem::replace(&mut seen[i], true) && self.stands(strip, i) {
+                if (joints.iter())
+                    .any(|&(s, b)| usize::from(s) == i && self.stands(&p.body, usize::from(b)))
+                {
+                    return true;
+                }
+                todo.extend(strip.neighbours(i).filter_map(|(x, y)| strip.at(x, y)));
+            }
+        }
+        false
     }
 
     /// The piece and support that the aim meets, the nearest one first.
@@ -159,7 +189,7 @@ impl Shown<'_> {
         };
         through()
             .or_else(stopped)
-            .filter(|&(i, _)| self.hangs(&set.pieces[i]))
+            .filter(|&(i, s)| self.hangs(&set.pieces[i]) && self.carries(&set.pieces[i], s))
     }
 }
 
