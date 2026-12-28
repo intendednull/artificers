@@ -560,10 +560,9 @@ fn sync(
             c.scroll_offsets.remove("dropdown");
         }
         if c.shell.model.combo().is_some() {
-            // The page itself: a dialog on top has none of the row's buttons, and the page stays visible behind it.
-            let page = c.shell.model.view_screen_arc();
-            let compact = page.layout == ui::LayoutMode::CompactTouch;
-            let row = compact.then(|| view::combos::TopRow::plan(&page, usable.max(320.)));
+            let snap = c.shell.snapshot_arc();
+            let compact = snap.layout == ui::LayoutMode::CompactTouch;
+            let row = compact.then(|| view::combos::TopRow::plan(&snap, usable));
             (c.shell.model).fit_use_label(|s| row.as_ref().is_none_or(|r| r.fits(s)));
         }
         let snap = c.shell.snapshot_arc();
