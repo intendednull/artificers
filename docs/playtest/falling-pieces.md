@@ -44,7 +44,7 @@ On the maps of SIM 46 all 48 pieces pass. For 30 of them one cast is enough with
 
 ## What the checks don't show
 
-The search casts without wind and cooldowns, and with nobody shooting back. It shows that a piece can be brought down, not how often players do it in a match.
+The search casts without wind and cooldowns, and with nobody shooting back. The same search was run once by hand in the strongest wind (100) from either side: all 48 pieces still come down with two books. The closest was one of the Orchard's inner fruits, which needed four casts with either book. It shows that a piece can be brought down, not how often players do it in a match.
 
 ## What it costs
 
