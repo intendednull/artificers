@@ -5178,6 +5178,7 @@ pub const GAME_BRIDGE: &str = "__artificers_game";
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod leader_replay;
     mod pick_delivery;
     use super::*;
     use crate::ui_view::core::Core;
