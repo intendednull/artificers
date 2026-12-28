@@ -246,6 +246,12 @@ pub struct UiModel {
     profile: profile::Panel,
     visit: welcome::Visit,
     toasts: Vec<(QaId, String, u32)>,
+    /// The server speaks another version than this page. The Lab says so until the page is reloaded.
+    outdated: bool,
+    /// It refused this page for a room, so no relay room is offered until then.
+    rooms_refused: bool,
+    /// The host can load the page again (`UiEffect::ReloadPage`).
+    pub can_reload: bool,
     pending: Option<(Pending, u32)>,
     /// Submit-time errors (`err.*` → message), cleared when their form changes or closes.
     errs: BTreeMap<QaId, String>,
@@ -328,6 +334,9 @@ impl UiModel {
             visit: Default::default(),
             profile_name: format!("Artificer-{:04}", profile_seed % 10_000),
             toasts: Vec::new(),
+            outdated: false,
+            rooms_refused: false,
+            can_reload: cfg!(target_arch = "wasm32"),
             pending: None,
             errs: BTreeMap::new(),
             last_rejection: None,
@@ -967,8 +976,16 @@ impl UiModel {
         );
     }
 
+    /// Nothing that needs a relay room works any more until the page is loaded again.
+    fn room_refused_for_version(&mut self) {
+        self.outdated = true;
+        self.rooms_refused = true;
+        self.party.follow = None;
+    }
+
     /// Making a room says it in its own window. A page that comes back to its seat has none open.
     fn outdated(&mut self) -> Vec<UiEffect> {
+        self.room_refused_for_version();
         if self.pending() == Some(Pending::Create) {
             let out = self.create_failed();
             self.reject(ids::ERR_CREATE_SERVER_FAILED, OUTDATED);
@@ -1097,6 +1114,9 @@ impl UiModel {
         // Global.
         if *id == ids::BTN_FEEDBACK_OPEN.id() {
             return self.ask_feedback();
+        }
+        if *id == ids::BTN_PAGE_RELOAD.id() {
+            return vec![UiEffect::ReloadPage];
         }
         if *id == ids::BTN_GLOBAL_MUTE.id() {
             self.settings.muted = !self.settings.muted;
@@ -2096,6 +2116,16 @@ impl UiModel {
             });
         for (id, text, _) in &self.toasts {
             v.put(id.clone(), UiNode::new(Role::Toast, text.clone()));
+        }
+        // It stays where the player comes to do something new. Elsewhere it would lie over the controls.
+        if self.outdated && self.screen == Screen::Title && self.modals.is_empty() {
+            v.put(
+                ids::TOAST_LOBBY_OUTDATED,
+                UiNode::new(Role::Toast, OUTDATED),
+            );
+            if self.can_reload {
+                v.put(ids::BTN_PAGE_RELOAD, UiNode::new(Role::Button, "Reload"));
+            }
         }
         // Submit-time errors whose owner is on screen.
         for (id, msg) in &self.errs {
