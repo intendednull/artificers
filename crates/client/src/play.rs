@@ -9645,6 +9645,8 @@ pub(crate) mod tests {
             let mut rule = credit::LiveCredit::default();
             let mut events = Vec::new();
             let mut true_kos = vec![0u32; n];
+            let mut ever: Vec<Option<(u8, u32, u32)>> = vec![None; n];
+            let mut life = vec![0u32; n];
             while !matches!(room.world.needs(), Needs::Finished(_)) {
                 let inputs: Vec<_> = bots.iter_mut().map(|b| b.input(&room, &info)).collect();
                 events.clear();
@@ -9663,9 +9665,27 @@ pub(crate) mod tests {
                         }
                     }
                 }
+                for e in &events { if let SimEvent::Damage { artificer, by: Some(by), amount: 1.., .. } = *e && by.0 != artificer.0 { ever[usize::from(artificer.0)] = Some((by.0, tick, life[usize::from(artificer.0)])); } }
+                let died: Vec<u8> = events.iter().filter_map(|e| match *e { SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => Some(artificer.0), _ => None }).collect();
+                let snap = ever.clone();
+                let lives_then = life.clone();
+                for &d in &died { life[usize::from(d)] += 1; }
                 if falls == 0 { continue; }
                 all += falls;
                 let got: Vec<i32> = (0..n).map(|i| i32::from(room.score.stats[i].kos) - before[i]).collect();
+                if got != want {
+                    for (g, _) in got.iter().zip(&want).enumerate().filter(|(_, (g, w))| g > w) {
+                        let cast_now = events.iter().any(|e| matches!(*e, SimEvent::Cast { artificer, .. } | SimEvent::SwiftCast { artificer, .. } if usize::from(artificer.0) == g));
+                        let hit = died.iter().filter_map(|&d| snap[usize::from(d)].map(|h| (d, h))).find(|(_, h)| usize::from(h.0) == g);
+                        let causes: Vec<_> = events.iter().filter_map(|e| match e { SimEvent::Damage { artificer, cause, by, .. } if died.contains(&artificer.0) => Some(format!("{cause:?} by {by:?}")), SimEvent::RingOut { .. } => Some("ring out".into()), _ => None }).collect();
+                        let why = match hit {
+                            Some((d, h)) if h.2 != lives_then[usize::from(d)] => "earlier life".to_owned(),
+                            Some((_, h)) => format!("same life, {}", if tick - h.1 > 300 { "over 5 s ago" } else { "within 5 s" }),
+                            None => "never hurt them last".to_owned(),
+                        };
+                        println!("CASE {why}, cast that tick {cast_now}, {causes:?}");
+                    }
+                }
                 if got == want { same += falls }
                 else if want.iter().sum::<i32>() < got.iter().sum() { extra += falls }
                 else if want.iter().sum::<i32>() > got.iter().sum() { missing += falls }
