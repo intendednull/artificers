@@ -80,9 +80,10 @@ pub use predict::{MAX_PREDICT_TICKS, PredictedWalk};
 pub use respawn::RespawnSpot;
 pub(crate) use spell::enhancement_grows;
 pub use spell::{
-    CastExtent, CastStats, PowerShare, blast_share, brush_spec, cast_stats, emitter_kind,
-    emitter_stats, fuse_ticks, lasting_turns, near_radius, opening_shot, power_shares,
-    power_values, spell_blast_radius, spell_share, spell_shot_counts,
+    CastExtent, CastStats, PLAIN_THROW, PowerShare, Throw, WALK_SPEED, blast_share, brush_spec,
+    cast_stats, emitter_kind, emitter_stats, fuse_ticks, keep_different_casts, lasting_turns,
+    near_radius, opening_shot, power_shares, power_values, spell_blast_radius, spell_share,
+    spell_shot_counts, throw,
 };
 pub use stroke::{PlannedStroke, plan_stroke};
 

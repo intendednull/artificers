@@ -11,6 +11,8 @@
 //! total, at most an arena diagonal per component of a swept step,
 //! grid-clipped terrain writes and at most two `Conduct` effects per arc.
 
+mod reading;
+pub use reading::{PLAIN_THROW, Throw, WALK_SPEED, keep_different_casts, throw};
 pub(super) mod crossing;
 mod growth;
 mod guide;

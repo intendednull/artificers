@@ -11,10 +11,27 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.44.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
+- **A respawn choice survives a dropped connection.** If the connection cuts right after you pick where to come back, the page now repeats that choice until it's answered, instead of losing it and dropping you in at a random spot after eight seconds.
+- **The match summary and cast log say exactly what they count:** "self-hit: 10" reads the same to everybody, zeros are left out, and the cast log splits damage into "direct" and "indirect," the same way the summary already does.
+- **A friend's status is one word with a small sign,** everywhere it appears: Lab, Anvil, Mirror, Match and the rest. A friend in Practice gets a "join in" button, so people actually find out Practice can be shared.
+- **"Catching up" shows how far along it is,** a percentage, for a returning player and for someone watching alike.
+- **The comparison button in Try combos stays inside its frame** on the narrowest phones, even behind an open dialog; the book's name shortens before anything else does.
 - **Reloading the page returns a player to a Live Trial,** as long as the room still has the trial's start, about its first three minutes: the page replays it (0.6 s for 170 s with six seats, without a picture).
   Before, only the first 30 s worked. Later than that needs a snapshot restore for Live Trials, as the Lab has (backlog).
 - **The relay's memory has a ceiling for everything it keeps:** 161 MiB resident with every pool full (256 MiB machine). Live history is kept in compact pages, 12 MiB for the server and 4 MiB for an address, and the
   oldest pages go first, a Lab's before a trial's. Rooms move to a new server in turn, within 32 MiB on each side, and play on while they wait.
+- **"What did my spell do?" has an answer too.** The Workshop counts "Since this shot: 48", pools and burning included, on phones as well. The match summary says "79 damage, 53 indirect" (pools, fire, falls and the tide that
+  count for you), and the cast log splits every cast the same way: "2 direct + 4 indirect · self-hit: 10 direct". The log counts damage for a player's latest cast, so an older pool can count for a newer one.
+- **A trap goes off in the Workshop's preview:** the dummy walks into it after a moment (`ui_view/testbox/trap.rs`). In Practice it still stands still; walking there needs SIM 45.
+- **Whoever comes back too late reads why:** "It's too late to rejoin this match." While a page catches up, old casts, sounds and messages stay quiet; a hit missed in a drop of up to 3 s is still shown.
+- **While a book is over budget, every spell tab shows its points,** and the message points at them. They go once the book fits. On phones the points stand in place of "Spell 3", so no tab grows
+  (`points_on_the_spell_tabs_fit_every_workshop`). It comes from [the second evening](playtest/second-evening.md): what gets in the way of a spell of one's own.
+- **Liquid opens its choice of material when it is added,** as Element does. It starts as Water, whose jet hits for 5 and whose pool does nothing.
+- **The Workshop's buttons hold their words on the narrowest phones.** At 667 px "Emitters", "Triggers" and "Enhance" ran 1 to 8 px over their frames, and "+ Add" and "All 6" began below the edge. The sign of a filter now
+  stands above its word there, "Save + Duel" has two lines, and four books fit beside the target. Below 575 px of usable width one still swipes for the last books. Rune cards stand two in a row where three have no room for "Emitter 3+5 pts".
+- **No more boxes in explanations.** The top of "a Ball□s arc" has its apostrophe, and a test reads every explanation and names any sign that the font there can't draw.
+- **"Is my new one better?" has an answer.** In Try combos, My spell starts with the saved version beside the one being edited. Orders that are the same cast are gone.
+- **The card says who hits and how hard a hit throws:** "Ball hits 14 · Water hits 5" for rain, where "Peak hit 14" was the Ball's, and "Throws up to 450 px/s", measured against real shots (`crates/content/tests/throws.rs`).
 - **Every waiting spell shows the same hourglass and a number,** "26s" in a Live Trial and "5" in turns, Swift too. In Live a waiting spell looked almost like a ready one. The tooltip and the screen reader's text name the unit.
 - **Three friends' names in the Lab stay readable on a phone;** the third one stood under the Runic Simulator's sign.
 - **The phone's dock names spells so that one knows them.** A name that fits stays whole, a long one takes two lines, and two different names never get the same label. "Eye of the Storm" was "the".
@@ -108,7 +125,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 
 **On top of v0.42.0 in the browser** (same `sim_id`, so no tag; desktop gets it with v0.43.0):
 
-- **You see your party in the Lab.** Every friend has their name overhead in their colour and a short status while they are busy, such as "Crafting". Friends in Practice or a
+- **You see your party in the Lab.** Every friend has their name overhead in their colour and a short status while they are busy, such as "Anvil". Friends in Practice or a
   match, with a hidden tab or offline are named ghosts by the portal; before, a hidden tab made a friend vanish after 30 seconds. The release checks walk three friends through
   it on desktop and phone.
 - **Reloading in a long turn-based match works.** The room sent its whole history at once, and in a match of more than about 250 inputs the relay then closed the connection as too slow, on
@@ -762,6 +779,30 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **The cast log can miss all indirect damage on phones** (2026-12-27). In a real match all 106 points of damage dealt to others were indirect (pools, burning) and none of it reached the log; the explanation for why is correct but wasn't seen on the phone screen it was tested on. Worth a second look at where that explanation shows up on a phone.
+- **Try combos at 568x320 (very low screens): the price line of both cards spills slightly over the bottom edge** (2026-12-27). Cosmetic, outside the phone sizes we usually check.
+- **In the Lab, the "Tap · Runic Anvil" prompt can cover part of a friend's name** standing right next to it (2026-12-27). Cosmetic.
+- **A viewer's "Live Trial · 5 s behind" can wrap onto two lines** beside the lava countdown at 667 px wide (2026-12-27). Cosmetic, doesn't hide anything.
+- **A turned-away player can linger on others' screens** (2026-12-27). About 10 s after Ada's too-late return was refused, Nina's screen still showed Ada with full health and lives. Not checked how long it lasts, or whether it is new.
+- **Restore a Live Trial after its start has gone** (deferred). Keep replay first. A returning player missing history would need a verified snapshot.
+  The match factory needs Live versions of `encode_snapshot` and `restore_snapshot`, the original setup and files, and a contiguous tail from the agreed tick.
+  Add donor capability and decline to a future room protocol. Choose one visible, caught-up seated player with time and upload capacity to spare.
+  Clone at a 120-tick checkpoint, compress off the frame path and pace behind inputs. Earlier medium Wasm measurements took 3.7 ms to serialize and 8.2 ms to compress before cloning.
+  [Six busy seats at 1024×576](perf/2026-12-27-snapshot-size.md) peaked at 653,909 B in SIM 43, 62% of 1 MiB, or 5.2 s at 1 Mbit/s. Recheck late play on a slow phone.
+  Reuse one shared buffer per room, 8 MiB per server and 2 MiB per address or wider IPv6 prefix. Give returning players priority.
+  Bound inflation to 2.5 MiB. Validate the map, rules, seats, tick and majority hash. A duel with only one donor has no independent witness.
+  Mark partial scores and cast history, and disable incomplete replay export. A failed transfer must never reset the match.
+  Later, watchers could reuse a checkpoint after the relay holds its last byte for five seconds, with the same delay on metadata, tail and result.
+  Require a security review and compare play with zero and eight watchers, including a room move and a return at match end.
+- **Keep 180 seconds of history** ([six-seat measurements](https://github.com/intendednull/artificers/actions/runs/52188830797), SIM 44, Rust 1.97.1). With both inputs changing in each bundle, 180 / 240 / 300 s cost 432 / 576 / 720 KiB.
+  That fits 28 / 21 / 17 trials per server and 9 / 7 / 5 per address. A 300 s handoff with a built-in map took 664–672 kB. Older servers refused longer histories.
+  In Chromium at quarter CPU speed, six Tactical seats with extra health and Sudden Death off took 9–16 / 18–27 / 25–37 s to replay 60 / 120 / 170 s, before drawing or networking.
+  Replaying 290 s took 43–58 s. Catching the moving match took 66–70 s on medium and large maps. The small match ended first. Keep Watch at 90 s on phones and 100 s on desktop.
+
+- **Two small things in the Workshop on a phone** (2026-12-27). While a book is being renamed, its button may show the old name until the text field loses focus (`structure_key` leaves out the labels of `tab.craft.book`; found by reading). At 667 px with cutouts, "Paint icon" begins below the edge and takes a swipe.
+- **Coming back after a Live Trial split** (2026-12-27). If the pages of a Live Trial disagree about the world, the room ends it as desynced, without an outcome. A player who returns then finds a lobby and no word about the ending.
+- **Should the top levels of Force do more?** (2026-12-27, a rules question for SIM 45.) Nobody flies faster than 12 px per tick (720 px/s) sideways. An exploding Ball that touches a standing player gives 450 px/s, 540 with one level of
+  Force, 630 with two and 720 with three. Levels four and up cost points and wait and add no speed for a hit from the side, only height and a better throw for slanted or distant hits. A plain Ball starts at 180 and needs 15 levels.
 - **A chain explosion can bury the player it throws** (2026-12-27, SIM 44). In 5 of 36 traced contacts with kegs and powder trails the victim hardly moves: the embers of the same explosion appear inside their body and block the one shove.
   Leaving those embers out was tried (branch `feat/powder-embers`, commit `34418cd2`). All five then fly, but out of what burns: beside a rival, at 40 px, powder fell from 74 to 49 health and powder with lava or acid from 116 and 124 to 49. It needs a way that keeps
   the damage. The rounds stayed the same (7 of 90 duels over on turn one, 343 of 430 knockouts from powder). [All measurements](playtest/sim44-powder.md). In 15 of the 36 a stronger grain also comes one or two frames after the first and is ignored, 2.17 times as strong at worst; counting it would take a stored value.

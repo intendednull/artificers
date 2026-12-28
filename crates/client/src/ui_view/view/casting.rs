@@ -104,7 +104,7 @@ fn dial_name<'a>(
 }
 
 mod names;
-pub(super) use names::name_width;
+pub(super) use names::{clip, name_width};
 
 pub(super) fn short_wait(count: u8, live: bool) -> String {
     if live {

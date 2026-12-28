@@ -129,6 +129,25 @@ impl HudState {
     }
 }
 
+/// Damage and survival anchor every row, even for a player who never cast.
+fn score_line(row: &crate::PostMatchRow) -> String {
+    use std::fmt::Write;
+    let mut line = format!("{}: {} damage", row.name, row.total_damage());
+    if row.env_damage > 0 {
+        let _ = write!(line, ", {} indirect", row.env_damage);
+    }
+    if row.self_damage > 0 {
+        let _ = write!(line, " · {} self-damage", row.self_damage);
+    }
+    if row.kos > 0 {
+        let unit = if row.kos == 1 { "KO" } else { "KOs" };
+        let _ = write!(line, " · {} {unit}", row.kos);
+    }
+    let seconds = row.survived_ticks / sim::TICKS_PER_SECOND;
+    let _ = write!(line, " · survived {seconds} s");
+    line
+}
+
 /// `ember_dart` becomes "Ember Dart".
 fn pretty_id(id: &str) -> String {
     crate::human_id(id)
@@ -1058,13 +1077,12 @@ impl UiModel {
                 .room
                 .as_ref()
                 .is_some_and(|r| r.seat.is_none() && r.lobby.config.mode == sim::MatchMode::Live);
-        let banner = if live_viewer {
+        let progress = f.live.and_then(|l| l.catch_up_percent);
+        let banner = if let Some(percent) = progress {
+            format!("Catching up {percent}%")
+        } else if live_viewer {
             match f.live {
                 None => "Waiting for the 5 s delay…".into(),
-                Some(l) if l.watch_remaining.is_some() => format!(
-                    "Catching up · {} s left",
-                    l.watch_remaining.unwrap_or_default()
-                ),
                 Some(_) => "Live Trial · 5 s behind".into(),
             }
         } else if watching {
@@ -1098,6 +1116,7 @@ impl UiModel {
                 v.put(ids::HUD_TOAST_CALLOUT, UiNode::new(Role::Toast, c.clone()));
             }
         }
+        let sync_banner = progress.is_some() || banner == "Catching up..." || banner == "Syncing…";
         v.put(
             ids::HUD_BANNER_TURN,
             UiNode::new(Role::Hud, "Turn")
@@ -1190,10 +1209,12 @@ impl UiModel {
                 Some(TransportState::Local) | None => "Local".to_owned(),
             }
         };
-        v.put(
-            ids::HUD_NET_TRANSPORT,
-            UiNode::new(Role::Hud, "Network").val(net),
-        );
+        if !sync_banner {
+            v.put(
+                ids::HUD_NET_TRANSPORT,
+                UiNode::new(Role::Hud, "Network").val(net),
+            );
+        }
         if sandbox {
             v.put(
                 ids::BTN_PRACTICE_RETURN_LAB,
@@ -1621,27 +1642,15 @@ impl UiModel {
                     return;
                 }
                 let table = post
-                    .map(|p| {
-                        p.rows
-                            .iter()
-                            .map(|r| {
-                                format!(
-                                    "{}: survived {}s, dealt {}, env {}, self {}, KOs {}",
-                                    r.name,
-                                    r.survived_ticks / sim::TICKS_PER_SECOND,
-                                    r.damage_dealt,
-                                    r.env_damage,
-                                    r.self_damage,
-                                    r.kos
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join("; ")
-                    })
+                    .map(|p| p.rows.iter().map(score_line).collect::<Vec<_>>().join("; "))
                     .unwrap_or_default();
                 v.put(
                     ids::LIST_POST_STATS,
-                    UiNode::new(Role::List, format!("{rows} artificers")).val(table),
+                    UiNode::new(Role::List, format!("{rows} artificers")).val(table).tip_full(
+                        "Indirect damage",
+                        "Pools, fire, falls and even the rising tide can count toward your total. A hazard nobody made can count for the last attacker or the player taking a turn.",
+                        std::iter::empty::<&str>(), std::iter::empty::<&str>(),
+                    ),
                 );
                 let next = self
                     .party_next_room()
@@ -2099,12 +2108,12 @@ mod tests {
         }
         for layout in [crate::LayoutMode::Desktop, crate::LayoutMode::CompactTouch] {
             m.set_layout(layout);
-            for remaining in [Some(14), Some(1), None] {
+            for percent in [Some(0), Some(40), Some(99), None] {
                 m.update(UiAction::HudFacts(Box::new(HudFacts {
                     phase: Some(TurnPhase::Sandbox),
                     active_seat: Some(SeatId(0)),
                     live: Some(crate::HudLive {
-                        watch_remaining: remaining,
+                        catch_up_percent: percent,
                         down_ticks: Some(60),
                         ..Default::default()
                     }),
@@ -2117,9 +2126,9 @@ mod tests {
                     .unwrap();
                 assert_eq!(
                     heading,
-                    remaining.map_or_else(
+                    percent.map_or_else(
                         || "Live Trial · 5 s behind".into(),
-                        |n| format!("Catching up · {n} s left")
+                        |n| format!("Catching up {n}%")
                     )
                 );
                 assert!(s.nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
@@ -2382,10 +2391,7 @@ mod tests {
             s.nodes[&ids::HUD_TIMER_TURN.id()].value.as_deref(),
             Some("—")
         );
-        assert_eq!(
-            s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
-            Some("Syncing...")
-        );
+        assert!(!s.nodes.contains_key(&ids::HUD_NET_TRANSPORT.id()));
 
         // At the same boundary as Sim::live_pick_open the player can
         // choose, even if the jitter buffer is still draining.
@@ -2410,8 +2416,16 @@ mod tests {
             m.view().nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
             Some("Catching up...")
         );
+        m.hud.facts.live.as_mut().unwrap().catch_up_percent = Some(40);
+        let progress = m.view();
+        assert_eq!(
+            progress.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+            Some("Catching up 40%")
+        );
+        assert!(!progress.nodes.contains_key(&ids::HUD_NET_TRANSPORT.id()));
         m.hud.facts.catching_up = false;
         let live = m.hud.facts.live.as_mut().unwrap();
+        live.catch_up_percent = None;
         live.down_ticks = Some(400);
         live.syncing = false;
         live.input_delay_ms = Some(85);
@@ -2500,6 +2514,33 @@ mod tests {
                     Some(clock)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn only_a_player_who_was_in_the_match_is_told_it_is_too_late_to_return() {
+        for started in [false, true] {
+            let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+            let mut lobby = two_player_lobby();
+            lobby.started = started;
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(lobby),
+                seat: Some(SeatId(0)),
+            });
+            m.update(UiAction::JoinFailed(proto::ErrorCode::InProgress));
+            let view = m.view();
+            let (id, expected) = if started {
+                (
+                    ids::TOAST_LOBBY_LATE_RETURN,
+                    "It's too late to rejoin this match.",
+                )
+            } else {
+                (
+                    ids::TOAST_LOBBY_HOST_LEFT,
+                    "The match started while you were away",
+                )
+            };
+            assert_eq!(view.nodes[&id.id()].label, expected);
         }
     }
 
@@ -2930,6 +2971,61 @@ mod tests {
     }
 
     #[test]
+    fn quiet_score_rows_keep_only_damage_and_survival() {
+        let mut row = crate::PostMatchRow {
+            name: "Theo".into(),
+            team: TeamId(0),
+            survived_ticks: 93 * sim::TICKS_PER_SECOND,
+            damage_dealt: 0,
+            env_damage: 0,
+            self_damage: 60,
+            kos: 0,
+        };
+        assert_eq!(
+            super::score_line(&row),
+            "Theo: 0 damage · 60 self-damage · survived 93 s"
+        );
+        row.self_damage = 0;
+        row.survived_ticks = 0;
+        assert_eq!(super::score_line(&row), "Theo: 0 damage · survived 0 s");
+        row.env_damage = 8;
+        row.kos = 2;
+        assert_eq!(
+            super::score_line(&row),
+            "Theo: 8 damage, 8 indirect · 2 KOs · survived 0 s"
+        );
+    }
+
+    #[test]
+    fn the_summary_counts_indirect_damage_once_and_explains_it() {
+        let mut m = local_action_model();
+        m.update(UiAction::MatchOver(Box::new(crate::PostMatchFacts {
+            outcome: Some(sim::Outcome::Win(TeamId(0))),
+            gave_up: false,
+            rows: vec![crate::PostMatchRow {
+                name: "Ash".into(),
+                team: TeamId(0),
+                survived_ticks: 120,
+                damage_dealt: 26,
+                env_damage: 53,
+                self_damage: 10,
+                kos: 1,
+            }],
+            highlight: None,
+            cast_log: Vec::new(),
+            has_replay: false,
+        })));
+        let snap = m.view();
+        let stats = &snap.nodes[&ids::LIST_POST_STATS.id()];
+        assert_eq!(
+            stats.value.as_deref(),
+            Some("Ash: 79 damage, 53 indirect · 10 self-damage · 1 KO · survived 2 s")
+        );
+        let tip = stats.tooltip.as_ref().unwrap();
+        assert!(tip.summary.contains("rising tide") && tip.summary.contains("last attacker"));
+    }
+
+    #[test]
     fn post_match_rematch_handles_local_relay_forfeit_and_p2p_guest() {
         use crate::{PostMatchFacts, RoomTransport, UiEffect};
         use proto::LobbyOp;
@@ -3255,10 +3351,7 @@ mod tests {
             s.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
             Some("Catching up...")
         );
-        assert_eq!(
-            s.nodes[&ids::HUD_NET_TRANSPORT.id()].value.as_deref(),
-            Some("Syncing...")
-        );
+        assert!(!s.nodes.contains_key(&ids::HUD_NET_TRANSPORT.id()));
         assert!(!s.nodes.contains_key(&ids::HUD_TOAST_CALLOUT.id()));
         assert!(!s.nodes[&ids::BTN_HUD_SPELL.at(0).unwrap()].enabled);
         assert!(!s.nodes[&ids::BTN_HUD_UTILITY.id()].enabled);

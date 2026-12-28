@@ -205,10 +205,27 @@ pub fn spawn_cast_log_panel<'a>(
     } else {
         t.body_font(0.85)
     };
-    let line_font = if compact {
-        t.body_font_px(12.0)
+    let px = if compact { 11. } else { 14. };
+    let line_font = t.body_font_px(px);
+    // The widths inside the panel and its parent, in 11 px body type.
+    let width = match (is_post, compact) {
+        (true, _) => {
+            super::layout::modal_width_for("modal.post_match", ctx.layout, ctx.usable_viewport().x)
+                - if compact {
+                    36.
+                } else {
+                    // Its explanation opens over the right end.
+                    30. + super::tooltip::LOG_MARGIN
+                }
+        }
+        (false, true) => 260. - 26.,
+        (false, false) => ctx.usable_viewport().x * 0.30 - 40.,
+    };
+    let room = (width - 5.) * 11. / px;
+    let replay_rows = if is_post {
+        Vec::new()
     } else {
-        t.body_font_px(14.0)
+        ctx.replay.visible_casts()
     };
     let body = n.value.as_deref().unwrap_or("No casts recorded.");
     e.with_children(|col| {
@@ -217,7 +234,16 @@ pub fn spawn_cast_log_panel<'a>(
             header_font,
             TextColor(t.brass_bright),
         ));
-        for line in body.lines() {
+        for (i, line) in body.lines().enumerate() {
+            let entry = if is_post {
+                ctx.replay.post_cast_log.get(i)
+            } else {
+                replay_rows.get(i).copied()
+            };
+            let shown = entry.map_or_else(
+                || line.to_owned(),
+                |cast| super::view::fit_cast(cast, line, room),
+            );
             let color = if line.contains(" KO") {
                 t.crimson
             } else if line.contains("ULT") {
@@ -230,7 +256,7 @@ pub fn spawn_cast_log_panel<'a>(
                 t.parchment
             };
             col.spawn((
-                Text::new(line.to_owned()),
+                Text::new(shown),
                 line_font.clone(),
                 TextColor(color),
                 Node {
