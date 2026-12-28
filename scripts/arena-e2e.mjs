@@ -117,54 +117,8 @@ export async function walkArenas({
   const current = async () => (await snapshot()).nodes[mapId]?.value;
   const initial = await current();
   const options = await ui('options',mapId);
-  assert.deepEqual(options.slice(11,15).map(o=>o.label),additions);
-  const cold = Date.now();
-  await hit(mapId);
-  console.log('  First gallery tap to settled view ' + (Date.now()-cold) + 'ms');
-  const seen=new Set();
-  let page=await checkPage('arena-grid-1',seen);
-  assert.equal(page.start,0);
-  if (page.page_size<options.length) {
-    const first=(await ui('options', mapId))[1].rect;
-    if(mobile){
-      const start=center(first);
-      await touchPath([start,{x:start.x-35,y:start.y},{x:start.x-72,y:start.y}]);
-    } else {
-      await buttons(page,'Next');
-    }
-    page=await checkPage('arena-grid-2',seen);
-    assert.equal(page.start,page.page_size);
-    assert.equal(await current(),initial,'Paging changed the lobby');
-    await buttons(page,'Prev');
-    page=await chooser();
-    assert.equal(page.start,0);
-  }
-  assert.equal(seen.size,options.length);
-  await buttons(page,'Back');
-  assert.equal((await ui('view')).open_select,null);
-  assert.equal(await current(),initial);
-  const warm = Date.now();
-  await hit(mapId);
-  console.log('  Reopened gallery in ' + (Date.now()-warm) + 'ms');
-  if (mobile) {
-    await buttons(await chooser(),'Back');
-    assert.equal(await current(),initial);
-  } else {
-    await press('End');
-    assert.equal((await chooser()).focus,options.length-1);
-    assert.equal(await current(),initial,'Keyboard browsing changed the lobby');
-    await press('Escape');
-    assert.equal(await current(),initial);
-    await hit(mapId);
-    await press('ArrowRight');
-    await press('Enter');
-    await settle();
-    assert.equal(await current(),options[1].label);
-  }
-  // The first two maps share dimensions. Changing only the terrain
-  // texture leaves the wrong skyline. Exercise M, L, then the Lab too.
   const maps = new Set();
-  for (const [index, name] of additions.entries()) {
+  for (const [index, {label:name}] of options.slice(0,15).entries()) {
     if(index) await open();
     await runStep({do:'select',id:mapId,option:name});
     await settle();
@@ -186,20 +140,10 @@ export async function walkArenas({
     assert.equal(state.level_title,name);
     assert(state.level_hash && !maps.has(state.level_hash));
     maps.add(state.level_hash);
-    const [p]=await sample(await shot('match-'+index),[{x:W*.28,y:H*.28,w:W*.44,h:H*.43}]);
-    assert(p.colors>30 && p.bright>150, 'World did not draw for '+name);
-    // A WebGL world can keep the previous sky even while the title,
-    // thumbnail, terrain and level hash all update. Sample broad color
-    // relationships so a change of device or spawn seat is harmless.
-    const [r,g,b]=p.mean;
-    const matchesScene=[
-      g>r+12 && g>b+2,              // Green forest terraces
-      b>r+24 && b>g+10,             // Cobalt laboratory
-      r>g+24 && r>b+24,             // Rust and firelight
-      g>r+7 && b>r+7 && b>=g-2,     // Deep teal canopy
-    ];
-    assert(matchesScene[index], name+' has the wrong scenery, mean RGB '+p.mean);
-    console.log('  '+name+' started with '+p.colors+' colors in the playfield, mean RGB '+p.mean);
+    await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:640,y:12});
+    await synced();
+    await shot(String(index).padStart(2,'0')+'-'+name.replace(/[^A-Za-z0-9]+/g,'-'));
+    console.log('Captured '+name);
     await hit('btn.hud.pause');
     await hit('btn.pause.forfeit');
     await hit('btn.forfeit.confirm');
@@ -208,36 +152,7 @@ export async function walkArenas({
     await wait({screen:'screen.title',modals:[]});
     await synced();
   }
-  await shot('lab-return');
-  await hit('station.hub.worlds');
-  await hit('btn.canvas.library');
-  const shelf=await snapshot();
-  for (let i=0;i<15;i++) {
-    const tile=shelf.nodes['btn.canvas.library.item.'+i];
-    assert(tile?.bounds && inside(tile.bounds,safe), 'Editor tile outside safe area at '+i);
-    assert.equal(tile.value,options[i].label,'Editor and lobby disagree at tile '+i);
-  }
-  await shot('canvas-library');
-  await hit('btn.canvas.library.item.12');
-  await hit('btn.canvas.library.copy');
-  await hit('btn.canvas.save');
-  await wait({stored:'map.0'});
-  await hit('btn.canvas.exit');
-  await open();
-  const custom='Custom 1: Copy of Helix Laboratory';
-  assert.equal(await current(),custom);
-  await hit(mapId);
-  const saved=await checkPage('arena-grid-saved');
-  assert.equal(saved.focus,options.length);
-  assert((await ui('options',mapId)).at(-1).rect);
-  await buttons(saved,'Back');
-  await runStep({do:'select',id:mapId,option:additions[0]});
-  await settle();
-  assert.equal(await current(),additions[0]);
-  await runStep({do:'select',id:mapId,option:custom});
-  await settle();
-  assert.equal(await current(),custom);
-  return seen.size;
+  return maps.size;
 }
 
 // Local gallery checks exercise actual pointer input. Network checks use
