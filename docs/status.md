@@ -796,6 +796,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **What else may stop a page the first time it is drawn** (2026-12-27, from reading, not measured). The mist overlay's warm-up counts frames without asking whether its pipeline exists or the page is visible. Two parts of the world shader first run during play:
+  the full lava tide (`FEAT_FULL_TIDE`, at the first Sudden Death) and the look of fire that waits while somebody aims (`FEAT_WAITING_FIRE`). The recording that found the mist's stop would show these too.
 - **The cast log can miss all indirect damage on phones** (2026-12-27). In a real match all 106 points of damage dealt to others were indirect (pools, burning) and none of it reached the log; the explanation for why is correct but wasn't seen on the phone screen it was tested on. Worth a second look at where that explanation shows up on a phone.
 - **Try combos at 568x320 (very low screens): the price line of both cards spills slightly over the bottom edge** (2026-12-27). Cosmetic, outside the phone sizes we usually check.
 - **In the Lab, the "Tap · Runic Anvil" prompt can cover part of a friend's name** standing right next to it (2026-12-27). Cosmetic.
