@@ -27,3 +27,16 @@ Open room snapshots also pin the level hash outside the compressed world. Restor
 Run `cargo nextest run -p content --test falling_pieces` for the plateaus, hazards, simultaneous drops, cell counts, spawn changes, hash comparison and size limits. The all-supports test cuts the strips and compares events and hashes after a restore. `cargo nextest run -p sim sim::rig` checks motion bounds, the tide and respawn clearance. The agent's `falling_pieces` test covers both Live bots and Tactical in turns. The audio test `supports_lost_together_give_one_immediate_creak` uses a silent backend.
 
 `cargo nextest run -p harness --example falling_rig` plays a deliberate cut, a fire and a ride on Gallows Bridges, the Foundry bell, the Catacombs baths and a falling Orchard fruit, and verifies each replay. To inspect one in the viewer, use `cargo run --release -p harness --example falling_rig -- ride ride.artreplay`, substituting `cut`, `burn`, `bell`, `baths` or `fruit` for the other shots.
+
+## What it costs
+
+`scripts/piece-cost.mjs` compares two builds of the `piece_cost` example in Chromium at a quarter of the CPU speed: six seats in a Live Trial, standing still, every support of a map cut in the same tick, then 240 ticks, eight timed passes. It times the simulation only, not drawing or spells. The median over the passes for each tick, slowest tick of a map, measured on 27 December 2026 on a busy desktop:
+
+| Map | Slowest tick |
+| :-- | --: |
+| The Belltower Foundry, bell and four lamps | 5.6 ms |
+| The Acid Catacombs, five baths | 4.1 ms |
+| Volcanic Forge | 3.0 ms |
+| the other nine | 0.8 to 2.1 ms |
+
+Before the pieces, no map took more than 0.7 ms after the same cuts. In a single pass a tick can take longer: up to 15 ms was seen once, in three runs, and did not come back at that tick. Pieces that hang cost up to 0.11 ms per tick. Loading takes about 0.1 to 0.2 s longer, once.
