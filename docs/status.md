@@ -9,6 +9,16 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**The browser update after that one, not released yet** (same `sim_id` and protocol, so no tag; desktop gets it with the next version):
+
+- **Ropes that can be cut look like rope.** What holds 32 of the 48 hanging pieces is drawn as pale twisted hemp with loose fibres. In the Foundry it had been a few dark brown pixels between gold links. Beams, posts, metal, loose wood and what players build keep their look, and a rope still burns, breaks and falls as before.
+- **A hanging piece answers to the aim.** When a player's own aim touches a rope or something else soft that holds a piece up, light runs along it once and a thin pale line shows what hangs there. It appears only after the player has moved the aim, pulled or charged in that turn, and nobody else sees it.
+  It doesn't say that the spell is strong enough. The two lower oil vials on Gallows Bridges don't answer: they hang from metal.
+- **A room sends its state only when something in it has changed.**
+- **For developers:** a release with a new simulation or new content must raise the protocol number; a test asks for it (`crates/harness/tests/versions.rs`).
+- **Cost of the ropes and the glint:** 0.3 to 0.9 ms more per picture, of about 31 ms, at 640x360 in Chromium slowed down to a sixth, old and new page in turns on one runner. The world stood still, without a fight.
+- **Checks:** each part was reviewed by Gemini 4 Neon. The full checks and the play-through of all parts together are still to come. Not tested: real phones and other browsers than Chromium.
+
 **On top of v0.46.0 in the browser and on the server** (same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
 - **Whoever gives up online hears how the match ends, in a Live Trial too.** The summary says "You gave up · the match goes on" and offers Keep watching, and the real result follows. Before, a Live Trial left the room at once, and that line stayed for good.
