@@ -544,6 +544,7 @@ fn the_winner_fits_the_bar_of_a_finished_replay() {
             ..default()
         };
         (c.shell.model).update(UiAction::ReplayFacts(Box::new(facts)));
+        (c.shell.model).update(UiAction::Click(ids::BTN_REPLAY_TOGGLE_LOG.id()));
         core::with(|core| *core = c);
         let mut app = phone(size, safe);
         for _ in 0..4 {
@@ -553,11 +554,19 @@ fn the_winner_fits_the_bar_of_a_finished_replay() {
         let bar = bounds[&ids::READOUT_REPLAY_STATUS.id()];
         let at = format!("{size} cut {side}: {bar:?}");
         println!("{at}");
-        assert!(bar.w > 60 && bar.x >= side as i32 && bar.y >= 0, "{at}");
+        // Not a narrow column beside the buttons.
+        assert!(bar.w > 100 && bar.x >= side as i32 && bar.y >= 0, "{at}");
         assert!(bar.y + bar.h <= size.y as i32 / 4, "{at}");
+        // Neither the words nor the buttons reach the cast log, which opens below them.
+        let log = bounds[&ids::PANEL_REPLAY_CAST_LOG.id()];
+        assert!(!overlap(bar, log), "{at} over the log {log:?}");
         for (id, b) in &bounds {
             if id.as_str().starts_with("btn.") {
                 assert!(!overlap(bar, *b), "{at} over {id:?} {b:?}");
+                assert!(
+                    !overlap(log, *b) || id == &ids::BTN_REPLAY_LOG_FILTER.id(),
+                    "{at} log {log:?}, {id:?} {b:?}"
+                );
                 assert!(b.x + b.w <= (size.x - side) as i32, "{at} {id:?} {b:?}");
             }
         }

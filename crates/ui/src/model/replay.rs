@@ -353,7 +353,10 @@ impl UiModel {
         };
         v.put(
             ids::READOUT_REPLAY_STATUS,
-            UiNode::new(Role::Readout, heading).val(status),
+            UiNode::new(Role::Readout, heading)
+                .val(status)
+                // The winner is drawn brighter than what was cast last.
+                .sel(playable && f.finished && f.winner.is_some()),
         );
         if !playable {
             v.put(

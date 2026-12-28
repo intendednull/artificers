@@ -231,6 +231,42 @@ fn watching_controls_work_in_both_layouts() {
     }
 }
 
+/// The end of a trial by the leader's rules, which says how it was decided.
+fn a_decided_trial(layout: LayoutMode) -> Coverage {
+    use ui::UiAction;
+    use ui::shell::RoomService;
+    let mut shell = ui::shell::HeadlessShell::stub();
+    shell.set_layout(layout);
+    let mut cov = Coverage::default();
+    let m = &mut shell.model;
+    let mut rooms = ui::shell::LoopbackRooms::new(proto::BlobHash(1));
+    let mut lobby = rooms
+        .join(&proto::RoomCode("234567".into()), "Bo")
+        .into_iter()
+        .find_map(|a| match a {
+            UiAction::RoomJoined { lobby, .. } => Some(lobby),
+            _ => None,
+        })
+        .unwrap();
+    lobby.started = true;
+    let seat = Some(sim::SeatId(0));
+    m.update(UiAction::RoomJoined { lobby, seat });
+    let why = "The Art of Waiting: Mara hit nobody, and Nina fell last at 1:59";
+    m.update(UiAction::MatchOver(Box::new(ui::PostMatchFacts {
+        outcome: Some(sim::Outcome::Win(sim::TeamId(0))),
+        gave_up: false,
+        rows: Vec::new(),
+        highlight: None,
+        why: Some(why.into()),
+        cast_log: Vec::new(),
+        has_replay: false,
+    })));
+    let end = m.view();
+    cov.observe(&end);
+    assert_eq!(end.nodes[&ui::ids::READOUT_POST_WHY.id()].label, why);
+    cov
+}
+
 fn watching(layout: LayoutMode) -> Coverage {
     use ui::ids::*;
     use ui::shell::RoomService;
@@ -309,6 +345,7 @@ fn suites_pass_headless() {
     let mut cov = first_visits(LayoutMode::Desktop);
     cov.merge(&emitter_workshop(LayoutMode::Desktop));
     cov.merge(&watching(LayoutMode::Desktop));
+    cov.merge(&a_decided_trial(LayoutMode::Desktop));
     cov.merge(&long_codex(LayoutMode::Desktop));
     let mut failures = Vec::new();
     for (path, suite) in &all {
@@ -363,6 +400,7 @@ fn mobile_suites_pass_headless() {
     let mut cov = first_visits(LayoutMode::CompactTouch);
     cov.merge(&emitter_workshop(LayoutMode::CompactTouch));
     cov.merge(&watching(LayoutMode::CompactTouch));
+    cov.merge(&a_decided_trial(LayoutMode::CompactTouch));
     cov.merge(&long_codex(LayoutMode::CompactTouch));
     let mut failures = Vec::new();
     for (path, suite) in &all {
