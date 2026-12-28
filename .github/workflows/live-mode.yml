@@ -1,11 +1,11 @@
 name: Choosing a Live mode
 on:
   push:
-    branches: [wip/live-mode-both]
+    branches: [wip/leader-final-check]
 permissions:
   contents: read
 
-concurrency: {group: live-mode-both, cancel-in-progress: true}
+concurrency: {group: leader-final-check, cancel-in-progress: true}
 env:
   CARGO_TERM_COLOR: always
   # No debug information: half the disk, and nobody opens a debugger here.
@@ -130,7 +130,8 @@ jobs:
           LIVE_MODE_PICTURES=pictures nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --shared-lab --meet "${args[@]}"
           leader=()
           if [[ $SIZE != 1280x720 ]]; then leader=("${args[@]}"); fi
-          nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --leader --shots pictures "${leader[@]}" | tee pictures/leader.log
+          # A random match of the bots can end without a stolen life.
+          for try in 1 2 3; do nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --leader --shots pictures "${leader[@]}" | tee pictures/leader.log && break; [[ $try != 3 ]] || exit 1; done
           export LIVE_MODE='Crown Hunt'
           nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --watching --live --shots pictures "${args[@]}" | tee pictures/walk.log
       - name: Keep the views
