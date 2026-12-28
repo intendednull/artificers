@@ -1,11 +1,6 @@
 [
  {
-  "story": "a45barone",
-  "run": 52248091612,
-  "commit": "672a392dac917d7a462133a54646b7dcb4f1267c"
- },
- {
-  "story": "a45barswap",
+  "story": "a45phone",
   "run": 52248091612,
   "commit": "672a392dac917d7a462133a54646b7dcb4f1267c"
  }
