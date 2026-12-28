@@ -97,7 +97,7 @@ pub struct HudState {
     armed: CastSelection,
     selection_revision: u64,
     cheatsheet: bool,
-    post: Option<PostMatchFacts>,
+    pub(super) post: Option<PostMatchFacts>,
     pub(super) readout: Option<String>,
     no_cooldowns: bool,
     paint_mat: u8,
