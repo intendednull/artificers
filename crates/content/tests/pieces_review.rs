@@ -470,7 +470,7 @@ fn ropes(id: &str) {
             for step in 1..4 {
                 let mut s = world(id);
                 if m.h >= m.w || matches!(a.anchor, sim::pieces::Edge::Top | sim::pieces::Edge::Bottom) { fill(&mut s, m.x, m.y + m.h * step / 4, m.w, 1, 0); } else { fill(&mut s, m.x + m.w * step / 4, m.y, 1, m.h, 0); }
-                for _ in 0..200 { tick(&mut s); s.check_cells().unwrap(); s.check_actors().unwrap(); }
+                for k in 0..200 { tick(&mut s); s.check_cells().unwrap(); s.check_actors().unwrap(); if k % 3 == 0 && s.piece_counts()[1] > 0 { assert!(Sim::restore(tables(), &s.snapshot()).is_ok(), "{id} {k}"); } }
                 n += 1;
                 let f = afloat_at(&s, &masks);
                 if f.0 >= 3 || s.piece_counts()[1] > 0 { bad.push((k, j, step, f.0, f.1, s.piece_counts())); }
@@ -503,3 +503,51 @@ fn ropes_gallows_bridges() { ropes("gallows_bridges"); }
 fn ropes_drowned_apothecary() { ropes("drowned_apothecary"); }
 #[test]
 fn ropes_frozen_reliquary() { ropes("frozen_reliquary"); }
+
+/// Every map on fire and leaking: whatever state that reaches must restore.
+fn blaze(id: &str) {
+    let t = tables();
+    let key = level(id).to_sim().piece_set.unwrap();
+    let set = t.piece_sets.iter().find(|s| s.level == key).unwrap();
+    let (mut n, mut fell) = (0, 0);
+    for round in 0..4u16 {
+        let mut s = world(id);
+        for (k, p) in set.pieces.iter().enumerate() {
+            let m = &p.body;
+            // A slanted cut, a hole and fire, differently on each round.
+            for y in 0..m.h { let x = (y * (round + 1) / 2 + k as u16 * 3 + round * 7) % m.w; s.paint_cell(m.x + x, m.y + y, MatId(if round % 2 == 0 { 0 } else { 26 })); }
+            fill(&mut s, m.x, m.y.saturating_sub(2), m.w, 2, 26);
+            for a in &p.supports { let q = &a.strip; let y = q.y + (q.h * (round + 1)) / 5; if round != 1 { for x in q.x..q.x + q.w { s.paint_cell(x, y, MatId(0)); } } }
+        }
+        for k in 0..400 {
+            tick(&mut s);
+            if s.piece_counts()[1] > 0 || k % 40 == 0 { assert!(Sim::restore(t.clone(), &s.snapshot()).is_ok(), "{id} round {round} tick {k}"); n += 1; }
+        }
+        fell += s.piece_counts()[2];
+    }
+    println!("blaze {id}: {n} restores, {fell} spent");
+}
+#[test]
+fn blaze_powder_mill() { blaze("powder_mill"); }
+#[test]
+fn blaze_crystal_conduit() { blaze("crystal_conduit"); }
+#[test]
+fn blaze_alchemists_cistern() { blaze("alchemists_cistern"); }
+#[test]
+fn blaze_volcanic_forge() { blaze("volcanic_forge"); }
+#[test]
+fn blaze_acid_catacombs() { blaze("acid_catacombs"); }
+#[test]
+fn blaze_skyforge_aqueducts() { blaze("skyforge_aqueducts"); }
+#[test]
+fn blaze_obsidian_spire() { blaze("obsidian_spire"); }
+#[test]
+fn blaze_belltower_foundry() { blaze("belltower_foundry"); }
+#[test]
+fn blaze_sunken_orchard() { blaze("sunken_orchard"); }
+#[test]
+fn blaze_gallows_bridges() { blaze("gallows_bridges"); }
+#[test]
+fn blaze_drowned_apothecary() { blaze("drowned_apothecary"); }
+#[test]
+fn blaze_frozen_reliquary() { blaze("frozen_reliquary"); }
