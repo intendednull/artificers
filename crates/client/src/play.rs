@@ -3049,15 +3049,17 @@ impl Net {
                 }
             })
             .collect();
-        // Only offer a replay the local page holds whole AND that reached a real result. A
-        // player (or a viewer who followed from the Start) has the complete log; a session
-        // restored mid-match from a donor snapshot, or one past the replay file's entry cap, is
-        // partial. A desync (no trustworthy result — e.g. a slow viewer cut off at the delay
-        // deadline, or a mid-trial minority ejection) ends the match without an outcome, so it is
-        // not a whole replay either.
+        // The stricter whole-and-finished rule is new, and applies to Live Trials only — the one
+        // mode whose log is compacted and whose viewers/snapshots can hold a partial recording.
+        // Turn-Based is unchanged: a match that ended in a desync stays saveable as it is today.
+        // For Live: offer a replay only if the page holds the whole log (a player, or a viewer
+        // who followed from the Start — not a snapshot restore or a run past the file's cap) AND
+        // the match reached a real result (a desync — a slow viewer cut off at the delay
+        // deadline, or a mid-trial minority ejection — has no outcome and is not offered).
         let has_replay = self.recorded_start.borrow().is_some()
             && self.session.lockstep().is_some_and(|l| {
-                l.outcome().is_some() && l.desync().is_none() && l.recording_complete()
+                !l.is_live()
+                    || (l.outcome().is_some() && l.desync().is_none() && l.recording_complete())
             });
         let highlight = Some(highlight(&rows, &cast_log));
         Some(PostMatchFacts {
@@ -3079,10 +3081,12 @@ impl Net {
         // Zero budget cannot tick the world or consume another input. Lockstep
         // still withholds unconfirmed, speculative hashes.
         ls.advance(0, &mut Vec::new());
-        // Save a replay only for a match that reached a real result with the whole log from the
-        // Start. A desync (no trustworthy result) or an unfinished/partial recording is not a
-        // whole replay. A player, or a viewer who followed from the Start, has the complete log.
-        if !(ls.outcome().is_some() && ls.desync().is_none() && ls.recording_complete()) {
+        // Live Trials only: save a replay only for a match that reached a real result with the
+        // whole log from the Start — a desync (no trustworthy result) or a partial recording is
+        // not a whole replay. Turn-Based is unchanged (a desync match stays saveable as today).
+        if ls.is_live()
+            && !(ls.outcome().is_some() && ls.desync().is_none() && ls.recording_complete())
+        {
             return;
         }
         let Some(m) = self.m.as_ref() else {
@@ -6173,10 +6177,10 @@ pub(crate) mod tests {
             !file.replay.log.is_empty(),
             "the saved replay must carry the live bundle log"
         );
-        // Round-trip through the real share-code codec (save, encode, decode, validate).
-        let code = crate::replay::encode_replay_code(&file).expect("encode replay code");
-        let file =
-            crate::replay::decode_replay_code(&code, &host.tables).expect("decode replay code");
+        // Round-trip through the real replay-file codec (save, encode, decode, validate).
+        let bytes = net::replay::encode_replay_file(&file).expect("encode replay file");
+        let file = net::replay::decode_replay_file(&bytes, &mut |_h, _d| Ok(()))
+            .expect("decode replay file");
         let sim = crate::replay::build_sim_for_replay(&file.replay, &host.tables).unwrap();
         let mut viewer =
             net::replay::ReplayPlayer::new(file, sim, net::replay::KeyframeBudget::Desktop);
@@ -6291,9 +6295,9 @@ pub(crate) mod tests {
             "a complete reload recording must be saved as a replay"
         );
         let file = crate::replay::latest_for_test();
-        let code = crate::replay::encode_replay_code(&file).expect("encode replay code");
-        let file =
-            crate::replay::decode_replay_code(&code, &reloaded.tables).expect("decode replay code");
+        let bytes = net::replay::encode_replay_file(&file).expect("encode replay file");
+        let file = net::replay::decode_replay_file(&bytes, &mut |_h, _d| Ok(()))
+            .expect("decode replay file");
         let sim = crate::replay::build_sim_for_replay(&file.replay, &reloaded.tables).unwrap();
         let mut viewer =
             net::replay::ReplayPlayer::new(file, sim, net::replay::KeyframeBudget::Desktop);
@@ -6302,6 +6306,79 @@ pub(crate) mod tests {
             viewer.seek(end).unwrap(),
             end,
             "the reloaded player's saved replay plays every tick to the end"
+        );
+    }
+
+    /// A Live Trial that ends in a desync (no trustworthy result) is never offered or saved as a
+    /// replay, even though the page holds the whole log from the Start.
+    #[test]
+    fn a_live_desync_is_not_offered_or_saved() {
+        let (mut room_host, mut host, mut guest) =
+            live_trial_room_with("RPLYDSY", Some(900), &[], None);
+        let mut now = wall_ms();
+        let (mut a, mut b) = (HumanFrame::default(), HumanFrame::default());
+        for _ in 0..200 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.session.lockstep().map_or(0, |l| l.sim().tick_count()) >= 40 {
+                break;
+            }
+        }
+        // The trial falls apart: a desync, with no outcome.
+        host.session.lockstep_mut().unwrap().on_desync(0);
+        assert!(host.finished(), "a desync finishes the match");
+        assert!(
+            host.session.lockstep().unwrap().outcome().is_none(),
+            "a desync has no result"
+        );
+        assert!(
+            host.session.lockstep().unwrap().recording_complete(),
+            "the page still holds the whole log from the Start"
+        );
+        assert!(
+            !host.post_match().is_some_and(|p| p.has_replay),
+            "a Live desync must not be offered as a replay"
+        );
+        host.record_completed_replay();
+        assert!(
+            !crate::replay::has_latest_replay(),
+            "a Live desync must not be saved"
+        );
+    }
+
+    /// Turn-Based is untouched by the Live replay rules: a match that ended in a desync still
+    /// saves and offers a replay, exactly as it does today.
+    #[test]
+    fn a_turn_based_desync_still_saves_a_replay() {
+        let mut c = Core::new();
+        quick_duel(&mut c, 0);
+        for _ in 0..400 {
+            c.tick(40);
+            if with_net(|n| n.session.lockstep().map_or(0, |l| l.sim().tick_count())).unwrap_or(0)
+                >= 30
+            {
+                break;
+            }
+        }
+        with_net(|n| {
+            assert!(!n.is_live_match(), "quick_duel is a Turn-Based match");
+            n.session.lockstep_mut().unwrap().on_desync(0);
+            assert!(n.session.lockstep().unwrap().desync().is_some());
+            assert!(n.finished(), "a desync finishes the match");
+            assert!(
+                n.post_match().is_some_and(|p| p.has_replay),
+                "a Turn-Based desync still offers a replay, as today"
+            );
+            n.record_completed_replay();
+        })
+        .unwrap();
+        assert!(
+            crate::replay::has_latest_replay(),
+            "a Turn-Based desync replay is still saved, unchanged from today"
         );
     }
 
