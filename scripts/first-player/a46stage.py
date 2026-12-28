@@ -9,7 +9,7 @@ for _ in range(4): mara.click('btn.lobby.add_bot'); mara.send(op='wait',ms=900)
 start(mara,nina)
 def roll(p,first=lambda:None):
     first()
-    for k in range(3): p.send(op='film',name=f'roll-{k:02d}',ms=11000,every=60,timeout_ms=60000)
+    for k in range(4): p.send(op='film',name=f'roll-{k:02d}',ms=11000,every=60,timeout_ms=60000)
 def watch():
     ada.click('btn.craft.cancel'); ada.until(lambda h,u:'btn.party.watch' in u,30) or ada.problem('is not offered to watch'); ada.click('btn.party.watch'); ada.until(lambda h,u:'match_hud' in h['screen'],40) or ada.problem('sees no match')
 R=[Thread(target=roll,args=(nina,)),Thread(target=roll,args=(ada,watch))]; [t.start() for t in R]

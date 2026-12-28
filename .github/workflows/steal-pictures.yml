@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        v: [{tag: old, commit: c8fb215f29dd1e3d76bd872c92bff64edda3a926}, {tag: new, commit: 1fe2b9e30226b169569264dbbaff9f92d1b7e3b2}]
+        v: [{tag: old, commit: e551448c37eccee8bbe369df8d5e8a0d87cefb05}, {tag: new, commit: c2543cece557ee3fc72f75919eae19a3c7c0e9e2}]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,3 +84,25 @@ jobs:
           name: films-${{ matrix.tag }}
           path: films
           retention-days: 1
+
+  clippy:
+    name: Clippy
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ea1a5b1fd85b396d9f040ae80b4aff672e1673ab
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - name: Clippy and format
+        shell: bash
+        env:
+          CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          nix develop --command cargo fmt --all --check
+          nix develop --command cargo clippy -p client --all-targets -- -D warnings
