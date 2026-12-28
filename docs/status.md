@@ -9,7 +9,7 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**SIM 46, room protocol 11** is assembled and has passed the full checks. It isn't released yet. The rules are in [the design](creative-design.md), sections 1 and 2.5.
+**v0.46.0 (SIM 46, protocol 11)** was released on 2026-12-28: a second way to play a Live Trial, and softer links for what hangs. The rules are in [the design](creative-design.md), sections 1 and 2.5.
 
 - **A second way to play a Live Trial, chosen by the host** (working name "Crown Hunt"; the name stands in one place, `WORDS` in `crates/ui/src/model/live_mode.rs`). Everybody has three lives. With three or more players, whoever is ahead wears a crown, and a rival with fewer lives
   who knocks them out takes one of theirs. Standing still wins less often: 11% among four bots, where 25% is even and the standard rules give 46% ([measurements](playtest/live-leader.md)). The standard rules stay the default and play as before.
@@ -20,7 +20,9 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   the slowest three need three casts with one of the two: the Orchard's inner fruits and the Foundry's western oil lamp. On the maps of v0.45.0 the test fails for the Foundry's lamps and the Forge's cooling tanks.
 - **Saved replays of the new mode tell the same story** (`crates/client/src/play/tests/leader_replay.rs`): a trial in which a crush takes a life, and one between three bots, come back from their files with the same events at the same ticks, the same end, summary, lives and cast log.
 - **A relay test failed now and then** (`handoff_wait.rs`): it forbade the short moment in which a moving room is registered on both servers. The test was wrong, not the relay.
-- **Checks:** the full release checks passed on `c9958667` (run 52268729775): all eleven browser suites, the client and headless tests, native against web, replays, lints, licences and the web build. Trials by the standard rules are the same with and without the new mode, 240 of 240. After that run came one display fix: "Stole a life" now stands on its own plate, clear of the display and of damage numbers. The full checks run again with it; until they pass, the result above holds only for the commit before.
+- **"Stole a life" stands on its own plate,** clear of the display and of damage numbers. On phones it had been unreadable for 5 of 15 stolen lives; afterwards all 5 filmed ones could be read, by the player and the watcher.
+- **Checks:** the full release checks passed on `bcc07026` (run 52294428079): all eleven browser suites, the client and headless tests, native against web, replays, lints, licences and the web build. Trials by the standard rules are the same with and without the new mode, 240 of 240.
+  Reviewed by GPT-6.3 Astra, Gemini 4 Neon and a second Opus reader; played in Chromium at desktop and two phone sizes. Not tested: real phones, other browsers, a life stolen by a human. This commit adds docs only.
 
 **On top of v0.45.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
@@ -819,6 +821,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **"Stole a life" can slip behind the display for a moment** (2026-12-28) when a card is rebuilt or somebody zooms out while it stands there. The next picture is fine.
 - **In Crown Hunt nothing says which cast stole a life or when the lead changed** (2026-12-28), neither the cast log nor the end of a trial. In a trial with six seats somebody who did nothing won.
 - **Nothing tells a new player that a rope can be cut** (2026-12-28). In the Foundry it is a few brown pixels between gold links.
 - **The knockouts and stolen lives in the anonymous counts come from one player's page and can be faked** (2026-12-28). They are fine for trends, not as proof.
