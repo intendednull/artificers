@@ -3971,7 +3971,7 @@ impl ClientRooms {
                 (OnlinePhase::InRoom, SessionEvent::Desync(_)) => {
                     if let Some(lobby) = &self.lobby
                         && lobby.config.mode == MatchMode::Live
-                        && with_net(|n| n.session.lockstep().is_none()) == Some(true)
+                        && with_net(|n| !n.session.watching() && n.session.lockstep().is_none()) == Some(true)
                     {
                         let room = lobby.room.clone();
                         self.close_room();

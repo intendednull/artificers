@@ -20,6 +20,8 @@ the rest of the two-minute grace. Check that a second tab cannot evict a connect
 and that a departed player shows Out even if they still had lives. A player who missed a
 split ending used to see an empty room. Check for one explanation in the Lab, no result,
 no automatic invitation back into the finished room, and no second notice on reload.
+Also split while a third player has only part of the log. A fatal room error used to
+hide the ending. A 2–1 vote must still give the loading player the confirmed result.
 See the two optional Live Trial walks in the coverage map.
 
 **What did my spell do?** A blast followed by a pool used to show only the last small tick in the

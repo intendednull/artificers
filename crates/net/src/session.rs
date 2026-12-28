@@ -1456,6 +1456,14 @@ impl<T: Transport, S: LockstepSim, F: MatchFactory<S>> Session<T, S, F> {
                 log_end,
             } => {
                 self.log_end = log_end;
+                // A running trial always has Start (or a nonzero cursor).
+                // A seated return to a started trial with no log is the split
+                // ending. Discard any partial replay before handling Desync.
+                if seat.is_some() && lobby.started && lobby.config.mode == proto::MatchMode::Live
+                    && log_end == 0
+                {
+                    self.ls = None;
+                }
                 if let Some(ls) = &mut self.ls {
                     ls.set_log_end(log_end);
                 }
@@ -2004,6 +2012,68 @@ mod tests {
             host.pump(*now);
             for c in clients.iter_mut() {
                 c.pump(*now);
+            }
+        }
+    }
+
+    #[test]
+    fn trial_ending_while_paging_distinguishes_a_split_from_a_minority() {
+        for majority in [false, true] {
+            let (mut host, pending) = make_world();
+            let mut now = 0;
+            let mut a = join_player(&pending, "Ada");
+            let mut b = join_player(&pending, "Bo");
+            let mut c = join_player(&pending, "Cy");
+            let mut page = join_player(&pending, "Back");
+            let mut players = vec![&mut a, &mut b];
+            if majority {
+                players.push(&mut c);
+            }
+            players.push(&mut page);
+            pump_all(&mut host, &pending, &mut players, &mut now, 4);
+            players[0].set_level(vec![1, 2, 3]).unwrap();
+            let mut config = proto::MatchConfig::duel();
+            config.mode = proto::MatchMode::Live;
+            players[0].lobby_op(LobbyOp::SetConfig(config)).unwrap();
+            pump_all(&mut host, &pending, &mut players, &mut now, 6);
+            for p in &mut players {
+                p.lobby_op(LobbyOp::SetReady(true)).unwrap();
+            }
+            pump_all(&mut host, &pending, &mut players, &mut now, 4);
+            players[0].lobby_op(LobbyOp::Start).unwrap();
+            pump_all(&mut host, &pending, &mut players, &mut now, 240);
+            let back = players.pop().unwrap();
+            let token = back.token().cloned().unwrap();
+            *back = join_with_token(&pending, "Back", token);
+            pump_all(&mut host, &pending, &mut [back], &mut now, 2);
+            let received = back.lockstep().unwrap().next_seq();
+            assert!(received > 0 && received < back.welcome_log_end());
+
+            let win = proto::Outcome::Win(players[0].lobby().unwrap().seats[0].team);
+            let tick = proto::LIVE_HASH_INTERVAL_TICKS;
+            // Even with identical hashes a draw and a win disagree.
+            for (i, p) in players.iter_mut().enumerate() {
+                p.send(&ClientMsg::LiveHash(proto::LiveHash {
+                    tick, hash: 17, ended: true,
+                    outcome: Some(if i == 1 { proto::Outcome::Draw } else { win }),
+                })).unwrap();
+            }
+            pump_all(&mut host, &pending, &mut [back], &mut now, 12);
+            players[1].pump(now);
+            let events = back.drain_events();
+            assert_eq!(back.state(), &SessionState::Ended);
+            if majority {
+                assert_eq!(host.room().phase(), RoomPhase::Over);
+                assert!(events.contains(&SessionEvent::MatchEnded(win)));
+                assert!(!events.contains(&SessionEvent::Desync(tick)));
+                assert!(players[1].drain_events().contains(&SessionEvent::Desync(tick)));
+                assert!(players[1].lockstep().is_some());
+            } else {
+                assert_eq!(host.room().phase(), RoomPhase::Desynced { turn: tick });
+                assert!(events.contains(&SessionEvent::Reconnected));
+                assert_eq!(events.iter().filter(|e| **e == SessionEvent::Desync(tick)).count(), 1);
+                assert!(!events.iter().any(|e| matches!(e, SessionEvent::MatchEnded(_))));
+                assert!(back.lockstep().is_none());
             }
         }
     }

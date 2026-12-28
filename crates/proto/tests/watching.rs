@@ -606,6 +606,24 @@ fn a_watcher_is_never_a_donor() {
 }
 
 #[test]
+fn a_trial_split_keeps_a_loading_viewer_on_the_delayed_clock() {
+    let mut r = live();
+    join(&mut r, W, 1);
+    r.tick(2000);
+    let tick = LIVE_HASH_INTERVAL_TICKS;
+    for (c, hash) in [(A, 1), (B, 2)] {
+        let vote = LiveHash { tick, hash, ended: false, outcome: None };
+        let out = r.handle(2001, c, ClientMsg::LiveHash(vote), [0; 16]);
+        assert!(!out.iter().any(|o| matches!(o, Out::Send(W, _) | Out::Close(W))));
+    }
+    assert_eq!(r.phase(), RoomPhase::Desynced { turn: tick });
+    assert_eq!(logs(&r.tick(5000), W), [0]);
+    let end = Out::Send(W, ServerMsg::Desync { turn: tick });
+    assert!(!r.tick(7000).contains(&end));
+    assert!(r.tick(7100).contains(&end));
+}
+
+#[test]
 fn a_live_result_drains_the_last_five_seconds() {
     let mut r = live();
     join(&mut r, W, 1);
