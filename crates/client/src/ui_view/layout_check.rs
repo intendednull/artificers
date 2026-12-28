@@ -303,61 +303,88 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
     }
 }
 
-/// "Live Trial · 5 s behind" took two lines beside the lava's countdown on the smallest phone.
+/// The top bar broke "Crown Hunt", "Lava in 1:12" and "3 lives" in two on the smallest phone, and a viewer's
+/// "Live Trial · 5 s behind" as well.
 #[test]
-fn a_viewer_reads_the_live_mode_on_one_line() {
-    use bevy::text::TextLayoutInfo;
+fn the_live_mode_stands_on_one_line_on_the_smallest_phone() {
+    let safe = SafeAreaInsets {
+        top: 0.,
+        right: 44.,
+        bottom: 16.,
+        left: 44.,
+    };
+    let one_line = |app: &mut App, wanted: &[&str], what: &str| {
+        let mut texts = (app.world_mut()).query::<(&Text, &bevy::text::TextLayoutInfo)>();
+        for want in wanted {
+            let (_, info) = (texts.iter(app.world()))
+                .find(|(t, _)| t.0 == *want)
+                .unwrap_or_else(|| panic!("{what}: no {want:?}"));
+            let whole = info.glyphs.iter().all(|g| g.line_index == 0);
+            assert!(whole, "{what}: {want:?} wraps");
+        }
+    };
     for w in &ui::model::live_mode::WORDS {
+        for seat in [Some(sim::SeatId(0)), None] {
+            let mut c = core::Core::with_mode(Mode::Real);
+            crate::play::tests::quick_duel(&mut c, 0);
+            c.manual_clock = true;
+            c.layout_override = Some(LayoutMode::CompactTouch);
+            let m = &mut c.shell.model;
+            let mut lobby = Box::new(m.room().unwrap().lobby.clone());
+            w.mode.set(&mut lobby.config);
+            let mut facts = Box::new(m.hud_facts().clone());
+            facts.phase = Some(sim::TurnPhase::Sandbox);
+            facts.active_seat = Some(sim::SeatId(0));
+            facts.wind_pct = -88;
+            facts.live = Some(HudLive {
+                lives: 3,
+                sudden_death_in: Some(142 * sim::TICKS_PER_SECOND),
+                ..Default::default()
+            });
+            m.update(UiAction::RoomJoined { lobby, seat });
+            m.update(UiAction::HudFacts(facts));
+            core::with(|core| *core = c);
+            let mut app = phone(Vec2::new(667., 375.), safe);
+            for _ in 0..4 {
+                app.update();
+            }
+            let viewer = format!("{} · 5 s behind", w.name);
+            let wanted: &[&str] = match seat {
+                Some(_) => &[w.name, "Lava in 2:22", "3 lives"],
+                None => &[&viewer, "Lava in 2:22"],
+            };
+            one_line(&mut app, wanted, &format!("{seat:?}"));
+            core::with(|c| {
+                for id in [
+                    ids::HUD_BANNER_TURN,
+                    ids::HUD_TIMER_TURN,
+                    ids::HUD_WIND_VANE,
+                ] {
+                    let b = c.bounds[&id.id()];
+                    assert!(!overlap(b, c.bounds[&ids::BTN_FEEDBACK_OPEN.id()]));
+                    // The player list ends here.
+                    assert!(b.x >= 44 + 153, "{seat:?} {id:?} {b:?}");
+                }
+            });
+        }
         let mut c = core::Core::with_mode(Mode::Real);
         crate::play::tests::quick_duel(&mut c, 0);
         c.manual_clock = true;
         c.layout_override = Some(LayoutMode::CompactTouch);
         let m = &mut c.shell.model;
         let mut lobby = Box::new(m.room().unwrap().lobby.clone());
+        lobby.started = false;
         w.mode.set(&mut lobby.config);
-        let mut facts = Box::new(m.hud_facts().clone());
-        facts.phase = Some(sim::TurnPhase::Sandbox);
-        facts.live = Some(HudLive {
-            sudden_death_in: Some(59 * sim::TICKS_PER_SECOND),
-            ..Default::default()
+        m.update(UiAction::RoomJoined {
+            lobby,
+            seat: Some(sim::SeatId(0)),
         });
-        m.update(UiAction::RoomJoined { lobby, seat: None });
-        m.update(UiAction::HudFacts(facts));
         core::with(|core| *core = c);
-        let safe = SafeAreaInsets {
-            top: 0.,
-            right: 44.,
-            bottom: 16.,
-            left: 44.,
-        };
         let mut app = phone(Vec2::new(667., 375.), safe);
         for _ in 0..4 {
             app.update();
         }
-        let banner = format!("{} · 5 s behind", w.name);
-        let mut texts = app.world_mut().query::<(&Text, &TextLayoutInfo)>();
-        let mut lines = 0;
-        for (text, info) in texts.iter(app.world()) {
-            if text.0 == banner || text.0.starts_with("Lava in") {
-                lines += 1;
-                assert!(
-                    info.glyphs.iter().all(|g| g.line_index == 0),
-                    "{:?} wraps",
-                    text.0
-                );
-            }
-        }
-        assert_eq!(lines, 2, "{banner}");
-        core::with(|c| {
-            let top = [
-                ids::HUD_BANNER_TURN,
-                ids::HUD_TIMER_TURN,
-                ids::HUD_WIND_VANE,
-            ];
-            for id in top.iter().filter_map(|id| c.bounds.get(&id.id())) {
-                assert!(!overlap(*id, c.bounds[&ids::BTN_FEEDBACK_OPEN.id()]));
-            }
-        });
+        one_line(&mut app, &[w.name], "lobby");
     }
 }
 
