@@ -926,10 +926,10 @@ pub fn build(
                     }
                 }
                 // Toasts float above everything.
-                let reload = ui::ids::BTN_PAGE_RELOAD.id();
+                let in_the_lab = hideout::outdated_line(snap);
                 let toasts: Vec<_> = (snap.nodes.iter())
                     .filter(|(id, _)| id.as_str().starts_with("toast."))
-                    .chain(snap.nodes.get_key_value(&reload))
+                    .filter(|(id, _)| !in_the_lab || **id != ui::ids::TOAST_LOBBY_OUTDATED.id())
                     .collect();
                 if !toasts.is_empty() {
                     let mut tr = region_node(&layout::TOASTS);

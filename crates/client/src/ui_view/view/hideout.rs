@@ -251,7 +251,6 @@ fn party(
     let Some(code) = snap.nodes.get(&badge) else {
         return;
     };
-    let follow = snap.nodes.contains_key(&PANEL_PARTY_FOLLOW.id());
     let w = if compact { 177. } else { 232. };
     let y = if compact { 8. } else { 20. };
     stage
@@ -336,23 +335,52 @@ fn party(
             BackgroundColor(t.void.with_alpha(0.84)),
         ));
     }
-    if follow {
-        let screen = layout::screen_layout_for(snap.active_screen.as_str(), snap.layout);
-        let mut list: Vec<_> = snap
-            .nodes
-            .iter()
-            .map(|(id, n)| (layout::place_screen(screen, id), id, n))
-            .filter(|(place, _, _)| place.region == "party_follow")
-            .collect();
-        list.sort_by_key(|(place, _, _)| place.order);
-        let room = (width - w - if compact { 22. } else { 62. }).min(600.);
-        stage
-            .spawn(Node {
-                left: Val::Px(if compact { 6. } else { 26. }),
-                ..panel(room, y)
-            })
-            .with_children(|row| super::super::party::spawn_party_follow(row, ctx, &list, live));
+    banner(stage, ctx, snap, live, width, w);
+}
+
+/// An outdated page says so where the party's countdown stands. It has no countdown any more.
+pub(super) fn outdated_line(snap: &UiSnapshot) -> bool {
+    snap.active_screen == SCREEN_TITLE.id()
+        && snap.open_modals.is_empty()
+        && snap.nodes.contains_key(&TOAST_LOBBY_OUTDATED.id())
+}
+
+/// The top left corner of the Lab, beside `party` pixels for the party's code, belongs to a banner.
+fn has_banner(snap: &UiSnapshot) -> bool {
+    outdated_line(snap) || snap.nodes.contains_key(&PANEL_PARTY_FOLLOW.id())
+}
+
+fn banner(
+    stage: &mut ChildSpawnerCommands,
+    ctx: &BuildCtx,
+    snap: &UiSnapshot,
+    live: Option<Layer>,
+    width: f32,
+    party: f32,
+) {
+    if !has_banner(snap) {
+        return;
     }
+    let compact = ctx.compact();
+    let screen = layout::screen_layout_for(snap.active_screen.as_str(), snap.layout);
+    let mut list: Vec<_> = (snap.nodes.iter())
+        .map(|(id, n)| (layout::place_screen(screen, id), id, n))
+        .filter(|(place, id, _)| {
+            if outdated_line(snap) {
+                **id == TOAST_LOBBY_OUTDATED.id() || **id == BTN_PAGE_RELOAD.id()
+            } else {
+                place.region == "party_follow"
+            }
+        })
+        .collect();
+    list.sort_by_key(|(place, _, _)| place.order);
+    let room = (width - party - if compact { 22. } else { 62. }).min(600.);
+    stage
+        .spawn(Node {
+            left: Val::Px(if compact { 6. } else { 26. }),
+            ..panel(room, if compact { 8. } else { 20. })
+        })
+        .with_children(|row| super::super::party::spawn_party_follow(row, ctx, &list, live));
 }
 
 pub(super) fn home(
@@ -370,7 +398,7 @@ pub(super) fn home(
     };
     let margin = if compact { 6. } else { 26. };
     stations(stage, ctx, snap, live);
-    let follow = snap.nodes.contains_key(&PANEL_PARTY_FOLLOW.id());
+    let follow = has_banner(snap);
     if !ctx.hub.moved && !follow {
         stage.spawn((
             Node {
@@ -421,6 +449,9 @@ pub(super) fn home(
         }
     }
     party(stage, ctx, snap, live, area.x);
+    if live.is_some() && !snap.nodes.contains_key(&BADGE_PARTY_CODE.id()) {
+        banner(stage, ctx, snap, live, area.x, 0.);
+    }
 }
 
 pub(super) fn feedback_button(row: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapshot) {
@@ -517,9 +548,8 @@ pub(super) fn top_feedback_pill(
     let t = ctx.theme;
     // While a party is launching, the follow banner occupies the top
     // center. Place Feedback below the party badge and presence line.
-    let following = !above_modal
-        && snap.active_screen.as_str() == "screen.title"
-        && snap.nodes.contains_key(&PANEL_PARTY_FOLLOW.id());
+    let following =
+        !above_modal && snap.active_screen.as_str() == "screen.title" && has_banner(snap);
     let w = if compact { 76. } else { 92. };
     let h = if compact { 44. } else { 28. };
     let anchor = if following {

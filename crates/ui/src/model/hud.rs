@@ -2166,6 +2166,7 @@ pub(super) mod tests {
             let list = ids::LIST_POST_STATS.id();
             m.update(facts(vec![]));
             assert!(!m.view().nodes.contains_key(&list));
+            assert!(!m.view().nodes.contains_key(&ids::PANEL_POST_CAST_LOG.id()));
             if watches_on {
                 m.update(UiAction::Click(ids::BTN_POST_REMATCH.id()));
             }
