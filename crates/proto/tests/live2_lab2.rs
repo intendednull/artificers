@@ -125,6 +125,108 @@ fn start_live_trial_room(cfg: RoomConfig) -> (RoomCore, ConnId, ConnId, MatchSta
 }
 
 #[test]
+fn live_trial_late_refusal_retires_only_an_abandoned_seat_once() {
+    let mut cfg = RoomConfig::new(code(), RoomKind::Relay);
+    cfg.live_log_ring_ticks = 2;
+    let (mut room, a, b, _) = start_live_trial_room(cfg);
+    room.tick(300);
+    let left = |out: Vec<Out>| {
+        out.into_iter()
+            .filter_map(|o| match o {
+                Out::Send(
+                    c,
+                    ServerMsg::Log {
+                        entry: LogEntry::Bundle { ctl, .. },
+                        ..
+                    },
+                ) if c == a => Some(ctl),
+                _ => None,
+            })
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    let refuse = |r: &mut RoomCore, n| {
+        let msg = hello("Bo", Role::Player, Some(proto::SeatToken([2; 16])), None);
+        let c = ConnId(n);
+        assert_eq!(
+            r.handle(400, c, msg, [0; 16]),
+            [
+                Out::Send(
+                    c,
+                    ServerMsg::Error {
+                        code: ErrorCode::InProgress
+                    }
+                ),
+                Out::Close(c)
+            ]
+        );
+    };
+    refuse(&mut room, 3);
+    assert_eq!(room.lobby().seats[1].owner, Some(b));
+    assert!(left(room.tick(400)).is_empty());
+    room.closed(400, b);
+    let mut absent = room.clone();
+    refuse(&mut room, 4);
+    refuse(&mut room, 5);
+    assert_eq!(left(room.tick(450)), [Ctl::SeatLeft(SeatId(1))]);
+    assert!(left(room.tick(500)).is_empty());
+    // A disconnect alone keeps the full relay grace.
+    for r in [&mut absent, &mut room] {
+        for now in (1400..120400).step_by(1000) {
+            r.handle(now, a, ClientMsg::Ping, [0; 16]);
+            assert!(left(r.tick(now)).is_empty());
+        }
+    }
+    assert_eq!(left(absent.tick(120400)), [Ctl::SeatLeft(SeatId(1))]);
+    assert!(left(room.tick(120400)).is_empty());
+}
+
+#[test]
+fn live_trial_split_is_reported_to_each_returning_player_only() {
+    let (mut room, a, b, _) = start_live_trial_room(RoomConfig::new(code(), RoomKind::Relay));
+    room.tick(2100);
+    let tick = LIVE_HASH_INTERVAL_TICKS;
+    for (c, hash) in [(a, 1), (b, 2)] {
+        room.handle(
+            2100,
+            c,
+            ClientMsg::LiveHash(LiveHash {
+                tick,
+                hash,
+                ended: false,
+            }),
+            [0; 16],
+        );
+    }
+    assert_eq!(room.phase(), RoomPhase::Desynced { turn: tick });
+    for (n, role, token) in [
+        (3, Role::Player, Some(1)),
+        (4, Role::Player, Some(2)),
+        (5, Role::Spectator, None),
+    ] {
+        let c = ConnId(n);
+        let msg = hello("Ada", role, token.map(|v| proto::SeatToken([v; 16])), None);
+        let out = room.handle(2200, c, msg, [0; 16]);
+        let notices: Vec<_> = out
+            .iter()
+            .filter(|o| matches!(o, Out::Send(_, ServerMsg::Desync { .. })))
+            .collect();
+        if role == Role::Player {
+            assert_eq!(notices, [&Out::Send(c, ServerMsg::Desync { turn: tick })]);
+            assert!(out.windows(2).any(|pair| matches!(
+                pair,
+                [
+                    Out::Send(_, ServerMsg::Welcome { .. }),
+                    Out::Send(_, ServerMsg::Desync { .. })
+                ]
+            )));
+        } else {
+            assert!(notices.is_empty());
+        }
+    }
+}
+
+#[test]
 fn live_sequencer_bundle_cadence_queue_overflow_and_hold_repeat_to_neutral() {
     let mut cfg = RoomConfig::new(code(), RoomKind::Relay);
     cfg.leave_grace_ms = 60_000;

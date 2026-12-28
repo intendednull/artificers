@@ -2989,32 +2989,35 @@ impl Net {
             active_artificer: t.active_artificer,
             artificers: artificers
                 .iter()
-                .map(|w| HudArtificer {
-                    id: w.id,
-                    team: w.team,
-                    hp: if w.alive { w.hp } else { 0 },
-                    hover: self
-                        .own_walk()
-                        .filter(|(id, _)| *id == w.id)
-                        .map_or(w.hover, |(_, walk)| walk.hover),
-                    stain: top_stain(&w.stains),
-                    danger: !catching_up && agent::world::danger(sim, w).is_some(),
-                    name: w
-                        .seat
-                        .and_then(|s| names.get(usize::from(s.0)))
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            if is_sandbox {
-                                "Dummy".to_owned()
-                            } else {
-                                String::new()
-                            }
-                        }),
-                    seat: w.seat,
-                    is_local: local_seat.is_some() && w.seat == local_seat,
-                    is_active: t.active_artificer == Some(w.id),
-                    lives: sim.live_life(w.id).map(|l| l.lives),
-                    down: sim.live_life(w.id).is_some_and(|l| l.down > 0),
+                .map(|w| {
+                    let life = self.displayed_life(sim, w);
+                    HudArtificer {
+                        id: w.id,
+                        team: w.team,
+                        hp: if w.alive { w.hp } else { 0 },
+                        hover: self
+                            .own_walk()
+                            .filter(|(id, _)| *id == w.id)
+                            .map_or(w.hover, |(_, walk)| walk.hover),
+                        stain: top_stain(&w.stains),
+                        danger: !catching_up && agent::world::danger(sim, w).is_some(),
+                        name: w
+                            .seat
+                            .and_then(|s| names.get(usize::from(s.0)))
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                if is_sandbox {
+                                    "Dummy".to_owned()
+                                } else {
+                                    String::new()
+                                }
+                            }),
+                        seat: w.seat,
+                        is_local: local_seat.is_some() && w.seat == local_seat,
+                        is_active: t.active_artificer == Some(w.id),
+                        lives: life.map(|l| l.lives),
+                        down: life.is_some_and(|l| l.down > 0),
+                    }
                 })
                 .collect(),
             spell_cooldowns: dock_artificer.map_or([0; sim::SLOTS], |w| w.cooldowns),
@@ -3335,7 +3338,7 @@ impl Net {
             "live_hash": self.session.lockstep().and_then(|l| l.live_hash_trail().last()).map(|h| format!("{}:{:016x}", h.tick, h.hash)),
             "live_hashes": self.session.lockstep().map_or(0, |l| l.live_hash_trail().len()),
             "full_tide": sim.full_lava_tide(),
-            "lives": sim.artificers().iter().map(|w| sim.live_life(w.id).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
+            "lives": sim.artificers().iter().map(|w| self.displayed_life(sim, w).map_or(0, |l| l.lives)).collect::<Vec<_>>(),
             "respawn": self.bridge_respawn(),
             "predict": self.bridge_predict(),
         });
@@ -3962,6 +3965,18 @@ impl ClientRooms {
                         return vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))];
                     }
                     return self.relay_refused(create.is_some(), ErrorCode::RoomNotFound);
+                }
+                // A returning page after a trial split receives Welcome and
+                // Desync, but no Start. In-play desyncs have their own ending.
+                (OnlinePhase::InRoom, SessionEvent::Desync(_)) => {
+                    if let Some(lobby) = &self.lobby
+                        && lobby.config.mode == MatchMode::Live
+                        && with_net(|n| n.session.lockstep().is_none()) == Some(true)
+                    {
+                        let room = lobby.room.clone();
+                        self.close_room();
+                        return vec![UiAction::TrialUnconfirmed(room)];
+                    }
                 }
                 (OnlinePhase::InRoom, SessionEvent::Error(code)) => {
                     r.waiting_since = None;
@@ -9002,6 +9017,92 @@ pub(crate) mod tests {
             .map(|w| w.hp)
             .collect();
         assert_eq!(reloaded_hps, host_hps);
+    }
+
+    #[test]
+    fn live_trial_departure_shows_out_while_others_play() {
+        let (mut room, mut host, mut guest) = live_trial_room("EXIT01");
+        let mut input = HumanFrame::default();
+        let seat = SeatId(1);
+        guest.session.concede(seat).unwrap();
+        let base = wall_ms();
+        for frame in 1..=30 {
+            room.pump(base + frame * 16);
+            host.step(16, &mut input);
+        }
+        assert!(!host.finished());
+        let facts = host.facts(&input).unwrap();
+        let player = facts
+            .artificers
+            .iter()
+            .find(|w| w.seat == Some(seat))
+            .unwrap();
+        assert_eq!((player.hp, player.lives, player.down), (0, Some(0), false));
+        assert_eq!(host.state_json()["lives"][1], 0);
+    }
+
+    #[test]
+    fn live_trial_return_after_a_split_explains_the_ending_once() {
+        let mut c = Core::with_mode(Mode::Real);
+        let (host, a, b) = live_trial_room_with("SPLIT1", None, &[], None);
+        let mut room = host.room().clone();
+        let now = wall_ms() + 2100;
+        room.tick(now);
+        let tick = proto::LIVE_HASH_INTERVAL_TICKS;
+        for (peer, hash) in [(&a, 1), (&b, 2)] {
+            let vote = proto::LiveHash {
+                tick,
+                hash,
+                ended: false,
+            };
+            room.handle(
+                now,
+                peer.me().unwrap(),
+                proto::ClientMsg::LiveHash(vote),
+                [0; 16],
+            );
+        }
+        assert_eq!(room.phase(), proto::RoomPhase::Desynced { turn: tick });
+        for peer in [&a, &b] {
+            room.closed(now, peer.me().unwrap());
+        }
+        let mut relay = RoomHost::from_room(room, entropy());
+        let (page, socket) = Loopback::pair();
+        relay.accept(socket).unwrap();
+        let net = Net::new_with_token(
+            Link::Remote,
+            "SPLIT1",
+            "Hecate",
+            TransportKind::Relay,
+            b.session.token().cloned(),
+            once_transport(AnyTransport(Box::new(page))),
+        );
+        c.shell.rooms.install_net(net);
+        c.shell.rooms.local = true;
+        c.shell.rooms.online = Some(OnlineRoom {
+            kind: OnlineKind::Relay,
+            phase: OnlinePhase::Rejoining,
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+        for _ in 0..12 {
+            relay.pump(now);
+            c.tick(16);
+        }
+        assert_eq!(screen(&c), "screen.title");
+        let notice = ui::ids::TOAST_LOBBY_UNCONFIRMED.id();
+        assert_eq!(
+            c.shell.snapshot().nodes[&notice].label,
+            "This match couldn't be confirmed and ended without a result."
+        );
+        assert!(c.shell.rooms.online.is_none());
+        for _ in 0..320 {
+            c.tick(16);
+        }
+        assert!(!c.shell.snapshot().nodes.contains_key(&notice));
     }
 
     #[test]
