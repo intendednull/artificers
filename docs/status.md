@@ -16,7 +16,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **The host of a direct connection reads that a guest has another version,** and that both should reload. It had said "Could not connect".
 - **Errors in Create Room and Join Room can be read on small phones.** At 640x360 only a thin strip of them showed above the buttons.
   On a desktop, long errors in the windows for a direct connection and for codes wrap instead of running out of the frame.
-- **After giving up in turns, a reloaded page says so at once.** It had played the whole match past the player first, with the spell bar. Until it has caught up it says "You gave up", then that the match goes on, with the numbers, or the real result. The cast log, Replay and Export come with the result; before, the log said that nobody had cast, and the buttons could belong to the match before.
+- **After giving up, a reloaded page says so at once,** in turns and in a Live Trial. It had played the whole match past the player first, with the spell bar, and never said so if the match ended meanwhile. Until it has caught up it says "You gave up", then that the match goes on, with the numbers, or the real result. The cast log, Replay and Export come with the result; before, the log said that nobody had cast, and the buttons could belong to the match before.
 - **The line round an aimed piece follows the cells that are left,** instead of the shape it had at the start.
 - **For developers:** a map of one's own is now played from one room into the next, and to whoever takes the lobby over with its bot after the host has left (`crates/client/src/relay_e2e.rs`). Both already worked.
 
