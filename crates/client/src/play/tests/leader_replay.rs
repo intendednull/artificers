@@ -173,7 +173,7 @@ fn towards(from: sim::Px, to: (i32, i32)) -> u16 {
     (dy.atan2(dx) / std::f64::consts::TAU * 65536.).rem_euclid(65536.) as u16
 }
 
-/// Ordinary inputs that bring about the one knockout in which everything meets: a shelf, cut loose by
+/// Ordinary inputs that bring about the one knockout in which everything meets: a hanging bath, cut loose by
 /// one rival, falls on the leader whom the other has just hurt, and so a life changes hands. Each step
 /// waits for what the match shows, so new numbers in the spells don't break it.
 struct Script {
@@ -187,12 +187,13 @@ impl Script {
     const LEADER: usize = 0;
     const RIVAL: usize = 1;
     const CUTTER: usize = 2;
-    /// Below the West upper shelf of the Drowned Apothecary, and clear of the edge.
-    const BELOW: i32 = 48;
-    /// The middle of its rope.
-    const ROPE: (i32, i32) = (51, 39);
-    /// Where the two drop in: on the pillar, with a free shot at the leader, and beside the rope.
-    const DROP: [(u16, u16); 3] = [(40, 160), (130, 200), (24, 24)];
+    /// Below the West outer bath of the Acid Catacombs, a few steps from where the leader starts.
+    const BELOW: i32 = 80;
+    /// The middle of its left rope.
+    const ROPE: (i32, i32) = (67, 31);
+    /// Where they drop in: the leader where it stood, the rival a few steps behind it, and the cutter
+    /// on the ledge beside the rope.
+    const DROP: [(u16, u16); 3] = [(80, 137), (122, 133), (48, 77)];
     /// Ignis: Ember Dart, Firebomb and Fire Drill.
     const DART: u8 = 0;
     const BOMB: u8 = 2;
@@ -241,14 +242,14 @@ impl Script {
                     // Once each at the start, and to the end when all is done.
                     _ if self.taken || life[i].lives == 3 => cast(Self::BOMB, feet),
                     Self::RIVAL if set && !self.hurt => {
-                        let up = [4, 10, 18, 28, 40, 0][nth];
+                        let up = [0, 4, 8, 14, 20, -4][nth];
                         cast(
                             Self::DART,
                             towards(me.pos, (leader.pos.x, leader.pos.y - up)),
                         );
                     }
                     Self::CUTTER if set && self.hurt => {
-                        let along = [0, -8, 8, -16, 14, 20][nth];
+                        let along = [0, -6, 6, -12, 10, 3][nth];
                         cast(
                             Self::DRILL,
                             towards(me.pos, (Self::ROPE.0, Self::ROPE.1 + along)),
@@ -269,7 +270,7 @@ fn a_crush_that_takes_the_leaders_life_is_the_same_in_a_saved_replay() {
         hurt: false,
         taken: false,
     };
-    let played = play("drowned_apothecary", 1, [0; 3], |sim, _| script.inputs(sim));
+    let played = play("acid_catacombs", 1, [0; 3], |sim, _| script.inputs(sim));
     let leader = ArtificerId(0);
     for (tick, e) in &played.events {
         match e {
@@ -298,7 +299,7 @@ fn a_crush_that_takes_the_leaders_life_is_the_same_in_a_saved_replay() {
             if *artificer == leader);
         on_leader && *tick <= taken
     });
-    assert!(crush, "the shelf did it");
+    assert!(crush, "the bath did it");
     let stats = &played.ls.sim().score.stats;
     assert_eq!((stats[1].kos, stats[1].stolen), (1, 1));
     assert_eq!((stats[2].kos, stats[2].stolen), (0, 0));
