@@ -16,8 +16,8 @@ const SHORT_DROP: u16 = 10;
 pub(super) struct Rig {
     level: BlobHash,
     parts: Vec<Part>,
-    /// The surviving frame after a partial release, in original mask
-    /// indices. It can crumble but never deal a second crush.
+    /// The solids left hanging after a partial release, in original mask
+    /// indices. They can crumble but never deal a second crush.
     stubs: Vec<Vec<u16>>,
 }
 
@@ -55,9 +55,12 @@ impl Rig {
             .zip(&self.stubs)
             .all(|((part, p), stub)| {
                 if !stub.windows(2).all(|w| w[0] < w[1])
-                    || !stub
-                        .iter()
-                        .all(|&i| p.frame.get(usize::from(i)) == Some(&true))
+                    || !stub.iter().all(|&i| {
+                        p.body
+                            .cells
+                            .get(usize::from(i))
+                            .is_some_and(|&c| solid(t, c))
+                    })
                 {
                     return false;
                 }
@@ -83,6 +86,10 @@ impl Rig {
                     })
             })
     }
+}
+
+fn solid(t: &Tables, mat: MatId) -> bool {
+    mat != MatId::AIR && t.mat(mat).is_some_and(|v| v.phase == Phase::Solid)
 }
 
 /// Returns true for a surviving member of the original mask. Empty cells
@@ -159,6 +166,24 @@ impl Sim {
         fixed
     }
 
+    /// Adds the contents that still touch the held frame, directly or through each other.
+    /// Liquid and enclosed decorations cannot bridge the gap between two severed halves.
+    fn hold_contents(&self, p: &Piece, fixed: &mut [bool]) {
+        let m = &p.body;
+        let beside = p
+            .occupied
+            .iter()
+            .copied()
+            .map(usize::from)
+            .filter(|&i| {
+                !p.frame[i]
+                    && m.neighbours(i)
+                        .any(|(x, y)| m.at(x, y).is_some_and(|j| p.frame[j] && fixed[j]))
+            })
+            .collect::<Vec<_>>();
+        connected(m, fixed, beside, |i| !p.frame[i] && intact(self, m, i));
+    }
+
     fn crumble(&mut self, m: &Mask, i: usize) {
         if let Some(rubble) = self.info(m.cells[i]).rubble {
             let (x, y) = m.position(i);
@@ -167,7 +192,8 @@ impl Sim {
     }
 
     fn check_stub(&mut self, p: &Piece, stub: &mut Vec<u16>) {
-        let fixed = self.held_frame(p, |i| stub.binary_search(&(i as u16)).is_ok());
+        let mut fixed = self.held_frame(p, |i| stub.binary_search(&(i as u16)).is_ok());
+        self.hold_contents(p, &mut fixed);
         stub.retain(|&j| {
             let i = usize::from(j);
             if !fixed[i] && intact(self, &p.body, i) {
@@ -219,22 +245,25 @@ impl Sim {
                     self.crumble(m, j);
                 }
             }
+            self.hold_contents(p, &mut fixed);
             if largest.is_empty() {
+                // A decoration whose casing and contents are gone comes loose too.
+                for i in members() {
+                    if !p.frame[i]
+                        && !fixed[i]
+                        && solid(&self.tables, m.cells[i])
+                        && intact(self, m, i)
+                    {
+                        self.crumble(m, i);
+                    }
+                }
                 return Part::Held(support as u8);
             }
-            stub.extend(members().filter(|&i| fixed[i]).map(|i| i as u16));
-            // Retain cargo beside anchored material. Liquid and enclosed
-            // decorations cannot bridge the gap between two severed halves.
-            let near_fixed = members()
-                .filter(|&i| {
-                    !p.frame[i]
-                        && m.neighbours(i)
-                            .any(|(x, y)| m.at(x, y).is_some_and(|j| fixed[j]))
-                })
-                .collect::<Vec<_>>();
-            connected(m, &mut fixed, near_fixed, |i| {
-                !p.frame[i] && intact(self, m, i)
-            });
+            stub.extend(
+                members()
+                    .filter(|&i| fixed[i] && solid(&self.tables, m.cells[i]))
+                    .map(|i| i as u16),
+            );
         }
         let mut rows = vec![0; usize::from(m.h)];
         let mut first = None;

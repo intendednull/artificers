@@ -384,7 +384,10 @@ fn fire_releases_the_beam_and_span_without_embers_propping_them_up() {
         let mut bottom = 0;
         for _ in 0..500 {
             tick(&mut s);
-            if let Some((_, _, y)) = s.falling_pieces().find(|(lo, _, _)| *lo == x) {
+            if let Some((_, _, y)) = s
+                .falling_pieces()
+                .find(|&(lo, _, _)| (x..x + 46).contains(&lo))
+            {
                 bottom = bottom.max(y);
             } else if bottom != 0 {
                 break;
@@ -498,4 +501,32 @@ fn a_chip_cannot_spend_the_bells_drop_or_its_sound() {
             .any(|e| matches!(e, SimEvent::SupportLost { bell: true, .. }))
     );
     assert_eq!(s.piece_counts(), [4, 1, 0]);
+}
+
+/// The bell's clapper hangs in lava, sealed off from the frame. It must not float once the lava
+/// around it has run out or the part of the bell that held it is gone.
+#[test]
+fn a_clapper_does_not_float_without_its_bell() {
+    let clapper = (384, 170);
+    let at = |s: &Sim| s.cells()[clapper.1 * 768 + clapper.0].mat;
+    let mut s = world("belltower_foundry");
+    let start = at(&s);
+    assert_ne!(start, MatId::AIR);
+    // A nick in the rim leaves the lava and the clapper alone.
+    cut(&mut s, 334, 185, 2, 2);
+    for _ in 0..30 {
+        tick(&mut s);
+    }
+    assert_eq!(at(&s), start);
+    // Empty the lava around it.
+    for y in 155..184 {
+        for x in 350..420 {
+            if s.cells()[y * 768 + x].mat == MatId(18) {
+                s.paint_cell(x as u16, y as u16, MatId::AIR);
+            }
+        }
+    }
+    tick(&mut s);
+    assert_ne!(at(&s), start);
+    assert_eq!(s.piece_counts(), [5, 0, 0]);
 }

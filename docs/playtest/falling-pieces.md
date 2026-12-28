@@ -1,0 +1,29 @@
+# Falling pieces in SIM 45
+
+## Where the rules come from
+
+The level author draws a separate version 1 mask in `content/levels/<id>.pieces.json`. Each row uses the material glyphs from `materials.ron`. A dot leaves the cell alone. The origin is the top left, in pixels. Each support strip names the edge fixed to the rest of the level. The body names its allowed cargo, for example `oa` for oil and acid. Its other cells must be breakable solids. `inlays` allows solid decorations sealed inside, such as the bell's clapper. They are contents: they carry no load and no support can hold them. `bell` adds the ring.
+
+The compiler checks the mask against the actual level. A solid frame must be connected by edges. Each strip needs a path from the fixed edge to the body. Masks cannot overlap or touch spawn clearances. Each map has room for up to eight pieces, 6,144 occupied body cells and 1,024 support positions (holes count only for supports). A mask fits a 128 by 128 box. Up to four strips can support one piece. Check the declarations with `cargo nextest run -p content declarations_reject`.
+
+The compiled shapes and the canonical level blob hashes are part of the content hash. Every room checks the same simulation ID. The server sequences the level hash and inputs and does no physics. Playing, watching and replaying all go through the same level resolver. It verifies the blob, compares the entire decoded map including its spawn order and metadata with the shipped level, and checks the canonical blob hash. A single changed cell, a renamed copy or a new spawn order leaves the map without pieces. World Canvas gains no new feature or file format.
+
+Open room snapshots also pin the level hash outside the compressed world. Restore checks the selected piece set against that level. The server and other clients can never send a mask definition. Only the set key, the state of each piece and the surviving bit rows and motion of falling pieces travel in the snapshot. These fields enter the state hash. Live Trial reloads play from the room's history.
+
+## What happens in play
+
+- Cutting a support, melting it or burning it through can release a piece. A bridge held at both ends stays up after one cut. Cut across the middle and the two halves can still hang from opposite ends. Cut one end now and the free side falls. A piece gets one heavy fall.
+- A loose part under eight cells, or under a quarter of the original frame, crumbles into rubble and doesn't use up that fall. So a chip off the bell's rim neither rings it nor saves it. If several large parts come loose at once, the largest one falls and the others crumble.
+- What stays attached after the fall can still crumble when it loses its hold. It never falls or crushes a second time. A decoration inside crumbles once neither frame nor contents connect it to the held part.
+- The last cut sends up dust and plays a short creak. It comes from filtered noise, clicks and an oscillator in the game's synthesizer. Several supports going at once share a sound. There are no recordings or external samples.
+- After spell effects and before cellular motion, a piece accelerates by 1/16 pixel per tick each tick up to 3 pixels per tick. Lower pieces move first, with ties in authored order. Each pixel is swept separately. Falling continues while someone aims. A fall during Chaos holds the turn up to the existing limit.
+- Existing cells trade places from the bottom up. The material, shade, burning and charge travel with them. Liquid sensors follow their cells. The normal world clock still controls fire and corrosion. A hole stays open and liquid can leak out. A rider follows the supporting surface and can jump off.
+- The first landing or collision ends the fall. Fragile pieces break, as do hard landings, crushes and contact with the rising tide or the bottom of the map. Only the rows that are left count for that. The usual rubble rules convert the frame. The contents spill. A sturdy span can settle intact after a drop of at most ten pixels. A respawn checks the terrain as it is then, and a shield still prevents damage.
+- A player underneath takes one immediate **Impact** from the piece, with cause `Crush`. Weight is two units per surviving crystal cell and one per other cell. Damage is weight times speed in pixels per tick divided by eight, rounded up. There is no health-bar cap. The surroundings get credit. A burning support can give way much later, even during somebody else's cast. Spills do their own normal damage.
+- Live bots look for the nearer clear walk out from under an approaching piece. A Tactical turn bot rehearses that step before aiming. Neither plans cuts deliberately.
+
+## Checks
+
+Run `cargo nextest run -p content --test falling_pieces` for the plateaus, hazards, simultaneous drops, cell counts, spawn changes, hash comparison and size limits. The all-supports test cuts the strips and compares events and hashes after a restore. `cargo nextest run -p sim sim::rig` checks motion bounds, the tide and respawn clearance. The agent's `falling_pieces` test covers both Live bots and Tactical in turns. The audio test `supports_lost_together_give_one_immediate_creak` uses a silent backend.
+
+`cargo nextest run -p harness --example falling_rig` plays a deliberate cut, a fire and a ride on Gallows Bridges, the Foundry bell, the Catacombs baths and a falling Orchard fruit, and verifies each replay. To inspect one in the viewer, use `cargo run --release -p harness --example falling_rig -- ride ride.artreplay`, substituting `cut`, `burn`, `bell`, `baths` or `fruit` for the other shots.
