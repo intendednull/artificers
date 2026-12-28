@@ -132,6 +132,9 @@ pub struct MatchView {
     lines: Vec<sim::view::LineFlash>,
     traces: Vec<sim::view::BallTrace>,
     pub(crate) tick: u32,
+    piece_set: Option<sim::BlobHash>,
+    /// How often another world has taken this one's place.
+    restores: u32,
     pub(crate) discharges: Vec<sim::view::Discharge>,
     leaders: Vec<sim::ArtificerId>,
     warps: Vec<(sim::Px, sim::view::WarpLanding, u8)>,
@@ -170,6 +173,7 @@ impl MatchView {
             shadow: sim.cells().to_vec(),
             books,
             local_seat,
+            piece_set: sim.piece_set(),
             ..MatchView::default()
         };
         v.dirty.push(DirtyRect {
@@ -239,6 +243,8 @@ impl MatchView {
             // the upload still knows what changed, unless the cells are another world's.
             self.shadow.copy_from_slice(cells);
             if replaced {
+                self.restores = self.restores.wrapping_add(1);
+                self.piece_set = sim.piece_set();
                 self.dirty.clear();
                 self.dirty.push(DirtyRect { x: 0, y: 0, w, h });
             }
@@ -325,6 +331,32 @@ impl WorldSource {
             WorldSource::Sim { sim, .. } => sim.size(),
             WorldSource::Synthetic { .. } => (churn::W, churn::H),
             WorldSource::Match(m) => m.size,
+        }
+    }
+
+    /// The shipped map's hanging pieces, if it has any.
+    pub fn piece_set(&self) -> Option<sim::BlobHash> {
+        match self {
+            WorldSource::Sim { sim, .. } => sim.piece_set(),
+            WorldSource::Synthetic { .. } => None,
+            WorldSource::Match(m) => m.piece_set,
+        }
+    }
+
+    /// The tick that [`WorldSource::cells`] shows.
+    pub fn tick(&self) -> u32 {
+        match self {
+            WorldSource::Sim { sim, .. } => sim.tick_count(),
+            WorldSource::Synthetic { .. } => 0,
+            WorldSource::Match(m) => m.tick,
+        }
+    }
+
+    /// Goes up whenever a corrected or restored world takes the place of the one shown.
+    pub fn restores(&self) -> u32 {
+        match self {
+            WorldSource::Match(m) => m.restores,
+            _ => 0,
         }
     }
 
