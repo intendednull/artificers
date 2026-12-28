@@ -436,6 +436,8 @@ pub enum UiAction {
     TrySpell(String),
     /// The room declined a stored seat before Welcome because play is too far along.
     LateReturn,
+    /// The server speaks another version than this page, which was making a room or coming back to one.
+    Outdated,
     /// A returning player missed the end of a split Live Trial.
     TrialUnconfirmed(proto::RoomCode),
 }
@@ -777,6 +779,8 @@ pub enum P2pError {
     InvalidAnswer,
     /// `err.p2p.ice_failed`.
     IceFailed,
+    /// `err.p2p.ice_failed` too: one of the two pages is older. Nobody knows which.
+    OtherVersion,
 }
 
 /// Alchemy Lab controls.

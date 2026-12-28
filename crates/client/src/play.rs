@@ -3887,7 +3887,9 @@ impl ClientRooms {
     /// A relay handshake that ended before `Welcome`: the model's create or join error.
     fn relay_refused(&mut self, create: bool, code: ErrorCode) -> Vec<UiAction> {
         self.close_room();
-        if create {
+        if create && code == ErrorCode::VersionMismatch {
+            vec![UiAction::Outdated]
+        } else if create {
             vec![UiAction::CreateFailed]
         } else {
             vec![UiAction::JoinFailed(code)]
@@ -4070,6 +4072,14 @@ impl ClientRooms {
                     self.close_room();
                     return vec![UiAction::LateReturn];
                 }
+                // The seat is still theirs, and the reloaded page may take it.
+                (
+                    OnlinePhase::Rejoining,
+                    SessionEvent::Failed(Failure::Refused(ErrorCode::VersionMismatch)),
+                ) => {
+                    self.close_room_keeping_storage();
+                    return vec![UiAction::Outdated];
+                }
                 (OnlinePhase::Rejoining, SessionEvent::Failed(f)) => {
                     if should_clear_seat_on_rejoin_failure(&f) {
                         self.close_room();
@@ -4081,7 +4091,12 @@ impl ClientRooms {
                 (OnlinePhase::Joining { create }, SessionEvent::Failed(f)) => {
                     if r.kind == OnlineKind::P2pGuest {
                         self.close_room();
-                        return vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))];
+                        // The two pages reached each other, and one of them is older.
+                        let why = match f {
+                            Failure::Refused(ErrorCode::VersionMismatch) => P2pError::OtherVersion,
+                            _ => P2pError::IceFailed,
+                        };
+                        return vec![UiAction::P2p(P2pEvent::Failed(why))];
                     }
                     let code = match f {
                         Failure::Refused(c) => c,
@@ -4150,11 +4165,13 @@ impl ClientRooms {
                 // The seat is still theirs: a reload joins again.
                 (
                     OnlinePhase::InRoom,
-                    SessionEvent::Failed(Failure::Refused(ErrorCode::RateLimited)),
+                    SessionEvent::Failed(Failure::Refused(
+                        code @ (ErrorCode::RateLimited | ErrorCode::VersionMismatch),
+                    )),
                 ) if r.kind == OnlineKind::Relay => {
                     self.close_room_keeping_storage();
                     self.preserve_storage = true;
-                    out.push(UiAction::JoinFailed(ErrorCode::RateLimited));
+                    out.push(UiAction::JoinFailed(code));
                     return out;
                 }
                 (OnlinePhase::InRoom, SessionEvent::Failed(f)) => {
@@ -4229,7 +4246,9 @@ impl ClientRooms {
 fn should_clear_seat_on_rejoin_failure(f: &Failure) -> bool {
     !matches!(
         f,
-        Failure::GaveUp | Failure::ReplacedInAnotherTab | Failure::Refused(ErrorCode::RateLimited)
+        Failure::GaveUp
+            | Failure::ReplacedInAnotherTab
+            | Failure::Refused(ErrorCode::RateLimited | ErrorCode::VersionMismatch)
     )
 }
 
@@ -10113,11 +10132,89 @@ pub(crate) mod tests {
         );
     }
 
+    /// Refused for its version, the page says so whatever it was doing, and never stays in a dead room.
+    #[test]
+    fn an_outdated_page_reads_that_it_must_reload() {
+        let create = OnlinePhase::Joining {
+            create: Some(MatchMode::Duel),
+        };
+        let ways = [
+            ("create", create, "err.create.server_failed"),
+            ("rejoin", OnlinePhase::Rejoining, "toast.lobby.outdated"),
+            ("in the lobby", create, "toast.lobby.outdated"),
+            (
+                "a player directly",
+                OnlinePhase::Joining { create: None },
+                "err.p2p.ice_failed",
+            ),
+        ];
+        for (way, phase, id) in ways {
+            let direct = way == "a player directly";
+            let mut c = Core::with_mode(Mode::Real);
+            let mut host = RoomHost::new(
+                RoomConfig::new(RoomCode("OLDPG1".into()), RoomKind::Relay),
+                entropy(),
+            );
+            if way == "create" {
+                // The window that made the room waits for the answer.
+                click(&mut c, "station.hub.simulator");
+                click(&mut c, "btn.title.create_room");
+                c.shell
+                    .model
+                    .update(UiAction::Click(ui::ids::BTN_CREATE_CONFIRM.id()));
+            }
+            NET.with(|n| *n.borrow_mut() = Some(connect_relay_peer(&mut host, "OLDPG1", "Aria")));
+            c.shell.rooms.local = true;
+            c.shell.rooms.online_room = Some("OLDPG1".into());
+            c.shell.rooms.online = Some(OnlineRoom {
+                kind: if direct {
+                    OnlineKind::P2pGuest
+                } else {
+                    OnlineKind::Relay
+                },
+                phase,
+                shown: None,
+                waiting_since: None,
+                last_change: 0,
+                tokens: Vec::new(),
+                over: false,
+            });
+            if way == "in the lobby" {
+                for _ in 0..16 {
+                    host.pump(wall_ms());
+                    c.tick(16);
+                }
+                assert_eq!(screen(&c), "screen.lobby_room");
+            }
+            let refused = Failure::Refused(ErrorCode::VersionMismatch);
+            with_net(|n| n.events.push(SessionEvent::Failed(refused)));
+            c.tick(16);
+            let nodes = c.shell.snapshot().nodes.clone();
+            let node = (nodes.get(&QaId::parse(id).unwrap()))
+                .unwrap_or_else(|| panic!("{way}: nothing says so, on {}", screen(&c)));
+            let text = node.error_text.as_ref().unwrap_or(&node.label);
+            let says = if direct {
+                "different versions"
+            } else {
+                "out of date"
+            };
+            assert!(text.contains(says), "{way}: {text}");
+            // The next room this page leaves clears its stored seat as usual.
+            assert!(!c.shell.rooms.preserve_storage, "{way}");
+            assert_eq!(screen(&c), "screen.title", "{way}");
+            assert!(!c.shell.rooms.local, "{way}: the room is still open");
+            NET.with(|n| *n.borrow_mut() = None);
+        }
+    }
+
     #[test]
     fn rejoin_keeps_seat_alive_on_transient_reconnect_and_only_clears_on_terminal_failure() {
         assert!(!should_clear_seat_on_rejoin_failure(&Failure::GaveUp));
         assert!(!should_clear_seat_on_rejoin_failure(&Failure::Refused(
             ErrorCode::RateLimited
+        )));
+        assert!(!should_clear_seat_on_rejoin_failure(&Failure::Refused(
+            ErrorCode::VersionMismatch
         )));
         assert!(!should_clear_seat_on_rejoin_failure(
             &Failure::ReplacedInAnotherTab

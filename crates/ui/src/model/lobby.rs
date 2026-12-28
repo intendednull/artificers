@@ -784,10 +784,7 @@ impl UiModel {
             let (err, msg) = match code {
                 E::RoomFull => (ids::ERR_JOIN_ROOM_FULL, "That room is full"),
                 E::InProgress => (ids::ERR_JOIN_IN_PROGRESS, "That match already started"),
-                E::VersionMismatch => (
-                    ids::ERR_JOIN_NOT_FOUND,
-                    "That room runs a different version: reload",
-                ),
+                E::VersionMismatch => (ids::ERR_JOIN_NOT_FOUND, super::OUTDATED),
                 _ => (ids::ERR_JOIN_NOT_FOUND, "No room with that code"),
             };
             self.open(Modal::LobbyJoin);
@@ -801,6 +798,7 @@ impl UiModel {
                     | E::InProgress
                     | E::TooLarge
                     | E::RateLimited
+                    | E::VersionMismatch
             )
         {
             // The room is lost to us (kicked: our token holds no seat; the P2P host left; the
@@ -828,7 +826,11 @@ impl UiModel {
                 "Lost the room: it closed or the relay is unreachable"
             };
             let out = self.go_title();
-            self.toast(ids::TOAST_LOBBY_HOST_LEFT, msg);
+            if code == E::VersionMismatch {
+                self.toast(ids::TOAST_LOBBY_OUTDATED, super::OUTDATED);
+            } else {
+                self.toast(ids::TOAST_LOBBY_HOST_LEFT, msg);
+            }
             return out;
         } else if self.room.is_some() || was_starting {
             let msg = match code {
@@ -865,6 +867,7 @@ impl UiModel {
                         ids::ERR_P2P_ICE_FAILED,
                         "Could not connect (NAT/ICE timeout). Try again",
                     ),
+                    P2pError::OtherVersion => (ids::ERR_P2P_ICE_FAILED, super::OTHER_VERSION),
                 };
                 if !matches!(self.modals.last(), Some(Modal::P2pHost | Modal::P2pJoin)) {
                     // Keep the error visible: reopen the helper that owns it.
@@ -2693,6 +2696,95 @@ mod tests {
             seat: Some(SeatId(0)),
         });
         asked_config(&out).cloned()
+    }
+
+    /// Only joining by code said so. Making a room blamed the connection, coming back to one said nothing, and
+    /// a match under way stood still.
+    #[test]
+    fn an_outdated_page_says_so_on_every_way_into_a_room() {
+        use crate::model::OUTDATED;
+        let toast = ids::TOAST_LOBBY_OUTDATED.id();
+        let fresh = || UiModel::new(Arc::new(Catalog::stub()), 1);
+        let said = |m: &UiModel, id: &crate::QaId| {
+            let node = m.view().nodes.get(id).cloned();
+            node.and_then(|n| n.error_text.or(n.value).or(Some(n.label)))
+        };
+
+        // Making a room: in its own window, where a retry stays possible.
+        let mut m = fresh();
+        m.update(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+        m.update(UiAction::Click(ids::BTN_TITLE_CREATE_ROOM.id()));
+        m.update(UiAction::Click(ids::BTN_CREATE_CONFIRM.id()));
+        m.update(UiAction::Outdated);
+        assert_eq!(
+            m.view().open_modals.last(),
+            Some(&ids::MODAL_LOBBY_CREATE.id())
+        );
+        let error = ids::ERR_CREATE_SERVER_FAILED.id();
+        assert_eq!(said(&m, &error).as_deref(), Some(OUTDATED));
+        assert!(!m.view().nodes.contains_key(&toast));
+
+        // Coming back to a stored seat: no window is open.
+        let mut m = fresh();
+        m.update(UiAction::Outdated);
+        assert_eq!(said(&m, &toast).as_deref(), Some(OUTDATED));
+        assert!(m.view().open_modals.is_empty());
+
+        // Joining a player directly: theirs can be the older page.
+        let mut m = fresh();
+        m.open(crate::model::Modal::P2pJoin);
+        m.update(UiAction::P2p(P2pEvent::Failed(P2pError::OtherVersion)));
+        let error = ids::ERR_P2P_ICE_FAILED.id();
+        let told = said(&m, &error);
+        assert_eq!(told.as_deref(), Some(crate::model::OTHER_VERSION));
+
+        // Joining by code.
+        let mut m = fresh();
+        m.open(crate::model::Modal::LobbyJoin);
+        m.update(UiAction::JoinFailed(proto::ErrorCode::VersionMismatch));
+        let error = ids::ERR_JOIN_NOT_FOUND.id();
+        assert_eq!(said(&m, &error).as_deref(), Some(OUTDATED));
+
+        // A party, with its window open and without.
+        let refused = || {
+            let code = proto::PartyErrorCode::VersionMismatch;
+            UiAction::Party(crate::PartyUiEvent::Error(code))
+        };
+        let mut m = fresh();
+        m.update(refused());
+        let notice = ids::TOAST_PARTY_NOTICE.id();
+        assert_eq!(said(&m, &notice).as_deref(), Some(OUTDATED));
+        let mut m = fresh();
+        m.open(crate::model::Modal::Party);
+        m.update(refused());
+        let error = ids::ERR_PARTY_FAILED.id();
+        assert_eq!(said(&m, &error).as_deref(), Some(OUTDATED));
+
+        // Watching a party's match has a line of its own.
+        let mut m = fresh();
+        m.party.watching = Some(RoomCode("ABC234".into()));
+        m.update(UiAction::JoinFailed(proto::ErrorCode::VersionMismatch));
+        let shown = m.view().nodes;
+        let asks = |text: &str| text.contains("Reload") || text.contains("Update");
+        assert!(
+            shown
+                .values()
+                .any(|n| { asks(&n.label) || n.error_text.as_deref().is_some_and(asks) })
+        );
+
+        // The server changes while the player is in a lobby or a match.
+        for started in [false, true] {
+            let mut m = fresh();
+            let mut lobby = two_player_lobby();
+            lobby.started = started;
+            m.update(UiAction::RoomJoined {
+                lobby: Box::new(lobby),
+                seat: Some(SeatId(0)),
+            });
+            m.update(UiAction::JoinFailed(proto::ErrorCode::VersionMismatch));
+            assert_eq!(m.view().active_screen, ids::SCREEN_TITLE.id(), "{started}");
+            assert_eq!(said(&m, &toast).as_deref(), Some(OUTDATED), "{started}");
+        }
     }
 
     #[test]

@@ -431,6 +431,62 @@ fn the_words_of_a_stolen_life_fit_their_plate() {
     }
 }
 
+/// Two players with different versions both have to act, so the line that says so must be read whole, without
+/// scrolling, in the window that joins a player directly.
+#[test]
+fn different_versions_can_be_read_whole_on_the_smallest_phone() {
+    use bevy::text::TextLayoutInfo;
+    use bevy::ui::UiGlobalTransform;
+    let safe = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        bottom: 16.,
+        ..default()
+    };
+    for size in [Vec2::new(640., 360.), Vec2::new(667., 375.)] {
+        let mut c = core::Core::with_mode(Mode::Stub);
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        c.safe_area = safe;
+        // The window opens by itself, and has the answer the host has just accepted.
+        for event in [
+            ui::P2pEvent::Answer("A".repeat(600)),
+            ui::P2pEvent::Failed(ui::P2pError::OtherVersion),
+        ] {
+            c.shell.model.update(UiAction::P2p(event));
+        }
+        core::with(|core| *core = c);
+        let mut app = phone(size, safe);
+        for _ in 0..4 {
+            app.update();
+        }
+        let rect = |node: &ComputedNode, at: &UiGlobalTransform| {
+            Rect::from_center_size(at.translation, node.size())
+        };
+        let mut clips =
+            (app.world_mut()).query::<(&ScrollClip, &ComputedNode, &UiGlobalTransform)>();
+        let body = (clips.iter(app.world()))
+            .find(|(clip, ..)| clip.0 == "modal.body")
+            .map(|(_, node, at)| rect(node, at))
+            .expect("the window's body");
+        let mut texts =
+            (app.world_mut())
+                .query::<(&Text, &ComputedNode, &UiGlobalTransform, &TextLayoutInfo)>();
+        let (line, info) = (texts.iter(app.world()))
+            .find(|(text, ..)| text.contains("different versions"))
+            .map(|(_, node, at, info)| (rect(node, at), info))
+            .expect("the line");
+        let whole = info.size.x <= line.width() + 1. && info.size.y <= line.height() + 1.;
+        assert!(whole, "{size} {line:?} is cut, {:?}", info.size);
+        let inside = body.min.x <= line.min.x + 1.
+            && body.min.y <= line.min.y + 1.
+            && line.max.x <= body.max.x + 1.
+            && line.max.y <= body.max.y + 1.;
+        assert!(inside, "{size} {line:?} outside {body:?}");
+        assert!(body.max.y <= size.y, "{size} {body:?}");
+    }
+}
+
 /// The longest row a Live Trial can reasonably end with.
 #[test]
 fn a_stolen_life_fits_the_summary_row_on_the_smallest_phone() {

@@ -53,6 +53,7 @@ impl State {
             Self::Watching => "Watching · waiting for a seat",
             Self::Crafting => "Crafting",
             Self::Failed => "Local only · retrying",
+            Self::Reload if cfg!(target_arch = "wasm32") => "Reload to join party",
             Self::Reload => "Update to join party",
         }
     }

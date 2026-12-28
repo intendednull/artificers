@@ -289,6 +289,20 @@ pub struct UiModel {
     screen_cache: RefCell<Option<(u64, Arc<UiSnapshot>)>>,
 }
 
+/// What a player reads wherever the server speaks another version than this page.
+pub(crate) const OUTDATED: &str = if cfg!(target_arch = "wasm32") {
+    "This page is out of date. Reload it to play online."
+} else {
+    "This version is out of date. Update the game to play online."
+};
+
+/// The same between two players without a server: either of them can have the older page.
+pub(crate) const OTHER_VERSION: &str = if cfg!(target_arch = "wasm32") {
+    "You and the host have different versions. Both of you should reload the page and try again."
+} else {
+    "You and the host have different versions. Both of you should update the game and try again."
+};
+
 impl UiModel {
     /// A fresh model on the title screen. `profile_seed` picks the default display name
     /// (`Artificer-XXXX`); the shell passes something stable per install.
@@ -708,6 +722,7 @@ impl UiModel {
                 out
             }
             UiAction::CreateFailed => self.create_failed(),
+            UiAction::Outdated => self.outdated(),
             UiAction::Transport(t) => {
                 if let Some(r) = &mut self.room {
                     r.net = Some(t);
@@ -952,14 +967,26 @@ impl UiModel {
         );
     }
 
+    /// Making a room says it in its own window. A page that comes back to its seat has none open.
+    fn outdated(&mut self) -> Vec<UiEffect> {
+        if self.pending() == Some(Pending::Create) {
+            let out = self.create_failed();
+            self.reject(ids::ERR_CREATE_SERVER_FAILED, OUTDATED);
+            return out;
+        }
+        self.toast(ids::TOAST_LOBBY_OUTDATED, OUTDATED);
+        Vec::new()
+    }
+
     fn toast(&mut self, id: FixedId, text: &str) {
         self.toasts.retain(|t| t.0 != id.id());
         // Give someone landing back in the Lab time to read why.
-        let ms = if id == ids::TOAST_LOBBY_LATE_RETURN || id == ids::TOAST_LOBBY_UNCONFIRMED {
-            5000
-        } else {
-            TOAST_MS
-        };
+        let long = [
+            ids::TOAST_LOBBY_LATE_RETURN,
+            ids::TOAST_LOBBY_UNCONFIRMED,
+            ids::TOAST_LOBBY_OUTDATED,
+        ];
+        let ms = if long.contains(&id) { 5000 } else { TOAST_MS };
         self.toasts.push((id.id(), text.to_owned(), ms));
     }
 
