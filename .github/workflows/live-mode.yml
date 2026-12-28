@@ -47,11 +47,11 @@ jobs:
       - name: Check the client
         if: '!cancelled()'
         shell: bash
-        run: nix develop --command cargo clippy -p client -p ui -p net --all-targets -- -D warnings
+        run: nix develop --command cargo clippy -p client -p ui -p net -p proto -p relay --all-targets -- -D warnings
       - name: Client tests
         if: '!cancelled()'
         shell: bash
-        run: nix develop --command cargo nextest run -p client -p ui -p net -p proto --no-fail-fast
+        run: nix develop --command cargo nextest run -p client -p ui -p net -p proto -p relay --no-fail-fast
 
   web:
     name: Web build and size
