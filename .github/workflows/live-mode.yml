@@ -37,7 +37,7 @@ jobs:
           save-if: false
       - name: The new tests on the old behaviour
         shell: bash
-        run: nix develop --command cargo nextest run -p client -E 'test(/a_page_refused_for_its_version|outdated_page/)'
+        run: nix develop --command cargo nextest run -p client --no-fail-fast -E 'test(/a_page_refused_for_its_version|outdated_page/)'
 
   web:
     name: Web build and size
