@@ -1,7 +1,7 @@
 """One page alone: a duel in the Foundry against the Easy Bot, the bell cut in the first turn, everything recorded."""
 from hang import *
 import longtasks
-WAY=os.environ.get('WAY45','plain'); ROUND=int(os.environ.get('ROUND45','0')); mara=Player('host'); mara.H=720; mara.look()
+WAY=os.environ.get('WAY45','plain'); ROUND=int(os.environ.get('ROUND45','0')); MAP=os.environ.get('MAP45') or 'The Belltower Foundry'; mara=Player('host'); mara.H=720; mara.look()
 QUERY={'nojuice':'?juice=0','nofx':'?fx=0','nolight':'?light=0'}.get(WAY,'')
 if WAY=='nosound': mara.send(op='eval',onload=True,js='delete window.AudioContext; delete window.webkitAudioContext; window.AudioContext = undefined; window.webkitAudioContext = undefined;')
 GL="""(() => { const P = WebGL2RenderingContext.prototype, now = () => performance.now(); const log = window.__gl = {programs: [], slow: [], seen: [[0, document.visibilityState]], pictures: []}; document.addEventListener('visibilitychange', () => log.seen.push([Math.round(now()), document.visibilityState])); const beat = (t) => { if (log.pictures.length < 240) log.pictures.push(Math.round(t)); requestAnimationFrame(beat); }; requestAnimationFrame(beat); const src = new WeakMap(), prog = new WeakMap(); let cur = null;
@@ -29,8 +29,8 @@ def first_mist():
 def shaders(what,since=0):
     """Which programs were compiled and drawn when, and which calls took long. Times are the page's own clock."""
     g=js(mara,'window.__gl') or {}; P=g.get('programs',[]); tell('host',f'{WAY}: shaders {what}',at=round(now(mara) or 0),programs=len(P),visible=g.get('seen'),first_draw_of_anything=min((p['first_draw'] for p in P if p['first_draw'] is not None),default=None),pictures_before_the_mist=sum(1 for t in g.get('pictures',[]) if t<min((p['first_draw'] for p in P if 'Gas' in p['name'] and p['first_draw'] is not None),default=0)),mist=[p for p in P if 'Gas' in p['name']],late=[p for p in P if (p['linked'] or 0)>=since or (p['first_draw'] or 0)>=since][:14] if since else None,slow=[x for x in g.get('slow',[]) if x[1]>=since][-30:])
-CUTS=['brush-Stone.dig'+'.range_up'*12,('gas' if WAY=='mistfirst' else 'ball.on_impact.gas'),'ball.explosive.size_up.size_up']; own_book(mara,CUTS)
-mara.send(op='film_loading',path='/'+QUERY,ms=4000,timeout_ms=120000) if ROUND in (0,1) else (mara.send(op='open',path='/'+QUERY),mara.send(op='wait',ms=4000)); loading(); shaders('in the Lab'); mara.shot('lab'); mara.click('station.hub.simulator','btn.title.quick_duel'); mara.until(lambda h,u:'lobby_room' in h['screen'],30); choose(mara,'select.lobby.map','The Belltower Foundry'); start(mara); js(mara,FRAMES); mara.send(op='wait',ms=3000); shaders('when the match has begun')
+CUTS=['brush-Stone.dig'+'.range_up'*12,('gas' if WAY.startswith('mist') else 'ball.on_impact.gas'),'ball.explosive.size_up.size_up']; own_book(mara,CUTS)
+mara.send(op='film_loading',path='/'+QUERY,ms=4000,timeout_ms=120000) if ROUND in (0,1) else (mara.send(op='open',path='/'+QUERY),mara.send(op='wait',ms=4000)); loading(); shaders('in the Lab'); mara.shot('lab'); mara.click('station.hub.simulator','btn.title.quick_duel'); mara.until(lambda h,u:'lobby_room' in h['screen'],30); choose(mara,'select.lobby.map',MAP); start(mara); js(mara,FRAMES); mara.send(op='wait',ms=3000); shaders('when the match has begun')
 def stroke(p,a,b):
     p.send(op='click',id='btn.hud.spell.0'); q=None
     for k in range(6):
@@ -49,7 +49,7 @@ def recorded(what,do,seconds=9):
         tell('host',f'{WAY}: {what}: sampler',top=r['sampler'],gc=r['gc_over_30ms'])
     except Exception as e: tell('host','cannot read the trace: '+repr(e)[:200])
 mara.my_turn(60) or mara.problem('no turn')
-if WAY=='mistfirst':
-    me=mine(mara)['pos']; recorded('the first mist',shoot(mara,1,(me[0]+70,me[1]-30)) or dict(op='wait',ms=50)); mara.shot('after-the-first-mist'); mara.my_turn(90)
+if WAY.startswith('mist'):
+    me=mine(mara)['pos']; recorded('the first mist',shoot(mara,1,(me[0]+70,me[1]-30)) or dict(op='wait',ms=50)); mara.shot('after-the-first-mist'); tell('host','ON THE MAP '+MAP,size=(mara.game().get('respawn') or {}).get('map')); WAY=='mistonly' and (done(mara),sys.exit()); mara.my_turn(90)
 mara.until(lambda h,u:(u.get('btn.hud.spell.0') or {}).get('value')=='ready',30); recorded('the first fall',stroke(mara,(374,128),(396,128))); mara.shot('after-the-fall')
 mara.my_turn(90); me=(mine(mara) or {}).get('pos'); me and WAY!='mistfirst' and recorded('a mist after the fall',shoot(mara,1,(me[0]-60,me[1]-20)) or dict(op='wait',ms=50)); done(mara)

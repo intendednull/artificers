@@ -4,6 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 story=$2 out=$(mkdir -p "$1" && cd "$1" && pwd)
 [[ -f scripts/first-player/$story.py ]] || { echo "no story $story"; exit 2; }
+if [[ $story == v45size* ]]; then   # the first mist on maps of three sizes, each in a new browser
+  n=0; for m in "The Belltower Foundry" "Gallows Bridges" "Sunken Orchard" "Cinder Rail" "Gallows Bridges" "The Belltower Foundry"; do n=$((n+1))
+    WAY45=mistonly MAP45="$m" ROUND45=$n MESA_SHADER_CACHE_DISABLE=true timeout 400 bash scripts/first-player/run.sh "$out/$n" v45one || echo "$m broke off"
+    sleep 2
+  done
+  cat "$out"/*/story.jsonl > "$out/story.jsonl"; exit 0
+fi
 if [[ $story == v45fix* ]]; then   # both scenes three times, each in a new browser, and no shader kept from the run before
   for i in 1 2 3; do for w in plain mistfirst; do
     WAY45=$w ROUND45=$i MESA_SHADER_CACHE_DISABLE=true timeout 600 bash scripts/first-player/run.sh "$out/$w$i" v45one || echo "$w$i broke off"

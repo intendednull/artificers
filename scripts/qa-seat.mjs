@@ -1343,7 +1343,7 @@ class QaSeat {
         let going = true; const log = [], t0 = Date.now();
         const camera = (async () => { for (let n = 0; going && n < 400; n++) {
           const at = Date.now() - t0;
-          try { const {data} = await this.send('Page.captureScreenshot', {format: 'jpeg', quality: 80}, this.sid); await writeFile(join(dir, `${String(n).padStart(3, '0')}.jpg`), Buffer.from(data, 'base64')); log.push({n, at}); } catch { /* between two pages */ }
+          try { const {data} = await Promise.race([this.send('Page.captureScreenshot', {format: 'jpeg', quality: 80}, this.sid), sleep(2500).then(() => { throw new Error('no picture'); })]); await writeFile(join(dir, `${String(n).padStart(3, '0')}.jpg`), Buffer.from(data, 'base64')); log.push({n, at}); } catch { /* between two pages */ }
           await sleep(40);
         } })();
         await this.executeCommand({op: 'open', path: cmd.path}); await sleep(Number(cmd.ms ?? 3000)); going = false; await camera;
