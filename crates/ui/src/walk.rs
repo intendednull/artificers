@@ -294,6 +294,10 @@ impl core::fmt::Display for CoverageReport {
 /// UI-2 exemptions: ids the headless stubs cannot produce yet, with the reason.
 pub const EXEMPT: &[(&str, &str)] = &[
     (
+        "toast.lobby.unconfirmed",
+        "return after a split Live Trial needs a relay (LIVE_RELOAD_SPLIT=1 in live-reload-e2e)",
+    ),
+    (
         "toast.lobby.late_return",
         "the stub has no stored-seat reload; only_a_late_seat_refusal_gives_one_notice runs in client tests, and LIVE_RELOAD_LATE=1 runs the real refusal in live-reload-e2e",
     ),

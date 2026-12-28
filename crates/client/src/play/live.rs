@@ -421,6 +421,24 @@ pub(crate) fn is_live_trial(sim: &Sim) -> bool {
 }
 
 impl Net {
+    /// The sim stops ticking a departed seat’s lives and respawn timer in place.
+    /// Show Out from the moment we apply the departure, even during a knockout.
+    pub(super) fn displayed_life(
+        &self,
+        sim: &Sim,
+        w: &sim::ArtificerView,
+    ) -> Option<sim::LiveLife> {
+        let mut life = sim.live_life(w.id)?;
+        if let (Some(seat), Some(ls)) = (w.seat, self.session.lockstep())
+            && ls.seat_removed(seat)
+        {
+            life.lives = 0;
+            life.down = 0;
+            life.shield = 0;
+        }
+        Some(life)
+    }
+
     /// A Live Trial is running in this tab's room session.
     pub(crate) fn is_live_match(&self) -> bool {
         self.sandbox.is_none()
