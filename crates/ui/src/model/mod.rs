@@ -2309,7 +2309,14 @@ impl UiModel {
                     _ => Screen::Title,
                 };
                 self.settings_tab = if modal == Modal::Settings { 3 } else { 0 };
-                self.modals.push(modal);
+                // These two begin with something to work on.
+                match modal {
+                    Modal::Anvil => {
+                        self.open_anvil();
+                    }
+                    Modal::CanvasSize => self.start_canvas_size(None),
+                    _ => self.open(modal),
+                }
             }
         }
         self.staged = Some((id.clone(), text.to_owned()));

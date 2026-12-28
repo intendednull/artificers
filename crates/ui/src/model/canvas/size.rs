@@ -121,7 +121,7 @@ impl Draft {
 }
 
 impl UiModel {
-    pub(super) fn start_canvas_size(&mut self, source: Option<LevelDoc>) {
+    pub(in crate::model) fn start_canvas_size(&mut self, source: Option<LevelDoc>) {
         if source.as_ref().is_some_and(|d| {
             content::validate_map_dimensions(d.w, d.h).is_err()
                 || d.cells.len() != usize::from(d.w) * usize::from(d.h)
