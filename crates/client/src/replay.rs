@@ -402,10 +402,10 @@ pub struct CastLogRecorder {
     tide_hits: u16,
     /// The newest cast. Further damage and knockouts of its caster are added to it.
     pending: Option<PendingCast>,
-    /// Where lives can be stolen: the newest cast of every other player. They all play at once, so
-    /// a cast by one doesn't end what another has begun.
+    /// Live Trials: the newest cast of every other player. They all play at once, so a cast by one
+    /// doesn't end what another has begun.
     others: Vec<PendingCast>,
-    /// Who gets a knockout there, by the match summary's rule.
+    /// Who gets a knockout in a Live Trial, by the match summary's rule.
     credit: crate::play::credit::LiveCredit,
     entries: Arc<Vec<CastLogEntry>>,
 }
@@ -430,8 +430,8 @@ impl CastLogRecorder {
 
     pub fn observe(&mut self, tables: &Tables, sim: &Sim, events: &[SimEvent]) {
         let tick = sim.tick_count();
-        let steals = crate::play::credit::LiveCredit::applies(sim);
-        if steals {
+        let live = crate::play::live::is_live_trial(sim);
+        if live {
             self.credit
                 .note(events, tick, |by, victim| is_opponent_ko(sim, by, victim));
         }
@@ -452,7 +452,7 @@ impl CastLogRecorder {
                     artificer, slot, ..
                 } => {
                     let seat = artificer_seat(sim, artificer).or(self.active_seat);
-                    if steals {
+                    if live {
                         self.set_aside(tables, seat);
                     } else {
                         self.flush(tables);
@@ -511,7 +511,7 @@ impl CastLogRecorder {
                     }
                 }
                 SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. }
-                    if steals =>
+                    if live =>
                 {
                     if let Some((by, hit)) = self.credit.take(artificer, tick) {
                         self.count_live_knockout(by, hit);
@@ -2276,7 +2276,6 @@ mod tests {
         let t = crate::play::real_catalog().tables.clone();
         let mut init = sim::MatchInit::duel(42, &t);
         init.config.mode = sim::MatchMode::Live;
-        init.config.live_rules = sim::LiveRules::Leader;
         let mut third = init.seats[0].clone();
         third.team = TeamId(2);
         init.seats.push(third);
@@ -2328,8 +2327,15 @@ mod tests {
         // Nobody had hurt them in the next life, so nobody gets that one.
         tick(&mut log, &plank);
         assert_eq!(rows(&log).iter().map(|r| r.2).sum::<u8>(), 1);
+        // A hit is forgotten after five seconds, even if a cast runs as the plank falls.
+        tick(&mut log, &[hit(rival, 5, sim::DamageCause::Hit)]);
+        for _ in 0..sim::KNOCKOUT_CREDIT_TICKS {
+            tick(&mut log, &[]);
+        }
+        tick(&mut log, &plank);
+        assert_eq!(rows(&log).iter().map(|r| r.2).sum::<u8>(), 1);
         log.flush(&t);
-        assert_eq!(rows(&log), [(1, 5, 1), (2, 0, 0), (1, 0, 0), (2, 0, 0)]);
+        assert_eq!(rows(&log), [(1, 5, 1), (2, 0, 0), (1, 5, 0), (2, 0, 0)]);
     }
 
     #[test]

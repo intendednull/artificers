@@ -607,7 +607,7 @@ counts as indirect. That share can include hazards, falls, ring-outs and the ris
 The score can assign ownerless damage to the active seat or a previous attacker. A cast that hits
 its caster labels that amount separately as a self-hit for every viewer.
 
-In the Live Trial mode where a leader's life can be stolen (`LiveRules::Leader`) the summary and the cast log give a knockout to the last rival who hurt the victim within five
+In both Live modes the summary and the cast log give a knockout to the last rival who hurt the victim within five
 seconds, by the simulation’s own rule (`play/credit.rs`, `sim::KNOCKOUT_CREDIT_TICKS`), whatever finished them: a falling
 piece, the tide or a fall. Damage nobody owns goes to the same rival, except the tide’s, else to nobody. A bystander’s
 cast never counts. In the log the knockout stands with the cast that was running when that rival hit. A life stolen from

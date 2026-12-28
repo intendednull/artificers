@@ -63,11 +63,6 @@ impl Sim {
             .is_some_and(|l| l.kind == LiveKind::LiveTrial)
     }
 
-    /// The rules of this Live Trial, or `None` outside Live Trial.
-    pub fn live_rules(&self) -> Option<crate::LiveRules> {
-        self.is_live_trial().then_some(self.state.config.live_rules)
-    }
-
     /// Live Trial lives of `artificer`, or `None` outside Live Trial.
     pub fn live_life(&self, artificer: ArtificerId) -> Option<LiveLife> {
         if !self.is_live_trial() {
