@@ -3932,15 +3932,15 @@ impl ClientRooms {
                 }
                 // A returning page after a trial split receives Welcome and
                 // Desync, but no Start. In-play desyncs have their own ending.
-                (OnlinePhase::InRoom, SessionEvent::Desync(_))
-                    if self
-                        .lobby
-                        .as_ref()
-                        .is_some_and(|l| l.config.mode == MatchMode::Live)
-                        && with_net(|n| n.session.lockstep().is_none()) == Some(true) =>
-                {
-                    self.close_room();
-                    return vec![UiAction::TrialUnconfirmed];
+                (OnlinePhase::InRoom, SessionEvent::Desync(_)) => {
+                    if let Some(lobby) = &self.lobby
+                        && lobby.config.mode == MatchMode::Live
+                        && with_net(|n| n.session.lockstep().is_none()) == Some(true)
+                    {
+                        let room = lobby.room.clone();
+                        self.close_room();
+                        return vec![UiAction::TrialUnconfirmed(room)];
+                    }
                 }
                 (OnlinePhase::InRoom, SessionEvent::Error(code)) => {
                     r.waiting_since = None;
