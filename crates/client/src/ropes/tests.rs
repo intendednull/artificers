@@ -199,3 +199,223 @@ fn burning_and_charged_rope_is_left_to_the_world() {
     ropes.look(&cells, sim.size(), wood, 7, &mut seen);
     assert_eq!(seen.len(), all.len() - 2);
 }
+
+mod aim {
+    use super::*;
+
+    type Lit = Vec<(u16, u16, [u8; 4])>;
+
+    struct Scene {
+        data: GameData,
+        sim: Sim,
+        glint: Glint,
+    }
+
+    impl Scene {
+        fn new(map: &str) -> Scene {
+            let data = GameData::load().unwrap();
+            let sim = world(&data, map);
+            Scene {
+                data,
+                sim,
+                glint: Glint::default(),
+            }
+        }
+
+        fn set(&self) -> Set {
+            set(&self.data, &self.sim).unwrap().clone()
+        }
+
+        fn step(&mut self, aim: &AimedAt, dt: f32) -> Lit {
+            let mut out = Vec::new();
+            let set = self.set();
+            let shown = Shown {
+                cells: self.sim.cells(),
+                size: self.sim.size(),
+                metal: self.data.mat("Metal"),
+            };
+            self.glint.step(&set, shown, aim, dt, false, &mut out);
+            out
+        }
+    }
+
+    fn stop(x: u16, y: u16) -> AimedAt {
+        AimedAt {
+            stop: Some(sim::Px {
+                x: i32::from(x),
+                y: i32::from(y),
+            }),
+            ray: Vec::new(),
+        }
+    }
+
+    fn in_support(p: &sim::pieces::Piece, lit: &Lit) -> usize {
+        lit.iter()
+            .filter(|c| p.supports.iter().any(|s| s.strip.at(c.0, c.1).is_some()))
+            .count()
+    }
+
+    #[test]
+    fn every_piece_answers_to_an_aim_at_what_a_spell_can_cut() {
+        let mut answered = 0;
+        for (map, _) in EXPECTED {
+            let mut s = Scene::new(map);
+            let metal = s.data.mat("Metal");
+            for p in s.set().pieces {
+                let strip = &p.supports[0].strip;
+                let soft = (0..strip.cells.len())
+                    .find(|&i| strip.cells[i] != MatId::AIR && strip.cells[i] != metal);
+                // The two oil vials on Gallows hang from one wooden cell each.
+                let (x, y) = strip.position(soft.unwrap());
+                s.glint.clear();
+                let lit = s.step(&stop(x, y), 0.05);
+                assert!(!lit.is_empty(), "{map}");
+                answered += 1;
+                for (x, y, _) in lit {
+                    let i = usize::from(y) * usize::from(s.sim.size().0) + usize::from(x);
+                    let mat = s.sim.cells()[i].mat;
+                    let held = p.supports.iter().any(|q| q.strip.at(x, y).is_some());
+                    assert!(
+                        mat == MatId::AIR || held && mat != metal,
+                        "{map}: over {mat:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(answered, 48);
+    }
+
+    #[test]
+    fn the_light_runs_once_for_each_touch_and_the_line_stays_with_the_aim() {
+        let mut s = Scene::new("drowned_apothecary");
+        let p = s.set().pieces[0].clone();
+        let (x, y) = p.supports[0].strip.position(20);
+        let (on, off) = (stop(x, y), AimedAt::default());
+        let light = |s: &mut Scene, aim: &AimedAt, frames: usize| {
+            let lit: Vec<Lit> = (0..frames).map(|_| s.step(aim, 1.0 / 60.0)).collect();
+            let runs = lit.iter().filter(|l| in_support(&p, l) > 0).count();
+            (runs, lit.last().unwrap().len())
+        };
+        let (run, line) = light(&mut s, &on, 60);
+        assert!((10..30).contains(&run), "{run} frames");
+        assert!(line > 20);
+        assert_eq!(
+            light(&mut s, &on, 120),
+            (0, line),
+            "it stays, without new light"
+        );
+        // An aim that trembles off the rope and back.
+        assert_eq!(light(&mut s, &off, 6).0, 0);
+        assert_eq!(light(&mut s, &on, 60), (0, line));
+        // Gone, then a new touch.
+        assert_eq!(light(&mut s, &off, 60), (0, 0));
+        assert_eq!(light(&mut s, &on, 60), (run, line));
+    }
+
+    #[test]
+    fn nothing_is_lit_for_links_for_loose_ground_or_after_the_fall() {
+        let mut s = Scene::new("belltower_foundry");
+        let metal = s.data.mat("Metal");
+        let lamp = (s.set().pieces.into_iter())
+            .find(|p| p.supports[0].strip.h == 34)
+            .unwrap();
+        let strip = &lamp.supports[0].strip;
+        // The top link, further from the rope than a shot stops.
+        assert_eq!(strip.cells[1], metal);
+        assert!(s.step(&stop(strip.x + 1, strip.y), 0.1).is_empty());
+        assert!(s.step(&stop(strip.x + 60, strip.y + 20), 0.1).is_empty());
+        let on = stop(strip.x + 1, strip.y + 15);
+        assert!(!s.step(&on, 0.1).is_empty());
+        // Cut far below: the upper end of the rope still hangs, the lamp does not.
+        for x in strip.x..strip.x + strip.w {
+            s.sim.paint_cell(x, strip.y + 28, MatId::AIR);
+        }
+        for _ in 0..90 {
+            s.sim.tick(sim::TickInput::default(), &mut Vec::new());
+        }
+        assert!(s.step(&on, 0.1).is_empty());
+    }
+
+    #[test]
+    fn a_ray_lights_what_it_goes_through() {
+        let mut s = Scene::new("drowned_apothecary");
+        let p = s.set().pieces[0].clone();
+        let (x, y) = p.supports[0].strip.position(20);
+        let ray = |dy: i32| AimedAt {
+            stop: None,
+            ray: (-30..30)
+                .map(|i| sim::Px {
+                    x: i32::from(x) + i,
+                    y: i32::from(y) + dy,
+                })
+                .collect(),
+        };
+        assert!(s.step(&ray(-60), 0.1).is_empty());
+        assert!(!s.step(&ray(0), 0.1).is_empty());
+    }
+}
+
+/// Median per frame, without a graphics context: the ropes alone, a shot that stops at a rope, and
+/// a ray of the longest guide.
+#[test]
+#[ignore = "manual timing"]
+fn time_ropes_and_glint() {
+    use std::hint::black_box;
+    let data = GameData::load().unwrap();
+    let wood = data.mat("Wood");
+    for (map, _) in EXPECTED {
+        let sim = world(&data, map);
+        let set = set(&data, &sim).unwrap();
+        let mut ropes = Ropes::of(set, wood);
+        let shown = Shown {
+            cells: sim.cells(),
+            size: sim.size(),
+            metal: data.mat("Metal"),
+        };
+        let strip = &set.pieces[0].supports[0].strip;
+        let y = i32::from(strip.y + strip.h / 2);
+        let stop = Some(sim::Px {
+            x: i32::from(strip.x),
+            y,
+        });
+        let shot = AimedAt {
+            stop,
+            ray: Vec::new(),
+        };
+        // Misses everything until its last points.
+        let ray = AimedAt {
+            stop,
+            ray: (0..400).map(|i| sim::Px { x: i, y: 1 }).collect(),
+        };
+        let mut out = Vec::new();
+        let mut glint = Glint::default();
+        let mut time = |f: &mut dyn FnMut()| {
+            let mut runs: Vec<f64> = (0..9)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    (0..500).for_each(|_| f());
+                    t.elapsed().as_secs_f64() * 1e6 / 500.0
+                })
+                .collect();
+            runs.sort_by(f64::total_cmp);
+            runs[4]
+        };
+        let a = time(&mut || {
+            ropes.look(sim.cells(), sim.size(), wood, 9, &mut out);
+            black_box(&out);
+        });
+        let b = time(&mut || {
+            glint.step(set, shown, &shot, 0.001, false, &mut out);
+            black_box(&out);
+        });
+        let c = time(&mut || {
+            glint.step(set, shown, &ray, 0.001, false, &mut out);
+            black_box(&out);
+        });
+        let d = time(&mut || {
+            glint.step(set, shown, &AimedAt::default(), 0.001, false, &mut out);
+            black_box(&out);
+        });
+        println!("{map:22} ropes {a:6.2} us  shot {b:6.2} us  ray {c:6.2} us  no aim {d:6.2} us");
+    }
+}
