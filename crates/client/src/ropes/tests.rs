@@ -380,6 +380,96 @@ mod aim {
     }
 
     #[test]
+    fn what_is_left_of_a_cut_rope_is_dark_while_the_other_one_answers() {
+        let mut s = Scene::new("acid_catacombs");
+        let p = s.set().pieces[0].clone();
+        let [cut, whole] = [0, 1].map(|i| p.supports[i].strip.clone());
+        assert!(!s.step(&stop(cut.x, cut.y + 5), 0.1).is_empty());
+        s.glint.clear();
+        for x in cut.x..cut.x + cut.w {
+            s.sim.paint_cell(x, cut.y + 20, MatId::AIR);
+        }
+        assert!(s.step(&stop(cut.x, cut.y + 5), 0.1).is_empty());
+        assert!(s.step(&stop(cut.x, cut.y + 26), 0.1).is_empty());
+        assert!(!s.step(&stop(whole.x, whole.y + 5), 0.1).is_empty());
+    }
+
+    /// The guide is laid inside `GameSet::Sprites`. One from before a new match, still there when
+    /// the frame begins, must not start a light.
+    #[test]
+    fn a_guide_of_the_frame_before_lights_nothing() {
+        #[derive(Resource)]
+        struct Aims(bool);
+        let scene = Scene::new("belltower_foundry");
+        let strip = scene
+            .set()
+            .pieces
+            .into_iter()
+            .find(|p| p.supports[0].strip.h == 34);
+        let strip = strip.unwrap().supports.remove(0).strip;
+        let (x, y) = (i32::from(strip.x + 1), i32::from(strip.y + 15));
+        let on = move || Some(sim::Px { x, y });
+        let (w, h) = scene.sim.size();
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+            bevy::time::TimePlugin,
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<Image>()
+        .init_asset::<ColorMaterial>()
+        .configure_sets(
+            Update,
+            (
+                GameSet::Input,
+                GameSet::Tick,
+                GameSet::Actors,
+                GameSet::Camera,
+                GameSet::Sprites,
+            )
+                .chain(),
+        )
+        .insert_resource(Config::defaults())
+        .insert_resource(CellFeed {
+            w,
+            h,
+            chunks: 1,
+            dirty: Vec::new(),
+            hold: false,
+        })
+        .insert_resource(WorldSource::Sim {
+            sim: Box::new(scene.sim),
+            spawns: Vec::new(),
+            books: Vec::new(),
+        })
+        .insert_resource(scene.data)
+        .insert_resource(Aims(false))
+        .add_plugins(RopePlugin)
+        .add_systems(
+            Update,
+            (move |mut aim: ResMut<AimedAt>, aims: Res<Aims>| {
+                aim.clear();
+                aim.stop = on().filter(|_| aims.0);
+            })
+            .in_set(GameSet::Sprites),
+        );
+        let lit = |app: &mut App| {
+            (0..12)
+                .filter(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    app.update();
+                    !app.world().resource::<RopeLayer>().lit.is_empty()
+                })
+                .count()
+        };
+        app.world_mut().resource_mut::<AimedAt>().stop = on();
+        assert_eq!(lit(&mut app), 0, "an old guide");
+        app.world_mut().resource_mut::<Aims>().0 = true;
+        assert!(lit(&mut app) > 6, "this frame's guide");
+    }
+
+    #[test]
     fn a_ray_lights_what_it_goes_through() {
         let mut s = Scene::new("drowned_apothecary");
         let p = s.set().pieces[0].clone();

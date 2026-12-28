@@ -234,11 +234,11 @@ impl Plugin for RopePlugin {
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
-                // The guide is this frame's or the last one's.
-                (draw, light)
-                    .chain()
-                    .after(GameSet::Tick)
-                    .before(GameSet::Sprites),
+                (
+                    draw.after(GameSet::Tick).before(GameSet::Sprites),
+                    // After the guide of this frame: the last one's may belong to another match.
+                    light.after(GameSet::Sprites),
+                ),
             );
     }
 }
@@ -273,10 +273,6 @@ fn draw(
     mut layer: ResMut<RopeLayer>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    // The picture of the world holds still for a moment after a hard hit.
-    if feed.hold {
-        return;
-    }
     let l = &mut *layer;
     let of = source
         .piece_set()
@@ -289,7 +285,8 @@ fn draw(
             .and_then(|(_, key)| data.tables.piece_sets.iter().find(|s| s.level == key))
             .map_or_else(Ropes::default, |set| Ropes::of(set, l.wood));
     }
-    if l.ropes.strands.is_empty() && l.shown.is_empty() {
+    // The picture of the world holds still for a moment after a hard hit.
+    if feed.hold || l.ropes.strands.is_empty() && l.shown.is_empty() {
         return;
     }
     let (size, tick) = (source.size(), source.tick());
