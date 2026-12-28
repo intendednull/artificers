@@ -755,8 +755,11 @@ fn every_error_fits_wherever_it_belongs() {
     ];
     let mut wrong = BTreeSet::new();
     let mut drawn = 0;
-    let errors = (ids::FIXED.iter()).filter(|id| id.0.starts_with("err."));
-    for id in errors.map(|id| id.id()) {
+    let families = ids::FAMILIES.iter().flat_map(|family| family.all());
+    let errors = (ids::FIXED.iter().map(|id| id.id()))
+        .chain(families)
+        .filter(|id| id.as_str().starts_with("err."));
+    for id in errors {
         let most = ui::model::message_limit(id.as_str());
         let text: String = words.chars().cycle().take(most).collect();
         let text = text.trim_end().to_owned();
@@ -821,7 +824,7 @@ fn every_error_fits_wherever_it_belongs() {
                     .find(|(t, ..)| t.0.trim_end() == text)
                     .map(|(_, node, at, info, clip)| {
                         let field = Rect::from_center_size(at.translation, node.size());
-                        (field, info.size, clip.map(|c| c.clip))
+                        (field, info.size, clip.cloned())
                     });
                 let Some((field, words, clip)) = found else {
                     say("not to be read".into());
@@ -836,9 +839,14 @@ fn every_error_fits_wherever_it_belongs() {
                     say(format!("{words:?} in a field of {:?}", field.size()));
                 }
                 let screen = Rect::new(side, 0., size.x - side, size.y);
-                let seen = clip.map_or(screen, |c| c.intersect(screen)).inflate(1.);
-                if !(seen.contains(text.min) && seen.contains(text.max)) {
-                    say(format!("{text:?} is seen only in {seen:?}"));
+                let ends = [text.min + 1., text.max - 1.];
+                if !ends.iter().all(|p| screen.contains(*p)) {
+                    say(format!("{text:?} leaves the screen"));
+                }
+                if let Some(clip) = clip
+                    && !ends.iter().all(|p| clip.contains_point(*p))
+                {
+                    say(format!("{text:?} is cut off or scrolled away"));
                 }
                 let line = ui::Rect {
                     x: text.min.x as i32,

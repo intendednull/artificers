@@ -149,7 +149,8 @@ pub fn message_limit(id: &str) -> usize {
     match id {
         "err.lobby.cannot_start" => 112,
         "err.controls.conflict" => 120,
-        _ if id.starts_with("err.p2p.") || id.starts_with("err.import.") => 96,
+        _ if id.starts_with("err.import.") => 124,
+        _ if id.starts_with("err.p2p.") || id.starts_with("err.canvas.") => 96,
         _ if id.starts_with("err.craft.") => 72,
         _ => 80,
     }
