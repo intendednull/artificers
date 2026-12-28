@@ -774,6 +774,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **Saved Live replays can report zero ticks or lose their opening** (2026-12-27, pre-existing). Saved playback of a real, short Live match can run no ticks and claim to be over; separately, the saved log can drop its first 256 entries before it's written. Found by an independent reviewer while checking the new Live mode; unrelated to it, present on main already. Not urgent (doesn't affect a match in progress, only watching an old one back), but worth a dedicated fix.
 - **Restore a Live Trial after its start has gone** (deferred). Keep replay first. A returning player missing history would need a verified snapshot.
   The match factory needs Live versions of `encode_snapshot` and `restore_snapshot`, the original setup and files, and a contiguous tail from the agreed tick.
   Add donor capability and decline to a future room protocol. Choose one visible, caught-up seated player with time and upload capacity to spare.
