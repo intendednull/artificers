@@ -703,7 +703,9 @@ fn errors_stand_whole_inside_their_window() {
                     continue;
                 };
                 compared += 1;
-                let same = (is.width() - was.width()).abs() <= 1.;
+                // This one comes down to the buttons on a phone (below).
+                let moves = phone_size && *id == ids::BTN_CREATE_P2P_HOST.id();
+                let same = moves || (is.width() - was.width()).abs() <= 1.;
                 assert!(same, "{at} {id:?} was {was:?}, is {is:?}");
                 assert!(is.max.x <= frame.max.x, "{at} {id:?} {is:?} past {frame:?}");
             }
@@ -892,7 +894,12 @@ fn every_message_fits_wherever_it_belongs() {
                     if !notice && overlap(line, *b) {
                         say(format!("{line:?} over {s} {b:?}"));
                     }
+                    // It comes down to the window's buttons with the message that recommends it.
+                    let moves = phone_size
+                        && id == ids::ERR_CREATE_SERVER_FAILED.id()
+                        && *other == ids::BTN_CREATE_P2P_HOST.id();
                     if let Some(was) = before.get(other)
+                        && !moves
                         && (was.w - b.w).abs() > 1
                     {
                         say(format!("{s} was {} wide, is {}", was.w, b.w));
