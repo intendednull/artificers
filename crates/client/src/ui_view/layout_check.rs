@@ -1401,6 +1401,8 @@ fn a_status_and_a_warning_never_move_the_players_on_a_phone() {
                         a.stain = stain.map(|s| (s, 9));
                         a.danger = danger;
                         a.lives = lives;
+                        // The crown of a Live Trial's leader comes and goes too.
+                        a.leads = lives.is_some() && danger;
                     }
                     core::with(|c| c.shell.model.update(UiAction::HudFacts(Box::new(facts))));
                     for _ in 0..3 {

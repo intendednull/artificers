@@ -4976,6 +4976,63 @@ mod tests {
         }
     }
 
+    /// From where the leader fell to over the scorer's head, then the words, then nothing is left.
+    #[test]
+    fn a_taken_life_flies_to_the_scorer_and_says_so() {
+        let view = Vec2::new(1280., 720.);
+        let mut app = fx_app(GameData::load().unwrap(), Config::defaults(), view);
+        let (sim, _) = crate::play::tests::a_four_player_fight();
+        let mut views = sim.artificers();
+        views[1].pos = sim::Px { x: 300, y: 120 };
+        let (scorer, from) = (views[1].id, views[0].id);
+        app.world_mut().resource_mut::<Actors>().artificers = views;
+        app.world_mut().resource_mut::<SimClock>().frame_events = vec![SimEvent::LifeTaken {
+            artificer: scorer,
+            from,
+            // Below the arena, as after a fall.
+            at: sim::Px { x: 60, y: 400 },
+        }];
+        let mut draw = Schedule::default();
+        draw.add_systems(leader::track);
+        let mut path: Vec<Vec2> = Vec::new();
+        let mut read = 0;
+        for frame in 0..60 {
+            let step = std::time::Duration::from_millis(40);
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .update_with_duration(step);
+            draw.run(app.world_mut());
+            app.world_mut()
+                .resource_mut::<SimClock>()
+                .frame_events
+                .clear();
+            let world = app.world_mut();
+            let mut squares = world.query::<(&Sprite, &Transform, &Visibility)>();
+            let shown = squares
+                .iter(world)
+                .filter(|(.., v)| **v == Visibility::Visible);
+            path.extend(shown.map(|(_, t, _)| t.translation.truncate()));
+            let texts: Vec<String> = world
+                .query::<&Text2d>()
+                .iter(world)
+                .map(|t| t.0.clone())
+                .collect();
+            assert!(
+                texts.iter().all(|t| t == leader::WORDS),
+                "{frame}: {texts:?}"
+            );
+            read += usize::from(!texts.is_empty());
+        }
+        let (first, last) = (path[0], path[path.len() - 1]);
+        assert!(first.y > -view.y / 2. && first.x < last.x, "{first} {last}");
+        assert!((last.x - (300. - 256.) * 2.5).abs() < 60., "{last}");
+        assert!((25..=40).contains(&read), "readable for a second: {read}");
+        let world = app.world_mut();
+        assert!(world.resource::<Juice>().taken.is_empty());
+        assert_eq!(world.query::<&Text2d>().iter(world).count(), 0);
+        assert_eq!(world.query::<&Sprite>().iter(world).count(), 0);
+    }
+
     #[test]
     fn particles_are_a_ring_buffer_at_the_cap() {
         let data = GameData::load().unwrap();
