@@ -1,0 +1,85 @@
+name: Rope cost
+
+# Only for its own branch: the page before and with the ropes, in turns on one runner, with the browser's processor
+# slowed down to a sixth.
+on:
+  push:
+    branches: [wip/rope-cost]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  web:
+    name: Page
+    strategy:
+      matrix:
+        include:
+          - {name: old, ref: 3e73deb4}
+          - {name: new, ref: wip/rope-cost}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: git checkout --detach "$(git rev-parse --verify -q origin/${{ matrix.ref }} || git rev-parse ${{ matrix.ref }})"
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: release-web
+          cmd-format: nix develop --command {0}
+          cache-on-failure: false
+          save-if: false
+      - run: nix develop --command trunk build --release --cargo-profile web --dist dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page-${{ matrix.name }}
+          path: dist
+          retention-days: 3
+  cost:
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: page-*
+          path: in
+      - name: Measure in turns
+        env:
+          UI_WALK_MESA: '1'
+          LP_NUM_THREADS: '2'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          DISPLAY: ':72'
+        run: |
+          "$XVFB" :72 -screen 0 1600x1000x24 -nolisten tcp &
+          sleep 3
+          n=0
+          for page in old new new old old new new old old new; do
+            n=$((n+1))
+            ROPE_PAGE="$n-$page" nix develop .#browser --command node scripts/ui-walk.mjs --dist in/page-$page --arenas --mobile --size 640x360 --shots cost
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: cost
+          path: cost
+          retention-days: 3
