@@ -279,6 +279,8 @@ pub(crate) struct Conn {
     /// One completed outfit waiting for EnterSeat. An unannounced upload never
     /// enters shared history and never generates traffic to other connections.
     pub(crate) staged_skin: Option<(BlobHash, Vec<u8>)>,
+    /// The lobby state this connection has, from its `Welcome` or since.
+    pub(crate) lobby: Option<BlobHash>,
 }
 
 impl Conn {
@@ -1355,6 +1357,7 @@ impl RoomCore {
             rejected_donors: Vec::new(),
             uploads: Vec::new(),
             staged_skin: None,
+            lobby: None,
         }
     }
     fn hello(
@@ -1527,7 +1530,9 @@ impl RoomCore {
         let lobby = if delayed {
             self.viewer_setup()
         } else {
-            self.lobby()
+            let lobby = self.lobby();
+            self.conns[pos].lobby = Some(lobby_mark(&lobby));
+            lobby
         };
         let log_end = if delayed {
             self.delay.cutoff(now)
@@ -1587,7 +1592,8 @@ impl RoomCore {
             }
         }
         if self.conns[pos].watcher.is_none() {
-            self.broadcast_lobby_except(from, out);
+            // `from` has it from its `Welcome`.
+            self.broadcast_lobby(out);
         }
     }
 
@@ -1759,9 +1765,9 @@ impl RoomCore {
     }
 
     /// Refuses a message about a seat of one's own; while rows move it is only out of date.
-    fn not_your_seat(&self, from: ConnId, seat: SeatId, out: &mut Vec<Out>) {
+    fn not_your_seat(&mut self, from: ConnId, seat: SeatId, out: &mut Vec<Out>) {
         if self.row_just_moved(from, seat) {
-            out.push(Out::Send(from, ServerMsg::LobbyState(self.lobby())));
+            self.answer_with_lobby(from, out);
         } else {
             err(out, from, ErrorCode::NotAdmin);
         }
@@ -1938,17 +1944,26 @@ impl RoomCore {
         }
     }
 
-    pub(crate) fn broadcast_lobby(&self, out: &mut Vec<Out>) {
-        self.broadcast(&ServerMsg::LobbyState(self.lobby()), out);
-    }
-
-    pub(crate) fn broadcast_lobby_except(&self, except: ConnId, out: &mut Vec<Out>) {
-        let msg = ServerMsg::LobbyState(self.lobby());
-        for c in &self.conns {
-            if c.id != except && !c.delayed {
-                out.push(Out::Send(c.id, msg.clone()));
+    /// The lobby state, to everybody who doesn't have it yet. Delayed viewers get theirs in
+    /// [`Self::page_delayed`], where the same one again means that the trial is over.
+    pub(crate) fn broadcast_lobby(&mut self, out: &mut Vec<Out>) {
+        let lobby = self.lobby();
+        let mark = lobby_mark(&lobby);
+        for c in &mut self.conns {
+            if !c.delayed && c.lobby != Some(mark) {
+                c.lobby = Some(mark);
+                out.push(Out::Send(c.id, ServerMsg::LobbyState(lobby.clone())));
             }
         }
+    }
+
+    /// The answer to a press that came too late. It goes out even if nothing in it is new.
+    fn answer_with_lobby(&mut self, to: ConnId, out: &mut Vec<Out>) {
+        let lobby = self.lobby();
+        if let Some(i) = self.conn_index(to) {
+            self.conns[i].lobby = Some(lobby_mark(&lobby));
+        }
+        out.push(Out::Send(to, ServerMsg::LobbyState(lobby)));
     }
 
     fn append(&mut self, entry: LogEntry, out: &mut Vec<Out>) {
@@ -2051,7 +2066,7 @@ impl RoomCore {
             }
             LobbyOp::SetTeam { seat, team } => {
                 if self.row_just_moved(from, seat) {
-                    out.push(Out::Send(from, ServerMsg::LobbyState(self.lobby())));
+                    self.answer_with_lobby(from, out);
                     return;
                 }
                 let Some(s) = self.seats.get_mut(usize::from(seat.0)) else {
@@ -2148,7 +2163,7 @@ impl RoomCore {
                     return err(out, from, ErrorCode::NotAdmin);
                 }
                 if self.row_just_moved(from, seat) {
-                    out.push(Out::Send(from, ServerMsg::LobbyState(self.lobby())));
+                    self.answer_with_lobby(from, out);
                     return;
                 }
                 let removed = self.remove_lobby_seat(i, now, Some(from));
@@ -2719,6 +2734,12 @@ impl RoomCore {
 
 pub(crate) fn err(out: &mut Vec<Out>, to: ConnId, code: ErrorCode) {
     out.push(Out::Send(to, ServerMsg::Error { code }));
+}
+
+/// Tells one lobby state from another. Players choose much of what is in it, so a weaker hash
+/// could be made to hide a change.
+pub(crate) fn lobby_mark(lobby: &LobbyState) -> BlobHash {
+    BlobHash::of(&encode(lobby))
 }
 
 fn valid_name(name: &str) -> bool {

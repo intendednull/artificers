@@ -671,6 +671,13 @@ fn a_live_result_drains_the_last_five_seconds() {
     assert_eq!(logs(&back.tick(5050), W), [1]);
     assert_eq!(logs(&r.tick(5050), W), [1]);
     assert!(!closed(&r.tick(5051), W));
+    // The same lobby state as in the welcome is how a viewer learns that this was all.
+    let states = |out: &[Out]| {
+        let lobby = |o: &&Out| matches!(o, Out::Send(W, ServerMsg::LobbyState(_)));
+        out.iter().filter(lobby).count()
+    };
+    let sent = [5100, 5101, 5150].map(|now| states(&r.tick(now)));
+    assert_eq!(sent, [0, 1, 0]);
 }
 
 #[test]

@@ -16,7 +16,8 @@ use sim::{MatchMode, SeatId, SeatStart, TeamId, TickInput};
 
 use crate::history::{History, Packed};
 use crate::room::{
-    Conn, Out, Phase, Presence, RoomCore, Seat, empty_spellbook, err, new_seat, send_blob,
+    Conn, Out, Phase, Presence, RoomCore, Seat, empty_spellbook, err, lobby_mark, new_seat,
+    send_blob,
 };
 use crate::{
     BUNDLE_TICKS, BlobHash, ConnId, Ctl, ErrorCode, Frames, LIVE_HASH_INTERVAL_TICKS,
@@ -790,13 +791,15 @@ impl RoomCore {
         let seat = self.owned(from).next();
         let out_token = self.conns[pos].token.clone();
         let log_from = if needs_snapshot { next_seq } else { want_from };
+        let lobby = self.lobby();
+        self.conns[pos].lobby = Some(lobby_mark(&lobby));
         out.push(Out::Send(
             from,
             ServerMsg::Welcome {
                 conn: from,
                 seat,
                 token: out_token,
-                lobby: self.lobby(),
+                lobby,
                 log_from,
                 log_end: next_seq,
             },
@@ -858,7 +861,8 @@ impl RoomCore {
         if !open_session && self.conns.iter().any(|c| c.delayed) {
             out.push(Out::Send(from, self.watchers()));
         }
-        self.broadcast_lobby_except(from, out);
+        // `from` has it from its `Welcome`.
+        self.broadcast_lobby(out);
     }
 
     /// Emits up to `budget` queued live-log replay entries for `conn` in strict `Seq` order.
