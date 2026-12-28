@@ -1141,9 +1141,9 @@ fn save_own_map(c: &mut Core) {
 /// and the map, which only the room still has.
 #[test]
 fn a_map_of_ones_own_lasts_into_the_next_room_and_to_whoever_takes_it_over() {
-    const FIRST: &str = "OWNMP2";
-    const NEXT: &str = "OWNMP3";
-    const BOBS: &str = "OWNMP4";
+    const FIRST: &str = "MYMAP2";
+    const NEXT: &str = "MYMAP3";
+    const BOBS: &str = "MYMAP4";
     let stop = Arc::new(AtomicBool::new(false));
     let (rooms, servers): (Vec<_>, Vec<_>) = [FIRST, NEXT, BOBS]
         .map(|code| {
