@@ -6,7 +6,7 @@
 //! | Offset | Size | Field |
 //! | :--- | :--- | :--- |
 //! | 0 | 4 | magic `ARRP` |
-//! | 4 | 2 | `format: u16` LE (1 unnamed, 2 with labels) |
+//! | 4 | 2 | `format: u16` LE (1 unnamed, 2 with labels, 3 with the rules of a Live Trial) |
 //! | 6 | 2 | `flags: u16` LE (= 0; non-zero rejected) |
 //! | 8 | 4 | `body_len: u32` LE |
 //! | 12 | `body_len` | `postcard(ReplayFile)` (no trailing bytes) |
