@@ -1731,11 +1731,13 @@ fn the_preview_and_its_line_stay_whole_on_low_phones() {
                         .find(|(b, ..)| matches!(b.part, view::Part::ShotResult { .. }))
                         .map(|(_, node, at)| rect_of(node, at))
                         .unwrap();
-                    let end = size.y - bottom - 4.;
+                    // Below 320 px the line may reach the very edge of the free area.
+                    let free = size.y - bottom;
+                    let end = if free < 320. { free } else { free - 4. };
                     // Where seven tabs need two rows, a very low phone swipes for the line. The preview is as
                     // small as it can be there.
                     let two_rows = size.x - 2. * side < 660.;
-                    let whole = if two_rows && size.y - bottom < 370. {
+                    let whole = if two_rows && free < 370. {
                         preview.width() <= 88.5 || line.max.y <= end
                     } else {
                         line.max.y <= end

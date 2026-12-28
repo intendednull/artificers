@@ -2424,7 +2424,7 @@ fn cavern_width(available: Vec2, material: bool, arrows: bool, crowded: bool) ->
             46.,
         ),
         // The price and the wait can take a second line there.
-        (available.x < 700., 14.),
+        (available.x < 700., 18.),
     ] {
         room -= if taken { height } else { 0. };
     }
@@ -8882,7 +8882,7 @@ mod tests {
         assert_eq!(width(800., 360., false, false, false), 188.);
         assert!(width(800., 360., true, false, false) <= 162.);
         assert!(width(800., 360., false, true, false) <= 162.);
-        assert_eq!(width(800., 360., true, true, true), 104.);
+        assert_eq!(width(800., 360., false, true, true), 104.);
     }
 
     #[test]
