@@ -8501,6 +8501,8 @@ fn toast<'a>(
     n: &UiNode,
 ) -> EntityCommands<'a> {
     let t = ctx.theme;
+    // Small on a phone, as its other texts are: a notice lies over what is below it.
+    let compact = ctx.compact();
     let (border, fg) = if id.as_str() == "toast.p2p.guest_connected" {
         (t.acid, t.acid)
     } else {
@@ -8510,7 +8512,11 @@ fn toast<'a>(
         Node {
             // A long one wraps instead of leaving the screen on both sides.
             max_width: Val::Percent(100.0),
-            padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
+            padding: if compact {
+                UiRect::axes(Val::Px(10.0), Val::Px(2.0))
+            } else {
+                UiRect::axes(Val::Px(14.0), Val::Px(6.0))
+            },
             border: UiRect::all(Val::Px(1.0)),
             ..default()
         },
@@ -8520,7 +8526,11 @@ fn toast<'a>(
     e.with_children(|c| {
         c.spawn((
             Text::new(value_text(id, n)),
-            t.body_font(1.0),
+            if compact {
+                t.body_font_px(13.0)
+            } else {
+                t.body_font(1.0)
+            },
             TextColor(fg),
             Bind {
                 id: id.clone(),
