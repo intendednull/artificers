@@ -529,13 +529,13 @@ pub fn update(
     }
 }
 
-/// Conservative size estimate used on the single frame before Bevy measures the new tooltip.
 /// How long a phone shows an explanation that a hold has opened.
 fn reading_ms(tip: &Tooltip) -> f32 {
     (tip.summary.chars().count() as f32 * MOBILE_READ_MS)
         .clamp(MOBILE_DISMISS_MS, MOBILE_LONGEST_MS)
 }
 
+/// Conservative size estimate used on the single frame before Bevy measures the new tooltip.
 fn estimate_card_size(tip: &Tooltip, compact: bool, viewport_w: f32) -> Vec2 {
     let max_w = if compact {
         (viewport_w - 24.0).clamp(240.0, 520.0)
