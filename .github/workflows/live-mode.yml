@@ -19,7 +19,7 @@ env:
 
 jobs:
   client:
-    name: Client and UI
+    name: Lints and page scripts
     if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -48,11 +48,30 @@ jobs:
       - name: Check the client
         if: '!cancelled()'
         shell: bash
-        run: nix develop --command cargo clippy -p client -p ui -p net --all-targets -- -D warnings
+        run: nix develop --command cargo clippy -p client -p ui -p net -p proto -p relay --all-targets -- -D warnings
+
+  tests:
+    name: Tests
+    if: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-client
+          cmd-format: nix develop --command {0}
+          cache-on-failure: true
+          save-if: false
       - name: Client tests
         if: '!cancelled()'
         shell: bash
-        run: nix develop --command cargo nextest run -p client -p ui -p net -p proto --no-fail-fast
+        run: nix develop --command cargo nextest run -p client -p ui -p net -p proto -p relay --no-fail-fast
 
   web:
     name: Web build and size
