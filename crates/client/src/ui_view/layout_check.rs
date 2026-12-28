@@ -1294,7 +1294,12 @@ fn the_top_bar_of_a_live_trial_stays_on_one_line() {
             c.layout_override = Some(layout);
             let m = &mut c.shell.model;
             let mut lobby = Box::new(m.room().unwrap().lobby.clone());
-            lobby.config.mode = sim::MatchMode::Live;
+            // The mode with the longest name.
+            (ui::model::live_mode::WORDS.iter())
+                .max_by_key(|w| w.name.chars().count())
+                .unwrap()
+                .mode
+                .set(&mut lobby.config);
             m.update(UiAction::RoomJoined { lobby, seat });
             let start = m.hud_facts().clone();
             core::with(|core| *core = c);
