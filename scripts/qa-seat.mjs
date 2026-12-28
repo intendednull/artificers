@@ -1273,6 +1273,12 @@ class QaSeat {
         this.cold = true;
         return;
 
+      case 'eval':
+        // For a cable that is pulled, and nothing a player couldn't suffer. `onload` stays for the pages after this one.
+        if (cmd.onload) await this.send('Page.addScriptToEvaluateOnNewDocument', {source: cmd.js}, this.sid);
+        else await writeFile(join(this.dir, 'eval.json'), JSON.stringify(await this.evaluate(cmd.js, this.sid) ?? null));
+        return;
+
       case 'game':
         // What the game itself says, for things that are drawn and are no control.
         await writeFile(join(this.dir, 'game.json'),
