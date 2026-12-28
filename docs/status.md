@@ -9,6 +9,15 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**Next in the browser** (same `sim_id` and protocol, so no tag; desktop gets it with the next version):
+
+- **An outdated page keeps saying so in the Lab, with a Reload button.** The line had gone after five seconds. It stands at the top left, where the party's countdown would be. Watch, that countdown and the party's room are not offered until the reload, and Create Room and Join say why they can't help.
+  Practice alone, a Quick Duel against a bot and direct connections stay. The desktop game has no page to reload, so it may try again. The line goes if a server lets the page in after all.
+- **The host of a direct connection reads that a guest has another version,** and that both should reload. It had said "Could not connect".
+- **After giving up in turns, a reloaded page says so at once.** It had played the whole match past the player first, with the spell bar. Until it has caught up it says "You gave up", then that the match goes on, with the numbers, or the real result. The cast log comes with the result; before, it said that nobody had cast.
+- **The line round an aimed piece follows the cells that are left,** instead of the shape it had at the start.
+- **For developers:** a map of one's own is now played from one room into the next, and to whoever takes the lobby over with its bot after the host has left (`crates/client/src/relay_e2e.rs`). Both already worked.
+
 **On top of v0.46.0 in the browser and on the server** (same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
 - **Ropes that can be cut look like rope.** What holds 32 of the 48 hanging pieces is drawn as pale twisted hemp with loose fibres. In the Foundry it had been a few dark brown pixels between gold links. Beams, posts, metal, loose wood and what players build keep their look, and a rope still burns, breaks and falls as before.
@@ -846,9 +855,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 - **The relay doesn't know the current `sim_id`** (2026-12-28, by reading). The first page fixes it for a room, so an old page could make one that nobody with the new page can join. A raised `PROTO_VERSION` prevents that, and a test asks for it (`crates/harness/tests/versions.rs`).
   Cleaner: the relay gets the number with its build and refuses old pages itself. It doesn't depend on the simulation today, so the number would have to come with the deployment.
-- **"This page is out of date" should stay until the page is reloaded** (2026-12-28, seen in a browser), in the Lab too, with a Reload button if that is simple. It goes after about five seconds, and the Lab may still offer Watch.
-- **A reload after giving up in turns shows the spell bar and "Catching up…" for some seconds** (2026-12-28, seen in a browser) before the summary returns.
-- **The host of a direct connection isn't told about different versions** (2026-12-28, seen in a browser). The guest reads that both should reload; the host reads "Could not connect (NAT/ICE timeout). Try again". The host's page would have to learn why its room refused the guest.
 - **In Crown Hunt nothing says which cast stole a life or when the lead changed** (2026-12-28), neither the cast log nor the end of a trial. In a trial with six seats somebody who did nothing won.
 - **Wood put in place of a cut rope looks like rope to somebody who joins later** (2026-12-28). The page draws what holds a hanging piece as hemp, and it knows about a cut only if it saw it. A page that joins, reloads or jumps ahead in a replay sees wood where the map has rope and draws hemp, though cutting it may bring nothing down. The simulation knows which support cells are left after a fall (`ropes` in `sim/rig.rs`), but shows them to nobody.
 - **The knockouts and stolen lives in the anonymous counts come from one player's page and can be faked** (2026-12-28). They are fine for trends, not as proof.
