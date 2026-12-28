@@ -3989,6 +3989,9 @@ impl ClientRooms {
                     SessionEvent::Welcome { seat, .. },
                 ) => {
                     let was_rejoining = matches!(r.phase, OnlinePhase::Rejoining);
+                    if r.kind == OnlineKind::Relay {
+                        self.outdated = false;
+                    }
                     let create = match r.phase {
                         OnlinePhase::Joining { create } => create,
                         _ => None,
@@ -4030,7 +4033,6 @@ impl ClientRooms {
                         && seat.is_some()
                         && let Some(token) = with_net(|n| n.session.token().cloned()).flatten()
                     {
-                        self.outdated = false;
                         crate::seat_storage::save(&l.room.0, &token);
                     }
                     out.push(UiAction::RoomJoined {
@@ -4210,7 +4212,8 @@ impl ClientRooms {
             }
             if !r.over && with_net(|n| n.m.as_ref().is_some_and(|m| m.over_sent)).unwrap_or(false) {
                 r.over = true;
-                if r.kind == OnlineKind::Relay {
+                let watched = with_net(|n| n.session.watching()).unwrap_or(false);
+                if r.kind == OnlineKind::Relay && !watched {
                     crate::seat_storage::clear();
                 }
             }
@@ -4996,7 +4999,10 @@ impl SimService for ClientSim {
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
                 }
-                crate::seat_storage::clear();
+                // A duel in this page, or one watched, has no stored seat to forget.
+                if n.transport_kind == TransportKind::Relay && !n.session.watching() {
+                    crate::seat_storage::clear();
+                }
             } else if not_sent
                 && n.should_leave_after_concede()
                 && n.transport_kind == TransportKind::Relay
@@ -5030,7 +5036,6 @@ impl SimService for ClientSim {
                 if let Some(m) = &mut n.m {
                     m.over_sent = true;
                 }
-                crate::seat_storage::clear();
             }
             out
         });
