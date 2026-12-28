@@ -12,27 +12,24 @@ use bevy::prelude::*;
 use sim::pieces::{Edge, Mask, Set, Support};
 use sim::{Cell, CellFlags, MatId};
 
-use crate::config::Config;
 use crate::game::{GameSet, cell_to_world};
 use crate::quad_batch::QuadBatch;
 use crate::scene::{GameData, WorldSource};
 use crate::world_render::CellFeed;
 
-pub(crate) mod glint;
-use glint::{AimedAt, Glint, Shown};
-
 /// Over the world, under scorch marks, gas and Artificers.
 const Z_ROPE: f32 = 1.0;
-const Z_GLINT: f32 = 1.1;
 /// Anything thicker is a beam or a branch.
 const WIDEST: u16 = 3;
 /// A shorter bit of wood between links is no rope.
 const SHORTEST: usize = 3;
 /// The turns of the twist, from light to dark.
 const HEMP: [[u8; 3]; 3] = [[236, 218, 172], [205, 178, 122], [140, 108, 68]];
-/// A rope longer than this has a loose fibre every so many rows, a shorter one has two.
+/// A rope with more free rows than this has a loose fibre every so many rows, a shorter one has two.
 const FIBRE_ROWS: usize = 9;
 const LONG: usize = 12;
+/// Two on a rope with fewer than these look like a bow.
+const TWO_FIBRES: usize = 7;
 /// A cut this recent, in ticks, may be one that a restored world never had.
 const UNSURE: u32 = 120;
 
@@ -131,6 +128,8 @@ impl Ropes {
         let at: Vec<usize> = if inner.len() > LONG {
             let skip = inner.len() % 3;
             inner.into_iter().skip(skip).step_by(FIBRE_ROWS).collect()
+        } else if inner.len() < TWO_FIBRES {
+            inner.get(inner.len() / 2).into_iter().copied().collect()
         } else {
             inner
                 .last()
@@ -216,26 +215,14 @@ struct RopeLayer {
     restores: u32,
     shown: Vec<(u16, u16, [u8; 4])>,
     next: Vec<(u16, u16, [u8; 4])>,
-    metal: MatId,
-    glint: Glint,
-    light: QuadBatch,
-    lit: Vec<(u16, u16, [u8; 4])>,
 }
 
 pub struct RopePlugin;
 
 impl Plugin for RopePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<AimedAt>()
-            .add_systems(Startup, setup)
-            .add_systems(
-                Update,
-                // The guide is this frame's or the last one's.
-                (draw, light)
-                    .chain()
-                    .after(GameSet::Tick)
-                    .before(GameSet::Sprites),
-            );
+        app.add_systems(Startup, setup)
+            .add_systems(Update, draw.after(GameSet::Tick).before(GameSet::Sprites));
     }
 }
 
@@ -246,7 +233,6 @@ fn setup(
     mut mats: ResMut<Assets<ColorMaterial>>,
 ) {
     let batch = QuadBatch::spawn(&mut commands, &mut meshes, &mut mats, None, Z_ROPE);
-    let light = QuadBatch::spawn(&mut commands, &mut meshes, &mut mats, None, Z_GLINT);
     commands.insert_resource(RopeLayer {
         batch,
         wood: data.mat("Wood"),
@@ -255,10 +241,6 @@ fn setup(
         restores: 0,
         shown: Vec::new(),
         next: Vec::new(),
-        metal: data.mat("Metal"),
-        glint: Glint::default(),
-        light,
-        lit: Vec::new(),
     });
 }
 
@@ -279,7 +261,6 @@ fn draw(
         .map(|key| (source.match_generation(), key));
     if l.of != of {
         l.of = of;
-        l.glint.clear();
         l.restores = source.restores();
         l.ropes = of
             .and_then(|(_, key)| data.tables.piece_sets.iter().find(|s| s.level == key))
@@ -299,54 +280,13 @@ fn draw(
         return;
     }
     std::mem::swap(&mut l.next, &mut l.shown);
-    paint(&mut l.batch, &l.shown, size, &mut meshes);
-}
-
-fn light(
-    time: Res<Time<Real>>,
-    cfg: Res<Config>,
-    data: Res<GameData>,
-    source: Res<WorldSource>,
-    aim: Res<AimedAt>,
-    mut layer: ResMut<RopeLayer>,
-    mut meshes: ResMut<Assets<Mesh>>,
-) {
-    let l = &mut *layer;
-    let key = l.of.map(|(_, key)| key);
-    let Some(set) = key.and_then(|k| data.tables.piece_sets.iter().find(|s| s.level == k)) else {
-        if !l.lit.is_empty() {
-            l.lit.clear();
-            paint(&mut l.light, &l.lit, source.size(), &mut meshes);
-        }
-        return;
-    };
-    let shown = Shown {
-        cells: source.cells(),
-        size: source.size(),
-        metal: l.metal,
-    };
-    let was_dark = l.lit.is_empty();
-    let dt = time.delta_secs().min(0.05);
-    let calm = cfg.fx.reduced_flash;
-    l.glint.step(set, shown, &aim, dt, calm, &mut l.lit);
-    if !(was_dark && l.lit.is_empty()) {
-        paint(&mut l.light, &l.lit, source.size(), &mut meshes);
-    }
-}
-
-/// Shows these cells and no others.
-fn paint(
-    batch: &mut QuadBatch,
-    cells: &[(u16, u16, [u8; 4])],
-    size: (u16, u16),
-    meshes: &mut Assets<Mesh>,
-) {
-    batch.clear();
-    for &(x, y, rgba) in cells {
+    l.batch.clear();
+    for &(x, y, rgba) in &l.shown {
         let middle = Vec2::new(f32::from(x) + 0.5, f32::from(y) + 0.5);
-        batch.push_rgba(cell_to_world(middle, size), Vec2::ONE, rgba);
+        l.batch
+            .push_rgba(cell_to_world(middle, size), Vec2::ONE, rgba);
     }
-    batch.commit(meshes);
+    l.batch.commit(&mut meshes);
 }
 
 #[cfg(test)]

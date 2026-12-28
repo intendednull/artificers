@@ -4150,7 +4150,6 @@ fn aim_arc(
     mut batches: ResMut<FxBatches>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut footing: Local<footing::Footing>,
-    mut aimed_at: Option<ResMut<crate::ropes::glint::AimedAt>>,
     // Reads the lockstep sim in `crate::play`'s thread-local.
     _main: bevy::ecs::system::NonSendMarker,
 ) {
@@ -4249,17 +4248,6 @@ fn aim_arc(
                 crate::play::with_net(|n| n.sim().map(|sim| arc(sim, w, n.own_launch(w.id))));
             }
             WorldSource::Synthetic { .. } => {}
-        }
-    }
-    if let Some(aimed) = &mut aimed_at {
-        aimed.clear();
-        if in_match && !dots.is_empty() && !crate::replay::is_active() {
-            aimed.stop = (j.preview.impact)
-                .filter(|i| matches!(i.hit, sim::PreviewHit::Terrain(_)))
-                .map(|i| i.at);
-            if j.preview.instant {
-                aimed.ray.extend_from_slice(&j.preview.path);
-            }
         }
     }
     // During touch slingshot, tint the forward arc with `#FFF07A` / selected spell accent (§3.3).
