@@ -30,9 +30,11 @@ const WIDEST: u16 = 3;
 const SHORTEST: usize = 3;
 /// The turns of the twist, from light to dark.
 const HEMP: [[u8; 3]; 3] = [[236, 218, 172], [205, 178, 122], [140, 108, 68]];
-/// A rope longer than this has a loose fibre every so many rows, a shorter one has two.
+/// A rope with more free rows than this has a loose fibre every so many rows, a shorter one has two.
 const FIBRE_ROWS: usize = 9;
 const LONG: usize = 12;
+/// Two on a rope with fewer than these look like a bow.
+const TWO_FIBRES: usize = 7;
 /// A cut this recent, in ticks, may be one that a restored world never had.
 const UNSURE: u32 = 120;
 
@@ -131,6 +133,8 @@ impl Ropes {
         let at: Vec<usize> = if inner.len() > LONG {
             let skip = inner.len() % 3;
             inner.into_iter().skip(skip).step_by(FIBRE_ROWS).collect()
+        } else if inner.len() < TWO_FIBRES {
+            inner.get(inner.len() / 2).into_iter().copied().collect()
         } else {
             inner
                 .last()
