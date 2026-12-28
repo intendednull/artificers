@@ -261,7 +261,7 @@ fn sweep(id: &str) {
     let t = tables();
     let key = level(id).to_sim().piece_set.unwrap();
     let set = t.piece_sets.iter().find(|s| s.level == key).unwrap();
-    let masks: Vec<_> = set.pieces.iter().map(|p| &p.body).collect();
+    let masks: Vec<_> = set.pieces.iter().flat_map(|p| std::iter::once(&p.body).chain(p.supports.iter().map(|a| &a.strip))).collect();
     let (mut n, mut fell, mut bad) = (0, 0, vec![]);
     for (k, p) in set.pieces.iter().enumerate() {
         let m = &p.body;
@@ -289,7 +289,7 @@ fn what_floats_after_the_crossbar_falls() {
     let t = tables();
     let key = level(G).to_sim().piece_set.unwrap();
     let set = t.piece_sets.iter().find(|s| s.level == key).unwrap();
-    let masks: Vec<_> = set.pieces.iter().map(|p| &p.body).collect();
+    let masks: Vec<_> = set.pieces.iter().flat_map(|p| std::iter::once(&p.body).chain(p.supports.iter().map(|a| &a.strip))).collect();
     let m = masks[0];
     for dx in [1u16, 17, 21, 25] {
         let mut s = world(G);
@@ -437,3 +437,69 @@ fn chip(id: &str) {
         println!("chip {id} {k} at {x},{y}: chipped {after:?} bell {bell}, landed {landed:?}, all supports gone {:?}, frame still in place {left} of {}", s.piece_counts(), p.frame.iter().filter(|f| **f).count());
     }
 }
+
+/// The one group the sweep of the bell still reports.
+#[test]
+fn bell_leftover() {
+    let t = tables();
+    let key = level("belltower_foundry").to_sim().piece_set.unwrap();
+    let set = t.piece_sets.iter().find(|s| s.level == key).unwrap();
+    let masks: Vec<_> = set.pieces.iter().flat_map(|p| std::iter::once(&p.body).chain(p.supports.iter().map(|a| &a.strip))).collect();
+    let m = masks[0];
+    let mut s = world("belltower_foundry");
+    fill(&mut s, m.x + 71, m.y, 2, m.h, 0);
+    for k in 1..=600 {
+        tick(&mut s);
+        if k % 25 == 0 {
+            let f = afloat_at(&s, &masks);
+            let mats: Vec<_> = f.2.iter().enumerate().filter(|(_, n)| **n > 0).collect();
+            println!("bell71 {k} group {} box {:?} mats {mats:?} {:?}", f.0, f.1, s.piece_counts());
+        }
+    }
+}
+
+fn ropes(id: &str) {
+    let t = tables();
+    let key = level(id).to_sim().piece_set.unwrap();
+    let set = t.piece_sets.iter().find(|s| s.level == key).unwrap();
+    let masks: Vec<_> = set.pieces.iter().flat_map(|p| std::iter::once(&p.body).chain(p.supports.iter().map(|a| &a.strip))).collect();
+    let (mut n, mut bad) = (0, vec![]);
+    for (k, p) in set.pieces.iter().enumerate() {
+        for (j, a) in p.supports.iter().enumerate() {
+            let m = &a.strip;
+            for step in 1..4 {
+                let mut s = world(id);
+                if m.h >= m.w || matches!(a.anchor, sim::pieces::Edge::Top | sim::pieces::Edge::Bottom) { fill(&mut s, m.x, m.y + m.h * step / 4, m.w, 1, 0); } else { fill(&mut s, m.x + m.w * step / 4, m.y, 1, m.h, 0); }
+                for _ in 0..200 { tick(&mut s); s.check_cells().unwrap(); s.check_actors().unwrap(); }
+                n += 1;
+                let f = afloat_at(&s, &masks);
+                if f.0 >= 3 || s.piece_counts()[1] > 0 { bad.push((k, j, step, f.0, f.1, s.piece_counts())); }
+            }
+        }
+    }
+    println!("ropes {id}: {n} cuts, afloat {bad:?}");
+}
+#[test]
+fn ropes_powder_mill() { ropes("powder_mill"); }
+#[test]
+fn ropes_crystal_conduit() { ropes("crystal_conduit"); }
+#[test]
+fn ropes_alchemists_cistern() { ropes("alchemists_cistern"); }
+#[test]
+fn ropes_volcanic_forge() { ropes("volcanic_forge"); }
+#[test]
+fn ropes_acid_catacombs() { ropes("acid_catacombs"); }
+#[test]
+fn ropes_skyforge_aqueducts() { ropes("skyforge_aqueducts"); }
+#[test]
+fn ropes_obsidian_spire() { ropes("obsidian_spire"); }
+#[test]
+fn ropes_belltower_foundry() { ropes("belltower_foundry"); }
+#[test]
+fn ropes_sunken_orchard() { ropes("sunken_orchard"); }
+#[test]
+fn ropes_gallows_bridges() { ropes("gallows_bridges"); }
+#[test]
+fn ropes_drowned_apothecary() { ropes("drowned_apothecary"); }
+#[test]
+fn ropes_frozen_reliquary() { ropes("frozen_reliquary"); }
