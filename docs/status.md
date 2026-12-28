@@ -837,6 +837,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **"This page is out of date" should stay until the page is reloaded** (2026-12-28, seen in a browser), in the Lab too, with a Reload button if that is simple. It goes after about five seconds, and the Lab may still offer Watch.
+- **A reload after giving up in turns shows the spell bar and "Catching up…" for some seconds** (2026-12-28, seen in a browser) before the summary returns.
 - **The host of a direct connection isn't told about different versions** (2026-12-28, seen in a browser). The guest reads that both should reload; the host reads "Could not connect (NAT/ICE timeout). Try again". The host's page would have to learn why its room refused the guest.
 - **In Crown Hunt nothing says which cast stole a life or when the lead changed** (2026-12-28), neither the cast log nor the end of a trial. In a trial with six seats somebody who did nothing won.
 - **Nothing tells a new player that a rope can be cut** (2026-12-28). In the Foundry it is a few brown pixels between gold links.
