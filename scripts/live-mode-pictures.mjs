@@ -29,7 +29,14 @@ export async function liveModePictures({ me, hit, until, frames, gesture, mouse,
   await hit(me, 'btn.title.create_room');
   await choose('select.create.mode', '1-create-list');
   await picture('2-create-chosen');
-  await hit(me, 'btn.create.confirm');
+  const seen = new Set();
+  await hit(me, 'btn.create.confirm', undefined, () => until('a new lobby without an error', async () => {
+    const s = await me.snap();
+    const e = s.nodes['err.lobby.cannot_start'];
+    const text = e ? JSON.stringify([e.label, e.value, e.error_text]) : 'none';
+    if (s.active_screen === 'screen.lobby_room' && !seen.has(text)) { seen.add(text); console.log(`new lobby at ${Date.now() % 100000} ms, error: ${text}`); }
+    return s.active_screen === 'screen.lobby_room' && !e;
+  }, 20000));
   await until('lobby in the chosen mode', async () => {
     const s = await me.snap();
     return s.active_screen === 'screen.lobby_room' && s.nodes['select.lobby.play_style']?.value === mode;
