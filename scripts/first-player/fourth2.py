@@ -5,7 +5,7 @@ CABLE='''(() => { const all = window.__cables = []; const W = window.WebSocket; 
 W.prototype.send = function (x) { if (window.__pulled) { window.__lost = (window.__lost || 0) + 1; return; } return send.call(this, x); };
 window.WebSocket = new Proxy(W, {construct(t, a) { const s = Reflect.construct(t, a); all.push(s); return s; }}); })()'''
 mara,nina,theo=Player('host'),Player('nina',touch=True),Player('theo'); ALL=(mara,nina,theo); stop=[False]; began=[0.]; since=lambda:round(time.time()-began[0],1)
-for p in ALL: p.look(); p.send(op='eval',js=CABLE,onload=True)
+for p in ALL: p.send(op='eval',js=CABLE,onload=True)
 mara.send(op='reload',timeout_ms=60000); mara.look()
 def js(p,x):
     p.send(op='eval',js=x)
