@@ -48,21 +48,25 @@ export async function walkLeader({ui, send, runStep, synced, W, H, shotDir, log}
     {do: 'click', id: 'btn.lobby.toggle_ready'}, {do: 'click', id: 'btn.lobby.start_match'}, {wait: {settled: true}},
     {expect: {screen: 'screen.match_hud', modals: []}},
   ]) await runStep(step);
+  const x = W / 2, at = (y) => ({touchPoints: [{x, y}]});
+  const drag = async (from, way) => {
+    for (let i = 0; i < 3; i++) {
+      await send('Input.dispatchTouchEvent', {type: 'touchStart', ...at(H * from)}); await sleep(60);
+      for (let k = 1; k <= 12; k++) { await send('Input.dispatchTouchEvent', {type: 'touchMove', ...at(H * (from + way * 0.035 * k))}); await sleep(30); }
+      await send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []}); await sleep(200);
+    }
+  };
   let n = 0;
   for (const [name, facts] of Object.entries(SHOTS)) {
     const said = await ui('act', {MatchOver: facts});
     await synced(); await sleep(700);
     const snap = await ui('snapshot');
     if (snap.open_modals.at(-1) !== 'modal.post_match') throw Error(`${name}: ${JSON.stringify(said)}`);
+    if (W < 1000) { await drag(0.3, 1); await synced(); await sleep(300); }
     log(`${name}: ${snap.nodes['readout.post.why']?.value ?? '-'} | ${JSON.stringify(snap.nodes['readout.post.why']?.rect ?? null)}`);
     await shot(name); n++;
     if (W < 1000 && !name.endsWith('idle')) {
-      const x = W / 2, at = (y) => ({touchPoints: [{x, y}]});
-      for (let i = 0; i < 3; i++) {
-        await send('Input.dispatchTouchEvent', {type: 'touchStart', ...at(H * 0.72)}); await sleep(60);
-        for (let k = 1; k <= 12; k++) { await send('Input.dispatchTouchEvent', {type: 'touchMove', ...at(H * (0.72 - 0.035 * k))}); await sleep(30); }
-        await send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []}); await sleep(200);
-      }
+      await drag(0.72, -1);
       await synced(); await sleep(300); await shot(name + '-log');
     }
   }
