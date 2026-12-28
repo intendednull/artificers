@@ -62,6 +62,10 @@ pub(super) struct Display<'w, 's> {
             Has<ImageNode>,
         ),
     >,
+    /// Spawned since the last look. A rebuilt display has no size until the layout has run.
+    fresh: Query<'w, 's, &'static ComputedNode, Added<ComputedNode>>,
+    /// The panels when all of them last had one.
+    known: Local<'s, Vec<Rect>>,
     window: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
     safe: Option<Res<'w, SafeAreaInsets>>,
     // The cast hint lives on the main thread.
@@ -70,7 +74,7 @@ pub(super) struct Display<'w, 's> {
 
 impl Display<'_, '_> {
     /// In window pixels. The QA bounds know only controls and numbers, not the boxes around them.
-    fn panels(&self, view: Vec2) -> Vec<Rect> {
+    fn panels(&mut self, view: Vec2) -> Vec<Rect> {
         let scale = self.window.single().map_or(1.0, Window::scale_factor);
         let drawn = self
             .nodes
@@ -89,7 +93,12 @@ impl Display<'_, '_> {
             Rect::new(0.0, 0.0, view.x, safe.top),
             Rect::new(0.0, view.y - safe.bottom, view.x, view.y),
         ]);
-        outermost(all)
+        if self.fresh.iter().any(ComputedNode::is_empty) {
+            all.extend_from_slice(&self.known);
+            return outermost(all);
+        }
+        *self.known = outermost(all);
+        self.known.clone()
     }
 }
 
@@ -212,7 +221,7 @@ pub(super) fn track(
     mut squares: Query<(&mut Sprite, &mut Transform, &mut Visibility), Without<Text2d>>,
     mut roots: Query<(&mut Transform, &mut Visibility), (Without<Sprite>, Without<Text2d>)>,
     mut inks: Query<&mut TextColor>,
-    display: Display,
+    mut display: Display,
 ) {
     let j = &mut *juice;
     if !cfg.fx.juice {
@@ -262,11 +271,12 @@ pub(super) fn track(
     let to_screen = |cell: Vec2| (cell_to_world(cell, actors.size) - rig.center) * rig.ppc;
     let dt = time.delta_secs().min(0.05);
     let font = j.body_font.clone();
-    // Only while there is something to read.
-    let panels = if j.taken.iter().any(|t| t.age + dt >= FLIGHT_S) {
-        display.panels(rig.view)
-    } else {
+    // From the flight on, so that they are known when the words appear.
+    let panels = if j.taken.is_empty() {
+        display.known.clear();
         Vec::new()
+    } else {
+        display.panels(rig.view)
     };
     // Two lives can change hands at once.
     let mut others: Vec<Rect> = Vec::new();
