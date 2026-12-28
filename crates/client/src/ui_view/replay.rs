@@ -87,7 +87,11 @@ pub fn configure_narrow_region(region: &str, rnode: &mut Node) {
             rnode.flex_wrap = FlexWrap::Wrap;
             rnode.row_gap = Val::Px(1.0);
         }
-        "log" => rnode.top = Val::Px(80.0),
+        // The controls at the bottom take two rows there.
+        "log" => {
+            rnode.top = Val::Px(80.0);
+            rnode.bottom = Val::Px(114.0);
+        }
         _ => {}
     }
 }
