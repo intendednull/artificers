@@ -1,0 +1,51 @@
+name: Lints of the messages
+on:
+  push:
+    branches: [wip/messages-lint]
+permissions:
+  contents: read
+
+concurrency: {group: messages-lint, cancel-in-progress: true}
+env:
+  CARGO_TERM_COLOR: always
+  # No debug information: half the disk, and nobody opens a debugger here.
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  client:
+    name: Lints and page scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-client
+          cmd-format: nix develop --command {0}
+          cache-on-failure: true
+          save-if: false
+      - name: Formatting
+        run: nix develop --command cargo fmt --all --check
+      - name: Page scripts
+        shell: bash
+        run: nix develop --command scripts/test-pages.sh
+      - name: Walk diagnostics
+        shell: bash
+        run: |
+          nix develop --command node --test scripts/test-full-suites.mjs
+      - name: Check the client
+        if: '!cancelled()'
+        shell: bash
+        run: nix develop --command cargo clippy -p client -p ui -p net -p proto -p relay --all-targets -- -D warnings
+
