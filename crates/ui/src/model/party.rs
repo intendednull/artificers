@@ -72,6 +72,8 @@ pub struct PartyUiState {
     pub follow: Option<FollowPrompt>,
     /// Room code the user explicitly clicked "Sit Out" on (prevents re-prompting for the same room).
     dismissed_game: Option<RoomCode>,
+    // The party can still advertise a split trial when it connects after a reload.
+    ended_trial: Option<RoomCode>,
     /// Set when the player clicks `Sit Out`: disables auto-join for all subsequent party launches
     /// until the player manually clicks `Join Now` or leaves/rejoins the party.
     follow_opted_out: bool,
@@ -95,6 +97,7 @@ impl PartyUiState {
         self.follow = None;
         self.launch = None;
         self.dismissed_game = None;
+        self.ended_trial = None;
         self.follow_opted_out = false;
         self.shared_room = None;
         self.regroup = false;
@@ -107,10 +110,17 @@ impl PartyUiState {
         self.closed_ms = 0;
     }
 
+    pub(super) fn trial_ended(&mut self, room: RoomCode) {
+        if self.follow.as_ref().is_some_and(|f| f.room == room) {
+            self.follow = None;
+        }
+        self.ended_trial = Some(room);
+    }
+
     /// The party's current game room, if its code is well formed.
     fn game(&self) -> Option<RoomCode> {
         let raw = self.state.as_ref()?.game.as_ref()?;
-        normalize_activity_room_code(&raw.0)
+        normalize_activity_room_code(&raw.0).filter(|game| self.ended_trial.as_ref() != Some(game))
     }
 
     /// The slot a launch meant to take is still as it was, or has been cleared since (the match
@@ -1031,13 +1041,10 @@ impl UiModel {
             self.party.follow = None;
             return;
         };
-        let Some(raw_game) = p.game.as_ref() else {
-            self.party.follow = None;
+        if p.game.is_none() {
             self.party.dismissed_game = None;
-            return;
-        };
-        // Defense in depth: reject malformed room codes from PartyState.game.
-        let Some(game) = normalize_activity_room_code(&raw_game.0) else {
+        }
+        let Some(game) = self.party.game() else {
             self.party.follow = None;
             return;
         };
@@ -1853,6 +1860,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_split_trial_is_not_offered_again_when_the_party_connects() {
+        let mut sh = leader();
+        sh.act(UiAction::TrialUnconfirmed(RoomCode("234567".into())));
+        mira(&mut sh, Presence::ReadingSummary, true, true);
+        assert!(sh.model.party.follow.is_none());
+        assert!(!matches!(sh.model.party_play(), Some(PartyPlay::Join(_))));
+        assert!(!joins(&sh.model.party_tick(5_000)));
+        let mut next = sh.model.party().unwrap().clone();
+        next.game = Some(RoomCode("234568".into()));
+        next.watchable = false;
+        sh.act(UiAction::Party(PartyUiEvent::State(Box::new(next))));
+        assert!(joins(&sh.model.party_tick(5_000)));
     }
 
     #[test]
