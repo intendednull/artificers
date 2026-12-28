@@ -475,7 +475,6 @@ impl UiModel {
                 && r.kind == super::lobby::RoomKind::Relay
                 && (r.seat.is_none()
                     || self.hud.continuing
-                    || self.hud.facts.live.is_some_and(|l| l.left)
                     || self.hud.facts.live.is_none()
                         && self.hud.facts.artificers.iter().any(|w| w.is_local)
                         && !self

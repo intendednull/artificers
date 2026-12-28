@@ -737,7 +737,7 @@ impl RoomCore {
                         for s in &mut self.seats {
                             // A player who is out of the trial still comes back as themselves, to
                             // watch it to the end. Their bots that are out have nothing left to do.
-                            let returns = !s.out || !open_session && s.s.kind == SeatKind::Human;
+                            let returns = !s.out;
                             if s.token.as_ref() == Some(&tok) && returns {
                                 s.s.owner = Some(from);
                                 s.gone_since = None;

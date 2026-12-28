@@ -1917,15 +1917,7 @@ impl RoomCore {
     /// The seat a connection is told is its own. A page can hold several players, some of them out of the
     /// match, and drive bots in earlier seats.
     pub(crate) fn welcome_seat(&self, conn: ConnId) -> Option<SeatId> {
-        let seat = |s: &SeatId| &self.seats[usize::from(s.0)];
-        let mut players = self
-            .owned(conn)
-            .filter(|s| seat(s).s.kind == SeatKind::Human);
-        let first = players.clone().next();
-        players
-            .find(|s| !seat(s).out)
-            .or(first)
-            .or_else(|| self.owned(conn).next())
+        self.owned(conn).next()
     }
 
     pub(crate) fn owns(&self, conn: ConnId, seat: SeatId) -> bool {
