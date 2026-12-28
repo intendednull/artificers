@@ -1082,6 +1082,9 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             let mut scrollable = false;
             if compact {
                 scrollable = configure_compact_region(screen_str, r.name, &mut rnode);
+                if screen_str == "screen.replay" && super::replay::is_narrow(ctx) {
+                    super::replay::configure_narrow_region(r.name, &mut rnode);
+                }
                 if is_match {
                     let bar = casting::PhoneBar::plan(ctx.usable_viewport().x);
                     match r.name {
@@ -8779,11 +8782,12 @@ fn readout<'a>(
     let is_share_code = s == "readout.share.code";
     // Whole words, but a name without a space must not push the buttons beside it off the page.
     let is_replay_bar = s == "readout.replay.status";
+    let own_row = is_replay_bar && super::replay::is_narrow(ctx);
     let stack_room =
         s == "badge.lobby.room_code" && ctx.compact() && ctx.usable_viewport().x < 720.;
     let mut e = p.spawn((
         Node {
-            flex_direction: if long || stack_room {
+            flex_direction: if (long && !own_row) || stack_room {
                 FlexDirection::Column
             } else {
                 FlexDirection::Row
@@ -8813,7 +8817,7 @@ fn readout<'a>(
             } else {
                 1.0
             },
-            width: if s == "readout.wardrobe.inks" {
+            width: if s == "readout.wardrobe.inks" || own_row {
                 Val::Percent(100.0)
             } else {
                 Val::Auto
@@ -8929,7 +8933,11 @@ fn readout<'a>(
             c.spawn((
                 Text::new(n.label.clone()),
                 t.body_font(0.75),
-                TextColor(t.ash),
+                TextColor(if is_replay_bar && n.selected {
+                    t.brass_bright
+                } else {
+                    t.ash
+                }),
                 TextLayout::linebreak(if is_replay_bar {
                     bevy::text::LineBreak::WordOrCharacter
                 } else {

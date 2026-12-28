@@ -75,6 +75,23 @@ pub const REPLAY_COMPACT: ScreenLayout = ScreenLayout {
     backdrop: Backdrop::Clear,
 };
 
+/// Beside its six buttons a narrow phone's bar has no room for words. There they stand in a row above them.
+pub fn is_narrow(ctx: &BuildCtx) -> bool {
+    ctx.layout == ui::LayoutMode::CompactTouch && ctx.usable_viewport().x < 600.0
+}
+
+/// Makes room for that row, after [`configure_compact_region`].
+pub fn configure_narrow_region(region: &str, rnode: &mut Node) {
+    match region {
+        "top" => {
+            rnode.flex_wrap = FlexWrap::Wrap;
+            rnode.row_gap = Val::Px(1.0);
+        }
+        "log" => rnode.top = Val::Px(80.0),
+        _ => {}
+    }
+}
+
 /// CompactTouch region geometry refinement for `screen.replay` (zero overlap on 844×390 / 800×360,
 /// all actionable buttons >= 44 CSS px tall).
 pub fn configure_compact_region(region: &str, rnode: &mut Node) -> bool {
