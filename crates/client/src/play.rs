@@ -9427,6 +9427,62 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_live_crush_credits_the_same_rival_as_the_stolen_life() {
+        let mut score = test_match(&["Leader", "Rival", "Bystander"], 15);
+        score.live = true;
+        score.turn_seat = None;
+        let owners = [Some(0), Some(1), Some(2)];
+        let at = sim::Px { x: 100, y: 100 };
+        let victim = ArtificerId(0);
+        apply_match_events(
+            &mut score,
+            &[SimEvent::Damage {
+                artificer: victim,
+                amount: 1,
+                kind: sim::DamageKind::Impact,
+                at,
+                cause: sim::DamageCause::Hit,
+                by: Some(SeatId(1)),
+                ticked: false,
+            }],
+            &owners,
+            None,
+            90,
+        );
+        score.turn_seat = None;
+        apply_match_events(
+            &mut score,
+            &[
+                SimEvent::Cast {
+                    artificer: ArtificerId(2),
+                    slot: 0,
+                    aim: 0,
+                    power: 80,
+                },
+                SimEvent::Damage {
+                    artificer: victim,
+                    amount: 20,
+                    kind: sim::DamageKind::Impact,
+                    at,
+                    cause: sim::DamageCause::Crush,
+                    by: None,
+                    ticked: false,
+                },
+                SimEvent::Knockout { artificer: victim, at },
+                SimEvent::LifeTaken {
+                    artificer: ArtificerId(1),
+                    from: victim,
+                    at,
+                },
+            ],
+            &owners,
+            None,
+            100,
+        );
+        assert_eq!((score.stats[1].kos, score.stats[2].kos), (1, 0));
+    }
+
+    #[test]
     fn full_tide_cannot_pay_a_player_for_ambient_burn_or_ko() {
         let mut score = test_match(&["Ash", "Cinder"], 15);
         score.full_tide = true;
