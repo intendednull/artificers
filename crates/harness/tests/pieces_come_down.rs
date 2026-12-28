@@ -3,7 +3,11 @@
 //! Otherwise a rope that looks as if it could be cut is a promise that the game breaks.
 //!
 //! "Down" means that the piece loses its hold and then really sinks. It must not do so without a cast.
-//! Gravity and wind are the map's own. There are no cooldowns, and nobody shoots back.
+//! Gravity is the map's own. There is no wind, there are no cooldowns, and nobody shoots back.
+//!
+//! Two limits: without a cast a piece is watched for 960 ticks, a little less than four casts can take.
+//! And while it falls, it is known by its columns only, so two pieces that overlap sideways could be
+//! taken for each other.
 //!
 //! The search knows no answers, only which spells to try first. So a new map or a changed recipe needs
 //! no new numbers here: the test looks until it finds two books, or has tried all 35 spells.
@@ -134,7 +138,6 @@ fn world(
     });
     let mut config = sim::MatchConfig::duel();
     config.gravity = map.meta.gravity().unwrap();
-    config.wind = map.meta.wind();
     let (start, blobs) = content::local_start(4, config, map, &seats).unwrap();
     let mut init = content::resolve(&start, &blobs, tables).unwrap();
     init.config.mode = MatchMode::Sandbox;

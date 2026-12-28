@@ -36,7 +36,7 @@ Run `cargo nextest run -p content --test falling_pieces` for the plateaus, hazar
 `cargo nextest run -p harness --test pieces_come_down` (about two and a half minutes, most of it for the Orchard) stands a player at up to six places, 30 to 300 px from a piece, and casts ready-made spells at its supports. Each piece must come down with at least **two of the five ready-made books**, in at most four casts of one spell.
 
 - The places are on the ground right below where the game lets a player drop in after a knockout. Before every cast the player has both feet on the ground.
-- Gravity and wind are the map's own, and the wanted spell must really have been cast.
+- The search runs in the map's own gravity and without wind. The wanted spell must really have been cast.
 - A piece has come down when it has lost its hold and then sunk by 8 px. Without a cast it must hang on for the same time.
 - The test searches afresh every time, so a new map or a changed recipe needs no new numbers.
 
@@ -44,7 +44,7 @@ On the maps of SIM 46 all 48 pieces pass. For 30 of them one cast is enough with
 
 ## What the checks don't show
 
-The search casts without cooldowns and with nobody shooting back. It shows that a piece can be brought down, not how often players do it in a match.
+The search casts without wind and cooldowns, and with nobody shooting back. It shows that a piece can be brought down, not how often players do it in a match.
 
 ## What it costs
 
