@@ -8876,6 +8876,47 @@ mod tests {
     }
 
     #[test]
+    fn a_mixed_hit_takes_a_row_of_its_own_in_the_replay_viewers_narrow_log() {
+        let cast = |caster: &str, spell_name: &str, damage, self_damage| ui::CastLogEntry {
+            tick: 58 * sim::TICKS_PER_SECOND,
+            round: 1,
+            turn: 1,
+            seat: sim::SeatId(0),
+            slot: 0,
+            caster: caster.into(),
+            spell_name: spell_name.into(),
+            rune_chain: "Gas · Electricity".into(),
+            damage,
+            self_damage,
+            indirect: Some(ui::CastIndirect {
+                others: 4,
+                caster: 4,
+            }),
+            chain: 1,
+            knockouts: 0,
+            is_archived: false,
+            is_ultimate: false,
+            is_local: true,
+        };
+        // The room for a phone's lines in `replay::spawn_cast_log_panel`.
+        let room = 260. - 26. - 5.;
+        let show = |c: &ui::CastLogEntry| fit_cast(c, &c.format_line(), room);
+        let mixed = show(&cast("Theo", "Shock Fog", 20, 14));
+        assert_eq!(
+            mixed,
+            "0:58 · Theo · Shock Fog\n2 direct + 4 indirect · self-hit: 10 direct + 4 indirect"
+        );
+        let long = show(&cast(&"M".repeat(16), &"W".repeat(20), 20, 14));
+        let (names, numbers) = long.split_once('\n').unwrap();
+        assert!(casting::name_width(names) <= room, "{names}");
+        assert!(names.contains("M… · W") && names.ends_with('…'), "{names}");
+        assert_eq!(Some(numbers), mixed.split_once('\n').map(|m| m.1));
+        // A short result stays beside the names.
+        let short = show(&cast("Theo", "Shock Fog", 4, 0));
+        assert_eq!(short, "0:58 · Theo · Shock Fog — 4 indirect");
+    }
+
+    #[test]
     fn the_narrow_cavern_has_room_for_three_digits() {
         for damage in [1, 99, 120, 167, 200] {
             let line = format!("Since this shot: {damage}");
