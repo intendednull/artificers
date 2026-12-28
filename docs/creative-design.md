@@ -242,6 +242,19 @@ A status fades at the **end** of its victim's own turn (every 2 s in a Live Tria
 - Statuses hurt only in their victim's own turn. Otherwise the same Burning would take three times as much with six players as with two.
 - **The full Lava Tide keeps its own clock** and burns while somebody aims, because it is there to end the match. Without a turn timer nothing else would. The rising tide takes `15` a tick like any other hazard.
 
+### 2.5 What hangs can fall (since SIM 45)
+
+On twelve maps chosen things hang from ropes, chains, posts or their own ends: flasks, shelves, baths, bridges, the great bell, the Orchard's fruit. **When the last support is cut, burnt or melted through, they fall.**
+
+- There is no delay. Dust, a creak and, for the bell, a ring go with the start of the fall. A player who sees it coming can walk or jump clear, and whoever stands on it rides along.
+- Whoever is underneath takes one **Impact** for each falling piece: its weight times its speed, without a cap, so a bath or the bell can end a round. It is a direct hit and waits for no tick. Shields block it, and the surroundings get the credit, not whoever cut the rope.
+- What was inside spills and hurts by the table above.
+- One connected part falls, once. Small chips and whatever hangs from nothing crumble.
+- A fall goes on while somebody aims. A piece that falls after a turn's shot holds the turn up to the usual limit.
+- Only chosen pieces fall. Everything else that seems to hang, and every map made by a player, stays as before.
+
+The pieces, their limits, checks and cost are in [falling pieces](playtest/falling-pieces.md).
+
 ---
 
 ## 3. Modular Runic Spellcraft (`5+2`), Pure Cooldowns & Crafted Items
