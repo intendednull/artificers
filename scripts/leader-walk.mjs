@@ -49,12 +49,16 @@ export async function walkLeader({ui, send, evaluate, runStep, synced, W, H, sho
     assert(lives.every((n) => n <= 3), `three lives at most: ${lives}`);
     return {lives, crowned: due.some(Boolean)};
   };
+  const filmed = new Set();
   let before = null, crown = false, taken = 0;
   for (let ms = 0; ms < 300_000 && taken < TAKEN; ms += 100) {
     await ui('cmd', {advance: 100});
     const seen = await look();
     if (!seen) break; // the trial is over
     const {lives, crowned} = seen;
+    const banner = (await ui('snapshot')).nodes['hud.banner.turn']?.value ?? '';
+    const moment = /^(Knocked out|Choose respawn|Dropping you in ·)/.exec(banner)?.[1].split(' ')[0];
+    if (moment && !filmed.has(moment)) { filmed.add(moment); log(banner); await shot(`bar-${moment}`); }
     const got = before && lives.findIndex((n, i) => n > before[i]);
     if (!crown && crowned) {
       crown = true;
