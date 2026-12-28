@@ -606,6 +606,11 @@ counts as indirect. That share can include hazards, falls, ring-outs and the ris
 The score can assign ownerless damage to the active seat or a previous attacker. A cast that hits
 its caster labels that amount separately as a self-hit for every viewer.
 
+The cast log splits its amounts by the scorecard’s rule: “2 direct + 4 indirect · self-hit: 10 direct”. Hits, blasts
+and lightning are direct, what an owned cloud or status does later is indirect. It assigns nothing new: the explanation
+says that pools and burning can count in the summary although no single cast is known. Where a line is too long, the
+runes go first and then the names shorten, never the numbers.
+
 #### D. Shared Editor Modals (`modal.share_code`, `modal.import_code`, `modal.confirm_discard`)
 - `readout.share.code`, `btn.share.copy` (`toast.share.copied`), `btn.share.close`; `input.import.code`, `btn.import.paste`, `btn.import.confirm`, `btn.import.cancel`; `btn.discard.confirm`, `btn.discard.cancel`. Legacy `bs*` share codes produce `err.import.old_spellbook` (or kind equivalent).
 

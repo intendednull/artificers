@@ -551,9 +551,10 @@ pub fn clamp_desktop_pos(id: &QaId, anchor: Rect, card_size: Vec2, viewport: Vec
     let max_x = (viewport.x - card_size.x - EDGE_MARGIN).max(EDGE_MARGIN);
     let max_y = (viewport.y - card_size.y - EDGE_MARGIN).max(EDGE_MARGIN);
 
-    // Above the scores are the winner and title. Open beside the table
-    // if there is room, otherwise below its right edge.
-    if *id == ui::ids::LIST_POST_STATS.id() {
+    // Above the scores are the winner and title, and above the cast log the scores. Open beside the
+    // table if there is room, otherwise below its right edge.
+    let summary = [ui::ids::LIST_POST_STATS, ui::ids::PANEL_POST_CAST_LOG];
+    if summary.iter().any(|s| *id == s.id()) {
         let right = anchor.max.x + ANCHOR_GAP;
         let y = if right <= max_x {
             anchor.min.y
@@ -821,10 +822,12 @@ mod tests {
         let card = Vec2::new(CARD_MAX_W, 150.);
         for width in [1280., 1600.] {
             let vp = Vec2::new(width, 720.);
-            let p = clamp_desktop_pos(&ui::ids::LIST_POST_STATS.id(), scores, card, vp);
-            assert!(p.y >= scores.min.y);
-            assert!(p.x >= scores.max.x || p.y >= scores.max.y);
-            assert!(p.x + card.x <= vp.x - EDGE_MARGIN && p.y + card.y <= vp.y - EDGE_MARGIN);
+            for id in [ui::ids::LIST_POST_STATS, ui::ids::PANEL_POST_CAST_LOG] {
+                let p = clamp_desktop_pos(&id.id(), scores, card, vp);
+                assert!(p.y >= scores.min.y);
+                assert!(p.x >= scores.max.x || p.y >= scores.max.y);
+                assert!(p.x + card.x <= vp.x - EDGE_MARGIN && p.y + card.y <= vp.y - EDGE_MARGIN);
+            }
         }
     }
 
