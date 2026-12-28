@@ -1625,12 +1625,20 @@ mod tests {
         player.seek(tick).expect("seek")
     }
 
+    /// Round-trips a replay through the real file codec (encode, decode, validate) as a save and
+    /// reload would, so a test exercises the same path and limits the game does.
+    fn through_codec(file: ReplayFile) -> ReplayFile {
+        let bytes = encode_replay_file(&file).expect("encode replay file");
+        decode_replay_file(&bytes, &mut |_h, _b| Ok(())).expect("decode replay file")
+    }
+
     // Regression: a saved Live Trial replay used to play back as zero ticks because the replay
     // driver blocked on `Needs::All` instead of consuming its `Bundle` entries.
     #[test]
     fn live_replay_plays_every_tick_not_zero() {
         let (tables, init, file, ref_end, ref_hash) = record_real_live_replay(5);
         assert!(ref_end >= BUNDLE_TICKS, "the short live match actually ran");
+        let file = through_codec(file);
         let opened = open_replay(file, tables.content_hash, KeyframeBudget::Desktop, |_r| {
             Sim::new(tables.clone(), &init).map_err(|e| format!("{e:?}"))
         })
@@ -1655,8 +1663,12 @@ mod tests {
     // still carry every entry (via `recording_log`), not just the resident tail.
     #[test]
     fn live_replay_survives_log_compaction() {
-        let (tables, init, file, ref_end, ref_hash) = record_real_live_replay(300);
-        let log = file.replay.log.clone();
+        let (tables, init, file, _ref_end, _ref_hash) = record_real_live_replay(300);
+        let mut log = file.replay.log.clone();
+        // A seat leaving near the end, carried through the whole pipeline.
+        if let Some(LogEntry::Bundle { ctl, .. }) = log.last_mut() {
+            ctl.push(Ctl::Concede(SeatId(1)));
+        }
 
         // A client-side Lockstep compacts its live log (`cursor >= 256`) as it plays.
         let client_sim = Sim::new(tables.clone(), &init).expect("client sim");
@@ -1668,11 +1680,18 @@ mod tests {
         }
         let mut scratch = Vec::new();
         while client.advance(10_000, &mut scratch) > 0 {}
+        // The client, having consumed the whole log (incl. the Concede), is the reference.
+        let end = client.sim().tick_count();
+        let hash = client.sim().clone().state_hash();
 
         // Saving from the resident log alone (the old bug) would drop the compacted prefix.
         assert!(
             client.log().len() < log.len(),
             "the live log must compact so this exercises the bug"
+        );
+        assert!(
+            client.recording_complete(),
+            "a from-Start recording stays complete"
         );
         let recording = client.recording_log();
         assert_eq!(
@@ -1680,14 +1699,19 @@ mod tests {
             "the recording log must retain the whole canonical log, in order"
         );
 
-        // A replay built from the recording log plays every tick to the real end, bit-for-bit.
-        let saved = ReplayFile {
+        // Save it through the real file codec, then play it back: every tick to the real end,
+        // bit-for-bit, after a seat left.
+        let saved = through_codec(ReplayFile {
+            summary: ReplaySummary {
+                total_ticks: end,
+                ..file.summary.clone()
+            },
             replay: Replay {
                 log: recording,
                 ..file.replay.clone()
             },
             ..file.clone()
-        };
+        });
         let opened = open_replay(saved, tables.content_hash, KeyframeBudget::Desktop, |_r| {
             Sim::new(tables.clone(), &init).map_err(|e| format!("{e:?}"))
         })
@@ -1695,8 +1719,8 @@ mod tests {
         let OpenedReplay::Playable(mut player) = opened else {
             panic!("playable");
         };
-        assert_eq!(index_then_seek(&mut player, ref_end), ref_end);
-        assert_eq!(player.sim_mut().state_hash(), ref_hash);
+        assert_eq!(index_then_seek(&mut player, end), end);
+        assert_eq!(player.sim_mut().state_hash(), hash);
     }
 
     fn two_seat_live() -> (Arc<Tables>, MatchInit) {
@@ -1803,8 +1827,9 @@ mod tests {
         while ls.advance(10_000, &mut ev) > 0 {}
         let (end, hash) = (ls.sim().tick_count(), ls.sim().clone().state_hash());
 
-        // The same log through ReplayDriver must reach the identical state.
-        let file = live_file(&tables, &init, log, end);
+        // The same log through ReplayDriver (saved and reloaded via the real codec) must reach
+        // the identical state.
+        let file = through_codec(live_file(&tables, &init, log, end));
         let opened = open_replay(file, tables.content_hash, KeyframeBudget::Desktop, |_r| {
             Sim::new(tables.clone(), &init).map_err(|e| format!("{e:?}"))
         })
@@ -1821,23 +1846,123 @@ mod tests {
     }
 
     // Task 3: who holds a complete recording. A driver built from the Start does; one restored
-    // mid-match from a donor snapshot (a reloaded Open Session, a watcher) does not, so the client
-    // can refuse to offer it as a whole replay.
+    // Task 3: who holds a complete recording, at the point a viewer's driver is built. A viewer
+    // who followed from the Start (built via `Lockstep::new`, like a player) holds the whole log;
+    // a viewer who joined mid-match is restored from a donor snapshot (`from_snapshot`) and never
+    // saw the prefix, so the client refuses to offer it as a whole replay.
     #[test]
-    fn only_a_from_start_driver_has_a_complete_recording() {
+    fn a_viewer_from_start_is_complete_a_mid_join_viewer_is_not() {
         let (tables, init) = two_seat_live();
+        // A viewer who followed from the Start (no owned seats — a spectator).
         let from_start = Lockstep::new(Sim::new(tables.clone(), &init).unwrap(), 0, Vec::new());
         assert!(
             from_start.recording_complete(),
-            "a driver built from the match Start holds the whole log"
+            "a viewer who followed from the Start holds the whole log"
         );
-        let restored =
-            Lockstep::from_snapshot(Sim::new(tables.clone(), &init).unwrap(), 500, Vec::new());
+        // A viewer who joined mid-match, restored from a donor snapshot — even at a low seq, the
+        // constructor (not the seq) decides: the prefix was never seen.
+        for tail in [1u32, 500] {
+            let mid =
+                Lockstep::from_snapshot(Sim::new(tables.clone(), &init).unwrap(), tail, Vec::new());
+            assert!(
+                !mid.recording_complete(),
+                "a snapshot-restored viewer (tail={tail}) never saw the prefix"
+            );
+            assert!(mid.recording_log().is_empty());
+        }
+    }
+
+    // Task 3 condition: a viewer (offered a replay only like a player — iff complete) must get
+    // the offer only once the ending has reached them after the five-second delay, never earlier.
+    // The offer gate is `finished() && recording_complete()`; the delay is just when the ending
+    // bundle arrives in the viewer's delayed stream. Here a `Concede` ends the match: before it
+    // the recording is already complete but NOT finished (so not offered); only once it arrives
+    // does the viewer become offerable.
+    #[test]
+    fn a_viewer_is_offered_only_once_the_ending_arrives() {
+        let (tables, init) = two_seat_live();
+        let start = live_file(&tables, &init, Vec::new(), 0).replay.start;
+        let sim = crate::testkit::FakeSim::from_start(&start, crate::testkit::FakeRules::default());
+        // A viewer owns no seat; it followed from the Start, so the recording is complete.
+        let mut viewer = Lockstep::new(sim, 0, Vec::new());
+        let neutral = Frames::encode(&vec![TickInput::default(); BUNDLE_TICKS as usize]);
+        let mut scratch = Vec::new();
+        let mut seq = 1u32;
+        // The delayed stream so far: the match is running, the ending has not reached the viewer.
+        for i in 0..6u32 {
+            viewer
+                .on_log(
+                    seq,
+                    LogEntry::Bundle {
+                        first_tick: i * BUNDLE_TICKS,
+                        ctl: Vec::new(),
+                        inputs: vec![neutral.clone(), neutral.clone()],
+                    },
+                )
+                .unwrap();
+            seq += 1;
+        }
+        while viewer.advance(10_000, &mut scratch) > 0 {}
         assert!(
-            !restored.recording_complete(),
-            "a snapshot-restored driver never saw the prefix"
+            viewer.recording_complete(),
+            "a from-Start viewer holds the whole log so far"
         );
-        assert!(restored.recording_log().is_empty());
+        assert!(
+            viewer.outcome().is_none(),
+            "the ending has not reached the delayed viewer yet, so it is not offered"
+        );
+
+        // The ending reaches the viewer: a seat concedes, deciding the match.
+        viewer
+            .on_log(
+                seq,
+                LogEntry::Bundle {
+                    first_tick: 6 * BUNDLE_TICKS,
+                    ctl: vec![Ctl::Concede(SeatId(1))],
+                    inputs: vec![neutral.clone(), neutral.clone()],
+                },
+            )
+            .unwrap();
+        while viewer.advance(10_000, &mut scratch) > 0 {}
+        assert!(
+            viewer.outcome().is_some(),
+            "now the ending has arrived, so the viewer is finished"
+        );
+        assert!(
+            viewer.recording_complete(),
+            "and its recording is complete, so now — and only now — it may be offered"
+        );
+    }
+
+    // Task 2: at the replay file's entry cap there must be no gap — a recording that cannot be
+    // whole and within-limit is marked incomplete (chunks freed), never offered. Uses the cheap
+    // `FakeSim` so the ~400k ticks it takes to cross the cap stay fast.
+    #[test]
+    fn a_recording_past_the_file_cap_is_marked_incomplete() {
+        let (tables, init) = two_seat_live();
+        let start = live_file(&tables, &init, Vec::new(), 0).replay.start;
+        let sim = crate::testkit::FakeSim::from_start(&start, crate::testkit::FakeRules::default());
+        assert!(sim.is_live(), "a Live start yields a live FakeSim");
+        let mut ls = Lockstep::new(sim, 0, Vec::new());
+        let cap = crate::replay_file::MAX_LOG_ENTRIES as u32;
+        let neutral = Frames::encode(&vec![TickInput::default(); BUNDLE_TICKS as usize]);
+        for i in 0..(cap + 600) {
+            ls.on_log(
+                i + 1,
+                LogEntry::Bundle {
+                    first_tick: i * BUNDLE_TICKS,
+                    ctl: Vec::new(),
+                    inputs: vec![neutral.clone(), neutral.clone()],
+                },
+            )
+            .unwrap();
+        }
+        let mut scratch = Vec::new();
+        while ls.advance(50_000, &mut scratch) > 0 {}
+        assert!(
+            !ls.recording_complete(),
+            "past the file's entry cap the recording must be incomplete, not a silent partial"
+        );
     }
 
     // Task 2 measurement (documents why the recording buffer is stored encoded): the longest

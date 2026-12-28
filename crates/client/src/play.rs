@@ -3049,9 +3049,10 @@ impl Net {
                 }
             })
             .collect();
-        // Only offer a replay the local page actually holds whole: a watcher or a session
-        // restored mid-match from a donor snapshot never saw the start, so its recording is
-        // partial and must not be presented as a complete replay.
+        // Only offer a replay the local page actually holds whole. A player (or a viewer who
+        // followed from the Start) has the complete log; a session restored mid-match from a
+        // donor snapshot, or one past the replay file's entry cap, is partial and must not be
+        // presented as a complete replay.
         let has_replay = self.recorded_start.borrow().is_some()
             && self
                 .session
@@ -3077,9 +3078,9 @@ impl Net {
         // Zero budget cannot tick the world or consume another input. Lockstep
         // still withholds unconfirmed, speculative hashes.
         ls.advance(0, &mut Vec::new());
-        // A partial recording (a watcher, or a session restored mid-match from a donor snapshot)
-        // must never be stored as a whole replay. A reloaded Live Trial player replays from the
-        // Start, so its recording is complete and is saved.
+        // A partial recording must never be stored as a whole replay: a session restored
+        // mid-match from a donor snapshot, or one past the replay file's entry cap. A player, or
+        // a viewer who followed from the Start, has the complete log and is saved.
         if !ls.recording_complete() {
             return;
         }
@@ -6127,7 +6128,7 @@ pub(crate) mod tests {
     #[test]
     fn live_trial_replay_saves_and_plays_back_every_tick() {
         let (mut room_host, mut host, mut guest) =
-            live_trial_room_with("RPLYLIVE", Some(2000), &[], None);
+            live_trial_room_with("RPLYLIVE", Some(900), &[], None);
         let mut now = wall_ms();
         let (mut a, mut b) = (HumanFrame::default(), HumanFrame::default());
         for _ in 0..300 {
@@ -6154,6 +6155,10 @@ pub(crate) mod tests {
             !file.replay.log.is_empty(),
             "the saved replay must carry the live bundle log"
         );
+        // Round-trip through the real share-code codec (save, encode, decode, validate).
+        let code = crate::replay::encode_replay_code(&file).expect("encode replay code");
+        let file =
+            crate::replay::decode_replay_code(&code, &host.tables).expect("decode replay code");
         let sim = crate::replay::build_sim_for_replay(&file.replay, &host.tables).unwrap();
         let mut viewer =
             net::replay::ReplayPlayer::new(file, sim, net::replay::KeyframeBudget::Desktop);
@@ -6176,7 +6181,7 @@ pub(crate) mod tests {
     #[test]
     fn live_trial_reload_saves_a_complete_replay() {
         let (mut room_host, mut host, mut guest) =
-            live_trial_room_with("RPLYRLD", Some(2000), &[], None);
+            live_trial_room_with("RPLYRLD", Some(900), &[], None);
         let guest_token = guest.session.token().cloned().expect("guest seat token");
         let mut a = HumanFrame::default();
         let mut b = HumanFrame::default();
@@ -6246,6 +6251,9 @@ pub(crate) mod tests {
             "a complete reload recording must be saved as a replay"
         );
         let file = crate::replay::latest_for_test();
+        let code = crate::replay::encode_replay_code(&file).expect("encode replay code");
+        let file =
+            crate::replay::decode_replay_code(&code, &reloaded.tables).expect("decode replay code");
         let sim = crate::replay::build_sim_for_replay(&file.replay, &reloaded.tables).unwrap();
         let mut viewer =
             net::replay::ReplayPlayer::new(file, sim, net::replay::KeyframeBudget::Desktop);

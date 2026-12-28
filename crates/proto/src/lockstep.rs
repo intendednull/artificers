@@ -537,16 +537,19 @@ impl<S: LockstepSim> Lockstep<S> {
     /// `sim` was built (by `content::resolve` and `Sim::new`, or a test sim) from the `Start`
     /// entry at `start_seq`. `local` are the seats this client owns and drives.
     pub fn new(sim: S, start_seq: Seq, local: Vec<SeatId>) -> Lockstep<S> {
-        Self::with_base_seq(sim, start_seq.saturating_add(1), local)
+        // Built from the match `Start`: this client holds the whole log from the beginning.
+        Self::with_base_seq(sim, start_seq.saturating_add(1), local, true)
     }
 
     /// Creates a live / open-session driver restored from a donor snapshot at `sim.tick_count()`,
     /// expecting the first tail log entry at `tail_from_seq`.
     pub fn from_snapshot(sim: S, tail_from_seq: Seq, local: Vec<SeatId>) -> Lockstep<S> {
-        Self::with_base_seq(sim, tail_from_seq, local)
+        // Restored mid-match: the prefix before the snapshot was never seen, so no complete
+        // recording is possible from this driver (regardless of `tail_from_seq`).
+        Self::with_base_seq(sim, tail_from_seq, local, false)
     }
 
-    fn with_base_seq(sim: S, base_seq: Seq, local: Vec<SeatId>) -> Lockstep<S> {
+    fn with_base_seq(sim: S, base_seq: Seq, local: Vec<SeatId>, complete: bool) -> Lockstep<S> {
         let next_open_tick = sim.is_open_sandbox().then(|| sim.tick_count());
         Lockstep {
             d: Driver {
@@ -566,9 +569,7 @@ impl<S: LockstepSim> Lockstep<S> {
             log: Vec::new(),
             record: Vec::new(),
             record_len: 0,
-            // A driver built from the match `Start` (`base_seq <= 1`) holds the whole log; one
-            // restored mid-match from a donor snapshot (`from_snapshot`) never saw the prefix.
-            complete_recording: base_seq <= 1,
+            complete_recording: complete,
             local,
             spec: None,
             batch: Vec::new(),
@@ -665,27 +666,14 @@ impl<S: LockstepSim> Lockstep<S> {
         full
     }
 
-    /// Whether [`Self::recording_log`] still covers the match from its `Start`. A snapshot-restored
-    /// driver (a reloaded Open Session, a watcher) or a run past the replay cap is incomplete, and
-    /// the client must not offer such a recording as a whole replay.
+    /// Whether [`Self::recording_log`] still covers the match from its `Start` and would fit the
+    /// replay file. A snapshot-restored driver (a reloaded Open Session, a mid-match watcher), an
+    /// Open Session, or a run past the file's entry cap is incomplete — the client must not offer
+    /// such a recording as a whole replay. The cap counts the resident tail as well as the evicted
+    /// prefix, and uses the smallest limit the replay codec enforces.
     pub fn recording_complete(&self) -> bool {
         self.complete_recording
-    }
-
-    /// Caps the retained recording prefix so a pathologically long live session cannot grow it
-    /// without bound. The cap matches the replay format's own tick limit; dropping anything makes
-    /// the recording incomplete.
-    fn cap_record(&mut self) {
-        const MAX_RECORD_ENTRIES: usize =
-            (crate::replay_file::MAX_REPLAY_TICKS / BUNDLE_TICKS) as usize;
-        while self.record_len > MAX_RECORD_ENTRIES {
-            let Some((count, _)) = self.record.first() else {
-                break;
-            };
-            self.record_len -= *count;
-            self.record.remove(0);
-            self.complete_recording = false;
-        }
+            && self.record_len + self.log.len() <= crate::replay_file::MAX_LOG_ENTRIES
     }
 
     /// Accepts one canonical entry. Duplicates (already-received `seq`) are ignored.
@@ -997,18 +985,24 @@ impl<S: LockstepSim> Lockstep<S> {
             }
             // Keep long-running live / open-session logs bounded on the client too. For a Live
             // Trial (the only mode that can be saved as a replay) the evicted entries are kept,
-            // encoded, for `recording_log`. An Open Session (Lab / Practice) is never saved, so
-            // its evicted entries are dropped and the recording is marked incomplete.
+            // encoded, for `recording_log` — but only while a whole, within-limit recording is
+            // still possible. Once it can't be (an Open Session, which is never saved; or the
+            // combined entry count would pass the replay file's cap), the recording is marked
+            // incomplete and the retained chunks are freed rather than grown for nothing.
             if self.d.cursor >= 256 {
                 let n = self.d.cursor;
-                if self.d.sim.is_open_sandbox() {
-                    self.log.drain(..n);
-                    self.complete_recording = false;
-                } else {
-                    let chunk: Vec<LogEntry> = self.log.drain(..n).collect();
+                let chunk: Vec<LogEntry> = self.log.drain(..n).collect();
+                let combined = self.record_len + chunk.len() + self.log.len();
+                let keep = self.complete_recording
+                    && !self.d.sim.is_open_sandbox()
+                    && combined <= crate::replay_file::MAX_LOG_ENTRIES;
+                if keep {
                     self.record_len += chunk.len();
                     self.record.push((chunk.len(), crate::encode(&chunk)));
-                    self.cap_record();
+                } else {
+                    self.complete_recording = false;
+                    self.record.clear();
+                    self.record_len = 0;
                 }
                 self.base_seq = self.base_seq.saturating_add(n as Seq);
                 self.d.cursor = 0;
