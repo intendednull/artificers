@@ -1273,7 +1273,6 @@ fn a_map_of_ones_own_lasts_into_the_next_room_and_to_whoever_takes_it_over() {
         click(&mut c, "btn.post.rematch");
         let first = crate::play::real_catalog().arenas[0].0.clone();
         until(&mut c, 10, "his room", |c| in_room(c, BOBS, &first, 1));
-        ready(&mut c);
     });
 
     alice.join().expect("Alice");
