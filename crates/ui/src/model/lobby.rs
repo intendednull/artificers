@@ -302,9 +302,14 @@ pub struct RoomState {
     /// Whether the `Match Rules` collapsible drawer is expanded (default collapsed).
     pub rules_open: bool,
     bot_cycle: u8,
+    /// How much longer the host's own new room may still wait for its map without a word about it.
+    pub(super) map_due_ms: u32,
     /// (Admin) claim tokens of LLM Harness Slot seats, as last announced by the room.
     pub(super) claim_tokens: Vec<(SeatId, String)>,
 }
+
+/// The host's page sends the map right after the room has opened, so it arrives a round trip later.
+const MAP_DUE_MS: u32 = 5_000;
 
 impl RoomState {
     pub fn is_admin(&self) -> bool {
@@ -952,6 +957,11 @@ impl UiModel {
                 out.push(UiEffect::Lobby(LobbyOp::SetConfig(cfg)));
             }
         }
+        let map_due_ms = if seat == Some(lobby.admin) && lobby.level.is_none() {
+            MAP_DUE_MS
+        } else {
+            0
+        };
         self.room = Some(RoomState {
             lobby,
             seat,
@@ -961,6 +971,7 @@ impl UiModel {
             quick,
             rules_open: false,
             bot_cycle: 0,
+            map_due_ms,
             claim_tokens: Vec::new(),
         });
         self.modals.clear();
@@ -1119,7 +1130,7 @@ impl UiModel {
         {
             return Some(format!("{} is not ready (unclaimed)", s.name));
         }
-        if r.lobby.level.is_none() {
+        if r.lobby.level.is_none() && r.map_due_ms == 0 {
             return Some("Choose a map".into());
         }
         None
@@ -1939,6 +1950,50 @@ mod tests {
                 assert!(reason.is_none());
             }
         }
+    }
+
+    #[test]
+    fn a_new_room_asks_for_a_map_only_if_none_arrives() {
+        let error = ids::ERR_LOBBY_CANNOT_START.id();
+        let asks = |m: &UiModel| {
+            // The cached view, as the page draws it.
+            let view = m.view_arc();
+            assert!(!view.nodes[&ids::BTN_LOBBY_START_MATCH.id()].enabled);
+            view.nodes.get(&error).and_then(|n| n.error_text.clone())
+        };
+        let mut sh = HeadlessShell::stub();
+        sh.act(UiAction::Click(ids::STATION_HUB_SIMULATOR.id()));
+        sh.act(UiAction::Click(ids::BTN_TITLE_QUICK_DUEL.id()));
+        let with_map = sh.model.room.as_ref().unwrap().lobby.clone();
+        assert!(with_map.level.is_some());
+        let mut without = with_map.clone();
+        without.level = None;
+        let joined = |seat| {
+            let mut m = UiModel::new(std::sync::Arc::new(Catalog::stub()), 1);
+            let _ = m.update(UiAction::RoomJoined {
+                lobby: Box::new(without.clone()),
+                seat: Some(seat),
+            });
+            m
+        };
+
+        // The map arrives in time, and no word about it appears later either.
+        let mut m = joined(without.admin);
+        assert_eq!(asks(&m), None);
+        let _ = m.update(UiAction::Tick { dt_ms: 100 });
+        assert_eq!(asks(&m), None);
+        let _ = m.update(UiAction::LobbyChanged(Box::new(with_map)));
+        let _ = m.update(UiAction::Tick { dt_ms: MAP_DUE_MS });
+        assert_eq!(asks(&m), None);
+
+        // It never arrives. The page must notice without anything else happening.
+        let mut m = joined(without.admin);
+        let _ = m.update(UiAction::Tick {
+            dt_ms: MAP_DUE_MS - 1,
+        });
+        assert_eq!(asks(&m), None);
+        let _ = m.update(UiAction::Tick { dt_ms: 1 });
+        assert_eq!(asks(&m).as_deref(), Some("Choose a map"));
     }
 
     #[test]
