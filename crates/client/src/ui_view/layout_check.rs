@@ -243,6 +243,7 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
         is_archived: false,
         is_ultimate: false,
         is_local: true,
+        crushed_self: 0,
     };
     for side in [0., 44.] {
         let safe = SafeAreaInsets {
@@ -300,6 +301,394 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
             "{line:?} {:?} in {width}",
             info.size
         );
+        // The hint stands beside the title, in the title's own line.
+        let mut found = world.query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
+        let mut place = |start: &str| {
+            let all: Vec<_> = (found.iter(world))
+                .filter(|(text, ..)| text.starts_with(start))
+                .map(|(_, node, at)| rect_of(node, at))
+                .collect();
+            assert_eq!(all.len(), 1, "{start}");
+            all[0]
+        };
+        let (title, hint) = (place("Cast Log ("), place(replay::HOLD_HINT));
+        assert!(
+            title.max.x + 8. <= hint.min.x && (title.min.y - hint.min.y).abs() < 0.5,
+            "{title:?} {hint:?}"
+        );
+        assert!((title.height() - hint.height()).abs() < 0.5);
+    }
+}
+
+/// The longest result a cast can have takes two rows below its names. Nothing of it is cut or leaves the log.
+#[test]
+fn a_cast_that_crushed_its_caster_stays_whole_in_a_phones_cast_log() {
+    let safe = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    let longest = ui::CastLogEntry {
+        tick: 188 * sim::TICKS_PER_SECOND,
+        round: 1,
+        turn: 1,
+        seat: sim::SeatId(0),
+        slot: 0,
+        caster: "M".repeat(16),
+        spell_name: "W".repeat(sim::Spellbook::NAME_MAX),
+        rune_chain: "Power · ".repeat(24),
+        damage: 488,
+        self_damage: 220,
+        crushed_self: 120,
+        indirect: Some(ui::CastIndirect {
+            others: 134,
+            caster: 170,
+        }),
+        chain: 12,
+        knockouts: 2,
+        is_archived: false,
+        is_ultimate: true,
+        is_local: true,
+    };
+    let crush = ui::CastLogEntry {
+        damage: 120,
+        self_damage: 120,
+        indirect: Some(ui::CastIndirect {
+            others: 0,
+            caster: 120,
+        }),
+        chain: 3,
+        knockouts: 0,
+        is_ultimate: false,
+        ..longest.clone()
+    };
+    let casts = [
+        (
+            longest,
+            2,
+            "ULT · 134 direct + 134 indirect · self-hit: 50 direct + 50 indirect · crushed themselves: 120 · 12 blasts · 2 KO",
+        ),
+        (crush, 0, "crushed themselves: 120 · 3 blasts"),
+    ];
+    for (cast, last_row, result) in casts {
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        c.safe_area = safe;
+        c.manual_clock = true;
+        c.shell
+            .model
+            .update(UiAction::MatchOver(Box::new(ui::PostMatchFacts {
+                outcome: Some(sim::Outcome::Draw),
+                rows: vec![],
+                highlight: None,
+                cast_log: vec![cast],
+                has_replay: false,
+                gave_up: false,
+            })));
+        core::with(|core| *core = c);
+        let mut app = phone(Vec2::new(667., 375.), safe);
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut texts = world.query::<(&Text, &bevy::text::TextLayoutInfo, &ChildOf)>();
+        let (line, info, parent) = (texts.iter(world))
+            .find(|(s, ..)| s.contains("crushed themselves"))
+            .unwrap();
+        assert!(line.ends_with(result), "{line:?}");
+        let width = world.get::<ComputedNode>(parent.parent()).unwrap().size.x - 12.;
+        let last = info.glyphs.iter().map(|g| g.line_index).max();
+        assert!(
+            info.size.x <= width && last.is_some_and(|l| l <= last_row),
+            "{line:?} {:?} in {width}, last row {last:?}",
+            info.size
+        );
+    }
+}
+
+/// The longest row a Live Trial can reasonably end with.
+#[test]
+fn a_stolen_life_fits_the_summary_row_on_the_smallest_phone() {
+    let safe = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    let mut c = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut c, 0);
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.safe_area = safe;
+    c.manual_clock = true;
+    let row = ui::PostMatchRow {
+        name: "M".repeat(16),
+        team: sim::TeamId(0),
+        survived_ticks: 188 * sim::TICKS_PER_SECOND,
+        damage_dealt: 888,
+        env_damage: 888,
+        self_damage: 888,
+        kos: 10,
+        stolen: 2,
+    };
+    c.shell
+        .model
+        .update(UiAction::MatchOver(Box::new(ui::PostMatchFacts {
+            outcome: Some(sim::Outcome::Draw),
+            rows: vec![row.clone(), row],
+            highlight: None,
+            cast_log: vec![],
+            has_replay: false,
+            gave_up: false,
+        })));
+    core::with(|core| *core = c);
+    let mut app = phone(Vec2::new(667., 375.), safe);
+    for _ in 0..3 {
+        app.update();
+    }
+    let mut texts = (app.world_mut()).query::<(&Text, &bevy::text::TextLayoutInfo)>();
+    let (line, info) = (texts.iter(app.world()))
+        .find(|(t, _)| t.contains("stole 2 lives"))
+        .expect("the row");
+    let whole = info.glyphs.iter().all(|g| g.line_index == 0);
+    assert!(whole, "{line:?} wraps, {:?}", info.size);
+}
+
+/// The top bar broke "Crown Hunt", "Lava in 1:12" and "3 lives" in two on the smallest phone, and a viewer's
+/// "Live Trial · 5 s behind" as well.
+#[test]
+fn the_live_mode_stands_on_one_line_on_the_smallest_phone() {
+    let safe = SafeAreaInsets {
+        top: 0.,
+        right: 44.,
+        bottom: 16.,
+        left: 44.,
+    };
+    let one_line = |app: &mut App, wanted: &[&str], what: &str| {
+        let mut texts = (app.world_mut()).query::<(&Text, &bevy::text::TextLayoutInfo)>();
+        for want in wanted {
+            let (_, info) = (texts.iter(app.world()))
+                .find(|(t, _)| t.0 == *want)
+                .unwrap_or_else(|| panic!("{what}: no {want:?}"));
+            let whole = info.glyphs.iter().all(|g| g.line_index == 0);
+            assert!(whole, "{what}: {want:?} wraps");
+        }
+    };
+    for w in &ui::model::live_mode::WORDS {
+        for seat in [Some(sim::SeatId(0)), None] {
+            let mut c = core::Core::with_mode(Mode::Real);
+            crate::play::tests::quick_duel(&mut c, 0);
+            c.manual_clock = true;
+            c.layout_override = Some(LayoutMode::CompactTouch);
+            let m = &mut c.shell.model;
+            let mut lobby = Box::new(m.room().unwrap().lobby.clone());
+            w.mode.set(&mut lobby.config);
+            let mut facts = Box::new(m.hud_facts().clone());
+            facts.phase = Some(sim::TurnPhase::Sandbox);
+            facts.active_seat = Some(sim::SeatId(0));
+            facts.wind_pct = -88;
+            facts.live = Some(HudLive {
+                lives: 3,
+                sudden_death_in: Some(142 * sim::TICKS_PER_SECOND),
+                ..Default::default()
+            });
+            m.update(UiAction::RoomJoined { lobby, seat });
+            m.update(UiAction::HudFacts(facts));
+            core::with(|core| *core = c);
+            let mut app = phone(Vec2::new(667., 375.), safe);
+            for _ in 0..4 {
+                app.update();
+            }
+            let viewer = format!("{} · 5 s behind", w.name);
+            let wanted: &[&str] = match seat {
+                Some(_) => &[w.name, "Lava in 2:22", "3 lives"],
+                None => &[&viewer, "Lava in 2:22"],
+            };
+            one_line(&mut app, wanted, &format!("{seat:?}"));
+            core::with(|c| {
+                for id in [
+                    ids::HUD_BANNER_TURN,
+                    ids::HUD_TIMER_TURN,
+                    ids::HUD_WIND_VANE,
+                ] {
+                    let b = c.bounds[&id.id()];
+                    assert!(!overlap(b, c.bounds[&ids::BTN_FEEDBACK_OPEN.id()]));
+                    // The player list ends here.
+                    assert!(b.x >= 44 + 153, "{seat:?} {id:?} {b:?}");
+                }
+            });
+        }
+        // The two share a row, and every map's name leaves the mode another width.
+        let maps =
+            (core::Core::with_mode(Mode::Real).shell.model).options(&ids::SELECT_LOBBY_MAP.id());
+        assert!(maps.len() > 1);
+        for (map, (map_name, _)) in maps.iter().enumerate() {
+            let mut c = core::Core::with_mode(Mode::Real);
+            crate::play::tests::quick_duel(&mut c, map);
+            c.manual_clock = true;
+            c.layout_override = Some(LayoutMode::CompactTouch);
+            let m = &mut c.shell.model;
+            let mut lobby = Box::new(m.room().unwrap().lobby.clone());
+            lobby.started = false;
+            w.mode.set(&mut lobby.config);
+            m.update(UiAction::RoomJoined {
+                lobby,
+                seat: Some(sim::SeatId(0)),
+            });
+            core::with(|core| *core = c);
+            let mut app = phone(Vec2::new(667., 375.), safe);
+            for _ in 0..4 {
+                app.update();
+            }
+            // The first drawing shortens the map's name. Any news from the room, such as the time of
+            // its connection, writes it in full.
+            for rtt_ms in [71, 28] {
+                core::with(|c| {
+                    let net = TransportState::Relay { rtt_ms };
+                    c.shell.model.update(UiAction::Transport(net));
+                });
+                app.update();
+                app.update();
+            }
+            one_line(&mut app, &[w.name], map_name);
+            // Neither over its arrow nor out of its frame.
+            let field = core::with(|c| c.bounds[&ids::SELECT_LOBBY_PLAY_STYLE.id()]);
+            let mut parts = app.world_mut().query::<(
+                &Text,
+                &bevy::text::TextLayoutInfo,
+                &bevy::ui::UiGlobalTransform,
+            )>();
+            let span = |x: f32, w: f32| (x - w / 2., x + w / 2.);
+            let inside: Vec<_> = (parts.iter(app.world()))
+                .filter(|(_, _, at)| {
+                    let (x, y) = (at.translation.x as i32, at.translation.y as i32);
+                    x > field.x && x < field.x + field.w && y > field.y && y < field.y + field.h
+                })
+                .map(|(t, info, at)| (t.0.clone(), span(at.translation.x, info.size.x)))
+                .collect();
+            let of = |want: &str| {
+                inside
+                    .iter()
+                    .find(|(t, _)| t == want)
+                    .expect("in the field")
+                    .1
+            };
+            assert!(
+                of(w.name).1 + 2. <= of("v").0,
+                "{map_name}: {inside:?} {field:?}"
+            );
+            assert!(
+                of("v").1 <= (field.x + field.w) as f32,
+                "{inside:?} {field:?}"
+            );
+        }
+    }
+}
+
+/// Both ways to play a Live Trial stand in the lists with a line about each, whole and within
+/// reach of a finger, and the chosen one is named in the room.
+#[test]
+fn the_live_modes_can_be_read_and_tapped() {
+    use bevy::text::TextLayoutInfo;
+    use bevy::ui::UiGlobalTransform;
+    use ui::model::live_mode::{WORDS, note};
+    let cutout = SafeAreaInsets {
+        top: 0.,
+        right: 44.,
+        bottom: 16.,
+        left: 44.,
+    };
+    for (size, layout, safe) in [
+        (Vec2::new(667., 375.), LayoutMode::CompactTouch, cutout),
+        (Vec2::new(844., 390.), LayoutMode::CompactTouch, cutout),
+        (Vec2::new(1280., 720.), LayoutMode::Desktop, default()),
+    ] {
+        for lobby in [false, true] {
+            let mut c = core::Core::with_mode(Mode::Real);
+            crate::play::tests::quick_duel(&mut c, 0);
+            let mut room = c.shell.model.room().unwrap().lobby.clone();
+            room.started = false;
+            WORDS[1].mode.set(&mut room.config);
+            let mut c = core::Core::with_mode(Mode::Stub);
+            ui::shell::Storage::save(&mut c.shell.storage, ui::model::keys::DISPLAY_NAME, b"Ada");
+            c.manual_clock = true;
+            c.layout_override = Some(layout);
+            let m = &mut c.shell.model;
+            let select = if lobby {
+                m.update(UiAction::RoomJoined {
+                    lobby: Box::new(room),
+                    seat: Some(sim::SeatId(0)),
+                });
+                ids::SELECT_LOBBY_PLAY_STYLE.id()
+            } else {
+                for id in [ids::STATION_HUB_SIMULATOR, ids::BTN_TITLE_CREATE_ROOM] {
+                    m.update(UiAction::Click(id.id()));
+                }
+                m.update(UiAction::Select {
+                    id: ids::SELECT_CREATE_MODE.id(),
+                    option: WORDS[1].name.into(),
+                });
+                ids::SELECT_CREATE_MODE.id()
+            };
+            core::with(|core| *core = c);
+            let mut app = phone(size, safe);
+            for _ in 0..3 {
+                app.update();
+            }
+            let what = format!("{size} {select}");
+            let whole = |app: &mut App, wanted: &str| {
+                let mut texts =
+                    app.world_mut()
+                        .query::<(&Text, &ComputedNode, &UiGlobalTransform, &TextLayoutInfo)>();
+                let found = texts.iter(app.world()).find(|(t, ..)| t.0 == wanted);
+                let (_, node, at, info) = found.unwrap_or_else(|| panic!("{what}: no {wanted:?}"));
+                let (min, max) = (
+                    at.translation - node.size() / 2.,
+                    at.translation + node.size() / 2.,
+                );
+                assert!(
+                    info.size.x <= node.size().x + 1.,
+                    "{what}: {wanted:?} is cut"
+                );
+                assert!(
+                    min.x >= safe.left
+                        && max.x <= size.x - safe.right
+                        && min.y >= 0.
+                        && max.y <= size.y,
+                    "{what}: {wanted:?} at {min} {max}"
+                );
+            };
+            whole(&mut app, WORDS[1].name);
+            if !lobby {
+                whole(&mut app, WORDS[1].line);
+                let bounds = core::with(|c| c.bounds.clone());
+                for id in [ids::BTN_CREATE_CONFIRM, ids::BTN_CREATE_CANCEL] {
+                    let b = bounds[&id.id()];
+                    assert!(b.y + b.h <= size.y as i32, "{what}: {id:?} {b:?}");
+                }
+            }
+            core::with(|c| {
+                c.open_select = Some(select.clone());
+                c.synced = false;
+            });
+            for _ in 0..4 {
+                app.update();
+            }
+            let options = core::with(|c| c.options.get(&select).cloned()).unwrap_or_default();
+            for w in &WORDS {
+                let o = options.iter().find(|o| o.label == w.name);
+                let r = o
+                    .and_then(|o| o.rect)
+                    .unwrap_or_else(|| panic!("{what}: {}", w.name));
+                assert!(r.y >= 0 && r.y + r.h <= size.y as i32, "{what} {r:?}");
+                assert!(layout == LayoutMode::Desktop || r.h >= 44, "{what} {r:?}");
+            }
+            for o in &options {
+                whole(
+                    &mut app,
+                    note(select.as_str(), &o.label).expect("every way has its line"),
+                );
+            }
+        }
     }
 }
 
@@ -793,6 +1182,219 @@ fn a_phones_network_readout_never_covers_the_rest_of_a_live_trial_hud() {
         shown.len(),
         nets.len(),
         "every state of the readout: {shown:?}"
+    );
+}
+
+/// "Dropping you in · 1s · tap to choose" broke "Lava in 0:46" and "1 life" in two on the smallest phone.
+/// The moments follow each other in one running page, because most of these texts change without a rebuild.
+#[test]
+fn the_top_bar_of_a_live_trial_stays_on_one_line() {
+    let sizes = [
+        (640., 360.),
+        (667., 375.),
+        (740., 360.),
+        (800., 360.),
+        (844., 390.),
+        (932., 430.),
+    ];
+    let mut screens: Vec<_> = (sizes.iter())
+        .flat_map(|&(w, h)| {
+            [0., 44., 59.].map(|side| (Vec2::new(w, h), side, LayoutMode::CompactTouch))
+        })
+        .collect();
+    screens.push((Vec2::new(1280., 720.), 0., LayoutMode::Desktop));
+    let playing = HudLive {
+        lives: 3,
+        sudden_death_in: Some(142 * sim::TICKS_PER_SECOND),
+        ..Default::default()
+    };
+    let lava = |seconds: u32| HudLive {
+        sudden_death_in: Some(seconds * sim::TICKS_PER_SECOND),
+        ..playing
+    };
+    let down = |down_ticks, dropping_in| HudLive {
+        down_ticks: Some(down_ticks),
+        dropping_in,
+        ..playing
+    };
+    let syncing = HudLive {
+        syncing: true,
+        ..playing
+    };
+    let catching = |percent| HudLive {
+        catch_up_percent: Some(percent),
+        ..syncing
+    };
+    let picks = sim::RESPAWN_PICK_TICKS;
+    // Live facts, the final tide, wind.
+    let watched = [
+        (catching(0), false, -88),
+        (catching(99), false, -88),
+        (catching(100), false, -88),
+        (syncing, false, -88),
+        (lava(600), false, -88),
+        (lava(71), false, 11),
+        (lava(600), false, 0),
+        (playing, true, 100),
+    ];
+    let played = [
+        (
+            HudLive {
+                shield_ticks: 60,
+                ..lava(600)
+            },
+            false,
+            -88,
+        ),
+        (
+            HudLive {
+                sudden_death_in: None,
+                sudden_death: true,
+                ..playing
+            },
+            false,
+            -88,
+        ),
+        (
+            HudLive {
+                lives: 0,
+                ..playing
+            },
+            false,
+            -88,
+        ),
+        (down(picks + 60, None), false, -88),
+        (down(picks, None), false, -88),
+        (down(picks, None), true, -88),
+        (
+            HudLive {
+                syncing: true,
+                ..down(picks, None)
+            },
+            false,
+            -88,
+        ),
+        (down(400, Some(180)), false, -88),
+        (down(400, Some(180)), true, -88),
+        (down(300, Some(0)), false, -88),
+        (playing, false, -88),
+    ];
+    let mut faults = Vec::new();
+    for (size, side, layout) in screens {
+        let safe = SafeAreaInsets {
+            top: 0.,
+            right: side,
+            bottom: if side > 0. { 16. } else { 0. },
+            left: side,
+        };
+        for seat in [Some(sim::SeatId(0)), None] {
+            let mut c = core::Core::with_mode(Mode::Real);
+            crate::play::tests::quick_duel(&mut c, 0);
+            c.manual_clock = true;
+            c.layout_override = Some(layout);
+            let m = &mut c.shell.model;
+            let mut lobby = Box::new(m.room().unwrap().lobby.clone());
+            // The mode with the longest name.
+            (ui::model::live_mode::WORDS.iter())
+                .max_by_key(|w| w.name.chars().count())
+                .unwrap()
+                .mode
+                .set(&mut lobby.config);
+            m.update(UiAction::RoomJoined { lobby, seat });
+            let start = m.hud_facts().clone();
+            core::with(|core| *core = c);
+            let mut app = phone(size, safe);
+            // Nobody asks a viewer for a place.
+            let own = if seat.is_some() { &played[..] } else { &[] };
+            for &(live, full_tide, wind_pct) in watched.iter().chain(own) {
+                let mut facts = Box::new(start.clone());
+                facts.phase = Some(sim::TurnPhase::Sandbox);
+                facts.active_seat = Some(sim::SeatId(0));
+                facts.wind_pct = wind_pct;
+                facts.full_tide = full_tide;
+                facts.live = Some(live);
+                core::with(|c| c.shell.model.update(UiAction::HudFacts(facts)));
+                for _ in 0..4 {
+                    app.update();
+                }
+                let (snap, bounds) = core::with(|c| (c.shell.snapshot_arc(), c.bounds.clone()));
+                // In the order in which they stay.
+                let parts = [
+                    ids::HUD_BANNER_TURN,
+                    ids::HUD_TIMER_TURN,
+                    ids::HUD_WIND_VANE,
+                    ids::HUD_ROUND_COUNTER,
+                ]
+                .map(|id| id.id());
+                let parts: Vec<_> = (parts.iter())
+                    .filter(|id| snap.nodes.contains_key(*id))
+                    .collect();
+                let text = |id: &QaId| snap.nodes[id].value.clone().unwrap_or_default();
+                let who = if seat.is_some() { "player" } else { "viewer" };
+                let what = format!(
+                    "{size} cutouts {side} {who} {:?}",
+                    parts.iter().map(|id| text(id)).collect::<Vec<_>>()
+                );
+                let shown: Vec<_> = (parts.iter())
+                    .filter_map(|id| bounds.get(*id).map(|b| (*id, *b)))
+                    .collect();
+                assert!(!shown.is_empty(), "{what}");
+                if shown.iter().zip(&parts).any(|((id, _), part)| id != part) {
+                    faults.push(format!("{what} shows {shown:?}"));
+                }
+                let right = shown.iter().map(|(_, b)| b.x + b.w).max().unwrap() as f32;
+                let left = shown.iter().map(|(_, b)| b.x).min().unwrap() as f32;
+                let beside = 160. + if seat.is_some() { 156. } else { 88. };
+                let edges = if full_tide { 16. } else { 14. };
+                let free = size.x - 2. * side - beside - (right - left) - edges;
+                if layout == LayoutMode::Desktop {
+                    if shown.len() < parts.len() {
+                        faults.push(format!("{what} hides something on a desktop"));
+                    }
+                } else if free < 0. {
+                    faults.push(format!("{what} is {free} too wide"));
+                } else if let Some(next) = parts.get(shown.len()) {
+                    // Nothing gives way without need. These are generous widths of the first one missing. "3 lives"
+                    // needs 45 px with its divider. The bar also keeps up to 11 px for wider digits than "1:11" and "0.11".
+                    let need = match text(next).as_str() {
+                        "LAVA" => 45.,
+                        "SD" => 85.,
+                        "—" => 25.,
+                        clock if clock.contains(':') => 90.,
+                        _ => 60.,
+                    };
+                    if free > need {
+                        faults.push(format!("{what} has {free} free and hides {next:?}"));
+                    }
+                }
+                let mut texts = app
+                    .world_mut()
+                    .query::<(&Text, &bevy::text::TextLayoutInfo, &Bind)>();
+                for (text, info, bind) in texts.iter(app.world()) {
+                    if shown.iter().any(|(id, _)| **id == bind.id)
+                        && info.glyphs.iter().any(|g| g.line_index > 0)
+                    {
+                        faults.push(format!("{what} breaks {:?}", text.0));
+                    }
+                }
+                for (id, b) in &shown {
+                    for (other, o) in &bounds {
+                        let list = other.as_str().starts_with("hud.artificer.");
+                        let button =
+                            [ids::BTN_FEEDBACK_OPEN.id(), ids::BTN_HUD_PAUSE.id()].contains(other);
+                        if (list || button) && overlap(*b, *o) {
+                            faults.push(format!("{what}: {id:?} {b:?} lies on {other:?} {o:?}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        faults.is_empty(),
+        "{} faults:\n{}",
+        faults.len(),
+        faults.join("\n")
     );
 }
 
@@ -1743,6 +2345,8 @@ fn a_status_and_a_warning_never_move_the_players_on_a_phone() {
                         a.stain = stain.map(|s| (s, 9));
                         a.danger = danger;
                         a.lives = lives;
+                        // The crown of a Live Trial's leader comes and goes too.
+                        a.leads = lives.is_some() && danger;
                     }
                     core::with(|c| c.shell.model.update(UiAction::HudFacts(Box::new(facts))));
                     for _ in 0..3 {

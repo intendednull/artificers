@@ -424,6 +424,9 @@ pub enum UiAction {
     ReplayFacts(Box<ReplayFacts>),
     /// Exported shareable replay code (`arrp1.<base64url>`).
     ReplayExported(String),
+    /// The replay is too long to save or share within the game's own import budget; open the
+    /// share window to explain. Watch Replay still works.
+    ReplayTooLongToShare,
     ReplayDownloadStarted,
     /// Importing a replay share code failed validation (`err.import.invalid_replay`).
     ReplayImportFailed(String),
@@ -653,6 +656,9 @@ pub struct HudArtificer {
     /// Knocked out with a life left and waiting to be placed (Live Trial).
     #[serde(default)]
     pub down: bool,
+    /// In the lead of a Live Trial: whoever knocks them out takes a life ([`sim::Sim::live_leads`]).
+    #[serde(default)]
+    pub leads: bool,
 }
 
 /// Side effects, executed by the shell (browser: real services; headless: in-memory storage,
@@ -850,6 +856,9 @@ pub struct CastLogEntry {
     /// The part of `damage` that hit the casting Artificer.
     #[serde(default)]
     pub self_damage: u32,
+    /// The part of `self_damage` by a falling piece that the caster brought down on themselves.
+    #[serde(default)]
+    pub crushed_self: u32,
     /// Older entries carry totals without a breakdown.
     #[serde(default)]
     pub indirect: Option<CastIndirect>,
@@ -918,12 +927,16 @@ impl CastLogEntry {
                 None => format!("{other} dmg"),
             });
         }
-        if self.self_damage > 0 {
+        let own = self.self_damage.saturating_sub(self.crushed_self);
+        if own > 0 {
             let own = match self.indirect {
-                Some(i) => amounts(self.self_damage, i.caster),
-                None => self.self_damage.to_string(),
+                Some(i) => amounts(own, i.caster.saturating_sub(self.crushed_self)),
+                None => own.to_string(),
             };
             tags.push(format!("self-hit: {own}"));
+        }
+        if self.crushed_self > 0 {
+            tags.push(format!("crushed themselves: {}", self.crushed_self));
         }
         if self.chain >= 3 {
             tags.push(format!("{} blasts", self.chain));
@@ -1101,6 +1114,9 @@ pub struct PostMatchRow {
     pub env_damage: u32,
     pub self_damage: u32,
     pub kos: u8,
+    /// Lives stolen from a leader in a Live Trial.
+    #[serde(default)]
+    pub stolen: u8,
 }
 
 impl PostMatchRow {

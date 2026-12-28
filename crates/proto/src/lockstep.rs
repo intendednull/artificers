@@ -37,8 +37,8 @@ use std::collections::VecDeque;
 use sim::{Act, Needs, Outcome, SeatId, SeatStart, SimEvent, TickInput, TurnPhase};
 
 use crate::{
-    BUNDLE_TICKS, ClientMsg, Ctl, Frames, LIVE_HASH_INTERVAL_TICKS, LiveHash, LogEntry, MAX_SEATS,
-    Seq, Turn, TurnHash,
+    BUNDLE_TICKS, ClientMsg, Ctl, Frames, LIVE_HASH_INTERVAL_TICKS, LiveHash, LiveTally, LogEntry,
+    MAX_SEATS, Seq, Turn, TurnHash,
 };
 
 /// What [`Lockstep`] needs from a simulation. Implemented by [`sim::Sim`] and by test sims.
@@ -202,6 +202,8 @@ struct Driver<S> {
     hashes: Vec<TurnHash>,
     /// Every `LiveHash` this driver produced at 120-tick boundaries, in order.
     live_hashes: Vec<LiveHash>,
+    /// Of the Live Trial so far.
+    tally: LiveTally,
 }
 
 impl<S> Driver<S> {
@@ -257,6 +259,14 @@ impl<S: LockstepSim> Driver<S> {
     ) {
         scratch.clear();
         self.sim.tick_multi(inputs, scratch);
+        for e in scratch.iter() {
+            let n = match e {
+                SimEvent::Knockout { .. } | SimEvent::RingOut { .. } => &mut self.tally.knockouts,
+                SimEvent::LifeTaken { .. } => &mut self.tally.taken,
+                _ => continue,
+            };
+            *n = n.saturating_add(1);
+        }
         out.extend_from_slice(scratch);
         let tick = self.sim.tick_count();
         let outcome = match self.sim.needs() {
@@ -270,6 +280,7 @@ impl<S: LockstepSim> Driver<S> {
                 hash: self.sim.state_hash(),
                 ended: outcome.is_some(),
                 outcome,
+                tally: outcome.map(|_| self.tally),
             });
         }
     }
@@ -498,6 +509,19 @@ pub struct Lockstep<S> {
     log_end: Seq,
     /// Entries from `base_seq` onward; `log[i]` has sequence number `base_seq + i`.
     log: Vec<LogEntry>,
+    /// Canonical entries evicted from `log` by the live compaction, kept in order so a complete
+    /// Live Trial replay can still be saved (`recording_log`). Stored postcard-encoded in chunks
+    /// (one per compaction) to keep the page's footprint small — the decoded `Vec<LogEntry>` is
+    /// several times larger because every entry carries the inline `Start` variant's size. Each
+    /// chunk is `(entry_count, encoded_bytes)`, oldest first. Empty in Turn-Based mode (never
+    /// compacts) and in Open Sessions (never saved as a replay).
+    record: Vec<(usize, Vec<u8>)>,
+    /// Total entries across `record`, for the cap.
+    record_len: usize,
+    /// Whether the retained log still covers the match from its `Start`: `false` once an entry
+    /// is dropped (snapshot restore, the cap, or an Open-Session compaction), so the client never
+    /// offers a partial recording as a whole replay.
+    complete_recording: bool,
     local: Vec<SeatId>,
     spec: Option<Spec<S>>,
     /// Local frames not yet sent, for `(seat, turn)` (Turn-Based).
@@ -528,16 +552,19 @@ impl<S: LockstepSim> Lockstep<S> {
     /// `sim` was built (by `content::resolve` and `Sim::new`, or a test sim) from the `Start`
     /// entry at `start_seq`. `local` are the seats this client owns and drives.
     pub fn new(sim: S, start_seq: Seq, local: Vec<SeatId>) -> Lockstep<S> {
-        Self::with_base_seq(sim, start_seq.saturating_add(1), local)
+        // Built from the match `Start`: this client holds the whole log from the beginning.
+        Self::with_base_seq(sim, start_seq.saturating_add(1), local, true)
     }
 
     /// Creates a live / open-session driver restored from a donor snapshot at `sim.tick_count()`,
     /// expecting the first tail log entry at `tail_from_seq`.
     pub fn from_snapshot(sim: S, tail_from_seq: Seq, local: Vec<SeatId>) -> Lockstep<S> {
-        Self::with_base_seq(sim, tail_from_seq, local)
+        // Restored mid-match: the prefix before the snapshot was never seen, so no complete
+        // recording is possible from this driver (regardless of `tail_from_seq`).
+        Self::with_base_seq(sim, tail_from_seq, local, false)
     }
 
-    fn with_base_seq(sim: S, base_seq: Seq, local: Vec<SeatId>) -> Lockstep<S> {
+    fn with_base_seq(sim: S, base_seq: Seq, local: Vec<SeatId>, complete: bool) -> Lockstep<S> {
         let next_open_tick = sim.is_open_sandbox().then(|| sim.tick_count());
         Lockstep {
             d: Driver {
@@ -551,10 +578,14 @@ impl<S: LockstepSim> Lockstep<S> {
                 pending_hash: None,
                 hashes: Vec::new(),
                 live_hashes: Vec::new(),
+                tally: LiveTally::default(),
             },
             base_seq,
             log_end: 0,
             log: Vec::new(),
+            record: Vec::new(),
+            record_len: 0,
+            complete_recording: complete,
             local,
             spec: None,
             batch: Vec::new(),
@@ -640,6 +671,30 @@ impl<S: LockstepSim> Lockstep<S> {
     /// The canonical log after `Start` (compacted periodically in Live / Open-Session mode).
     pub fn log(&self) -> &[LogEntry] {
         &self.log
+    }
+
+    /// The full canonical log for recording a replay: entries evicted from [`Self::log`] by the
+    /// live compaction (decoded back from [`Self::record`]), followed by the entries still
+    /// resident. In Turn-Based mode this equals [`Self::log`]. Only meaningful when
+    /// [`Self::recording_complete`] is true.
+    pub fn recording_log(&self) -> Vec<LogEntry> {
+        let mut full = Vec::with_capacity(self.record_len + self.log.len());
+        for (_, bytes) in &self.record {
+            // Encoded by `advance` from a `Vec<LogEntry>`; decoding back cannot fail.
+            full.extend(crate::decode::<Vec<LogEntry>>(bytes).unwrap_or_default());
+        }
+        full.extend_from_slice(&self.log);
+        full
+    }
+
+    /// Whether [`Self::recording_log`] still covers the match from its `Start` and would fit the
+    /// replay file. A snapshot-restored driver (a reloaded Open Session, a mid-match watcher), an
+    /// Open Session, or a run past the file's entry cap is incomplete — the client must not offer
+    /// such a recording as a whole replay. The cap counts the resident tail as well as the evicted
+    /// prefix, and uses the smallest limit the replay codec enforces.
+    pub fn recording_complete(&self) -> bool {
+        self.complete_recording
+            && self.record_len + self.log.len() <= crate::replay_file::MAX_LOG_ENTRIES
     }
 
     /// Accepts one canonical entry. Duplicates (already-received `seq`) are ignored.
@@ -949,10 +1004,27 @@ impl<S: LockstepSim> Lockstep<S> {
                 self.d.live_hashes.drain(..old);
                 self.released_live -= old;
             }
-            // Keep long-running live / open-session logs bounded on the client too.
+            // Keep long-running live / open-session logs bounded on the client too. For a Live
+            // Trial (the only mode that can be saved as a replay) the evicted entries are kept,
+            // encoded, for `recording_log` — but only while a whole, within-limit recording is
+            // still possible. Once it can't be (an Open Session, which is never saved; or the
+            // combined entry count would pass the replay file's cap), the recording is marked
+            // incomplete and the retained chunks are freed rather than grown for nothing.
             if self.d.cursor >= 256 {
                 let n = self.d.cursor;
-                self.log.drain(..n);
+                let chunk: Vec<LogEntry> = self.log.drain(..n).collect();
+                let combined = self.record_len + chunk.len() + self.log.len();
+                let keep = self.complete_recording
+                    && !self.d.sim.is_open_sandbox()
+                    && combined <= crate::replay_file::MAX_LOG_ENTRIES;
+                if keep {
+                    self.record_len += chunk.len();
+                    self.record.push((chunk.len(), crate::encode(&chunk)));
+                } else {
+                    self.complete_recording = false;
+                    self.record.clear();
+                    self.record_len = 0;
+                }
                 self.base_seq = self.base_seq.saturating_add(n as Seq);
                 self.d.cursor = 0;
             }

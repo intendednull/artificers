@@ -56,6 +56,8 @@ pub const BADGE_TITLE_PROFILE_PREVIEW: FixedId = FixedId("badge.title.profile_pr
 pub const INPUT_CREATE_PLAYER_NAME: FixedId = FixedId("input.create.player_name");
 pub const SELECT_CREATE_VISIBILITY: FixedId = FixedId("select.create.visibility");
 pub const SELECT_CREATE_MODE: FixedId = FixedId("select.create.mode");
+/// One line about the mode chosen above it.
+pub const READOUT_CREATE_MODE: FixedId = FixedId("readout.create.mode");
 pub const BTN_CREATE_CONFIRM: FixedId = FixedId("btn.create.confirm");
 pub const BTN_CREATE_CANCEL: FixedId = FixedId("btn.create.cancel");
 pub const BTN_CREATE_RETRY: FixedId = FixedId("btn.create.retry");
@@ -749,6 +751,7 @@ pub const FIXED: &[FixedId] = &[
     INPUT_CREATE_PLAYER_NAME,
     SELECT_CREATE_VISIBILITY,
     SELECT_CREATE_MODE,
+    READOUT_CREATE_MODE,
     BTN_CREATE_CONFIRM,
     BTN_CREATE_CANCEL,
     BTN_CREATE_RETRY,

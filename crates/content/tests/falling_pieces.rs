@@ -57,7 +57,8 @@ fn only_the_exact_shipped_level_selects_the_pieces() {
     for (id, mut map) in content::builtin::levels().unwrap() {
         let count = match id {
             GALLOWS => 7,
-            SHELF | FIRE => 2,
+            SHELF => 4,
+            FIRE => 2,
             "powder_mill" => 4,
             "crystal_conduit" => 2,
             "alchemists_cistern" => 2,
@@ -117,7 +118,7 @@ fn two_shelves_drop_together_and_a_late_join_sees_the_same_fall() {
     for _ in 0..12 {
         tick(&mut s);
     }
-    assert_eq!(s.piece_counts(), [0, 2, 0]);
+    assert_eq!(s.piece_counts(), [2, 2, 0]);
     let bytes = content::snapshot::encode_open(&s, hash).unwrap();
     assert!(bytes.len() <= 1 << 20);
     let mut copy = content::snapshot::restore_open(tables(), &bytes, hash, s.size()).unwrap();
@@ -125,7 +126,7 @@ fn two_shelves_drop_together_and_a_late_join_sees_the_same_fall() {
         assert_eq!(tick(&mut s), tick(&mut copy));
         assert_eq!(s.state_hash(), copy.state_hash());
     }
-    assert_eq!(s.piece_counts(), [0, 0, 2]);
+    assert_eq!(s.piece_counts(), [2, 0, 2]);
 }
 
 #[test]
@@ -650,7 +651,7 @@ fn a_falling_part_takes_only_its_own_contents() {
     cut(&mut s, 202, 44, 1, 3);
     cut(&mut s, 217, 44, 1, 3);
     tick(&mut s);
-    assert_eq!(s.piece_counts(), [1, 1, 0]);
+    assert_eq!(s.piece_counts(), [3, 1, 0]);
     let (lo, hi, _) = s.falling_pieces().next().unwrap();
     assert!(lo == 190 && hi < 202, "{lo} to {hi}");
     // The middle still hangs, the right end is rubble and its oil is on its own.

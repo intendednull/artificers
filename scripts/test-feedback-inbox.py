@@ -27,7 +27,7 @@ class Fixture(reader['Reader']):
             return b'{"version":false}'
         return json.dumps({'version':1,'submitted_at':int(datetime(2026,12,15,tzinfo=timezone.utc).timestamp()),'note':{
             'message':'<script>alert(1)</script> & tea\nAnother line.', 'kind':'idea',
-            'details':{'layout':'touch','area':'lab','build':'abc123def789abcc'}}}).encode()
+            'details':{'layout':'touch','area':'lab','play':'live_leader','build':'abc123def789abcc'}}}).encode()
 
 
 class TestInbox(unittest.TestCase):
@@ -43,7 +43,7 @@ class TestInbox(unittest.TestCase):
         self.assertNotIn('<script',html)
         self.assertIn('&lt;script&gt;',html)
         self.assertIn('1 unreadable',html)
-        self.assertIn('Lab · Touch · Build abc123def789abcc',html)
+        self.assertIn('Lab · Touch · Live, leader rules · Build abc123def789abcc',html)
         self.assertIn("default-src 'none'",html)
         self.assertIn('No feedback yet',reader['inbox'](viewer,[]))
         for key in ['../outside',PREFIX+'nested/file',PREFIX+'bad?response-header=1']:
@@ -92,6 +92,7 @@ class TestInbox(unittest.TestCase):
         self.assertEqual(skipped,1)
         self.assertEqual(rows[0]['id'],'aaaaaaaa')
         self.assertEqual(rows[0]['area'],'Lab')
+        self.assertEqual(rows[0]['play'],'Live, leader rules')
         self.assertEqual(rows[0]['submitted'],'2026-12-15T00:00:00Z')
         json.dumps(rows)
 

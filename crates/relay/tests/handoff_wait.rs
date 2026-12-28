@@ -102,32 +102,52 @@ fn a_room_that_waits_for_the_receiver_exists_somewhere() {
     std::thread::sleep(Duration::from_millis(200));
     tx.drain();
     let begin = Instant::now();
-    let mut nowhere = None;
-    let mut duplicated = false;
+    let mut both_since: Option<Instant> = None;
+    let mut max_both = Duration::ZERO;
     while begin.elapsed() < Duration::from_secs(20) {
-        let (old, new) = (tx.rooms().0, rx.rooms().0);
-        if old + new == 0 && nowhere.is_none() {
-            nowhere = Some(begin.elapsed());
-        }
-        if old + new > 1 {
-            duplicated = true;
+        // Read the sender first, then the receiver. The receiver registers the room
+        // (`Rooms::adopt` -> `map.insert`) before answering 200, and the sender removes its copy
+        // (`try_handoff` -> `rooms.remove`, rooms.rs) only after that 200, so once the sender no
+        // longer holds the room the receiver already does. In THIS order "neither" is always a
+        // real gap, never a read that straddled the move (receiver-first could fake one) -- fail
+        // at once, with no retry that a truly-gone room could pass on. The move here is one-way
+        // (sender drains, receiver adopts; nothing adopts back) and the count is `map.len()`,
+        // changed in the same locked step as the move, so there is no lag to defeat the order.
+        let old = tx.rooms().0;
+        let new = rx.rooms().0;
+        assert!(
+            old > 0 || new > 0,
+            "room missing from both servers at {:?}",
+            begin.elapsed()
+        );
+        if old > 0 && new > 0 {
+            let since = *both_since.get_or_insert_with(Instant::now);
+            max_both = max_both.max(since.elapsed());
+        } else {
+            both_since = None;
         }
         if old == 0 && new == 1 {
             break;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(2));
     }
-    println!(
-        "WAIT old={} new={} nowhere_since={nowhere:?} duplicated={duplicated} after={:?}",
-        tx.rooms().0,
-        rx.rooms().0,
-        begin.elapsed()
+    // Both servers may COUNT the room for one adopt round trip (the receiver inserts before its
+    // 200, the sender removes after the ack). Measured on a loaded GitHub runner that window
+    // closes within a single 2 ms sample (genuine overlap seen, never a straddle, room always on
+    // one server, always ending on the receiver); 2 s is far above it, so only a room left on
+    // both -- a sender that never removed its copy -- trips this. It is the only time-limited
+    // check: "never on neither" and "ends on the receiver" stay exact.
+    //
+    // Gap: this checks the room's REGISTRATION on each server, not that only one SERVES it.
+    // Serving-exclusivity is a code invariant not observed here -- during the window the sender
+    // awaits the handoff inside its room task's `tokio::select!` arm, so it runs no
+    // `joins.recv()` and accepts nobody, and it closes its sockets (`host.close_all`) only after
+    // the ack that follows `rooms.remove`; the receiver serves. A test that drives a client to
+    // each server during the window is on the backlog.
+    assert!(
+        max_both < Duration::from_secs(2),
+        "room stayed counted on both servers for {max_both:?} -- longer than a handoff round trip"
     );
-    assert_eq!(
-        nowhere, None,
-        "room disappeared from both servers at {nowhere:?}"
-    );
-    assert!(!duplicated, "room existed on both servers at once");
     assert_eq!(
         (tx.rooms().0, rx.rooms().0),
         (0, 1),

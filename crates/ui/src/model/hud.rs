@@ -3,6 +3,7 @@
 
 use sim::{Act, MatchConfig, MatchMode, MatchStart, SeatStart, TeamId, TurnPhase};
 
+use super::live_mode::LiveMode;
 use super::{Modal, NodeExt, Pending, Screen, UiModel, View};
 use crate::ids::{self, QaId};
 use crate::keys::KeyAction;
@@ -142,6 +143,10 @@ fn score_line(row: &crate::PostMatchRow) -> String {
     if row.kos > 0 {
         let unit = if row.kos == 1 { "KO" } else { "KOs" };
         let _ = write!(line, " · {} {unit}", row.kos);
+    }
+    if row.stolen > 0 {
+        let unit = if row.stolen == 1 { "life" } else { "lives" };
+        let _ = write!(line, " · stole {} {unit}", row.stolen);
     }
     let seconds = row.survived_ticks / sim::TICKS_PER_SECOND;
     let _ = write!(line, " · survived {seconds} s");
@@ -536,6 +541,14 @@ impl UiModel {
             .is_some()
     }
 
+    /// What this room calls its Live Trial.
+    fn live_name(&self) -> &'static str {
+        (self.room.as_ref())
+            .and_then(|r| LiveMode::of(&r.lobby.config))
+            .unwrap_or(LiveMode::Standing)
+            .name()
+    }
+
     fn turn_banner(&self, phase: Option<TurnPhase>, mine: bool) -> String {
         if let Some(l) = self.hud.facts.live.filter(|_| !self.hud.sandbox) {
             if self.hud.facts.catching_up {
@@ -571,7 +584,7 @@ impl UiModel {
                 None if self.hud.facts.full_tide => "Final tide".into(),
                 None if !mine => "Watching".into(),
                 None if l.shield_ticks > 0 => "Shielded".into(),
-                None => "Live Trial".into(),
+                None => self.live_name().into(),
             };
         }
         if phase == Some(TurnPhase::Sandbox) {
@@ -1083,7 +1096,7 @@ impl UiModel {
         } else if live_viewer {
             match f.live {
                 None => "Waiting for the 5 s delay…".into(),
-                Some(_) => "Live Trial · 5 s behind".into(),
+                Some(_) => format!("{} · 5 s behind", self.live_name()),
             }
         } else if watching {
             let name = f
@@ -1461,7 +1474,9 @@ impl UiModel {
                     ids::HUD_ARTIFICER_LIVES,
                     i,
                     UiNode::new(Role::Hud, if wz.down { "Down" } else { "Lives" })
-                        .val(if lives == 0 { "Out".to_owned() } else { pips }),
+                        .val(if lives == 0 { "Out".to_owned() } else { pips })
+                        // The crown.
+                        .sel(wz.leads),
                 );
             }
             if wz.danger {
@@ -1794,7 +1809,7 @@ fn short_cast(t: &sim::Tables, spell: &sim::SpellRef, limit: usize) -> Option<St
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
 
     use proto::{ConnId, LevelAck, LobbySeat, LobbyState, RoomCode, SeatKind};
@@ -1802,7 +1817,7 @@ mod tests {
 
     use crate::{Catalog, HudArtificer, HudFacts, UiAction, UiModel, ids};
 
-    fn two_player_lobby() -> LobbyState {
+    pub(in crate::model) fn two_player_lobby() -> LobbyState {
         LobbyState {
             room: RoomCode("ABC234".into()),
             admin: SeatId(0),
@@ -2086,6 +2101,39 @@ mod tests {
         assert!(m.view().nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
     }
 
+    /// Players, viewers and whoever came back mid-match have the room's settings, and so its name.
+    #[test]
+    fn the_hud_names_the_live_mode_for_players_and_viewers() {
+        for w in &crate::model::live_mode::WORDS {
+            for (seat, banner) in [
+                (Some(SeatId(0)), w.name.to_owned()),
+                (None, format!("{} · 5 s behind", w.name)),
+            ] {
+                let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
+                let mut lobby = two_player_lobby();
+                w.mode.set(&mut lobby.config);
+                m.update(UiAction::RoomJoined {
+                    lobby: Box::new(lobby),
+                    seat,
+                });
+                m.update(UiAction::HudFacts(Box::new(HudFacts {
+                    phase: Some(TurnPhase::Sandbox),
+                    active_seat: Some(SeatId(0)),
+                    live: Some(crate::HudLive {
+                        lives: 3,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })));
+                let v = m.view();
+                assert_eq!(
+                    v.nodes[&ids::HUD_BANNER_TURN.id()].value.as_deref(),
+                    Some(&*banner)
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_live_viewer_sees_progress_and_lives_without_a_playable_seat() {
         let mut m = UiModel::new(Arc::new(Catalog::stub()), 1);
@@ -2255,6 +2303,7 @@ mod tests {
                     is_active: false,
                     lives: None,
                     down: false,
+                    leads: false,
                 },
                 HudArtificer {
                     id: ArtificerId(1),
@@ -2269,6 +2318,7 @@ mod tests {
                     is_active: true,
                     lives: None,
                     down: false,
+                    leads: false,
                 },
             ],
             ..HudFacts::default()
@@ -2570,6 +2620,7 @@ mod tests {
                 is_active: true,
                 lives: None,
                 down: false,
+                leads: false,
             }],
             ..HudFacts::default()
         })));
@@ -2980,6 +3031,7 @@ mod tests {
             env_damage: 0,
             self_damage: 60,
             kos: 0,
+            stolen: 0,
         };
         assert_eq!(
             super::score_line(&row),
@@ -2993,6 +3045,11 @@ mod tests {
         assert_eq!(
             super::score_line(&row),
             "Theo: 8 damage, 8 indirect · 2 KOs · survived 0 s"
+        );
+        row.stolen = 1;
+        assert_eq!(
+            super::score_line(&row),
+            "Theo: 8 damage, 8 indirect · 2 KOs · stole 1 life · survived 0 s"
         );
     }
 
@@ -3010,6 +3067,7 @@ mod tests {
                 env_damage: 53,
                 self_damage: 10,
                 kos: 1,
+                stolen: 0,
             }],
             highlight: None,
             cast_log: Vec::new(),
@@ -3258,6 +3316,7 @@ mod tests {
                 is_active: true,
                 lives: None,
                 down: false,
+                leads: false,
             }],
             ..HudFacts::default()
         };
@@ -3303,6 +3362,7 @@ mod tests {
                 is_active: true,
                 lives: None,
                 down: false,
+                leads: false,
             }],
             ..HudFacts::default()
         })));
@@ -3423,6 +3483,7 @@ mod tests {
                     env_damage: 0,
                     self_damage: 0,
                     kos: 1,
+                    stolen: 0,
                 }],
                 highlight: Some("Clean KO".into()),
             })
@@ -3540,6 +3601,7 @@ mod tests {
                     is_active: true,
                     lives: None,
                     down: false,
+                    leads: false,
                 },
                 HudArtificer {
                     id: ArtificerId(1),
@@ -3554,6 +3616,7 @@ mod tests {
                     is_active: false,
                     lives: None,
                     down: false,
+                    leads: false,
                 },
             ],
             ..HudFacts::default()

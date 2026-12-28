@@ -195,6 +195,8 @@ pub struct Rooms {
     donor_begin_timeout_ms: AtomicU64,
     donor_finish_timeout_ms: AtomicU64,
     hidden_tab_leave_ms: AtomicU64,
+    /// Live Trials that ended here, by their rules.
+    pub trials: crate::trials::Trials,
     pub entropy: Entropy,
     pub clock: Clock,
 }
@@ -225,6 +227,7 @@ impl Rooms {
             donor_begin_timeout_ms: AtomicU64::new(proto::DONOR_BEGIN_TIMEOUT_MS),
             donor_finish_timeout_ms: AtomicU64::new(proto::DONOR_FINISH_TIMEOUT_MS),
             hidden_tab_leave_ms: AtomicU64::new(proto::HIDDEN_TAB_LEAVE_MS),
+            trials: Default::default(),
             entropy,
             clock,
         });
@@ -688,6 +691,9 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         );
         files.release_to(host.room().file_bytes());
         snapshots.release_to(host.room().snapshot_bytes());
+        if let Some(trial) = host.take_finished_trial() {
+            rooms.trials.count(&trial);
+        }
         let phase = host.room().phase();
         playing.store(
             matches!(phase, RoomPhase::Playing { .. } | RoomPhase::Live { .. }),
@@ -771,6 +777,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         let can_retire_draining = rooms.draining() && !handoff_pending.load(Ordering::SeqCst);
         if !host.room().is_open_session() && !can_retire_draining {
             if idle >= ROOM_IDLE_TTL_MS + 10_000 {
+                rooms.trials.abandoned(host.room());
                 rooms.remove(&code);
                 return;
             }
@@ -786,7 +793,10 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                         empty_since = now;
                     }
                 }
-                None => return,
+                None => {
+                    rooms.trials.abandoned(host.room());
+                    return;
+                }
             }
         }
     }

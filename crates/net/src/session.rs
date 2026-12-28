@@ -2060,6 +2060,7 @@ mod tests {
                     hash: 17,
                     ended: true,
                     outcome: Some(if i == 1 { proto::Outcome::Draw } else { win }),
+                    tally: None,
                 }))
                 .unwrap();
             }

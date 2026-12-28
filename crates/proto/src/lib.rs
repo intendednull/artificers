@@ -41,17 +41,18 @@ pub use party::{
 };
 pub use room::{
     HANDOFF_VERSION, ImportError, Out, RateLimit, RoomConfig, RoomCore, RoomKind, RoomPhase,
+    TrialEnd, TrialReport, TrialWinner,
 };
 
 /// Seat ids and wire-embedded sim input/config types re-exported so `net`, `relay` and tools can
 /// construct and inspect wire messages without depending directly on `sim` (tech §1).
 pub use sim::{
-    Act, BlobHash, MatId, MatchConfig, MatchMode, MatchStart, Outcome, SandboxOp, SeatId,
-    SeatStart, Spellbook, TeamId, TickInput, TombstoneMask, buttons,
+    Act, BlobHash, LiveRules, MatId, MatchConfig, MatchMode, MatchStart, Outcome, SandboxOp,
+    SeatId, SeatStart, Spellbook, TeamId, TickInput, TombstoneMask, buttons,
 };
 
 /// Bumped on any wire-format change. `Hello` carries it.
-pub const PROTO_VERSION: u16 = 10;
+pub const PROTO_VERSION: u16 = 11;
 
 /// Maximum message size in bytes (tech §4.3); blob and snapshot chunks may use [`MAX_BLOB_MSG`].
 pub const MAX_MSG: u32 = 4 * 1024;
@@ -251,6 +252,17 @@ pub struct LiveHash {
     pub ended: bool,
     /// Present exactly on the final tick. A vote covers the result as well as the hash.
     pub outcome: Option<sim::Outcome>,
+    /// Only beside an outcome. No part of the vote: the relay counts it and knows no names
+    /// ([`room::TrialReport`]).
+    pub tally: Option<LiveTally>,
+}
+
+/// What happened in a whole Live Trial.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveTally {
+    pub knockouts: u16,
+    /// Lives taken from a leader ([`sim::LiveRules::Leader`]).
+    pub taken: u16,
 }
 
 /// What a connection wants to be.

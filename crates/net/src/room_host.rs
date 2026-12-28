@@ -69,6 +69,11 @@ impl<T: Transport> RoomHost<T> {
         &self.room
     }
 
+    /// The Live Trial that has ended since the last call, counted without anybody's name.
+    pub fn take_finished_trial(&mut self) -> Option<proto::TrialReport> {
+        self.room.take_finished_trial()
+    }
+
     /// Open connections.
     pub fn connections(&self) -> usize {
         self.conns.len()

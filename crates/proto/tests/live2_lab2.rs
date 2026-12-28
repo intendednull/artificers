@@ -195,6 +195,7 @@ fn live_trial_split_is_reported_to_each_returning_player_only() {
                 hash,
                 ended: false,
                 outcome: None,
+                tally: None,
             }),
             [0; 16],
         );
@@ -480,6 +481,7 @@ fn live_hash_quorum_ejects_dissenter_and_ends_live_trial() {
             hash: 0x1234,
             ended: false,
             outcome: None,
+            tally: None,
         }),
         [9; 16],
     );
@@ -491,6 +493,7 @@ fn live_hash_quorum_ejects_dissenter_and_ends_live_trial() {
             hash: 0x9999,
             ended: false,
             outcome: None,
+            tally: None,
         }),
         [10; 16],
     );
@@ -502,6 +505,7 @@ fn live_hash_quorum_ejects_dissenter_and_ends_live_trial() {
             hash: 0x1234,
             ended: false,
             outcome: None,
+            tally: None,
         }),
         [11; 16],
     );
@@ -521,6 +525,7 @@ fn live_hash_quorum_ejects_dissenter_and_ends_live_trial() {
             hash: 0x5678,
             ended: true,
             outcome: Some(sim::Outcome::Draw),
+            tally: None,
         }),
         [12; 16],
     );
@@ -532,6 +537,7 @@ fn live_hash_quorum_ejects_dissenter_and_ends_live_trial() {
             hash: 0x5678,
             ended: true,
             outcome: Some(sim::Outcome::Draw),
+            tally: None,
         }),
         [13; 16],
     );
@@ -903,6 +909,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
                         hash: 0,
                         ended: true,
                         outcome: Some(sim::Outcome::Draw),
+                        tally: None,
                     }),
                     [0; 16],
                 ));
@@ -919,6 +926,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
                         hash: 0,
                         ended: true,
                         outcome: Some(sim::Outcome::Draw),
+                        tally: None,
                     }),
                     [0; 16],
                 ));
@@ -933,6 +941,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
                     hash: h,
                     ended: false,
                     outcome: None,
+                    tally: None,
                 }),
                 [0; 16],
             ));
@@ -961,6 +970,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
                 hash: 0xBAD,
                 ended: true,
                 outcome: Some(sim::Outcome::Draw),
+                tally: None,
             }),
             [0; 16],
         );
@@ -974,6 +984,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
             hash: 0x7777,
             ended: true,
             outcome: Some(sim::Outcome::Draw),
+            tally: None,
         }),
         [0; 16],
     );
@@ -985,6 +996,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
             hash: 0xBAD,
             ended: true,
             outcome: Some(sim::Outcome::Draw),
+            tally: None,
         }),
         [0; 16],
     );
@@ -997,6 +1009,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
             hash: 0xCAFE,
             ended: false,
             outcome: None,
+            tally: None,
         }),
         [0; 16],
     );
@@ -1008,6 +1021,7 @@ fn unseated_live_hash_cannot_evict_voter_checkpoint_and_off_checkpoint_ended_req
             hash: 0xCAFE,
             ended: false,
             outcome: None,
+            tally: None,
         }),
         [0; 16],
     );
@@ -1416,6 +1430,7 @@ fn open_session_hash_split_restarts_epoch_under_10s_cooldown() {
             hash: 0xAAA,
             ended: false,
             outcome: None,
+            tally: None,
         }),
         [0; 16],
     );
@@ -1427,6 +1442,7 @@ fn open_session_hash_split_restarts_epoch_under_10s_cooldown() {
             hash: 0xBBB,
             ended: false,
             outcome: None,
+            tally: None,
         }),
         [0; 16],
     );
@@ -1453,6 +1469,7 @@ fn open_session_hash_split_restarts_epoch_under_10s_cooldown() {
             hash: 0xCCC,
             ended: false,
             outcome: None,
+            tally: None,
         }),
         [0; 16],
     );
@@ -1464,6 +1481,7 @@ fn open_session_hash_split_restarts_epoch_under_10s_cooldown() {
             hash: 0xDDD,
             ended: false,
             outcome: None,
+            tally: None,
         }),
         [0; 16],
     );
@@ -1628,6 +1646,7 @@ fn ejected_desynced_conn_is_never_picked_as_snapshot_donor() {
             hash: 0xBAD,
             ended: false,
             outcome: None,
+            tally: None,
         }),
         [0; 16],
     );
@@ -1639,6 +1658,7 @@ fn ejected_desynced_conn_is_never_picked_as_snapshot_donor() {
             hash: 0x600D,
             ended: false,
             outcome: None,
+            tally: None,
         }),
         [0; 16],
     );
@@ -1650,6 +1670,7 @@ fn ejected_desynced_conn_is_never_picked_as_snapshot_donor() {
             hash: 0x600D,
             ended: false,
             outcome: None,
+            tally: None,
         }),
         [0; 16],
     );
@@ -1707,6 +1728,7 @@ fn two_colluding_voters_cannot_evict_honest_checkpoint_votes() {
                     hash,
                     ended: false,
                     outcome: None,
+                    tally: None,
                 }),
                 [0; 16],
             ));
@@ -1952,6 +1974,7 @@ fn checkpoint(tick: u32, hash: u64) -> ClientMsg {
         hash,
         ended: false,
         outcome: None,
+        tally: None,
     })
 }
 

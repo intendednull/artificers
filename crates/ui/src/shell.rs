@@ -869,6 +869,7 @@ impl ScriptedSim {
                 is_archived: false,
                 is_ultimate: false, // The scripted service always casts one unmodified spark bolt.
                 is_local: self.local == Some(SeatId(seat)),
+                crushed_self: 0,
             },
         );
         self.enter(TurnPhase::Retreat);
@@ -910,6 +911,7 @@ impl SimService for ScriptedSim {
                     is_active: i == 0,
                     lives: None,
                     down: false,
+                    leads: false,
                 })
                 .collect(),
             ..HudFacts::default()
@@ -958,6 +960,7 @@ impl SimService for ScriptedSim {
                 is_active: true,
                 lives: None,
                 down: false,
+                leads: false,
             }],
             ..HudFacts::default()
         };
@@ -1019,6 +1022,7 @@ impl SimService for ScriptedSim {
                 env_damage: 0,
                 self_damage: 0,
                 kos: 0,
+                stolen: 0,
             })
             .collect();
         let total_ticks = self.total_ticks.max(600);

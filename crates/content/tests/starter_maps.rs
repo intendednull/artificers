@@ -260,12 +260,24 @@ fn drowned_apothecary() -> LevelData {
     c.rect(118, 204, 146, 272, STONE);
     c.rect(118, 202, 146, 204, DIRT);
 
-    // Lower shelf on stone brackets, hung from the ceiling by one outer Wood rope (P3b, N7:
-    // moved 16 px toward the centre; C4: Gunpowder Keg on the inner edge over the Oil basin).
+    // Lower shelf on stone brackets (P3b, N7: moved 16 px toward the centre; C4: Gunpowder Keg
+    // on the inner edge over the Oil basin). A duel can start here, so it never falls. Since
+    // SIM 46 it hangs from a plain Metal chain: rope means that a thing can be cut down. The
+    // chain runs clear of the upper shelf, which does fall.
     c.rect(92, 128, 186, 132, WOOD);
     c.rect(92, 132, 98, 136, STONE);
     c.rect(178, 132, 186, 136, STONE);
-    c.fill_air(94, 12, 96, 128, WOOD);
+    for y in 8..128 {
+        // Links five rows long, with a bar of four between them.
+        match (127 - y) % 9 {
+            0 | 4 => c.fill_air(110, y, 113, y + 1, METAL),
+            1..4 => {
+                c.fill_air(110, y, 111, y + 1, METAL);
+                c.fill_air(112, y, 113, y + 1, METAL);
+            }
+            _ => c.fill_air(111, y, 112, y + 1, METAL),
+        }
+    }
     // Cover on the lower shelf: a slim stone bookcase.
     c.rect(164, 120, 170, 128, STONE);
     c.flask(104, 127, ACID);
@@ -277,8 +289,6 @@ fn drowned_apothecary() -> LevelData {
     c.rect(46, 66, 104, 70, WOOD);
     c.fill_air(50, 12, 52, 66, WOOD);
     c.flask(62, 65, OIL);
-    // Neon's spec put this flask at x 92, over the lower shelf's rope (x 94..96); 84 keeps the
-    // rope whole.
     c.flask(84, 65, ACID);
 
     // C4: Central hanging Wood chandelier shelf (mirrors to x 282..322) poised above the central
@@ -859,6 +869,9 @@ fn volcanic_forge() -> LevelData {
     // Suspended Lava Crucible by Metal chains; blasting its Crystal bottom drops a waterfall onto Lava!
     c.fill_air(168, 11, 171, 34, METAL);
     c.fill_air(203, 11, 206, 34, METAL);
+    // SIM 46: a stretch of rope in the chain, so that ordinary shots can cut it.
+    c.rect(168, 19, 171, 25, WOOD);
+    c.rect(203, 19, 206, 25, WOOD);
     c.rect(166, 34, 170, 62, METAL);
     c.rect(204, 34, 208, 62, METAL);
     c.rect(166, 58, 208, 62, STONE);
@@ -883,6 +896,7 @@ fn volcanic_forge() -> LevelData {
     // Central Overhead Water Quench Tank (x = 232..256 mirrored -> 232..280, y = 30..56).
     // Hung high from the foundry ceiling keystone so y = 62..188 stays wide open for duel arcs!
     c.fill_air(234, 11, 237, 30, METAL);
+    c.rect(234, 20, 237, 26, WOOD);
     c.rect(232, 30, 236, 56, METAL);
     c.rect(232, 52, 242, 56, STONE);
     c.rect(242, 52, 256, 56, CRYSTAL);
@@ -1006,6 +1020,9 @@ fn frozen_reliquary() -> LevelData {
     // Safely clear of Spawn 2 ([38, 77]), Spawn 0 ([116, 137]), and the Ice spire tip (x = 105)!
     c.fill_air(68, 74, 70, 96, METAL);
     c.fill_air(92, 72, 94, 96, METAL);
+    // SIM 46: a stretch of rope in the chain, so that ordinary shots can cut it.
+    c.rect(68, 84, 70, 90, WOOD);
+    c.rect(92, 84, 94, 90, WOOD);
     c.rect(64, 96, 70, 118, STONE);
     c.rect(92, 96, 98, 118, STONE);
     c.rect(64, 112, 98, 118, METAL);
@@ -1437,15 +1454,20 @@ fn obsidian_spire() -> LevelData {
     // Hanging Crystal & Oil Lanterns (all >= 32 px clear of every spawn for CT-9!).
     // Lantern 1: High Chasm Lantern suspended from the flying-buttress arch above the Crystal bridge!
     c.fill_air(159, 44, 161, 68, METAL);
+    // SIM 46: a stretch of rope in the chain, so that ordinary shots can cut it.
+    c.rect(159, 54, 161, 60, WOOD);
     c.flask(160, 78, OIL);
     // Lantern 2: Under-Bridge Lantern dangling directly above the Trench Trampoline!
     c.fill_air(173, 151, 175, 164, METAL);
+    c.rect(173, 155, 175, 161, WOOD);
     c.flask(174, 174, OIL);
     // Lantern 3: Lower Courtyard Lantern hung under the breakable mid-tower floor!
     c.fill_air(83, 152, 85, 164, METAL);
+    c.rect(83, 155, 85, 161, WOOD);
     c.flask(84, 174, OIL);
     // Lantern 4: High Forge Shaft Lantern suspended from the upper flying buttress over the Lava shaft!
     c.fill_air(214, 30, 216, 52, METAL);
+    c.rect(214, 40, 216, 46, WOOD);
     c.flask(215, 62, OIL);
 
     // Dramatic Central Molten Lava Forge Shaft (x = 212..256 mirrored -> 212..300).
