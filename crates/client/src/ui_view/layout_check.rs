@@ -529,128 +529,187 @@ fn the_words_of_a_stolen_life_fit_their_plate() {
     }
 }
 
-/// What went wrong in the windows that lead into a room must be read whole, without scrolling, between the
-/// fields and the buttons. At 640x360 it began below what could be seen.
+/// What went wrong in the windows that lead into a room must be read whole between the fields and the buttons.
+/// At 640x360 it began below what could be seen. On a desktop the longest message didn't wrap, and widened
+/// every field and button until they ran out of the window.
 #[test]
-fn errors_on_the_way_into_a_room_can_be_read_whole_on_the_smallest_phone() {
+fn errors_on_the_way_into_a_room_stand_whole_inside_their_window() {
     use bevy::text::TextLayoutInfo;
     use bevy::ui::UiGlobalTransform;
+    let click = |id: ids::FixedId| UiAction::Click(id.id());
+    let typ = |id: ids::FixedId, text: &str| UiAction::Type {
+        id: id.id(),
+        text: text.into(),
+    };
     let other_version = || UiAction::P2p(ui::P2pEvent::Failed(ui::P2pError::OtherVersion));
-    let click = |id: ui::ids::FixedId| UiAction::Click(id.id());
-    // The window, its button, what the player reads, and how they got there.
-    let windows = [
+    let code = || "A".repeat(600);
+    // The window, the button at its end, how to open it, what goes wrong, and what the player then reads:
+    // the longest message of each window, what an outdated page says, and two messages at once.
+    let create = || {
+        vec![
+            click(ids::STATION_HUB_SIMULATOR),
+            click(ids::BTN_TITLE_CREATE_ROOM),
+        ]
+    };
+    let join = || {
+        vec![
+            click(ids::STATION_HUB_SIMULATOR),
+            click(ids::BTN_TITLE_JOIN_ROOM),
+        ]
+    };
+    let cases = [
         (
             ids::MODAL_P2P_JOIN,
             ids::BTN_P2P_CANCEL,
-            "different versions",
-            // It opens by itself, and has the answer the host has just accepted.
-            vec![
-                UiAction::P2p(ui::P2pEvent::Answer("A".repeat(600))),
-                other_version(),
-            ],
+            [
+                join(),
+                vec![
+                    click(ids::BTN_JOIN_P2P_JOIN),
+                    UiAction::P2p(ui::P2pEvent::Answer(code())),
+                ],
+            ]
+            .concat(),
+            vec![other_version()],
+            vec!["You and the host have different versions"],
         ),
         (
             ids::MODAL_P2P_HOST,
             ids::BTN_P2P_CLOSE,
-            "different versions",
-            vec![
-                click(ids::STATION_HUB_SIMULATOR),
-                click(ids::BTN_TITLE_CREATE_ROOM),
-                click(ids::BTN_CREATE_P2P_HOST),
-                UiAction::P2p(ui::P2pEvent::Invite("A".repeat(600))),
-                other_version(),
-            ],
+            [
+                create(),
+                vec![
+                    click(ids::BTN_CREATE_P2P_HOST),
+                    UiAction::P2p(ui::P2pEvent::Invite(code())),
+                ],
+            ]
+            .concat(),
+            vec![other_version()],
+            vec!["You and your guest have different versions"],
         ),
         (
             ids::MODAL_LOBBY_CREATE,
             ids::BTN_CREATE_CANCEL,
-            "out of date",
-            vec![
-                UiAction::Outdated,
-                click(ids::STATION_HUB_SIMULATOR),
-                click(ids::BTN_TITLE_CREATE_ROOM),
-            ],
+            create(),
+            vec![UiAction::CreateFailed],
+            vec!["Could not reach the relay"],
+        ),
+        (
+            ids::MODAL_LOBBY_CREATE,
+            ids::BTN_CREATE_CANCEL,
+            create(),
+            vec![UiAction::Outdated],
+            vec!["is out of date"],
         ),
         (
             ids::MODAL_LOBBY_JOIN,
             ids::BTN_JOIN_CANCEL,
-            "out of date",
+            join(),
+            vec![UiAction::Outdated],
+            vec!["is out of date"],
+        ),
+        (
+            ids::MODAL_LOBBY_JOIN,
+            ids::BTN_JOIN_CANCEL,
+            join(),
             vec![
-                UiAction::Outdated,
-                click(ids::STATION_HUB_SIMULATOR),
-                click(ids::BTN_TITLE_JOIN_ROOM),
+                typ(ids::INPUT_JOIN_PLAYER_NAME, ""),
+                typ(ids::INPUT_JOIN_ROOM_CODE, "?"),
+                click(ids::BTN_JOIN_CONFIRM),
             ],
+            vec!["Enter a display name", "Room codes are"],
         ),
     ];
-    for (size, side) in [
-        (Vec2::new(640., 360.), 59.),
-        (Vec2::new(640., 360.), 44.),
-        (Vec2::new(667., 375.), 44.),
+    let rect = |node: &ComputedNode, at: &UiGlobalTransform| {
+        Rect::from_center_size(at.translation, node.size())
+    };
+    for (size, side, layout) in [
+        (Vec2::new(640., 360.), 59., LayoutMode::CompactTouch),
+        (Vec2::new(640., 360.), 44., LayoutMode::CompactTouch),
+        (Vec2::new(667., 375.), 44., LayoutMode::CompactTouch),
+        (Vec2::new(844., 390.), 59., LayoutMode::CompactTouch),
+        (Vec2::new(1024., 600.), 0., LayoutMode::Desktop),
+        (Vec2::new(1280., 720.), 0., LayoutMode::Desktop),
+        (Vec2::new(1920., 1080.), 0., LayoutMode::Desktop),
     ] {
+        let phone_size = layout == LayoutMode::CompactTouch;
         let safe = SafeAreaInsets {
             left: side,
             right: side,
-            bottom: 16.,
+            bottom: if phone_size { 16. } else { 0. },
             ..default()
         };
-        for (window, button, says, steps) in &windows {
-            let at = format!("{window:?} {size} cut {side}");
+        // Everything with a name in the open window, after these steps.
+        let draw = |window: ids::FixedId, steps: &[UiAction]| {
             let mut c = core::Core::with_mode(Mode::Stub);
             c.manual_clock = true;
-            c.layout_override = Some(LayoutMode::CompactTouch);
+            c.layout_override = Some(layout);
             c.safe_area = safe;
             c.shell.model.can_reload = true;
-            ui::shell::Storage::save(&mut c.shell.storage, ui::model::keys::DISPLAY_NAME, b"Ada");
+            let store = &mut c.shell.storage;
+            ui::shell::Storage::save(store, ui::model::keys::DISPLAY_NAME, b"Ada");
             for step in steps {
                 c.shell.act(step.clone());
             }
-            assert_eq!(
-                c.shell.snapshot().open_modals.last(),
-                Some(&window.id()),
-                "{at}"
-            );
+            let open = c.shell.snapshot().open_modals;
+            assert_eq!(open.last(), Some(&window.id()), "{size}");
             core::with(|core| *core = c);
             let mut app = phone(size, safe);
             for _ in 0..4 {
                 app.update();
             }
-            let rect = |node: &ComputedNode, at: &UiGlobalTransform| {
-                Rect::from_center_size(at.translation, node.size())
-            };
+            let mut tags = (app.world_mut()).query::<(&QaTag, &ComputedNode, &UiGlobalTransform)>();
+            let parts = ["modal.", "btn.", "input.", "select.", "readout."];
+            let named: BTreeMap<QaId, Rect> = (tags.iter(app.world()))
+                .filter(|(tag, ..)| parts.iter().any(|p| tag.0.as_str().starts_with(p)))
+                .map(|(tag, node, at)| (tag.0.clone(), rect(node, at)))
+                .collect();
+            (app, named)
+        };
+        for (window, button, open, wrong, says) in &cases {
+            let at = format!("{window:?} {size} cut {side} {says:?}");
+            let (_, before) = draw(*window, open);
+            let (mut app, named) = draw(*window, &[open.clone(), wrong.clone()].concat());
+            let (frame, button) = (named[&window.id()], named[&button.id()]);
+            assert!(frame.min.y >= 0. && frame.max.y <= size.y, "{at} {frame:?}");
+            assert!(button.max.y <= frame.max.y, "{at} {button:?}");
+            // The message changes nothing about the width of the window, its fields and its buttons.
+            let mut compared = 0;
+            for (id, was) in &before {
+                let Some(is) = named.get(id).filter(|_| frame.contains(was.center())) else {
+                    continue;
+                };
+                compared += 1;
+                let same = (is.width() - was.width()).abs() <= 1.;
+                assert!(same, "{at} {id:?} was {was:?}, is {is:?}");
+                assert!(is.max.x <= frame.max.x, "{at} {id:?} {is:?} past {frame:?}");
+            }
+            assert!(compared >= 4, "{at} compared {compared}");
+
             let mut clips =
                 (app.world_mut()).query::<(&ScrollClip, &ComputedNode, &UiGlobalTransform)>();
             let body = (clips.iter(app.world()))
                 .find(|(clip, ..)| clip.0 == "modal.body")
-                .map(|(_, node, at)| rect(node, at))
-                .expect("the window's body");
+                .map(|(_, node, at)| rect(node, at));
+            assert_eq!(body.is_some(), phone_size, "{at}: only a phone scrolls");
+            if let Some(body) = body {
+                assert!(body.height() >= 44., "{at} no field to touch: {body:?}");
+            }
             let mut texts =
                 (app.world_mut())
                     .query::<(&Text, &ComputedNode, &UiGlobalTransform, &TextLayoutInfo)>();
-            let (line, info) = (texts.iter(app.world()))
-                .find(|(text, ..)| text.contains(says))
-                .map(|(_, node, at, info)| (rect(node, at), info))
-                .unwrap_or_else(|| panic!("{at}: nothing says so"));
-            let whole = info.size.x <= line.width() + 1. && info.size.y <= line.height() + 1.;
-            assert!(whole, "{at} {line:?} is cut, {:?}", info.size);
-            let mut tags = (app.world_mut()).query::<(&QaTag, &ComputedNode, &UiGlobalTransform)>();
-            let of = |id: ui::ids::FixedId| {
-                (tags.iter(app.world()))
-                    .find(|(tag, ..)| tag.0 == id.id())
-                    .map(|(_, node, at)| rect(node, at))
-                    .unwrap_or_else(|| panic!("{at} no {id:?}"))
-            };
-            let [window, button] = [*window, *button].map(of);
-            let inside = window.contains(line.min) && window.contains(line.max);
-            assert!(inside, "{at} {line:?} outside {window:?}");
-            assert!(
-                window.min.y >= 0. && window.max.y <= size.y,
-                "{at} {window:?}"
-            );
-            // Between the fields, which still show a row to touch, and the button.
-            assert!(body.max.y <= line.min.y, "{at} {line:?} over {body:?}");
-            assert!(line.max.y <= button.min.y, "{at} {line:?} over {button:?}");
-            assert!(button.max.y <= window.max.y, "{at} {button:?}");
-            assert!(body.height() >= 44., "{at} {body:?}");
+            for message in says {
+                let (line, info) = (texts.iter(app.world()))
+                    .find(|(text, ..)| text.contains(message))
+                    .map(|(_, node, at, info)| (rect(node, at), info))
+                    .unwrap_or_else(|| panic!("{at}: nothing says {message}"));
+                let whole = info.size.x <= line.width() + 1. && info.size.y <= line.height() + 1.;
+                assert!(whole, "{at} {line:?} is cut, {:?}", info.size);
+                let inside = frame.contains(line.min) && frame.contains(line.max);
+                assert!(inside, "{at} {line:?} outside {frame:?}");
+                assert!(line.max.y <= button.min.y, "{at} {line:?} over {button:?}");
+                let below = body.is_none_or(|body| body.max.y <= line.min.y);
+                assert!(below, "{at} {line:?} over {body:?}");
+            }
         }
     }
 }
