@@ -5129,10 +5129,8 @@ mod tests {
                 let what = format!("{before} to {after}, frame {frame}: {drawn:?}");
                 assert_eq!(drawn.len(), 2, "{what}");
                 zoomed += usize::from(frame >= 25);
-                let room = Rect::from_corners(
-                    Vec2::new(cutout - view.x * 0.5, -view.y * 0.5),
-                    view * 0.5,
-                );
+                let room =
+                    Rect::from_corners(Vec2::new(cutout - view.x * 0.5, -view.y * 0.5), view * 0.5);
                 for r in &drawn {
                     assert!(room.contains(r.min) && room.contains(r.max), "{what}");
                 }
@@ -5140,9 +5138,8 @@ mod tests {
                 // The damage numbers make way for what is drawn.
                 let plates = world.resource::<Juice>().plates();
                 for r in &drawn {
-                    let near = |p: &Rect| {
-                        p.min.distance(r.min) < 0.1 && p.max.distance(r.max) < 0.1
-                    };
+                    let near =
+                        |p: &Rect| p.min.distance(r.min) < 0.1 && p.max.distance(r.max) < 0.1;
                     assert!(plates.iter().any(near), "{what}, said {plates:?}");
                 }
             }
