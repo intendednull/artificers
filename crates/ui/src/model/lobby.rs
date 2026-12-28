@@ -1747,7 +1747,7 @@ impl UiModel {
                 let busy = self.pending.is_some();
                 v.put(
                     ids::BTN_CREATE_CONFIRM,
-                    UiNode::new(Role::Button, "Create Room").on(!busy && !self.rooms_refused),
+                    UiNode::new(Role::Button, "Create Room").on(!busy && !self.must_reload()),
                 );
                 if self.rooms_refused {
                     v.put(

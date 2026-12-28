@@ -990,6 +990,9 @@ impl UiModel {
     /// They gave up and the others play on. The numbers follow once a reloaded page has caught up. Whoever
     /// watches on by then is not sent back to the summary.
     pub(super) fn match_continues(&mut self, facts: PostMatchFacts) -> Vec<UiEffect> {
+        if !matches!(self.screen, Screen::Match { sandbox: false }) {
+            return Vec::new();
+        }
         if !std::mem::replace(&mut self.hud.continuing, true) {
             return self.match_over(facts);
         }
@@ -1651,6 +1654,10 @@ impl UiModel {
                     }
                     Some(sim::Outcome::Draw) => "Mutual Annihilation — Draw".to_owned(),
                     // Nobody has won yet, and the others are still at it. The result follows.
+                    // A page that still catches up doesn't know: the match may be over.
+                    None if gave_up && h.continuing && post.is_some_and(|p| p.rows.is_empty()) => {
+                        "You gave up".to_owned()
+                    }
                     None if gave_up && h.continuing => "You gave up · the match goes on".to_owned(),
                     // This page has left the room and hears no more of it.
                     None if gave_up => "You gave up before the end".to_owned(),

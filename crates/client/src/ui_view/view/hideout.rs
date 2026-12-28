@@ -450,7 +450,15 @@ pub(super) fn home(
     }
     party(stage, ctx, snap, live, area.x);
     if live.is_some() && !snap.nodes.contains_key(&BADGE_PARTY_CODE.id()) {
-        banner(stage, ctx, snap, live, area.x, 0.);
+        // Feedback stands in the corner of the party's code.
+        banner(
+            stage,
+            ctx,
+            snap,
+            live,
+            area.x,
+            FEEDBACK_W[usize::from(compact)],
+        );
     }
 }
 
@@ -534,6 +542,9 @@ pub(super) fn inline_feedback_pill(
     });
 }
 
+/// The width of the Feedback pill, on desktop and on phones.
+const FEEDBACK_W: [f32; 2] = [92., 76.];
+
 /// Persistent top-edge Feedback pill visible across screens and custom modals without a header button.
 pub(super) fn top_feedback_pill(
     frame: &mut ChildSpawnerCommands,
@@ -550,11 +561,18 @@ pub(super) fn top_feedback_pill(
     // center. Place Feedback below the party badge and presence line.
     let following =
         !above_modal && snap.active_screen.as_str() == "screen.title" && has_banner(snap);
-    let w = if compact { 76. } else { 92. };
+    let w = FEEDBACK_W[usize::from(compact)];
     let h = if compact { 44. } else { 28. };
+    let below = if !snap.nodes.contains_key(&BADGE_PARTY_CODE.id()) {
+        if compact { 8. } else { 20. }
+    } else if compact {
+        60.
+    } else {
+        78.
+    };
     let anchor = if following {
         Node {
-            top: Val::Px(if compact { 60. } else { 78. }),
+            top: Val::Px(below),
             right: Val::Px(if compact { 6. } else { 26. }),
             ..default()
         }
