@@ -21,12 +21,14 @@ const WAIT: usize = 240;
 /// Pixels a piece must sink. One that sticks at once has not come down.
 const FALL: u16 = 8;
 /// Good at cutting, so tried before the rest. An order only: every other spell follows.
-const LIKELY: [&str; 5] = [
+const LIKELY: [&str; 7] = [
     "Fire Drill",
     "Wire Cutter",
     "Geyser",
     "Firebomb",
     "Acid Drop",
+    "Drill Bit",
+    "Fuse Garden",
 ];
 
 /// Every map with hanging pieces, and its declaration.
