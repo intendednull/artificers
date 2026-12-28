@@ -987,6 +987,18 @@ impl UiModel {
         Vec::new()
     }
 
+    /// They gave up and the others play on. The numbers follow once a reloaded page has caught up. Whoever
+    /// watches on by then is not sent back to the summary.
+    pub(super) fn match_continues(&mut self, facts: PostMatchFacts) -> Vec<UiEffect> {
+        if !std::mem::replace(&mut self.hud.continuing, true) {
+            return self.match_over(facts);
+        }
+        if self.hud.post.is_some() {
+            self.hud.post = Some(facts);
+        }
+        Vec::new()
+    }
+
     pub(super) fn match_over(&mut self, facts: PostMatchFacts) -> Vec<UiEffect> {
         if !matches!(self.screen, Screen::Match { sandbox: false }) {
             return Vec::new();
