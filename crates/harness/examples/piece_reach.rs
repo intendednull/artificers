@@ -15,8 +15,22 @@ const ACID: MatId = MatId(17);
 const LAVA: MatId = MatId(18);
 const FIRE: MatId = MatId(26);
 
+/// Every map with hanging pieces, and its declaration.
+const SOURCES: &[(&str, &str)] = include!("../../../content/levels/pieces.rs");
+/// Time for one piece in the quick look.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// `piece_reach MAP` for everything about one map, `piece_reach first PART PARTS` for the first spell
+/// that brings down each piece, likely ones first. `piece_reach books PART PARTS` goes on until a second
+/// book has done it too.
 fn main() {
-    look(&std::env::args().nth(1).expect("the id of a map"));
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args[0] == "first" || args[0] == "books" {
+        let want = if args[0] == "first" { 1 } else { 2 };
+        first(want, args[1].parse().unwrap(), args[2].parse().unwrap());
+    } else {
+        look(&args[0]);
+    }
 }
 
 /// Where to aim at one support: its middle, and its end at the piece.
@@ -36,13 +50,10 @@ struct Piece {
     body: BTreeSet<(i32, i32)>,
 }
 
+/// The pieces of a map. The maps are symmetric, so the left side can stand for both.
 fn pieces(id: &str, width: i32) -> Vec<Piece> {
-    let path = format!(
-        "{}/../../content/levels/{id}.pieces.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let file: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let source = SOURCES.iter().find(|(name, _)| *name == id).unwrap().1;
+    let file: serde_json::Value = serde_json::from_str(source).unwrap();
     let strip = |v: &serde_json::Value| {
         let at = |i: usize| v["at"][i].as_i64().unwrap() as i32;
         let rows: Vec<String> = (v["rows"].as_array().unwrap().iter())
@@ -66,7 +77,6 @@ fn pieces(id: &str, width: i32) -> Vec<Piece> {
     (file["pieces"].as_array().unwrap().iter())
         .filter_map(|p| {
             let (at, _, _, body) = strip(&p["mask"]);
-            // The maps are symmetric. The left side stands for both.
             if at.0 > width / 2 {
                 return None;
             }
@@ -146,113 +156,244 @@ fn run(
     None
 }
 
-fn look(id: &str) {
-    let (tables, _) = harness::play::content().unwrap();
-    let books = content::starter::books(&tables).unwrap();
-    let levels = content::builtin::levels().unwrap();
-    let map = &levels.iter().find(|(name, _)| *name == id).unwrap().1;
-    let world = |book: &sim::Spellbook, place: Option<(u16, u16)>| -> Option<Sim> {
+/// A map with one player who has this book and no cooldowns, standing at `place`.
+struct Stage {
+    tables: Arc<sim::Tables>,
+    map: content::LevelData,
+}
+
+impl Stage {
+    fn new(id: &str) -> Stage {
+        let levels = content::builtin::levels().unwrap();
+        Stage {
+            tables: harness::play::content().unwrap().0,
+            map: levels.into_iter().find(|(name, _)| *name == id).unwrap().1,
+        }
+    }
+
+    fn world(&self, book: &sim::Spellbook, place: Option<(u16, u16)>) -> Option<Sim> {
         let seats = [0, 1].map(|i| content::LocalSeat {
             team: sim::TeamId(i),
             spellbook: book.clone(),
             skin: None,
         });
         let cfg = sim::MatchConfig::duel();
-        let (start, blobs) = content::local_start(4, cfg, map, &seats).unwrap();
-        let mut init = content::resolve(&start, &blobs, &tables).unwrap();
+        let (start, blobs) = content::local_start(4, cfg, &self.map, &seats).unwrap();
+        let mut init = content::resolve(&start, &blobs, &self.tables).unwrap();
         init.config.mode = MatchMode::Sandbox;
         init.seats.truncate(1);
         if let Some(place) = place {
             init.level.spawns.fill(place);
         }
-        let mut s = Sim::new(Arc::clone(&tables), &init).ok()?;
+        let mut s = Sim::new(Arc::clone(&self.tables), &init).ok()?;
         let frame = TickInput {
             act: Some(Act::Sandbox(SandboxOp::NoCooldowns(true))),
             ..Default::default()
         };
         s.tick(frame, &mut vec![]);
         Some(s)
-    };
-    let empty = world(&books[0].0, None).unwrap();
+    }
+}
+
+/// Up to `most` places the game offers after a knockout, the nearest first, 30 to 300 px from the piece.
+fn places(empty: &Sim, piece: &Piece, most: usize) -> Vec<(u16, u16)> {
     let (w, h) = empty.size();
-    // Everywhere the game would let somebody drop in.
-    let mut stand = vec![];
+    let hold = piece.supports[0].middle;
+    let far = |p: &(u16, u16)| {
+        f64::from(i32::from(p.0) - hold.0).hypot(f64::from(i32::from(p.1) - 7 - hold.1))
+    };
+    let mut near = vec![];
     for y in (8..h).step_by(16) {
         for x in (8..w).step_by(16) {
             if let Some(p) = empty.respawn_snap(ArtificerId(0), x, y)
-                && !stand.contains(&p)
+                && (30. ..300.).contains(&far(&p))
+                && !(-4..4).any(|i| {
+                    // Not on the piece itself, nor on its rope.
+                    let under = (i32::from(p.0) + i, i32::from(p.1) + 1);
+                    piece.body.contains(&under) || piece.strips.contains(&under)
+                })
             {
-                stand.push(p);
+                near.push(p);
             }
         }
     }
-    for piece in pieces(id, i32::from(w)) {
-        let hold = piece.supports[0].middle;
-        let far = |p: &(u16, u16)| {
-            f64::from(i32::from(p.0) - hold.0).hypot(f64::from(i32::from(p.1) - 7 - hold.1))
-        };
-        let mut near: Vec<_> = (stand.iter().copied())
-            .filter(|p| (30. ..300.).contains(&far(p)))
-            .collect();
-        near.sort_by(|a, b| far(a).total_cmp(&far(b)));
-        let mut places: Vec<(u16, u16)> = vec![];
-        for p in near {
-            let apart = |q: &(u16, u16)| q.0.abs_diff(p.0) + q.1.abs_diff(p.1) >= 48;
-            if places.len() < 5 && places.iter().all(apart) {
-                places.push(p);
-            }
+    near.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    let mut out: Vec<(u16, u16)> = vec![];
+    for p in near {
+        let apart = |q: &(u16, u16)| q.0.abs_diff(p.0) + q.1.abs_diff(p.1) >= 48;
+        if out.len() < most && out.iter().all(apart) {
+            out.push(p);
         }
-        // The fewest casts for each spell, and from where.
-        let mut best = BTreeMap::<(usize, usize), (usize, (u16, u16), &str)>::new();
-        let mut stood = BTreeSet::new();
-        for (b, (book, _)) in books.iter().enumerate() {
-            for place in &places {
-                let Some(world) = world(book, Some(*place)) else {
+    }
+    out
+}
+
+/// At the joint or the middle, how far above the straight line, and the power. No power: a brush stroke.
+type Way = (bool, i32, Option<u8>);
+
+fn ways() -> Vec<Way> {
+    let mut ways = vec![(false, 0, None), (true, 0, None)];
+    for up in [0, 12, 30] {
+        for joint in [false, true] {
+            ways.extend([100, 60].map(|power| (joint, up, Some(power))));
+        }
+    }
+    ways
+}
+
+/// The same spell the same way, at each support in turn. The number of casts, and what gave way.
+fn attempt(
+    world: &Sim,
+    piece: &Piece,
+    slot: u8,
+    way: Way,
+    most: usize,
+) -> Option<(usize, &'static str)> {
+    let (joint, up, power) = way;
+    let mut sim = world.clone();
+    for n in 1..=most {
+        let s = &piece.supports[(n - 1) % piece.supports.len()];
+        let (x, y) = if joint { s.joint } else { s.middle };
+        let me = sim.artificers()[0];
+        if !me.alive {
+            return None;
+        }
+        let (dx, dy) = (f64::from(x - me.pos.x), f64::from(me.pos.y - 7 - y));
+        let raise = f64::from(up).to_radians() * if dx < 0. { -1. } else { 1. };
+        let turn = (dy.atan2(dx) + raise) / std::f64::consts::TAU * 65536.;
+        let aim = turn.rem_euclid(65536.) as u16;
+        let act = if let Some(power) = power {
+            Act::Cast { slot, power }
+        } else {
+            let (i, j) = if s.upright { (10, 0) } else { (0, 10) };
+            let dot = |x: i32, y: i32| (x.max(0) as u16, y.max(0) as u16);
+            let ends = [dot(x - i, y - j), dot(x + i, y + j)];
+            Act::CastStroke {
+                slot,
+                stroke: Stroke::from_slice(&ends).unwrap(),
+            }
+        };
+        if let Some(how) = run(&mut sim, Some(act), aim, 240, piece) {
+            return Some((n, how));
+        }
+    }
+    None
+}
+
+/// For every piece the first spell found that brings it down. Prints each piece as soon as it's decided.
+fn first(want: usize, part: usize, parts: usize) {
+    // How likely a recipe is to cut something, from its own words.
+    let recipes: serde_json::Value =
+        serde_json::from_str(include_str!("../../../content/workshop.json")).unwrap();
+    let rank = |b: usize, slot: usize, metal: bool| {
+        let text = recipes[b]["spells"][slot][1].as_str().unwrap();
+        let has = |word: &str| text.contains(word);
+        let acid = has(":Acid") && !has("gas");
+        match () {
+            () if metal && acid => 0,
+            () if has("line") && has("dig") => 1,
+            () if has("explosive") || has("shatter") => 2,
+            () if acid || has("dig") => 3,
+            () if has(":Fire") || has("volcano") => 4,
+            () => 5,
+        }
+    };
+    let mut number = 0;
+    for (id, _) in SOURCES {
+        for piece in pieces(id, i32::MAX) {
+            number += 1;
+            if number % parts != part {
+                continue;
+            }
+            let stage = Stage::new(id);
+            let books = content::starter::books(&stage.tables).unwrap();
+            let empty = stage.world(&books[0].0, None).unwrap();
+            let places = places(&empty, &piece, 6);
+            let metal = !piece.held_by.contains('w');
+            let mut spells: Vec<(usize, usize)> = (0..5)
+                .flat_map(|b| (0..7).map(move |slot| (b, slot)))
+                .collect();
+            spells.sort_by_key(|&(b, slot)| rank(b, slot, metal));
+            let start = std::time::Instant::now();
+            let mut tried = 0;
+            let mut found = BTreeMap::new();
+            'piece: for &(b, slot) in &spells {
+                if found.contains_key(&b) {
+                    tried += 1;
                     continue;
-                };
-                let me = world.artificers()[0].pos;
-                stood.insert((me.x, me.y));
-                // The joint or the middle, how far above the straight line, and the power. No power: a stroke.
-                let mut ways = vec![(false, 0, None), (true, 0, None)];
-                for joint in [false, true] {
-                    for up in [0, 12, 30] {
-                        ways.extend([100, 60].map(|power| (joint, up, Some(power))));
+                }
+                'spell: for place in &places {
+                    let Some(world) = stage.world(&books[b].0, Some(*place)) else {
+                        continue;
+                    };
+                    for way in ways() {
+                        if start.elapsed() > PATIENCE {
+                            break 'piece;
+                        }
+                        if let Some((n, how)) = attempt(&world, &piece, slot as u8, way, CASTS) {
+                            found.insert(b, (slot, n, how, *place));
+                            if found.len() == want {
+                                break 'piece;
+                            }
+                            break 'spell;
+                        }
                     }
                 }
+                tried += 1;
+            }
+            let what = format!(
+                "REACH {id} | {} | held by {} x{}",
+                piece.name,
+                piece.held_by,
+                piece.supports.len()
+            );
+            let time = start.elapsed().as_secs();
+            for (b, (slot, n, how, place)) in &found {
+                let (book, names) = &books[*b];
+                println!(
+                    "{what} | DOWN: {} {}, {n} casts, by its {how}, from {place:?} | {time} s",
+                    book.name, names[*slot]
+                );
+            }
+            if found.len() == want {
+                println!("{what} | ENOUGH: {want} books | {time} s");
+            } else if tried == spells.len() {
+                println!(
+                    "{what} | ONLY {} books, no more with any of 35 spells from {} places | {time} s",
+                    found.len(),
+                    places.len()
+                );
+            } else {
+                println!(
+                    "{what} | ONLY {} books YET, {tried} of 35 spells from {} places | {time} s",
+                    found.len(),
+                    places.len()
+                );
+            }
+        }
+    }
+}
+
+fn look(id: &str) {
+    let stage = Stage::new(id);
+    let books = content::starter::books(&stage.tables).unwrap();
+    let empty = stage.world(&books[0].0, None).unwrap();
+    let w = empty.size().0;
+    for piece in pieces(id, i32::from(w)) {
+        let places = places(&empty, &piece, 5);
+        // The fewest casts for each spell, and from where.
+        let mut best = BTreeMap::<(usize, usize), (usize, (u16, u16), &str)>::new();
+        for (b, (book, _)) in books.iter().enumerate() {
+            for place in &places {
+                let Some(world) = stage.world(book, Some(*place)) else {
+                    continue;
+                };
                 for slot in 0..7usize {
-                    for (joint, up, power) in &ways {
+                    for way in ways() {
                         let known = best.get(&(b, slot)).map_or(CASTS + 1, |x| x.0);
-                        let mut sim = world.clone();
-                        for n in 1..=CASTS.min(known - 1) {
-                            let s = &piece.supports[(n - 1) % piece.supports.len()];
-                            let (x, y) = if *joint { s.joint } else { s.middle };
-                            let me = sim.artificers()[0];
-                            if !me.alive {
-                                break;
-                            }
-                            let (dx, dy) = (f64::from(x - me.pos.x), f64::from(me.pos.y - 7 - y));
-                            let raise =
-                                f64::from(*up).to_radians() * if dx < 0. { -1. } else { 1. };
-                            let turn = (dy.atan2(dx) + raise) / std::f64::consts::TAU * 65536.;
-                            let aim = turn.rem_euclid(65536.) as u16;
-                            let act = if let Some(power) = power {
-                                Act::Cast {
-                                    slot: slot as u8,
-                                    power: *power,
-                                }
-                            } else {
-                                let (i, j) = if s.upright { (10, 0) } else { (0, 10) };
-                                let dot = |x: i32, y: i32| (x.max(0) as u16, y.max(0) as u16);
-                                let ends = [dot(x - i, y - j), dot(x + i, y + j)];
-                                Act::CastStroke {
-                                    slot: slot as u8,
-                                    stroke: Stroke::from_slice(&ends).unwrap(),
-                                }
-                            };
-                            if let Some(how) = run(&mut sim, Some(act), aim, 240, &piece) {
-                                best.insert((b, slot), (n, *place, how));
-                                break;
-                            }
+                        if let Some((n, how)) = attempt(&world, &piece, slot as u8, way, known - 1)
+                        {
+                            best.insert((b, slot), (n, *place, how));
                         }
                     }
                 }
@@ -264,7 +405,7 @@ fn look(id: &str) {
             piece.name,
             piece.held_by,
             piece.supports.len(),
-            stood.len(),
+            places.len(),
             with.len(),
             best.len()
         );
