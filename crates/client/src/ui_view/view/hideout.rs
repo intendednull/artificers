@@ -116,15 +116,33 @@ fn stations(
     };
     let ppc = hub::fit(dims);
     let foot = (dims.y * 0.5 + 92. * ppc - offset.y).min(usable.y);
-    for (i, station) in STATIONS.into_iter().enumerate() {
+    let mut spans = STATIONS.map(|station| {
         let width = (ppc * if station.id == "simulator" { 86. } else { 70. }).max(56.);
+        let x = dims.x * 0.5 + (station.x as f32 - hub::WIDTH * 0.5) * ppc - offset.x;
+        let left = (x - width * 0.5).clamp(0., (usable.x - width).max(0.));
+        (x, left, left + width)
+    });
+    // A cutout can push one tap area into the next. Split at the midpoint
+    // of the pictures, not the centres of the displaced tap areas.
+    if compact {
+        for i in 1..spans.len() {
+            let (x, left, right) = spans[i - 1];
+            let (next, start, end) = spans[i];
+            if right > start {
+                let middle = ((x + next) * 0.5).round().max(left + 44.).min(end - 44.);
+                spans[i - 1].2 = middle;
+                spans[i].1 = middle;
+            }
+        }
+    }
+    for (i, station) in STATIONS.into_iter().enumerate() {
         let id = station.qa.id();
         if !snap.nodes.contains_key(&id) {
             continue;
         }
-        let x = dims.x * 0.5 + (station.x as f32 - hub::WIDTH * 0.5) * ppc - offset.x;
+        let (x, pos, end) = spans[i];
+        let width = end - pos;
         let tall = (station.art_height as f32 * ppc).max(56.);
-        let pos = (x - width * 0.5).clamp(0., (usable.x - width).max(0.));
         let mut target = stage.spawn((
             Node {
                 position_type: PositionType::Absolute,
@@ -149,6 +167,7 @@ fn stations(
                     Node {
                         position_type: PositionType::Absolute,
                         bottom: Val::Px(0.),
+                        left: Val::Px(x - pos - dims.x * ppc * 0.5),
                         width: Val::Px(dims.x * ppc),
                         height: Val::Px(dims.y * ppc),
                         ..default()
