@@ -9864,6 +9864,29 @@ pub(crate) mod tests {
         assert_eq!(kos(&[(50, cast.clone()), (50, out.clone())]), [0, 0, 0]);
         let late = [(10, hit(1, 5)), (50, cast), (50, out.clone())];
         assert_eq!(kos(&late), [0, 1, 0]);
+        // Nor does what burns somebody during a cast become a claim for later.
+        let burn = SimEvent::Damage {
+            artificer: victim,
+            amount: 5,
+            kind: sim::DamageKind::Burn,
+            at,
+            cause: sim::DamageCause::Contact {
+                mat: sim::MatId(17),
+            },
+            by: None,
+            ticked: true,
+        };
+        let cast = SimEvent::SwiftCast {
+            artificer: ArtificerId(2),
+            utility: 0,
+        };
+        let during = [(50, cast), (50, burn)];
+        assert_eq!(
+            kos(&[&during[..], &[(80, out.clone())]].concat()),
+            [0, 0, 0]
+        );
+        let hurt = [&[(10, hit(1, 5))], &during[..], &[(80, out.clone())]].concat();
+        assert_eq!(kos(&hurt), [0, 1, 0]);
         // The next life starts without a claim.
         assert_eq!(
             kos(&[(10, hit(1, 5)), (20, out.clone()), (30, out)]),
