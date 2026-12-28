@@ -23,6 +23,26 @@ fn cuts(json: &str) -> Vec<(u16, u16)> {
     cells
 }
 
+/// One frame cell of every piece: the first solid of its last row, far from its support.
+fn nicks(json: &str) -> Vec<(u16, u16)> {
+    let map: serde_json::Value = serde_json::from_str(json).unwrap();
+    let pieces = map["pieces"].as_array().unwrap();
+    pieces
+        .iter()
+        .filter_map(|piece| {
+            let mask = &piece["mask"];
+            let rows = mask["rows"].as_array().unwrap();
+            let (j, i) = rows
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(j, r)| Some((j, r.as_str()?.find(|c| c != '.')?)))?;
+            let at = |k: usize| mask["at"][k].as_u64().unwrap() as u16;
+            Some((at(0) + i as u16, at(1) + j as u16))
+        })
+        .collect()
+}
+
 fn main() {
     let clock = Instant::now();
     let (tables, books) = harness::play::content().unwrap();
@@ -77,11 +97,28 @@ fn main() {
             rested.tick_multi(&idle, &mut events);
         }
         println!("idle {id} mean={}", idle_clock.elapsed().as_nanos() / 240);
+        // A frame with a nick in it is searched on every tick from then on.
+        let mut nicked = rested.clone();
+        for (x, y) in nicks(definition) {
+            nicked.paint_cell(x, y, MatId::AIR);
+        }
+        let nicked_clock = Instant::now();
+        for _ in 0..240 {
+            events.clear();
+            nicked.tick_multi(&idle, &mut events);
+        }
+        println!(
+            "nicked {id} mean={}",
+            nicked_clock.elapsed().as_nanos() / 240
+        );
         for &(x, y) in &remove {
             base.paint_cell(x, y, MatId::AIR);
         }
         let mut times = Vec::new();
         let mut peaks = Vec::new();
+        // The same tick in every pass does the same work, so its median leaves out what the
+        // computer did meanwhile.
+        let mut by_tick = vec![Vec::new(); 240];
         let mut hash = None;
         let mut sizes = (0, 0);
         for pass in 0..10 {
@@ -94,6 +131,7 @@ fn main() {
                 let ns = start.elapsed().as_nanos();
                 if pass >= 2 {
                     times.push(ns);
+                    by_tick[tick].push(ns);
                     peak = peak.max((ns, tick));
                 }
                 if pass == 0 && [1, 24, 60, 120, 239].contains(&tick) {
@@ -108,6 +146,16 @@ fn main() {
                 peaks.push(peak);
             }
         }
+        let (steady, steady_at) = by_tick
+            .iter_mut()
+            .enumerate()
+            .map(|(tick, ns)| {
+                ns.sort_unstable();
+                (ns[ns.len() / 2], tick)
+            })
+            .max()
+            .unwrap();
+        println!("steady {id} slowest={steady} at={steady_at}");
         times.sort_unstable();
         peaks.sort_unstable();
         let (slowest, at) = *peaks.last().unwrap();

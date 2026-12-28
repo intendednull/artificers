@@ -1,6 +1,6 @@
 //! Actual authored maps through the same resolver and snapshot path as the game.
 use sim::{
-    Act, MatId, MatchConfig, MatchInit, MatchMode, SandboxOp, Sim, SimEvent, Tables, TeamId,
+    Act, MatId, MatchConfig, MatchInit, MatchMode, Phase, SandboxOp, Sim, SimEvent, Tables, TeamId,
     TickInput, buttons,
 };
 use std::sync::{Arc, OnceLock};
@@ -144,8 +144,12 @@ fn a_cut_during_the_fall_never_recreates_a_plank() {
     assert_eq!(s.piece_counts(), [6, 1, 0]);
     let before = wood(&s);
     cut(&mut s, 196, 130, 3, 16);
+    assert!(wood(&s) < before);
+    // The cut splits the span in the air. The smaller half crumbles, the larger falls on.
+    tick(&mut s);
     let left = wood(&s);
-    assert!(left < before);
+    let (lo, hi, _) = s.falling_pieces().next().unwrap();
+    assert!(hi < 196 || lo > 198, "both halves still fall: {lo} to {hi}");
     for _ in 0..12 {
         tick(&mut s);
         assert_eq!(wood(&s), left);
@@ -369,9 +373,20 @@ fn the_supported_stub_cannot_hold_a_severed_piece() {
 
 #[test]
 fn fire_releases_the_beam_and_span_without_embers_propping_them_up() {
-    for (x, rects, goal) in [
-        (181, [(178, 124, 50, 4), (185, 128, 20, 3)], 168),
-        (240, [(238, 72, 34, 4), (236, 84, 2, 20)], 108),
+    // The span starts at row 135 and is all on fire: it falls a while and then frays into embers.
+    for (x, rects, goal, body) in [
+        (
+            181,
+            [(178, 124, 50, 4), (185, 128, 20, 3)],
+            145,
+            (181..227, 123..176),
+        ),
+        (
+            240,
+            [(238, 72, 34, 4), (236, 84, 2, 20)],
+            108,
+            (240..274, 76..108),
+        ),
     ] {
         let mut s = world(GALLOWS);
         for (left, top, w, h) in rects {
@@ -394,6 +409,14 @@ fn fire_releases_the_beam_and_span_without_embers_propping_them_up() {
             }
         }
         assert!(bottom >= goal, "{x} stopped at {bottom}");
+        for _ in 0..200 {
+            tick(&mut s);
+        }
+        assert_eq!(
+            count_in(&s, body.0, body.1, &[4]),
+            0,
+            "wood of {x} hangs on"
+        );
     }
 }
 
@@ -504,29 +527,133 @@ fn a_chip_cannot_spend_the_bells_drop_or_its_sound() {
 }
 
 /// The bell's clapper hangs in lava, sealed off from the frame. It must not float once the lava
-/// around it has run out or the part of the bell that held it is gone.
+/// around it has run out, whether or not the frame has a hole.
 #[test]
 fn a_clapper_does_not_float_without_its_bell() {
-    let clapper = (384, 170);
-    let at = |s: &Sim| s.cells()[clapper.1 * 768 + clapper.0].mat;
-    let mut s = world("belltower_foundry");
-    let start = at(&s);
-    assert_ne!(start, MatId::AIR);
-    // A nick in the rim leaves the lava and the clapper alone.
-    cut(&mut s, 334, 185, 2, 2);
-    for _ in 0..30 {
-        tick(&mut s);
-    }
-    assert_eq!(at(&s), start);
-    // Empty the lava around it.
-    for y in 155..184 {
-        for x in 350..420 {
-            if s.cells()[y * 768 + x].mat == MatId(18) {
-                s.paint_cell(x as u16, y as u16, MatId::AIR);
+    for nick in [true, false] {
+        let at = |s: &Sim| s.cells()[170 * 768 + 384].mat;
+        let mut s = world("belltower_foundry");
+        let start = at(&s);
+        assert_ne!(start, MatId::AIR);
+        if nick {
+            // A nick in the rim leaves the lava and the clapper alone.
+            cut(&mut s, 334, 185, 2, 2);
+            for _ in 0..30 {
+                tick(&mut s);
+            }
+            assert_eq!(at(&s), start);
+        }
+        // Empty the lava around it.
+        for y in 155..184 {
+            for x in 350..420 {
+                if s.cells()[y * 768 + x].mat == MatId(18) {
+                    s.paint_cell(x as u16, y as u16, MatId::AIR);
+                }
             }
         }
+        tick(&mut s);
+        let t = tables();
+        let solids = (158..181)
+            .flat_map(|y| (366..403).map(move |x| (x, y)))
+            .filter(|&(x, y)| t.mat(s.cells()[y * 768 + x].mat).unwrap().phase == Phase::Solid)
+            .count();
+        assert_eq!(solids, 0, "nick {nick}");
+        assert_eq!(s.piece_counts(), [5, 0, 0]);
     }
+}
+
+fn count_in(s: &Sim, x: std::ops::Range<usize>, y: std::ops::Range<usize>, mats: &[u8]) -> usize {
+    let w = usize::from(s.size().0);
+    y.flat_map(|y| x.clone().map(move |x| y * w + x))
+        .filter(|&i| mats.contains(&s.cells()[i].mat.0))
+        .count()
+}
+
+#[test]
+fn only_one_half_falls_when_both_ends_of_a_split_span_go_at_once() {
+    let mut s = world(GALLOWS);
+    cut(&mut s, 200, 120, 2, 20);
+    for _ in 0..5 {
+        tick(&mut s);
+    }
+    assert_eq!(s.piece_counts(), [7, 0, 0]);
+    cut(&mut s, 177, 126, 1, 12);
+    cut(&mut s, 230, 118, 1, 10);
     tick(&mut s);
-    assert_ne!(at(&s), start);
-    assert_eq!(s.piece_counts(), [5, 0, 0]);
+    assert_eq!(s.piece_counts(), [6, 1, 0]);
+    let (lo, hi, _) = s.falling_pieces().next().unwrap();
+    assert!((lo, hi) == (202, 226), "{lo} to {hi}");
+    assert_eq!(
+        count_in(&s, 181..200, 120..140, &[4]),
+        0,
+        "the other half crumbles"
+    );
+}
+
+#[test]
+fn a_last_pixel_of_the_bell_neither_rings_nor_falls() {
+    let t = tables();
+    let mut s = world("belltower_foundry");
+    let key = s.piece_set().unwrap();
+    let set = t.piece_sets.iter().find(|set| set.level == key).unwrap();
+    let bell = set.pieces.iter().find(|p| p.bell).unwrap();
+    let last = bell.supports[0].joints[0].1;
+    for &i in &bell.occupied {
+        if i != last {
+            let (x, y) = bell.body.position(usize::from(i));
+            s.paint_cell(x, y, MatId::AIR);
+        }
+    }
+    cut(&mut s, 377, 128, 15, 1);
+    let events = tick(&mut s);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, SimEvent::SupportLost { .. }))
+    );
+    assert_eq!(s.piece_counts(), [4, 0, 1]);
+    let (x, y) = bell.body.position(usize::from(last));
+    let at = s.cells()[usize::from(y) * 768 + usize::from(x)].mat;
+    assert_ne!(at, bell.body.cells[usize::from(last)], "it hangs on");
+}
+
+/// What is left of a rope below the cut goes too, also while the piece hangs on another support.
+#[test]
+fn cut_off_ends_of_a_support_do_not_float() {
+    for (id, (x, y, w, h), below) in [
+        ("belltower_foundry", (377, 128, 15, 1), (377..392, 129..132)),
+        (GALLOWS, (238, 95, 2, 1), (238..240, 76..95)),
+        (SHELF, (209, 26, 2, 1), (209..211, 27..33)),
+        (FIRE, (68, 88, 2, 1), (68..70, 87..88)),
+    ] {
+        let mut s = world(id);
+        let solids = [2, 3, 4, 5, 6, 7];
+        let all = below.0.len() * below.1.len();
+        assert_eq!(
+            count_in(&s, below.0.clone(), below.1.clone(), &solids),
+            all,
+            "{id}"
+        );
+        cut(&mut s, x, y, w, h);
+        tick(&mut s);
+        let left = count_in(&s, below.0, below.1, &solids);
+        // The brazier's chain keeps its upper end: that hangs from the roof.
+        assert_eq!(left, if id == FIRE { all } else { 0 }, "{id}");
+    }
+}
+
+#[test]
+fn a_falling_part_takes_only_its_own_contents() {
+    let mut s = world(SHELF);
+    let oil = |s: &Sim| count_in(s, 217..230, 33..48, &[16]);
+    assert_eq!(oil(&s), 44);
+    cut(&mut s, 202, 44, 1, 3);
+    cut(&mut s, 217, 44, 1, 3);
+    tick(&mut s);
+    assert_eq!(s.piece_counts(), [1, 1, 0]);
+    let (lo, hi, _) = s.falling_pieces().next().unwrap();
+    assert!(lo == 190 && hi < 202, "{lo} to {hi}");
+    // The middle still hangs, the right end is rubble and its oil is on its own.
+    assert_eq!(count_in(&s, 203..217, 44..47, &[4]), 42);
+    assert_eq!(count_in(&s, 218..230, 33..47, &[4, 7]), 0);
 }

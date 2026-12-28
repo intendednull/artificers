@@ -427,16 +427,23 @@ fn easy_sometimes_walks_closer_when_nothing_reaches() {
 fn easy_stays_beatable_and_still_blunders() {
     let t = tables();
     let books: Vec<_> = content::starter::books(&t).unwrap();
-    let levels = content::builtin::levels().unwrap();
+    // The maps as they were when these limits were set, without falling pieces. With them the same
+    // 72 duels give 32 to itself and 77 to its rival instead of 35 and 82: other duels, the same bot.
+    let mut levels = content::builtin::levels().unwrap();
+    let former = content::builtin::former_levels().unwrap();
+    for (id, level) in &mut levels {
+        if *id == "sunken_orchard" {
+            let old = former.iter().find(|(name, _)| name == id);
+            *level = old.unwrap().1.clone();
+        }
+    }
     let script = LeagueStrategy::from_json(&serde_json::json!({"near": 0, "lift": 4, "power": 74,
         "close": [1,2,3,4,5,6,7], "far": [1,2,3,4,5,6,7]}))
     .unwrap();
-    let orchard = levels.iter().position(|(id, _)| *id == "sunken_orchard").unwrap();
-    let old = content::builtin::former_levels().unwrap().into_iter().find(|(id, _)| *id == "sunken_orchard").unwrap().1;
     let duel = |n: usize| {
         let (_, level) = &levels[n % levels.len()];
         let mut init = MatchInit::duel(700 + n as u64, &t);
-        init.level = if n % levels.len() == orchard { old.to_sim() } else { level.to_sim() };
+        init.level = level.to_sim();
         init.level.piece_set = None;
         init.config.gravity = level.meta.gravity().unwrap();
         init.config.wind = level.meta.wind();

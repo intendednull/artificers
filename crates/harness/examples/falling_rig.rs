@@ -43,7 +43,7 @@ fn scene(kind: &str, path: Option<&str>) {
     });
     let mut cfg = sim::MatchConfig::duel();
     if kind == "baths" {
-        cfg.hp = 1200;
+        cfg.hp = 1000; // the most a replay file takes
     }
     let (start, blobs) = content::local_start(4, cfg, &map, &seats).unwrap();
     let init = content::resolve(&start, &blobs, &tables).unwrap();

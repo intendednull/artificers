@@ -13,8 +13,10 @@ Open room snapshots also pin the level hash outside the compressed world. Restor
 ## What happens in play
 
 - Cutting a support, melting it or burning it through can release a piece. A bridge held at both ends stays up after one cut. Cut across the middle and the two halves can still hang from opposite ends. Cut one end now and the free side falls. A piece gets one heavy fall.
-- A loose part under eight cells, or under a quarter of the original frame, crumbles into rubble and doesn't use up that fall. So a chip off the bell's rim neither rings it nor saves it. If several large parts come loose at once, the largest one falls and the others crumble.
-- What stays attached after the fall can still crumble when it loses its hold. It never falls or crushes a second time. A decoration inside crumbles once neither frame nor contents connect it to the held part.
+- At most one connected part of a piece falls: the largest that has come loose, if it has at least eight cells and a quarter of the original frame. It takes only its own contents along. Everything else that has come loose crumbles into rubble at once, and small parts don't use up the fall. So a chip off the bell's rim neither rings it nor saves it, and a bridge that loses both ends after a cut through the middle drops one half.
+- The same goes when a falling piece is split in the air: the largest part falls on while it has eight cells, the rest crumbles. A bridge that is on fire all over frays into embers on the way down.
+- What stays attached after the fall can still crumble when it loses its hold. It never falls or crushes a second time.
+- A decoration inside crumbles once neither frame nor contents connect it to the held part. So does a cut-off end of a rope or post that hangs from nothing.
 - The last cut sends up dust and plays a short creak. It comes from filtered noise, clicks and an oscillator in the game's synthesizer. Several supports going at once share a sound. There are no recordings or external samples.
 - After spell effects and before cellular motion, a piece accelerates by 1/16 pixel per tick each tick up to 3 pixels per tick. Lower pieces move first, with ties in authored order. Each pixel is swept separately. Falling continues while someone aims. A fall during Chaos holds the turn up to the existing limit.
 - Existing cells trade places from the bottom up. The material, shade, burning and charge travel with them. Liquid sensors follow their cells. The normal world clock still controls fire and corrosion. A hole stays open and liquid can leak out. A rider follows the supporting surface and can jump off.
@@ -27,3 +29,16 @@ Open room snapshots also pin the level hash outside the compressed world. Restor
 Run `cargo nextest run -p content --test falling_pieces` for the plateaus, hazards, simultaneous drops, cell counts, spawn changes, hash comparison and size limits. The all-supports test cuts the strips and compares events and hashes after a restore. `cargo nextest run -p sim sim::rig` checks motion bounds, the tide and respawn clearance. The agent's `falling_pieces` test covers both Live bots and Tactical in turns. The audio test `supports_lost_together_give_one_immediate_creak` uses a silent backend.
 
 `cargo nextest run -p harness --example falling_rig` plays a deliberate cut, a fire and a ride on Gallows Bridges, the Foundry bell, the Catacombs baths and a falling Orchard fruit, and verifies each replay. To inspect one in the viewer, use `cargo run --release -p harness --example falling_rig -- ride ride.artreplay`, substituting `cut`, `burn`, `bell`, `baths` or `fruit` for the other shots.
+
+## What it costs
+
+`scripts/piece-cost.mjs` compares two builds of the `piece_cost` example in Chromium at a quarter of the CPU speed: six seats in a Live Trial, standing still, every support of a map cut in the same tick, then 240 ticks, eight timed passes. It times the simulation only, not drawing or spells. The median over the passes for each tick, slowest tick of a map, measured on 27 December 2026 on a busy desktop:
+
+| Map | Slowest tick |
+| :-- | --: |
+| The Belltower Foundry, bell and four lamps | 5.6 ms |
+| The Acid Catacombs, five baths | 4.1 ms |
+| Volcanic Forge | 3.0 ms |
+| the other nine | 0.8 to 2.1 ms |
+
+Before the pieces, no map took more than 0.7 ms after the same cuts. In a single pass a tick can take longer: up to 15 ms was seen once, in three runs, and did not come back at that tick. Pieces that hang cost up to 0.11 ms per tick. Loading takes about 0.1 to 0.2 s longer, once.
