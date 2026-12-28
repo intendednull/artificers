@@ -383,6 +383,7 @@ struct PendingCast {
     caster: ArtificerId,
     damage: u32,
     self_damage: u32,
+    indirect: ui::CastIndirect,
     chain: u16,
     knockouts: u8,
 }
@@ -450,6 +451,7 @@ impl CastLogRecorder {
                             caster: artificer,
                             damage: 0,
                             self_damage: 0,
+                            indirect: ui::CastIndirect::default(),
                             chain: 0,
                             knockouts: 0,
                         });
@@ -479,9 +481,16 @@ impl CastLogRecorder {
                     if let Some(p) = &mut self.pending
                         && by == Some(p.seat)
                     {
-                        p.damage = p.damage.saturating_add(u32::from(amount));
-                        if artificer == p.caster {
-                            p.self_damage = p.self_damage.saturating_add(u32::from(amount));
+                        let hit = u32::from(amount);
+                        p.damage = p.damage.saturating_add(hit);
+                        let indirect = if artificer == p.caster {
+                            p.self_damage = p.self_damage.saturating_add(hit);
+                            &mut p.indirect.caster
+                        } else {
+                            &mut p.indirect.others
+                        };
+                        if !crate::play::direct_hit(cause) {
+                            *indirect = indirect.saturating_add(hit);
                         }
                     }
                 }
@@ -576,6 +585,7 @@ impl CastLogRecorder {
             rune_chain,
             damage: p.damage,
             self_damage: p.self_damage,
+            indirect: Some(p.indirect),
             chain: p.chain,
             knockouts: p.knockouts,
             is_archived: false,
@@ -869,6 +879,7 @@ impl ActiveReplay {
                         damage: h.damage,
                         // Archived summaries have no victim ids.
                         self_damage: 0,
+                        indirect: None,
                         chain: h.chain,
                         knockouts: h.knockouts,
                         is_archived: true,
@@ -2048,6 +2059,7 @@ mod tests {
             caster: ArtificerId(0),
             damage: 0,
             self_damage: 0,
+            indirect: ui::CastIndirect::default(),
             chain: 0,
             knockouts: 0,
         });
@@ -2071,7 +2083,7 @@ mod tests {
         );
         let row = &recorder.snapshot(&t)[0];
         assert_eq!((row.damage, row.self_damage), (50, 50));
-        assert!(row.format_line().contains("self-hit: 50"));
+        assert!(row.format_line().contains("self-hit: 50 direct"));
         assert!(!row.format_line().contains("dmg"));
         assert_eq!(row.spell_name, "Kindling");
         assert!(!row.is_ultimate && !row.is_local);
@@ -2128,7 +2140,7 @@ mod tests {
         );
         let own = log.snapshot(&t)[0].format_line();
         assert!(
-            own.contains("self-hit: 10") && !own.contains(" dmg"),
+            own.contains("self-hit: 10 direct") && !own.contains(" dmg"),
             "{own}"
         );
         log.observe(
@@ -2138,11 +2150,64 @@ mod tests {
         );
         let rows = log.snapshot(&t);
         assert_eq!((rows[0].damage, rows[0].self_damage), (27, 13));
-        assert!(rows[0].format_line().contains("14 dmg · self-hit: 13"));
+        assert!(
+            rows[0]
+                .format_line()
+                .contains("14 direct · self-hit: 13 direct")
+        );
         let mut spectator = rows[0].clone();
         spectator.is_local = false;
         assert_eq!(spectator.format_line(), rows[0].format_line());
-        assert!(rows[1].format_line().ends_with("5 dmg"));
+        assert!(rows[1].format_line().ends_with("5 direct"));
+    }
+
+    #[test]
+    fn only_owned_cloud_hits_add_to_indirect_cast_damage() {
+        use sim::DamageCause::{Arc as Shock, Blast, Contact, Status};
+        let t = crate::play::real_catalog().tables.clone();
+        let init = sim::MatchInit::duel(42, &t);
+        let sim = Sim::new(t.clone(), &init).unwrap();
+        let mut log = CastLogRecorder::new(vec![], vec![], vec![SeatId(0)]);
+        let cast = || SimEvent::Cast {
+            artificer: ArtificerId(0),
+            slot: 0,
+            aim: 0,
+            power: 100,
+        };
+        let hit = |victim, amount, cause, by| SimEvent::Damage {
+            artificer: ArtificerId(victim),
+            by,
+            amount,
+            at: sim::Px { x: 1, y: 2 },
+            kind: sim::DamageKind::Shock,
+            cause,
+            ticked: true,
+        };
+        let me = Some(SeatId(0));
+        let cloud = Status { stain: 0 };
+        log.observe(
+            &t,
+            &sim,
+            &[
+                cast(),
+                hit(1, 2, Shock, me),
+                hit(0, 10, Blast, me),
+                hit(0, 4, cloud, me),
+                hit(1, 4, cloud, me),
+                hit(0, 48, cloud, None),
+                hit(1, 46, Contact { mat: sim::MatId(1) }, None),
+                hit(1, 12, cloud, Some(SeatId(1))),
+                cast(),
+                hit(1, 4, cloud, me),
+            ],
+        );
+        let rows = log.snapshot(&t);
+        assert_eq!(rows[0].damage, 20);
+        assert_eq!(
+            rows[0].result_suffix(),
+            " — 2 direct + 4 indirect · self-hit: 10 direct + 4 indirect"
+        );
+        assert_eq!(rows[1].result_suffix(), " — 4 indirect");
     }
 
     #[test]
@@ -2165,6 +2230,7 @@ mod tests {
             caster: ArtificerId(0),
             damage: 0,
             self_damage: 0,
+            indirect: ui::CastIndirect::default(),
             chain: 0,
             knockouts: 0,
         };
@@ -2241,6 +2307,7 @@ mod tests {
             rune_chain: "Ball · Acid".into(),
             damage: 27,
             self_damage: 13,
+            indirect: Some(ui::CastIndirect::default()),
             chain: h.chain,
             knockouts: h.knockouts,
             is_archived: false,

@@ -151,6 +151,7 @@ pub struct BuildCtx<'a> {
     pub options: &'a dyn Fn(&QaId) -> Vec<(String, bool)>,
     pub hud: &'a ui::HudFacts,
     pub waits: ui::model::DockCooldowns,
+    pub replay: &'a ui::model::ReplayState,
     pub max_hp: u16,
     pub retreat_ticks: u32,
     pub my_turn: bool,
@@ -3724,6 +3725,34 @@ fn spawn_hud_touch_pad(
             );
         }
     });
+}
+
+/// Keep the complete line in the accessible value. For narrow displays
+/// give up the rune list first, then shorten the title before any result.
+pub(super) fn fit_cast(entry: &ui::CastLogEntry, full: &str, room: f32) -> String {
+    use casting::{clip, name_width};
+    if entry.is_archived || name_width(full) <= room {
+        return full.to_owned();
+    }
+    let time = ui::model::format_tick_mmss(entry.tick);
+    let prefix = format!("{time} · ");
+    let suffix = entry.result_suffix();
+    let names = room - name_width(&prefix) - name_width(" · ");
+    let free = names - name_width(&suffix);
+    // In the replay sidebar a mixed hit can need a row of its own.
+    let split = free < 54.;
+    let budget = if split { names } else { free };
+    let reserve = name_width(&entry.spell_name).min(30.);
+    let caster = clip(&entry.caster, budget - reserve);
+    let spell = clip(&entry.spell_name, budget - name_width(&caster));
+    if split {
+        format!(
+            "{prefix}{caster} · {spell}\n{}",
+            suffix.trim_start_matches(" — ")
+        )
+    } else {
+        format!("{prefix}{caster} · {spell}{suffix}")
+    }
 }
 
 /// Keep the count and payload visible. The dock tile already carries the title.

@@ -819,6 +819,13 @@ pub struct PostMatchFacts {
     pub has_replay: bool,
 }
 
+/// The part of a cast-log reading that came from indirect effects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CastIndirect {
+    pub others: u32,
+    pub caster: u32,
+}
+
 /// One entry in the match / replay Cast Log (`replays-and-inspect-spec.md` §2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CastLogEntry {
@@ -835,6 +842,9 @@ pub struct CastLogEntry {
     /// The part of `damage` that hit the casting Artificer.
     #[serde(default)]
     pub self_damage: u32,
+    /// Older entries carry totals without a breakdown.
+    #[serde(default)]
+    pub indirect: Option<CastIndirect>,
     pub chain: u16,
     pub knockouts: u8,
     pub is_ultimate: bool,
@@ -865,16 +875,47 @@ impl CastLogEntry {
                 prefix + &self.spell_name
             };
         }
+        let chain_part = if self.rune_chain.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", self.rune_chain)
+        };
+        format!(
+            "{time} · {} · {}{}{}",
+            self.caster,
+            self.spell_name,
+            chain_part,
+            self.result_suffix()
+        )
+    }
+
+    /// Keep the numbers together even on a short line in the phone's log.
+    pub fn result_suffix(&self) -> String {
+        fn amounts(total: u32, indirect: u32) -> String {
+            let indirect = indirect.min(total);
+            match (total - indirect, indirect) {
+                (direct, 0) => format!("{direct} direct"),
+                (0, indirect) => format!("{indirect} indirect"),
+                (direct, indirect) => format!("{direct} direct + {indirect} indirect"),
+            }
+        }
         let mut tags = Vec::new();
         if self.is_ultimate {
             tags.push("ULT".to_owned());
         }
         let other = self.damage.saturating_sub(self.self_damage);
         if other > 0 {
-            tags.push(format!("{other} dmg"));
+            tags.push(match self.indirect {
+                Some(i) => amounts(other, i.others),
+                None => format!("{other} dmg"),
+            });
         }
         if self.self_damage > 0 {
-            tags.push(format!("self-hit: {}", self.self_damage));
+            let own = match self.indirect {
+                Some(i) => amounts(self.self_damage, i.caster),
+                None => self.self_damage.to_string(),
+            };
+            tags.push(format!("self-hit: {own}"));
         }
         if self.chain >= 3 {
             tags.push(format!("{} blasts", self.chain));
@@ -882,20 +923,11 @@ impl CastLogEntry {
         if self.knockouts > 0 {
             tags.push(format!("{} KO", self.knockouts));
         }
-        let chain_part = if self.rune_chain.is_empty() {
-            String::new()
-        } else {
-            format!(" [{}]", self.rune_chain)
-        };
-        let suffix = if tags.is_empty() {
+        if tags.is_empty() {
             String::new()
         } else {
             format!(" — {}", tags.join(" · "))
-        };
-        format!(
-            "{time} · {} · {}{}{}",
-            self.caster, self.spell_name, chain_part, suffix
-        )
+        }
     }
 }
 

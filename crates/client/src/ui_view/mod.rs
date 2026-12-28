@@ -861,6 +861,7 @@ fn sync(
             options: &options,
             hud,
             waits: model.dock_cooldowns(),
+            replay: model.replay_state(),
             max_hp,
             retreat_ticks,
             my_turn,
@@ -1339,7 +1340,9 @@ fn measure(
                 let r = logical(rect_of(node, xf));
                 // The score table can be taller than the phone's scroll
                 // area. Its visible rows still explain indirect damage.
-                let r = if tag.0 == ui::ids::LIST_POST_STATS.id() {
+                let r = if tag.0 == ui::ids::LIST_POST_STATS.id()
+                    || tag.0 == ui::ids::PANEL_POST_CAST_LOG.id()
+                {
                     scroll_list
                         .0
                         .iter()
