@@ -1,79 +1,91 @@
-// Throwaway: the choice between the Live modes and the name on the HUD, on one real page.
+// Throwaway: a reload after giving up in turns, and a page older than its server, on one real page.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-export async function liveModePictures({ me, hit, until, frames, gesture, mouse, dir }) {
-  const mode = 'Crown Hunt';
+export async function liveModePictures({ me, hit, until, frames, dir }) {
   await mkdir(dir, { recursive: true });
-  const picture = async name => {
-    await frames(me, 12);
+  const picture = async (name, settle = 12) => {
+    if (settle) await frames(me, settle);
     const { data } = await me.send('Page.captureScreenshot', { format: 'png' });
-    await writeFile(join(dir, `mode-${name}.png`), Buffer.from(data, 'base64'));
+    await writeFile(join(dir, `next-${name}.png`), Buffer.from(data, 'base64'));
   };
-  const choose = async (select, name) => {
-    await hit(me, select);
-    const find = `window.__artificers_ui.options('${select}').find(o=>o.label===${JSON.stringify(mode)})?.rect`;
-    const b = await until('option ' + mode, () => me.eval(find));
-    await picture(name);
-    const x = b.x + b.w / 2, y = b.y + b.h / 2;
-    if (me.touch) await gesture(me, { x, y });
-    else {
-      await mouse(me, 'mouseMoved', x, y);
-      await frames(me);
-      await mouse(me, 'mousePressed', x, y);
-      await mouse(me, 'mouseReleased', x, y);
-    }
-    await until(mode + ' chosen', async () => (await me.snap()).nodes[select]?.value === mode);
+  const node = async id => { try { return (await me.snap()).nodes[id]; } catch { return undefined; } };
+  const ready = () => until('the page', () => me.eval('!window.__left && !!window.__artificers_ui?.view()?.synced').catch(() => false), 180000);
+  const reload = async () => {
+    await me.eval('window.__left = true');
+    await me.send('Page.reload', {});
   };
+  // An older page names the protocol before this one in its first message.
+  await me.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      if (localStorage.getItem('qaOld') && this.url.includes('/ws?room=') && ArrayBuffer.isView(data)) {
+        const copy = new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
+        if (!this.__first) { this.__first = true; console.log('hello', copy[0], copy[1]); if (copy[1] === 11) copy[1] = 10; }
+        return send.call(this, copy);
+      }
+      return send.call(this, data);
+    };` });
   await hit(me, 'station.hub.simulator');
   await hit(me, 'btn.title.create_room');
-  await choose('select.create.mode', '1-create-list');
-  await picture('2-create-chosen');
-  // Fails if the new lobby shows any error, even for a moment.
   await hit(me, 'btn.create.confirm');
-  await until('lobby in the chosen mode', async () => {
-    const s = await me.snap();
-    return s.active_screen === 'screen.lobby_room' && s.nodes['select.lobby.play_style']?.value === mode;
-  }, 20000);
+  await until('the lobby', async () => (await me.snap()).active_screen === 'screen.lobby_room', 20000);
   for (let i = 0; i < 2; i++) await hit(me, 'btn.lobby.add_bot');
-  await until('three seats', async () => (await me.snap()).nodes['list.lobby.players']?.value?.startsWith('3/'));
-  await picture('3-lobby');
-  await choose('select.lobby.play_style', '4-lobby-list');
+  await until('three seats', async () => (await node('list.lobby.players'))?.value?.startsWith('3/'));
   await hit(me, 'btn.lobby.toggle_ready', s => s.nodes['btn.lobby.toggle_ready']?.selected);
   await hit(me, 'btn.lobby.start_match');
-  await until('the mode on the HUD', async () => (await me.snap()).nodes['hud.banner.turn']?.value === mode, 30000);
-  await picture('5-hud');
-  // Give up while two bots play on, keep watching, and wait for the real result.
+  await until('the match', async () => (await me.snap()).active_screen === 'screen.match_hud', 30000);
+  await new Promise(done => setTimeout(done, 75000));
   await hit(me, 'btn.hud.pause');
   await hit(me, 'btn.pause.forfeit');
   await hit(me, 'btn.forfeit.confirm');
-  const winner = async () => (await me.snap()).nodes['readout.post.winner']?.value;
+  const winner = async () => (await node('readout.post.winner'))?.value;
   await until('the summary', winner, 10000);
   console.log('gave up:', await winner());
-  if (await winner() !== 'You gave up · the match goes on') throw Error('unexpected summary');
-  await picture('6-gave-up');
-  await hit(me, 'btn.post.rematch');
-  await until('watching', async () => { const s = await me.snap(); return !s.open_modals.length && s.nodes['btn.hud.leave']; });
-  const seen = await me.snap();
-  console.log('watching:', seen.nodes['hud.banner.turn']?.value, '| dock', !!seen.nodes['hud.dock.spells']);
-  await picture('7-keep-watching');
-  // The page comes back as the same player, only to watch.
-  await me.send('Page.reload', {});
-  await new Promise(done => setTimeout(done, 1500));
-  const back = async () => { try { return await winner(); } catch { return null; } };
-  await until('the summary after a reload', back, 90000);
-  console.log('after a reload:', await winner());
-  if (await winner() !== 'You gave up · the match goes on') throw Error('unexpected summary after a reload');
-  await picture('8-reloaded');
-  await hit(me, 'btn.post.rematch');
-  await until('watching again', async () => { const s = await me.snap(); return !s.open_modals.length && s.nodes['btn.hud.leave']; });
-  const again = await me.snap();
-  console.log('watching again:', again.nodes['hud.banner.turn']?.value, '| dock', !!again.nodes['hud.dock.spells']);
-  if (again.nodes['hud.banner.turn']?.value !== 'Watching · ' + mode || again.nodes['hud.dock.spells']) throw Error('not only watching');
-  await picture('9-watching-again');
-  const from = Date.now();
-  await until('the real result', winner, 420000);
-  console.log(`result after ${Math.round((Date.now() - from) / 1000)} s:`, await winner());
-  if (/gave up/.test(await winner())) throw Error('still the old summary');
-  await picture('10-result');
+  await picture('1-gave-up');
+
+  await reload();
+  const began = Date.now(), seen = [];
+  await until('the summary after a reload', async () => {
+    let s; try { s = await me.eval('window.__left ? null : window.__artificers_ui?.snapshot()'); } catch { return false; }
+    if (!s) return false;
+    const now = [s.active_screen, s.open_modals.at(-1) ?? '-', s.nodes['hud.banner.turn']?.value ?? '-', s.nodes['hud.dock.spells'] ? 'spells' : 'no spells'].join(' | ');
+    if (seen.at(-1)?.[1] !== now) seen.push([Date.now() - began, now]);
+    return s.open_modals.includes('modal.post_match');
+  }, 90000);
+  await picture('2-reloaded-at-once', 0);
+  for (const [ms, what] of seen) console.log('after the reload', ms, 'ms:', what);
+  console.log('says:', await winner(), '| numbers', !!await node('list.post.stats'));
+  await until('the numbers', () => node('list.post.stats'), 60000);
+  console.log('numbers after', Date.now() - began, 'ms');
+  await picture('3-reloaded-numbers');
+
+  // The server moves on while this page stays old.
+  await me.eval('localStorage.setItem("qaOld", "1")');
+  await reload(); await ready();
+  await until('the line', () => node('toast.lobby.outdated'), 60000);
+  await picture('4-outdated');
+  await new Promise(done => setTimeout(done, 9000));
+  const line = await node('toast.lobby.outdated'), button = await node('btn.page.reload');
+  console.log('nine seconds later:', line?.label, '| button', button?.label, JSON.stringify(button?.bounds));
+  if (!line || !button?.enabled) throw Error('the line or its button is gone');
+  await picture('5-outdated-later');
+  await hit(me, 'station.hub.simulator');
+  await hit(me, 'btn.title.create_room');
+  console.log('create:', (await node('btn.create.confirm'))?.enabled, '|', (await node('err.create.server_failed'))?.error_text);
+  await picture('6-create-room');
+  await hit(me, 'btn.create.cancel');
+  for (let i = 0; i < 3 && (await me.snap()).open_modals.length; i++) {
+    const close = Object.keys((await me.snap()).nodes).find(id => /^btn\..*(close|back|cancel)$/.test(id));
+    if (!close) break;
+    await hit(me, close);
+  }
+  await until('the Lab again', () => node('btn.page.reload'));
+  await me.eval('localStorage.removeItem("qaOld")');
+  await me.eval('window.__left = true');
+  await hit(me, 'btn.page.reload').catch(e => console.log('after the tap:', e.message.slice(0, 80)));
+  await ready();
+  await until('the match after the button', async () => ((await me.snap().catch(() => null))?.open_modals ?? []).includes('modal.post_match'), 90000);
+  console.log('after the button:', await winner());
+  await picture('7-back');
 }
