@@ -9,7 +9,7 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**Next in the browser** (same `sim_id` and protocol, so no tag; desktop gets it with the next version):
+**The second browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
 - **An outdated page keeps saying so in the Lab, with a Reload button.** The line had gone after five seconds. It stands at the top left, where the party's countdown would be. Watch, that countdown and the party's room are not offered until the reload, and Create Room and Join say why they can't help.
   Practice alone, a Quick Duel against a bot and direct connections stay. The desktop game has no page to reload, so it may try again. The line goes if a server lets the page in after all.
@@ -19,6 +19,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **After giving up, a reloaded page says so at once,** in turns and in a Live Trial. It had played the whole match past the player first, with the spell bar, and never said so if the match ended meanwhile. Until it has caught up it says "You gave up", then that the match goes on, with the numbers, or the real result. The cast log, Replay and Export come with the result; before, the log said that nobody had cast, and the buttons could belong to the match before.
 - **The line round an aimed piece follows the cells that are left,** instead of the shape it had at the start.
 - **For developers:** a map of one's own is now played from one room into the next, and to whoever takes the lobby over with its bot after the host has left (`crates/client/src/relay_e2e.rs`). Both already worked.
+- **Checks:** the full release checks passed on `652b50de` (run 52379059407), all eleven browser suites included. Reviewed by Gemini 4 Neon. The play-through sent a first version back with three faults; each is fixed and has a test that fails without its fix.
+  Not tested: real phones, other browsers than Chromium, and in a browser a Live Trial that ends while a reloaded page is still catching up.
 
 **On top of v0.46.0 in the browser and on the server** (same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
