@@ -453,7 +453,7 @@ fn a_stolen_life_fits_the_summary_row_on_the_smallest_phone() {
     assert!(whole, "{line:?} wraps, {:?}", info.size);
 }
 
-/// The top bar broke "Crown Hunt", "Lava in 1:12" and "3 lives" in two on the smallest phone, and a viewer's
+/// The top bar broke "Crown Chase", "Lava in 1:12" and "3 lives" in two on the smallest phone, and a viewer's
 /// "Live Trial · 5 s behind" as well.
 #[test]
 fn the_live_mode_stands_on_one_line_on_the_smallest_phone() {
