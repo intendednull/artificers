@@ -229,6 +229,12 @@ pub(crate) fn said() -> Option<(String, Rect)> {
     SAID.with(|s| s.borrow().clone())
 }
 
+/// Headless layouts have no world camera to place this line.
+#[cfg(test)]
+pub(crate) fn stage_hint(area: Option<Rect>) {
+    SAID.with(|s| s.replace(area.map(|r| ("Pull back anywhere, let go to cast".into(), r))));
+}
+
 pub struct CastHintPlugin;
 
 impl Plugin for CastHintPlugin {
