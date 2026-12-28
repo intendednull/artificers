@@ -188,6 +188,16 @@ fn whatever_an_outdated_page_tries_its_player_returns_once() {
         e.make_a_room();
         assert_eq!(screen(&e.theo), "screen.title", "{started:?}");
         assert_eq!(stored(), seat, "{started:?}: making a room");
+        // They pass the time with a duel against a bot, and give it up.
+        e.reload(true);
+        quick_duel(&mut e.theo, 0);
+        for id in ["btn.hud.pause", "btn.pause.forfeit", "btn.forfeit.confirm"] {
+            click(&mut e.theo, id);
+        }
+        e.run(120);
+        let over = modals(&e.theo).iter().any(|m| m == "modal.post_match");
+        assert!(over, "{started:?}: the duel goes on");
+        assert_eq!(stored(), seat, "{started:?}: a duel in the page");
         // Reloading into the old page again changes nothing either.
         e.reload(true);
         e.join(ROOM);
