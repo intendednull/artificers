@@ -757,6 +757,12 @@ impl proto::LockstepSim for RoomSim {
         self.world.tick_count()
     }
     fn remove_seat(&mut self, seat: SeatId) {
+        // In turns a knockout follows. A Live Trial takes the body away without a word.
+        if self.world.is_live()
+            && let Some(row) = self.score.stats.get_mut(usize::from(seat.0))
+        {
+            row.out_at.get_or_insert(self.world.tick_count());
+        }
         self.world.remove_seat(seat);
     }
     fn tick(&mut self, input: TickInput, events: &mut Vec<SimEvent>) {
@@ -8146,13 +8152,34 @@ pub(crate) mod tests {
                 "{mode:?} ended early"
             );
 
+            // While they watch on, the bar names no turn where nobody has one, and no lives of theirs.
+            click(&mut c, "btn.post.rematch");
+            run(&mut c, &mut others, &|c, _| modals(c).is_empty());
+            let nodes = c.shell.snapshot().nodes.clone();
+            let bar = nodes[&ui::ids::HUD_BANNER_TURN.id()].value.clone().unwrap();
+            assert!(bar.starts_with("Watching"), "{mode:?}: {bar}");
+            if mode == MatchMode::Live {
+                assert_eq!(bar, "Watching · Live Trial");
+                assert!(!nodes.contains_key(&ui::ids::HUD_ROUND_COUNTER.id()));
+            }
+
             others[0].session.concede(SeatId(1)).unwrap();
             assert!(
-                run(&mut c, &mut others, &|c, _| !still_on(c)),
+                run(&mut c, &mut others, &|c, _| summary(c)),
                 "{mode:?} never ended"
             );
-            assert!(summary(&c));
             assert_eq!(winner(&c), "Circe — Last Artificer Standing", "{mode:?}");
+            // "Morgana: 0 damage · survived 1 s; …"
+            let table = val(&c, "list.post.stats").unwrap();
+            let survived = |name: &str| -> u32 {
+                let row = table.split("; ").find(|row| row.starts_with(name)).unwrap();
+                let (_, time) = row.rsplit_once("survived ").unwrap();
+                time.trim_end_matches(" s").parse().unwrap()
+            };
+            assert!(
+                survived("Morgana") + 5 < survived("Circe"),
+                "{mode:?}: {table}"
+            );
             assert_eq!(rematch(&c), ("New Room".to_owned(), true));
             NET.with(|n| *n.borrow_mut() = None);
         }
