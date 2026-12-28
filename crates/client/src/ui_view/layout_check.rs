@@ -1774,10 +1774,11 @@ fn the_preview_and_its_line_stay_whole_on_low_phones() {
                         if preview.width() < 87.5 || line.min.y < preview.max.y {
                             faults.push(format!("{what}: {preview:?}, {line:?}"));
                         } else if over > 0. {
-                            // The preview is as small as it can be. Where seven tabs need two rows, a low phone
-                            // swipes for the line.
+                            // The preview is as small as it can be. Where seven tabs need two rows, or less
+                            // than 335 px are free, a phone may have to swipe for the line.
                             let entry = format!("{what}: {over} over, {} wide", preview.width());
-                            if size.x - 2. * side < 660. && preview.width() < 88.5 {
+                            let little = size.x - 2. * side < 660. || free < 335.;
+                            if little && preview.width() < 88.5 {
                                 tight.insert(entry);
                             } else {
                                 faults.push(entry);

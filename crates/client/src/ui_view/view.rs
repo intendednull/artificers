@@ -2579,11 +2579,16 @@ fn spawn_forge_left_compact(
         .iter()
         .find(|(_, id, _)| id.as_str() == "select.craft.mat_param");
     let below_cavern = if controls.is_empty() { picker } else { None };
+    let over_budget = items
+        .iter()
+        .any(|(_, id, _)| **id == ui::ids::ERR_CRAFT_BUDGET.id());
     let metrics: Vec<_> = items
         .iter()
         .filter(|(_, id, _)| {
-            // The note stands in the summary of the spell.
+            // The note stands in the summary of the spell, and an error about the budget says itself how far
+            // over it the book is.
             **id != ui::ids::READOUT_CRAFT_WAIT_NOTE.id()
+                && !(over_budget && **id == ui::ids::METER_CRAFT_BOOK_BUDGET.id())
                 && (id.as_str().starts_with("meter.craft.")
                     || id.as_str().starts_with("readout.craft."))
         })
