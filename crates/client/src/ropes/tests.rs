@@ -142,6 +142,28 @@ fn a_piece_comes_down_wherever_its_ropes_are_cut() {
     assert_eq!(pieces, 32);
 }
 
+/// No shipped map has one, and the content refuses it.
+#[test]
+fn an_empty_support_is_no_rope() {
+    let wood = GameData::load().unwrap().mat("Wood");
+    let empty = Mask {
+        x: 0,
+        y: 0,
+        w: 0,
+        h: 0,
+        cells: Vec::new(),
+    };
+    let support = Support {
+        strip: empty.clone(),
+        anchor: Edge::Top,
+        joints: Vec::new(),
+    };
+    assert!(rope_rows(&support, &empty, wood).is_empty());
+    let mut ropes = Ropes::default();
+    ropes.hang(&support, &[]);
+    assert_eq!(ropes, Ropes::default());
+}
+
 #[test]
 fn a_cut_rope_does_not_grow_back_from_wood_put_in_its_place() {
     let data = GameData::load().unwrap();

@@ -66,7 +66,7 @@ struct Ropes {
 /// The rows of `support` that are rope, wholly of wood and in runs, from top to bottom.
 fn rope_rows(support: &Support, body: &Mask, wood: MatId) -> Vec<u16> {
     let strip = &support.strip;
-    if support.anchor != Edge::Top || strip.w > WIDEST {
+    if support.anchor != Edge::Top || !(1..=WIDEST).contains(&strip.w) {
         return Vec::new();
     }
     let w = usize::from(strip.w);
