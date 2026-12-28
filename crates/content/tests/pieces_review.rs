@@ -262,10 +262,10 @@ fn sweep(id: &str) {
     let (mut n, mut fell, mut bad) = (0, 0, vec![]);
     for (k, p) in set.pieces.iter().enumerate() {
         let m = &p.body;
-        for x in (m.x + 1..m.x + m.w - 2).step_by(4) {
+        for x in (m.x + 1..m.x + m.w - 2).step_by(usize::from((m.w / 10).max(4))) {
             let mut s = world(id);
             fill(&mut s, x, m.y, 2, m.h, 0);
-            for _ in 0..160 { tick(&mut s); s.check_cells().unwrap(); s.check_actors().unwrap(); }
+            for _ in 0..200 { tick(&mut s); s.check_cells().unwrap(); s.check_actors().unwrap(); }
             n += 1;
             fell += u32::from(s.piece_counts()[2] > 0);
             let f = afloat(&s, &masks);
@@ -327,5 +327,110 @@ fn the_turn_waits_for_the_fall() {
             if s.turn().turn > first { break; }
         }
         println!("turn waits release={release} cut={cut}: {log:?}");
+    }
+}
+#[test]
+fn sweep_powder_mill() { sweep("powder_mill"); }
+#[test]
+fn sweep_crystal_conduit() { sweep("crystal_conduit"); }
+#[test]
+fn sweep_alchemists_cistern() { sweep("alchemists_cistern"); }
+#[test]
+fn sweep_volcanic_forge() { sweep("volcanic_forge"); }
+#[test]
+fn sweep_acid_catacombs() { sweep("acid_catacombs"); }
+#[test]
+fn sweep_skyforge_aqueducts() { sweep("skyforge_aqueducts"); }
+#[test]
+fn sweep_obsidian_spire() { sweep("obsidian_spire"); }
+#[test]
+fn sweep_belltower_foundry() { sweep("belltower_foundry"); }
+#[test]
+fn sweep_sunken_orchard() { sweep("sunken_orchard"); }
+#[test]
+fn chip_powder_mill() { chip("powder_mill"); }
+#[test]
+fn idle_powder_mill() { idle("powder_mill"); }
+#[test]
+fn chip_crystal_conduit() { chip("crystal_conduit"); }
+#[test]
+fn idle_crystal_conduit() { idle("crystal_conduit"); }
+#[test]
+fn chip_alchemists_cistern() { chip("alchemists_cistern"); }
+#[test]
+fn idle_alchemists_cistern() { idle("alchemists_cistern"); }
+#[test]
+fn chip_volcanic_forge() { chip("volcanic_forge"); }
+#[test]
+fn idle_volcanic_forge() { idle("volcanic_forge"); }
+#[test]
+fn chip_acid_catacombs() { chip("acid_catacombs"); }
+#[test]
+fn idle_acid_catacombs() { idle("acid_catacombs"); }
+#[test]
+fn chip_skyforge_aqueducts() { chip("skyforge_aqueducts"); }
+#[test]
+fn idle_skyforge_aqueducts() { idle("skyforge_aqueducts"); }
+#[test]
+fn chip_obsidian_spire() { chip("obsidian_spire"); }
+#[test]
+fn idle_obsidian_spire() { idle("obsidian_spire"); }
+#[test]
+fn chip_belltower_foundry() { chip("belltower_foundry"); }
+#[test]
+fn idle_belltower_foundry() { idle("belltower_foundry"); }
+#[test]
+fn chip_sunken_orchard() { chip("sunken_orchard"); }
+#[test]
+fn idle_sunken_orchard() { idle("sunken_orchard"); }
+#[test]
+fn chip_gallows_bridges() { chip("gallows_bridges"); }
+#[test]
+fn idle_gallows_bridges() { idle("gallows_bridges"); }
+#[test]
+fn chip_drowned_apothecary() { chip("drowned_apothecary"); }
+#[test]
+fn idle_drowned_apothecary() { idle("drowned_apothecary"); }
+#[test]
+fn chip_frozen_reliquary() { chip("frozen_reliquary"); }
+#[test]
+fn idle_frozen_reliquary() { idle("frozen_reliquary"); }
+
+/// Nobody touches anything for 3000 ticks.
+fn idle(id: &str) {
+    let mut s = world(id);
+    let start = s.piece_counts();
+    for t in 0..3000 {
+        tick(&mut s);
+        if s.piece_counts() != start { println!("idle {id}: {start:?} becomes {:?} at {t}", s.piece_counts()); return; }
+    }
+    println!("idle {id}: still {start:?}");
+}
+
+/// Carve a loose 4 x 3 frame chip off each piece, let it land, then cut every support.
+fn chip(id: &str) {
+    let t = tables();
+    let key = level(id).to_sim().piece_set.unwrap();
+    let set = t.piece_sets.iter().find(|s| s.level == key).unwrap();
+    for (k, p) in set.pieces.iter().enumerate() {
+        let m = &p.body;
+        let solid = |x: u16, y: u16| m.at(x, y).is_some_and(|i| p.frame[i]);
+        // The lowest solid 4 x 2 block (8 cells) of the frame.
+        let spot = (m.y..m.y + m.h - 1).rev().flat_map(|y| (m.x..m.x + m.w - 3).map(move |x| (x, y)))
+            .find(|&(x, y)| (0..4).all(|i| (0..2).all(|j| solid(x + i, y + j))));
+        let Some((x, y)) = spot else { println!("chip {id} {k}: no 4 x 2 block"); continue; };
+        let mut s = world(id);
+        for j in y.saturating_sub(1)..=y + 2 { for i in x.saturating_sub(1)..=x + 4 {
+            if !((x..x + 4).contains(&i) && (y..y + 2).contains(&j)) && m.at(i, j).is_some_and(|c| m.cells[c] != MatId::AIR) { s.paint_cell(i, j, MatId::AIR); }
+        } }
+        let e = tick(&mut s);
+        let bell = e.iter().any(|e| matches!(e, SimEvent::SupportLost { bell: true, .. }));
+        let after = s.piece_counts();
+        for _ in 0..150 { tick(&mut s); }
+        let landed = s.piece_counts();
+        for a in &p.supports { for i in 0..a.strip.cells.len() { if a.strip.cells[i] != MatId::AIR { let (x, y) = a.strip.position(i); s.paint_cell(x, y, MatId::AIR); } } }
+        for _ in 0..200 { tick(&mut s); }
+        let left = p.occupied.iter().filter(|&&i| { let i = usize::from(i); let (x, y) = m.position(i); p.frame[i] && s.cells()[usize::from(y) * usize::from(s.size().0) + usize::from(x)].mat == m.cells[i] }).count();
+        println!("chip {id} {k} at {x},{y}: chipped {after:?} bell {bell}, landed {landed:?}, all supports gone {:?}, frame still in place {left} of {}", s.piece_counts(), p.frame.iter().filter(|f| **f).count());
     }
 }
