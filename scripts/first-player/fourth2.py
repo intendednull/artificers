@@ -33,28 +33,16 @@ def knock_out(p,limit=70):
         p.send(op='wait',ms=150)
     return False
 def pick(p,tag,break_it):
-    """Chooses where to come back. With `break_it` nothing leaves the page from just before the click on, and then the connection is gone."""
+    """Chooses where to come back. With `break_it` nothing leaves the page from just before the press on, and then the connection is gone."""
     if not knock_out(p): return p.problem(tag+': is not knocked out')
-    p.shot(tag+'-down'); r=None; t=time.time()
-    while time.time()-t<12:
-        r=re(p)
-        if r.get('open') and r.get('spots') and r['map'][0]*r['view']['ppc']<=r['view']['size'][0]+1: break
-        p.send(op='wait',ms=60)
-    else: return p.problem(tag+': no choice is offered')
-    W,H=r['view']['size']; at=[(c,screen_of(p,r,c)) for c in r['spots']]; at=[(c,q) for c,q in at if 330<q[0]<W-200 and 120<q[1]<H-170] or at; cell,q=at[len(at)//2]; count=(r.get('sent') or {}).get('count')
-    if break_it: js(p,'window.__pulled=true')
-    p.send(op='click_at',x=round(q[0]),y=round(q[1])); t=time.time(); p.shot(tag+'-clicked'); s=re(p); tell(p.name,tag+': has chosen',cell=cell,sent=s.get('sent'),pick=s.get('pick'),down=s.get('down'),before=count)
-    if break_it: time.sleep(.3); tell(p.name,tag+': the connection is gone',lost=js(p,'(()=>{const n=window.__lost||0; window.__pulled=false; for (const s of window.__cables) if (s.readyState<2) s.close(); return n;})()'))
-    last=None
-    while time.time()-t<15:
-        g=p.game(); s=g.get('respawn') or {}; b=(p.nodes().get('hud.banner.turn') or {}).get('value')
-        if b!=last: tell(p.name,tag+': reads',after_s=round(time.time()-t,1),banner=b); p.shot(f'{tag}-{round(time.time()-t)}s'); last=b
-        if s.get('alive') and s.get('me') and not g.get('catching_up'):
-            place=s.get('placement') or {}; far=round(math.dist(s['me'],cell)); tell(p.name,tag+': IS BACK',after_s=round(time.time()-t,1),chosen=cell,placement=place,me=s['me'],cells_from_the_choice=far,reconnects=g.get('reconnects')); p.shot(tag+'-back')
-            if place.get('fallback') is not False: p.problem(tag+': was dropped in somewhere, not where they chose')
-            return
-        p.send(op='wait',ms=80)
-    p.problem(tag+': never comes back')
+    a=p.send(op='choose_place',pull=break_it,timeout_ms=40000)
+    if not a.get('ok'): return p.problem(tag+': '+str(a.get('error'))[:600])
+    d=json.load(open(p.d+'/eval.json')); p.shot(tag.replace(' ','-')+'-back'); line=d.pop('line'); tell(p.name,tag,**d)
+    for l in line: tell(p.name,tag+': then',**l)
+    place=d.get('placement') or {}; far=round(math.dist(d['me'],d['spot'])) if d.get('me') else None; counted=any(l['count']>d['before']['count'] for l in line)
+    tell(p.name,tag+': RESULT',my_press_counted=counted,fallback=place.get('fallback'),cells_from_the_choice=far,was_cut=break_it and (d.get('lost') or 0)>0)
+    if not counted: p.problem(tag+': my press did not count, this proves nothing')
+    elif place.get('fallback') is not False or far is None or far>60: p.problem(tag+': was put somewhere else')
 mara.click('station.hub.simulator','btn.party.open'); mara.type('input.party.name','Mara'); mara.click('btn.party.create'); code=mara.until(lambda h,u:'readout.party.code' in u)[1]['readout.party.code']['value']
 for p,name,size in ((nina,'Nina',(667,375)),(theo,'Theo',None)): first_visit(p,name,'/#p='+code,size)
 mara.until(lambda h,u:'3/8' in u.get('badge.party.status',{'value':''})['value'],60); mara.click('btn.party.play')
@@ -68,7 +56,7 @@ pick(theo,'an ordinary choice',False); time.sleep(4); pick(theo,'a broken choice
 f=Thread(target=fight,args=(mara,)); f.start()
 time.sleep(max(0,began[0]+130-time.time()))
 # Nina reloads on the phone, over two minutes in. Which words are there, and how long?
-p=nina; before=re(p).get('me'); p.shot('before-the-reload'); t=time.time(); p.send(op='reload',timeout_ms=60000); last=None; words=[]
+p=nina; p.send(op='wait',ms=300); before=re(p).get('me'); p.shot('before-the-reload'); t=time.time(); p.send(op='reload',timeout_ms=60000); last=None; words=[]
 while time.time()-t<60:
     h,u,_=p.look(); b=(u.get('hud.banner.turn') or {}).get('value'); now=(h['screen'],b)
     if now!=last: words.append((round(time.time()-t,1),b or h['screen'])); 'atching' in (b or '') and len(words)<9 and p.shot(f'catching-up-{len(words)}'); last=now

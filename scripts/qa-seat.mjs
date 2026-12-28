@@ -1273,6 +1273,42 @@ class QaSeat {
         this.cold = true;
         return;
 
+      case 'choose_place': {
+        // Down in a Live Trial: presses a free place as soon as the choice is open. With `pull`, nothing leaves the page
+        // from just before the press on, and 300 ms later its connections close. Then writes down what the page says.
+        const look = () => this.evaluate(`(() => { const s = window.__artificers_game?.state(); const n = window.__artificers_ui?.snapshot()?.nodes ?? {};
+          return s && {tick: s.tick, r: s.respawn, reconnects: s.reconnects, catching: s.catching_up, banner: n['hud.banner.turn']?.value ?? null}; })()`, this.sid);
+        const t0 = Date.now(), line = []; let g, spot, at;
+        for (;;) {
+          g = await look(); const r = g?.r;
+          if (r?.open && r.view && r.spots?.length && r.map[0] * r.view.ppc <= r.view.size[0] + 1) {
+            const [W, H] = r.view.size;
+            const all = r.spots.map(c => ({c, x: W / 2 + (c[0] - r.map[0] / 2 - r.view.center[0]) * r.view.ppc, y: H / 2 - (r.map[1] / 2 - c[1] - r.view.center[1]) * r.view.ppc}));
+            const free = all.filter(q => q.x > 330 && q.x < W - 200 && q.y > 120 && q.y < H - 150);
+            if (free.length) { at = free[Math.floor(free.length / 2)]; spot = at.c; break; }
+          }
+          if (Date.now() - t0 > 15000) throw new Error('no choice was open: ' + JSON.stringify({...g, r: {...r, spots: r?.spots?.length}}).slice(0, 700));
+          await sleep(40);
+        }
+        const before = {tick: g.tick, down: g.r.down, count: g.r.sent.count, waited_ms: Date.now() - t0};
+        if (cmd.pull) await this.evaluate('window.__pulled = true', this.sid);
+        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', {type, x: at.x, y: at.y,
+          button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1}, this.sid);
+        const t1 = Date.now(); let lost = null, last = '';
+        while (Date.now() - t1 < 14000) {
+          if (cmd.pull && lost === null && Date.now() - t1 > 300) lost = await this.evaluate(
+            '(() => { const n = window.__lost || 0; window.__pulled = false; for (const s of window.__cables) if (s.readyState < 2) s.close(); return n; })()', this.sid);
+          g = await look(); const r = g?.r; if (!r) { await sleep(40); continue; }
+          const now = {tick: g.tick, down: r.down, alive: r.alive, count: r.sent.count, cell: r.sent.cell, pick: r.pick, refused: r.refused, reconnects: g.reconnects, banner: g.banner};
+          const key = JSON.stringify([now.alive, now.count, now.pick && {...now.pick, bodies_at_refusal: 0}, now.refused, now.reconnects, now.banner]);
+          if (key !== last) { line.push({ms: Date.now() - t1, ...now}); last = key; }
+          if (r.alive && !g.catching && r.placement?.tick > before.tick) break;
+          await sleep(40);
+        }
+        await writeFile(join(this.dir, 'eval.json'), JSON.stringify({spot, before, lost, line, placement: g?.r?.placement, me: g?.r?.me}));
+        return;
+      }
+
       case 'eval':
         // For a cable that is pulled, and nothing a player couldn't suffer. `onload` stays for the pages after this one.
         if (cmd.onload) await this.send('Page.addScriptToEvaluateOnNewDocument', {source: cmd.js}, this.sid);
