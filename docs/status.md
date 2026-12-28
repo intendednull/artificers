@@ -9,6 +9,13 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**On top of v0.45.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
+
+- **Saved Live Trial replays play from the first tick to the last.** Before, they ran no ticks, and the file lost the start of a longer trial. Files and codes open again in the game. A replay is offered only for a finished trial with a result,
+  and saved or shared only if the game's own import would accept it; a match too long for that can still be watched on the spot.
+- **On a phone the cast log says "Hold for details".** The explanation stays under the finger, and then long enough to read.
+- **The top bar of a Live Trial stays on one line on phones,** also while somebody chooses a respawn place, catches up or watches. It measures its texts with the font's own widths and leaves out lives, wind and clock, in that order, when they don't fit.
+
 **v0.45.0 (SIM 45, protocol 10)** was released on 2026-12-27: what hangs can fall, dummies that walk, and the result after a dropped connection. The rules are in [the design](creative-design.md), section 2.5.
 
 - **46 hanging pieces on twelve maps fall when their last support goes** ([rules, limits, checks and cost](playtest/falling-pieces.md)). Each is declared beside its map in `content/levels/<id>.pieces.json` and checked against it when the content is compiled. One connected part falls,
@@ -805,7 +812,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 - **The cast log can miss all indirect damage on phones** (2026-12-27). In a real match all 106 points of damage dealt to others were indirect (pools, burning) and none of it reached the log; the explanation for why is correct but wasn't seen on the phone screen it was tested on. Worth a second look at where that explanation shows up on a phone.
 - **Try combos at 568x320 (very low screens): the price line of both cards spills slightly over the bottom edge** (2026-12-27). Cosmetic, outside the phone sizes we usually check.
 - **In the Lab, the "Tap · Runic Anvil" prompt can cover part of a friend's name** standing right next to it (2026-12-27). Cosmetic.
-- **A viewer's "Live Trial · 5 s behind" can wrap onto two lines** beside the lava countdown at 667 px wide (2026-12-27). Cosmetic, doesn't hide anything.
 - **Dragging a rune along the rail keeps Swift's row open** (2026-12-27). Selecting or adding a rune now closes the Swift utility row on low phones, but dragging an already-placed rune doesn't, so the Swift row can stay open over it. Cosmetic, very narrow case.
 - **Restore a Live Trial after its start has gone** (deferred). Keep replay first. A returning player missing history would need a verified snapshot.
   The match factory needs Live versions of `encode_snapshot` and `restore_snapshot`, the original setup and files, and a contiguous tail from the agreed tick.
