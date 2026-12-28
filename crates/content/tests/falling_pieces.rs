@@ -349,6 +349,22 @@ fn the_supported_stub_cannot_hold_a_severed_piece() {
     assert_eq!(s.piece_counts(), [6, 1, 0]);
     assert_eq!(s.cells()[133 * 512 + 190].mat, MatId(4));
     assert_ne!(s.cells()[131 * 512 + 209].mat, MatId(4));
+    let mut resumed = Sim::restore(tables(), &s.snapshot()).unwrap();
+    for world in [&mut s, &mut resumed] {
+        cut(world, 177, 126, 1, 12);
+        let events = tick(world);
+        assert_ne!(
+            world.cells()[133 * 512 + 190].mat,
+            MatId(4),
+            "the cut stub crumbles"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, SimEvent::SupportLost { .. }))
+        );
+    }
+    assert_eq!(s.state_hash(), resumed.state_hash());
 }
 
 #[test]
@@ -461,4 +477,25 @@ fn orchard_fruit_drop_one_at_a_time_and_old_copies_are_unchanged() {
         }
         assert_eq!(s.piece_counts(), [3, 0, 1], "stem at {x}");
     }
+}
+
+#[test]
+fn a_chip_cannot_spend_the_bells_drop_or_its_sound() {
+    let mut s = world("belltower_foundry");
+    cut(&mut s, 344, 178, 2, 16);
+    for _ in 0..10 {
+        assert!(
+            !tick(&mut s)
+                .iter()
+                .any(|e| matches!(e, SimEvent::SupportLost { bell: true, .. }))
+        );
+    }
+    assert_eq!(s.piece_counts(), [5, 0, 0]);
+    cut(&mut s, 377, 128, 15, 1);
+    assert!(
+        tick(&mut s)
+            .iter()
+            .any(|e| matches!(e, SimEvent::SupportLost { bell: true, .. }))
+    );
+    assert_eq!(s.piece_counts(), [4, 1, 0]);
 }
