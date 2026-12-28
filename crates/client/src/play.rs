@@ -3305,9 +3305,8 @@ impl Net {
             .is_some_and(|s| self.session.has_conceded(s) && self.match_continues_after_concede(s))
     }
 
-    /// A reloaded page still replays a match in turns that every player on it gave up. The log may already
-    /// hold who gave up last, so this doesn't ask whether the match goes on. (A Live Trial is caught up
-    /// at once, and may be over by then.)
+    /// A reloaded page still replays a match that every player on it gave up. The log may already hold who
+    /// gave up last, so this doesn't ask whether the match goes on.
     fn returns_after_giving_up(&self) -> bool {
         let Some(m) = self.m.as_ref().filter(|_| self.replaying_history) else {
             return false;
@@ -3315,9 +3314,7 @@ impl Net {
         let mut players = (m.local.iter())
             .filter(|s| m.kinds.get(usize::from(s.0)) == Some(&SeatKind::Human))
             .peekable();
-        !self.is_live_match()
-            && players.peek().is_some()
-            && players.all(|s| self.session.has_conceded(*s))
+        players.peek().is_some() && players.all(|s| self.session.has_conceded(*s))
     }
 
     // --- The game bridge (tech §5.6): `window.__artificers_game`.
@@ -5051,8 +5048,8 @@ impl SimService for ClientSim {
             {
                 // Stay subscribed on the player socket. This is a provisional
                 // summary only. The real result and replay still arrive later.
-                // A reloaded page has the numbers once it has caught up. A long match in turns takes
-                // seconds, so it says before what it knows: that its player gave up, not whether the
+                // A reloaded page has the numbers once it has caught up. That can take seconds, so it
+                // says before what it knows: that its player gave up, not whether the
                 // match goes on.
                 let early = n.returns_after_giving_up();
                 let ready = !n.catching_up() && n.should_leave_after_concede();
@@ -8324,7 +8321,8 @@ pub(crate) mod tests {
             room.pump(now);
             c.tick(16);
             assert_ne!(with_net(|n| n.human_turn()), Some(true));
-            if summary(&c) {
+            let says = val(&c, "readout.post.winner").unwrap_or_default();
+            if summary(&c) && says != "You gave up" {
                 break;
             }
         }
@@ -8346,17 +8344,33 @@ pub(crate) mod tests {
         NET.with(|n| *n.borrow_mut() = None);
     }
 
-    /// After giving up in turns, a reloaded page showed the match rushing by with the spell bar, for seconds in
-    /// a long match, before it said again that they had given up.
-    /// The same when the last rival gave up meanwhile: the log then ends with that.
+    /// After giving up, a reloaded page showed the match rushing by with the spell bar, for seconds in a long
+    /// match in turns, before it said again that they had given up. If the last rival gave up meanwhile, it
+    /// never did.
     #[test]
     fn a_reload_after_giving_up_in_turns_says_so_at_once() {
-        for ends in [false, true] {
-            reload_after_giving_up_in_turns(ends);
+        for end in [End::NotYet, End::BeforeTheReload, End::WhileCatchingUp] {
+            reload_after_giving_up(MatchMode::FreeForAll, end);
         }
     }
 
-    fn reload_after_giving_up_in_turns(ends: bool) {
+    #[test]
+    fn a_reload_after_giving_up_in_a_live_trial_says_so_at_once() {
+        for end in [End::NotYet, End::BeforeTheReload, End::WhileCatchingUp] {
+            reload_after_giving_up(MatchMode::Live, end);
+        }
+    }
+
+    /// When the last rival gives up as well, so that the match is over.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum End {
+        NotYet,
+        BeforeTheReload,
+        WhileCatchingUp,
+    }
+
+    fn reload_after_giving_up(mode: MatchMode, end: End) {
+        let at = format!("{mode:?} {end:?}");
         let code = "QUITTU";
         let mut room = RoomHost::new(
             RoomConfig::new(RoomCode(code.into()), RoomKind::Relay),
@@ -8382,7 +8396,7 @@ pub(crate) mod tests {
         let (_, blob) = level_table().first().expect("starter level").clone();
         pages[0].session.set_level(blob).unwrap();
         let mut cfg = pages[0].session.lobby().unwrap().config.clone();
-        cfg.mode = MatchMode::FreeForAll;
+        cfg.mode = mode;
         pages[0].session.lobby_op(LobbyOp::SetConfig(cfg)).unwrap();
         run(&mut room, &mut pages, 20);
         for n in &mut pages {
@@ -8401,7 +8415,7 @@ pub(crate) mod tests {
         let token = circe.session.token().cloned().unwrap();
         drop(circe);
 
-        if ends {
+        if end == End::BeforeTheReload {
             hecate.session.concede(SeatId(1)).unwrap();
             for _ in 0..40 {
                 now += 16;
@@ -8439,7 +8453,10 @@ pub(crate) mod tests {
         let summary = |c: &Core| modals(c).iter().any(|m| m == "modal.post_match");
         let table = |c: &Core| val(c, "list.post.stats");
         let behind = || with_net(|n| n.catching_up()) == Some(true);
-        let mut frame = |c: &mut Core| {
+        let gave_up = || with_net(|n| n.session.has_conceded(SeatId(2))) == Some(true);
+        let says = |c: &Core| val(c, "readout.post.winner").unwrap_or_default();
+        let (mut before, mut ended) = (Vec::new(), end == End::BeforeTheReload);
+        for _ in 0..900 {
             now += 16;
             room.pump(now);
             for n in [&mut morgana, &mut hecate] {
@@ -8447,34 +8464,60 @@ pub(crate) mod tests {
                 n.records.clear();
             }
             c.tick(16);
-        };
-        let mut frames = 0;
-        while !summary(&c) {
-            frames += 1;
-            assert!(frames < 200, "the reloaded page says nothing");
-            frame(&mut c);
-        }
-        assert!(behind(), "said only after {frames} pictures");
-        let winner = |c: &Core| val(c, "readout.post.winner").unwrap();
-        assert_eq!(winner(&c), "You gave up", "it may be over by now");
-        assert_eq!(table(&c), None, "numbers from the middle of the match");
-        for _ in 0..600 {
-            frame(&mut c);
-            let says = winner(&c);
-            assert!(!ends || !says.contains("goes on"), "{says}");
-            if !behind() {
+            // From the moment the page knows, nothing but the summary.
+            assert!(summary(&c) || !gave_up(), "{at}: the match rushes by");
+            if !summary(&c) {
+                continue;
+            }
+            let now_says = says(&c);
+            if before.last() != Some(&now_says) {
+                before.push(now_says.clone());
+            }
+            if now_says == "You gave up" {
+                assert!(behind(), "{at}");
+                assert_eq!(
+                    table(&c),
+                    None,
+                    "{at}: numbers from the middle of the match"
+                );
+                if end == End::WhileCatchingUp && !ended {
+                    hecate.session.concede(SeatId(1)).unwrap();
+                    ended = true;
+                }
+            } else if !ended || !now_says.contains("goes on") {
                 break;
             }
         }
-        frame(&mut c);
-        assert!(summary(&c));
-        let end = if ends {
-            "Morgana — Last Artificer Standing"
+        let last = before
+            .pop()
+            .unwrap_or_else(|| panic!("{at}: the page says nothing"));
+        if ended {
+            // A room whose trial is over hands on only the team.
+            let real = last == "Morgana — Last Artificer Standing" || last == "Team 1 wins";
+            assert!(real, "{at}: {before:?} {last}");
         } else {
-            "You gave up · the match goes on"
-        };
-        assert_eq!(winner(&c), end);
-        assert!(table(&c).unwrap().contains("Circe"), "{:?}", table(&c));
+            assert_eq!(last, "You gave up · the match goes on", "{at}: {before:?}");
+        }
+        // The room of a finished trial sends no history, so the result comes at once.
+        let only_result = mode == MatchMode::Live && end == End::BeforeTheReload;
+        assert_eq!(
+            before.first().is_none(),
+            only_result,
+            "{at}: {before:?} {last}"
+        );
+        if end == End::BeforeTheReload {
+            assert!(
+                !before.iter().any(|b| b.contains("goes on")),
+                "{at}: {before:?}"
+            );
+        }
+        if !last.starts_with("Team") {
+            assert!(
+                table(&c).unwrap().contains("Circe"),
+                "{at}: {:?}",
+                table(&c)
+            );
+        }
         NET.with(|n| *n.borrow_mut() = None);
     }
 
