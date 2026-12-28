@@ -1403,7 +1403,7 @@ class QaSeat {
         await this.send('Page.setInterceptFileChooserDialog', {enabled: true}, this.sid);
         await this.executeCommand({op: 'click', id: cmd.id});
         const {result} = await this.send('Runtime.evaluate',
-          {expression: 'document.querySelector("input[type=file]:not([accept])")'}, this.sid);
+          {expression: cmd.accept ? `document.querySelector('input[type=file][accept="${cmd.accept}"]')` : 'document.querySelector("input[type=file]:not([accept])")'}, this.sid);
         if (!result.objectId) throw new Error('no file dialog');
         await this.send('DOM.setFileInputFiles', {objectId: result.objectId, files: [resolve(cmd.path)]}, this.sid);
         await this.synced();
@@ -1436,6 +1436,20 @@ class QaSeat {
         await this.send('Emulation.setDeviceMetricsOverride',
           { width: this.w, height: this.h, deviceScaleFactor: 1, mobile: this.touch }, this.sid);
         await this.synced();
+        return;
+
+      case 'cutouts': {
+        // The notch of a phone at both sides, and the bar below.
+        const insets = {top: 0, right: Number(cmd.side ?? 0), bottom: Number(cmd.bottom ?? 0), left: Number(cmd.side ?? 0)};
+        await this.send('Emulation.setSafeAreaInsetsOverride', {insets}, this.sid);
+        await this.evaluate(`window.${UI_BRIDGE_GLOBAL}.cmd(${JSON.stringify({safe_area: insets})})`, this.sid);
+        await this.synced();
+        return;
+      }
+
+      case 'downloads':
+        await mkdir(join(this.dir, 'files'), {recursive: true});
+        await this.send('Browser.setDownloadBehavior', {behavior: 'allow', downloadPath: join(this.dir, 'files'), browserContextId: this.browserContextId}, '');
         return;
 
       case 'reload':
@@ -1605,6 +1619,8 @@ async function runMain() {
     '--disable-backgrounding-occluded-windows',
     ...(mesa ? ['--ozone-platform=x11', '--use-gl=angle', '--use-angle=gl', '--enable-webgl', '--ignore-gpu-blocklist',
       '--disable-software-rasterizer', '--disable-gpu-compositing', '--num-raster-threads=1'] :
+      process.env.UI_CARD ? ['--headless=new', '--use-gl=angle', `--use-angle=${process.env.UI_CARD}`, '--enable-gpu', '--ignore-gpu-blocklist', '--disable-software-rasterizer', '--disable-gpu-shader-disk-cache',
+        '--ozone-platform=headless', '--render-node-override=/dev/dri/renderD128'] :
       ['--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']),
   ];
   if (process.env.CHROME_HOST_RULES) {

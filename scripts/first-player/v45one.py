@@ -15,7 +15,7 @@ wrap('linkProgram', (a, d, t) => { const p = prog.get(a[0]); if (p) { p.linked =
 for (const n of ['getProgramParameter', 'getProgramInfoLog', 'getUniformLocation', 'getUniformBlockIndex', 'getActiveUniform']) wrap(n, (a, d, t) => { const p = prog.get(a[0]); if (p) p.asked_ms = Math.round((p.asked_ms + d) * 10) / 10; slow(n + ' ' + (p ? p.id : '?'), d, t); });
 wrap('getShaderParameter', (a, d, t) => slow('getShaderParameter', d, t));
 wrap('useProgram', (a, d, t) => { cur = a[0] ? prog.get(a[0]) : null; slow('useProgram', d, t); });
-for (const n of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'drawRangeElements']) wrap(n, (a, d, t) => { if (cur) { if (cur.first_draw === null) { cur.first_draw = Math.round(t); cur.first_draw_ms = Math.round(d); } cur.draws++; if (cur.name.includes('Gas') && (cur.when = cur.when || []).length < 45) cur.when.push(Math.round(t)); } slow(n, d, t); });
+for (const n of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'drawRangeElements']) wrap(n, (a, d, t) => { if (cur) { if (cur.first_draw === null) { cur.first_draw = Math.round(t); cur.first_draw_ms = Math.round(d); } cur.draws++; if (cur.name.includes('Gas')) { const c = cur, dt = c.last === undefined ? 0 : t - c.last; c.starts = c.starts || []; if (dt > 2500) c.starts.push([Math.round(t)]); else if (c.starts.length && c.starts[c.starts.length - 1].length < 6) c.starts[c.starts.length - 1].push(Math.round(dt)); c.last = t; } if (cur.name.includes('Gas') && (cur.when = cur.when || []).length < 45) cur.when.push(Math.round(t)); } slow(n, d, t); });
 for (const n of ['texImage2D', 'texSubImage2D', 'texStorage2D', 'bufferData', 'bufferSubData', 'readPixels', 'clientWaitSync', 'getSyncParameter', 'finish', 'flush', 'blitFramebuffer', 'clear', 'getError', 'checkFramebufferStatus', 'getParameter']) wrap(n, (a, d, t) => slow(n, d, t));
 })()"""
 mara.send(op='eval',onload=True,js=GL)
@@ -29,8 +29,8 @@ def first_mist():
 def shaders(what,since=0):
     """Which programs were compiled and drawn when, and which calls took long. Times are the page's own clock."""
     g=js(mara,'window.__gl') or {}; P=g.get('programs',[]); tell('host',f'{WAY}: shaders {what}',at=round(now(mara) or 0),programs=len(P),visible=g.get('seen'),first_draw_of_anything=min((p['first_draw'] for p in P if p['first_draw'] is not None),default=None),pictures_before_the_mist=sum(1 for t in g.get('pictures',[]) if t<min((p['first_draw'] for p in P if 'Gas' in p['name'] and p['first_draw'] is not None),default=0)),mist=[p for p in P if 'Gas' in p['name']],late=[p for p in P if (p['linked'] or 0)>=since or (p['first_draw'] or 0)>=since][:14] if since else None,slow=[x for x in g.get('slow',[]) if x[1]>=since][-30:])
-CUTS=['brush-Stone.dig'+'.range_up'*12,('gas' if WAY.startswith('mist') else 'ball.on_impact.gas'),'ball.explosive.size_up.size_up']; own_book(mara,CUTS)
-mara.send(op='film_loading',path='/'+QUERY,ms=4000,timeout_ms=120000) if ROUND in (0,1) else (mara.send(op='open',path='/'+QUERY),mara.send(op='wait',ms=4000)); loading(); shaders('in the Lab'); mara.shot('lab'); mara.click('station.hub.simulator','btn.title.quick_duel'); mara.until(lambda h,u:'lobby_room' in h['screen'],30); choose(mara,'select.lobby.map',MAP); start(mara); js(mara,FRAMES); mara.send(op='wait',ms=3000); shaders('when the match has begun')
+CUTS=['brush-Stone.dig'+'.range_up'*12,('gas' if WAY.startswith('mist') or WAY=='twomaps' else 'ball.on_impact.gas'),'ball.explosive.size_up.size_up']; own_book(mara,CUTS)
+mara.send(op='film_loading',path='/'+QUERY,ms=4000,timeout_ms=120000) if ROUND in (0,1) else (mara.send(op='open',path='/'+QUERY),mara.send(op='wait',ms=4000)); loading(); tell('host','DRAWS WITH',renderer=js(mara,"(() => { const g = document.createElement('canvas').getContext('webgl2'); const e = g && g.getExtension('WEBGL_debug_renderer_info'); return g ? g.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : g.RENDERER) : 'no webgl2'; })()")); shaders('in the Lab'); mara.shot('lab'); mara.click('station.hub.simulator','btn.title.quick_duel'); mara.until(lambda h,u:'lobby_room' in h['screen'],30); choose(mara,'select.lobby.map',MAP.split('|')[0]); start(mara); js(mara,FRAMES); mara.send(op='wait',ms=3000); shaders('when the match has begun')
 def stroke(p,a,b):
     p.send(op='click',id='btn.hud.spell.0'); q=None
     for k in range(6):
@@ -49,6 +49,15 @@ def recorded(what,do,seconds=9):
         tell('host',f'{WAY}: {what}: sampler',top=r['sampler'],gc=r['gc_over_30ms'])
     except Exception as e: tell('host','cannot read the trace: '+repr(e)[:200])
 mara.my_turn(60) or mara.problem('no turn')
+if WAY=='twomaps':   # one page, one match after another: does the first mist stop again on another map?
+    MAPS=MAP.split('|')
+    for k,m in enumerate(MAPS):
+        me=mine(mara)['pos']; mara.until(lambda h,u:(u.get('btn.hud.spell.1') or {}).get('value')=='ready',30); do=shoot(mara,1,(me[0]+70,me[1]-30)); do and mara.send(**do); time.sleep(7); mara.shot(f'mist-{k+1}')
+        p=next((q for q in (js(mara,'window.__gl') or {}).get('programs',[]) if 'Gas' in q['name']),{}); tell('host',f'TWO MAPS {k+1}: {m}',version=os.environ.get('VERSION45'),size=(mara.game().get('respawn') or {}).get('map'),mists=p.get('starts'),draws=p.get('draws'))
+        if k+1<len(MAPS):
+            mara.click('btn.hud.pause','btn.pause.forfeit'); mara.send(op='wait',ms=600); 'btn.forfeit.confirm' in mara.nodes() and mara.click('btn.forfeit.confirm'); mara.until(lambda h,u:'post_match' in h['modals'],40); mara.click('btn.post.main_menu'); mara.until(lambda h,u:'title' in h['screen'],20)
+            mara.click('station.hub.simulator','btn.title.quick_duel'); mara.until(lambda h,u:'lobby_room' in h['screen'],30); choose(mara,'select.lobby.map',MAPS[k+1]); start(mara); mara.my_turn(60) or mara.problem('no turn')
+    done(mara); sys.exit()
 if WAY.startswith('mist'):
     me=mine(mara)['pos']; recorded('the first mist',shoot(mara,1,(me[0]+70,me[1]-30)) or dict(op='wait',ms=50)); mara.shot('after-the-first-mist'); tell('host','ON THE MAP '+MAP,size=(mara.game().get('respawn') or {}).get('map')); WAY=='mistonly' and (done(mara),sys.exit()); mara.my_turn(90)
 mara.until(lambda h,u:(u.get('btn.hud.spell.0') or {}).get('value')=='ready',30); recorded('the first fall',stroke(mara,(374,128),(396,128))); mara.shot('after-the-fall')

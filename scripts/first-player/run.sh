@@ -4,6 +4,15 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 story=$2 out=$(mkdir -p "$1" && cd "$1" && pwd)
 [[ -f scripts/first-player/$story.py ]] || { echo "no story $story"; exit 2; }
+if [[ $story == v45pair* ]]; then   # out/ and old/ are two versions: in turn on this one machine, a new browser each time
+  chmod +x out/relay old/relay; mv out pair-new; mv old pair-old; n=0
+  for maps in "Gallows Bridges|The Belltower Foundry" "The Belltower Foundry|Cinder Rail" "Gallows Bridges|Sunken Orchard|The Belltower Foundry"; do for v in old new; do n=$((n+1))
+    ln -sfn "pair-$v" out
+    WAY45=twomaps VERSION45=$v MAP45="$maps" ROUND45=9 MESA_SHADER_CACHE_DISABLE=true timeout 600 bash scripts/first-player/run.sh "$out/$n" v45one || echo "$v $maps broke off"
+    sleep 2
+  done; done
+  cat "$out"/*/story.jsonl > "$out/story.jsonl"; exit 0
+fi
 if [[ $story == v45size* ]]; then   # the first mist on maps of three sizes, each in a new browser
   n=0; for m in "The Belltower Foundry" "Gallows Bridges" "Sunken Orchard" "Cinder Rail" "Gallows Bridges" "The Belltower Foundry"; do n=$((n+1))
     WAY45=mistonly MAP45="$m" ROUND45=$n MESA_SHADER_CACHE_DISABLE=true timeout 400 bash scripts/first-player/run.sh "$out/$n" v45one || echo "$m broke off"
@@ -22,7 +31,7 @@ export RELAY_BIN=$PWD/out/relay RELAY_STATIC_DIR=$PWD/out/dist ARTIFICERS_NO_AUD
 "${XVFB:-Xvfb}" :88 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & display=$!
 sleep 2
 first=(--seat "host=$out/host@1280x720"); [[ $story != visit ]] || { first=(); export RELAY_ORIGIN=https://artificers.fly.dev; }   # the live page, once
-more=(); [[ $story != watch && $story != halfhour && $story != look2 && $story != look3 && $story != livewatch && $story != scout2 && $story != second* && $story != third* && $story != fourth* && $story != v45* ]] || more=(--seat "theo=$out/theo@1280x720" --seat "ada=$out/ada@390x844" --cold theo --cold ada)
+more=(); [[ $story != watch && $story != halfhour && $story != look2 && $story != look3 && $story != livewatch && $story != scout2 && $story != second* && $story != third* && $story != fourth* && $story != v45* && $story != a45* ]] || more=(--seat "theo=$out/theo@1280x720" --seat "ada=$out/ada@390x844" --cold theo --cold ada)
 if [[ $story == v45old ]]; then   # the old server and the old page first
   export OUT45=$PWD/out45 RELAY_ORIGIN=http://127.0.0.1:18080; mkdir -p out45; ln -sfn ../out out45/new; ln -sfn ../old out45/old; chmod +x old/relay
   RELAY_ADDR=127.0.0.1:18080 RELAY_INTERNAL_ADDR=127.0.0.1:18090 RELAY_MACHINE_ID=m-a RELAY_STATIC_DIR=$PWD/old/dist old/relay & echo $! > out45/relay.pid

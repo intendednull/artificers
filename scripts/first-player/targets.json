@@ -1,12 +1,22 @@
 [
  {
-  "story": "v45size",
-  "run": 52228435223,
-  "commit": "f92077601d1c9bb7866d9e475056a1debf419d3a"
+  "story": "a45replay",
+  "run": 52248091612,
+  "commit": "672a392dac917d7a462133a54646b7dcb4f1267c"
  },
  {
-  "story": "v45sizefix",
-  "run": 52238528701,
-  "commit": "9e6991f74fa8c49bffee9c8b269a19f5de6d6440"
+  "story": "a45turns",
+  "run": 52248091612,
+  "commit": "672a392dac917d7a462133a54646b7dcb4f1267c"
+ },
+ {
+  "story": "a45bar",
+  "run": 52248091612,
+  "commit": "672a392dac917d7a462133a54646b7dcb4f1267c"
+ },
+ {
+  "story": "a45room",
+  "run": 52248091612,
+  "commit": "672a392dac917d7a462133a54646b7dcb4f1267c"
  }
 ]
