@@ -293,6 +293,11 @@ fn a_crush_that_takes_the_leaders_life_is_the_same_in_a_saved_replay() {
             _ => {}
         }
     }
+    let mut all = played.events.iter();
+    assert!(
+        all.any(|(_, e)| matches!(e, SimEvent::SupportLost { .. })),
+        "no shot brings the bath down"
+    );
     let taken = (played.events.iter())
         .find(|(_, e)| matches!(e, SimEvent::LifeTaken { from, .. } if *from == leader))
         .expect("a life changes hands")
