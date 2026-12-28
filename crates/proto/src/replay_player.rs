@@ -1845,28 +1845,30 @@ mod tests {
         );
     }
 
-    // Task 3: who holds a complete recording. A driver built from the Start does; one restored
-    // Task 3: who holds a complete recording, at the point a viewer's driver is built. A viewer
-    // who followed from the Start (built via `Lockstep::new`, like a player) holds the whole log;
-    // a viewer who joined mid-match is restored from a donor snapshot (`from_snapshot`) and never
-    // saw the prefix, so the client refuses to offer it as a whole replay.
+    // Task 3: who holds a complete recording, decided by how the driver was built. A session
+    // built from the match Start (`Lockstep::new`) holds the whole log — this is a player, and
+    // also a delayed viewer, which replays from Start. A session restored mid-match from a donor
+    // snapshot (`from_snapshot` — an Open-Session reload, a donor-snapshot reconnect) never saw
+    // the prefix, so the client refuses to offer it as a whole replay. (A viewer that falls too
+    // far behind is cut off with a desync rather than a snapshot; that is gated separately by the
+    // real-outcome check, exercised in `a_viewer_is_offered_only_once_the_ending_arrives`.)
     #[test]
-    fn a_viewer_from_start_is_complete_a_mid_join_viewer_is_not() {
+    fn a_from_start_recording_is_complete_a_snapshot_restore_is_not() {
         let (tables, init) = two_seat_live();
-        // A viewer who followed from the Start (no owned seats — a spectator).
+        // From the Start (no owned seats here — a delayed viewer that followed from the Start).
         let from_start = Lockstep::new(Sim::new(tables.clone(), &init).unwrap(), 0, Vec::new());
         assert!(
             from_start.recording_complete(),
-            "a viewer who followed from the Start holds the whole log"
+            "a session built from the Start holds the whole log"
         );
-        // A viewer who joined mid-match, restored from a donor snapshot — even at a low seq, the
-        // constructor (not the seq) decides: the prefix was never seen.
+        // Restored from a donor snapshot — even at a low seq, the constructor (not the seq)
+        // decides: the prefix was never seen.
         for tail in [1u32, 500] {
             let mid =
                 Lockstep::from_snapshot(Sim::new(tables.clone(), &init).unwrap(), tail, Vec::new());
             assert!(
                 !mid.recording_complete(),
-                "a snapshot-restored viewer (tail={tail}) never saw the prefix"
+                "a snapshot-restored session (tail={tail}) never saw the prefix"
             );
             assert!(mid.recording_log().is_empty());
         }

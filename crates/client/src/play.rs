@@ -3049,15 +3049,16 @@ impl Net {
                 }
             })
             .collect();
-        // Only offer a replay the local page actually holds whole. A player (or a viewer who
-        // followed from the Start) has the complete log; a session restored mid-match from a
-        // donor snapshot, or one past the replay file's entry cap, is partial and must not be
-        // presented as a complete replay.
+        // Only offer a replay the local page holds whole AND that reached a real result. A
+        // player (or a viewer who followed from the Start) has the complete log; a session
+        // restored mid-match from a donor snapshot, or one past the replay file's entry cap, is
+        // partial. A desync (no trustworthy result — e.g. a slow viewer cut off at the delay
+        // deadline, or a mid-trial minority ejection) ends the match without an outcome, so it is
+        // not a whole replay either.
         let has_replay = self.recorded_start.borrow().is_some()
-            && self
-                .session
-                .lockstep()
-                .is_some_and(|l| l.recording_complete());
+            && self.session.lockstep().is_some_and(|l| {
+                l.outcome().is_some() && l.desync().is_none() && l.recording_complete()
+            });
         let highlight = Some(highlight(&rows, &cast_log));
         Some(PostMatchFacts {
             gave_up: false,
@@ -3078,10 +3079,10 @@ impl Net {
         // Zero budget cannot tick the world or consume another input. Lockstep
         // still withholds unconfirmed, speculative hashes.
         ls.advance(0, &mut Vec::new());
-        // A partial recording must never be stored as a whole replay: a session restored
-        // mid-match from a donor snapshot, or one past the replay file's entry cap. A player, or
-        // a viewer who followed from the Start, has the complete log and is saved.
-        if !ls.recording_complete() {
+        // Save a replay only for a match that reached a real result with the whole log from the
+        // Start. A desync (no trustworthy result) or an unfinished/partial recording is not a
+        // whole replay. A player, or a viewer who followed from the Start, has the complete log.
+        if !(ls.outcome().is_some() && ls.desync().is_none() && ls.recording_complete()) {
             return;
         }
         let Some(m) = self.m.as_ref() else {
@@ -6142,11 +6143,28 @@ pub(crate) mod tests {
                 break;
             }
         }
+        assert!(host.session.lockstep().map_or(0, |l| l.sim().tick_count()) >= 40);
+        // End the match for real: the guest concedes, so the host's team wins with an outcome.
+        guest.session.concede(SeatId(1)).unwrap();
+        for _ in 0..600 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.finished() {
+                break;
+            }
+        }
+        assert!(host.finished(), "the conceded match must finish");
         let (end, hash) = {
             let ls = host.session.lockstep_mut().unwrap();
-            let end = ls.sim().tick_count();
-            assert!(end >= 40, "the live match must have run: {end}");
-            (end, ls.sim_mut().world.state_hash())
+            assert!(
+                ls.outcome().is_some() && ls.desync().is_none(),
+                "a real result"
+            );
+            (ls.sim().tick_count(), ls.sim_mut().world.state_hash())
         };
         host.record_completed_replay();
         let file = crate::replay::latest_for_test();
@@ -6239,12 +6257,34 @@ pub(crate) mod tests {
             }
         }
 
-        let end = reloaded
-            .session
-            .lockstep()
-            .expect("reloaded lockstep")
-            .sim()
-            .tick_count();
+        // End the match for real: the host concedes, so the reloaded player wins with an outcome
+        // and saves its complete replay (a reload alone, with no result, is not saved).
+        host.session.concede(SeatId(0)).unwrap();
+        for _ in 0..600 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            reloaded.step(16, &mut b);
+            host.records.clear();
+            reloaded.records.clear();
+            if reloaded.finished() {
+                break;
+            }
+        }
+        assert!(
+            reloaded.finished(),
+            "the conceded match must finish for the reloaded player"
+        );
+        let ls = reloaded.session.lockstep().expect("reloaded lockstep");
+        assert!(
+            ls.outcome().is_some() && ls.desync().is_none(),
+            "a real result"
+        );
+        assert!(
+            ls.recording_complete(),
+            "a reloaded Live Trial player replays from Start, so its recording is complete"
+        );
+        let end = ls.sim().tick_count();
         reloaded.record_completed_replay();
         assert!(
             crate::replay::has_latest_replay(),
