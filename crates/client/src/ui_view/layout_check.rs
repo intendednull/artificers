@@ -724,8 +724,11 @@ fn errors_stand_whole_inside_their_window() {
                     .find(|(text, ..)| text.contains(message))
                     .map(|(_, node, at, info)| (rect(node, at), info))
                     .unwrap_or_else(|| panic!("{at}: nothing says {message}"));
-                let whole = info.size.x <= line.width() + 1. && info.size.y <= line.height() + 1.;
-                assert!(whole, "{at} {line:?} is cut, {:?}", info.size);
+                // The space at the end of a wrapped line may stand past the field, but no letter past
+                // the window's edge, with its padding of at least 10.
+                let right = line.min.x + info.size.x;
+                let whole = info.size.y <= line.height() + 1. && right <= frame.max.x - 10.;
+                assert!(whole, "{at} {line:?} in {frame:?} is cut, {:?}", info.size);
                 let inside = frame.contains(line.min) && frame.contains(line.max);
                 assert!(inside, "{at} {line:?} outside {frame:?}");
                 assert!(line.max.y <= button.min.y, "{at} {line:?} over {button:?}");
