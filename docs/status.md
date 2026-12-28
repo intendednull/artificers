@@ -9,7 +9,7 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**SIM 46, room protocol 11** is assembled and being checked, not released. The rules are in [the design](creative-design.md), sections 1 and 2.5.
+**SIM 46, room protocol 11** is assembled and has passed the full checks. It isn't released yet. The rules are in [the design](creative-design.md), sections 1 and 2.5.
 
 - **A second way to play a Live Trial, chosen by the host** (working name "Crown Hunt"; the name stands in one place, `WORDS` in `crates/ui/src/model/live_mode.rs`). Everybody has three lives. With three or more players, whoever is ahead wears a crown, and a rival with fewer lives
   who knocks them out takes one of theirs. Standing still wins less often: 11% among four bots, where 25% is even and the standard rules give 46% ([measurements](playtest/live-leader.md)). The standard rules stay the default and play as before.
@@ -20,6 +20,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   the slowest three need three casts with one of the two: the Orchard's inner fruits and the Foundry's western oil lamp. On the maps of v0.45.0 the test fails for the Foundry's lamps and the Forge's cooling tanks.
 - **Saved replays of the new mode tell the same story** (`crates/client/src/play/tests/leader_replay.rs`): a trial in which a crush takes a life, and one between three bots, come back from their files with the same events at the same ticks, the same end, summary, lives and cast log.
 - **A relay test failed now and then** (`handoff_wait.rs`): it forbade the short moment in which a moving room is registered on both servers. The test was wrong, not the relay.
+- **Checks:** the full release checks passed on `c9958667` (run 52268729775): all eleven browser suites, the client and headless tests, native against web, replays, lints, licences and the web build. Trials by the standard rules are the same with and without the new mode, 240 of 240. Later commits add docs only.
 
 **On top of v0.45.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
