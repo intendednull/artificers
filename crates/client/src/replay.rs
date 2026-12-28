@@ -241,7 +241,7 @@ pub fn decode_replay_code(code: &str, tables: &Tables) -> Result<ReplayFile, Str
     decode_replay_bytes(&bytes, tables)
 }
 
-fn decode_replay_bytes(bytes: &[u8], tables: &Tables) -> Result<ReplayFile, String> {
+pub(crate) fn decode_replay_bytes(bytes: &[u8], tables: &Tables) -> Result<ReplayFile, String> {
     let mut validator = ContentReplayValidator(tables);
     // Check framing, caps, seat structure and embedded blobs before any
     // playback or display. An old module index is meaningful only to the
@@ -254,14 +254,23 @@ fn decode_replay_bytes(bytes: &[u8], tables: &Tables) -> Result<ReplayFile, Stri
     {
         validate_replay_spellbooks(&file, tables).map_err(|e| format!("Invalid replay. {e}"))?;
     }
-    // The turn player doesn't implement dynamic live-roster bundles.
-    if file.replay.log.iter().any(|e| {
-        matches!(
-            e,
-            LogEntry::Bundle { .. } | LogEntry::Ctl(proto::Ctl::SeatJoined { .. })
-        )
-    }) {
-        return Err("This viewer supports turn-based matches.".into());
+    // Turn-Based and Live Trial replays play. Dynamic live rosters (Open Session: a mid-match
+    // SeatJoined) are not supported — the player has no such join. Open-Session `OpenStart` is
+    // already refused by the file validator.
+    let dynamic_roster = file.replay.log.iter().any(|e| match e {
+        LogEntry::Ctl(c) => matches!(c, proto::Ctl::SeatJoined { .. }),
+        LogEntry::Bundle { ctl, .. } => ctl
+            .iter()
+            .any(|c| matches!(c, proto::Ctl::SeatJoined { .. })),
+        _ => false,
+    });
+    if dynamic_roster {
+        return Err("This viewer supports turn-based and Live Trial matches.".into());
+    }
+    // A live recording's bundles are contiguous from tick 0; a gap or a first tick far ahead
+    // would replay a match that never happened (the driver ignores `first_tick`). Refuse it.
+    if !proto::replay_file::live_bundles_contiguous(&file.replay.log) {
+        return Err("Invalid replay. Its recording has a gap.".into());
     }
     clean_artwork(&mut file.replay);
     Ok(file)
@@ -1399,6 +1408,15 @@ pub fn handle_replay_op(op: &ReplayOp, is_mobile: bool) -> Vec<UiAction> {
                 Vec::new()
             }
             ReplayOp::DownloadFile => {
+                // A match over the file limit can be neither saved nor shared by code; say so
+                // honestly rather than pointing at the (equally oversized) code.
+                if let Some(file) = store.export()
+                    && encode_replay_file(file).is_err()
+                {
+                    return vec![UiAction::ReplayImportFailed(
+                        "This match is too large to save or share — watch it here.".into(),
+                    )];
+                }
                 #[cfg(target_arch = "wasm32")]
                 if let Some(file) = store.export()
                     && let Ok(bytes) = encode_replay_file(file)

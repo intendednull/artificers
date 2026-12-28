@@ -6177,10 +6177,10 @@ pub(crate) mod tests {
             !file.replay.log.is_empty(),
             "the saved replay must carry the live bundle log"
         );
-        // Round-trip through the real replay-file codec (save, encode, decode, validate).
+        // The player's way: save to a file, then re-open it through the real import path.
         let bytes = net::replay::encode_replay_file(&file).expect("encode replay file");
-        let file = net::replay::decode_replay_file(&bytes, &mut |_h, _d| Ok(()))
-            .expect("decode replay file");
+        let file = crate::replay::decode_replay_bytes(&bytes, &host.tables)
+            .expect("re-open the downloaded replay file");
         let sim = crate::replay::build_sim_for_replay(&file.replay, &host.tables).unwrap();
         let mut viewer =
             net::replay::ReplayPlayer::new(file, sim, net::replay::KeyframeBudget::Desktop);
@@ -6194,6 +6194,33 @@ pub(crate) mod tests {
             viewer.sim_mut().state_hash(),
             hash,
             "replayed Live state must match the recorded match bit-for-bit"
+        );
+
+        // A tampered Live file is refused on the real import path, not played: a tick gap, and a
+        // dynamic-roster (Open Session) join the viewer doesn't support.
+        let base = crate::replay::latest_for_test();
+        let mut gapped = base.clone();
+        if let Some(proto::LogEntry::Bundle { first_tick, .. }) = gapped.replay.log.get_mut(1) {
+            *first_tick = first_tick.saturating_add(100);
+        }
+        let gb = net::replay::encode_replay_file(&gapped).expect("encode gapped");
+        assert!(
+            crate::replay::decode_replay_bytes(&gb, &host.tables).is_err(),
+            "a Live file with a tick gap must be refused on import"
+        );
+        let mut joined = base.clone();
+        let seat_start = Box::new(joined.replay.start.seats[0].clone());
+        if let Some(proto::LogEntry::Bundle { ctl, .. }) = joined.replay.log.get_mut(0) {
+            ctl.push(proto::Ctl::SeatJoined {
+                seat: SeatId(2),
+                start: seat_start,
+                at: None,
+            });
+        }
+        let jb = net::replay::encode_replay_file(&joined).expect("encode joined");
+        assert!(
+            crate::replay::decode_replay_bytes(&jb, &host.tables).is_err(),
+            "a Live file with a dynamic-roster join must be refused on import"
         );
     }
 
@@ -6296,8 +6323,8 @@ pub(crate) mod tests {
         );
         let file = crate::replay::latest_for_test();
         let bytes = net::replay::encode_replay_file(&file).expect("encode replay file");
-        let file = net::replay::decode_replay_file(&bytes, &mut |_h, _d| Ok(()))
-            .expect("decode replay file");
+        let file = crate::replay::decode_replay_bytes(&bytes, &reloaded.tables)
+            .expect("re-open the downloaded replay file");
         let sim = crate::replay::build_sim_for_replay(&file.replay, &reloaded.tables).unwrap();
         let mut viewer =
             net::replay::ReplayPlayer::new(file, sim, net::replay::KeyframeBudget::Desktop);

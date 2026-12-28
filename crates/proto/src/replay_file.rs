@@ -82,6 +82,25 @@ pub const MAX_REPLAY_TICKS: u32 = 432_000;
 pub const MAX_LOG_ENTRIES: usize = 200_000;
 /// Maximum RLE runs inside a single `LogEntry::Input`.
 pub const MAX_FRAME_RUNS_PER_ENTRY: usize = 4_096;
+
+/// Whether a live (`Bundle`) log's bundles follow one another with no tick gap: the first starts
+/// at tick 0 and each next begins exactly `BUNDLE_TICKS` later, as the sequencer always writes
+/// them. A real recording is always contiguous (a seat leaving is a `ctl` inside a bundle, not a
+/// skipped tick; a reload replays from the Start). A gap, or a first tick far ahead, would let a
+/// replay driver — which ignores `first_tick` and plays sequentially — show a match that never
+/// happened, so an import must refuse it. Logs with no `Bundle` (Turn-Based) are trivially true.
+pub fn live_bundles_contiguous(log: &[LogEntry]) -> bool {
+    let mut next: u32 = 0;
+    for entry in log {
+        if let LogEntry::Bundle { first_tick, .. } = entry {
+            if *first_tick != next {
+                return false;
+            }
+            next = next.saturating_add(crate::BUNDLE_TICKS);
+        }
+    }
+    true
+}
 /// Maximum recorded `TurnHash` entries in a replay.
 pub const MAX_TURN_HASHES: usize = 10_000;
 /// Maximum embedded blobs in one replay (at most 1 level + 1 skin per seat).

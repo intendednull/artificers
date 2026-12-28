@@ -2025,6 +2025,101 @@ mod tests {
         assert!(decoded > encoded, "encoding must shrink the footprint");
     }
 
+    // A live recording's bundles are contiguous from tick 0; a gap or a first tick far ahead is
+    // refused on import. A seat leaving is a `ctl` inside a bundle, not a skipped tick, so honest
+    // recordings pass.
+    #[test]
+    fn live_bundles_contiguous_accepts_honest_rejects_gaps() {
+        use crate::replay_file::live_bundles_contiguous;
+        let n = Frames::encode(&vec![TickInput::default(); BUNDLE_TICKS as usize]);
+        let bundle = |ft, ctl: Vec<Ctl>| LogEntry::Bundle {
+            first_tick: ft,
+            ctl,
+            inputs: vec![n.clone(), n.clone()],
+        };
+        // Honest, including a seat leaving mid-match.
+        let honest = vec![
+            bundle(0, Vec::new()),
+            bundle(BUNDLE_TICKS, vec![Ctl::Concede(SeatId(1))]),
+            bundle(BUNDLE_TICKS * 2, Vec::new()),
+        ];
+        assert!(live_bundles_contiguous(&honest));
+        // A gap in the ticks.
+        assert!(!live_bundles_contiguous(&[
+            bundle(0, Vec::new()),
+            bundle(BUNDLE_TICKS * 3, Vec::new())
+        ]));
+        // A first tick far ahead.
+        assert!(!live_bundles_contiguous(&[bundle(100, Vec::new())]));
+        // Turn-Based (no bundles) is trivially contiguous.
+        assert!(live_bundles_contiguous(&[]));
+    }
+
+    // A hostile Live file whose bundle carries an input for a seat that isn't in the match (here a
+    // Respawn in a third slot of a two-seat trial) plays without panic — the sim rejects the bad
+    // pick, as it would live — and still reaches the real end.
+    #[test]
+    fn a_respawn_for_a_missing_seat_plays_without_panic() {
+        let (tables, init) = two_seat_live();
+        let neutral = Frames::encode(&vec![TickInput::default(); BUNDLE_TICKS as usize]);
+        let rogue = Frames::encode(&[
+            TickInput {
+                act: Some(Act::Respawn { x: 10, y: 150 }),
+                ..TickInput::default()
+            },
+            TickInput::default(),
+        ]);
+        let mut log = Vec::new();
+        for i in 0..6u32 {
+            // Slot 2 is not a seat in this two-seat match; the sim must ignore/reject it.
+            let inputs = if i == 2 {
+                vec![neutral.clone(), neutral.clone(), rogue.clone()]
+            } else {
+                vec![neutral.clone(), neutral.clone()]
+            };
+            log.push(LogEntry::Bundle {
+                first_tick: i * BUNDLE_TICKS,
+                ctl: Vec::new(),
+                inputs,
+            });
+        }
+        // Reference end from a Lockstep consuming the same log.
+        let mut ls = Lockstep::new(Sim::new(tables.clone(), &init).unwrap(), 0, Vec::new());
+        for (i, e) in log.iter().enumerate() {
+            ls.on_log(i as u32 + 1, e.clone()).unwrap();
+        }
+        let mut ev = Vec::new();
+        while ls.advance(10_000, &mut ev) > 0 {}
+        let (end, hash) = (ls.sim().tick_count(), ls.sim().clone().state_hash());
+
+        let file = through_codec(live_file(&tables, &init, log, end));
+        let opened = open_replay(file, tables.content_hash, KeyframeBudget::Desktop, |_r| {
+            Sim::new(tables.clone(), &init).map_err(|e| format!("{e:?}"))
+        })
+        .expect("opens");
+        let OpenedReplay::Playable(mut player) = opened else {
+            panic!("playable");
+        };
+        assert_eq!(index_then_seek(&mut player, end), end);
+        assert_eq!(player.sim_mut().state_hash(), hash);
+    }
+
+    // A Live replay from another build opens as an advisory summary, exactly like a Turn-Based
+    // one — it never tries to play on mismatched rules.
+    #[test]
+    fn an_incompatible_live_replay_opens_as_a_summary() {
+        let (tables, _init, file, _end, _hash) = record_real_live_replay(5);
+        let wrong_hash = tables.content_hash ^ 0x5151_5151_5151_5151;
+        let opened = open_replay(file, wrong_hash, KeyframeBudget::Desktop, |_r| {
+            Err::<Sim, _>("must not build an incompatible replay".to_owned())
+        })
+        .expect("opens as summary");
+        assert!(
+            matches!(opened, OpenedReplay::Incompatible(_)),
+            "a Live replay from another build shows a summary, like a Turn-Based one"
+        );
+    }
+
     #[test]
     fn rbrp_round_trip_real_sim_index_and_seek_exact_hash_parity() {
         let (tables, init, file, ref_hashes) = record_real_sim_replay();
