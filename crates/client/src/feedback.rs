@@ -27,7 +27,7 @@ pub fn show(model: &mut ui::UiModel) {
     let paused = matches!(area, "match" | "practice")
         && crate::play::with_net(|n| n.pauses_here()).unwrap_or(false);
     let config = matches!(area, "lobby" | "match" | "results")
-        .then(|| crate::play::with_net(|n| n.session.lobby().map(|l| l.config.clone())))
+        .then(|| crate::play::with_net(|n| n.room_config()))
         .flatten()
         .flatten();
     let (play, name) = config.map_or(("", ""), |c| play(&c));

@@ -1874,6 +1874,12 @@ impl Net {
         !matches!(self.link, Link::Local { .. } | Link::Sandbox)
     }
 
+    /// How this room is set up, for the feedback form.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn room_config(&self) -> Option<sim::MatchConfig> {
+        self.session.lobby().map(|l| l.config.clone())
+    }
+
     /// Only this tab runs the match, so it holds still behind a panel or the feedback form.
     /// Everyone else's match goes on, and so does a Practice room shared with friends.
     pub(crate) fn pauses_here(&self) -> bool {
