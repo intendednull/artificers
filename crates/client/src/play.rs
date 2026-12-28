@@ -2552,7 +2552,7 @@ impl Net {
             let Some(seat) = self.local_human_seat() else {
                 return false;
             };
-            if self.session.has_conceded(seat) {
+            if self.left_trial(seat) {
                 return false;
             }
             return self.sim().is_some_and(|s| {
@@ -3072,6 +3072,7 @@ impl Net {
                 catch_up_percent: self.live_progress(catching_up),
                 input_delay_ms: self.input_echo.delay_ms(),
                 stutters_10s: self.input_echo.stutters_10s(),
+                left: local_seat.is_some_and(|s| self.left_trial(s)),
                 ..l
             });
         let mut facts = HudFacts {
@@ -4984,7 +4985,9 @@ impl SimService for ClientSim {
             {
                 // Stay subscribed on the player socket. This is a provisional
                 // summary only. The real result and replay still arrive later.
+                // A reloaded page first catches up: the match may be over by then.
                 if n.m.as_ref().is_some_and(|m| !m.offered_watch)
+                    && !n.catching_up()
                     && let Some(mut p) = n.post_match()
                 {
                     if let Some(m) = &mut n.m {
@@ -8184,6 +8187,86 @@ pub(crate) mod tests {
             assert_eq!(rematch(&c), ("New Room".to_owned(), true));
             NET.with(|n| *n.borrow_mut() = None);
         }
+    }
+
+    /// The last player gives up while bots fight on, and reloads the page: they are still themselves, hear
+    /// that the match goes on and can watch it. Never a bot's seat with the controls of a player.
+    #[test]
+    fn a_reload_after_giving_up_comes_back_to_watch() {
+        let code = "QUITRE";
+        let (mut room, mut host, mut guest) = live_trial_room(code);
+        let mut now = wall_ms();
+        let mut frame = HumanFrame::default();
+        let mut run = |room: &mut RoomHost<Loopback>, pages: &mut [&mut Net]| {
+            for _ in 0..40 {
+                now += 16;
+                room.pump(now);
+                for page in pages.iter_mut() {
+                    page.step(16, &mut frame);
+                    page.records.clear();
+                }
+            }
+        };
+        run(&mut room, &mut [&mut host, &mut guest]);
+        host.session.concede(SeatId(0)).unwrap();
+        run(&mut room, &mut [&mut host, &mut guest]);
+        // The host leaves too, so the guest's page drives the bots.
+        host.session.leave();
+        run(&mut room, &mut [&mut host, &mut guest]);
+        guest.session.concede(SeatId(1)).unwrap();
+        run(&mut room, &mut [&mut guest]);
+        assert!(guest.should_leave_after_concede(), "the bots fight on");
+        let token = guest.session.token().cloned().unwrap();
+        drop(guest);
+
+        let (page, room_end) = Loopback::pair();
+        assert!(room.accept(room_end).is_some());
+        let reloaded = Net::new_with_token(
+            Link::Remote,
+            code,
+            "Hecate",
+            TransportKind::Relay,
+            Some(token),
+            once_transport(AnyTransport(Box::new(page))),
+        );
+        let mut c = Core::with_mode(Mode::Real);
+        NET.with(|n| *n.borrow_mut() = Some(reloaded));
+        c.shell.rooms.local = true;
+        c.shell.rooms.online = Some(OnlineRoom {
+            kind: OnlineKind::Relay,
+            phase: OnlinePhase::Rejoining,
+            shown: None,
+            waiting_since: None,
+            last_change: 0,
+            tokens: Vec::new(),
+            over: false,
+        });
+        let summary = |c: &Core| modals(c).iter().any(|m| m == "modal.post_match");
+        for _ in 0..600 {
+            now += 16;
+            room.pump(now);
+            c.tick(16);
+            assert_ne!(with_net(|n| n.human_turn()), Some(true));
+            if summary(&c) {
+                break;
+            }
+        }
+        assert!(summary(&c), "the reloaded page says nothing");
+        assert_eq!(c.shell.model.room().unwrap().seat, Some(SeatId(1)));
+        assert_eq!(
+            val(&c, "readout.post.winner").unwrap(),
+            "You gave up · the match goes on"
+        );
+        click(&mut c, "btn.post.rematch");
+        for _ in 0..4 {
+            now += 16;
+            room.pump(now);
+            c.tick(16);
+        }
+        assert!(c.shell.model.watching());
+        assert_eq!(val(&c, "hud.banner.turn").unwrap(), "Watching · Live Trial");
+        assert_eq!(with_net(|n| n.local_pick().is_none()), Some(true));
+        NET.with(|n| *n.borrow_mut() = None);
     }
 
     /// A rival who waits to come back is still in the match, so it goes on when a third player gives up.

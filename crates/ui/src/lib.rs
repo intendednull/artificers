@@ -620,6 +620,9 @@ pub struct HudLive {
     pub input_delay_ms: Option<u16>,
     /// Gaps over 100 ms between logged bundles in the last 10 s (the network's stutters).
     pub stutters_10s: u8,
+    /// The local player gave up or was away too long: out of the trial, and only watching.
+    #[serde(default)]
+    pub left: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

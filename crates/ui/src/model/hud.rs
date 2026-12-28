@@ -475,6 +475,7 @@ impl UiModel {
                 && r.kind == super::lobby::RoomKind::Relay
                 && (r.seat.is_none()
                     || self.hud.continuing
+                    || self.hud.facts.live.is_some_and(|l| l.left)
                     || self.hud.facts.live.is_none()
                         && self.hud.facts.artificers.iter().any(|w| w.is_local)
                         && !self
@@ -2104,6 +2105,29 @@ pub(super) mod tests {
         assert!(m.watching());
         assert_eq!(m.room().unwrap().seat, Some(SeatId(0)));
         assert!(m.view().nodes.contains_key(&ids::BTN_HUD_LEAVE.id()));
+    }
+
+    /// Whoever is out of a Live Trial for good watches it in real time, also after a reload, and has no
+    /// controls. They are not one of the viewers who see it five seconds later.
+    #[test]
+    fn a_player_who_left_the_trial_only_watches() {
+        for left in [false, true] {
+            let mut m = local_action_model();
+            m.room.as_mut().unwrap().kind = crate::model::lobby::RoomKind::Relay;
+            m.hud.facts.live = Some(crate::HudLive {
+                lives: 3,
+                left,
+                ..Default::default()
+            });
+            assert_eq!(m.watching(), left);
+            assert_eq!(m.my_turn(), !left);
+            let nodes = m.view().nodes;
+            let bar = nodes[&ids::HUD_BANNER_TURN.id()].value.clone().unwrap();
+            assert_eq!(bar.starts_with("Watching · "), left, "{bar}");
+            assert!(!bar.contains("behind"), "{bar}");
+            assert_eq!(nodes.contains_key(&ids::HUD_ROUND_COUNTER.id()), !left);
+            assert_eq!(nodes.contains_key(&ids::BTN_HUD_LEAVE.id()), left);
+        }
     }
 
     /// Players, viewers and whoever came back mid-match have the room's settings, and so its name.

@@ -181,6 +181,73 @@ fn live_trial_late_refusal_retires_only_an_abandoned_seat_once() {
     assert!(left(room.tick(120400)).is_empty());
 }
 
+/// A page that reloads after giving up was told a bot's seat, or none. The same goes for somebody who was
+/// away too long.
+#[test]
+fn whoever_is_out_of_a_live_trial_returns_to_their_own_seat() {
+    let mut cfg = RoomConfig::new(code(), RoomKind::Relay);
+    cfg.away_grace_ms = 1_000;
+    let mut room = RoomCore::new(cfg);
+    let (ada, bo, cy) = (ConnId(1), ConnId(2), ConnId(3));
+    let level = BlobHash(0x1122_3344);
+    let mut live = MatchConfig::duel();
+    live.mode = MatchMode::Live;
+    // Seats: Ada, her bot, Bo, another bot of hers, Cy.
+    let easy = || ClientMsg::Lobby(LobbyOp::AddBot(BotKind::Easy));
+    let join = |name| hello(name, Role::Player, None, None);
+    room.handle(0, ada, join("Ada"), [1; 16]);
+    room.handle(1, ada, ClientMsg::Lobby(LobbyOp::SetConfig(live)), [9; 16]);
+    room.handle(2, ada, easy(), [9; 16]);
+    room.handle(3, bo, join("Bo"), [2; 16]);
+    room.handle(4, ada, easy(), [9; 16]);
+    room.handle(5, cy, join("Cy"), [3; 16]);
+    room.handle(6, ada, ClientMsg::Lobby(LobbyOp::SetLevel(level)), [9; 16]);
+    for c in [ada, bo, cy] {
+        for op in [LobbyOp::BlobOk(level), LobbyOp::SetReady(true)] {
+            room.handle(7, c, ClientMsg::Lobby(op), [9; 16]);
+        }
+    }
+    room.handle(8, ada, ClientMsg::Lobby(LobbyOp::Start), [9; 16]);
+    assert!(matches!(room.phase(), RoomPhase::Live { .. }));
+    let owners = |r: &RoomCore| r.lobby().seats.iter().map(|s| s.owner).collect::<Vec<_>>();
+    assert_eq!(owners(&room), [ada, ada, bo, ada, cy].map(Some));
+
+    let come_back = |r: &mut RoomCore, now, new, name, token: u8| {
+        let msg = hello(
+            name,
+            Role::Player,
+            Some(proto::SeatToken([token; 16])),
+            None,
+        );
+        let out = r.handle(now, new, msg, [9; 16]);
+        let seat = out.iter().find_map(|o| match o {
+            Out::Send(c, ServerMsg::Welcome { seat, .. }) if *c == new => Some(*seat),
+            _ => None,
+        });
+        seat.expect("welcomed")
+    };
+
+    // Ada gives up and closes the page. Bo drives her bots now, one of them in a seat before his.
+    room.handle(100, ada, ClientMsg::Concede(SeatId(0)), [9; 16]);
+    room.closed(110, ada);
+    // Cy is gone for longer than the room waits. Then Bo, the last one, gives up as well and reloads.
+    room.closed(200, cy);
+    room.tick(1_300);
+    room.handle(1_400, bo, ClientMsg::Concede(SeatId(2)), [9; 16]);
+    room.tick(1_500);
+    room.closed(1_600, bo);
+    let again = ConnId(4);
+    assert_eq!(come_back(&mut room, 1_610, again, "Bo", 2), Some(SeatId(2)));
+    let bots_and_bo = [None, Some(again), Some(again), Some(again), None];
+    assert_eq!(owners(&room), bots_and_bo);
+
+    // The other two come back as themselves too.
+    let seat = come_back(&mut room, 1_700, ConnId(5), "Ada", 1);
+    assert_eq!(seat, Some(SeatId(0)));
+    let seat = come_back(&mut room, 1_800, ConnId(6), "Cy", 3);
+    assert_eq!(seat, Some(SeatId(4)));
+}
+
 #[test]
 fn live_trial_split_is_reported_to_each_returning_player_only() {
     let (mut room, a, b, _) = start_live_trial_room(RoomConfig::new(code(), RoomKind::Relay));
