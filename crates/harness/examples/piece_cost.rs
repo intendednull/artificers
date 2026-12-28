@@ -23,6 +23,25 @@ fn cuts(json: &str) -> Vec<(u16, u16)> {
     cells
 }
 
+/// A cut through the middle of every support, across its shorter side.
+fn middles(json: &str) -> Vec<(u16, u16)> {
+    let map: serde_json::Value = serde_json::from_str(json).unwrap();
+    let mut cells = vec![];
+    for piece in map["pieces"].as_array().unwrap() {
+        for strip in piece["supports"].as_array().unwrap() {
+            let at = |k: usize| strip["at"][k].as_u64().unwrap() as u16;
+            let rows = strip["rows"].as_array().unwrap();
+            let (w, h) = (rows[0].as_str().unwrap().len() as u16, rows.len() as u16);
+            if matches!(strip["anchor"].as_str(), Some("top" | "bottom")) {
+                cells.extend((0..w).map(|i| (at(0) + i, at(1) + h / 2)));
+            } else {
+                cells.extend((0..h).map(|j| (at(0) + w / 2, at(1) + j)));
+            }
+        }
+    }
+    cells
+}
+
 /// One frame cell of every piece: the first solid of its last row, far from its support.
 fn nicks(json: &str) -> Vec<(u16, u16)> {
     let map: serde_json::Value = serde_json::from_str(json).unwrap();
@@ -110,6 +129,24 @@ fn main() {
         println!(
             "nicked {id} mean={}",
             nicked_clock.elapsed().as_nanos() / 240
+        );
+        // After the falls, with an end of each support still hanging from its anchor.
+        let mut fallen = rested.clone();
+        for (x, y) in middles(definition) {
+            fallen.paint_cell(x, y, MatId::AIR);
+        }
+        for _ in 0..240 {
+            events.clear();
+            fallen.tick_multi(&idle, &mut events);
+        }
+        let fallen_clock = Instant::now();
+        for _ in 0..240 {
+            events.clear();
+            fallen.tick_multi(&idle, &mut events);
+        }
+        println!(
+            "fallen {id} mean={}",
+            fallen_clock.elapsed().as_nanos() / 240
         );
         for &(x, y) in &remove {
             base.paint_cell(x, y, MatId::AIR);
