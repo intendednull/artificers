@@ -568,7 +568,10 @@ async fn try_handoff(
                 "relay: handoff machine={} outcome={label}",
                 rooms.machine_id
             );
-            rooms.remove(code);
+            // THROWAWAY PROOF ONLY — do not merge. Skipping the remove leaves the room on the
+            // sender after the receiver adopted it (a persistent split), to show the rewritten
+            // handoff_wait test still fails on that. The real code removes here.
+            // rooms.remove(code);
             host.close_all();
             while let Ok(mut t) = joins.try_recv() {
                 t.close();
