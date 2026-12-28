@@ -395,7 +395,7 @@ impl SocketEnds {
                         let result=tokio::time::timeout(WRITE_TIMEOUT,ws.send(Message::Binary(value.into()))).await;
                         drop((_local,_pool,_address,_control));
                         if !matches!(result,Ok(Ok(()))){return;}
-                        if large || self.out.lock().frames.len()==self.out.limits.queue/8{self.written.notify_one();}
+                        let _ = large;
                     }
                     None=>return close_gracefully(ws).await,
                 }
