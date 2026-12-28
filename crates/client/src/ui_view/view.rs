@@ -8777,6 +8777,8 @@ fn readout<'a>(
         Color::NONE
     };
     let is_share_code = s == "readout.share.code";
+    // Whole words, but a name without a space must not push the buttons beside it off the page.
+    let is_replay_bar = s == "readout.replay.status";
     let stack_room =
         s == "badge.lobby.room_code" && ctx.compact() && ctx.usable_viewport().x < 720.;
     let mut e = p.spawn((
@@ -8813,6 +8815,11 @@ fn readout<'a>(
             },
             width: if s == "readout.wardrobe.inks" {
                 Val::Percent(100.0)
+            } else {
+                Val::Auto
+            },
+            min_width: if is_replay_bar {
+                Val::Px(0.0)
             } else {
                 Val::Auto
             },
@@ -8923,6 +8930,11 @@ fn readout<'a>(
                 Text::new(n.label.clone()),
                 t.body_font(0.75),
                 TextColor(t.ash),
+                TextLayout::linebreak(if is_replay_bar {
+                    bevy::text::LineBreak::WordOrCharacter
+                } else {
+                    bevy::text::LineBreak::WordBoundary
+                }),
                 Bind {
                     id: id.clone(),
                     part: Part::Label,
@@ -8957,7 +8969,9 @@ fn readout<'a>(
                     color
                 },
             ),
-            TextLayout::linebreak(if long {
+            TextLayout::linebreak(if is_replay_bar {
+                bevy::text::LineBreak::WordOrCharacter
+            } else if long {
                 bevy::text::LineBreak::AnyCharacter
             } else {
                 bevy::text::LineBreak::WordBoundary
