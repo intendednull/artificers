@@ -855,6 +855,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **On an outdated page, "Reload to join party" stands under the party's code** (2026-12-28, seen in a browser) while the party's window says "Connected". It is the status line of the shared Lab, whose room needs the new page; the party itself works.
 - **On the smallest phone the error about an unreachable server can cover "Host Serverless P2P"** (2026-12-28), which it recommends, until one scrolls: when the name is missing too, or with 59 px cutouts.
 - **The relay doesn't know the current `sim_id`** (2026-12-28, by reading). The first page fixes it for a room, so an old page could make one that nobody with the new page can join. A raised `PROTO_VERSION` prevents that, and a test asks for it (`crates/harness/tests/versions.rs`).
   Cleaner: the relay gets the number with its build and refuses old pages itself. It doesn't depend on the simulation today, so the number would have to come with the deployment.
