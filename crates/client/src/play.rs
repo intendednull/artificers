@@ -8386,8 +8386,9 @@ pub(crate) mod tests {
         }
         run(&mut room, &mut pages, 20);
         pages[0].session.lobby_op(LobbyOp::Start).unwrap();
-        // Far more than a page catches up with in one picture.
-        run(&mut room, &mut pages, 1_500);
+        // Far more than a page catches up with in one picture, and still the first turn: nobody plays here,
+        // and the room lets go of a page that lets its turn run out.
+        run(&mut room, &mut pages, 1_000);
         let [_, _, circe] = &mut pages;
         circe.session.concede(SeatId(2)).unwrap();
         run(&mut room, &mut pages, 40);
