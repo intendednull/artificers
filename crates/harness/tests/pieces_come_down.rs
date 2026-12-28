@@ -228,7 +228,6 @@ fn every_piece_comes_down(id: &str) {
     let split = spells.partition_point(|s| likely(s) < LIKELY.len());
     let empty = world(&tables, &map, &books[0].0, None).unwrap();
     let source = SOURCES.iter().find(|(name, _)| *name == id).unwrap().1;
-    let mut stuck = vec![];
     for piece in pieces(source) {
         let places = places(&empty, &piece);
         assert!(!places.is_empty(), "{id}, {}: nowhere to stand", piece.name);
@@ -254,14 +253,13 @@ fn every_piece_comes_down(id: &str) {
             }
         }
         println!("{id}, {}: {found:?}", piece.name);
-        if found.len() < BOOKS {
-            stuck.push((piece.name, found.len()));
-        }
+        // Looking everywhere for a piece that is stuck takes minutes, so the first one ends the test.
+        assert!(
+            found.len() >= BOOKS,
+            "{id}, {}: comes down with fewer than {BOOKS} ready-made books: {found:?}",
+            piece.name
+        );
     }
-    assert!(
-        stuck.is_empty(),
-        "{id}: with fewer than {BOOKS} ready-made books: {stuck:?}"
-    );
 }
 
 macro_rules! maps {
