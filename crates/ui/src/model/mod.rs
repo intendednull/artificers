@@ -298,9 +298,9 @@ pub(crate) const OUTDATED: &str = if cfg!(target_arch = "wasm32") {
 
 /// The same between two players without a server: either of them can have the older page.
 pub(crate) const OTHER_VERSION: &str = if cfg!(target_arch = "wasm32") {
-    "You and the host have different versions. Both reload the page, then try again."
+    "You and the host have different versions. Both of you should reload the page and try again."
 } else {
-    "You and the host have different versions. Both update the game, then try again."
+    "You and the host have different versions. Both of you should update the game and try again."
 };
 
 impl UiModel {
