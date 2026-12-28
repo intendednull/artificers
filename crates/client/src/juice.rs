@@ -5111,6 +5111,13 @@ mod tests {
                     };
                     let mut c = crate::ui_view::core::Core::with_mode(crate::play::Mode::Real);
                     crate::play::tests::quick_duel(&mut c, 0);
+                    for _ in 0..600 {
+                        let there = |n: &mut crate::play::Net| n.sim().is_some();
+                        if crate::play::with_net(there) == Some(true) {
+                            break;
+                        }
+                        c.tick(16);
+                    }
                     c.manual_clock = true;
                     c.layout_override = Some(layout);
                     c.safe_area = safe;
@@ -5129,7 +5136,6 @@ mod tests {
                         input_delay_ms: Some(170),
                         ..Default::default()
                     });
-                    let one = facts.artificers[0].clone();
                     facts.artificers = (0..6)
                         .map(|i| ui::HudArtificer {
                             id: ArtificerId(i),
@@ -5139,7 +5145,12 @@ mod tests {
                             name: format!("P{} Tactical", i + 1),
                             lives: Some(2),
                             leads: i == 1,
-                            ..one.clone()
+                            hp: 100,
+                            hover: 100,
+                            stain: None,
+                            danger: false,
+                            is_active: false,
+                            down: false,
                         })
                         .collect();
                     m.update(UiAction::HudFacts(facts));
