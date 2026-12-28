@@ -235,7 +235,7 @@ impl UiModel {
             return;
         }
         // The replay still kept is that of the match before. It would leave the one that goes on.
-        let ready = self.replay.has_latest_replay && !self.hud.continuing;
+        let ready = self.replay.has_latest_replay;
         // Whoever gave up gets the log with the result. Until then it said that nobody had cast.
         if !self.hud.continuing {
             // The panel scrolls, so show the whole log rather than hiding early casts/highlights.

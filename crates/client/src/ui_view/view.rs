@@ -5909,7 +5909,7 @@ fn modal_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsho
             // never scrolls away. On a desktop it wraps instead of widening every field with it.
             let importing = modal == &ui::ids::MODAL_IMPORT_CODE.id() && s.starts_with("err.");
             let entering = ["err.p2p.", "err.create.", "err.join."];
-            let region = if importing || entering.iter().any(|e| s.starts_with(e)) {
+            let region = if compact && (importing || entering.iter().any(|e| s.starts_with(e))) {
                 "alert"
             } else {
                 pl.region

@@ -5047,7 +5047,7 @@ impl SimService for ClientSim {
                 }
             } else if not_sent
                 && n.transport_kind == TransportKind::Relay
-                && (n.should_leave_after_concede() || n.returns_after_giving_up())
+                && n.should_leave_after_concede()
             {
                 // Stay subscribed on the player socket. This is a provisional
                 // summary only. The real result and replay still arrive later.
