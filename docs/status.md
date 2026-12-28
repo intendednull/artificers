@@ -15,6 +15,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
   Practice alone, a Quick Duel against a bot and direct connections stay. The desktop game has no page to reload, so it may try again. The line goes if a server lets the page in after all.
 - **The host of a direct connection reads that a guest has another version,** and that both should reload. It had said "Could not connect".
 - **Errors in Create Room and Join Room can be read on small phones.** At 640x360 only a thin strip of them showed above the buttons.
+  On a desktop, long errors in the windows for a direct connection and for codes wrap instead of running out of the frame.
 - **After giving up in turns, a reloaded page says so at once.** It had played the whole match past the player first, with the spell bar. Until it has caught up it says "You gave up", then that the match goes on, with the numbers, or the real result. The cast log comes with the result; before, it said that nobody had cast.
 - **The line round an aimed piece follows the cells that are left,** instead of the shape it had at the start.
 - **For developers:** a map of one's own is now played from one room into the next, and to whoever takes the lobby over with its bot after the host has left (`crates/client/src/relay_e2e.rs`). Both already worked.
