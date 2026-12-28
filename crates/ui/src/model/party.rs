@@ -1032,6 +1032,14 @@ impl UiModel {
                 Vec::new()
             }
             PartyUiEvent::Failed(reason) => {
+                // It can hold a browser's own words, of any length.
+                let most = super::message_limit(ids::ERR_PARTY_FAILED.0);
+                let reason = if reason.chars().count() > most {
+                    let start: String = reason.chars().take(most - 1).collect();
+                    format!("{}…", start.trim_end())
+                } else {
+                    reason
+                };
                 if matches!(
                     self.pending(),
                     Some(Pending::PartyCreate | Pending::PartyJoin)
@@ -1594,6 +1602,27 @@ mod tests {
         // Fragment `#p=<code>` format (hub-spec §4.3).
         let frag = format!("https://artificers.fly.dev/#p={}", code.0.to_lowercase());
         assert_eq!(parse_party_invite_input(&frag), code.0);
+    }
+
+    #[test]
+    fn a_long_reason_of_a_browser_is_cut_to_what_fits() {
+        let long = format!("Could not create party ({})", "TypeError: ".repeat(30));
+        for window in [true, false] {
+            let mut sh = HeadlessShell::stub();
+            if window {
+                sh.model.open_party_modal();
+            }
+            sh.act(UiAction::Party(PartyUiEvent::Failed(long.clone())));
+            let id = if window {
+                ids::ERR_PARTY_FAILED
+            } else {
+                ids::TOAST_PARTY_NOTICE
+            };
+            let said = sh.snapshot().nodes[&id.id()].label.clone();
+            assert!(said.starts_with("Could not create party (TypeError"));
+            assert!(said.ends_with('…'), "{said}");
+            assert!(said.chars().count() <= crate::model::message_limit(id.0));
+        }
     }
 
     #[test]
