@@ -121,6 +121,104 @@ fn a_late_return_notice_leaves_watch_in_reach() {
     }
 }
 
+/// The line and its button lay over the portal and the player on phones.
+#[test]
+fn an_outdated_page_says_so_beside_everything_in_the_lab() {
+    use bevy::text::TextLayoutInfo;
+    use ui::shell::Storage;
+    let cases = [
+        (Vec2::new(640., 360.), 59., LayoutMode::CompactTouch),
+        (Vec2::new(640., 360.), 44., LayoutMode::CompactTouch),
+        (Vec2::new(667., 375.), 44., LayoutMode::CompactTouch),
+        (Vec2::new(844., 390.), 59., LayoutMode::CompactTouch),
+        (Vec2::new(1280., 720.), 0., LayoutMode::Desktop),
+    ];
+    for (size, side, layout) in cases {
+        for party in [false, true] {
+            let safe = SafeAreaInsets {
+                left: side,
+                right: side,
+                bottom: if side > 0. { 16. } else { 0. },
+                top: 0.,
+            };
+            let mut c = core::Core::with_mode(Mode::Stub);
+            c.shell.storage.save(ui::model::keys::DISPLAY_NAME, b"Ada");
+            c.manual_clock = true;
+            c.layout_override = Some(layout);
+            c.safe_area = safe;
+            let m = &mut c.shell.model;
+            m.can_reload = true;
+            if party {
+                m.update(UiAction::Party(ui::PartyUiEvent::Welcome {
+                    member_id: proto::MemberId(1),
+                    state: Box::new(proto::PartyState {
+                        code: proto::PartyCode("23456789ABCDE".into()),
+                        leader: proto::MemberId(1),
+                        members: (1..=8)
+                            .map(|i| proto::PartyMember {
+                                id: proto::MemberId(i),
+                                name: format!("Friend {i}"),
+                                online: true,
+                                presence: proto::Presence::InMatch,
+                            })
+                            .collect(),
+                        open: true,
+                        members_can_launch: true,
+                        lab: None,
+                        practice: None,
+                        game: Some(proto::RoomCode("ABC234".into())),
+                        watchable: true,
+                        live_watch: None,
+                    }),
+                }));
+            }
+            m.update(UiAction::Outdated);
+            core::with(|core| *core = c);
+            let mut app = phone(size, safe);
+            for _ in 0..4 {
+                app.update();
+            }
+            let at = format!("{size} cut {side} party {party}");
+            let bounds = core::with(|c| c.bounds.clone());
+            let line = bounds[&ids::TOAST_LOBBY_OUTDATED.id()];
+            let button = bounds[&ids::BTN_PAGE_RELOAD.id()];
+            let high = if layout == LayoutMode::Desktop {
+                24
+            } else {
+                44
+            };
+            assert!(button.w >= 44 && button.h >= high, "{at} {button:?}");
+            // The button stands in the line's own frame.
+            assert!(
+                line.x <= button.x && button.x + button.w <= line.x + line.w,
+                "{at}"
+            );
+            assert!(
+                line.y <= button.y && button.y + button.h <= line.y + line.h,
+                "{at}"
+            );
+            let (left, right) = (side as i32, (size.x - side) as i32);
+            assert!(line.x >= left && line.x + line.w <= right, "{at} {line:?}");
+            for (id, b) in &bounds {
+                let s = id.as_str();
+                let other =
+                    s.starts_with("station.") || s.starts_with("btn.") || s.starts_with("badge.");
+                if other && *id != ids::BTN_PAGE_RELOAD.id() && b.w > 0 {
+                    assert!(!overlap(line, *b), "{at}: {line:?} over {s} {b:?}");
+                }
+            }
+            let mut texts = app
+                .world_mut()
+                .query::<(&Text, &ComputedNode, &TextLayoutInfo)>();
+            let (_, node, info) = (texts.iter(app.world()))
+                .find(|(text, ..)| text.contains("out of date"))
+                .expect("the line");
+            let whole = info.size.x <= node.size().x + 1. && info.size.y <= node.size().y + 1.;
+            assert!(whole, "{at}: {:?} in {:?}", info.size, node.size());
+        }
+    }
+}
+
 #[test]
 fn a_party_lobby_keeps_feedback_and_add_bot_inside_the_phone() {
     let mut core = core::Core::with_mode(Mode::Real);

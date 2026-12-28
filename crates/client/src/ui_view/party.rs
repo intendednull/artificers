@@ -336,9 +336,7 @@ pub fn spawn_party_follow(
 ) {
     let t = ctx.theme;
     let compact = ctx.compact();
-    let panel_item = items
-        .iter()
-        .find(|(_, id, _)| id.as_str() == "panel.party.follow");
+    let panel_item = items.iter().find(|(_, _, n)| n.role != ui::Role::Button);
 
     let mut box_e = rg.spawn((
         Node {
@@ -402,7 +400,7 @@ pub fn spawn_party_follow(
         })
         .with_children(|btns| {
             for (_, id, n) in items {
-                if id.as_str() == "panel.party.follow" {
+                if panel_item.is_some_and(|(_, panel, _)| panel == id) {
                     continue;
                 }
                 if n.role == ui::Role::Button {
