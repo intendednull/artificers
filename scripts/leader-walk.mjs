@@ -1,3 +1,4 @@
+// Needs a build with `sim::LEADER_RULE` on: an experiment, off by default.
 // The leader of a Live Trial (`ui-walk.mjs --leader`, with --mobile for a phone): a real local trial of an idle player
 // and three bots. On every look the crowns on the health cards must match the lives beside them. The first crown and
 // every life that changes hands are filmed, the flight and the words over the scorer included.

@@ -140,6 +140,8 @@ pub(super) struct LiveState {
     pub sd_warning_ticks: u16,
     /// Next tick at which a sudden-death warning starts.
     pub sd_next_tick: u32,
+    /// Experiment: knocking out the leader takes a life ([`super::lives::LEADER_RULE`]).
+    pub leader_rule: bool,
     /// Per-artificer timers indexed by `Artificer::id`.
     pub actors: [LiveActor; MAX_LIVE_ACTORS],
 }
@@ -286,6 +288,7 @@ impl Sim {
             sd_step: 0,
             sd_warning_ticks: 0,
             sd_next_tick: sd_start,
+            leader_rule: super::lives::LEADER_RULE,
             actors: [LiveActor::default(); MAX_LIVE_ACTORS],
         };
 

@@ -8,8 +8,8 @@
 //! [`SPAWN_SHIELD_TICKS`] shield that any cast ends.
 //! With no life left it is eliminated.
 //!
-//! With three or more seats, whoever knocks out the leader takes one of their lives
-//! ([`Sim::live_leads`]). It is the life the leader loses anyway.
+//! An experiment, off by default ([`LEADER_RULE`]): with three or more seats, whoever knocks out the leader takes
+//! one of their lives ([`Sim::live_leads`]). It is the life the leader loses anyway.
 //! Turn-Based, Simultaneous and open Sandbox are untouched:
 //! everything here is gated on `LiveKind::LiveTrial` and lives in [`LiveState`].
 
@@ -31,6 +31,9 @@ pub const DOWN_TOTAL_TICKS: u16 = DOWN_TICKS + RESPAWN_PICK_TICKS;
 /// Spawn shield after placement; casting ends it (`lives-spec.md` §2: `invuln = 120`).
 pub const SPAWN_SHIELD_TICKS: u16 = MAX_INVULN_TICKS;
 
+/// Whether new Live Trials play the leader rule. An experiment until the operator decides on scoring: set it in a
+/// build of one's own to try or film it. Peers have to agree on it, so it changes with `SIM_VERSION` if it stays.
+pub const LEADER_RULE: bool = false;
 /// Seats from which knocking out the leader takes a life. A duel has no leader to chase.
 pub const LEADER_SEATS: u8 = 3;
 /// A knockout belongs to the last rival who hurt the victim within this many ticks before it.
@@ -100,7 +103,9 @@ impl Sim {
     }
 
     fn leader_rule(&self) -> bool {
-        self.is_live_trial() && self.state.seats >= LEADER_SEATS
+        self.state.live.as_ref().is_some_and(|l| l.leader_rule)
+            && self.is_live_trial()
+            && self.state.seats >= LEADER_SEATS
     }
 
     /// Lives of `w`; 0 once it is eliminated or its seat has left.
@@ -939,8 +944,10 @@ mod tests {
         for _ in 0..60 {
             step_all(&mut sim, &mut out);
         }
+        let live = sim.state.live.as_mut().unwrap();
+        live.leader_rule = true;
         for (i, l) in lives.into_iter().enumerate() {
-            sim.state.live.as_mut().unwrap().actors[i].lives = l;
+            live.actors[i].lives = l;
         }
         sim
     }
@@ -1021,6 +1028,18 @@ mod tests {
     }
 
     #[test]
+    fn without_the_experiment_nobody_leads_and_no_life_moves() {
+        let mut sim = three([4, 2, 3]);
+        sim.state.live.as_mut().unwrap().leader_rule = false;
+        assert!(!sim.live_leads(ArtificerId(0)));
+        assert_eq!(knock(&mut sim, 0, 1, 0), (vec![3, 2, 3], vec![]));
+        assert!(
+            !live_duel().state.live.unwrap().leader_rule,
+            "off by default"
+        );
+    }
+
+    #[test]
     fn a_hit_counts_for_five_seconds_and_one_life() {
         let credit = super::KNOCKOUT_CREDIT_TICKS;
         assert_eq!(knock(&mut three([4, 2, 3]), 0, 1, credit).1, vec![(1, 0)]);
@@ -1038,7 +1057,9 @@ mod tests {
     #[test]
     fn leaving_a_duel_or_a_team_mate_moves_no_life() {
         let mut duel = live_duel();
-        duel.state.live.as_mut().unwrap().actors[1].lives = 1;
+        let live = duel.state.live.as_mut().unwrap();
+        live.leader_rule = true;
+        live.actors[1].lives = 1;
         assert!(!duel.live_leads(ArtificerId(0)));
         assert_eq!(knock(&mut duel, 0, 1, 0), (vec![3, 1], vec![]));
 

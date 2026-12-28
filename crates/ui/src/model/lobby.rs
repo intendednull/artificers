@@ -1532,8 +1532,7 @@ impl UiModel {
                 .val(PLAY_STYLES[usize::from(live)])
                 .tip(if live {
                     "Live Trial: no turns. Everyone moves, aims and casts at once; cooldowns count \
-                     seconds; 4 lives each; last Artificer standing. With three or more \
-                     players, knock out the leader and take one of their lives."
+                     seconds; 4 lives each; last Artificer standing."
                 } else {
                     "Turn-Based: one Artificer acts at a time, then a short retreat."
                 }),
