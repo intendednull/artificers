@@ -331,7 +331,7 @@ fn first(want: usize, part: usize, parts: usize) {
                             break 'piece;
                         }
                         if let Some((n, how)) = attempt(&world, &piece, slot as u8, way, CASTS) {
-                            found.insert(b, (slot, n, how, *place));
+                            found.insert(b, (slot, n, how, *place, way));
                             if found.len() == want {
                                 break 'piece;
                             }
@@ -348,10 +348,10 @@ fn first(want: usize, part: usize, parts: usize) {
                 piece.supports.len()
             );
             let time = start.elapsed().as_secs();
-            for (b, (slot, n, how, place)) in &found {
+            for (b, (slot, n, how, place, way)) in &found {
                 let (book, names) = &books[*b];
                 println!(
-                    "{what} | DOWN: {} {}, {n} casts, by its {how}, from {place:?} | {time} s",
+                    "{what} | DOWN: {} {}, {n} casts, by its {how}, from {place:?}, way {way:?} | {time} s",
                     book.name, names[*slot]
                 );
             }
