@@ -9,6 +9,18 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**SIM 46, room protocol 11** is assembled and being checked, not released. The rules are in [the design](creative-design.md), sections 1 and 2.5.
+
+- **A second way to play a Live Trial, chosen by the host** (working name "Crown Hunt"; the name stands in one place, `WORDS` in `crates/ui/src/model/live_mode.rs`). Everybody has three lives. With three or more players, whoever is ahead wears a crown, and a rival with fewer lives
+  who knocks them out takes one of theirs. Standing still wins less often: 11% among four bots, where 25% is even and the standard rules give 46% ([measurements](playtest/live-leader.md)). The standard rules stay the default and play as before.
+- **A crush counts for somebody.** In turns the summary and the cast log give a falling piece to the last cast, in a Live Trial to the last rival who hurt the victim within five seconds. In the new mode such a crush can take a life. The simulation still names nobody.
+- **Softer links in the metal chains** of the Forge, the Reliquary, the Spire and the Foundry's four lamps: visible rope between the metal. Rope can be cut, plain metal holds. The bell's wooden neck stands free.
+- **48 pieces instead of 46:** the Apothecary's two upper shelves can fall. The two lower ones, where players can start, hang from a metal chain and stay. Replays on the five changed maps find the old versions among the former levels.
+- **Every piece comes down with real spells** (`crates/harness/tests/pieces_come_down.rs`): with at least two of the five ready-made books, in at most four casts, from where a player can stand. 36 of 48 need one cast with either book found; the slowest, the Forge's central tank, needs three.
+  On the maps of v0.45.0 the test fails for the Foundry's four lamps and the Forge's two cooling tanks.
+- **Saved replays of the new mode tell the same story** (`crates/client/src/play/tests/leader_replay.rs`): a trial in which a crush takes a life, and one between three bots, come back from their files with the same end, summary, lives and cast log.
+- **A relay test failed now and then** (`handoff_wait.rs`): it forbade the short moment in which a moving room is registered on both servers. The test was wrong, not the relay.
+
 **On top of v0.45.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
 - **Saved Live Trial replays play from the first tick to the last.** Before, they ran no ticks, and the file lost the start of a longer trial. Files and codes open again in the game. A replay is offered only for a finished trial with a result,

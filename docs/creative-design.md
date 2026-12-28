@@ -246,7 +246,8 @@ A status fades at the **end** of its victim's own turn (every 2 s in a Live Tria
 ### 2.5 What hangs can fall (since SIM 45)
 
 On twelve maps chosen things hang from ropes, chains, posts or their own ends: flasks, shelves, baths, bridges, the great bell, the Orchard's fruit. **When the last support is cut or burnt through, they fall.**
-Metal chains hold against digging, explosions and fire. There a player breaks the piece loose below the chain, or uses acid or Transmute. The Foundry's four lamps are metal throughout, so only those two bring them down.
+**Rope means it can be cut, plain metal means it holds.** Metal withstands digging, explosions and fire; only acid and Transmute get through. So every piece hangs from something softer: rope, wood, crystal or stone, on its own or between the links of a metal chain (since SIM 46). Each of the 48 pieces comes down with at least two of the five ready-made books, from a place where a player can stand, and a test holds every map to that.
+What hangs from a plain metal chain stays up, such as the Apothecary's two lower shelves, where players can start.
 
 - There is no delay. Dust, a creak and, for the bell, a ring go with the start of the fall. A player who sees it coming can walk or jump clear, and whoever stands on it rides along.
 - Whoever is underneath takes one **Impact** for each falling piece: its weight times its speed, without a cap, so a bath or the bell can end a round. It is a direct hit and waits for no tick. Shields block it, and the simulation names nobody for it. In turns the summary and the cast log count it for the last cast, in a Live Trial for the last rival who hurt the victim within 5 s.
