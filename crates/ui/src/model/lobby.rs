@@ -1845,7 +1845,9 @@ impl UiModel {
 
 #[cfg(test)]
 mod tests {
-    use super::{LiveMode, WORDS, extract_room_code_input, normalise_room_code, note};
+    use super::{
+        LiveMode, MAP_DUE_MS, WORDS, extract_room_code_input, normalise_room_code, note,
+    };
     use crate::model::hud::tests::two_player_lobby;
     use crate::shell::HeadlessShell;
     use crate::{Catalog, TransportState, UiAction, UiEffect, UiModel, ids};
