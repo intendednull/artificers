@@ -1,46 +1,6 @@
 [
  {
-  "story": "a48rope",
-  "run": 52320495021,
-  "commit": "409a7fc9e303d9d0ecabdf2049011165d5cecc8c"
- },
- {
-  "story": "a48glint",
-  "run": 52320495021,
-  "commit": "409a7fc9e303d9d0ecabdf2049011165d5cecc8c"
- },
- {
-  "story": "a47seat",
-  "run": 52320495021,
-  "commit": "409a7fc9e303d9d0ecabdf2049011165d5cecc8c"
- },
- {
-  "story": "a47seatlive",
-  "run": 52320495021,
-  "commit": "409a7fc9e303d9d0ecabdf2049011165d5cecc8c"
- },
- {
-  "story": "a47party",
-  "run": 52320495021,
-  "commit": "409a7fc9e303d9d0ecabdf2049011165d5cecc8c"
- },
- {
   "story": "a48room",
-  "run": 52320495021,
-  "commit": "409a7fc9e303d9d0ecabdf2049011165d5cecc8c"
- },
- {
-  "story": "a48match",
-  "run": 52320495021,
-  "commit": "409a7fc9e303d9d0ecabdf2049011165d5cecc8c"
- },
- {
-  "story": "a48rope2",
-  "run": 52320495021,
-  "commit": "409a7fc9e303d9d0ecabdf2049011165d5cecc8c"
- },
- {
-  "story": "a48rope3",
   "run": 52320495021,
   "commit": "409a7fc9e303d9d0ecabdf2049011165d5cecc8c"
  }

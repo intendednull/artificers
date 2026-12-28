@@ -14,7 +14,7 @@ def sees(p,what,f,limit=20):
     p.problem('never sees '+what); tell(p.name,'instead',board=js(p,BOARD)); p.shot('never-'+what.replace(' ','-')[:40])
 def all_see(people,what,f): t=[Thread(target=sees,args=(p,what,f)) for p in people]; [x.start() for x in t]; [x.join() for x in t]
 # A map of her own.
-mara.send(op='key',key='Escape'); mara.send(op='wait',ms=500); mara.click('station.hub.worlds')
+mara.click('station.hub.worlds')
 mara.until(lambda h,u:'btn.canvas.library' in u,20) or mara.problem('no World Canvas'); mara.click('btn.canvas.library'); mara.send(op='wait',ms=900); mara.shot('library'); mara.click('btn.canvas.library.item.12','btn.canvas.library.copy'); mara.send(op='wait',ms=900); mara.click('btn.canvas.save'); mara.send(op='wait',ms=1500); mara.shot('map-saved'); mara.click('btn.canvas.exit'); mara.until(lambda h,u:'title' in h['screen'],20)
 code=party(mara,((nina,'Nina',(640,360)),(theo,'Theo',None),(ada,'Ada',(667,375)))); ada.click('station.hub.crafting'); lobby(mara,(mara,nina,theo)); own=(mara.nodes().get('select.lobby.map') or {}).get('value'); tell('host','the room begins with',map=own); [rules(p) for p in (mara,nina,theo)]
 if 'Custom' not in str(own): mara.send(op='click',id='select.lobby.map'); mara.send(op='wait',ms=500); mara.shot('maps-offered'); mara.send(op='key',key='Escape'); choose(mara,'select.lobby.map','Custom 1: Copy of Helix Laboratory')
