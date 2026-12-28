@@ -161,14 +161,14 @@ fn main() {
         for pass in 0..10 {
             let mut s = base.clone();
             let mut peak = (0, 0);
-            for tick in 0..240 {
+            for (tick, same) in by_tick.iter_mut().enumerate() {
                 events.clear();
                 let start = Instant::now();
                 s.tick_multi(&idle, &mut events);
                 let ns = start.elapsed().as_nanos();
                 if pass >= 2 {
                     times.push(ns);
-                    by_tick[tick].push(ns);
+                    same.push(ns);
                     peak = peak.max((ns, tick));
                 }
                 if pass == 0 && [1, 24, 60, 120, 239].contains(&tick) {

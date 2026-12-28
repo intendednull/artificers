@@ -143,7 +143,7 @@ fn scene(kind: &str, path: Option<&str>) {
             || events
                 .iter()
                 .any(|e| matches!(e, SimEvent::InputRejected { .. }))
-            || kind == "ride" && tick <= 260 && tick % 15 == 0
+            || kind == "ride" && tick <= 260 && tick.is_multiple_of(15)
         {
             was = s.piece_counts();
             println!(
