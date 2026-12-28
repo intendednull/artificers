@@ -1649,31 +1649,36 @@ impl RoomCore {
         self.broadcast_lobby(out);
     }
 
-    /// Relay rooms: if the admin seat has no owner or is out of the match, the lowest-indexed
-    /// connected human seat (preferring one still in play) becomes admin, and built-in bot seats
-    /// (`Easy` / `Tactical`) move to the new admin's connection. Returns `true` if `admin` or any
-    /// bot seat's owner changed.
+    /// Relay rooms: if the admin seat has no connected owner or is out of the match, the
+    /// lowest-indexed connected human seat still in play becomes admin. With nobody left in play, a
+    /// connected admin stays, and any other connected human only follows one who is gone. Built-in
+    /// bot seats (`Easy` / `Tactical`) go to the admin's connection. Returns `true` if `admin` or
+    /// any bot seat's owner changed.
     pub(crate) fn migrate_admin(&mut self, deadline_now: Option<u64>) -> bool {
-        let cur_admin = self.seats.get(usize::from(self.admin.0));
-        let cur_owner = cur_admin.and_then(|s| s.s.owner);
-        let cur_out = cur_admin.is_some_and(|s| s.out);
+        let conns = &self.conns;
+        // A seat can still name a connection that has been replaced.
+        let owner_here = |s: &Seat| {
+            let here = |id: &ConnId| conns.binary_search_by_key(id, |c| c.id).is_ok();
+            s.s.owner.filter(here)
+        };
+        let human_here = |s: &Seat| owner_here(s).is_some() && s.s.kind == SeatKind::Human;
+        let admin = usize::from(self.admin.0);
+        let cur_owner = self.seats.get(admin).and_then(owner_here);
+        let cur_out = self.seats.get(admin).is_some_and(|s| s.out);
         if cur_owner.is_some() && !cur_out {
             return false;
         }
         let next = self
             .seats
             .iter()
-            .position(|s| s.s.owner.is_some() && !s.out && s.s.kind == SeatKind::Human)
-            .or_else(|| {
-                self.seats.iter().position(|s| {
-                    s.s.owner.is_some() && s.s.owner != cur_owner && s.s.kind == SeatKind::Human
-                })
-            });
+            .position(|s| human_here(s) && !s.out)
+            .or(cur_owner.map(|_| admin))
+            .or_else(|| self.seats.iter().position(human_here));
         let Some(i) = next else {
             return false;
         };
         let new_admin = SeatId(i as u8); // < MAX_SEATS
-        let (owner, token) = (self.seats[i].s.owner, self.seats[i].token.clone());
+        let (owner, token) = (owner_here(&self.seats[i]), self.seats[i].token.clone());
         let mut changed = self.admin != new_admin;
         self.admin = new_admin;
         let active_seat = match &self.phase {
@@ -1682,8 +1687,8 @@ impl RoomCore {
         };
         let mut active_migrated = false;
         for (idx, s) in self.seats.iter_mut().enumerate() {
-            let owned_by_old_or_none =
-                s.s.owner.is_none() || (cur_owner.is_some() && s.s.owner == cur_owner);
+            let driver = owner_here(s);
+            let owned_by_old_or_none = driver.is_none() || driver == cur_owner;
             if matches!(s.s.kind, SeatKind::Bot(BotKind::Easy | BotKind::Tactical))
                 && owned_by_old_or_none
                 && s.s.owner != owner
