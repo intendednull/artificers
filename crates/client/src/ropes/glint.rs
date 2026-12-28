@@ -15,12 +15,12 @@ pub(crate) struct AimedAt {
     pub stop: Option<Px>,
     /// The route of a ray, which goes through what it cuts.
     pub ray: Vec<Px>,
-    hand: Hand,
+    pub(super) hand: Hand,
 }
 
 /// Whether the player has done anything with the aim in this turn.
 #[derive(Default)]
-struct Hand {
+pub(super) struct Hand {
     /// The match, the turn and whose it is.
     turn: Option<(u64, u32, Option<sim::ArtificerId>)>,
     cursor: Option<bevy::math::Vec2>,
