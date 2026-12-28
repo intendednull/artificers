@@ -979,6 +979,12 @@ impl UiModel {
         );
     }
 
+    /// Another try is no use before that. The desktop game has no page to load, so it can try again: the
+    /// server may have been the older one, for a moment.
+    fn must_reload(&self) -> bool {
+        self.rooms_refused && self.can_reload
+    }
+
     /// Nothing that needs a relay room works any more until the page is loaded again.
     fn room_refused_for_version(&mut self) {
         self.outdated = true;
