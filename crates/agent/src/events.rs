@@ -74,6 +74,7 @@ fn damage_label(
         ),
         DamageCause::Tide => "lava tide".into(),
         DamageCause::Fall => "fall".into(),
+        DamageCause::Crush => "crushed by falling scenery".into(),
         DamageCause::Slam => "slammed into a wall".into(),
     };
     format!("{kind:?} ({why})")
@@ -486,6 +487,7 @@ impl EventLog {
             | SimEvent::Footstep { .. }
             | SimEvent::Landed { .. }
             | SimEvent::Stamp { .. }
+            | SimEvent::SupportLost { .. }
             | SimEvent::Respawned { .. } => {}
         }
     }

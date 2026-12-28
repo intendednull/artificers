@@ -15,6 +15,16 @@ the owning track rather than requiring a player to reproduce it.
 **Replay highlights.** Opening an older replay could repeat the time and caster before a recorded
 line and append a second damage total in the log. Check both complete lines and short descriptions.
 
+**Leaving a Live Trial.** A rejected reload used to leave an abandoned seat in play for
+the rest of the two-minute grace. Check that a second tab cannot evict a connected player,
+and that a departed player shows Out even if they still had lives. A player who missed a
+split ending used to see an empty room. Check for one explanation in the Lab, no result,
+no automatic invitation back into the finished room, and no second notice on reload.
+Also split while a third player has only part of the log. A fatal room error used to
+hide the ending. A 2–1 vote must still give the loading player the confirmed result.
+This recovery needs a relay reconnect. A P2P guest still loading at the split gets a room error.
+See the two optional Live Trial walks in the coverage map.
+
 **What did my spell do?** A blast followed by a pool used to show only the last small tick in the
 Workshop. Check the whole loss on a phone, then fire again into the same cavern. In the summary,
 check the indirect share against Heaviest Hand. On desktop the explanation must leave the winner

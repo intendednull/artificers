@@ -1954,6 +1954,10 @@ fn earlier_duel_starts_keep_their_recorded_blob_hashes() {
     let former = content::builtin::former_levels().unwrap();
     for (name, hash) in [
         (
+            "sunken_orchard",
+            0x836e_4744_7c73_ab81_4406_e4a3_542e_526a_u128,
+        ),
+        (
             "skyforge_aqueducts",
             0x132f_b2b1_b63a_856a_a758_bf66_c840_894c_u128,
         ),

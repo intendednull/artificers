@@ -9,6 +9,22 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**v0.45.0 (SIM 45, protocol 10)** is the next version: what hangs can fall, dummies that walk, and the result after a dropped connection. The rules are in [the design](creative-design.md), section 2.5.
+
+- **46 hanging pieces on twelve maps fall when their last support goes** ([rules, limits, checks and cost](playtest/falling-pieces.md)). Each is declared beside its map in `content/levels/<id>.pieces.json` and checked against it when the content is compiled. One connected part falls,
+  once, with its own contents; everything else without a hold crumbles. Moving cells stay in the ordinary grid, so shots, hazards, bots and hashes see them. A hit has the new cause `Crush`, no cap, and gives nobody credit. The outer fruits of the Orchard hang 12 px higher;
+  replays on the old map find it among the former levels.
+- **Metal chains hold against digging and explosions.** Of the pieces on metal, those in the Spire, the Reliquary, the Forge and the two lower vials on Gallows can be broken loose below the chain; the Foundry's four lamps need acid or Transmute. Softer links are planned for SIM 46.
+- **Practice dummies walk** when somebody switches it on, in a shared Lab for everyone. It turns at a wall and before an abyss, and walks down a drop it survives.
+- **Whoever reloads while a Live Trial ends learns the result:** hash votes carry the outcome, and the relay hands it on once enough players agree.
+- **One ending for everybody in a Live Trial.** A page that comes back too late frees its seat at once, and the others see that player as out. Somebody who returns after a split reads "This match couldn't be confirmed and ended without a result."; after a normal ending they get the result.
+  Tests cover a refusal among the last votes too (`crates/proto/tests/live_endings.rs`). A page that is still loading when the trial splits comes back by itself and reads the notice too; without a relay it still gets a room error.
+- **The Workshop on low phones:** preview and caption stay whole while a book is over budget, and picking a rune closes Swift's row.
+- **A relay test failed now and then** because it took the first of two players for the admin; it asks now.
+- **Easy's blunder check runs on the maps without pieces,** where its limits were set: 35 to itself in 100 turns, exactly the floor. With the pieces the same 72 duels give 32, with the same bot.
+- **Cost:** with everything on a map cut at once and six seats, the slowest tick at a quarter of the CPU speed takes 7 ms in the Foundry and 5.3 ms with five acid baths, typically. The simulation only, no real phone.
+- **Two reviews** (GPT-6.3 Astra and Gemini 4 Neon) raised nine points on earlier versions, all fixed, every fault with a test; both passed `655877bd`.
+
 **On top of v0.44.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
 - **A respawn choice survives a dropped connection.** If the connection cuts right after you pick where to come back, the page now repeats that choice until it's answered, instead of losing it and dropping you in at a random spot after eight seconds.
@@ -779,8 +795,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **The cast log can miss all indirect damage on phones** (2026-12-27). In a real match all 106 points of damage dealt to others were indirect (pools, burning) and none of it reached the log; the explanation for why is correct but wasn't seen on the phone screen it was tested on. Worth a second look at where that explanation shows up on a phone.
+- **Try combos at 568x320 (very low screens): the price line of both cards spills slightly over the bottom edge** (2026-12-27). Cosmetic, outside the phone sizes we usually check.
+- **In the Lab, the "Tap · Runic Anvil" prompt can cover part of a friend's name** standing right next to it (2026-12-27). Cosmetic.
 - **A viewer's "Live Trial · 5 s behind" can wrap onto two lines** beside the lava countdown at 667 px wide (2026-12-27). Cosmetic, doesn't hide anything.
-- **A turned-away player can linger on others' screens** (2026-12-27). About 10 s after Ada's too-late return was refused, Nina's screen still showed Ada with full health and lives. Not checked how long it lasts, or whether it is new.
+- **Dragging a rune along the rail keeps Swift's row open** (2026-12-27). Selecting or adding a rune now closes the Swift utility row on low phones, but dragging an already-placed rune doesn't, so the Swift row can stay open over it. Cosmetic, very narrow case.
+- **Saved Live replays can report zero ticks or lose their opening** (2026-12-27, pre-existing). Saved playback of a real, short Live match can run no ticks and claim to be over; separately, the saved log can drop its first 256 entries before it's written. Found by an independent reviewer while checking the new Live mode; unrelated to it, present on main already. Not urgent (doesn't affect a match in progress, only watching an old one back), but worth a dedicated fix.
 - **Restore a Live Trial after its start has gone** (deferred). Keep replay first. A returning player missing history would need a verified snapshot.
   The match factory needs Live versions of `encode_snapshot` and `restore_snapshot`, the original setup and files, and a contiguous tail from the agreed tick.
   Add donor capability and decline to a future room protocol. Choose one visible, caught-up seated player with time and upload capacity to spare.

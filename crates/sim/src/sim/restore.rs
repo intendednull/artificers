@@ -108,6 +108,7 @@ struct StateTail {
     turn: TurnState,
     live: Option<LiveState>,
     gas: Option<GasField>,
+    rig: Option<super::rig::Rig>,
 }
 
 /// Pre-sizes `Vec<Cell>` to the exact validated grid size instead of letting `serde`'s 4096-capped
@@ -270,6 +271,7 @@ impl Sim {
             turn: tail.turn,
             live: tail.live,
             gas: tail.gas,
+            rig: tail.rig,
         };
 
         validate_state(&tables, &state)?;
@@ -321,6 +323,12 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
     if s.cells.len() != n_cells
         || s.woken.0.len() != chunks
         || !s.woken.on_grid(s.w, s.h, s.w.div_ceil(CHUNK))
+    {
+        return Err(RestoreError::Malformed);
+    }
+
+    if let Some(rig) = &s.rig
+        && !rig.valid(tables, (s.w, s.h))
     {
         return Err(RestoreError::Malformed);
     }

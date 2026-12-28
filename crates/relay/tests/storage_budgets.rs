@@ -336,6 +336,15 @@ fn live_reconnect_succeeds_when_shared_files_are_full() {
             && ss[0].lobby().is_some_and(|l| l.seats.len() == 2)
     });
 
+    // Both connect at once and the first to arrive is the admin, whichever that is. Only the admin
+    // may choose the map and start, so this test used to wait in vain now and then.
+    let mut guest = "Bo";
+    if !p1.is_admin() {
+        std::mem::swap(&mut p1, &mut p2);
+        guest = "Ada";
+    }
+    assert!(p1.is_admin());
+
     let live_map = vec![0x2A; 16 << 10];
     let live_hash = p1.set_level(live_map).unwrap();
     p1.lobby_op(LobbyOp::SetConfig(MatchConfig {
@@ -375,7 +384,7 @@ fn live_reconnect_succeeds_when_shared_files_are_full() {
 
     fill_shared_file_budget(relay.internal_addr);
 
-    let mut p2_back = make_session(addr, &live_code, "Bo", Some(p2_token));
+    let mut p2_back = make_session(addr, &live_code, guest, Some(p2_token));
     let mut restored = false;
     pump_until(
         t0,

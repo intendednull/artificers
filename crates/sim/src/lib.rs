@@ -27,6 +27,7 @@ pub mod fixed;
 pub mod init;
 pub mod input;
 pub mod phase1;
+pub mod pieces;
 pub mod rng;
 mod sim;
 mod spellbook;

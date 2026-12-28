@@ -76,6 +76,10 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   }
   await Promise.all(players.map(p => hit(p, 'btn.lobby.toggle_ready', s => s.nodes['btn.lobby.toggle_ready']?.selected)));
   await hit(host, 'btn.lobby.start_match');
+  if (live && process.env.LIVE_RELOAD_SPLIT === '1') {
+    const {splitReturn} = await import('./live-reload-e2e.mjs');
+    return splitReturn({guest, host, phase, reload, shot, until, requireState, frames, post});
+  }
   if (late) {
     const {lateReturn} = await import('./live-reload-e2e.mjs');
     return lateReturn({guest, host, phase, reload, shot, until, requireState, frames});

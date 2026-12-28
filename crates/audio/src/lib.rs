@@ -1080,6 +1080,13 @@ impl AudioDirector {
                 self.handle_match_ended(*outcome);
                 return;
             }
+            SimEvent::SupportLost { at, bell, .. } => {
+                let pos = Some((at.x, at.y));
+                if *bell {
+                    self.fire(EventKey::FoundryBell, pos);
+                }
+                (EventKey::SupportLost, pos)
+            }
             // The knockout of the same tick is heard already.
             SimEvent::Respawned { .. } | SimEvent::LifeTaken { .. } => return,
         };
