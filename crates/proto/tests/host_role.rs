@@ -224,8 +224,8 @@ fn a_bot_nobody_moves_still_runs_out_of_time() {
     assert!(room.log().contains(&forfeit), "{:?}", room.log().last());
 }
 
-/// In a Live Trial a second page takes the bots over, but not the seat of a player who gave up. That
-/// seat still names the first page's connection.
+/// In a Live Trial a second page takes over the bots and the seat of a player who gave up. Nothing names
+/// the first page's connection any more.
 #[test]
 fn a_replaced_connection_does_not_hold_on_to_the_role() {
     let mut room = started(MatchMode::Live, 2, 0, 1);
@@ -239,7 +239,8 @@ fn a_replaced_connection_does_not_hold_on_to_the_role() {
     all_quiet(&mut room, now, &[1]);
 }
 
-/// The host's own seat has moved on, and the page that still drove the bots leaves.
+/// The host gave up last and reloads: the role and the bots stay with them. Both go to a player who gave up
+/// earlier once that page leaves too.
 #[test]
 fn a_host_who_gave_up_takes_bots_that_lost_their_driver() {
     let mut room = started(MatchMode::Live, 3, 0, 1);
@@ -249,7 +250,7 @@ fn a_host_who_gave_up_takes_bots_that_lost_their_driver() {
     assert_eq!(role(&room), (1, vec![Some(2)]));
     hello(&mut room, 200, ConnId(4), "P2", Some(token(2)));
     room.closed(300, ConnId(3));
-    assert_eq!(role(&room), (0, vec![Some(4)]));
+    assert_eq!(role(&room), (1, vec![Some(4)]));
     room.closed(400, ConnId(4));
     assert_eq!(role(&room), (0, vec![Some(1)]));
     all_quiet(&mut room, 400, &[1]);
