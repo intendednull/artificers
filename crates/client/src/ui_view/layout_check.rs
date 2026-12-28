@@ -304,6 +304,93 @@ fn a_long_spell_name_gives_way_to_both_damage_readings_on_a_phone() {
     }
 }
 
+/// The longest result a cast can have takes two rows below its names. Nothing of it is cut or leaves the log.
+#[test]
+fn a_cast_that_crushed_its_caster_stays_whole_in_a_phones_cast_log() {
+    let safe = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        ..default()
+    };
+    let longest = ui::CastLogEntry {
+        tick: 188 * sim::TICKS_PER_SECOND,
+        round: 1,
+        turn: 1,
+        seat: sim::SeatId(0),
+        slot: 0,
+        caster: "M".repeat(16),
+        spell_name: "W".repeat(sim::Spellbook::NAME_MAX),
+        rune_chain: "Power · ".repeat(24),
+        damage: 488,
+        self_damage: 220,
+        crushed_self: 120,
+        indirect: Some(ui::CastIndirect {
+            others: 134,
+            caster: 170,
+        }),
+        chain: 12,
+        knockouts: 2,
+        is_archived: false,
+        is_ultimate: true,
+        is_local: true,
+    };
+    let crush = ui::CastLogEntry {
+        damage: 120,
+        self_damage: 120,
+        indirect: Some(ui::CastIndirect {
+            others: 0,
+            caster: 120,
+        }),
+        chain: 3,
+        knockouts: 0,
+        is_ultimate: false,
+        ..longest.clone()
+    };
+    let casts = [
+        (
+            longest,
+            2,
+            "ULT · 134 direct + 134 indirect · self-hit: 50 direct + 50 indirect · crushed themselves: 120 · 12 blasts · 2 KO",
+        ),
+        (crush, 0, "crushed themselves: 120 · 3 blasts"),
+    ];
+    for (cast, last_row, result) in casts {
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        c.safe_area = safe;
+        c.manual_clock = true;
+        c.shell
+            .model
+            .update(UiAction::MatchOver(Box::new(ui::PostMatchFacts {
+                outcome: Some(sim::Outcome::Draw),
+                rows: vec![],
+                highlight: None,
+                cast_log: vec![cast],
+                has_replay: false,
+                gave_up: false,
+            })));
+        core::with(|core| *core = c);
+        let mut app = phone(Vec2::new(667., 375.), safe);
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut texts = world.query::<(&Text, &bevy::text::TextLayoutInfo, &ChildOf)>();
+        let (line, info, parent) = (texts.iter(world))
+            .find(|(s, ..)| s.contains("crushed themselves"))
+            .unwrap();
+        assert!(line.ends_with(result), "{line:?}");
+        let width = world.get::<ComputedNode>(parent.parent()).unwrap().size.x - 12.;
+        let last = info.glyphs.iter().map(|g| g.line_index).max();
+        assert!(
+            info.size.x <= width && last.is_some_and(|l| l <= last_row),
+            "{line:?} {:?} in {width}, last row {last:?}",
+            info.size
+        );
+    }
+}
+
 /// The longest row a Live Trial can reasonably end with.
 #[test]
 fn a_stolen_life_fits_the_summary_row_on_the_smallest_phone() {
