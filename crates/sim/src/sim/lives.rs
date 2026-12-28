@@ -8,7 +8,7 @@
 //! [`SPAWN_SHIELD_TICKS`] shield that any cast ends.
 //! With no life left it is eliminated.
 //!
-//! An experiment, off by default ([`LEADER_RULE`]): with three or more seats, whoever knocks out the leader takes
+//! With [`crate::LiveRules::Leader`] and three or more seats, whoever knocks out the leader takes
 //! one of their lives ([`Sim::live_leads`]). It is the life the leader loses anyway.
 //! Turn-Based, Simultaneous and open Sandbox are untouched:
 //! everything here is gated on `LiveKind::LiveTrial` and lives in [`LiveState`].
@@ -19,8 +19,8 @@ use super::actors::{Artificer, BLAST_SLOT, HOVER_FULL, NO_SEAT, TICK_KINDS};
 use super::live::{LiveKind, MAX_INVULN_TICKS, MAX_LIVE_ACTORS};
 use crate::{ARTIFICER_H, ARTIFICER_W, ArtificerId, STATUS_KINDS, SimEvent};
 
-/// Lives per Artificer in Live Trial until the lobby carries a Lives choice (`lives-spec.md` §0).
-pub const LIVE_TRIAL_LIVES: u8 = 4;
+/// Lives per Artificer in a Live Trial by the standard rules. A trial's own are [`crate::LiveRules::lives`].
+pub const LIVE_TRIAL_LIVES: u8 = crate::LiveRules::Standard.lives();
 /// Knockout spectacle before the pick window opens (`lives-spec.md` §2: down 120 ticks).
 pub const DOWN_TICKS: u16 = 120;
 /// How long a down Artificer's seat may pick its spot before the fallback places it
@@ -31,9 +31,6 @@ pub const DOWN_TOTAL_TICKS: u16 = DOWN_TICKS + RESPAWN_PICK_TICKS;
 /// Spawn shield after placement; casting ends it (`lives-spec.md` §2: `invuln = 120`).
 pub const SPAWN_SHIELD_TICKS: u16 = MAX_INVULN_TICKS;
 
-/// Whether new Live Trials play the leader rule. An experiment until the operator decides on scoring: set it in a
-/// build of one's own to try or film it. Peers have to agree on it, so it changes with `SIM_VERSION` if it stays.
-pub const LEADER_RULE: bool = false;
 /// Seats from which knocking out the leader takes a life. A duel has no leader to chase.
 pub const LEADER_SEATS: u8 = 3;
 /// A knockout belongs to the last rival who hurt the victim within this many ticks before it.
@@ -85,26 +82,29 @@ impl Sim {
         })
     }
 
-    /// Whether knocking out `artificer` gives a life to a rival with fewer: nobody in play has more lives, and
-    /// some rival has fewer. Several can lead together. Always `false` outside Live Trial and in duels.
+    /// Whether `artificer` wears the crown: a rival with fewer lives who knocks them out takes one. They have the
+    /// most lives, some rival has fewer, and at most half of those still in the trial are that far ahead: a crown on
+    /// nearly everybody would say nothing. Always `false` outside [`crate::LiveRules::Leader`] and in duels.
     pub fn live_leads(&self, artificer: ArtificerId) -> bool {
-        let lives = |w: &Artificer| self.live_lives_in_play(w);
-        let Some(me) = self.artificer_index(artificer.0) else {
+        self.leader_rule() && self.leads(artificer.0, |w| self.live_lives_in_play(w))
+    }
+
+    fn leads(&self, id: u8, lives: impl Fn(&Artificer) -> u8) -> bool {
+        let all = &self.state.artificers;
+        let Some(me) = self.artificer_index(id).map(|i| &all[i]) else {
             return false;
         };
-        let me = &self.state.artificers[me];
-        let all = &self.state.artificers;
-        self.leader_rule()
-            && lives(me) > 0
-            && all.iter().all(|w| lives(w) <= lives(me))
-            && all
-                .iter()
-                .any(|w| w.team != me.team && (1..lives(me)).contains(&lives(w)))
+        let mine = lives(me);
+        let count = |test: &dyn Fn(&Artificer) -> bool| all.iter().filter(|w| test(w)).count();
+        mine > 0
+            && count(&|w| lives(w) > mine) == 0
+            && count(&|w| lives(w) == mine) * 2 <= count(&|w| lives(w) > 0)
+            && count(&|w| w.team != me.team && (1..mine).contains(&lives(w))) > 0
     }
 
     fn leader_rule(&self) -> bool {
-        self.state.live.as_ref().is_some_and(|l| l.leader_rule)
-            && self.is_live_trial()
+        self.is_live_trial()
+            && self.state.config.live_rules.steals()
             && self.state.seats >= LEADER_SEATS
     }
 
@@ -150,12 +150,12 @@ impl Sim {
     /// `fresh` were knocked out this tick and have lost the life. Whoever led before the tick gives it to the
     /// rival who gets the credit, if that one has fewer lives and is still in the match.
     fn take_leaders_lives(&mut self, fresh: &[u8], out: &mut Vec<SimEvent>) {
-        let most = if self.leader_rule() {
-            let had = |w: &Artificer| self.live_lives_in_play(w) + u8::from(fresh.contains(&w.id));
-            self.state.artificers.iter().map(had).max().unwrap_or(0)
-        } else {
-            0
-        };
+        if !self.leader_rule() {
+            return;
+        }
+        let before = |w: &Artificer| self.live_lives_in_play(w) + u8::from(fresh.contains(&w.id));
+        let mut led: Vec<u8> = fresh.to_vec();
+        led.retain(|&id| self.leads(id, before));
         for &id in fresh {
             let Some(i) = self.artificer_index(id) else {
                 continue;
@@ -171,7 +171,7 @@ impl Sim {
             let Some((seat, tick)) = victim.hurt.take() else {
                 continue;
             };
-            if had != most || self.state.tick.wrapping_sub(tick) > KNOCKOUT_CREDIT_TICKS {
+            if !led.contains(&id) || self.state.tick.wrapping_sub(tick) > KNOCKOUT_CREDIT_TICKS {
                 continue;
             }
             let scorer = self.state.artificers.iter().filter(|w| w.seat == seat);
@@ -226,6 +226,7 @@ impl Sim {
 
     /// Gives every seated Artificer its lives at match start.
     pub(super) fn grant_live_lives(&mut self) {
+        let lives = self.state.config.live_rules.lives();
         let Some(live) = &mut self.state.live else {
             return;
         };
@@ -233,7 +234,7 @@ impl Sim {
             if w.seat != NO_SEAT
                 && let Some(a) = live.actors.get_mut(usize::from(w.id))
             {
-                a.lives = LIVE_TRIAL_LIVES;
+                a.lives = lives;
             }
         }
     }
@@ -470,7 +471,7 @@ mod tests {
     };
     use crate::sim::status;
     use crate::{
-        Act, ArtificerId, DamageCause, DamageKind, MatchInit, MatchMode, Needs, Outcome,
+        Act, ArtificerId, DamageCause, DamageKind, LiveRules, MatchInit, MatchMode, Needs, Outcome,
         RejectReason, RespawnSpot, SeatId, Sim, SimEvent, Tables, TeamId, TickInput,
     };
 
@@ -929,27 +930,37 @@ mod tests {
         );
     }
 
-    /// Three seats with the given lives, a second in, so that nothing is left of the start.
-    fn three(lives: [u8; 3]) -> Sim {
+    /// A trial for the crown with the given lives, a second in, so that nothing is left of the start.
+    fn trial(lives: &[u8]) -> Sim {
         let tables = Arc::new(Tables::minimal());
         let mut init = MatchInit::duel(7, &tables);
         init.config.mode = MatchMode::Live;
-        let mut third = init.seats[0].clone();
-        third.team = TeamId(2);
-        init.seats.push(third);
+        init.config.live_rules = LiveRules::Leader;
         let (w, h) = (init.level.w, init.level.h);
-        init.level.spawns.push((w / 2, h / 2));
-        let mut sim = Sim::new(tables, &init).expect("live trial for three");
+        for i in 2..lives.len() as u16 {
+            let mut more = init.seats[0].clone();
+            more.team = TeamId(i as u8);
+            init.seats.push(more);
+            init.level.spawns.push((w * i / 8, h / 2));
+        }
+        let mut sim = Sim::new(tables, &init).expect("a live trial");
         let mut out = Vec::new();
         for _ in 0..60 {
             step_all(&mut sim, &mut out);
         }
+        assert!(
+            (0..lives.len()).all(|i| life_of(&sim, i) == 3),
+            "three to start with"
+        );
         let live = sim.state.live.as_mut().unwrap();
-        live.leader_rule = true;
-        for (i, l) in lives.into_iter().enumerate() {
-            live.actors[i].lives = l;
+        for (i, l) in lives.iter().enumerate() {
+            live.actors[i].lives = *l;
         }
         sim
+    }
+
+    fn life_of(sim: &Sim, i: usize) -> u8 {
+        sim.live_life(ArtificerId(i as u8)).unwrap().lives
     }
 
     fn step_all(sim: &mut Sim, out: &mut Vec<SimEvent>) {
@@ -1001,51 +1012,40 @@ mod tests {
 
     #[test]
     fn knocking_out_the_leader_takes_the_life_they_lose() {
-        assert_eq!(
-            knock(&mut three([4, 2, 3]), 0, 1, 0),
-            (vec![3, 3, 3], vec![(1, 0)])
-        );
-        // Two lead together, and either will do.
-        assert_eq!(
-            knock(&mut three([4, 1, 4]), 2, 1, 0),
-            (vec![4, 2, 3], vec![(1, 2)])
-        );
+        let knocked = |lives: &[u8], victim, by| knock(&mut trial(lives), victim, by, 0);
+        assert_eq!(knocked(&[3, 1, 2], 0, 1), (vec![2, 2, 2], vec![(1, 0)]));
+        // Two of four lead together, and either will do.
+        let two = knocked(&[3, 1, 3, 2], 2, 1);
+        assert_eq!(two, (vec![3, 2, 2, 2], vec![(1, 2)]));
         // Not the leader, not from as many, and nobody gets more than they start with.
-        assert_eq!(
-            knock(&mut three([4, 2, 3]), 2, 1, 0),
-            (vec![4, 2, 2], vec![])
-        );
-        assert_eq!(
-            knock(&mut three([4, 4, 4]), 2, 1, 0),
-            (vec![4, 4, 3], vec![])
-        );
-        // The last life on both sides: the scorer is out for good before the leader falls.
-        assert_eq!(
-            knock(&mut three([2, 0, 1]), 0, 1, 0).1,
-            vec![],
-            "nobody comes back from being out"
-        );
+        assert_eq!(knocked(&[3, 1, 2], 2, 1), (vec![3, 1, 1], vec![]));
+        assert_eq!(knocked(&[3, 3, 3], 2, 1), (vec![3, 3, 2], vec![]));
+        // Two of three are ahead: nobody wears a crown, and nothing is taken.
+        assert_eq!(knocked(&[3, 2, 3], 2, 1), (vec![3, 2, 2], vec![]));
+        assert_eq!(knocked(&[2, 0, 1], 0, 1).1, vec![], "nobody comes back");
     }
 
     #[test]
-    fn without_the_experiment_nobody_leads_and_no_life_moves() {
-        let mut sim = three([4, 2, 3]);
-        sim.state.live.as_mut().unwrap().leader_rule = false;
+    fn by_the_standard_rules_nobody_leads_and_no_life_moves() {
+        let mut sim = trial(&[3, 1, 2]);
+        sim.state.config.live_rules = LiveRules::Standard;
         assert!(!sim.live_leads(ArtificerId(0)));
-        assert_eq!(knock(&mut sim, 0, 1, 0), (vec![3, 2, 3], vec![]));
-        assert!(
-            !live_duel().state.live.unwrap().leader_rule,
-            "off by default"
+        assert_eq!(knock(&mut sim, 0, 1, 0), (vec![2, 1, 2], vec![]));
+        assert_eq!(
+            MatchInit::duel(7, &Tables::minimal()).config.live_rules,
+            LiveRules::Standard
         );
+        assert_eq!(life_of(&live_duel(), 0), 4);
     }
 
     #[test]
     fn a_hit_counts_for_five_seconds_and_one_life() {
         let credit = super::KNOCKOUT_CREDIT_TICKS;
-        assert_eq!(knock(&mut three([4, 2, 3]), 0, 1, credit).1, vec![(1, 0)]);
-        assert_eq!(knock(&mut three([4, 2, 3]), 0, 1, credit + 1).1, vec![]);
+        let after = |wait| knock(&mut trial(&[3, 1, 2]), 0, 1, wait).1;
+        assert_eq!(after(credit), vec![(1, 0)]);
+        assert_eq!(after(credit + 1), vec![]);
         // The last rival counts, a hit of one's own in between does not.
-        let mut sim = three([4, 2, 3]);
+        let mut sim = trial(&[3, 1, 2]);
         hit(&mut sim, 0, 1);
         hit(&mut sim, 0, 2);
         assert_eq!(knock(&mut sim, 0, 0, 0).1, vec![(2, 0)]);
@@ -1056,42 +1056,51 @@ mod tests {
 
     #[test]
     fn leaving_a_duel_or_a_team_mate_moves_no_life() {
-        let mut duel = live_duel();
-        let live = duel.state.live.as_mut().unwrap();
-        live.leader_rule = true;
-        live.actors[1].lives = 1;
+        let mut duel = trial(&[3, 1]);
         assert!(!duel.live_leads(ArtificerId(0)));
-        assert_eq!(knock(&mut duel, 0, 1, 0), (vec![3, 1], vec![]));
+        assert_eq!(knock(&mut duel, 0, 1, 0), (vec![2, 1], vec![]));
 
-        let mut sim = three([4, 2, 3]);
+        let mut sim = trial(&[3, 1, 2]);
         sim.state.artificers[1].team = 0;
         assert_eq!(knock(&mut sim, 0, 1, 0).1, vec![], "a team mate");
 
         // Whoever left no longer leads and gets nothing.
-        let mut sim = three([4, 2, 3]);
+        let mut sim = trial(&[3, 1, 2]);
         sim.state.turn.removed |= 1;
         assert!(!sim.live_leads(ArtificerId(0)) && sim.live_leads(ArtificerId(2)));
         assert_eq!(knock(&mut sim, 2, 1, 0).1, vec![(1, 2)]);
-        let mut sim = three([4, 2, 3]);
+        let mut sim = trial(&[3, 1, 2]);
         sim.state.turn.removed |= 2;
         assert_eq!(knock(&mut sim, 0, 1, 0).1, vec![]);
     }
 
+    /// At most half of those still in wear the crown, with any number of players.
     #[test]
-    fn leaders_are_marked_only_when_there_is_something_to_take() {
-        let leads = |l| {
-            let sim = three(l);
-            [0, 1, 2].map(|i| sim.live_leads(ArtificerId(i)))
+    fn a_crown_says_who_is_ahead_of_the_rest() {
+        let leads = |l: &[u8]| {
+            let sim = trial(l);
+            let crowned = (0..l.len()).filter(|i| sim.live_leads(ArtificerId(*i as u8)));
+            crowned.collect::<Vec<_>>()
         };
-        assert_eq!(leads([4, 4, 4]), [false; 3]);
-        assert_eq!(leads([4, 3, 4]), [true, false, true]);
-        assert_eq!(leads([1, 2, 1]), [false, true, false]);
-        assert_eq!(leads([2, 2, 0]), [false; 3], "the third is out");
+        assert_eq!(leads(&[3, 3, 3]), []);
+        assert_eq!(
+            leads(&[3, 2, 3]),
+            [],
+            "one behind is no lead for the others"
+        );
+        assert_eq!(leads(&[1, 2, 1]), [1]);
+        assert_eq!(leads(&[2, 2, 0]), [], "the third is out");
+        assert_eq!(leads(&[2, 1, 0]), [0], "the last two");
+        assert_eq!(leads(&[3, 2, 3, 2]), [0, 2]);
+        assert_eq!(leads(&[3, 2, 3, 3]), []);
+        assert_eq!(leads(&[3, 2, 2, 3, 1]), [0, 3]);
+        assert_eq!(leads(&[3, 2, 2, 3, 1, 3]), [0, 3, 5]);
+        assert_eq!(leads(&[3, 2, 0, 3, 1, 3]), [], "three of the five still in");
     }
 
     #[test]
     fn a_restored_trial_remembers_who_hit_the_leader() {
-        let mut sim = three([4, 2, 3]);
+        let mut sim = trial(&[3, 1, 2]);
         hit(&mut sim, 0, 1);
         let mut other = Sim::restore(sim.tables.clone(), &sim.snapshot()).unwrap();
         assert_eq!(sim.state_hash(), other.state_hash());
@@ -1100,5 +1109,12 @@ mod tests {
             sim.state.live.as_mut().unwrap().actors[0].hurt = Some(bad);
             assert!(Sim::restore(sim.tables.clone(), &sim.snapshot()).is_err());
         }
+        let mut sim = trial(&[4, 1, 2]);
+        assert!(
+            Sim::restore(sim.tables.clone(), &sim.snapshot()).is_err(),
+            "more than anyone starts with"
+        );
+        sim.state.config.live_rules = LiveRules::Standard;
+        assert!(Sim::restore(sim.tables.clone(), &sim.snapshot()).is_ok());
     }
 }
