@@ -24,6 +24,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **Easy's blunder check runs on the maps without pieces,** where its limits were set: 35 to itself in 100 turns, exactly the floor. With the pieces the same 72 duels give 32, with the same bot.
 - **Cost:** with everything on a map cut at once and six seats, the slowest tick at a quarter of the CPU speed takes 7 ms in the Foundry and 5.3 ms with five acid baths, typically. The simulation only, no real phone.
 - **Two reviews** (GPT-6.3 Astra and Gemini 4 Neon) raised nine points on earlier versions, all fixed, every fault with a test; both passed `655877bd`.
+- **Checks:** the full release checks passed on `f9207760` (run 52228435223): all eleven browser suites, the client and headless tests, native against web, replays, lints, licences and the web build. This commit adds docs only.
 
 **On top of v0.44.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
 
