@@ -1098,6 +1098,9 @@ impl UiModel {
                 None => "Waiting for the 5 s delay…".into(),
                 Some(_) => format!("{} · 5 s behind", self.live_name()),
             }
+        } else if watching && f.live.is_some() {
+            // They gave up and stay to the end. Nobody has a turn.
+            format!("Watching · {}", self.live_name())
         } else if watching {
             let name = f
                 .active_seat
@@ -1187,7 +1190,7 @@ impl UiModel {
                 )),
             );
         }
-        if !live_viewer {
+        if !(watching && f.live.is_some() || live_viewer) {
             v.put(
                 ids::HUD_ROUND_COUNTER,
                 match f.live {
