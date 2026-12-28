@@ -24,7 +24,7 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **Easy's blunder check runs on the maps without pieces,** where its limits were set: 35 to itself in 100 turns, exactly the floor. With the pieces the same 72 duels give 32, with the same bot.
 - **Cost:** with everything on a map cut at once and six seats, the slowest tick at a quarter of the CPU speed takes 7 ms in the Foundry and 5.3 ms with five acid baths, typically. The simulation only, no real phone.
 - **Two reviews** (GPT-6.3 Astra and Gemini 4 Neon) raised nine points on earlier versions, all fixed, every fault with a test; both passed `655877bd`.
-- **Known:** a page can stand still for about a second at its first visible mist, on machines that draw in software. The browser version before this one does the same (measured on `8b931000`), so it is not new; a falling piece only brings the mist out more often. The fix is next.
+- **Known:** a page that draws without a graphics card stands still for about a second at its first mist on the Belltower Foundry and Cinder Rail. The browser version before this one does the same. On a real card (RX 9070 XT, Vulkan and OpenGL) the next picture came after 10 to 18 ms in 8 of 8 rounds. See the backlog.
 - **Checks:** the full release checks passed on `f9207760` (run 52228435223): all eleven browser suites, the client and headless tests, native against web, replays, lints, licences and the web build. This commit adds docs only.
 
 **On top of v0.44.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
@@ -797,6 +797,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **The mist's warm-up fits only maps 512 wide** (2026-12-27, measured). It runs behind the Lab, 512x288. Software drawing compiles the mist's shader again for a texture whose width isn't a power of two, so a page stops once at its first mist on the two maps of 768x432:
+  1.1 s on the Foundry and Cinder Rail, 0.05 s on Gallows Bridges. If somebody wants it: empty the three gas textures and warm up again while a match with another size loads (`gas_render.rs`). Drawing the empty mist with its switch on (`51f43a34`) doesn't help and wasn't merged. Not tested: phones, other cards, the desktop client.
 - **Jumping back in a replay can show a knockout early** (2026-12-27, by reading). The cast log filters its rows by the time of the cast, not of the knockout, so an earlier cast already carries the final count.
 - **What else may stop a page the first time it is drawn** (2026-12-27, from reading, not measured). The mist overlay's warm-up counts frames without asking whether its pipeline exists or the page is visible. Two parts of the world shader first run during play:
   the full lava tide (`FEAT_FULL_TIDE`, at the first Sudden Death) and the look of fire that waits while somebody aims (`FEAT_WAITING_FIRE`). The recording that found the mist's stop would show these too.
