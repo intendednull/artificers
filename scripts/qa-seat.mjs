@@ -1273,6 +1273,25 @@ class QaSeat {
         this.cold = true;
         return;
 
+      case 'knock_out': {
+        // Casts the heavy spells at one's own feet until down.
+        const t0 = Date.now(); let last;
+        for (let k = 0; Date.now() - t0 < Number(cmd.ms ?? 150000); k++) {
+          const s = last = await this.evaluate('(() => { const s = window.__artificers_game?.state(); return s && {tick: s.tick, r: {...s.respawn, spots: 0}, hp: s.hp}; })()', this.sid);
+          if (s?.r?.down > 0) return;
+          const r = s?.r;
+          if (r?.alive && r.me && r.view) {
+            const slot = (await this.snapshot()).nodes?.[`btn.hud.spell.${[6, 5, 4, 2, 3, 0][k % 6]}`];
+            if (slot?.bounds) await this.pointerClick(centerOf(slot.bounds));
+            const [W, H] = r.view.size, x = W / 2 + (r.me[0] - r.map[0] / 2 - r.view.center[0]) * r.view.ppc, y = H / 2 - (r.map[1] / 2 - r.me[1] - 6 - r.view.center[1]) * r.view.ppc;
+            for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await this.send('Input.dispatchMouseEvent', {type, x, y,
+              button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1}, this.sid);
+          }
+          await sleep(150);
+        }
+        throw new Error('still standing: ' + JSON.stringify(last).slice(0, 500));
+      }
+
       case 'choose_place': {
         // Down in a Live Trial: presses a free place as soon as the choice is open. With `pull`, nothing leaves the page
         // from just before the press on, and 300 ms later its connections close. Then writes down what the page says.
