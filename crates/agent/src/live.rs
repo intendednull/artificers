@@ -64,8 +64,6 @@ const EASY_WOBBLE: i32 = 200;
 
 /// How many px closer a rival seems for each life they have left.
 const LIFE_PX: i32 = 80;
-/// Pixels further it goes for somebody who has a life to take ([`prize`]).
-const CROWN_PX: i32 = 200;
 
 /// A rival in sight and this near is somebody to fight here.
 const SIGHT_PX: i32 = 300;
@@ -118,8 +116,6 @@ pub struct LiveBot {
     target: Option<ArtificerId>,
     /// Getting out of its own cloud: until this tick, and which way.
     clear: (u32, i32),
-    /// Goes for the crown of [`sim::LiveRules::Leader`].
-    chases: bool,
 }
 
 impl LiveBot {
@@ -148,15 +144,7 @@ impl LiveBot {
             attention: Attention::default(),
             target: None,
             clear: (0, 0),
-            chases: true,
         }
-    }
-
-    /// For comparisons only: a bot to which a crown means nothing.
-    #[doc(hidden)]
-    pub fn ignoring_crowns(mut self) -> LiveBot {
-        self.chases = false;
-        self
     }
 
     pub fn seat(&self) -> SeatId {
@@ -232,12 +220,7 @@ impl LiveBot {
                 let hidden = far > SIGHT_PX || world::line_of_sight(sim, me.pos, a.pos).is_some();
                 // Whoever has most lives left is worth going a little further for.
                 let lives = sim.live_life(a.id).map_or(0, |l| i32::from(l.lives));
-                let crown = if self.chases && prize(sim, me, a) {
-                    CROWN_PX
-                } else {
-                    0
-                };
-                (hidden, far - lives * LIFE_PX - crown, a)
+                (hidden, far - lives * LIFE_PX, a)
             })
             .collect();
         foes.sort_by_key(|(hidden, far, a)| (*hidden, *far, a.id));
@@ -346,8 +329,7 @@ impl LiveBot {
         let dir = movement(
             sim,
             me,
-            mind.or_else(|| self.chases.then(|| crowned(sim, me, actors)).flatten())
-                .or_else(|| nearest(me, actors)),
+            mind.or_else(|| nearest(me, actors)),
             self.stalled >= 2,
             tick < self.detour,
         );
@@ -703,23 +685,6 @@ fn side(keys: u8) -> i32 {
 
 /// Which way to go: approach to mid range, back off when crowded and away from hot ground. Without
 /// a shot (`lost`) it closes in, or goes the other way for a while (`back`) to get out of a pocket.
-/// Whether knocking out `a` would give `me` a life: they wear a crown, and `me` has fewer lives.
-fn prize(sim: &Sim, me: &ArtificerView, a: &ArtificerView) -> bool {
-    let lives = |id| sim.live_life(id).map_or(0, |l| l.lives);
-    a.team != me.team && lives(me.id) < lives(a.id) && sim.live_leads(a.id)
-}
-
-/// The nearest of those.
-fn crowned<'a>(
-    sim: &Sim,
-    me: &ArtificerView,
-    actors: &'a [ArtificerView],
-) -> Option<&'a ArtificerView> {
-    rivals(me, actors)
-        .filter(|a| prize(sim, me, a))
-        .min_by_key(|a| (world::dist(a.pos.x - me.pos.x, a.pos.y - me.pos.y), a.id))
-}
-
 fn movement(
     sim: &Sim,
     me: &ArtificerView,

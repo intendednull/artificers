@@ -4,8 +4,8 @@
 //! cargo run --release -p harness --example live_trials -- 100 26 TTTTTT EEEEEE PEE PTT BEE
 //! ```
 //! Seeds from 100, 26 of them, for each line-up. One letter a seat: `T` Tactical, `E` Easy, `P` somebody who never presses
-//! a key and drops in after five seconds, `S` somebody who stands still but walks out of what burns, `t` and `e` bots to which
-//! a crown means nothing, `B` a beginner who wanders, jumps and fires roughly at the nearest rival in sight. Maps and starter books rotate with the
+//! a key and drops in after five seconds, `S` somebody who stands still but walks out of what burns,
+//! `B` a beginner who wanders, jumps and fires roughly at the nearest rival in sight. Maps and starter books rotate with the
 //! seed. `JSON=DIR` also writes every match as a line: each seat once a second, every cast, hit and knockout. `JOBS` sets the threads.
 //!
 //! Aims (2026-12-26): `P` wins no more than an even share, nobody casts for 8 s in fewer than 5% of trials, and bots stand on
@@ -264,13 +264,6 @@ fn play(kinds: &str, seed: u64, t: &Arc<sim::Tables>, rules: LiveRules, turned: 
                 jump: 0,
                 cast: 30,
             }),
-            // The same bots, but a crown means nothing to them.
-            't' => Player::Bot(Box::new(
-                agent::LiveBot::new(agent::BotKind::Tactical, SeatId(i as u8)).ignoring_crowns(),
-            )),
-            'e' => Player::Bot(Box::new(
-                agent::LiveBot::new(agent::BotKind::Easy, SeatId(i as u8)).ignoring_crowns(),
-            )),
             'P' => Player::Still,
             'S' => Player::Stander(Box::new(agent::LiveBot::new(
                 agent::BotKind::Easy,
