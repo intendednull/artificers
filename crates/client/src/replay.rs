@@ -2202,9 +2202,12 @@ mod tests {
         file.replay.start.seats[1].skin = Some(hash);
         file.replay.blobs.push((hash, packed));
         let imported = decode_replay_code(&encode_replay_code(&file).unwrap(), &t).unwrap();
-        assert_ne!(imported.replay.start.seats[1].skin, Some(hash));
-        let (hash, bytes) = &imported.replay.blobs[0];
-        assert_eq!(*hash, BlobHash::of(bytes));
+        let sent = imported.replay.start.seats[1].skin.unwrap();
+        assert_ne!(sent, hash);
+        // The map travels along too, before or after the artwork.
+        let mut blobs = imported.replay.blobs.iter();
+        let (_, bytes) = blobs.find(|(h, _)| *h == sent).unwrap();
+        assert_eq!(sent, BlobHash::of(bytes));
         art.epitaph.clear();
         assert_eq!(content::Skin::from_canonical(bytes).unwrap(), art);
         let viewer =

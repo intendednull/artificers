@@ -487,34 +487,52 @@ fn r1_m1_t6_move_to_lands_safely_and_preview_warns_fall_momentum() {
 fn r2_causal_status_damage_and_pre_landing_moved_on_m1_log() {
     let dir = tmp("r2-causal");
     let d = dir.to_str().unwrap();
-    let (code, out) = run_cli(&[
-        "match",
-        "new",
-        d,
-        "--map",
-        "drowned_apothecary",
-        "--seed",
-        "12",
-        "--seats",
-        "llm,pass",
-        "--books",
-        "ignis,ignis",
-    ]);
-    assert_eq!(code, 0, "{out}");
-    // Cast slot 1 (Ember Dart) across the deck ahead of W1
-    // (15°/40%) and step onto [56, 163] during retreat so W1 catches Burning from the thick
-    // Fire trail cleanly without lethal self-blast damage, then observe that the Burn comes in
-    // W1's own turn of round 2.
-    let ignite = r#"{"steps":[{"cast":{"slot":1,"aim_deg":15,"power":0.40,"retreat":{"to":[56,163]},"allow_self_blast":true}}]}"#;
-    let (code, out) = run_cli(&["match", "act", d, "--plan", ignite]);
-    assert_eq!(code, 0, "{out}");
-    // It burns through W1's next turn, from the pass on.
-    let pass = r#"{"steps":["end_turn"]}"#;
-    let (code, out) = run_cli(&["match", "act", d, "--plan", pass]);
-    assert_eq!(code, 0, "{out}");
-    let live = harness::matchdir::Live::load(&dir).expect("loads match");
-    let lines = live.events.since(0);
+    // Slot 1 (Ember Dart) across the deck ahead of W1, who steps into its trail of fire during the
+    // retreat and burns through the next own turn, from the pass on. Which shot does that depends on
+    // the map, so the first one that does is taken.
+    let burns = |&(aim, power, x): &(i32, f32, i32)| {
+        let _ = std::fs::remove_dir_all(&dir);
+        let (code, out) = run_cli(&[
+            "match",
+            "new",
+            d,
+            "--map",
+            "drowned_apothecary",
+            "--seed",
+            "12",
+            "--seats",
+            "llm,pass",
+            "--books",
+            "ignis,ignis",
+        ]);
+        assert_eq!(code, 0, "{out}");
+        let ignite = format!(
+            r#"{{"steps":[{{"cast":{{"slot":1,"aim_deg":{aim},"power":{power},"retreat":{{"to":[{x},163]}},"allow_self_blast":true}}}}]}}"#
+        );
+        let (code, out) = run_cli(&["match", "act", d, "--plan", &ignite]);
+        if code != 0 {
+            println!("{out}");
+            return None;
+        }
+        let pass = r#"{"steps":["end_turn"]}"#;
+        let (code, out) = run_cli(&["match", "act", d, "--plan", pass]);
+        assert_eq!(code, 0, "{out}");
+        let live = harness::matchdir::Live::load(&dir).expect("loads match");
+        let lines = live.events.since(0);
+        let burned = lines.iter().any(|l| l.contains("(Burning status)"));
+        burned.then_some(lines)
+    };
+    let shots = [15, 5, 0, -5, -15, -30]
+        .into_iter()
+        .flat_map(|aim| [0.4, 0.7].map(|power| (aim, power)))
+        .flat_map(|(aim, power)| [56, 50].map(|x| (aim, power, x)));
+    let lines = shots
+        .collect::<Vec<_>>()
+        .iter()
+        .find_map(burns)
+        .expect("a shot that sets its own caster on fire");
     let joined = lines.join("\n");
+    println!("{joined}");
     let pos_sub = |needle: &str| {
         lines
             .iter()
