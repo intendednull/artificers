@@ -850,6 +850,7 @@ impl UiModel {
 
     pub(super) fn p2p_event(&mut self, ev: P2pEvent) -> Vec<UiEffect> {
         self.pending = None;
+        let hosts = (self.room.as_ref()).is_some_and(|r| r.kind == RoomKind::P2pHost);
         match ev {
             P2pEvent::Invite(s) => self.lobby.invite_out = Some(s),
             P2pEvent::Answer(s) => self.lobby.answer_out = Some(s),
@@ -867,15 +868,14 @@ impl UiModel {
                         ids::ERR_P2P_ICE_FAILED,
                         "Could not connect (NAT/ICE timeout). Try again",
                     ),
+                    P2pError::OtherVersion if hosts => {
+                        (ids::ERR_P2P_ICE_FAILED, super::GUEST_OTHER_VERSION)
+                    }
                     P2pError::OtherVersion => (ids::ERR_P2P_ICE_FAILED, super::OTHER_VERSION),
                 };
                 if !matches!(self.modals.last(), Some(Modal::P2pHost | Modal::P2pJoin)) {
                     // Keep the error visible: reopen the helper that owns it.
-                    if self
-                        .room
-                        .as_ref()
-                        .is_some_and(|r| r.kind == RoomKind::P2pHost)
-                    {
+                    if hosts {
                         self.open(Modal::P2pHost);
                     } else {
                         self.open(Modal::P2pJoin);
@@ -2703,7 +2703,7 @@ mod tests {
     #[test]
     fn an_outdated_page_says_so_on_every_way_into_a_room() {
         use crate::model::OUTDATED;
-        use crate::{P2pError, P2pEvent};
+        use crate::{P2pError, P2pEvent, RoomTransport};
         let toast = ids::TOAST_LOBBY_OUTDATED.id();
         let fresh = || UiModel::new(Arc::new(Catalog::stub()), 1);
         let said = |m: &UiModel, id: &crate::QaId| {
@@ -2738,6 +2738,19 @@ mod tests {
         let error = ids::ERR_P2P_ICE_FAILED.id();
         let told = said(&m, &error);
         assert_eq!(told.as_deref(), Some(crate::model::OTHER_VERSION));
+        // And their host.
+        let mut m = fresh();
+        m.lobby.creating = Some(RoomTransport::P2pHost);
+        let mut lobby = two_player_lobby();
+        lobby.started = false;
+        m.update(UiAction::RoomJoined {
+            lobby: Box::new(lobby),
+            seat: Some(SeatId(0)),
+        });
+        m.update(UiAction::P2p(P2pEvent::Failed(P2pError::OtherVersion)));
+        let told = said(&m, &error);
+        assert_eq!(told.as_deref(), Some(crate::model::GUEST_OTHER_VERSION));
+        assert_eq!(m.view().open_modals.last(), Some(&ids::MODAL_P2P_HOST.id()));
 
         // Joining by code.
         let mut m = fresh();

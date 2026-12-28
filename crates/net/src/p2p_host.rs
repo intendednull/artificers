@@ -7,8 +7,12 @@
 //! (`err.p2p.ice_failed`) instead of a silent connection drop. The match ends if the host tab
 //! leaves (v1 limit): dropping the `P2pHost` closes every link.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use proto::{RoomCode, RoomConfig, RoomKind};
 
+use crate::guest_version::GuestLink;
 use crate::rtc_web::{RtcConfig, RtcWeb};
 use crate::signal::CodeError;
 use crate::{Loopback, RoomHost, Transport, TransportEvent};
@@ -26,6 +30,8 @@ pub enum HostEvent {
     GuestConnected { id: u16 },
     /// The handshake failed (`err.p2p.ice_failed`) or the invite could not be made.
     GuestFailed { id: u16, why: String },
+    /// The room refused the guest: their page has another version.
+    GuestOtherVersion { id: u16 },
 }
 
 /// Why [`P2pHost::invite`] or [`P2pHost::accept`] refused.
@@ -43,6 +49,8 @@ pub struct P2pHost {
     room: RoomCode,
     /// Links from invite to open, ascending by id; `bool` = its code was reported.
     pending: Vec<(RtcWeb, bool)>,
+    /// Guests whose first answer from the room may still come.
+    answers: Vec<(u16, Rc<Cell<bool>>)>,
     next_invite: u16,
 }
 
@@ -65,6 +73,7 @@ impl P2pHost {
                 rtc,
                 room,
                 pending: Vec::new(),
+                answers: Vec::new(),
                 next_invite: 1,
             },
             mine,
@@ -152,7 +161,9 @@ impl P2pHost {
                 None => i += 1,
                 Some(TransportEvent::Open) => {
                     let (link, _) = self.pending.remove(i);
+                    let (link, refused) = GuestLink::new(link);
                     if self.host.accept(Box::new(link)).is_some() {
+                        self.answers.push((id, refused));
                         out.push(HostEvent::GuestConnected { id });
                     }
                 }
@@ -168,6 +179,13 @@ impl P2pHost {
             }
         }
         self.host.pump(now);
+        self.answers.retain(|(id, refused)| {
+            if refused.get() {
+                out.push(HostEvent::GuestOtherVersion { id: *id });
+            }
+            // The room drops the link of a guest who is gone.
+            !refused.get() && Rc::strong_count(refused) > 1
+        });
         out
     }
 }
