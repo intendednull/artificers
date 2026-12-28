@@ -2324,7 +2324,7 @@ impl UiModel {
                     match screen {
                         Screen::WorldCanvas => {
                             self.update(UiAction::Click(ids::BTN_CANVAS_EDIT.id()));
-                            self.canvas.expanded = true;
+                            self.update(UiAction::Click(ids::BADGE_CANVAS_VALIDATOR.id()));
                         }
                         Screen::PixelWardrobe => {
                             self.update(UiAction::Click(ids::BTN_WARDROBE_EDIT.id()));
