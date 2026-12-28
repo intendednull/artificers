@@ -11,7 +11,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: first-player-phone
+  group: first-player-save
   cancel-in-progress: true
 
 jobs:
