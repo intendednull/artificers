@@ -1062,6 +1062,13 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
             if compact {
                 scrollable = configure_compact_region(screen_str, r.name, &mut rnode);
                 if is_match
+                    && r.name == "top"
+                    && snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id())
+                {
+                    // Only Feedback stands at the right of a viewer: Pause is a player's.
+                    rnode.right = Val::Px(88.);
+                }
+                if is_match
                     && r.name == "watch"
                     && snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id())
                 {
@@ -4347,6 +4354,12 @@ fn spawn_hud_top_pill(
                                 // runs: "3%" looked like "y%".
                                 if counts {
                                     t.body_font_px(if compact { 14.0 } else { 18.0 })
+                                } else if compact
+                                    && (banner_node.value.as_deref())
+                                        .is_some_and(|v| v.chars().count() > 16)
+                                {
+                                    // A viewer's mode and delay stay on one line beside the clock.
+                                    t.body_font_px(12.0)
                                 } else {
                                     hdr_font.clone()
                                 },

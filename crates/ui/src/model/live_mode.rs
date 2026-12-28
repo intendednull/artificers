@@ -43,7 +43,7 @@ impl LiveMode {
 
     /// `None` for a room that plays in turns.
     pub fn of(config: &MatchConfig) -> Option<Self> {
-        (config.mode == MatchMode::Live).then(|| match config.live_rules {
+        (config.mode == MatchMode::Live).then_some(match config.live_rules {
             LiveRules::Standard => Self::Standing,
             LiveRules::Leader => Self::Crown,
         })
