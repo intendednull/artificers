@@ -3,34 +3,34 @@
 use super::*;
 use proto::{Lockstep, LogEntry};
 
-const HP: u16 = 60;
-/// Bots end a trial long before this.
+const HP: u16 = 40;
+/// Every match here ends long before this.
 const MOST_TICKS: u32 = 60 * 60 * 6;
+const NAMES: [&str; 3] = ["Leader", "Rival", "Cutter"];
 
 struct Played {
     ls: Lockstep<RoomSim>,
     recorded: crate::replay::RecordedStart,
     init: MatchInit,
-    crushes: u32,
+    /// All that happened, with the tick after which it was seen.
+    events: Vec<(u32, SimEvent)>,
 }
 
-impl Played {
-    fn stolen(&self) -> u32 {
-        let stats = &self.ls.sim().score.stats;
-        stats.iter().map(|s| u32::from(s.stolen)).sum()
-    }
-}
-
-/// Three bots with ready-made books on a shipped map. What they do goes through the room's log and
-/// nothing else, as in a real match.
-fn play(map: &str, seed: u64) -> Option<Played> {
+/// Plays one trial of three to its end. What the players do goes through the room's log and nothing
+/// else, as in a real match.
+fn play(
+    map: &str,
+    seed: u64,
+    books: [usize; 3],
+    mut players: impl FnMut(&Sim, &MatchInfo) -> Vec<TickInput>,
+) -> Played {
     let tables = real_catalog().tables.clone();
     let (_, level) = built_in_maps().iter().find(|(id, _)| *id == map).unwrap();
-    let books = content::starter::books(&tables).unwrap();
+    let ready_made = content::starter::books(&tables).unwrap();
     let seats: Vec<_> = (0..3u8)
         .map(|i| content::LocalSeat {
             team: sim::TeamId(i),
-            spellbook: books[usize::from(i)].0.clone(),
+            spellbook: ready_made[books[usize::from(i)]].0.clone(),
             skin: None,
         })
         .collect();
@@ -44,87 +44,260 @@ fn play(map: &str, seed: u64) -> Option<Played> {
         start,
         blobs: blobs.into_iter().collect(),
     };
-    let info = agent::MatchInfo::from_init(&init);
+    let info = MatchInfo::from_init(&init);
     let world = Sim::new(tables, &init).unwrap();
     let mut ls = Lockstep::new(RoomSim::new(world, &init), 0, Vec::new());
-    let mut bots: Vec<_> = (0..3)
-        .map(|i| agent::LiveBot::new(agent::BotKind::Tactical, SeatId(i)))
-        .collect();
-    let (mut seq, mut crushes) = (0, 0);
+    let mut all = Vec::new();
     let mut events = Vec::new();
-    while ls.outcome().is_none() {
+    for seq in 1.. {
         let first_tick = ls.sim().world.tick_count();
-        if first_tick > MOST_TICKS {
-            return None;
-        }
-        let inputs = (bots.iter_mut())
-            .map(|bot| {
-                let first = bot.input(ls.sim(), &info);
+        assert!(first_tick < MOST_TICKS, "the trial never ended: {all:?}");
+        let inputs = (players(&ls.sim().world, &info).into_iter())
+            .map(|first| {
                 let mut ticks = [first; proto::BUNDLE_TICKS as usize];
                 ticks[1..].iter_mut().for_each(|t| t.act = None);
                 proto::Frames::encode(&ticks)
             })
             .collect();
-        seq += 1;
         let bundle = LogEntry::Bundle {
             first_tick,
             ctl: Vec::new(),
             inputs,
         };
         ls.on_log(seq, bundle).unwrap();
-        events.clear();
         while ls.advance(proto::BUNDLE_TICKS, &mut events) > 0 {}
-        let crush = |e: &&SimEvent| {
-            matches!(
-                e,
-                SimEvent::Damage {
-                    amount: 1..,
-                    cause: sim::DamageCause::Crush,
-                    ..
-                }
-            )
-        };
-        crushes += events.iter().filter(crush).count() as u32;
+        let tick = ls.sim().world.tick_count();
+        all.extend(events.drain(..).map(|e| (tick, e)));
+        if ls.outcome().is_some() {
+            break;
+        }
     }
-    Some(Played {
+    Played {
         ls,
         recorded,
         init,
-        crushes,
-    })
+        events: all,
+    }
+}
+
+/// Saves the match as the client does, opens the file as a player would, and plays it again: once in
+/// the viewer and once in the room's own simulation, which counts for the summary.
+fn assert_the_file_tells_the_same(mut played: Played) {
+    let tables = real_catalog().tables.clone();
+    let ls = &mut played.ls;
+    let names = NAMES.map(String::from);
+    let end = ls.sim().world.tick_count();
+    let cast_log = ls.sim().casts.snapshot(&tables);
+    let outcome = ls.outcome();
+    assert!(outcome.is_some() && ls.desync().is_none() && ls.recording_complete());
+    assert!(!cast_log.is_empty());
+    let hash = ls.sim_mut().world.state_hash();
+    let file = crate::replay::build_replay_file(
+        &tables,
+        &played.recorded,
+        &ls.recording_log(),
+        ls.hash_trail(),
+        "",
+        &names,
+        outcome,
+        end,
+        ls.sim().turn().round,
+        &cast_log,
+    );
+    let bytes = net::replay::encode_replay_file(&file).unwrap();
+    let opened = crate::replay::decode_replay_bytes(&bytes, &tables).unwrap();
+    assert_eq!(
+        opened.replay.start.config.live_rules,
+        sim::LiveRules::Leader
+    );
+    assert_eq!(opened.summary.total_ticks, end);
+    assert_eq!(opened.summary.outcome, outcome);
+    let world = crate::replay::build_sim_for_replay(&opened.replay, &tables).unwrap();
+
+    // The room's simulation, from nothing but the file.
+    let mut again = Lockstep::new(RoomSim::new(world.clone(), &played.init), 0, Vec::new());
+    for (seq, entry) in (1..).zip(&opened.replay.log) {
+        again.on_log(seq, entry.clone()).unwrap();
+    }
+    while again.advance(1_000, &mut Vec::new()) > 0 {}
+    assert_eq!(again.sim().world.tick_count(), end);
+    assert_eq!(again.sim_mut().world.state_hash(), hash);
+    assert_eq!(again.outcome(), outcome);
+    assert_eq!(again.sim().score.stats, ls.sim().score.stats);
+    let lives = |s: &Sim| [0, 1, 2].map(|i| s.live_life(ArtificerId(i)));
+    assert_eq!(lives(&again.sim().world), lives(&ls.sim().world));
+    assert_eq!(again.sim().casts.snapshot(&tables), cast_log);
+
+    // The viewer, tick by tick, with the cast log it shows.
+    let mut viewer =
+        net::replay::ReplayPlayer::new(opened, world, net::replay::KeyframeBudget::Desktop);
+    assert!(viewer.index_all().done);
+    assert!(viewer.hash_mismatch().is_none());
+    let books = played.init.seats.iter().map(|s| s.spellbook.clone());
+    let mut shown = crate::replay::CastLogRecorder::new(Vec::new(), books.collect(), Vec::new());
+    let mut seen = Vec::new();
+    let mut events = Vec::new();
+    while viewer.step_playback(1, &mut events) > 0 {
+        shown.observe(&tables, viewer.sim(), &events);
+        seen.append(&mut events);
+    }
+    assert_eq!(viewer.current_tick(), end);
+    assert_eq!(viewer.sim_mut().state_hash(), hash);
+    assert_eq!(shown.snapshot(&tables), cast_log);
+    assert_eq!(
+        count(seen.iter()),
+        count(played.events.iter().map(|(_, e)| e))
+    );
+}
+
+/// Knockouts, stolen lives and hits by falling pieces.
+fn count<'a>(events: impl Iterator<Item = &'a SimEvent>) -> [u32; 3] {
+    let mut n = [0; 3];
+    for e in events {
+        match e {
+            SimEvent::Knockout { .. } | SimEvent::RingOut { .. } => n[0] += 1,
+            SimEvent::LifeTaken { .. } => n[1] += 1,
+            SimEvent::Damage {
+                cause: sim::DamageCause::Crush,
+                ..
+            } => n[2] += 1,
+            _ => {}
+        }
+    }
+    n
+}
+
+/// Where a shot from `from` must point to reach `to` in a straight line.
+fn towards(from: sim::Px, to: (i32, i32)) -> u16 {
+    let (dx, dy) = (f64::from(to.0 - from.x), f64::from(from.y - 7 - to.1));
+    (dy.atan2(dx) / std::f64::consts::TAU * 65536.).rem_euclid(65536.) as u16
+}
+
+/// Ordinary inputs that bring about the one knockout in which everything meets: a shelf, cut loose by
+/// one rival, falls on the leader whom the other has just hurt, and so a life changes hands. Each step
+/// waits for what the match shows, so new numbers in the spells don't break it.
+struct Script {
+    /// The leader's health when everybody stands in place.
+    whole: Option<u16>,
+    hurt: bool,
+    taken: bool,
+}
+
+impl Script {
+    const LEADER: usize = 0;
+    const RIVAL: usize = 1;
+    const CUTTER: usize = 2;
+    /// Below the West upper shelf of the Drowned Apothecary, and clear of the edge.
+    const BELOW: i32 = 48;
+    /// The middle of its rope.
+    const ROPE: (i32, i32) = (51, 39);
+    /// Where the two drop in: on the pillar, with a free shot at the leader, and beside the rope.
+    const DROP: [(u16, u16); 3] = [(40, 160), (130, 200), (24, 24)];
+    /// Ignis: Ember Dart, Firebomb and Fire Drill.
+    const DART: u8 = 0;
+    const BOMB: u8 = 2;
+    const DRILL: u8 = 3;
+
+    fn inputs(&mut self, sim: &Sim) -> Vec<TickInput> {
+        let tick = sim.tick_count();
+        let all = sim.artificers();
+        let life = [0, 1, 2].map(|i| sim.live_life(ArtificerId(i)).unwrap());
+        let leader = all[Self::LEADER];
+        self.taken |= life[Self::RIVAL].lives == 3 && self.hurt;
+        let set = sim.live_leads(ArtificerId(0)) && all.iter().all(|a| a.alive);
+        if set {
+            self.hurt |= leader.hp < *self.whole.get_or_insert(leader.hp);
+        }
+        (0..3)
+            .map(|i| {
+                let me = all[i];
+                let mut input = TickInput::default();
+                // Several tries a second: too early ones are refused.
+                let try_now = tick % 12 == 0;
+                if !me.alive {
+                    let (x, y) = Self::DROP[i];
+                    if life[i].lives > 0 && try_now {
+                        input.act = Some(Act::Respawn { x, y });
+                    }
+                    return input;
+                }
+                let mut cast = |slot, aim| {
+                    input.aim = aim;
+                    if try_now {
+                        input.act = Some(Act::Cast { slot, power: 100 });
+                    }
+                };
+                let feet = 49_152;
+                match i {
+                    Self::LEADER => {
+                        if me.pos.x < Self::BELOW - 1 {
+                            input.buttons = sim::buttons::RIGHT;
+                        } else if me.pos.x > Self::BELOW + 1 {
+                            input.buttons = sim::buttons::LEFT;
+                        }
+                    }
+                    // Once each at the start, and to the end when all is done.
+                    _ if self.taken || life[i].lives == 3 => cast(Self::BOMB, feet),
+                    Self::RIVAL if set && !self.hurt => {
+                        cast(Self::DART, towards(me.pos, (leader.pos.x, leader.pos.y)));
+                    }
+                    Self::CUTTER if set && self.hurt => {
+                        cast(Self::DRILL, towards(me.pos, Self::ROPE));
+                    }
+                    _ => {}
+                }
+                input
+            })
+            .collect()
+    }
 }
 
 #[test]
-#[ignore = "prints how often a trial of bots has a stolen life and a crush"]
-fn leader_replay_probe() {
-    for map in [
-        "gallows_bridges",
-        "drowned_apothecary",
-        "frozen_reliquary",
-        "powder_mill",
-        "acid_catacombs",
-        "obsidian_spire",
-        "belltower_foundry",
-        "volcanic_forge",
-    ] {
-        let one = |seed| {
-            play(map, seed).map_or("unfinished".into(), |p| {
-                let end = p.ls.sim().world.tick_count();
-                format!(
-                    "{seed}: {} stolen, {} crushes, {end} ticks",
-                    p.stolen(),
-                    p.crushes
-                )
-            })
-        };
-        let lines: Vec<String> = std::thread::scope(|s| {
-            let parts: Vec<_> = (0..4u64)
-                .map(|n| s.spawn(move || (0..6).map(|k| one(n * 6 + k)).collect::<Vec<_>>()))
-                .collect();
-            parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
-        });
-        for line in lines {
-            println!("PROBE {map} {line}");
+fn a_crush_that_takes_the_leaders_life_is_the_same_in_a_saved_replay() {
+    let mut script = Script {
+        whole: None,
+        hurt: false,
+        taken: false,
+    };
+    let played = play("drowned_apothecary", 1, [0; 3], |sim, _| script.inputs(sim));
+    let leader = ArtificerId(0);
+    for (tick, e) in &played.events {
+        match e {
+            SimEvent::Damage {
+                artificer,
+                amount,
+                cause,
+                by,
+                ..
+            } if *artificer == leader => println!("{tick}: {amount} by {by:?}, {cause:?}"),
+            SimEvent::Knockout { .. } | SimEvent::RingOut { .. } | SimEvent::LifeTaken { .. } => {
+                println!("{tick}: {e:?}");
+            }
+            _ => {}
         }
     }
+    let taken = (played.events.iter())
+        .find(|(_, e)| matches!(e, SimEvent::LifeTaken { from, .. } if *from == leader))
+        .expect("a life changes hands")
+        .0;
+    let crush = played.events.iter().any(|(tick, e)| {
+        let on_leader = matches!(e, SimEvent::Damage { artificer, cause: sim::DamageCause::Crush, .. }
+            if *artificer == leader);
+        on_leader && *tick <= taken
+    });
+    assert!(crush, "the shelf did it");
+    let stats = &played.ls.sim().score.stats;
+    assert_eq!((stats[1].kos, stats[1].stolen), (1, 1));
+    assert_eq!((stats[2].kos, stats[2].stolen), (0, 0));
+    assert_the_file_tells_the_same(played);
+}
+
+/// An ordinary match of bots, whatever happens in it.
+#[test]
+fn a_leader_trial_of_bots_is_the_same_in_a_saved_replay() {
+    let mut bots = [0, 1, 2].map(|i| agent::LiveBot::new(agent::BotKind::Tactical, SeatId(i)));
+    let played = play("gallows_bridges", 1, [0, 1, 2], |sim, info| {
+        bots.iter_mut().map(|b| b.input(sim, info)).collect()
+    });
+    assert_the_file_tells_the_same(played);
 }
