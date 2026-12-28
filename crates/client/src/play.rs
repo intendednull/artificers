@@ -8419,7 +8419,7 @@ pub(crate) mod tests {
         }
         assert!(behind(), "said only after {frames} pictures");
         let winner = |c: &Core| val(c, "readout.post.winner").unwrap();
-        assert_eq!(winner(&c), "You gave up · the match goes on");
+        assert_eq!(winner(&c), "You gave up", "it may be over by now");
         assert_eq!(table(&c), None, "numbers from the middle of the match");
         for _ in 0..600 {
             frame(&mut c);
