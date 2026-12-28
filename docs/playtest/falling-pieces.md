@@ -33,9 +33,14 @@ Run `cargo nextest run -p content --test falling_pieces` for the plateaus, hazar
 
 ## Every piece comes down with real spells
 
-`cargo nextest run -p harness --test pieces_come_down` (about 15 s) stands a player at up to six places that the game itself offers after a knockout, 30 to 300 px from a piece, and casts ready-made spells at its supports until it loses its hold. Each piece must fall to at least **two of the five ready-made books**, in at most four casts of one spell. The test searches afresh every time, so a new map or a changed recipe needs no new numbers.
+`cargo nextest run -p harness --test pieces_come_down` (about two and a half minutes, most of it for the Orchard) stands a player at up to six places, 30 to 300 px from a piece, and casts ready-made spells at its supports. Each piece must come down with at least **two of the five ready-made books**, in at most four casts of one spell.
 
-On the maps of SIM 46 all 48 pieces pass. In 36 of them, one cast is enough with either of the two books found, mostly Ignis's Fire Drill and Volta's Wire Cutter. The slowest is the Forge's central tank, with three casts of either. The bell falls to Vial's Geyser or Ignis's Firebomb. On the maps of v0.45.0 the same test fails for the Foundry's four lamps and the Forge's two cooling tanks: each fell to one book only.
+- The places are on the ground right below where the game lets a player drop in after a knockout. Before every cast the player has both feet on the ground.
+- Gravity and wind are the map's own, and the wanted spell must really have been cast.
+- A piece has come down when it has lost its hold and then sunk by 8 px. Without a cast it must hang on for the same time.
+- The test searches afresh every time, so a new map or a changed recipe needs no new numbers.
+
+On the maps of SIM 46 all 48 pieces pass. For 30 of them one cast is enough with either of the two books found, mostly Ignis's Fire Drill and Volta's Wire Cutter. The slowest are the Orchard's two inner fruits, with three casts of Geoclast's Drill Bit, and the Foundry's western oil lamp, with three of the Wire Cutter. The bell falls to one Geyser (Vial) or Firebomb (Ignis). On the maps of v0.45.0 the same test fails for the Foundry's lamps and the Forge's cooling tanks, which fall to one book only.
 
 ## What the checks don't show
 

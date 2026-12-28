@@ -16,9 +16,9 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **A crush counts for somebody.** In turns the summary and the cast log give a falling piece to the last cast, in a Live Trial to the last rival who hurt the victim within five seconds. In the new mode such a crush can take a life. The simulation still names nobody.
 - **Softer links in the metal chains** of the Forge, the Reliquary, the Spire and the Foundry's four lamps: visible rope between the metal. Rope can be cut, plain metal holds. The bell's wooden neck stands free.
 - **48 pieces instead of 46:** the Apothecary's two upper shelves can fall. The two lower ones, where players can start, hang from a metal chain and stay. Replays on the five changed maps find the old versions among the former levels.
-- **Every piece comes down with real spells** (`crates/harness/tests/pieces_come_down.rs`): with at least two of the five ready-made books, in at most four casts, from where a player can stand. 36 of 48 need one cast with either book found; the slowest, the Forge's central tank, needs three.
-  On the maps of v0.45.0 the test fails for the Foundry's four lamps and the Forge's two cooling tanks.
-- **Saved replays of the new mode tell the same story** (`crates/client/src/play/tests/leader_replay.rs`): a trial in which a crush takes a life, and one between three bots, come back from their files with the same end, summary, lives and cast log.
+- **Every piece comes down with real spells** (`crates/harness/tests/pieces_come_down.rs`): with at least two of the five ready-made books, in at most four casts, by a player who stands on the ground, in the map's own gravity and wind. One cast is enough for 30 of the 48 with either book found;
+  the slowest three need three casts with one of the two: the Orchard's inner fruits and the Foundry's western oil lamp. On the maps of v0.45.0 the test fails for the Foundry's lamps and the Forge's cooling tanks.
+- **Saved replays of the new mode tell the same story** (`crates/client/src/play/tests/leader_replay.rs`): a trial in which a crush takes a life, and one between three bots, come back from their files with the same events at the same ticks, the same end, summary, lives and cast log.
 - **A relay test failed now and then** (`handoff_wait.rs`): it forbade the short moment in which a moving room is registered on both servers. The test was wrong, not the relay.
 
 **On top of v0.45.0 in the browser** (same `sim_id`, so no tag; desktop gets it with the next version):
