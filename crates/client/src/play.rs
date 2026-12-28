@@ -9054,6 +9054,7 @@ pub(crate) mod tests {
                 tick,
                 hash,
                 ended: false,
+                outcome: None,
             };
             room.handle(
                 now,
