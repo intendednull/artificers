@@ -19,6 +19,8 @@ Concierge. The [lead handoff](handoff/lead-transition.md) records the state the 
 - **After giving up, a reloaded page says so at once,** in turns and in a Live Trial. It had played the whole match past the player first, with the spell bar, and never said so if the match ended meanwhile. Until it has caught up it says "You gave up", then that the match goes on, with the numbers, or the real result. The cast log, Replay and Export come with the result; before, the log said that nobody had cast, and the buttons could belong to the match before.
 - **The line round an aimed piece follows the cells that are left,** instead of the shape it had at the start.
 - **For developers:** a map of one's own is now played from one room into the next, and to whoever takes the lobby over with its bot after the host has left (`crates/client/src/relay_e2e.rs`). Both already worked.
+- **Checks:** the full release checks passed on `652b50de` (run 52379059407), all eleven browser suites included. Gemini 4 Neon reviewed every part. A play-through found long errors running out of their window on a desktop, a reload that never said "You gave up" if the match ended meanwhile, and buttons for the replay of an earlier match;
+  all three are fixed, each with a test that fails without its fix, and were played again without a new find. Not tested: real phones and other browsers than Chromium, and in a browser a Live Trial that ends while a reloaded page still catches up (a unit test covers it). This commit adds docs only.
 
 **On top of v0.46.0 in the browser and on the server** (same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
