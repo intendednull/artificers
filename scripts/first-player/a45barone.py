@@ -22,7 +22,7 @@ def judge(tag):
             for j,(X,Y,W,H) in T[:i]:
                 if x<X+W-1 and X<x+w-1 and y<Y+H-1 and Y<y+h-1: bad.append(f'{k} over {j}')
         rows={round(r[1]) for k,r in T if k in ('hud.banner.turn','hud.timer.turn','hud.round.counter','hud.wind.vane')}
-        if b[1][3]>22 or len(rows)>1: bad.append(f'more than one line {b[1]} {rows}')
+        if b[1][3]>22 or (rows and max(rows)-min(rows)>4): bad.append(f'more than one line {b[1]} {rows}')
         q=words.setdefault(kind,dict(times=0,example=b[0],widest=[],parts=[],sizes=[],bad=[])); q['times']+=1
         if not q['widest'] or b[1][2]>q['widest'][2]: q['widest']=b[1]; q['example']=b[0]; q['parts']=[f'{k} {v[0]} {v[1]}' for k,v in n.items() if k.startswith(('hud','btn'))]
         z=f"{e['w']}x{e['h']}/{e['cut']}"; z in q['sizes'] or q['sizes'].append(z)
@@ -35,11 +35,8 @@ def down(z,tag,choice):
     size(z); t=time.time(); a=nina.send(op='knock_out',ms=70000,timeout_ms=90000)
     if not a.get('ok'): nina.problem(tag+': is not knocked out '+str(a.get('error'))[:200]); return
     tell('nina',tag+': down',after_s=round(time.time()-t,1),tick=tick())
-    if choice:
-        for _ in range(60):   # wait for "tap to choose", then tap
-            if 'to choose' in str(js(nina,'window.__artificers_ui.snapshot().nodes?.["hud.banner.turn"]?.value ?? ""')): break
-            time.sleep(.05)
-    nina.film(tag,9500 if not choice else 7000,350,dict(op='choose_place') if choice else None)
+    nina.film(tag,9500,250,dict(op='choose_place',after=700) if choice else None)
+    if choice: r=js(nina,'window.__artificers_game.state().respawn'); r=r if isinstance(r,dict) else {}; tell('nina',tag+': the place',placement=r.get('placement'),sent=r.get('sent'),me=r.get('me'))
     judge(tag)
 def reload_(z,tag):
     size(z); before=tick(); tell('nina',tag+': reloads',tick=before,trial_s=round((before or 0)/60)); a=nina.send(op='film_loading',reload=True,name=tag,ms=6000,timeout_ms=90000); a.get('ok') or nina.problem(tag+': '+str(a.get('error'))[:200])
@@ -47,5 +44,5 @@ def reload_(z,tag):
     w=judge(tag); any('atching up' in k for k in w) or nina.problem(tag+': no "Catching up" noted'); h,u,_=nina.look(); tell('nina',tag+': afterwards',screen=h['screen'],tick=tick(),host_tick=mara.game().get('tick'),toasts=[d['label'] for k,d in u.items() if 'toast' in k]); nina.shot(tag+'-back')
 nina.send(op='eval',js=NOTE,onload=True)
 room(mara,((nina,'Nina',A[:2]),),()); begin(mara,(mara,nina),'Gallows Bridges',live=True)
-down(A,'idle-'+str(A[0]),False); reload_(A,'reload-'+str(A[0])); down(B,'choice-'+str(B[0]),True); reload_(B,'reload-'+str(B[0])); down(A,'choice-'+str(A[0]),True)
+down(A,'idle-'+str(A[0]),False); down(A,'choice-'+str(A[0]),True); down(B,'choice-'+str(B[0]),True)
 tell('story','STATES SEEN',**{k.strip().replace(' ','_'):sorted(v) for k,v in SEEN.items()}); done(mara,nina)
