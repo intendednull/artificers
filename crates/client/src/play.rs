@@ -4059,7 +4059,6 @@ impl ClientRooms {
                     SessionEvent::Failed(Failure::Refused(ErrorCode::VersionMismatch)),
                 ) => {
                     self.close_room_keeping_storage();
-                    self.preserve_storage = true;
                     return vec![UiAction::Outdated];
                 }
                 (OnlinePhase::Rejoining, SessionEvent::Failed(f)) => {
@@ -4073,7 +4072,12 @@ impl ClientRooms {
                 (OnlinePhase::Joining { create }, SessionEvent::Failed(f)) => {
                     if r.kind == OnlineKind::P2pGuest {
                         self.close_room();
-                        return vec![UiAction::P2p(P2pEvent::Failed(P2pError::IceFailed))];
+                        // The two pages reached each other, and one of them is older.
+                        let why = match f {
+                            Failure::Refused(ErrorCode::VersionMismatch) => P2pError::OtherVersion,
+                            _ => P2pError::IceFailed,
+                        };
+                        return vec![UiAction::P2p(P2pEvent::Failed(why))];
                     }
                     let code = match f {
                         Failure::Refused(c) => c,
@@ -4223,7 +4227,9 @@ impl ClientRooms {
 fn should_clear_seat_on_rejoin_failure(f: &Failure) -> bool {
     !matches!(
         f,
-        Failure::GaveUp | Failure::ReplacedInAnotherTab | Failure::Refused(ErrorCode::RateLimited)
+        Failure::GaveUp
+            | Failure::ReplacedInAnotherTab
+            | Failure::Refused(ErrorCode::RateLimited | ErrorCode::VersionMismatch)
     )
 }
 
@@ -9811,8 +9817,14 @@ pub(crate) mod tests {
             ("create", create, "err.create.server_failed"),
             ("rejoin", OnlinePhase::Rejoining, "toast.lobby.outdated"),
             ("in the lobby", create, "toast.lobby.outdated"),
+            (
+                "a player directly",
+                OnlinePhase::Joining { create: None },
+                "err.p2p.ice_failed",
+            ),
         ];
         for (way, phase, id) in ways {
+            let direct = way == "a player directly";
             let mut c = Core::with_mode(Mode::Real);
             let mut host = RoomHost::new(
                 RoomConfig::new(RoomCode("OLDPG1".into()), RoomKind::Relay),
@@ -9830,7 +9842,11 @@ pub(crate) mod tests {
             c.shell.rooms.local = true;
             c.shell.rooms.online_room = Some("OLDPG1".into());
             c.shell.rooms.online = Some(OnlineRoom {
-                kind: OnlineKind::Relay,
+                kind: if direct {
+                    OnlineKind::P2pGuest
+                } else {
+                    OnlineKind::Relay
+                },
                 phase,
                 shown: None,
                 waiting_since: None,
@@ -9852,7 +9868,14 @@ pub(crate) mod tests {
             let node = (nodes.get(&QaId::parse(id).unwrap()))
                 .unwrap_or_else(|| panic!("{way}: nothing says so, on {}", screen(&c)));
             let text = node.error_text.as_ref().unwrap_or(&node.label);
-            assert!(text.contains("out of date"), "{way}: {text}");
+            let says = if direct {
+                "different versions"
+            } else {
+                "out of date"
+            };
+            assert!(text.contains(says), "{way}: {text}");
+            // The next room this page leaves clears its stored seat as usual.
+            assert!(!c.shell.rooms.preserve_storage, "{way}");
             assert_eq!(screen(&c), "screen.title", "{way}");
             assert!(!c.shell.rooms.local, "{way}: the room is still open");
             NET.with(|n| *n.borrow_mut() = None);
@@ -9864,6 +9887,9 @@ pub(crate) mod tests {
         assert!(!should_clear_seat_on_rejoin_failure(&Failure::GaveUp));
         assert!(!should_clear_seat_on_rejoin_failure(&Failure::Refused(
             ErrorCode::RateLimited
+        )));
+        assert!(!should_clear_seat_on_rejoin_failure(&Failure::Refused(
+            ErrorCode::VersionMismatch
         )));
         assert!(!should_clear_seat_on_rejoin_failure(
             &Failure::ReplacedInAnotherTab
