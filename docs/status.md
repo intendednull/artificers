@@ -774,6 +774,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **A turned-away player can linger on others' screens** (2026-12-27). About 10 s after Ada's too-late return was refused, Nina's screen still showed Ada with full health and lives. Not checked how long it lasts, or whether it is new.
 - **Restore a Live Trial after its start has gone** (deferred). Keep replay first. A returning player missing history would need a verified snapshot.
   The match factory needs Live versions of `encode_snapshot` and `restore_snapshot`, the original setup and files, and a contiguous tail from the agreed tick.
   Add donor capability and decline to a future room protocol. Choose one visible, caught-up seated player with time and upload capacity to spare.
