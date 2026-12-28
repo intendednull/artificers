@@ -5074,7 +5074,7 @@ mod tests {
         use ui::{LayoutMode, UiAction};
         // Who scores and where the victims fall, in cells of the 512 by 288 arena.
         type Scene = (&'static str, &'static [((i32, i32), (i32, i32))]);
-        const SCENES: [Scene; 9] = [
+        const SCENES: [Scene; 11] = [
             ("beside the victim", &[((300, 150), (312, 150))]),
             (
                 "two at once",
@@ -5090,6 +5090,8 @@ mod tests {
             ("top edge", &[((256, 14), (266, 14))]),
             ("lower left", &[((12, 270), (24, 270))]),
             ("upper right", &[((500, 20), (490, 20))]),
+            ("under the relay line", &[((452, 52), (440, 52))]),
+            ("top, off the middle", &[((330, 18), (342, 18))]),
         ];
         let mut faults = Vec::new();
         let mut looks = 0;
@@ -5116,11 +5118,15 @@ mod tests {
                     let lobby = Box::new(m.room().unwrap().lobby.clone());
                     m.update(UiAction::RoomJoined { lobby, seat });
                     m.update(UiAction::Watchers(vec!["Moonstone".into()]));
+                    m.update(UiAction::Transport(ui::TransportState::Relay {
+                        rtt_ms: 170,
+                    }));
                     let mut facts = Box::new(m.hud_facts().clone());
                     facts.phase = Some(TurnPhase::Sandbox);
                     facts.live = Some(ui::HudLive {
                         lives: 2,
                         sudden_death: true,
+                        input_delay_ms: Some(170),
                         ..Default::default()
                     });
                     let one = facts.artificers[0].clone();
@@ -5144,6 +5150,17 @@ mod tests {
                     for _ in 0..4 {
                         app.update();
                     }
+                    // In a second film they stood behind these two and the top bar.
+                    crate::ui_view::core::with(|c| {
+                        for id in [
+                            ui::ids::BTN_HUD_WATCHERS,
+                            ui::ids::HUD_NET_TRANSPORT,
+                            ui::ids::HUD_TIMER_TURN,
+                        ] {
+                            let id = id.id();
+                            assert!(c.bounds.contains_key(&id), "{who} {view}: no {id:?}");
+                        }
+                    });
                     // Everything the page draws over the arena, whoever knows about it.
                     let mut nodes = app.world_mut().query::<(
                         &ComputedNode,
@@ -5231,10 +5248,8 @@ mod tests {
                                 let world = app.world_mut();
                                 let mut clock = world.resource_mut::<SimClock>();
                                 clock.frame_events.clone_from(&now);
-                                let stats = sim::TickStats {
-                                    damage_tick: !now.is_empty(),
-                                    ..default()
-                                };
+                                let mut stats = sim::TickStats::default();
+                                stats.damage_tick = !now.is_empty();
                                 clock.frame_ticks = vec![(stats, now)];
                                 let step = std::time::Duration::from_millis(40);
                                 world
