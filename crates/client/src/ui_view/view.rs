@@ -400,7 +400,8 @@ pub fn structure_key(
             || id.as_str().starts_with("hud.artificer.") && id.as_str().ends_with(".lives")
             || matches!(
                 id.as_str(),
-                "readout.combo.rule"
+                "readout.post.why"
+                    | "readout.combo.rule"
                     | "select.combo.lesson"
                     | "panel.lobby.arena"
                     | "btn.craft.paint_item"

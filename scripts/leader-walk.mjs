@@ -21,8 +21,8 @@ const idle = (why) => ({
     row('Tactical Bot', 3, 112, 140, 343, 184, 7, 3), row('Easy Bot', 4, 104, 189, 250, 39, 6, 2), row('Tactical Bot', 5, 103, 153, 90, 12, 0, 0)],
 });
 const long = ['Grandmaster Wisp', 'Wilhelmina Moore', 'Bartholomew West', 'Tactical Bot'], spell = 'Thunderhead Cascade Mk 2';
-const A = (t, who, last, s) => `${t} · ${who} knocked out ${last} with ${s}. Nobody else was left.`;
-const B = (who, from, t) => `Turning Point: ${who} stole a life from ${from} at ${t} and led from then on`;
+const A = (t, who, last, s) => `${t} · ${who} knocked out ${last}, the last rival, with ${s}`;
+const B = (who, from, t) => `Turning Point: ${who} stole a life from ${from} at ${t} and stayed ahead`;
 const C = (who, t, last, s) => `${who} stole 2 lives, led from ${t} and finished ${last} with ${s}`;
 const SHOTS = {
   'now-fight': fight(null, () => null), 'now-idle': idle(null),
@@ -57,9 +57,11 @@ export async function walkLeader({ui, send, runStep, synced, W, H, shotDir, log}
     log(`${name}: ${snap.nodes['readout.post.why']?.value ?? '-'} | ${JSON.stringify(snap.nodes['readout.post.why']?.rect ?? null)}`);
     await shot(name); n++;
     if (W < 1000 && !name.endsWith('idle')) {
-      for (let i = 0; i < 8; i++) {
-        await send('Input.dispatchMouseEvent', {type: 'mouseWheel', x: W / 2, y: H * 0.45, deltaX: 0, deltaY: 120});
-        await sleep(120);
+      const x = W / 2, at = (y) => ({touchPoints: [{x, y}]});
+      for (let i = 0; i < 3; i++) {
+        await send('Input.dispatchTouchEvent', {type: 'touchStart', ...at(H * 0.72)}); await sleep(60);
+        for (let k = 1; k <= 12; k++) { await send('Input.dispatchTouchEvent', {type: 'touchMove', ...at(H * (0.72 - 0.035 * k))}); await sleep(30); }
+        await send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []}); await sleep(200);
       }
       await synced(); await sleep(300); await shot(name + '-log');
     }
