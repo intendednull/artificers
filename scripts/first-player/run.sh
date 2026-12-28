@@ -31,7 +31,7 @@ export RELAY_BIN=$PWD/out/relay RELAY_STATIC_DIR=$PWD/out/dist ARTIFICERS_NO_AUD
 "${XVFB:-Xvfb}" :88 -screen 0 1600x1000x24 -nolisten tcp >/dev/null 2>&1 & display=$!
 sleep 2
 first=(--seat "host=$out/host@1280x720"); [[ $story != visit ]] || { first=(); export RELAY_ORIGIN=https://artificers.fly.dev; }   # the live page, once
-more=(); [[ $story != watch && $story != halfhour && $story != look2 && $story != look3 && $story != livewatch && $story != scout2 && $story != second* && $story != third* && $story != fourth* && $story != v45* && $story != a45* && $story != a46* && $story != a47* && $story != a48* ]] || more=(--seat "theo=$out/theo@1280x720" --seat "ada=$out/ada@390x844" --cold theo --cold ada)
+more=(); [[ $story != watch && $story != halfhour && $story != look2 && $story != look3 && $story != livewatch && $story != scout2 && $story != second* && $story != third* && $story != fourth* && $story != v45* && $story != a45* && $story != a46* && $story != a47* && $story != a48* && $story != a49* ]] || more=(--seat "theo=$out/theo@1280x720" --seat "ada=$out/ada@390x844" --cold theo --cold ada)
 if [[ $story == v45old ]]; then   # the old server and the old page first
   export OUT45=$PWD/out45 RELAY_ORIGIN=http://127.0.0.1:18080; mkdir -p out45; ln -sfn ../out out45/new; ln -sfn ../old out45/old; chmod +x old/relay
   RELAY_ADDR=127.0.0.1:18080 RELAY_INTERNAL_ADDR=127.0.0.1:18090 RELAY_MACHINE_ID=m-a RELAY_STATIC_DIR=$PWD/old/dist old/relay & echo $! > out45/relay.pid

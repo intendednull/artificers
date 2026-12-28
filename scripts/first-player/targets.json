@@ -1,7 +1,42 @@
 [
  {
-  "story": "a48replay",
-  "run": 52320495021,
-  "commit": "409a7fc9e303d9d0ecabdf2049011165d5cecc8c"
+  "story": "a49give",
+  "run": 52356967924,
+  "commit": "8e64f0a1db4efb31e6b3994e205cf0a0b4a2f3f8"
+ },
+ {
+  "story": "a49page",
+  "run": 52356967924,
+  "commit": "8e64f0a1db4efb31e6b3994e205cf0a0b4a2f3f8"
+ },
+ {
+  "story": "a49party",
+  "run": 52356967924,
+  "commit": "8e64f0a1db4efb31e6b3994e205cf0a0b4a2f3f8"
+ },
+ {
+  "story": "a49p2p",
+  "run": 52356967924,
+  "commit": "8e64f0a1db4efb31e6b3994e205cf0a0b4a2f3f8"
+ },
+ {
+  "story": "a49errs",
+  "run": 52356967924,
+  "commit": "8e64f0a1db4efb31e6b3994e205cf0a0b4a2f3f8"
+ },
+ {
+  "story": "a49bath",
+  "run": 52356967924,
+  "commit": "8e64f0a1db4efb31e6b3994e205cf0a0b4a2f3f8"
+ },
+ {
+  "story": "a48match",
+  "run": 52356967924,
+  "commit": "8e64f0a1db4efb31e6b3994e205cf0a0b4a2f3f8"
+ },
+ {
+  "story": "a49partylive",
+  "run": 52356967924,
+  "commit": "8e64f0a1db4efb31e6b3994e205cf0a0b4a2f3f8"
  }
 ]
