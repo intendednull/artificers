@@ -650,7 +650,7 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
         origin,
         mut joins,
         wake,
-        written,
+        written: _written,
         playing,
         handoff_pending,
     } = s;
@@ -695,18 +695,6 @@ async fn room_task(rooms: Arc<Rooms>, s: Spawn) {
                 _ = wake.notified() => {}
                 // Written frames only make space for what waits. A whole pass could write the next
                 // one, and wake itself with it. `due` stays, so they can't hold up a pass either.
-                _ = written.notified() => {
-                    let now = rooms
-                        .clock
-                        .now()
-                        .saturating_add(rooms.clock_offset_ms.load(Ordering::Relaxed));
-                    let (file_limit, snapshot_limit) =
-                        reserve(&host, &mut files, &mut snapshots);
-                    host.deliver_waiting(now, file_limit, snapshot_limit);
-                    files.release_to(host.room().file_bytes());
-                    snapshots.release_to(host.room().snapshot_bytes());
-                    continue;
-                }
                 _ = tokio::time::sleep_until(due) => {}
             }
             break;
