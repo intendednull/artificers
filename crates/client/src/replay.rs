@@ -222,6 +222,17 @@ pub fn encode_replay_code(file: &ReplayFile) -> Result<String, ReplayFileError> 
     Ok(format!("{REPLAY_CODE_PREFIX}.{}", b64url_encode(&bytes)))
 }
 
+/// The encoded replay bytes, but only when the game's own import would accept them: encoded
+/// within the file cap AND decoded within the 64 MiB budget by the very routine a recipient uses
+/// ([`decode_replay_bytes`]). The game offers a file or a code only when this succeeds, so an
+/// offered replay always re-opens; a match too long for the budget returns `None` (Watch Replay
+/// still works). Encodes exactly once.
+fn shareable_bytes(file: &ReplayFile) -> Option<Vec<u8>> {
+    let bytes = encode_replay_file(file).ok()?;
+    decode_replay_bytes(&bytes, &crate::play::real_catalog().tables).ok()?;
+    Some(bytes)
+}
+
 /// Decodes and validates an untrusted `arrp1.<base64url>` replay code through `Replay-1-core`'s
 /// full §5 validator + [`ContentReplayValidator`]. Never panics on any input.
 pub fn decode_replay_code(code: &str, tables: &Tables) -> Result<ReplayFile, String> {
@@ -1395,11 +1406,16 @@ pub fn handle_replay_op(op: &ReplayOp, is_mobile: bool) -> Vec<UiAction> {
                 let Some(file) = store.export() else {
                     return Vec::new();
                 };
-                match encode_replay_code(file) {
-                    Ok(code) => vec![UiAction::ReplayExported(code)],
-                    Err(_) => vec![UiAction::ReplayImportFailed(
-                        "This match can only be watched locally.".into(),
-                    )],
+                // Offer a code only if the game's own import would accept it — the same
+                // `decode_replay_bytes` and the same 64 MiB budget a recipient uses — so a copied
+                // code always re-opens. Encode once. If it can't round-trip, open the share
+                // window to explain; Watch Replay still works.
+                match shareable_bytes(file) {
+                    Some(bytes) => vec![UiAction::ReplayExported(format!(
+                        "{REPLAY_CODE_PREFIX}.{}",
+                        b64url_encode(&bytes)
+                    ))],
+                    None => vec![UiAction::ReplayTooLongToShare],
                 }
             }
             ReplayOp::ChooseFile => {
@@ -1408,20 +1424,14 @@ pub fn handle_replay_op(op: &ReplayOp, is_mobile: bool) -> Vec<UiAction> {
                 Vec::new()
             }
             ReplayOp::DownloadFile => {
-                // A match over the file limit can be neither saved nor shared by code; say so
-                // honestly rather than pointing at the (equally oversized) code.
-                if let Some(file) = store.export()
-                    && encode_replay_file(file).is_err()
-                {
-                    return vec![UiAction::ReplayImportFailed(
-                        "This match is too large to save or share — watch it here.".into(),
-                    )];
-                }
+                // Offer a file only if the game could re-open it (the same round-trip check).
+                let Some(bytes) = store.export().and_then(shareable_bytes) else {
+                    return vec![UiAction::ReplayTooLongToShare];
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let _ = &bytes;
                 #[cfg(target_arch = "wasm32")]
-                if let Some(file) = store.export()
-                    && let Ok(bytes) = encode_replay_file(file)
-                    && web::download_replay(&bytes)
-                {
+                if web::download_replay(&bytes) {
                     return vec![UiAction::ReplayDownloadStarted];
                 }
                 vec![UiAction::ReplayImportFailed(

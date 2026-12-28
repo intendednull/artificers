@@ -260,6 +260,9 @@ pub struct UiModel {
     replay: ReplayState,
     /// Text of `readout.share.code` while `modal.share_code` is open.
     share: String,
+    /// `modal.share_code` opened to explain that a replay is too long to save or share (the
+    /// game won't offer a file or code it couldn't re-open); Watch Replay still works.
+    share_too_long: bool,
     /// `modal.import_code`: the document kind and the pasted text.
     import: (DocKind, String),
     /// Where an editor returns on save/discard.
@@ -323,6 +326,7 @@ impl UiModel {
             hud: HudState::default(),
             replay: ReplayState::default(),
             share: String::new(),
+            share_too_long: false,
             import: (DocKind::Spellbook, String::new()),
             return_to: Screen::Title,
             codex,
@@ -746,6 +750,12 @@ impl UiModel {
             }
             UiAction::ReplayExported(code) => {
                 self.replay_exported(code);
+                Vec::new()
+            }
+            UiAction::ReplayTooLongToShare => {
+                self.share.clear();
+                self.share_too_long = true;
+                self.open(Modal::ShareCode);
                 Vec::new()
             }
             UiAction::ReplayImportFailed(msg) => {
@@ -1762,6 +1772,7 @@ impl UiModel {
             "btn.share.close" => {
                 self.close(Modal::ShareCode);
                 self.share.clear();
+                self.share_too_long = false;
                 Vec::new()
             }
             _ => Vec::new(),
@@ -2295,6 +2306,17 @@ impl UiModel {
     }
 
     fn view_share(&self, v: &mut View) {
+        if self.share_too_long {
+            v.put(
+                ids::READOUT_SHARE_CODE,
+                UiNode::new(Role::Readout, "Too long to save").val(
+                    "This match is too long to save as a file or share by code. You can still \
+                     watch the replay right after the match.",
+                ),
+            );
+            v.put(ids::BTN_SHARE_CLOSE, UiNode::new(Role::Button, "Close"));
+            return;
+        }
         let replay = self.share.starts_with("arrp1.");
         // A Live Trial code is hundreds of KiB — fine within the limit, but too long for most
         // chats. When the code is long, recommend the file, which shares the same match more

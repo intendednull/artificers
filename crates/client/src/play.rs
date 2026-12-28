@@ -6409,6 +6409,73 @@ pub(crate) mod tests {
         );
     }
 
+    /// Regression (Astra): a match too long to re-open (fits the 4 MiB file but not the 64 MiB
+    /// decode budget — ~25 min, six seats) is not offered as a file or code; the share window
+    /// opens to explain, and local Watch Replay still works. The log is built directly, not
+    /// played, so the test stays fast.
+    #[test]
+    fn a_match_too_long_to_round_trip_is_not_offered_for_export() {
+        let (mut room_host, mut host, mut guest) =
+            live_trial_room_with("RPLYBIG", Some(900), &[], None);
+        let mut a = HumanFrame::default();
+        let mut b = HumanFrame::default();
+        let mut now = wall_ms();
+        for _ in 0..200 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.session.lockstep().map_or(0, |l| l.sim().tick_count()) >= 40 {
+                break;
+            }
+        }
+        guest.session.concede(SeatId(1)).unwrap();
+        for _ in 0..600 {
+            now += 16;
+            room_host.pump(now);
+            host.step(16, &mut a);
+            guest.step(16, &mut b);
+            host.records.clear();
+            guest.records.clear();
+            if host.finished() {
+                break;
+            }
+        }
+        host.record_completed_replay();
+        // Pad the real recording directly to ~25 min of six-seat neutral bundles.
+        let mut file = crate::replay::latest_for_test();
+        let neutral = proto::Frames::encode(&[TickInput::default(); 2]);
+        file.replay.log = (0..45_000u32)
+            .map(|i| proto::LogEntry::Bundle {
+                first_tick: i * 2,
+                ctl: Vec::new(),
+                inputs: vec![neutral.clone(); 6],
+            })
+            .collect();
+        file.summary.total_ticks = 90_000;
+        crate::replay::store_latest_replay(file, vec![SeatId(0)]);
+
+        // Neither a code nor a file is offered; the share window opens to say why.
+        let export = crate::replay::handle_replay_op(&ui::ReplayOp::ExportLatest, false);
+        assert!(
+            matches!(export.as_slice(), [UiAction::ReplayTooLongToShare]),
+            "a match too long to re-open must not be exported: {export:?}"
+        );
+        let download = crate::replay::handle_replay_op(&ui::ReplayOp::DownloadFile, false);
+        assert!(
+            matches!(download.as_slice(), [UiAction::ReplayTooLongToShare]),
+            "a match too long to re-open must not download a file: {download:?}"
+        );
+        // Local Watch Replay still works — it never needs to re-decode.
+        let watch = crate::replay::handle_replay_op(&ui::ReplayOp::OpenLatest, false);
+        assert!(
+            matches!(watch.as_slice(), [UiAction::ReplayFacts(_)]),
+            "Watch Replay must still open a too-long match locally: {watch:?}"
+        );
+    }
+
     /// A slow device (4 frames a second, found in a software-rendered P2P walk) keeps pace with
     /// the sequencer instead of drifting behind it: it never shows "catching up" and ends
     /// within a second of the room.

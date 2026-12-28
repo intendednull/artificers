@@ -215,6 +215,7 @@ impl UiModel {
 
     /// Opens `Modal::ShareCode` with an exported `arrp1.<base64url>` replay code.
     pub(super) fn replay_exported(&mut self, code: String) {
+        self.share_too_long = false;
         self.open_share(code);
     }
 

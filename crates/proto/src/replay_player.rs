@@ -2120,6 +2120,38 @@ mod tests {
         );
     }
 
+    // Regression (Astra): a long legitimate Live match — ~25 minutes, six seats, everybody
+    // neutral — fits the 4 MiB file but not the 64 MiB decode budget, so it must be refused by
+    // the importer rather than saved as a file or code that can never re-open.
+    #[test]
+    fn a_very_long_live_recording_exceeds_the_decode_budget() {
+        let (tables, init) = two_seat_live();
+        let neutral = Frames::encode(&vec![TickInput::default(); BUNDLE_TICKS as usize]);
+        let bundles = 45_000u32; // ~25 min at BUNDLE_TICKS per bundle, 60 Hz
+        let log: Vec<LogEntry> = (0..bundles)
+            .map(|i| LogEntry::Bundle {
+                first_tick: i * BUNDLE_TICKS,
+                ctl: Vec::new(),
+                inputs: vec![neutral.clone(); 6],
+            })
+            .collect();
+        let file = live_file(&tables, &init, log, bundles * BUNDLE_TICKS);
+        let bytes = encode_replay_file(&file).expect("encodes within the 4 MiB file cap");
+        assert!(
+            bytes.len() <= crate::replay_file::MAX_REPLAY_FILE_BYTES,
+            "the encoded file fits: {} bytes",
+            bytes.len()
+        );
+        let decoded = decode_replay_file(&bytes, &mut |_h, _d| Ok(()));
+        assert!(
+            matches!(
+                decoded,
+                Err(crate::replay_file::ReplayFileError::DecodeBudgetExceeded { .. })
+            ),
+            "a long live recording must be refused by the decode budget: {decoded:?}"
+        );
+    }
+
     #[test]
     fn rbrp_round_trip_real_sim_index_and_seek_exact_hash_parity() {
         let (tables, init, file, ref_hashes) = record_real_sim_replay();
