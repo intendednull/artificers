@@ -245,7 +245,7 @@ fn play(kinds: &str, seed: u64, t: &Arc<sim::Tables>, rule: u8, turned: bool) ->
     let mut sim = Sim::new(t.clone(), &init).unwrap();
     sim.set_live_rule(rule);
     let mut lives: Vec<Value> = vec![];
-    let mut had = vec![4u8; n];
+    let mut had = vec![if rule & 64 != 0 { 3u8 } else { 4 }; n];
     let mut players: Vec<_> = (0..n)
         .map(|i| match kinds[i] {
             'T' => Player::Bot(Box::new(agent::LiveBot::new(

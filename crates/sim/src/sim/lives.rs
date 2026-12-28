@@ -284,10 +284,16 @@ impl Sim {
 
     /// Experiment `exp/live-knockouts`. Bits: 1 a knockout gives a life back, up to the starting number; 2 it heals
     /// in full; 4 lava falls on whoever has the fewest knockouts at each step of the tide; 8 it takes a life from a
-    /// victim who had more lives than the scorer; 16 the same for as many or more; 32 only from who had the most of all.
+    /// victim who had more lives than the scorer; 16 the same for as many or more; 32 only from who had the most of all; 64 everybody starts
+    /// with three lives, and never has more.
     pub fn set_live_rule(&mut self, rule: u8) {
         if let Some(live) = &mut self.state.live {
             live.rule = rule;
+            if rule & 64 != 0 {
+                for a in live.actors.iter_mut().filter(|a| a.lives > 0) {
+                    a.lives = LIVE_TRIAL_LIVES - 1;
+                }
+            }
         }
     }
 
@@ -354,7 +360,7 @@ impl Sim {
                 || rule & 16 != 0 && had >= a.lives
                 || rule & 32 != 0 && had == most && had > a.lives
             {
-                a.lives = (a.lives + 1).min(LIVE_TRIAL_LIVES);
+                a.lives = (a.lives + 1).min(LIVE_TRIAL_LIVES - (rule >> 6 & 1));
             }
             if rule & 2 != 0
                 && let Some(w) = self.state.artificers.iter_mut().find(|w| w.id == by)
