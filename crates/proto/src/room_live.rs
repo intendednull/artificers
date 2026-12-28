@@ -1812,9 +1812,11 @@ impl RoomCore {
             {
                 if let Some(outcome) = outcome {
                     out.push(Out::Send(c.id, ServerMsg::MatchEnded { outcome }));
-                } else {
+                } else if self.cfg.kind != crate::RoomKind::Relay {
                     err(out, c.id, ErrorCode::RoomNotFound);
                 }
+                // On a split let the relay player reconnect normally. The terminal
+                // Welcome + Desync distinguishes this from an individual rejection.
                 out.push(Out::Close(c.id));
                 false
             } else {

@@ -36,8 +36,12 @@ const Z_GAS: f32 = 6.0;
 /// main thread for approximately one second. The overlay is spawned during the
 /// load, but it stayed hidden until the first gas or steam, thus the
 /// compilation occurred in play and froze the game. These first draws move the
-/// compilation into the load. The shader discards each pixel while
-/// `GasParams::extra.y` is 0.0, thus these draws show nothing.
+/// compilation into the load.
+///
+/// They must draw as real gas does. With `GasParams::extra.y` at 0.0 the shader
+/// discards each pixel on its first line, and a software renderer then compiled
+/// the rest at the first real mist: a stop of 0.7 to 1.2 s in play. The textures
+/// hold no gas yet, thus the shader finds nothing to show.
 const WARMUP_FRAMES: u32 = 30;
 
 /// Gives the visibility of the overlay and the value of `GasParams::extra.y`.
@@ -48,8 +52,8 @@ fn overlay_state(has_gas: bool, warmup: u32) -> (Visibility, f32) {
     if has_gas {
         (Visibility::Inherited, 1.0)
     } else if warmup > 0 {
-        // Drawn, but each pixel is discarded: this compiles the shader only.
-        (Visibility::Inherited, 0.0)
+        // Drawn as real gas is, from textures without gas.
+        (Visibility::Inherited, 1.0)
     } else {
         (Visibility::Hidden, 0.0)
     }
@@ -147,13 +151,12 @@ impl Plugin for GasRenderPlugin {
     }
 }
 
-fn empty_gas_image(init_byte: u8, format: TextureFormat) -> Image {
-    let channels = if format == TextureFormat::Rg8Unorm {
-        2
-    } else {
-        4
-    };
-    let n = usize::from(GAS_W) * usize::from(GAS_H) * channels;
+/// Wind in x and y as [`GasFeed::pack`] writes a calm, then the density of brine and ether.
+const NO_WIND: [u8; 4] = [127, 127, 0, 0];
+
+/// A texture in which each cell holds `texel`.
+fn empty_gas_image(texel: &[u8], format: TextureFormat) -> Image {
+    let n = usize::from(GAS_W) * usize::from(GAS_H);
     let mut img = Image::new(
         Extent3d {
             width: u32::from(GAS_W),
@@ -161,7 +164,7 @@ fn empty_gas_image(init_byte: u8, format: TextureFormat) -> Image {
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        vec![init_byte; n],
+        texel.repeat(n),
         format,
         RenderAssetUsages::RENDER_WORLD,
     );
@@ -188,9 +191,9 @@ fn sync_gas_overlay(
     };
     let (w, h) = source.size();
     let dens_h = feed.dens_handle.clone().unwrap_or_else(|| {
-        let dh = images.add(empty_gas_image(0, TextureFormat::Rgba8Unorm));
-        let vh = images.add(empty_gas_image(128, TextureFormat::Rgba8Unorm));
-        feed.neutral_handle = Some(images.add(empty_gas_image(0, TextureFormat::Rg8Unorm)));
+        let dh = images.add(empty_gas_image(&[0; 4], TextureFormat::Rgba8Unorm));
+        let vh = images.add(empty_gas_image(&NO_WIND, TextureFormat::Rgba8Unorm));
+        feed.neutral_handle = Some(images.add(empty_gas_image(&[0; 2], TextureFormat::Rg8Unorm)));
         feed.dens_handle = Some(dh.clone());
         feed.vel_handle = Some(vh);
         dh
@@ -441,15 +444,17 @@ fn write_gas(
 mod tests {
     use super::*;
 
-    /// The overlay must be drawn, and show nothing, for its first frames, and
+    /// The overlay must be drawn exactly as real gas is for its first frames, and
     /// must be hidden after them, until gas occurs.
     #[test]
-    fn the_overlay_draws_nothing_for_its_first_frames_and_is_hidden_after_them() {
+    fn the_overlay_is_drawn_like_gas_for_its_first_frames_and_is_hidden_after_them() {
         let mut warmup = WARMUP_FRAMES;
         for frame in 0..WARMUP_FRAMES {
-            let (vis, active) = overlay_state(false, warmup);
-            assert_eq!(vis, Visibility::Inherited, "frame {frame} must be drawn");
-            assert_eq!(active, 0.0, "frame {frame} must show nothing");
+            assert_eq!(
+                overlay_state(false, warmup),
+                overlay_state(true, 0),
+                "frame {frame} must be drawn like gas"
+            );
             warmup = warmup.saturating_sub(1);
         }
         // The warm-up is complete.
@@ -461,6 +466,40 @@ mod tests {
             overlay_state(true, WARMUP_FRAMES),
             (Visibility::Inherited, 1.0)
         );
+    }
+
+    /// The first frames draw these textures, so what they hold must be what a world
+    /// without gas and wind uploads.
+    #[test]
+    fn the_textures_of_the_first_frames_hold_neither_gas_nor_wind() {
+        let n = usize::from(GAS_W) * usize::from(GAS_H);
+        let mut feed = GasFeed::default();
+        let still = sim::GasSnapshot {
+            w: GAS_W,
+            h: GAS_H,
+            tick: 0,
+            vx: vec![0; n],
+            vy: vec![0; n],
+            flavor: vec![0; n],
+            mist: Vec::new(),
+            neutral: vec![0; n],
+            miasma: vec![0; n],
+            brine: vec![0; n],
+            ether: vec![0; n],
+            steam: vec![0; n],
+            flame: vec![0; n],
+            gust: vec![0; n],
+        };
+        feed.pack(&still, &crate::scene::GameData::load().unwrap().tables);
+        for (texel, format, uploaded) in [
+            (&[0; 4][..], TextureFormat::Rgba8Unorm, &feed.dens_bytes),
+            (&NO_WIND[..], TextureFormat::Rgba8Unorm, &feed.vel_bytes),
+            (&[0; 2][..], TextureFormat::Rg8Unorm, &feed.neutral_bytes),
+        ] {
+            let image = empty_gas_image(texel, format);
+            assert_eq!(image.data.as_ref().unwrap().len(), n * texel.len());
+            assert_eq!(image.data.as_ref().unwrap(), uploaded);
+        }
     }
 
     #[test]

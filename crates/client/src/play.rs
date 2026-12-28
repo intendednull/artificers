@@ -3971,7 +3971,8 @@ impl ClientRooms {
                 (OnlinePhase::InRoom, SessionEvent::Desync(_)) => {
                     if let Some(lobby) = &self.lobby
                         && lobby.config.mode == MatchMode::Live
-                        && with_net(|n| n.session.lockstep().is_none()) == Some(true)
+                        && with_net(|n| !n.session.watching() && n.session.lockstep().is_none())
+                            == Some(true)
                     {
                         let room = lobby.room.clone();
                         self.close_room();
@@ -4721,6 +4722,7 @@ impl SimService for ClientSim {
 
     fn sandbox_op(&mut self, op: UiSandboxOp) {
         if !self.real {
+            self.stub.sandbox_op(op);
             return;
         }
         with_net(|n| n.sandbox_op(op));
@@ -5801,6 +5803,21 @@ pub(crate) mod tests {
             }
         }
         panic!("control never passed: {seen:?} {}", state());
+    }
+
+    /// Suites F and G run on the scripted game: the page has to hand it the Practice tools too.
+    #[test]
+    fn the_scripted_practice_answers_the_walk_switch() {
+        let mut c = Core::with_mode(Mode::Stub);
+        let walk = QaId::parse("toggle.sandbox.walk_dummies").unwrap();
+        let on = |c: &Core| c.shell.snapshot().nodes[&walk].selected;
+        click(&mut c, "station.hub.simulator");
+        click(&mut c, "btn.title.sandbox");
+        assert!(!on(&c));
+        click(&mut c, "toggle.sandbox.walk_dummies");
+        assert!(on(&c));
+        click(&mut c, "btn.sandbox.reset");
+        assert!(!on(&c));
     }
 
     #[test]
