@@ -96,7 +96,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        size: [1280x720, 667x375]
+        size: [1280x720, 667x375, 640x360]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -131,7 +131,7 @@ jobs:
           leader=()
           if [[ $SIZE != 1280x720 ]]; then leader=("${args[@]}"); fi
           nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --leader --shots pictures "${leader[@]}" | tee pictures/leader.log
-          export LIVE_MODE='Crown Hunt'
+          export LIVE_MODE='Crown Chase'
           nix develop .#browser --command node scripts/ui-walk.mjs --dist out/dist --watching --live --shots pictures "${args[@]}" | tee pictures/walk.log
       - name: Keep the views
         if: always()

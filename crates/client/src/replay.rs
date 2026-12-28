@@ -7,10 +7,14 @@ use std::sync::Arc;
 
 use net::replay::{
     CastLogHighlight, IncompatibleReplay, KeyframeBudget, MAX_REPLAY_TICKS, OpenedReplay,
-    PlaybackSpeed, ReplayContentValidator, ReplayFile, ReplayFileError, ReplayPlayer,
-    ReplaySummary, SeatSummary, compute_sim_id, encode_replay_file, open_replay,
-    validate_replay_file, validate_replay_spellbooks,
+    PlaybackSpeed, ReplayContentValidator, ReplayFile, ReplayPlayer, ReplaySummary, SeatSummary,
+    compute_sim_id, encode_replay_file, open_replay, validate_replay_file,
+    validate_replay_spellbooks,
 };
+// The code encoder is now only exercised by tests; production builds the checked code from
+// `shareable_bytes`, so keep the helper and its error type out of the non-test build.
+#[cfg(test)]
+use net::replay::ReplayFileError;
 use proto::{BlobHash, LogEntry, MatchStart, Replay, TurnHash};
 use sim::{
     ArtificerId, Outcome, SIM_VERSION, SeatId, Sim, SimEvent, Spellbook, Tables, TickStats,
@@ -216,10 +220,23 @@ fn b64url_decode(input: &str) -> Option<Vec<u8>> {
 }
 
 /// Encodes a [`ReplayFile`] into a shareable `arrp1.<base64url>` code backed by `Replay-1-core`'s
-/// canonical `ARRP` container.
+/// canonical `ARRP` container. Test-only: production builds the code from [`shareable_bytes`], the
+/// round-trip-checked encoder.
+#[cfg(test)]
 pub fn encode_replay_code(file: &ReplayFile) -> Result<String, ReplayFileError> {
     let bytes = encode_replay_file(file)?;
     Ok(format!("{REPLAY_CODE_PREFIX}.{}", b64url_encode(&bytes)))
+}
+
+/// The encoded replay bytes, but only when the game's own import would accept them: encoded
+/// within the file cap AND decoded within the 64 MiB budget by the very routine a recipient uses
+/// ([`decode_replay_bytes`]). The game offers a file or a code only when this succeeds, so an
+/// offered replay always re-opens; a match too long for the budget returns `None` (Watch Replay
+/// still works). Encodes exactly once.
+fn shareable_bytes(file: &ReplayFile) -> Option<Vec<u8>> {
+    let bytes = encode_replay_file(file).ok()?;
+    decode_replay_bytes(&bytes, &crate::play::real_catalog().tables).ok()?;
+    Some(bytes)
 }
 
 /// Decodes and validates an untrusted `arrp1.<base64url>` replay code through `Replay-1-core`'s
@@ -241,7 +258,7 @@ pub fn decode_replay_code(code: &str, tables: &Tables) -> Result<ReplayFile, Str
     decode_replay_bytes(&bytes, tables)
 }
 
-fn decode_replay_bytes(bytes: &[u8], tables: &Tables) -> Result<ReplayFile, String> {
+pub(crate) fn decode_replay_bytes(bytes: &[u8], tables: &Tables) -> Result<ReplayFile, String> {
     let mut validator = ContentReplayValidator(tables);
     // Check framing, caps, seat structure and embedded blobs before any
     // playback or display. An old module index is meaningful only to the
@@ -254,14 +271,23 @@ fn decode_replay_bytes(bytes: &[u8], tables: &Tables) -> Result<ReplayFile, Stri
     {
         validate_replay_spellbooks(&file, tables).map_err(|e| format!("Invalid replay. {e}"))?;
     }
-    // The turn player doesn't implement dynamic live-roster bundles.
-    if file.replay.log.iter().any(|e| {
-        matches!(
-            e,
-            LogEntry::Bundle { .. } | LogEntry::Ctl(proto::Ctl::SeatJoined { .. })
-        )
-    }) {
-        return Err("This viewer supports turn-based matches.".into());
+    // Turn-Based and Live Trial replays play. Dynamic live rosters (Open Session: a mid-match
+    // SeatJoined) are not supported — the player has no such join. Open-Session `OpenStart` is
+    // already refused by the file validator.
+    let dynamic_roster = file.replay.log.iter().any(|e| match e {
+        LogEntry::Ctl(c) => matches!(c, proto::Ctl::SeatJoined { .. }),
+        LogEntry::Bundle { ctl, .. } => ctl
+            .iter()
+            .any(|c| matches!(c, proto::Ctl::SeatJoined { .. })),
+        _ => false,
+    });
+    if dynamic_roster {
+        return Err("This viewer supports turn-based and Live Trial matches.".into());
+    }
+    // A live recording's bundles are contiguous from tick 0; a gap or a first tick far ahead
+    // would replay a match that never happened (the driver ignores `first_tick`). Refuse it.
+    if !proto::replay_file::live_bundles_contiguous(&file.replay.log) {
+        return Err("Invalid replay. Its recording has a gap.".into());
     }
     clean_artwork(&mut file.replay);
     Ok(file)
@@ -1386,11 +1412,16 @@ pub fn handle_replay_op(op: &ReplayOp, is_mobile: bool) -> Vec<UiAction> {
                 let Some(file) = store.export() else {
                     return Vec::new();
                 };
-                match encode_replay_code(file) {
-                    Ok(code) => vec![UiAction::ReplayExported(code)],
-                    Err(_) => vec![UiAction::ReplayImportFailed(
-                        "This match can only be watched locally.".into(),
-                    )],
+                // Offer a code only if the game's own import would accept it — the same
+                // `decode_replay_bytes` and the same 64 MiB budget a recipient uses — so a copied
+                // code always re-opens. Encode once. If it can't round-trip, open the share
+                // window to explain; Watch Replay still works.
+                match shareable_bytes(file) {
+                    Some(bytes) => vec![UiAction::ReplayExported(format!(
+                        "{REPLAY_CODE_PREFIX}.{}",
+                        b64url_encode(&bytes)
+                    ))],
+                    None => vec![UiAction::ReplayTooLongToShare],
                 }
             }
             ReplayOp::ChooseFile => {
@@ -1399,11 +1430,14 @@ pub fn handle_replay_op(op: &ReplayOp, is_mobile: bool) -> Vec<UiAction> {
                 Vec::new()
             }
             ReplayOp::DownloadFile => {
+                // Offer a file only if the game could re-open it (the same round-trip check).
+                let Some(bytes) = store.export().and_then(shareable_bytes) else {
+                    return vec![UiAction::ReplayTooLongToShare];
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let _ = &bytes;
                 #[cfg(target_arch = "wasm32")]
-                if let Some(file) = store.export()
-                    && let Ok(bytes) = encode_replay_file(file)
-                    && web::download_replay(&bytes)
-                {
+                if web::download_replay(&bytes) {
                     return vec![UiAction::ReplayDownloadStarted];
                 }
                 vec![UiAction::ReplayImportFailed(

@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export async function liveModePictures({ me, hit, until, frames, gesture, mouse, dir }) {
-  const mode = 'Crown Hunt';
+  const mode = 'Crown Chase';
   await mkdir(dir, { recursive: true });
   const picture = async name => {
     await frames(me, 12);

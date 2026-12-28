@@ -424,6 +424,9 @@ pub enum UiAction {
     ReplayFacts(Box<ReplayFacts>),
     /// Exported shareable replay code (`arrp1.<base64url>`).
     ReplayExported(String),
+    /// The replay is too long to save or share within the game's own import budget; open the
+    /// share window to explain. Watch Replay still works.
+    ReplayTooLongToShare,
     ReplayDownloadStarted,
     /// Importing a replay share code failed validation (`err.import.invalid_replay`).
     ReplayImportFailed(String),
