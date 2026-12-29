@@ -271,7 +271,7 @@ tests below with disposable profiles, muted browsers and synthetic input.
 - **Custom spellbooks across multiplayer transports.** Local Trial Lab covers the seven equal shortcuts. Recheck the same mixed delivery in relay and P2P play.
 - **Firefox and Safari.** The client lead owns running the browser and P2P scripts on these engines. The current driver uses Chromium.
 - **Long sessions**: rematches, many rooms per Machine, relay memory over hours.
-- **Other Sudden Death modes** (Rising Lava Tide reached at Round 18 in QA5; Alchemical Storm / Ceiling Collapse / Arcane Meltdown not yet live-played).
+- **Other Sudden Death modes** (Rising Lava Tide reached at Round 18 in QA5; Ceiling Collapse / Arcane Meltdown pending). The Alchemical Storm prototype pairs Easy bots in both modes with the tide using the `storm` harness example. The sealed ceiling test in `crates/content/tests/storm.rs` checks weather entry, snapshot restore and idle termination. Network and device coverage remain open.
 
 ## 3a. Customization and sharing flows (operator addendum to rule 13, 2026-12-12)
 

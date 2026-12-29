@@ -64,6 +64,31 @@ impl Sim {
         h - 1
     }
 
+    // The last embers seek the highest survivor, so diving into the chemical
+    // mix can buy time. Break equal heights with a stable seeded order.
+    fn exposed(&self) -> Option<usize> {
+        self.state
+            .artificers
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| {
+                a.standing()
+                    && a.seat != NO_SEAT
+                    && self.state.turn.removed & (1 << (a.seat & 7)) == 0
+            })
+            .min_by_key(|(_, a)| {
+                (
+                    a.centre().y,
+                    ca::cell_rng(self.state.seed, u16::from(a.id), 0),
+                )
+            })
+            .map(|(i, _)| i)
+    }
+
+    pub fn storm_target(&self) -> Option<crate::Px> {
+        self.exposed().map(|i| self.state.artificers[i].centre())
+    }
+
     pub(super) fn step_storm(&mut self, out: &mut Vec<SimEvent>) {
         let Some(age) = self.storm_ticks() else {
             return;
@@ -75,21 +100,26 @@ impl Sim {
             return;
         }
         if age >= Self::STORM_HEAT {
-            // Even a sealed cave or a fresh shield cannot outlast the last embers.
-            if age.is_multiple_of(30) || age == u16::MAX {
-                for a in &mut self.state.artificers {
-                    if a.standing() && a.seat != NO_SEAT {
-                        let loss = a.max_hp.div_ceil(8).min(a.hp);
-                        status::deal(
-                            a,
-                            loss,
-                            DamageKind::Burn,
-                            DamageCause::Contact { mat: FIRE },
-                            None,
-                            out,
-                        );
-                    }
-                }
+            // The burn reaches through a shield or sealed roof. The blast can
+            // throw the target higher, or cut a way down to shelter.
+            if (age % 60 == 59 || age == u16::MAX)
+                && let Some(i) = self.exposed()
+            {
+                let a = &mut self.state.artificers[i];
+                let p = a.centre();
+                let loss = a.max_hp.div_ceil(3).min(a.hp);
+                status::deal(
+                    a,
+                    loss,
+                    DamageKind::Burn,
+                    DamageCause::Contact { mat: FIRE },
+                    None,
+                    out,
+                );
+                self.ember_impact(
+                    p.x.clamp(0, i32::from(self.state.w.saturating_sub(1))) as u16,
+                    p.y.clamp(0, i32::from(self.state.h.saturating_sub(1))) as u16,
+                );
             }
             return;
         }
@@ -156,7 +186,13 @@ impl Sim {
             if floor > sky {
                 self.paint_cell(x, floor - 1, FIRE)
             }
-        } else if self.tables.blasts.get(usize::from(METEOR)).is_some() {
+        } else {
+            self.ember_impact(x, floor);
+        }
+    }
+
+    fn ember_impact(&mut self, x: u16, floor: u16) {
+        if self.tables.blasts.get(usize::from(METEOR)).is_some() {
             self.enqueue(ca::Effect::Explode {
                 x,
                 y: floor,
