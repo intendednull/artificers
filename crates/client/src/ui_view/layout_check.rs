@@ -1,6 +1,7 @@
 //! Lays the real view out without a window or a GPU and checks where the nodes land. A browser
 //! walk sees the few states it happens to meet. This sees every one we name.
 mod figures;
+mod in_place;
 
 use super::*;
 use crate::play::Mode;

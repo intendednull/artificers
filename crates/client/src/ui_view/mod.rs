@@ -48,7 +48,7 @@ pub use crate::shell::SafeAreaInsets;
 use self::canvas::CanvasImages;
 use self::input::{HitList, ScrollList, ScrollTarget};
 use self::theme::Theme;
-use self::view::{BaseBorder, Bind, BuildCtx, Hit, Layer, QaTag, ScrollClip, UiRoot};
+use self::view::{BaseBorder, BuildCtx, Hit, Layer, QaTag, ScrollClip, UiRoot};
 
 /// Logical design size: the view is laid out for 1280×720 and scaled to the window.
 pub const DESIGN: Vec2 = Vec2::new(1280.0, 720.0);
@@ -555,8 +555,7 @@ fn sync(
     mut images: ResMut<Assets<Image>>,
     roots: Query<Entity, With<UiRoot>>,
     tags: Query<(&QaTag, &ComputedNode, &UiGlobalTransform)>,
-    mut texts: Query<(&Bind, &mut Text)>,
-    mut fills: Query<(&Bind, &mut Node), Without<Text>>,
+    mut hud_refresh: view::HudRefresh,
     mut blueprints: Query<&mut ImageNode, With<canvas::BlueprintImage>>,
     scale: Res<UiScale>,
 ) {
@@ -744,16 +743,24 @@ fn sync(
             }
             if synced.testbox != testbox_key {
                 view::refresh(
+                    &mut commands,
+                    &theme,
                     &snap,
                     c.focus.as_ref(),
                     hud,
+                    model.dock_cooldowns(),
                     max_hp,
                     retreat_ticks,
-                    &mut texts,
-                    &mut fills,
+                    &mut hud_refresh,
                     testbox_override
                         .as_ref()
                         .map(|(id, label, value)| (id, label.as_str(), Some(value.as_str()))),
+                    || my_turn.then(|| model.hud_cast_stats()).flatten(),
+                    || {
+                        my_turn
+                            .then(|| model.hud_short_cast(view::caption_limit(snap.layout)))
+                            .flatten()
+                    },
                 );
                 synced.testbox = testbox_key;
                 synced.measure_dirty = true;
@@ -804,16 +811,24 @@ fn sync(
             }
             if !snap_same || synced.testbox != testbox_key {
                 view::refresh(
+                    &mut commands,
+                    &theme,
                     &snap,
                     c.focus.as_ref(),
                     hud,
+                    model.dock_cooldowns(),
                     max_hp,
                     retreat_ticks,
-                    &mut texts,
-                    &mut fills,
+                    &mut hud_refresh,
                     testbox_override
                         .as_ref()
                         .map(|(id, label, value)| (id, label.as_str(), Some(value.as_str()))),
+                    || my_turn.then(|| model.hud_cast_stats()).flatten(),
+                    || {
+                        my_turn
+                            .then(|| model.hud_short_cast(view::caption_limit(snap.layout)))
+                            .flatten()
+                    },
                 );
                 synced.snap = Some(std::sync::Arc::clone(&snap));
                 synced.testbox = testbox_key;
