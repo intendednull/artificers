@@ -462,6 +462,7 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
             || w.cooldowns.iter().any(|&c| c > MAX_COOLDOWN)
             || w.swift_cd > 10
             || w.stride >= FOOTSTEP_PX
+            || w.keg > super::actors::KEG_FLIGHT
             || w.jump.grace > JUMP_GRACE_TICKS
             || w.jump.early > JUMP_EARLY_TICKS
             || (w.jump.rising && !w.jump.held)

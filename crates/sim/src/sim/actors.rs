@@ -90,6 +90,10 @@ const BLAST_REACH: i32 = 12;
 /// Player impulse only. Four linked kegs must still throw someone about
 /// 100 px along the bridge when just one grain supplies the impulse.
 const POWDER_SHOVE_PCT: i64 = 250;
+/// A new keg can catch a flying player within the same half second, but the
+/// first six steps clear its own shower of sparks before another shove.
+pub(super) const KEG_FLIGHT: u8 = crate::DAMAGE_TICK as u8;
+const SPARK_STEPS: u8 = 6;
 /// Vine Grapple reel-in speed, Fx/tick (TUNE(neon)).
 const REEL_SPEED: Fx = 6 * 256;
 /// The reel ends this close to the anchor, in pixels.
@@ -174,6 +178,8 @@ pub(super) struct Artificer {
     pub stride: u16,
     /// What each kind of damage has taken in this [`crate::DAMAGE_TICK`], by [`tick_slot`].
     pub dealt: [u16; TICK_KINDS],
+    /// Remaining steps of a powder launch. Independent of the damage clock.
+    pub keg: u8,
     /// Consecutive ticks spent overlapping terrain (INV-6).
     pub stuck: u8,
     /// Vine Grapple: ticks of reel-in left (0 = not reeling) and the anchor in pixels.
@@ -209,6 +215,7 @@ impl Artificer {
             fall_top: py,
             stride: 0,
             dealt: [0; TICK_KINDS],
+            keg: 0,
             stuck: 0,
             reel: 0,
             reel_x: 0,
@@ -266,7 +273,15 @@ pub(super) fn blast_reach(b: &crate::tables::BlastProps, crater_pct: u16, share:
 
 /// Transient candidates for this physics step. The first hit sets the Blast
 /// slot, but every reaction in that same step can compete for the shove.
-pub(super) type ReactionShoves = [Option<Impulse>; super::turn::SANDBOX_MAX_ARTIFICERS];
+pub(super) type ReactionShoves = [ReactionShove; super::turn::SANDBOX_MAX_ARTIFICERS];
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct ReactionShove {
+    best: Option<(Impulse, bool)>,
+    direct: bool,
+    /// Only the initial hit opens competition to non-powder reactions too.
+    first_hit: bool,
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Impulse(i64, i64);
@@ -281,6 +296,21 @@ impl Impulse {
         let limit = i64::from(limit);
         *vx = (i64::from(*vx) + self.0).clamp(-limit, limit) as Fx;
         *vy = (i64::from(*vy) + self.1).clamp(-limit, limit) as Fx;
+    }
+
+    /// A keg throws up and away even if the grain was above the player's
+    /// centre. Limit the sideways speed so there is time to see the arc.
+    fn throw(self, w: &mut Artificer) {
+        const SIDE: i64 = 9 * 256 / 2;
+        const MIN_LIFT: Fx = 9 * 256 / 2;
+        const MAX_LIFT: Fx = 6 * 256;
+        let across = self.0.clamp(-SIDE, SIDE);
+        if across * i64::from(w.vx) < 0 {
+            w.vx = 0;
+        }
+        Self(across, self.1).launch(w);
+        w.vy = w.vy.clamp(-MAX_LIFT, -MIN_LIFT);
+        w.keg = KEG_FLIGHT;
     }
 
     fn launch(self, w: &mut Artificer) {
@@ -434,12 +464,20 @@ impl Sim {
     /// or deep pile (never loose/falling embers, ash, or sand raining through the air, Q4-8 /
     /// Juice-2).
     pub(super) fn artificer_blocks(&self, x: i32, y: i32) -> bool {
+        self.blocks_motion(x, y, false)
+    }
+
+    fn blocks_motion(&self, x: i32, y: i32, launched: bool) -> bool {
         let Some(m) = self.cell_mat(x, y) else {
             return false;
         };
         match self.info(m).phase {
             Phase::Solid => !self.is_thin_nonblocking_solid(x, y),
             Phase::Powder => {
+                // Ember is the only igniting powder. It still burns on contact.
+                if launched && self.info_tags(m).contains(crate::tables::MatTags::IGNITER) {
+                    return false;
+                }
                 let mut depth = 0;
                 for k in 1..=8 {
                     match self.cell_mat(x, y + k) {
@@ -461,10 +499,14 @@ impl Sim {
     /// bounds for artificers: below the top edge, and between the side edges unless
     /// [`SIDE_EDGES_RING_OUT`]. Below the bottom edge is open (the abyss).
     pub(super) fn free(&self, px: i32, py: i32) -> bool {
+        self.free_for_motion(px, py, false)
+    }
+
+    fn free_for_motion(&self, px: i32, py: i32, launched: bool) -> bool {
         if py < 0 || (!SIDE_EDGES_RING_OUT && (px < 0 || px + W > i32::from(self.state.w))) {
             return false;
         }
-        (py..py + H).all(|y| (px..px + W).all(|x| !self.artificer_blocks(x, y)))
+        (py..py + H).all(|y| (px..px + W).all(|x| !self.blocks_motion(x, y, launched)))
     }
 
     /// The hitbox at top-left `(px, py)` overlaps a blocking `Solid`-phase cell (INV-6).
@@ -584,10 +626,14 @@ impl Sim {
     }
 
     fn support(&self, px: i32, py: i32) -> Option<MatId> {
+        self.support_for_motion(px, py, false)
+    }
+
+    fn support_for_motion(&self, px: i32, py: i32, launched: bool) -> Option<MatId> {
         let y = py + H;
         core::iter::once(px + W / 2)
             .chain(px..px + W)
-            .find(|&x| self.artificer_blocks(x, y))
+            .find(|&x| self.blocks_motion(x, y, launched))
             .and_then(|x| self.cell_mat(x, y))
     }
 
@@ -821,9 +867,13 @@ impl Sim {
         }
         let (mut px, mut py) = w.px();
 
+        let launched = w.keg > KEG_FLIGHT - SPARK_STEPS;
+        w.keg = w.keg.saturating_sub(1);
+        let free = |x, y| self.free_for_motion(x, y, launched);
+        let support = |x, y| self.support_for_motion(x, y, launched);
         // Buried (sand poured in, a painted wall, a crust setting round it): lift out, bounded
         // (INV-6).
-        if !self.free(px, py) {
+        if !free(px, py) {
             match self.unstick(px, py) {
                 Some((nx, ny)) => {
                     if nx != px {
@@ -853,7 +903,7 @@ impl Sim {
             w.stuck = 0;
         }
 
-        let grounded = self.support(px, py).is_some();
+        let grounded = support(px, py).is_some();
         let submerged = self.liquid_cells(px, py) * 2 >= W * H;
         // Ground that formed under a falling body since its last step.
         if grounded && !w.grounded && w.vy > 0 && w.reel == 0 && !submerged {
@@ -974,10 +1024,10 @@ impl Sim {
         let mut walked = 0u16;
         let mut blocked_x = false;
         for _ in 0..steps.abs() {
-            if self.free(px + s, py) {
+            if free(px + s, py) {
                 px += s;
             } else if let Some(k) = (1..=STEP_UP).find(|&k| {
-                (grounded || w.vy >= 0) && self.free(px + s, py - k) && self.free(px, py - k)
+                (grounded || w.vy >= 0) && free(px + s, py - k) && free(px, py - k)
             }) {
                 px += s;
                 py -= k;
@@ -1007,9 +1057,9 @@ impl Sim {
         if grounded
             && dir != 0
             && w.vy == 0
-            && self.support(px, py).is_none()
-            && let Some(k) = (1..=STEP_UP).find(|&k| self.support(px, py + k).is_some())
-            && self.free(px, py + k)
+            && support(px, py).is_none()
+            && let Some(k) = (1..=STEP_UP).find(|&k| support(px, py + k).is_some())
+            && free(px, py + k)
         {
             py += k;
             w.y = (py << 8) | (w.y & 0xFF);
@@ -1021,7 +1071,7 @@ impl Sim {
         let s = steps.signum();
         let mut blocked_y = false;
         for _ in 0..steps.abs() {
-            if self.free(px, py + s) {
+            if free(px, py + s) {
                 py += s;
             } else {
                 blocked_y = true;
@@ -1033,7 +1083,7 @@ impl Sim {
         }
         // A fall can also end exactly on the ground, with nothing left to block.
         let down = s > 0 || w.vy > 0;
-        let touched = down && !grounded && w.reel == 0 && self.support(px, py).is_some();
+        let touched = down && !grounded && w.reel == 0 && support(px, py).is_some();
         if blocked_y || touched {
             let landing = down && !grounded;
             let speed = u16::try_from(w.vy.max(0)).unwrap_or(u16::MAX);
@@ -1046,7 +1096,7 @@ impl Sim {
             w.y = ny;
         }
 
-        let now_grounded = self.support(px, py).is_some();
+        let now_grounded = support(px, py).is_some();
         if now_grounded || submerged {
             w.fall_top = py;
             w.jump.airborne = false;
@@ -1162,24 +1212,28 @@ impl Sim {
             let dvy = mag * i64::from(uy) / dd - mag * 60 / 100;
             Some((fall, Impulse(dvx, dvy)))
         };
+        let powder = Some(blast) == t.flags.chain_blast;
         for (w, candidate) in self.state.artificers.iter_mut().zip(shoves) {
-            // A spent slot with no candidate was spent in an earlier step.
-            if !w.alive || (chain && w.dealt[BLAST_SLOT] > 0 && candidate.is_none()) {
+            // Only another powder wave can bat a flying player on. It gets no
+            // new damage allowance, even if it comes from a different player.
+            let repeat = powder && !w.grounded && (1..=KEG_FLIGHT - SPARK_STEPS).contains(&w.keg);
+            if !w.alive || (chain && w.dealt[BLAST_SLOT] > 0 && !candidate.first_hit && !repeat) {
                 continue;
             }
             let c = w.centre();
             if let Some((fall, mut kick)) = impulse(c.x - x, c.y - y) {
                 if chain {
+                    candidate.first_hit |= w.dealt[BLAST_SLOT] == 0;
                     // A lone powder shove has to carry a keg. Scale the player's
                     // impulse only. Bodies still get the original per-grain push.
-                    if Some(blast) == t.flags.chain_blast {
+                    if powder {
                         kick = Impulse(
                             kick.0 * POWDER_SHOVE_PCT / 100,
                             kick.1 * POWDER_SHOVE_PCT / 100,
                         );
                     }
-                    if candidate.is_none_or(|old| kick.strength() > old.strength()) {
-                        *candidate = Some(kick);
+                    if candidate.best.is_none_or(|(old, _)| kick.strength() > old.strength()) {
+                        candidate.best = Some((kick, powder));
                     }
                     // Equal flat damage, credited to the first reaction in reach.
                     // See reaction_blasts_share_one_flat_hit.
@@ -1193,6 +1247,7 @@ impl Sim {
                         out,
                     );
                 } else {
+                    candidate.direct = true;
                     kick.launch(w);
                     let base = i64::from(blast_damage(b.damage, power_pct, share));
                     let dmg = (base * i64::from(fall) + reach64 - 1) / reach64;
@@ -1220,8 +1275,14 @@ impl Sim {
     /// effects loop, so the largest impulse wins before the speed clamp.
     pub(super) fn launch_reactions(&mut self, shoves: ReactionShoves) {
         for (w, shove) in self.state.artificers.iter_mut().zip(shoves) {
-            if let Some(kick) = shove {
-                kick.launch(w);
+            if let Some((kick, powder)) = shove.best {
+                // A direct blast and its powder payload already have a combined
+                // impulse. Preserve it and the contact with the liquids it laid.
+                if powder && !shove.direct {
+                    kick.throw(w);
+                } else {
+                    kick.launch(w);
+                }
             }
         }
     }
