@@ -1,7 +1,32 @@
 [
   {
     "story": "short",
-    "run": 52418021535,
-    "commit": "c11629b67ffb8aa518cad805ca9fe6a293f7cd05"
+    "run": 52423612508,
+    "commit": "e7c433ad5282e1686ae94e877c5f41a01fd887dd"
+  },
+  {
+    "story": "mill",
+    "run": 52423612508,
+    "commit": "e7c433ad5282e1686ae94e877c5f41a01fd887dd"
+  },
+  {
+    "story": "turns",
+    "run": 52423612508,
+    "commit": "e7c433ad5282e1686ae94e877c5f41a01fd887dd"
+  },
+  {
+    "story": "crown",
+    "run": 52423612508,
+    "commit": "e7c433ad5282e1686ae94e877c5f41a01fd887dd"
+  },
+  {
+    "story": "normal",
+    "run": 52423612508,
+    "commit": "e7c433ad5282e1686ae94e877c5f41a01fd887dd"
+  },
+  {
+    "story": "waiting",
+    "run": 52423612508,
+    "commit": "e7c433ad5282e1686ae94e877c5f41a01fd887dd"
   }
 ]

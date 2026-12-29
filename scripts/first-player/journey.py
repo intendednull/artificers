@@ -34,10 +34,17 @@ def sizes(p,size):
     w,h,side=size
     p.send(op='viewport',w=w,h=h);p.send(op='cutouts',side=side,bottom=16);p.send(op='wait',ms=500)
 def read_ui(p):
-    return js(p,"""(() => {let s=window.__artificers_ui.snapshot();if(typeof s==='string')s=JSON.parse(s);return Object.fromEntries(Object.entries(s.nodes).filter(([k])=>/^(btn.post|readout.post|list.post|badge.post|panel.post|readout.replay|panel.replay|err\\.|btn.create|btn.party|toast|station|hud.banner|hud.toast|btn.hud.spell|btn.hud.utility)/.test(k)).map(([k,v])=>[k,[v.label,v.value,v.error_text,v.bounds&&[v.bounds.x,v.bounds.y,v.bounds.w,v.bounds.h].map(Math.round)]]))})()""") or {}
+    return js(p,"""(() => {let s=window.__artificers_ui.snapshot();if(typeof s==='string')s=JSON.parse(s);return Object.fromEntries(Object.entries(s.nodes).filter(([k])=>/^(modal.post_match|btn.replay|slider.replay|btn.post|readout.post|list.post|badge.post|panel.post|readout.replay|panel.replay|err\\.|btn.create|btn.party|toast|station|hud.banner|hud.toast|btn.hud.spell|btn.hud.utility)/.test(k)).map(([k,v])=>[k,[v.label,v.value,v.error_text,v.bounds&&[v.bounds.x,v.bounds.y,v.bounds.w,v.bounds.h].map(Math.round)]]))})()""") or {}
 def record(p,tag):
     u=read_ui(p)
     p.shot(tag)
+    modal=u.get("modal.post_match")
+    if modal and modal[3]:
+        x,y,w,h=modal[3]
+        for k,v in u.items():
+            if k.startswith('btn.post.') and v[3]:
+                l,t,a,b=v[3]
+                if l<x-1 or t<y-1 or l+a>x+w+1 or t+b>y+h+1:p.problem('footer outside frame '+tag+' '+k)
     tell(p.name,tag,nodes=u)
     return u
 def waitpost(p,limit=120):
@@ -60,6 +67,10 @@ def replay(p,tag,seek=False):
     if not p.until(lambda h,u:any(x in u.get('readout.replay.status',{}).get('value','') for x in ('Finished','Verified','Different','Incomplete')),300):
         p.problem('did not finish '+tag)
     record(p,tag+'-end')
+    if p.touch:
+        for size in [small,medium]:
+            sizes(p,size)
+            record(p,tag+'-timeline-'+str(size[0]))
     if 'btn.replay.toggle_log' in p.nodes():
         if 'panel.replay.cast_log' not in p.nodes():p.click('btn.replay.toggle_log')
         p.send(op='wait',ms=600); record(p,tag+'-log')
@@ -88,6 +99,9 @@ def check_end(p,tag,mode):
     u=record(p,tag);save(p,tag)
     tell(p.name,'final state',**state(p))
     if mode==MODE and 'panel.post.cast_log' in u:
+        if not p.touch and u.get('panel.post.cast_log',[0]*4)[3]:
+            p.send(op='scroll',at='panel.post.cast_log',dy=115)
+            p.shot(tag+'-scrolled')
         lines=(u['panel.post.cast_log'][1] or '').splitlines()
         tell(p.name,'credited',rows=[x for x in lines if ' KO' in x])
     if mode!=MODE and 'readout.post.why' in u:p.problem('unexpected reason')

@@ -56,7 +56,7 @@ def match(mode,arena,bots,turns=False):
             replay(p,'own-replay',True)
     if over(host):
         if desk:
-            run_parallel(lambda:watch_again(host),lambda:replay_three(ada),lambda:replay_three(nina))
+            run_parallel(lambda:watch_again(host),lambda:watch_again(ada),lambda:watch_again(nina))
         elif mode==MODE:run_parallel(lambda:replay_three(host),lambda:watch_again(ada),lambda:watch_again(nina))
         else:host.click('btn.post.watch_replay');replay(host,'immediate')
     done(*pages)
