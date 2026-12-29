@@ -780,6 +780,40 @@ mod tests {
     }
 
     #[test]
+    fn phones_explain_a_wholly_indirect_score_without_inventing_a_cast() {
+        let mut m = UiModel::new(Arc::new(Catalog::stub()), 42);
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        m.screen = Screen::Match { sandbox: false };
+        let mut cast = sample_entry(60, 0, false, 0, 0);
+        cast.damage = 0;
+        let row = |name: &str, team, env_damage| crate::PostMatchRow {
+            name: name.into(),
+            team: sim::TeamId(team),
+            survived_ticks: 120,
+            damage_dealt: 0,
+            env_damage,
+            self_damage: 6,
+            kos: 0,
+            stolen: 0,
+        };
+        let _ = m.update(UiAction::MatchOver(Box::new(PostMatchFacts {
+            gave_up: false,
+            why: None,
+            outcome: Some(sim::Outcome::Draw),
+            rows: vec![row("Ash", 0, 70), row("Bo", 1, 36)],
+            highlight: None,
+            cast_log: vec![cast.clone()],
+            has_replay: false,
+        })));
+        let view = m.view();
+        let panel = &view.nodes[&ids::PANEL_POST_CAST_LOG.id()];
+        assert!(panel.label.contains("106 indirect in scores"));
+        assert!(panel.label.contains("without a known cast"));
+        assert_eq!(panel.value, Some(cast.format_line()));
+        assert_eq!(m.replay.post_cast_log, [cast]);
+    }
+
+    #[test]
     fn cast_log_filters_all_highlights_and_me() {
         let entries = vec![
             sample_entry(60, 0, false, 0, 1),  // local ordinary

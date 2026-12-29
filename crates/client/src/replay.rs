@@ -2543,6 +2543,12 @@ mod tests {
         tick(&mut log, &[cast(1)]);
         tick(&mut log, &[&[cast(2)], &plank[..]].concat());
         assert_eq!(rows(&log), [(1, 5, 1), (2, 0, 0), (1, 0, 0), (2, 0, 0)]);
+        // The first cast is filed. Neither the hit nor the later knockout may
+        // leak through its line to a viewer who has only seen the cast.
+        for (at, damage, kos) in [(5, 5, 1), (2, 0, 0), (4, 5, 0), (5, 5, 1)] {
+            let lines = log.visible_window(&t, at);
+            assert_eq!((lines[0].damage, lines[0].knockouts), (damage, kos));
+        }
         // Nobody had hurt them in the next life, so nobody gets that one.
         tick(&mut log, &plank);
         assert_eq!(rows(&log).iter().map(|r| r.2).sum::<u8>(), 1);
@@ -2555,6 +2561,58 @@ mod tests {
         assert_eq!(rows(&log).iter().map(|r| r.2).sum::<u8>(), 1);
         log.flush(&t);
         assert_eq!(rows(&log), [(1, 5, 1), (2, 0, 0), (1, 5, 0), (2, 0, 0)]);
+    }
+
+    #[test]
+    fn a_turn_shows_each_knockout_only_when_it_happened_even_after_filing() {
+        let t = crate::play::real_catalog().tables.clone();
+        let mut init = sim::MatchInit::duel(42, &t);
+        let mut third = init.seats[1].clone();
+        third.team = sim::TeamId(2);
+        init.seats.push(third);
+        init.level.spawns.push((384, 200));
+        let mut sim = Sim::new(t.clone(), &init).unwrap();
+        let mut log = CastLogRecorder::new(vec![], vec![], vec![]);
+        let mut tick = |log: &mut CastLogRecorder, events: &[SimEvent]| {
+            sim.tick(TickInput::default(), &mut Vec::new());
+            log.observe(&t, &sim, events);
+        };
+        let at = sim::Px { x: 1, y: 2 };
+        tick(
+            &mut log,
+            &[SimEvent::Cast {
+                artificer: ArtificerId(0),
+                slot: 0,
+                aim: 0,
+                power: 80,
+            }],
+        );
+        tick(
+            &mut log,
+            &[SimEvent::RingOut {
+                artificer: ArtificerId(1),
+                at,
+            }],
+        );
+        tick(
+            &mut log,
+            &[SimEvent::Knockout {
+                artificer: ArtificerId(2),
+                at,
+            }],
+        );
+        for filed in [false, true] {
+            if filed {
+                log.flush(&t);
+            }
+            for (at, n) in [(3, 2), (1, 0), (2, 1), (3, 2)] {
+                let rows = log.visible_window(&t, at);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].knockouts, n);
+                assert_eq!(rows[0].is_highlight(), n > 0);
+            }
+            assert_eq!(log.snapshot(&t)[0].knockouts, 2);
+        }
     }
 
     #[test]
