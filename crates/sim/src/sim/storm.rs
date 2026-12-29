@@ -1,34 +1,98 @@
-//! Prototype, CD §1.4. The two finales are mutually exclusive. Reuse the
-//! snapshotted rise counter for elapsed storm ticks, never the tide height.
+//! CD §1.4. The forecast is derived from the same round and world clock as
+//! the strikes. There are no extra timers to synchronise or restore.
 use super::{Sim, actors::NO_SEAT, ca, status};
-use crate::{Calamity, DamageCause, DamageKind, MatId, MatchMode, Phase, SimEvent};
-
-// Prototype bindings to materials.ron and blasts.ron, pending authored properties.
-const ACID: MatId = MatId(17);
-const OIL: MatId = MatId(16);
-const EMBER: MatId = MatId(11);
-const FIRE: MatId = MatId(26);
-const CURRENT: MatId = MatId(27);
-const METEOR: u8 = 5;
+use crate::{
+    Calamity, DamageCause, DamageKind, MatId, MatchMode, Phase, SimEvent, StormCue,
+    tables::{CalamityProps, StormProps},
+};
 
 impl Sim {
     pub const STORM_WARNING: u16 = 180;
     pub const STORM_BAND: u16 = 420;
     pub const STORM_HEAT: u16 = Self::STORM_WARNING + 6 * Self::STORM_BAND;
 
+    pub fn storm_props(&self) -> Option<StormProps> {
+        if self.state.config.sudden_death.calamity != Some(Calamity::AlchemicalStorm) {
+            return None;
+        }
+        match self.tables.calamity(Calamity::AlchemicalStorm) {
+            Some(CalamityProps::AlchemicalStorm(p)) => Some(*p),
+            _ => None,
+        }
+    }
+
+    pub(super) fn live_warning_tick(&self) -> u32 {
+        let w = self.state.w;
+        let Some(p) = self.storm_props() else {
+            return super::live::live_sd_params(w).0;
+        };
+        let tier = if w <= 640 {
+            0
+        } else if w <= 896 {
+            1
+        } else {
+            2
+        };
+        u32::from(p.live_seconds[tier]) * crate::TICKS_PER_SECOND
+    }
+
+    pub(super) fn warn_turn_storm(&mut self, out: &mut Vec<SimEvent>) {
+        let s = &self.state;
+        if s.config.mode != MatchMode::Sandbox
+            && s.config.mode != MatchMode::Live
+            && self.storm_props().is_some()
+            && !s.turn.sudden_death
+            && s.turn.round >= s.config.sudden_death.start_round.saturating_sub(1)
+        {
+            let round = s.turn.round;
+            self.state.turn.sudden_death = true;
+            out.push(SimEvent::SuddenDeath { round });
+        }
+    }
+
+    /// Position in the weather sequence. Live advances one tick at a time.
+    /// Each turn plays an equal opening slice of its round's band. A long
+    /// flight, a long aim or an early pass cannot change another seat's share.
     pub fn storm_ticks(&self) -> Option<u16> {
         let s = &self.state;
-        (s.config.mode != MatchMode::Sandbox
-            && s.turn.sudden_death
-            && s.config.sudden_death.calamity == Some(Calamity::AlchemicalStorm))
-        .then_some(s.turn.tide_round)
+        if !s.turn.sudden_death || s.config.mode == MatchMode::Sandbox {
+            return None;
+        }
+        self.storm_props()?;
+        if s.config.mode == MatchMode::Live {
+            return Some(
+                u16::try_from(s.tick.saturating_sub(self.live_warning_tick() + 1))
+                    .unwrap_or(u16::MAX),
+            );
+        }
+        let first = s.config.sudden_death.start_round.max(2);
+        if s.turn.round < first {
+            return Some(0);
+        }
+        let band = (s.turn.round - first).min(6);
+        Some(
+            Self::STORM_WARNING
+                + band * Self::STORM_BAND
+                + s.turn.world.min(crate::WORLD_TICKS_PER_TURN),
+        )
+    }
+
+    /// Visible at the start of every turn, including the full round
+    /// before the first drop.
+    pub fn storm_turn_intro(&self) -> bool {
+        self.state.config.mode != MatchMode::Live
+            && self.state.turn.phase == crate::TurnPhase::TurnIntro
     }
 
     /// The same seeded lanes for the warning and hit. Each spans one
     /// quarter of the map. The second pass shifts the entire pattern.
     pub fn storm_lane(&self, beat: u16) -> u16 {
         let width = self.state.w.max(1);
-        let key = ca::tick_key(self.state.seed, u32::from(beat), 0x5241_494e);
+        let key = ca::tick_key(
+            self.state.seed,
+            u32::from(beat),
+            0x5241_494e ^ (u64::from(self.state.turn.turn) << 32),
+        );
         let offset = (key as u16) % (width / 4).max(1);
         (width / 4) * (beat % 4) + offset
     }
@@ -93,50 +157,79 @@ impl Sim {
         let Some(age) = self.storm_ticks() else {
             return;
         };
-        self.state.turn.tide_round = age.saturating_add(1);
-        if age < Self::STORM_WARNING
-            || (self.state.config.mode != MatchMode::Live && self.match_decided())
+        let Some(props) = self.storm_props() else {
+            return;
+        };
+        let live = self.state.config.mode == MatchMode::Live;
+        if !live
+            && (self.stands
+                || self.state.turn.world >= crate::WORLD_TICKS_PER_TURN
+                || self.match_decided())
         {
             return;
+        }
+        if age < Self::STORM_WARNING {
+            return;
+        }
+        let elapsed = age - Self::STORM_WARNING;
+        let band = elapsed / Self::STORM_BAND;
+        let within = elapsed % Self::STORM_BAND;
+        if within == 0
+            && (live || self.state.turn.done.count_ones() == 1)
+            && age <= Self::STORM_HEAT
+        {
+            self.stats.storm_cue = Some(match band {
+                0 | 3 => StormCue::Acid,
+                1 | 4 => StormCue::Oil,
+                2 | 5 => StormCue::Embers,
+                _ => StormCue::Highest,
+            });
         }
         if age >= Self::STORM_HEAT {
             // The burn reaches through a shield or sealed roof. The blast can
             // throw the target higher, or cut a way down to shelter.
-            if (age % 60 == 59 || age == u16::MAX)
-                && let Some(i) = self.exposed()
+            if (if live {
+                age % 60 == 59 || age == u16::MAX
+            } else {
+                within == 90
+            }) && let Some(i) = self.exposed()
             {
                 let a = &mut self.state.artificers[i];
                 let p = a.centre();
-                let loss = a.max_hp.div_ceil(3).min(a.hp);
-                status::deal(
-                    a,
-                    loss,
-                    DamageKind::Burn,
-                    DamageCause::Contact { mat: FIRE },
-                    None,
-                    out,
-                );
+                let loss = a.max_hp.div_ceil(props.lethal_hits.max(1)).min(a.hp);
+                status::deal(a, loss, DamageKind::Burn, DamageCause::Storm, None, out);
                 self.ember_impact(
+                    props,
+                    out,
                     p.x.clamp(0, i32::from(self.state.w.saturating_sub(1))) as u16,
                     p.y.clamp(0, i32::from(self.state.h.saturating_sub(1))) as u16,
                 );
             }
             return;
         }
-        let elapsed = age - Self::STORM_WARNING;
-        let band = elapsed / Self::STORM_BAND;
         let phase = band % 3;
-        let within = elapsed % Self::STORM_BAND;
         let (width, height) = self.size();
         if width == 0 || height == 0 {
             return;
         }
-        if within.is_multiple_of(if band < 3 { 9 } else { 6 }) {
-            let key = ca::tick_key(self.state.seed, u32::from(elapsed), 0x534b_5921);
+        let interval = props
+            .rain_period
+            .saturating_sub(if band < 3 { 0 } else { 3 })
+            .max(6);
+        if within.is_multiple_of(if live {
+            interval
+        } else {
+            interval.saturating_mul(2)
+        }) {
+            let key = ca::tick_key(
+                self.state.seed,
+                u32::from(elapsed),
+                0x534b_5921 ^ (u64::from(self.state.turn.turn) << 32),
+            );
             let mat = match phase {
-                0 => ACID,
-                1 => OIL,
-                _ => EMBER,
+                0 => props.acid,
+                1 => props.oil,
+                _ => props.ember,
             };
             // Short broken streaks. Never overwrite a roof or a player-built dam.
             for lane in (0..width).step_by(40) {
@@ -151,7 +244,7 @@ impl Sim {
                         if self.state.cells[self.idx(x, y)].mat != MatId::AIR {
                             break;
                         }
-                        self.paint_cell(x, y, mat);
+                        self.weather_cell(x, y, mat);
                     }
                 }
             }
@@ -162,21 +255,25 @@ impl Sim {
         let x = self.storm_lane(elapsed / 105);
         let floor = self.storm_surface(x);
         if phase == 1 {
+            self.stats.storm_cue = Some(StormCue::Lightning);
             let sky = self.sky(x);
             for y in sky..floor {
                 if self.state.cells[self.idx(x, y)].mat == MatId::AIR {
-                    self.paint_cell(x, y, CURRENT)
+                    self.weather_cell(x, y, props.current)
                 }
             }
             for a in &mut self.state.artificers {
                 let p = a.centre();
-                if a.standing() && p.x.abs_diff(i32::from(x)) <= 14 && p.y <= i32::from(floor) + 6 {
+                if a.standing()
+                    && p.x.abs_diff(i32::from(x)) <= u32::from(props.bolt_radius)
+                    && p.y <= i32::from(floor) + 6
+                {
                     status::hurt(
                         &self.tables,
                         a,
-                        42,
+                        props.bolt_damage,
                         DamageKind::Shock,
-                        DamageCause::Arc,
+                        DamageCause::Storm,
                         None,
                         out,
                     );
@@ -184,26 +281,47 @@ impl Sim {
             }
             // A bolt sets the neighbouring fuel alight without erasing the struck pool.
             if floor > sky {
-                self.paint_cell(x, floor - 1, FIRE)
+                self.weather_cell(x, floor - 1, props.fire)
             }
         } else {
-            self.ember_impact(x, floor);
+            self.ember_impact(props, out, x, floor);
         }
     }
 
-    fn ember_impact(&mut self, x: u16, floor: u16) {
-        if self.tables.blasts.get(usize::from(METEOR)).is_some() {
-            self.enqueue(ca::Effect::Explode {
-                x,
-                y: floor,
-                blast: METEOR,
-                impulse_pct: 130,
-                power_pct: 150,
-                crater_pct: 130,
-                share: (0, 1),
-                by: NO_SEAT,
-                chain: false,
-            });
+    fn weather_cell(&mut self, x: u16, y: u16, mat: MatId) {
+        if self.tables.mat(mat).is_none() || mat == MatId::AIR {
+            return;
+        }
+        let key = ca::tick_key(self.state.seed, self.state.tick, 0x0050_4149_4E54);
+        let mut drop = self.new_cell(mat, ca::cell_rng(key, x, y));
+        drop.flags.insert(crate::CellFlags::STORM);
+        self.put(x, y, drop);
+    }
+
+    // At most one direct strike, on this world tick. A queued explosion
+    // could be deferred past the end of the turn and land during aim.
+    fn ember_impact(&mut self, p: StormProps, out: &mut Vec<SimEvent>, x: u16, y: u16) {
+        let tables = self.tables.clone();
+        if let Some(cont) = self.explode(&tables, x, y, p.meteor, 130, NO_SEAT, out) {
+            self.enqueue(cont)
+        }
+        let start = out.len();
+        self.blast_actors(
+            (x, y),
+            p.meteor,
+            130,
+            p.meteor_power,
+            130,
+            (0, 1),
+            NO_SEAT,
+            false,
+            &mut super::actors::ReactionShoves::default(),
+            out,
+        );
+        for event in &mut out[start..] {
+            if let SimEvent::Damage { cause, .. } = event {
+                *cause = DamageCause::Storm
+            }
         }
     }
 }

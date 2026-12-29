@@ -274,7 +274,7 @@ impl Sim {
                 occupied |= 1u8 << s;
             }
         }
-        let (sd_start, _) = live_sd_params(self.state.w);
+        let sd_start = self.live_warning_tick();
         let mut live = LiveState {
             kind,
             lab_walk: false,

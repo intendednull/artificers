@@ -1,6 +1,13 @@
-// Sudden-death calamities (CD §1.4). Phase 1 ships Rising Lava Tide only.
+// Sudden-death calamities (CD §1.4). Rising Lava Tide is the default.
 // (CD: "or Acid on Ice/Metal maps" needs a per-level choice; not modelled yet.)
 [
   // The tide burns at its own rate, whatever pooled Lava does: it has to end the match.
   LavaTide(rise_px: 14, mat: Lava, warning_rounds: 1, per_tick: 15),
+  // Live warning in seconds on S/M/L, then 3s to shelter. In turns the
+  // warning and each band get one full round. Period in world ticks.
+  AlchemicalStorm(
+    acid: Acid, oil: Oil, ember: Ember, fire: Fire, current: Electricity,
+    meteor: "meteor", live_seconds: (50, 58, 65), rain_period: 9,
+    bolt_radius: 14, bolt_damage: 42, meteor_power: 150, lethal_hits: 3,
+  ),
 ]

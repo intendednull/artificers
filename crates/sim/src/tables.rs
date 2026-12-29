@@ -43,7 +43,7 @@ pub struct Tables {
     /// What the `BURNING` and `CHARGED` cell flags stand in for (tech §2.3).
     pub flags: FlagRules,
     /// Sudden-death parameters (`content/calamities.ron`), at most one row per [`Calamity`].
-    /// A calamity with no row is unavailable (Phase 1 ships only `LavaTide`).
+    /// A calamity with no row is unavailable.
     pub calamities: Vec<CalamityProps>,
     /// Audio class names (`content/sfx.ron`); index = [`SfxClass`], at most
     /// [`crate::TickStats::CLASSES`]. In the tables (and so in `content_hash`) so the audio
@@ -514,11 +514,29 @@ pub struct BlastProps {
     pub shatter: bool,
 }
 
+/// Sky materials, timing and impact strength of the Alchemical Storm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StormProps {
+    pub acid: MatId,
+    pub oil: MatId,
+    pub ember: MatId,
+    pub fire: MatId,
+    pub current: MatId,
+    pub meteor: u8,
+    pub live_seconds: [u16; 3],
+    pub rain_period: u16,
+    pub bolt_radius: u16,
+    pub bolt_damage: u16,
+    pub meteor_power: u16,
+    pub lethal_hits: u16,
+}
+
 /// Parameters of one sudden-death calamity (CD §1.4), run by the director at `TurnResolve`.
 ///
 /// Closed like [`Calamity`]: a variant per calamity, its numbers open in data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CalamityProps {
+    AlchemicalStorm(StormProps),
     /// Rising Lava Tide: a bottom plane of real `mat` cells rises `rise_px` rows per round.
     LavaTide {
         rise_px: u16,
@@ -533,6 +551,7 @@ pub enum CalamityProps {
 impl CalamityProps {
     pub const fn calamity(&self) -> Calamity {
         match self {
+            Self::AlchemicalStorm(_) => Calamity::AlchemicalStorm,
             CalamityProps::LavaTide { .. } => Calamity::LavaTide,
         }
     }

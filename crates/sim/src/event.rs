@@ -77,6 +77,8 @@ pub enum DamageCause {
     Slam,
     /// A descending structure caught the player below it.
     Crush,
+    /// Direct weather contact, lightning, meteor splash or the final barrage.
+    Storm,
 }
 
 /// Why an input was ignored (tech §2.2 rule 7, §5.3). Every peer rejects identically.
@@ -264,9 +266,20 @@ pub struct ContactStat {
     pub y_sum: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StormCue {
+    Acid,
+    Oil,
+    Embers,
+    Highest,
+    Lightning,
+}
+
 /// Per-tick counters by audio class (tech §2.6). Reset at the start of every tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TickStats {
+    /// One-shot audio cues, independent of the number of cells moving.
+    pub storm_cue: Option<StormCue>,
     pub classes: [SfxStat; TickStats::CLASSES],
     /// Number of chunks the automaton stepped this tick (perf and QA telemetry).
     pub awake_chunks: u16,

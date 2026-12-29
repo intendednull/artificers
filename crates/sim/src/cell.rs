@@ -32,6 +32,8 @@ bitflags::bitflags! {
         const CHARGED = 1 << 2;
         /// Tombstone decal pixel: the client draws the skin colour over it (tech §3.6).
         const DECAL   = 1 << 3;
+        /// Weather origin follows a drop as it moves. A new material gets its own origin.
+        const STORM = 1 << 4;
     }
 }
 

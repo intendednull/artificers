@@ -152,9 +152,7 @@ impl Sim {
     /// has fewer is asked of the lives before the tick, for everybody: two leaders who knock each other out
     /// were level when they did, so neither takes anything.
     fn take_leaders_lives(&mut self, fresh: &[u8], out: &mut Vec<SimEvent>) {
-        // In the final barrage a life must leave play, even if two leaders
-        // would otherwise keep trading the same life back and forth.
-        if !self.leader_rule() || self.storm_ticks().is_some_and(|t| t >= Self::STORM_HEAT) {
+        if !self.leader_rule() {
             return;
         }
         let before: Vec<(u8, u8)> = (self.state.artificers.iter())
@@ -214,7 +212,7 @@ impl Sim {
         {
             return None;
         }
-        let (start, _) = super::live::live_sd_params(self.state.w);
+        let start = self.live_warning_tick();
         Some(start.saturating_sub(self.state.tick))
     }
 
@@ -1021,15 +1019,6 @@ mod tests {
         knock_out(sim, victim);
         step_all(sim, &mut out);
         (lives(sim), taken(&out))
-    }
-
-    #[test]
-    fn final_storm_spends_a_life_even_when_the_leader_falls() {
-        let mut sim = trial(&[3, 1, 2]);
-        sim.state.config.sudden_death.calamity = Some(crate::Calamity::AlchemicalStorm);
-        sim.state.turn.sudden_death = true;
-        sim.state.turn.tide_round = Sim::STORM_HEAT;
-        assert_eq!(knock(&mut sim, 0, 1, 0), (vec![2, 1, 2], vec![]));
     }
 
     #[test]

@@ -23,12 +23,21 @@ fn main() {
         .skip(1)
         .map(|x| x.parse().unwrap())
         .collect();
+    // A third argument requests ordinary Live trials, alternating 4/6 seats.
+    // 1 = standard, 2 = Crown Hunt. This set isolates the timing experiment.
+    let suite = args.get(2).copied().unwrap_or_default();
     let (tables, books) = harness::play::content().unwrap();
     let levels = content::builtin::levels().unwrap();
     for seed in args[0]..args[0] + args[1] {
-        let live = seed % 2 == 1;
+        let live = suite != 0 || seed % 2 == 1;
         let big = seed / 2 % 10 == 0;
-        let n = if big { 6 } else { [2, 4, 6][seed / 2 % 3] };
+        let n = if big {
+            6
+        } else if suite != 0 {
+            4 + 2 * (seed % 2)
+        } else {
+            [2, 4, 6][seed / 2 % 3]
+        };
         let maps: Vec<_> = levels
             .iter()
             .filter(|(_, l)| l.meta.spawns.len() >= n && (l.w == 1024) == big)
@@ -48,7 +57,14 @@ fn main() {
             } else {
                 MatchMode::FreeForAll
             };
-            cfg.hp = if seed / 4 % 2 == 0 { 120 } else { 400 };
+            if suite == 2 {
+                cfg.live_rules = sim::LiveRules::Leader;
+            }
+            cfg.hp = if suite != 0 || seed / 4 % 2 == 0 {
+                120
+            } else {
+                400
+            };
             cfg.wind = level.meta.wind();
             cfg.gravity = level.meta.gravity().unwrap();
             cfg.sudden_death.start_round = if cfg.hp == 120 { 8 } else { 1 };
@@ -71,6 +87,8 @@ fn main() {
                 })
                 .collect();
             let mut events = vec![];
+            let mut strikes = 0;
+            let mut steals = 0;
             let mut inputs = vec![TickInput::default(); n];
             let mut damage = [0u64; 8];
             let mut kos = [0u32; 8];
@@ -109,6 +127,15 @@ fn main() {
                 for e in &events {
                     match e {
                         SimEvent::Damage { amount, .. } => damage[p] += u64::from(*amount),
+                        SimEvent::LifeTaken { .. } if p > 0 => steals += 1,
+                        SimEvent::Explosion { .. }
+                            if p == 4
+                                && sim
+                                    .storm_ticks()
+                                    .is_some_and(|age| (age - Sim::STORM_WARNING) % 105 == 91) =>
+                        {
+                            strikes += 1
+                        }
                         SimEvent::Knockout { .. } | SimEvent::RingOut { .. } => kos[p] += 1,
                         _ => {}
                     }
@@ -125,7 +152,7 @@ fn main() {
             });
             println!(
                 "{}",
-                json!({"seed":seed,"live":live,"storm":storm,"map":map,"w":level.w,"n":n,"hp":cfg.hp,"winner":winner,"ticks":ticks,"damage":damage,"kos":kos,"p99_us":p99,"peak_us":peak,"at":slow,"round":sim.turn().round})
+                json!({"suite":suite,"meteors":strikes,"steals":steals,"seed":seed,"live":live,"storm":storm,"map":map,"w":level.w,"n":n,"hp":cfg.hp,"winner":winner,"ticks":ticks,"damage":damage,"kos":kos,"p99_us":p99,"peak_us":peak,"at":slow,"round":sim.turn().round})
             );
         }
     }
