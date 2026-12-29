@@ -1507,8 +1507,11 @@ mod tests {
             sim.paint_cell((x + W) as u16, (y + dy) as u16, ember);
             sim.paint_cell((x - 1) as u16, (y + dy) as u16, powder);
         }
+        // A one- to three-pixel post is normally passable.
         for dy in -24..H {
-            sim.paint_cell((x + W + 7) as u16, (y + dy) as u16, stone);
+            for dx in 7..11 {
+                sim.paint_cell((x + W + dx) as u16, (y + dy) as u16, stone);
+            }
         }
         assert!(!sim.free(x, y));
         assert!(sim.free_for_motion(x, y, true));
