@@ -235,7 +235,7 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
     if (finalTide) {
       const {enableReducedFlash} = await import('./final-tide.mjs');
       await enableReducedFlash(guest, until);
-    } else if (!ownBody && !newcomer && !stallProxy) {
+    } else if (!ownBody && !newcomer && !stallProxy && !process.env.STORM_WALK) {
       // For Neon: the lobby with bots and an LLM Harness Slot showing its (masked) claim token.
       for (let i = 0; i < 3; i++) {
         await host.click('btn.lobby.add_bot');

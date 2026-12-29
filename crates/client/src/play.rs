@@ -24,6 +24,8 @@
 //! The stub services are still selectable (`Mode::Stub`): the browser walker resets to them for
 //! the scripted suites A–F, and to `Mode::Real` for the real-match suite.
 
+#[path = "../../harness/examples/storm_trail.rs"]
+mod storm_trail;
 mod catch_up;
 pub(crate) mod credit;
 pub(crate) mod live;
@@ -3382,6 +3384,7 @@ impl Net {
     }
 
     fn observe_json(&mut self, detail: &str) -> Result<Value, String> {
+        if detail=="storm-trail" {return Ok(json!(storm_trail::trail()));}
         let detail = match detail.trim().trim_matches('"') {
             "" | "brief" => Detail::Brief,
             "standard" => Detail::Standard,

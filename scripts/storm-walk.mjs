@@ -36,6 +36,14 @@ export async function walkStorm({ui, send, evaluate, runStep, synced, shotDir}) 
     {expect: {screen: 'screen.match_hud', modals: []}},
   ]) await runStep(step);
 
+  if (process.env.STORM_TRAIL) {
+    const {readFile} = await import('node:fs/promises');
+    const native = JSON.parse(await readFile(process.env.STORM_TRAIL, 'utf8'));
+    const web = await evaluate("window.__artificers_game.observe('storm-trail')");
+    console.log('Comparing', native.length, 'native and', web?.length, 'browser frames');
+    assert.deepEqual(web, native);
+    console.log('Native and browser trails match');
+  }
   const warnings = new Map([['Next: acid rain','01-acid'], ['Next: oil and lightning','02-oil'],
     ['Next: ember meteors','04-embers'], ['The sky picks the highest','06-highest']]);
   let passed = -1;
