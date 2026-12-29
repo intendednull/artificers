@@ -72,8 +72,40 @@ pub(super) fn render(
     let top = ctx.compact().then(|| TopRow::plan(snap, size.x));
     let cap = (size.y - 2. * pad).min(770.);
     let width = (size.x - 2. * pad).min(1360.);
-    let cavern =
-        ((cap - if compact { 90. } else { 146. }) * 4. / 3.).clamp(155., width.max(376.) * 0.46);
+    // On low phones the rule sits over the cavern. Both rows can then show
+    // their price and wait even when the example or its damage takes two lines.
+    let low = compact && size.y < 390.;
+    let overhead = if low {
+        166.
+    } else if compact {
+        90.
+    } else {
+        146.
+    };
+    let cavern = ((cap - overhead) * 4. / 3.).clamp(155., width.max(376.) * 0.46);
+    let rule = |pane: &mut ChildSpawnerCommands| {
+        let mut desc = pane.spawn((
+            Text::new(pair.rule.clone()),
+            t.body_font_px(if low {
+                11.
+            } else if compact {
+                12.5
+            } else {
+                17.
+            }),
+            TextColor(t.ash),
+            TextLayout::justify(Justify::Center),
+            Node {
+                align_self: AlignSelf::Center,
+                flex_shrink: 0.,
+                max_width: Val::Percent(100.),
+                ..default()
+            },
+        ));
+        if let Some(layer) = layer {
+            desc.insert((QaTag(READOUT_COMBO_RULE.id()), layer));
+        }
+    };
     let draw = |row: &mut ChildSpawnerCommands, key: FixedId| {
         if let Some(n) = snap.nodes.get(&key.id()) {
             widget(row, ctx, &key.id(), n, layer);
@@ -126,7 +158,9 @@ pub(super) fn render(
                     });
                     // Keep Feedback in the row. A centered overlay covers
                     // the My spell control on short landscape screens.
-                    hideout::inline_feedback_pill(header, ctx, snap, layer);
+                    if size.x >= 480. {
+                        hideout::inline_feedback_pill(header, ctx, snap, layer);
+                    }
                     draw(header, BTN_COMBO_MINE);
                     draw(header, BTN_SHARE_SPELL);
                     let party = snap.nodes.get(&BTN_PARTY_OPEN.id());
@@ -179,20 +213,8 @@ pub(super) fn render(
                                 }
                                 draw(top, BTN_COMBO_NEXT);
                             });
-                            let mut desc = left.spawn((
-                                Text::new(pair.rule.clone()),
-                                t.body_font_px(if compact { 12.5 } else { 17. }),
-                                TextColor(t.ash),
-                                TextLayout::justify(Justify::Center),
-                                Node {
-                                    align_self: AlignSelf::Center,
-                                    flex_shrink: 0.,
-                                    max_width: Val::Percent(100.),
-                                    ..default()
-                                },
-                            ));
-                            if let Some(layer) = layer {
-                                desc.insert((QaTag(READOUT_COMBO_RULE.id()), layer));
+                            if !low {
+                                rule(left);
                             }
                             for (i, key) in [BTN_COMBO_A, BTN_COMBO_B].into_iter().enumerate() {
                                 choice(
@@ -217,6 +239,9 @@ pub(super) fn render(
                             ..default()
                         })
                         .with_children(|right| {
+                            if low {
+                                rule(right);
+                            }
                             let id = CANVAS_CRAFT_TESTBOX.id();
                             spawn_forge_compact_testbox(
                                 right,
@@ -267,7 +292,14 @@ fn choice(
     let t = ctx.theme;
     let gap = if compact { 4. } else { 10. };
     let edge = Color::NONE;
-    let tile = if compact { 32.0 } else { 48.0 };
+    let short = compact && ctx.usable_viewport().y < 345.;
+    let tile = if short {
+        22.
+    } else if compact {
+        32.
+    } else {
+        48.
+    };
     let mut frame = row.spawn((
         Node {
             flex_direction: FlexDirection::Row,
@@ -396,12 +428,12 @@ fn choice(
                                         })),
                                     Node {
                                         width: Val::Px(if compact {
-                                            tile - 10.
+                                            tile - if short { 6. } else { 10. }
                                         } else {
                                             tile - 4.
                                         }),
                                         height: Val::Px(if compact {
-                                            tile - 10.
+                                            tile - if short { 6. } else { 10. }
                                         } else {
                                             tile - 4.
                                         }),
@@ -430,7 +462,13 @@ fn choice(
             });
             body.spawn((
                 Text::new(n.label.clone()),
-                t.body_font_px(if compact { 13. } else { 20. }),
+                t.body_font_px(if short {
+                    11.
+                } else if compact {
+                    13.
+                } else {
+                    20.
+                }),
                 TextLayout::justify(Justify::Center),
                 TextColor(if n.selected {
                     t.brass_bright

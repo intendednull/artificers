@@ -12,6 +12,10 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**Runic Anvil on short phones.** Open Swift and drag one rune past another. The targets must stay put until release,
+then Swift should close and the moved rune should be selected. Check Paint icon before and after, rename a book
+without leaving the field, and read the price and wait on both cards in Try combos. Repeat with side cutouts.
+
 **Six-seat Crown Hunt.** With the reason, highlight and a long cast log, the summary buttons
 used to sit below the frame on desktop. Check both player and watcher on The Powder Mill.
 At 667×375 with 44 px side cutouts, seek to the end and check that 100% clears Restart.

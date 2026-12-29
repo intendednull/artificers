@@ -325,11 +325,13 @@ impl UiModel {
             groups[dst].start
         };
         let w = self.forge.spell;
-        if src != dst
+        if span.start != to
             && let Some((spell, _)) = self.edit_book().slot_mut(w)
         {
             let runes: Vec<_> = spell.0.drain(span).collect();
             spell.0.splice(to..to, runes);
+            // Commit the new selection on drop. While dragging, keep every target in place.
+            self.forge.util_open = false;
             self.focus_rune(to);
         }
     }
