@@ -1,23 +1,17 @@
 [
   {
-    "story": "forge0",
-    "commit": "2db8f394eb20c81212856cd233c5597622798970",
-    "run": 52445064583
+    "story": "desktop",
+    "commit": "c8833a635a506a1821030bd7f3685f83123718fb",
+    "run": 52454182331
   },
   {
-    "story": "forge1",
-    "commit": "2db8f394eb20c81212856cd233c5597622798970",
-    "run": 52445064583
+    "story": "phone",
+    "commit": "c8833a635a506a1821030bd7f3685f83123718fb",
+    "run": 52454182331
   },
   {
-    "story": "forge2",
-    "commit": "2db8f394eb20c81212856cd233c5597622798970",
-    "run": 52445064583
-  },
-  {
-    "story": "stale",
-    "commit": "2db8f394eb20c81212856cd233c5597622798970",
-    "run": 52445064583,
-    "old": 52446216146
+    "story": "small",
+    "commit": "c8833a635a506a1821030bd7f3685f83123718fb",
+    "run": 52454182331
   }
 ]

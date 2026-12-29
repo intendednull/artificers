@@ -78,7 +78,9 @@ jobs:
           STORY: ${{ matrix.play.story }}
         run: |
           chmod +x out/relay
-          if [[ "$STORY" == direct ]]; then
+          if [[ "$STORY" == desktop || "$STORY" == phone || "$STORY" == small ]]; then
+            nix develop .#browser --command bash scripts/first-player/return.sh films "$STORY" | tee play.txt
+          elif [[ "$STORY" == direct ]]; then
             nix develop .#browser --command bash scripts/first-player/current.sh | tee play.txt
           else
             if [[ "$STORY" == archive ]]; then
