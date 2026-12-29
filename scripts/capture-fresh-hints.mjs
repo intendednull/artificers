@@ -314,10 +314,10 @@ async function capturePhoneGrowth(tag, baseUrl, display, outDir) {
     const fGrown = join(outDir, `case2-phone-growth-${tag}-grown.png`);
     await page.shot(fGrown);
 
-    // Overflow the 360px screen with 60 watchers -> shortens after wrapping with "...".
-    const huge = Array.from({ length: 60 }, (_, i) => `WatcherName${String(i + 1).padStart(2, '0')}`);
+    // Overflow the 360px screen with 90 watchers -> shortens after wrapping with "...".
+    const huge = Array.from({ length: 90 }, (_, i) => `WatcherName${String(i + 1).padStart(2, '0')}`);
     await page.ui('act', { Watchers: huge });
-    await page.synced(8);
+    await page.synced(10);
     const fOverflow = join(outDir, `case2-phone-growth-${tag}-overflow.png`);
     await page.shot(fOverflow);
     await page.touch('touchEnd', []);
@@ -345,7 +345,7 @@ async function captureAnvil2560(tag, baseUrl, display, outDir) {
     await page.on('screen.spellcraft');
     await page.synced(4);
 
-    await page.ui('act', 'LateReturn');
+    await page.ui('act', '"LateReturn"');
     await page.ui('act', {
       ReplayImportFailed: 'Not a valid replay code (expected arrp1.… container)',
     });
@@ -353,6 +353,10 @@ async function captureAnvil2560(tag, baseUrl, display, outDir) {
     await page.synced(8);
 
     const snap = await page.ui('snapshot');
+    const toastIds = Object.keys(snap.nodes).filter((id) => id.startsWith('toast.'));
+    if (toastIds.length !== 3) {
+      throw Error(`anvil-2560x1080-${tag}: expected 3 active toasts, got ${toastIds.join(', ')}`);
+    }
     const toasts = Object.entries(snap.nodes)
       .filter(([id, n]) => id.startsWith('toast.') && n.bounds)
       .map(([id, n]) => ({ id, bounds: n.bounds }));
