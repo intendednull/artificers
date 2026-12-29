@@ -420,15 +420,13 @@ impl WorldSource {
         if age >= Sim::STORM_HEAT {
             let x = i32::from(lane);
             let y = i32::from(floor);
-            if y > 0 {
+            if y > 0 && (!turns || age <= Sim::STORM_HEAT + 90) {
                 let head = if turns {
                     i32::from((age - Sim::STORM_HEAT).min(90)) * y / 90
                 } else {
                     i32::from(age % 60) * y / 60
                 };
-                if !turns || age <= Sim::STORM_HEAT + 90 {
-                    warning_edges(rect, x, y, 12, true);
-                }
+                warning_edges(rect, x, y, 12, true);
                 rect(x - 2, 0, 5, y, [255, 73, 20, 90]);
                 rect(x - 4, head - 11, 9, 12, [255, 114, 21, 220]);
                 rect(x - 2, head - 4, 5, 7, [255, 238, 161, 255]);
@@ -874,10 +872,8 @@ fn storm_frame(sim: &Sim) -> Option<StormFrame> {
         }
     } else if !(elapsed / Sim::STORM_BAND).is_multiple_of(3) {
         f.floor = sim.storm_surface(lane);
-        if elapsed / Sim::STORM_BAND % 3 == 2
-            && let Some(b) = sim.tables().blasts.get(usize::from(props.meteor))
-        {
-            f.radius = b.radius.saturating_mul(13) / 10;
+        if elapsed / Sim::STORM_BAND % 3 == 2 {
+            f.radius = sim.storm_meteor_reach()?;
         }
     }
     Some(f)

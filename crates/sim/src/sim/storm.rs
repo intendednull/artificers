@@ -21,6 +21,15 @@ impl Sim {
         }
     }
 
+    /// The distance to the outer edge of the shockwave, beyond its crater.
+    pub fn storm_meteor_reach(&self) -> Option<u16> {
+        let blast = self
+            .tables
+            .blasts
+            .get(usize::from(self.storm_props()?.meteor))?;
+        u16::try_from(super::actors::blast_reach(blast, 130, 1)).ok()
+    }
+
     pub(super) fn live_warning_tick(&self) -> u32 {
         let w = self.state.w;
         let Some(p) = self.storm_props() else {
