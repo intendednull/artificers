@@ -5,6 +5,8 @@
 //! it jump. The first real cast ends it for good on this device. Drawing only: it never holds
 //! the input or the turn.
 
+mod stop;
+
 use bevy::prelude::*;
 
 use crate::camera::CameraRig;
@@ -248,6 +250,7 @@ impl Plugin for CastHintPlugin {
                     .before(crate::respawn_pick::pick),
                 // The damage strips reserve the current hint rectangle.
                 say.after(GameSet::Camera).before(GameSet::Sprites),
+                stop::show.after(say).before(GameSet::Sprites),
             ),
         );
     }
@@ -375,6 +378,7 @@ fn say(
     mut commands: Commands,
     mut hint: ResMut<CastHint>,
     clock: Res<SimClock>,
+    world: (Res<crate::scene::WorldSource>, Res<crate::scene::GameData>),
     actors: Res<Actors>,
     rig: Res<CameraRig>,
     pointer: Res<Pointer>,
@@ -478,10 +482,24 @@ fn say(
             let tip = (in_match && first_round && !hint.has_hit)
                 .then(|| {
                     let w = &actors.artificers[me];
+                    let seat = w.seat?;
+                    let (other, start) = hint.first.starts.iter().find(|(s, _)| *s != seat)?;
+                    let rival = actors
+                        .artificers
+                        .iter()
+                        .find(|a| a.alive && a.seat == Some(*other))?;
+                    if !stop::still_there(*start, rival.pos) {
+                        return None;
+                    }
                     let fresh = || lobby_tip(&actors.books);
                     let (of, armed) = (actors.match_generation, input.armed_slot());
-                    let tip = hint.first.tip(of, w.seat?, armed, w.pos, fresh);
-                    tip.map(str::to_owned)
+                    let tip = hint.first.tip(of, seat, armed, w.pos, fresh)?;
+                    if tip.ends_with(": straight at them")
+                        && !stop::clear(w.pos, rival.pos, &world.0, &world.1.tables)
+                    {
+                        return None;
+                    }
+                    Some(tip.to_owned())
                 })
                 .flatten();
             let how = (!hint.known).then(|| words(&hand, pulling));

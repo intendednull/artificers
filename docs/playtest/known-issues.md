@@ -12,6 +12,11 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**Copy and save notices.** In both Anvils and the Wardrobe, copy and immediately close the share window.
+Check Mirror, the last inks and the test cavern on phones. A long notice in a desktop match must clear the dock
+and the first cast hint. In a six-seat Powder Mill match on a phone, look for the player behind the fifth health
+reading. Numbers that move onto the bar must leave the lives visible, then return when the character moves away.
+
 **Item Anvil.** At 640×360 with 59 px side cutouts and 16 px below, open Paint icon, clear the picture and pick the last colour.
 Draw down the left edge. The canvas should stay in place as the count reaches 16. Undo once and check that the stroke disappears.
 Try the seventh custom ink, the last template and Apply to draft. Repeat at 568×320 and 667×375.
@@ -24,6 +29,11 @@ without leaving the field, and read the price and wait on both cards in Try comb
 points in the scores. Check the log heading against the sum across players, including any indirect
 hits already on cast lines. Seek back from a stolen life to before the knockout. Check All and
 Highlights, then play through again. The knockout and stolen life should arrive together once.
+
+**First shots.** Check that a wall or a displaced rival retires the opening advice. The cross
+belongs at the first projectile's terrain impact and the plate on the incoming side when free.
+After a knockout check a phone pick in both Live modes. The suggestion must go on a tap or
+a change to its footing. Keep the outline inside the safe area. It once passed the selection test without being registered in the plugin.
 
 **First visit.** A swipe from (84, 280) to (34, 260) on a 667×375 phone opened the Wardrobe.
 Check that a tap still opens it and the swipe stays in the Lab. In Quick Duel the solo player

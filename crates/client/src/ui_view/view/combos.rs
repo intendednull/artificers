@@ -279,6 +279,9 @@ pub(super) fn render(
                                         TextColor(t.cyan),
                                         TextLayout::justify(Justify::Center),
                                     ));
+                                    if layer.is_some() {
+                                        caption_notices(help, t, snap);
+                                    }
                                 });
                         });
                 });

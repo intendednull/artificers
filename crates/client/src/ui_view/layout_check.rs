@@ -42,9 +42,13 @@ pub(crate) fn phone(size: Vec2, safe: SafeAreaInsets) -> App {
     .add_systems(Update, (scale_to_window, sync, joystick::update).chain())
     .add_systems(
         PostUpdate,
-        (notices::place, measure)
+        (notices::place, roster::clear_health, measure)
             .chain()
-            .after(UiSystems::PostLayout),
+            .after(UiSystems::PostLayout)
+            // Measure only after both the hit order and inherited
+            // visibility reflect newly opened menus and tooltips.
+            .after(UiSystems::Stack)
+            .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
     )
     .add_systems(Last, digits::draw);
     let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
@@ -1093,8 +1097,14 @@ fn match_messages(
                 continue;
             };
             if !phone_size {
-                if notice.y < 560 {
-                    wrong.insert(format!("{what}: desktop notice moved to {notice:?}"));
+                for (key, r) in &bounds {
+                    if (key.as_str().starts_with("btn.hud.") || key.as_str().starts_with("hud."))
+                        && overlap(notice, *r)
+                    {
+                        wrong.insert(format!(
+                            "{what}: desktop notice {notice:?} covers {key} {r:?}"
+                        ));
+                    }
                 }
                 continue;
             }
@@ -3552,6 +3562,192 @@ fn open_phone_anvil(size: Vec2, safe: SafeAreaInsets) -> App {
         app.update();
     }
     app
+}
+
+#[test]
+fn editor_notices_clear_every_ink_and_tool_after_close() {
+    let mut errors = BTreeSet::new();
+    for (size, safe) in anvil_phones().chain([(
+        Vec2::new(640., 360.),
+        SafeAreaInsets {
+            left: 59.,
+            right: 59.,
+            bottom: 16.,
+            ..default()
+        },
+    )]) {
+        for wardrobe in [false, true] {
+            let mut c = core::Core::with_mode(Mode::Real);
+            c.manual_clock = true;
+            c.safe_area = safe;
+            c.layout_override = Some(LayoutMode::CompactTouch);
+            c.shell.model.set_layout(LayoutMode::CompactTouch);
+            let keys = if wardrobe {
+                [
+                    ids::STATION_HUB_CUSTOMIZE,
+                    ids::BTN_WARDROBE_EDIT,
+                    ids::BTN_WARDROBE_EXPORT,
+                ]
+            } else {
+                [
+                    ids::STATION_HUB_CRAFTING,
+                    ids::BTN_CRAFT_PAINT_ITEM,
+                    ids::BTN_ANVIL_EXPORT,
+                ]
+            };
+            for key in keys
+                .into_iter()
+                .chain([ids::BTN_SHARE_COPY, ids::BTN_SHARE_CLOSE])
+            {
+                if key == ids::BTN_SHARE_COPY {
+                    c.tick(2200);
+                }
+                c.act(UiAction::Click(key.id()));
+            }
+            core::with(|slot| *slot = c);
+            let mut app = phone(size, safe);
+            for stage in 0..if wardrobe { 2 } else { 4 } {
+                let id = if stage % 2 == 0 {
+                    ids::TOAST_SHARE_COPIED
+                } else {
+                    ids::TOAST_PROFILE_NOTICE
+                }
+                .id();
+                core::with(|c| {
+                    if stage == 2 {
+                        c.act(UiAction::Click(ids::BTN_ANVIL_SAVE.id()));
+                    }
+                    if stage % 2 == 1 {
+                        c.act(UiAction::Profile(ui::ProfileEvent::Notice(
+                            "Session only · Back up in Settings / Profile".into(),
+                        )));
+                    }
+                });
+                for _ in 0..3 {
+                    app.update();
+                }
+                core::with(|c| {
+                    let snap = c.shell.snapshot_arc();
+                    let what =
+                        format!("{size} cut {} wardrobe {wardrobe} stage {stage}", safe.left);
+                    assert!(snap.nodes.contains_key(&id), "{what}: no {id}");
+                    let Some(&toast) = c.bounds.get(&id) else {
+                        errors.insert(format!("{what}: no visible {id}"));
+                        return;
+                    };
+                    if toast.x < safe.left as i32
+                        || toast.x + toast.w > (size.x - safe.right) as i32
+                        || toast.y < 0
+                        || toast.y + toast.h > (size.y - safe.bottom) as i32
+                        || toast.h < 11
+                    {
+                        errors.insert(format!("{what}: {id} clipped {toast:?}"));
+                    }
+                    for (other, &r) in &c.bounds {
+                        if !matches!(
+                            snap.nodes[other].role,
+                            Role::Screen
+                                | Role::Modal
+                                | Role::Toast
+                                | Role::Readout
+                                | Role::Badge
+                                | Role::Error
+                                | Role::Panel
+                                | Role::Meter
+                        ) && overlap(toast, r)
+                        {
+                            errors.insert(format!("{what} {id} over {other}"));
+                        }
+                    }
+                });
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+fn phone_health_digits_leave_room_for_a_player_and_come_back() {
+    use crate::game::{Actors, stand_ins};
+    for (count, live) in [(2, false), (6, false), (2, true), (6, true)] {
+        let size = Vec2::new(568., 320.);
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.manual_clock = true;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        let mut f = c.shell.model.hud_facts().clone();
+        for n in 2..count {
+            let mut w = f.artificers[1].clone();
+            w.id = sim::ArtificerId(n);
+            w.seat = Some(sim::SeatId(n));
+            f.artificers.push(w);
+        }
+        if live {
+            f.phase = Some(sim::TurnPhase::Sandbox);
+            f.live = Some(HudLive {
+                lives: 3,
+                ..default()
+            });
+            for w in &mut f.artificers {
+                w.lives = Some(3);
+            }
+        }
+        c.shell.model.update(UiAction::HudFacts(Box::new(f)));
+        core::with(|slot| *slot = c);
+        let mut app = phone(size, default());
+        let mut actors = Actors::default();
+        actors.size = (568, 320);
+        app.insert_resource(crate::camera::CameraRig::for_test(Vec2::ZERO, 1., size))
+            .insert_resource(actors);
+        for _ in 0..3 {
+            app.update();
+        }
+        let (tag, original) = core::with(|c| {
+            c.bounds
+                .iter()
+                .filter(|(id, _)| id.as_str().ends_with(".hp"))
+                .max_by_key(|(_, r)| r.y)
+                .map(|(id, b)| (id.clone(), *b))
+                .unwrap()
+        });
+        let (x, y) = (original.x + original.w / 2, original.y + original.h / 2);
+        app.world_mut().resource_mut::<Actors>().artificers =
+            stand_ins(&[(x as u16, (y + 6) as u16)]);
+        let player = ui::Rect {
+            x: x - 11,
+            y: y - 18,
+            w: 22,
+            h: 36,
+        };
+        for _ in 0..3 {
+            app.update();
+        }
+        core::with(|c| {
+            let r = c.bounds[&tag];
+            assert!(
+                !overlap(r, player)
+                    && r.w >= original.w
+                    && r.y == original.y - if live { 3 } else { 0 },
+                "{tag}: {r:?} over {player:?}"
+            );
+            if live {
+                let lives: Vec<_> = c
+                    .bounds
+                    .iter()
+                    .filter(|(k, _)| k.as_str().ends_with(".lives"))
+                    .collect();
+                assert_eq!(lives.len(), usize::from(count));
+                for (_, b) in lives {
+                    assert!(!overlap(*b, r), "{tag}: HP {r:?} covers lives {b:?}");
+                }
+            }
+        });
+        app.world_mut().resource_mut::<Actors>().artificers.clear();
+        for _ in 0..3 {
+            app.update();
+        }
+        core::with(|c| assert_eq!(c.bounds[&tag], original));
+    }
 }
 
 #[test]

@@ -58,6 +58,8 @@ pub enum Hit {
     Node(QaId),
     /// A row of an open select dropdown.
     Option { select: QaId, option: String },
+    /// Local shortcuts through the standard Quick Duel setup.
+    Solo { live: bool },
     /// View-only controls of the open map selector.
     ArenaPage {
         label: &'static str,
@@ -848,6 +850,80 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
     format!("{head}…")
 }
 
+/// A phone editor can be full of adjacent tap targets. Use the existing
+/// caption space, without changing the layout on either side of a stroke.
+fn editor_notice(snap: &UiSnapshot) -> bool {
+    use ui::ids::*;
+    snap.layout == LayoutMode::CompactTouch
+        && (snap.nodes.contains_key(&TOAST_SHARE_COPIED.id())
+            || snap.nodes.contains_key(&TOAST_PROFILE_NOTICE.id()))
+        && match snap.open_modals.last() {
+            Some(id) => *id == MODAL_ANVIL.id(),
+            None => {
+                snap.active_screen.as_str() == "screen.spellcraft"
+                    || snap.nodes.contains_key(&BTN_WARDROBE_CANCEL.id())
+            }
+        }
+}
+
+fn caption_notices(row: &mut ChildSpawnerCommands, t: &Theme, snap: &UiSnapshot) {
+    if !editor_notice(snap) {
+        return;
+    }
+    row.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::ZERO,
+            top: Val::ZERO,
+            width: Val::Percent(100.),
+            height: Val::Percent(100.),
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        BackgroundColor(t.slate_panel),
+        ZIndex(50),
+    ))
+    .with_children(|strip| {
+        strip
+            .spawn((
+                Node {
+                    width: Val::Percent(100.),
+                    flex_direction: FlexDirection::Column,
+                    align_self: AlignSelf::FlexStart,
+                    flex_shrink: 0.,
+                    ..default()
+                },
+                super::notices::Stack::Editor,
+            ))
+            .with_children(|lines| {
+                for (id, n) in snap
+                    .nodes
+                    .iter()
+                    .filter(|(id, _)| id.as_str().starts_with("toast."))
+                {
+                    lines.spawn((
+                        Node {
+                            width: Val::Percent(100.),
+                            flex_shrink: 0.,
+                            ..default()
+                        },
+                        Text::new(value_text(id, n)),
+                        t.body_font_px(11.),
+                        bevy::text::LineHeight::Px(14.),
+                        TextColor(t.brass_bright),
+                        TextLayout::justify(Justify::Center),
+                        QaTag(id.clone()),
+                        Layer(4),
+                        Bind {
+                            id: id.clone(),
+                            part: Part::Value,
+                        },
+                    ));
+                }
+            });
+    });
+}
+
 /// Spawns the whole tree for `snap` (and, under a modal, a dimmed copy of the screen behind).
 pub fn build(
     commands: &mut Commands,
@@ -941,7 +1017,7 @@ pub fn build(
                     .filter(|(id, _)| id.as_str().starts_with("toast."))
                     .filter(|(id, _)| !in_the_lab || **id != ui::ids::TOAST_LOBBY_OUTDATED.id())
                     .collect();
-                if !toasts.is_empty() {
+                if !toasts.is_empty() && !editor_notice(snap) {
                     let mut tr = region_node(&layout::TOASTS);
                     if compact {
                         tr.top = Val::Auto;
@@ -950,17 +1026,17 @@ pub fn build(
                         tr.left = Val::Percent(4.0);
                         tr.width = Val::Percent(92.0);
                     }
-                    let in_match = compact
-                        && snap.active_screen.as_str() == "screen.match_hud"
+                    let in_match = snap.active_screen.as_str() == "screen.match_hud"
                         && snap.open_modals.is_empty()
-                        && !snap
-                            .nodes
-                            .contains_key(&ui::ids::BTN_PRACTICE_RETURN_LAB.id());
+                        && (!compact
+                            || !snap
+                                .nodes
+                                .contains_key(&ui::ids::BTN_PRACTICE_RETURN_LAB.id()));
                     if in_match {
                         tr.top = Val::Px(44.);
                         tr.bottom = Val::Auto;
                         // With many cards the list can reach all the way down to the controls.
-                        if ctx.hud.artificers.len() > 2 {
+                        if compact && ctx.hud.artificers.len() > 2 {
                             tr.left = Val::Px(TOP_PILL_LEFT);
                             tr.right = Val::Px(6.);
                             tr.width = Val::Auto;
@@ -968,8 +1044,9 @@ pub fn build(
                     }
                     let mut group = frame.spawn((tr, ZIndex(50)));
                     if in_match {
-                        group.insert(super::notices::Stack {
-                            watching: snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id()),
+                        group.insert(super::notices::Stack::Match {
+                            watching: compact
+                                && snap.nodes.contains_key(&ui::ids::BTN_HUD_LEAVE.id()),
                         });
                     }
                     group.with_children(|r| {
@@ -1236,7 +1313,7 @@ fn screen_layer(root: &mut ChildSpawnerCommands, ctx: &BuildCtx, snap: &UiSnapsh
                 rnode.width = Val::Auto;
             }
             let mut e = s.spawn(rnode);
-            if compact && live && is_match && r.name != "world" {
+            if live && is_match && r.name != "world" {
                 e.insert(super::notices::Region(r.name));
             }
             if r.name == "party_follow" {
@@ -3757,6 +3834,9 @@ fn spawn_forge_right_compact(
                 },
             ));
         }
+        if live.is_some() {
+            caption_notices(bar, t, snap);
+        }
     });
 }
 
@@ -5664,11 +5744,25 @@ fn spawn_artificer_row(
 
             if let Some((hp_id, hp_node)) = hp_item {
                 let mut e = stats.spawn(Node {
+                    // An eight-pixel backing can sit over the meter without
+                    // hiding the lives underneath it.
+                    height: if lives_below { Val::Px(8.) } else { Val::Auto },
+                    align_items: AlignItems::Center,
                     padding: UiRect::axes(Val::Px(2.0), Val::Px(0.0)),
                     ..default()
                 });
                 if let Some(layer) = live {
                     e.insert((QaTag((*hp_id).clone()), layer));
+                }
+                if compact && live.is_some() && !dead {
+                    e.insert((
+                        super::roster::Health {
+                            shift: 30.,
+                            lives_below,
+                            moved: false,
+                        },
+                        BackgroundColor(t.void.with_alpha(0.)),
+                    ));
                 }
                 e.with_children(|c| {
                     c.spawn((
@@ -5932,8 +6026,26 @@ impl SlimRow {
                 }
             });
             if let Some((id, n)) = find(".hp") {
-                let mut e = row.spawn(fixed(20.0));
+                let mut e = row.spawn(Node {
+                    height: if self.lives.is_some() {
+                        Val::Px(8.)
+                    } else {
+                        Val::Auto
+                    },
+                    overflow: Overflow::visible(),
+                    ..fixed(20.0)
+                });
                 tag(&mut e, id);
+                if live.is_some() && !self.dead {
+                    e.insert((
+                        super::roster::Health {
+                            shift: 22.,
+                            lives_below: self.lives.is_some(),
+                            moved: false,
+                        },
+                        BackgroundColor(t.void.with_alpha(0.)),
+                    ));
+                }
                 e.with_children(|c| {
                     c.spawn((
                         Text::new(n.value.clone().unwrap_or_else(|| self.hp.to_string())),
