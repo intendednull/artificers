@@ -329,8 +329,7 @@ impl Sim {
             130,
             (0, 1),
             NO_SEAT,
-            false,
-            DamageCause::Storm,
+            ca::BlastSource::Storm,
             &mut super::actors::ReactionShoves::default(),
             out,
         );

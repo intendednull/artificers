@@ -462,6 +462,7 @@ fn validate_state(tables: &Tables, s: &State) -> Result<(), RestoreError> {
             || w.cooldowns.iter().any(|&c| c > MAX_COOLDOWN)
             || w.swift_cd > 10
             || w.stride >= FOOTSTEP_PX
+            || w.keg > super::actors::KEG_FLIGHT
             || w.jump.grace > JUMP_GRACE_TICKS
             || w.jump.early > JUMP_EARLY_TICKS
             || (w.jump.rising && !w.jump.held)
@@ -905,9 +906,10 @@ fn validate_effect(
             crater_pct,
             share,
             by,
-            chain: _,
+            source,
         } => {
-            if x >= w
+            if source == super::ca::BlastSource::Storm
+                || x >= w
                 || y >= h
                 || usize::from(blast) >= tables.blasts.len()
                 || !(100..=bounds::MAX_PERCENT).contains(&power_pct)
@@ -1575,7 +1577,7 @@ mod tests {
                     crater_pct: 100,
                     share: (0, 1),
                     by: 0,
-                    chain: false,
+                    source: crate::sim::ca::BlastSource::Shot,
                 });
             })
             .unwrap_err(),

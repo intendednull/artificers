@@ -77,6 +77,17 @@ const SALT_PUSHED: u64 = 0x5055_5348_4544_0000;
 const SALT_BLAST: u64 = 0x424C_4153_5400_0000;
 const SALT_STAMP: u64 = 0x5354_414D_5000_0000;
 
+/// A shot can deliver its own powder. Distinguish that combination from a shot
+/// lighting a keg, even when the blast waits in the effect queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum BlastSource {
+    Shot,
+    Reaction,
+    PowderShot,
+    /// Immediate impact only. Never stored in the effect queue.
+    Storm,
+}
+
 /// A queued grid effect (tech §2.6 step 4). `Warp` and `Polymorph` act on artificers (A3) and are
 /// not queued by the automaton; `FlashFill` is queued as an `Explode` until its gas materials
 /// land (Phase 2).
@@ -95,8 +106,8 @@ pub(super) enum Effect {
         share: (u16, u16),
         /// The seat that set it off (damage attribution), `actors::NO_SEAT` for none.
         by: u8,
-        /// Set off by a reaction, not by a shot: its damage belongs to the [`crate::DAMAGE_TICK`].
-        chain: bool,
+        /// Only a reaction's damage belongs to the [`crate::DAMAGE_TICK`].
+        source: BlastSource,
     },
     /// Next 8 px expanding ring of a shatter blast (`terrain-flux-spec.md` §4.4).
     ShatterWave {
@@ -1968,7 +1979,7 @@ impl Sim {
             crater_pct: 100,
             share: (0, 1),
             by,
-            chain: true,
+            source: BlastSource::Reaction,
         });
     }
 
@@ -1986,7 +1997,13 @@ impl Sim {
             };
             match e {
                 // Reactions wait while the world stands.
-                Effect::Explode { chain: true, .. } | Effect::Conduct { .. } if self.stands => {
+                Effect::Explode {
+                    source: BlastSource::Reaction,
+                    ..
+                }
+                | Effect::Conduct { .. }
+                    if self.stands =>
+                {
                     held.push(e);
                 }
                 Effect::Explode {
@@ -1998,7 +2015,7 @@ impl Sim {
                     crater_pct,
                     share,
                     by,
-                    chain,
+                    source,
                 } => {
                     if let Some(cont) = self.explode(&tables, x, y, blast, crater_pct, by, out) {
                         next_tick.push(cont);
@@ -2011,8 +2028,7 @@ impl Sim {
                         crater_pct,
                         share,
                         by,
-                        chain,
-                        crate::DamageCause::Blast,
+                        source,
                         &mut shoves,
                         out,
                     );

@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Sim;
 use super::actors::{Artificer, GRAVITY, MAX_BODIES, MAX_SPEED, NO_SEAT, clamp_speed};
-use super::ca::{Effect, cell_rng, scaled_blast_radius, scaled_radius, tick_key};
+use super::ca::{BlastSource, Effect, cell_rng, scaled_blast_radius, scaled_radius, tick_key};
 use super::stamp::{StampRule, StampShape, corridor_contains};
 use super::status;
 use super::stroke::{LiveStroke, plan_stroke, rotate_stroke};
@@ -3676,7 +3676,11 @@ impl Sim {
                 crater_pct: n.crater_pct,
                 share: (n.ray, n.share),
                 by: self.seat_byte(b.owner),
-                chain: false,
+                source: if n.ball && n.element.is_some_and(|m| self.info(m).explosive) {
+                    BlastSource::PowderShot
+                } else {
+                    BlastSource::Shot
+                },
             });
         }
         let gas_by = self.seat_byte(b.owner);
@@ -4427,7 +4431,7 @@ impl Sim {
                     power_pct: b.node.power_pct,
                     crater_pct: b.node.crater_pct,
                     share: (b.node.ray, b.node.share),
-                    chain: false,
+                    source: BlastSource::Shot,
                 });
             }
             self.place_field(b, end.0, end.1, by);

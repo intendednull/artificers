@@ -50,9 +50,15 @@ fn medium_large_and_extreme_trails_are_deterministic_and_seed_dependent() {
         let a = hash_trail_sized(w, h, 7, 300, 60).expect("trail a");
         let b = hash_trail_sized(w, h, 7, 300, 60).expect("trail b");
         let c = hash_trail_sized(w, h, 11, 300, 60).expect("trail c");
-        assert_eq!(a.len(), 5, "{w}x{h}");
-        assert_eq!(a, b, "{w}x{h}: INV-1 reproducibility");
-        assert_ne!(a, c, "{w}x{h}: seed sensitivity");
+        // On the medium map a keg can end seed 7 before tick 240. Check
+        // that game too, and use seed 11 for five full intervals on every map.
+        let d = hash_trail_sized(w, h, 11, 300, 60).expect("trail d");
+        assert_eq!(c.len(), 5, "{w}x{h}");
+        assert_eq!(a, b, "{w}x{h}: INV-1 reproducibility, seed 7");
+        assert_eq!(c, d, "{w}x{h}: INV-1 reproducibility, seed 11");
+        // Different lengths alone would say nothing about the hashes.
+        assert_eq!(a[0].0, c[0].0);
+        assert_ne!(a[0].1, c[0].1, "{w}x{h}: seed sensitivity");
     }
 }
 
@@ -149,7 +155,8 @@ fn inv2_native_vs_wasm_sml_and_extremes() {
         ("Tall", "tall", "7", "600"),
         ("Small", "s", "7", "600"),
         ("Wide", "wide", "7", "600"),
-        ("Medium", "m", "7", "600"),
+        // As in the native test, seed 7 ends before the fifth sample here.
+        ("Medium", "m", "11", "600"),
         ("Large", "l", "7", "600"),
     ] {
         let native = Command::new(&native_bin)

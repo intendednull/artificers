@@ -28,6 +28,10 @@ arrow visible and check that the glow stays off until the player clears the edge
 **Players in gas.** Fire swallowed the orange rim and Hex Ooze swallowed pink. Recheck both in
 six-seat matches on The Powder Mill and Crystal Conduit with the narrow and wide rims. Look for
 scattered amber grains in Gunpowder and dark crosses in Brimstone, including the spell preview.
+**Keg launches.** Five of 36 powder contacts used to trap a player in fresh embers.
+Recheck a fuse from both ends and a shot into a keg at the caster's feet. Look for fire after
+the throw and a second change of direction from a later keg, with no second reaction hit in
+the same damage tick. [Contact and spell checks](keg-launches.md).
 
 **Six-seat Crown Hunt.** With the reason, highlight and a long cast log, the summary buttons
 used to sit below the frame on desktop. Check both player and watcher on The Powder Mill.
