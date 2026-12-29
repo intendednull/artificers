@@ -11,7 +11,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: after48-walk-mill
+  group: after48-walk-sizing
   cancel-in-progress: true
 
 jobs:
