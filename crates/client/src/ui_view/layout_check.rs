@@ -5508,12 +5508,7 @@ fn phone_held_inspect_updates_live_without_jumping_position_or_size() {
                     material: None,
                 }
             };
-            let rail = vec![
-                m("lobbed_bomb"),
-                m("triple_cast"),
-                m("heavy_mortar"),
-                m("knockback_surge"),
-            ];
+            let rail = vec![m("triple_cast"), m("heavy_mortar"), m("meteor_orb")];
             assert!(sim::legacy_ultimate(tables, &rail));
             sim::SpellRef(rail)
         };
