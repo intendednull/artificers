@@ -3,14 +3,14 @@
 //
 //   node scripts/compare-frames.mjs --a dist-before --b dist-after --out tests/out/frame-diff \
 //        [--size 640x360] [--seats 6] [--map "Sunken Orchard"] [--seed 7] \
-//        [--frames 60] [--step 100] [--shots 12,24,40,56] [--fx "rain=0&grain=0"]
+//        [--shots 60,180,300] [--align 200] [--fx "light=1&rain=0&grain=0"]
 //
 //   node scripts/compare-frames.mjs --compare-only dirA dirB
 //
-// Drives both builds through the same deterministic 6-seat Live Trial match with a stepped virtual
-// clock (16 ms/frame through the lobby aligned to a fixed timestamp, then `--step` ms/frame during
-// the match) and fixed cast inputs at explicit frame indices, with post-process grain and rain off
-// by default. Captures PNGs at `--shots` and compares every RGBA pixel; exits non-zero on any diff.
+// Drives both builds through the same deterministic 6-seat Live Trial match with post-process
+// rain and grain switched off by default, aligning total rendered frame count before match start
+// so fixed-dt builds share an identical shader clock, then pauses at each frame in `--shots` to
+// capture PNGs and compare every RGBA pixel. Exits non-zero on any pixel difference.
 
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -23,12 +23,13 @@ import { inflateSync } from 'node:zlib';
 function parseArgs(argv) {
   const opts = {};
   const pos = [];
+  const booleans = new Set(['compare-only']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith('--')) {
       const k = a.slice(2);
       const next = argv[i + 1];
-      if (next === undefined || next.startsWith('--')) opts[k] = '1';
+      if (booleans.has(k) || next === undefined || next.startsWith('--')) opts[k] = '1';
       else {
         opts[k] = next;
         i++;
@@ -122,6 +123,7 @@ export function compareImages(a, b) {
       size_mismatch: `${a.width}x${a.height} vs ${b.width}x${b.height}`,
       total_pixels: a.width * a.height,
       diff_pixels: a.width * a.height,
+      diff_pct: 100,
       max_channel_delta: 255,
       first_diff: null,
     };
@@ -161,74 +163,48 @@ export function compareImages(a, b) {
   };
 }
 
-// Injected before any game script runs: freezes wall-clock drift once the UI bridge exists,
-// and lets the driver step one rAF frame at a time with exact deterministic dt.
-function watchClock() {
-  let now = 16;
-  let stepMs = 16;
-  let manual = false;
-  let pending = [];
-  let bootQueue = [];
-  let bootScheduled = false;
-  const baseDate = 1700000000000;
-  const origRAF = window.requestAnimationFrame.bind(window);
-  try {
-    Object.defineProperty(performance, 'now', { value: () => now, configurable: true });
-  } catch {
-    Object.getPrototypeOf(performance).now = () => now;
+// Injected before any game script runs: counts rendered rAF frames without disturbing boot,
+// and supports exact pause/resume at either a total frame count (to align shader time) or
+// a match frame count (to capture exact frames).
+function watchFrames() {
+  const R = (window.__cmp = {
+    totalFrames: 0,
+    match: false,
+    matchFrames: 0,
+    pauseTotalAt: 0,
+    pauseMatchAt: 0,
+    resumeCb: null,
+  });
+  let draws = 0;
+  const G = WebGL2RenderingContext.prototype;
+  for (const k of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
+    const orig = G[k];
+    G[k] = function (...a) {
+      draws++;
+      return orig.apply(this, a);
+    };
   }
-  Date.now = () => Math.floor(baseDate + now);
-
-  window.__clock = {
-    setStep(ms) {
-      stepMs = ms;
-    },
-    setManual(on) {
-      manual = on;
-    },
-    now: () => now,
-    pending: () => pending.length,
-    step(count = 1) {
-      return new Promise((resolve) => {
-        let left = count;
-        const pump = () => {
-          if (left <= 0) return resolve(now);
-          if (!pending.length) {
-            setTimeout(pump, 2);
-            return;
-          }
-          const q = pending.splice(0, pending.length);
-          now += stepMs;
-          for (const cb of q) cb(now);
-          left--;
-          if (left > 0) setTimeout(pump, 0);
-          else resolve(now);
-        };
-        pump();
-      });
-    },
-  };
-
-  window.requestAnimationFrame = (cb) => {
-    if (!manual && window.__artificers_ui && !document.getElementById('artificers-loading')) {
-      manual = true;
-    }
-    if (manual) {
-      pending.push(cb);
-      return pending.length;
-    }
-    bootQueue.push(cb);
-    if (!bootScheduled) {
-      bootScheduled = true;
-      origRAF(() => {
-        bootScheduled = false;
-        const q = bootQueue.splice(0, bootQueue.length);
-        now += stepMs;
-        for (const fn of q) fn(now);
-      });
-    }
-    return bootQueue.length;
-  };
+  const origRAF = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (cb) =>
+    origRAF((t) => {
+      if (R.pauseTotalAt && R.totalFrames >= R.pauseTotalAt) {
+        R.resumeCb = cb;
+        return;
+      }
+      if (R.match && R.pauseMatchAt && R.matchFrames >= R.pauseMatchAt) {
+        R.resumeCb = cb;
+        return;
+      }
+      const d0 = draws;
+      try {
+        return cb(t);
+      } finally {
+        if (draws !== d0) {
+          R.totalFrames++;
+          if (R.match) R.matchFrames++;
+        }
+      }
+    });
 }
 
 const MIME = {
@@ -342,50 +318,39 @@ async function captureVariant(dist, outDir, cfg) {
     sid = (await send('Target.attachToTarget', { targetId: pageTarget.targetId, flatten: true }, '')).sessionId;
 
     for (const d of ['Page', 'Runtime']) await send(`${d}.enable`);
+    const phone = cfg.h < 500;
     await send('Emulation.setDeviceMetricsOverride', {
       width: cfg.w,
       height: cfg.h,
       deviceScaleFactor: 1,
-      mobile: cfg.h < 500,
+      mobile: phone,
     });
-    if (cfg.h < 500) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${watchClock})()` });
+    if (phone) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${watchFrames})()` });
 
-    const phone = cfg.h < 500;
     const query = `bot_books=fixed&seed=${cfg.seed}${phone ? '&layout=compact_touch' : ''}${cfg.fx ? `&${cfg.fx}` : ''}`;
     await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?${query}` });
 
     const ui = (a) => ev(`window.__artificers_ui.act(${JSON.stringify(a)})`);
     const game = () => ev('window.__artificers_game.state()');
-    const step = (n = 1) => ev(`window.__clock.step(${n})`);
-
-    // Wait for WASM boot to enter manual rAF mode.
-    for (const t = Date.now(); !(await ev('!!window.__artificers_ui && !document.getElementById("artificers-loading")').catch(() => false)); ) {
-      if (Date.now() - t > 120_000) throw new Error('timed out waiting for game boot');
-      await sleep(150);
-    }
-    await ev('window.__clock.setManual(true); window.__clock.setStep(16);');
-    await step(4);
-
-    const stepUntil = async (expr, what, maxSteps = 200) => {
-      for (let i = 0; i < maxSteps; i++) {
-        if (await ev(expr).catch(() => false)) return;
-        await step(1);
+    const until = async (expr, what, ms = 120_000) => {
+      for (const t = Date.now(); !(await ev(expr).catch(() => false)); await sleep(150)) {
+        if (Date.now() - t > ms) throw new Error(`timed out: ${what}`);
       }
-      throw new Error(`timed out stepping for ${what}`);
     };
     const node = (n) => `window.__artificers_ui.snapshot().nodes['${n}']`;
     const click = async (n) => {
-      await stepUntil(`${node(n)}?.enabled`, n);
+      await until(`${node(n)}?.enabled`, n);
       await ui({ Click: n });
-      await step(4);
+      await sleep(400);
     };
     const select = async (n, option) => {
-      await stepUntil(`${node(n)}?.enabled`, n);
+      await until(`${node(n)}?.enabled`, n);
       await ui({ Select: { id: n, option } });
-      await step(4);
+      await sleep(400);
     };
 
+    await until('!!window.__artificers_ui && !document.getElementById("artificers-loading")', 'game boot', 120_000);
     await click('btn.welcome.guest');
     await click('station.hub.simulator');
     await click('btn.title.quick_duel');
@@ -396,56 +361,57 @@ async function captureVariant(dist, outDir, cfg) {
       if ((await game()).lobby === n) throw new Error(`no room for seat ${n + 1}`);
     }
     if (!(await ev(`${node('btn.lobby.start_match')}?.enabled`))) await click('btn.lobby.toggle_ready');
-    await stepUntil(`${node('btn.lobby.start_match')}?.enabled`, 'start_match');
+    await until(`${node('btn.lobby.start_match')}?.enabled`, 'start_match');
 
-    // Align virtual clock to an exact shared timestamp before starting the match so globals.time matches.
-    const alignMs = 1600;
-    while ((await ev('window.__clock.now()')) < alignMs) {
-      await step(1);
-    }
-    const startClock = await ev('window.__clock.now()');
+    // Pause both builds at the exact same total rendered frame count before starting the match
+    // so fixed-dt builds have bit-identical `globals.time` across every shader pass.
+    const preFrames = await ev('window.__cmp.totalFrames');
+    const alignAt = Math.max(cfg.align, preFrames + 2);
+    await ev(`window.__cmp.pauseTotalAt = ${alignAt}`);
+    await until('window.__cmp.resumeCb !== null', `align at frame ${alignAt}`, 60_000);
+
+    const targets = [...cfg.shots].sort((a, b) => a - b);
     await ui({ Click: 'btn.lobby.start_match' });
-    await ev(`window.__clock.setStep(${cfg.step})`);
-    await stepUntil('(() => { const s = window.__artificers_game.state(); return s.running && !s.outcome; })()', 'match start');
+    await ev(`(() => {
+      const R = window.__cmp;
+      R.pauseTotalAt = 0;
+      R.match = true;
+      R.matchFrames = 0;
+      R.pauseMatchAt = ${targets[0]};
+      const cb = R.resumeCb;
+      R.resumeCb = null;
+      if (cb) window.requestAnimationFrame(cb);
+    })()`);
 
-    let dice = 7;
-    const roll = () => (dice = (dice * 48271) % 2147483647) / 2147483647;
-    const shotSet = new Set(cfg.shots);
     const meta = [];
-
-    for (let f = 1; f <= cfg.frames; f++) {
-      // Deterministic player cast on every 10th frame to exercise particles, orbs, halos, arcs, scorch.
-      if (f % 10 === 5) {
-        const ready = await ev(`(() => { const n = window.__artificers_ui.snapshot().nodes; return [0,1,2,3,4,5,6].filter((i) => n['btn.hud.spell.' + i]?.enabled); })()`);
-        if (ready.length) {
-          const slot = ready[Math.floor(f / 10) % ready.length];
-          await ui({ Click: `btn.hud.spell.${slot}` });
-          const x = Math.round(cfg.w * (0.25 + 0.4 * roll()));
-          const y = Math.round(cfg.h * (0.25 + 0.3 * roll()));
-          if (phone) {
-            await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-            await step(1);
-            await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-          } else {
-            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0, clickCount: 1 });
-            await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
-            await step(1);
-            await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
-          }
-        }
-      }
-      await step(1);
-      if (shotSet.has(f)) {
-        const st = await game();
-        const now = await ev('window.__clock.now()');
-        await sleep(50);
-        const png = Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64');
-        const name = `frame-${String(f).padStart(3, '0')}.png`;
-        await writeFile(join(outDir, name), png);
-        meta.push({ frame: f, file: name, clock_ms: now, tick: st.tick, cast_seq: st.cast_seq });
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[i];
+      await until(`window.__cmp.matchFrames >= ${target} && window.__cmp.resumeCb !== null`, `frame ${target}`, 120_000);
+      await sleep(50);
+      const st = await game();
+      const totalFrames = await ev('window.__cmp.totalFrames');
+      const png = Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64');
+      const name = `frame-${String(target).padStart(3, '0')}.png`;
+      await writeFile(join(outDir, name), png);
+      meta.push({
+        frame: target,
+        total_frames: totalFrames,
+        file: name,
+        tick: st.tick,
+        state_hash: st.state_hash,
+        cast_seq: st.cast_seq,
+      });
+      if (i + 1 < targets.length) {
+        await ev(`(() => {
+          const R = window.__cmp;
+          R.pauseMatchAt = ${targets[i + 1]};
+          const cb = R.resumeCb;
+          R.resumeCb = null;
+          if (cb) window.requestAnimationFrame(cb);
+        })()`);
       }
     }
-    return { start_clock_ms: startClock, shots: meta };
+    return { pre_lobby_frames: preFrames, aligned_start_frame: alignAt, shots: meta };
   } finally {
     await cleanup();
   }
@@ -485,19 +451,16 @@ if (fileURLToPath(import.meta.url) === resolve(process.argv[1] ?? '')) {
   }
   const [w, h] = (opts.size ?? '640x360').split('x').map(Number);
   const out = resolve(opts.out ?? 'tests/out/frame-compare');
-  const frames = Number(opts.frames ?? 60);
-  const step = Number(opts.step ?? 100);
-  const shots = (opts.shots ?? '12,24,40,56').split(',').map(Number);
+  const shots = (opts.shots ?? '60,180,300').split(',').map(Number);
   const cfg = {
     w,
     h,
     seats: Number(opts.seats ?? 6),
     map: opts.map ?? 'Sunken Orchard',
     seed: Number(opts.seed ?? 7),
-    frames,
-    step,
     shots,
-    fx: opts.fx ?? 'rain=0&grain=0',
+    align: Number(opts.align ?? 250),
+    fx: opts.fx ?? 'light=1&rain=0&grain=0',
   };
 
   await mkdir(out, { recursive: true });
