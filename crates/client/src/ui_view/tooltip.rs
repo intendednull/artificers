@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 
 use bevy::prelude::*;
+use bevy::text::ComputedTextBlock;
 use bevy::ui::{ComputedNode, UiScale};
 use bevy::window::PrimaryWindow;
 use ui::{LayoutMode, QaId, Tooltip, UiAction};
@@ -84,6 +85,11 @@ impl TooltipTargets {
 #[derive(Component)]
 pub struct TooltipRoot;
 
+/// Marker on the summary `Text` child so overflowing mobile strips shorten only the summary
+/// using Bevy's real post-wrap `ComputedTextBlock` layout (keeping chips and keywords intact).
+#[derive(Component)]
+struct TooltipSummary;
+
 #[derive(Clone, Debug)]
 struct TouchHold {
     finger: u64,
@@ -94,18 +100,30 @@ struct TouchHold {
     triggered: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MobileAnchor {
+    at_top: bool,
+    left: f32,
+    width: f32,
+    edge_inset: f32,
+}
+
 #[derive(Clone, Debug)]
 struct MobileInspect {
     id: QaId,
     rect: Rect,
     remaining_ms: f32,
-    /// Character budget for `summary` captured when the strip opened so live updates never push
-    /// status chips below the locked strip height.
-    summary_budget: Option<usize>,
-    /// True once at least one frame has rendered this strip.
-    laid_out: bool,
-    /// Locked `(pos, size)` in UI logical px so the strip never jumps while open.
-    locked: Option<(Vec2, Vec2)>,
+    /// Viewport + safe-area snapshot when geometry was chosen; a change (rotation / cutouts)
+    /// drops cached geometry and re-reads the held element's rect.
+    env: Option<(IVec2, [i32; 4])>,
+    /// Fixed horizontal span and anchored screen edge (`height` grows/shrinks freely).
+    anchor: Option<MobileAnchor>,
+    /// Waiting for post-rotation `TooltipTargets` to pick up the held element's new rect.
+    refresh_rect: bool,
+    /// Post-wrap, post-`mono_ascii` shortened summary when the full strip would leave the screen.
+    shortened_summary: Option<String>,
+    /// Raw `(id, tip, add)` for which `shortened_summary` was computed.
+    shortened_for: Option<(QaId, Tooltip, bool)>,
 }
 
 impl MobileInspect {
@@ -114,9 +132,11 @@ impl MobileInspect {
             id,
             rect,
             remaining_ms,
-            summary_budget: None,
-            laid_out: false,
-            locked: None,
+            env: None,
+            anchor: None,
+            refresh_rect: false,
+            shortened_summary: None,
+            shortened_for: None,
         }
     }
 }
@@ -216,6 +236,17 @@ type TooltipRootQuery<'w, 's> = Query<
     With<TooltipRoot>,
 >;
 
+type TooltipSummaryQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Text,
+        &'static ComputedTextBlock,
+        &'static ComputedNode,
+    ),
+    (With<TooltipSummary>, Without<TooltipRoot>),
+>;
+
 /// Updates the persistent tooltip card / mobile inspect strip in place (zero `UiRoot` rebuilds).
 #[allow(clippy::too_many_arguments)]
 pub fn update(
@@ -229,6 +260,7 @@ pub fn update(
     targets: Res<TooltipTargets>,
     mut state: ResMut<TooltipState>,
     mut root_q: TooltipRootQuery,
+    mut summary_q: TooltipSummaryQuery,
 ) {
     let Ok((root_entity, mut node, mut vis, mut bg, mut border, computed)) = root_q.single_mut()
     else {
@@ -446,11 +478,12 @@ pub fn update(
     });
 
     let _ = open_select;
-    let Some((id, mut tip, anchor_win)) = desired else {
+    let Some((id, mut tip, mut anchor_win)) = desired else {
         if *vis != Visibility::Hidden {
             *vis = Visibility::Hidden;
             // Hidden nodes still take taps, and the Add button would lie over the library unseen.
             commands.entity(root_entity).despawn_children();
+            node.bottom = Val::Auto;
             node.height = Val::Auto;
             node.max_height = Val::Auto;
             node.overflow = Overflow::DEFAULT;
@@ -466,30 +499,6 @@ pub fn update(
     } else {
         CARD_MAX_W
     };
-    let anchor_ui = Rect::from_corners(anchor_win.min / ui_scale, anchor_win.max / ui_scale);
-
-    // On a phone, capture the strip's box once Bevy lays it out and lock its position and size
-    // while open so live cooldown/stain updates never make the strip jump under a resting finger.
-    let mut locked_box = None;
-    if compact && let Some(active) = &mut state.mobile_active {
-        let budget = *active
-            .summary_budget
-            .get_or_insert_with(|| summary_budget_chars(&tip.summary, card_w));
-        if active.locked.is_none()
-            && active.laid_out
-            && computed.size.x > 1.0
-            && computed.size.y > 1.0
-        {
-            let measured = computed.size * computed.inverse_scale_factor;
-            let pos = clamp_mobile_strip_pos(anchor_ui, measured, ui_vp, safe_area);
-            active.locked = Some((pos, measured));
-        }
-        if active.locked.is_some() {
-            tip.summary = shorten_summary(&tip.summary, budget);
-        }
-        locked_box = active.locked;
-        active.laid_out = true;
-    }
 
     // A full starter book can leave no space beside the rail for a hint.
     if id.as_str().starts_with("card.craft.rune.") {
@@ -512,6 +521,69 @@ pub fn update(
         );
     }
     let add = asked.as_ref() == Some(&id);
+
+    // On a phone, keep the anchored screen edge and width fixed while letting height grow or
+    // shrink freely on the other side (never silently clipping). On rotation or safe-area change,
+    // drop cached geometry and shortened text, adopt the held node's new rect, and lay out again.
+    let mut mobile_anchor_now = None;
+    if compact && let Some(active) = &mut state.mobile_active {
+        let env_now = (
+            IVec2::new(ui_vp.x.round() as i32, ui_vp.y.round() as i32),
+            [
+                safe_area.top.round() as i32,
+                safe_area.right.round() as i32,
+                safe_area.bottom.round() as i32,
+                safe_area.left.round() as i32,
+            ],
+        );
+        if active.env.is_some_and(|prev| prev != env_now) {
+            active.anchor = None;
+            active.shortened_summary = None;
+            active.shortened_for = None;
+            active.refresh_rect = true;
+            if let Some(new_rect) = targets.of(&active.id) {
+                active.rect = new_rect;
+                anchor_win = new_rect;
+                if let Some(hold) = &mut state.touch_hold
+                    && hold.id == active.id
+                {
+                    hold.rect = new_rect;
+                }
+            }
+        } else if active.refresh_rect
+            && let Some(new_rect) = targets.of(&active.id)
+        {
+            if new_rect != active.rect {
+                active.rect = new_rect;
+                anchor_win = new_rect;
+                active.anchor = None;
+                active.shortened_summary = None;
+                active.shortened_for = None;
+                if let Some(hold) = &mut state.touch_hold
+                    && hold.id == active.id
+                {
+                    hold.rect = new_rect;
+                }
+            }
+            active.refresh_rect = false;
+        }
+        active.env = Some(env_now);
+
+        let raw_key = (id.clone(), tip.clone(), add);
+        if active.shortened_for.as_ref() != Some(&raw_key) {
+            active.shortened_summary = None;
+            active.shortened_for = Some(raw_key);
+        }
+        let anchor_ui = Rect::from_corners(anchor_win.min / ui_scale, anchor_win.max / ui_scale);
+        let a = *active
+            .anchor
+            .get_or_insert_with(|| mobile_anchor(anchor_ui, card_w, ui_vp, safe_area));
+        mobile_anchor_now = Some(a);
+        if let Some(short) = &active.shortened_summary {
+            tip.summary = short.clone();
+        }
+    }
+
     let key = (id.clone(), tip.clone(), layout, add);
     let content_changed = state.shown_key.as_ref() != Some(&key);
     if content_changed {
@@ -553,35 +625,75 @@ pub fn update(
                 add_button(card, &theme, compact);
             }
         });
+    } else if compact
+        && let Some(active) = &mut state.mobile_active
+        && computed.size.x > 1.0
+        && computed.size.y > 1.0
+    {
+        // Only when the laid-out strip would leave the safe area, shorten the summary with "..."
+        // measured after wrapping and mono_ascii replacement. Chips and keywords stay complete.
+        let max_strip_h =
+            (ui_vp.y - safe_area.top - safe_area.bottom - 2.0 * EDGE_MARGIN).max(40.0);
+        let measured_h = computed.size.y * computed.inverse_scale_factor;
+        if measured_h > max_strip_h + 0.5
+            && let Ok((mut summary_text, block, summary_node)) = summary_q.single_mut()
+            && summary_node.size.x > 1.0
+            && summary_node.size.y > 1.0
+        {
+            let total_lines = wrapped_line_count(block);
+            if total_lines > 0 {
+                let summary_h = summary_node.size.y * summary_node.inverse_scale_factor;
+                let line_h = (summary_h / total_lines as f32).max(1.0);
+                let drop_lines = ((measured_h - max_strip_h) / line_h).ceil().max(1.0) as usize;
+                let keep_lines = total_lines.saturating_sub(drop_lines).max(1);
+                if let Some(shorter) =
+                    shorten_wrapped_summary(&summary_text.0, block, summary_node.size.x, keep_lines)
+                {
+                    summary_text.0 = shorter.clone();
+                    active.shortened_summary = Some(shorter.clone());
+                    let mut updated_tip = tip.clone();
+                    updated_tip.summary = shorter;
+                    state.shown_key = Some((id.clone(), updated_tip, layout, add));
+                }
+            }
+        }
     }
 
-    let (pos, measured) = if let Some((pos, size)) = locked_box {
-        node.width = Val::Px(size.x);
-        node.max_width = Val::Px(size.x);
-        node.height = Val::Px(size.y);
-        node.max_height = Val::Px(size.y);
-        node.overflow = Overflow::clip();
-        (pos, size)
+    node.height = Val::Auto;
+    node.max_height = Val::Auto;
+    node.overflow = Overflow::DEFAULT;
+    let measured = if !content_changed && computed.size.x > 1.0 && computed.size.y > 1.0 {
+        computed.size * computed.inverse_scale_factor
     } else {
+        estimate_card_size(&tip, compact, card_w)
+    };
+    let pos = if let Some(a) = mobile_anchor_now {
+        node.width = Val::Px(a.width);
+        node.max_width = Val::Px(a.width);
+        node.left = Val::Px(a.left);
+        if a.at_top {
+            node.top = Val::Px(a.edge_inset);
+            node.bottom = Val::Auto;
+            Vec2::new(a.left, a.edge_inset)
+        } else {
+            node.top = Val::Auto;
+            node.bottom = Val::Px(a.edge_inset);
+            Vec2::new(a.left, (ui_vp.y - a.edge_inset - measured.y).max(0.0))
+        }
+    } else {
+        let anchor_ui = Rect::from_corners(anchor_win.min / ui_scale, anchor_win.max / ui_scale);
         node.width = Val::Px(card_w);
         node.max_width = Val::Px(card_w);
-        node.height = Val::Auto;
-        node.max_height = Val::Auto;
-        node.overflow = Overflow::DEFAULT;
-        let measured = if !content_changed && computed.size.x > 1.0 && computed.size.y > 1.0 {
-            computed.size * computed.inverse_scale_factor
-        } else {
-            estimate_card_size(&tip, compact, card_w)
-        };
+        node.bottom = Val::Auto;
         let pos = if compact {
             clamp_mobile_strip_pos(anchor_ui, measured, ui_vp, safe_area)
         } else {
             clamp_desktop_pos(&id, anchor_ui, measured, ui_vp)
         };
-        (pos, measured)
+        node.left = Val::Px(pos.x.round());
+        node.top = Val::Px(pos.y.round());
+        pos
     };
-    node.left = Val::Px(pos.x.round());
-    node.top = Val::Px(pos.y.round());
     // With the gap to the card, which the pointer crosses on its way to the button.
     state.shown_at = Rect::from_corners(
         (pos - ANCHOR_GAP) * ui_scale,
@@ -596,23 +708,117 @@ fn compact_card_width(viewport_w: f32, safe_area: SafeAreaInsets) -> f32 {
     (viewport_w - safe_area.left - safe_area.right - 24.0).clamp(240.0, 560.0)
 }
 
-/// Summary character budget for a compact inspect strip based on its initial wrapped line count.
-fn summary_budget_chars(summary: &str, card_w: f32) -> usize {
-    let per_line = ((card_w - 26.0) / 6.6).floor().max(24.0) as usize;
-    let lines = summary.chars().count().div_ceil(per_line).max(1);
-    lines * per_line
+fn mobile_anchor(anchor: Rect, card_w: f32, viewport: Vec2, safe: SafeAreaInsets) -> MobileAnchor {
+    let min_x = safe.left + EDGE_MARGIN;
+    let max_x = (viewport.x - safe.right - card_w - EDGE_MARGIN).max(min_x);
+    let usable_w = (viewport.x - safe.left - safe.right).max(1.0);
+    let left = (safe.left + (usable_w - card_w) * 0.5)
+        .clamp(min_x, max_x)
+        .round();
+    let at_top = anchor.center().y > viewport.y * 0.5;
+    let edge_inset = if at_top {
+        (safe.top + EDGE_MARGIN).round()
+    } else {
+        (safe.bottom + EDGE_MARGIN).round()
+    };
+    MobileAnchor {
+        at_top,
+        left,
+        width: card_w,
+        edge_inset,
+    }
 }
 
-/// Keeps a live summary within the strip's line budget using ASCII ellipsis when it grows longer.
-fn shorten_summary(summary: &str, max_chars: usize) -> String {
-    if summary.chars().count() <= max_chars {
-        return summary.to_owned();
+fn wrapped_line_count(block: &ComputedTextBlock) -> usize {
+    block
+        .buffer()
+        .lines()
+        .filter(|line| line.runs().any(|r| r.visual_clusters().next().is_some()))
+        .count()
+}
+
+/// Shortens an already-`mono_ascii`-replaced summary text to at most `keep_lines` wrapped lines
+/// with an ASCII `"..."` suffix using Bevy's real `ComputedTextBlock` line layout and cluster
+/// advances (measured after wrapping and character replacement, never by character count).
+fn shorten_wrapped_summary(
+    text: &str,
+    block: &ComputedTextBlock,
+    avail_w: f32,
+    keep_lines: usize,
+) -> Option<String> {
+    let mut line_clusters: Vec<Vec<(std::ops::Range<usize>, f32)>> = Vec::new();
+    for line in block.buffer().lines() {
+        let mut clusters = Vec::new();
+        for run in line.runs() {
+            for cluster in run.visual_clusters() {
+                clusters.push((cluster.text_range(), cluster.advance()));
+            }
+        }
+        if !clusters.is_empty() {
+            line_clusters.push(clusters);
+        }
     }
-    if max_chars <= 3 {
-        return ".".repeat(max_chars);
+    let total_lines = line_clusters.len();
+    if total_lines == 0 {
+        return None;
     }
-    let head: String = summary.chars().take(max_chars - 3).collect();
-    format!("{}...", head.trim_end())
+    let target_line = keep_lines.clamp(1, total_lines) - 1;
+    let clusters = &line_clusters[target_line];
+    let max_adv = clusters
+        .iter()
+        .map(|(_, adv)| *adv)
+        .fold(0.0_f32, f32::max)
+        .max(1.0);
+    let ellipsis_w = max_adv * 3.0;
+    let line_end = clusters
+        .iter()
+        .map(|(r, _)| r.end)
+        .max()
+        .unwrap_or(0)
+        .min(text.len());
+    let mut used_w: f32 = clusters.iter().map(|(_, adv)| *adv).sum();
+    let mut cut = line_end;
+    let shrinking_same_line = keep_lines >= total_lines;
+    let mut dropped = 0usize;
+    for (range, adv) in clusters.iter().rev() {
+        let fits = used_w + ellipsis_w <= avail_w + 0.5;
+        if fits && (!shrinking_same_line || dropped >= 4) {
+            break;
+        }
+        used_w = (used_w - *adv).max(0.0);
+        cut = range.start.min(cut);
+        dropped += 1;
+    }
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let line_start = clusters
+        .iter()
+        .map(|(r, _)| r.start)
+        .min()
+        .unwrap_or(0)
+        .min(cut);
+    let mut head = text[..cut].trim_end();
+    if line_start < head.len()
+        && cut < text.len()
+        && !text[cut..].starts_with(char::is_whitespace)
+        && let Some(space) = head[line_start..].rfind(char::is_whitespace)
+        && space > 0
+    {
+        head = head[..line_start + space].trim_end();
+    }
+    let candidate = format!("{head}...");
+    if candidate == text || (candidate.len() >= text.len() && shrinking_same_line) {
+        let stripped = text.trim_end_matches("...").trim_end();
+        let chars: Vec<char> = stripped.chars().collect();
+        if chars.len() <= 1 {
+            return None;
+        }
+        let next_len = chars.len().saturating_sub(4).max(1);
+        let shorter: String = chars[..next_len].iter().collect();
+        return Some(format!("{}...", shorter.trim_end()));
+    }
+    Some(candidate)
 }
 
 /// How long a phone shows an explanation that a hold has opened.
@@ -805,6 +1011,7 @@ fn build_tooltip_contents(
         });
     if !tip.summary.is_empty() {
         card.spawn((
+            TooltipSummary,
             Node {
                 width: Val::Percent(100.0),
                 flex_shrink: 0.0,
@@ -1630,13 +1837,6 @@ mod tests {
         assert_eq!(vis, Visibility::Hidden);
         assert!(rendered_tooltip_texts(app.world_mut()).is_empty());
         assert!(core::with(|c| c.active_tooltip.is_none()));
-
-        // Summary shortening helper caps growth with ASCII ellipsis.
-        let budget = summary_budget_chars("Short text", 240.0);
-        let long = "word ".repeat(40);
-        let shortened = shorten_summary(&long, budget);
-        assert!(shortened.chars().count() <= budget);
-        assert!(shortened.ends_with("..."), "{shortened:?}");
 
         core::with(|c| *c = core::Core::new());
     }

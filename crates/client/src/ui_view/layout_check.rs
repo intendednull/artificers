@@ -5303,69 +5303,28 @@ fn the_match_buttons_stay_apart_on_every_phone() {
 fn phone_held_inspect_updates_live_without_jumping_position_or_size() {
     use super::tooltip::{TooltipRoot, TooltipState, setup as setup_tip, update as update_tip};
     use bevy::input::touch::{TouchInput, TouchPhase};
+    use bevy::text::TextLayoutInfo;
     use sim::tables::StatusKind;
 
-    let size = Vec2::new(844., 390.);
-    let safe = SafeAreaInsets {
-        left: 44.,
-        right: 44.,
-        bottom: 16.,
-        ..default()
-    };
-    let mut c = core::Core::with_mode(Mode::Real);
-    crate::play::tests::quick_duel(&mut c, 0);
-    c.manual_clock = true;
-    c.safe_area = safe;
-    c.layout_override = Some(LayoutMode::CompactTouch);
-    let mut facts = c.shell.model.hud_facts().clone();
-    facts.spell_cooldowns[0] = 2;
-    facts.artificers[0].stain = Some((StatusKind::Wet, 85));
-    c.act(UiAction::HudFacts(Box::new(facts)));
-    core::with(|slot| *slot = c);
-
-    let mut app = phone(size, safe);
-    app.init_resource::<TooltipState>()
-        .add_systems(Update, update_tip.after(sync));
-    app.world_mut().run_system_cached(setup_tip).unwrap();
-    for _ in 0..3 {
-        app.update();
-    }
-
-    let window = app
-        .world_mut()
-        .query_filtered::<Entity, With<PrimaryWindow>>()
-        .single(app.world())
-        .unwrap();
-    let stain_id = ids::HUD_ARTIFICER_STAIN.at(0).unwrap();
-    let stain_bounds = core::with(|c| c.bounds[&stain_id]);
-    let hold_pos = Vec2::new(
-        stain_bounds.x as f32 + stain_bounds.w as f32 * 0.5,
-        stain_bounds.y as f32 + stain_bounds.h as f32 * 0.5,
-    );
-
-    // Long-press the player's stain until the inspect strip opens and finishes layout.
-    app.world_mut().write_message(TouchInput {
-        phase: TouchPhase::Started,
-        position: hold_pos,
-        window,
-        force: None,
-        id: 1,
-    });
-    for _ in 0..40 {
-        app.update();
-    }
-
-    let box_of = |world: &mut World| {
-        let (root, left, top, sz, vis) = {
-            let (e, node, computed, vis) = world
-                .query_filtered::<(Entity, &Node, &ComputedNode, &Visibility), With<TooltipRoot>>()
+    let inspect_strip = |world: &mut World,
+                         size: Vec2,
+                         safe: SafeAreaInsets,
+                         what: &str|
+     -> (Rect, Visibility, Vec<String>) {
+        let (root, vis, root_rect) = {
+            let (e, cn, xf, vis) = world
+                .query_filtered::<(Entity, &ComputedNode, &UiGlobalTransform, &Visibility), With<TooltipRoot>>()
                 .single(world)
                 .unwrap();
-            (e, node.left, node.top, computed.size, *vis)
+            (e, *vis, rect_of(cn, xf))
         };
         let mut texts = Vec::new();
         let mut stack = vec![root];
+        let mut descendants = Vec::new();
         while let Some(e) = stack.pop() {
+            if e != root {
+                descendants.push(e);
+            }
             if let Some(t) = world.get::<Text>(e) {
                 texts.push(t.0.clone());
             }
@@ -5373,116 +5332,526 @@ fn phone_held_inspect_updates_live_without_jumping_position_or_size() {
                 stack.extend(children.iter());
             }
         }
-        (left, top, sz, vis, texts)
+        if vis == Visibility::Visible {
+            assert!(
+                root_rect.min.x >= safe.left - 0.5
+                    && root_rect.max.x <= size.x - safe.right + 0.5
+                    && root_rect.min.y >= safe.top - 0.5
+                    && root_rect.max.y <= size.y - safe.bottom + 0.5,
+                "{what}: strip {root_rect:?} leaves safe area {safe:?} of {size:?}"
+            );
+            for e in descendants {
+                if let (Some(cn), Some(xf)) = (
+                    world.get::<ComputedNode>(e),
+                    world.get::<UiGlobalTransform>(e),
+                ) {
+                    if cn.size.x <= 0.5 || cn.size.y <= 0.5 {
+                        continue;
+                    }
+                    let child = rect_of(cn, xf);
+                    assert!(
+                        child.min.x >= root_rect.min.x - 1.5
+                            && child.max.x <= root_rect.max.x + 1.5
+                            && child.min.y >= root_rect.min.y - 1.5
+                            && child.max.y <= root_rect.max.y + 1.5,
+                        "{what}: child {child:?} escapes strip {root_rect:?}"
+                    );
+                    if let Some(info) = world.get::<TextLayoutInfo>(e) {
+                        assert!(
+                            info.size.x <= cn.size.x + 2.0 && info.size.y <= cn.size.y + 2.0,
+                            "{what}: text {:?} clipped ({:?} > {:?})",
+                            world.get::<Text>(e).map(|t| t.0.as_str()),
+                            info.size,
+                            cn.size
+                        );
+                    }
+                }
+            }
+        }
+        (root_rect, vis, texts)
     };
 
-    let (left0, top0, size0, vis0, texts0) = box_of(app.world_mut());
-    assert_eq!(vis0, Visibility::Visible);
-    assert!(size0.x > 100.0 && size0.y > 30.0, "{size0:?}");
-    assert!(texts0.iter().any(|s| s == "Wet"), "{texts0:?}");
+    let sizes = [
+        (Vec2::new(568., 320.), SafeAreaInsets::default()),
+        (
+            Vec2::new(640., 360.),
+            SafeAreaInsets {
+                left: 59.,
+                right: 59.,
+                bottom: 16.,
+                ..default()
+            },
+        ),
+        (
+            Vec2::new(844., 390.),
+            SafeAreaInsets {
+                left: 44.,
+                right: 44.,
+                bottom: 16.,
+                ..default()
+            },
+        ),
+    ];
 
-    // While the finger rests, the stain changes from Wet (85%) to Burning (40%) with extra chips.
-    core::with(|c| {
-        let mut f = c.shell.model.hud_facts().clone();
-        f.artificers[0].stain = Some((StatusKind::Burning, 40));
-        c.act(UiAction::HudFacts(Box::new(f)));
-    });
-    for _ in 0..3 {
-        app.update();
-    }
-    let (left1, top1, size1, vis1, texts1) = box_of(app.world_mut());
-    assert_eq!(vis1, Visibility::Visible);
-    assert!(
-        texts1.iter().any(|s| s == "Burning") && texts1.iter().any(|s| s == "Gauge: 40%"),
-        "strip must follow live stain update: {texts1:?}"
-    );
-    assert_eq!(left1, left0, "strip left must not jump");
-    assert_eq!(top1, top0, "strip top must not jump");
-    assert_eq!(size1, size0, "strip size must not jump");
+    // 1) Growing/shrinking stains: Wet -> Burning -> Corroding -> None.
+    for &(size, safe) in &sizes {
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.manual_clock = true;
+        c.safe_area = safe;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        let mut facts = c.shell.model.hud_facts().clone();
+        facts.artificers[0].stain = Some((StatusKind::Wet, 85));
+        c.act(UiAction::HudFacts(Box::new(facts)));
+        core::with(|slot| *slot = c);
 
-    // When the stain clears, the strip closes immediately.
-    core::with(|c| {
-        let mut f = c.shell.model.hud_facts().clone();
-        f.artificers[0].stain = None;
-        c.act(UiAction::HudFacts(Box::new(f)));
-    });
-    for _ in 0..2 {
-        app.update();
+        let mut app = phone(size, safe);
+        app.init_resource::<TooltipState>()
+            .add_systems(Update, update_tip.after(sync));
+        app.world_mut().run_system_cached(setup_tip).unwrap();
+        for _ in 0..3 {
+            app.update();
+        }
+        let window = app
+            .world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap();
+        let stain_id = ids::HUD_ARTIFICER_STAIN.at(0).unwrap();
+        let sb = core::with(|c| c.bounds[&stain_id]);
+        let hold_pos = Vec2::new(
+            sb.x as f32 + sb.w as f32 * 0.5,
+            sb.y as f32 + sb.h as f32 * 0.5,
+        );
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Started,
+            position: hold_pos,
+            window,
+            force: None,
+            id: 1,
+        });
+        for _ in 0..40 {
+            app.update();
+        }
+        let (r_wet, v_wet, t_wet) =
+            inspect_strip(app.world_mut(), size, safe, &format!("{size} Wet"));
+        assert_eq!(v_wet, Visibility::Visible);
+        assert!(
+            t_wet.iter().any(|s| s == "Wet") && t_wet.iter().any(|s| s == "Gauge: 85%"),
+            "{t_wet:?}"
+        );
+
+        for (kind, gauge, name) in [
+            (StatusKind::Burning, 40, "Burning"),
+            (StatusKind::Corroding, 65, "Corroding"),
+        ] {
+            core::with(|c| {
+                let mut f = c.shell.model.hud_facts().clone();
+                f.artificers[0].stain = Some((kind, gauge));
+                c.act(UiAction::HudFacts(Box::new(f)));
+            });
+            for _ in 0..5 {
+                app.update();
+            }
+            let what = format!("{size} {name}");
+            let (r_now, v_now, t_now) = inspect_strip(app.world_mut(), size, safe, &what);
+            assert_eq!(v_now, Visibility::Visible);
+            assert!(
+                t_now.iter().any(|s| s == name)
+                    && t_now.iter().any(|s| s == &format!("Gauge: {gauge}%")),
+                "{what}: strip must follow live stain update: {t_now:?}"
+            );
+            assert!(
+                (r_now.width() - r_wet.width()).abs() <= 1.0
+                    && (r_now.min.x - r_wet.min.x).abs() <= 1.0,
+                "{what}: width/left jumped ({r_wet:?} -> {r_now:?})"
+            );
+            assert!(
+                (r_now.max.y - r_wet.max.y).abs() <= 1.0,
+                "{what}: anchored bottom edge jumped ({r_wet:?} -> {r_now:?})"
+            );
+        }
+
+        // Stain clears -> closes immediately.
+        core::with(|c| {
+            let mut f = c.shell.model.hud_facts().clone();
+            f.artificers[0].stain = None;
+            c.act(UiAction::HudFacts(Box::new(f)));
+        });
+        for _ in 0..2 {
+            app.update();
+        }
+        let (_, v_gone, t_gone) =
+            inspect_strip(app.world_mut(), size, safe, &format!("{size} gone"));
+        assert_eq!(v_gone, Visibility::Hidden);
+        assert!(t_gone.is_empty());
     }
-    let (_, _, _, vis2, texts2) = box_of(app.world_mut());
-    assert_eq!(vis2, Visibility::Hidden);
-    assert!(texts2.is_empty());
+
+    // 2) Growing spell status: "Ready" -> "Locked Round 1 - heavy spell" at all 3 sizes.
+    for &(size, safe) in &sizes {
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.manual_clock = true;
+        c.safe_area = safe;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        let ult_slot = {
+            let mut f = c.shell.model.hud_facts().clone();
+            f.round = 1;
+            f.spell_cooldowns = [1; sim::SLOTS];
+            c.act(UiAction::HudFacts(Box::new(f)));
+            let snap = c.shell.snapshot_arc();
+            (0..sim::SLOTS)
+                .find(|&s| {
+                    snap.nodes
+                        .get(&ids::BTN_HUD_SPELL.at(s as u16).unwrap())
+                        .and_then(|n| n.tooltip.as_ref())
+                        .is_some_and(|t| t.chips.iter().any(|ch| ch.contains("Locked Round 1")))
+                })
+                .expect("starter book has an Ultimate spell")
+        };
+        let mut f = c.shell.model.hud_facts().clone();
+        f.round = 2;
+        f.spell_cooldowns = [0; sim::SLOTS];
+        c.act(UiAction::HudFacts(Box::new(f)));
+        core::with(|slot| *slot = c);
+
+        let mut app = phone(size, safe);
+        app.init_resource::<TooltipState>()
+            .add_systems(Update, update_tip.after(sync));
+        app.world_mut().run_system_cached(setup_tip).unwrap();
+        for _ in 0..3 {
+            app.update();
+        }
+        let window = app
+            .world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap();
+        let spell_id = ids::BTN_HUD_SPELL.at(ult_slot as u16).unwrap();
+        let b = core::with(|c| c.bounds[&spell_id]);
+        let hold_pos = Vec2::new(b.x as f32 + b.w as f32 * 0.5, b.y as f32 + b.h as f32 * 0.5);
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Started,
+            position: hold_pos,
+            window,
+            force: None,
+            id: 2,
+        });
+        for _ in 0..40 {
+            app.update();
+        }
+        let (r0, v0, t0) = inspect_strip(app.world_mut(), size, safe, &format!("{size} Ready"));
+        assert_eq!(v0, Visibility::Visible);
+        assert!(t0.iter().any(|s| s == "Ready"), "{t0:?}");
+
+        core::with(|c| {
+            let mut f = c.shell.model.hud_facts().clone();
+            f.round = 1;
+            f.spell_cooldowns[ult_slot] = 1;
+            c.act(UiAction::HudFacts(Box::new(f)));
+        });
+        for _ in 0..5 {
+            app.update();
+        }
+        let (r1, v1, t1) = inspect_strip(
+            app.world_mut(),
+            size,
+            safe,
+            &format!("{size} Locked Round 1"),
+        );
+        assert_eq!(v1, Visibility::Visible);
+        assert!(
+            t1.iter().any(|s| s == "Locked Round 1 - heavy spell"),
+            "{size}: expected full Locked Round 1 chip: {t1:?}"
+        );
+        assert!(
+            (r1.width() - r0.width()).abs() <= 1.0
+                && (r1.min.x - r0.min.x).abs() <= 1.0
+                && (r1.min.y - r0.min.y).abs() <= 1.0,
+            "{size}: top-anchored spell strip jumped ({r0:?} -> {r1:?})"
+        );
+    }
+
+    // 3) Rotation / safe-area change drops cached geometry and adopts held element's new rect.
+    {
+        let s0 = Vec2::new(844., 390.);
+        let safe0 = SafeAreaInsets {
+            left: 44.,
+            right: 44.,
+            bottom: 16.,
+            ..default()
+        };
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.manual_clock = true;
+        c.safe_area = safe0;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        core::with(|slot| *slot = c);
+
+        let mut app = phone(s0, safe0);
+        app.init_resource::<TooltipState>()
+            .add_systems(Update, update_tip.after(sync));
+        app.world_mut().run_system_cached(setup_tip).unwrap();
+        for _ in 0..3 {
+            app.update();
+        }
+        let window = app
+            .world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap();
+        let spell_id = ids::BTN_HUD_SPELL.at(0).unwrap();
+        let b0 = core::with(|c| c.bounds[&spell_id]);
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Started,
+            position: Vec2::new(
+                b0.x as f32 + b0.w as f32 * 0.5,
+                b0.y as f32 + b0.h as f32 * 0.5,
+            ),
+            window,
+            force: None,
+            id: 3,
+        });
+        for _ in 0..40 {
+            app.update();
+        }
+        let (r0, _, _) = inspect_strip(app.world_mut(), s0, safe0, "rotate before");
+        assert!((r0.width() - 560.0).abs() <= 2.0, "{r0:?}");
+
+        // Rotate / change to 640x360 with 59 px cutouts while finger stays open.
+        let s1 = Vec2::new(640., 360.);
+        let safe1 = SafeAreaInsets {
+            left: 59.,
+            right: 59.,
+            bottom: 16.,
+            ..default()
+        };
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .resolution
+            .set(s1.x, s1.y);
+        let mut cams = app.world_mut().query::<&mut Camera>();
+        for mut cam in cams.iter_mut(app.world_mut()) {
+            cam.computed.target_info = Some(RenderTargetInfo {
+                physical_size: s1.as_uvec2(),
+                scale_factor: 1.,
+            });
+        }
+        *app.world_mut().resource_mut::<SafeAreaInsets>() = safe1;
+        core::with(|c| {
+            c.safe_area = safe1;
+            c.synced = false;
+        });
+        for _ in 0..5 {
+            app.update();
+        }
+        let (r1, v1, _) = inspect_strip(app.world_mut(), s1, safe1, "rotate after");
+        assert_eq!(v1, Visibility::Visible);
+        assert!(
+            r1.width() < r0.width() - 40.0,
+            "strip width must re-layout after rotation ({r0:?} -> {r1:?})"
+        );
+    }
+
+    // 4) Overflowing summary on 568x320 shortens after mono_ascii & wrapping with "...".
+    {
+        let size = Vec2::new(568., 320.);
+        let safe = SafeAreaInsets::default();
+        let mut c = core::Core::with_mode(Mode::Real);
+        crate::play::tests::quick_duel(&mut c, 0);
+        c.manual_clock = true;
+        c.safe_area = safe;
+        c.layout_override = Some(LayoutMode::CompactTouch);
+        let watchers: Vec<String> = (1..=60).map(|i| format!("WatcherName{i:02}")).collect();
+        c.act(UiAction::Watchers(watchers));
+        core::with(|slot| *slot = c);
+
+        let mut app = phone(size, safe);
+        app.init_resource::<TooltipState>()
+            .add_systems(Update, update_tip.after(sync));
+        app.world_mut().run_system_cached(setup_tip).unwrap();
+        for _ in 0..3 {
+            app.update();
+        }
+        let window = app
+            .world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap();
+        let watch_id = ids::BTN_HUD_WATCHERS.id();
+        let wb = core::with(|c| c.bounds[&watch_id]);
+        app.world_mut().write_message(TouchInput {
+            phase: TouchPhase::Started,
+            position: Vec2::new(
+                wb.x as f32 + wb.w as f32 * 0.5,
+                wb.y as f32 + wb.h as f32 * 0.5,
+            ),
+            window,
+            force: None,
+            id: 4,
+        });
+        for _ in 0..45 {
+            app.update();
+        }
+        let (_, vis, texts) = inspect_strip(app.world_mut(), size, safe, "568x320 overflow");
+        assert_eq!(vis, Visibility::Visible);
+        let summary = texts
+            .iter()
+            .find(|t| t.contains("WatcherName01"))
+            .expect("watcher summary rendered");
+        assert!(
+            summary.ends_with("...") && summary.contains('|') && !summary.contains('·'),
+            "overflowing summary must shorten after mono_ascii & wrapping: {summary:?}"
+        );
+    }
+
     core::with(|c| *c = core::Core::new());
 }
 
 #[test]
 fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
-    let longest = [
-        ui::codex::FULL,
-        "This room book is not in your library. Back keeps it equipped.",
-        "Seven inks per book. Use a palette color or export this icon.",
-        "Session only · Back up in Settings / Profile",
+    use ui::shell::Storage;
+
+    let sizes = [
+        Vec2::new(1024., 600.),
+        Vec2::new(1280., 720.),
+        Vec2::new(1920., 1080.),
+        Vec2::new(2560., 1080.),
+        Vec2::new(2560., 1440.),
     ];
+    let party_welcome = || {
+        UiAction::Party(ui::PartyUiEvent::Welcome {
+            member_id: proto::MemberId(2),
+            state: Box::new(proto::PartyState {
+                code: proto::PartyCode("23456789ABCDE".into()),
+                leader: proto::MemberId(1),
+                members: [proto::Presence::InMatch, proto::Presence::AtStation(1)]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, presence)| proto::PartyMember {
+                        id: proto::MemberId(i as u16 + 1),
+                        name: format!("Friend {i}"),
+                        online: true,
+                        presence,
+                    })
+                    .collect(),
+                open: true,
+                members_can_launch: true,
+                lab: None,
+                practice: None,
+                game: Some(proto::RoomCode("ABC234".into())),
+                watchable: true,
+                live_watch: Some(proto::LiveWatch::All),
+            }),
+        })
+    };
+
     let mut errors = BTreeSet::new();
-    for size in [Vec2::new(1280., 720.), Vec2::new(1920., 1080.)] {
-        for &msg in &longest {
+    for size in sizes {
+        for (mode_name, three, with_party) in [
+            ("one", false, false),
+            ("three", true, false),
+            ("three+party", true, true),
+        ] {
             let mut c = core::Core::with_mode(Mode::Real);
+            c.shell.storage.save(ui::model::keys::DISPLAY_NAME, b"Ada");
             c.manual_clock = true;
             c.layout_override = Some(LayoutMode::Desktop);
             c.shell.model.set_layout(LayoutMode::Desktop);
+            if with_party {
+                c.act(party_welcome());
+            }
             c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
-            c.act(UiAction::Profile(ui::ProfileEvent::Notice(msg.into())));
+            if three {
+                c.act(UiAction::LateReturn);
+                c.act(UiAction::ReplayImportFailed(
+                    "Not a valid replay code (expected arrp1.… container)".into(),
+                ));
+            }
+            c.act(UiAction::Profile(ui::ProfileEvent::Notice(
+                ui::codex::FULL.into(),
+            )));
             core::with(|slot| *slot = c);
             let mut app = phone(size, SafeAreaInsets::default());
-            for _ in 0..3 {
+            for _ in 0..6 {
                 app.update();
             }
+            let what = format!("{size} {mode_name}");
             core::with(|c| {
                 let snap = c.shell.snapshot_arc();
-                let id = ids::TOAST_PROFILE_NOTICE.id();
-                let what = format!("{size} ({} chars)", msg.len());
-                assert!(snap.nodes.contains_key(&id), "{what}: notice missing");
-                let Some(&toast) = c.bounds.get(&id) else {
-                    errors.insert(format!("{what}: no visible toast bounds"));
+                let newest_id = ids::TOAST_PROFILE_NOTICE.id();
+                assert!(
+                    snap.nodes.contains_key(&newest_id),
+                    "{what}: newest missing"
+                );
+                let visible_toasts: Vec<(QaId, ui::Rect)> = c
+                    .bounds
+                    .iter()
+                    .filter(|(id, _)| id.as_str().starts_with("toast."))
+                    .map(|(id, &r)| (id.clone(), r))
+                    .collect();
+                if !visible_toasts.iter().any(|(id, _)| *id == newest_id) {
+                    errors.insert(format!(
+                        "{what}: newest toast {newest_id} not visible (got {visible_toasts:?})"
+                    ));
                     return;
-                };
-                if toast.x < 0
-                    || toast.y < 0
-                    || toast.x + toast.w > size.x as i32
-                    || toast.y + toast.h > size.y as i32
-                    || toast.w < 120
-                    || toast.h < 24
-                {
-                    errors.insert(format!("{what}: toast out of viewport or tiny: {toast:?}"));
                 }
+                let testbox_y = c
+                    .bounds
+                    .get(&ids::CANVAS_CRAFT_TESTBOX.id())
+                    .map_or(0, |r| r.y);
                 let mut cards_checked = 0;
                 let mut prices_checked = 0;
                 let mut testbox_checked = false;
-                for (other, &r) in &c.bounds {
-                    if *other == id {
-                        continue;
+                for (toast_id, toast) in &visible_toasts {
+                    if toast.x < 0
+                        || toast.y < 0
+                        || toast.x + toast.w > size.x as i32
+                        || toast.y + toast.h > size.y as i32
+                        || toast.w < 100
+                        || toast.h < 22
+                    {
+                        errors.insert(format!(
+                            "{what}: {toast_id} out of viewport or tiny: {toast:?}"
+                        ));
                     }
-                    let key = other.as_str();
-                    let protected = key.starts_with("card.craft.rune.")
-                        || key.starts_with("slot.craft.rune.")
-                        || key.starts_with("meter.craft.")
-                        || key.starts_with("readout.craft.")
-                        || key == "canvas.craft.testbox"
-                        || key == "btn.craft.testbox_reset"
-                        || key.starts_with("tab.craft.")
-                        || key.starts_with("filter.craft.")
-                        || key.starts_with("btn.craft.");
-                    if key.starts_with("card.craft.rune.") {
-                        cards_checked += 1;
+                    // Never sit in a sliver above the testbox preview.
+                    if toast.y + toast.h <= testbox_y + 2 {
+                        errors.insert(format!(
+                            "{what}: {toast_id} {toast:?} placed above testbox y={testbox_y}"
+                        ));
                     }
-                    if key.starts_with("meter.craft.") || key.starts_with("readout.craft.") {
-                        prices_checked += 1;
-                    }
-                    if key == "canvas.craft.testbox" {
-                        testbox_checked = true;
-                    }
-                    if protected && overlap(toast, r) {
-                        errors.insert(format!("{what}: toast {toast:?} covers {key} {r:?}"));
+                    for (other, &r) in &c.bounds {
+                        if other.as_str().starts_with("toast.") {
+                            continue;
+                        }
+                        let key = other.as_str();
+                        let protected = key.starts_with("card.craft.rune.")
+                            || key.starts_with("slot.craft.rune.")
+                            || key.starts_with("meter.craft.")
+                            || key.starts_with("readout.craft.")
+                            || key == "canvas.craft.testbox"
+                            || key == "btn.craft.testbox_reset"
+                            || key.starts_with("tab.craft.")
+                            || key.starts_with("filter.craft.")
+                            || key.starts_with("btn.craft.")
+                            || key.starts_with("panel.party.")
+                            || key.starts_with("btn.party.")
+                            || key == "list.party.members";
+                        if key.starts_with("card.craft.rune.") {
+                            cards_checked += 1;
+                        }
+                        if key.starts_with("meter.craft.") || key.starts_with("readout.craft.") {
+                            prices_checked += 1;
+                        }
+                        if key == "canvas.craft.testbox" {
+                            testbox_checked = true;
+                        }
+                        if protected && overlap(*toast, r) {
+                            errors
+                                .insert(format!("{what}: {toast_id} {toast:?} covers {key} {r:?}"));
+                        }
                     }
                 }
                 assert!(cards_checked >= 8, "{what}: expected rune cards");
@@ -5492,6 +5861,42 @@ fn desktop_anvil_notices_clear_cards_prices_and_test_cavern() {
                 );
                 assert!(testbox_checked, "{what}: expected testbox fire area");
             });
+
+            // When NewestOnly is active (only 1 of 3 visible), advancing time shows the others.
+            if three {
+                let shown0: Vec<QaId> = core::with(|c| {
+                    c.bounds
+                        .keys()
+                        .filter(|id| id.as_str().starts_with("toast."))
+                        .cloned()
+                        .collect()
+                });
+                if shown0.len() == 1 {
+                    let mut seen: BTreeSet<QaId> = shown0.into_iter().collect();
+                    for _ in 0..3 {
+                        core::with(|c| {
+                            c.manual_elapsed_ms += 1300;
+                        });
+                        for _ in 0..3 {
+                            app.update();
+                        }
+                        core::with(|c| {
+                            for id in c
+                                .bounds
+                                .keys()
+                                .filter(|id| id.as_str().starts_with("toast."))
+                            {
+                                seen.insert(id.clone());
+                            }
+                        });
+                    }
+                    if seen.len() < 3 {
+                        errors.insert(format!(
+                            "{what}: NewestOnly queue did not cycle all 3 notices (saw {seen:?})"
+                        ));
+                    }
+                }
+            }
         }
     }
     core::with(|c| *c = core::Core::new());

@@ -4,11 +4,148 @@ use super::{PrimaryWindow, UiGlobalTransform, rect_of};
 use bevy::prelude::*;
 use bevy::ui::CalculatedClip;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ForgeSlot {
+    /// Right column below `testbox` (`left: 74.5%, width: 24.0%`), whole stack.
+    #[default]
+    BelowTestbox,
+    /// Left column below `books` (`left: 1.5%, width: 15.0%`), whole stack.
+    BelowBooks,
+    /// Only one notice at a time (newest first, others after it), in the roomier column.
+    NewestOnly { left_col: bool },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ForgeNoticeView {
+    pub slot: ForgeSlot,
+    pub only: Option<ui::QaId>,
+}
+
+type ForgeSig = (IVec2, u32, bool, usize, Vec<(ui::QaId, String)>);
+
+/// Tracks the active desktop Runic Anvil notice slot and single-notice rotation queue.
+#[derive(Default)]
+pub(super) struct ForgeNotices {
+    sig: Option<ForgeSig>,
+    slot: ForgeSlot,
+    tried_other_single: bool,
+    newest_key: Option<(ui::QaId, String)>,
+    queue_ms: f32,
+    prev_manual_ms: u64,
+}
+
+impl ForgeNotices {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn sync(
+        &mut self,
+        in_desktop_forge: bool,
+        snap: &ui::UiSnapshot,
+        order: &[ui::QaId],
+        win_size: (f32, f32),
+        scale: f32,
+        manual_clock: bool,
+        manual_elapsed_ms: u64,
+        dt_secs: f32,
+    ) -> ForgeNoticeView {
+        if !in_desktop_forge {
+            self.reset(manual_elapsed_ms);
+            return ForgeNoticeView::default();
+        }
+        let mut newest_first: Vec<(ui::QaId, String)> = Vec::new();
+        for id in order.iter().rev() {
+            if id.as_str().starts_with("toast.")
+                && let Some(n) = snap.nodes.get(id)
+            {
+                newest_first.push((id.clone(), n.label.clone()));
+            }
+        }
+        for (id, n) in &snap.nodes {
+            if id.as_str().starts_with("toast.") && !newest_first.iter().any(|(k, _)| k == id) {
+                newest_first.push((id.clone(), n.label.clone()));
+            }
+        }
+        if newest_first.is_empty() {
+            self.reset(manual_elapsed_ms);
+            return ForgeNoticeView::default();
+        }
+        let books_count = snap
+            .nodes
+            .keys()
+            .filter(|k| k.as_str().starts_with("tab.craft.book."))
+            .count();
+        let has_follow = snap.nodes.contains_key(&ui::ids::PANEL_PARTY_FOLLOW.id());
+        let sig: ForgeSig = (
+            IVec2::new(win_size.0.round() as i32, win_size.1.round() as i32),
+            scale.to_bits(),
+            has_follow,
+            books_count,
+            newest_first.clone(),
+        );
+        if self.sig.as_ref() != Some(&sig) {
+            self.sig = Some(sig);
+            self.slot = ForgeSlot::BelowTestbox;
+            self.tried_other_single = false;
+        }
+        if self.newest_key.as_ref() != newest_first.first() {
+            self.newest_key = newest_first.first().cloned();
+            self.queue_ms = 0.0;
+        }
+        let dt_ms = if manual_clock {
+            manual_elapsed_ms.saturating_sub(self.prev_manual_ms) as f32
+        } else {
+            (dt_secs * 1000.0).clamp(0.0, 250.0)
+        };
+        self.prev_manual_ms = manual_elapsed_ms;
+        let only = if matches!(self.slot, ForgeSlot::NewestOnly { .. }) && newest_first.len() > 1 {
+            self.queue_ms += dt_ms;
+            let slice_ms =
+                (ui::model::TOAST_MS as f32 / newest_first.len() as f32).clamp(1100.0, 2000.0);
+            let idx = ((self.queue_ms / slice_ms) as usize) % newest_first.len();
+            Some(newest_first[idx].0.clone())
+        } else {
+            None
+        };
+        ForgeNoticeView {
+            slot: self.slot,
+            only,
+        }
+    }
+
+    fn reset(&mut self, manual_elapsed_ms: u64) {
+        self.sig = None;
+        self.slot = ForgeSlot::BelowTestbox;
+        self.tried_other_single = false;
+        self.newest_key = None;
+        self.queue_ms = 0.0;
+        self.prev_manual_ms = manual_elapsed_ms;
+    }
+
+    fn fallback_to_books(&mut self) {
+        self.slot = ForgeSlot::BelowBooks;
+    }
+
+    fn fallback_to_newest(&mut self, left_col: bool) {
+        self.slot = ForgeSlot::NewestOnly { left_col };
+    }
+
+    fn try_other_single(&mut self) -> bool {
+        if self.tried_other_single {
+            return false;
+        }
+        if let ForgeSlot::NewestOnly { left_col } = &mut self.slot {
+            *left_col = !*left_col;
+            self.tried_other_single = true;
+            return true;
+        }
+        false
+    }
+}
+
 #[derive(Component)]
 pub(super) enum Stack {
     Match { watching: bool },
     Editor,
-    Forge,
+    Forge(ForgeSlot),
 }
 
 /// A HUD rebuild keeps the position, but a replacement notice starts at its first line.
@@ -70,6 +207,28 @@ fn gap(mut top: f32, bottom: f32, height: f32, mut obstacles: Vec<Rect>) -> (f32
     }
 }
 
+/// Largest free vertical span strictly below `panel` in `[col_min_x, col_max_x]`.
+/// Never uses any sliver above the panel.
+fn free_below(
+    panel: Option<Rect>,
+    col_min_x: f32,
+    col_max_x: f32,
+    bottom: f32,
+    margin: f32,
+    regions: &[(&'static str, Rect)],
+) -> (f32, f32) {
+    let start_y = panel.map_or(margin, |r| r.max.y + margin);
+    if start_y >= bottom {
+        return (bottom, 0.0);
+    }
+    let obstacles: Vec<Rect> = regions
+        .iter()
+        .filter(|(_, r)| r.min.x < col_max_x + margin && r.max.x > col_min_x - margin)
+        .map(|(_, r)| Rect::new(r.min.x, r.min.y - margin, r.max.x, r.max.y + margin))
+        .collect();
+    gap(start_y, bottom, bottom - start_y, obstacles)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn place(
     mut commands: Commands,
@@ -107,45 +266,91 @@ pub(super) fn place(
                 strip.height(),
             )
         }
-        Stack::Forge => {
+        Stack::Forge(slot) => {
             let scale = window.scale_factor();
             let margin = (6. * scale).ceil();
+            let win_w = window.width() * scale;
             let bottom = (window.height() - safe_area.bottom) * scale - margin;
-            let mut top = margin;
-            let mut testbox_bottom: Option<f32> = None;
-            let mut obstacles = Vec::new();
+            let mut testbox_rect: Option<Rect> = None;
+            let mut books_rect: Option<Rect> = None;
+            let mut visible_regions: Vec<(&'static str, Rect)> = Vec::new();
             for (e, region, visible) in &regions {
-                if !visible.get() {
+                if !visible.get() || region.0 == "top" {
                     continue;
                 }
                 let Some(r) = area(e).filter(|r| !r.is_empty()) else {
                     continue;
                 };
-                if region.0 == "top" {
-                    top = top.max(r.max.y + margin);
-                    continue;
+                if region.0 == "testbox" {
+                    testbox_rect = Some(testbox_rect.map_or(r, |b| b.union(r)));
+                } else if region.0 == "books" {
+                    books_rect = Some(books_rect.map_or(r, |b| b.union(r)));
                 }
-                if r.min.x < frame.max.x + margin && r.max.x > frame.min.x - margin {
-                    if region.0 == "testbox" {
-                        testbox_bottom = Some(testbox_bottom.map_or(r.max.y, |b| b.max(r.max.y)));
-                    }
-                    obstacles.push(Rect::new(
-                        r.min.x,
-                        r.min.y - margin,
-                        r.max.x,
-                        r.max.y + margin,
-                    ));
-                }
+                visible_regions.push((region.0, r));
             }
-            let below =
-                testbox_bottom.map(|tb| gap(tb + margin, bottom, height, obstacles.clone()));
-            match below {
-                Some((y, space)) if space >= height => (y, space),
-                Some((y, space)) => {
-                    let alt = gap(top, bottom, height, obstacles);
-                    if alt.1 > space { alt } else { (y, space) }
+            let (right_y, right_space) = free_below(
+                testbox_rect,
+                0.745 * win_w,
+                0.985 * win_w,
+                bottom,
+                margin,
+                &visible_regions,
+            );
+            let (left_y, left_space) = free_below(
+                books_rect,
+                0.015 * win_w,
+                0.165 * win_w,
+                bottom,
+                margin,
+                &visible_regions,
+            );
+            let hide_probe = |commands: &mut Commands, synced: &mut super::Synced| {
+                commands.entity(group).insert(Visibility::Hidden);
+                synced.notice_clip = Some(Rect::EMPTY);
+                synced.measure_dirty = true;
+            };
+            match *slot {
+                ForgeSlot::BelowTestbox => {
+                    if height <= right_space + 0.5 {
+                        (right_y, right_space)
+                    } else {
+                        synced.forge_notices.fallback_to_books();
+                        hide_probe(&mut commands, &mut synced);
+                        return;
+                    }
                 }
-                None => gap(top, bottom, height, obstacles),
+                ForgeSlot::BelowBooks => {
+                    if height <= left_space + 0.5 {
+                        (left_y, left_space)
+                    } else if notices.len() > 1 {
+                        synced
+                            .forge_notices
+                            .fallback_to_newest(left_space >= right_space);
+                        hide_probe(&mut commands, &mut synced);
+                        return;
+                    } else if right_space > left_space + 0.5 {
+                        synced.forge_notices.fallback_to_newest(false);
+                        hide_probe(&mut commands, &mut synced);
+                        return;
+                    } else {
+                        (left_y, left_space)
+                    }
+                }
+                ForgeSlot::NewestOnly { left_col } => {
+                    let (col_y, col_space, other_space) = if left_col {
+                        (left_y, left_space, right_space)
+                    } else {
+                        (right_y, right_space, left_space)
+                    };
+                    if height > col_space + 0.5
+                        && other_space > 32.0
+                        && synced.forge_notices.try_other_single()
+                    {
+                        hide_probe(&mut commands, &mut synced);
+                        return;
+                    }
+                    (col_y, col_space)
+                }
             }
         }
         Stack::Match { watching } => {
