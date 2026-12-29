@@ -715,9 +715,10 @@ fn sync(
             && snap.active_screen.as_str() == "screen.spellcraft"
             && snap.open_modals.is_empty()
             && !snap.nodes.contains_key(&ui::ids::READOUT_COMBO_RULE.id());
+        let synced_ref = &mut *synced;
         let forge_col = notices::sync_forge_column(
-            &mut synced.forge_col,
-            &mut synced.forge_sig,
+            &mut synced_ref.forge_col,
+            &mut synced_ref.forge_sig,
             in_desktop_forge,
             &snap,
             win_size,
