@@ -358,10 +358,9 @@ pub fn update(
                     // the same finger stays still (never count the pre-touch frame's dt).
                     if let Some(t) = touches.get_pressed(hold.finger) {
                         let pos = super::input::touch_logical_pos(t.position(), &window);
-                        if pos.distance(hold.start) > MOBILE_MOVE_SLOP_PX {
-                            state.touch_hold = None;
-                        } else if !hold.triggered
-                            && snap.nodes.get(&hold.id).is_none_or(|n| n.tooltip.is_none())
+                        if pos.distance(hold.start) > MOBILE_MOVE_SLOP_PX
+                            || (!hold.triggered
+                                && snap.nodes.get(&hold.id).is_none_or(|n| n.tooltip.is_none()))
                         {
                             state.touch_hold = None;
                         } else {
