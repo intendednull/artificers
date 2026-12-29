@@ -4094,6 +4094,7 @@ fn phone_cast_line_children(line: &mut ChildSpawnerCommands, t: &Theme, stats: &
     }
 }
 
+#[cfg(test)]
 pub(super) fn phone_cast_line(row: &mut ChildSpawnerCommands, t: &Theme, stats: &str) {
     row.spawn(Node {
         align_self: AlignSelf::Stretch,
@@ -4163,7 +4164,7 @@ fn spawn_spell_caption(
     let caption = selected.map_or_else(String::new, |(_, spell)| {
         spell_caption_text(spell, ctx.short_cast.as_deref(), compact, usable_x)
     });
-    let stats_opt = selected.and_then(|_| ctx.cast_stats.as_deref());
+    let stats_opt = selected.and(ctx.cast_stats.as_deref());
     let mut plate_node = spell_plate(compact);
     plate_node.display = if shown { Display::Flex } else { Display::None };
     let mut plate = rg.spawn((
@@ -9574,22 +9575,23 @@ fn readout<'a>(
 /// ECS queries used by [`refresh`] to update texts, meters, dock buttons, selection bar and
 /// stain badges in place without rebuilding the UI tree.
 #[derive(bevy::ecs::system::SystemParam)]
-pub struct HudRefresh<'w, 's> {
-    pub texts: Query<'w, 's, (&'static Bind, &'static mut Text)>,
-    pub fills: Query<'w, 's, (&'static Bind, &'static mut Node), Without<Text>>,
-    pub dock_slots: Query<'w, 's, (Entity, &'static casting::HudDockSlot)>,
-    pub compact_swifts: Query<'w, 's, (Entity, &'static HudCompactSwift)>,
-    pub selection_bars: Query<'w, 's, &'static mut casting::HudSelectionBar>,
-    pub stain_badges: Query<'w, 's, (Entity, &'static mut HudStainBadge)>,
-    pub nodes: Query<'w, 's, &'static mut Node, Without<Bind>>,
-    pub vis: Query<'w, 's, &'static mut Visibility>,
-    pub images: Query<'w, 's, &'static mut ImageNode, Without<super::canvas::BlueprintImage>>,
-    pub borders: Query<'w, 's, &'static mut BorderColor>,
-    pub base_borders: Query<'w, 's, &'static mut BaseBorder>,
-    pub bgs: Query<'w, 's, &'static mut BackgroundColor>,
-    pub hud_texts: Query<'w, 's, &'static mut Text, Without<Bind>>,
-    pub text_colors: Query<'w, 's, &'static mut TextColor>,
-    pub text_fonts: Query<'w, 's, &'static mut TextFont>,
+pub(super) struct HudRefresh<'w, 's> {
+    pub(super) texts: Query<'w, 's, (&'static Bind, &'static mut Text)>,
+    pub(super) fills: Query<'w, 's, (&'static Bind, &'static mut Node), Without<Text>>,
+    pub(super) dock_slots: Query<'w, 's, (Entity, &'static casting::HudDockSlot)>,
+    pub(super) compact_swifts: Query<'w, 's, (Entity, &'static HudCompactSwift)>,
+    pub(super) selection_bars: Query<'w, 's, &'static mut casting::HudSelectionBar>,
+    pub(super) stain_badges: Query<'w, 's, (Entity, &'static mut HudStainBadge)>,
+    pub(super) nodes: Query<'w, 's, &'static mut Node, Without<Bind>>,
+    pub(super) vis: Query<'w, 's, &'static mut Visibility>,
+    pub(super) images:
+        Query<'w, 's, &'static mut ImageNode, Without<super::canvas::BlueprintImage>>,
+    pub(super) borders: Query<'w, 's, &'static mut BorderColor>,
+    pub(super) base_borders: Query<'w, 's, &'static mut BaseBorder>,
+    pub(super) bgs: Query<'w, 's, &'static mut BackgroundColor>,
+    pub(super) hud_texts: Query<'w, 's, &'static mut Text, Without<Bind>>,
+    pub(super) text_colors: Query<'w, 's, &'static mut TextColor>,
+    pub(super) text_fonts: Query<'w, 's, &'static mut TextFont>,
 }
 
 fn set_shown(
@@ -9685,7 +9687,7 @@ fn set_bg(bgs: &mut Query<&mut BackgroundColor>, e: Entity, c: Color) {
 /// Updates bound texts, meter fills, and match-HUD dock/selection/stain widgets in place
 /// (no structural change).
 #[allow(clippy::too_many_arguments)]
-pub fn refresh(
+pub(super) fn refresh(
     commands: &mut Commands,
     theme: &Theme,
     snap: &UiSnapshot,
