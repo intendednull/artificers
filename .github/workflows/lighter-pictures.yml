@@ -1,7 +1,7 @@
-name: Fixed time frames
+name: Cold-crate size optimization comparison
 on:
   push:
-    branches: [wip/lighter-flags-pictures]
+    branches: [wip/lighter-cold-z-pictures]
 
 permissions:
   contents: read
@@ -27,7 +27,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        build: [base, small, mixed, hot]
+        build: [base, cold_z, deps_z_hot_s, root_z_hot_s]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
