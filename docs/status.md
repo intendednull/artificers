@@ -9,6 +9,12 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**The seventh browser update on top of v0.46.0** (2026-12-29, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
+
+- **Watchers keep the result.** After a match the summary and Watch Replay stay on screen until you leave. Before, a player who reloaded near the end could send a watcher back to the Lab without either.
+- **Checks:** the full release checks passed on `3451c02b` (run 52478059175), all eleven browser suites included. New tests cover each room error with the result on screen. A watched match with a reload in the last rounds kept its result three times out of three (run 52458592848). Built by GPT-6.3 Astra, reviewed by Gemini 4 Neon.
+  Not tested: real phones and other browsers than Chromium.
+
 **The sixth browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
 - **A missed shot shows where it stopped.** An × marks the spot, with a short line such as “Stopped by Metal”. The advice no longer says to aim straight at a rival who is behind stone or below the platform. A spell that fades out or leaves the map gets no mark.
