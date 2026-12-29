@@ -3005,8 +3005,8 @@ fn toolbar_review_an_open_menu_does_not_outlive_its_button() {
 fn toolbar_review_exact_cutoffs_and_the_lobby_without_duel() {
     for lobby in [false, true] {
         for usable in [
-            512, 522, 549, 550, 551, 552, 579, 622, 649, 650, 651, 719, 720, 779, 780, 799, 800,
-            844,
+            450, 480, 512, 522, 549, 550, 551, 552, 579, 622, 649, 650, 651, 719, 720, 779, 780,
+            799, 800, 844,
         ] {
             let width = usable.max(640);
             let side = (width - usable) as f32 / 2.;
@@ -3479,6 +3479,221 @@ fn shot_result_is_below_the_live_cavern_on_a_phone() {
             );
         }
     }
+}
+
+fn anvil_phones() -> impl Iterator<Item = (Vec2, SafeAreaInsets)> {
+    [(568., 320.), (640., 360.), (667., 375.)]
+        .into_iter()
+        .flat_map(|(w, h)| {
+            [0., 44., 59.].map(move |side| {
+                (
+                    Vec2::new(w, h),
+                    SafeAreaInsets {
+                        left: side,
+                        right: side,
+                        bottom: if side == 0. { 0. } else { 21. },
+                        ..default()
+                    },
+                )
+            })
+        })
+}
+
+fn open_phone_anvil(size: Vec2, safe: SafeAreaInsets) -> App {
+    let mut c = core::Core::with_mode(Mode::Real);
+    c.manual_clock = true;
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    c.safe_area = safe;
+    c.act(UiAction::Click(ids::STATION_HUB_CRAFTING.id()));
+    core::with(|slot| *slot = c);
+    let mut app = phone(size, safe);
+    for _ in 0..3 {
+        app.update();
+    }
+    app
+}
+
+#[test]
+fn phone_anvil_renames_the_tab_while_the_field_has_focus() {
+    let field = ids::INPUT_CRAFT_BOOK_NAME.id();
+    let tab = ids::TAB_CRAFT_BOOK.at(0).unwrap();
+    for (size, safe) in anvil_phones() {
+        let mut app = open_phone_anvil(size, safe);
+        core::with(|c| c.move_focus(Some(field.clone())));
+        for name in ["Ash", "Amber", "Blue Moon"] {
+            core::with(|c| {
+                c.act(UiAction::Type {
+                    id: field.clone(),
+                    text: name.into(),
+                })
+            });
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(|c| {
+                assert_eq!(c.focus.as_ref(), Some(&field));
+                assert_eq!(c.shell.snapshot_arc().nodes[&tab].label, name);
+                assert!(
+                    c.bounds.contains_key(&field) && c.bounds.contains_key(&tab),
+                    "{size}, {safe:?}"
+                );
+            });
+            let mut texts = app.world_mut().query::<(&Text, &ChildOf)>();
+            let label = texts
+                .iter(app.world())
+                .find(|(_, p)| {
+                    app.world()
+                        .get::<QaTag>(p.parent())
+                        .is_some_and(|t| t.0 == tab)
+                })
+                .unwrap()
+                .0;
+            assert_eq!(label.0, name.replace(' ', "\n"), "{size}, {safe:?}");
+        }
+    }
+}
+
+#[test]
+fn phone_anvil_keeps_paint_reachable_and_the_rail_still() {
+    let mut errors = Vec::new();
+    for (size, safe) in anvil_phones() {
+        let mut app = open_phone_anvil(size, safe);
+        let mut start = None;
+        let rail = ids::SLOT_CRAFT_RUNE.at(0).unwrap();
+        let paint = ids::BTN_CRAFT_PAINT_ITEM.id();
+        for step in [
+            None,
+            Some(ids::TAB_CRAFT_UTILITY.id()),
+            Some(ids::TAB_CRAFT_UTILITY.id()),
+            Some(rail.clone()),
+        ] {
+            if let Some(id) = step {
+                core::with(|c| c.act(UiAction::Click(id)));
+            }
+            for _ in 0..3 {
+                app.update();
+            }
+            core::with(|c| {
+                let what = format!("{size} cut {}", safe.left);
+                let r = c.bounds[&rail];
+                assert_eq!(*start.get_or_insert((r.x, r.y)), (r.x, r.y), "{what}");
+                let Some(&b) = c.bounds.get(&paint) else {
+                    errors.push(format!("{what}: missing Paint"));
+                    return;
+                };
+                if b.h < 44
+                    || b.w < 44
+                    || b.x < safe.left as i32
+                    || (b.x + b.w) as f32 > size.x - safe.right
+                    || (b.y + b.h) as f32 > size.y - safe.bottom
+                {
+                    errors.push(format!("{what}: {b:?}"));
+                }
+                for (other, rect) in &c.bounds {
+                    if other != &paint
+                        && !other.as_str().starts_with("screen.")
+                        && overlap(b, *rect)
+                    {
+                        errors.push(format!("{what}: Paint over {other:?}"));
+                    }
+                }
+            });
+        }
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+fn phone_anvil_shows_both_prices_inside_their_combo_cards() {
+    let mut errors = BTreeSet::new();
+    for (size, safe) in anvil_phones() {
+        let mut app = open_phone_anvil(size, safe);
+        core::with(|c| {
+            if c.bounds.contains_key(&ids::BTN_CRAFT_COMBOS.id()) {
+                c.act(UiAction::Click(ids::BTN_CRAFT_COMBOS.id()));
+            } else {
+                c.act(UiAction::Select {
+                    id: ids::SELECT_CRAFT_MORE.id(),
+                    option: "Combos".into(),
+                });
+            }
+        });
+        let count = core::with(|c| c.shell.model.options(&ids::SELECT_COMBO_LESSON.id()).len());
+        assert!(count > 1);
+        for lesson in 0..count {
+            for _ in 0..3 {
+                app.update();
+            }
+            let snap = core::with(|c| c.shell.snapshot_arc());
+            let mut texts = app.world_mut().query::<(
+                &Text,
+                &ChildOf,
+                &ComputedNode,
+                &UiGlobalTransform,
+                &bevy::text::TextLayoutInfo,
+            )>();
+            let mut seen = 0;
+            let mut help = None;
+            for (text, parent, node, xf, info) in texts.iter(app.world()) {
+                let line = Rect::from_center_size(xf.translation, node.size().max(info.size));
+                if text.0.starts_with("Tap a row") {
+                    help = Some(line);
+                }
+                let Some(card) = app
+                    .world()
+                    .get::<ChildOf>(parent.parent())
+                    .map(ChildOf::parent)
+                else {
+                    continue;
+                };
+                let Some(tag) = app.world().get::<QaTag>(card) else {
+                    continue;
+                };
+                if ![ids::BTN_COMBO_A.id(), ids::BTN_COMBO_B.id()].contains(&tag.0)
+                    || snap.nodes[&tag.0].value.as_ref() != Some(&text.0)
+                {
+                    continue;
+                }
+                seen += 1;
+                let bounds = rect_of(
+                    app.world().get::<ComputedNode>(card).unwrap(),
+                    app.world().get::<UiGlobalTransform>(card).unwrap(),
+                );
+                if !bounds.inflate(-1.).contains(line.max)
+                    || !bounds.inflate(-1.).contains(line.min)
+                    || bounds.max.y > size.y - safe.bottom
+                {
+                    errors.insert(format!(
+                        "{size} cut {} lesson {lesson} {:?} {line:?} in {bounds:?}",
+                        safe.left, tag.0
+                    ));
+                }
+            }
+            assert_eq!(seen, 2, "{size} {lesson}");
+            core::with(|c| {
+                let rule = c.bounds[&ids::READOUT_COMBO_RULE.id()];
+                let cavern = c.bounds[&ids::CANVAS_CRAFT_TESTBOX.id()];
+                let card = c.bounds[&ids::BTN_COMBO_B.id()];
+                let hint = help.unwrap();
+                if rule.y < c.bounds[&ids::BTN_COMBO_PREV.id()].y
+                    || rule.y + rule.h > cavern.y
+                    || hint.min.y < (cavern.y + cavern.h) as f32
+                    || hint.min.x < (card.x + card.w) as f32
+                    || hint.max.x > size.x - safe.right
+                    || hint.max.y > size.y - safe.bottom
+                {
+                    errors.insert(format!("{size} cut {} lesson {lesson} rule {rule:?} cavern {cavern:?} hint {hint:?}", safe.left));
+                }
+                c.act(UiAction::Click(ids::BTN_COMBO_NEXT.id()));
+            });
+        }
+    }
+    assert!(
+        errors.is_empty(),
+        "{} faults: {:?}",
+        errors.len(),
+        errors.iter().take(14).collect::<Vec<_>>()
+    );
 }
 
 /// While a rune without points to spend was selected, the preview kept its full size below the arrows, and a low

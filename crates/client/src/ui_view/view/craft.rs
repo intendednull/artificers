@@ -1140,18 +1140,22 @@ pub(super) fn name_field<'a>(
     } else {
         &n.label
     };
+    // On the shortest toolbar, seven buttons, the book, insets and gaps
+    // need 400px. Reserve the rest explicitly for the spell before flex layout.
+    let narrow_spell = compact && spell && ctx.usable_viewport().x < 400. + PHONE_SPELL_W;
+    let (width, least) = if !compact {
+        (174., 112.)
+    } else if narrow_spell {
+        ((ctx.usable_viewport().x - 400.).max(44.), 44.)
+    } else if spell {
+        (134., PHONE_SPELL_W)
+    } else {
+        (94., 52.)
+    };
     let mut field = parent.spawn((
         Node {
-            width: Val::Px(if compact {
-                if spell { 134. } else { 94. }
-            } else {
-                174.
-            }),
-            min_width: Val::Px(if compact {
-                if spell { PHONE_SPELL_W } else { 52. }
-            } else {
-                112.
-            }),
+            width: Val::Px(width),
+            min_width: Val::Px(least),
             height: Val::Px(if compact { 44. } else { 47. }),
             flex_shrink: 1.,
             flex_direction: FlexDirection::Column,

@@ -293,6 +293,7 @@ flow end to end.
 
 | Finding | Test |
 | :--- | :--- |
+| Swift stayed open after a reorder, the book tab lagged behind typing, Paint needed a swipe and prices spilled out of Try combos | `phone_anvil_closes_swift_after_a_reorder_only` and the three `phone_anvil_` layout checks cover typing with focus, the rail and Paint, and both prices in every lesson at 568×320, 640×360 and 667×375 with 0, 44 and 59 px sides. |
 | Carry and Warp were missing from the six-seat scripted load | `bench_scenarios_run_cleanly_and_deterministically` now includes a homing Blink ride and a returning Warp in the supplemental book. Its all-choice assertion still checks every active workshop variant. |
 | A relay check accepted a click from a later knockout after a disconnect | `scripts/test-walk-input.mjs` checks seat, remaining lives, countdown, actual placement tick, a new click and the fallback flag. The room bridge tracks the last placement even while catching up. A slow camera or a control over a candidate must delay the click. |
 | Time spent backing off after the network returns can consume the pick window | `node scripts/test-lifecycle.mjs` and `visibility_visible_retries_at_once_with_backoff_reset` check that a visible page wakes its relay session on network return. Repeat the five-second outage with `E2E_LIVE_ONLINE=1` and without it. |
