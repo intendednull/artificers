@@ -11,6 +11,17 @@ pub(super) fn run(t: &Arc<Tables>, args: &[String]) -> Result<(), String> {
     let part: usize = args[0].parse().unwrap();
     let parts: usize = args[1].parse().unwrap();
     let group = &args[2];
+    if group == "churn" {
+        for (i, (w,h)) in [(256,160),(256,512),(512,288),(1024,256),(768,432),(1024,576)].into_iter().enumerate() {
+            if i%parts==part {
+                for seed in [7,11,19] {
+                    let trail=harness::hash_trail_sized(w,h,seed,300,60)?;
+                    println!("trail {w}x{h} {seed} {trail:?}");
+                }
+            }
+        }
+        return Ok(());
+    }
     let levels = content::builtin::levels().unwrap();
     if group == "shots" || group == "all" {
         let mut index = 0;

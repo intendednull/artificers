@@ -566,6 +566,13 @@ pub fn hash_trail_sized(
             Needs::Finished(_) => break,
         };
         sim.tick(input, &mut out);
+        if w==768 && seed==7 {
+            for event in &out {
+                if matches!(event,sim::SimEvent::Damage{..}|sim::SimEvent::RingOut{..}|sim::SimEvent::Knockout{..}|sim::SimEvent::MatchEnded{..}) {
+                    println!("churn {t} {event:?}");
+                }
+            }
+        }
         out.clear();
         let done = sim.tick_count();
         if done.is_multiple_of(every) || t + 1 == ticks {
