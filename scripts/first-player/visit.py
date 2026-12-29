@@ -73,12 +73,14 @@ shot('lab')
 if p.touch:p.send(op='drag',**{'from':[84,280],'to':[34,260],'steps':5,'hold_end_ms':400})
 else:p.send(op='hold',keys=['KeyA','KeyW'],ms=450)
 shot('walk')
+if 'btn.wardrobe.save_back' in p.nodes():click('btn.wardrobe.save_back');shot('lab-return')
 for live in (False,True):
     try:match(live)
     except Exception as err:
         p.problem(str(err));shot('stuck');home()
 click('station.hub.crafting')
 shot('anvil',2600)
+p.film('test-spell',2500,300,dict(op='click',id='canvas.craft.testbox',hold_ms=400));shot('test-spell')
 click('slot.craft.rune.0')
 shot('first-rune')
 click('tab.craft.emitters') if 'tab.craft.emitters' in p.nodes() else None
