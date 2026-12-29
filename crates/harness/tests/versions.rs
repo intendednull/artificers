@@ -29,6 +29,12 @@ const PAGES: &[Pages] = &[
         sim_version: 46,
         content: 0x0370_7c28_b437_3f3a,
     },
+    Pages {
+        protocol: 12,
+        release: "",
+        sim_version: 47,
+        content: 0xe5c8_22e7_ae4e_1d6e,
+    },
 ];
 
 /// What is wrong with these versions, and what to do.
