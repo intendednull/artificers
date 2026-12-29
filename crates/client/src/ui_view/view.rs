@@ -9838,7 +9838,6 @@ pub(super) fn refresh(
         {
             n.column_gap = want_gap;
         }
-        set_shown(&mut q.nodes, &mut q.vis, slot.socket, !look.bare);
         if let Ok(mut n) = q.nodes.get_mut(slot.socket) {
             let sz = Val::Px(look.socket_size);
             if n.width != sz {
