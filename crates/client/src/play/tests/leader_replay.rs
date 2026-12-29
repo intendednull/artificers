@@ -19,8 +19,12 @@ type Happened = Vec<(u32, SimEvent)>;
 
 /// Runs whatever the log allows, one tick at a time, and notes what happens in each.
 fn run(ls: &mut Lockstep<RoomSim>, all: &mut Happened) {
+    run_until(ls, all, u32::MAX);
+}
+
+fn run_until(ls: &mut Lockstep<RoomSim>, all: &mut Happened, until: u32) {
     let mut events = Vec::new();
-    while ls.advance(1, &mut events) > 0 {
+    while ls.sim().tick_count() < until && ls.advance(1, &mut events) > 0 {
         let tick = ls.sim().world.tick_count();
         all.extend(events.drain(..).map(|e| (tick, e)));
     }
@@ -141,6 +145,25 @@ fn assert_the_file_tells_the_same(mut played: Played, crush: Option<u32>) {
         again.on_log(seq, entry.clone()).unwrap();
     }
     let mut happened = Happened::new();
+    if let Some(at) = crush {
+        // A watcher already has the whole log but is still playing earlier ticks.
+        // Both the summary and the cast line must follow the watcher's world.
+        for (tick, n) in [(at - 1, 0), (at, 1)] {
+            run_until(&mut again, &mut happened, tick);
+            assert_eq!(again.sim().tick_count(), tick);
+            let rival = &again.sim().score.stats[1];
+            assert_eq!((rival.kos, rival.stolen), (n, n));
+            let mut lines = again.sim().casts.snapshot(&tables);
+            again.sim().casts.tell_steals(&mut lines, &names);
+            let mine: Vec<_> = lines.iter().filter(|e| e.seat == SeatId(1)).collect();
+            assert!(!mine.is_empty());
+            assert_eq!(mine.iter().map(|e| e.knockouts).sum::<u8>(), n);
+            assert_eq!(
+                mine.iter().map(|e| e.stolen_from.len()).sum::<usize>(),
+                usize::from(n)
+            );
+        }
+    }
     run(&mut again, &mut happened);
     assert_same_events(&happened, &played.events);
     assert_eq!(again.sim().world.tick_count(), end);

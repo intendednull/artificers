@@ -280,7 +280,16 @@ pub fn spawn_cast_log_panel<'a>(
             }
         });
         for note in heading {
-            col.spawn((Text::new(note), line_font.clone(), TextColor(t.ash)));
+            col.spawn((
+                Text::new(note),
+                line_font.clone(),
+                TextColor(t.ash),
+                Node {
+                    max_width: Val::Percent(100.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ));
         }
         for (i, line) in body.lines().enumerate() {
             let entry = if is_post {

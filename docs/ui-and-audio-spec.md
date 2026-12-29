@@ -612,8 +612,12 @@ say “Almost over · you join the next one”. The summary presence reads
 Always show total damage and survival. Omit zero indirect damage, self-damage and KOs. The total
 matches Heaviest Hand. Hover over the scores or hold a row on a phone to learn what
 counts as indirect. That share can include hazards, falls, ring-outs and the rising tide in turns.
-On a phone the cast log's title line says "Hold for details". The explanation stays while the
-finger rests, then 50 ms for each character, at least 4 s and at most 12 s.
+A score such as “79 damage (53 indirect)” includes that indirect share once. The cast log heading
+gives the indirect total across all scores, including any indirect hits listed on casts. A phone
+shows why pools and burning can count without a known cast, alongside “Hold for details”.
+In a replay the total follows the playback tick across all filters. Damage, blasts and knockouts
+appear on their original cast as they happen, including when seeking back before a knockout.
+The full explanation stays while the finger rests, then 50 ms for each character, at least 4 s and at most 12 s.
 The score can assign ownerless damage to the active seat or a previous attacker. A cast that hits
 its caster labels that amount separately as a self-hit for every viewer.
 
