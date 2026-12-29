@@ -868,6 +868,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **A tooltip covers the start of Recent casts.** At 1280×720, seek to the end of a Crown Hunt replay and open Cast Log. Until the pointer moves off the button, the tip covers the left side of the heading. The number stays visible.
+- **The icon editor is too wide on the smallest phones.** At 568×320 with 59 px cutouts and a 21 px bottom inset, tap Paint icon. Part of the palette and Apply to draft extend into the right cutout, and Feedback crowds Clear. The entry button fits.
 - **A second long notice can start partway down on a phone** (2026-12-28). When two groups of notices need to scroll and the second replaces the first without a frame between them, the second inherits the first group's scroll position. Restart it when the messages change in `ui_view/notices.rs`.
 - **Long notices can cover the spell dock on desktop** (2026-12-28). At 1280×720, a notice of two or three lines can lie across spells three through six. The new placement below the turn banner applies only to phones.
 - **What the line under the winner can't know** (second Live mode, `play/story.rs`, 2026-12-28): a page that is still reloading when the
@@ -887,9 +889,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   the full lava tide (`FEAT_FULL_TIDE`, at the first Sudden Death) and the look of fire that waits while somebody aims (`FEAT_WAITING_FIRE`). The recording that found the mist's stop would show these too.
 - **No test that a handoff is served by only one server at a time** (2026-12-28). `handoff_wait.rs` checks a moving room's *registration* — never on neither server (reading the sender before the receiver, so a straddling read can't fake a gap), counted on both only within one adopt round trip (measured well under one 2 ms sample on a loaded runner), and ending on the receiver — but it drives no players, so it can't directly observe that only one server *serves* the room during the window. That holds by code today: the sender awaits the handoff inside its room task's `tokio::select!` arm, accepting no joins during the window, and closes its sockets only after the ack that follows `rooms.remove`, while the receiver serves. A test that connects a client to each server during the window would make the exclusivity explicit.
 - **The cast log can miss all indirect damage on phones** (2026-12-27). In a real match all 106 points of damage dealt to others were indirect (pools, burning) and none of it reached the log; the explanation for why is correct but wasn't seen on the phone screen it was tested on. Worth a second look at where that explanation shows up on a phone.
-- **Try combos at 568x320 (very low screens): the price line of both cards spills slightly over the bottom edge** (2026-12-27). Cosmetic, outside the phone sizes we usually check.
 - **In the Lab, the "Tap · Runic Anvil" prompt can cover part of a friend's name** standing right next to it (2026-12-27). Cosmetic.
-- **Dragging a rune along the rail keeps Swift's row open** (2026-12-27). Selecting or adding a rune now closes the Swift utility row on low phones, but dragging an already-placed rune doesn't, so the Swift row can stay open over it. Cosmetic, very narrow case.
 - **Restore a Live Trial after its start has gone** (deferred). Keep replay first. A returning player missing history would need a verified snapshot.
   The match factory needs Live versions of `encode_snapshot` and `restore_snapshot`, the original setup and files, and a contiguous tail from the agreed tick.
   Add donor capability and decline to a future room protocol. Choose one visible, caught-up seated player with time and upload capacity to spare.
@@ -905,7 +905,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   In Chromium at quarter CPU speed, six Tactical seats with extra health and Sudden Death off took 9–16 / 18–27 / 25–37 s to replay 60 / 120 / 170 s, before drawing or networking.
   Replaying 290 s took 43–58 s. Catching the moving match took 66–70 s on medium and large maps. The small match ended first. Keep Watch at 90 s on phones and 100 s on desktop.
 
-- **Two small things in the Workshop on a phone** (2026-12-27). While a book is being renamed, its button may show the old name until the text field loses focus (`structure_key` leaves out the labels of `tab.craft.book`; found by reading). At 667 px with cutouts, "Paint icon" begins below the edge and takes a swipe.
 - **Should the top levels of Force do more?** (2026-12-27, a rules question for SIM 45.) Nobody flies faster than 12 px per tick (720 px/s) sideways. An exploding Ball that touches a standing player gives 450 px/s, 540 with one level of
   Force, 630 with two and 720 with three. Levels four and up cost points and wait and add no speed for a hit from the side, only height and a better throw for slanted or distant hits. A plain Ball starts at 180 and needs 15 levels.
 - **A chain explosion can bury the player it throws** (2026-12-27, SIM 44). In 5 of 36 traced contacts with kegs and powder trails the victim hardly moves: the embers of the same explosion appear inside their body and block the one shove.
@@ -913,51 +912,27 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   the damage. The rounds stayed the same (7 of 90 duels over on turn one, 343 of 430 knockouts from powder). [All measurements](playtest/sim44-powder.md). In 15 of the 36 a stronger grain also comes one or two frames after the first and is ignored, 2.17 times as strong at worst; counting it would take a stored value.
 - **League pilots take the first good shot** (2026-12-27). `guided-2` fires as soon as a shot costs it no more than it deals, without comparing other places to stand. A `guided-4` could compare them when a shot costs more than 4 health. It needs its own name, so
   that older rounds replay as recorded, and a measurement.
-- **Things that hang stay in the air when their beam burns away** (2026-12-26, seen on film on Gallows Bridges: two lanterns). Not new in SIM 43: they are cells of the
-  level, and no material uses `collapses`, so nothing solid falls when what holds it is gone.
+- **What else should fall when its support burns away?** The 48 pieces marked on the maps can fall, including the hanging pieces on Gallows Bridges. Ordinary terrain still stays in the air. Check new maps for floating decorations.
 - **Turn-based hash wait limit scope** (2026-12-26): the post-forfeit wait limit for `TurnHash` reports applies to forfeited turns, so matches
   without a turn timer are not covered unless a turn is forfeited by disconnect or leave. After the wait limit closes unreported voters, one
   remaining player's result decides the turn.
-- **Gunpowder decides the early game** (league round 4 dry run, 2026-12-24). The chain of powder blasts has no limit in SIM 42; a larger version
-  of the rules takes it up. In 90 duels between scripts, 33 were over on
-  turn 1 and 46 by turn 2. All 33 first-turn knockouts opened with a Gunpowder spell, and in 33 of the 89 duels with a winner the loser never
-  cast. At tables of four, all 155 knockouts by a rival in the first four turns, over 180 matches, opened with one too. The plainest recipe,
-  `ball element:Gunpowder on_impact ball explosive`, took 133 to 174 health from a target standing 100 and 220 px away, where players have 120.
-  Without the Gunpowder it takes 50 to 72. Measured on SIM 40 with `guided-3` scripts and an aim error of 3 degrees and 3 points of power, on
-  `feat/league-round-4` at `bc28327a`. Eight of the ten books held Gunpowder (five from round 3, five by the organizer), so this shows how strong
-  it is, not how often players will meet it.
 - **Empty slots obscure the result of spell comparisons.** With just the test spell equipped, Live Tactical used it on 184/3,509 casts on the mixed side and 187/3,508 on the Lava side. Keep a seven-slot comparison and report fallback share separately in future league measurements. See [the paired books](playtest/damage-tuning.md).
 - **A low ray can waste the whole Fan** (2026-12-23): `ball straight explosive split split`, fired level, does no damage at 100 and 220 px, because
   the lowest ray explodes beside the caster and the middle ray hits that debris, which the aim preview doesn't see. The Tactical Bot never wasted one
   (239 casts), since it plays its shots forward. Easy wasted all of them; it now looks at every ray and mostly takes another spell. Measured before
   SIM 42, where thrown Balls pass embers in the air: measure again with the harness example `fan_reach`.
-- **Every first-turn knockout between Tactical Bots is Ignis' Caldera** (2026-12-25): 25 of 240 duels with the books of v0.40.0, on seven maps from 197 to
-  308 px apart, always by whoever goes first. SIM 41 has When Near instead of On Impact, so
-  the volcano waits for someone to come near. Burning Veil is a cloud of fire that hangs for a turn (16 points), and Fire Drill is shorter but waits 4 turns
-  (11 points). In 240 duels under the v0.41.0 rules no match ends on turn 1 (25 before), the median stays at 7 turns, Ignis wins 38% and the others 38 to 59%.
-  The bot doesn't plan traps: it cast the waiting Caldera once in those duels, so Ignis is worth more to a player than that share says. Two more recipe
-  sets, a smaller Firebomb with a wider trap and one with quicker waits, gave 38% and 33% (measured with the three open rules on, where this one also had 38%): no better, so the first one stays.
 - **Duel starts with perfect aim.** Acid Catacombs still gives the opener 64/80 wins with exact Tactical aim, despite 100/180 with human-like error.
   Skyforge and Cistern also lean toward the opener with perfect aim. Recheck new ledges or sightlines against [the SIM 43 samples](playtest/duel-starts.md).
 - **Vial's Geyser can end a duel on turn 1 on Gallows Bridges** (2026-12-26): it knocks the rival off the bridge. 2 of 600 duels between Tactical Bots,
   both on the same start (seed 3241, Vial against Vial), one from the bot before 2026-12-26 and one from the one after.
-- **One cast can again take all 120 health, by blast instead of lava** (league round 3, 2026-12-23): `ball on_impact ball explosive` with three
-  or more Splits, 17 points or more. In 270 duels at a 3 degree aim error the first to act won 72% and the loser never cast in 55%. The limit on
-  lingering damage doesn't cover blasts and direct hits. The [options](../playtests/league/organizer/first-cast-rules.md) need measuring again
-  with these books before anyone chooses. For the operator, who decided on 2026-12-22 to leave the first turn alone. Measured before SIM 40: a Split
-  now shares one spell's damage, so this recipe should no longer do it. Round 4 will show.
-- **Plan for league round 4: scripts that can move, build and set traps, then four players** (agreed with the lead, 2026-12-23; [design](../playtests/league/round-4-design.md), not built). In round 3
-  scripts only cast at opponents, so 18 of 41 runes were in no book. First let a script spend a turn on a move, a wall or a trap when it has no good
-  shot, as its entrant asks. Then play four at a table: longer matches and more than one threat give a wall or a trap time to pay off.
-  Live Trials come later, because real-time play tests reactions more than book building.
+- **League scripts in Live Trials** are still for later. The turn-based scripts can move, build walls and set traps at tables of four.
 - **League traps** (2026-12-27, SIM 44). The checker now gives a reason when a job doesn't fire, and counts a rival's whole turn beside a trap: the world stands while they walk and does its
   harm afterwards. Without that a lava pool read 24 health instead of 84, and 0 instead of 60 for whoever stands still, and nobody bought a trap in round 4. The pilot's own test for a
   trap is not too strict: on open ground a dozen mines and pools passed it in most of their tries. It does aim as near to the rival as it can, which is not where a mine does most: the best of its twelve aims cost a rival
   50 to 67 health, the one it takes 14 to 43. Choosing the aim that bites most needs a new pilot name and a measurement. Round 4's books are the
   [standing dry run](github-checks.md#a-rules-change-against-books-made-for-the-rules) now.
-- **League checker, from the round 3 entrants:** say why no shot was found (none in reach, or too risky); add a target behind a wall and one 30
-  to 50 px away; keep measuring the other files when one is over budget; say that `damage_if_every_ray_lands` leaves out slams, falls and Gunpowder;
-  and let the warning for a rune after a trigger say that the stage has no emitter.
+- **League checker.** Distinguish risky shots from unreachable ones where possible. Keep measuring other files when one is over budget.
+  Explain that `damage_if_every_ray_lands` omits slams, falls and Gunpowder. Say when a stage after a trigger has no emitter.
 - **The opening frame of a match is still about 120 to 170 ms on a slow phone** (2026-12-23, emulated at a quarter of the speed; it was
   160 to 218 ms, with four to six frames over 120 ms, and is now one or two). No single thing fills it. The first steps of the world are the
   largest part, about 36 ms; moving one of them to the next frame would save about 20 ms, but it touches the match's timing.
@@ -982,12 +957,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   **Look again if Bevy ever lets a game hand over ready-made shaders for each variant.**
 - **A new player's name on the loading screen: tried and dropped** (lead, 2026-12-26). Letters hang for up to 1.3 s while the game starts up, and the game's own
   question has to come anyway, because it also asks party guests whether to join. In portrait the field is covered (`try/name-while-loading`).
-- **Idea: show when the limit on damage over time is reached** (lead, 2026-12-22). In turn-based matches it stops at 100 until
-  your own turn ends, and nothing on screen says so. Today only the Burning description does, which every Lava tooltip shows.
-- **A match seemed to stall between turns with the feedback form open** (feedback #1538854a, 2026-12-22): answered. The form
-  pauses a match that runs in the player's own tab, and now says so. The layered music was not the cause: frame times at the match
-  start and at turn changes were the same with the old and new music (one run each, software drawing, so only a large hitch would show).
-  A second cause of a real freeze was the first gas of the session, which stopped the game for over a second (fixed by PR #39).
 - **Battle music memory on phones** (review of PR #38, 2026-12-22): measured with `scripts/perf-music.mjs --check memory` on an
   emulated phone, v0.36.2 against the layered music. Decoded music peaks at 192 MiB while a battle track loads (was 130) and settles
   at 104 MiB in the battle (was 96). About 34 MiB of the peak is the menu track. Dropping it before the three layers decode did not
@@ -996,9 +965,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   or a lower sample rate on touch devices, which would about halve a battle track.
 - **`cast_seq` in the test bridge counts what a page showed** (2026-12-22), not what happened. After a freeze of more than three
   seconds, or a rejoin, older casts are left out on purpose (`play/catch_up.rs`). To check that pages agree, compare the turn's hash.
-- **No "may hit you" warning** (operator, 2026-12-22): "self damage is a core and funny part of this game". The mark and its
-  label are gone from matches and the practice cavern. `Sim::guide_warnings` stays for the league tools only: guided
-  scripts, `cast_census` and `guide_cost`. Do not add self-hit warnings for players.
 - **Tactical Bot rarely stops in acid** (measured 2026-12-23, left as it is): it picks its retreat before the throw, so it cannot
   see where a spill will flow. With the starter books acid hurt it after 5 of 253 casts, and the best retreat every time would
   have saved 8 HP of acid in all; with three acid-heavy books, after 31 of 293 casts, 105 HP. **Do not switch it to
@@ -1012,11 +978,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   On schedules 71 to 80 (600 duels each) it beats the beginner stand-in 63.2% of the time (64.2% before), and the spell it picks
   reaches in 44% of casts (29%). Switching on 75% made it too strong (68% against 58% on schedules 51 to 54). Measure with the
   league runner's `--bot=easy --versus --beginner --aim-error=8,8 --blame --reach`. In a quarter of its casts nothing ready reaches.
-- **The Tactical Bot goes where it can hit** (2026-12-24, how it works). It cast nothing on about 60% of its turns, and the
-  repeated Stone Screen came from the same cause: nothing reached, and it couldn't get closer. A walk had 4 of the turn's 20 seconds and counted
-  as failed when it stopped short. Now it goes up to 160 px towards its rival, takes a walk that stops short, digs or blasts its way out when walled in, and
-  builds no wall against a rival more than 300 px away. It also rehearses its three best spells and the next best shots, not one shot each of six
-  spells. It won 101 of 160 duels against the bot before it (17.9 damage a turn against 15.0), and thinks 7% longer on average.
 - **Big spells the Tactical Bot hardly casts** (2026-12-24): Burning Veil, Sandfall, Fault Seeds, Fuse Garden, High Tide and Updraft. In 214 studied
   turns with eight shots rehearsed for each ready spell, none of them hurt the rival on more than 2 turns, while Caldera did on 8 of 12, Windbreak on 12 of 28
   and Geyser on 7 of 10. So its judging is not the reason. They need the rival close, or a second spell to set them off, which the bot doesn't plan for.
@@ -1026,11 +987,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   stand-in wins 56% against two Easy Bots; the aim was at least 55%. Trials between bots in which nobody casts for eight seconds: 5 to 8%, a
   quarter of them before the new bots. Nobody shoots in the first four seconds: somebody who stands still loses the first life after 10 to
   13 s (median), 6 to 9 s without that pause.
-- **Standing still wins too often in a Live Trial** (2026-12-27, SIM 43). Somebody who never presses a key wins 57, 45 and 44% with three seats, where 33%
-  would be even, and 62 and 67% with six, where it is 17%. The bots do look for them now: with three seats they lose 2.1 to 2.3 lives for each
-  minute they stand, the bots 2.3. What is left is the time after a knockout. Who doesn't pick a place is out of
-  everyone's reach for about ten seconds, a quarter of the trial, and a bot for two. With six seats the bots also lose more lives to each
-  other. Both are for the rules, not for the bots: a shorter wait for who doesn't pick, or points for knockouts.
+- **Measure standing still in Live Trials again.** In SIM 43 an idle player won 44–57% of three-seat trials and 62–67% of six-seat trials.
+  A visible page now picks a place after five seconds. Compare that with a hidden page and a bot, and separate ordinary trials from Crown Hunt.
 - **Live bot Brush screen, tried and dropped.** Four of five starter books carry Brush. In 900 three-Tactical matches, only 78 wall opportunities arose in 71 matches (one per 35 seats), all Stone. A 72-tick shot leaves less than a second after shared recovery, so most books rarely qualify. From each opportunity, replaying both choices with all bots reacting gave +0.15 HP taken over three seconds with the wall (approximate 95% interval −4.59 to +4.89, clustered by match). No clear benefit. See experiment `f26b46a9` and paired probe `64caf8e7` (run 52078779642). A later attempt to wait behind cover was stopped before evaluation. No bridge was tried.
 - **Tactical in Live Trials: position before casting electric fog, and mind being Wet** (2026-12-22). An electric cloud strikes
   everyone still in it 41 ticks after the cast, its caster too, for 26 HP, or 52 HP at a time in most of the strikes traced
@@ -1051,22 +1009,18 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   clouds for 150 ticks each: 18,198 of 8.6 million visible gas cells (0.2%), on 1.2% of ticks, at most 211 cells at once.
   Mostly near Fire, Lava and Electricity. A fix is a label per gas in the sim, or remembering the last look in the client.
 - **Live Trial follow-ups** (Live Trial builder, 2026-12-20; see [live-trial.md](handoff/live-trial.md)):
-  - Done: pick-anywhere respawn (SIM 32, v0.32.0) and the shared cooldown curve (SIM 31).
-  - **PROTO 8.** Clients send the spawn count from a validated level. The room, lobby and match builder check `MatchMode::fits_map`. When any client reports too few spawns, the room refuses Start. Changing maps clears acknowledgements.
-  - PROTO 9 is reserved for tick-stamped inputs if that work goes ahead. Additional relay counters still need a privacy review.
+  - The room now uses protocol 11. Review privacy before adding relay counters.
   - P2P host input delay (spec §2.1): the host's own inputs reach its sequencer with no delay. Measure
     the guests' median round trip and hold the host's samples by that much.
   - Own-movement prediction draws the player's body ahead of the room, but two things beside it still use the
     confirmed body and trail it by up to 6 px: the Carry line from a spell to its caster
     (`BodyAdornments::carry_from`, `spell_fx.rs`) and sticky spells attached to the player. Shift both in the client only.
-  - A lobby Lives control (`select.lobby.lives`). Lives are fixed at 4 in Live Trial.
+  - Consider a Lives control in the lobby. Ordinary Live Trials start with four lives and Crown Hunt with three.
   - The Live Trial builder owns scripted Android Chrome and network conditions. The client lead
     owns hardware timing, file pickers, GPU captures and iOS Safari. Track reproductions and
     remaining gaps in the [measurement ledger](playtest/coverage-map.md#measurement-owners).
   - The reactive bot does not paint Brush strokes; it skips Paint deliveries.
-  - In the six-seat Helix Laboratory walk, names such as Easy Bot occur several times
-    in the results. Preserve the seat number or seat color beside duplicate names in
-    the winner line and cast log so players can identify the caster.
+  - Crown Hunt numbers duplicate names. Keep repeated names such as Easy Bot distinct in other results and in the cast log too.
   - Bot matches run 1–2.5 minutes, shorter than the spec's 2.5–4.5. Judge under rule 12 in playtests
     before tuning.
 
@@ -1076,25 +1030,12 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   Compare a slow walk, a direction change and a stop. Check keyboard and touch. The distant
   scene should move continuously behind the fixed stonework without popping, gaps or spill.
   See the [visual check](playtest/known-issues.md#lab-parallax) for the reference sequence.
-- **Map sizing follow-ups (Fable, astra-map-sizing review, 2026-12-14):** L1 a guest re-decodes and re-validates a
-  failing level blob on every lobby poll while the host keeps it selected (a hostile host can slow a guest lobby;
-  remember failing hashes too). L2 the received map is dropped on leave but not on a direct switch to another room,
-  and the last thumbnail texture lingers until the next lobby draw (always bound by hash). Coverage idea: a native
-  two-client loopback test (host sets a custom map, guest received_level() matches, host switches, no picture until
-  the new blob verifies). Save-notice wording (Fable): when the stored copy is from a newer build the badge says
-  "Session only"; show "Reload to update" for that cause.
+- **Map switches.** Cover a host changing custom maps in a
+  native two-client test. The guest should see no picture for the new map until the file verifies.
 - **Map `author` and `sudden_death` are reset by Edit then Save** (Fable, astra-blueprints review, 2026-12-14):
   no build writes or reads either field today. Carry both through the World Canvas edit path before either gets a
   UI. Condition: never fill `author` from the display name without a disclosure.
-- **GATE for any unit that adds an item template beyond `kind` 11** (Fable, items-spec §2, 2026-12-14): before the
-  first new template ships, the Anvil must visibly mark an item made in a newer version (unknown `kind`, kept raw by
-  `content::profile::decode_stored_book`), so a player on a stale tab does not repaint over art they cannot see.
-  Today the only hint is "newer art preserved" in Settings -> Profile.
-- **Guest saves follow-ups (Fable review of astra-backup, 2026-12-14):** M1 no way out of "Stored copy unreadable"
-  (add "Download stored copy" raw bytes and "Start fresh here" with confirmation); L1 `navigator.storage.persist()`
-  is called outside a user gesture (Firefox may prompt at an odd moment); optional one-liner: `strict()` refuses a
-  stored copy with non-empty `cleared_looks`, matching `cleared_provenance`; known-issue: an older tab moves a
-  needs-attention book to "Extra copies" (intact, one tap restores).
+- **Older tabs and saved books.** A book needing attention can land in Extra copies. It stays intact and one tap restores it.
 - **Replay follow-ups (Fable, replay release review, 2026-12-14):** (1) box `MatchStart` inside `LogEntry::Start` and
   `OpenStart` (PM contract work; Fable approved the semantics in advance) to roughly halve honest and hostile replay
   decode memory, then drop `MAX_REPLAY_DECODE_BYTES` from 64 to 32 MiB with the tick cap untouched; needs a wire
@@ -1106,17 +1047,7 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   yet. When the tombstone prop lands, the mask becomes gameplay shape: the room does not check that a mask matches
   the skin blob, so the sim must treat it as hostile input and needs a rule for empty or near-empty masks. That
   work needs a `SIM_VERSION` bump anyway.
-- **Skins follow-ups (Fable review of astra-skins, 2026-12-14; no BLOCK; F1-F3 addressed by astra-wardrobe-notice
-  bf0e1d7, F4-F5 open):** F1 a hostile peer can still put up to
-  32 chars of epitaph text in its own skin blob (kept in memory and in replay files; nothing displays it): clear the
-  epitaph in `decode_skin`. F2 the disclosure says room members see the artwork, but skins are also embedded in every
-  participant's replay (`MatchStart.seats[].skin`): reword or strip skins from exported replays. F3 the disclosure is
-  a hover tooltip (invisible on touch) and the first join sends art saved earlier. F4 no "hide other players'
-  artwork" setting (product decision). F5 (pre-existing) rooms do not cap skin blobs at 1024 B (up to 1 MiB forwarded,
-  rejected at decode; bounded by the 8 MiB room budget).
-- **Party-2: a link to a nonexistent party costs the current party** (Fable review, 2026-12-14). The invite-switch
-  `Leave` goes out before the new join is known to work. Send the `Leave` only after the new party's `Welcome`, or add
-  the optional "Switch party?" confirmation prompt.
+- **Skins.** Decide whether to let players hide others' artwork. Consider enforcing the 1,024-byte skin limit in the room before forwarding.
 - **Pin the seed in `harness::join_e2e::scripted_llm_vs_bot_with_reconnect_by_token`** (Bot-Terrain-1 handoff,
   2026-12-14): it flaked once on an unseeded Turn-1 Easy-bot KO (3/3 on rerun). Pin `--seed` in `join_e2e.rs`.
 - **Party-1-Hardening follow-ups (Fable, 2026-12-13, PASS on `3f91aad`):** L2 the concurrent-socket table fails closed
@@ -1124,25 +1055,9 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   L3 adopted parties carry no slot, so after a drain handoff the creator's count restarts and caps are per Machine.
   Still open: how Fly treats a client-sent `Fly-Client-IP` (the rightmost-header choice depends on it), the room half of
   R2, and the shared secret for `/internal/*`.
-- **Party: never auto-announce a room joined from outside** (Fable Party-2 review low; lead ruling 2026-12-13). Today
-  joining any relay room while holding launch rights announces it to the party, so a third party's room code is shared
-  without asking. Auto-announce only rooms the launcher created through the party flow.
-- **Web caching (QA-Perf-Wasm, 2026-12-13):** the relay serves trunk's content-hashed `.wasm`/`.js` with
-  `Cache-Control: public, max-age=300`; hashed assets should get `max-age=31536000, immutable` (keep `index.html`,
-  `version.json` and `music/manifest.json` short or no-cache). `/favicon.ico` returns 404. The live 10-cycle leak soak
-  passed with 0 errors and 0 leaks.
-- **Live-2 + Lab-2 review lows (Fable, 2026-12-13, on `1e49d3a`):** a bad snapshot donor is not remembered between
-  transfers; the relay accepts `SnapshotBegin` for a tick it has not emitted yet and the client never checks
-  `Bundle.first_tick` against its sim tick; transfer ids restart at 1 after a handoff (a stale donor capture can collide);
-  a hidden tab keeps its room socket forever as a spectator, so the room never retires; unseated player connections can
-  fill all 14 slots (same per-address cap as relay hardening R2). Hub-2: the real `MatchFactory::{encode_snapshot,
-  restore_snapshot}` needs its own review; use zlib level 1 (a snapshot can be provoked every 2 s).
-- **Softlock: an Artificer encased with no free spot rises to `py = 0` and stays pinned** (Fable, Live-1 + Lab-1
-  re-review R2, 2026-12-13; `crates/sim/src/sim/actors.rs` ~462). Restore no longer rejects the state, but the player
-  (or dummy) stays stuck. Proposed for Neon: in an open session, respawn a seated Artificer pinned for 30 ticks and
-  remove a pinned dummy. Gameplay change, `SIM_VERSION` bump.
-- **Hub-2: trim dummies to 10 when promoting a solo Sandbox to an open session** (a solo Sandbox may hold 15, which
-  leaves no room for six seats). Remove the trimmed dummies' bodies too (Fable, Live-1 + Lab-1 final re-check).
+- **Open sessions.** Check whether a hidden spectator can keep the room alive indefinitely and whether unseated connections
+  can fill it. Review the real match factory's snapshot encoding and restore. Check compression at zlib level 1 with a transfer every two seconds.
+- **Opening a solo Sandbox.** Promotion already trims the practice dummies to ten. Check that no body belonging to a removed dummy survives.
 - **Sim fuzzing: Fable's structure-aware restore fuzzer** (decode a snapshot, mutate fields within the ranges the
   validator accepts, play on with random inputs and seat churn) is not in the repo; it needs private sim types, so it
   would live in `crates/sim` as an `#[ignore]` test. Fable can describe it. Also: keep the every-module restore
@@ -1155,16 +1070,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   §5.3); any future swap must remove the seat's live bodies or honest snapshots become unrestorable.
 - **Relay hardening (Fable's Party-1 security review, 2026-12-13; lead ticket):** `/internal/owns` and `/internal/adopt`
   have no authentication (shared by rooms and parties; needs a Fly secret through the Concierge). Live-check that Fly's
-  proxy overwrites a client-sent `Fly-Client-IP` and strips `fly-replay-src`. Room hello deadline: any frame, even a
-  WebSocket ping, cancels it (`crates/relay/src/chan.rs` ~124); the Party-1 fix commit carries the one-line fix.
-  Fable's Party-1 re-review (2026-12-13, PASS on `4de9fe6`) adds **R2**: no cap on concurrent parties or sockets per
-  address (one address can fill the 300-party table in ~20 min; a /56 holds 256 keys; rooms have no limits at all), so
-  add one per-address concurrent cap covering parties and rooms; and **R3**: the two-Machine tie-break is by Machine id
-  only (`crates/relay/src/parties.rs` ~1302), so a revived retired code on a lower-id Machine beats the real party; an
-  existing party must win over a revival. The hello-deadline bug is fixed in Party-1 (`4de9fe6`).
-- **Sim: `drill()` and swift-bridge loops skip cells at oblique angles** (Fable, terrain-flux-spec §1): mirrored
-  arithmetic on a 14 × 210 corridor misses 0 cells at 0°, 169/1,856 at 22°, 331/1,898 (17 %) at 45°. Fixed by TF-1's
-  stamp helper; a standalone fix would need its own `SIM_VERSION` bump. Not yet reproduced in the sim.
+  proxy overwrites a client-sent `Fly-Client-IP` and strips `fly-replay-src`. Recheck the room side of R2 and how its limits combine with those on parties.
+  For R3, check the two-Machine tie-break in `crates/relay/src/parties.rs`. A revived code on a lower-id Machine must not win over an existing party.
 - **Perf: all-awake ticks at 18 ms p99 on wasm vs the 6 ms INV-10 limit** (Fable); Terrain-Flux adds an INV-10 scenario
   (`tectonic_quake` + Sand `world_brush`, solid L map, spec §7) that makes large awake regions routine.
 - **Flaky under load:** `client` `relay_e2e::two_clients_play_a_relay_match_with_a_reconnect` once ended at
@@ -1186,243 +1093,38 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   AI-managed moderation with no human queue: a vision model checks rendered pixel art and text checks run on
   publish, on report and in a periodic sweep; hide/remove with logs; the API key is a Fly secret (never in git).
 
-From Fable's U0 contract review (2026-12-10). Named track proposes the shape to the PM; Fable approves.
-
-- **A1 + B1 (early):** `AuxRole::Lifetime` is a `u8` tick count (max 4.25 s), too short for
-  smoke/gas lingering across turns; needs a decay rate (probability per tick).
-- **A1 + B1 (early):** tables don't say which material a `BURNING`/`CHARGED` cell stands in for in
-  reaction lookups, nor how a burning solid burns out and what it leaves.
-- **A2:** read views for wizards, bodies, turn state (render, agent, HUD consume them);
-  sandbox-only inputs (live paint, spawn dummy, infinite mana).
-- **A2 (obligations from Fable's F1 rulings):** start turn order from `sim::first_seat(seed, seats)`;
-  `Sim::remove_seat` must be legal at any tick (Ctl entries apply where the log reader meets them).
 - **Neon tuning note:** `Burn.ticks_max` is `u8` (≤ 4.25 s per cell); long smoulder must come from
   spread. Additive fix if too short: a per-tick decrement chance like `Decay.p`.
-- **G1 follow-ups:** fill `director:` in `content/audio.ron` once B1 lands (data ready in
-  `crates/audio/tests/fixtures/audio.ron`), then point the fixture test at the real file.
-  (A2) footsteps by material / hover hiss need per-tick wizard state in a SimEvent or stat.
-  (A3/G2) cast sounds layer by Delivery module: client looks up the spellbook, or `SimEvent::Cast`
-  gains `delivery`. (G2/D1) wire the director into the client and into the UI walker via NullBackend.
-  (Neon) zoom attenuation curve; whether Draw gets its own music (now plays Defeat).
+- **Audio follow-ups.** Try layering cast sounds by delivery, changing hover pitch with fuel and playing a sting for Alchemical Masterpiece.
+  Compare a lower retreat pulse (73.4 or 110 Hz), a weightier landing and impact levels against the music. Decide whether a draw needs its own music.
 - **E1 (from Fable):** wizards are digits `1`–`6` in LLM maps; Slime `l` and Ice `i` are easy to misread
   in transcripts. If it causes trouble, change Slime's glyph (one data line + fixtures).
-- **G2 (Neon ruling):** zoom attenuation: 0 dB at viewport_w ≤ 512 px, linear to −4 dB (~630‰) at
-  ≥ 1024 px; off-screen horizontal rolloff to −6 dB beyond 1.0× viewport width from centre, never muted.
-  Draw keeps Defeat music in Phase 1.
-- **Neon rulings (2026-12-10):** burning Oil → Smoke (OilVapor reserved for Phase 2 indirect heating);
-  Acid contact 4 HP/s (CD "per tick" = periodic tick, not sim tick; same for Choking 6 HP/s);
-  Burn.ticks_max u8 approved for Phase 1; 83 TUNE defaults accepted as Phase 1 baselines.
-- **G2:** wire `SimEvent::Footstep{wizard, mat, at}` / `Landed` and `TickStats.hover` (A2 contract 6c6783b)
-  to footstep-by-material and hover-hiss patches.
 - **C1 findings:** sub-rect upload via `RenderQueue::write_texture` works on WebGL2; extract packs dirty
   rects into one buffer (tech §2.8 "no staging copy" should read "one extract copy of the dirty rects");
   keep `Msaa::Off` (4× MSAA tripled SwiftShader frame time). Fable to update §2.8 wording.
 - **Playtest watch (Neon):** Gallows Bridges inner-spire crates (x 124..132 / 380..388) sit exactly where
   the outer bridge meets the inner spire, so walking off the bridge meets a 10 px wall (hover, burn or blast
   it). Keep or shift at first playtest.
-- **A3 follow-ups:** tombstones (Tables tombstone material + `BodyKind::Tombstone`); Acid tide (B2 `tide`
-  metadata + second material on `CalamityProps::LavaTide`); other three calamities; burning sparks; Slimed,
-  Choking, Shocked, Polymorph; `SimEvent::Cast` has no delivery kind (G2); spell-heavy benchmark.
-  **After any SIM_VERSION bump, re-record the corpus:** `target/debug/artificers-cli replay record-corpus tests/replays`.
-- **Integration 1 wiring (lead's C3 review, GO):** vertical clearance between C3's top-centre callout
-  banner and D2's top HUD bar (or route callouts to `hud.toast.callout`); one shared `Fonts` resource
-  for Pixelify Sans / Jacquard 12 (C3 and D2 both embed them). Non-blocking backlog: wizard sprite
-  upgrade, element colours on wand tips/projectiles, jagged Lightning Arc, tombstones.
-- **Neon rulings on C3/G2 (STRONG GO, 2026-12-10):** keep both `hud.bar.retreat` (D2) and C3's diegetic
-  counter; later trim the feet text to "3/2/1" (amber → crimson under 1.0 s). Callouts: single owner —
-  canonical is D2's `hud.toast.callout` fed by C3's `juice::Callout` → `HudFacts.callout`, below the turn
-  ribbon, Jacquard 12 36 px, 2 px #090A0F shadow + subtle scrim; for Integration 1 C3's Text2d banner may
-  stay if D2 doesn't double-draw (nudge to ~12–14 % from top). Verify the 0.6 s aim arc shows ~8–9 dots.
-  Audio backlog: bind `SwiftCast` → "cast" (or a "swift_cast" patch); delivery-layered cast sounds; hover
-  fuel pitch; `sting_masterpiece` on ALCHEMICAL MASTERPIECE; Neon's audio.ron tuning pass (retreat_pulse
-  → 73.4 or 110 Hz, weightier Landed, ear-test UNDERGROUND_CELLS / impact levels).
-- **A4 follow-ups (bot balance, for E/Neon):** after the spawn fix, Apothecary Tactical mirrors nearly all
-  draw (symmetric play until sudden death); Gallows Tactical mirrors favour seat 0 (14/5). Per-seat totals
-  over 160 matches 70/64/26 draws; turn-1/2 ring-outs 29 → 0. Feel defaults to confirm (Neon): fire burns oil
-  off a dry wizard on contact; an encased wizard may rise through rock as a last resort. UGC spawn-order rule
-  (mirrored pairs) not enforced for player maps — editor rule or LevelRule warning (contract change).
-- **Neon D2 review (GO, 2026-12-10):** must-fixes folded into the Integration 1 brief (duplicate PiP arena,
-  no all-caps Jacquard, HUD backing/dedup/phase copy). Backlog: World Canvas material tooltips; wardrobe
-  8×3 swatch grid, preset sprites, hitbox guide, animated preview strip; right-click remove/erase; content
-  display names; column-aligned post-match stats; move the 24-colour wardrobe palette verbatim to theme.ron.
-- **Integration 1 follow-ups:** Session acks a level hash only once (re-selecting the current level leaves
-  acks Pending; worked around in play); a seat whose wizard is KO'd is still asked for input in Action;
-  damage events carry no source (post-match attribution approximate); sandbox/testbox/level physics still
-  scripted; custom World Canvas maps not uploaded to local rooms; skins not sent; Tactical bot planning is
-  synchronous in a frame (wasm hitch risk); page reload needs localStorage (web-sys features). Neon to review:
-  callout toast 1.8 s, "Heaviest Hand"/"Cold Feet" copy, local Add-cycle labels, "Retreat!" in phase + banner.
-  Browser suites A–E run on D1 stub services (real catalog lacks stub modules); only tests/ui/real/ runs real.
+- **Simulation ideas.** Acid tide and other calamities, burning sparks, a physical tombstone and a delivery kind on cast events.
+- **In-match details.** Check shared font loading, element colours on tips and projectiles, jagged Lightning Arc, the last second of the retreat countdown at the player's feet and the length of the dotted aim preview.
+  Revisit sprite polish, callout styling and hover hints for local setup.
+- **Player maps and playtests.** Decide whether to warn about spawns that do not come in mirrored pairs. Recheck fire on oil and escape through rock when trapped.
+- **Editor polish.** Check material tooltips, wardrobe swatches and presets, the hitbox guide, animated preview, secondary-click erase,
+  content labels, aligned summary columns and whether the wardrobe palette belongs in the theme.
+- **Integration checks.** Re-select the current map and check that acknowledgements do not stick at Pending. Watch for long frames during Tactical planning on the web.
+  Keep browser coverage of real games alongside the scripted UI suites.
 - **QA tooling finding:** Paseo browser tabs are background tabs and never paint, so Bevy doesn't run there:
   LLM playtests can't use Paseo browser tools. Use headless Chromium (scripts/web-bench.mjs) or the `artificers-cli` CLI.
-- **Neon Integration 1 review (GO — prototype verified, 2026-12-10):** high-priority bug before fun/LLM
-  playtests: Ember Dart's fire trail sets its caster Burning (bot lost both scripted duels to self-burn) →
-  P1. Rulings: callout 1.8 s kept; "Heaviest Hand"/"Cold Feet" kept + add "Own Worst Enemy"; Add-cycle labels
-  approved (hover hint backlog); banner = whose turn, `hud.phase` = phase label; A4 feel defaults approved
-  (rise-through-rock only when genuinely entombed). Nits → P1: wand dock shows wand names, hide raw retreat
-  ms, caption contrast.
-- **E2 findings:** (Neon, map) on drowned_apothecary the duel spawns have no line of fire to each other —
-  ceiling-to-floor pillars and posts around the central block leave only an ~8 px corridor (likely why
-  Tactical mirrors draw). (E/agent) a failed move_to still fires the queued cast from wherever the wizard
-  ended up (point-blank wall hit −15); hover reports "ok" when it barely moved → add a cast `only_if_moved`
-  option or a self-blast guard. Limits: `artificers-cli match` is duels only; no DIR lock.
-- **P1 follow-ups:** post-match damage is credited to the active seat (sudden-death lava during the bot's turn
-  counts as the bot's "env" damage) — hazard damage should be unattributed; int1-duel's scripted human still
-  deals 0 damage (doesn't prove the bot can be hurt). Neon to confirm: spark bolt cast point-blank into your
-  own feet fizzles; trail grace 14 px (TUNE).
-- **Neon QA1 fun review + rulings (2026-12-10):** fun = chain reactions (delayed gunpowder kegs, sniped
-  lanterns, shelves burned out from under opponents, lava tide breaking stalemates); not fun = dead turn-1
-  geometry (F5), stubby lob range (90–130 px), opaque burn spikes. Rulings, all assigned to P2b: **only the
-  bottom edge is lethal** (left/right clamp wizards; projectiles despawn off-map; top open for projectiles);
-  heavy_mortar gravity 150 → ~125 % and faster lobs (240–320 px); full map redesign spec for both maps
-  (Wood ropes instead of Metal chains, lowered centre structures, flush drain pipe, duel spawns 288 / 228 px
-  apart). Neon's own content tuning pass follows once P2 lands (fire contact 12 HP/s vs Chaos burn).
-- **T1 results:** static-pie relay 2.1 MB; `net` `wss` feature (rustls + aws-lc-rs explicit provider,
-  webpki-roots; relay has no TLS crates); `scripts/stage-deploy.sh [--stage-only|--smoke]`; Docker image
-  54.3 MB (14.1 MB compressed); idle container 752 KiB RSS, 0.04 % CPU; release wasm 26 MB raw / 4.5 MB
-  brotli. F2 musl + wss items done. Open (needs Fly spike after the gate): fly-replay of a WS upgrade,
-  health checks vs auto_stop, open WS counting as load, sibling discovery / cold start, kill_timeout drain.
-  Native client doesn't enable `net/wss` yet. Fable: tech §1 `net` row add rustls/webpki-roots (feature wss).
-  Later: Bevy feature audit to shrink the 26 MB release wasm.
-- **P2a follow-ups:** relay e2e `three_players_and_a_spectator_play_reconnect_and_converge` flaked twice
-  under load ~40 (`relay.rooms()` (1,1) vs (1,0) at relay/tests/e2e.rs:306; passes alone) — F-track to make
-  the room-drop assertion wait/poll. Sim should export base gravity (agent mirrors `BASE_GRAVITY_FX = 48`).
-  SwiftCast event has no aim field. Settle notes / opponent-move summaries live in the harness, not the
-  client's EventLog. Gap-crossing reach heuristic (0.6 px per fuel unit) to recheck on P2b's new maps.
-- **P2b results / follow-ups:** max flat lob range: Brimstone Mortar 110 → 247 px, lobbed bomb 163 → 309,
-  flask[Oil] 136 → 281 (lobbed_bomb 7.75 would give mortar ~256). Bot sample 160 matches: W1/W2/draw
-  34/24/102 → 60/66/34; avg turns 38 → 27.4; Apothecary went from 80/80 draws to decisive. Tactical mirror on
-  new Apothecary W2 wins 14/6 (seat-order look, Neon/E). Status DoT unattributed (needs per-wizard stain
-  source). Tide detection = tide-material cells in the bottom tide band. **Neon design call (F6):** fire
-  contact 12 HP/s while unable to act (71 HP over ~5.75 s in m3) — per-turn contact cap, or lower contact
-  burn off-turn? Rod top read as level with the deck. QA1 playtests/m* are SIM 6 (evidence only).
-- **P3b merged** (SIM_VERSION 9; handoff `docs/handoff/p3b.md`): N2 fixed (a turn-start Burning/Corroding KO
-  resolves before the seat is asked to act; skipped turns don't advance the counter); fire tuned per Neon;
-  contract `ContactDamage.turn_cap: Option<u16>` (shared per-wizard counter, reset each turn, off in
-  Sandbox, counted after Wet/Oiled scaling); `danger` = hp ≤ 25% or within 8 px of a burning cell or any
-  contact-damage material (HUD + obs); Apothecary vault/spawns and Gallows flush outer spires (Acid flask at
-  x 84 not 92 — 92 cut the rope). Sanity bots: Fire+Ember contact never > 20/turn. **Follow-ups:** Inferno +
-  Oiled Burning = 44 in one turn — Neon: keep (earned two-step combo); Neon approved all three deviations; obs `near` shows burning Wood as "Wood"; tech §3
-  schema example could mention `turn_cap` (Fable).
-- **P3c merged** (SIM_VERSION 10; notes appended to `docs/handoff/p3b.md`): contact damage picks the best
-  *unspent* hazard (a spent Fire/Ember cap no longer hides Acid); Wet/Oiled scale the contact rate (Wet now
-  truly halves Burn instead of immunity); a turn-start KO on a multi-wizard seat falls through to the seat's
-  next living wizard (Neon ruling). Relay `next_seat` unaffected (same seat). Fable approved `turn_cap` + N2.
-- **P3a results / follow-ups:** settle-before-cast (a sliding caster self-hit — N3 root cause), wedge escape,
-  ledge climb, retreats ≤ 72 px across / 24 px up, causal event ordering + new lines (round begins, fall with
-  no damage, shot left the map), `instant` wands in obs, Tactical repositions when no shot hurts (repeat
-  fruitless shots 302 → 17). **Sim backlog:** owner arming should use the caster's post-move position (or
-  preview_shot model owner contact); the turn machine advances while a wizard is mid-fall. Agent backlog:
-  Easy bot repeats shots by design; greedy move_to runs out of fuel on long climbs.
-- **Wasm size: no regression.** The 44.8 MB was a PM build with plain `--release`; the shipped profile
-  `trunk build --release --cargo-profile web` gives 26.8 MB raw / 7.5 MB gzip at c321717 (Bevy feature audit
-  still worth doing). Preview builds now happen in `../artificers-play-build` (see `docs/handoff/pm.md`).
-- **Integration 2 running** (Claude Opus medium, spawned 2026-12-10 ~15:15):
-  - **I2a** `a595fcd5-…`: **merged 767c099** (handoff `docs/handoff/i2a.md`). Relay rooms are real in the browser
-    (create/join by code at the page origin, lobby incl. LLM slot/claim token/think time, lockstep match, concede,
-    reconnect by token; badge from session events). Walker `--relay` (Suite B on the real relay) and `--e2e`
-    (two browser contexts, reconnect, same hash) pass; stub A–F 332/332 ids. No gate-request change (same-origin
-    `POST /api/rooms`, `/ws?room=`). Screens for Neon's sign-off are in `<concierge>/artifacts/artificers/i2a/`.
-    Follow-ups: relay rematch; badge shows "0ms" before the first pong; a new admin after migration doesn't drive
-    bots; reload loses the seat (no localStorage); `?room=` deep link; draining has no UI; an unclaimed LLM slot
-    blocks Start (Neon).
-  - **Neon visual sign-off on I2a: GO** (2026-12-11). Rulings: kicked/room-lost reuse `toast.lobby.host_left`
-    (copy already distinct; note all three causes in UA §3.4 D); keep Start blocked while the LLM slot is
-    unclaimed. **P5 polish, client/ui, after I2b-2 and before deploy:**
-    - gate `badge.lobby.map_syncing` on `owner.is_some()`, and say "LLM Harness Slot is not ready (unclaimed)";
-    - the latency badge shows "—" until the first pong;
-    - keep `[Token …][Copy Token]` together when wrapping;
-    - the unclaimed slot shows "Preset: Ignis";
-    - the forfeit modal's Cancel gets a danger border (`view.rs:662` matches "forfeit"; it should match
-      "forfeit.confirm");
-    - QA-only HUD nodes render visibly (`hud.world.aim_arc`, `hud.aim.angle`, `hud.aim.power`,
-      `hud.selected_wand` → `layout::QA_ONLY`);
-    - `hud.toast.callout` should use the readout's Jacquard 36 px style.
-  - **I2b-2 merged 4b6f01a** (Gemini Neon, handoff `docs/handoff/i2b2.md`). P2P works in the browser client: the
-    modals drive `P2pHost`/`RtcWeb` with `RtcConfig::public()`; pagehide calls shutdown; a 50 ms setInterval pumps the
-    host; the host lobby shows "Keep this tab visible while hosting"; `#p2p=` auto-fills the code; HostLeft shows a
-    toast; Neon's privacy subtitle is in place. Two-browser serverless real-Sim match: identical hash (26 turns),
-    HostLeft in 163 ms. Full CI is green on the merged tree (p1 worktree), with stub walker 332/332. Screens for
-    Neon are in `<concierge>/artifacts/artificers/i2b2/`. Follow-ups: rematch, real `navigator.clipboard`,
-    display name on p2p_join, external STUN and Firefox test, relay-assisted signaling.
-  - **INTEGRATION 2 IS FULLY MERGED.** Neon visual GO on P2P (2026-12-11): both creative deploy conditions
-    are cleared. Backlog nit: the P2P guest top bar shows a synthetic room code `P2PH05`; it should show `P2P GUEST`.
-  - **Early `stage-deploy.sh --smoke` on 4b6f01a: ok** (build output on /home). Relay 2.1 MB static-pie; wasm 26 MB,
-    4.6 MB brotli; image 54.6 MB (14 MB compressed); /healthz 200; wasm served br + immutable caching; two
-    WsNative clients play through the container (15 turns, hashes agree); idle 756 KiB, 0.03 % CPU, 3 pids.
-    Re-run after P5.
-  - **P5 polish running** (Gemini Neon medium, `eeeb6137-8be7-4f61-8df8-094faff91b55`, `../artificers-p1`,
-    `p5-polish`): Neon's I2a nits (list above).
-  - **I2b** `4999779f-1aa3-48b1-b51c-09225c15f697` (`../artificers-i2b`, `i2b-p2p-webrtc`): **phase 1 merged**
-    (`net::signal` packed invite/answer codes, `net::RtcWeb`, `net::P2pHost`; `scripts/p2p-proof.sh` two-tab
-    Chromium match, same hash trail, in full CI). Fable approved packed codes and client STUN = `RtcConfig::public()`
-    (§4.6, d89a4ad); HostLeft = transport Closed or 10 s silence. **Lead FYI (P2P privacy):** STUN
-    (stun.l.google.com) sees the player's IP; codes contain the maker's addresses; peers learn each other's IPs;
-    relay play exposes none. Neon's copy for phase 2: `modal.p2p_host` and `modal.p2p_join` carry
-    `value = "Share P2P codes only with people you trust — codes and direct play reveal your IP address."`, which the
-    view renders as a wrapping subtitle under the modal header (`body_font(0.75)`, `t.amber`); UA §3.4 C row goes
-    in with phase 2. Follow-ups merged: P2P Session never reconnects (`Failure::HostLeft` on close or
-    `P2P_LEAVE_GRACE_MS` 10 s silence; Reconnecting from 8 s), `P2pHost::shutdown()` for pagehide. Claude unit
-    done. **Phase 2 (client wiring) → Gemini Neon after I2a merges**; brief from `docs/handoff/i2b.md` (needs
-    web-sys Crypto/Window/EventTarget). Firefox interop untested.
-  - **I2c** `37b0365c-a5f9-4d51-8f17-5d46c8694f10`: **merged** (handoff `docs/handoff/i2c.md`). `artificers-cli join URL --room
-    --token --dir D [--bot]` holds the LLM slot over the relay and mirrors it into an ordinary match DIR
-    (observe/preview/act/replay-check unchanged; `status --wait`); `artificers-cli host` creates a room (http only). join_e2e in
-    CI (bot vs bot via 2 relays + dev proxy; scripted LLM with SIGKILL + reconnect by token; bad token refused).
-    Relay e2e flake root-caused (asserted room-over before the relay read the final hashes): 2/40 → 0/40 under
-    load. One match through the unchanged `deploy/Dockerfile` image in rootless Docker (1.3 MiB, 0.05 % CPU).
-    **Before any deploy: re-run `scripts/stage-deploy.sh --smoke`** (gate evidence predates PROTO_VERSION 2).
-    Backlog: `artificers-cli host` over https; `--book` on join/host; mid-match socket drop via real sim through `artificers-cli join`;
-    Fly spike should also test `artificers-cli join wss://<app>.fly.dev`.
-- **I2 contracts on main:** I2c claim token (`ServerMsg::ClaimToken`, PROTO_VERSION 2; Fable approved) and
-  per-room LLM think allowance (`LobbyState.llm_think_s` default 120 s, `LobbyOp::SetLlmThink`, clamp
-  15..=600; Fable ruling §4.3); I2b web-sys WebRTC features. Client compiles on main (2eefc4c). Neon
-  (`ae3cb452`) asked for the lobby ids: claim-token readout/copy (I2a proposed `readout.lobby.llm_token.<idx>`,
-  `btn.lobby.copy_llm_token.<idx>`) and the think-allowance picker.
-- **:8090** now serves the `--cargo-profile web` build of 860b528 (26.8 MB wasm), built in `../artificers-play-build`.
-- **QA3 merged a382087** (Gemini Neon, `docs/playtest/qa-report-3.md`): gate PASS (3/3 complete, 0 crashes,
-  violations, softlocks; replay ok; the online `artificers-cli join` match is byte-identical host vs joiner). N1–N12, `danger`
-  and Wet/Oiled are all verified. "Dramatically better than round 2." New: **R1 major** (`move_to ok` while
-  airborne → 20 HP fall damage, no preview warning); R2–R8 minor/polish (status-damage line order, retreat target
-  inside solid, Wand 3 blast radius 9 vs r12, move_to vertical tolerance, sky-expiry event, fall-line coords,
-  `artificers-cli host --help`).
-- **P4 merged** (Gemini Neon high, `a375e97a-…`; handoff `docs/handoff/p4.md`): R1–R8 all fixed with tests.
-  `move_to` holds cruise height across gaps and only says `ok` when grounded with 0 fall damage; `preview --plan`
-  warns of landing fall damage. Other fixes: causal turn-start status lines; a buried retreat target snaps up;
-  the observation's blast radius comes from `sim::wand_blast_radius` (contract, read-only); strict move_to
-  tolerance; sky-exit/expiry/arc lines; true fall apex; `artificers-cli host|join --help`. SIM_VERSION stays 10.
-  Brief obs ~543 tokens.
-- **Open-sourced 2026-12-12:** `MIT OR Apache-2.0` at the original repository. The Concierge's agent
-  `794fffb2` made the single authorized push (by URL; **no git remote, further pushes forbidden**). Its history scan
-  (gitleaks + trufflehog) is clean, all deps are permissive, the fonts are OFL. Remaining (AGENTS rule 10): keep
-  licences tracked for new assets and the music model.
-- *(was)* **Publishability:** build a license inventory before any public release: Cargo deps (e.g. a
-  `cargo deny check licenses` style report from the flake), bundled fonts (Pixelify Sans, Jacquard 12 — verify
-  OFL), any images/sounds, and the soundtrack model's output terms. Audit git history for secrets once.
-- **HIGH (verified 2026-12-12, Fable's accounts/profiles audit): player creations do not survive a reload.** The
-  client shell is `HeadlessShell<ClientRooms, MemStorage, ClientSim>` (`crates/client/src/ui_view/core.rs`), and
-  `MemStorage` (`crates/ui/src/shell.rs`) is the only `ui::shell::Storage` impl: custom spellbooks, skins, maps
-  and settings live in memory only. Only CLIP's relay seat token uses `localStorage`. Small fix when scheduled: a
-  wasm `LocalStorage` impl of `Storage` (versioned keys, size check, graceful quota failure; native keeps
-  `MemStorage` or a file). **Not started: accounts/profiles proposal is with the Concierge for the operator's
-  decision; this may fold into it.** Mind Mob-2 owns `ui_view/core.rs` until it merges.
-- **FIXED by CLIP (a54e7a8):** ~~HIGH (verified 2026-12-12, Fable's mobile audit): no real browser clipboard.~~ `UiEffect::CopyToClipboard` only
-  sets `shell.clipboard` (`ui_view/core.rs`); there is no `navigator.clipboard.writeText` and no Ctrl+V / paste
-  into text inputs. The e2e tests typed codes through the bridge, which hid it. Effect: "Copy" buttons (invite,
-  answer, room link, claim token) copy nothing, and **a human host cannot paste the guest's P2P answer code, so P2P
-  hosting can't be completed by real players** (`#p2p=` only pre-fills the guest's join). Fix (web-sys `Clipboard`
-  + a paste event on focused inputs, and a mobile-friendly paste button) together with **localStorage seat-token
-  persistence** (a reload currently loses the seat). **Lead: a small Gemini Neon unit right after PI1-A, alongside U2, shipping in the Playtest Iteration 1 deploy.**
-- **D1:** P2P actions/effects in `ui` for the two P2P modals; mode and local/online options on
-  `UiEffect::CreateRoom`; wand cooldowns and swift-used state in `HudFacts`.
-- **F2 / E2:** how an external client claims the `LLM Harness Slot` seat (claim token shown to admin).
-- **F2 → contract (before the first deploy):** add `x86_64-unknown-linux-musl` to
-  `rust-toolchain.toml` (and a musl linker in the flake) so `deploy/deploy.sh` has a static relay;
-  a NixOS-linked binary cannot run in the distroless image.
-- **F2 → contract (Integration 2 / E2 `artificers-cli join`):** `WsNative` is `ws://` only; `wss://` to
-  `<app>.fly.dev` needs a TLS feature on `tokio-tungstenite` (e.g. `rustls-tls-webpki-roots`).
-- **F2 → Fly spike (gate open):** besides tech §4.5's list, confirm the proxy replays a `409` +
-  `fly-replay` answer to a WebSocket upgrade, and whether `/healthz` checks keep a Machine awake
-  (none configured in `deploy/fly.toml` yet).
+- **Agent and harness.** Consider a cast conditional on a successful move. Check directory locking, matches with more than two players,
+  the fuel estimate for crossing gaps and long climbs. Check that the scripted local duel can actually hurt the bot.
+- **Damage attribution.** Recheck turn summaries for hazards, especially a rising tide during another player's turn and damage from lingering effects.
+- **Deployment follow-ups.** Verify WebSocket forwarding during a move, health checks and open sockets with automatic stop, cold starts,
+  sibling discovery and drain time. Check the TLS dependencies in the architecture table and review Bevy features for web size.
+- **Agent observations.** Consider exposing base gravity, aim on Swift casts and opponent move summaries in the client.
+  Check how burning wood reads at close range. Recheck owner contact after movement and turns advancing in mid-fall. Verify the contact-cap example in the architecture guide.
+- **Room follow-ups.** Check how the lobby explains a drain or lost host, keeping the claim button beside its token,
+  display names when joining a direct game, external STUN and Firefox interoperability. Consider relay-assisted signalling for direct play.
+- **Command-line matches.** Consider a book option on join and host. Test a mid-match socket drop and a secure WebSocket join through the deployed proxy.
 - **F2 follow-ups:** a resolve failure at `Start` ends the session (`Failure::Resolve`) but sends no
   desync report (tech §4.4 says it "reports a desync and leaves"; needs a message or a poisoned
   `TurnHash`). Lobby-only rooms are dropped when a draining relay exits (clients saw `Draining`;
@@ -1433,5 +1135,3 @@ From Fable's U0 contract review (2026-12-10). Named track proposes the shape to 
   ones are `hud.wizard.<id>.stain`, `slot.forge.module.<n>`.
 - **Nits:** `proto::encode` returns an empty vec on serialisation error; `SimEvent::StainChanged.stain`
   is a bare `u8` where `StatusKind` exists.
-- **After A2:** commit a golden replay corpus and point the INV-2 cross-target check at it
-  (currently `artificers-cli hash-trail` on a synthetic match).
