@@ -399,7 +399,7 @@ async function captureVariant(dist, outDir, cfg) {
     await stepUntil(`${node('btn.lobby.start_match')}?.enabled`, 'start_match');
 
     // Align virtual clock to an exact shared timestamp before starting the match so globals.time matches.
-    const alignMs = 4000;
+    const alignMs = 1600;
     while ((await ev('window.__clock.now()')) < alignMs) {
       await step(1);
     }
@@ -438,6 +438,7 @@ async function captureVariant(dist, outDir, cfg) {
       if (shotSet.has(f)) {
         const st = await game();
         const now = await ev('window.__clock.now()');
+        await sleep(50);
         const png = Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64');
         const name = `frame-${String(f).padStart(3, '0')}.png`;
         await writeFile(join(outDir, name), png);
