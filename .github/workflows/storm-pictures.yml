@@ -56,7 +56,7 @@ jobs:
           "$XVFB" :87 -screen 0 1600x1000x24 -nolisten tcp &
           nix develop .#browser --command bash -e -c '
             failed=0
-            for map in "Gallows Bridges" "Volcanic Forge" "Powder Mill" "Gallows turns"; do
+            for map in "Gallows Bridges" "Volcanic Forge" "The Powder Mill" "Gallows turns"; do
               export MAP="$map"
               node scripts/ui-walk.mjs --leader --dist out/dist --shots "pictures/$map/desktop" || failed=1
               node scripts/ui-walk.mjs --leader --dist out/dist --shots "pictures/$map/phone" --mobile --size 667x375 || failed=1
