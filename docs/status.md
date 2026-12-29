@@ -9,14 +9,14 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
-**For the next browser update** (`fix/messages-fit`, no change to `sim_id` or protocol):
+**The next browser update after v0.46.0**
 
-- **Errors in the party window stay in sight.** On the smallest phone with cutouts they stood below the visible part of the window. They now stand above its buttons.
-- **Long notices wrap.** On phones the longest ran out of the screen on both sides. They use the phone's width there. Reasons from a browser or a replay file are cut to what fits, and a long list of watchers ends with how many more there are.
-- **"Host Serverless P2P" stands beside Retry on phones when the server can't be reached,** because the message recommends it. One had to scroll to find it. If that button is ever not offered, no message recommends it (`offers_p2p_host`).
-- **On an outdated page the Lab's status says "Reload to share the Lab"** ("Update to share the Lab" on the desktop). It had said "Reload to join party" though the party was connected.
-- **Several key conflicts from saved keys show the first and how many more there are,** instead of all in one long line.
-- **For developers:** one test draws every error and every notice of the registry wherever it belongs, at the greatest length it may have (`message_limit`), at 640x360 with and without cutouts, 667x375 and 1280x720. A new one is covered by itself (`every_message_fits_wherever_it_belongs`).
+- **Crown Hunt explains the finish.** Under the winner, the summary says who fell last and when. When the game knows which spell earned the knockout, it names the spell and its caster. A winner who hit nobody gets “The Art of Waiting”. The cast log says who lost a life to each steal. Players with the same name get their seat numbers.
+- **A finished Crown Hunt replay names the winner.** On a desktop the replay bar also explains the finish. On narrow phones the text sits above the buttons, with room for the cast log below.
+- **On phones, notices leave the spells and Gust Wave clear.** They appear below the turn banner and move down past the casting hint, Sudden Death or other controls. The banner stays on one line. On the smallest screens the round drops out first, then the wind, and a long name shortens to keep the clock in sight.
+- **In the Lab, a tap between the Arcane Mirror and the Runic Anvil opens the nearer station** where a phone cutout used to push their tap areas together.
+- **Party errors stay above the buttons.** If the server is unreachable, phones show “Host Serverless P2P” beside Retry when available. An outdated page says “Reload to share the Lab” even when the party is already connected.
+- **Long messages fit the screen.** Notices wrap, and the game shortens long explanations from a browser or replay file. If a list of watchers, conflicting keys or unsafe starting points is too long, it shows the first few and a count of the rest.
 
 **The second browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
@@ -866,6 +866,8 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 
 ## Backlog
 
+- **A second long notice can start partway down on a phone** (2026-12-28). When two groups of notices need to scroll and the second replaces the first without a frame between them, the second inherits the first group's scroll position. Restart it when the messages change in `ui_view/notices.rs`.
+- **Long notices can cover the spell dock on desktop** (2026-12-28). At 1280×720, a notice of two or three lines can lie across spells three through six. The new placement below the turn banner applies only to phones.
 - **What the line under the winner can't know** (second Live mode, `play/story.rs`, 2026-12-28): a page that is still reloading when the
   trial ends learns only who won, which would take a protocol change. An old replay that opens as a summary has no such line. A falling piece
   belongs to nobody, so the line then only says who fell last. No line if the last rival left the room.
@@ -902,7 +904,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
   Replaying 290 s took 43–58 s. Catching the moving match took 66–70 s on medium and large maps. The small match ended first. Keep Watch at 90 s on phones and 100 s on desktop.
 
 - **Two small things in the Workshop on a phone** (2026-12-27). While a book is being renamed, its button may show the old name until the text field loses focus (`structure_key` leaves out the labels of `tab.craft.book`; found by reading). At 667 px with cutouts, "Paint icon" begins below the edge and takes a swipe.
-- **Coming back after a Live Trial split** (2026-12-27). If the pages of a Live Trial disagree about the world, the room ends it as desynced, without an outcome. A player who returns then finds a lobby and no word about the ending.
 - **Should the top levels of Force do more?** (2026-12-27, a rules question for SIM 45.) Nobody flies faster than 12 px per tick (720 px/s) sideways. An exploding Ball that touches a standing player gives 450 px/s, 540 with one level of
   Force, 630 with two and 720 with three. Levels four and up cost points and wait and add no speed for a hit from the side, only height and a better throw for slanted or distant hits. A plain Ball starts at 180 and needs 15 levels.
 - **A chain explosion can bury the player it throws** (2026-12-27, SIM 44). In 5 of 36 traced contacts with kegs and powder trails the victim hardly moves: the embers of the same explosion appear inside their body and block the one shove.
