@@ -5298,3 +5298,119 @@ fn the_match_buttons_stay_apart_on_every_phone() {
         faults[..faults.len().min(12)].join("\n")
     );
 }
+
+#[test]
+fn phone_held_inspect_updates_live_without_jumping_position_or_size() {
+    use super::tooltip::{TooltipRoot, TooltipState, setup as setup_tip, update as update_tip};
+    use bevy::input::touch::{TouchInput, TouchPhase};
+    use sim::tables::StatusKind;
+
+    let size = Vec2::new(844., 390.);
+    let safe = SafeAreaInsets {
+        left: 44.,
+        right: 44.,
+        bottom: 16.,
+        ..default()
+    };
+    let mut c = core::Core::with_mode(Mode::Real);
+    crate::play::tests::quick_duel(&mut c, 0);
+    c.manual_clock = true;
+    c.safe_area = safe;
+    c.layout_override = Some(LayoutMode::CompactTouch);
+    let mut facts = c.shell.model.hud_facts().clone();
+    facts.spell_cooldowns[0] = 2;
+    facts.artificers[0].stain = Some((StatusKind::Wet, 85));
+    c.act(UiAction::HudFacts(Box::new(facts)));
+    core::with(|slot| *slot = c);
+
+    let mut app = phone(size, safe);
+    app.init_resource::<TooltipState>()
+        .add_systems(Update, update_tip.after(sync));
+    app.world_mut().run_system_cached(setup_tip).unwrap();
+    for _ in 0..3 {
+        app.update();
+    }
+
+    let window = app
+        .world_mut()
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(app.world())
+        .unwrap();
+    let stain_id = ids::HUD_ARTIFICER_STAIN.at(0).unwrap();
+    let stain_bounds = core::with(|c| c.bounds[&stain_id]);
+    let hold_pos = Vec2::new(
+        stain_bounds.x as f32 + stain_bounds.w as f32 * 0.5,
+        stain_bounds.y as f32 + stain_bounds.h as f32 * 0.5,
+    );
+
+    // Long-press the player's stain until the inspect strip opens and finishes layout.
+    app.world_mut().write_message(TouchInput {
+        phase: TouchPhase::Started,
+        position: hold_pos,
+        window,
+        force: None,
+        id: 1,
+    });
+    for _ in 0..40 {
+        app.update();
+    }
+
+    let box_of = |world: &mut World| {
+        let (root, left, top, sz, vis) = {
+            let (e, node, computed, vis) = world
+                .query_filtered::<(Entity, &Node, &ComputedNode, &Visibility), With<TooltipRoot>>()
+                .single(world)
+                .unwrap();
+            (e, node.left, node.top, computed.size, *vis)
+        };
+        let mut texts = Vec::new();
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if let Some(t) = world.get::<Text>(e) {
+                texts.push(t.0.clone());
+            }
+            if let Some(children) = world.get::<Children>(e) {
+                stack.extend(children.iter());
+            }
+        }
+        (left, top, sz, vis, texts)
+    };
+
+    let (left0, top0, size0, vis0, texts0) = box_of(app.world_mut());
+    assert_eq!(vis0, Visibility::Visible);
+    assert!(size0.x > 100.0 && size0.y > 30.0, "{size0:?}");
+    assert!(texts0.iter().any(|s| s == "Wet"), "{texts0:?}");
+
+    // While the finger rests, the stain changes from Wet (85%) to Burning (40%) with extra chips.
+    core::with(|c| {
+        let mut f = c.shell.model.hud_facts().clone();
+        f.artificers[0].stain = Some((StatusKind::Burning, 40));
+        c.act(UiAction::HudFacts(Box::new(f)));
+    });
+    for _ in 0..3 {
+        app.update();
+    }
+    let (left1, top1, size1, vis1, texts1) = box_of(app.world_mut());
+    assert_eq!(vis1, Visibility::Visible);
+    assert!(
+        texts1.iter().any(|s| s == "Burning") && texts1.iter().any(|s| s == "Gauge: 40%"),
+        "strip must follow live stain update: {texts1:?}"
+    );
+    assert_eq!(left1, left0, "strip left must not jump");
+    assert_eq!(top1, top0, "strip top must not jump");
+    assert_eq!(size1, size0, "strip size must not jump");
+
+    // When the stain clears, the strip closes immediately.
+    core::with(|c| {
+        let mut f = c.shell.model.hud_facts().clone();
+        f.artificers[0].stain = None;
+        c.act(UiAction::HudFacts(Box::new(f)));
+    });
+    for _ in 0..2 {
+        app.update();
+    }
+    let (_, _, _, vis2, texts2) = box_of(app.world_mut());
+    assert_eq!(vis2, Visibility::Hidden);
+    assert!(texts2.is_empty());
+    core::with(|c| *c = core::Core::new());
+}
