@@ -1,0 +1,124 @@
+name: Smoother frames comparison
+on:
+  push:
+    branches: [wip/smoother-frames-pictures]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CI_JOBS: '4'
+  CARGO_BUILD_JOBS: '4'
+  TRUNK_SKIP_VERSION_CHECK: 'true'
+  ARTIFICERS_NO_AUDIO: '1'
+
+jobs:
+  web:
+    name: Build before/after pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - label: before
+            ref: 21205890ec1581facfd967688816061bb42f76c9
+          - label: after
+            ref: perf/smoother-frames
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+          browser: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-web
+          cmd-format: nix develop --command {0}
+          cache-on-failure: true
+          save-if: false
+      - name: Build the timed scene
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i '/let sim = Sim::new(self.tables.clone(), \&init).map_err/i\        let mut init=init; init.seed=7;' crates/client/src/play.rs
+          sed -i '/camera::add_platform_plugins(\&mut app, \&cfg);/a\    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(100)));' crates/client/src/main.rs
+          nix develop --command rustc --version | tee rustc.txt
+          nix develop --command trunk build --release --cargo-profile web --dist out
+          cp rustc.txt out/rustc.txt
+          nix develop --command bash scripts/check-wasm-size.sh out/client-*.wasm | tee out/size.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page-${{ matrix.label }}
+          path: out
+          retention-days: 1
+
+  checks:
+    name: Client + ui tests, Clippy, fmt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: perf/smoother-frames
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: default
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v0-rust-release-client-client
+          add-job-id-key: false
+          cmd-format: nix develop --command {0}
+          cache-on-failure: true
+          save-if: false
+      - name: Format check
+        run: nix develop --command cargo fmt --all -- --check
+      - name: Page scripts
+        run: nix develop --command scripts/test-pages.sh
+      - name: UI and client tests
+        run: nix develop --command cargo nextest run -p ui -p client --no-fail-fast
+      - name: Clippy
+        run: nix develop --command cargo clippy --workspace --all-targets -- -D warnings
+
+  pictures:
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/shell
+        with:
+          shell: browser
+          browser: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.1
+        with:
+          pattern: page-*
+          path: pages
+      - name: Compare four alternating rotations on the same runner
+        shell: bash
+        env:
+          DISPLAY: ':87'
+          UI_WALK_MESA: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '3'
+        run: |
+          "$XVFB" :87 -screen 0 1600x1000x24 -nolisten tcp &
+          nix develop .#browser --command bash scripts/compare-smoother.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: frames
+          path: pictures
+          retention-days: 1

@@ -19,6 +19,7 @@ const args = Object.fromEntries(process.argv.slice(2).join(' ').split('--').filt
 const {dist = 'dist', out = 'tests/out/perf-match', style = 'live', size = '1280x720'} = args;
 const [W, H] = size.split('x').map(Number), phone = H < 500, seats = +(args.seats ?? (style === 'live' ? 6 : 4));
 const matches = +(args.matches ?? 1), slow = +(args.slow ?? 1), profile = args.profile !== '0', max = +(args.max ?? 420) * 1000;
+const shots = args.shots ? args.shots.split(',').map(Number).filter((n) => n > 0).sort((a, b) => a - b) : [];
 const map = args.map ?? (seats > 4 ? 'Sunken Orchard' : 'Gallows Bridges');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 await mkdir(out, {recursive: true});
@@ -52,10 +53,20 @@ function watch() {
   for (const k of ['createTexture', 'createBuffer', 'createFramebuffer', 'deleteTexture', 'deleteBuffer', 'deleteFramebuffer']) wrap(k, () => { (R.calls[k] ??= [0, 0])[0]++; });
   const raf = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (cb) => raf((t) => {
+    if (R.match && R.stopAt && R.frames.length >= R.stopAt) {
+      R.resumeCb = cb;
+      return;
+    }
     const s = performance.now(), b = bytes, d = draws, p = pages();
     try { return cb(t); } finally {
       const e = performance.now(), q = pages();
-      if (bytes !== b || draws !== d) R.frames.push([Math.round(s), +(e - s).toFixed(1), bytes - b, draws - d]);
+      if (bytes !== b || draws !== d) {
+        R.frames.push([Math.round(s), +(e-s).toFixed(1), bytes-b,draws-d]);
+        if (R.match && (R.frames.length%60===0 || R.frames.length===30)){
+           const state=window.__artificers_game.state();
+           R.at.push([R.frames.length,state.tick,state.state_hash,state.cast_seq,window.__artificers_perf?.light]);
+        }
+      }
       if (q !== p) R.grew.push([Math.round(s), Math.round(e), p, q]);
     }
   });
@@ -86,8 +97,8 @@ for (const d of ['Page', 'Runtime', 'Performance', 'HeapProfiler', 'Profiler']) 
 await send('Emulation.setDeviceMetricsOverride', {width: W, height: H, deviceScaleFactor: 1, mobile: phone});
 if (phone) await send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 5});
 await send('Page.addScriptToEvaluateOnNewDocument', {source: `(${watch})()`});
-await send('Emulation.setCPUThrottlingRate', {rate: slow});
-await send('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/?bot_books=fixed&seed=7${phone ? '&layout=compact_touch' : ''}`});
+
+await send('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/?bot_books=fixed&seed=7&light=1${phone ? '&layout=compact_touch' : ''}`});
 
 const ui = (a) => ev(`window.__artificers_ui.act(${JSON.stringify(a)})`), game = () => ev('window.__artificers_game.state()');
 const until = async (x, what, ms = 60_000) => { for (const t = Date.now(); !(await ev(x).catch(() => false)); await sleep(200)) if (Date.now() - t > ms) throw Error(`timed out: ${what}`); };
@@ -133,28 +144,36 @@ try {
   await select('select.lobby.map', map); await select('select.lobby.play_style', 'Live Trial');
   for (let n; (n = (await game()).lobby) < seats;) { await click('btn.lobby.add_bot'); if ((await game()).lobby === n) throw Error(`no room for player ${n + 1}`); }
   if (style === 'turns') await select('select.lobby.play_style', 'Turn-Based');
+  await send('Emulation.setCPUThrottlingRate', {rate: slow});
   const rows = [];
   for (let k = 1; k <= matches; k++) {
     if (k === 1) {
       if (!await ev(`${node('btn.lobby.start_match')}?.enabled`)) await click('btn.lobby.toggle_ready');
       await until(`${node('btn.lobby.start_match')}?.enabled`, 'start');
     } else await until(`${node('btn.post.rematch')}?.enabled`, 'the rematch button');
-    await ev('Object.assign(window.__rec, {frames: [], up: {}, grew: []}); for (const k of ["buffer", "texture"]) window.__rec.calls[k] = [0, 0]');
+    const targets = shots.length ? shots : [300];
+    await ev(`Object.assign(window.__rec, {frames: [], up: {}, grew: [], match:true, at:[], stopAt: ${targets[0]}, resumeCb: null}); for (const k of ["buffer", "texture"]) window.__rec.calls[k] = [0, 0]`);
     const before = await memory(), with_profile = profile && k === 1;
     if (with_profile) { await send('Profiler.setSamplingInterval', {interval: 1000}); await send('Profiler.start'); }
     const start = await ev('performance.now()'), track = []; await ui({Click: k === 1 ? 'btn.lobby.start_match' : 'btn.post.rematch'}); played = -1;
     await until('(() => { const s = window.__artificers_game.state(); return s.running && !s.outcome; })()', 'the match');
-    let st, turn = 0, shot = 0;
+    let st, ti = 0;
     for (const t = Date.now(); Date.now() - t < max;) {
-      await sleep(style === 'live' ? 1500 : 700); st = await game(); if (st.running && st.outcome) break;
-      if (!st.running) continue;
-      track.push([Math.round(await ev('performance.now()') - start), st.tick, await ev('window.__rec.mem.buffer.byteLength >>> 16')]);
-      if (st.live) await playLive(turn++); else await playTurn(st);
-      if (k === 1 && ++shot % 25 === 5) await picture(`match-${shot}`);
+      await sleep(250);
+      const count = await ev('window.__rec.frames.length');
+      if (count >= targets[ti]) {
+        await until('window.__rec.resumeCb !== null', `pause at ${targets[ti]}`, 10_000);
+        await picture(`frame-${targets[ti]}`);
+        ti++;
+        if (ti >= targets.length) break;
+        await ev(`(() => { const cb = window.__rec.resumeCb; window.__rec.resumeCb = null; window.__rec.stopAt = ${targets[ti]}; if (cb) window.requestAnimationFrame(cb); })()`);
+      }
     }
+    st=await game();
+    console.log('markers',JSON.stringify(await ev('window.__rec.at')));
     const stop = await ev('performance.now()');
     if (with_profile) await writeFile(join(out, 'match-1.cpuprofile'), JSON.stringify({offset: (await send('Performance.getMetrics')).metrics.find((m) => m.name === 'Timestamp').value * 1000 - await ev('performance.now()'), ...(await send('Profiler.stop')).profile}));
-    await sleep(3000); await picture(`end-${k}`); const after = await memory(), rec = await ev('(({frames, up, grew, calls}) => ({frames, up, grew, calls}))(window.__rec)');
+    const after = await memory(), rec = await ev('(({frames, up, grew, calls,at}) => ({frames, up, grew, calls,at}))(window.__rec)');
     const f = rec.frames.map((x) => x[1]).sort((a, b) => a - b), q = (p) => f[Math.floor(p * (f.length - 1))], sum = f.reduce((a, b) => a + b, 0), secs = (stop - start) / 1000;
     const row = {k, outcome: st.outcome, tick: st.tick, cast: st.cast_seq, secs: Math.round(secs), frames: f.length, busy: +(sum / secs / 1000).toFixed(2), mean: +(sum / f.length).toFixed(1), p50: q(.5), p95: q(.95), p99: q(.99), worst: q(1),
       buffer_kb_frame: Math.round(rec.calls.buffer[1] / f.length / 1024), texture_kb_frame: Math.round(rec.calls.texture[1] / f.length / 1024), before, after};
