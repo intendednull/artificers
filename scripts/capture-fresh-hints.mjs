@@ -340,11 +340,11 @@ async function capturePhoneCase(tag, baseUrl, display, outDir) {
     for (let i = 0; i < 60; i++) {
       await page.synced(1);
       const v = await page.ui('view');
-      if (v.active_tooltip?.startsWith(`${spellId}:`)) break;
+      if (v.tooltip?.startsWith(`${spellId}:`)) break;
     }
     const v0 = await page.ui('view');
-    if (!v0.active_tooltip?.startsWith(`${spellId}:`)) {
-      throw Error(`phone-${tag}: inspect strip did not open for ${spellId} (got ${v0.active_tooltip})`);
+    if (!v0.tooltip?.startsWith(`${spellId}:`)) {
+      throw Error(`phone-${tag}: inspect strip did not open for ${spellId} (got ${v0.tooltip})`);
     }
     await page.synced(3);
     const f0 = join(outDir, `case1-phone-${tag}-t0-cooling.png`);
@@ -373,8 +373,8 @@ async function capturePhoneCase(tag, baseUrl, display, outDir) {
 
     return {
       spellId,
-      active_t0: v0.active_tooltip,
-      active_t1: v1.active_tooltip,
+      active_t0: v0.tooltip,
+      active_t1: v1.tooltip,
       chips_t0: chipsCooling,
       chips_t1: chipsReady,
       files: [f0, f1],
