@@ -12,6 +12,10 @@ the owning track rather than requiring a player to reproduce it.
 
 ## §1 Recently fixed: re-verify with a rotated seat
 
+**Players in gas.** Fire swallowed the orange rim and Hex Ooze swallowed pink. Recheck both in
+six-seat matches on The Powder Mill and Crystal Conduit with the narrow and wide rims. Look for
+scattered amber grains in Gunpowder and dark crosses in Brimstone, including the spell preview.
+
 **Six-seat Crown Hunt.** With the reason, highlight and a long cast log, the summary buttons
 used to sit below the frame on desktop. Check both player and watcher on The Powder Mill.
 At 667×375 with 44 px side cutouts, seek to the end and check that 100% clears Restart.

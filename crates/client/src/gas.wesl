@@ -185,15 +185,23 @@ fn tint_cloud(base: vec3<f32>, alpha: f32, id: u32, uv: vec2<f32>, flow: vec2<f3
     let v = abs(fract(at) - vec2(0.5));
     // Marks go when the cloud behind them goes.
     let fade = smoothstep(0.15, 0.70, alpha);
-    let diamond = v.x + v.y;
     switch id {
         case 1u: { return mix(base, vec3(0.84, 1.0, 0.05), stroke(fine - 0.78, 0.055) * 0.58 * fade); }
         case 2u: { let ring = mark_at(flow); return mix(light * vec3(0.018, 0.42, 0.147), vec3(0.71, 0.26, 1.0), stroke(length(ring.xy) - ring.z, 0.075) * 0.90 * fade); }
         case 3u: { return mix(light * vec3(1.2, 0.015, 0.50), vec3(1.0, 0.54, 1.0), facet(flow) * fade); }
         case 4u: { return mix(light * vec3(0.027, 0.21, 1.2), vec3(0.83, 1.0, 1.0), bolt(flow) * fade); }
         case 5u: { return mix(light * vec3(0.23, 0.084, 0.71), vec3(0.11, 0.60, 0.64), stroke(fine - 0.5, 0.07) * 0.72 * fade); }
-        case 6u: { return mix(light * vec3(0.32, 0.13, 0.10), vec3(1.0, 0.38, 0.02), stroke(diamond, 0.25) * fade); }
-        case 7u: { return mix(light * vec3(1.0, 0.79, 0.015), vec3(1.0, 1.0, 0.34), stroke(v.x - v.y, 0.095) * 0.63 * fade); }
+        // Compact amber grains in charcoal, dark crossed seams in sulfur.
+        case 6u: {
+            let p = mark_at(flow);
+            return mix(light * vec3(0.32, 0.13, 0.10), vec3(1.0, 0.38, 0.02), stroke(p.x + p.y, p.z) * fade);
+        }
+        case 7u: {
+            let p = mark_at(flow);
+            let ends = clamp((p.z - max(p.x, p.y)) / 0.09, 0.0, 1.0);
+            let seams = stroke(p.x - p.y, 0.095) * ends * 0.85;
+            return mix(light * vec3(1.0, 0.79, 0.015), vec3(0.155, 0.068, 0.007), seams * fade);
+        }
         case 8u: {
             // Three rising wisps per tile, the usual sign for steam.
             let p = fract((uv + vec2(0.14, 0.16) * time) * vec2(3.0, 1.0));
