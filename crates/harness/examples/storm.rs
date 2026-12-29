@@ -28,9 +28,15 @@ fn main() {
     let suite = args.get(2).copied().unwrap_or_default();
     let (tables, books) = harness::play::content().unwrap();
     let levels = content::builtin::levels().unwrap();
-    for seed in args[0]..args[0] + args[1] {
+    // 3 interleaves both rules on identical maps and seeds.
+    for id in args[0]..args[0] + args[1] {
+        let (seed, suite) = if suite == 3 {
+            (id / 2, 1 + id % 2)
+        } else {
+            (id, suite)
+        };
         let live = suite != 0 || seed % 2 == 1;
-        let big = seed / 2 % 10 == 0;
+        let big = (seed / 2).is_multiple_of(10);
         let n = if big {
             6
         } else if suite != 0 {
@@ -60,7 +66,7 @@ fn main() {
             if suite == 2 {
                 cfg.live_rules = sim::LiveRules::Leader;
             }
-            cfg.hp = if suite != 0 || seed / 4 % 2 == 0 {
+            cfg.hp = if suite != 0 || (seed / 4).is_multiple_of(2) {
                 120
             } else {
                 400
@@ -124,18 +130,13 @@ fn main() {
                     slow[p] = sim.tick_count()
                 }
                 ticks[p] += 1;
+                if p == 4 && sim.stats().storm_cue == Some(sim::StormCue::Meteor) {
+                    strikes += 1;
+                }
                 for e in &events {
                     match e {
                         SimEvent::Damage { amount, .. } => damage[p] += u64::from(*amount),
                         SimEvent::LifeTaken { .. } if p > 0 => steals += 1,
-                        SimEvent::Explosion { .. }
-                            if p == 4
-                                && sim
-                                    .storm_ticks()
-                                    .is_some_and(|age| (age - Sim::STORM_WARNING) % 105 == 91) =>
-                        {
-                            strikes += 1
-                        }
                         SimEvent::Knockout { .. } | SimEvent::RingOut { .. } => kos[p] += 1,
                         _ => {}
                     }

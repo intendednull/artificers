@@ -87,6 +87,10 @@ fn storm_waits_for_every_seat_and_aiming_does_not_charge_a_strike() {
                 r => Some(Sim::STORM_WARNING + (r - 3) * Sim::STORM_BAND),
             };
             assert_eq!(sim.storm_ticks(), expect);
+            if t.round >= 4 {
+                let beat = 4 * (t.round - 3);
+                assert_ne!(sim.storm_lane(beat) < 256, sim.storm_lane(beat + 1) < 256);
+            }
             if t.ticks_in_phase == 0 {
                 for _ in 0..150 {
                     events.clear();

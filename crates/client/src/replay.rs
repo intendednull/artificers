@@ -472,6 +472,12 @@ impl CastLogRecorder {
         }
     }
 
+    /// The next event can be a lethal hit immediately after snapshot restore.
+    pub(crate) fn with_health(mut self, hp: &[u16]) -> Self {
+        self.hp = hp.to_vec();
+        self
+    }
+
     /// Keeps how the match is decided, if it is a trial by the leader's rules. `from` is the first
     /// tick that this page sees.
     pub(crate) fn telling(
@@ -531,7 +537,16 @@ impl CastLogRecorder {
         if let Some(story) = &mut self.story {
             story.note(sim, events);
         }
-        for ev in events {
+        // The meteor impact comes after queued effects. It was never part
+        // of the spell that happened to be the latest cast.
+        let meteor = if sim.stats().storm_cue == Some(sim::StormCue::Meteor) {
+            events
+                .iter()
+                .rposition(|e| matches!(e, SimEvent::Explosion { .. }))
+        } else {
+            None
+        };
+        for (index, ev) in events.iter().enumerate() {
             match *ev {
                 SimEvent::PhaseChanged { phase, turn, round } => {
                     self.current_turn = turn;
@@ -578,7 +593,7 @@ impl CastLogRecorder {
                         self.last_cast.cast((seat, line.map(|p| p.tick)));
                     }
                 }
-                SimEvent::Explosion { .. } => {
+                SimEvent::Explosion { .. } if meteor != Some(index) => {
                     self.turn_explosions = self.turn_explosions.saturating_add(1);
                     if let Some(p) = &mut self.pending {
                         p.chain = p.chain.max(self.turn_explosions);
@@ -606,7 +621,8 @@ impl CastLogRecorder {
                         *hp = left.saturating_sub(amount);
                     }
                     if cause == sim::DamageCause::Storm && left > 0 {
-                        let fatal = amount >= left;
+                        let fatal = amount >= left
+                            && (!live || self.credit.rival(artificer, tick).is_none());
                         if fatal && !live {
                             self.storm_fatal |= bit
                         }
@@ -683,7 +699,8 @@ impl CastLogRecorder {
                 }
                 SimEvent::Knockout { artificer, .. } | SimEvent::RingOut { artificer, .. } => {
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    let burned = (self.tide_hits | self.storm_fatal) & bit != 0;
+                    let weather = self.storm_fatal & bit != 0
+                        || (self.tide_hits & bit != 0 && matches!(ev, SimEvent::Knockout { .. }));
                     self.storm_fatal &= !bit;
                     self.tide_hits &= !bit;
                     if let Some(caster) = self.last_cast.take(artificer) {
@@ -694,7 +711,7 @@ impl CastLogRecorder {
                         }
                         continue;
                     }
-                    if burned && matches!(ev, SimEvent::Knockout { .. }) {
+                    if weather {
                         continue;
                     }
                     let caster = self.pending.as_ref().map(|p| p.seat);
@@ -1883,6 +1900,13 @@ mod tests {
     }
 
     fn record_on(level: &content::LevelData) -> (Arc<Tables>, ReplayFile, u64, Vec<CastLogEntry>) {
+        record_with_weather(level, false)
+    }
+
+    fn record_with_weather(
+        level: &content::LevelData,
+        storm: bool,
+    ) -> (Arc<Tables>, ReplayFile, u64, Vec<CastLogEntry>) {
         let tables = crate::play::real_catalog().tables.clone();
         let level_bytes = level.to_blob().expect("level blob");
         let level_hash = BlobHash::of(&level_bytes);
@@ -1894,7 +1918,15 @@ mod tests {
 
         let start = MatchStart {
             seed: 42,
-            config: MatchConfig::duel(),
+            config: {
+                let mut c = MatchConfig::duel();
+                if storm {
+                    c.sudden_death.calamity = Some(sim::Calamity::AlchemicalStorm);
+                    c.sudden_death.start_round = 2;
+                    c.hp = 1000;
+                }
+                c
+            },
             level: level_hash,
             seats: vec![
                 SeatStart {
@@ -1933,13 +1965,18 @@ mod tests {
         let mut events = Vec::new();
         let mut out_msgs = Vec::new();
 
-        for _ in 0..900 {
+        for _ in 0..(if storm { 20000 } else { 900 }) {
+            if ls.outcome().is_some() {
+                break;
+            }
             events.clear();
             let progressed = ls.advance(1, &mut events) > 0;
             if progressed {
                 recorder.observe(&tables, ls.sim(), &events);
             } else if let Some(seat) = ls.local_turn() {
-                let act = if ls.sim().turn().phase == TurnPhase::Action {
+                let act = if storm && ls.sim().turn().phase == TurnPhase::Action {
+                    Some(Act::EndTurn)
+                } else if ls.sim().turn().phase == TurnPhase::Action {
                     cast_count += 1;
                     Some(Act::Cast {
                         slot: if cast_count == 1 { 0 } else { 5 },
@@ -2178,6 +2215,41 @@ mod tests {
         };
         player.seek(last).unwrap();
         assert_eq!(player.current_tick(), last);
+    }
+
+    #[test]
+    fn round_storm_log_and_replay_reconstruct_damage_and_the_winner() {
+        let levels = content::builtin::levels().unwrap();
+        let level = &levels
+            .iter()
+            .find(|(id, _)| *id == "gallows_bridges")
+            .unwrap()
+            .1;
+        let (tables, file, hash, log) = record_with_weather(level, true);
+        assert!(file.summary.outcome.is_some());
+        assert!(log.iter().any(|e| e.caster == "the Storm" && e.damage > 0));
+        assert!(
+            file.summary.cast_highlights.is_empty(),
+            "weather is never a spell"
+        );
+        let end = file.summary.total_ticks;
+        let bytes = net::replay::encode_replay_file(&file).unwrap();
+        let decoded = decode_replay_bytes(&bytes, &tables).unwrap();
+        let opened = open_replay(decoded, tables.content_hash, KeyframeBudget::Phone, |r| {
+            build_sim_for_replay(r, &tables)
+        })
+        .unwrap();
+        let OpenedReplay::Playable(mut viewer) = opened else {
+            panic!("storm playback")
+        };
+        assert!(viewer.index_all().done);
+        assert!(viewer.hash_mismatch().is_none());
+        for at in [end, end / 2, end] {
+            assert_eq!(viewer.seek(at).unwrap(), at);
+            if at == end {
+                assert_eq!(viewer.sim_mut().state_hash(), hash)
+            }
+        }
     }
 
     #[test]

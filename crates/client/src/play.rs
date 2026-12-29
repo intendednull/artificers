@@ -697,7 +697,7 @@ impl RoomSim {
             artificer_hp: hp,
             live: live::is_live_trial(&world),
             full_tide: world.full_lava_tide(),
-            tide_fatal: 0,
+            weather_fatal: 0,
             storm_damage: 0,
             storm_kos: 0,
             credit: credit::LiveCredit::default(),
@@ -706,6 +706,9 @@ impl RoomSim {
         let books = init.seats.iter().map(|s| s.spellbook.clone()).collect();
         let teams = init.seats.iter().map(|s| s.team).collect();
         let from = world.tick_count();
+        let casts = crate::replay::CastLogRecorder::new(Vec::new(), books, Vec::new())
+            .telling(&init.config, teams, from)
+            .with_health(&score.artificer_hp);
         Self {
             world,
             score,
@@ -713,11 +716,7 @@ impl RoomSim {
             last_placement: vec![None; count],
             // Human ownership can move during a room migration. Resolve names
             // and local players when producing the final report.
-            casts: crate::replay::CastLogRecorder::new(Vec::new(), books, Vec::new()).telling(
-                &init.config,
-                teams,
-                from,
-            ),
+            casts,
             flags: RecordedTickFlags::default(),
             repaint: true,
         }
@@ -1073,7 +1072,7 @@ struct Scorecard {
     live: bool,
     // One bit per Artificer. In a turn match the KO can arrive many
     // ticks after the lethal pulse, in a different call to record_tick.
-    tide_fatal: u16,
+    weather_fatal: u16,
     storm_damage: u32,
     storm_kos: u16,
     /// Who gets a knockout in a Live Trial. Turns go by `turn_seat` and `last_by` instead.
@@ -1210,11 +1209,14 @@ fn apply_match_events(
                 if cause == sim::DamageCause::Storm {
                     m.storm_damage = m.storm_damage.saturating_add(u32::from(credited));
                     if credited == remaining {
-                        m.storm_kos = m.storm_kos.saturating_add(1);
+                        if !m.live || m.credit.rival(artificer, tick).is_none() {
+                            m.storm_kos = m.storm_kos.saturating_add(1);
+                        }
                         // Turns normally give an unowned KO to the active player.
                         // Live still awards the five-second assist and any life transfer.
                         if !m.live {
-                            m.tide_fatal |= 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                            m.weather_fatal |=
+                                1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
                         }
                     }
                     continue;
@@ -1223,7 +1225,7 @@ fn apply_match_events(
                     // The player who last landed a hit didn't cause the
                     // arena-wide heat. Neither did the victim.
                     if credited == remaining {
-                        m.tide_fatal |= 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                        m.weather_fatal |= 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
                     }
                     continue;
                 }
@@ -1316,7 +1318,7 @@ fn apply_match_events(
                 } else {
                     0
                 };
-                m.tide_fatal &= !1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
+                m.weather_fatal &= !1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
                 let killer = m.credit.take(artificer, tick);
                 if let Some(v) = seat_of(artificer) {
                     m.stats[v].out_at.get_or_insert(tick);
@@ -1347,8 +1349,8 @@ fn apply_match_events(
                         continue;
                     }
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    if m.tide_fatal & bit != 0 {
-                        m.tide_fatal &= !bit;
+                    if m.weather_fatal & bit != 0 {
+                        m.weather_fatal &= !bit;
                         m.stats[v].last_by = None;
                         continue;
                     }
@@ -1378,8 +1380,8 @@ fn apply_match_events(
                         continue;
                     }
                     let bit = 1u16.checked_shl(u32::from(artificer.0)).unwrap_or(0);
-                    if m.tide_fatal & bit != 0 {
-                        m.tide_fatal &= !bit;
+                    if m.weather_fatal & bit != 0 {
+                        m.weather_fatal &= !bit;
                         m.stats[v].last_by = None;
                         continue;
                     }
@@ -10660,7 +10662,7 @@ pub(crate) mod tests {
             artificer_hp: vec![hp; names.len()],
             live: false,
             full_tide: false,
-            tide_fatal: 0,
+            weather_fatal: 0,
             storm_damage: 0,
             storm_kos: 0,
             credit: credit::LiveCredit::default(),
@@ -10686,6 +10688,60 @@ pub(crate) mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn storm_credit_counts_a_fatal_assist_only_once() {
+        let at = sim::Px { x: 100, y: 100 };
+        let victim = ArtificerId(0);
+        let events = [
+            SimEvent::Cast {
+                artificer: ArtificerId(1),
+                slot: 0,
+                aim: 0,
+                power: 80,
+            },
+            SimEvent::Damage {
+                artificer: victim,
+                amount: 1,
+                kind: sim::DamageKind::Impact,
+                at,
+                cause: sim::DamageCause::Hit,
+                by: Some(SeatId(1)),
+                ticked: false,
+            },
+            SimEvent::Damage {
+                artificer: victim,
+                amount: 20,
+                kind: sim::DamageKind::Shock,
+                at,
+                cause: sim::DamageCause::Storm,
+                by: None,
+                ticked: false,
+            },
+            SimEvent::Knockout {
+                artificer: victim,
+                at,
+            },
+        ];
+        let mut score = test_match(&["Leader", "Rival"], 15);
+        score.live = true;
+        apply_match_events(&mut score, &events, &[Some(0), Some(1)], None, 12);
+        assert_eq!(
+            (score.storm_damage, score.storm_kos, score.stats[1].kos),
+            (14, 0, 1)
+        );
+        let t = real_catalog().tables.clone();
+        let mut init = sim::MatchInit::duel(42, &t);
+        init.config.mode = MatchMode::Live;
+        let world = Sim::new(t.clone(), &init).unwrap();
+        let mut log =
+            crate::replay::CastLogRecorder::new(vec![], vec![], vec![]).with_health(&[15, 15]);
+        log.observe(&t, &world, &events);
+        let rows = log.snapshot(&t);
+        assert_eq!(rows.iter().map(|r| r.knockouts).sum::<u8>(), 1);
+        let weather = rows.iter().find(|r| r.caster == "the Storm").unwrap();
+        assert_eq!((weather.damage, weather.knockouts), (14, 0));
     }
 
     #[test]

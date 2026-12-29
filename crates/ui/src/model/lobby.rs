@@ -283,7 +283,7 @@ fn rules_summary(c: &sim::MatchConfig) -> String {
     if c.mode == sim::MatchMode::Live {
         let sd = if c.sudden_death.calamity == Some(Calamity::AlchemicalStorm) {
             if c.live_rules == sim::LiveRules::Leader {
-                "Storm after 42–60s"
+                "Storm after 65–90s"
             } else {
                 "Storm after 60–80s"
             }
@@ -297,7 +297,7 @@ fn rules_summary(c: &sim::MatchConfig) -> String {
             _ => format!("Real time · {} lives · {sd}", lives(c)),
         };
     }
-    let turn = match c.phase_ticks.action {
+    let turn = match c.action_limit() {
         Some(t) => format!("{}s turn", t / sim::TICKS_PER_SECOND),
         None => "Unlimited turn".to_owned(),
     };
@@ -1570,7 +1570,7 @@ impl UiModel {
         let c = &r.lobby.config;
         let pos_t = TURN_TICKS
             .iter()
-            .position(|t| *t == c.phase_ticks.action)
+            .position(|t| *t == c.action_limit())
             .unwrap_or(1);
         let pos_r = RETREAT_TICKS
             .iter()
@@ -1668,7 +1668,7 @@ impl UiModel {
                 ),
                 None => ("Sudden Death is disabled for this match.", "Off".to_owned()),
                 Some(_) => (
-                    "Coming Soon — not yet active in matches. Select Rising Lava Tide for an active Sudden Death calamity.",
+                    "Coming Soon — not yet active in matches. Choose Rising Lava Tide or Alchemical Storm.",
                     format!("{sd_val} (Coming Soon)"),
                 ),
             };
@@ -1677,7 +1677,16 @@ impl UiModel {
                 UiNode::new(Role::Select, "Sudden Death")
                     .on(admin)
                     .val(sd_val)
-                    .tip_full("Sudden Death", sd_summary, [sd_chip], ["Lava Tide"]),
+                    .tip_full(
+                        "Sudden Death",
+                        sd_summary,
+                        [sd_chip],
+                        if c.sudden_death.calamity == Some(Calamity::AlchemicalStorm) {
+                            ["Acid"]
+                        } else {
+                            ["Lava Tide"]
+                        },
+                    ),
             );
             if !live {
                 v.put(

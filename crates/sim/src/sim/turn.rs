@@ -403,12 +403,7 @@ impl Sim {
             TurnPhase::Action => {
                 if active_gone || active_down || self.match_decided() {
                     self.enter(TurnPhase::TurnResolve, out);
-                } else if pt.action.is_some_and(|a| n >= a)
-                    || (pt.action.is_none()
-                        && self.state.config.sudden_death.calamity
-                            == Some(Calamity::AlchemicalStorm)
-                        && n >= 1800)
-                {
+                } else if self.state.config.action_limit().is_some_and(|a| n >= a) {
                     self.pass(out);
                 }
             }
@@ -592,7 +587,7 @@ impl Sim {
         out.push(SimEvent::MatchEnded { outcome });
     }
 
-    /// The sudden-death trigger and the Rising Lava Tide (CD §1.4). Other calamities are A3.
+    /// The Rising Lava Tide retains its original end-of-turn trigger.
     fn sudden_death(&mut self, out: &mut Vec<SimEvent>) {
         let sd = self.state.config.sudden_death;
         let round = self.state.turn.round;
@@ -1047,7 +1042,7 @@ impl Sim {
         let t = &self.state.turn;
         let total = match t.phase {
             TurnPhase::TurnIntro => Some(pt.intro),
-            TurnPhase::Action => pt.action,
+            TurnPhase::Action => self.state.config.action_limit(),
             TurnPhase::Retreat => Some(pt.retreat),
             TurnPhase::Chaos => Some(pt.chaos_cap),
             TurnPhase::TurnResolve => {

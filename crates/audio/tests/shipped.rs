@@ -158,6 +158,7 @@ fn storm_bands_have_distinct_shipped_cues() {
         (Embers, "gas_flash"),
         (Highest, "foundry_bell"),
         (Lightning, "cloud_discharge"),
+        (Meteor, "stamp_shatter"),
     ] {
         let (_, mut d) = shipped();
         let mut b = NullBackend::default();

@@ -273,6 +273,7 @@ pub enum StormCue {
     Embers,
     Highest,
     Lightning,
+    Meteor,
 }
 
 /// Per-tick counters by audio class (tech §2.6). Reset at the start of every tick.

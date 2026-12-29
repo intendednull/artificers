@@ -120,16 +120,38 @@ flowchart LR
 - **Pacing, Cast Numbers & Replays:** Default Sudden Death scales with lives (`1 → Rd 8`, `2 → Rd 9`, `4 → Rd 10`, `6 → Rd 12`), Lava Tide rises `16 / 24 / 32 px` per round on S / M / L, and the round limit is `30` (`40` at 6 lives), tie-broken by remaining team lives → total standing HP → draw. Every accepted cast receives a monotonic per-match **cast number** carried onto projectiles, damage, chain explosions, and knockouts — powering the live **Cast Log**, in-match **Build Inspection** (with 1-click Save Spellbook / Artificer carrying `Provenance::Player`), and deterministic `.artreplay` (`ARRP`) archives ([`docs/handoff/replays-and-inspect-spec.md`](./handoff/replays-and-inspect-spec.md)).
 
 ### 1.5 Sudden Death & Environmental Escalation
-Matches never stall into defensive stalemates. At the configured Sudden Death round (default scales with lives: `Rd 8 / 9 / 10 / 12`, overridable in Lobby or `Off`), a 1-round warning rumble plays, then one of **4 Sudden Death Calamities** escalates every round:
+Hosts can choose Rising Lava Tide, Alchemical Storm or Off under Match Rules. Ceiling Collapse and Runic Meltdown are planned. The tide keeps its warning on the chosen round. The Storm warns one round before the first rain.
 
 | Calamity | Behavior | Tactical Shift |
 | :--- | :--- | :--- |
 | **1. Rising Lava Tide** *(Default)* | Bottom hazard plane rises `16 / 24 / 32 px` per round (S / M / L) of real simulated `Lava`. Boils water into steam, ignites lower wood, melts ice. | Forces vertical climbs; water-on-lava stone building becomes clutch! |
-| **2. Alchemical Storm** | Each round drops a dramatic weather band across the sky: alternating **Acid Rain**, **Oil Downpour + Lightning Strikes**, and **Falling Ember Meteors**. | Shatters roof campers and turns open ground into a shifting chemical minefield. |
+| **2. Alchemical Storm** | Acid rain, oil and lightning, then ember meteors. The second pass rains harder. After that the sky picks the highest. | Dodge between the striped edges. Get below a rival before the final barrage, even if that means diving into the mix. |
 | **3. Ceiling Collapse** | Chunks of `Sand`/`Gravel`, loose `Gunpowder` kegs, and glowing `Embers` shear off the top border. | Punishes deep hideouts and drops volatile fuel into the arena. |
 | **4. Runic Meltdown** | All spell damage `+50%`, knockback `+40%`, and spell cooldowns tick twice as fast! | Pure hyper-lethal finale where every turn is a highlight reel. |
 
 ---
+
+#### Alchemical Storm
+
+In turns, every band lasts a round. The forecast at each turn tells everyone what comes next.
+Each cast or pass starts the same five seconds of weather. While aiming, loose material still
+falls under the normal world rules. Waiting cannot summon another wave or bolt. Choosing the
+Storm turns Unlimited into 30 seconds. For a custom start on round one the first round gives
+the warning and rain starts on round two.
+
+Live Trial gives three seconds of warning after 60, 75 or 80 seconds on Small, Medium or Large.
+Crown Hunt uses 65, 90 or 90 seconds. Each band lasts seven seconds. Lightning and meteor
+lanes are marked for 1.5 seconds. Solid shelves catch them. A continuous cave ceiling lets
+weather start just beneath it.
+
+After two cycles the highest standing Artificer takes a third of maximum health rounded up
+and a meteor blast, even through a roof or spawn shield. Equal heights use a seeded order.
+This happens once per turn or every second in Live. Crown Hunt continues to credit a recent
+rival and transfer a leader’s life under the same rule as the tide.
+
+The summary and cast log track damage from weather cells and strikes as **the Storm**.
+Materials created by a reaction, later status effects and falls use the usual attribution.
+A spell can still earn a knockout in Live when the weather finishes the target.
 
 ## 2. Dangerous Pixel Sandbox (Materials, Reactions & Stains)
 

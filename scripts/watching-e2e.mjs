@@ -109,6 +109,19 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   requireState(!missing.length, 'Party banner missing ' + missing.join(', '));
   await shot(host, 'watch-player');
   await shot(spectator, 'watch-hud');
+  // A fresh document must forget old callouts but still show a current forecast.
+  const storm = live && process.env.STORM_WALK === '1';
+  const currentForecast = async p => {
+    const {age, label} = await p.eval(`({age: window.__artificers_game.state().storm_ticks,
+      label: window.__artificers_ui.snapshot().nodes['hud.toast.callout']?.label})`);
+    if (!label) return;
+    const forecast = ['Next: oil and lightning', 'Next: ember meteors', 'Next: acid rain',
+      'Next: oil and lightning', 'Next: ember meteors', 'The sky picks the highest'];
+    const band = Math.floor((age - 180) / 420);
+    const expected = age == null || age >= 2880 ? null : age < 180 ? 'Next: acid rain'
+      : age >= 2700 ? 'The sky picks the highest' : (age - 180) % 420 >= 270 ? forecast[band] : null;
+    requireState(storm && label === expected, 'Stale return callout at storm tick ' + age);
+  };
   const reloadViewer = async tag => {
     const {replayWasQuiet} = await import('./live-reload-e2e.mjs');
     const before = await spectator.game();
@@ -116,7 +129,7 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
     await reload([spectator]);
     await check();
     requireState(replayWasQuiet(before, await spectator.game()), 'Watcher replayed or lost a past cast');
-    requireState(!(await spectator.snap()).nodes['hud.toast.callout'], 'Watcher showed an old banner');
+    await currentForecast(spectator);
     await shot(spectator, tag);
   };
   if (live) {
@@ -132,6 +145,38 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
       await shot(spectator, 'watch-storm');
     }
     await reloadViewer('watch-live-reload');
+    if (storm) {
+      // After the storm starts the returning player can legitimately be
+      // down (or in a pick window) and cannot be required to hover on cue.
+      const {replayWasQuiet} = await import('./live-reload-e2e.mjs');
+      const before = await guest.game();
+      phase('player reload during weather at ' + before.storm_ticks);
+      await reload([guest]);
+      const back = await until('same seat after a storm reload', async () => {
+        const g = await guest.game();
+        return g.live && !g.catching_up && g.tick > before.tick && g.storm_ticks != null && g;
+      });
+      requireState(back.your_seats?.[0] === before.your_seats[0] && back.level_hash === before.level_hash,
+        'Player changed seat or map on return');
+      requireState(replayWasQuiet(before, back), 'Old cast replayed during storm reload');
+      await currentForecast(guest);
+      await shot(guest, 'storm-player-return');
+      await until('weather checkpoint after player return', async () => {
+        const [a, b] = await games(players);
+        const tick = Number(a.live_hash?.split(':')[0]);
+        if (!(tick > back.tick && tick === Number(b.live_hash?.split(':')[0]))) return false;
+        requireState(a.live_hash === b.live_hash, 'Player diverged on reload');
+        phase('weather peers agree through ' + tick);
+        return true;
+      });
+      await until('last five seconds of the storm', async () => post(await host.snap()), 180000);
+      await until('delayed storm result', async () => post(await spectator.snap()));
+      const final = await games(all);
+      requireState(final.every(g => g.live_hash && g.live_hash === final[0].live_hash), 'Final weather hashes differ');
+      for (const p of all) requireState((await p.eval('window.__partyAudit()')).clean, 'Party privacy check failed');
+      await shot(spectator, 'watch-storm-end');
+      return;
+    }
     const {reloadPlayer} = await import('./live-reload-e2e.mjs');
     await reloadPlayer({host, guest, mobile, phase, until, requireState, reload, chargedShot, frames, inspect, shot});
     phase('the last five seconds and the result');
