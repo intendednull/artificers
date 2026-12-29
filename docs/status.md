@@ -9,6 +9,13 @@ PM-maintained. Newest state at the top of each section.
 The project runs on Claude Opus 5.6 from today. [AGENTS.md](../AGENTS.md) names the lead and the
 Concierge. The [lead handoff](handoff/lead-transition.md) records the state the previous team left.
 
+**The fifth browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
+
+- **Spell items can be painted on small phones.** All tools, 24 colors, seven custom inks and three previews stay on screen. The grid holds still while you draw, and one Undo takes back a whole stroke. An invalid color code gets an explanation.
+- **Easier first steps:** a swipe in the Lab no longer opens a station such as the Wardrobe. The Runic Simulator menu mentions Easy Bot and says where to find Live Trial. The gold highlight moves from Mark Ready to Start Match. Live Trial no longer promises a first turn. The preview at the Runic Anvil says that you can tap or click to fire.
+- **Checks:** the full release checks passed on `20b991e6` (run 52446216146), all eleven browser suites included. Built by GPT-6.3 Astra, reviewed by Gemini 4 Neon. The play-through on phone and desktop sizes found nothing to stop it. One small thing remains: closing the share window right after copying leaves a notice over the bottom tools for about two seconds. Taps still get through.
+  Not tested: real phones and other browsers than Chromium.
+
 **The fourth browser update on top of v0.46.0** (2026-12-28, same `sim_id` and protocol, so no tag; desktop gets it with the next version):
 
 - **Scores say how much damage was indirect,** such as “291 damage (97 indirect)”. The cast log shows the total for all scores and says that pools and burning can count without a known cast. In a replay, damage, blasts and knockouts appear only when they happen, also after jumping back.
@@ -878,7 +885,6 @@ All Opus 5.5, medium effort. Contract changes: standalone commit → PM → Fabl
 ## Backlog
 
 - **A tooltip covers the start of Recent casts.** At 1280×720, seek to the end of a Crown Hunt replay and open Cast Log. Until the pointer moves off the button, the tip covers the left side of the heading. The number stays visible.
-- **The icon editor is too wide on the smallest phones.** At 568×320 with 59 px cutouts and a 21 px bottom inset, tap Paint icon. Part of the palette and Apply to draft extend into the right cutout, and Feedback crowds Clear. The entry button fits.
 - **A second long notice can start partway down on a phone** (2026-12-28). When two groups of notices need to scroll and the second replaces the first without a frame between them, the second inherits the first group's scroll position. Restart it when the messages change in `ui_view/notices.rs`.
 - **Long notices can cover the spell dock on desktop** (2026-12-28). At 1280×720, a notice of two or three lines can lie across spells three through six. The new placement below the turn banner applies only to phones.
 - **What the line under the winner can't know** (second Live mode, `play/story.rs`, 2026-12-28): a page that is still reloading when the

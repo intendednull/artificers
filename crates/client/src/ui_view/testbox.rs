@@ -161,6 +161,7 @@ pub struct LiveTestbox {
     /// Dummy damage flash countdown (ticks).
     dummy_flash: u8,
     shot: Option<Shot>,
+    opening_preview: bool,
     /// Last recorded dummy HP (`0..=DUMMY_HP`).
     dummy_hp: u16,
     /// Reusable event buffer.
@@ -179,7 +180,13 @@ impl LiveTestbox {
     }
 
     pub fn status(&self) -> &str {
-        &self.status
+        // The first automatic shot can look like a passive animation. Use the
+        // existing caption until a result arrives or the player takes over.
+        if self.opening_preview && self.status == "No damage yet" {
+            "Click to fire"
+        } else {
+            &self.status
+        }
     }
 
     pub fn target(&self) -> String {
@@ -220,6 +227,9 @@ impl LiveTestbox {
                 .tables
                 .as_ref()
                 .is_none_or(|prev| !Arc::ptr_eq(prev, tables));
+        if changed || op.is_some() {
+            self.opening_preview = self.image.is_none() && course.is_none() && op.is_none();
+        }
         let retry = matches!(op, Some(ui::TestboxOp::Retry));
         let adopt = matches!(op, Some(ui::TestboxOp::Adopt));
         let previous = (self.last_aim, self.last_power);
@@ -1874,6 +1884,21 @@ mod tests {
             tb.step_one_tick();
         }
         assert_eq!(tb.status(), "No damage");
+    }
+
+    #[test]
+    fn only_the_opening_preview_trades_a_pending_result_for_a_cast_hint() {
+        let mut tb = LiveTestbox {
+            opening_preview: true,
+            status: "No damage yet".into(),
+            ..default()
+        };
+        assert_eq!(tb.status(), "Click to fire");
+        tb.status = "Since this shot: 14".into();
+        assert_eq!(tb.status(), "Since this shot: 14");
+        tb.opening_preview = false;
+        tb.status = "No damage yet".into();
+        assert_eq!(tb.status(), "No damage yet");
     }
 
     #[test]

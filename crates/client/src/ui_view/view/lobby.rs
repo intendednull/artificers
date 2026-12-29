@@ -72,7 +72,7 @@ pub(super) fn opening(
     group.with_children(|g| {
         g.spawn((
             Text::new(if guide.actions.is_some() {
-                "FIRST TURN"
+                "TRY THESE SPELLS"
             } else {
                 "YOUR SHORTCUTS"
             }),

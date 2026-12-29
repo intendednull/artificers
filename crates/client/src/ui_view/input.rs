@@ -2289,6 +2289,13 @@ fn release_action(
         Hit::Segment { slider, option } => Some(UiAction::Select { id: slider, option }),
         Hit::Scrim | Hit::Blocker => None,
         Hit::Node(id) => {
+            // A swipe can start and finish on the same large Lab landmark.
+            if snap.layout == ui::LayoutMode::CompactTouch
+                && press.dragged
+                && id.as_str().starts_with("station.hub.")
+            {
+                return None;
+            }
             if id == ui::ids::BTN_PARTY_WATCH.id()
                 && !press
                     .watch_room
@@ -2418,6 +2425,26 @@ mod tests {
         let (a, b) = (taps.begin(Some(&hit), true), taps.begin(Some(&hit), true));
         assert!(!taps.completed(&card, true, Duration::ZERO, a));
         assert!(taps.completed(&card, true, Duration::ZERO, b));
+    }
+
+    #[test]
+    fn a_swipe_across_a_lab_station_is_not_a_tap() {
+        let mut c = core::Core::new();
+        let mut snap = c.shell.snapshot();
+        snap.layout = ui::LayoutMode::CompactTouch;
+        let id = ui::ids::STATION_HUB_CUSTOMIZE.id();
+        snap.nodes
+            .insert(id.clone(), ui::UiNode::new(Role::Button, "Mirror"));
+        let mut release = |dragged| {
+            let press = Press {
+                dragged,
+                ..default()
+            };
+            let hit = Some(Hit::Node(id.clone()));
+            release_action(&mut c, hit.clone(), hit, false, &press, &snap)
+        };
+        assert_eq!(release(true), None);
+        assert_eq!(release(false), Some(UiAction::Click(id.clone())));
     }
 
     /// The browser suite `suite_long_rail.json` drags for real; this names the rule.

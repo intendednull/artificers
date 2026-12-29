@@ -661,6 +661,7 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
     match id.as_str() {
         s if s.starts_with("btn.hud.spell.") || s == "btn.hud.utility" => compact_spell_value(&v),
         s if s.starts_with("card.craft.rune.") => rune_details(n, false),
+        s if s.starts_with("badge.lobby.ready.") && v == "Preparing" => "Not ready".into(),
         "badge.lobby.transport" => compact_transport(&v),
         "select.lobby.sudden_death" => display_sudden_death(&v),
         s if s.starts_with("select.lobby.spellbook.") => compact_spellbook(&v),
@@ -905,7 +906,9 @@ pub fn build(
                 if let Some(m) = &modal {
                     modal_layer(frame, ctx, snap, m);
                     let custom_without_header = m == &ui::ids::MODAL_WELCOME.id()
-                        || (compact && m == &ui::ids::MODAL_ANVIL.id())
+                        || (compact
+                            && m == &ui::ids::MODAL_ANVIL.id()
+                            && !touch_anvil::two_columns(ctx.usable_viewport()))
                         || m == &ui::ids::MODAL_STAMP.id()
                         || m == &ui::ids::MODAL_CANVAS_SIZE.id()
                         || m == &ui::ids::MODAL_CANVAS_REPLACE.id();
@@ -7389,6 +7392,11 @@ fn widget_styled(
     let _ = t;
 }
 
+/// Pass the gold action from Mark Ready to Start Match as the room becomes ready.
+fn lobby_action(id: &str, n: &UiNode) -> bool {
+    n.enabled && (id == "btn.lobby.start_match" || (id == "btn.lobby.toggle_ready" && !n.selected))
+}
+
 fn button_like<'a>(
     p: &'a mut ChildSpawnerCommands,
     ctx: &BuildCtx,
@@ -7403,17 +7411,20 @@ fn button_like<'a>(
         return craft::stepper(p, ctx, n);
     }
     let is_forge = s.contains(".craft.");
-    let on_bench = is_forge
+    let next = lobby_action(s, n);
+    let use_plate = next
+        || is_forge
         || s.starts_with("btn.combo.")
         || s == "btn.share.spell"
         || s.starts_with("btn.anvil.")
         || (s == "btn.party.open" && ctx.forge)
         || s == "btn.party.play";
-    let gilded = n.enabled
-        && matches!(
-            s,
-            "btn.craft.save_back" | "btn.combo.use" | "btn.anvil.save" | "btn.party.play"
-        );
+    let gilded = next
+        || n.enabled
+            && matches!(
+                s,
+                "btn.craft.save_back" | "btn.combo.use" | "btn.anvil.save" | "btn.party.play"
+            );
     if !compact {
         if s.starts_with("card.craft.rune.") {
             return craft::ingredient(p, ctx, n);
@@ -7708,7 +7719,7 @@ fn button_like<'a>(
             left: seat_color,
         },
     ));
-    if on_bench {
+    if use_plate {
         let plate = if gilded {
             t.metal.plate(Finish::Action)
         } else if s == "btn.craft.duel" && n.enabled {
@@ -7862,7 +7873,9 @@ fn button_like<'a>(
         if n.value.is_some() && !s.starts_with("tab.craft.spell.") {
             let shown_val = value_text(id, n);
             if !shown_val.is_empty() {
-                let mut val_color = if ready_lobby {
+                let mut val_color = if next {
+                    t.void
+                } else if ready_lobby {
                     if n.selected { t.acid } else { t.parchment }
                 } else if s.starts_with("slot.craft.rune.") && shown_val == "Idle" {
                     t.amber
@@ -9420,6 +9433,24 @@ mod tests {
         // A short result stays beside the names.
         let short = show(&cast("Theo", "Shock Fog", 4, 0));
         assert_eq!(short, "0:58 · Theo · Shock Fog — 4 indirect");
+    }
+
+    #[test]
+    fn the_lobby_marks_only_the_next_available_step() {
+        let ready = ui::ids::BTN_LOBBY_TOGGLE_READY.id();
+        let start = ui::ids::BTN_LOBBY_START_MATCH.id();
+        let mut sh = ui::shell::HeadlessShell::stub();
+        for id in [
+            ui::ids::STATION_HUB_SIMULATOR,
+            ui::ids::BTN_TITLE_QUICK_DUEL,
+        ] {
+            sh.act(ui::UiAction::Click(id.id()));
+        }
+        let actions =
+            |s: UiSnapshot| [&ready, &start].map(|id| lobby_action(id.as_str(), &s.nodes[id]));
+        assert_eq!(actions(sh.snapshot()), [true, false]);
+        sh.act(ui::UiAction::Click(ready.clone()));
+        assert_eq!(actions(sh.snapshot()), [false, true]);
     }
 
     #[test]
