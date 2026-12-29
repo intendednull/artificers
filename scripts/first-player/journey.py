@@ -8,7 +8,7 @@ TRACE="""(() => {
  if(!s)return;const n=s.nodes; const g=window.__artificers_game?.state?.()??{};
  const cards=[], get=k=>n[k]?.value||n[k]?.label;
  for(let i=0;i<6;i++){const v=n['hud.artificer.'+i+'.lives'];if(v)cards.push([v.value==='Out'?0:[...(v.value||'')].length,v.selected||false]);}
- const pick={}; for(const [k,v] of Object.entries(n)) if(k.includes('toast')||k==='hud.banner.turn'||k.includes('swift')||k.startsWith('btn.hud.spell.')){const b=v.bounds;pick[k]=[k.includes('spell.')?'':get(k),b&&[b.x,b.y,b.w,b.h].map(Math.round)];}
+ const pick={}; for(const [k,v] of Object.entries(n)) if(k.includes('toast')||k==='hud.banner.turn'||k.includes('utility')||k.startsWith('btn.hud.spell.')){const b=v.bounds;pick[k]=[k.includes('spell.')?'':get(k),b&&[b.x,b.y,b.w,b.h].map(Math.round)];}
  const e={cards,bar:get('hud.banner.turn'),why:get('readout.post.why'),winner:get('readout.post.winner'),replay:get('readout.replay.status'),mods:s.open_modals,screen:s.active_screen,pick};
  const key=JSON.stringify([e.screen,e.mods,e.cards,e.bar,e.why,e.winner,e.replay?.split(' /')[0],e.pick]);
  if((key!==last||g.cast_seq!==seq)&&tr.length<7000){tr.push({...e,at:Date.now(),tick:g.tick,lives:g.lives,casts:g.cast_seq!==seq?g.recent_casts:[],hp:g.hp});last=key;seq=g.cast_seq;}
@@ -31,7 +31,7 @@ def sizes(p,size):
     w,h,side=size
     p.send(op='viewport',w=w,h=h);p.send(op='cutouts',side=side,bottom=16);p.send(op='wait',ms=500)
 def read_ui(p):
-    return js(p,"""(() => {let s=window.__artificers_ui.snapshot();if(typeof s==='string')s=JSON.parse(s);return Object.fromEntries(Object.entries(s.nodes).filter(([k])=>/^(btn.post|readout.post|list.post|badge.post|panel.post|readout.replay|panel.replay|err\\.|btn.create|btn.party|toast|station|hud.banner|hud.toast|btn.hud.spell|btn.hud.swift)/.test(k)).map(([k,v])=>[k,[v.label,v.value,v.error_text,v.bounds&&[v.bounds.x,v.bounds.y,v.bounds.w,v.bounds.h].map(Math.round)]]))})()""") or {}
+    return js(p,"""(() => {let s=window.__artificers_ui.snapshot();if(typeof s==='string')s=JSON.parse(s);return Object.fromEntries(Object.entries(s.nodes).filter(([k])=>/^(btn.post|readout.post|list.post|badge.post|panel.post|readout.replay|panel.replay|err\\.|btn.create|btn.party|toast|station|hud.banner|hud.toast|btn.hud.spell|btn.hud.utility)/.test(k)).map(([k,v])=>[k,[v.label,v.value,v.error_text,v.bounds&&[v.bounds.x,v.bounds.y,v.bounds.w,v.bounds.h].map(Math.round)]]))})()""") or {}
 def record(p,tag):
     u=read_ui(p)
     p.shot(tag)
