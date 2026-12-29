@@ -2603,6 +2603,31 @@ mod tests {
     }
 
     #[test]
+    fn phone_anvil_closes_swift_after_a_reorder_only() {
+        let mut m = workshop();
+        m.set_layout(crate::LayoutMode::CompactTouch);
+        m.update(UiAction::Click(ids::BTN_CRAFT_CLEAR_SPELL.id()));
+        add_runes(&mut m, &["ball", "element", "explosive"]);
+        let first = ids::SLOT_CRAFT_RUNE.at(0).unwrap();
+        let second = ids::SLOT_CRAFT_RUNE.at(1).unwrap();
+        let mut wanted = rail_names(&m);
+        m.update(UiAction::Click(ids::TAB_CRAFT_UTILITY.id()));
+        m.update(UiAction::Drag {
+            from: first.clone(),
+            to: first.clone(),
+        });
+        assert!(m.forge.util_open);
+        m.update(UiAction::Drag {
+            from: first,
+            to: second.clone(),
+        });
+        wanted.swap(0, 1);
+        assert_eq!(rail_names(&m), wanted);
+        assert!(m.view().nodes[&second].selected);
+        assert!(!m.forge.util_open);
+    }
+
+    #[test]
     fn a_rune_that_is_selected_or_added_closes_the_swift_choices() {
         let open = |m: &UiModel| {
             let nodes = m.view().nodes;
