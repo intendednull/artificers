@@ -91,7 +91,13 @@ impl Plugin for UiViewPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (notices::place, measure, hover_style, roster::see_through)
+                (
+                    notices::place,
+                    roster::clear_health,
+                    measure,
+                    hover_style,
+                    roster::see_through,
+                )
                     .chain()
                     .after(UiSystems::PostLayout),
             )

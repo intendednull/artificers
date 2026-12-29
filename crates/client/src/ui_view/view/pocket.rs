@@ -440,7 +440,18 @@ pub(super) fn editor(
                 })
                 .with_children(|p| controls(p, ctx, snap, layer));
             });
-            footer(page, t, snap, layer);
+            page.spawn(Node {
+                height: Val::Px(16.),
+                flex_shrink: 0.,
+                flex_direction: FlexDirection::Column,
+                ..default()
+            })
+            .with_children(|row| {
+                footer(row, t, snap, layer);
+                if layer.is_some() {
+                    caption_notices(row, t, snap);
+                }
+            });
         });
 }
 
