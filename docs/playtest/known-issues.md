@@ -21,6 +21,10 @@ points in the scores. Check the log heading against the sum across players, incl
 hits already on cast lines. Seek back from a stolen life to before the knockout. Check All and
 Highlights, then play through again. The knockout and stolen life should arrive together once.
 
+**First visit.** A swipe from (84, 280) to (34, 260) on a 667×375 phone opened the Wardrobe.
+Check that a tap still opens it and the swipe stays in the Lab. In Quick Duel the solo player
+should see Mark Ready before Start Match. In Live Trial the opening spells used to say FIRST TURN.
+
 **Score panel.** Recheck the upper left spawn on The Powder Mill on desktop and phone.
 The active row used to tint the player behind it even after the panel faded. Keep the
 arrow visible and check that the glow stays off until the player clears the edge.
