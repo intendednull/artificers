@@ -774,7 +774,15 @@ fn turn_based_two_joiners_at_once_both_catch_up_gapless() {
             match spec.poll() {
                 Some(TransportEvent::Message(bytes)) => {
                     match decode_server(&bytes).expect("valid ServerMsg") {
-                        ServerMsg::Log { seq, .. } => spec_seqs.push(seq),
+                        ServerMsg::Log { seq, entry } => {
+                            if seq == 800 {
+                                if let LogEntry::Input { turn, frames, .. } = entry {
+                                    eprintln!("PROBE seq 800: Input turn {turn}, {} frames, target {target_seq}",frames.decode().count());
+                                    assert!(frames.decode().all(|f| f==TickInput::default()));
+                                }else{panic!("expected input at seq 800");}
+                            }
+                            spec_seqs.push(seq)
+                        },
                         ServerMsg::Error { code } => panic!("spectator error: {code:?}"),
                         _ => {}
                     }
