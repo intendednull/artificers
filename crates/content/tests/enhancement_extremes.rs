@@ -378,8 +378,10 @@ fn burn_with_effect(mode: MatchMode, effect: TideLoad, enabled: bool) {
     // Model an immediately drained arena. A solid shelf keeps the players
     // in place and air leaves room for the cloud and the charge to exist.
     // live_full_tide.rs separately exercises real moving lava on Gallows.
-    for sim::tables::CalamityProps::LavaTide { mat, .. } in &mut Arc::make_mut(&mut t).calamities {
-        *mat = MatId::AIR;
+    for c in &mut Arc::make_mut(&mut t).calamities {
+        if let sim::tables::CalamityProps::LavaTide { mat, .. } = c {
+            *mat = MatId::AIR;
+        }
     }
     let cleanse = t
         .utilities

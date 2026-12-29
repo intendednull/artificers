@@ -365,6 +365,10 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
   // default (U2), so both sides open it to reach and read the timer selects.
   await host.click('btn.lobby.toggle_rules');
   await guest.click('btn.lobby.toggle_rules');
+  if (process.env.STORM_WALK === '1') {
+    await host.act({Select: {id: 'select.lobby.sudden_death', option: 'Alchemical Storm'}});
+    await until(guest, 'storm chosen', 10, s => val(s, 'select.lobby.sudden_death') === 'Alchemical Storm');
+  }
   if (live) {
     // Live Trial (live-and-wego-spec.md §2): no turns. A host-owned reactive bot keeps the
     // match moving while both humans stand idle, so it ends naturally.
@@ -425,6 +429,11 @@ export async function runP2pE2e({ send, evaluate, pageUrl, shotDir, consoleError
     for (const p of [host, guest]) {
       if (over.has(p.name)) continue;
       const st = await play(p);
+      if (process.env.STORM_WALK === '1' && st.storm_ticks != null && !p.weather) {
+        p.weather = true;
+        log(p.name + ' reached the storm at ' + st.tick);
+        await p.shot('storm-' + p.name);
+      }
       const s = await p.snap();
       if (s.open_modals.includes('modal.post_match')) {
         if (s.nodes['btn.post.rematch']?.enabled !== false) {

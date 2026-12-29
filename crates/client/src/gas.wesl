@@ -4,7 +4,7 @@
 //   0 gas_dens: R = combustible gas, G = flame, B = steam, A = gust (0..1)
 //   1 gas_vel:  RG = velocity * 0.125 + 0.5, B = acid mist, A = aether
 //   6 gas_neutral: R = neutral density, G = the look of each gas (unfiltered)
-//   2 cells:    the real Rgba8Uint world cell texture (exact pixel-accurate terrain clip!)
+//   2 cells:    the real Rg8Uint world cell texture (exact pixel-accurate terrain clip!)
 //   3 lut:      the real material LUT (row 4 .g bit 0 = F_SHADED for solid/powder)
 //   4 params:   GasParams uniform (time, mode: 0=enhanced / 1=raw, grid_w, grid_h)
 

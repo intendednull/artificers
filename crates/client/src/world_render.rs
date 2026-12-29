@@ -1,12 +1,12 @@
 //! World pass and cell-texture upload (tech §2.8).
 //!
-//! The cell grid lives on the GPU as one `Rgba8Uint` texture (R = `mat`, G = `aux`,
-//! B = `flags`, A = `shade`, tech §2.3). Each frame:
+//! The shaders need the material, two flag bits and the shade. A rain shower
+//! dirties most of the sky at once, so send only two bytes per texel.
 //!
 //! 1. **Choose** ([`choose_rects`]): the dirty chunks drained from the sim, grouped into a few rects. One
 //!    write more costs about as much as [`WRITE_COST`] bytes more, so close neighbours share a rect.
 //! 2. **Write** ([`upload_cells`], in the extract schedule, where the cells can be read): one
-//!    `RenderQueue::write_texture` per rect, straight from the cells, into the existing [`GpuImage`]
+//!    `RenderQueue::write_texture` per packed rect into the existing [`GpuImage`]
 //!    texture. On WebGL2 wgpu-hal turns each into `texSubImage2D`, so only the rect crosses to the
 //!    GPU. The `Image` asset is never mutated after creation, so Bevy never re-uploads it.
 //! 3. **Draw**: one quad with [`CellMaterial`]; `world.wesl` does `textureLoad` on the cells and
@@ -40,7 +40,9 @@ const CHUNK: u16 = 32;
 
 /// What one more write costs, in bytes that could be sent instead: a staging buffer, its bookkeeping and
 /// a call to the browser.
-const WRITE_COST: usize = 32 * 1024;
+// Keep the merge area at eight chunks after halving the texel size.
+const WRITE_COST: usize = 16 * 1024;
+const TEXEL: usize = 2;
 
 /// Which upload strategy to use (spike knob; the shipped client uses `Auto`).
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,7 +209,7 @@ impl Plugin for WorldRenderPlugin {
     }
 }
 
-/// Creates the `Rgba8Uint` cell texture from the feed's initial cells.
+/// Creates the `Rg8Uint` cell texture from the feed's initial cells.
 pub fn cell_image(w: u16, h: u16, cells: &[Cell]) -> Image {
     let mut image = Image::new(
         Extent3d {
@@ -216,8 +218,8 @@ pub fn cell_image(w: u16, h: u16, cells: &[Cell]) -> Image {
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        cells.iter().flat_map(|c| c.to_bytes()).collect(),
-        TextureFormat::Rgba8Uint,
+        cells.iter().map(texel).collect::<Vec<_>>().into_flattened(),
+        TextureFormat::Rg8Uint,
         // Render world only: main-world bytes are dropped after the first upload, and the asset
         // is never touched again, so Bevy never re-uploads it behind our back.
         RenderAssetUsages::RENDER_WORLD,
@@ -297,21 +299,38 @@ fn extra(a: DirtyRect, b: DirtyRect) -> usize {
 }
 
 fn bytes(r: DirtyRect) -> usize {
-    usize::from(r.w) * usize::from(r.h) * 4
+    usize::from(r.w) * usize::from(r.h) * TEXEL
 }
 
-/// The cells as the texture has them: `[mat, aux, flags, shade]`.
-fn cell_bytes(cells: &[Cell]) -> &[u8] {
-    const { assert!(size_of::<Cell>() == 4 && align_of::<Cell>() == 1) };
-    // SAFETY: `Cell` is `#[repr(C)]` with four 1-byte fields in that order and no padding, and `u8`
-    // has alignment 1. The unit test below compares with `Cell::to_bytes`.
-    unsafe { std::slice::from_raw_parts(cells.as_ptr().cast(), size_of_val(cells)) }
+/// The material stays in R for terrain, gas and lighting. In G, BURNING
+/// and CHARGED retain their bit positions and the top two bits hold shade.
+/// No shader reads the lifetime or corrosion budget in Cell::aux.
+#[inline]
+fn texel(c: &Cell) -> [u8; TEXEL] {
+    [c.mat.0, (c.flags.bits() & 6) | (c.shade << 6)]
 }
 
-/// Where the rows of `r` lie in the bytes of a grid `grid_w` cells wide.
-fn span(grid_w: u16, r: DirtyRect) -> std::ops::Range<usize> {
-    let at = |x: u16, y: u16| (usize::from(y) * usize::from(grid_w) + usize::from(x)) * 4;
-    at(r.x, r.y)..at(r.x, r.y + r.h - 1) + usize::from(r.w) * 4
+/// Pack only the actual rectangle, with no arena-width gaps between rows.
+/// Reuse the largest allocation even when a frame has many small writes.
+fn pack(grid_w: u16, cells: &[Cell], r: DirtyRect, scratch: &mut Vec<u8>) {
+    let stride = usize::from(grid_w);
+    let width = usize::from(r.w);
+    let base = usize::from(r.y) * stride + usize::from(r.x);
+    let n = bytes(r);
+    if scratch.len() < n {
+        scratch.resize(n, 0)
+    }
+    for (y, row) in scratch[..n].chunks_exact_mut(width * TEXEL).enumerate() {
+        let start = base + y * stride;
+        for (out, cell) in row
+            .as_chunks_mut::<TEXEL>()
+            .0
+            .iter_mut()
+            .zip(&cells[start..start + width])
+        {
+            *out = texel(cell);
+        }
+    }
 }
 
 fn upload_cells(
@@ -321,6 +340,7 @@ fn upload_cells(
     probe: Res<Probe>,
     mut marks: Local<Vec<bool>>,
     mut rects: Local<Vec<DirtyRect>>,
+    mut scratch: Local<Vec<u8>>,
 ) {
     let t0 = Instant::now();
     let (Some(tex), Some(mode)) = (
@@ -359,8 +379,11 @@ fn upload_cells(
         UploadMode::Rects => choose_rects((w, h), &dirty, 0, &mut marks, &mut rects),
         UploadMode::Auto => choose_rects((w, h), &dirty, WRITE_COST, &mut marks, &mut rects),
     }
-    let chosen = t0.elapsed();
+    let mut packing = t0.elapsed();
     for &r in rects.iter() {
+        let start = Instant::now();
+        pack(w, cells, r, &mut scratch);
+        packing += start.elapsed();
         queue.write_texture(
             TexelCopyTextureInfo {
                 texture: &image.texture,
@@ -372,10 +395,10 @@ fn upload_cells(
                 },
                 aspect: TextureAspect::All,
             },
-            &cell_bytes(cells)[span(w, r)],
+            &scratch[..bytes(r)],
             TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(u32::from(w) * 4),
+                bytes_per_row: Some(u32::from(r.w) * TEXEL as u32),
                 rows_per_image: None,
             },
             Extent3d {
@@ -391,8 +414,8 @@ fn upload_cells(
         feed.dirty = dirty;
     }
     if let Ok(mut p) = probe.0.lock() {
-        p.pack_ns = chosen.as_nanos() as u64;
-        p.write_ns = (t0.elapsed() - chosen).as_nanos() as u64;
+        p.pack_ns = packing.as_nanos() as u64;
+        p.write_ns = t0.elapsed().saturating_sub(packing).as_nanos() as u64;
         p.dirty_chunks = dirty_chunks as u32;
         p.bytes = rects.iter().map(|r| bytes(*r) as u64).sum();
         p.calls = rects.len() as u32;
@@ -460,22 +483,19 @@ mod tests {
             (0, 40, w, 24),
             (90, 60, 6, 4),
         ];
+        let mut scratch = Vec::new();
         for (x, y, rw, rh) in rects {
             let r = DirtyRect { x, y, w: rw, h: rh };
-            // As the graphics card reads it: `r.h` rows, a whole row of the board apart.
-            let sent = &cell_bytes(&cells)[span(w, r)];
-            for row in 0..usize::from(rh) {
-                let at = row * usize::from(w) * 4;
-                let from = (usize::from(y) + row) * usize::from(w) + usize::from(x);
-                let expected: Vec<u8> = cells[from..from + usize::from(rw)]
-                    .iter()
-                    .flat_map(|c| c.to_bytes())
-                    .collect();
-                assert_eq!(
-                    sent[at..at + usize::from(rw) * 4],
-                    expected,
-                    "rect {r:?} row {row}"
-                );
+            pack(w, &cells, r, &mut scratch);
+            for (i, pixel) in scratch[..bytes(r)].chunks_exact(2).enumerate() {
+                let c = cells[(usize::from(y) + i / usize::from(rw)) * usize::from(w)
+                    + usize::from(x)
+                    + i % usize::from(rw)];
+                assert_eq!(pixel[0], c.mat.0);
+                assert_eq!(pixel[1] >> 6, c.shade);
+                for flag in [sim::CellFlags::BURNING, sim::CellFlags::CHARGED] {
+                    assert_eq!(pixel[1] & flag.bits() != 0, c.flags.contains(flag));
+                }
             }
         }
     }
@@ -519,7 +539,8 @@ mod tests {
             };
             let mut view = crate::scene::MatchView::new(1, &sim, vec![], None);
             let (w, h) = sim.size();
-            let mut copy = vec![0u8; usize::from(w) * usize::from(h) * 4];
+            let mut copy = vec![0u8; usize::from(w) * usize::from(h) * TEXEL];
+            let mut scratch = Vec::new();
             let (mut marks, mut out, mut ev, mut saved) = (vec![], vec![], vec![], 0);
             for frame in 0..60u32 {
                 for tick in 0..frame % 12 + 1 {
@@ -544,15 +565,20 @@ mod tests {
                 source.drain_render_dirty(&mut dirty);
                 choose_rects((w, h), &dirty, WRITE_COST, &mut marks, &mut out);
                 for &r in &out {
-                    let sent = &cell_bytes(source.cells())[span(w, r)];
+                    pack(w, source.cells(), r, &mut scratch);
+                    let len = usize::from(r.w) * TEXEL;
                     for row in 0..usize::from(r.h) {
-                        let (from, len) = (row * usize::from(w) * 4, usize::from(r.w) * 4);
-                        let to = span(w, r).start + from;
-                        copy[to..to + len].copy_from_slice(&sent[from..from + len]);
+                        let to =
+                            ((usize::from(r.y) + row) * usize::from(w) + usize::from(r.x)) * TEXEL;
+                        copy[to..to + len].copy_from_slice(&scratch[row * len..(row + 1) * len]);
                     }
                 }
                 assert!(
-                    copy == cell_bytes(sim.cells()),
+                    copy.as_chunks::<TEXEL>()
+                        .0
+                        .iter()
+                        .copied()
+                        .eq(sim.cells().iter().map(texel)),
                     "{scene:?}: frame {frame} left something out"
                 );
                 saved += usize::from(out.iter().map(|r| bytes(*r)).sum::<usize>() * 2 < copy.len());

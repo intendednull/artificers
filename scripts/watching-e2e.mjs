@@ -60,17 +60,19 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
     await mouse(host, 'mouseReleased', x, y);
     await until('Live Trial selected', async () => (await views(players)).every(s =>
       s.nodes['select.lobby.play_style']?.value === liveMode));
-    if (late) {
+    const weather = process.env.STORM_WALK === '1';
+    if (late || weather) {
+      const choice = late ? 'Off' : 'Alchemical Storm';
       await hit(host, 'btn.lobby.toggle_rules');
       await hit(host, 'select.lobby.sudden_death');
-      const off = await until('Off', () => host.eval(
-        "window.__artificers_ui.options('select.lobby.sudden_death').find(o=>o.label==='Off')?.rect"));
+      const off = await until(choice, () => host.eval(
+        "window.__artificers_ui.options('select.lobby.sudden_death').find(o=>o.label===" + JSON.stringify(choice) + ")?.rect"));
       const x = off.x + off.w / 2, y = off.y + off.h / 2;
       await mouse(host, 'mouseMoved', x, y);
       await frames(host);
       await mouse(host, 'mousePressed', x, y);
       await mouse(host, 'mouseReleased', x, y);
-      await until('Off selected', async () => (await host.snap()).nodes['select.lobby.sudden_death']?.value === 'Off');
+      await until(choice + ' selected', async () => (await host.snap()).nodes['select.lobby.sudden_death']?.value === choice);
       await hit(host, 'btn.lobby.toggle_rules');
     }
   }
@@ -107,6 +109,19 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
   requireState(!missing.length, 'Party banner missing ' + missing.join(', '));
   await shot(host, 'watch-player');
   await shot(spectator, 'watch-hud');
+  // A fresh document must forget old callouts but still show a current forecast.
+  const storm = live && process.env.STORM_WALK === '1';
+  const currentForecast = async p => {
+    const {age, label} = await p.eval(`({age: window.__artificers_game.state().storm_ticks,
+      label: window.__artificers_ui.snapshot().nodes['hud.toast.callout']?.label})`);
+    if (!label) return;
+    const forecast = ['Next: oil and lightning', 'Next: ember meteors', 'Next: acid rain',
+      'Next: oil and lightning', 'Next: ember meteors', 'The sky picks the highest'];
+    const band = Math.floor((age - 180) / 420);
+    const expected = age == null || age >= 2880 ? null : age < 180 ? 'Next: acid rain'
+      : age >= 2700 ? 'The sky picks the highest' : (age - 180) % 420 >= 270 ? forecast[band] : null;
+    requireState(storm && label === expected, 'Stale return callout at storm tick ' + age);
+  };
   const reloadViewer = async tag => {
     const {replayWasQuiet} = await import('./live-reload-e2e.mjs');
     const before = await spectator.game();
@@ -114,7 +129,7 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
     await reload([spectator]);
     await check();
     requireState(replayWasQuiet(before, await spectator.game()), 'Watcher replayed or lost a past cast');
-    requireState(!(await spectator.snap()).nodes['hud.toast.callout'], 'Watcher showed an old banner');
+    await currentForecast(spectator);
     await shot(spectator, tag);
   };
   if (live) {
@@ -125,7 +140,43 @@ export async function runWatching({ host, spectator, guest, until, hit, phase, s
     await until('delayed live cast', async () => (await spectator.game()).cast_seq > before);
     requireState(Date.now() - fired >= 5000, 'Live cast appeared early');
     await shot(spectator, 'watch-live-cast');
+    if (process.env.STORM_WALK === '1') {
+      await until('watcher sees acid rain', async () => (await spectator.game()).storm_ticks >= 185, 105000);
+      await shot(spectator, 'watch-storm');
+    }
     await reloadViewer('watch-live-reload');
+    if (storm) {
+      // After the storm starts the returning player can legitimately be
+      // down (or in a pick window) and cannot be required to hover on cue.
+      const {replayWasQuiet} = await import('./live-reload-e2e.mjs');
+      const before = await guest.game();
+      phase('player reload during weather at ' + before.storm_ticks);
+      await reload([guest]);
+      const back = await until('same seat after a storm reload', async () => {
+        const g = await guest.game();
+        return g.live && !g.catching_up && g.tick > before.tick && g.storm_ticks != null && g;
+      });
+      requireState(back.your_seats?.[0] === before.your_seats[0] && back.level_hash === before.level_hash,
+        'Player changed seat or map on return');
+      requireState(replayWasQuiet(before, back), 'Old cast replayed during storm reload');
+      await currentForecast(guest);
+      await shot(guest, 'storm-player-return');
+      await until('weather checkpoint after player return', async () => {
+        const [a, b] = await games(players);
+        const tick = Number(a.live_hash?.split(':')[0]);
+        if (!(tick > back.tick && tick === Number(b.live_hash?.split(':')[0]))) return false;
+        requireState(a.live_hash === b.live_hash, 'Player diverged on reload');
+        phase('weather peers agree through ' + tick);
+        return true;
+      });
+      await until('last five seconds of the storm', async () => post(await host.snap()), 180000);
+      await until('delayed storm result', async () => post(await spectator.snap()));
+      const final = await games(all);
+      requireState(final.every(g => g.live_hash && g.live_hash === final[0].live_hash), 'Final weather hashes differ');
+      for (const p of all) requireState((await p.eval('window.__partyAudit()')).clean, 'Party privacy check failed');
+      await shot(spectator, 'watch-storm-end');
+      return;
+    }
     const {reloadPlayer} = await import('./live-reload-e2e.mjs');
     await reloadPlayer({host, guest, mobile, phase, until, requireState, reload, chargedShot, frames, inspect, shot});
     phase('the last five seconds and the result');

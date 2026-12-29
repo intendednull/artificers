@@ -72,6 +72,7 @@ fn damage_label(
                 .mat(mat)
                 .map_or_else(|| format!("Mat{}", mat.0), |p| p.name.clone())
         ),
+        DamageCause::Storm => "the Storm".into(),
         DamageCause::Tide => "lava tide".into(),
         DamageCause::Fall => "fall".into(),
         DamageCause::Crush => "crushed by falling scenery".into(),

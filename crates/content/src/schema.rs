@@ -476,6 +476,21 @@ pub struct Utility {
 /// `sim::tables::CalamityProps`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CalamityDef {
+    AlchemicalStorm {
+        acid: Name,
+        oil: Name,
+        ember: Name,
+        fire: Name,
+        current: Name,
+        meteor: String,
+        live_seconds: [u16; 3],
+        crown_seconds: [u16; 3],
+        rain_period: u16,
+        bolt_radius: u16,
+        bolt_damage: u16,
+        meteor_power: u16,
+        lethal_hits: u16,
+    },
     /// `LavaTide(rise_px: 14, mat: Lava, warning_rounds: 1, per_tick: 15)`.
     LavaTide {
         rise_px: u16,

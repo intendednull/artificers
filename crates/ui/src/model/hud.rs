@@ -1158,7 +1158,7 @@ impl UiModel {
         let unlimited_turn = self
             .room
             .as_ref()
-            .is_some_and(|r| r.lobby.config.phase_ticks.action.is_none());
+            .is_some_and(|r| r.lobby.config.action_limit().is_none());
         let match_over = !h.active || h.post.is_some();
         let timer_val = if match_over {
             if unlimited_turn {
@@ -1193,7 +1193,17 @@ impl UiModel {
         if !live_viewer || f.live.is_some() {
             v.put(
                 ids::HUD_TIMER_TURN,
-                UiNode::new(Role::Hud, "Timer").val(timer_val),
+                UiNode::new(
+                    Role::Hud,
+                    if self.room.as_ref().is_some_and(|r| {
+                        r.lobby.config.sudden_death.calamity == Some(sim::Calamity::AlchemicalStorm)
+                    }) {
+                        "Storm timer"
+                    } else {
+                        "Timer"
+                    },
+                )
+                .val(timer_val),
             );
             let wind = i32::from(f.wind_pct);
             v.put(

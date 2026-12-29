@@ -200,7 +200,7 @@ pub(crate) fn hud_timer_low(hud: &ui::HudFacts, match_over: bool) -> bool {
 pub(crate) fn is_coming_soon_calamity(raw: &str) -> bool {
     matches!(
         raw,
-        "Alchemical Storm" | "Ceiling Collapse" | "Runic Meltdown" | "Arcane Meltdown"
+        "Ceiling Collapse" | "Runic Meltdown" | "Arcane Meltdown"
     )
 }
 
@@ -674,6 +674,8 @@ pub fn value_text(id: &QaId, n: &UiNode) -> String {
             .unwrap_or(&v)
             .to_owned(),
         "badge.title.profile_preview" => compact_profile(&v),
+        "hud.timer.turn" if n.label == "Storm timer" && v.contains(':') => format!("Storm in {v}"),
+        "hud.timer.turn" if n.label == "Storm timer" && v == "SD" => "Storm".to_owned(),
         "hud.timer.turn" => compact_timer(&v),
         "hud.round.counter" => compact_round(&v),
         "hud.wind.vane" => compact_wind(&v).1,
@@ -4344,6 +4346,12 @@ struct TopPillFit {
     turn: Option<String>,
 }
 
+fn storm_clock(snap: &UiSnapshot) -> bool {
+    snap.nodes
+        .get(&ui::ids::HUD_TIMER_TURN.id())
+        .is_some_and(|n| n.label == "Storm timer")
+}
+
 /// `None` where the bar isn't fitted: on a desktop and in practice. The fit belongs to the structure key,
 /// because most of these texts change without a rebuild. Digits count as a 0, the widest in this font, so that a
 /// running number doesn't make a part come and go.
@@ -4418,7 +4426,9 @@ fn top_pill_fit(
         if sudden_death {
             left -= gap
                 + wide(
-                    if hud.full_tide {
+                    if storm_clock(snap) {
+                        "· STORM"
+                    } else if hud.full_tide {
                         "· FINAL TIDE"
                     } else {
                         "· LAVA"
@@ -4813,7 +4823,9 @@ fn spawn_hud_top_pill(
             }
             if ctx.sudden_death && !is_sandbox {
                 row.spawn((
-                    Text::new(if ctx.hud.full_tide {
+                    Text::new(if storm_clock(snap) {
+                        "· STORM"
+                    } else if ctx.hud.full_tide {
                         "· FINAL TIDE"
                     } else if compact {
                         "· LAVA"
@@ -8890,6 +8902,8 @@ fn readout<'a>(
     let is_your_turn_callout = callout && event.eq_ignore_ascii_case("Your Turn!");
     let is_sudden_death_callout = callout
         && (event.to_ascii_lowercase().contains("sudden death")
+            || event.starts_with("Next: ")
+            || event == "The sky picks the highest"
             || event == crate::play::FINAL_TIDE_ALERT);
     let is_sandbox_banner = banner && n.value.as_deref() == Some("Practice");
     let is_your_turn_banner = banner && ctx.my_turn && !is_sandbox_banner;
@@ -9904,6 +9918,15 @@ mod tests {
     }
 
     #[test]
+    fn storm_clock_never_promises_lava() {
+        for (raw, drawn) in [("1:30", "Storm in 1:30"), ("SD", "Storm"), ("18", "18s")] {
+            let mut n = UiNode::new(Role::Hud, "Storm timer");
+            n.value = Some(raw.to_owned());
+            assert_eq!(value_text(&ui::ids::HUD_TIMER_TURN.id(), &n), drawn);
+        }
+    }
+
+    #[test]
     fn sudden_death_display_marks_unimplemented_coming_soon() {
         let id = ui::ids::SELECT_LOBBY_SUDDEN_DEATH.id();
         let node = |v: &str| {
@@ -9918,7 +9941,7 @@ mod tests {
         assert_eq!(value_text(&id, &node("Off")), "Off");
         assert_eq!(
             value_text(&id, &node("Alchemical Storm")),
-            "Alchemical Storm (Coming Soon)"
+            "Alchemical Storm"
         );
         assert_eq!(
             value_text(&id, &node("Ceiling Collapse")),

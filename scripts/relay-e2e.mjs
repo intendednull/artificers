@@ -290,6 +290,12 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
         await until(guest, 'bot seat', 10, (s) => !!s.nodes['btn.lobby.team.2']);
       }
     }
+    if (process.env.STORM_WALK === '1') {
+      for (const p of [host, guest]) await p.click('btn.lobby.toggle_rules');
+      await host.act({Select: {id: 'select.lobby.sudden_death', option: 'Alchemical Storm'}});
+      await until(guest, 'storm chosen', 10, s => val(s, 'select.lobby.sudden_death') === 'Alchemical Storm');
+      for (const p of [host, guest]) await p.click('btn.lobby.toggle_rules');
+    }
     // Ready up and start.
     await guest.click('btn.lobby.toggle_ready');
     await until(host, "the guest's ready", 20, (s) => s.nodes['badge.lobby.ready.1']?.selected);
@@ -619,6 +625,11 @@ export async function runE2e({ send, evaluate, pageUrl, shotDir, consoleErrors, 
           planned.delete('guest');
           ctxReloaded = true;
           await guest.shot('04b-relay-reloaded-guest');
+        }
+        if (process.env.STORM_WALK === '1' && st.storm_ticks != null && !p.weather) {
+          p.weather = true;
+          log(p.name + ' reached the storm at ' + st.tick);
+          await p.shot('storm-' + p.name);
         }
         if (p === host && !shotMid && (live ? st.tick >= 900 : st.turn >= 3)) {
           shotMid = true;

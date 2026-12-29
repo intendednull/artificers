@@ -166,7 +166,7 @@ impl Sim {
 
     /// At most one team has a standing artificer in play (counting non-removed seats): the match is
     /// decided (Q4-6, tech §4.3).
-    fn match_decided(&self) -> bool {
+    pub(super) fn match_decided(&self) -> bool {
         let mut teams: Vec<u8> = self
             .state
             .artificers
@@ -403,7 +403,7 @@ impl Sim {
             TurnPhase::Action => {
                 if active_gone || active_down || self.match_decided() {
                     self.enter(TurnPhase::TurnResolve, out);
-                } else if pt.action.is_some_and(|a| n >= a) {
+                } else if self.state.config.action_limit().is_some_and(|a| n >= a) {
                     self.pass(out);
                 }
             }
@@ -481,7 +481,9 @@ impl Sim {
         }
         self.resolve_deaths(out);
         self.clear_removed_seats();
-        self.sudden_death(out);
+        if self.state.config.sudden_death.calamity != Some(Calamity::AlchemicalStorm) {
+            self.sudden_death(out);
+        }
         if self.win_check(out) {
             return;
         }
@@ -496,6 +498,9 @@ impl Sim {
         }
         self.state.turn.turn = self.state.turn.turn.wrapping_add(1);
         self.begin_turn(next, out);
+        if new_round {
+            self.warn_turn_storm(out);
+        }
     }
 
     fn next_seat(&self) -> Option<u8> {
@@ -582,7 +587,7 @@ impl Sim {
         out.push(SimEvent::MatchEnded { outcome });
     }
 
-    /// The sudden-death trigger and the Rising Lava Tide (CD §1.4). Other calamities are A3.
+    /// The Rising Lava Tide retains its original end-of-turn trigger.
     fn sudden_death(&mut self, out: &mut Vec<SimEvent>) {
         let sd = self.state.config.sudden_death;
         let round = self.state.turn.round;
@@ -1016,6 +1021,8 @@ impl Sim {
         if !core::mem::take(&mut t.announce) {
             return;
         }
+        self.warn_turn_storm(out);
+        let t = &self.state.turn;
         out.push(SimEvent::WindChanged {
             wind: self.state.wind,
         });
@@ -1035,7 +1042,7 @@ impl Sim {
         let t = &self.state.turn;
         let total = match t.phase {
             TurnPhase::TurnIntro => Some(pt.intro),
-            TurnPhase::Action => pt.action,
+            TurnPhase::Action => self.state.config.action_limit(),
             TurnPhase::Retreat => Some(pt.retreat),
             TurnPhase::Chaos => Some(pt.chaos_cap),
             TurnPhase::TurnResolve => {

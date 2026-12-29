@@ -1001,6 +1001,67 @@ impl Ctx {
         let mut out: Vec<CalamityProps> = Vec::new();
         for c in &set.calamities {
             let props = match c {
+                CalamityDef::AlchemicalStorm {
+                    acid,
+                    oil,
+                    ember,
+                    fire,
+                    current,
+                    meteor,
+                    live_seconds,
+                    crown_seconds,
+                    rain_period,
+                    bolt_radius,
+                    bolt_damage,
+                    meteor_power,
+                    lethal_hits,
+                } => {
+                    let item = "AlchemicalStorm";
+                    if live_seconds
+                        .iter()
+                        .chain(crown_seconds)
+                        .any(|s| !(10..=180).contains(s))
+                        || !(6..=60).contains(rain_period)
+                        || !(1..=48).contains(bolt_radius)
+                        || !(1..=500).contains(bolt_damage)
+                        || !(100..=300).contains(meteor_power)
+                        || !(1..=8).contains(lethal_hits)
+                    {
+                        self.invalid(F, item, "invalid storm timing or impact strength");
+                        continue;
+                    }
+                    let [
+                        Some(acid),
+                        Some(oil),
+                        Some(ember),
+                        Some(fire),
+                        Some(current),
+                    ] = [acid, oil, ember, fire, current].map(|m| self.mat(F, item, m))
+                    else {
+                        continue;
+                    };
+                    if [acid, oil, ember, fire, current].contains(&MatId::AIR) {
+                        self.invalid(F, item, "storm materials must not be Air");
+                        continue;
+                    }
+                    self.blast(F, item, meteor).map(|meteor| {
+                        CalamityProps::AlchemicalStorm(sim::tables::StormProps {
+                            acid,
+                            oil,
+                            ember,
+                            fire,
+                            current,
+                            meteor,
+                            live_seconds: *live_seconds,
+                            crown_seconds: *crown_seconds,
+                            rain_period: *rain_period,
+                            bolt_radius: *bolt_radius,
+                            bolt_damage: *bolt_damage,
+                            meteor_power: *meteor_power,
+                            lethal_hits: *lethal_hits,
+                        })
+                    })
+                }
                 CalamityDef::LavaTide {
                     rise_px,
                     mat,

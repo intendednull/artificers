@@ -52,6 +52,7 @@ mod rig;
 mod spell;
 mod stamp;
 mod status;
+mod storm;
 mod stroke;
 mod swift;
 mod travel;
@@ -753,6 +754,7 @@ impl Sim {
         });
         self.contact_artificers(mover, out);
         self.burn_final_tide(out);
+        self.step_storm(out);
         #[cfg(feature = "profile")]
         self.prof_mark(5);
         self.step_turn(out);

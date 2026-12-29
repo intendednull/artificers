@@ -274,7 +274,7 @@ impl Sim {
                 occupied |= 1u8 << s;
             }
         }
-        let (sd_start, _) = live_sd_params(self.state.w);
+        let sd_start = self.live_warning_tick();
         let mut live = LiveState {
             kind,
             lab_walk: false,
@@ -623,12 +623,18 @@ impl Sim {
 
         // 7. Timers, 120-tick status DoT / contact cap reset, immediate deaths / respawns, SD, win.
         self.step_live_timers(out);
+        let barrage = self.storm_ticks().is_some_and(|t| t >= Self::STORM_HEAT);
+        if !barrage {
+            self.step_storm(out);
+        }
         self.shield_restore(&shield, out);
         match kind {
             LiveKind::LiveTrial => {
-                // Ordinary hits still respect a shield. Only the heat of
-                // the full tide reaches through it, before any life is lost.
+                // Both finales reach through shields only in their last stage.
                 self.burn_final_tide(out);
+                if barrage {
+                    self.step_storm(out);
+                }
                 self.resolve_deaths(out);
                 self.clear_removed_seats();
                 self.note_live_rivals(&out[before..]);
@@ -1105,7 +1111,7 @@ impl Sim {
     }
 
     fn step_live_sudden_death(&mut self, out: &mut Vec<SimEvent>) {
-        if self.full_lava_tide() {
+        if self.full_lava_tide() || self.storm_ticks().is_some() {
             // No further rise can occur. Stop emitting misleading warnings.
             return;
         }

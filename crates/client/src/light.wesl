@@ -68,10 +68,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                 }
                 sum += glow * e;
             }
-            if ((cell.b & BURNING) != 0u) {
+            if ((cell.g & BURNING) != 0u) {
                 sum += FIRE_GLOW * 0.6;
             }
-            if ((cell.b & CHARGED) != 0u) {
+            if ((cell.g & CHARGED) != 0u) {
                 sum += ARC_GLOW * 0.5;
             }
         }

@@ -281,7 +281,13 @@ pub enum RoomKind {
 /// Compact 1-line summary of the collapsible `Match Rules` drawer (U2).
 fn rules_summary(c: &sim::MatchConfig) -> String {
     if c.mode == sim::MatchMode::Live {
-        let sd = if c.sudden_death.calamity.is_some() {
+        let sd = if c.sudden_death.calamity == Some(Calamity::AlchemicalStorm) {
+            if c.live_rules == sim::LiveRules::Leader {
+                "Storm after 65–90s"
+            } else {
+                "Storm after 60–80s"
+            }
+        } else if c.sudden_death.calamity.is_some() {
             "Lava Tide after 1½–2½ min"
         } else {
             "Sudden Death Off"
@@ -291,7 +297,7 @@ fn rules_summary(c: &sim::MatchConfig) -> String {
             _ => format!("Real time · {} lives · {sd}", lives(c)),
         };
     }
-    let turn = match c.phase_ticks.action {
+    let turn = match c.action_limit() {
         Some(t) => format!("{}s turn", t / sim::TICKS_PER_SECOND),
         None => "Unlimited turn".to_owned(),
     };
@@ -415,6 +421,13 @@ impl UiModel {
             ],
             "select.create.mode" => s(MODES),
             "select.lobby.play_style" => s(PLAY_STYLES),
+            "select.lobby.turn_timer"
+                if self.room.as_ref().is_some_and(|r| {
+                    r.lobby.config.sudden_death.calamity == Some(Calamity::AlchemicalStorm)
+                }) =>
+            {
+                s(&TURN_TIMERS[..3])
+            }
             "select.lobby.turn_timer" => s(TURN_TIMERS),
             "select.lobby.retreat_timer" => s(RETREAT_TIMERS),
             "select.lobby.llm_think" => s(LLM_THINKS),
@@ -589,6 +602,11 @@ impl UiModel {
                 return out;
             }
             _ => return Vec::new(),
+        }
+        if config.sudden_death.calamity == Some(Calamity::AlchemicalStorm)
+            && config.phase_ticks.action.is_none()
+        {
+            config.phase_ticks.action = Some(1800);
         }
         vec![UiEffect::Lobby(LobbyOp::SetConfig(config))]
     }
@@ -1552,7 +1570,7 @@ impl UiModel {
         let c = &r.lobby.config;
         let pos_t = TURN_TICKS
             .iter()
-            .position(|t| *t == c.phase_ticks.action)
+            .position(|t| *t == c.action_limit())
             .unwrap_or(1);
         let pos_r = RETREAT_TICKS
             .iter()
@@ -1636,13 +1654,21 @@ impl UiModel {
                     if live {
                         "Lava rises after 90 / 120 / 150 seconds on Small / Medium / Large maps. At the ceiling everyone burns twice a second, even through a shield. Last team alive wins."
                     } else {
-                        "Rising Lava Tide floods the arena from below after the chosen round. At the ceiling everyone burns twice a second. Other calamities are Coming Soon."
+                        "Rising Lava Tide floods the arena from below after the chosen round. At the ceiling everyone burns twice a second. Collapse and Meltdown are Coming Soon."
                     },
                     "Rising Lava Tide · Active".to_owned(),
                 ),
+                Some(Calamity::AlchemicalStorm) => (
+                    if live {
+                        "Dodge acid rain, oil with lightning and ember meteors. After two passes the sky picks the highest, even under cover."
+                    } else {
+                        "A round each of acid, oil with lightning and ember meteors. After two passes the sky picks the highest, even under cover. Unlimited turns become 30s."
+                    },
+                    "Alchemical Storm · Active".to_owned(),
+                ),
                 None => ("Sudden Death is disabled for this match.", "Off".to_owned()),
                 Some(_) => (
-                    "Coming Soon — not yet active in matches. Select Rising Lava Tide for an active Sudden Death calamity.",
+                    "Coming Soon — not yet active in matches. Choose Rising Lava Tide or Alchemical Storm.",
                     format!("{sd_val} (Coming Soon)"),
                 ),
             };
@@ -1651,7 +1677,16 @@ impl UiModel {
                 UiNode::new(Role::Select, "Sudden Death")
                     .on(admin)
                     .val(sd_val)
-                    .tip_full("Sudden Death", sd_summary, [sd_chip], ["Lava Tide"]),
+                    .tip_full(
+                        "Sudden Death",
+                        sd_summary,
+                        [sd_chip],
+                        if c.sudden_death.calamity == Some(Calamity::AlchemicalStorm) {
+                            ["Acid"]
+                        } else {
+                            ["Lava Tide"]
+                        },
+                    ),
             );
             if !live {
                 v.put(

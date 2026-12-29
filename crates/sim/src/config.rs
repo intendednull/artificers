@@ -184,6 +184,15 @@ pub enum WindPreset {
 }
 
 impl MatchConfig {
+    /// An unlimited room can still make progress to the next weather band.
+    /// Clients and the room sequencer must enforce the same deadline.
+    pub fn action_limit(&self) -> Option<u32> {
+        match (self.phase_ticks.action, self.sudden_death.calamity) {
+            (None, Some(Calamity::AlchemicalStorm)) => Some(30 * crate::TICKS_PER_SECOND),
+            (timer, _) => timer,
+        }
+    }
+
     /// A 1v1 duel with the tech §3.5 defaults and the Quick Play HP of 120.
     pub fn duel() -> MatchConfig {
         MatchConfig {

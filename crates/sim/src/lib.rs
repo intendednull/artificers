@@ -48,7 +48,7 @@ pub use cooldown::{
 };
 pub use event::{
     ContactStat, DamageCause, DamageKind, InitError, LiquidStat, Needs, Outcome, RejectReason,
-    RestoreError, SfxClass, SfxStat, SimEvent, StampKind, TickStats, TurnPhase,
+    RestoreError, SfxClass, SfxStat, SimEvent, StampKind, StormCue, TickStats, TurnPhase,
 };
 pub use fixed::{Angle, FX_ONE, Fx, Px};
 pub use init::{

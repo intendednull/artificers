@@ -1127,6 +1127,7 @@ impl Sim {
         share: (u16, u16),
         by: u8,
         chain: bool,
+        direct_cause: DamageCause,
         shoves: &mut ReactionShoves,
         out: &mut Vec<SimEvent>,
     ) {
@@ -1163,6 +1164,9 @@ impl Sim {
             Some((fall, Impulse(dvx, dvy)))
         };
         for (w, candidate) in self.state.artificers.iter_mut().zip(shoves) {
+            if direct_cause == DamageCause::Storm && !w.standing() {
+                continue;
+            }
             // A spent slot with no candidate was spent in an earlier step.
             if !w.alive || (chain && w.dealt[BLAST_SLOT] > 0 && candidate.is_none()) {
                 continue;
@@ -1197,15 +1201,7 @@ impl Sim {
                     let base = i64::from(blast_damage(b.damage, power_pct, share));
                     let dmg = (base * i64::from(fall) + reach64 - 1) / reach64;
                     let dmg = u16::try_from(dmg).unwrap_or(u16::MAX);
-                    status::hurt(
-                        &t,
-                        w,
-                        dmg,
-                        DamageKind::Blast,
-                        DamageCause::Blast,
-                        seat(by),
-                        out,
-                    );
+                    status::hurt(&t, w, dmg, DamageKind::Blast, direct_cause, seat(by), out);
                 }
             }
         }
@@ -1322,6 +1318,8 @@ impl Sim {
                             kind: cd.kind,
                             cause: if tide {
                                 DamageCause::Tide
+                            } else if c.flags.contains(crate::CellFlags::STORM) {
+                                DamageCause::Storm
                             } else {
                                 DamageCause::Contact { mat: m }
                             },
@@ -1402,7 +1400,19 @@ mod tests {
         let c = sim.state.artificers[0].centre();
         let at = ((c.x - 3) as u16, c.y as u16);
         let mut shoves = ReactionShoves::default();
-        sim.blast_actors(at, blast, 100, 100, 100, (0, 1), 1, chain, &mut shoves, out);
+        sim.blast_actors(
+            at,
+            blast,
+            100,
+            100,
+            100,
+            (0, 1),
+            1,
+            chain,
+            DamageCause::Blast,
+            &mut shoves,
+            out,
+        );
         sim.launch_reactions(shoves);
     }
 

@@ -14,6 +14,7 @@
 //   scripts/ui-walk.mjs --e2e --final-tide             idle desktop & reduced-flash phone, local relay only
 //   scripts/ui-walk.mjs --live-pick [--mobile]          Live Trial: zoom in, get knocked out, drop in on the far side of a Large map;
 //                                                       no rendered frame goes black or shows the old zoom (blank-frames.mjs)
+//   scripts/ui-walk.mjs --storm [--mobile] [--shots DIR]  weather forecasts and strike warnings (STORM_TURNS=1 for rounds)
 //   scripts/ui-walk.mjs --leader [--mobile] [--shots DIR]   crowns and taken lives in a Live Trial with three bots
 //   scripts/ui-walk.mjs --bot-strip TURNS --query seed=N --shots DIR   film the Easy Bot's turns in a duel
 //   scripts/ui-walk.mjs --replay-strip FILE.artreplay --shots DIR [--strip-from TICK] [--strip-to TICK]   film a replay file
@@ -80,7 +81,7 @@ const files = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i].startsWith('--')) {
     const k = argv[i].slice(2);
-    const flag = ['books', 'watching', 'in-party', 'hub', 'welcome', 'shared-lab', 'meet', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'leader', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team'].includes(k);
+    const flag = ['books', 'watching', 'in-party', 'hub', 'welcome', 'shared-lab', 'meet', 'long', 'live', 'mobile', 'suites-only', 'arenas', 'live-pick', 'storm', 'leader', 'jump', 'final-tide', 'own-body', 'hidden-page', 'hidden-host', 'newcomer', 'stall', 'bot-team'].includes(k);
     const v = !flag && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '1';
     opt[k] = v;
   } else files.push(argv[i]);
@@ -153,7 +154,7 @@ const testingMaps = !!opt['map-slots'];
 const trialCasts = !!opt['trial-casts'];
 if (trialCasts && mobile) throw Error('--trial-casts uses desktop input');
 const livePick = !!opt['live-pick'];
-const localChecks = [opt['element-map'],opt.arenas, livePick, opt.leader, opt.jump, opt['bot-strip'], opt['replay-strip'], opt['bot-think'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps, opt.books].filter(Boolean);
+const localChecks = [opt['element-map'],opt.arenas, livePick, opt.storm, opt.leader, opt.jump, opt['bot-strip'], opt['replay-strip'], opt['bot-think'], mobileInput, trialCasts, opt.welcome, opt.hub, opt.feedback, opt.profile, opt.runes, opt.replay, testingLinks, testingMaps, opt.books].filter(Boolean);
 const checkWelcome = !!opt.welcome || (!files.length && !relay && !p2p && !localChecks.length && !opt.probe);
 if (testingMaps && mobile) throw Error('Map slots currently require desktop');
 if (localChecks.length) {
@@ -1419,6 +1420,19 @@ if (livePick) {
       await mkdir(shotDir, {recursive: true});
       await writeFile(join(shotDir, 'FAIL-live-pick.png'), Buffer.from(data, 'base64'));
     }
+  }
+  await finishWalk();
+}
+if (opt.storm) {
+  try {
+    const {walkStorm} = await import('./storm-walk.mjs');
+    const pictures = await walkStorm({ui, send, evaluate, runStep, synced, shotDir});
+    console.log('pass storm', pictures.join(', '));
+    results.push({suite: 'storm', pass: true});
+  } catch (error) {
+    failed++;
+    console.log('FAIL storm ' + error.stack);
+    results.push({suite: 'storm', pass: false, failure: error.message});
   }
   await finishWalk();
 }

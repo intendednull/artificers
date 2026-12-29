@@ -888,6 +888,9 @@ pub struct CastLogEntry {
 }
 
 impl CastLogEntry {
+    /// Reserved for grouped weather in the presentation log only.
+    pub const STORM: sim::SeatId = sim::SeatId(u8::MAX);
+
     /// Highlights are knockouts, Ultimate casts, or chains of 3+ explosions (§2).
     pub const fn is_highlight(&self) -> bool {
         self.knockouts > 0 || self.is_ultimate || self.chain >= 3
@@ -930,6 +933,13 @@ impl CastLogEntry {
                 (0, indirect) => format!("{indirect} indirect"),
                 (direct, indirect) => format!("{direct} direct + {indirect} indirect"),
             }
+        }
+        if self.seat == Self::STORM {
+            let mut result = format!(" — {} damage", self.damage);
+            if self.knockouts > 0 {
+                result.push_str(&format!(" · {} KO", self.knockouts));
+            }
+            return result;
         }
         let mut tags = Vec::new();
         if self.is_ultimate {

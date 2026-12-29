@@ -2,7 +2,7 @@
 // composited over a procedural parallax backdrop. Nearest by construction: one cell per fragment.
 //
 // Bindings (CellMaterial in world_render.rs, LUT layout in palette.rs):
-//   0 cells:  Rgba8Uint, R = mat, G = aux, B = flags, A = shade (tech §2.3)
+//   0 cells:  Rg8Uint, R = mat, G = flags and shade (top two bits)
 //   1 lut:    Rgba8Unorm, 64 × 8 (tones, params, pattern, glow, wet tint)
 //   3 sky:    shared biome matte (sRGB)
 //   2 params: WorldParams (render.ron constants, feature bits)
@@ -90,7 +90,8 @@ fn waiting_flame(own: vec4<u32>, p: vec2<i32>, size: vec2<i32>, t: f32) -> vec4<
     let lit = textureLoad(cells, clamp(p + vec2(side, below), vec2(0), size - vec2(1)), 0);
     if lit.r != 0u && bits(lut_row(lit.r, 4).a) == ANIM_FLICKER {
         // Another of its three colours as well.
-        return vec4(lit.r, lit.g, lit.b, u32(floor(4.0 * hash2(p.x + beat, p.y - beat))));
+        let shade = u32(floor(4.0 * hash2(p.x + beat, p.y - beat)));
+        return vec4(lit.r, (lit.g & 6u) | (shade << 6u), 0u, 0u);
     }
     if flame && lit.r == 0u { return vec4(0u); }
     return own;
@@ -291,7 +292,7 @@ fn pattern_tone(m: u32, c: vec4<u32>, p: vec2<i32>, up: u32) -> u32 {
             return 1u;
         }
         default: {
-            return (c.a % count);
+            return ((c.g >> 6u) % count);
         }
     }
 }
@@ -513,11 +514,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             col = tone_color(m, 2u) * 1.15;
         }
     }
-    if (c.b & BURNING) != 0u {
+    if (c.g & BURNING) != 0u {
         let ember = srgb_to_linear(vec3(1.0, 0.42, 0.10));
         col = mix(col, ember, 0.35 + 0.25 * sin(t * 9.0 + phase));
     }
-    if (c.b & CHARGED) != 0u {
+    if (c.g & CHARGED) != 0u {
         col = mix(col, vec3(0.6, 0.9, 1.0), 0.3 + 0.3 * step(0.7, sin(t * 23.0 + phase)));
     }
 

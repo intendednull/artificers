@@ -887,6 +887,19 @@ impl AudioDirector {
         if !self.sim_active || self.match_ended {
             return;
         }
+        if let Some(cue) = stats.storm_cue {
+            let sound = match cue {
+                sim::StormCue::Acid => "quench",
+                sim::StormCue::Oil => "flask",
+                sim::StormCue::Embers => "gas_flash",
+                sim::StormCue::Highest => "foundry_bell",
+                sim::StormCue::Lightning => "cloud_discharge",
+                sim::StormCue::Meteor => "stamp_shatter",
+            };
+            if let Some(p) = self.cfg.patch(sound) {
+                self.trigger(p, None, None)
+            }
+        }
         for e in events {
             self.event(e);
         }

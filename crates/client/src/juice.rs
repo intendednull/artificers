@@ -1990,7 +1990,8 @@ fn events(
                 cause,
                 ..
             } => {
-                let heat = cause == sim::DamageCause::Tide && source.full_tide();
+                let heat = cause == sim::DamageCause::Storm
+                    || (cause == sim::DamageCause::Tide && source.full_tide());
                 // Simultaneous burn ticks are the arena, not a heavy
                 // multi-hit spell. Preserve the numbers without repeatedly
                 // freezing the camera or crediting the current cast.
@@ -2152,6 +2153,9 @@ fn events(
                                 ko: is_ko,
                             });
                         }
+                    }
+                    if cause == sim::DamageCause::Storm {
+                        continue;
                     }
                     let shown = j.turn.shown;
                     if self_hit && shown & SHOWN_SELF_OWN == 0 {
@@ -3391,6 +3395,7 @@ fn simulate(
         batches.parts.push_rgba(centre, size, colour);
     };
     j.sweeps.draw(fx.reduced_flash, &mut rect);
+    source.draw_storm(fx.reduced_flash, &mut rect);
     source.draw_travel(fx.reduced_flash, &mut rect);
     batches.parts.commit(meshes);
     batches.tips.clear();

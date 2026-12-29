@@ -5,7 +5,7 @@
 //   node scripts/perf-bench.mjs compare baseline-client.json candidate-client.json
 //
 // Runs the ignored native client benchmarks (no graphics context needed):
-//   time_cell_rects — choose which rects of the Rgba8Uint cell texture to send (a tenth, half, all of the chunks dirty)
+//   time_cell_rects — choose which rects of the Rg8Uint cell texture to send (a tenth, half, all of the chunks dirty)
 //   time_match_sync — MatchView::sync copy from sim cells into the client shadow + dirty rects
 // Each benchmark reports its own median of seven batches of 200 calls; this script repeats the
 // process `--runs` times, aggregates median/p95/stdev, and writes the same artificers.perf.v1

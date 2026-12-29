@@ -2331,7 +2331,7 @@ impl RoomCore {
     /// with a shot still in flight at the end of `Chaos`) plus thinking time and 5 s.
     fn turn_deadline(&self, now: u64, active: SeatId) -> Option<u64> {
         let t = &self.config.phase_ticks;
-        let action = t.action?;
+        let action = self.config.action_limit()?;
         let intro = u64::from(t.intro.max(1));
         let pass = intro
             + u64::from(action)
@@ -2352,7 +2352,8 @@ impl RoomCore {
 
     fn turn_tick_cap(&self) -> u32 {
         let t = &self.config.phase_ticks;
-        t.action
+        self.config
+            .action_limit()
             .map_or(UNLIMITED_TURN_TICKS, |a| a.saturating_add(t.retreat))
     }
 
