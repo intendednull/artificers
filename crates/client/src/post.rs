@@ -288,6 +288,56 @@ pub fn skyline(cells: &[sim::Cell], w: u16, h: u16, blocks: &[bool; 256], out: &
     }
 }
 
+/// Rescans only columns marked true in `dirty_cols`, clearing each mark and updating `out` in
+/// place. Returns `true` if at least one column's first blocking row changed.
+pub fn skyline_columns(
+    cells: &[sim::Cell],
+    w: u16,
+    h: u16,
+    blocks: &[bool; 256],
+    dirty_cols: &mut [bool],
+    active: &mut Vec<usize>,
+    out: &mut [u16],
+) -> bool {
+    let (wu, hh) = (usize::from(w), usize::from(h));
+    active.clear();
+    for (x, dirty) in dirty_cols.iter_mut().take(wu).enumerate() {
+        if *dirty {
+            *dirty = false;
+            active.push(x);
+        }
+    }
+    if active.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    for y in 0..hh {
+        let row = &cells[y * wu..(y + 1) * wu];
+        let y16 = y as u16;
+        active.retain(|&x| {
+            if blocks[usize::from(row[x].mat.0)] {
+                if out[x] != y16 {
+                    out[x] = y16;
+                    changed = true;
+                }
+                false
+            } else {
+                true
+            }
+        });
+        if active.is_empty() {
+            break;
+        }
+    }
+    for &x in active.iter() {
+        if out[x] != h {
+            out[x] = h;
+            changed = true;
+        }
+    }
+    changed
+}
+
 #[derive(Resource)]
 struct Post {
     emit: Handle<EmitMaterial>,
@@ -298,6 +348,12 @@ struct Post {
     blocks: [bool; 256],
     skyline: Vec<u16>,
     skyline_scratch: Vec<u16>,
+    /// Columns whose cell at or above the current skyline changed since the last scan.
+    skyline_dirty_cols: Vec<bool>,
+    /// Reusable column-index list for incremental skyline scans.
+    skyline_active_cols: Vec<usize>,
+    /// True on boot, grid resize, rain resume, or when no dirty-rect feed is available.
+    skyline_full_rescan: bool,
     /// A cell changed since the last skyline scan (dirty rects may be drained on non-scan frames).
     skyline_dirty: bool,
     /// Rain was enabled on the previous frame (resuming rain must rescan the skyline).
@@ -315,12 +371,62 @@ struct Post {
 }
 
 impl Post {
-    /// Latches dirty cells and rain resumption, then reports whether this frame should rescan the
-    /// rain skyline (first frame/resize, or every 4th frame after any dirty/resumed frame).
-    fn skyline_scan_due(&mut self, rain: bool, cells_dirty: bool) -> bool {
-        self.skyline_dirty |= cells_dirty || (rain && !self.prev_rain);
+    /// Records changed columns from this frame's dirty rects (ignoring rects strictly below the
+    /// current skyline), latches rain resumption, and reports whether this frame should scan.
+    fn record_skyline_dirty(
+        &mut self,
+        rain: bool,
+        w: u16,
+        dirty: Option<&[sim::DirtyRect]>,
+    ) -> bool {
+        let wu = usize::from(w);
+        if rain && !self.prev_rain {
+            self.skyline_dirty = true;
+            self.skyline_full_rescan = true;
+        }
         self.prev_rain = rain;
-        rain && (self.skyline.is_empty() || (self.frame % 4 == 1 && self.skyline_dirty))
+        if !rain {
+            if dirty.is_none_or(|d| !d.is_empty()) {
+                self.skyline_dirty = true;
+                self.skyline_full_rescan = true;
+            }
+            return false;
+        }
+        if self.skyline.len() != wu {
+            self.skyline_dirty = true;
+            self.skyline_full_rescan = true;
+            return true;
+        }
+        if !self.skyline_full_rescan {
+            match dirty {
+                None => {
+                    self.skyline_dirty = true;
+                    self.skyline_full_rescan = true;
+                }
+                Some(rects) if !rects.is_empty() => {
+                    if self.skyline_dirty_cols.len() != wu {
+                        self.skyline_dirty_cols.resize(wu, false);
+                    }
+                    for r in rects {
+                        let x0 = usize::from(r.x).min(wu);
+                        let x1 = usize::from(r.x.saturating_add(r.w)).min(wu);
+                        if x0 == 0 && x1 >= wu && r.y == 0 {
+                            self.skyline_dirty = true;
+                            self.skyline_full_rescan = true;
+                            break;
+                        }
+                        for x in x0..x1 {
+                            if r.y <= self.skyline[x] {
+                                self.skyline_dirty_cols[x] = true;
+                                self.skyline_dirty = true;
+                            }
+                        }
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        self.frame % 4 == 1 && self.skyline_dirty
     }
 }
 
@@ -443,6 +549,8 @@ fn resize_grid(
     emit.params.grid.x = f32::from(w);
     emit.params.grid.y = f32::from(h);
     post.skyline.clear();
+    post.skyline_dirty_cols.clear();
+    post.skyline_full_rescan = true;
     post.skyline_dirty = true;
     post.skyline_img = new_skyline(&mut images, w);
     if let Some(mut composite) = posts.get_mut(&post.post) {
@@ -615,6 +723,9 @@ fn setup(
         blocks: rain_blockers(&data.set),
         skyline: Vec::new(),
         skyline_scratch: Vec::new(),
+        skyline_dirty_cols: Vec::new(),
+        skyline_active_cols: Vec::new(),
+        skyline_full_rescan: true,
         skyline_dirty: false,
         prev_rain: false,
         lsize,
@@ -717,29 +828,47 @@ fn update(
         f32::from(gh) / 2.0 - (whole.y + size.y as f32 / 2.0),
     );
 
-    // Skyline: every 4th frame is plenty for rain. Accumulate whether cells changed since the
-    // last scan (dirty rects are drained every frame, not only on scan frames), rescan when due
-    // into the reusable scratch buffer, and only touch the image asset when it actually changed.
-    let cells_dirty = feed.as_deref().is_none_or(|f| !f.dirty.is_empty());
-    if post.skyline_scan_due(rain, cells_dirty) {
-        let (w, h) = source.size();
-        skyline(
-            source.cells(),
-            w,
-            h,
-            &post.blocks,
-            &mut post.skyline_scratch,
-        );
-        if post.skyline_scratch != post.skyline {
-            if let Some(mut img) = images.get_mut(&post.skyline_img)
-                && let Some(data) = img.data.as_mut()
-            {
-                for (px, &y) in data.chunks_exact_mut(4).zip(&post.skyline_scratch) {
-                    px[0] = y as u8;
-                    px[1] = (y >> 8) as u8;
-                }
+    // Skyline: every 4th frame is plenty for rain. Record changed columns each frame (dirty rects
+    // are drained every frame, not only on scan frames), scan only changed columns when due, and
+    // only touch the image asset when a column's blocking row actually changed.
+    let (w, h) = source.size();
+    let dirty = feed.as_deref().map(|f| f.dirty.as_slice());
+    if post.record_skyline_dirty(rain, w, dirty) {
+        let changed = if post.skyline_full_rescan || post.skyline.len() != usize::from(w) {
+            skyline(
+                source.cells(),
+                w,
+                h,
+                &post.blocks,
+                &mut post.skyline_scratch,
+            );
+            let diff = post.skyline_scratch != post.skyline;
+            if diff {
+                std::mem::swap(&mut post.skyline, &mut post.skyline_scratch);
             }
-            std::mem::swap(&mut post.skyline, &mut post.skyline_scratch);
+            post.skyline_dirty_cols.clear();
+            post.skyline_dirty_cols.resize(usize::from(w), false);
+            post.skyline_full_rescan = false;
+            diff
+        } else {
+            skyline_columns(
+                source.cells(),
+                w,
+                h,
+                &post.blocks,
+                &mut post.skyline_dirty_cols,
+                &mut post.skyline_active_cols,
+                &mut post.skyline,
+            )
+        };
+        if changed
+            && let Some(mut img) = images.get_mut(&post.skyline_img)
+            && let Some(data) = img.data.as_mut()
+        {
+            for (px, &y) in data.chunks_exact_mut(4).zip(&post.skyline) {
+                px[0] = y as u8;
+                px[1] = (y >> 8) as u8;
+            }
         }
         post.skyline_dirty = false;
     }
@@ -983,6 +1112,9 @@ mod tests {
             blocks: [false; 256],
             skyline: vec![4, 4],
             skyline_scratch: Vec::new(),
+            skyline_dirty_cols: vec![false, false],
+            skyline_active_cols: Vec::new(),
+            skyline_full_rescan: false,
             skyline_dirty: false,
             prev_rain: false,
             lsize: UVec2::splat(2),
@@ -993,31 +1125,143 @@ mod tests {
             out_int_scale: true,
             frame: 2,
         };
+        let one_col = [sim::DirtyRect {
+            x: 0,
+            y: 2,
+            w: 1,
+            h: 1,
+        }];
         // Dirty on a non-scan frame is remembered, not lost when the feed drains.
-        assert!(!p.skyline_scan_due(true, true));
+        assert!(!p.record_skyline_dirty(true, 2, Some(&one_col)));
         assert!(p.skyline_dirty);
         // The next 4th frame rescans even though the current frame has no fresh dirty rects.
         p.frame = 5;
-        assert!(p.skyline_scan_due(true, false));
+        assert!(p.record_skyline_dirty(true, 2, Some(&[])));
         p.skyline_dirty = false;
+        p.skyline_full_rescan = false;
         // A clean static skyline does not rescan every 4th frame.
         p.frame = 9;
-        assert!(!p.skyline_scan_due(true, false));
+        assert!(!p.record_skyline_dirty(true, 2, Some(&[])));
         // Dirtiness while rain is off is latched; resuming rain scans at the next scan frame.
         p.frame = 2;
-        assert!(!p.skyline_scan_due(false, true));
+        assert!(!p.record_skyline_dirty(false, 2, Some(&one_col)));
         assert!(p.skyline_dirty);
         p.skyline_dirty = false;
-        assert!(!p.skyline_scan_due(true, false));
-        assert!(p.skyline_dirty);
+        assert!(!p.record_skyline_dirty(true, 2, Some(&[])));
+        assert!(p.skyline_dirty && p.skyline_full_rescan);
         p.frame = 5;
-        assert!(p.skyline_scan_due(true, false));
+        assert!(p.record_skyline_dirty(true, 2, Some(&[])));
         p.skyline_dirty = false;
+        p.skyline_full_rescan = false;
         // First frame / resize always scans; rain-off never scans.
         p.skyline.clear();
-        assert!(p.skyline_scan_due(true, false));
+        assert!(p.record_skyline_dirty(true, 2, Some(&[])));
         p.skyline = vec![0];
-        assert!(!p.skyline_scan_due(false, true));
+        assert!(!p.record_skyline_dirty(false, 1, Some(&one_col)));
+    }
+
+    #[test]
+    fn skyline_columns_matches_full_scan_and_ignores_below_skyline_edits() {
+        let data = GameData::load().unwrap();
+        let blocks = rain_blockers(&data.set);
+        let id = |n: &str| data.set.materials.iter().find(|m| m.name == n).unwrap().id;
+        let (stone, water, smoke) = (id("Stone"), id("Water"), id("Smoke"));
+        let (w, h) = (12u16, 10u16);
+        let mut cells = vec![Cell::default(); usize::from(w) * usize::from(h)];
+        for x in 0..usize::from(w) {
+            cells[6 * usize::from(w) + x].mat = sim::MatId(stone);
+        }
+        let mut inc = Vec::new();
+        skyline(&cells, w, h, &blocks, &mut inc);
+        let mut full = Vec::new();
+        let mut p = Post {
+            emit: Handle::default(),
+            blur_h: Handle::default(),
+            blur_v: Handle::default(),
+            post: Handle::default(),
+            skyline_img: Handle::default(),
+            blocks,
+            skyline: inc,
+            skyline_scratch: Vec::new(),
+            skyline_dirty_cols: vec![false; usize::from(w)],
+            skyline_active_cols: Vec::new(),
+            skyline_full_rescan: false,
+            skyline_dirty: false,
+            prev_rain: true,
+            lsize: UVec2::splat(2),
+            light_out: Handle::default(),
+            world_rt: None,
+            out: Handle::default(),
+            out_size: UVec2::splat(2),
+            out_int_scale: true,
+            frame: 5,
+        };
+
+        // 1. Edit strictly below skyline (y=7 > skyline[x]=6) should not mark any column dirty.
+        cells[7 * usize::from(w) + 3].mat = sim::MatId(water);
+        let below = [sim::DirtyRect {
+            x: 2,
+            y: 7,
+            w: 4,
+            h: 2,
+        }];
+        assert!(!p.record_skyline_dirty(true, w, Some(&below)));
+        assert!(!p.skyline_dirty);
+        assert!(p.skyline_dirty_cols.iter().all(|&d| !d));
+
+        // 2. Place a blocker above skyline on col 2, non-blocker smoke on col 3, and carve col 5
+        //    down to open floor; verify only touched columns scan and output matches full scan.
+        cells[2 * usize::from(w) + 2].mat = sim::MatId(water);
+        cells[3 * usize::from(w) + 3].mat = sim::MatId(smoke);
+        cells[6 * usize::from(w) + 5].mat = sim::MatId(0);
+        let edits = [
+            sim::DirtyRect {
+                x: 2,
+                y: 2,
+                w: 2,
+                h: 2,
+            },
+            sim::DirtyRect {
+                x: 5,
+                y: 6,
+                w: 1,
+                h: 1,
+            },
+        ];
+        assert!(p.record_skyline_dirty(true, w, Some(&edits)));
+        assert_eq!(
+            p.skyline_dirty_cols,
+            vec![
+                false, false, true, true, false, true, false, false, false, false, false, false
+            ]
+        );
+        let changed = skyline_columns(
+            &cells,
+            w,
+            h,
+            &p.blocks,
+            &mut p.skyline_dirty_cols,
+            &mut p.skyline_active_cols,
+            &mut p.skyline,
+        );
+        assert!(changed);
+        assert!(p.skyline_dirty_cols.iter().all(|&d| !d));
+        skyline(&cells, w, h, &p.blocks, &mut full);
+        assert_eq!(p.skyline, full);
+
+        // 3. Re-marking a column whose blocking row did not actually change returns changed=false.
+        p.skyline_dirty_cols[3] = true;
+        let changed2 = skyline_columns(
+            &cells,
+            w,
+            h,
+            &p.blocks,
+            &mut p.skyline_dirty_cols,
+            &mut p.skyline_active_cols,
+            &mut p.skyline,
+        );
+        assert!(!changed2);
+        assert_eq!(p.skyline, full);
     }
 
     #[test]

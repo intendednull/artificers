@@ -356,6 +356,7 @@ mod web {
     extern "C" {
         fn shell_init(global_name: &str, layout_cb: &Closure<dyn FnMut(String)>);
         fn shell_try_wrap_bridge() -> bool;
+        fn shell_env_dirty() -> bool;
         fn shell_env_json() -> String;
         fn shell_set_computed_layout(layout: &str);
         fn shell_publish_targets(json: &str);
@@ -418,6 +419,23 @@ mod web {
         // The shell routes invitations once the first-visit choice resolves.
     }
 
+    fn close_stale_kb_bar() {
+        crate::ui_view::core::with(|c| {
+            let snap = c.shell.snapshot_arc();
+            let still_visible = c.focus.as_ref().is_some_and(|fid| {
+                snap.nodes
+                    .get(fid)
+                    .is_some_and(|n| n.role == Role::TextInput && n.enabled)
+            });
+            if !still_visible && c.focus.is_some() {
+                c.focus = None;
+                c.select_all = false;
+                c.synced = false;
+                shell_close_kb_bar();
+            }
+        });
+    }
+
     fn apply_env(insets: &mut SafeAreaInsets, has_ui: bool) {
         let Ok(env) = serde_json::from_str::<Value>(&shell_env_json()) else {
             return;
@@ -441,7 +459,6 @@ mod web {
         let coarse = env["coarse"].as_bool().unwrap_or(false);
         let vw = f(&env["vw"]);
         let vh = f(&env["vh"]);
-        let kb_open = env["kb_open"].as_bool().unwrap_or(false);
         let mode = detect_layout(ov, coarse, vw, vh);
         shell_set_computed_layout(layout_str(mode));
         if has_ui {
@@ -453,21 +470,6 @@ mod web {
                 if c.shell.snapshot_arc().layout != mode {
                     c.shell.set_layout(mode);
                     c.synced = false;
-                }
-                // If the keyboard bar is open for an input that is no longer visible, close it.
-                if kb_open {
-                    let snap = c.shell.snapshot_arc();
-                    let still_visible = c.focus.as_ref().is_some_and(|fid| {
-                        snap.nodes
-                            .get(fid)
-                            .is_some_and(|n| n.role == Role::TextInput && n.enabled)
-                    });
-                    if !still_visible && c.focus.is_some() {
-                        c.focus = None;
-                        c.select_all = false;
-                        c.synced = false;
-                        shell_close_kb_bar();
-                    }
                 }
             });
         }
@@ -482,7 +484,12 @@ mod web {
         if !cache.bridge_wrapped {
             cache.bridge_wrapped = shell_try_wrap_bridge();
         }
-        apply_env(&mut insets, has_ui.is_some());
+        if shell_env_dirty() {
+            apply_env(&mut insets, has_ui.is_some());
+        }
+        if has_ui.is_some() && shell_kb_open() {
+            close_stale_kb_bar();
+        }
     }
 
     pub fn drain_events(

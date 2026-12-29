@@ -17,6 +17,8 @@ let computedLayout = 'desktop';
 let coarseMq = null;
 let safeProbe = null;
 let safeArea = { top: 0, right: 0, bottom: 0, left: 0 };
+let envDirty = true;
+let kbOpen = false;
 
 function effectiveSafeArea() {
   return safeAreaOverride ? { ...safeAreaOverride } : { ...safeArea };
@@ -142,6 +144,7 @@ function openKbBar(target) {
   input.setAttribute('enterkeyhint', 'done');
   if (paste) paste.hidden = !target.code;
   bar.dataset.open = '1';
+  kbOpen = true;
   positionKbBar();
   // Synchronous focus inside the touch gesture so iOS Safari raises the virtual keyboard (§7.4).
   try {
@@ -166,6 +169,7 @@ function closeKbBar(emitBlur) {
     pushEvent({ kind: 'type', id: closingId, text: clean });
   }
   activeInputId = null;
+  kbOpen = false;
   if (bar) delete bar.dataset.open;
   if (input && document.activeElement === input) {
     try { input.blur(); } catch {}
@@ -395,6 +399,7 @@ function wrapBridge() {
       const val = x.safe_area;
       if (val === null) {
         safeAreaOverride = null;
+        measureSafeArea();
       } else if (val && typeof val === 'object') {
         safeAreaOverride = {
           top: clampInset(val.top ?? 0),
@@ -403,6 +408,7 @@ function wrapBridge() {
           left: clampInset(val.left ?? 0),
         };
       }
+      envDirty = true;
       const next = { ...x, safe_area: effectiveSafeArea() };
       return origCmd(next);
     }
@@ -413,6 +419,7 @@ function wrapBridge() {
       }
       layoutOverride = val;
       computedLayout = detectLayoutNow();
+      envDirty = true;
       if (onLayoutCmd) onLayoutCmd(computedLayout);
       const rest = { ...x };
       delete rest.layout;
@@ -432,6 +439,7 @@ function wrapBridge() {
       } else {
         computedLayout = detectLayoutNow();
       }
+      envDirty = true;
       if (onLayoutCmd) onLayoutCmd(computedLayout);
     }
     return out;
@@ -473,10 +481,12 @@ export function shell_init(globalName, layoutCb) {
   layoutOverride = parseQueryLayout();
   measureSafeArea();
   computedLayout = detectLayoutNow();
+  envDirty = true;
 
   const onEnvChange = () => {
     measureSafeArea();
     positionKbBar();
+    envDirty = true;
   };
   window.addEventListener('resize', onEnvChange);
   window.addEventListener('orientationchange', onEnvChange);
@@ -522,10 +532,13 @@ export function shell_init(globalName, layoutCb) {
   });
 
   // Release held touch controls and cancel slingshot when tab blurs or hides (§7.1).
+  // Re-measure safe area / viewport when the tab returns to visible.
   window.addEventListener('blur', () => pushEvent({ kind: 'window_blur' }));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') {
       pushEvent({ kind: 'window_blur' });
+    } else {
+      onEnvChange();
     }
   });
 
@@ -537,16 +550,26 @@ export function shell_try_wrap_bridge() {
   return wrapBridge();
 }
 
+export function shell_env_dirty() {
+  if (!safeProbe && document.body) {
+    measureSafeArea();
+    envDirty = true;
+  }
+  return envDirty;
+}
+
 export function shell_env_json() {
-  measureSafeArea();
-  const { bar } = kbElements();
+  if (!safeProbe && document.body) {
+    measureSafeArea();
+  }
+  envDirty = false;
   return JSON.stringify({
     coarse: isCoarsePointer(),
     vw: window.innerWidth || 0,
     vh: window.innerHeight || 0,
     layout_override: layoutOverride,
     safe_area: effectiveSafeArea(),
-    kb_open: !!(bar && bar.dataset.open === '1'),
+    kb_open: kbOpen,
   });
 }
 
@@ -571,8 +594,7 @@ export function shell_close_kb_bar() {
 }
 
 export function shell_kb_open() {
-  const { bar } = kbElements();
-  return !!(bar && bar.dataset.open === '1');
+  return kbOpen;
 }
 
 export function shell_drain_events() {

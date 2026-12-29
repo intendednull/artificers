@@ -57,6 +57,9 @@ const byId = new Map([
 ]);
 
 const winListeners = new Map();
+const docListeners = new Map();
+let computedStyleCalls = 0;
+let mockSafePadding = { paddingTop: '0px', paddingRight: '0px', paddingBottom: '0px', paddingLeft: '0px' };
 globalThis.window = {
   innerWidth: 844,
   innerHeight: 390,
@@ -66,7 +69,8 @@ globalThis.window = {
     winListeners.get(type).push(fn);
   },
   getComputedStyle() {
-    return { paddingTop: '0px', paddingRight: '0px', paddingBottom: '0px', paddingLeft: '0px' };
+    computedStyleCalls++;
+    return mockSafePadding;
   },
   matchMedia() {
     return { matches: true, addEventListener() {} };
@@ -78,7 +82,10 @@ globalThis.document = {
   visibilityState: 'visible',
   getElementById(id) { return byId.get(id) ?? null; },
   createElement(tag) { return makeElement(tag); },
-  addEventListener() {},
+  addEventListener(type, fn) {
+    if (!docListeners.has(type)) docListeners.set(type, []);
+    docListeners.get(type).push(fn);
+  },
 };
 let nowMs = 1000;
 Object.defineProperty(globalThis, 'performance', {
@@ -156,4 +163,42 @@ for (const fragment of [
   ]);
 }
 
-console.log('PASS test-shell-kb.mjs: burst coalescing, final-value flush and spell link limits');
+// Test 4: env/safe-area only re-measures on resize, orientationchange, or returning to visible,
+// never on idle frames.
+assert.equal(computedStyleCalls, 1, 'shell_init measures safe area once');
+assert.equal(shell.shell_env_dirty(), true, 'env starts dirty for initial sync');
+const env0 = JSON.parse(shell.shell_env_json());
+assert.deepEqual(env0.safe_area, { top: 0, right: 0, bottom: 0, left: 0 });
+assert.equal(shell.shell_env_dirty(), false, 'env_json clears dirty flag');
+for (let i = 0; i < 10; i++) {
+  assert.equal(shell.shell_env_dirty(), false);
+}
+assert.equal(computedStyleCalls, 1, 'idle frames must not call getComputedStyle');
+
+mockSafePadding = { paddingTop: '0px', paddingRight: '44px', paddingBottom: '21px', paddingLeft: '44px' };
+for (const fn of winListeners.get('resize') ?? []) fn();
+assert.equal(shell.shell_env_dirty(), true);
+assert.equal(computedStyleCalls, 2);
+assert.deepEqual(JSON.parse(shell.shell_env_json()).safe_area, { top: 0, right: 44, bottom: 21, left: 44 });
+assert.equal(shell.shell_env_dirty(), false);
+
+mockSafePadding = { paddingTop: '12px', paddingRight: '0px', paddingBottom: '0px', paddingLeft: '0px' };
+for (const fn of winListeners.get('orientationchange') ?? []) fn();
+assert.equal(shell.shell_env_dirty(), true);
+assert.equal(computedStyleCalls, 3);
+assert.deepEqual(JSON.parse(shell.shell_env_json()).safe_area, { top: 12, right: 0, bottom: 0, left: 0 });
+
+document.visibilityState = 'hidden';
+for (const fn of docListeners.get('visibilitychange') ?? []) fn();
+assert.equal(shell.shell_env_dirty(), false, 'hiding tab must not re-measure safe area');
+assert.equal(computedStyleCalls, 3);
+shell.shell_drain_events();
+
+mockSafePadding = { paddingTop: '0px', paddingRight: '59px', paddingBottom: '0px', paddingLeft: '59px' };
+document.visibilityState = 'visible';
+for (const fn of docListeners.get('visibilitychange') ?? []) fn();
+assert.equal(shell.shell_env_dirty(), true, 'returning to visible re-measures safe area');
+assert.equal(computedStyleCalls, 4);
+assert.deepEqual(JSON.parse(shell.shell_env_json()).safe_area, { top: 0, right: 59, bottom: 0, left: 59 });
+
+console.log('PASS test-shell-kb.mjs: burst coalescing, final-value flush, spell links and env caching');
